@@ -112,6 +112,7 @@ pub(super) mod tests {
         Node {
             client: RpcClient::new("http://127.0.0.1:9"),
             network: "test#1".into(),
+            seat: Some(crate::backend::test_seat("test#1")),
             on: On::of(network),
         }
     }
@@ -279,7 +280,7 @@ mod stage {
         let endpoint = std::env::var("DESCRIBE_STAGE").expect("DESCRIBE_STAGE names the node");
         let client = RpcClient::new(endpoint);
         let network = client.status().await.expect("the stage answers").network;
-        let signer = crate::backend::query_signer(&network);
+        let signer = crate::contract::os().reader();
         let programs = crate::backend::views::programs(&client, &network, &*signer)
             .await
             .expect("its roster");
@@ -288,6 +289,7 @@ mod stage {
         let node = Node {
             client,
             network,
+            seat: None,
             on: crate::runtime::roster::On::of(&listing),
         };
         let mut counts: std::collections::BTreeMap<String, (u64, u64)> = Default::default();

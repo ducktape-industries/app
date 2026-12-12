@@ -33,7 +33,7 @@ pub(crate) fn unlock(account: &mut Account, password: String, cx: &mut Context<A
             Err(error) => (Ok(None), Err(backend::user_error(error))),
         }
     };
-    let Some(work) = backend::open_with(account.network(), true, opener) else {
+    let Some(work) = account.seat().open_with(true, opener) else {
         return;
     };
     spawn_on_runtime(cx, work, |account, said, cx| match said {

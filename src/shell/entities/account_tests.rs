@@ -23,7 +23,7 @@ fn answered(
     opened: Result<Option<std::sync::Arc<dyn noded_client::Signer>>, String>,
     cx: &mut gpui_kit::Context<Account>,
 ) {
-    backend::answer_open(account.network(), opened);
+    account.seat().answer_open(opened);
     account.seat_moved(cx);
 }
 
@@ -67,6 +67,14 @@ fn shown(screen: &Entity<Slice<Screen>>, cx: &mut TestAppContext) -> &'static st
 
 fn state(account: &Entity<Account>, cx: &mut TestAppContext) -> super::AccountState {
     account.read_with(cx, |account, _| account.get().clone())
+}
+
+fn seat_of(
+    account: &Entity<Account>,
+    network: &str,
+    cx: &mut TestAppContext,
+) -> backend::NetworkSeat {
+    account.read_with(cx, |account, _| account.seat().seats().of(network, network))
 }
 
 fn unlock(cx: &mut TestAppContext) -> (Entity<Account>, Entity<Slice<Screen>>) {
@@ -170,10 +178,11 @@ fn every_onboarding_transition(cx: &mut TestAppContext) {
             "node reached",
             fresh,
             |a, cx| {
+                let seat = a.seat().seats().of("testkit", "testkit");
                 a.take_up(
                     testkit(),
                     backend::RpcClient::new(UNREACHABLE_NODE),
-                    "testkit".into(),
+                    seat,
                     cx,
                 );
             },
@@ -465,7 +474,6 @@ fn every_onboarding_transition(cx: &mut TestAppContext) {
             layout_picked();
         }
         for &(name, build, call, then) in &table {
-            let _seat = backend::seat_serial();
             let (account, screen) = build(cx);
             account.update(cx, call);
             let then = match then {
@@ -479,7 +487,6 @@ fn every_onboarding_transition(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn the_layout_step_shows_once_before_the_desk(cx: &mut TestAppContext) {
-    let _seat = backend::seat_serial();
     let (account, screen) = awaiting(cx);
     let pick = |layout, cx: &mut TestAppContext| {
         account.update(cx, |account, cx| account.layout_chosen(layout, cx));
@@ -506,7 +513,6 @@ fn the_layout_step_shows_once_before_the_desk(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn an_empty_password_or_name_is_not_sent(cx: &mut TestAppContext) {
-    let _seat = backend::seat_serial();
     let (account, _) = unlock(cx);
     account.update(cx, |account, cx| {
         let mut state = account.get().clone();
@@ -528,7 +534,6 @@ fn an_empty_password_or_name_is_not_sent(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_lock_stays_locked_until_unlock_and_approving_needs_a_found_request(cx: &mut TestAppContext) {
-    let _seat = backend::seat_serial();
     let (account, _) = awaiting(cx);
     account.update(cx, |account, cx| account.lock(cx));
     let locked = state(&account, cx);
@@ -550,7 +555,6 @@ fn a_lock_stays_locked_until_unlock_and_approving_needs_a_found_request(cx: &mut
 
 #[gpui_kit::test]
 fn the_rail_reopens_the_step_and_a_created_account_closes_it(cx: &mut TestAppContext) {
-    let _seat = backend::seat_serial();
     layout_picked();
     let (account, screen) = desk(cx);
     account.update(cx, |account, cx| account.create_account(cx));
@@ -579,7 +583,6 @@ fn the_rail_reopens_the_step_and_a_created_account_closes_it(cx: &mut TestAppCon
 
 #[gpui_kit::test]
 fn the_approve_dialog_forgets_what_it_found_when_it_opens_or_closes(cx: &mut TestAppContext) {
-    let _seat = backend::seat_serial();
     let (account, _) = desk(cx);
     let found = || {
         let key = vec![7; 32];
@@ -621,7 +624,6 @@ impl Drop for NeverLandingCall {
 
 #[gpui_kit::test]
 fn leaving_a_step_drops_its_call_and_frees_the_next_try(cx: &mut TestAppContext) {
-    let _seat = backend::seat_serial();
     layout_picked();
     type Build = fn(&mut TestAppContext) -> (Entity<Account>, Entity<Slice<Screen>>);
     type Call = fn(&mut Account, &mut gpui_kit::Context<Account>);
@@ -690,7 +692,6 @@ fn leaving_a_step_drops_its_call_and_frees_the_next_try(cx: &mut TestAppContext)
 #[gpui_kit::test]
 fn taking_up_another_chain_resets_the_last_ones_state(cx: &mut TestAppContext) {
     layout_picked();
-    let _seat = backend::seat_serial();
     let (account, screen) = desk(cx);
     let keyring = |dir: &str, other_chain| noded_client::keyring::Keyring {
         dir: dir.into(),
@@ -701,10 +702,11 @@ fn taking_up_another_chain_resets_the_last_ones_state(cx: &mut TestAppContext) {
         account.resolved(UNREACHABLE_NODE, AB, Some((7, "ada".into())), cx);
     });
     let left = account.update(cx, |account, cx| {
+        let seat = account.seat().seats().of("testkit", "testkit");
         account.take_up(
             keyring("testkit", false),
             backend::RpcClient::new(UNREACHABLE_NODE),
-            "testkit".into(),
+            seat,
             cx,
         )
     });
@@ -719,10 +721,11 @@ fn taking_up_another_chain_resets_the_last_ones_state(cx: &mut TestAppContext) {
     assert_eq!(shown(&screen, cx), "Desk");
 
     let left = account.update(cx, |account, cx| {
+        let seat = account.seat().seats().of("testkit+200", "testkit");
         account.take_up(
             keyring("testkit+200", true),
             backend::RpcClient::new(UNREACHABLE_NODE),
-            "testkit".into(),
+            seat,
             cx,
         )
     });
@@ -780,7 +783,6 @@ fn desktop(cx: &mut TestAppContext) -> (Entities, WindowKey) {
 
 #[gpui_kit::test]
 fn a_locked_toast_still_shows(cx: &mut TestAppContext) {
-    let _seat = backend::seat_serial();
     let (entities, _) = desktop(cx);
     entities
         .account
@@ -793,7 +795,6 @@ fn a_locked_toast_still_shows(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_new_account_opens_on_help(cx: &mut TestAppContext) {
-    let _seat = backend::seat_serial();
     let (entities, key) = desktop(cx);
     let account = &entities.account;
     let signing_in = |entities: &Entities, cx: &mut TestAppContext| {
@@ -864,10 +865,10 @@ fn a_new_account_opens_on_help(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn sign_in_opens_the_key_again_while_an_earlier_open_never_answers(cx: &mut TestAppContext) {
-    let _seat = backend::seat_serial();
     cx.executor().allow_parking();
     let (account, screen) = fresh(cx);
-    let _hung = backend::open_key(backend::rpc_client(""), "testkit", "hung-testkit", false);
+    let seat = seat_of(&account, "testkit", cx);
+    let _hung = seat.open_key(backend::rpc_client(""), "hung-testkit", false);
     account.update(cx, |account, cx| {
         account.seed_network(UNREACHABLE_NODE, "testkit", "hung-testkit");
         account.seat_moved(cx);
@@ -883,7 +884,6 @@ fn sign_in_opens_the_key_again_while_an_earlier_open_never_answers(cx: &mut Test
 
 #[gpui_kit::test]
 fn the_account_place_asked_with_no_key_seated_is_the_key_step(cx: &mut TestAppContext) {
-    let _seat = backend::seat_serial();
     let (entities, _) = desktop(cx);
     entities
         .screen
@@ -896,7 +896,6 @@ fn the_account_place_asked_with_no_key_seated_is_the_key_step(cx: &mut TestAppCo
 
 #[gpui_kit::test]
 fn unlocked_notes_the_public_half(cx: &mut TestAppContext) {
-    let _seat = backend::seat_serial();
     let (account, _) = fresh(cx);
     account.update(cx, |account, cx| opened(account, 0xcd, cx));
     assert_eq!(backend::device_key_of(""), None);
@@ -909,17 +908,20 @@ fn unlocked_notes_the_public_half(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn a_guest_lands_on_the_desk_signing_with_its_home_key(cx: &mut TestAppContext) {
-    let _seat = backend::seat_serial();
     layout_picked();
     let (account, screen) = unlock(cx);
+    let (home, here) = (
+        seat_of(&account, "home", cx),
+        seat_of(&account, "testkit", cx),
+    );
     let visit = ducktape_host::session::Visit {
         link: 1,
         account: 20,
         label: "ada@home".into(),
         signer: CD.into(),
-        home_network: "home".into(),
+        home_seat: home.clone(),
     };
-    backend::answer_open("home", Ok(Some(key(0xcd))));
+    home.answer_open(Ok(Some(key(0xcd))));
     account.update(cx, |account, cx| {
         account.host_as_guest(visit, cx);
         account.leave_network(cx);
@@ -934,7 +936,7 @@ fn a_guest_lands_on_the_desk_signing_with_its_home_key(cx: &mut TestAppContext) 
     assert!(guest.signer_key().is_empty(), "a guest seated a key here");
     assert_eq!(signer(cx), CD);
     assert_eq!(
-        backend::key_seat("testkit"),
+        here.key_seat(),
         backend::KeySeat::Closed,
         "a guest opened a key of its own"
     );
@@ -955,7 +957,7 @@ fn a_guest_lands_on_the_desk_signing_with_its_home_key(cx: &mut TestAppContext) 
         "a guest's sign-in showed the key step"
     );
     assert_eq!(
-        backend::key_seat("testkit"),
+        here.key_seat(),
         backend::KeySeat::Closed,
         "a guest's unlock opened a key here"
     );
@@ -964,7 +966,7 @@ fn a_guest_lands_on_the_desk_signing_with_its_home_key(cx: &mut TestAppContext) 
         "",
         "a guest signed with a home key the lock put away"
     );
-    backend::answer_open("home", Ok(Some(key(0xcd))));
+    home.answer_open(Ok(Some(key(0xcd))));
     assert_eq!(
         signer(cx),
         "",

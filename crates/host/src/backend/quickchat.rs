@@ -1,7 +1,7 @@
 //! Asking an agent from Spotlight: quickchat's Ask opens a quickchat with the person's first
 //! message in one op, and what became of it as the node answered.
 
-use super::{RpcClient, query_signer, refused, seated_signer, signed_query};
+use super::{NetworkSeat, RpcClient, refused, signed_query};
 use noded_client::landing::{Landed, Landing, land};
 use noded_client::wire::Layer;
 
@@ -55,8 +55,9 @@ pub fn quickchat_of(root_key: &str) -> Option<u64> {
     }
 }
 
-pub async fn ask(client: &RpcClient, network: &str, op: quickchat::Op) -> Asked {
-    let signer = match seated_signer(network) {
+pub async fn ask(client: &RpcClient, seat: &NetworkSeat, op: quickchat::Op) -> Asked {
+    let network = seat.network();
+    let signer = match seat.seated_signer() {
         Ok(signer) => signer,
         Err(refusal) => return Asked::Refused(refusal.message),
     };
@@ -82,17 +83,17 @@ pub async fn ask(client: &RpcClient, network: &str, op: quickchat::Op) -> Asked 
         (abi::Outcome::Rejected(refusal), quickchat::Op::Ask { message_id, .. })
             if already_posted(&refusal.reason) =>
         {
-            posted(client, network, &message_id, refusal.sentence).await
+            posted(client, seat, &message_id, refusal.sentence).await
         }
         (abi::Outcome::Rejected(refusal), _) => Asked::Refused(refusal.sentence),
     }
 }
 
-async fn posted(client: &RpcClient, network: &str, message_id: &str, said: String) -> Asked {
+async fn posted(client: &RpcClient, seat: &NetworkSeat, message_id: &str, said: String) -> Asked {
     let asked = conversations::Query::MessageById {
         message_id: message_id.to_owned(),
     };
-    let signer = query_signer(network);
+    let (network, signer) = (seat.network(), seat.query_signer());
     let answer = signed_query(
         client,
         Layer::Preconfirmed,

@@ -82,14 +82,12 @@ fn request(
 const NETWORK: &str = "gateway-test";
 
 fn bound_network() -> impl Sized {
-    let held = crate::backend::seat_serial();
     crate::backend::note_endpoint(crate::backend::RecentEndpoint {
         url: "http://127.0.0.1:9".into(),
         network: NETWORK.into(),
         founded: 1,
         ..Default::default()
     });
-    held
 }
 
 fn granted(gateway: &Gateway, level: &str, app: bool) -> String {

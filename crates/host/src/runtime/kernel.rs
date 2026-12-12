@@ -733,20 +733,22 @@ fn key_sign(view: &mut View, id: u64, payload: &[u8]) {
             "`key.sign` needs a press or key",
         );
     }
-    let network = view.connection.network.clone();
-    if !backend::seated(&network) {
+    let Some(seat) = (view.connection.seat.clone()).filter(backend::NetworkSeat::seated) else {
         return view.refuse(
             id,
             refusal::SESSION_LOCKED,
             "this device's key is locked; unlock it first",
         );
-    }
+    };
     let statement =
         ::program::view_sign::statement(view.program, &signing.purpose, &signing.message);
     node::spawn_reply(view, id, async move {
-        let key = backend::seated_key(&network).await?;
+        let key = seat.seated_key().await?;
         let namespace = ::program::view_sign::VIEW_SIGN.as_bytes();
-        let proof = backend::seated_sign(&key, namespace, &statement).await?;
+        let proof = seat
+            .seats()
+            .seated_sign(&key, namespace, &statement)
+            .await?;
         Ok(methods::KeySign::encode_reply(&proof))
     });
 }

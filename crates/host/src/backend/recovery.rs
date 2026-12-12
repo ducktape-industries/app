@@ -9,7 +9,7 @@ use noded_client::Signer;
 use noded_client::identity::{account_by_number, admission, ask};
 
 use super::identity::{landed, submit_seated};
-use super::{RpcClient, query_signer, seated_key, seated_scheme, seated_sign};
+use super::{NetworkSeat, RpcClient};
 
 const LABEL: &str = "Recovery key";
 
@@ -46,14 +46,14 @@ fn words_of_phrase(phrase: &str) -> Result<Words, String> {
 
 async fn account_of(
     client: &RpcClient,
-    network: &str,
+    seat: &NetworkSeat,
     key: Vec<u8>,
 ) -> Result<Option<u64>, String> {
     match ask(
         client,
-        network,
+        seat.network(),
         Query::OfKey { key },
-        &*query_signer(network),
+        &*seat.query_signer(),
     )
     .await?
     {
@@ -69,18 +69,17 @@ pub fn holds_classical_words(keys: &[Key]) -> bool {
 
 pub async fn classical_words_held(
     client: &RpcClient,
-    network: &str,
+    seat: &NetworkSeat,
     account: u64,
 ) -> Result<bool, String> {
-    let held = account_by_number(client, network, account, &*query_signer(network)).await?;
+    let signer = seat.query_signer();
+    let held = account_by_number(client, seat.network(), account, &*signer).await?;
     Ok(holds_classical_words(held.keys()))
 }
 
-async fn device_account(client: &RpcClient, network: &str) -> Result<(Vec<u8>, u64), String> {
-    let device = seated_key(network)
-        .await
-        .map_err(|refusal| refusal.message)?;
-    let account = account_of(client, network, device.clone())
+async fn device_account(client: &RpcClient, seat: &NetworkSeat) -> Result<(Vec<u8>, u64), String> {
+    let device = seat.seated_key().await.map_err(|refusal| refusal.message)?;
+    let account = account_of(client, seat, device.clone())
         .await?
         .ok_or("This device's key holds no account yet.")?;
     Ok((device, account))
@@ -88,60 +87,61 @@ async fn device_account(client: &RpcClient, network: &str) -> Result<(Vec<u8>, u
 
 pub async fn add_recovery_key(
     client: &RpcClient,
-    network: &str,
+    seat: &NetworkSeat,
     phrase: &str,
 ) -> Result<(), String> {
     let words = words_of_phrase(phrase)?;
-    let (device, account) = device_account(client, network).await?;
+    let (device, account) = device_account(client, seat).await?;
     let device_moved =
-        seated_scheme(network).map_err(|refusal| refusal.message)? == abi::Scheme::MlDsa65;
+        seat.seated_scheme().map_err(|refusal| refusal.message)? == abi::Scheme::MlDsa65;
     let recovery: &dyn Signer = match device_moved {
         true => &words.moved,
         false => &words.classical,
     };
-    add_words(client, network, device, account, recovery).await
+    add_words(client, seat, device, account, recovery).await
 }
 
 pub async fn move_recovery_key(
     client: &RpcClient,
-    network: &str,
+    seat: &NetworkSeat,
     phrase: &str,
 ) -> Result<(), String> {
     let words = words_of_phrase(phrase)?;
-    let (device, account) = device_account(client, network).await?;
+    let (device, account) = device_account(client, seat).await?;
     let classical = Signer::public_key(&words.classical);
-    if account_of(client, network, classical.clone()).await? != Some(account) {
+    if account_of(client, seat, classical.clone()).await? != Some(account) {
         return Err("Those aren't the words of this account's recovery key.".into());
     }
-    if account_of(client, network, Signer::public_key(&words.moved)).await? != Some(account) {
-        add_words(client, network, device, account, &words.moved).await?;
+    if account_of(client, seat, Signer::public_key(&words.moved)).await? != Some(account) {
+        add_words(client, seat, device, account, &words.moved).await?;
     }
     let remove = Op::RemoveKey {
         account,
         key: classical,
     };
-    landed(client, network, &words.classical, &remove)
+    landed(client, seat.network(), &words.classical, &remove)
         .await
         .map(drop)
 }
 
 async fn add_words(
     client: &RpcClient,
-    network: &str,
+    seat: &NetworkSeat,
     device: Vec<u8>,
     account: u64,
     recovery: &dyn Signer,
 ) -> Result<(), String> {
     let admitted = admission(
         client,
-        network,
+        seat.network(),
         recovery.scheme(),
         recovery.public_key(),
         account,
-        &*query_signer(network),
+        &*seat.query_signer(),
     )
     .await?;
-    let proof = seated_sign(&device, CONSENT_NAMESPACE, &admitted.preimage())
+    let proof = (seat.seats())
+        .seated_sign(&device, CONSENT_NAMESPACE, &admitted.preimage())
         .await
         .map_err(|refusal| refusal.message)?;
     let add = Op::AddKey {
@@ -154,18 +154,20 @@ async fn add_words(
             proof,
         },
     };
-    landed(client, network, recovery, &add).await.map(drop)
+    landed(client, seat.network(), recovery, &add)
+        .await
+        .map(drop)
 }
 
 pub async fn join_with_recovery_key(
     client: &RpcClient,
-    network: &str,
+    seat: &NetworkSeat,
     phrase: &str,
 ) -> Result<(), String> {
     let words = words_of_phrase(phrase)?;
-    let moved_account = account_of(client, network, Signer::public_key(&words.moved)).await?;
-    let classical_account =
-        account_of(client, network, Signer::public_key(&words.classical)).await?;
+    let network = seat.network();
+    let moved_account = account_of(client, seat, Signer::public_key(&words.moved)).await?;
+    let classical_account = account_of(client, seat, Signer::public_key(&words.classical)).await?;
     let (recovery, account): (&dyn Signer, u64) = match (moved_account, classical_account) {
         (Some(account), _) => (&words.moved, account),
         (None, Some(account)) => (&words.classical, account),
@@ -175,17 +177,15 @@ pub async fn join_with_recovery_key(
             ));
         }
     };
-    let device = seated_key(network)
-        .await
-        .map_err(|refusal| refusal.message)?;
-    let scheme = seated_scheme(network).map_err(|refusal| refusal.message)?;
+    let device = seat.seated_key().await.map_err(|refusal| refusal.message)?;
+    let scheme = seat.seated_scheme().map_err(|refusal| refusal.message)?;
     let admitted = admission(
         client,
         network,
         scheme,
         device,
         account,
-        &*query_signer(network),
+        &*seat.query_signer(),
     )
     .await?;
     let proof = recovery
@@ -202,7 +202,7 @@ pub async fn join_with_recovery_key(
             proof,
         },
     };
-    submit_seated(client, network, &add).await.map(drop)
+    submit_seated(client, seat, &add).await.map(drop)
 }
 
 #[cfg(test)]

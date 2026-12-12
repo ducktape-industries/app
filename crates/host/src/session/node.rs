@@ -117,6 +117,12 @@ pub enum SessionEvent {
     OtherChain { origin: String, chain: String },
 }
 
+pub struct Identified {
+    pub origin: String,
+    pub source: StatusSource,
+    pub status: backend::NodeStatus,
+}
+
 /// Where a status comes from: the node's `/v1/status`, or a test's answer.
 /// A `Decode` error is a node that answered in a shape this app does not
 /// read (its sentence names the contract the node speaks), not a node away.
@@ -141,6 +147,7 @@ pub struct Reach {
 pub struct Nodes {
     pub known: Entity<Known>,
     pub reach: Reach,
+    pub keys: backend::KeySeats,
 }
 
 impl Reach {
@@ -163,6 +170,7 @@ pub struct Session {
     roster: Roster,
     source: Option<StatusSource>,
     reach: Reach,
+    keys: backend::KeySeats,
     connect: Option<Task<()>>,
     follow: Option<Task<()>>,
     asking: Option<Task<()>>,
@@ -178,6 +186,7 @@ pub struct Session {
 }
 
 impl EventEmitter<SessionEvent> for Session {}
+impl EventEmitter<Identified> for Session {}
 
 fn timed() -> Option<crate::perf::Timer> {
     crate::perf::time(crate::perf::Key::Shell, "reducer.connect")
@@ -193,7 +202,7 @@ impl Session {
         nodes: Nodes,
         cx: &gpui_kit::App,
     ) -> Self {
-        let Nodes { known, reach } = nodes;
+        let Nodes { known, reach, keys } = nodes;
         Self {
             state: SessionState::booted(known.read(cx).get()),
             known,
@@ -204,6 +213,7 @@ impl Session {
             roster,
             source: None,
             reach,
+            keys,
             connect: None,
             follow: None,
             asking: None,
@@ -247,12 +257,11 @@ impl Session {
     fn hand_runtime(
         &mut self,
         client: &backend::RpcClient,
-        network: &str,
-        chain: &str,
+        seat: &backend::NetworkSeat,
         cx: &mut Context<Self>,
     ) {
         if self.hands_runtime {
-            if let Err(other) = self.network.connected(client, network, chain) {
+            if let Err(other) = self.network.connected(client, seat) {
                 let origin = client.endpoint().to_owned();
                 let chain = other.reached;
                 cx.emit(SessionEvent::OtherChain { origin, chain });
@@ -456,9 +465,9 @@ impl Session {
             },
             cx,
         );
-        let client = backend::rpc_client(origin);
-        let network = self.state.network.clone();
-        self.hand_runtime(&client, &network, &chain, cx);
+        let seat = self.keys.of(&chain, &self.state.network);
+        let client = seat.client(origin);
+        self.hand_runtime(&client, &seat, cx);
     }
 
     fn prepare_verification(&mut self, chain: &str, origin: &str, cx: &mut Context<Self>) -> bool {
@@ -565,21 +574,7 @@ impl Session {
         if let Some(elapsed) = crate::perf::startup_elapsed() {
             tracing::info!(target: "ducktape::perf", since_start_ms = elapsed.as_secs_f64() * 1000.0, "join_start");
         }
-        self.attempt_choice = self
-            .join_choice
-            .as_ref()
-            .filter(|(node, _)| node == &origin)
-            .map(|(_, verified)| *verified);
-        self.edit(
-            |state| {
-                state.endpoint = origin.clone();
-                state.endpoint_error.clear();
-                state.error.clear();
-                state.connecting = true;
-                state.reaching = origin.clone();
-            },
-            cx,
-        );
+        self.aim(&origin, cx);
         let saved = (self.known.read(cx).get().recent_endpoints.iter())
             .find(|entry| entry.url == origin)
             .cloned();
@@ -595,6 +590,71 @@ impl Session {
         self.connect = Some(spawn_on_runtime(cx, work, move |this, answer, cx| {
             this.connect_answered(origin, source, answer, cx)
         }));
+    }
+
+    pub fn identify(&mut self, origin: String, source: StatusSource, cx: &mut Context<Self>) {
+        self.aim(&origin, cx);
+        let work = source();
+        self.connect = Some(spawn_on_runtime(cx, work, move |this, answer, cx| {
+            this.identified(origin, source, answer, cx)
+        }));
+    }
+
+    fn identified(
+        &mut self,
+        origin: String,
+        source: StatusSource,
+        answer: Result<backend::NodeStatus, noded_client::Error>,
+        cx: &mut Context<Self>,
+    ) {
+        self.connect = None;
+        self.edit(
+            |state| {
+                state.connecting = false;
+                state.reaching.clear();
+                if state.connected {
+                    state.endpoint = state.connected_rpc.clone();
+                }
+            },
+            cx,
+        );
+        match answer {
+            Ok(status) => cx.emit(Identified {
+                origin,
+                source,
+                status,
+            }),
+            Err(error) => self.connect_failed(origin, error.to_string(), cx),
+        }
+    }
+
+    pub fn connect_answered_by(
+        &mut self,
+        origin: String,
+        source: StatusSource,
+        status: backend::NodeStatus,
+        cx: &mut Context<Self>,
+    ) {
+        self.aim(&origin, cx);
+        self.connect_answered(origin, source, Ok(status), cx);
+    }
+
+    fn aim(&mut self, origin: &str, cx: &mut Context<Self>) {
+        self.attempt_choice = self
+            .join_choice
+            .as_ref()
+            .filter(|(node, _)| node == origin)
+            .map(|(_, verified)| *verified);
+        self.edit(
+            |state| {
+                state.endpoint = origin.to_owned();
+                state.endpoint_error.clear();
+                state.error.clear();
+                state.connecting = true;
+                state.reaching = origin.to_owned();
+            },
+            cx,
+        );
     }
 
     fn presume(&mut self, origin: &str, saved: backend::RecentEndpoint, cx: &mut Context<Self>) {
@@ -613,12 +673,14 @@ impl Session {
         let other_chain = keyring.other_chain;
         let chain = crate::runtime::chain_named(&saved.network, &genesis);
         let network = saved.network.clone();
-        let client = backend::rpc_client(origin.to_owned());
+        let seat = self.keys.of(&chain, &network);
+        let client = seat.client(origin.to_owned());
         if !self.prepare_verification(&chain, client.endpoint(), cx) {
             return;
         }
+        let taken = seat.clone();
         self.account.update(cx, |account, cx| {
-            account.take_up(keyring, client.clone(), network.clone(), cx)
+            account.take_up(keyring, client.clone(), taken, cx)
         });
         self.edit(
             |state| {
@@ -632,7 +694,7 @@ impl Session {
             },
             cx,
         );
-        self.hand_runtime(&client, &network, &chain, cx);
+        self.hand_runtime(&client, &seat, cx);
         cx.emit(SessionEvent::Connected);
         self.account.update(cx, |account, cx| {
             account.open_device_key(cx);
@@ -738,7 +800,8 @@ impl Session {
             return;
         }
         let network = status.network.clone();
-        let client = backend::rpc_client(origin.clone());
+        let seat = self.keys.of(&chain, &network);
+        let client = seat.client(origin.clone());
         if !self.prepare_verification(&chain, client.endpoint(), cx) {
             return;
         }
@@ -749,8 +812,9 @@ impl Session {
                 && known.genesis == Some(status.genesis)
                 && known.signed_in
         });
+        let taken = seat.clone();
         let left = self.account.update(cx, |account, cx| {
-            account.take_up(keyring, client.clone(), network.clone(), cx)
+            account.take_up(keyring, client.clone(), taken, cx)
         });
         let reached = backend::RecentEndpoint {
             url: origin.clone(),
@@ -776,7 +840,7 @@ impl Session {
         if left {
             self.left_network(cx);
         }
-        self.hand_runtime(&client, &network, &chain, cx);
+        self.hand_runtime(&client, &seat, cx);
         cx.emit(SessionEvent::Connected);
         let lands_on_its_desk = signed_in && left;
         self.account.update(cx, |account, cx| {
@@ -1038,8 +1102,7 @@ impl Session {
             }
             Foreground if resumes => {
                 self.start_follow(true, cx);
-                if let Some(roles) = self.armed.clone() {
-                    let client = backend::rpc_client(self.state.connected_rpc.clone());
+                if let (Some(roles), Some(client)) = (self.armed.clone(), self.client.clone()) {
                     client.heard_roles(&roles);
                     self.hear_writes(&client, &roles, cx);
                 }

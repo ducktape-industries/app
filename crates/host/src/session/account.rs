@@ -113,7 +113,7 @@ pub struct Visit {
     pub account: u64,
     pub label: String,
     pub signer: String,
-    pub home_network: String,
+    pub home_seat: backend::NetworkSeat,
 }
 
 /// What other entities do for the account: `Toast` shows the notice,
@@ -135,11 +135,12 @@ pub struct Account {
     known: Entity<Known>,
     phrase: Option<Secret>,
     client: backend::RpcClient,
-    network: String,
+    keys: backend::KeySeats,
+    seat: backend::NetworkSeat,
     keyring: String,
     approve_code: String,
     approve_found: Option<noded_client::join::Request>,
-    seat: Option<Task<()>>,
+    seat_moves: Option<Task<()>>,
     call: Option<Task<()>>,
     link: Option<Task<()>>,
     passkey: Option<Task<()>>,
@@ -162,6 +163,7 @@ impl Account {
         screen: Entity<Slice<Screen>>,
         prefs: Entity<Slice<Prefs>>,
         known: Entity<Known>,
+        keys: backend::KeySeats,
     ) -> Self {
         Self {
             state: AccountState::default(),
@@ -170,11 +172,12 @@ impl Account {
             known,
             phrase: None,
             client: backend::rpc_client(""),
-            network: String::new(),
+            seat: keys.of("", ""),
+            keys,
             keyring: String::new(),
             approve_code: String::new(),
             approve_found: None,
-            seat: None,
+            seat_moves: None,
             call: None,
             link: None,
             passkey: None,
@@ -198,7 +201,12 @@ impl Account {
     }
 
     pub fn network(&self) -> &str {
-        &self.network
+        self.seat.network()
+    }
+
+    /// The seat of the network in hand: its key, under its chain.
+    pub fn seat(&self) -> &backend::NetworkSeat {
+        &self.seat
     }
 
     pub fn keyring(&self) -> &str {
@@ -293,7 +301,7 @@ impl Account {
         &mut self,
         keyring: noded_client::keyring::Keyring,
         client: backend::RpcClient,
-        network: String,
+        seat: backend::NetworkSeat,
         cx: &mut Context<Self>,
     ) -> bool {
         let _timed = timed();
@@ -306,10 +314,10 @@ impl Account {
         }
         self.keyring = keyring.dir;
         self.client = client;
-        self.network = network;
-        backend::hold_seat(&self.network, cx.entity_id().as_u64());
-        if self.seat.is_none() {
-            self.follow_seat(backend::seat_moves(), cx);
+        self.seat = seat;
+        self.seat.hold_seat(cx.entity_id().as_u64());
+        if self.seat_moves.is_none() {
+            self.follow_seat(self.keys.seat_moves(), cx);
         }
         self.seat_moved(cx);
         left
@@ -318,7 +326,7 @@ impl Account {
     fn follow_seat(&mut self, moves: async_channel::Receiver<()>, cx: &mut Context<Self>) {
         let next = moves.clone();
         let moved = async move { next.recv().await.is_ok() };
-        self.seat = Some(spawn_on_runtime(cx, moved, |this, open, cx| {
+        self.seat_moves = Some(spawn_on_runtime(cx, moved, |this, open, cx| {
             if open {
                 this.seat_moved(cx);
                 this.follow_seat(moves, cx);
@@ -335,7 +343,7 @@ impl Account {
             |state| state.guest_signs_with_home_key = guest_signs_with_home_key,
             cx,
         );
-        let key = backend::key_seat(&self.network);
+        let key = self.seat.key_seat();
         let seat_open = matches!(key, backend::KeySeat::Open(_));
         if !seat_open {
             self.opened_keys = None;
@@ -377,15 +385,15 @@ impl Account {
 
     pub fn leave_network(&mut self, cx: &mut Context<Self>) {
         let _timed = timed();
-        self.seat = None;
+        self.seat_moves = None;
         self.call = None;
         self.link = None;
         self.passkey = None;
         self.unanswered = false;
         self.phrase = None;
         self.client = backend::rpc_client("");
-        backend::unseat(&self.network, cx.entity_id().as_u64());
-        self.network.clear();
+        self.seat.unseat(cx.entity_id().as_u64());
+        self.seat = self.keys.of("", "");
         self.keyring.clear();
         self.approve_code.clear();
         self.approve_found = None;
@@ -423,8 +431,7 @@ impl Account {
         if self.guest.is_some() || self.keyring.is_empty() {
             return;
         }
-        let Some(work) = backend::open_key(self.client(), &self.network, &self.keyring, unlock)
-        else {
+        let Some(work) = self.seat.open_key(self.client(), &self.keyring, unlock) else {
             return;
         };
         spawn_on_runtime(cx, work, |this, keys, cx| {
@@ -486,7 +493,7 @@ impl Account {
     /// as its row was picked: `layers::Chrome`.)
     pub fn lock(&mut self, cx: &mut Context<Self>) {
         let _timed = timed();
-        backend::lock_signer();
+        self.keys.lock_signer();
         self.seat_moved(cx);
     }
 
@@ -543,7 +550,7 @@ impl Account {
     }
 
     fn home_signs(&self, visit: &Visit) -> bool {
-        backend::key_seat(&visit.home_network) == backend::KeySeat::Open(visit.signer.clone())
+        visit.home_seat.key_seat() == backend::KeySeat::Open(visit.signer.clone())
     }
 
     /// Asks the node which account the seated key belongs to; the answer
@@ -552,10 +559,15 @@ impl Account {
     /// `--live`: the key the process seated, on `network` at `client`;
     /// its account is resolved as after any sign-in.
     #[cfg(debug_assertions)]
-    pub fn live(&mut self, client: backend::RpcClient, network: String, cx: &mut Context<Self>) {
+    pub fn live(
+        &mut self,
+        client: backend::RpcClient,
+        seat: backend::NetworkSeat,
+        cx: &mut Context<Self>,
+    ) {
         self.client = client;
-        self.network = network;
-        backend::hold_seat(&self.network, cx.entity_id().as_u64());
+        self.seat = seat;
+        self.seat.hold_seat(cx.entity_id().as_u64());
         self.seat_moved(cx);
     }
 
@@ -578,7 +590,7 @@ impl Account {
         let client = self.client();
         let (node, network, signer) = (
             self.node().to_owned(),
-            self.network.clone(),
+            self.seat.clone(),
             self.state.signer_key().to_owned(),
         );
         let work = async move {
@@ -607,7 +619,7 @@ impl Account {
         let client = self.client();
         let (node, network, signer) = (
             self.node().to_owned(),
-            self.network.clone(),
+            self.seat.clone(),
             self.state.signer_key().to_owned(),
         );
         let work = async move {
@@ -694,10 +706,9 @@ impl Account {
             return;
         }
         self.key_moved_from = seated;
-        let (client, network, keyring) =
-            (self.client(), self.network.clone(), self.keyring.clone());
+        let (client, seat, keyring) = (self.client(), self.seat.clone(), self.keyring.clone());
         let work = async move {
-            backend::upgrade::move_key(&client, &network, &keyring, account, opened_keys).await
+            backend::upgrade::move_key(&client, &seat, &keyring, account, opened_keys).await
         };
         self.key_move = Some(spawn_on_runtime(
             cx,
@@ -713,10 +724,9 @@ impl Account {
 
     #[cfg(feature = "recovery")]
     fn read_recovery_words(&mut self, account: u64, cx: &mut Context<Self>) {
-        let (client, network) = (self.client(), self.network.clone());
-        let work = async move {
-            backend::recovery::classical_words_held(&client, &network, account).await
-        };
+        let (client, seat) = (self.client(), self.seat.clone());
+        let work =
+            async move { backend::recovery::classical_words_held(&client, &seat, account).await };
         spawn_on_runtime(cx, work, |this, held, cx| match held {
             Ok(held) => {
                 this.edit(|state| state.recovery_to_move = held, cx);
@@ -732,8 +742,8 @@ impl Account {
     fn read_recovery_words(&mut self, _account: u64, _cx: &mut Context<Self>) {}
 
     fn read_answering_agents(&mut self, reader: u64, cx: &mut Context<Self>) {
-        let (client, network) = (self.client(), self.network.clone());
-        let asked = network.clone();
+        let (client, asked) = (self.client(), self.seat.clone());
+        let network = asked.network().to_owned();
         let work =
             async move { backend::identity::answering_agents(&client, &asked, reader).await };
         spawn_on_runtime(cx, work, move |this, read, cx| {
@@ -882,7 +892,7 @@ impl Account {
         let Some(phrase) = self.phrase_check(answers, cx) else {
             return;
         };
-        let (client, network) = (self.client(), self.network.clone());
+        let (client, network) = (self.client(), self.seat.clone());
         let work =
             async move { backend::recovery::add_recovery_key(&client, &network, &phrase).await };
         let call = spawn_on_runtime(cx, work, |this, added, cx| {
@@ -899,7 +909,7 @@ impl Account {
         if !backend::recovery::is_a_recovery_phrase(&phrase) {
             return self.fail("Those words aren't a recovery key — check each one.", cx);
         }
-        let (client, network) = (self.client(), self.network.clone());
+        let (client, network) = (self.client(), self.seat.clone());
         let call = match self.state.recover_moves_words() {
             true => {
                 let work = async move {
@@ -958,7 +968,7 @@ impl Account {
             },
             cx,
         );
-        let (client, network) = (self.client(), self.network.clone());
+        let (client, network) = (self.client(), self.seat.clone());
         let work = async move { backend::join::join_from_device(&client, &network, &code).await };
         self.link = Some(spawn_on_runtime(cx, work, |this, joined, cx| {
             this.joined(joined, cx)
@@ -1017,7 +1027,7 @@ impl Account {
         };
         let (client, network, pubkey) = (
             self.client(),
-            self.network.clone(),
+            self.seat.clone(),
             self.state.signer_key().to_owned(),
         );
         let work = async move {
@@ -1153,7 +1163,7 @@ impl Account {
         if name.is_empty() {
             return self.fail("Type the name others will see first.", cx);
         }
-        let (client, network) = (self.client(), self.network.clone());
+        let (client, network) = (self.client(), self.seat.clone());
         self.edit(
             |state| {
                 state.busy = true;
@@ -1184,7 +1194,7 @@ impl Account {
                 }
             }
             Err(error) => {
-                let error = account_error(&self.network, error);
+                let error = account_error(self.seat.network(), error);
                 self.fail(error, cx);
             }
         }
@@ -1298,11 +1308,7 @@ impl Account {
         if self.state.busy {
             return;
         }
-        let (code, client, network) = (
-            self.approve_code.clone(),
-            self.client(),
-            self.network.clone(),
-        );
+        let (code, client, network) = (self.approve_code.clone(), self.client(), self.seat.clone());
         self.edit(|state| state.busy = true, cx);
         let work = async move {
             backend::join::approve(&client, &network, account, &code, &request).await
@@ -1354,7 +1360,7 @@ impl Account {
     #[cfg(any(test, feature = "test-support"))]
     pub fn seed_network(&mut self, node: &str, network: &str, keyring: &str) {
         self.client = backend::rpc_client(node);
-        self.network = network.into();
+        self.seat = self.keys.of(network, network);
         self.keyring = keyring.into();
     }
 }

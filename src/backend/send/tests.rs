@@ -372,7 +372,6 @@ fn a_full_name_whose_node_now_runs_another_chain_is_refused() {
 
 #[test]
 fn a_send_signs_one_frame_with_the_bound_key_and_reads_its_block() {
-    let _seat = crate::backend::seat_serial();
     let key = ed25519::PrivateKey::from_seed(41);
     crate::backend::device_key::save("test-network", "test-network", &key).unwrap();
     let output = vec![4, 2];
@@ -436,7 +435,6 @@ fn a_send_signs_one_frame_with_the_bound_key_and_reads_its_block() {
 
 #[test]
 fn a_write_the_program_refuses_is_its_refusal_once_a_block_carries_it() {
-    let _seat = crate::backend::seat_serial();
     let key = ed25519::PrivateKey::from_seed(42);
     crate::backend::device_key::save("test-network", "test-network", &key).unwrap();
     let refusal = abi::Refusal::new("unauthorized", "this key manages no such account");
@@ -515,7 +513,6 @@ fn node_running_identity(code: Vec<u8>) -> (String, mpsc::Receiver<(String, Vec<
 
 #[test]
 fn a_json_op_is_encoded_through_the_programs_own_schema_and_sent_as_its_bytes() {
-    let _seat = crate::backend::seat_serial();
     let key = ed25519::PrivateKey::from_seed(43);
     crate::backend::device_key::save("test-network", "test-network", &key).unwrap();
     let (url, requests) = node_running_identity(identity_code());
@@ -543,7 +540,6 @@ fn a_json_op_is_encoded_through_the_programs_own_schema_and_sent_as_its_bytes() 
 
 #[test]
 fn a_json_op_for_a_program_the_network_does_not_run_sends_nothing() {
-    let _seat = crate::backend::seat_serial();
     let key = ed25519::PrivateKey::from_seed(44);
     crate::backend::device_key::save("test-network", "test-network", &key).unwrap();
     let (url, requests) = node_running_identity(identity_code());

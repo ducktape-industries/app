@@ -149,6 +149,7 @@ pub(super) fn fake_node(routes: Vec<(&'static str, Mode)>) -> FakeNode {
     let node = node::Node {
         client: RpcClient::new(format!("http://{}", listener.local_addr().unwrap())),
         network: "test-network".into(),
+        seat: Some(crate::backend::test_seat("test-network")),
         on: crate::runtime::roster::On::none(),
     };
     node.client.heard_capabilities(Default::default());
@@ -472,9 +473,7 @@ fn unknown_kinds_finish_with_a_typed_refusal() {
 
 /// The roster's role bindings are the process's: a test that binds them
 /// (`acl_roles`), or whose requests read them (`invite.create`,
-/// `op.submit`), holds this for its whole run. A test that holds the seat
-/// too (`backend::seat_serial`) takes the seat first: the other order
-/// deadlocks against one that does.
+/// `op.submit`), holds this for its whole run.
 pub(in crate::runtime) fn roles_serial() -> std::sync::MutexGuard<'static, ()> {
     static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
     SERIAL
@@ -1617,7 +1616,6 @@ fn an_identity_key_op_waits_for_the_person_and_cancel_refuses_it() {
     let network = own_network();
     use super::super::consent;
     use commonware_codec::DecodeExt as _;
-    let _seat = backend::seat_serial();
     let _serial = roles_serial();
     let remove = methods::encode(&methods::Call {
         target: identity::PROGRAM.into(),
@@ -1634,8 +1632,8 @@ fn an_identity_key_op_waits_for_the_person_and_cancel_refuses_it() {
     let mut view = view();
     // the card names the program, never the manifest's own word for itself
     view.name = "Chat".into();
+    let seat = crate::backend::KeySeats::default().of("test-network#1", "test-network");
     // no press behind it: refused before anything is asked, even locked
-    backend::lock_signer();
     view.answer(request(1), &None);
     assert_eq!(
         refusal_code(&mut view).as_deref(),
@@ -1651,12 +1649,13 @@ fn an_identity_key_op_waits_for_the_person_and_cancel_refuses_it() {
     assert!(consent::front().is_none());
     // seated and connected: the ask waits, nothing reaches the node
     let key = commonware_cryptography::ed25519::PrivateKey::decode([7u8; 32].as_slice()).unwrap();
-    handle().block_on(backend::seat_key("test-network", std::sync::Arc::new(key)));
+    handle().block_on(seat.seat_key(std::sync::Arc::new(key)));
     // an approved write's outbox asks this view's own connection for heads
     let (told, heads) = std::sync::mpsc::channel();
     let node = fake_node(vec![(noded_client::wire::route::HEADS, Mode::Told(told))]);
     view.connection = {
         let mut connection = network.connection.lock().unwrap();
+        connection.seat = Some(seat.clone());
         connection.client = Some(node.node.client.clone());
         connection.network = node.node.network.clone();
         connection.chain = "test-network#1".into();
@@ -1734,7 +1733,6 @@ fn an_identity_key_op_waits_for_the_person_and_cancel_refuses_it() {
         consent::front().is_none()
     });
     assert!(gone, "the ask is withdrawn with its view");
-    backend::lock_signer();
 }
 
 /// A view whose program is bound to no role asks the person before its op
@@ -1750,14 +1748,14 @@ fn a_views_op_to_a_role_waits_for_the_targets_own_words() {
     use super::super::consent;
     use super::describe::tests::{HI, list_program};
     use commonware_codec::DecodeExt as _;
-    let _seat = backend::seat_serial();
     let _serial = roles_serial();
     let _roles = acl_roles(&network);
     list_program(&network, "acl-valset", 0xa1, false, Some(HI));
     // listed, its code carrying no describe module
     list_program(&network, "acl-programs", 0xa2, false, None);
     let key = commonware_cryptography::ed25519::PrivateKey::decode([7u8; 32].as_slice()).unwrap();
-    handle().block_on(backend::seat_key("test-network", std::sync::Arc::new(key)));
+    let seat = crate::backend::KeySeats::default().of("test-network#1", "test-network");
+    handle().block_on(seat.seat_key(std::sync::Arc::new(key)));
     let mut view = view();
     // a manifest name that reads as a role's: the card asks all the same,
     // naming the roster's program
@@ -1766,6 +1764,7 @@ fn a_views_op_to_a_role_waits_for_the_targets_own_words() {
     let node = fake_node(vec![(noded_client::wire::route::HEADS, Mode::Told(told))]);
     view.connection = {
         let mut connection = network.connection.lock().unwrap();
+        connection.seat = Some(seat.clone());
         connection.client = Some(node.node.client.clone());
         connection.network = node.node.network.clone();
         connection.chain = "test-network#1".into();
@@ -1829,7 +1828,7 @@ fn a_views_op_to_a_role_waits_for_the_targets_own_words() {
     let (ask, _) = asked();
     assert!(!consent::answer(ask, true));
     heads.recv().unwrap();
-    backend::lock_signer();
+    crate::backend::test_seats().lock_signer();
 }
 
 #[test]
@@ -2009,7 +2008,6 @@ fn notify_needs_is_refused_as_unknown_and_not_listed_as_hosted() {
 #[test]
 fn key_sign_signs_the_views_own_statement_under_view_sign_only_at_a_press_with_a_key_seated() {
     use commonware_codec::DecodeExt as _;
-    let _seat = backend::seat_serial();
     let signing = methods::Signing {
         purpose: "seal-device/v1".into(),
         message: vec![1, 2, 3],
@@ -2020,8 +2018,9 @@ fn key_sign_signs_the_views_own_statement_under_view_sign_only_at_a_press_with_a
         payload: methods::encode(&signing),
     };
     let mut view = view();
+    let seat = crate::backend::KeySeats::default().of("test-network#1", "test-network");
     view.connection.network = "test-network".into();
-    backend::lock_signer();
+    view.connection.seat = Some(seat.clone());
     view.answer(request(1), &None);
     assert_eq!(
         refusal_code(&mut view).as_deref(),
@@ -2035,7 +2034,7 @@ fn key_sign_signs_the_views_own_statement_under_view_sign_only_at_a_press_with_a
     );
     let seed = [9u8; 32];
     let key = commonware_cryptography::ed25519::PrivateKey::decode(seed.as_slice()).unwrap();
-    handle().block_on(backend::seat_key("test-network", std::sync::Arc::new(key)));
+    handle().block_on(seat.seat_key(std::sync::Arc::new(key)));
     view.answer(request(3), &None);
     assert_eq!(
         refusal_code(&mut view).as_deref(),
@@ -2061,7 +2060,6 @@ fn key_sign_signs_the_views_own_statement_under_view_sign_only_at_a_press_with_a
         ))
         .unwrap();
     assert_eq!(proof, want.to_vec());
-    backend::lock_signer();
 }
 
 #[test]

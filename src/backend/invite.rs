@@ -11,7 +11,7 @@ use view_wire::methods::refusal;
 use noded_client::hex::{hex_decode, hex_encode};
 use noded_client::wire::Layer;
 
-use super::{RpcClient, query_signer, refused, signed_query};
+use super::{RpcClient, refused, signed_query};
 
 const NODE_KEY: &str = "identity.key";
 const DAY_MS: u64 = 24 * 60 * 60 * 1000;
@@ -79,7 +79,7 @@ async fn validators(
     let reply = signed_query(
         client,
         Layer::Preconfirmed,
-        &*query_signer(network),
+        &*ducktape_host::contract::os().reader(),
         network,
         program,
         validators,

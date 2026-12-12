@@ -43,6 +43,7 @@ pub(super) struct Connection {
     pub(super) client: Option<crate::backend::RpcClient>,
     pub(super) network: String,
     pub(super) chain: String,
+    pub(super) seat: Option<crate::backend::NetworkSeat>,
     pub(super) rev: u64,
     pub(super) live: Option<Arc<dyn crate::backend::live::Session>>,
     pub(super) components: Option<Arc<crate::backend::views::Components>>,
@@ -53,7 +54,7 @@ pub(super) struct Connection {
 #[derive(Clone)]
 pub struct Guest {
     pub home: crate::backend::RpcClient,
-    pub home_network: String,
+    pub home_seat: crate::backend::NetworkSeat,
     pub to: abi::NetworkId,
     pub link: crosspond_contract::LinkId,
     pub peer: crosspond_contract::LinkId,
@@ -131,6 +132,7 @@ impl Connection {
             client: None,
             network: String::new(),
             chain: String::new(),
+            seat: None,
             rev,
             live: None,
             components: None,
@@ -169,18 +171,19 @@ impl Network {
     pub(super) fn take(
         &self,
         client: &crate::backend::RpcClient,
-        network: &str,
-        chain: &str,
+        seat: &crate::backend::NetworkSeat,
     ) -> Connection {
+        let chain = seat.chain();
         let mut connection = lock(&self.connection);
         connection.rev += 1;
         connection.client = Some(client.clone());
-        connection.network = network.to_owned();
+        connection.network = seat.network().to_owned();
         connection.chain = chain.to_owned();
+        connection.seat = Some(seat.clone());
         let guest = lock(&self.guest).clone();
         connection.live = Some(match &guest {
-            Some(guest) => crate::backend::live::carried(&guest.home, guest.to),
-            None => crate::backend::live::session(client),
+            Some(guest) => crate::backend::live::carried(&guest.home, &guest.home_seat, guest.to),
+            None => crate::backend::live::session(client, seat),
         });
         connection.components = Some(Arc::new(crate::backend::views::Components::new(
             client.clone(),
@@ -194,10 +197,16 @@ impl Network {
         *lock(&self.guest) = Some(guest);
     }
 
-    pub fn reached_client(&self) -> Option<(crate::backend::RpcClient, String)> {
+    pub fn reached_client(
+        &self,
+    ) -> Option<(crate::backend::RpcClient, crate::backend::NetworkSeat)> {
         let connection = lock(&self.connection);
-        let client = connection.client.clone()?;
-        Some((client, connection.network.clone()))
+        Some((connection.client.clone()?, connection.seat.clone()?))
+    }
+
+    /// The seat of the network it is on now: its key, under its chain.
+    pub fn seat(&self) -> Option<crate::backend::NetworkSeat> {
+        lock(&self.connection).seat.clone()
     }
 
     pub fn guest(&self) -> Option<Guest> {
@@ -216,9 +225,9 @@ impl Network {
     pub fn connected(
         self: &Arc<Self>,
         client: &crate::backend::RpcClient,
-        network: &str,
-        chain: &str,
+        seat: &crate::backend::NetworkSeat,
     ) -> Result<(), OtherChain> {
+        let chain = seat.chain();
         let bound = self.chain.get_or_init(|| chain.to_owned());
         if bound != chain {
             return Err(OtherChain {
@@ -228,7 +237,7 @@ impl Network {
         }
         super::notify::center().lock().hold(chain);
         self.stop_notifiers();
-        let snapshot = self.take(client, network, chain);
+        let snapshot = self.take(client, seat);
         spawn_roster_read(self.clone(), snapshot, || {});
         Ok(())
     }
@@ -375,17 +384,18 @@ impl Network {
 }
 
 pub async fn visit(
-    home: (crate::backend::RpcClient, String),
+    home: (crate::backend::RpcClient, crate::backend::NetworkSeat),
     to: [u8; 32],
     account: u64,
 ) -> Result<Guest, String> {
-    let (home, home_network) = home;
-    let Some((link, peer)) = open_link(&home, &home_network, to).await? else {
+    let (home, home_seat) = home;
+    let Some((link, peer)) = open_link(&home, &home_seat, to).await? else {
+        let home_network = home_seat.network();
         return Err(format!("{home_network} has no open link to that network"));
     };
     Ok(Guest {
         home,
-        home_network,
+        home_seat,
         to,
         link,
         peer,
@@ -395,10 +405,11 @@ pub async fn visit(
 
 async fn open_link(
     home: &crate::backend::RpcClient,
-    network: &str,
+    seat: &crate::backend::NetworkSeat,
     to: abi::NetworkId,
 ) -> Result<Option<(crosspond_contract::LinkId, crosspond_contract::LinkId)>, String> {
     use crosspond_contract::{Query, Reply};
+    let network = seat.network();
     let mut after = None;
     loop {
         let asked = Query::To {
@@ -406,14 +417,13 @@ async fn open_link(
             after,
             limit: None,
         };
-        let Reply::Linked { links, next } = crosspond(home, network, &asked).await? else {
+        let Reply::Linked { links, next } = crosspond(home, seat, &asked).await? else {
             return Err(format!(
                 "crosspond on {network} answered To with another reply"
             ));
         };
         for link in links {
-            let Reply::Link(Some(row)) = crosspond(home, network, &Query::Link { link }).await?
-            else {
+            let Reply::Link(Some(row)) = crosspond(home, seat, &Query::Link { link }).await? else {
                 continue;
             };
             if let Some(peer) = confirmed_peer(&row) {
@@ -433,10 +443,10 @@ fn confirmed_peer(link: &crosspond_contract::Link) -> Option<crosspond_contract:
 
 async fn crosspond(
     home: &crate::backend::RpcClient,
-    network: &str,
+    seat: &crate::backend::NetworkSeat,
     query: &crosspond_contract::Query,
 ) -> Result<crosspond_contract::Reply, String> {
-    let signer = crate::backend::query_signer(network);
+    let (network, signer) = (seat.network(), seat.query_signer());
     let answer = home
         .role_query(
             noded_client::wire::Layer::Preconfirmed,
@@ -454,6 +464,14 @@ async fn crosspond(
 }
 
 impl Connection {
+    /// What signs its queries: its network's seated key, else the device's reader.
+    pub(super) fn signer(&self) -> Arc<dyn noded_client::Signer> {
+        match &self.seat {
+            Some(seat) => seat.query_signer(),
+            None => crate::contract::os().reader(),
+        }
+    }
+
     pub(super) fn stale(&self) -> bool {
         let current = |network: Arc<Network>| lock(&network.connection).rev == self.rev;
         !self.on.get().is_some_and(current)
@@ -482,16 +500,16 @@ pub(super) fn networks() -> Vec<Arc<Network>> {
 /// A network the app has open and reaches: its node, its name, and its linked-network user.
 pub struct OpenNetwork {
     pub client: crate::backend::RpcClient,
-    pub network: String,
+    pub seat: crate::backend::NetworkSeat,
     pub guest: Option<Guest>,
 }
 
 pub fn open_network(network: &str) -> Option<OpenNetwork> {
     networks().into_iter().find_map(|held| {
-        let (client, name) = held.reached_client()?;
-        (name == network).then(|| OpenNetwork {
+        let (client, seat) = held.reached_client()?;
+        (seat.network() == network).then(|| OpenNetwork {
             client,
-            network: name,
+            seat,
             guest: held.guest(),
         })
     })
@@ -995,12 +1013,8 @@ pub(super) async fn read_roster(
 ) -> Option<Vec<crate::backend::views::Program>> {
     let client = asked_of.client.as_ref()?;
     let read = crate::perf::time(crate::perf::Key::Shell, "roster");
-    let listed = crate::backend::views::listed(
-        client,
-        &asked_of.network,
-        &*crate::backend::query_signer(&asked_of.network),
-    )
-    .await;
+    let listed =
+        crate::backend::views::listed(client, &asked_of.network, &*asked_of.signer()).await;
     drop(read);
     let (height, programs) = match listed {
         Ok(listed) => listed,
@@ -1017,10 +1031,7 @@ pub(super) async fn read_roster(
     };
     if let Some(components) = &asked_of.components {
         let refreshed = components
-            .refresh(
-                &asked_of.network,
-                &*crate::backend::query_signer(&asked_of.network),
-            )
+            .refresh(&asked_of.network, &*asked_of.signer())
             .await;
         if let Err(error) = refreshed {
             tracing::warn!(target: "ducktape::app", %error, "the node's component index was not read");
@@ -1028,12 +1039,8 @@ pub(super) async fn read_roster(
             return None;
         }
     }
-    let scheduled = crate::backend::views::next_scheduled(
-        client,
-        &asked_of.network,
-        &*crate::backend::query_signer(&asked_of.network),
-    )
-    .await;
+    let scheduled =
+        crate::backend::views::next_scheduled(client, &asked_of.network, &*asked_of.signer()).await;
     let due = match scheduled {
         Ok(Some(height)) => Due::At(height),
         Ok(None) => Due::Never,
@@ -1049,12 +1056,8 @@ pub(super) async fn read_roster(
     };
     let roles_due = roster.bound().asked_of != Some(asked_of.rev) || *roster.lock() != programs;
     let roles = if roles_due {
-        let roles = crate::backend::views::roles(
-            client,
-            &asked_of.network,
-            &*crate::backend::query_signer(&asked_of.network),
-        )
-        .await;
+        let roles =
+            crate::backend::views::roles(client, &asked_of.network, &*asked_of.signer()).await;
         match roles {
             Ok(roles) => Some(roles),
             Err(error) => {
@@ -1076,7 +1079,7 @@ pub(super) async fn read_roster(
             let read = crate::backend::views::renames(
                 client,
                 &asked_of.network,
-                &*crate::backend::query_signer(&asked_of.network),
+                &*asked_of.signer(),
                 height,
             )
             .await;
@@ -1814,8 +1817,8 @@ mod network_tests {
     async fn leaving_one_network_stales_only_its_own_work() {
         let (a, b) = (Network::new(), Network::new());
         let client = crate::backend::rpc_client("http://127.0.0.1:9");
-        let on_a = a.take(&client, "a", "a#1");
-        let on_b = b.take(&client, "b", "b#1");
+        let on_a = a.take(&client, &crate::backend::KeySeats::default().of("a#1", "a"));
+        let on_b = b.take(&client, &crate::backend::KeySeats::default().of("b#1", "b"));
         assert!(!on_a.stale() && !on_b.stale());
         a.disconnected();
         assert!(on_a.stale(), "a's own work is refused once it left");

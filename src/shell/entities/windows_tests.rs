@@ -596,7 +596,6 @@ fn a_repeated_link_notice_does_not_restart_the_toast(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn spotlight_and_links_both_land_in_the_desk_and_leaving_clears_it(cx: &mut TestAppContext) {
     // leaving locks the signer: the seat is one for the process
-    let _seat = crate::backend::seat_serial();
     let (app, key) = console(cx);
     listed(&app, &["pane-link"], cx);
     app.rail
@@ -1570,12 +1569,11 @@ fn headless_puts_each_program_in_a_window_of_its_own_and_closes_the_empty_consol
 
 #[gpui_kit::test]
 fn headless_brings_up_the_key_step_in_a_console_once_the_seat_locks(cx: &mut TestAppContext) {
-    let _seat = crate::backend::seat_serial();
     let (app, _) = console(cx);
     app.account.update(cx, |account, cx| {
         let key: std::sync::Arc<dyn noded_client::Signer> =
             std::sync::Arc::new(ducktape_host::contract::testing::FakeKey([0xab; 32]));
-        crate::backend::answer_open(account.network(), Ok(Some(key)));
+        account.seat().answer_open(Ok(Some(key)));
         account.seat_moved(cx)
     });
     app.screen
@@ -2191,12 +2189,11 @@ fn headless_opens_each_dialog_in_a_window_of_its_own_and_never_the_console(
     cx: &mut TestAppContext,
 ) {
     use super::{Popover, SettingsPage};
-    let _seat = crate::backend::seat_serial();
     let (app, _) = console(cx);
     app.account.update(cx, |account, cx| {
         let key: std::sync::Arc<dyn noded_client::Signer> =
             std::sync::Arc::new(ducktape_host::contract::testing::FakeKey([0xab; 32]));
-        crate::backend::answer_open(account.network(), Ok(Some(key)));
+        account.seat().answer_open(Ok(Some(key)));
         account.seat_moved(cx)
     });
     app.screen

@@ -9,7 +9,7 @@
 
 use noded_client::join::{self, Request};
 
-use super::{RpcClient, auth_page, seated_signer};
+use super::{NetworkSeat, RpcClient, auth_page};
 
 /// How long the relay holds a request, and so how long a code is waited
 /// on: five minutes (the auth page says so).
@@ -18,8 +18,13 @@ pub const JOIN_WAIT: std::time::Duration = std::time::Duration::from_secs(300);
 /// Puts this device's (seated) key up under `code`, waits for a device on
 /// the account to consent, and joins with that consent; a code nobody
 /// approved in [`JOIN_WAIT`] has run out.
-pub async fn join_from_device(client: &RpcClient, network: &str, code: &str) -> Result<(), String> {
-    let key = seated_signer(network).map_err(|refusal| refusal.message)?;
+pub async fn join_from_device(
+    client: &RpcClient,
+    seat: &NetworkSeat,
+    code: &str,
+) -> Result<(), String> {
+    let network = seat.network();
+    let key = seat.seated_signer().map_err(|refusal| refusal.message)?;
     let label = crate::contract::os().facts().device_label;
     let relay = auth_page();
     let joining = join::join_from_device(client, &relay, network, code, &key, label);
@@ -36,11 +41,12 @@ pub async fn find_request(client: &RpcClient, code: &str) -> Result<Request, Str
 /// This device (seated, on `account`) consents to `request`'s key joining.
 pub async fn approve(
     client: &RpcClient,
-    network: &str,
+    seat: &NetworkSeat,
     account: u64,
     code: &str,
     request: &Request,
 ) -> Result<(), String> {
-    let key = seated_signer(network).map_err(|refusal| refusal.message)?;
+    let key = seat.seated_signer().map_err(|refusal| refusal.message)?;
+    let network = seat.network();
     join::approve(client, &auth_page(), network, account, code, request, &key).await
 }

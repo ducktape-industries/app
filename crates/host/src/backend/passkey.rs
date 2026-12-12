@@ -21,7 +21,7 @@ use super::RpcClient;
 #[cfg(feature = "passkey")]
 use super::identity::{create_seated, submit_seated};
 #[cfg(feature = "passkey")]
-use super::{anchor, query_signer, seated_key, seated_scheme, seated_sign};
+use super::{NetworkSeat, anchor};
 
 const NO_PASSKEYS: &str = "This device can't use passkeys.";
 
@@ -219,32 +219,35 @@ async fn asserted(challenge: [u8; 32], step: &'static str) -> Result<Assertion, 
 }
 
 #[cfg(not(feature = "passkey"))]
-pub async fn create_account(_: &RpcClient, _: &str, _: &str) -> Result<(), String> {
+pub async fn create_account(_: &RpcClient, _: &super::NetworkSeat, _: &str) -> Result<(), String> {
     Err(NO_PASSKEYS.into())
 }
 
 #[cfg(not(feature = "passkey"))]
-pub async fn sign_in(_: &RpcClient, _: &str) -> Result<(), String> {
+pub async fn sign_in(_: &RpcClient, _: &super::NetworkSeat) -> Result<(), String> {
     Err(NO_PASSKEYS.into())
 }
 
 #[cfg(feature = "passkey")]
-pub async fn create_account(client: &RpcClient, network: &str, name: &str) -> Result<(), String> {
-    let device = seated_key(network)
-        .await
-        .map_err(|refusal| refusal.message)?;
+pub async fn create_account(
+    client: &RpcClient,
+    seat: &NetworkSeat,
+    name: &str,
+) -> Result<(), String> {
+    let network = seat.network();
+    let device = seat.seated_key().await.map_err(|refusal| refusal.message)?;
     let number = match ask(
         client,
         network,
         Query::OfKey {
             key: device.clone(),
         },
-        &*query_signer(network),
+        &*seat.query_signer(),
     )
     .await?
     {
         Reply::Number(Some(number)) => number,
-        _ => create_seated(client, network, name).await?,
+        _ => create_seated(client, seat, name).await?,
     };
     let passkey = created(Touch::Create {
         user: user_handle(network, number),
@@ -257,10 +260,11 @@ pub async fn create_account(client: &RpcClient, network: &str, name: &str) -> Re
         abi::Scheme::Secp256r1,
         passkey.clone(),
         number,
-        &*query_signer(network),
+        &*seat.query_signer(),
     )
     .await?;
-    let proof = seated_sign(&device, CONSENT_NAMESPACE, &admission.preimage())
+    let proof = (seat.seats())
+        .seated_sign(&device, CONSENT_NAMESPACE, &admission.preimage())
         .await
         .map_err(|refusal| refusal.message)?;
     let add = Op::AddKey {
@@ -290,21 +294,20 @@ pub async fn create_account(client: &RpcClient, network: &str, name: &str) -> Re
 }
 
 #[cfg(feature = "passkey")]
-pub async fn sign_in(client: &RpcClient, network: &str) -> Result<(), String> {
+pub async fn sign_in(client: &RpcClient, seat: &NetworkSeat) -> Result<(), String> {
+    let network = seat.network();
     let hint = asserted(rand::random(), "1/2").await?;
     let number = account_of_handle(network, hint.user_handle.as_deref())?;
-    let account = account_by_number(client, network, number, &*query_signer(network)).await?;
-    let device = seated_key(network)
-        .await
-        .map_err(|refusal| refusal.message)?;
-    let scheme = seated_scheme(network).map_err(|refusal| refusal.message)?;
+    let account = account_by_number(client, network, number, &*seat.query_signer()).await?;
+    let device = seat.seated_key().await.map_err(|refusal| refusal.message)?;
+    let scheme = seat.seated_scheme().map_err(|refusal| refusal.message)?;
     let admission = admission(
         client,
         network,
         scheme,
         device.clone(),
         number,
-        &*query_signer(network),
+        &*seat.query_signer(),
     )
     .await?;
     let preimage = admission.preimage();
@@ -326,7 +329,7 @@ pub async fn sign_in(client: &RpcClient, network: &str) -> Result<(), String> {
             proof,
         },
     };
-    submit_seated(client, network, &add).await.map(drop)
+    submit_seated(client, seat, &add).await.map(drop)
 }
 
 #[cfg(feature = "passkey")]

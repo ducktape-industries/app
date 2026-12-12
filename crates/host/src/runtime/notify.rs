@@ -746,10 +746,12 @@ pub(crate) fn now_ms() -> u64 {
 /// seated for that chain's network: what a phone posts to the push
 /// server; none with no session there or its key locked.
 pub async fn signed_seen(chain: &str, tag: &str) -> Option<crate::push::Seen> {
-    let props = super::roster::of_chain(chain)?.props.borrow().clone()?;
+    let network = super::roster::of_chain(chain)?;
+    let seat = network.seat()?;
+    let props = network.props.borrow().clone()?;
     let signing = signing(&props).filter(|signing| signing.chain == chain)?;
     let key = noded_client::hex::hex_decode(&signing.key).ok()?;
-    let scheme = crate::backend::seated_scheme_of(&key).ok()?;
+    let scheme = seat.seats().seated_scheme_of(&key).ok()?;
     let mut seen = crate::push::Seen {
         chain: signing.chain,
         account: signing.account,
@@ -760,7 +762,9 @@ pub async fn signed_seen(chain: &str, tag: &str) -> Option<crate::push::Seen> {
         sig: String::new(),
     };
     let preimage = seen.preimage();
-    let signature = crate::backend::seated_sign(&key, crate::push::SEEN_NAMESPACE, &preimage).await;
+    let signature = (seat.seats())
+        .seated_sign(&key, crate::push::SEEN_NAMESPACE, &preimage)
+        .await;
     seen.sig = noded_client::hex::hex_encode(&signature.ok()?);
     Some(seen)
 }

@@ -428,11 +428,12 @@ fn track(name: &str) -> Track {
     }
 }
 
-/// The seat held for the test, a key seated in it.
-async fn seated() -> impl Sized {
-    let serial = crate::backend::seat_serial();
-    crate::backend::seat_key("loopback", Arc::new(ed25519::PrivateKey::from_seed(11))).await;
-    serial
+/// A network seat of its own with a key seated in it.
+async fn seated() -> NetworkSeat {
+    let seat = crate::backend::KeySeats::default().of("loopback-chain", "loopback");
+    seat.seat_key(Arc::new(ed25519::PrivateKey::from_seed(11)))
+        .await;
+    seat
 }
 
 /// The headline: over QUIC to a node whose key the status names, the
@@ -442,10 +443,12 @@ async fn seated() -> impl Sized {
 #[tokio::test]
 #[ignore = "needs UDP, which the pods sandbox refuses: integration.toml runs it"]
 async fn a_track_published_over_quic_is_heard_back_whole() {
-    let _seat = seated().await;
     let node_key = ed25519::PrivateKey::from_seed(1);
     let identity = node_key.public_key().as_ref().to_vec();
-    let client = Client::new(node(&node_key, identity, Answer::Welcome).await);
+    let client = Client::new(
+        node(&node_key, identity, Answer::Welcome).await,
+        seated().await,
+    );
     let objects = Outbox::new(Mode::Stream);
     let mut published = client
         .open(Ask::Publish {
@@ -514,10 +517,12 @@ async fn a_track_published_over_quic_is_heard_back_whole() {
 #[tokio::test]
 #[ignore = "needs UDP, which the pods sandbox refuses: integration.toml runs it"]
 async fn a_datagram_object_lands_as_the_newest() {
-    let _seat = seated().await;
     let node_key = ed25519::PrivateKey::from_seed(2);
     let identity = node_key.public_key().as_ref().to_vec();
-    let client = Client::new(node(&node_key, identity, Answer::Welcome).await);
+    let client = Client::new(
+        node(&node_key, identity, Answer::Welcome).await,
+        seated().await,
+    );
     let objects = Outbox::new(Mode::Datagram);
     let mut published = client
         .open(Ask::Publish {
@@ -562,10 +567,12 @@ async fn a_datagram_object_lands_as_the_newest() {
 #[tokio::test]
 #[ignore = "needs UDP, which the pods sandbox refuses: integration.toml runs it"]
 async fn a_refused_proof_is_the_nodes_word() {
-    let _seat = seated().await;
     let node_key = ed25519::PrivateKey::from_seed(3);
     let identity = node_key.public_key().as_ref().to_vec();
-    let client = Client::new(node(&node_key, identity, Answer::Refuse).await);
+    let client = Client::new(
+        node(&node_key, identity, Answer::Refuse).await,
+        seated().await,
+    );
     let refused = client
         .open(Ask::Watch {
             namespace: "loopback#1/echo/lobby".into(),
@@ -586,13 +593,15 @@ async fn a_refused_proof_is_the_nodes_word() {
 #[tokio::test]
 #[ignore = "needs UDP, which the pods sandbox refuses: integration.toml runs it"]
 async fn a_certificate_of_another_key_is_not_the_node() {
-    let _seat = seated().await;
     let (node_key, other) = (
         ed25519::PrivateKey::from_seed(4),
         ed25519::PrivateKey::from_seed(5),
     );
     let identity = other.public_key().as_ref().to_vec();
-    let client = Client::new(node(&node_key, identity, Answer::Welcome).await);
+    let client = Client::new(
+        node(&node_key, identity, Answer::Welcome).await,
+        seated().await,
+    );
     let refused = client
         .open(Ask::Watch {
             namespace: "loopback#1/echo/lobby".into(),
@@ -606,14 +615,18 @@ async fn a_certificate_of_another_key_is_not_the_node() {
 #[tokio::test]
 #[ignore = "needs UDP, which the pods sandbox refuses: integration.toml runs it"]
 async fn a_node_whose_udp_is_silent_opens_over_the_websocket_while_quic_still_waits() {
-    let _seat = seated().await;
     let node_key = ed25519::PrivateKey::from_seed(41);
     let identity = node_key.public_key().as_ref().to_vec();
     let (rpc, _) = node_serving(&node_key, identity, Answer::Welcome, Paths::Ws).await;
     let never = std::future::pending::<()>;
-    let conn = dial_with_deadlines(&rpc, Weak::new(), never, never)
-        .await
-        .unwrap();
+    let conn = dial_with_deadlines(
+        &rpc,
+        Arc::downgrade(&Client::new(rpc.clone(), seated().await).0),
+        never,
+        never,
+    )
+    .await
+    .unwrap();
     assert!(
         matches!(conn.path, Path::Ws(_)),
         "the websocket is the session"
@@ -627,11 +640,15 @@ async fn a_node_whose_udp_is_silent_opens_over_the_websocket_while_quic_still_wa
 #[tokio::test]
 #[ignore = "needs UDP, which the pods sandbox refuses: integration.toml runs it"]
 async fn a_node_serving_both_paths_opens_over_quic() {
-    let _seat = seated().await;
     let node_key = ed25519::PrivateKey::from_seed(42);
     let identity = node_key.public_key().as_ref().to_vec();
     let (rpc, _) = node_serving(&node_key, identity, Answer::Welcome, Paths::Both).await;
-    let conn = dial(&rpc, Weak::new()).await.unwrap();
+    let conn = dial(
+        &rpc,
+        Arc::downgrade(&Client::new(rpc.clone(), seated().await).0),
+    )
+    .await
+    .unwrap();
     assert!(matches!(conn.path, Path::Quic(_)), "QUIC is the session");
 }
 
@@ -640,18 +657,21 @@ async fn a_node_serving_both_paths_opens_over_quic() {
 #[tokio::test]
 #[ignore = "needs UDP, which the pods sandbox refuses: integration.toml runs it"]
 async fn a_quic_refusal_after_the_websocket_welcome_keeps_the_websocket() {
-    let _seat = seated().await;
     let node_key = ed25519::PrivateKey::from_seed(43);
     let identity = node_key.public_key().as_ref().to_vec();
     let (rpc, _) = node_serving(&node_key, identity, Answer::Refuse, Paths::Both).await;
-    let conn = dial(&rpc, Weak::new()).await.unwrap();
+    let conn = dial(
+        &rpc,
+        Arc::downgrade(&Client::new(rpc.clone(), seated().await).0),
+    )
+    .await
+    .unwrap();
     assert!(matches!(conn.path, Path::Ws(_)), "the welcome stands");
 }
 
 #[tokio::test]
 #[ignore = "needs UDP, which the pods sandbox refuses: integration.toml runs it"]
 async fn a_quic_handshake_that_stalls_after_tls_is_waited_for_until_quic_is_late() {
-    let _seat = seated().await;
     let node_key = ed25519::PrivateKey::from_seed(44);
     let identity = node_key.public_key().as_ref().to_vec();
     let (rpc, _) = node_serving(&node_key, identity, Answer::Mute, Paths::Both).await;
@@ -663,10 +683,11 @@ async fn a_quic_handshake_that_stalls_after_tls_is_waited_for_until_quic_is_late
             let _ = quic_is_late.await;
         }
     };
+    let held = Client::new(rpc.clone(), seated().await);
     let never = std::future::pending::<()>;
     let mut dialing = std::pin::pin!(dial_with_deadlines(
         &rpc,
-        Weak::new(),
+        Arc::downgrade(&held.0),
         never,
         quic_waited_on
     ));
@@ -695,10 +716,12 @@ async fn a_quic_handshake_that_stalls_after_tls_is_waited_for_until_quic_is_late
 #[tokio::test]
 #[ignore = "needs UDP, which the pods sandbox refuses: integration.toml runs it"]
 async fn a_message_that_does_not_decode_ends_the_session_as_a_wire_mismatch() {
-    let _seat = seated().await;
     let node_key = ed25519::PrivateKey::from_seed(7);
     let identity = node_key.public_key().as_ref().to_vec();
-    let client = Client::new(node(&node_key, identity, Answer::Garble).await);
+    let client = Client::new(
+        node(&node_key, identity, Answer::Garble).await,
+        seated().await,
+    );
     let mut published = client
         .open(Ask::Publish {
             track: track("doc"),
@@ -737,11 +760,10 @@ async fn a_message_that_does_not_decode_ends_the_session_as_a_wire_mismatch() {
 #[tokio::test]
 #[ignore = "needs UDP, which the pods sandbox refuses: integration.toml runs it"]
 async fn a_quitting_app_closes_its_session_and_the_node_hears_it_at_once() {
-    let _seat = seated().await;
     let node_key = ed25519::PrivateKey::from_seed(8);
     let identity = node_key.public_key().as_ref().to_vec();
     let (rpc, mut ended) = node_hearing(&node_key, identity, Answer::Welcome).await;
-    let client = Client::new(rpc);
+    let client = Client::new(rpc, seated().await);
     let mut published = client
         .open(Ask::Publish {
             track: track("presence/7"),
@@ -771,11 +793,10 @@ async fn a_quitting_app_closes_its_session_and_the_node_hears_it_at_once() {
 #[tokio::test]
 #[ignore = "needs UDP, which the pods sandbox refuses: integration.toml runs it"]
 async fn a_lost_session_ends_its_requests_and_the_next_dial_waits_on_nothing() {
-    let _seat = seated().await;
     let node_key = ed25519::PrivateKey::from_seed(14);
     let identity = node_key.public_key().as_ref().to_vec();
     let (rpc, mut ended) = node_hearing(&node_key, identity, Answer::Welcome).await;
-    let client = Client::new(rpc);
+    let client = Client::new(rpc, seated().await);
     let mut watch = client
         .open(Ask::Watch {
             namespace: "loopback#1/echo/lobby".into(),
@@ -802,7 +823,10 @@ async fn a_lost_session_ends_its_requests_and_the_next_dial_waits_on_nothing() {
 async fn publishing(seed: u64) -> (Client, Request, Arc<Outbox>) {
     let node_key = ed25519::PrivateKey::from_seed(seed);
     let identity = node_key.public_key().as_ref().to_vec();
-    let client = Client::new(node(&node_key, identity, Answer::Welcome).await);
+    let client = Client::new(
+        node(&node_key, identity, Answer::Welcome).await,
+        seated().await,
+    );
     let objects = Outbox::new(Mode::Stream);
     let mut published = client
         .open(Ask::Publish {
@@ -867,7 +891,6 @@ fn object(group: u64, object: u32, body: &[u8]) -> Data {
 #[tokio::test]
 #[ignore = "needs UDP, which the pods sandbox refuses: integration.toml runs it"]
 async fn two_requests_of_one_track_hear_the_same_objects() {
-    let _seat = seated().await;
     let (client, _published, published) = publishing(9).await;
     let (mut first, _) = following(&client, Start::Latest).await;
     let (mut second, _) = following(&client, Start::Latest).await;
@@ -902,7 +925,6 @@ async fn two_requests_of_one_track_hear_the_same_objects() {
 #[tokio::test]
 #[ignore = "needs UDP, which the pods sandbox refuses: integration.toml runs it"]
 async fn a_later_request_is_handed_the_group_in_flight() {
-    let _seat = seated().await;
     let (client, _published, published) = publishing(10).await;
     let (mut first, _) = following(&client, Start::Latest).await;
     send(&published, 4, 0, b"a", false);
@@ -948,7 +970,6 @@ async fn a_later_request_is_handed_the_group_in_flight() {
 #[tokio::test]
 #[ignore = "needs UDP, which the pods sandbox refuses: integration.toml runs it"]
 async fn a_later_request_after_the_group_ended_is_handed_it_whole() {
-    let _seat = seated().await;
     let (client, _published, published) = publishing(21).await;
     let (mut first, _) = following(&client, Start::Latest).await;
     send(&published, 4, 0, b"state", true);
@@ -1047,7 +1068,6 @@ fn a_reader_joining_a_waiting_ask_hears_waiting() {
 #[tokio::test]
 #[ignore = "needs UDP, which the pods sandbox refuses: integration.toml runs it"]
 async fn one_window_withdrawing_leaves_the_other_running() {
-    let _seat = seated().await;
     let (client, _published, published) = publishing(11).await;
     let (first, _) = following(&client, Start::Latest).await;
     let (mut second, _) = following(&client, Start::Latest).await;
@@ -1072,7 +1092,6 @@ async fn one_window_withdrawing_leaves_the_other_running() {
 #[tokio::test]
 #[ignore = "needs UDP, which the pods sandbox refuses: integration.toml runs it"]
 async fn a_request_the_node_holds_hears_it_waits_and_the_session_goes_on() {
-    let _seat = seated().await;
     let (client, _published, _objects) = publishing(9).await;
     let mut held = client
         .open(Ask::Subscribe {
@@ -1089,7 +1108,6 @@ async fn a_request_the_node_holds_hears_it_waits_and_the_session_goes_on() {
 #[tokio::test]
 #[ignore = "needs UDP, which the pods sandbox refuses: integration.toml runs it"]
 async fn a_later_list_of_a_room_is_handed_the_tracks_up() {
-    let _seat = seated().await;
     let (client, _published, _objects) = publishing(12).await;
     let watch = || Ask::Watch {
         namespace: "loopback#1/echo/lobby".into(),
@@ -1348,7 +1366,6 @@ fn a_websocket_reader_behind_has_its_group_cut_not_a_hole() {
 #[tokio::test]
 #[ignore = "needs UDP, which the pods sandbox refuses: integration.toml runs it"]
 async fn an_abandoned_group_is_reset_and_ends_short_for_subscribers() {
-    let _seat = seated().await;
     let (client, _published, published) = publishing(13).await;
     let (mut heard, _) = following(&client, Start::Latest).await;
     send(&published, 4, 0, b"a", false);
@@ -1517,7 +1534,6 @@ async fn a_closed_websocket_session_sends_its_close_frame_at_once() {
 #[tokio::test]
 #[ignore = "needs UDP, which the pods sandbox refuses: integration.toml runs it"]
 async fn a_closed_quic_session_is_freed() {
-    let _seat = seated().await;
     let (client, published, _objects) = publishing(31).await;
     let conn = client.0.conn.lock().await.clone().unwrap();
     assert!(conn.udp.is_some(), "the test needs the QUIC path");

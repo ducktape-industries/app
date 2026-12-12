@@ -51,17 +51,11 @@ pub(crate) fn boot(live: Live, entities: &Entities, cx: &mut gpui_kit::App) {
             std::process::exit(1);
         }
     };
-    runtime.block_on(crate::backend::seat_key(
-        &status.network,
-        std::sync::Arc::new(ed25519::PrivateKey::from_seed(live.seed)),
-    ));
-    let chain = ducklink::ChainId::of(&status.network, &status.genesis)
-        .map_or_else(|| status.network.clone(), |chain| chain.to_string());
-    if let Err(other) = entities
-        .net
-        .network
-        .connected(&client, &status.network, &chain)
-    {
+    let chain = crate::runtime::chain_named(&status.network, &status.genesis);
+    let seat = (entities.account.read(cx).seat().seats()).of(&chain, &status.network);
+    let key = ed25519::PrivateKey::from_seed(live.seed);
+    runtime.block_on(seat.seat_key(std::sync::Arc::new(key)));
+    if let Err(other) = entities.net.network.connected(&client, &seat) {
         eprintln!(
             "{}: the node is of {}, not {}",
             live.endpoint, other.reached, other.bound
@@ -71,9 +65,9 @@ pub(crate) fn boot(live: Live, entities: &Entities, cx: &mut gpui_kit::App) {
     entities.session.update(cx, |session, cx| {
         session.live(live.endpoint.clone(), &status, chain, cx)
     });
-    entities.account.update(cx, |account, cx| {
-        account.live(client, status.network.clone(), cx)
-    });
+    entities
+        .account
+        .update(cx, |account, cx| account.live(client, seat, cx));
     entities
         .windows
         .update(cx, |windows, cx| windows.open_live(live.program, cx));

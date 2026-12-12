@@ -310,7 +310,7 @@ impl Teardown {
         self.edit(|state| state.restarted(Phase::Reading), cx);
         let (client, network, me) = self.reached(cx);
         let job = async move {
-            let seat = me.and_then(|_| Seat::new(client, network).ok());
+            let seat = me.and_then(|_| Seat::new(client, &network).ok());
             let node = seat.as_ref().map(Seat::node);
             teardown::plan(computer, node.as_ref(), me.unwrap_or_default(), chain).await
         };
@@ -356,7 +356,7 @@ impl Teardown {
         let (client, network, me) = self.reached(cx);
         let me = me.unwrap_or_default();
         let job = async move {
-            let seat = Seat::new(client, network)?;
+            let seat = Seat::new(client, &network)?;
             let node = seat.node();
             let mut asked = Vec::new();
             for link in links {
@@ -390,7 +390,7 @@ impl Teardown {
         let (client, network, me) = self.reached(cx);
         let me = me.unwrap_or_default();
         let job = async move {
-            let seat = Seat::new(client, network)?;
+            let seat = Seat::new(client, &network)?;
             Ok::<_, String>(teardown::close_link(&seat.node(), &reached, me, link).await)
         };
         self.call = Some(spawn_on_runtime(cx, job, move |this, closed, cx| {
@@ -415,7 +415,7 @@ impl Teardown {
         let (client, network, me) = self.reached(cx);
         let me = me.unwrap_or_default();
         let job = async move {
-            let seat = Seat::new(client, network)?;
+            let seat = Seat::new(client, &network)?;
             let node = seat.node();
             let mut closed = Vec::new();
             for (link, id) in links {
@@ -469,13 +469,20 @@ impl Teardown {
         }));
     }
 
-    fn reached(&self, cx: &Context<Self>) -> (noded_client::Client, String, Option<u64>) {
+    fn reached(
+        &self,
+        cx: &Context<Self>,
+    ) -> (
+        noded_client::Client,
+        crate::backend::NetworkSeat,
+        Option<u64>,
+    ) {
         let account = self.account.read(cx);
         let me = match account.get().account {
             Some(Some((number, _))) => Some(number),
             _ => None,
         };
-        (account.client(), account.network().to_owned(), me)
+        (account.client(), account.seat().clone(), me)
     }
 
     fn reached_programs(&self) -> Option<teardown::Reached> {
@@ -502,7 +509,7 @@ impl TeardownState {
 async fn after(
     computer: &'static dyn teardown::Computer,
     client: noded_client::Client,
-    network: String,
+    network: crate::backend::NetworkSeat,
     plan: Plan,
     consent: Consent,
 ) -> After {
@@ -512,7 +519,7 @@ async fn after(
         _ => Vec::new(),
     };
     if !models.is_empty() {
-        let seat = Seat::new(client, network);
+        let seat = Seat::new(client, &network);
         for model in models {
             let ended = match &seat {
                 Ok(seat) => teardown::remove_model(&seat.node(), &model).await,

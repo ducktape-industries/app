@@ -59,7 +59,10 @@ async fn storage_dispatch_carries_the_cursor_and_every_observation_field() {
     );
     let network = crate::runtime::roster::Network::new();
     let mut view = view();
-    view.connection = network.take(&node.client, &node.network, "storage-test");
+    view.connection = network.take(
+        &node.client,
+        &crate::backend::KeySeats::default().of("storage-test", &node.network),
+    );
     let ask = methods::storage::StorageAsk {
         namespace_after: Some("blobs".into()),
         namespace_limit: 2,
@@ -110,6 +113,7 @@ async fn storage_unavailability_and_bad_replies_remain_errors() {
     let node = node::Node {
         client: RpcClient::new("http://127.0.0.1:1"),
         network: "no-request".into(),
+        seat: Some(crate::backend::test_seat("no-request")),
         on: crate::runtime::roster::On::none(),
     };
     assert_eq!(

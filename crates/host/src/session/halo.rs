@@ -343,11 +343,12 @@ impl Halo {
                 let job = async move { (RpcClient::new(http).listed().await).map_err(said) };
                 self.listen = Some(spawn_on_runtime(cx, job, Self::heard_listed));
             }
-            Next::Relaunch => {
-                if let Some(asked) = self.asked.clone() {
-                    self.start(asked, cx);
+            Next::Relaunch => match self.asked_now(cx) {
+                Some(asked) => self.start(asked, cx),
+                None => {
+                    self.edit(|state| state.run = Run::Off, cx);
                 }
-            }
+            },
             Next::Read => self.read(cx),
             Next::Start => self.consider(cx),
             Next::Stop(stop) => {
@@ -401,7 +402,7 @@ impl Halo {
         let key = self.state.key.clone()?;
         let me = self.me(cx)?;
         let account = self.account.read(cx);
-        let seat = Seat::new(account.client(), account.network().to_owned());
+        let seat = Seat::new(account.client(), account.seat());
         Some((seat, key, me))
     }
 

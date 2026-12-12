@@ -1279,7 +1279,7 @@ impl Founding {
         let (client, network) = self.reached(cx);
         let to = (provider, name);
         let job = async move {
-            let seat = Seat::new(client, network)?;
+            let seat = Seat::new(client, &network)?;
             founding::signed_in(&seat.node(), owner, &id, &pasted, to).await
         };
         self.changed(job, cx);
@@ -1323,7 +1323,7 @@ impl Founding {
         let (client, network) = self.reached(cx);
         let to = (provider.id.to_owned(), name);
         let job = async move {
-            let seat = Seat::new(client, network)?;
+            let seat = Seat::new(client, &network)?;
             founding::keyed(&seat.node(), owner, keyed, to).await
         };
         self.changed(job, cx);
@@ -1357,7 +1357,7 @@ impl Founding {
     pub fn remove(&mut self, provider: String, name: String, cx: &mut Context<Self>) {
         let (client, network) = self.reached(cx);
         let job = async move {
-            let seat = Seat::new(client, network)?;
+            let seat = Seat::new(client, &network)?;
             founding::remove_model(&seat.node(), &provider, &name).await
         };
         self.changed(job, cx);
@@ -1399,7 +1399,7 @@ impl Founding {
         self.listing = Some(cx.spawn(async move |this, cx| {
             let listing = async {
                 use futures::StreamExt as _;
-                let seat = Seat::new(client.clone(), network.clone())?;
+                let seat = Seat::new(client.clone(), &network)?;
                 let unheard = |error: noded_client::Error| error.to_string();
                 let model_wrote = client.changed_keys(MODEL).await.map_err(unheard)?;
                 let model_wrote = model_wrote.map(|wrote| wrote.map(drop).map_err(unheard));
@@ -1436,9 +1436,9 @@ impl Founding {
         };
     }
 
-    fn reached(&self, cx: &Context<Self>) -> (noded_client::Client, String) {
+    fn reached(&self, cx: &Context<Self>) -> (noded_client::Client, crate::backend::NetworkSeat) {
         let account = self.account.read(cx);
-        (account.client(), account.network().to_owned())
+        (account.client(), account.seat().clone())
     }
 
     fn owner(&self, cx: &Context<Self>) -> Option<u64> {
@@ -1561,7 +1561,7 @@ async fn keep(record: Option<Record>) -> Result<(), String> {
 
 async fn harness_lists(
     client: &crate::backend::RpcClient,
-    network: &str,
+    network: &crate::backend::NetworkSeat,
     pool: Vec<(String, u64)>,
 ) -> Result<Vec<Offered>, String> {
     use futures::StreamExt as _;
@@ -1587,11 +1587,11 @@ async fn harness_lists(
 
 async fn offered_by(
     client: &crate::backend::RpcClient,
-    network: &str,
+    network: &crate::backend::NetworkSeat,
     providers: &[String],
     ask: bool,
 ) -> Result<(u64, Vec<Offered>), String> {
-    let seat = Seat::new(client.clone(), network.to_owned())?;
+    let seat = Seat::new(client.clone(), network)?;
     let (mut offered, mut failed, mut at) = (Vec::new(), None, 0);
     for provider in providers {
         let listed = match ask {

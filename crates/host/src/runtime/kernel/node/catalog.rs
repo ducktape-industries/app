@@ -59,8 +59,9 @@ pub(in crate::runtime::kernel) async fn hold_codes(
             .map_err(|refusal| wire::Error::new(refusal.reason, refusal.sentence))?
             .clone();
         let op = blob::contract::Op::Put { blobs };
-        let frame =
-            backend::seated_frame(&node.client, &node.network, &target, abi::encode(&op)).await?;
+        let frame = (node.seat()?)
+            .seated_frame(&node.client, &target, abi::encode(&op))
+            .await?;
         let mut blocks = node.client.changes(noded::RECENT).await.map_err(refused)?;
         let mut bundles = node.client.changes(&target).await.map_err(refused)?;
         node.client

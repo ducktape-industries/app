@@ -1251,7 +1251,6 @@ pub(super) mod tests {
     fn the_name_step_comes_first_the_code_on_a_tap_and_back_walks_to_the_address(
         cx: &mut TestAppContext,
     ) {
-        let _seat = ducktape_host::backend::seat_serial();
         let (join, shared, cx) = on_the_account_step(cx);
         let screen = |cx: &mut VisualTestContext| shared.screen.read_with(cx, |s, _| *s.get());
         let account = |cx: &mut VisualTestContext| {
@@ -1312,7 +1311,6 @@ pub(super) mod tests {
     fn a_failed_join_stays_on_the_code_until_back_lands_on_a_clear_name_step(
         cx: &mut TestAppContext,
     ) {
-        let _seat = ducktape_host::backend::seat_serial();
         let (join, shared, cx) = on_the_account_step(cx);
         let error = |cx: &mut VisualTestContext| {
             shared

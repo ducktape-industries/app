@@ -59,14 +59,9 @@ pub use quickchat_agent::{
     AnsweringAgent, ChosenAgent, QuickchatAgents, answering, load_quickchat_agents,
     save_quickchat_agents,
 };
-pub use session::{
-    KeySeat, Opened, Seated, anchor, device_keys, hold_seat, key_seat, lock_signer, open_key,
-    open_with, query_signer, seat_device_keys, seat_key, seat_moves, seated, seated_frame,
-    seated_key, seated_role_frame, seated_scheme, seated_scheme_of, seated_sign, seated_signer,
-    signed_query, unseat,
-};
+pub use session::{KeySeat, KeySeats, NetworkSeat, Opened, Seated, anchor, signed_query};
 #[cfg(any(test, feature = "test-support"))]
-pub use session::{answer_open, seat_serial};
+pub use session::{test_seat, test_seats};
 pub use spotlight_recent::{
     RecentRow, SpotlightRecent, load_spotlight_recent, save_spotlight_recent,
 };
@@ -87,7 +82,8 @@ pub fn auth_page() -> String {
 /// A client for the node at `base`, timed as `io.rpc_client`.
 pub fn rpc_client(base: impl Into<String>) -> RpcClient {
     let _timed = crate::perf::time(crate::perf::Key::Shell, "io.rpc_client");
-    RpcClient::new(base).reading_as(std::sync::Arc::new(query_signer))
+    let reader = |_: &str| crate::contract::os().reader();
+    RpcClient::new(base).reading_as(std::sync::Arc::new(reader))
 }
 
 /// The roles a test node's status names.

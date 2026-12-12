@@ -8,7 +8,7 @@ use noded_client::Signer;
 use noded_client::wire::Layer;
 use serde_json::Value;
 
-use super::{RpcClient, Seated, blobs, seated_signer, views};
+use super::{NetworkSeat, RpcClient, Seated, blobs, views};
 use crate::contract::KeyKind;
 
 pub async fn founder_key(network: &str, founded: u64) -> Result<(String, Arc<dyn Signer>), String> {
@@ -62,11 +62,11 @@ pub struct Seat {
 }
 
 impl Seat {
-    pub fn new(client: RpcClient, network: String) -> Result<Seat, String> {
-        let signer = seated_signer(&network).map_err(|refusal| refusal.message)?;
+    pub fn new(client: RpcClient, seat: &NetworkSeat) -> Result<Seat, String> {
+        let signer = seat.seated_signer().map_err(|refusal| refusal.message)?;
         Ok(Seat {
             client,
-            network,
+            network: seat.network().to_owned(),
             signer,
         })
     }

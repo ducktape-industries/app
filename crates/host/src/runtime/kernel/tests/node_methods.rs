@@ -17,6 +17,7 @@ pub(super) fn node_server(
     let node = node::Node {
         client: RpcClient::new(format!("http://{}", listener.local_addr().unwrap())),
         network: "test-network".into(),
+        seat: Some(crate::backend::test_seat("test-network")),
         on: crate::runtime::roster::On::none(),
     };
     node.client
@@ -101,6 +102,7 @@ async fn read_at_the_layer_its_node_names(named: (&'static str, Vec<u8>)) -> Vec
     let node = node::Node {
         client: RpcClient::new(format!("http://{}", listener.local_addr().unwrap())),
         network: "test-network".into(),
+        seat: Some(crate::backend::test_seat("test-network")),
         on: crate::runtime::roster::On::none(),
     };
     node.client.heard(noded_client::wire::Tip {

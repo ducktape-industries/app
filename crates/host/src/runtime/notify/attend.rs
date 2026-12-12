@@ -155,10 +155,12 @@ async fn serve(wanted: &Signing, session: &mut watch::Receiver<Option<Vec<u8>>>)
     let Ok(key) = noded_client::hex::hex_decode(&wanted.key) else {
         return lost;
     };
-    let seated = crate::backend::seated_scheme_of(&key)
-        .ok()
-        .and_then(crate::push::KeyScheme::of);
-    let Some(scheme) = seated else {
+    let held = crate::runtime::roster::of_chain(&wanted.chain);
+    let Some(seat) = held.and_then(|network| network.seat()) else {
+        return lost;
+    };
+    let seated = seat.seats().seated_scheme_of(&key).ok();
+    let Some(scheme) = seated.and_then(crate::push::KeyScheme::of) else {
         return lost;
     };
     let mut hello = Attend {
@@ -169,7 +171,9 @@ async fn serve(wanted: &Signing, session: &mut watch::Receiver<Option<Vec<u8>>>)
         at: now_ms(),
         sig: String::new(),
     };
-    let signed = crate::backend::seated_sign(&key, ATTEND_NAMESPACE, &hello.preimage()).await;
+    let signed = (seat.seats())
+        .seated_sign(&key, ATTEND_NAMESPACE, &hello.preimage())
+        .await;
     let Ok(signature) = signed else {
         return lost;
     };

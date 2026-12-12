@@ -9,14 +9,15 @@ fn tip(height: u64) -> noded::Tip {
     }
 }
 
-fn network(name: &str) -> String {
-    format!("outbox-{name}")
+fn network(name: &str) -> backend::NetworkSeat {
+    let network = format!("outbox-{name}");
+    backend::KeySeats::default().of(&network, &network)
 }
 
-async fn seated(network: &str) -> Vec<u8> {
+async fn seated(seat: &backend::NetworkSeat) -> Vec<u8> {
     let key = commonware_cryptography::ed25519::PrivateKey::from_seed(41);
     let public = noded_client::Signer::public_key(&key);
-    backend::seat_key(network, std::sync::Arc::new(key)).await;
+    seat.seat_key(std::sync::Arc::new(key)).await;
     public
 }
 
@@ -27,14 +28,18 @@ fn call(body: &[u8]) -> methods::Call {
     }
 }
 
-fn write(network: &str, program: &'static str, body: &[u8]) -> (Write, oneshot::Receiver<Answer>) {
-    let signer = backend::seated_signer(network).expect("a key is seated");
+fn write(
+    seat: &backend::NetworkSeat,
+    program: &'static str,
+    body: &[u8],
+) -> (Write, oneshot::Receiver<Answer>) {
+    let signer = seat.seated_signer().expect("a key is seated");
     let (answer, answered) = oneshot::channel();
     let write = Write {
         program,
         key: signer.public_key(),
         call: call(body),
-        landing: Landing::new(network.as_bytes(), "chat", body.to_vec()),
+        landing: Landing::new(seat.network().as_bytes(), "chat", body.to_vec()),
         signer,
         answer: Some(answer),
     };
@@ -167,7 +172,6 @@ fn submitted(answer: Answer) -> methods::Submitted {
 
 #[tokio::test]
 async fn a_write_is_signed_on_the_head_heard_and_answers_once_a_block_carries_it() {
-    let _seat = backend::seat_serial();
     let network = network("carried");
     seated(&network).await;
     let (client, chain) = chain(Answering::Pools);
@@ -198,7 +202,6 @@ async fn a_write_is_signed_on_the_head_heard_and_answers_once_a_block_carries_it
 
 #[tokio::test]
 async fn a_send_whose_answer_was_lost_sends_the_same_frame_on_the_next_head() {
-    let _seat = backend::seat_serial();
     let network = network("lost");
     seated(&network).await;
     let (client, chain) = chain(Answering::Loses);
@@ -217,7 +220,6 @@ async fn a_send_whose_answer_was_lost_sends_the_same_frame_on_the_next_head() {
 
 #[tokio::test]
 async fn a_frame_no_block_carried_by_its_window_is_signed_anew_on_the_head_heard() {
-    let _seat = backend::seat_serial();
     let network = network("lapsed");
     seated(&network).await;
     let (client, chain) = chain(Answering::Pools);
@@ -236,7 +238,6 @@ async fn a_frame_no_block_carried_by_its_window_is_signed_anew_on_the_head_heard
 
 #[tokio::test]
 async fn the_program_refusing_a_carried_write_is_its_answer() {
-    let _seat = backend::seat_serial();
     let network = network("rejected");
     seated(&network).await;
     let (client, chain) = chain(Answering::Pools);
@@ -261,7 +262,6 @@ async fn the_program_refusing_a_carried_write_is_its_answer() {
 
 #[tokio::test]
 async fn the_node_refusing_a_frame_ends_the_write_unless_it_names_the_anchor_or_a_duplicate() {
-    let _seat = backend::seat_serial();
     let network = network("refused");
     seated(&network).await;
     for kept in [abi::reason::ANCHOR, abi::reason::DUPLICATE] {
@@ -289,7 +289,6 @@ async fn the_node_refusing_a_frame_ends_the_write_unless_it_names_the_anchor_or_
 
 #[tokio::test]
 async fn writes_go_out_in_the_order_they_were_held_and_two_alike_are_two_frames() {
-    let _seat = backend::seat_serial();
     let network = network("order");
     seated(&network).await;
     let (client, chain) = chain(Answering::Pools);
@@ -309,7 +308,6 @@ async fn writes_go_out_in_the_order_they_were_held_and_two_alike_are_two_frames(
 
 #[tokio::test]
 async fn the_heads_feed_ending_ends_every_held_write_with_its_refusal() {
-    let _seat = backend::seat_serial();
     let network = network("unfollowed");
     seated(&network).await;
     let mut outbox = Outbox::default();
@@ -328,7 +326,6 @@ async fn the_heads_feed_ending_ends_every_held_write_with_its_refusal() {
 
 #[tokio::test]
 async fn a_redirected_send_goes_nowhere_else_and_waits_for_the_next_head() {
-    let _seat = backend::seat_serial();
     let network = network("redirect");
     seated(&network).await;
     let elsewhere = fake_node(vec![(noded::route::SUBMIT, Mode::Answer(Vec::new()))]);
@@ -348,11 +345,11 @@ async fn a_redirected_send_goes_nowhere_else_and_waits_for_the_next_head() {
 
 #[tokio::test]
 async fn a_write_with_no_key_open_is_refused_locked() {
-    let _seat = backend::seat_serial();
     let (client, chain) = chain(Answering::Pools);
     let node = Node {
         client,
-        network: network("locked"),
+        network: "outbox-locked".into(),
+        seat: Some(network("locked")),
         on: crate::runtime::roster::On::none(),
     };
     let queue = WriteQueue::default();
@@ -365,14 +362,13 @@ async fn a_write_with_no_key_open_is_refused_locked() {
 
 #[tokio::test]
 async fn a_key_locked_before_its_write_is_signed_ends_it_locked() {
-    let _seat = backend::seat_serial();
     let network = network("relocked");
     seated(&network).await;
     let (client, chain) = chain(Answering::Pools);
     let mut outbox = Outbox::default();
     let (write, answered) = write(&network, "chat", &[1]);
     outbox.writes.push(write);
-    backend::lock_signer();
+    network.seats().lock_signer();
     pass(&mut outbox, &client, 7).await;
     assert_eq!(
         answered.await.unwrap().unwrap_err().code,
@@ -395,7 +391,6 @@ fn hearing(outbox: &mut Outbox, key: Option<Vec<u8>>) -> (methods::Held, Vec<u64
 
 #[tokio::test]
 async fn a_view_hears_its_programs_held_writes_and_the_ends_its_asker_was_gone_for() {
-    let _seat = backend::seat_serial();
     let network = network("heard");
     let key = seated(&network).await;
     let (client, chain) = chain(Answering::Pools);
@@ -427,7 +422,6 @@ async fn a_view_hears_its_programs_held_writes_and_the_ends_its_asker_was_gone_f
 
 #[tokio::test]
 async fn an_end_its_asker_took_is_told_to_hearers_and_not_kept() {
-    let _seat = backend::seat_serial();
     let network = network("told");
     let key = seated(&network).await;
     let (client, chain) = chain(Answering::Pools);
@@ -453,7 +447,6 @@ async fn an_end_its_asker_took_is_told_to_hearers_and_not_kept() {
 
 #[tokio::test]
 async fn a_networks_outbox_ends_with_its_network_and_lets_its_writes_go() {
-    let _seat = backend::seat_serial();
     let network = network("dropped");
     seated(&network).await;
     let queue = WriteQueue::default();

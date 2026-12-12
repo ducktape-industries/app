@@ -424,10 +424,13 @@ impl Seat {
             cx.notify();
             return;
         }
-        let signer = match crate::backend::seated_signer(&connection.network) {
+        let signer = (connection.seat.as_ref())
+            .ok_or_else(|| "The node is not connected.".to_owned())
+            .and_then(|seat| seat.seated_signer().map_err(|error| error.to_string()));
+        let signer = match signer {
             Ok(signer) => Arc::new(signer),
             Err(error) => {
-                ticket.progress = Progress::Failed(error.to_string());
+                ticket.progress = Progress::Failed(error);
                 cx.notify();
                 return;
             }

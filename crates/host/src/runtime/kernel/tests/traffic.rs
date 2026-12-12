@@ -16,7 +16,10 @@ async fn traffic_dispatch_preserves_independent_pages_and_observations() {
         );
         let network = crate::runtime::roster::Network::new();
         let mut view = view();
-        view.connection = network.take(&node.client, &node.network, "traffic-test");
+        view.connection = network.take(
+            &node.client,
+            &crate::backend::KeySeats::default().of("traffic-test", &node.network),
+        );
         let ask = methods::traffic::Ask {
             halo_after: detailed.then(|| methods::traffic::HaloKey {
                 lane: "blocks".into(),
@@ -164,6 +167,7 @@ async fn traffic_unavailability_and_bad_replies_remain_errors() {
     let node = node::Node {
         client: RpcClient::new("http://127.0.0.1:1"),
         network: "no-request".into(),
+        seat: Some(crate::backend::test_seat("no-request")),
         on: crate::runtime::roster::On::none(),
     };
     assert_eq!(

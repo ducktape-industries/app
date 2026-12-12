@@ -42,6 +42,7 @@ fn fake_connection(
         client: Some(RpcClient::new("http://127.0.0.1:1")),
         network: "net".into(),
         chain: "net#1".into(),
+        seat: None,
         rev,
         live: Some(Arc::new(Fake(Mutex::new(opened), Mutex::new(refusing)))),
         on: current.on.clone(),
@@ -879,7 +880,10 @@ fn a_host_subscription_streams_items_and_subscribes_again_on_the_announce() {
 async fn a_pieces_tracks_go_on_its_seats_network() {
     let network = crate::runtime::Network::new();
     let client = crate::backend::rpc_client("http://127.0.0.1:9");
-    network.take(&client, "other", "other#1");
+    network.take(
+        &client,
+        &crate::backend::KeySeats::default().of("other#1", "other"),
+    );
     let live = HostLive::new("piece", &network);
     let (_, chain) = live.current().expect("its network's live session");
     assert_eq!(chain, "other#1", "on the network in hand");
@@ -893,7 +897,10 @@ fn a_close_ends_every_networks_live_session() {
     ];
     let client = crate::backend::rpc_client("http://127.0.0.1:9");
     for (nth, network) in networks.iter().enumerate() {
-        network.take(&client, "other", &format!("other#{nth}"));
+        network.take(
+            &client,
+            &crate::backend::KeySeats::default().of(&format!("other#{nth}"), "other"),
+        );
     }
     drop(close(&networks));
     for network in &networks {

@@ -513,7 +513,6 @@ fn approved(told: &mut consent::Told) -> bool {
 
 #[gpui_kit::test]
 fn settings_networks_add_a_network_leaves_for_the_launcher(cx: &mut TestAppContext) {
-    let _seat = crate::backend::seat_serial();
     let (view, mut native) = open(seeds::desk(), cx);
     let app = super::super::layers::tests::entities(&view, &mut native);
     show(

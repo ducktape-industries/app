@@ -60,8 +60,8 @@ pub(super) async fn schema(grant: &Grant, ask: SchemaAsk) -> Result<Value, Failu
     let asked = Ask::of(Some(program.clone()), op, query, whole, guide, heading)
         .map_err(|unasked| Failure::Unconverted(convert::Unconverted::Unasked(unasked)))?;
     let open = reached(grant).await?;
-    let signer = crate::backend::query_signer(&open.network);
-    let code = convert::code_of(&open.client, &open.network, &*signer, &program)
+    let signer = open.seat.query_signer();
+    let code = convert::code_of(&open.client, open.seat.network(), &*signer, &program)
         .await
         .map_err(Failure::Unconverted)?;
     convert::schema(&program, &code, asked).map_err(Failure::Unconverted)
@@ -69,17 +69,23 @@ pub(super) async fn schema(grant: &Grant, ask: SchemaAsk) -> Result<Value, Failu
 
 pub(super) async fn query(grant: &Grant, program: &str, query: &Value) -> Result<Value, Failure> {
     let open = reached(grant).await?;
-    let signer = crate::backend::query_signer(&open.network);
-    let code = convert::code_of(&open.client, &open.network, &*signer, program)
+    let signer = open.seat.query_signer();
+    let code = convert::code_of(&open.client, open.seat.network(), &*signer, program)
         .await
         .map_err(Failure::Unconverted)?;
     let interface = convert::interface_of(program, &code).map_err(Failure::Unconverted)?;
     let asked = convert::query_bytes(program, &interface, query).map_err(Failure::Unconverted)?;
     let layer = open.client.known_capabilities().await.read_layer();
-    let reply =
-        crate::backend::signed_query(&open.client, layer, &*signer, &open.network, program, asked)
-            .await
-            .map_err(from_host)?;
+    let reply = crate::backend::signed_query(
+        &open.client,
+        layer,
+        &*signer,
+        open.seat.network(),
+        program,
+        asked,
+    )
+    .await
+    .map_err(from_host)?;
     convert::reply_json(program, &interface, &reply).map_err(Failure::Unconverted)
 }
 
@@ -93,8 +99,8 @@ pub(super) async fn op(
         return Err(Failure::ReadOnly);
     }
     let open = reached(grant).await?;
-    let signer = crate::backend::query_signer(&open.network);
-    let code = convert::code_of(&open.client, &open.network, &*signer, program)
+    let signer = open.seat.query_signer();
+    let code = convert::code_of(&open.client, open.seat.network(), &*signer, program)
         .await
         .map_err(Failure::Unconverted)?;
     let interface = convert::interface_of(program, &code).map_err(Failure::Unconverted)?;
@@ -108,7 +114,7 @@ pub(super) async fn op(
     }
     let sent = ducktape_host::runtime::send_landed(
         open.client,
-        open.network,
+        open.seat,
         open.guest,
         program.to_owned(),
         payload.clone(),

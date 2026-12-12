@@ -14,7 +14,6 @@ const PANE: u64 = 4501;
 
 #[gpui_kit::test]
 fn a_shared_on_its_own_network_connects_seats_and_leaves_there(cx: &mut TestAppContext) {
-    let _seat = crate::backend::seat_serial();
     let _chain = crate::runtime::notifier::tests::serial();
     cx.executor().allow_parking();
     let network = Network::new();

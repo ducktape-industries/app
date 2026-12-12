@@ -569,3 +569,98 @@ fn a_network_the_console_left_stays_open_while_its_popout_shows(cx: &mut TestApp
         "A stays open with its last window closed"
     );
 }
+
+fn rpc_of(net: &Net, cx: &TestAppContext) -> String {
+    net.session
+        .read_with(cx, |session, _| session.get().connected_rpc.clone())
+}
+
+fn nets_held(app: &Entities, cx: &TestAppContext) -> usize {
+    app.windows.read_with(cx, |windows, _| windows.nets().len())
+}
+
+#[gpui_kit::test]
+fn adding_another_node_of_a_network_held_moves_its_one_net_there(cx: &mut TestAppContext) {
+    const A2: &str = "http://127.0.0.1:3";
+    let two = two("nets-add-node", cx);
+    let held = nets_held(&two.app, cx);
+    two.app.windows.update(cx, |windows, cx| windows.leave(cx));
+    cx.run_until_parked();
+    let typed = net_of(&two.app, two.console, cx).session;
+    typed.update(cx, |session, cx| session.set_endpoint(A2.into(), cx));
+    let on_a = source(|_| Ok(node("nets-a", 1))).0;
+    two.app.windows.update(cx, |windows, cx| {
+        windows.connect_typed_through(&typed, on_a, cx)
+    });
+    cx.run_until_parked();
+    assert!(
+        net_of(&two.app, two.console, cx) == two.a,
+        "A's own Net is not in the console"
+    );
+    assert_eq!(
+        rpc_of(&two.a, cx),
+        A2,
+        "A's Net did not move to the node added"
+    );
+    assert_eq!(
+        nets_held(&two.app, cx),
+        held,
+        "adding a node of A made another Net"
+    );
+}
+
+#[gpui_kit::test]
+fn switching_to_another_node_of_the_network_in_front_keeps_its_one_net(cx: &mut TestAppContext) {
+    const B2: &str = "http://127.0.0.1:4";
+    let two = two("nets-switch-node", cx);
+    let held = nets_held(&two.app, cx);
+    let on_b = source(|_| Ok(node("nets-b", 1))).0;
+    two.app.windows.update(cx, |windows, cx| {
+        windows.switch_through(B2.into(), on_b, cx)
+    });
+    cx.run_until_parked();
+    assert!(
+        net_of(&two.app, two.console, cx) == two.b,
+        "the console left B's Net"
+    );
+    assert_eq!(
+        rpc_of(&two.b, cx),
+        B2,
+        "B's Net did not move to the node picked"
+    );
+    assert_eq!(
+        nets_held(&two.app, cx),
+        held,
+        "another node of B made another Net"
+    );
+}
+
+#[gpui_kit::test]
+fn adding_a_network_keeps_the_one_it_left_connected_and_asks_the_new_node_once(
+    cx: &mut TestAppContext,
+) {
+    const C: &str = "http://127.0.0.1:5";
+    let two = two("nets-add-other", cx);
+    two.app.windows.update(cx, |windows, cx| windows.leave(cx));
+    cx.run_until_parked();
+    let typed = net_of(&two.app, two.console, cx).session;
+    typed.update(cx, |session, cx| session.set_endpoint(C.into(), cx));
+    let (on_c, asked) = source(|_| Ok(node("nets-c", 1)));
+    two.app.windows.update(cx, |windows, cx| {
+        windows.connect_typed_through(&typed, on_c, cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        chain_of(&net_of(&two.app, two.console, cx), cx),
+        crate::runtime::chain_of(&node("nets-c", 1)),
+        "the console did not reach C"
+    );
+    assert_eq!(asked.get(), 1, "C was asked for its status more than once");
+    let held = (two.app.windows).read_with(cx, |windows, _| windows.nets().contains(&two.b));
+    assert!(held, "B's Net was dropped");
+    assert_eq!(rpc_of(&two.b, cx), B, "B's Net left its node");
+    let connected = two.b.session.read_with(cx, |session, _| {
+        matches!(session.get().link, ducktape_host::session::Link::Connected)
+    });
+    assert!(connected, "B's Net is not connected");
+}

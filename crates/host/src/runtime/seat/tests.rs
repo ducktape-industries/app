@@ -2046,7 +2046,10 @@ fn a_view_the_read_roster_leaves_out_is_not_listed() {
 fn a_view_started_on_another_networks_seat_is_on_that_network() {
     let other = Network::new();
     let client = crate::backend::rpc_client("http://127.0.0.1:9");
-    let asked_of = other.take(&client, "other", "other#1");
+    let asked_of = other.take(
+        &client,
+        &crate::backend::KeySeats::default().of("other#1", "other"),
+    );
     let frame = wire::Frame {
         root: Some(wire::Node::empty()),
         ..Default::default()

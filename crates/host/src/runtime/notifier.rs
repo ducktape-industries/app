@@ -108,7 +108,7 @@ pub struct Recipient {
     pub said: Said,
     /// The key its notifiers' queries are signed with: a reader key, which
     /// identity says reads as the account and signs nothing. `None`: the
-    /// device's own (`backend::query_signer`).
+    /// device's own (`NetworkSeat::query_signer`).
     pub reader: Option<Arc<dyn noded_client::Signer>>,
 }
 

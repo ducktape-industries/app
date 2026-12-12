@@ -35,6 +35,7 @@ async fn a_host_that_runs_no_node_mints_no_invite() {
     let node = Node {
         client: RpcClient::new("http://127.0.0.1:1"),
         network: "test-network".into(),
+        seat: Some(crate::backend::test_seat("test-network")),
         on: crate::runtime::roster::On::none(),
     };
     let ask = methods::encode(&methods::CreateInvite { ttl_days: 7 });
@@ -211,6 +212,7 @@ fn counted_changes_node(
     let node = Node {
         client: RpcClient::new(format!("http://{}", listener.local_addr().unwrap())),
         network: "test-network".into(),
+        seat: Some(crate::backend::test_seat("test-network")),
         on: crate::runtime::roster::On::none(),
     };
     handle().spawn(async move {
@@ -312,6 +314,7 @@ fn flaky_changes_node() -> Flaky {
     let node = Node {
         client: RpcClient::new(format!("http://{}", listener.local_addr().unwrap())),
         network: "test-network".into(),
+        seat: Some(crate::backend::test_seat("test-network")),
         on: crate::runtime::roster::On::none(),
     };
     let (up, refuses) = (
@@ -515,6 +518,7 @@ fn a_reconnect_opens_a_views_subscriptions_again_on_the_new_node() {
         components: None,
         client: Some(new.client),
         network: new.network,
+        seat: new.seat,
         chain: String::new(),
         rev,
         live: None,
@@ -576,6 +580,7 @@ fn connection_to(view: &View, node: Node) -> crate::runtime::Connection {
         components: None,
         client: Some(node.client),
         network: node.network,
+        seat: node.seat,
         chain: String::new(),
         rev: view.connection.rev + 1,
         live: None,
@@ -695,6 +700,7 @@ fn put_node(carried: Option<abi::Outcome>) -> PutNode {
     let node = Node {
         client: RpcClient::new(format!("http://{}", listener.local_addr().unwrap())),
         network: "test-network".into(),
+        seat: Some(crate::backend::test_seat("test-network")),
         on: crate::runtime::roster::On::none(),
     };
     let fake = PutNode {
@@ -881,12 +887,11 @@ fn put_of(view: &View, blobs: Vec<methods::NewBlob>) -> Vec<Blob> {
 async fn a_put_answers_each_framed_blobs_sha256_once_the_bundle_is_held() {
     use commonware_cryptography::Signer as _;
     const MOST: u64 = 3 << 20;
-    let _seat = backend::seat_serial();
-    backend::seat_key(
-        "test-network",
-        std::sync::Arc::new(commonware_cryptography::ed25519::PrivateKey::from_seed(43)),
-    )
-    .await;
+    crate::backend::test_seat("test-network")
+        .seat_key(std::sync::Arc::new(
+            commonware_cryptography::ed25519::PrivateKey::from_seed(43),
+        ))
+        .await;
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("tape.bin");
     let file: Vec<u8> = (0..MOST + 5).map(|at| at as u8).collect();
@@ -981,6 +986,7 @@ fn parted_node(total: u64, first_part_keeps: usize) -> (Node, Parted) {
     let node = Node {
         client: RpcClient::new(format!("http://{}", listener.local_addr().unwrap())),
         network: "test-network".into(),
+        seat: Some(crate::backend::test_seat("test-network")),
         on: crate::runtime::roster::On::none(),
     };
     let parted = Parted {
@@ -1114,14 +1120,11 @@ async fn an_upload_a_block_carried_before_its_answer_came_back_is_done() {
 
 async fn put_meeting(carried: Option<abi::Outcome>, seed: u64) -> Answer {
     use commonware_cryptography::Signer as _;
-    let _seat = backend::seat_serial();
-    backend::seat_key(
-        "test-network",
-        std::sync::Arc::new(commonware_cryptography::ed25519::PrivateKey::from_seed(
-            seed,
-        )),
-    )
-    .await;
+    crate::backend::test_seat("test-network")
+        .seat_key(std::sync::Arc::new(
+            commonware_cryptography::ed25519::PrivateKey::from_seed(seed),
+        ))
+        .await;
     let blobs = put_of(&view(), vec![bytes("chunk", b"tape")]);
     let fake = put_node(carried);
     put(fake.node.clone(), blobs, |_| {}).await
@@ -1157,14 +1160,14 @@ async fn a_put_no_block_carries_by_its_until_is_refused_anchor() {
 #[tokio::test]
 async fn a_block_heard_while_the_upload_went_is_read_by_the_wait_for_its_landing() {
     use commonware_cryptography::Signer as _;
-    let _seat = backend::seat_serial();
-    backend::seat_key(
-        "test-network",
-        std::sync::Arc::new(commonware_cryptography::ed25519::PrivateKey::from_seed(48)),
-    )
-    .await;
+    crate::backend::test_seat("test-network")
+        .seat_key(std::sync::Arc::new(
+            commonware_cryptography::ed25519::PrivateKey::from_seed(48),
+        ))
+        .await;
     let fake = put_node(bundle_five());
-    let frame = backend::seated_frame(&fake.node.client, &fake.node.network, KEEPER, Vec::new())
+    let frame = (fake.node.seat().unwrap())
+        .seated_frame(&fake.node.client, KEEPER, Vec::new())
         .await
         .unwrap();
     let encoded = abi::encode(&frame);
@@ -1195,12 +1198,11 @@ async fn a_block_heard_while_the_upload_went_is_read_by_the_wait_for_its_landing
 #[tokio::test]
 async fn a_put_whose_upload_is_unanswered_past_its_frames_until_is_refused_and_cut() {
     use commonware_cryptography::Signer as _;
-    let _seat = backend::seat_serial();
-    backend::seat_key(
-        "test-network",
-        std::sync::Arc::new(commonware_cryptography::ed25519::PrivateKey::from_seed(47)),
-    )
-    .await;
+    crate::backend::test_seat("test-network")
+        .seat_key(std::sync::Arc::new(
+            commonware_cryptography::ed25519::PrivateKey::from_seed(47),
+        ))
+        .await;
     let blobs = put_of(&view(), vec![bytes("chunk", b"tape")]);
     let (node, mut cut) = unanswered_put_node();
     let refusal = put(node, blobs, |_| {}).await.unwrap_err();
@@ -1221,6 +1223,7 @@ fn unanswered_put_node() -> (Node, tokio::sync::watch::Receiver<bool>) {
     let node = Node {
         client: RpcClient::new(format!("http://{}", listener.local_addr().unwrap())),
         network: "test-network".into(),
+        seat: Some(crate::backend::test_seat("test-network")),
         on: crate::runtime::roster::On::none(),
     };
     let (began, beginning) = tokio::sync::watch::channel(false);
@@ -1342,6 +1345,7 @@ async fn a_put_of_a_file_whose_size_changed_since_the_pick_is_a_host_fault() {
     let nowhere = Node {
         client: RpcClient::new("http://127.0.0.1:1"),
         network: "test-network".into(),
+        seat: Some(crate::backend::test_seat("test-network")),
         on: crate::runtime::roster::On::none(),
     };
     let refusal = put(nowhere, blobs, |_| {}).await.unwrap_err();
@@ -1355,9 +1359,7 @@ async fn a_put_of_a_file_whose_size_changed_since_the_pick_is_a_host_fault() {
 #[test]
 fn a_put_waiting_for_its_bundle_goes_with_the_view() {
     use commonware_cryptography::Signer as _;
-    let _seat = backend::seat_serial();
-    futures::executor::block_on(backend::seat_key(
-        "test-network",
+    futures::executor::block_on(crate::backend::test_seat("test-network").seat_key(
         std::sync::Arc::new(commonware_cryptography::ed25519::PrivateKey::from_seed(44)),
     ));
     let fake = put_node(bundle_five());
@@ -1399,15 +1401,17 @@ fn a_put_waiting_for_its_bundle_goes_with_the_view() {
 async fn the_try_network_holds_a_put() {
     use commonware_cryptography::Signer as _;
     const MOST: u64 = 1 << 20;
-    let _seat = backend::seat_serial();
     let key = commonware_cryptography::ed25519::PrivateKey::from_seed(noded::salt());
     let endpoint =
         std::env::var("DUCKTAPE_TRY_NODE").unwrap_or_else(|_| "http://127.0.0.1:18947".into());
     let client = RpcClient::new(endpoint);
     let status = client.status().await.unwrap();
-    backend::seat_key(&status.network, std::sync::Arc::new(key)).await;
+    crate::backend::test_seat(&status.network)
+        .seat_key(std::sync::Arc::new(key))
+        .await;
     let name = format!("op-put {}", noded::salt() % 1_000_000);
-    let account = backend::identity::create_plain_account(&client, &status.network, &name)
+    let seat = crate::backend::test_seat(&status.network);
+    let account = backend::identity::create_plain_account(&client, &seat, &name)
         .await
         .unwrap();
     eprintln!(
@@ -1426,6 +1430,7 @@ async fn the_try_network_holds_a_put() {
     let node = Node {
         client: client.clone(),
         network: status.network.clone(),
+        seat: None,
         on: crate::runtime::roster::On::none(),
     };
     let asked = std::time::Instant::now();
@@ -1441,7 +1446,7 @@ async fn the_try_network_holds_a_put() {
         let reply = backend::signed_query(
             &client,
             backend::Layer::Confirmed,
-            &*backend::query_signer(&status.network),
+            &*crate::backend::test_seat(&status.network).query_signer(),
             &status.network,
             target,
             ask,
@@ -1608,6 +1613,7 @@ fn heads_node(tip: u64) -> HeadsNode {
     let node = Node {
         client: RpcClient::new(format!("http://{}", listener.local_addr().unwrap())),
         network: "test-network".into(),
+        seat: Some(crate::backend::test_seat("test-network")),
         on: crate::runtime::roster::On::none(),
     };
     let (told, sockets) = std::sync::mpsc::channel();
@@ -1798,13 +1804,10 @@ fn a_request_is_stale_once_its_network_moved_on() {
 #[test]
 fn a_query_is_signed_by_its_recipients_reader_else_its_networks_seated_key() {
     use commonware_cryptography::Signer as _;
-    let _seat = backend::seat_serial();
     let seated = commonware_cryptography::ed25519::PrivateKey::from_seed(61);
     let seated_key = noded_client::Signer::public_key(&seated).to_vec();
-    handle().block_on(backend::seat_key(
-        "other-network",
-        std::sync::Arc::new(seated),
-    ));
+    handle()
+        .block_on(crate::backend::test_seat("other-network").seat_key(std::sync::Arc::new(seated)));
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     let (heard, signed) = std::sync::mpsc::channel();
@@ -1828,6 +1831,7 @@ fn a_query_is_signed_by_its_recipients_reader_else_its_networks_seated_key() {
     let mut node = Node {
         client: RpcClient::new(format!("http://{address}")),
         network: "other-network".into(),
+        seat: Some(crate::backend::test_seat("other-network")),
         on: crate::runtime::roster::On::none(),
     };
     node.client.heard(TIP);
@@ -1840,7 +1844,7 @@ fn a_query_is_signed_by_its_recipients_reader_else_its_networks_seated_key() {
     let reader = noded_client::Signer::public_key(&*reader).to_vec();
     assert_eq!(signed.recv().unwrap(), reader);
     assert_ne!(reader, seated_key);
-    backend::lock_signer();
+    crate::backend::test_seats().lock_signer();
 }
 
 #[test]
@@ -1910,6 +1914,7 @@ fn watch_node(routed: bool) -> WatchNode {
     let node = Node {
         client: RpcClient::new(format!("http://{}", listener.local_addr().unwrap())),
         network: "watch-network".into(),
+        seat: Some(crate::backend::test_seat("watch-network")),
         on: super::super::super::roster::On::of(&network),
     };
     let (saw, seen) = std::sync::mpsc::channel();
@@ -2017,6 +2022,7 @@ fn on(view: &mut View, fake: &WatchNode) {
         components: None,
         client: Some(fake.node.client.clone()),
         network: fake.node.network.clone(),
+        seat: fake.node.seat.clone(),
         chain: String::new(),
         rev: 0,
         live: None,

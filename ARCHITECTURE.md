@@ -84,14 +84,18 @@ notification centre and this computer's nodes) is `Common`, and a window draws f
 net)`. Every OS window shows one network (`WindowEntities::net`). On the
 desktop `Windows` (`src/shell/entities/windows.rs`) keeps every `Net` it
 hears: the console in front shows `home`, every other network's console
-whose window is open is parked (`parked`), and a node being reached that no
-`Net` holds yet is a `candidate` until it answers and its chain is known.
-Every Recent network gets a `Net` connected to its most recent node, shown
-or not (`sync_recent`). Its device key opens only once a window shows it
+whose window is open is parked (`parked`). A network is known by its chain
+before any `Net` is chosen for it: a node Recent knows names its chain, and
+another is asked for its status once, by the console's `Session` (`switch_by`,
+`Session::identify`), whose answer the chosen `Net`'s `Session` takes as it is
+(`connect_answered_by`); each chain has one `Net`,
+and a network no `Net` holds gets one, a `candidate` until it answers. Every
+Recent network gets a `Net` connected to its most recent node, shown or not
+(`sync_recent`). Its device key opens only once a window shows it
 (`Account::hold_key`, then `ask_key` from `Windows::make_own`), so launching
 asks no Touch ID for a network no window shows, and its account resolves
-when it is shown. A `Net` nothing holds any more
-is disconnected and dropped (`drop_unshown`).
+when it is shown. A `Net` nothing holds any more is disconnected and dropped
+(`drop_unshown`).
 
 The app reaches GPUI through `gpui-kit` and `gpui-base`. Each fork in `vendor/` names
 its base in `UPSTREAM.toml` and explains its changes in `README.ducktape.md`. The stable
@@ -494,8 +498,9 @@ its meaning; the host and the views name the const, never the string.
    traffic, storage, and the `/v1/changes` and `/v1/watch` sockets) carries
    a read pass as `?read=`: a `Frame::read` under `READ_NAMESPACE`
    (`ducktape:read`), naming nothing it reads, signed by the same key
-   `backend::query_signer` picks for the network (`Client::reading_as`, set
-   by `backend::rpc_client`). The client keeps one pass while its anchor is
+   the network's seat picks (`NetworkSeat::query_signer`, set as
+   `Client::reading_as` by `NetworkSeat::client`; `backend::rpc_client`
+   reads as the device's reader). The client keeps one pass while its anchor is
    in the window and signs a new one past it, or once on an `anchor`
    refusal. A network that sets read lists answers each read by what the
    pass's key may read; one with none ignores the pass.
@@ -654,11 +659,12 @@ draws nothing.
   network this device knows at once. `Windows` keeps a `Net` for each (its
   own `Session`, `Account`, `Chain`, `Rail`, `Notifications`, `Seats`),
   connected whether a window shows it or not (`sync_recent`), its key held
-  until a window shows it; a network
-  whose node does not answer rests until the retry. A console shows one
-  Net (`home`): switching to a network already held moves the console to
-  its Net, or brings that network's own console forward, without
-  connecting again (`switch_by`), and Open separately gives a network a
+  until a window shows it; a Recent
+  network whose node does not answer keeps its Net, which connects again
+  when the person opens that network. A console shows one
+  Net (`home`): switching to any node of a network already held moves the
+  console to its Net, or brings that network's own console forward, and
+  moves that Net to the node picked (`switch_by`, `reach`), and Open separately gives a network a
   console of its own (`open_apart`). The Nets held are a slice of their
   own (`held_nets`), from which the network rail reads each network's unread
   count and whether it is connecting (`chrome_drawn.rs`, `NetworkTile`).
@@ -733,8 +739,10 @@ draws nothing.
   for a view's link into its own program, that view's own, with nothing
   brought forward),
   `switch` (a node from a switcher: a network a `Net` holds comes forward in
-  its own console; another is reached as a `candidate` and, once it
-  answers, moved into the console, `console_answered`), `open_apart` (Open
+  its own console, moved to the node picked; a node of an unknown network
+  is asked for its chain first, and a network no Net holds is reached as
+  a `candidate` and, once it answers, moved into the console,
+  `console_answered`), `open_apart` (Open
   separately: that network in its own console beside the one in front),
   `leave`, `open_notice`, `sync_appearance`
   (the theme, and the OS's dark word back into `Prefs`), `swap_console`
@@ -899,7 +907,8 @@ draws nothing.
   `native::dock` keeps a Dock icon only while a window is open; adding a
   network ("Add a network…" in the Networks menu, Settings › Networks, the tray or
   Spotlight, each `NetworkAction::Add` to `Windows::act`, which calls `Windows::leave`) opens
-  the console on the launcher of the network it starts. Every list of networks (the network
+  the console on the launcher of the network it starts: a blank `Net` comes into the console,
+  and the network it left keeps its own `Net`, connected, as a Recent network's. Every list of networks (the network
   rail, the Networks menu, Spotlight, the tray, Settings › Networks, Connect, the phone's drawer
   and Settings tab) draws `ducktape_host::session::networks_of`, one row per network with its
   nodes, read off `Known`, in the order the rail keeps (`backend::network_order`, kept in
@@ -994,7 +1003,12 @@ Connect ─► /v1/status ─► keyring::bind ─► device key ─► account?
    which case nothing is made and the key screen asks for its password. A
    store that errors is never taken for an empty one: its sentence lands on
    the failed-key screen, and nothing is made or kept over its key.
-   The seat (`backend/session.rs`) is the one owner of each network's key:
+   The seat (`backend/session.rs`) is the one owner of each network's key.
+   Seats belong to the app: one `KeySeats` is made with its `Common` and
+   handed to every session, node and runtime connection of it, and a
+   network's `NetworkSeat` is its seat there under its chain id, so two
+   networks of one name hold two keys and two apps in one process (tests)
+   share none. A seat is in one of
    `KeySeat::{Closed, Opening, Open, Password, Locked, Failed}`. `open_key`
    starts an open (refused while one is out or the key is locked, unless it is
    an Unlock, which replaces an open that never answered), an answer settles
@@ -1006,8 +1020,8 @@ Connect ─► /v1/status ─► keyring::bind ─► device key ─► account?
    with, before each item is read without asking). The keys an open read go
    on to `Account::move_key`, so a move reads none again.
    `open_with` opens the legacy password key the same way; `seat_key` seats a
-   key opened another way (`--live`, a founder), and `lock_signer` locks every
-   network.
+   key opened another way (`--live`, a founder, `ducktape-app send`), and
+   `KeySeats::lock_signer` locks every network of the app.
    Writes sign only with an `Open` key; the menu, tray, Spotlight, key screen
    and a guest's signer read `key_seat` or the `AccountState::key` copy
    `seat_moved` writes on each seat move. No password, no phrase for a
@@ -1295,7 +1309,7 @@ House words, and where one word means several things.
 - **seat** — four meanings. (1) `seat::Mounted`: the per-`(program,
   instance)` slot a view is loaded into, in `runtime/seat.rs`.
   (2) the **seated key**: the signing key in `backend/session.rs`'s
-  `SIGNERS`, one per network (`seat_key`, `seated_signer`; `AccountState::seating` while it
+  `KeySeats`, one per network's chain (`seat_key`, `seated_signer`; `AccountState::seating` while it
   opens). (3) "unseated": a pane that left the desk for its own window
   (`shell/windows.rs`). (4) the element id `seat` of the pane area
   (`shell/layers/root.rs`). Also `runtime::Seat` (`seat/entity.rs`): the

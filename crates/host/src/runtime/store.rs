@@ -480,10 +480,11 @@ pub(super) fn file_of(
 fn carried_keys(view: &View, signer: &str) -> Vec<String> {
     match view.recipient {
         Some(_) => vec![signer.to_owned()],
-        None => account_keys(
-            crate::backend::device_keys(&view.connection.network),
-            signer,
-        ),
+        None => {
+            let seat = view.connection.seat.as_ref();
+            let device = seat.map_or_else(Vec::new, crate::backend::NetworkSeat::device_keys);
+            account_keys(device, signer)
+        }
     }
 }
 

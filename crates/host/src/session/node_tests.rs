@@ -7,7 +7,7 @@
 //! machine's, not a unit test's. The sessions here are seeded on a node
 //! already reached (`Session::seed_connected`); the take-up itself is
 //! `Account::take_up`'s row in account_tests.rs and the kit's.
-use super::tests::{Heads, heads, notifies, session, source, status};
+use super::tests::{Heads, heads, notifies, session, session_of, source, status};
 use super::{AccountStep, KnownState, Link, Screen, Session, SessionEvent, SessionState};
 use crate::backend::NodeStatus;
 use gpui_kit::{Entity, Subscription, TestAppContext};
@@ -301,7 +301,6 @@ fn a_switch_that_does_not_land_keeps_the_network_in_hand(cx: &mut TestAppContext
 
 #[gpui_kit::test]
 fn disconnecting_leaves_everything_of_the_network(cx: &mut TestAppContext) {
-    let _seat = crate::backend::seat_serial();
     let (session, _, heads) = following(|_| Ok(testnet(7)), cx);
     let (chain, account, _) = session.read_with(cx, |session, _| session.parts());
     account.update(cx, |account, cx| {
@@ -381,7 +380,6 @@ fn on_desk(screen: Screen) -> bool {
 
 #[gpui_kit::test]
 fn a_saved_network_lands_on_the_desk_before_its_node_answers(cx: &mut TestAppContext) {
-    let _seat = crate::backend::seat_serial();
     cx.executor().allow_parking();
     const SAVED: &str = "http://127.0.0.1:11";
     saved(SAVED, true, [0; 32]);
@@ -422,7 +420,6 @@ fn a_saved_network_lands_on_the_desk_before_its_node_answers(cx: &mut TestAppCon
 
 #[gpui_kit::test]
 fn a_saved_network_whose_node_does_not_answer_stays_on_the_desk(cx: &mut TestAppContext) {
-    let _seat = crate::backend::seat_serial();
     cx.executor().allow_parking();
     const SAVED: &str = "http://127.0.0.1:12";
     saved(SAVED, true, [0; 32]);
@@ -472,7 +469,6 @@ fn one_contract_behind(status: NodeStatus) -> Result<NodeStatus, noded_client::E
 
 #[gpui_kit::test]
 fn a_saved_node_on_another_contract_is_taken_up(cx: &mut TestAppContext) {
-    let _seat = crate::backend::seat_serial();
     cx.executor().allow_parking();
     const SAVED: &str = "http://127.0.0.1:16";
     saved(SAVED, true, [0; 32]);
@@ -514,7 +510,6 @@ fn a_node_that_moves_to_another_contract_stays_followed(cx: &mut TestAppContext)
 
 #[gpui_kit::test]
 fn a_saved_node_that_answers_another_chain_is_taken_up_afresh(cx: &mut TestAppContext) {
-    let _seat = crate::backend::seat_serial();
     cx.executor().allow_parking();
     const SAVED: &str = "http://127.0.0.1:13";
     saved(SAVED, true, [1; 32]);
@@ -542,7 +537,6 @@ fn a_saved_node_that_answers_another_chain_is_taken_up_afresh(cx: &mut TestAppCo
 
 #[gpui_kit::test]
 fn a_switch_to_a_network_signed_in_on_here_lands_on_its_desk(cx: &mut TestAppContext) {
-    let _seat = crate::backend::seat_serial();
     cx.executor().allow_parking();
     const SIGNED_IN: &str = "http://127.0.0.1:17";
     saved(SIGNED_IN, true, [0; 32]);
@@ -562,7 +556,6 @@ fn a_switch_to_a_network_signed_in_on_here_lands_on_its_desk(cx: &mut TestAppCon
 
 #[gpui_kit::test]
 fn a_second_node_of_the_network_in_hand_keeps_the_screen_it_was_on(cx: &mut TestAppContext) {
-    let _seat = crate::backend::seat_serial();
     cx.executor().allow_parking();
     const FIRST: &str = "http://127.0.0.1:18";
     const SECOND: &str = "http://127.0.0.1:20";
@@ -592,7 +585,6 @@ fn a_second_node_of_the_network_in_hand_keeps_the_screen_it_was_on(cx: &mut Test
 
 #[gpui_kit::test]
 fn a_saved_network_never_signed_in_waits_on_the_key_step(cx: &mut TestAppContext) {
-    let _seat = crate::backend::seat_serial();
     cx.executor().allow_parking();
     const SAVED: &str = "http://127.0.0.1:14";
     saved(SAVED, false, [0; 32]);
@@ -611,7 +603,6 @@ fn a_saved_network_never_signed_in_waits_on_the_key_step(cx: &mut TestAppContext
 
 #[gpui_kit::test]
 fn a_presumed_desk_whose_key_holds_no_account_goes_to_the_account_step(cx: &mut TestAppContext) {
-    let _seat = crate::backend::seat_serial();
     cx.executor().allow_parking();
     const SAVED: &str = "http://127.0.0.1:15";
     saved(SAVED, true, [0; 32]);
@@ -636,7 +627,6 @@ fn a_presumed_desk_whose_key_holds_no_account_goes_to_the_account_step(cx: &mut 
 fn a_presumed_desk_whose_key_does_not_open_shows_the_key_step_until_sign_in_opens_it(
     cx: &mut TestAppContext,
 ) {
-    let _seat = crate::backend::seat_serial();
     cx.executor().allow_parking();
     const SAVED: &str = "http://127.0.0.1:41";
     saved(SAVED, true, [0; 32]);
@@ -656,7 +646,8 @@ fn a_presumed_desk_whose_key_does_not_open_shows_the_key_step_until_sign_in_open
     );
     let answer = |opened: Result<Option<std::sync::Arc<dyn noded_client::Signer>>, String>,
                   cx: &mut TestAppContext| {
-        crate::backend::answer_open("testkit", opened);
+        let seat = account.read_with(cx, |account, _| account.seat().clone());
+        seat.answer_open(opened);
         account.update(cx, |account, cx| account.seat_moved(cx));
     };
     answer(Err("the system did not hand it over".into()), cx);
@@ -678,12 +669,12 @@ fn a_presumed_desk_whose_key_does_not_open_shows_the_key_step_until_sign_in_open
 
 #[gpui_kit::test]
 fn a_session_dropped_from_a_network_leaves_the_seat_another_session_holds(cx: &mut TestAppContext) {
-    let _seat = crate::backend::seat_serial();
     cx.executor().allow_parking();
     const SAVED: &str = "http://127.0.0.1:42";
     saved(SAVED, true, [0; 32]);
+    let keys = crate::backend::KeySeats::default();
     let on_saved = |cx: &mut TestAppContext| {
-        let session = cx.update(session);
+        let session = cx.update(|cx| session_of(keys.clone(), cx));
         let (source, _) = source(|_| Ok(status(7)));
         session.update(cx, |session, cx| {
             session.connect_through(SAVED.into(), source, cx)
@@ -695,24 +686,25 @@ fn a_session_dropped_from_a_network_leaves_the_seat_another_session_holds(cx: &m
     cx.run_until_parked();
     candidate.update(cx, |session, cx| session.disconnect(cx));
     let (_, account, _) = staying.read_with(cx, |session, _| session.parts());
+    let seat = account.read_with(cx, |account, _| account.seat().clone());
     let key = account.read_with(cx, |account, _| account.get().signer_key().to_owned());
     assert!(!key.is_empty());
     assert!(
-        crate::backend::seated("testkit"),
+        seat.seated(),
         "the dropped session took the seat of the one that stays"
     );
     staying.update(cx, |session, cx| session.disconnect(cx));
-    assert!(!crate::backend::seated("testkit"));
+    assert!(!seat.seated());
 }
 
 #[gpui_kit::test]
 fn a_lock_in_another_session_puts_this_key_away_and_unlock_opens_it_again(cx: &mut TestAppContext) {
-    let _seat = crate::backend::seat_serial();
     cx.executor().allow_parking();
     const SAVED: &str = "http://127.0.0.1:43";
     saved(SAVED, true, [0; 32]);
+    let keys = crate::backend::KeySeats::default();
     let on_saved = |cx: &mut TestAppContext| {
-        let session = cx.update(session);
+        let session = cx.update(|cx| session_of(keys.clone(), cx));
         let (source, _) = source(|_| Ok(status(7)));
         session.update(cx, |session, cx| {
             session.connect_through(SAVED.into(), source, cx)
@@ -723,6 +715,7 @@ fn a_lock_in_another_session_puts_this_key_away_and_unlock_opens_it_again(cx: &m
     let locking = on_saved(cx);
     cx.run_until_parked();
     let (_, account, _) = staying.read_with(cx, |session, _| session.parts());
+    let seat = account.read_with(cx, |account, _| account.seat().clone());
     let key = |cx: &mut TestAppContext| {
         account.read_with(cx, |account, _| account.get().signer_key().to_owned())
     };
@@ -730,7 +723,7 @@ fn a_lock_in_another_session_puts_this_key_away_and_unlock_opens_it_again(cx: &m
     let (_, other, _) = locking.read_with(cx, |session, _| session.parts());
     other.update(cx, |account, cx| account.lock(cx));
     cx.run_until_parked();
-    assert!(!crate::backend::seated("testkit"));
+    assert!(!seat.seated());
     assert!(
         key(cx).is_empty(),
         "the lock left this session showing a key it cannot sign with"
@@ -739,17 +732,17 @@ fn a_lock_in_another_session_puts_this_key_away_and_unlock_opens_it_again(cx: &m
     assert!(account.update(cx, |account, cx| account.unlock(cx)));
     cx.run_until_parked();
     assert!(!key(cx).is_empty(), "Unlock did not open the key again");
-    assert!(crate::backend::seated("testkit"));
+    assert!(seat.seated());
 }
 
 #[gpui_kit::test]
 fn an_open_outlives_the_session_that_started_it(cx: &mut TestAppContext) {
-    let _seat = crate::backend::seat_serial();
     cx.executor().allow_parking();
     const SAVED: &str = "http://127.0.0.1:45";
     saved(SAVED, true, [0; 32]);
+    let keys = crate::backend::KeySeats::default();
     let on_saved = |cx: &mut TestAppContext| {
-        let session = cx.update(session);
+        let session = cx.update(|cx| session_of(keys.clone(), cx));
         let (source, _) = source(|_| Ok(status(7)));
         session.update(cx, |session, cx| {
             session.connect_through(SAVED.into(), source, cx)
@@ -758,10 +751,9 @@ fn an_open_outlives_the_session_that_started_it(cx: &mut TestAppContext) {
     };
     let starting = on_saved(cx);
     let staying = on_saved(cx);
-    assert_eq!(
-        crate::backend::key_seat("testkit"),
-        crate::backend::KeySeat::Opening
-    );
+    let (_, held, _) = staying.read_with(cx, |session, _| session.parts());
+    let seat = held.read_with(cx, |account, _| account.seat().clone());
+    assert_eq!(seat.key_seat(), crate::backend::KeySeat::Opening);
     starting.update(cx, |session, cx| session.disconnect(cx));
     cx.run_until_parked();
     let (_, account, _) = staying.read_with(cx, |session, _| session.parts());
@@ -770,14 +762,13 @@ fn an_open_outlives_the_session_that_started_it(cx: &mut TestAppContext) {
         !key.is_empty(),
         "the open ended with the session that started it"
     );
-    assert!(crate::backend::seated("testkit"));
+    assert!(seat.seated());
 }
 
 #[gpui_kit::test]
 fn the_shown_key_is_always_the_one_the_seat_holds(cx: &mut TestAppContext) {
     use commonware_cryptography::{Signer as _, ed25519};
     use gpui_kit::AppContext as _;
-    let _seat = crate::backend::seat_serial();
     cx.executor().allow_parking();
     const SAVED: &str = "http://127.0.0.1:44";
     saved(SAVED, true, [0; 32]);
@@ -788,6 +779,7 @@ fn the_shown_key_is_always_the_one_the_seat_holds(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     let (_, account, _) = session.read_with(cx, |session, _| session.parts());
+    let seat = account.read_with(cx, |account, _| account.seat().clone());
     let key = |cx: &mut TestAppContext| {
         account.read_with(cx, |account, _| account.get().signer_key().to_owned())
     };
@@ -795,13 +787,14 @@ fn the_shown_key_is_always_the_one_the_seat_holds(cx: &mut TestAppContext) {
     let other: std::sync::Arc<dyn noded_client::Signer> =
         std::sync::Arc::new(ed25519::PrivateKey::from_seed(9));
     cx.update(|cx| {
-        cx.background_spawn(crate::backend::seat_key("testkit", other))
+        let seated = seat.clone();
+        cx.background_spawn(async move { seated.seat_key(other).await })
             .detach()
     });
     cx.run_until_parked();
-    assert!(crate::backend::seated("testkit"));
+    assert!(seat.seated());
     assert_eq!(
-        crate::backend::key_seat("testkit"),
+        seat.key_seat(),
         crate::backend::KeySeat::Open(key(cx)),
         "the account showed a key the seat does not hold"
     );
@@ -989,7 +982,6 @@ fn a_node_that_refuses_this_app_or_a_device_offline_reads_disconnected(cx: &mut 
 
 #[gpui_kit::test]
 fn a_held_key_opens_only_once_it_is_asked_for(cx: &mut TestAppContext) {
-    let _seat = crate::backend::seat_serial();
     cx.executor().allow_parking();
     const SAVED: &str = "http://127.0.0.1:4401";
     saved(SAVED, true, [0; 32]);
@@ -1001,15 +993,16 @@ fn a_held_key_opens_only_once_it_is_asked_for(cx: &mut TestAppContext) {
         session.connect_through(SAVED.into(), source, cx)
     });
     cx.run_until_parked();
+    let seat = account.read_with(cx, |account, _| account.seat().clone());
     assert_eq!(
-        crate::backend::key_seat("testkit"),
+        seat.key_seat(),
         crate::backend::KeySeat::Closed,
         "a held key opened as its network connected"
     );
     account.update(cx, |account, cx| account.ask_key(cx));
     cx.run_until_parked();
     assert!(
-        crate::backend::seated("testkit"),
+        seat.seated(),
         "the key did not open once a window asked for it"
     );
 }

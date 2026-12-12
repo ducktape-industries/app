@@ -11,7 +11,7 @@ use noded_client::identity::{account_by_number, account_of_key, admission};
 use noded_client::hex::hex_encode;
 
 use super::identity::landed;
-use super::{RpcClient, note_device_key, query_signer, seat_device_keys, seat_key, seated_signer};
+use super::{NetworkSeat, RpcClient, note_device_key};
 use crate::contract::{KeyKind, NetworkKeys};
 
 pub async fn network_keys(network: &str, keyring: &str) -> Result<NetworkKeys, String> {
@@ -86,21 +86,21 @@ pub fn step(keys: &[Key], classical: &[u8], moved: &[u8]) -> Step {
 
 pub async fn move_key(
     client: &RpcClient,
-    network: &str,
+    seat: &NetworkSeat,
     keyring: &str,
     account: u64,
     opened: Option<NetworkKeys>,
 ) -> Result<(), String> {
-    let seated = seated_signer(network).map_err(|refusal| refusal.message)?;
+    let seated = seat.seated_signer().map_err(|refusal| refusal.message)?;
     match seated.scheme() {
-        abi::Scheme::MlDsa65 => finish(client, network, keyring, account, &seated, opened).await,
-        _ => start(client, network, keyring, account, &seated, opened).await,
+        abi::Scheme::MlDsa65 => finish(client, seat, keyring, account, &seated, opened).await,
+        _ => start(client, seat, keyring, account, &seated, opened).await,
     }
 }
 
 async fn finish(
     client: &RpcClient,
-    network: &str,
+    seat: &NetworkSeat,
     keyring: &str,
     account: u64,
     moved: &dyn Signer,
@@ -108,21 +108,21 @@ async fn finish(
 ) -> Result<(), String> {
     let classical = match opened {
         Some(opened) => opened.classical,
-        None => network_keys(network, keyring).await?.classical,
+        None => network_keys(seat.network(), keyring).await?.classical,
     };
     let Some(classical) = classical else {
         return Ok(());
     };
-    let held = account_by_number(client, network, account, &*query_signer(network)).await?;
+    let held = account_by_number(client, seat.network(), account, &*seat.query_signer()).await?;
     match step(held.keys(), &classical.public_key(), &moved.public_key()) {
-        Step::Remove => remove(client, network, account, &*classical).await,
+        Step::Remove => remove(client, seat.network(), account, &*classical).await,
         Step::Add | Step::Done | Step::Gone => Ok(()),
     }
 }
 
 async fn start(
     client: &RpcClient,
-    network: &str,
+    seat: &NetworkSeat,
     keyring: &str,
     account: u64,
     classical: &dyn Signer,
@@ -130,12 +130,12 @@ async fn start(
 ) -> Result<(), String> {
     let moved = match opened.and_then(|opened| opened.moved) {
         Some(moved) => moved,
-        None => made_key(network, keyring, KeyKind::MlDsa65)
+        None => made_key(seat.network(), keyring, KeyKind::MlDsa65)
             .await?
             .ok_or("This device's key store made no ML-DSA-65 key.")?,
     };
     let (classical_key, moved_key) = (classical.public_key(), moved.public_key());
-    let held = account_by_number(client, network, account, &*query_signer(network)).await?;
+    let held = account_by_number(client, seat.network(), account, &*seat.query_signer()).await?;
     match step(held.keys(), &classical_key, &moved_key) {
         Step::Gone => return Err("This device's key is on the account no more.".into()),
         Step::Done => {}
@@ -147,11 +147,11 @@ async fn start(
                 .and_then(|key| key.label.clone());
             let admitted = admission(
                 client,
-                network,
+                seat.network(),
                 abi::Scheme::MlDsa65,
                 moved_key,
                 account,
-                &*query_signer(network),
+                &*seat.query_signer(),
             )
             .await?;
             let proof = classical
@@ -168,14 +168,14 @@ async fn start(
                     proof,
                 },
             };
-            landed(client, network, &*moved, &add).await?;
-            remove(client, network, account, classical).await?;
+            landed(client, seat.network(), &*moved, &add).await?;
+            remove(client, seat.network(), account, classical).await?;
         }
-        Step::Remove => remove(client, network, account, classical).await?,
+        Step::Remove => remove(client, seat.network(), account, classical).await?,
     }
     let pair = [classical.public_key(), moved.public_key()];
-    seat_device_keys(network, pair.iter().map(|key| hex_encode(key)).collect());
-    let shown = seat_key(network, moved).await;
+    seat.seat_device_keys(pair.iter().map(|key| hex_encode(key)).collect());
+    let shown = seat.seat_key(moved).await;
     note_device_key(keyring, &shown);
     Ok(())
 }

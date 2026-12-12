@@ -39,6 +39,7 @@ pub(in crate::runtime) type Joints = HashMap<(String, String), std::sync::Weak<s
 pub(super) struct Node {
     pub(super) client: RpcClient,
     pub(super) network: String,
+    pub(super) seat: Option<backend::NetworkSeat>,
     pub(super) on: super::super::roster::On,
 }
 
@@ -51,11 +52,24 @@ impl Node {
     /// What signs its queries: a recipient's reader key, else the key seated
     /// for its network or the device's reader.
     pub(super) fn signer(&self) -> std::sync::Arc<dyn noded_client::Signer> {
-        match self.on.reader() {
-            Some(reader) => reader,
-            None => backend::query_signer(&self.network),
+        match (self.on.reader(), &self.seat) {
+            (Some(reader), _) => reader,
+            (None, Some(seat)) => seat.query_signer(),
+            (None, None) => crate::contract::os().reader(),
         }
     }
+
+    /// Its network's seat, whose key signs its frames; none before a node of it was connected.
+    pub(super) fn seat(&self) -> Result<backend::NetworkSeat, wire::Error> {
+        self.seat.clone().ok_or_else(locked)
+    }
+}
+
+fn locked() -> wire::Error {
+    wire::Error::new(
+        refusal::SESSION_LOCKED,
+        "this device's key is locked; unlock it first",
+    )
 }
 
 /// A refusal the transport produced, not the node's own word.
@@ -103,7 +117,7 @@ pub(super) fn held(view: &mut View, id: u64, payload: &[u8]) {
     };
     let program = view.program;
     spawn_host_subscription(view, id, move |items| {
-        outbox::hear(node.network, asks, program, items)
+        outbox::hear(node.seat, asks, program, items)
     });
 }
 
@@ -224,7 +238,7 @@ fn may_ask(view: &mut View, id: u64) -> bool {
         );
         return false;
     }
-    if !backend::seated(&view.connection.network) {
+    if !(view.connection.seat.as_ref()).is_some_and(backend::NetworkSeat::seated) {
         view.refuse(
             id,
             refusal::SESSION_LOCKED,
@@ -543,6 +557,7 @@ fn node_on(connection: &super::super::Connection) -> Option<Node> {
         (Some(client), network) if !network.is_empty() => Some(Node {
             client: client.clone(),
             network: network.clone(),
+            seat: connection.seat.clone(),
             on: connection.on.clone(),
         }),
         _ => None,
@@ -1260,7 +1275,7 @@ pub enum Sent {
 
 pub async fn send_landed(
     client: RpcClient,
-    network: String,
+    seat: backend::NetworkSeat,
     guest: Option<super::super::roster::Guest>,
     target: String,
     payload: Vec<u8>,
@@ -1280,8 +1295,8 @@ pub async fn send_landed(
             | methods::Submitted::InDoubt { frame, until } => Ok(Sent::InDoubt { frame, until }),
         };
     }
-    let signer = backend::seated_signer(&network)?;
-    let landing = noded_client::landing::Landing::new(network.as_bytes(), &target, payload);
+    let signer = seat.seated_signer()?;
+    let landing = noded_client::landing::Landing::new(seat.network().as_bytes(), &target, payload);
     let landed = noded_client::landing::land(&client, &signer, landing)
         .await
         .map_err(refused)?;
@@ -1337,7 +1352,9 @@ async fn guest_frame(
     };
     let crosspond = abi::role::CROSSPOND;
     let payload = abi::encode(&send);
-    backend::seated_role_frame(&guest.home, &guest.home_network, crosspond, payload).await
+    (guest.home_seat)
+        .seated_role_frame(&guest.home, crosspond, payload)
+        .await
 }
 
 /// One blob of an `op.put`, checked at the ask: its kind, and its bytes,
@@ -1787,8 +1804,9 @@ pub(super) async fn put(
         .clone();
     let framed_lens: Vec<u64> = entries.iter().map(|entry| entry.len).collect();
     let op = blob::contract::Op::Put { blobs: entries };
-    let frame =
-        backend::seated_frame(&node.client, &node.network, &target, abi::encode(&op)).await?;
+    let frame = (node.seat()?)
+        .seated_frame(&node.client, &target, abi::encode(&op))
+        .await?;
     // both followed from before the upload, so nothing between is missed
     let mut blocks = node.client.changes(noded::RECENT).await.map_err(refused)?;
     let mut bundles = node.client.changes(&target).await.map_err(refused)?;

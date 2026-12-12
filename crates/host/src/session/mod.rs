@@ -43,9 +43,9 @@ pub use networks::{
     KnownNetwork, NetworkAction, SWITCHER_TAIL, Surface, chain_of_node, known_networks,
     networks_of, node_of_chain,
 };
-#[cfg(any(test, feature = "test-support"))]
-pub use node::{HeadsSource, StatusSource};
-pub use node::{Link, Nodes, Reach, Session, SessionEvent, SessionState};
+pub use node::{
+    HeadsSource, Identified, Link, Nodes, Reach, Session, SessionEvent, SessionState, StatusSource,
+};
 pub use notifications::{Notifications, permission};
 pub use prefs::{
     DYNAMIC_TYPE_BODY, Prefs, TextSize, VIEW_MEMORY_REFUSED, text_scale, view_bytes_typed, view_mib,
@@ -82,6 +82,7 @@ pub struct Common {
     pub center: CenterHandle,
     pub reach: Reach,
     pub local_nodes: Entity<LocalNodes>,
+    pub keys: crate::backend::KeySeats,
 }
 
 impl Common {
@@ -107,6 +108,7 @@ impl Common {
             center,
             reach: Reach::nodes(),
             local_nodes,
+            keys: crate::backend::KeySeats::default(),
         }
     }
 }
@@ -147,7 +149,8 @@ impl Net {
         let account = {
             let (screen, prefs, known) =
                 (screen.clone(), common.prefs.clone(), common.known.clone());
-            cx.new(|_| Account::new(screen, prefs, known))
+            let keys = common.keys.clone();
+            cx.new(|_| Account::new(screen, prefs, known, keys))
         };
         let session = {
             let (chain, account, screen) = (chain.clone(), account.clone(), screen.clone());
@@ -155,6 +158,7 @@ impl Net {
             let nodes = Nodes {
                 known: common.known.clone(),
                 reach: common.reach.clone(),
+                keys: common.keys.clone(),
             };
             cx.new(|cx| Session::new(chain, account, screen, network, roster, nodes, cx))
         };
@@ -285,16 +289,24 @@ pub mod tests {
     /// A session over its own chain, account and screen, on a notification
     /// centre of its own.
     pub fn session(cx: &mut App) -> Entity<Session> {
+        session_of(crate::backend::KeySeats::default(), cx)
+    }
+
+    pub fn session_of(keys: crate::backend::KeySeats, cx: &mut App) -> Entity<Session> {
         let chain = cx.new(|_| Chain::default());
         let screen = cx.new(|_| Slice::new(Screen::Connect));
         let prefs = cx.new(|_| Slice::new(Prefs::load()));
         let known = cx.new(|_| Known::load());
-        let account = cx.new(|_| Account::new(screen.clone(), prefs, known.clone()));
+        let account = {
+            let (screen, known, keys) = (screen.clone(), known.clone(), keys.clone());
+            cx.new(|_| Account::new(screen, prefs, known, keys))
+        };
         cx.new(|cx| {
             let (network, roster) = (Network::new(), Roster::default());
             let nodes = Nodes {
                 known,
                 reach: Reach::nodes(),
+                keys,
             };
             let mut session = Session::new(chain, account, screen, network, roster, nodes, cx);
             session.apart_from_runtime();

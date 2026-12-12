@@ -432,7 +432,8 @@ fn run(network: &Network, config: &Config, data: &Path) -> Result<(), String> {
         });
     };
     carry(&mut carried);
-    if let Err(other) = carrying.connected(&client, &status.network, &chain) {
+    let seat = backend::KeySeats::default().of(&chain, &status.network);
+    if let Err(other) = carrying.connected(&client, &seat) {
         tracing::error!(target: "pushd", bound = other.bound, reached = other.reached, "the node is of another chain");
     }
     let mut height = status.height;

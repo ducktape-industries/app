@@ -1,7 +1,7 @@
 //! What Spotlight finds in what people wrote: the messages conversations' TextSearch and the pages
 //! pages' Search find for the typed text, a page of each, read as rows with the links that open them.
 
-use super::{RpcClient, query_signer, signed_query};
+use super::{NetworkSeat, RpcClient, signed_query};
 use noded_client::wire::Layer;
 use std::collections::BTreeMap;
 
@@ -25,14 +25,14 @@ const UNREAD: &str = "The node's answer did not read.";
 
 pub async fn bodies(
     client: &RpcClient,
-    network: &str,
+    seat: &NetworkSeat,
     chain: &str,
     reader: Option<u64>,
     text: &str,
 ) -> Bodies {
     let (messages, pages) = futures::join!(
-        messages(client, network, chain, reader, text),
-        pages(client, network, chain, reader, text),
+        messages(client, seat, chain, reader, text),
+        pages(client, seat, chain, reader, text),
     );
     Bodies { messages, pages }
 }
@@ -138,20 +138,20 @@ fn first_line(text: &str) -> String {
 
 async fn messages(
     client: &RpcClient,
-    network: &str,
+    seat: &NetworkSeat,
     chain: &str,
     reader: Option<u64>,
     text: &str,
 ) -> Result<Vec<Found>, String> {
     let asked = text_search(text, reader);
-    let rows = match asked_of(client, network, conversations::PROGRAM, &asked).await? {
+    let rows = match asked_of(client, seat, conversations::PROGRAM, &asked).await? {
         conversations::Reply::TextHits(hits) => hits.items,
         _ => return Err(UNREAD.into()),
     };
     if rows.is_empty() {
         return Ok(Vec::new());
     }
-    let labels = match asked_of(client, network, conversations::PROGRAM, &previews(&rows)).await? {
+    let labels = match asked_of(client, seat, conversations::PROGRAM, &previews(&rows)).await? {
         conversations::Reply::LinkPreviews(labels) => labels.items,
         _ => return Err(UNREAD.into()),
     };
@@ -160,7 +160,7 @@ async fn messages(
 
 async fn pages(
     client: &RpcClient,
-    network: &str,
+    seat: &NetworkSeat,
     chain: &str,
     reader: Option<u64>,
     text: &str,
@@ -169,7 +169,7 @@ async fn pages(
     let places: Vec<pages::Place> = places.chain([pages::Place::Shared]).collect();
     let asks = places.into_iter().map(|place| async move {
         let asked = page_search(place, text);
-        match asked_of(client, network, pages::PROGRAM, &asked).await? {
+        match asked_of(client, seat, pages::PROGRAM, &asked).await? {
             pages::Reply::Hits(hits) => Ok(hits.items),
             _ => Err(UNREAD.to_owned()),
         }
@@ -183,16 +183,16 @@ async fn pages(
 
 async fn asked_of<R: borsh::BorshDeserialize>(
     client: &RpcClient,
-    network: &str,
+    seat: &NetworkSeat,
     program: &str,
     query: &impl borsh::BorshSerialize,
 ) -> Result<R, String> {
-    let signer = query_signer(network);
+    let signer = seat.query_signer();
     let bytes = signed_query(
         client,
         Layer::Preconfirmed,
         &*signer,
-        network,
+        seat.network(),
         program,
         abi::encode(query),
     )

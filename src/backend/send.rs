@@ -393,7 +393,9 @@ async fn submit(
     program: &str,
     call: &Call,
 ) -> Result<Sent, Failure> {
-    super::seat_key(&status.network, key.clone()).await;
+    let chain = ducktape_host::runtime::chain_named(&status.network, &status.genesis);
+    let seat = super::KeySeats::default().of(&chain, &status.network);
+    seat.seat_key(key.clone()).await;
     let payload = match call {
         Call::Bytes(bytes) => bytes.clone(),
         Call::Json(op) => encoded(client, status, &*key, program, op)
@@ -402,7 +404,7 @@ async fn submit(
     };
     let landing = ducktape_host::runtime::send_landed(
         client.clone(),
-        status.network.clone(),
+        seat,
         None,
         program.to_owned(),
         payload,

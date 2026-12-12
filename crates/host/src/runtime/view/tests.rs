@@ -1195,7 +1195,10 @@ fn a_swap_keeps_the_network_of_the_view_it_replaces() {
     let network = crate::runtime::Network::new();
     let client = crate::backend::rpc_client("http://127.0.0.1:9");
     let mut old = wat_view(&ok(1), &ok(1), Some(&frame));
-    old.connection = network.take(&client, "other", "other#1");
+    old.connection = network.take(
+        &client,
+        &crate::backend::KeySeats::default().of("other#1", "other"),
+    );
     let (swapped, _) = swap(old, wat_code(&ok(1), &ok(1), Some(&frame)));
     let fresh = swapped.expect("the view is replaced");
     assert_eq!(
@@ -1209,7 +1212,10 @@ fn a_restarted_view_keeps_its_network() {
     let network = crate::runtime::Network::new();
     let client = crate::backend::rpc_client("http://127.0.0.1:9");
     let mut view = crate::runtime::kernel::tests::view();
-    view.connection = network.take(&client, "other", "other#1");
+    view.connection = network.take(
+        &client,
+        &crate::backend::KeySeats::default().of("other#1", "other"),
+    );
     let fresh = futures::executor::block_on(view.restarted("restarted")).expect("it starts again");
     assert_eq!(
         fresh.connection.chain, "other#1",

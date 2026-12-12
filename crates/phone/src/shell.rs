@@ -1019,7 +1019,7 @@ impl Root {
                 cx.notify();
             }
         } else if self.storage.as_ref().is_none_or(|(read, _)| read != seated) {
-            let kind = match ducktape_host::backend::seated_scheme(account.network()) {
+            let kind = match account.seat().seated_scheme() {
                 Ok(abi::Scheme::MlDsa65) => ducktape_host::contract::KeyKind::MlDsa65,
                 _ => ducktape_host::contract::KeyKind::Ed25519,
             };
@@ -3401,7 +3401,6 @@ mod tests {
     #[gpui_kit::test]
     fn the_notifications_tab_lists_the_centre_and_opens_a_notice(cx: &mut TestAppContext) {
         use ducktape_host::runtime::notify::Settings;
-        let _seat = ducktape_host::backend::seat_serial();
         let (root, stack, cx) = phone(cx);
         let shared = root.read_with(cx, |root, _| root.shared.clone());
         let chain = shared
@@ -3481,7 +3480,6 @@ mod tests {
     #[gpui_kit::test]
     fn a_notice_wider_than_the_screen_truncates_inside_it(cx: &mut TestAppContext) {
         use ducktape_host::runtime::notify::Settings;
-        let _seat = ducktape_host::backend::seat_serial();
         let (root, _, cx) = phone(cx);
         let shared = root.read_with(cx, |root, _| root.shared.clone());
         let chain = shared
@@ -3544,7 +3542,6 @@ mod tests {
         cx: &mut TestAppContext,
     ) {
         use ducktape_host::runtime::notify::Settings;
-        let _seat = ducktape_host::backend::seat_serial();
         let (root, _, cx) = phone(cx);
         let shared = root.read_with(cx, |root, _| root.shared.clone());
         ducktape_host::runtime::seat_for_test(&shared.net.network, PROGRAM, 320);
@@ -3661,7 +3658,6 @@ mod tests {
     #[gpui_kit::test]
     fn a_pushed_notice_is_one_row_in_the_notifications_tab(cx: &mut TestAppContext) {
         use ducktape_host::session::SessionState;
-        let _seat = ducktape_host::backend::seat_serial();
         let (root, _, cx) = phone(cx);
         let shared = root.read_with(cx, |root, _| root.shared.clone());
         ducktape_host::runtime::seat_for_test(&shared.net.network, PROGRAM, 320);
@@ -3743,7 +3739,6 @@ mod tests {
     #[gpui_kit::test]
     fn a_row_read_or_cleared_here_leaves_the_os_list_too(cx: &mut TestAppContext) {
         use ducktape_host::session::SessionState;
-        let _seat = ducktape_host::backend::seat_serial();
         let (root, _, cx) = phone(cx);
         let shared = root.read_with(cx, |root, _| root.shared.clone());
         shared.net.network.bind_for_test("garage#1");
@@ -3843,7 +3838,6 @@ mod tests {
     #[gpui_kit::test]
     fn a_cancelled_touch_on_a_tile_opens_nothing_and_a_tap_opens_it(cx: &mut TestAppContext) {
         const TAPPED: &str = "phone-tile-test";
-        let _seat = ducktape_host::backend::seat_serial();
         let (root, stack, cx) = phone(cx);
         let shared = root.read_with(cx, |root, _| root.shared.clone());
         ducktape_host::runtime::seat_for_test(&shared.net.network, TAPPED, 320);
@@ -4160,7 +4154,6 @@ mod tests {
         use ducktape_host::session::tests::{source, status};
         use join::tests::until;
         const ORIGIN: &str = "http://127.0.0.1:1";
-        let _seat = ducktape_host::backend::seat_serial();
         let (root, _, cx) = phone(cx);
         let shared = root.read_with(cx, |root, _| root.shared.clone());
         shared.account.update(cx, |account, _| {
@@ -4319,7 +4312,6 @@ mod tests {
         const HERE: &str = "http://127.0.0.1:1";
         const THERE: &str = "http://127.0.0.1:2";
         // the switch leaves the network in hand: the seat is one for the process
-        let _seat = ducktape_host::backend::seat_serial();
         let (root, stack, cx) = phone(cx);
         let shared = root.read_with(cx, |root, _| root.shared.clone());
         let node = |url: &str, network: &str| RecentEndpoint {
@@ -4441,7 +4433,6 @@ mod tests {
         const THERE: &str = "http://127.0.0.1:2";
         const MINE: &str = "http://127.0.0.1:3";
         const FAR: &str = "http://127.0.0.1:4";
-        let _seat = ducktape_host::backend::seat_serial();
         let (root, stack, cx) = phone(cx);
         let shared = root.read_with(cx, |root, _| root.shared.clone());
         let registrar = cx.update(|_, cx| cx.global::<Phone>().registrar.clone());
@@ -4600,7 +4591,6 @@ mod tests {
     #[gpui_kit::test]
     fn the_root_holds_links_places_seats_and_walks_back(cx: &mut TestAppContext) {
         // leaving the network locks the key: the seat is one for the process
-        let _seat = ducktape_host::backend::seat_serial();
         cx.executor().allow_parking();
         cx.update(gpui_kit::init);
         let shared = cx.update(|cx| Shared::for_test(Default::default(), Default::default(), cx));
@@ -4753,7 +4743,6 @@ mod tests {
         cx: &mut TestAppContext,
     ) {
         const CAPPED: &str = "phone-capsule-test";
-        let _seat = ducktape_host::backend::seat_serial();
         let (root, _, cx) = phone(cx);
         let shared = root.read_with(cx, |root, _| root.shared.clone());
         ducktape_host::runtime::seat_for_test(&shared.net.network, CAPPED, 320);
@@ -4838,7 +4827,6 @@ mod tests {
     #[gpui_kit::test]
     fn the_edge_swipe_drags_a_views_page_inside_it(cx: &mut TestAppContext) {
         const SWIPED: &str = "phone-swipe-test";
-        let _seat = ducktape_host::backend::seat_serial();
         ducktape_host::contract::testing::touch_first_for_test(true);
         // the view's root page, a page pushed over it on the next tick,
         // then nothing new on every tick after, a Back's included
@@ -4964,7 +4952,6 @@ mod tests {
         cx: &mut TestAppContext,
     ) {
         const SWIPED: &str = "phone-anywhere-test";
-        let _seat = ducktape_host::backend::seat_serial();
         ducktape_host::contract::testing::touch_first_for_test(true);
         let frame = |root, busy| view_wire::Frame {
             root: Some(root),
@@ -5536,7 +5523,6 @@ mod tests {
     #[gpui_kit::test]
     fn a_views_page_let_go_as_back_pops_from_the_finger(cx: &mut TestAppContext) {
         const SWIPED: &str = "phone-swipe-pop-test";
-        let _seat = ducktape_host::backend::seat_serial();
         ducktape_host::contract::testing::touch_first_for_test(true);
         // the root page, the page pushed over it on the next tick, and the
         // root page again on every tick after: the Back's answer

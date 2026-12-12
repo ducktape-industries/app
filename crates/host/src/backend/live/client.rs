@@ -58,6 +58,7 @@ pub(crate) struct Client(Arc<Inner>);
 
 struct Inner {
     rpc: RpcClient,
+    seat: NetworkSeat,
     carried_to: Option<[u8; 32]>,
     conn: tokio::sync::Mutex<Option<Arc<Conn>>>,
     /// Until when the node asked not to be dialed (`GoAway`): the one
@@ -67,17 +68,18 @@ struct Inner {
 }
 
 impl Client {
-    pub(crate) fn new(rpc: RpcClient) -> Client {
-        Client::carrying(rpc, None)
+    pub(crate) fn new(rpc: RpcClient, seat: NetworkSeat) -> Client {
+        Client::carrying(rpc, seat, None)
     }
 
-    pub(crate) fn carried(rpc: RpcClient, chain: [u8; 32]) -> Client {
-        Client::carrying(rpc, Some(chain))
+    pub(crate) fn carried(rpc: RpcClient, seat: NetworkSeat, chain: [u8; 32]) -> Client {
+        Client::carrying(rpc, seat, Some(chain))
     }
 
-    fn carrying(rpc: RpcClient, carried_to: Option<[u8; 32]>) -> Client {
+    fn carrying(rpc: RpcClient, seat: NetworkSeat, carried_to: Option<[u8; 32]>) -> Client {
         Client(Arc::new(Inner {
             rpc,
+            seat,
             carried_to,
             conn: tokio::sync::Mutex::new(None),
             not_before: Mutex::new(None),
@@ -1084,8 +1086,9 @@ where
 {
     let status = rpc.status().await.map_err(super::super::refused)?;
     let port = rpc.live_port().await.map_err(super::super::refused)?;
-    let key = super::super::seated_key(&status.network).await?;
-    let scheme = super::super::seated_scheme(&status.network)?;
+    let seat = seat_of(&client)?;
+    let key = seat.seated_key().await?;
+    let scheme = seat.seated_scheme()?;
     let endpoint = rpc.endpoint().to_owned();
     let carried_to = client.upgrade().and_then(|inner| inner.carried_to);
     let hello = Hello {
@@ -1146,8 +1149,9 @@ where
 #[cfg(feature = "browser")]
 async fn dial(rpc: &RpcClient, client: Weak<Inner>) -> Result<Arc<Conn>, Error> {
     let status = rpc.status().await.map_err(super::super::refused)?;
-    let key = super::super::seated_key(&status.network).await?;
-    let scheme = super::super::seated_scheme(&status.network)?;
+    let seat = seat_of(&client)?;
+    let key = seat.seated_key().await?;
+    let scheme = seat.seated_scheme()?;
     let carried_to = client.upgrade().and_then(|inner| inner.carried_to);
     let hello = Hello {
         chain: carried_to.unwrap_or(status.genesis),
@@ -1157,6 +1161,12 @@ async fn dial(rpc: &RpcClient, client: Weak<Inner>) -> Result<Arc<Conn>, Error> 
     over_ws(rpc, &hello, &status.identity, &client)
         .await
         .map(opened)
+}
+
+/// The seat of the network the client dials for: the key its handshake proves.
+fn seat_of(client: &Weak<Inner>) -> Result<NetworkSeat, Error> {
+    let inner = client.upgrade();
+    (inner.map(|inner| inner.seat.clone())).ok_or_else(|| unavailable("the live client closed"))
 }
 
 /// A session handshaken over its link, not yet running its tasks.
@@ -1309,7 +1319,9 @@ async fn handshaken(
     control: mpsc::UnboundedSender<Control>,
     client: &Weak<Inner>,
 ) -> Result<Handshaken, Error> {
-    let datagrams = rt::time::timeout(HANDSHAKE_WAIT, handshake(&mut link, hello.clone(), node))
+    let seat = seat_of(client)?;
+    let handshake = handshake(&mut link, hello.clone(), node, &seat);
+    let datagrams = rt::time::timeout(HANDSHAKE_WAIT, handshake)
         .await
         .map_err(|_| unavailable("the node did not finish the live handshake in time"))??;
     let conn = Arc::new(Conn {
@@ -1366,7 +1378,12 @@ struct Socket {
 /// the one the client pinned (the QUIC certificate's, which is the key
 /// `/v1/status` names, or that key over the websocket): a proof made for
 /// one node is none to another.
-async fn handshake(link: &mut Link, hello: Hello, node: &[u8]) -> Result<bool, Error> {
+async fn handshake(
+    link: &mut Link,
+    hello: Hello,
+    node: &[u8],
+    seat: &NetworkSeat,
+) -> Result<bool, Error> {
     let (chain, key) = (hello.chain, hello.key.clone());
     link.send(&Control::Hello(hello)).await?;
     let heard = link.recv().await.map_err(Unread::refusal)?;
@@ -1374,7 +1391,9 @@ async fn handshake(link: &mut Link, hello: Hello, node: &[u8]) -> Result<bool, E
         return Err(unavailable("the node did not challenge the hello"));
     };
     let preimage = live_wire::proof_preimage(&chain, node, &challenge.nonce, &key);
-    let signature = super::super::seated_sign(&key, live_wire::NAMESPACE, &preimage).await?;
+    let signature = (seat.seats())
+        .seated_sign(&key, live_wire::NAMESPACE, &preimage)
+        .await?;
     link.send(&Control::Proof(Proof { signature })).await?;
     match link.recv().await.map_err(Unread::refusal)? {
         Control::Welcome(welcome) => Ok(welcome.datagrams),

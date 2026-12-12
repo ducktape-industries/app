@@ -114,7 +114,7 @@ pub(super) async fn hold(
     program: &'static str,
     call: methods::Call,
 ) -> Answer {
-    let signer = backend::seated_signer(&node.network)?;
+    let signer = node.seat()?.seated_signer()?;
     let (answer, answered) = oneshot::channel();
     let write = Write {
         program,
@@ -140,12 +140,15 @@ pub(super) fn reached(node: &Node) {
 }
 
 pub(super) async fn hear(
-    network: String,
+    seat: Option<backend::NetworkSeat>,
     outbox: WeakAsks,
     program: &'static str,
     mut items: Items,
 ) {
-    let key = backend::seated_key(&network).await.ok();
+    let key = match &seat {
+        Some(seat) => seat.seated_key().await.ok(),
+        None => None,
+    };
     let (tell, mut told) = mpsc::unbounded_channel();
     let (now, answered) = oneshot::channel();
     ask(&outbox, Ask::Hear(Hearer { program, key, tell }, now));

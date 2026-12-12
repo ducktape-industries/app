@@ -8,7 +8,7 @@ use identity::Op;
 use noded_client::identity::{node_error, rejected};
 use noded_client::landing::{Landed, Landing, land};
 
-use super::{RpcClient, query_signer, seated_signer};
+use super::{NetworkSeat, RpcClient};
 
 /// A self-serve account on `network` whose one key is this device's
 /// (seated) key: identity's `Create`, no passkey. Its number and name, as
@@ -17,19 +17,23 @@ use super::{RpcClient, query_signer, seated_signer};
 /// here: that account is the answer, named as asked.
 pub async fn create_plain_account(
     client: &RpcClient,
-    network: &str,
+    seat: &NetworkSeat,
     name: &str,
 ) -> Result<(u64, String), String> {
-    let seat = super::founding::Seat::new(client.clone(), network.to_owned())?;
+    let seat = super::founding::Seat::new(client.clone(), seat)?;
     ducktape_founding::account(&seat.node(), name).await
 }
 
-pub async fn create_seated(client: &RpcClient, network: &str, name: &str) -> Result<u64, String> {
+pub async fn create_seated(
+    client: &RpcClient,
+    seat: &NetworkSeat,
+    name: &str,
+) -> Result<u64, String> {
     let create = Op::Create {
         name: name.to_owned(),
-        scheme: super::seated_scheme(network).map_err(|refusal| refusal.message)?,
+        scheme: seat.seated_scheme().map_err(|refusal| refusal.message)?,
     };
-    let output = submit_seated(client, network, &create).await?;
+    let output = submit_seated(client, seat, &create).await?;
     abi::decode::<u64>(&output).map_err(|refusal| refusal.sentence)
 }
 
@@ -37,20 +41,22 @@ pub async fn create_seated(client: &RpcClient, network: &str, name: &str) -> Res
 /// key (or, locked, the reader key) signs. The rail's foot reads it.
 pub async fn account_of_key(
     client: &RpcClient,
-    network: &str,
+    seat: &NetworkSeat,
     key: Vec<u8>,
 ) -> Result<Option<(u64, String)>, String> {
-    noded_client::identity::account_of_key(client, network, key, &*query_signer(network)).await
+    let (network, signer) = (seat.network(), seat.query_signer());
+    noded_client::identity::account_of_key(client, network, key, &*signer).await
 }
 
 pub async fn foreign(
     client: &RpcClient,
-    network: &str,
+    seat: &NetworkSeat,
     link: u64,
     account: u64,
 ) -> Result<Option<u64>, String> {
     let asked = identity::Query::OfForeign { link, account };
-    match noded_client::identity::ask(client, network, asked, &*query_signer(network)).await? {
+    let (network, signer) = (seat.network(), seat.query_signer());
+    match noded_client::identity::ask(client, network, asked, &*signer).await? {
         identity::Reply::Number(number) => Ok(number),
         _ => Err(format!(
             "identity on {network} answered OfForeign with another reply"
@@ -60,10 +66,10 @@ pub async fn foreign(
 
 pub async fn answering_agents(
     client: &RpcClient,
-    network: &str,
+    seat: &NetworkSeat,
     reader: u64,
 ) -> Result<Vec<super::AnsweringAgent>, String> {
-    let signer = query_signer(network);
+    let (network, signer) = (seat.network(), seat.query_signer());
     let mut accounts = Vec::new();
     let mut after = None;
     loop {
@@ -103,9 +109,13 @@ pub async fn answering_agents(
     Ok(super::answering(&accounts, &narrowed, reader))
 }
 
-pub async fn submit_seated(client: &RpcClient, network: &str, op: &Op) -> Result<Vec<u8>, String> {
-    let signer = seated_signer(network).map_err(|refusal| refusal.message)?;
-    landed(client, network, &signer, op).await
+pub async fn submit_seated(
+    client: &RpcClient,
+    seat: &NetworkSeat,
+    op: &Op,
+) -> Result<Vec<u8>, String> {
+    let signer = seat.seated_signer().map_err(|refusal| refusal.message)?;
+    landed(client, seat.network(), &signer, op).await
 }
 
 pub(super) async fn landed(

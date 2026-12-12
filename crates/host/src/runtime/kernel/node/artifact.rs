@@ -199,6 +199,7 @@ fn on_network(chain: &ducklink::ChainId) -> Result<Node, Read> {
             return Ok(Node {
                 client,
                 network: connection.network,
+                seat: connection.seat,
                 on: connection.on,
             });
         }
@@ -1174,7 +1175,10 @@ mod network_tests {
         let chain = ducklink::ChainId::of("artifact-tests", &[3; 32]).expect("a chain id");
         let network = crate::runtime::Network::new();
         let client = crate::backend::rpc_client("http://127.0.0.1:9");
-        network.take(&client, "artifact-tests", &chain.to_string());
+        network.take(
+            &client,
+            &crate::backend::KeySeats::default().of(&chain.to_string(), "artifact-tests"),
+        );
         let Ok(node) = on_network(&chain) else {
             panic!("an address on a network the app holds was refused");
         };

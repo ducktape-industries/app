@@ -2,7 +2,7 @@
 //! queue), and the session each connection holds: the node's client (`client.rs`, feature
 //! `live-client`), or in a build without it one that refuses every request `live_unavailable`.
 
-use super::RpcClient;
+use super::{NetworkSeat, RpcClient};
 pub(crate) use live_wire::{Code, Mode, Priority, Start, Track};
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -371,22 +371,22 @@ pub(crate) trait Session: Send + Sync {
 mod client;
 
 #[cfg(feature = "live-client")]
-pub(crate) fn session(rpc: &RpcClient) -> Arc<dyn Session> {
-    Arc::new(client::Client::new(rpc.clone()))
+pub(crate) fn session(rpc: &RpcClient, seat: &NetworkSeat) -> Arc<dyn Session> {
+    Arc::new(client::Client::new(rpc.clone(), seat.clone()))
 }
 
 #[cfg(not(feature = "live-client"))]
-pub(crate) fn session(_: &RpcClient) -> Arc<dyn Session> {
+pub(crate) fn session(_: &RpcClient, _: &NetworkSeat) -> Arc<dyn Session> {
     Arc::new(NoClient)
 }
 
 #[cfg(feature = "live-client")]
-pub(crate) fn carried(home: &RpcClient, chain: [u8; 32]) -> Arc<dyn Session> {
-    Arc::new(client::Client::carried(home.clone(), chain))
+pub(crate) fn carried(home: &RpcClient, seat: &NetworkSeat, chain: [u8; 32]) -> Arc<dyn Session> {
+    Arc::new(client::Client::carried(home.clone(), seat.clone(), chain))
 }
 
 #[cfg(not(feature = "live-client"))]
-pub(crate) fn carried(_: &RpcClient, _: [u8; 32]) -> Arc<dyn Session> {
+pub(crate) fn carried(_: &RpcClient, _: &NetworkSeat, _: [u8; 32]) -> Arc<dyn Session> {
     Arc::new(NoClient)
 }
 

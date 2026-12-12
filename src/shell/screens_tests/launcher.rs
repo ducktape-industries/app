@@ -186,22 +186,17 @@ fn an_open_that_never_answers_still_offers_unlock(cx: &mut TestAppContext) {
         (Screen::Unlock { awaiting: false }, "sign-in"),
     ];
     for (screen, within) in hung {
-        let _seat = crate::backend::seat_serial();
-        let _hung = crate::backend::open_key(
-            crate::backend::rpc_client(""),
-            "testkit",
-            "hung-testkit",
-            false,
-        );
         let mut seed = Seed::boot();
         seed.screen = screen;
         seed.account.presumed_signed_in = true;
         seed.account.key = crate::backend::KeySeat::Opening;
         let (view, mut native) = open(seed, cx);
         let app = entities(&view, &mut native);
-        app.account.update(&mut native, |account, _| {
-            account.seed_network("", "testkit", "hung-testkit")
+        let seat = app.account.update(&mut native, |account, _| {
+            account.seed_network("", "testkit", "hung-testkit");
+            account.seat().clone()
         });
+        let _hung = seat.open_key(seat.client(""), "hung-testkit", false);
         native.update(|window, cx| press(within, "unlock", window, cx));
         native.run_until_parked();
         let key = native.update(|_, cx| app.account.read(cx).get().signer_key().to_owned());

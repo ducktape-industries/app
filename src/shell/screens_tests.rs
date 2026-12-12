@@ -120,14 +120,13 @@ fn connect_screen_exposes_the_endpoint_and_names_its_error(cx: &mut TestAppConte
 
 #[gpui_kit::test]
 fn an_old_password_key_reaches_unlock_with_its_button(cx: &mut TestAppContext) {
-    let _seat = crate::backend::seat_serial();
     let mut seed = Seed::boot();
     seed.screen = Screen::Unlock { awaiting: false };
     let (view, mut native) = open(seed, cx);
     let entities = entities(&view, &mut native);
     native.update(|_, cx| {
         entities.account.update(cx, |account, cx| {
-            ducktape_host::backend::answer_open(account.network(), Ok(None));
+            account.seat().answer_open(Ok(None));
             account.seat_moved(cx)
         })
     });
