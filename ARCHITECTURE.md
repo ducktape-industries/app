@@ -91,11 +91,14 @@ another is asked for its status once, by the console's `Session` (`switch_by`,
 (`connect_answered_by`); each chain has one `Net`,
 and a network no `Net` holds gets one, a `candidate` until it answers. Every
 Recent network gets a `Net` connected to its most recent node, shown or not
-(`sync_recent`). Its device key opens only once a window shows it
+(`sync_recent`), and keeps the one it has, whichever way it came (the launch's,
+a `candidate` that answered, or one made for it), until the device forgets that
+network (`hold_kept_networks`). Its device key opens only once a window shows it
 (`Account::hold_key`, then `ask_key` from `Windows::make_own`), so launching
 asks no Touch ID for a network no window shows, and its account resolves
-when it is shown. A `Net` nothing holds any more is disconnected and dropped
-(`drop_unshown`).
+when it is shown. A `Net` that is not the console's, not a `candidate`, shown by
+no window and held for no network the device keeps is disconnected and dropped
+(`drop_unshown`), so a switch never drops the network it left.
 
 The app reaches GPUI through `gpui-kit` and `gpui-base`. Each fork in `vendor/` names
 its base in `UPSTREAM.toml` and explains its changes in `README.ducktape.md`. The stable
@@ -655,7 +658,8 @@ draws nothing.
 - **Nets** (`shell/entities/windows.rs`). One app process holds every
   network this device knows at once. `Windows` keeps a `Net` for each (its
   own `Session`, `Account`, `Chain`, `Rail`, `Notifications`, `Seats`),
-  connected whether a window shows it or not (`sync_recent`), its key held
+  connected whether a window shows it or not (`sync_recent`) and held until the
+  device forgets that network (`hold_kept_networks`), its key held
   until a window shows it; a Recent
   network whose node does not answer keeps its Net, which connects again
   when the person opens that network. A console shows one

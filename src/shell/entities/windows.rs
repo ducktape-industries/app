@@ -59,6 +59,12 @@ fn timed() -> Option<crate::perf::Timer> {
     crate::perf::time(crate::perf::Key::Shell, "reducer.desk")
 }
 
+fn chain_bound_to(net: &Net, cx: &App) -> Option<String> {
+    let session_chain = net.session.read(cx).get().chain.clone();
+    let network_chain = net.network.chain().map(str::to_owned);
+    network_chain.or_else(|| Some(session_chain).filter(|chain| !chain.is_empty()))
+}
+
 fn lets_close(
     windows: &WeakEntity<Windows>,
     key: WindowKey,
@@ -157,7 +163,6 @@ pub(crate) struct Windows {
     held_addresses: Vec<Address>,
     links_asking_their_item: BTreeMap<u64, (&'static str, String, Opens)>,
     starting: Option<String>,
-    /// Each Recent network's Net, by its chain, from the moment it is made for it.
     recent: BTreeMap<String, Net>,
     /// The chains whose windows were open as the app last ran: each comes
     /// back once its Net connects.
@@ -601,23 +606,42 @@ impl Windows {
     /// is asked while the console in front connects. A network is known by
     /// its chain, so it never gets a second Net.
     fn sync_recent(&mut self, cx: &mut Context<Self>) {
+        let kept = self.kept_networks(cx);
+        let forgotten = self.recent.keys().any(|chain| !kept.contains_key(chain));
+        if forgotten {
+            self.drop_unshown(cx);
+        }
         if self.home.session.read(cx).get().connecting {
             return;
         }
-        let recent = &self.common.known.read(cx).get().recent_endpoints;
-        let known: Vec<(String, String)> = ducktape_host::session::known_networks(recent)
-            .into_iter()
-            .filter_map(|network| Some((network.chain()?, network.node().to_owned())))
-            .collect();
-        let reopened = (self.kept.records())
-            .filter(|(chain, _)| self.reopen.contains(*chain))
-            .filter_map(|(chain, kept)| Some((chain.to_owned(), kept.node.clone()?)));
-        let networks: BTreeMap<String, String> = reopened.chain(known).collect();
-        for (chain, node) in networks {
+        for (chain, node) in kept {
             let held = self.copy_of(&chain).is_some() | self.net_of_chain(&chain, cx).is_some();
             if !held {
                 self.recent_net(chain, node, cx);
             }
+        }
+    }
+
+    fn kept_networks(&self, cx: &App) -> BTreeMap<String, String> {
+        let recent = &self.common.known.read(cx).get().recent_endpoints;
+        let known = ducktape_host::session::known_networks(recent)
+            .into_iter()
+            .filter_map(|network| Some((network.chain()?, network.node().to_owned())));
+        let reopened = (self.kept.records())
+            .filter(|(chain, _)| self.reopen.contains(*chain))
+            .filter_map(|(chain, kept)| Some((chain.to_owned(), kept.node.clone()?)));
+        reopened.chain(known).collect()
+    }
+
+    fn hold_kept_networks(&mut self, cx: &App) {
+        let kept = self.kept_networks(cx);
+        self.recent.retain(|chain, _| kept.contains_key(chain));
+        let bound: Vec<(String, Net)> = (self.nets.iter())
+            .filter_map(|(net, _)| Some((chain_bound_to(net, cx)?, net.clone())))
+            .filter(|(chain, _)| kept.contains_key(chain))
+            .collect();
+        for (chain, net) in bound {
+            self.recent.entry(chain).or_insert(net);
         }
     }
 
@@ -3398,10 +3422,6 @@ impl Windows {
     }
 
     pub(crate) fn leave(&mut self, cx: &mut Context<Self>) {
-        let left = self.home.clone();
-        if let Some(chain) = left.network.chain().map(|chain| chain.to_string()) {
-            self.recent.entry(chain).or_insert(left);
-        }
         let net = Net::new(&self.common, crate::runtime::Network::new(), cx);
         self.hear(&net, cx);
         self.move_console(net, cx);
@@ -3512,6 +3532,7 @@ impl Windows {
     }
 
     fn drop_unshown(&mut self, cx: &mut Context<Self>) {
+        self.hold_kept_networks(cx);
         let (kept, gone): (Vec<_>, Vec<_>) = std::mem::take(&mut self.nets)
             .into_iter()
             .partition(|(net, _)| self.live(net));
@@ -3891,6 +3912,11 @@ impl Windows {
     #[cfg(test)]
     pub(in crate::shell) fn recent_held(&self) -> usize {
         self.recent.len()
+    }
+
+    #[cfg(test)]
+    pub(in crate::shell) fn forget_every_network(&self, cx: &mut App) {
+        (self.common.known.clone()).update(cx, |known, cx| known.seed(Default::default(), cx));
     }
 
     /// The program in front, as a test seeds it.

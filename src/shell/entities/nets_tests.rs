@@ -664,3 +664,44 @@ fn adding_a_network_keeps_the_one_it_left_connected_and_asks_the_new_node_once(
     });
     assert!(connected, "B's Net is not connected");
 }
+
+#[gpui_kit::test]
+fn switching_away_keeps_the_network_left_connected_and_switching_back_takes_up_its_one_net(
+    cx: &mut TestAppContext,
+) {
+    let (app, console, a) = on_a("nets-switch-back", cx);
+    let b = to_b(&app, console, cx);
+    assert!(b != a, "the console did not leave A");
+    let held = app
+        .windows
+        .read_with(cx, |windows, _| windows.nets().contains(&a));
+    assert!(held, "A's Net was dropped once no window showed it");
+    let connected = a.session.read_with(cx, |session, _| {
+        matches!(session.get().link, ducktape_host::session::Link::Connected)
+    });
+    assert!(connected, "A's Net is not connected");
+    assert_eq!(rpc_of(&a, cx), A, "A's Net left its node");
+    let nets = nets_held(&app, cx);
+    let on_a = source(|_| Ok(node("nets-a", 1))).0;
+    app.windows
+        .update(cx, |windows, cx| windows.switch_through(A.into(), on_a, cx));
+    cx.run_until_parked();
+    assert!(
+        net_of(&app, console, cx) == a,
+        "switching back did not take up A's Net"
+    );
+    assert_eq!(nets_held(&app, cx), nets, "switching back made another Net");
+}
+
+#[gpui_kit::test]
+fn a_network_the_device_forgets_lets_its_net_go(cx: &mut TestAppContext) {
+    let (app, console, a) = on_a("nets-forget", cx);
+    to_b(&app, console, cx);
+    app.windows
+        .update(cx, |windows, cx| windows.forget_every_network(cx));
+    cx.run_until_parked();
+    let held = app
+        .windows
+        .read_with(cx, |windows, _| windows.nets().contains(&a));
+    assert!(!held, "A's Net outlived the device forgetting A");
+}
