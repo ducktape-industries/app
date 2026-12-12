@@ -274,7 +274,13 @@ impl Network {
     }
 
     pub fn parse_link(&self, roster: &Roster, link: &str) -> Link {
-        parse_link_among(link, &self.rail(roster))
+        match parse_link_among(link, &self.rail(roster)) {
+            Link::Chain(mut parsed) if self.chain() == Some(parsed.chain.to_string().as_str()) => {
+                parsed.program = roster.current(&parsed.program);
+                Link::Chain(parsed)
+            }
+            other => other,
+        }
     }
 
     pub fn min_width(&self, program: &str) -> Option<f32> {
@@ -1380,6 +1386,27 @@ mod local_link_tests {
             "an owner keeps them apart"
         );
         assert_eq!(slug("named"), "named", "a bare id is itself");
+    }
+
+    #[test]
+    fn a_link_to_a_renamed_program_names_its_new_name_on_its_own_chain_alone() {
+        let network = Network::new();
+        network.bind_for_test("testkit#0a1b2c3d");
+        let roster = Roster::listing(&["ducktape-industries/arcade"]);
+        roster.renamed(vec![(
+            "arcade".to_owned(),
+            "ducktape-industries/arcade".to_owned(),
+        )]);
+        let program = |link: &str| match network.parse_link(&roster, link) {
+            Link::Chain(parsed) => parsed.program,
+            other => panic!("{other:?}"),
+        };
+        let here = ducklink::mint("testkit#0a1b2c3d", "arcade", &["versus"]).unwrap();
+        let there = ducklink::mint("elsewhere#0a1b2c3d", "arcade", &["versus"]).unwrap();
+        let named = ducklink::mint("testkit#0a1b2c3d", "chat", &["room"]).unwrap();
+        assert_eq!(program(&here), "ducktape-industries/arcade");
+        assert_eq!(program(&there), "arcade");
+        assert_eq!(program(&named), "chat");
     }
 
     #[test]
