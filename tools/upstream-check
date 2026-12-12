@@ -1,0 +1,273 @@
+#!/usr/bin/env python3
+"""Replay vendor commits on the latest upstream trees without changing the checkout."""
+
+import hashlib
+import io
+import json
+import os
+import subprocess
+import tarfile
+import tempfile
+import tomllib
+import urllib.request
+from pathlib import Path
+
+
+ROOT = Path(__file__).resolve().parents[1]
+METADATA = {'README.ducktape.md', 'UPSTREAM.toml', 'Cargo.lock'}
+
+
+def git(repo, *args):
+    return subprocess.run(['git', '-C', repo, *args], capture_output=True, check=True).stdout
+
+
+def download(url):
+    request = urllib.request.Request(url, headers={'User-Agent': 'ducktape-app/upstream-check'})
+    with urllib.request.urlopen(request) as response:
+        return response.read()
+
+
+def index_path(name):
+    name = name.lower()
+    if len(name) < 3:
+        return f'{len(name)}/{name}'
+    if len(name) == 3:
+        return f'3/{name[0]}/{name}'
+    return f'{name[:2]}/{name[2:4]}/{name}'
+
+
+def version(text):
+    core, _, pre = text.partition('+')[0].partition('-')
+    ids = tuple((0, int(x)) if x.isdigit() else (1, x) for x in pre.split('.'))
+    return tuple(map(int, core.split('.'))), not pre, ids
+
+
+def releases(spec):
+    raw = download('https://index.crates.io/' + index_path(spec['crate']))
+    rows = [json.loads(line) for line in raw.splitlines() if line]
+    pins = {row['vers']: row['cksum'] for row in rows}
+    base = spec['version']
+    if pins[base] != spec['sha256']:
+        raise ValueError('pinned checksum differs from crates.io')
+    available = [row['vers'] for row in rows if not row['yanked']]
+    latest = max(available, key=version)
+    targets = [latest] if version(latest) > version(base) else []
+    if 'required_major' in spec:
+        usable = [v for v in available if version(v)[0][0] == spec['required_major']]
+        same_line = max(usable, key=version)
+        if version(same_line) > version(base) and same_line not in targets:
+            targets.append(same_line)
+    return base, targets, lambda v: crate_tree(spec['crate'], v, pins[v])
+
+
+def unpack(data, prefix=''):
+    files = {}
+    with tarfile.open(fileobj=io.BytesIO(data)) as archive:
+        for member in archive:
+            if member.isdir():
+                continue
+            if not member.name.startswith(prefix):
+                raise ValueError(f'unexpected archive path: {member.name}')
+            path = member.name[len(prefix):]
+            if path in METADATA:
+                continue
+            if member.issym():
+                files[path] = ('link', member.linkname.encode())
+            elif member.isfile():
+                files[path] = (member.mode & 0o111 != 0, archive.extractfile(member).read())
+            else:
+                raise ValueError(f'unsupported archive entry: {path}')
+    return files
+
+
+def crate_tree(name, tag, checksum):
+    stem = f'{name}-{tag}'
+    data = download(f'https://static.crates.io/crates/{name}/{stem}.crate')
+    if hashlib.sha256(data).hexdigest() != checksum:
+        raise ValueError(f'{stem} archive checksum mismatch')
+    return unpack(data, stem + '/')
+
+
+def snapshot(repo, commit, path):
+    tree = f'{commit}:{path}' if path else commit
+    return unpack(git(repo, 'archive', '--format=tar', tree))
+
+
+def revisions(spec, repo):
+    base = spec['rev']
+    tip_spec = spec.get('tip', spec)
+    trees = {}
+    sources = repo / 'sources'
+    sources.mkdir()
+    for location, ref in [(spec, base), (tip_spec, 'HEAD')]:
+        checkout = sources / ('tip' if ref == 'HEAD' else 'base')
+        checkout.mkdir()
+        git(checkout, 'init', '-q')
+        git(checkout, 'remote', 'add', 'origin', location['git'])
+        git(checkout, 'fetch', '-q', '--depth=1', '--filter=blob:none', 'origin', ref)
+        tip = git(checkout, 'rev-parse', 'FETCH_HEAD').decode().strip()
+        trees[tip] = (checkout, location['path'])
+
+    def source(rev):
+        checkout, path = trees[rev]
+        git(checkout, 'checkout', '-q', rev, '--', path or '.')
+        return snapshot(checkout, rev, path)
+
+    return base, [tip] if tip != base else [], source
+
+
+def merge_entry(before, after, current, folder):
+    if current == after or current == before:
+        return after
+    if None in (before, after, current):
+        raise Conflict
+    if not before[0] == after[0] == current[0] or before[0] == 'link':
+        raise Conflict
+    paths = [folder / name for name in ('current', 'base', 'change')]
+    for path, entry in zip(paths, (current, before, after)):
+        path.write_bytes(entry[1])
+    merged = subprocess.run(['git', 'merge-file', '-p', *paths], capture_output=True)
+    if merged.returncode:
+        if merged.returncode > 127 or merged.returncode < 0:
+            raise ValueError(merged.stderr.decode(errors='replace'))
+        raise Conflict
+    return current[0], merged.stdout
+
+
+class Conflict(Exception):
+    pass
+
+
+def replay(before, after, target, folder):
+    conflict = False
+    changed = False
+    for path in before.keys() | after.keys():
+        if before.get(path) == after.get(path):
+            continue
+        current = target.get(path)
+        try:
+            merged = merge_entry(before.get(path), after.get(path), current, folder)
+        except Conflict:
+            conflict = True
+            continue
+        if merged != current:
+            changed = True
+            if merged is None:
+                del target[path]
+            else:
+                target[path] = merged
+    if conflict:
+        return '충돌'
+    return '그대로 얹힘' if changed else '이미 반영'
+
+
+def check_target(spec, changes, target, tag, folder):
+    results = []
+    needed = False
+    for change, before, after in changes:
+        status = replay(before, after, target, folder)
+        results.append(f"{change['commit'][:8]} {status}")
+        if not change.get('packaging') and status != '이미 반영':
+            needed = True
+    if not needed:
+        if 'required_major' in spec and version(tag)[0][0] != spec['required_major']:
+            results.append(f"원본 수정 포함, {spec['required_major']}.x에서는 아직 필요")
+        else:
+            results.append('제거 후보')
+    return tag + ': ' + ', '.join(results)
+
+
+def lineage(repo, path, spec, original):
+    log = git(repo, 'log', '--first-parent', '--format=%H%x00%s', 'HEAD', '--', path)
+    entries = []
+    for line in log.decode().splitlines():
+        commit, title = line.split('\0', 1)
+        tree = f'{commit}:{path}'
+        if not git(repo, 'ls-tree', commit, path):
+            break
+        names = git(repo, 'ls-tree', '--name-only', tree).splitlines()
+        if b'UPSTREAM.toml' in names:
+            pin = tomllib.loads(git(repo, 'show', tree + '/UPSTREAM.toml').decode())
+            if any(pin.get(k) != spec.get(k) for k in ('crate', 'version', 'git', 'rev', 'path')):
+                break
+        elif 'crate' in spec:
+            manifest = tomllib.loads(git(repo, 'show', tree + '/Cargo.toml').decode())
+            if manifest['package']['version'] != spec['version']:
+                break
+        entries.append((commit, title))
+    before = original
+    packaging = tuple(spec.get('packaging', []))
+    for commit, title in reversed(entries):
+        after = snapshot(repo, commit, path)
+        paths = [p for p in before.keys() | after.keys() if before.get(p) != after.get(p)]
+        if not paths:
+            continue
+        change = dict(commit=commit, why=title, packaging=all(p.startswith(packaging) for p in paths))
+        yield change, before, after
+        before = after
+
+
+def check(name, spec, history, folder, records):
+    if 'crate' in spec:
+        base, targets, source = releases(spec)
+    else:
+        base, targets, source = revisions(spec, folder)
+    original = source(base)
+    changes = list(lineage(history, 'vendor/' + name, spec, original))
+    records[name] = dict(spec, change=[change for change, _, _ in changes])
+    if not changes or changes[-1][2] == original:
+        return f'{base}: 변경 없음, 제거 후보'
+    if not any(not change.get('packaging') for change, _, _ in changes):
+        return f'{base}: 빌드 정리만 남음, 제거 후보'
+    if not targets:
+        return f'{base}: 그대로'
+    return base + ' → ' + ' / '.join(
+        check_target(spec, changes, source(tag), tag, folder) for tag in targets
+    )
+
+
+def record(path):
+    with (path / 'UPSTREAM.toml').open('rb') as file:
+        spec = tomllib.load(file)
+    if not spec['why'].strip():
+        raise ValueError('복사본을 유지하는 이유가 없습니다')
+    return spec
+
+
+def message(error):
+    if isinstance(error, subprocess.CalledProcessError):
+        return (error.stderr.decode(errors='replace').strip() or str(error)).splitlines()[-1]
+    return ' '.join(str(error).splitlines())
+
+
+def report(vendor, work, records):
+    lines = {}
+    repo = vendor.parent
+    if git(repo, 'rev-parse', '--is-shallow-repository').strip() == b'true':
+        head = git(repo, 'rev-parse', 'HEAD').decode().strip()
+        git(repo, 'fetch', '-q', '--no-tags', '--unshallow', 'origin', head)
+    for path in sorted(vendor.iterdir()):
+        if not path.is_dir():
+            continue
+        try:
+            spec = record(path)
+        except Exception as error:
+            lines[path.name] = '기록 오류: ' + message(error)
+            continue
+        name = path.name
+        folder = work / name
+        folder.mkdir()
+        try:
+            lines[name] = check(name, spec, repo, folder, records)
+        except Exception as error:
+            lines[name] = '비교 실패: ' + message(error)
+    return lines
+
+
+if __name__ == '__main__':
+    with tempfile.TemporaryDirectory() as temp:
+        records = {}
+        for name, line in report(ROOT / 'vendor', Path(temp), records).items():
+            print(f'{name}: {line}')
+        if 'OUT' in os.environ:
+            (Path(os.environ['OUT']) / 'upstream.json').write_text(json.dumps(records, indent=2) + '\n')

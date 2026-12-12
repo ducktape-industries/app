@@ -12,6 +12,12 @@ supersede = "unstarted"
 channel = "ci"
 
 [[jobs]]
+id = "upstream"
+runs-on = ["pods"]
+image = "rust-1.96.1"
+steps = ["git config --global --add safe.directory '*'", "bash -o pipefail -c 'tools/upstream-check | tee \"$OUT/upstream.txt\"'"]
+
+[[jobs]]
 id = "contract"
 runs-on = ["pods"]
 needs = ["linux", "macos-sign"]

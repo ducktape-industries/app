@@ -1,13 +1,9 @@
 # ducktape-gpui-linux
 
-gpui-pre-linux 0.3.9 as published (zed's `gpui_linux` at zed@93d7456), renamed, with the changes
-below. The app builds its Linux `Application` on it (`gpui_kit::Application::with_platform(
+The app builds its Linux `Application` on it (`gpui_kit::Application::with_platform(
 ducktape_gpui_linux::current_platform(false))`, `src/shell/launch.rs`).
 
-Source: https://static.crates.io/crates/gpui-pre-linux/gpui-pre-linux-0.3.9.crate
-Archive SHA-256: `e28213c3fde6f13e91ba0b74b90cbaadec9373e36a031eda98561d31059870f3`.
-The commit that adds this directory is the unpacked archive exactly (`diff -r` against it prints
-nothing); every change after it is ours. Published sources and the Apache-2.0 license retained.
+Published sources and the Apache-2.0 license retained.
 
 ## Changes
 
@@ -45,9 +41,3 @@ nothing); every change after it is ours. Published sources and the Apache-2.0 li
 
 The published `Cargo.lock` is dropped: as a path dependency this crate resolves in the app's
 lock. The crate is a member of the app's workspace, so the app's gates lint and test it.
-
-## On a gpui-pre bump
-
-Replace this directory with the new published archive (one commit, the archive as is), record its
-SHA-256 here, then re-apply the changes above (one commit), dropping each the new release already
-does.

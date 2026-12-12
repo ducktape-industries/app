@@ -1,14 +1,10 @@
 # gpui-base: the UIKit text contract
 
-gpui-base 0.8.1 as the gpui-pre fork carried it (moved here from
-duck://duckpond-725bcad1/forge/gpui-pre `vendor/gpui-base` at cc1441fd, J-857). Published sources
-and the Apache-2.0 license retained; upstream tests unchanged. longbridge's crate
-(`repository = github.com/longbridge/gpui-kit`); the change here is offered to them as a PR
-and this vendored copy goes when they ship it. The app's `[patch.crates-io]` puts it in place
-by path; gpui-kit keeps its `=0.8.1` pin, which the patch satisfies.
+The app's `[patch.crates-io]` supplies gpui-kit's input implementation by path.
+Published sources and the Apache-2.0 license retained.
 
 One change, "input: the UIKit text contract" and its review fixes (`src/input/base/state.rs`,
-`src/input/base/element.rs`), offered upstream as one patch:
+`src/input/base/element.rs`):
 
 iOS's keyboard is a `UITextInput` client that reads the document back and writes the
 selection on every keystroke (the Korean keyboard composes a syllable by inserting the jamo,

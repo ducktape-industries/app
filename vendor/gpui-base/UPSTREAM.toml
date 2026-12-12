@@ -1,0 +1,4 @@
+crate = "gpui-base"
+version = "0.8.1"
+sha256 = "d862bc8f2e27710039013d075ac4995892e9687ff207fa530f880cbcd513936f"
+why = "Support UIKit editing and geometry, placeholder colors, decorated fields, wrapping, and window-owned scroll gestures."

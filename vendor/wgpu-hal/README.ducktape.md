@@ -1,7 +1,7 @@
 # wgpu-hal, ducktape's
 
-wgpu-hal 30.0.2 as crates.io published it (the commit before this file's), with one upstream fix
-that no wgpu release carries yet. The root `Cargo.toml` patches crates.io's wgpu-hal with it.
+The root `Cargo.toml` patches the renderer's wgpu-hal. Its wgpu and wgpu-core require
+an older major than the release with the fix.
 
 ## Changes
 
@@ -13,5 +13,5 @@ that no wgpu release carries yet. The root `Cargo.toml` patches crates.io's wgpu
   `release_resources` now destroys only the semaphores no live surface texture still holds
   (`destroy_swapchain_semaphores`, `src/vulkan/swapchain/native.rs`), as upstream's trunk does.
 
-This crate goes once a wgpu release carries that fix: the patch line leaves the root
+This crate goes once the renderer can use the fix: the patch line leaves the root
 `Cargo.toml` and this folder is deleted.

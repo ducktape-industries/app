@@ -1,0 +1,4 @@
+crate = "gpui-pre-linux"
+version = "0.3.10"
+sha256 = "7c6ffd2dce7b75cce0bb3382994912f84c2a05389a4a236bb8bd72cb098fc083"
+why = "Use our XIM client, honor window bounds and held keys, pump the clipboard owner's loop, and report Wayland finger scroll phases."

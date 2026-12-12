@@ -1,15 +1,7 @@
 # gpui-pre, ours
 
-gpui-pre 0.3.10 as published: the GPUI core every other gpui crate under `vendor/` builds on.
-
-It keeps the published package name and version, and the app's `[patch.crates-io]` puts it in place
-of the published crate. It is outside the app's workspace: as a member, every optional feature it
+The GPUI core is outside the app's workspace: as a member, every optional feature it
 has would resolve, and its hot reload's and stacker's crates would enter `Cargo.lock`.
-
-Source: https://static.crates.io/crates/gpui-pre/gpui-pre-0.3.10.crate
-Archive SHA-256: `df4b5f8d0c278308df2f11e0bfe0212dd77d7848ce1bdc4b9d513334414396f6` (the checksum
-the app's `Cargo.lock` held for it).
-The commit that adds this directory is the unpacked archive exactly; every change after it is ours.
 Published sources and the Apache-2.0 license retained.
 
 ## Changes
@@ -30,9 +22,3 @@ Published sources and the Apache-2.0 license retained.
   scroller that scrolls it (a scroll bar's gutter) offers the scroller's own `ScrollTargetId`
   (`ScrollHandle::scroll_target`, `UniformListScrollHandle::scroll_target`,
   `ListState::scroll_target`), so the scroller itself moves and nothing else does.
-
-## On a gpui-pre bump
-
-Replace this directory with the new published archive (one commit, the archive as is), record its
-SHA-256 here, then re-apply the changes above (one commit), dropping each the new release already
-does.

@@ -1,0 +1,4 @@
+crate = "gpui-pre-macos"
+version = "0.3.10"
+sha256 = "7e07a5e5c84f0b2160c194a1c852cc89d1942db66867938ceabcd7f763cb4386"
+why = "Compose the first Hangul key, notify full-screen changes and resume idle display links."

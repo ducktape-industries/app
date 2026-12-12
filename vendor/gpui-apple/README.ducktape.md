@@ -1,15 +1,11 @@
 # gpui-pre-apple, ours
 
-gpui-pre-apple 0.3.10 as published (zed's `gpui_apple` at zed@08cbb88): the Metal renderer, atlas
+The Metal renderer, atlas
 and text system that `vendor/gpui-macos` and `vendor/gpui-ios` draw with.
 
 It keeps the published package name and version, and the app's `[patch.crates-io]` puts it in place
 of the published crate, so both platforms build on this one copy.
 
-Source: https://static.crates.io/crates/gpui-pre-apple/gpui-pre-apple-0.3.10.crate
-Archive SHA-256: `e97cd068d8134b4e073321b946491760aa1e4511e486084a92e73b9174bff78a` (the checksum
-the app's `Cargo.lock` held for it).
-The commit that adds this directory is the unpacked archive exactly; every change after it is ours.
 Published sources and the Apache-2.0 license retained.
 
 ## Changes
@@ -38,9 +34,3 @@ Published sources and the Apache-2.0 license retained.
 
 The crate is a member of the app's workspace, so the app's gates lint it and run its tests (on
 Linux its Apple code is compiled out).
-
-## On a gpui-pre bump
-
-Replace this directory with the new published archive (one commit, the archive as is), record its
-SHA-256 here, then re-apply the changes above (one commit), dropping each the new release already
-does.

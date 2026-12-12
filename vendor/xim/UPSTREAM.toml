@@ -1,0 +1,4 @@
+crate = "zed-xim"
+version = "0.4.0-zed"
+sha256 = "0c0b46ed118eba34d9ba53d94ddc0b665e0e06a2cf874cfa2dd5dec278148642"
+why = "Decode Korean and Chinese input without panicking on malformed server text."

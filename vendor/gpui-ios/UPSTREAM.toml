@@ -1,0 +1,8 @@
+git = "https://github.com/zed-industries/zed"
+rev = "a47f721832e5b6ecf977891c1b7c6aac1406723e"
+path = "crates/gpui_ios"
+why = "Build a standalone iOS platform with the app's text input and keyboard behavior."
+
+[tip]
+git = "https://github.com/zed-industries/gpui"
+path = "crates/gpui_platform_ios"

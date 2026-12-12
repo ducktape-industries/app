@@ -399,9 +399,19 @@ continues to stream framed full blobs.
 ## Dependency line
 
 Crates from `duck://duckpond-725bcad1/forge/programs` and `duck://duckpond-725bcad1/forge/core` sit at one rev of each repo for the whole workspace. `Cargo.toml`'s `[workspace.dependencies]` is the only place they are named with their revs; every member crate takes them with `workspace = true`, so a rev is read and moved there alone.
-crates.io: `gpui-pre` 0.3.10 as published. `[patch.crates-io]` puts the copies in `vendor/` (`gpui-kit`, `gpui-base`, `gpui-pre-web`, `gpui-pre-wgpu`, `gpui-pre-macos`, `gpui-pre-apple`) in place of the published crates; each says what it changes in its `README.ducktape.md`.
+The app uses GPUI through crates.io patches and direct path dependencies in `vendor/`.
 
 The pins are forge's, so a build fetches them with git-remote-duck on `PATH`. `Cargo.toml`'s `[patch."https://github.com/…"]` table for `ducktape-industries/ducktape` aligns core dependencies arriving through GitHub URLs with that same forge rev, so each crate has one source.
+
+### Keeping a fork
+
+Keep no copy without a change the app still needs. As soon as the app can use the original, remove the directory and its patch or path override, clean up any workspace exclusion, and update `Cargo.lock`. A fix in a different major is not a fix in the version the renderer can resolve.
+
+Each fork's `UPSTREAM.toml` states why it exists and pins one crates.io archive (name, version, SHA-256) or git subtree (repository, revision, path). If upstream moves the source, `tip` names the new repository and path without changing the base. Keep the explanation, not another pin, in `README.ducktape.md`.
+
+Git owns the change list. Give each change a descriptive title. The job derives the commits and their one-line reasons from first-parent history at the dispatched commit and writes the resulting records to `upstream.json`. A pin change starts a new series. For copies older than their record the series starts at import of that package version or git subtree. The comparison excludes the record, that README and the crate's own lockfile. Changes confined to `packaging` paths, such as formatting an example, are replayed but cannot justify keeping a fork. When a dependency requires a particular major, `required_major` checks for backports alongside the newest version.
+
+The stable dispatch (formerly nightly) runs `tools/upstream-check` beside the builds. Its `upstream` job prints one line per directory and saves `upstream.txt`. Read that report when cutting the release. It neither gates publication nor opens an upgrade. It compares the highest non-yanked version or default-branch tip, replaying local changes in order. Already applied means the merge adds nothing, not that the new APIs are compatible. Review conflicts and any unrecorded edits before upgrading. Run `python3 tools/upstream-check-test.py` for the offline boundary tests.
 
 ## Building
 

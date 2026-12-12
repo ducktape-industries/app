@@ -1,0 +1,4 @@
+git = "https://github.com/longbridge/gpui-mobile"
+rev = "c24a1308e1dcb47ce94d9ef8d8d05ca4d77d2aa7"
+path = ""
+why = "Wrap the Android platform and share the app's GPUI, AccessKit and renderer dependencies."

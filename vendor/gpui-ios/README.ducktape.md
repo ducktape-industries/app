@@ -1,19 +1,13 @@
 # ducktape-gpui-ios
 
-zed's `crates/gpui_ios` at `a47f721832e5b6ecf977891c1b7c6aac1406723e` (zed #63068 "gpui_ios: Add iOS
-platform backend", merged 2026-10-14), on the gpui-pre 0.3.9 names, with the changes below. No
-`gpui-pre-ios` crate is published. The phone builds its `Application` on it
+The phone builds its `Application` on it
 (`crates/phone/src/os/ios/ffi.rs`: `Application::with_platform(Rc::new(IosPlatform::new()))`).
-
-The commit that adds this directory is the gpui-pre fork's `vendor/gpui-pre-ios` at eef11e96 as it
-was (its one symlink, `LICENSE-APACHE`, copied as the file it named); the commit after it is ours.
 
 ## How it differs from zed's crate
 
 - `Cargo.toml`: a standalone manifest. Package `ducktape-gpui-ios`, library `ducktape_gpui_ios`.
-  `gpui` is `gpui-pre =0.3.9`, `gpui_apple` is `gpui-pre-apple =0.3.9` (published, file-for-file
-  zed's `gpui_apple` at the snapshot rev); the other dependency lines are zed's workspace lines at
-  `a47f721832` inlined, and zed's `[workspace.lints]` inlined as `[lints]`.
+  `gpui` and `gpui_apple` use the app's gpui-pre releases. Other workspace dependencies
+  and lints are inlined.
   `crate-type = ["staticlib", "rlib"]`, every dependency under `cfg(target_os = "ios")`, as upstream.
   zed's `examples/ios` is left out (a package of its own that patched the fork by path).
 - `src/ios/display.rs`: zed's `unsafe impl Send for IosDisplay {}` / `unsafe impl Sync for IosDisplay {}`
@@ -101,8 +95,7 @@ a Rust panic reached from one would otherwise unwind into UIKit frames.
 
 ## What it needs from gpui core
 
-It compiles only against a gpui core that carries #63068's core half (the gpui-pre fork's "ios: the
-#63068 core half" until a gpui-pre release ships it): `App::{on_app_lifecycle, on_memory_warning}`,
+The platform needs these core APIs: `App::{on_app_lifecycle, on_memory_warning}`,
 `AppLifecyclePhase::Disconnected`, `Window::insets()`, `Window::{notify_text_input_changed,
 notify_text_selection_changed}`, `PlatformInputHandler::{focus_id, query_accepts_focused_text_input,
 selection_bounds_for_range}`, a public `Window::last_input_was_touch`, and

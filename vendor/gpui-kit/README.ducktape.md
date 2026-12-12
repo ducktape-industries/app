@@ -1,12 +1,8 @@
 # gpui-kit: a `multithreaded` feature
 
-gpui-kit 0.8.1 as the gpui-pre fork carried it (moved here from
-duck://duckpond-725bcad1/forge/gpui-pre `vendor/gpui-kit` at cc1441fd, J-857). Published sources
-retained; upstream tests unchanged. The app's `[patch.crates-io]` puts it in place by path.
-
 One change, in `Cargo.toml` only. `Cargo.toml.orig` is left as published.
 
-Published gpui-kit (0.7.3, where this change began) takes `gpui-pre-platform` and `gpui-pre-web` with their default features.
+Published gpui-kit takes `gpui-pre-platform` and `gpui-pre-web` with their default features.
 That default is `multithreaded`, which pulls `wasm_thread` into a wasm build through
 `gpui-pre-scheduler/wasm-threads`. `wasm_thread` needs a nightly compiler, so an
 application on gpui-kit could not build for `wasm32-unknown-unknown` on stable, and it

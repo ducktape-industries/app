@@ -93,9 +93,10 @@ asks no Touch ID for a network no window shows, and its account resolves
 when it is shown. A `Net` nothing holds any more
 is disconnected and dropped (`drop_unshown`).
 
-GPUI is gpui-pre 0.3.10 as crates.io publishes it, reached through the `gpui-kit` and
-`gpui-base` crates; the copies under `vendor/` that `[patch.crates-io]` puts in place of
-published crates each say what they change in their `README.ducktape.md`; the wire's `Interactivity`, `Role` and `Aria` are view-wire's own
+The app reaches GPUI through `gpui-kit` and `gpui-base`. Each fork in `vendor/` names
+its base in `UPSTREAM.toml` and explains its changes in `README.ducktape.md`. The stable
+dispatch reads the changes from git history.
+The wire's `Interactivity`, `Role` and `Aria` are view-wire's own
 types (`style.rs`, `node.rs`, `aria.rs` upstream) shaped after GPUI's, so a
 view's tree lowers onto GPUI elements one to one.
 

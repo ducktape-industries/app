@@ -1,0 +1,6 @@
+crate = "wgpu-hal"
+version = "30.0.2"
+sha256 = "a57452fe453658e141aafdb09de1028afa498805fab518238ddf372a518813ff"
+why = "Drop a lost device's surface without destroying semaphores still in use."
+required_major = 30
+packaging = ["examples/"]

@@ -1,11 +1,7 @@
 # ducktape-xim
 
-zed-xim 0.4.0-zed as published (Riey's xim-rs, zed's fork), renamed, with the changes below. It is
-the X11 input-method client of our Linux platform crate (`vendor/gpui-linux`).
+The X11 input-method client of our Linux platform crate (`vendor/gpui-linux`).
 
-Source: https://static.crates.io/crates/zed-xim/zed-xim-0.4.0-zed.crate
-Archive SHA-256: `0c0b46ed118eba34d9ba53d94ddc0b665e0e06a2cf874cfa2dd5dec278148642`.
-The commit that adds this directory is the unpacked archive exactly; every change after it is ours.
 Published sources and the MIT license retained.
 
 ## Changes
@@ -24,9 +20,3 @@ Published sources and the MIT license retained.
 
 The crate is a member of the app's workspace, so the app's gates lint and test it with the
 features the app turns on (`ducktape-gpui-linux` asks for `x11rb-client`).
-
-## On a bump
-
-Replace this directory with the new published archive (one commit, the archive as is), record its
-SHA-256 here, then re-apply the changes above (one commit), dropping each the new release already
-does.

@@ -90,7 +90,7 @@ blob is successfully held. no local."
   `DUCKTAPE_HOME=/mnt/data/code/qa/.local/duckpond/operator DUCKTAPE_DEVICE_KEY_STORE=file`
   (`forge-change.sh` sets both itself), the workspace holding account 22's
   "operator git" key.
-- The git dependencies (programs, core, gpui-pre) are pinned by their forge
+- The git dependencies (programs, core) are pinned by their forge
   URLs, `duck://duckpond-725bcad1/forge/<repo>`, so a build needs
   git-remote-duck on `PATH` too, the Mac compute slots included. README.md
   "Dependency line" has the revs.
