@@ -895,3 +895,58 @@ fn a_frame_is_lent_its_embedders_member_only_where_the_embed_lends_it(cx: &mut T
         "an embed that stops lending takes it back"
     );
 }
+
+#[gpui_kit::test]
+fn a_frame_hides_its_web_while_its_embedder_is_covered_or_not_drawn_and_one_seated_then_starts_hidden(
+    cx: &mut TestAppContext,
+) {
+    let network = crate::runtime::Network::new();
+    cx.update(gpui_kit::init);
+    let parent = cx.new(|cx| Seat::on(network.clone(), "frames-web-parent", instance(), cx));
+    parent.update(cx, |seat, _| seat.set_opener(opener()));
+    reconcile(&parent, &[("a", "test:frames-web-a")], cx);
+    let first = seated(&shown(&parent, cx), &at("a"));
+    assert!(
+        !covered(&first, cx),
+        "a frame of a pane in sight shows its web"
+    );
+    parent.update(cx, |seat, cx| seat.set_web_covered(true, cx));
+    assert!(
+        covered(&first, cx),
+        "its embedder covered, the frame's web hides"
+    );
+    parent.update(cx, |seat, cx| seat.set_web_covered(false, cx));
+    assert!(
+        !covered(&first, cx),
+        "its embedder uncovered, it shows again"
+    );
+    let not_drawn = super::super::Placed {
+        hidden: true,
+        ..Default::default()
+    };
+    parent.update(cx, |seat, cx| seat.set_placed(not_drawn, cx));
+    assert!(
+        covered(&first, cx),
+        "its embedder not drawn, the frame's web hides"
+    );
+    reconcile(
+        &parent,
+        &[("a", "test:frames-web-a"), ("b", "test:frames-web-b")],
+        cx,
+    );
+    let late = seated(&shown(&parent, cx), &at("b"));
+    assert!(
+        covered(&late, cx),
+        "a frame seated while its embedder is not drawn starts hidden"
+    );
+    parent.update(cx, |seat, cx| seat.set_placed(Default::default(), cx));
+    assert!(
+        !covered(&first, cx),
+        "drawn again, every frame shows its web"
+    );
+    assert!(!covered(&late, cx), "the late one too");
+}
+
+fn covered(seat: &Entity<Seat>, cx: &TestAppContext) -> bool {
+    seat.read_with(cx, |seat, _| seat.web_covered())
+}

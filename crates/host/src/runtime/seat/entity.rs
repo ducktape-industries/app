@@ -715,6 +715,7 @@ impl Seat {
         }
         self.in_frame = Some(shows);
         self.tell_the_view_whether_it_is_on_screen(cx);
+        self.tell_the_web_whether_it_is_in_sight(cx);
         if let Some(window) = self.window {
             self.frames.place_all(window, self.in_front, shows, cx);
         }
@@ -740,6 +741,7 @@ impl Seat {
             key: self.key.clone(),
             keys_free: self.keys_free,
             text_size: self.placed.text_size,
+            web_covered: !self.web_in_sight(),
         }
     }
 
@@ -777,6 +779,20 @@ impl Seat {
         }
     }
 
+    fn web_in_sight(&self) -> bool {
+        let drawn = !self.placed.hidden;
+        let shows_in_its_frame = self.in_frame != Some(false);
+        drawn && !self.web_covered && shows_in_its_frame
+    }
+
+    fn tell_the_web_whether_it_is_in_sight(&self, cx: &mut App) {
+        let in_sight = self.web_in_sight();
+        if let Some(tree) = &self.tree {
+            tree.update(cx, |tree, cx| tree.set_web_in_sight(in_sight, cx));
+        }
+        self.frames.set_web_covered(!in_sight, cx);
+    }
+
     fn tell_the_view_whether_it_is_on_screen(&self, cx: &App) {
         if self.hidden {
             return;
@@ -799,12 +815,12 @@ impl Seat {
             }
             if let Some(tree) = &self.tree {
                 tree.update(cx, |tree, cx| {
-                    tree.set_hidden(placed.hidden, cx);
                     tree.set_text_size(placed.text_size, cx);
                     tree.set_over_window(placed.over_window, cx);
                 });
             }
             self.frames.set_text_size(placed.text_size, cx);
+            self.tell_the_web_whether_it_is_in_sight(cx);
             self.wake(cx);
         }
     }
@@ -821,15 +837,10 @@ impl Seat {
         self.set_placed(placed, cx);
     }
 
-    /// The shell says whether anything of its own is drawn over the pane, or the pane is not
-    /// drawn at all: a web piece the OS draws over the window (a phone's) hides then, as gpui's
-    /// own drawing cannot cover it. Nothing else changes.
     pub fn set_web_covered(&mut self, covered: bool, cx: &mut Context<Self>) {
         if self.web_covered != covered {
             self.web_covered = covered;
-            if let Some(tree) = &self.tree {
-                tree.update(cx, |tree, cx| tree.set_web_covered(covered, cx));
-            }
+            self.tell_the_web_whether_it_is_in_sight(cx);
         }
     }
 
@@ -1685,13 +1696,12 @@ impl Seat {
                 .with_keys_grant(self.keys_free)
                 .with_web_profile(&self.network, self.program)
         });
-        let (hidden, covered) = (self.placed.hidden, self.web_covered);
+        let web_in_sight = self.web_in_sight();
         let text_size = self.placed.text_size;
         let over_window = self.placed.over_window;
         tree.update(cx, |tree, cx| {
             tree.set_pictures(pictures);
-            tree.set_hidden(hidden, cx);
-            tree.set_web_covered(covered, cx);
+            tree.set_web_in_sight(web_in_sight, cx);
             tree.set_text_size(text_size, cx);
             tree.set_over_window(over_window, cx);
         });

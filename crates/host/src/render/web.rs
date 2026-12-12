@@ -41,19 +41,13 @@ pub(super) struct Pages {
     #[cfg(feature = "web")]
     pages: HashMap<Key, Piece>,
     #[cfg(feature = "web")]
-    hidden: bool,
-    #[cfg(feature = "web")]
-    covered: bool,
+    out_of_sight: bool,
     #[cfg(feature = "web")]
     profile: Option<std::path::PathBuf>,
 }
 
 #[cfg(feature = "web")]
 impl Pages {
-    fn out_of_sight(&self) -> bool {
-        self.hidden || self.covered
-    }
-
     fn profile(&self) -> std::path::PathBuf {
         let unknown = || crate::backend::dirs().cache.join("web").join("unknown");
         self.profile.clone().unwrap_or_else(unknown)
@@ -257,7 +251,7 @@ impl ViewTree {
             let path = self.authored_path.clone();
             let profile = self.webs.profile();
             let piece = open(address, on_state, follows, profile, path, window, cx);
-            let hidden = self.webs.out_of_sight();
+            let hidden = self.webs.out_of_sight;
             piece
                 .page
                 .update(cx, |page, cx| page.set_hidden(hidden, cx));
@@ -271,29 +265,18 @@ impl ViewTree {
 }
 
 impl ViewTree {
-    pub(crate) fn set_hidden(&mut self, hidden: bool, cx: &mut gpui_kit::App) {
+    pub(crate) fn set_web_in_sight(&mut self, in_sight: bool, cx: &mut gpui_kit::App) {
         #[cfg(feature = "web")]
-        if self.webs.hidden != hidden {
-            self.webs.hidden = hidden;
+        if self.webs.out_of_sight == in_sight {
+            self.webs.out_of_sight = !in_sight;
             self.hide_pages(cx);
         }
-        let _ = (hidden, cx);
-    }
-
-    /// [`crate::runtime::seat::Seat::set_web_covered`]: the pages hide while the shell covers
-    /// the pane, and show again as they were.
-    pub(crate) fn set_web_covered(&mut self, covered: bool, cx: &mut gpui_kit::App) {
-        #[cfg(feature = "web")]
-        if self.webs.covered != covered {
-            self.webs.covered = covered;
-            self.hide_pages(cx);
-        }
-        let _ = (covered, cx);
+        let _ = (in_sight, cx);
     }
 
     #[cfg(feature = "web")]
     fn hide_pages(&self, cx: &mut gpui_kit::App) {
-        let hidden = self.webs.out_of_sight();
+        let hidden = self.webs.out_of_sight;
         for piece in self.webs.pages.values() {
             piece.page.update(cx, |page, cx| {
                 page.set_hidden(hidden, cx);

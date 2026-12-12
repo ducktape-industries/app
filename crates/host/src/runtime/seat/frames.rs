@@ -34,6 +34,7 @@ pub(super) struct Parent {
     pub(super) key: Option<Vec<u8>>,
     pub(super) keys_free: bool,
     pub(super) text_size: Option<TextSize>,
+    pub(super) web_covered: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -329,6 +330,14 @@ impl Frames {
         }
     }
 
+    pub(super) fn set_web_covered(&self, covered: bool, cx: &mut App) {
+        for frame in self.seated.values() {
+            frame
+                .seat
+                .update(cx, |seat, cx| seat.set_web_covered(covered, cx));
+        }
+    }
+
     pub(super) fn hide_all(&mut self, cx: &mut App) -> Vec<Intent> {
         let frames: Vec<Frame> = self.seated.drain().map(|(_, frame)| frame).collect();
         self.cards.clear();
@@ -393,6 +402,7 @@ fn seat(
     let (props, keys_free) = (parent.props.clone(), parent.keys_free);
     let key = parent.key.clone();
     let text_size = parent.text_size;
+    let web_covered = parent.web_covered;
     let framing = wanted.framing();
     let lent = wanted.lend.then_some(parent.program);
     seat.update(cx, |seat, cx| {
@@ -400,6 +410,7 @@ fn seat(
         seat.set_lent(lent, cx);
         seat.set_keys_free(keys_free, cx);
         seat.set_text_size(text_size, cx);
+        seat.set_web_covered(web_covered, cx);
         seat.set_framed(framing, cx);
         if let Some(key) = key {
             seat.set_key(key, cx);
