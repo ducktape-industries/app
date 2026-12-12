@@ -5,14 +5,15 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Mutex;
 
 type Views = BTreeMap<&'static str, Vec<String>>;
+type Takers = BTreeMap<&'static str, (Vec<String>, u32)>;
 
 fn openers() -> &'static Mutex<Views> {
     static VIEWS: Mutex<Views> = Mutex::new(BTreeMap::new());
     &VIEWS
 }
 
-fn takers() -> &'static Mutex<BTreeMap<String, Views>> {
-    static CHAINS: Mutex<BTreeMap<String, Views>> = Mutex::new(BTreeMap::new());
+fn takers() -> &'static Mutex<BTreeMap<String, Takers>> {
+    static CHAINS: Mutex<BTreeMap<String, Takers>> = Mutex::new(BTreeMap::new());
     &CHAINS
 }
 
@@ -30,10 +31,13 @@ pub fn seen(program: &'static str, opens: Vec<String>, stills: bool) {
     };
 }
 
-pub fn takes(chain: &str, program: &'static str, takes: Vec<String>) {
+pub fn takes(chain: &str, program: &'static str, takes: Vec<String>, level: u32) {
     let mut chains = takers().lock().expect("takers");
     let views = chains.entry(chain.to_owned()).or_default();
-    list(views, program, takes);
+    match takes.is_empty() {
+        true => views.remove(program),
+        false => views.insert(program, (takes, level)),
+    };
     if views.is_empty() {
         chains.remove(chain);
     }
@@ -60,9 +64,15 @@ pub fn view_for(path: &str, lists: impl Fn(&str) -> bool) -> Option<&'static str
         .find_map(|extension| first_listing(&views, extension, &lists))
 }
 
-pub fn taker(chain: &str, taken: &str, lists: impl Fn(&str) -> bool) -> Option<&'static str> {
+pub fn taker(
+    chain: &str,
+    taken: &str,
+    lists: impl Fn(&str) -> bool,
+) -> Option<(&'static str, u32)> {
     let chains = takers().lock().expect("takers");
-    first_listing(chains.get(chain)?, taken, &lists)
+    (chains.get(chain)?.iter())
+        .find(|(program, (types, _))| types.iter().any(|listed| listed == taken) && lists(program))
+        .map(|(program, (_, level))| (*program, *level))
 }
 
 fn first_listing(
@@ -106,33 +116,37 @@ mod tests {
     #[test]
     fn a_resource_type_goes_to_the_first_listed_view_on_its_chain_that_takes_it() {
         let (here, there) = ("takes-test#here", "takes-test#there");
-        takes(here, "takes-test-b", vec!["chat/room".into()]);
+        takes(here, "takes-test-b", vec!["chat/room".into()], 70);
         takes(
             here,
             "takes-test-c",
             vec!["chat/room".into(), "task/task".into()],
+            71,
         );
-        takes(there, "takes-test-b", vec!["task/task".into()]);
+        takes(there, "takes-test-b", vec!["task/task".into()], 71);
         let listed = |program: &str| program.starts_with("takes-test-");
-        assert_eq!(taker(here, "chat/room", listed), Some("takes-test-b"));
-        assert_eq!(taker(here, "task/task", listed), Some("takes-test-c"));
+        assert_eq!(taker(here, "chat/room", listed), Some(("takes-test-b", 70)));
+        assert_eq!(taker(here, "task/task", listed), Some(("takes-test-c", 71)));
         assert_eq!(taker(here, "pages/page", listed), None);
         assert_eq!(
             (
                 taker(there, "chat/room", listed),
                 taker(there, "task/task", listed)
             ),
-            (None, Some("takes-test-b")),
+            (None, Some(("takes-test-b", 71))),
             "another chain's manifest of the same program routes only that chain"
         );
         let only_c = |program: &str| program == "takes-test-c";
-        assert_eq!(taker(here, "chat/room", only_c), Some("takes-test-c"));
+        assert_eq!(taker(here, "chat/room", only_c), Some(("takes-test-c", 71)));
         assert_eq!(view_for("/shared/chat/room", listed), None);
-        takes(here, "takes-test-b", Vec::new());
-        assert_eq!(taker(here, "chat/room", listed), Some("takes-test-c"));
-        assert_eq!(taker(there, "task/task", listed), Some("takes-test-b"));
-        takes(here, "takes-test-c", Vec::new());
-        takes(there, "takes-test-b", Vec::new());
+        takes(here, "takes-test-b", Vec::new(), 70);
+        assert_eq!(taker(here, "chat/room", listed), Some(("takes-test-c", 71)));
+        assert_eq!(
+            taker(there, "task/task", listed),
+            Some(("takes-test-b", 71))
+        );
+        takes(here, "takes-test-c", Vec::new(), 71);
+        takes(there, "takes-test-b", Vec::new(), 71);
         assert_eq!(taker(here, "chat/room", listed), None);
         assert!(!takers().lock().unwrap().contains_key(there));
     }

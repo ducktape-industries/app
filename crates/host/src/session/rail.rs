@@ -70,9 +70,18 @@ impl Rail {
         let lists = |program: &str| self.lists(program);
         let parsed = self.parse_link(link);
         let taker = |taken: &str| crate::runtime::opens::taker(chain, taken, lists);
-        if let Some(taken) = taken(&parsed, taker, chain) {
-            return taken;
+        match taken(&parsed, taker, chain) {
+            Some(taken) => taken,
+            None => self.drawn(parsed, chain),
         }
+    }
+
+    pub fn framing(&self, link: &str, chain: &str) -> Opening {
+        self.drawn(self.parse_link(link), chain)
+    }
+
+    fn drawn(&self, parsed: Link, chain: &str) -> Opening {
+        let lists = |program: &str| self.lists(program);
         let opener = |path: &str| crate::runtime::opens::view_for(path, lists);
         opening(parsed, lists, opener, chain)
     }
@@ -163,7 +172,7 @@ pub enum Opening {
 
 fn taken(
     parsed: &Link,
-    taker: impl Fn(&str) -> Option<&'static str>,
+    taker: impl Fn(&str) -> Option<(&'static str, u32)>,
     chain: &str,
 ) -> Option<Opening> {
     let Link::Chain(link) = parsed else {
@@ -174,10 +183,11 @@ fn taken(
     }
     let tail: Vec<&str> = link.tail.iter().map(String::as_str).collect();
     let (at, seq) = conversations::link::of(&tail)?;
-    let program = taker(&manifest::taken_type(
+    let (program, level) = taker(&manifest::taken_type(
         &at.resource.program,
         &at.resource.kind,
     ))?;
+    let kind = at.resource.kind;
     let taken = manifest::Taken {
         id: at.resource.id,
         anchor: (at.anchor.into_iter())
@@ -185,8 +195,8 @@ fn taken(
             .collect(),
         seq,
     };
-    let route = taken.route();
-    let routed = manifest::Taken::of_route(&route).is_some_and(|read| read == taken);
+    let route = taken.route_for(&kind, level);
+    let routed = manifest::Taken::of_taken(&route, &kind).is_some_and(|read| read == taken);
     (routed && crate::runtime::valid_route(&route)).then_some(Opening::Seat {
         program,
         route: Some(route),
@@ -256,7 +266,9 @@ mod tests {
             let minted = ducklink::mint(chain, conversations::PROGRAM, &tail).unwrap();
             Link::Chain(ducklink::Link::parse(&minted).unwrap())
         };
-        let chat = |taken: &str| (taken == "chat/room").then_some("chat");
+        let older = view_wire::MARKED_TAKEN_LEVEL - 1;
+        let chat =
+            |level: u32| move |taken: &str| (taken == "chat/room").then_some(("chat", level));
         let seat = |route: &str| {
             Some(Opening::Seat {
                 program: "chat",
@@ -264,29 +276,74 @@ mod tests {
                 notice: None,
             })
         };
-        let thread = vec![conversations::Part::new("thread", "7")];
+        let thread = || vec![conversations::Part::new("thread", "7")];
         assert_eq!(
-            taken(&link(here, thread, Some(9)), chat, here),
+            taken(&link(here, thread(), Some(9)), chat(older), here),
             seat("channel-1/thread:7/9")
         );
         assert_eq!(
-            taken(&link(here, Vec::new(), Some(9)), chat, here),
+            taken(&link(here, Vec::new(), Some(9)), chat(older), here),
             seat("channel-1/9")
         );
         assert_eq!(
-            taken(&link(here, Vec::new(), None), chat, here),
+            taken(&link(here, Vec::new(), None), chat(older), here),
             seat("channel-1")
+        );
+        let marking = view_wire::MARKED_TAKEN_LEVEL;
+        assert_eq!(
+            taken(&link(here, thread(), Some(9)), chat(marking), here),
+            seat("room:channel-1/thread:7/9")
+        );
+        assert_eq!(
+            taken(&link(here, Vec::new(), None), chat(marking), here),
+            seat("room:channel-1")
         );
         let nobody = |_: &str| None;
         assert_eq!(taken(&link(here, Vec::new(), Some(9)), nobody, here), None);
         let elsewhere = "testkit#ffffffff";
         assert_eq!(
-            taken(&link(elsewhere, Vec::new(), Some(9)), chat, here),
+            taken(&link(elsewhere, Vec::new(), Some(9)), chat(older), here),
             None
         );
         let chat_link = ducklink::mint(here, "chat", &["room", "channel-1"]).unwrap();
         let chat_link = Link::Chain(ducklink::Link::parse(&chat_link).unwrap());
-        assert_eq!(taken(&chat_link, chat, here), None);
+        assert_eq!(taken(&chat_link, chat(older), here), None);
+    }
+
+    #[gpui_kit::test]
+    fn a_person_lands_in_the_view_that_takes_a_conversation_and_a_frame_draws_it_in_its_own(
+        cx: &mut TestAppContext,
+    ) {
+        const TAKER: &str = "framing-test-task";
+        let here = "framing-test#0a1b2c3d";
+        let roster = Roster::listing(&[TAKER, conversations::PROGRAM]);
+        let (_send, changes) = futures::channel::mpsc::unbounded();
+        let session = cx.update(crate::session::tests::session);
+        let network = crate::runtime::Network::new();
+        let rail = cx.new(|cx| Rail::new(network, roster, changes, &session, cx));
+        let task = vec!["ducktape-industries/task/task".to_owned()];
+        crate::runtime::opens::takes(here, TAKER, task, view_wire::MARKED_TAKEN_LEVEL);
+        let resource = conversations::Resource::new("ducktape-industries/task", "task", "1169");
+        let at = conversations::Address::at(resource, Vec::new());
+        let path = conversations::link::path(&at, Some(5));
+        let tail: Vec<&str> = path.iter().map(String::as_str).collect();
+        let link = ducklink::mint(here, conversations::PROGRAM, &tail).unwrap();
+        let (lands, framed) = rail.read_with(cx, |rail, _| {
+            (rail.opening(&link, here), rail.framing(&link, here))
+        });
+        crate::runtime::opens::takes(here, TAKER, Vec::new(), 0);
+        assert_eq!(
+            lands,
+            Opening::Seat {
+                program: TAKER,
+                route: Some("task:1169/5".into()),
+                notice: None,
+            }
+        );
+        assert!(
+            matches!(framed, Opening::Seat { program, .. } if program == conversations::PROGRAM),
+            "{framed:?}"
+        );
     }
 
     #[test]

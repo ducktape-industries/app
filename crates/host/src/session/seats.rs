@@ -269,7 +269,7 @@ impl Seats {
         let (rail, session) = (self.rail.downgrade(), self.session.downgrade());
         Rc::new(move |link: &str, cx: &App| {
             let chain = session.upgrade()?.read(cx).get().chain.clone();
-            let opening = rail.upgrade()?.read(cx).opening(link, &chain);
+            let opening = rail.upgrade()?.read(cx).framing(link, &chain);
             let Opening::Seat {
                 program,
                 route,
