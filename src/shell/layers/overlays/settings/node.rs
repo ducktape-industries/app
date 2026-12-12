@@ -1,8 +1,9 @@
 //! Settings › Networks' section for this computer's node of a network, which the app runs apart
 //! from itself (its state, Stop, Restart or Start, and why it failed), and the switch that has the
 //! OS open the app at login.
+use super::networks::eyebrow;
 use super::setting;
-use crate::shell::ink::{self, Ink, mono, sans};
+use crate::shell::ink::{self, Ink, sans};
 use ducktape_host::session::{LocalNodes, LocalNodesShown, NodeRun, StopWhy};
 use gpui_kit::*;
 use std::path::{Path, PathBuf};
@@ -38,24 +39,25 @@ pub(super) fn login(shown: &LocalNodesShown, ink: &Ink) -> Option<Div> {
 }
 
 pub(super) fn section(workspace: &Path, run: &NodeRun, ink: &Ink) -> Div {
-    let head = sans(600, 11.)
-        .text_color(ink.muted)
-        .pt(px(16.))
-        .child("THIS COMPUTER'S NODE");
-    let (said, color) = state(run, ink);
+    let (title, detail, color) = state(run, ink);
+    let said = div()
+        .flex()
+        .flex_col()
+        .flex_1()
+        .min_w_0()
+        .gap(px(2.))
+        .child(sans(500, 14.).text_color(color).child(title))
+        .children(detail.map(|detail| sans(400, 13.).text_color(ink.muted).child(detail)));
     let line = div()
         .flex()
         .items_center()
         .gap(px(12.))
-        .child(
-            mono(400, 13.)
-                .flex_1()
-                .min_w_0()
-                .text_color(color)
-                .child(said),
-        )
+        .py(px(12.))
+        .border_b_1()
+        .border_color(ink.line)
+        .child(said)
         .children(actions(workspace, run, ink));
-    let mut rows = vec![head, line];
+    let mut rows = vec![eyebrow("This computer's node", ink), line];
     match run {
         NodeRun::Running {
             refused: Some(why), ..
@@ -68,37 +70,44 @@ pub(super) fn section(workspace: &Path, run: &NodeRun, ink: &Ink) -> Div {
             .py(px(8.)),
         ),
         NodeRun::Failed { log: Some(log), .. } => rows.push(
-            mono(400, 12.)
+            sans(400, 13.)
                 .text_color(ink.muted)
+                .py(px(8.))
                 .child(format!("Its log: {}", log.display())),
         ),
         _ => {}
     }
-    div().flex().flex_col().gap(px(8.)).children(rows)
+    div().flex().flex_col().children(rows)
 }
 
-fn state(run: &NodeRun, ink: &Ink) -> (String, Hsla) {
+fn state(run: &NodeRun, ink: &Ink) -> (String, Option<String>, Hsla) {
+    let plain = |said: &str, color: Hsla| (said.to_owned(), None, color);
     match run {
-        NodeRun::Starting => ("Starting…".to_owned(), ink.muted),
+        NodeRun::Starting => plain("Starting…", ink.muted),
         NodeRun::Running { address, .. } => {
             let at = address.trim_start_matches("http://");
-            (format!("Running · answers at {at}"), ink.ink)
+            (
+                "Running".to_owned(),
+                Some(format!("Answers at {at}")),
+                ink.ink,
+            )
         }
         NodeRun::Stopping {
             why: StopWhy::Restart,
             ..
-        } => ("Restarting…".to_owned(), ink.muted),
+        } => plain("Restarting…", ink.muted),
         NodeRun::Stopping {
             why: StopWhy::Update,
             ..
-        } => ("Updating to the new release…".to_owned(), ink.muted),
-        NodeRun::Updating => ("Updating to the new release…".to_owned(), ink.muted),
-        NodeRun::Stopping { .. } => ("Stopping…".to_owned(), ink.muted),
+        }
+        | NodeRun::Updating => plain("Updating to the new release…", ink.muted),
+        NodeRun::Stopping { .. } => plain("Stopping…", ink.muted),
         NodeRun::Stopped => (
-            "Stopped by you. It stays stopped until you start it.".to_owned(),
-            ink.muted,
+            "Stopped by you".to_owned(),
+            Some("It stays stopped until you start it.".to_owned()),
+            ink.ink,
         ),
-        NodeRun::Failed { said, .. } => (format!("Failed: {said}"), ink.danger),
+        NodeRun::Failed { said, .. } => ("Failed".to_owned(), Some(said.clone()), ink.danger),
     }
 }
 

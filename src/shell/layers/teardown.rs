@@ -56,14 +56,45 @@ impl Words {
     }
 }
 
-/// The name and the label of the action a network's row offers for `ending`.
-pub(super) fn offered(ending: Ending, name: &str) -> (String, &'static str) {
-    match ending {
-        Ending::Keys => (
-            Words::of(ending, name).title,
-            "Remove key from this computer…",
+/// What a network's page offers for one ending: its row's title and hint, and the button that
+/// opens the sheet, with the name it is read by.
+pub(super) struct Offered {
+    pub(super) title: String,
+    pub(super) hint: String,
+    pub(super) label: &'static str,
+    pub(super) name: String,
+}
+
+pub(super) fn offered(ending: Ending, name: &str) -> Offered {
+    const NEXT: &str = "The next page shows every step before anything happens.";
+    let (title, hint, label) = match ending {
+        Ending::Node => (
+            format!("End {name}"),
+            format!(
+                "Its node runs on this computer. Ending it stops that node and deletes what it keeps here. {NEXT}"
+            ),
+            "End…",
         ),
-        Ending::Node | Ending::Validator => (format!("End {name}"), "End…"),
+        Ending::Validator => (
+            "Remove from this computer".to_owned(),
+            format!(
+                "{name} keeps running on its other validators; only this computer's part goes. {NEXT}"
+            ),
+            "Remove…",
+        ),
+        Ending::Keys => (
+            "Remove this computer's key".to_owned(),
+            format!(
+                "Deletes the key this computer signs with on {name}. The network and everyone on it carry on."
+            ),
+            "Remove key…",
+        ),
+    };
+    Offered {
+        title,
+        hint,
+        label,
+        name: Words::of(ending, name).title,
     }
 }
 
@@ -466,7 +497,7 @@ mod tests {
 
     const NODE: &str = "http://127.0.0.1:8545";
 
-    fn networks_page(
+    fn home_net_page(
         node: Option<Workspace>,
         keys: What,
         cx: &mut TestAppContext,
@@ -497,7 +528,8 @@ mod tests {
                 .expect("Settings opens in a window of its own");
             windows.handles()[key]
         });
-        let native = VisualTestContext::from_window(handle, &console);
+        let mut native = VisualTestContext::from_window(handle, &console);
+        press("Open home-net", &mut native);
         (app, computer, native)
     }
 
@@ -506,7 +538,7 @@ mod tests {
         cx: &mut TestAppContext,
     ) {
         let keys = What::Keys(PathBuf::from("/remotes/home-net"));
-        let (app, computer, mut native) = networks_page(None, keys.clone(), cx);
+        let (app, computer, mut native) = home_net_page(None, keys.clone(), cx);
         let page = drawn(&mut native);
         let remove_key = "Remove the key for home-net from this computer";
         assert!(named(&page, remove_key), "{page:?}");
@@ -546,7 +578,7 @@ mod tests {
             path: PathBuf::from("/nodes/1a2b3c4d"),
             bytes: 1,
         };
-        let (_app, computer, mut native) = networks_page(Some(node), keys, cx);
+        let (_app, computer, mut native) = home_net_page(Some(node), keys, cx);
         let page = drawn(&mut native);
         assert!(named(&page, "End home-net"), "{page:?}");
         assert!(

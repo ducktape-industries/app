@@ -783,9 +783,9 @@ draws nothing.
   made). Founding asks it for the release's node (`current`), then to run it
   (`run`), adopting a node already running there, and teardown to
   remove one (`node_removed`). Settings › Networks shows each network's node
-  under that network (`shown`, matched by the workspace's descriptor) with
-  Stop, Restart or Start, and the login switch, both read again whenever the
-  page opens (`reread`). While a node runs and the person has not answered
+  on that network's page (`shown`, matched by the workspace's descriptor) with
+  Stop, Restart or Start, and the login switch under Every network on the
+  list, both read again whenever the page opens (`reread`). While a node runs and the person has not answered
   (`Prefs::login_asked`), the console's desk asks once whether the OS should
   open the app at login (`asks_login`).
 - **Seats** (`crates/host/src/session/seats.rs`, with the desktop's
@@ -899,7 +899,8 @@ draws nothing.
   (`layers/chrome/network_rail.rs`) stands down the console's left in the Sidebar and MenuBar
   layouts, in place of their network button; Headless and a pop-out's header keep the button
   and its Networks menu. The switchers only switch, add and open the manager; a rail tile's
-  menu also opens its network separately; the manager (Settings › Networks, the phone's
+  menu also opens its network separately; the manager (Settings › Networks, a list whose row
+  opens that network's page, the one `Overlays` holds by its place; the phone's
   Settings tab) also opens a network separately, sets verification and uses or forgets each
   node, and Connect forgets the node a row shows.
 - **Layers.** `layers::WindowRoot` (`layers/root.rs`, one thin uncached

@@ -31,6 +31,7 @@ pub(crate) struct DialogStates {
     pub(crate) account_network: String,
     pub(crate) halo: ducktape_host::session::HaloState,
     pub(crate) nodes: ducktape_host::session::LocalNodesShown,
+    pub(crate) network: Option<ducktape_host::backend::NetworkPlace>,
 }
 
 /// How the overlay layer frames whatever is open: the chrome it leaves room for, and its ink.
@@ -130,6 +131,7 @@ impl OverlaySources {
                 account_network: reads.read(&self.account).network().to_owned(),
                 halo: reads.read(&self.halo).get().clone(),
                 nodes: reads.read(&self.nodes).shown(),
+                network: reads.read(&self.overlays).network().cloned(),
             }),
             spotlight: rows,
             ask,

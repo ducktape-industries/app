@@ -1,8 +1,8 @@
 //! Settings › Networks' section for this computer's halo of the current network: the one local
 //! switch, its state and node key, and what its owner rules for it, each switch the owner's op.
+use super::networks::eyebrow;
 use super::setting;
-use crate::a11y::Control as _;
-use crate::shell::ink::{self, Ink, mono, sans};
+use crate::shell::ink::{self, Ink, sans};
 use ducktape_host::contract::HaloStop;
 use ducktape_host::session::{Halo, HaloRun, HaloState, Hosted, Ruled, Switch};
 use gpui_kit::*;
@@ -14,10 +14,6 @@ pub(super) fn section(
     network: &str,
     ink: &Ink,
 ) -> Div {
-    let head = sans(600, 11.)
-        .text_color(ink.muted)
-        .pt(px(16.))
-        .child("THIS COMPUTER'S HALO");
     let run = setting(
         "Run a halo here",
         format!(
@@ -32,7 +28,7 @@ pub(super) fn section(
         ),
         ink,
     );
-    let mut rows = vec![head, run];
+    let mut rows = vec![eyebrow("This computer's halo", ink), run];
     if on {
         rows.push(running(halo, state, network, ink));
         rows.extend(state.key.as_deref().map(|key| key_row(key, ink)));
@@ -69,82 +65,56 @@ fn sent(
 }
 
 fn running(halo: &Entity<Halo>, state: &HaloState, network: &str, ink: &Ink) -> Div {
-    let line = |text: String, color: Hsla| {
-        mono(400, 13.)
-            .text_color(color)
+    let muted = ink.muted;
+    let said = |title: String, color: Hsla, detail: Option<String>| {
+        div()
+            .flex()
+            .flex_col()
             .flex_1()
             .min_w_0()
-            .child(text)
+            .gap(px(2.))
+            .child(sans(500, 14.).text_color(color).child(title))
+            .children(detail.map(|detail| sans(400, 13.).text_color(muted).child(detail)))
     };
     let row = div()
         .flex()
-        .items_baseline()
+        .items_center()
         .gap(px(12.))
         .py(px(12.))
         .border_b_1()
         .border_color(ink.line);
     match &state.run {
-        HaloRun::Off | HaloRun::Starting => row.child(line("Starting…".to_owned(), ink.ink)),
+        HaloRun::Off | HaloRun::Starting => row.child(said("Starting…".to_owned(), ink.ink, None)),
         HaloRun::Fetching(percent) => {
-            row.child(line(format!("Getting the halo… {percent}%"), ink.ink))
+            row.child(said(format!("Getting the halo… {percent}%"), ink.ink, None))
         }
-        HaloRun::Listed => row.child(line(format!("Running · listed on {network}"), ink.ink)),
+        HaloRun::Listed => row.child(said(
+            "Running".to_owned(),
+            ink.ink,
+            Some(format!("Listed on {network}")),
+        )),
         HaloRun::Stopped(stop) => {
-            let start = sent(halo, |halo, cx| halo.start_again(cx));
-            let (plain, detail) = stopped(stop, network);
-            let told = div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_w_0()
-                .gap(px(4.))
-                .child(line(plain, ink.danger))
-                .child(mono(400, 12.).text_color(ink.muted).child(detail));
-            row.child(told).child(text_link(
+            let (title, detail) = stopped(stop, network);
+            let start = ink::button_named(
                 "settings/halo/start",
-                "Start the halo",
                 "Start",
-                start,
+                "Start the halo",
+                ink::Kind::Small,
+                sent(halo, |halo, cx| halo.start_again(cx)),
                 ink,
-            ))
+            );
+            row.child(said(title, ink.danger, Some(detail)))
+                .child(start)
         }
     }
 }
 
 fn stopped(stop: &HaloStop, network: &str) -> (String, String) {
     match stop {
-        HaloStop::Unstarted(why) => (
-            "This computer couldn't start its halo.".to_owned(),
-            why.clone(),
-        ),
-        HaloStop::Exited(said) => ("The halo stopped unexpectedly.".to_owned(), said.clone()),
-        HaloStop::Unlisted(why) => (
-            format!("{network} hasn't listed this halo, so it was stopped."),
-            why.clone(),
-        ),
+        HaloStop::Unstarted(why) => ("Couldn't start".to_owned(), why.clone()),
+        HaloStop::Exited(said) => ("Stopped unexpectedly".to_owned(), said.clone()),
+        HaloStop::Unlisted(why) => (format!("Stopped: {network} hasn't listed it"), why.clone()),
     }
-}
-
-fn text_link(
-    id: &'static str,
-    name: &'static str,
-    label: &'static str,
-    run: impl Fn(&mut App) + 'static,
-    ink: &Ink,
-) -> impl IntoElement {
-    let hover = ink.ink;
-    crate::a11y::keyboard(
-        sans(400, 14.)
-            .id(id)
-            .control(Role::Button, name)
-            .underline()
-            .cursor_pointer()
-            .text_color(ink.muted)
-            .hover(move |style| style.text_color(hover))
-            .on_click(move |_, _, cx| run(cx))
-            .child(label),
-        ink.ink,
-    )
 }
 
 fn key_row(key: &str, ink: &Ink) -> Div {
@@ -158,7 +128,7 @@ fn key_row(key: &str, ink: &Ink) -> Div {
         .border_color(ink.line)
         .child(sans(500, 14.).w(px(120.)).flex_shrink_0().child("Node key"))
         .child(
-            mono(400, 13.)
+            sans(400, 13.)
                 .flex_1()
                 .min_w_0()
                 .truncate()
@@ -243,7 +213,7 @@ fn program_row(halo: &Entity<Halo>, hosted: &Hosted, network: &str, ink: &Ink) -
         .border_b_1()
         .border_color(ink.line)
         .child(
-            mono(400, 13.)
+            sans(400, 14.)
                 .w(px(200.))
                 .flex_shrink_0()
                 .child(hosted.program.clone()),

@@ -1,10 +1,12 @@
 //! What is open over one window's desk, and the words for it: the dialogs
 //! on a scrim (Spotlight, Settings, Approve), the network switcher and the
-//! bar's menus. Only the console's and a dialog window's open anything; a
-//! pop-out's stays shut.
+//! bar's menus, and which network Settings › Networks shows the page of.
+//! Only the console's and a dialog window's open anything; a pop-out's stays
+//! shut.
 //! Its methods are the one writer; it closes itself when the network is
 //! left (its `Session` observer).
 use super::{Session, SessionState};
+use ducktape_host::backend::NetworkPlace;
 use gpui_kit::{App, Context, Entity, Subscription};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -174,6 +176,7 @@ pub(crate) struct Overlays {
     session: Option<Entity<Session>>,
     open: Option<Overlay>,
     page: SettingsPage,
+    network: Option<NetworkPlace>,
     left_by_keys: bool,
     _session: Option<Subscription>,
 }
@@ -200,6 +203,7 @@ impl Overlays {
             session: Some(session.clone()),
             open: None,
             page: SettingsPage::default(),
+            network: None,
             left_by_keys: false,
             _session: Some(observing),
         }
@@ -210,6 +214,7 @@ impl Overlays {
             session: None,
             open: None,
             page: SettingsPage::default(),
+            network: None,
             left_by_keys: false,
             _session: None,
         }
@@ -228,6 +233,7 @@ impl Overlays {
         if self.open == open {
             return;
         }
+        self.network = None;
         let node = |open: Option<Overlay>| open == Some(Overlay::Menu(Popover::Node));
         let watched = node(open);
         if node(self.open) != watched
@@ -275,7 +281,23 @@ impl Overlays {
 
     pub(crate) fn open_page(this: &Entity<Self>, page: SettingsPage, cx: &mut App) {
         this.update(cx, |overlays, cx| {
+            if overlays.network.take().is_some() {
+                cx.notify();
+            }
             overlays.open(Overlay::Settings(page), cx)
+        });
+    }
+
+    pub(crate) fn network(&self) -> Option<&NetworkPlace> {
+        self.network.as_ref()
+    }
+
+    pub(crate) fn show_network(this: &Entity<Self>, network: Option<NetworkPlace>, cx: &mut App) {
+        this.update(cx, |overlays, cx| {
+            if overlays.network != network {
+                overlays.network = network;
+                cx.notify();
+            }
         });
     }
 
@@ -339,6 +361,32 @@ mod tests {
         });
         let overlays = cx.new(|cx| Overlays::new(&session, cx));
         (session, overlays)
+    }
+
+    #[gpui_kit::test]
+    fn a_network_shown_in_settings_goes_back_to_the_list_whenever_settings_moves(
+        cx: &mut TestAppContext,
+    ) {
+        let (_session, overlays) = overlays(cx);
+        let place = NetworkPlace {
+            network: "testkit".into(),
+            founded: 1,
+            genesis: None,
+        };
+        let shown = |cx: &mut TestAppContext| overlays.read_with(cx, |it, _| it.network().cloned());
+        let networks = Overlay::Settings(SettingsPage::Networks);
+        overlays.update(cx, |it, cx| it.open(networks, cx));
+        cx.update(|cx| Overlays::show_network(&overlays, Some(place.clone()), cx));
+        assert_eq!(shown(cx), Some(place.clone()));
+        cx.update(|cx| Overlays::open_page(&overlays, SettingsPage::Networks, cx));
+        assert_eq!(shown(cx), None, "the Networks tab shows the list");
+        cx.update(|cx| Overlays::show_network(&overlays, Some(place.clone()), cx));
+        overlays.update(cx, |it, cx| it.close(networks, cx));
+        assert_eq!(
+            shown(cx),
+            None,
+            "Settings closed forgets the network it showed"
+        );
     }
 
     #[gpui_kit::test]

@@ -624,7 +624,10 @@ fn two_testkits() -> Seed {
 }
 
 #[gpui_kit::test]
-fn settings_networks_offers_each_network_and_each_of_its_nodes(cx: &mut TestAppContext) {
+fn settings_networks_lists_each_network_and_its_page_offers_each_of_its_nodes(
+    cx: &mut TestAppContext,
+) {
+    use crate::shell::layers::tests::press;
     let mut seed = Seed::boot();
     seed.roster = Default::default();
     seed.screen = Screen::Desk;
@@ -643,27 +646,35 @@ fn settings_networks_offers_each_network_and_each_of_its_nodes(cx: &mut TestAppC
         node("http://127.0.0.1:3", "testkit", 1),
     ];
     let (_view, mut native) = open((seed, Overlay::Settings(SettingsPage::Networks)), cx);
-    let nodes = native.update(draw);
-    find(&nodes, "Button", "Switch to away");
-    find(&nodes, "Button", "Use http://127.0.0.1:3");
-    for url in [
-        "http://127.0.0.1:1",
-        "http://127.0.0.1:2",
-        "http://127.0.0.1:3",
-    ] {
-        find(&nodes, "Button", &format!("Forget {url}"));
-    }
-    find(&nodes, "Button", "Add a network…");
-    let offered_again = ["Use http://127.0.0.1:1", "Switch to testkit"];
-    let in_hand_offered = nodes
-        .as_array()
-        .unwrap()
-        .iter()
-        .any(|node| offered_again.iter().any(|name| node["name"] == *name));
+    let offered_again = |nodes: &serde_json::Value| {
+        let again = ["Use http://127.0.0.1:1", "Switch to testkit"];
+        (nodes.as_array().unwrap().iter())
+            .any(|node| again.iter().any(|name| node["name"] == *name))
+    };
+    let list = native.update(draw);
+    find(&list, "Button", "Open testkit");
+    find(&list, "Button", "Open away");
+    find(&list, "Button", "Switch to away");
+    find(&list, "Button", "Add a network…");
     assert!(
-        !in_hand_offered,
+        !offered_again(&list),
+        "the network in hand is offered again"
+    );
+    press("Open testkit", &mut native);
+    let testkit = native.update(draw);
+    find(&testkit, "Button", "Use http://127.0.0.1:3");
+    for url in ["http://127.0.0.1:1", "http://127.0.0.1:3"] {
+        find(&testkit, "Button", &format!("Forget {url}"));
+    }
+    assert!(
+        !offered_again(&testkit),
         "the network and node in hand are offered again"
     );
+    press("Back to Networks", &mut native);
+    press("Open away", &mut native);
+    let away = native.update(draw);
+    find(&away, "Button", "Switch to away");
+    find(&away, "Button", "Forget http://127.0.0.1:2");
 }
 
 #[gpui_kit::test]
