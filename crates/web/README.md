@@ -21,6 +21,9 @@ takes back, forward, reload, stop, find, zoom and print. Nothing here knows of v
   thread once that delay falls due and sleeps otherwise, so every CEF callback runs on gpui's
   thread. Callbacks only write into a page's `page::Shared`; the pump hands the page its frame,
   its state and its browser after the work returns.
+- GPUI gives a page keyboard focus on a press or keyboard traversal. CEF can focus its widget
+  only while the page holds the keys. Loading a page does not give it the keys, and a Tab
+  leaving the page moves focus only if the person has not moved it elsewhere.
 - Every page loads only what `loadable` allows, its own navigations included. A web page's popup
   (`window.open` with window features, on a press or key) is a browser of its own in a pane over
   the page, in its profile, its `window.opener` kept, until it closes itself or Close is

@@ -33,3 +33,22 @@ fn chromium_runs_on_x11_where_a_display_exists() {
     assert_eq!(chosen(false, None), None);
     assert_eq!(chosen(true, Some("headless")).as_deref(), Some("headless"));
 }
+
+#[test]
+fn only_the_page_with_the_keys_can_accept_browser_focus() {
+    let shared = Rc::new(Shared::new(Default::default(), "about:blank", false, 1.));
+    let focus = page_client(&shared).focus_handler().unwrap();
+    for source in [FocusSource::NAVIGATION, FocusSource::SYSTEM] {
+        assert_eq!(focus.on_set_focus(None, source), 1);
+        shared.set_focus(true);
+        assert_eq!(focus.on_set_focus(None, source), 0);
+        shared.set_focus(false);
+        assert_eq!(focus.on_set_focus(None, source), 1);
+    }
+    assert_eq!(shared.take_focus.get(), None);
+    shared.set_focus(true);
+    for next in [true, false] {
+        focus.on_take_focus(None, c_int::from(next));
+        assert_eq!(shared.take_focus.take(), Some(next));
+    }
+}

@@ -113,3 +113,43 @@ fn a_page_sets_its_zoom_when_it_moves_or_the_page_is_new_not_every_turn() {
     assert!(!rezoom(&last, 0.5, false));
     assert_eq!(last.get(), Some(0.5));
 }
+
+#[test]
+fn a_page_gets_the_keys_on_press_and_cannot_move_them_after_blur() {
+    let mut cx = TestAppContext::single();
+    let shared = Rc::new(super::Shared::new(
+        Default::default(),
+        "about:blank",
+        false,
+        1.,
+    ));
+    let window = cx.add_window({
+        let shared = shared.clone();
+        move |window, cx| super::Page::drawing(shared, None, window, cx)
+    });
+    let mut visual = VisualTestContext::from_window(window.into(), &cx);
+    visual.update(|window, _| window.activate_window());
+    visual.run_until_parked();
+    visual.update(|window, cx| {
+        assert!(window.is_window_active());
+        window.draw(cx).clear(cx);
+    });
+    assert!(!shared.has_keys.get());
+    visual.simulate_click(point(px(10.), px(10.)), gpui_kit::Modifiers::none());
+    visual.update(|window, cx| {
+        assert!(window.focused(cx).is_some());
+        window.draw(cx).clear(cx);
+    });
+    assert!(shared.has_keys.get());
+    shared.take_focus.set(Some(true));
+    let other = visual.update(|window, cx| {
+        let other = cx.focus_handle();
+        window.focus(&other, cx);
+        window.draw(cx).clear(cx);
+        other
+    });
+    visual.run_until_parked();
+    assert!(!shared.has_keys.get());
+    assert_eq!(shared.take_focus.get(), None);
+    assert!(visual.update(|window, _| other.is_focused(window)));
+}

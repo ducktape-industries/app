@@ -55,6 +55,7 @@ pub(crate) struct Shared {
     /// The `<select>` popup's rect in page coordinates, while it is open.
     pub(crate) popup_rect: Cell<Option<PopupRect>>,
     pub(crate) dirty: Cell<bool>,
+    pub(crate) has_keys: Cell<bool>,
     /// `on_take_focus`: Tab ran off the page's end (`true`) or start.
     pub(crate) take_focus: Cell<Option<bool>>,
     /// The pointer the page wants over its box ([`crate::cursor`]).
@@ -86,7 +87,7 @@ pub(crate) struct Shared {
 }
 
 impl Shared {
-    fn new(profile: PathBuf, url: &str, hidden: bool, scale: f32) -> Self {
+    pub(crate) fn new(profile: PathBuf, url: &str, hidden: bool, scale: f32) -> Self {
         let asks = RefCell::new(crate::asks::Asks::new(crate::answers(&profile)));
         Self {
             browser: RefCell::default(),
@@ -109,6 +110,7 @@ impl Shared {
             popup: crate::frame::Frames::default(),
             popup_rect: Cell::default(),
             dirty: Cell::default(),
+            has_keys: Cell::default(),
             take_focus: Cell::default(),
             cursor: Cell::default(),
             menu: RefCell::default(),
@@ -291,6 +293,13 @@ impl Shared {
         let frame = self.browser.borrow().as_ref().and_then(|b| b.main_frame());
         if let Some(frame) = frame {
             frame.execute_java_script(Some(&code.into()), None, 0);
+        }
+    }
+
+    pub(crate) fn set_focus(&self, focused: bool) {
+        self.has_keys.set(focused);
+        if let Some(host) = self.host() {
+            host.set_focus(i32::from(focused));
         }
     }
 
@@ -541,9 +550,7 @@ impl Page {
         let focus = cx.focus_handle().tab_stop(true);
         let _focus_events = [
             cx.on_focus(&focus, window, |this: &mut Self, _, _| {
-                if let Some(host) = this.shared.host() {
-                    host.set_focus(1);
-                }
+                this.shared.set_focus(true);
             }),
             // the page's own menu holds the keys for the page: CEF keeps
             // its focus, else it drops the edit command chosen there
@@ -555,9 +562,7 @@ impl Page {
                 {
                     return;
                 }
-                if let Some(host) = this.shared.host() {
-                    host.set_focus(0);
-                }
+                this.shared.set_focus(false);
             }),
         ];
         let _window_events = [
@@ -1326,7 +1331,10 @@ impl Render for Page {
             self.menu = Some(crate::menu::open(asked, &self.shared, origin, window, cx));
         }
         if let Some(next) = self.shared.take_focus.take() {
-            cx.defer_in(window, move |_, window, cx| {
+            cx.defer_in(window, move |this, window, cx| {
+                if !this.focus.is_focused(window) {
+                    return;
+                }
                 if next {
                     window.focus_next(cx);
                 } else {

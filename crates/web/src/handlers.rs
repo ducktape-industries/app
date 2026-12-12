@@ -587,6 +587,9 @@ wrap_life_span_handler! {
             self.shared.zoom(true);
             if let Some(host) = self.shared.host() {
                 host.was_hidden(c_int::from(self.shared.hidden.get()));
+                if self.shared.has_keys.get() {
+                    host.set_focus(1);
+                }
             }
             self.shared.dirty.set(true);
         }
@@ -603,6 +606,10 @@ wrap_focus_handler! {
     }
 
     impl FocusHandler {
+        fn on_set_focus(&self, _browser: Option<&mut Browser>, _source: FocusSource) -> c_int {
+            c_int::from(!self.shared.has_keys.get())
+        }
+
         fn on_take_focus(&self, _browser: Option<&mut Browser>, next: c_int) {
             self.shared.take_focus.set(Some(next != 0));
             self.shared.dirty.set(true);
