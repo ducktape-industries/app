@@ -25,7 +25,11 @@ pub(super) type Answer = Result<Vec<u8>, wire::Error>;
 // The kinds this host answers (`host.methods`): every method but those its
 // build or its platform has none of, the ones `answer` hands back as
 // unknown (`return false`) where they are.
-const NOT_HOSTED_YET: [&str; 1] = [methods::NotifyNeeds::KIND];
+const NOT_HOSTED_YET: [&str; 3] = [
+    methods::NotifyNeeds::KIND,
+    methods::KeyMls::KIND,
+    methods::KeyMlsTurn::KIND,
+];
 
 fn seated_account(props: &Option<Vec<u8>>) -> Option<u64> {
     props
@@ -101,6 +105,7 @@ pub mod create;
 mod framing;
 mod items;
 mod lists;
+pub mod quickchat;
 mod reads;
 mod replies;
 pub(super) mod screen;
@@ -281,6 +286,8 @@ pub(super) fn answer(
             view.stream_item(id, methods::encode(&true));
         }
         (Capability::Notify, "needs") => return false,
+        (Capability::Key, "mls") => return false,
+        (Capability::Key, "mls_turn") => return false,
         (Capability::Notify, "answered") => {
             if !payload.is_empty() {
                 view.refuse(
@@ -616,6 +623,8 @@ pub(super) fn answer(
         (Capability::Host, "read_places") => reads::follow(view, id, payload),
         (Capability::Host, "notice_counts") => reads::count(view, id, payload),
         (Capability::Host, "shown") => reads::told(view, id, payload),
+        (Capability::Host, "quickchat_agents") => quickchat::follow(view, id),
+        (Capability::Host, "choose_quickchat_agent") => quickchat::choose(view, id, payload),
         (Capability::Slot, _) if !slot::seated(view) => return false,
         (Capability::Slot, "windows") => slot::follow_windows(view, id),
         (Capability::Slot, "rail") => slot::follow_rail(view, id),

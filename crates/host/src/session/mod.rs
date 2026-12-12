@@ -180,7 +180,18 @@ impl Net {
             .update(cx, |toast, cx| toast.follow(&session, &account, cx));
         let seats = {
             let network = network.clone();
-            cx.new(|cx| Seats::new(&session, &account, &rail, &notifications, network, cx))
+            let prefs = common.prefs.clone();
+            cx.new(|cx| {
+                Seats::new(
+                    &session,
+                    &account,
+                    &prefs,
+                    &rail,
+                    &notifications,
+                    network,
+                    cx,
+                )
+            })
         };
         Self {
             network,
