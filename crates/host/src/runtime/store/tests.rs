@@ -184,6 +184,13 @@ fn accounts_keep_apart_and_a_key_names_no_path() {
         "a key too long for a file name carries nothing and refuses nothing"
     );
     put(&alice.path, "rooms/collapsed", Some(b"work")).unwrap();
+    assert_eq!(
+        step(&alice, &Request::Get("rooms/collapsed".into()))
+            .unwrap()
+            .0,
+        methods::encode(&Some(b"work".to_vec())),
+        "an account whose key is too long for a file name reads back what it put"
+    );
     assert_eq!(read(&bob.path, "rooms/collapsed"), None);
     assert_eq!(read(&none.path, "rooms/collapsed"), None);
     let _ = std::fs::remove_dir_all(config);
