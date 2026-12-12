@@ -519,6 +519,7 @@ pub struct InputBaseState<M: InputModeKind> {
     /// The maximum value for [`super::NumberInput`]. See [`Self::max`].
     pub(crate) number_max: Option<f64>,
     pub(crate) scroll_handle: ScrollHandle,
+    scroll_target: gpui::ScrollTargetId,
     /// Whether the text stretches past its ends, see [`Self::scroll_bounce`].
     scroll_bounce: bool,
     /// The text's stretch past an end, while it lasts.
@@ -1026,6 +1027,7 @@ impl<M: InputModeKind> InputBaseState<M> {
             column_select_start: None,
             last_cursor: None,
             scroll_handle: ScrollHandle::new(),
+            scroll_target: gpui::ScrollTargetId::new(),
             scroll_bounce: crate::ScrollBounce::enabled_by_default(),
             overscroll: Overscroll::default(),
             scroll_size: gpui::size(px(0.), px(0.)),
@@ -2945,6 +2947,13 @@ impl<M: InputModeKind> InputBaseState<M> {
         }
     }
 
+    fn on_scroll(&mut self, event: &ScrollEvent, window: &mut Window, cx: &mut Context<Self>) {
+        match window.scroll_take(self.scroll_target) {
+            Some(take) => self.on_scroll_wheel(&take.event(event), window, cx),
+            None => self.edit_menu_on_scroll(event.touch_phase, cx),
+        }
+    }
+
     pub(super) fn on_scroll_wheel(
         &mut self,
         event: &ScrollEvent,
@@ -3011,13 +3020,6 @@ impl<M: InputModeKind> InputBaseState<M> {
             self.update_scroll_offset(Some(old_offset + delta), cx);
         }
 
-        // Text that has room to scroll keeps a scroll over it even where the
-        // text ends, so reaching the end does not scroll the region around the
-        // input; text that fits leaves the scroll to that region.
-        if self.scroll_handle.offset() != old_offset || self.overflows_along(delta) {
-            cx.stop_propagation();
-        }
-
         if self.diagnostic_popover.take().is_some() {
             cx.notify();
         }
@@ -3026,27 +3028,26 @@ impl<M: InputModeKind> InputBaseState<M> {
         self.edit_menu_on_scroll(event.touch_phase, cx);
     }
 
-    /// Whether the text takes a wheel event moving by `delta` from the
-    /// scroll areas around it: it has room to scroll along the axis the
-    /// event mostly moves on. Unlike [`Self::overflows_along`], an event that
-    /// moves on neither axis, such as a gesture's start or end, goes to text
-    /// that can scroll vertically.
-    pub(super) fn takes_scroll(&self, delta: Point<Pixels>) -> bool {
-        if delta.y.abs() >= delta.x.abs() {
-            self.overflows_vertically()
-        } else {
-            self.scroll_size.width > self.input_bounds.size.width
-        }
-    }
-
-    /// Whether the text has room to scroll along the axis `delta` mostly
-    /// moves on. A trackpad swipe drifts a little off its axis, so the drift
-    /// alone does not claim the scroll.
-    fn overflows_along(&self, delta: Point<Pixels>) -> bool {
-        if delta.y.abs() >= delta.x.abs() {
-            delta.y != px(0.) && self.overflows_vertically()
-        } else {
-            self.scroll_size.width > self.input_bounds.size.width
+    /// The text as a scroller under the pointer, offered to the window, which
+    /// picks the one scroller a scroll gesture moves.
+    pub(super) fn scroll_offer(&self) -> gpui::ScrollOffer {
+        let offset = self.scroll_handle.offset();
+        let width = self.scroll_size.width;
+        let shown = self.input_bounds.size.width;
+        let reach = width + shown;
+        let left = clamp_horizontal_scroll_offset(-reach, width, shown, self.text_align);
+        let right = clamp_horizontal_scroll_offset(reach, width, shown, self.text_align);
+        gpui::ScrollOffer {
+            target: self.scroll_target,
+            scrolls_x: width > shown,
+            scrolls_y: self.overflows_vertically(),
+            offset: gpui::point(offset.x - right, offset.y),
+            max: gpui::point(
+                right - left,
+                (self.scroll_size.height - self.input_bounds.size.height).max(px(0.)),
+            ),
+            restrict_to_axis: true,
+            concurrent: false,
         }
     }
 
@@ -5421,7 +5422,7 @@ impl<M: InputModeKind> InputBaseState<M> {
                 window.listener_for(&entity, InputBaseState::on_mouse_up),
             )
             .on_mouse_move(window.listener_for(&entity, InputBaseState::on_mouse_move))
-            .on_scroll(window.listener_for(&entity, InputBaseState::on_scroll_wheel))
+            .on_scroll(window.listener_for(&entity, InputBaseState::on_scroll))
             .when(!self.disabled, |this| {
                 if self.is_multi_line() && window.modifiers().alt {
                     this.cursor_crosshair()

@@ -4,7 +4,7 @@
 
 use super::*;
 use crate::runtime::Touched;
-use gpui_kit::{EntityId, WeakEntity};
+use gpui_kit::WeakEntity;
 use std::cell::RefCell;
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -327,10 +327,6 @@ impl ViewTree {
             .map(|(owner, _)| owner.clone())
             .collect();
         self.touch_all(&owners, cx);
-    }
-
-    pub(super) fn drawing_id(&self, cx: &Context<Self>) -> EntityId {
-        (self.boundaries.get(&self.owner)).map_or(cx.entity_id(), |boundary| boundary.entity_id())
     }
 
     pub(super) fn owned(&mut self) -> &mut Owned {

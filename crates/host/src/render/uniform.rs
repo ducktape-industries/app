@@ -163,8 +163,8 @@ pub(super) fn beside_its_bar(
     list: impl IntoElement,
     list_id: &ElementId,
     scroll: &(impl gpui_base::ScrollbarHandle + Clone),
+    target: gpui_kit::ScrollTargetId,
     scroll_inset: (Pixels, Pixels),
-    tree: gpui_kit::EntityId,
 ) -> impl IntoElement {
     let wheel = scroll.clone();
     let (above, below) = scroll_inset;
@@ -177,23 +177,49 @@ pub(super) fn beside_its_bar(
     );
     let gutter = div()
         .id(host_id(format!("gutter-{list_id:?}")))
+        .relative()
         .w(gpui_kit::component::scroll::Scrollbar::width())
         .flex_none()
         .flex()
         .flex_col()
         .pt(above)
         .pb(below)
-        .on_scroll(move |event, window, cx| {
-            let delta = event.delta.pixel_delta(window.line_height());
-            let offset = wheel.offset();
-            wheel.set_offset(point(offset.x, offset.y + delta.y));
-            cx.notify(tree);
-        })
-        .child(track);
+        .child(track)
+        .child(wheel_for(target, wheel));
     let mut row = div();
     *row.style() = room;
     row.style().display.get_or_insert(gpui_kit::Display::Flex);
     row.child(list).child(gutter)
+}
+
+fn wheel_for(
+    target: gpui_kit::ScrollTargetId,
+    wheel: impl gpui_base::ScrollbarHandle + 'static,
+) -> impl IntoElement {
+    use gpui_kit::Styled as _;
+    gpui_kit::canvas(
+        |bounds, window, _| window.insert_hitbox(bounds, gpui_kit::HitboxBehavior::Normal),
+        move |_, hitbox, window, _| {
+            window.on_mouse_event(move |_: &gpui_kit::ScrollEvent, phase, window, _| {
+                if phase != gpui_kit::DispatchPhase::Capture || !hitbox.should_handle_scroll(window)
+                {
+                    return;
+                }
+                let reach = wheel.content_size().height - wheel.viewport_bounds().size.height;
+                window.offer_scroll(gpui_kit::ScrollOffer {
+                    target,
+                    scrolls_x: false,
+                    scrolls_y: true,
+                    offset: wheel.offset(),
+                    max: point(px(0.), reach.max(px(0.))),
+                    restrict_to_axis: true,
+                    concurrent: false,
+                });
+            });
+        },
+    )
+    .absolute()
+    .size_full()
 }
 
 impl ViewTree {
@@ -360,8 +386,8 @@ impl ViewTree {
             list,
             &native_id,
             &scroll,
+            scroll.scroll_target(),
             (px(0.), px(0.)),
-            self.drawing_id(cx),
         )
         .into_any_element()
     }

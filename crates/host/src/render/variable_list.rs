@@ -199,7 +199,8 @@ impl ViewTree {
             self.view_aria(host, node, interactivity, window, cx)
                 .into_any_element()
         };
-        super::uniform::beside_its_bar(room, drawn, &scope, &state, scroll_inset, cx.entity_id())
+        let target = state.scroll_target();
+        super::uniform::beside_its_bar(room, drawn, &scope, &state, target, scroll_inset)
             .into_any_element()
     }
 }

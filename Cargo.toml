@@ -27,13 +27,14 @@ resolver = "2"
 # dependency of the app: the host with no screen, nor yet is `crates/a11y-platform`, nor the browser's
 # shell (`crates/web-shell`, built by `ops/web/build.sh`), nor the founding's command line
 # (`crates/found`, the `ducktape-found` binary). Every fork under `vendor/` is a member as well,
-# so the gates lint and test it as they do our own crates, but three whose tests cannot build in
-# this workspace: `gpui-kit` (a member resolves every feature it has, and its `speech` takes cpal
+# so the gates lint and test it as they do our own crates, but four that cannot build or resolve
+# as members here: `gpui-kit` (a member resolves every feature it has, and its `speech` takes cpal
 # 0.15, whose `alsa` link clashes with cpal 0.18 in `crates/av`), `gpui-web` (code for wasm32 only)
 # and `gpui-wgpu` (its tests are zed's and need zed's tree: fonts outside the crate, gpui's headless
-# renderer, and dev-dependencies the published manifest dropped).
+# renderer, and dev-dependencies the published manifest dropped) and `gpui-pre` (as a member every
+# optional feature it has would resolve, its hot reload's and stacker's crates with them).
 members = ["crates/phone", "crates/host-jsc", "crates/host-web", "crates/pushd", "crates/a11y-platform", "crates/artifact-fence", "crates/web-shell", "crates/found", "vendor/*"]
-exclude = ["vendor/gpui-kit", "vendor/gpui-web", "vendor/gpui-wgpu"]
+exclude = ["vendor/gpui-kit", "vendor/gpui-pre", "vendor/gpui-web", "vendor/gpui-wgpu"]
 
 [workspace.package]
 edition = "2024"
@@ -262,6 +263,7 @@ gpui-pre-wgpu = { path = "vendor/gpui-wgpu" }
 wgpu-hal = { path = "vendor/wgpu-hal" }
 gpui-kit = { path = "vendor/gpui-kit" }
 gpui-base = { path = "vendor/gpui-base" }
+gpui-pre = { path = "vendor/gpui-pre" }
 gpui-pre-web = { path = "vendor/gpui-web" }
 gpui-pre-macos = { path = "vendor/gpui-macos" }
 gpui-pre-apple = { path = "vendor/gpui-apple" }

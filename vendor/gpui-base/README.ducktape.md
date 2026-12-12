@@ -98,6 +98,17 @@ answers placed a text offset in the bullet string, so iOS drew a secret field's 
 the way along. Test: ducktape's host `a_secret_field_answers_each_caret_after_its_own_mask`
 (`crates/host/src/render/tests/inputs.rs`).
 
+A sixth change, "input: the window picks the scroller" (`src/input/base/state.rs`,
+`src/input/base/element.rs`): a field no longer stops a scroll from reaching the areas around it.
+It offers itself to the window from its capture-phase listener (`InputBaseState::scroll_offer`,
+gpui's `Window::offer_scroll` in ducktape's `vendor/gpui-pre`) and scrolls only by the part of a
+gesture the window gives it (`Window::scroll_take`), so a page and a field in it never split one
+gesture. gpui-base's own bounce areas (`ScrollBounce` with `scroll_wheel`) scroll in the capture
+phase, before the window picks, and stand aside for an area inside them that claims the scroll
+(`scroll_bounce::claim_scroll`); the field still claims there when it scrolls along the event's
+main axis, as it did.
+Not offered upstream: it needs the window's gesture, which only ducktape's gpui-pre has.
+
 Besides the source files these changes name and this README, `diff -rq` against the archive lists
 `examples/ios-input/` (four files): the on-target probe, gpui-base's `Input` (or, with
 `PROBE_TEXTAREA` set, its multi-line `Textarea`) under gpui_ios on the simulator, which the

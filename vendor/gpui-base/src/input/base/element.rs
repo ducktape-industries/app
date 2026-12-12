@@ -590,19 +590,25 @@ impl<M: InputModeKind> TextElement<M> {
     }
 
     fn paint_mouse_listeners(&mut self, hitbox: &Hitbox, window: &mut Window, _: &mut App) {
-        // Text with room to scroll keeps the wheel from the scroll areas
-        // around it; its own listener scrolls it in the bubble phase.
+        // The text is offered as a scroller for each scroll over it; the
+        // window tells its bubble-phase listener whether the gesture is its.
+        // A bounce area around it acts in the capture phase, before the
+        // window picks, so the text that can scroll that way also claims it.
         window.on_mouse_event({
             let state = self.state.clone();
             let hitbox = hitbox.id;
             move |event: &gpui::ScrollEvent, phase, window, cx| {
-                if phase.capture()
-                    && hitbox.should_handle_scroll(window)
-                    && state
-                        .read(cx)
-                        .takes_scroll(event.delta.pixel_delta(window.line_height()))
-                {
-                    crate::scroll_bounce::claim_scroll(hitbox, cx);
+                if phase.capture() && hitbox.should_handle_scroll(window) {
+                    let offer = state.read(cx).scroll_offer();
+                    let delta = event.delta.pixel_delta(window.line_height());
+                    let along = match delta.y.abs() >= delta.x.abs() {
+                        true => offer.scrolls_y,
+                        false => offer.scrolls_x,
+                    };
+                    if along {
+                        crate::scroll_bounce::claim_scroll(hitbox, cx);
+                    }
+                    window.offer_scroll(offer);
                 }
             }
         });

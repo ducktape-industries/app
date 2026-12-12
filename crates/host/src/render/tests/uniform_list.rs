@@ -499,10 +499,13 @@ fn the_wheel_over_the_bars_gutter_reaches_the_page_as_over_the_rows(
             )
         })
     };
-    for count in [3, 2_000] {
+    for (count, page_and_list) in [(3, (-50., 0.)), (2_000, (0., -50.))] {
         let over_rows = offsets(cx, count, 100.);
         let over_gutter = offsets(cx, count, 232.);
-        assert_eq!(over_rows.0, -50., "{count} rows: the page scrolls");
+        assert_eq!(
+            over_rows, page_and_list,
+            "{count} rows: (page, list) one of them takes the wheel"
+        );
         assert_eq!(
             over_gutter, over_rows,
             "{count} rows: (page, list) over the gutter as over the rows"

@@ -33,6 +33,13 @@ nothing); every change after it is ours. Published sources and the Apache-2.0 li
   (CEF's, through glib: app `crates/web/src/glib.rs`) answers only while that loop turns. Nothing
   changes unless it is set. `wait_runs_between_polls_until_the_writer_answers` pins it.
 
+- **A finger's scroll has its phases (Wayland).** The first frame of a finger-source scroll is
+  `TouchPhase::Started`, the frame that carries `wl_pointer.axis_stop` is `Ended`, the rest
+  `Moved` (published: every frame `Moved`), so the window keeps one scroller for the whole
+  gesture (ducktape's `vendor/gpui-pre`). The pointer leaving the surface mid-scroll ends it as
+  `Cancelled`, since that surface never gets its `axis_stop`. Wheel and continuous sources stay
+  phaseless.
+
 - **Its tests build.** gpui's `test-support` is a dev-dependency, as zed's manifest had it, so
   the `#[gpui::test]` tests compile.
 
