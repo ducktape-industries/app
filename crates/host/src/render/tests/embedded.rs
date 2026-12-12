@@ -79,18 +79,15 @@ fn a_seated_frame_is_told_its_body_and_told_when_no_draw_reaches_it(
     );
     tree.update(cx, |tree, cx| {
         tree.root = framing(div().w_full().max_h(px(120.)));
-        tree.set_frames(HashMap::from([(path(), Framed::Asleep(Some(80.)))]), cx)
+        tree.set_frames(HashMap::from([(path(), Framed::Asleep)]), cx)
     });
     cx.update_window(window.into(), |_, window, cx| window.draw(cx).clear(cx))
         .unwrap();
     cx.run_until_parked();
     assert_eq!(
-        placed
-            .borrow()
-            .last()
-            .map(|placed| (placed.visible, placed.height)),
-        Some((true, 80.)),
-        "a frame asleep keeps a box of its last height, measured as before"
+        placed.borrow().last().map(seen),
+        Some((path(), (300., 120.), true)),
+        "a frame asleep draws its box, measured as a seated one is"
     );
 }
 
@@ -749,38 +746,40 @@ fn a_frame_below_a_tall_page_keeps_its_least_height_and_shows_once_scrolled_to(
     let tree = window.root(cx).unwrap();
     let seat = cx.new(|cx| Seat::on(network.clone(), "frames-least", (1 << 45) + 1148, cx));
     let (placed, _told) = told(&tree, cx);
-    let last = || {
-        placed
-            .borrow()
-            .last()
-            .map(|placed| (placed.visible, placed.height))
-    };
+    let last = || placed.borrow().last().map(|placed| placed.visible);
     tree.update(cx, |tree, cx| {
-        tree.set_frames(HashMap::from([(path(), Framed::Asleep(None))]), cx)
+        tree.set_frames(HashMap::from([(path(), Framed::Asleep)]), cx)
     });
     let mut native = VisualTestContext::from_window(window.into(), cx);
     native.update(crate::render::draw_frame);
     native.run_until_parked();
     assert_eq!(
         last(),
-        Some((false, 160.)),
-        "below the window's end the frame is laid out at its least height, out of sight"
+        Some(false),
+        "below the window's end the frame is out of sight"
     );
     wheel(&mut native, point(px(150.), px(250.)), -1000.);
     assert_eq!(
         last(),
-        Some((true, 160.)),
-        "scrolled to the page's end, the frame shows at its least height"
+        Some(true),
+        "scrolled to the page's end, the frame shows"
+    );
+    assert_eq!(
+        page_scrolled(&tree, &mut native),
+        -460.,
+        "the page ends at the frame's least height"
     );
     tree.update(&mut native, |tree, cx| {
         tree.set_frames(HashMap::from([(path(), Framed::Seated(seat))]), cx)
     });
     native.update(crate::render::draw_frame);
     native.run_until_parked();
+    wheel(&mut native, point(px(150.), px(250.)), -1000.);
+    assert_eq!(last(), Some(true), "seated, the frame shows");
     assert_eq!(
-        last(),
-        Some((true, 160.)),
-        "seated, the frame keeps its least height"
+        page_scrolled(&tree, &mut native),
+        -460.,
+        "and keeps its least height"
     );
 }
 
@@ -833,7 +832,6 @@ fn a_flowing_frame_is_as_tall_as_its_view_draws_and_the_page_alone_scrolls_it(
     })
     .unwrap();
     cx.run_until_parked();
-    let (placed, _told) = told(&tree, cx);
     tree.update(cx, |tree, cx| {
         tree.set_frames(HashMap::from([(path(), Framed::Seated(seat.clone()))]), cx)
     });
@@ -844,16 +842,10 @@ fn a_flowing_frame_is_as_tall_as_its_view_draws_and_the_page_alone_scrolls_it(
     });
     native.run_until_parked();
     native.update(crate::render::draw_frame);
-    let height = placed.borrow().last().map(|placed| placed.height);
-    assert_eq!(
-        height,
-        Some(900.),
-        "a flowing frame is as tall as its view draws, past its style's least height and flex"
-    );
     wheel(&mut native, point(px(150.), px(250.)), -2000.);
     assert_eq!(
         page_scrolled(&tree, &mut native),
         -500.,
-        "the wheel over the frame scrolls the page to its end"
+        "a flowing frame is as tall as its view draws, past its style's least height and flex, and the wheel over it scrolls the page to its end"
     );
 }

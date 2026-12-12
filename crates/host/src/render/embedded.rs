@@ -1,6 +1,6 @@
 //! A frame (`wire::Node::Embed`): the seat its tree's seat holds for it, drawn in its box and
 //! told the body it lays out in and whether it shows; a card where no view opens its link, and an
-//! empty box of its last height while it is out of sight and its seat let go.
+//! empty box at its style's size until its box first shows and it is seated.
 use super::*;
 use crate::runtime::Framed;
 use std::collections::HashSet;
@@ -10,7 +10,6 @@ pub struct FramePlaced {
     pub path: AuthoredPath,
     pub body: (f32, f32),
     pub visible: bool,
-    pub height: f32,
 }
 
 impl EventEmitter<FramePlaced> for ViewTree {}
@@ -29,7 +28,7 @@ impl EventEmitter<RevealAbove> for ViewTree {}
 #[derive(Default)]
 pub(super) struct Frames {
     shown: HashMap<AuthoredPath, Framed>,
-    told: HashMap<AuthoredPath, ((f32, f32), bool, f32)>,
+    told: HashMap<AuthoredPath, ((f32, f32), bool)>,
     drawn: HashSet<AuthoredPath>,
     drawn_faded: HashSet<AuthoredPath>,
     focus: HashMap<AuthoredPath, FocusHandle>,
@@ -64,7 +63,7 @@ impl ViewTree {
                     });
                     Some((path.clone(), drawn))
                 }
-                Framed::Card(_) | Framed::Asleep(_) => None,
+                Framed::Card(_) | Framed::Asleep => None,
             })
             .collect();
         frames._seats = (seated.values())
@@ -89,17 +88,16 @@ impl ViewTree {
 
     fn frames_left_unseen(&mut self, cx: &mut Context<Self>) {
         let drawn = &self.frames.drawn;
-        let unseen: Vec<(AuthoredPath, (f32, f32), f32)> = (self.frames.told.iter())
-            .filter(|(path, (_, visible, _))| *visible && !drawn.contains(*path))
-            .map(|(path, (body, _, height))| (path.clone(), *body, *height))
+        let unseen: Vec<(AuthoredPath, (f32, f32))> = (self.frames.told.iter())
+            .filter(|(path, (_, visible))| *visible && !drawn.contains(*path))
+            .map(|(path, (body, _))| (path.clone(), *body))
             .collect();
-        for (path, body, height) in unseen {
-            self.frames.told.insert(path.clone(), (body, false, height));
+        for (path, body) in unseen {
+            self.frames.told.insert(path.clone(), (body, false));
             cx.emit(FramePlaced {
                 path,
                 body,
                 visible: false,
-                height,
             });
         }
     }
@@ -144,17 +142,13 @@ impl ViewTree {
         let cap = style.max_size.height;
         match self.frames.shown.get(&path).cloned() {
             Some(Framed::Seated(_)) => {}
-            Some(Framed::Asleep(height)) => {
+            Some(Framed::Asleep) => {
                 self.frames.drawn.insert(path.clone());
                 let asleep = div()
                     .id(native_id(id))
                     .relative()
                     .min_h(px(1.))
                     .refine_style(&style);
-                let asleep = match height {
-                    Some(height) => asleep.h(px(height.max(1.))),
-                    None => asleep,
-                };
                 return asleep.child(self.measure(path, cap, cx)).into_any_element();
             }
             Some(Framed::Card(_)) => {
@@ -233,17 +227,13 @@ impl ViewTree {
                     _ => viewport,
                 };
                 let body = (f32::from(bounds.size.width), f32::from(height));
-                let drawn = f32::from(bounds.size.height);
                 let _ = weak.update(cx, |this, cx| {
-                    let told = (this.frames.told).insert(path.clone(), (body, visible, drawn));
-                    let moved =
-                        told.map(|(body, visible, _)| (body, visible)) != Some((body, visible));
-                    if moved {
+                    let told = (this.frames.told).insert(path.clone(), (body, visible));
+                    if told != Some((body, visible)) {
                         cx.emit(FramePlaced {
                             path,
                             body,
                             visible,
-                            height: drawn,
                         });
                     }
                 });

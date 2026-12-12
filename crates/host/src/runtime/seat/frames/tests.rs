@@ -73,7 +73,7 @@ fn in_sight(seat: &Entity<Seat>, cx: &mut TestAppContext) {
     seat.update(cx, |seat, cx| {
         let parent = seat.frame_parent();
         let asleep: Vec<AuthoredPath> = (seat.frames_shown().into_iter())
-            .filter(|(_, framed)| matches!(framed, Framed::Asleep(_)))
+            .filter(|(_, framed)| matches!(framed, Framed::Asleep))
             .map(|(path, _)| path)
             .collect();
         for path in asleep {
@@ -99,7 +99,7 @@ fn a_frame_keeps_its_seat_by_path_routes_within_its_view_and_reseats_for_another
     });
     assert_eq!(
         shown(&parent, cx).get(&at("a")),
-        Some(&Framed::Asleep(None)),
+        Some(&Framed::Asleep),
         "a new frame runs no view until its box shows"
     );
     reconcile(&parent, &[("a", "test:frames-a")], cx);
@@ -224,7 +224,7 @@ fn draw_now(native: &mut VisualTestContext) {
 }
 
 #[gpui_kit::test]
-fn a_frame_out_of_sight_lets_its_seat_go_keeps_its_box_and_is_seated_again_in_sight(
+fn a_frame_out_of_sight_is_hidden_keeps_its_seat_and_shows_it_again_until_its_embedder_lets_go(
     cx: &mut TestAppContext,
 ) {
     let network = crate::runtime::Network::new();
@@ -260,30 +260,39 @@ fn a_frame_out_of_sight_lets_its_seat_go_keeps_its_box_and_is_seated_again_in_si
     ];
     draw_now(&mut native);
     let child = seated(&shown(&parent, &native), &path);
-    let turns = |native: &VisualTestContext| child.read_with(native, |seat, _| seat.turns);
+    let shows = |native: &VisualTestContext| child.read_with(native, |seat, _| seat.in_frame);
     draw_now(&mut native);
-    let shown_at = turns(&native);
-    assert!(shown_at > 0, "a frame drawn in sight turns");
-    let out_of_sight = crate::render::FramePlaced {
+    let turned = child.read_with(&native, |seat, _| seat.turns);
+    assert!(turned > 0, "a frame drawn in sight turns");
+    assert_eq!(shows(&native), Some(true), "and shows");
+    let placed = |visible| crate::render::FramePlaced {
         path: path.clone(),
         body: (400., 300.),
-        visible: false,
-        height: 120.,
+        visible,
     };
     parent.update(&mut native, |seat, cx| {
-        seat.frame_placed(&out_of_sight, cx);
-        assert_eq!(
-            seat.frames_shown().get(&path),
-            Some(&Framed::Asleep(Some(120.))),
-            "out of sight, the frame lets its seat go and keeps its box"
-        );
+        seat.frame_placed(&placed(false), cx)
     });
-    let again = seated(&shown(&parent, &native), &path);
-    assert_ne!(again, child, "its box drawn in sight, it is seated anew");
-    draw_now(&mut native);
-    let turned = again.read_with(&native, |seat, _| seat.turns);
-    assert!(turned > 0, "and turns");
-    assert_eq!(turns(&native), shown_at, "the seat let go turns no more");
+    assert_eq!(
+        seated(&shown(&parent, &native), &path),
+        child,
+        "out of sight, the frame keeps its seat"
+    );
+    assert_eq!(shows(&native), Some(false), "hidden, as a covered pane is");
+    parent.update(&mut native, |seat, cx| seat.frame_placed(&placed(true), cx));
+    assert_eq!(
+        seated(&shown(&parent, &native), &path),
+        child,
+        "back in sight, the same seat shows what it loaded"
+    );
+    assert_eq!(shows(&native), Some(true), "and shows again");
+    parent.update(&mut native, |seat, cx| {
+        let _ = seat.hide(cx);
+    });
+    assert!(
+        shown(&parent, &native).is_empty(),
+        "its embedder's seat let go lets every frame go"
+    );
 }
 
 #[test]
@@ -357,7 +366,6 @@ fn a_frame_narrower_than_its_views_window_minimum_tells_the_view_the_frames_widt
             path: path.clone(),
             body,
             visible: true,
-            height: 120.,
         })
     });
     native.run_until_parked();

@@ -1,6 +1,6 @@
-//! The frames a seat's view places (`wire::Node::Embed`): one seat for each in sight, by the
-//! node's path, running the view that opens its link, handed its `given`, its asks carried to the
-//! embedder's `on_ask` and its stop to `on_stopped` once, placed in its box, seated only while it shows.
+//! The frames a seat's view places (`wire::Node::Embed`): one seat each by the node's path, seated once
+//! its box first shows, running the view its link opens, handed its `given`, its asks carried to
+//! `on_ask` and its stop to `on_stopped` once; hidden out of sight, let go with its node or embedder.
 use super::Seat;
 use crate::runtime::{AuthoredPath, Intent, Network, Turn};
 use crate::session::TextSize;
@@ -22,7 +22,7 @@ pub type Opener = Rc<dyn Fn(&str, &App) -> Option<(&'static str, Option<String>)
 pub enum Framed {
     Seated(Entity<Seat>),
     Card(String),
-    Asleep(Option<f32>),
+    Asleep,
 }
 
 pub(super) struct Parent {
@@ -55,21 +55,14 @@ impl Wanted {
     }
 }
 
-struct Asleep {
-    wanted: Wanted,
-    height: Option<f32>,
-}
-
 struct Frame {
     link: String,
-    given: Vec<u8>,
     program: &'static str,
     instance: u64,
     seat: Entity<Seat>,
     placed: Option<((f32, f32), bool)>,
     on_ask: Option<u32>,
     on_stopped: Option<u32>,
-    flows: bool,
     stop_told: bool,
     asks: BTreeMap<u64, u64>,
     _turns: Subscription,
@@ -79,7 +72,7 @@ struct Frame {
 pub(super) struct Frames {
     seated: HashMap<AuthoredPath, Frame>,
     cards: HashMap<AuthoredPath, String>,
-    asleep: HashMap<AuthoredPath, Asleep>,
+    asleep: HashMap<AuthoredPath, Wanted>,
 }
 
 pub(super) fn wanted(root: &wire::Node) -> Vec<(AuthoredPath, Wanted)> {
@@ -121,8 +114,7 @@ impl Frames {
             .cards
             .iter()
             .map(|(path, link)| (path.clone(), Framed::Card(link.clone())));
-        let asleep = (self.asleep.iter())
-            .map(|(path, asleep)| (path.clone(), Framed::Asleep(asleep.height)));
+        let asleep = (self.asleep.keys()).map(|path| (path.clone(), Framed::Asleep));
         seated.chain(cards).chain(asleep).collect()
     }
 
@@ -164,8 +156,7 @@ impl Frames {
                 continue;
             }
             self.cards.remove(&path);
-            let height = self.asleep.remove(&path).and_then(|asleep| asleep.height);
-            self.asleep.insert(path, Asleep { wanted, height });
+            self.asleep.insert(path, wanted);
         }
         if !last.is_empty() {
             cx.emit(Turn(last));
@@ -271,50 +262,23 @@ impl Frames {
         cx: &mut Context<Seat>,
     ) -> bool {
         let path = &placed.path;
-        if self.asleep.contains_key(path) {
-            if !placed.visible {
-                return false;
-            }
+        let wakes = placed.visible && self.asleep.contains_key(path);
+        if wakes {
             self.wake(path, parent, cx);
-            if let Some(frame) = self.seated.get_mut(path) {
-                frame.placed = Some((placed.body, placed.visible));
-                place_frame(frame, window, in_front, in_sight, cx);
-            }
-            return true;
         }
-        if !placed.visible {
-            let Some(frame) = self.seated.remove(path) else {
-                return false;
-            };
-            let wanted = Wanted {
-                link: frame.link.clone(),
-                given: frame.given.clone(),
-                on_ask: frame.on_ask,
-                on_stopped: frame.on_stopped,
-                flows: frame.flows,
-            };
-            let last = let_go(frame, cx);
-            if !last.is_empty() {
-                cx.emit(Turn(last));
-            }
-            let height = Some(placed.height);
-            self.asleep.insert(path.clone(), Asleep { wanted, height });
-            return true;
+        if let Some(frame) = self.seated.get_mut(path) {
+            frame.placed = Some((placed.body, placed.visible));
+            place_frame(frame, window, in_front, in_sight, cx);
         }
-        let Some(frame) = self.seated.get_mut(path) else {
-            return false;
-        };
-        frame.placed = Some((placed.body, placed.visible));
-        place_frame(frame, window, in_front, in_sight, cx);
-        false
+        wakes
     }
 
     fn wake(&mut self, path: &AuthoredPath, parent: &Parent, cx: &mut Context<Seat>) {
-        let Some(asleep) = self.asleep.remove(path) else {
+        let Some(wanted) = self.asleep.remove(path) else {
             return;
         };
         let mut last = Vec::new();
-        self.frame(path.clone(), asleep.wanted, parent, &mut last, cx);
+        self.frame(path.clone(), wanted, parent, &mut last, cx);
         if !last.is_empty() {
             cx.emit(Turn(last));
         }
@@ -382,8 +346,6 @@ impl Frame {
         }
         self.on_ask = wanted.on_ask;
         self.on_stopped = wanted.on_stopped;
-        self.flows = wanted.flows;
-        self.given = wanted.given.clone();
         let framing = wanted.framing();
         (self.seat).update(cx, |seat, cx| seat.set_framed(framing, cx));
     }
@@ -458,14 +420,12 @@ fn seat(
     });
     Frame {
         link: wanted.link,
-        given: wanted.given,
         program,
         instance,
         seat,
         placed: None,
         on_ask: wanted.on_ask,
         on_stopped: wanted.on_stopped,
-        flows: wanted.flows,
         stop_told: false,
         asks: BTreeMap::new(),
         _turns,
