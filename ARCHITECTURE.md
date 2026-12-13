@@ -1498,8 +1498,8 @@ House words, and where one word means several things.
   program's groups (mls-keys' `Kept`, `runtime/keys.rs`) in that program's
   own store file and secrets, under `seal/device`, `mls/key` and
   `mls/state`, so a member chat-view kept opens as it is. `key.mls` serves
-  one call for the program's own view and for a frame that view lends it
-  to (`Embed.lend`, the embedder's grant, never passed further down); a call that changes the member is
+  one call for the program's own view alone (a view it frames asks it through
+  `host.frame_ask` instead); a call that changes the member is
   refused unless the asking view holds `key.mls_turn`, which reloads the
   member under the same `store.turn` lock and saves it once as the
   subscription ends.

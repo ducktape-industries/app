@@ -172,14 +172,13 @@ pub(super) fn answer(
     true
 }
 
-fn framing(view: &View, asked: &str) -> Option<&'static str> {
-    let mut programs = std::iter::once(view.program).chain(view.lent);
-    programs.find(|program| *program == asked)
+fn its_own(view: &View, asked: &str) -> Option<&'static str> {
+    (view.program == asked).then_some(view.program)
 }
 
 fn located(view: &View, props: &Option<Vec<u8>>, asked: &str) -> Result<Disk, wire::Error> {
-    let program = framing(view, asked).ok_or_else(|| {
-        let why = format!("{asked}'s member is kept for its view and a frame it lends it to");
+    let program = its_own(view, asked).ok_or_else(|| {
+        let why = format!("{asked}'s member is kept for its own view alone");
         wire::Error::new("unauthorized", why)
     })?;
     let file = match store::file_of(view, props, program)? {

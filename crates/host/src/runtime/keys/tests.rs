@@ -47,12 +47,11 @@ fn a_change_is_made_only_in_the_askers_own_turn() {
 }
 
 #[test]
-fn a_view_reaches_its_own_programs_member_and_the_one_lent_to_it_alone() {
-    let mut view = crate::runtime::kernel::tests::view();
-    view.lent = Some("chat");
-    assert_eq!(framing(&view, view.program), Some(view.program));
-    assert_eq!(framing(&view, "chat"), Some("chat"));
-    assert_eq!(framing(&view, "files"), None);
+fn a_view_reaches_its_own_programs_member_alone() {
+    let view = crate::runtime::kernel::tests::view();
+    assert_eq!(its_own(&view, view.program), Some(view.program));
+    assert_eq!(its_own(&view, "chat"), None);
+    assert_eq!(its_own(&view, "files"), None);
     let refused = located(&view, &None, "files").unwrap_err();
     assert_eq!(refused.code, "unauthorized");
 }

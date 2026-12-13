@@ -34,7 +34,7 @@ fn framing(links: &[&str]) -> wire::Node {
             on_ask: None,
             on_stopped: None,
             flows: false,
-            lend: false,
+            retired_lend: false,
         })
         .collect();
     wire::Node::Container(view_wire::ContainerNode {
@@ -52,7 +52,6 @@ fn wanted_link(link: &str) -> Wanted {
         on_ask: None,
         on_stopped: None,
         flows: false,
-        lend: false,
     }
 }
 
@@ -398,7 +397,6 @@ fn a_frame_is_handed_its_given_and_heard_only_through_on_ask(cx: &mut TestAppCon
         on_ask: Some(3),
         on_stopped: None,
         flows: true,
-        lend: false,
     };
     parent.update(cx, |seat, cx| {
         seat.reconcile_frames(vec![(at("a"), heard)], cx)
@@ -470,7 +468,6 @@ fn heard_frame(
         on_ask: Some(3),
         on_stopped: None,
         flows: false,
-        lend: false,
     };
     parent.update(cx, |seat, cx| {
         seat.reconcile_frames(vec![(at("a"), heard)], cx)
@@ -642,7 +639,6 @@ fn stopping_frame(
         on_ask: None,
         on_stopped,
         flows: false,
-        lend: false,
     };
     parent.update(cx, |seat, cx| {
         seat.reconcile_frames(vec![(at("a"), stops)], cx)
@@ -765,7 +761,7 @@ fn page_framing(child: &str, flows: bool) -> wire::Node {
                 on_ask: None,
                 on_stopped: None,
                 flows,
-                lend: false,
+                retired_lend: false,
             },
         ],
     })
@@ -847,52 +843,6 @@ fn a_pane_frame_keeps_its_reveals_to_itself(cx: &mut TestAppContext) {
         page_scrolled_once_its_frame_asks_its_end(cx, pair, (false, true)),
         Some(0.),
         "a frame that is a pane owns its scroll: the page around it stays"
-    );
-}
-
-#[gpui_kit::test]
-fn a_frame_is_lent_its_embedders_member_only_where_the_embed_lends_it(cx: &mut TestAppContext) {
-    let network = crate::runtime::Network::new();
-    cx.update(gpui_kit::init);
-    let parent = cx.new(|cx| Seat::on(network.clone(), "frames-lender", instance(), cx));
-    parent.update(cx, |seat, _| seat.set_opener(opener()));
-    let lent = |link: &str, lend: bool| Wanted {
-        lend,
-        ..wanted_link(link)
-    };
-    let both = |lend_a: bool| {
-        vec![
-            (at("a"), lent("test:frames-a", lend_a)),
-            (at("b"), lent("test:frames-b", false)),
-        ]
-    };
-    parent.update(cx, |seat, cx| seat.reconcile_frames(both(true), cx));
-    in_sight(&parent, cx);
-    let a = seated(&shown(&parent, cx), &at("a"));
-    let b = seated(&shown(&parent, cx), &at("b"));
-    let lent_to =
-        |seat: &Entity<Seat>, cx: &TestAppContext| seat.read_with(cx, |seat, _| seat.lent());
-    assert_eq!(lent_to(&a, cx), Some("frames-lender"));
-    assert_eq!(
-        lent_to(&b, cx),
-        None,
-        "an embed that does not lend lends nothing"
-    );
-    a.update(cx, |seat, cx| {
-        seat.reconcile_frames(vec![(at("c"), lent("test:frames-c", true))], cx)
-    });
-    in_sight(&a, cx);
-    let c = seated(&shown(&a, cx), &at("c"));
-    assert_eq!(
-        lent_to(&c, cx),
-        Some("frames-a"),
-        "a frame lends its own program's member, never the one lent to it"
-    );
-    parent.update(cx, |seat, cx| seat.reconcile_frames(both(false), cx));
-    assert_eq!(
-        lent_to(&a, cx),
-        None,
-        "an embed that stops lending takes it back"
     );
 }
 

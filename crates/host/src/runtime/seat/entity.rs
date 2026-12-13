@@ -210,7 +210,6 @@ pub struct Seat {
     pub(super) frames: super::frames::Frames,
     opener: Option<super::frames::Opener>,
     depth: u32,
-    lent: Option<&'static str>,
     pub(super) in_frame: Option<bool>,
     framed: wire::methods::Framed,
     #[cfg(any(test, feature = "test-support"))]
@@ -340,7 +339,6 @@ impl Seat {
             frames: Default::default(),
             opener: None,
             depth: 0,
-            lent: None,
             in_frame: None,
             framed: Default::default(),
             #[cfg(any(test, feature = "test-support"))]
@@ -527,19 +525,6 @@ impl Seat {
         self.opener = opener;
         self.depth = depth;
         self.in_frame = Some(false);
-    }
-
-    pub(super) fn set_lent(&mut self, lent: Option<&'static str>, cx: &mut Context<Self>) {
-        if self.lent == lent {
-            return;
-        }
-        self.lent = lent;
-        self.wake(cx);
-    }
-
-    #[cfg(test)]
-    pub(super) fn lent(&self) -> Option<&'static str> {
-        self.lent
     }
 
     pub(super) fn set_framed(&mut self, framed: wire::methods::Framed, cx: &mut Context<Self>) {
@@ -1245,7 +1230,6 @@ impl Seat {
         view.set_visible(self.on_screen(cx));
         view.set_presented(!self.placed.hidden);
         view.keeps_above = self.placed.keeps_above;
-        view.lent = self.lent;
         view.sync_framed(&self.framed);
         view.set_placement(wire::methods::Placement {
             floating: self.placed.float_min.is_some(),

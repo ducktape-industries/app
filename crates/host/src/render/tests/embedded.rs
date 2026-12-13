@@ -19,7 +19,7 @@ fn framing(mut style: Div) -> wire::Node {
             on_ask: None,
             on_stopped: None,
             flows: false,
-            lend: false,
+            retired_lend: false,
         }],
     )
 }
@@ -509,7 +509,7 @@ fn page_with_frame(top: f32, below: f32) -> wire::Node {
                 on_ask: None,
                 on_stopped: None,
                 flows: false,
-                lend: false,
+                retired_lend: false,
             },
             container_with_style(
                 "below",
@@ -732,7 +732,7 @@ fn page_ending_in_a_frame(above: f32, least: f32) -> wire::Node {
                 on_ask: None,
                 on_stopped: None,
                 flows: false,
-                lend: false,
+                retired_lend: false,
             },
         ],
     )
@@ -810,7 +810,7 @@ fn page_with_a_flowing_frame() -> wire::Node {
                 on_ask: None,
                 on_stopped: None,
                 flows: true,
-                lend: false,
+                retired_lend: false,
             },
         ],
     )
