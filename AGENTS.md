@@ -39,7 +39,8 @@ blob is successfully held. no local."
   TestFlight builds run on forge (`.forge/workflows/`); nothing is mirrored to
   GitHub, and nobody opens a pull request or an issue there.
 - Forge runs `.forge/workflows/gates.toml` in `main`'s merge line only: once, on the squash commit a
-  change lands, each job a required status. A push to `main` or to a change runs nothing.
+  change lands, each job a required status. A push to a change runs nothing; a push to `main` runs
+  `release-development.toml` alone, the development release of that commit.
   The workflow invokes Cargo fmt, clippy and tests directly, including its named feature and platform checks,
   as jobs that run at once on pods (`gates`, `unit`, `host-features`, `wasm`, `setup-wire`). No change
   waits on a Mac: Mac-only code (macOS and iOS) is built on `main` by the stable release's macOS build
@@ -78,8 +79,9 @@ blob is successfully held. no local."
   Operator workers merge their own changes. eddy (account 18) merges his own
   changes, and the changes brought over from his GitHub pull requests are his
   to land; chief merges one of them only if eddy agrees.
-- Releases are records, not branches: the stable and development channels
-  each build a `main` commit on their own dispatch, and a cut stable release
+- Releases are records, not branches: the stable channel builds a `main` commit on
+  its `stable` dispatch and the development channel builds each push to `main`,
+  and a cut stable release
   is the release; nothing promotes one channel's build into another.
 - A checkout reaches forge through a remote `forge`, with git-remote-duck
   (a link of that name to a release `ducktape`, which acts as the helper under it) on `PATH`:

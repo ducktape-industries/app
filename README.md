@@ -94,7 +94,7 @@ provided by views; review the capture before sharing it.
 
 Releases are published to `https://dl.ducktape.industries/app/`: one
 channel file per channel (`stable.json` is `main` at each `stable` dispatch, the release, and
-`development.json` is `main` at each `development` dispatch) naming each platform's archive by its sha256, size and url, all
+`development.json` is `main` at each push to it, so at each change that lands) naming each platform's archive by its sha256, size and url, all
 under the release signature (`index.html` there links each channel's
 newest archives, and the newest `ducktape` node binaries, released and
 development, by the urls their `release.json` names). An installed app keeps itself up to date from the url
