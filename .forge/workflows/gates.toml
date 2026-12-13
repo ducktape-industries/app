@@ -2,9 +2,6 @@ name = "gates"
 
 [on]
 
-[notify]
-channel = "ci"
-
 # Checked in the merge line only: forge's merge line runs these jobs, each a required status, once on the squash
 # commit a change lands on main; a push to main or to a change runs nothing.
 # The one CI of this repository: no test file names the live node, the dependency-direction gate the

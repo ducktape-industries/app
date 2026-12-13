@@ -45,7 +45,7 @@ blob is successfully held. no local."
   waits on a Mac: Mac-only code (macOS and iOS) is built on `main` by the stable release's macOS build
   (`ops/release-macos.sh`) and the TestFlight archive (`ops/testflight-archive.sh`). Android's Rust is checked by no job: its C dependencies need the NDK, which no runner holds.
   It does not clone tools or invoke a shared execution wrapper.
-  Failed or errored checks are posted to #ci.
+  A failed check is read on forge: one in the merge line takes the change out of the line, told in the change's room. No workflow posts to a chat room.
   No job states a time limit: a check ends when its run passes, fails or is lost.
 - Nobody pushes to forge's `main`. Every piece of work, from anyone,
   lands through a forge change: push the work as a branch, open a change from

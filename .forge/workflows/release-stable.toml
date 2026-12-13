@@ -8,9 +8,6 @@ dispatch = ["stable"]
 trigger = false
 supersede = "unstarted"
 
-[notify]
-channel = "ci"
-
 [[jobs]]
 id = "upstream"
 runs-on = ["pods"]

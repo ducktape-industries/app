@@ -7,9 +7,6 @@ dispatch = ["switch"]
 trigger = false
 supersede = "unstarted"
 
-[notify]
-channel = "ci"
-
 [[jobs]]
 id = "contract"
 runs-on = ["pods"]

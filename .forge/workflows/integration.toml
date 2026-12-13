@@ -3,9 +3,6 @@ name = "integration"
 [on]
 dispatch = ["integration"]
 
-[notify]
-channel = "ci"
-
 # The library tests the pods sandbox refuses (it allows no UDP and no unix socket), each
 # #[ignore]d with that reason. They run on a hand dispatch only, never per push (orthory, 5640
 # thread: no automatic e2e), on the compute slots whose sandbox gives a run loopback UDP and Unix
