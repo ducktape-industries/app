@@ -713,8 +713,7 @@ pub struct Root {
     /// What `Seats` was last told: each open program's place, the seat
     /// whose view may move the keys, and the seats whose web pages show.
     placed: (BTreeMap<u64, Place>, Option<u64>, Vec<u64>),
-    /// Links that came before the network's program list did, in order.
-    waiting: Vec<String>,
+    links_waiting_for_the_views: Vec<(String, bool)>,
     /// A link of another listed network's, its chain and the node the
     /// switch reaches, until that switch lands or ends another way.
     switching: Option<(ducklink::ChainId, String, String)>,
@@ -873,7 +872,7 @@ impl Root {
             storage: None,
             titles: BTreeMap::new(),
             placed: Default::default(),
-            waiting: Vec::new(),
+            links_waiting_for_the_views: Vec::new(),
             switching: None,
             appearance,
             readout: debug::Readout::default(),
@@ -1636,7 +1635,7 @@ impl Root {
         self.alert = None;
         self.titles.clear();
         self.pages.clear();
-        self.waiting.clear();
+        self.links_waiting_for_the_views.clear();
         // left for no node the link's switch reached (a disconnect, or a
         // switch of the reader's own): that switch is over
         let here = &self.shared.session.read(cx).get().connected_rpc;
@@ -1659,10 +1658,8 @@ impl Root {
             self.drawn_sheet = None;
             self.set_sheet(None, cx);
         }
-        if !self.shared.rail.read(cx).rows().is_empty() {
-            for link in std::mem::take(&mut self.waiting) {
-                self.open_link(&link, cx);
-            }
+        for (link, new_seat) in std::mem::take(&mut self.links_waiting_for_the_views) {
+            self.open_link_as(&link, new_seat, cx);
         }
     }
 
@@ -1671,11 +1668,7 @@ impl Root {
             self.notice("Invalid link".into(), cx);
             return;
         };
-        if self.shared.rail.read(cx).rows().is_empty() {
-            self.waiting.push(link);
-        } else {
-            self.open_link(&link, cx);
-        }
+        self.open_link(&link, cx);
     }
 
     /// A row of the Notifications tab picked: read now, and what it is
@@ -1730,7 +1723,16 @@ impl Root {
 
     fn open_link_as(&mut self, link: &str, new_seat: bool, cx: &mut Context<Self>) {
         let chain = self.shared.session.read(cx).get().chain.clone();
-        if let Some((other, node)) = self.elsewhere(link, &chain, cx) {
+        let rail = self.shared.rail.read(cx);
+        let opening = match rail.rows().is_empty() {
+            true => Opening::Waiting,
+            false => rail.opening(link, &chain, cx),
+        };
+        let elsewhere = match opening {
+            Opening::Waiting => None,
+            _ => self.elsewhere(link, &chain, cx),
+        };
+        if let Some((other, node)) = elsewhere {
             self.switch_network(node.clone(), cx);
             // no switch under way (that node is the one in hand: what the
             // registrar heard of it is stale): said as a link of a network
@@ -1740,7 +1742,7 @@ impl Root {
                 return;
             }
         }
-        match self.shared.rail.read(cx).opening(link, &chain) {
+        match opening {
             Opening::Seat {
                 program,
                 route,
@@ -1769,6 +1771,9 @@ impl Root {
             Opening::Elsewhere { chain, .. } => self.said_elsewhere(&chain.label, cx),
             Opening::Browser(url) => ducktape_host::contract::open_web_page(&url, cx),
             Opening::Nothing(said) => self.notice(said, cx),
+            Opening::Waiting => self
+                .links_waiting_for_the_views
+                .push((link.to_owned(), new_seat)),
         }
     }
 

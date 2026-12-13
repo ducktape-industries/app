@@ -374,6 +374,23 @@ fn manifest_of(bytes: &[u8]) -> Listing {
         .unwrap_or_default()
 }
 
+fn list_view(program: &'static str, chain: &str, bytes: &[u8]) -> Listing {
+    let listing = manifest_of(bytes);
+    opens::seen(
+        program,
+        view_wire::manifest::read_opens(bytes),
+        view_wire::manifest::read_stills(bytes),
+    );
+    opens::takes(
+        chain,
+        program,
+        view_wire::manifest::read_takes(bytes),
+        view::level(&listing.wire),
+    );
+    create::seen(chain, program, view_wire::manifest::read_creates(bytes));
+    listing
+}
+
 /// What `program`'s manifest says, once one of its seats on `network` has
 /// read it: the phone's product page (wasm-mobile SPEC §7.2). `None` while
 /// its bytes are coming, when it failed, or ships no view.

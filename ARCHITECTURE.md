@@ -764,7 +764,12 @@ draws nothing.
   centre's counts and which views ask; `open`, `mark_all_read`,
   `clear_read`, `permission` (the free fn also reloads `Prefs`),
   `not_now`, `refresh`. **Rail** (`rail.rs`): the bar's rows off the
-  roster's changes channel, and each view's badge (`set_badge`).
+  roster's changes channel, each view's badge (`set_badge`), and where a
+  link opens (`opening`): by the views' manifests, whose link facts the
+  host indexes as each manifest is read (`list_view`), and
+  `Opening::Waiting` while a network is in hand whose program list, or for a
+  conversation or a file whose views' manifests, are not read yet, the shell
+  holding the link until the rows move.
 - **Halo** (`crates/host/src/session/halo.rs`): this computer's halo of the
   network, on a desktop alone (`OsServices::halos`). It starts once the
   network and the account are known and `Prefs::halo_on` holds for the chain

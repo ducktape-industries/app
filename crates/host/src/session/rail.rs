@@ -8,7 +8,7 @@ use super::{Session, SessionEvent};
 use crate::runtime::{Link, Network, RailRow, Roster};
 use futures::StreamExt as _;
 use futures::channel::mpsc::UnboundedReceiver;
-use gpui_kit::{Context, Entity, Subscription, Task};
+use gpui_kit::{App, Context, Entity, Subscription, Task, WeakEntity};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use view_wire::manifest;
@@ -18,6 +18,7 @@ pub struct Rail {
     badges: BTreeMap<&'static str, i64>,
     roster: Roster,
     network: Arc<Network>,
+    session: WeakEntity<Session>,
     _drain: Task<()>,
     _session: Subscription,
 }
@@ -53,6 +54,7 @@ impl Rail {
             badges: BTreeMap::new(),
             roster,
             network,
+            session: session.downgrade(),
             _drain: drain,
             _session: leaving,
         }
@@ -66,14 +68,28 @@ impl Rail {
     /// Where `link` goes, read against the programs the node lists and
     /// `chain`, the chain in hand. Each shell opens it its own way (the
     /// desktop's desk, the phone's stack).
-    pub fn opening(&self, link: &str, chain: &str) -> Opening {
+    pub fn opening(&self, link: &str, chain: &str, cx: &App) -> Opening {
         let lists = |program: &str| self.lists(program);
         let parsed = self.parse_link(link);
         let taker = |taken: &str| crate::runtime::opens::taker(chain, taken, lists);
+        let read = Read {
+            network_in_hand: self.network_in_hand(cx),
+            rows: !self.rows.is_empty(),
+            manifests: !self.rows.iter().any(RailRow::coming),
+        };
         match taken(&parsed, taker, chain) {
             Some(taken) => taken,
+            None if waits_for_views(&parsed, chain, read) => Opening::Waiting,
             None => self.drawn(parsed, chain),
         }
+    }
+
+    fn network_in_hand(&self, cx: &App) -> bool {
+        let Some(session) = self.session.upgrade() else {
+            return false;
+        };
+        let state = session.read(cx).get();
+        state.connected || state.connecting || !state.chain.is_empty()
     }
 
     pub fn framing(&self, link: &str, chain: &str) -> Opening {
@@ -168,6 +184,31 @@ pub enum Opening {
     Browser(String),
     /// Nothing opens; the notice says why.
     Nothing(String),
+    /// A link on this chain asked before every listed program's manifest is read.
+    Waiting,
+}
+
+/// What the rail has read of the network in hand that a link's opening depends on.
+#[derive(Clone, Copy)]
+struct Read {
+    network_in_hand: bool,
+    rows: bool,
+    manifests: bool,
+}
+
+fn waits_for_views(parsed: &Link, chain: &str, read: Read) -> bool {
+    if !read.network_in_hand {
+        return false;
+    }
+    match parsed {
+        _ if !read.rows => true,
+        Link::Chain(link) if link.chain.to_string() == chain => {
+            let a_manifest_picks_its_view =
+                link.program == conversations::PROGRAM || link.program == "files";
+            a_manifest_picks_its_view && !read.manifests
+        }
+        Link::Chain(_) | Link::View { .. } | Link::Web(_) | Link::Unknown => false,
+    }
 }
 
 fn taken(
@@ -328,8 +369,8 @@ mod tests {
         let path = conversations::link::path(&at, Some(5));
         let tail: Vec<&str> = path.iter().map(String::as_str).collect();
         let link = ducklink::mint(here, conversations::PROGRAM, &tail).unwrap();
-        let (lands, framed) = rail.read_with(cx, |rail, _| {
-            (rail.opening(&link, here), rail.framing(&link, here))
+        let (lands, framed) = rail.read_with(cx, |rail, app| {
+            (rail.opening(&link, here, app), rail.framing(&link, here))
         });
         crate::runtime::opens::takes(here, TAKER, Vec::new(), 0);
         assert_eq!(
@@ -344,6 +385,78 @@ mod tests {
             matches!(framed, Opening::Seat { program, .. } if program == conversations::PROGRAM),
             "{framed:?}"
         );
+    }
+
+    #[gpui_kit::test]
+    fn a_conversation_asked_before_the_views_are_read_waits_rather_than_opening_alone(
+        cx: &mut TestAppContext,
+    ) {
+        let here = "waiting-test#0a1b2c3d";
+        let roster = Roster::listing(&["chat", conversations::PROGRAM]);
+        let (_send, changes) = futures::channel::mpsc::unbounded();
+        let session = cx.update(crate::session::tests::session);
+        session.update(cx, |session, cx| {
+            let state = crate::session::SessionState {
+                chain: here.to_owned(),
+                ..Default::default()
+            };
+            session.seed(state, cx)
+        });
+        let network = crate::runtime::Network::new();
+        let rail = cx.new(|cx| Rail::new(network, roster, changes, &session, cx));
+        let resource = conversations::Resource::new("chat", "room", "channel-1");
+        let at = conversations::Address::at(resource, Vec::new());
+        let path = conversations::link::path(&at, Some(5));
+        let tail: Vec<&str> = path.iter().map(String::as_str).collect();
+        let link = ducklink::mint(here, conversations::PROGRAM, &tail).unwrap();
+        let opened = rail.read_with(cx, |rail, app| rail.opening(&link, here, app));
+        assert_eq!(opened, Opening::Waiting);
+    }
+
+    #[test]
+    fn a_link_waits_only_for_what_picks_its_view() {
+        let here = "testkit#0a1b2c3d";
+        let to = |chain: &str, program: &str| {
+            let minted = ducklink::mint(chain, program, &["a"]).unwrap();
+            Link::Chain(ducklink::Link::parse(&minted).unwrap())
+        };
+        let unread = Read {
+            network_in_hand: true,
+            rows: false,
+            manifests: false,
+        };
+        let rows_only = Read {
+            network_in_hand: true,
+            rows: true,
+            manifests: false,
+        };
+        let all = Read {
+            network_in_hand: true,
+            rows: true,
+            manifests: true,
+        };
+        let none_in_hand = Read {
+            network_in_hand: false,
+            rows: false,
+            manifests: false,
+        };
+        let conversation = to(here, conversations::PROGRAM);
+        assert!(waits_for_views(&conversation, here, unread));
+        assert!(waits_for_views(&conversation, here, rows_only));
+        assert!(!waits_for_views(&conversation, here, all));
+        assert!(waits_for_views(&to(here, "files"), here, rows_only));
+        assert!(waits_for_views(&to(here, "chat"), here, unread));
+        assert!(!waits_for_views(&to(here, "chat"), here, rows_only));
+        let elsewhere = to("elsewhere#0a1b2c3d", conversations::PROGRAM);
+        assert!(waits_for_views(&elsewhere, here, unread));
+        assert!(!waits_for_views(&elsewhere, here, rows_only));
+        let web = Link::Web("https://ducktape.dev".into());
+        assert!(waits_for_views(&web, here, unread));
+        assert!(!waits_for_views(&web, here, rows_only));
+        assert!(waits_for_views(&Link::Unknown, here, unread));
+        assert!(!waits_for_views(&Link::Unknown, here, rows_only));
+        assert!(!waits_for_views(&conversation, here, none_in_hand));
+        assert!(!waits_for_views(&Link::Unknown, "", none_in_hand));
     }
 
     #[test]

@@ -21,7 +21,12 @@ fn https_targets_use_the_existing_phone_route_after_roster_arrival(cx: &mut Test
     let canonical = ducklink::mint(&chain, PROGRAM, &["room", "42"]).unwrap();
     let https = canonical.replacen("duck://", "https://ducktape.industries/link/", 1);
     root.update(cx, |root, cx| root.take_link(https, cx));
-    assert!(root.read_with(cx, |root, _| root.waiting.contains(&canonical)));
+    let waits = root.read_with(cx, |root, _| {
+        root.links_waiting_for_the_views
+            .iter()
+            .any(|(link, _)| *link == canonical)
+    });
+    assert!(waits);
     shared.rail.update(cx, |rail, cx| {
         rail.read_off(Roster::listing(&[PROGRAM]), cx)
     });
@@ -41,5 +46,5 @@ fn https_targets_use_the_existing_phone_route_after_roster_arrival(cx: &mut Test
     let malformed = next.replace("/chat/", "/../");
     root.update(cx, |root, cx| root.take_link(malformed, cx));
     assert_eq!(top(&stack, cx), Some(PROGRAM));
-    assert!(root.read_with(cx, |root, _| root.waiting.is_empty()));
+    assert!(root.read_with(cx, |root, _| root.links_waiting_for_the_views.is_empty()));
 }

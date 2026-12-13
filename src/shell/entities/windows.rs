@@ -159,7 +159,7 @@ pub(crate) struct Windows {
     parked: Vec<Console>,
     /// Links waiting for their network's console to be ready: a launch's
     /// (no chain) open in the console in front.
-    held: Vec<(Option<String>, String)>,
+    held: Vec<(Option<String>, String, Opens)>,
     held_addresses: Vec<Address>,
     links_asking_their_item: BTreeMap<u64, (&'static str, String, Opens)>,
     starting: Option<String>,
@@ -841,7 +841,8 @@ impl Windows {
             return self.notice(format!("{chain} is not a network this device keeps."), cx);
         };
         self.front_console(&net, cx);
-        self.held.push((Some(chain), link.to_owned()));
+        self.held
+            .push((Some(chain), link.to_owned(), Opens::Desk(None)));
         self.open_held(cx);
     }
 
@@ -2727,7 +2728,8 @@ impl Windows {
         let addresses = args.iter().filter_map(|arg| Address::read(arg));
         self.held_addresses.extend(addresses);
         let links = args.into_iter().filter(|arg| a_link(arg));
-        self.held.extend(links.map(|link| (None, link)));
+        self.held
+            .extend(links.map(|link| (None, link, Opens::Desk(None))));
         self.open_held(cx);
     }
 
@@ -2739,7 +2741,6 @@ impl Windows {
         let session = self.home.session.read(cx).get();
         let ready = session.connected
             && !session.connecting
-            && !self.home.rail.read(cx).rows().is_empty()
             && *self.home.screen.read(cx).get() == Screen::Desk;
         if !ready {
             return;
@@ -2747,10 +2748,10 @@ impl Windows {
         let here = session.chain.clone();
         let (now, later): (Vec<_>, Vec<_>) = std::mem::take(&mut self.held)
             .into_iter()
-            .partition(|(chain, _)| chain.as_deref().is_none_or(|chain| chain == here));
+            .partition(|(chain, _, _)| chain.as_deref().is_none_or(|chain| chain == here));
         self.held = later;
-        for (_, link) in now {
-            self.open_link(&link, None, cx);
+        for (_, link, opens) in now {
+            self.open_link_into(&link, opens, cx);
         }
         for address in std::mem::take(&mut self.held_addresses) {
             self.open_address(address, cx);
@@ -2812,7 +2813,7 @@ impl Windows {
     fn open_link_into(&mut self, link: &str, opens: Opens, cx: &mut Context<Self>) {
         let _timed = timed();
         let chain = self.home.session.read(cx).get().chain.clone();
-        match self.home.rail.read(cx).opening(link, &chain) {
+        match self.home.rail.read(cx).opening(link, &chain, cx) {
             Opening::Seat {
                 program,
                 route,
@@ -2841,6 +2842,7 @@ impl Windows {
             }
             Opening::Browser(url) => ducktape_host::contract::open_web_page(&url, cx),
             Opening::Nothing(said) => self.notice(said, cx),
+            Opening::Waiting => self.held.push((Some(chain), link.to_owned(), opens)),
         }
     }
 
@@ -2896,7 +2898,7 @@ impl Windows {
             net: net.clone(),
             chain: None,
         });
-        self.held.push((None, link));
+        self.held.push((None, link, Opens::Desk(None)));
         net.session
             .update(cx, |session, cx| session.switch(node, cx));
     }

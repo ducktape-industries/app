@@ -64,6 +64,7 @@ impl View {
             let bytes = std::fs::read(&path).map_err(|error| {
                 before_any_candidate(Failure::Refused(format!("{shown}: {error}")))
             })?;
+            list_view(program, &asked_of.chain, &bytes);
             let runner = crate::contract::runner();
             // a compile apart reads the developer's file itself
             let code = Code {
@@ -74,14 +75,7 @@ impl View {
                 Self::prepare(&**runner, code, &shown).map_err(before_any_candidate)?;
             let view = Box::new(ViewCode {
                 from_file: Some(path.clone()),
-                ..view_code(
-                    program,
-                    &asked_of.chain,
-                    runner,
-                    None,
-                    (hash, prepared.hold),
-                    &bytes,
-                )
+                ..view_code(runner, None, (hash, prepared.hold), &bytes)
             });
             return Ok(match instance == 0 && preload_compiles() {
                 true => Loaded::Compiled(view),
@@ -170,7 +164,7 @@ impl View {
         let shown = shown_as(program, &hash);
         // the bytes are here: the rail and Home list the program by its
         // manifest before any of its code is compiled
-        let listing = manifest_of(&view_bytes);
+        let listing = list_view(program, &asked_of.chain, &view_bytes);
         show(Slot::Listed(Box::new(listing.clone())));
         let outcome = (|| -> Result<Loaded, Failure> {
             // a view drawn of other code: this deployment replaces it, on
@@ -203,14 +197,7 @@ impl View {
                 },
                 1,
             );
-            let mut view = view_code(
-                program,
-                &asked_of.chain,
-                runner,
-                Some(blob),
-                (hash, prepared.hold),
-                &view_bytes,
-            );
+            let mut view = view_code(runner, Some(blob), (hash, prepared.hold), &view_bytes);
             view.components = asked_of.components.clone();
             // a seat no pane holds stops here where the host preloads by
             // compiling (`Preload::Compile`, the desktop): the rail reads its
@@ -929,7 +916,7 @@ impl View {
         let (code, _held) = Self::prepare(&**runner, Code::of(bytes), shown)
             .map_err(|failure| failure.to_string())?;
         let mut view = Self::instantiate(network, program, runner, code, shown)?;
-        let listing = manifest_of(bytes);
+        let listing = list_view(program, &view.connection.chain, bytes);
         view.name = listing.name;
         view.icon = listing.icon;
         view.tint = listing.tint;
@@ -942,22 +929,6 @@ impl View {
         view.width = listing.width;
         view.height = listing.height;
         view.wire = listing.wire;
-        super::opens::seen(
-            program,
-            view_wire::manifest::read_opens(bytes),
-            view_wire::manifest::read_stills(bytes),
-        );
-        super::opens::takes(
-            &view.connection.chain,
-            program,
-            view_wire::manifest::read_takes(bytes),
-            super::level(&view.wire),
-        );
-        crate::runtime::create::seen(
-            &view.connection.chain,
-            program,
-            view_wire::manifest::read_creates(bytes),
-        );
         view.init(shown)?;
         Ok(view)
     }
@@ -1271,26 +1242,12 @@ fn shown_as(program: &str, hash: &[u8; 32]) -> String {
 /// The view `bytes`, prepared on `runner` as `hash` out of `blob` (held
 /// by `hold`), with what their manifest says: what a pane starts it from.
 fn view_code(
-    program: &'static str,
-    chain: &str,
     runner: &Arc<dyn ViewRunner>,
     blob: Option<::abi::BlobId>,
     (hash, hold): ([u8; 32], Arc<dyn std::any::Any + Send + Sync>),
     bytes: &[u8],
 ) -> ViewCode {
     let listing = manifest_of(bytes);
-    super::opens::seen(
-        program,
-        view_wire::manifest::read_opens(bytes),
-        view_wire::manifest::read_stills(bytes),
-    );
-    super::opens::takes(
-        chain,
-        program,
-        view_wire::manifest::read_takes(bytes),
-        super::level(&listing.wire),
-    );
-    crate::runtime::create::seen(chain, program, view_wire::manifest::read_creates(bytes));
     ViewCode {
         runner: runner.clone(),
         blob,

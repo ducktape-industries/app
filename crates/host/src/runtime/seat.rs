@@ -939,7 +939,7 @@ fn read_listing(load: &Load, timing: &mut LoadTiming, bytes: ViewBytes) -> Read 
     match bytes {
         Ok(Some((view, from))) => {
             timing.blob = from;
-            let listing = manifest_of(&view);
+            let listing = list_view(load.program, &load.asked_of.chain, &view);
             let size = view.len() as u64;
             drop(view);
             let asked_of_the_node = matches!(lock(&load.seat).slot, Slot::Fetching { .. });
