@@ -1,0 +1,42 @@
+//! When a network reads its roster again: a head that reaches a due change, and a read asked for
+//! while one is in flight.
+use super::*;
+
+#[test]
+fn a_head_reads_the_roster_again_only_once_a_scheduled_change_is_due() {
+    let network = Network::new();
+    network.roster.bound().due = Due::Never;
+    network.head_reached(5);
+    assert_eq!(network.checked(), 0);
+    network.roster.bound().due = Due::At(7);
+    network.head_reached(5);
+    assert_eq!(network.checked(), 0);
+    network.head_reached(6);
+    assert_eq!(network.checked(), 1);
+    network.roster.bound().due = Due::Unknown;
+    network.head_reached(6);
+    assert_eq!(network.checked(), 2);
+}
+
+#[test]
+fn a_read_asked_for_while_one_is_in_flight_follows_it() {
+    let reads = RosterReads::default();
+    assert!(reads.asked());
+    assert!(!reads.asked());
+    assert!(!reads.asked());
+    assert!(reads.ended());
+    assert!(!reads.ended());
+    assert!(reads.asked());
+    reads.unstarted();
+    assert!(reads.asked());
+}
+
+#[test]
+fn a_network_asked_twice_for_its_roster_reads_it_twice_and_again_when_asked_again() {
+    let node = crate::runtime::seat::tests::FakeNode::new(Vec::new(), Vec::new(), Vec::new());
+    node.network.deployments_checked();
+    node.network.deployments_checked();
+    node.wait_for_schedule_asks(2);
+    node.network.deployments_checked();
+    node.wait_for_schedule_asks(3);
+}

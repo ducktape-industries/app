@@ -903,10 +903,9 @@ impl Session {
                     i64::try_from(status.height).unwrap_or(-1) != self.chain.read(cx).height;
                 self.apply_status(&status, cx);
                 self.follow_roles(&status.roles, cx);
-                let due =
-                    moved && self.hands_runtime && self.network.deployments_due(status.height);
-                if due {
-                    self.network.deployments_checked();
+                let hands_the_moved_head = moved && self.hands_runtime;
+                if hands_the_moved_head {
+                    self.network.head_reached(status.height);
                 }
                 if moved {
                     self.account
@@ -996,9 +995,9 @@ impl Session {
             chain.set(next, cx);
             moved
         });
-        let due = moved && self.hands_runtime && self.network.deployments_due(head.height);
-        if due {
-            self.network.deployments_checked();
+        let hands_the_moved_head = moved && self.hands_runtime;
+        if hands_the_moved_head {
+            self.network.head_reached(head.height);
         }
         if moved {
             self.account

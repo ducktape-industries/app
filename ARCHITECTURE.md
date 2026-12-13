@@ -197,9 +197,9 @@ roster ─► blob ─► ducktape.view ─► compile ─► seat ─► tick �
    creates a preloaded seat `(program, 0)` for each program and queues a
    load for every seat whose active code moved (or that was never
    asked of this node), then returns: nothing waits on a load. A head that
-   moves the height (`Session::head_heard`, off the node's `/v1/heads`) and
-   lands where the roster is due (`Network::deployments_due`) repeats it
-   (`Network::deployments_checked`), one read in flight at a time. A load that finds the drawn view already current
+   moves the height (`Session::head_heard`, off the node's `/v1/heads`) is
+   handed to `Network::head_reached`, which repeats it where the roster is due
+   (`Network::deployments_checked`), one read in flight at a time; a read asked for during one starts when it ends. A load that finds the drawn view already current
    (`Loaded::Unchanged`) only calls `View::reconnect`: its node
    subscriptions open again on the new connection (a `program.changes`
    follower is told to re-read first), and its other tasks of the previous

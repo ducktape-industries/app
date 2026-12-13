@@ -565,6 +565,10 @@ impl FakeNode {
         );
     }
 
+    pub(in crate::runtime) fn wait_for_schedule_asks(&self, asks: usize) {
+        self.wait_until(|held| held.scheduled_asked >= asks);
+    }
+
     fn let_one_go(&self) {
         self.held.lock().unwrap().let_go += 1;
         self.changed.notify_all();
@@ -676,6 +680,7 @@ fn answer(
             }
             ::programs::Query::Scheduled { .. } => {
                 held.lock().unwrap().scheduled_asked += 1;
+                changed.notify_all();
                 ::programs::Reply::Scheduled(::programs::PageResponse {
                     height: 1,
                     items: Vec::new(),

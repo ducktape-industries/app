@@ -437,6 +437,8 @@ fn run(network: &Network, config: &Config, data: &Path) -> Result<(), String> {
         tracing::error!(target: "pushd", bound = other.bound, reached = other.reached, "the node is of another chain");
     }
     let mut height = status.height;
+    let mut roles = status.roles.clone();
+    let mut programs_writes = programs_writes_followed(&carrying, &client, &roles);
     loop {
         std::thread::sleep(STATUS_EVERY);
         let (devices_moved, desks_moved) = (devices.follow(&file), desks.moved());
@@ -446,16 +448,43 @@ fn run(network: &Network, config: &Config, data: &Path) -> Result<(), String> {
             tracing::info!(target: "pushd", accounts = carried.len(), "devices read again");
         }
         match rt::task::handle().block_on(client.status()) {
-            Ok(status) if status.height != height => {
-                height = status.height;
-                carrying.deployments_checked();
+            Ok(status) => {
+                let reached = status.height;
+                let rebound = status.roles != roles;
+                if rebound {
+                    if let Some(followed) = programs_writes.take() {
+                        followed.abort();
+                    }
+                    programs_writes = programs_writes_followed(&carrying, &client, &status.roles);
+                    roles = status.roles;
+                }
+                let moved = reached != height;
+                if moved {
+                    height = reached;
+                    carrying.head_reached(height);
+                }
             }
-            Ok(_) => {}
             Err(error) => {
                 tracing::debug!(target: "pushd", %error, "status not answered");
             }
         }
     }
+}
+
+fn programs_writes_followed(
+    carrying: &Arc<runtime::Network>,
+    client: &backend::RpcClient,
+    roles: &abi::Roles,
+) -> Option<rt::task::Task> {
+    let program = roles.bound(abi::role::PROGRAMS).ok()?.to_owned();
+    let (carrying, client) = (carrying.clone(), client.clone());
+    Some(rt::task::spawn(async move {
+        let mut writes = runtime::writes(&client, &program);
+        while writes.next().await.is_some() {
+            carrying.deployments_checked();
+        }
+        tracing::warn!(target: "pushd", %program, "the node refused the changes socket of the programs role");
+    }))
 }
 
 fn probe(config: &Config) -> Result<(), String> {

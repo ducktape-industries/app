@@ -48,8 +48,7 @@ pub use kernel::live::{HostLive, HostPublication, HostSubscription, TrackHeard};
 pub use kernel::{
     Answered, Sent, artifact, day, local_offset, send_landed, set_debug, set_in_front,
 };
-#[cfg(feature = "ui")]
-pub(crate) use kernel::{Writes, writes};
+pub use kernel::{Writes, writes};
 // a host with no screen runs each program's notifier per account (`crates/pushd`)
 pub use notifier::{Carried, Fanout, Recipient, Said, notify_fanned, notify_unfanned};
 // the web view cleans a page's title as a window's (render/web.rs), the

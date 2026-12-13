@@ -116,7 +116,7 @@ pub struct Network {
     pub(super) seats: Registry,
     chain: OnceLock<String>,
     guest: Mutex<Option<Guest>>,
-    reading: std::sync::atomic::AtomicBool,
+    reads: RosterReads,
     checked: std::sync::atomic::AtomicU64,
     pub(super) props: tokio::sync::watch::Sender<Option<Vec<u8>>>,
     pub(super) key: tokio::sync::watch::Sender<Option<Vec<u8>>>,
@@ -151,7 +151,7 @@ impl Network {
             seats: Registry::default(),
             chain: OnceLock::new(),
             guest: Mutex::new(None),
-            reading: Default::default(),
+            reads: RosterReads::default(),
             checked: Default::default(),
             props: tokio::sync::watch::channel(None).0,
             key: tokio::sync::watch::channel(None).0,
@@ -259,14 +259,24 @@ impl Network {
     pub fn deployments_checked(self: &Arc<Self>) {
         use std::sync::atomic::Ordering;
         self.checked.fetch_add(1, Ordering::SeqCst);
-        if self.reading.swap(true, Ordering::SeqCst) {
-            return;
+        if self.reads.asked() {
+            self.read_roster_again();
         }
+    }
+
+    fn read_roster_again(self: &Arc<Self>) {
         let snapshot = lock(&self.connection).clone();
-        let reading = self.clone();
-        let done = move || reading.reading.store(false, Ordering::SeqCst);
-        if snapshot.client.is_none() || !spawn_roster_read(self.clone(), snapshot, done) {
-            self.reading.store(false, Ordering::SeqCst);
+        let read = self.clone();
+        let done = move || read.roster_read_ended();
+        let started = snapshot.client.is_some() && spawn_roster_read(self.clone(), snapshot, done);
+        if !started {
+            self.reads.unstarted();
+        }
+    }
+
+    fn roster_read_ended(self: &Arc<Self>) {
+        if self.reads.ended() {
+            self.read_roster_again();
         }
     }
 
@@ -274,8 +284,10 @@ impl Network {
         &self.roster
     }
 
-    pub fn deployments_due(&self, height: u64) -> bool {
-        self.roster.due(height)
+    pub fn head_reached(self: &Arc<Self>, height: u64) {
+        if self.roster.due(height) {
+            self.deployments_checked();
+        }
     }
 
     pub fn rail(&self, roster: &Roster) -> Vec<RailRow> {
@@ -560,6 +572,48 @@ enum Due {
     Unknown,
     Never,
     At(u64),
+}
+
+/// A network's roster reads: one in flight at most, and one asked for during it follows it.
+#[derive(Default)]
+struct RosterReads(Mutex<RosterRead>);
+
+/// Where a network's roster read stands.
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum RosterRead {
+    /// No read is in flight.
+    #[default]
+    Idle,
+    /// A read is in flight, and none was asked for since it began.
+    Reading,
+    /// A read is in flight, and another was asked for since it began.
+    AskedAgain,
+}
+
+impl RosterReads {
+    fn asked(&self) -> bool {
+        let mut read = lock(&self.0);
+        let starts = *read == RosterRead::Idle;
+        *read = match starts {
+            true => RosterRead::Reading,
+            false => RosterRead::AskedAgain,
+        };
+        starts
+    }
+
+    fn ended(&self) -> bool {
+        let mut read = lock(&self.0);
+        let follows = *read == RosterRead::AskedAgain;
+        *read = match follows {
+            true => RosterRead::Reading,
+            false => RosterRead::Idle,
+        };
+        follows
+    }
+
+    fn unstarted(&self) {
+        *lock(&self.0) = RosterRead::Idle;
+    }
 }
 
 /// What a network's roster says of one program.
@@ -1883,3 +1937,6 @@ mod network_tests {
         crate::runtime::seat::let_go(&b, program, 9);
     }
 }
+
+#[cfg(test)]
+mod tests;

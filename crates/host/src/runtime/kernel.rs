@@ -92,8 +92,7 @@ mod voice_room;
 mod voice_seal;
 pub use node::{Answered, Sent, artifact, send_landed};
 pub(super) use node::{Reads, WriteQueue, spawn_reads};
-#[cfg(feature = "ui")]
-pub(crate) use node::{Writes, writes};
+pub use node::{Writes, writes};
 pub mod create;
 mod framing;
 mod items;

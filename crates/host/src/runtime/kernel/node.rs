@@ -863,13 +863,14 @@ impl<T> Drop for Feed<T> {
     }
 }
 
-pub(crate) struct Writes {
+/// Each block that wrote to one program, heard without what it wrote.
+pub struct Writes {
     heard: tokio::sync::mpsc::Receiver<()>,
     follower: rt::task::Task,
 }
 
 impl Writes {
-    pub(crate) async fn next(&mut self) -> Option<()> {
+    pub async fn next(&mut self) -> Option<()> {
         self.heard.recv().await
     }
 
@@ -887,7 +888,7 @@ impl Drop for Writes {
     }
 }
 
-pub(crate) fn writes(client: &RpcClient, program: &str) -> Writes {
+pub fn writes(client: &RpcClient, program: &str) -> Writes {
     let (tell, heard) = tokio::sync::mpsc::channel(1);
     let (feed, slot) = changes_feed(client, program);
     let follower = rt::task::spawn(async move {
