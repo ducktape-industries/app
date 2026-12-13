@@ -15,6 +15,8 @@ use ducktape_host::session::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+const COMPUTE_GUIDE: &str = "https://ducktape.industries/start.html#compute";
+
 struct Typed {
     key: &'static str,
     label: &'static str,
@@ -542,7 +544,24 @@ impl LauncherLayer {
             false,
             &ink,
         );
-        let body = std::iter::once(cards.into_any_element())
+        let compute = div()
+            .flex()
+            .flex_col()
+            .gap(px(4.))
+            .child(ink::note(
+                "place-compute",
+                "Builds and checks (compute) run on a Linux computer or a Mac. You can add one to your network at any time.",
+                ink.muted,
+            ))
+            .child(ink::link_running(
+                "place-compute-guide",
+                "How to add compute",
+                |cx| cx.open_url(COMPUTE_GUIDE),
+                true,
+                &ink,
+            ));
+        let body = [cards.into_any_element(), compute.into_any_element()]
+            .into_iter()
             .chain(self.founding_error(cx, &ink))
             .collect();
         self.frame(
