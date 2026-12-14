@@ -35,6 +35,7 @@ pub const ON_THIS_NETWORK: &str = "Programs on this network";
 /// What a tab root draws from its slices: its heading, the rail's rows and their unread counts.
 #[derive(Clone)]
 pub(super) struct Shown {
+    pub(super) network_title: gpui_kit::FocusHandle,
     pub(super) heading: Heading,
     pub(super) rows: Vec<RailRow>,
     pub(super) badges: BTreeMap<&'static str, i64>,
@@ -538,8 +539,7 @@ pub fn home(
                 .child("Loading"),
         )
     };
-    let (title, on) = {
-        let network = shown.heading.network.clone();
+    let on = {
         let programs = match count {
             1 => "1 program".to_owned(),
             count => format!("{count} programs"),
@@ -548,7 +548,7 @@ pub fn home(
             Some((_, name)) if !name.is_empty() => format!("{name} · {programs}"),
             _ => programs,
         };
-        (network, counting.unwrap_or(on))
+        counting.unwrap_or(on)
     };
     let (icon, label) = match filtering {
         true => ("icons/x.svg", "Close the filter"),
@@ -575,7 +575,7 @@ pub fn home(
         .min_h_0()
         .flex()
         .flex_col()
-        .child(root_header(title, caption(&shown.heading, on), palette).child(filter))
+        .child(super::networks::header(&shown, on, palette, cx).child(filter))
         .child(body)
         .child({
             let root = cx.weak_entity();

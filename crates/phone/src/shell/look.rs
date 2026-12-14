@@ -261,6 +261,8 @@ macro_rules! colours {
 
 colours!(
     background,
+    sidebar,
+    accent_soft,
     surface_raised,
     border,
     border_strong,

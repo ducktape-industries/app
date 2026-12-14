@@ -300,6 +300,37 @@ fn a_switch_that_does_not_land_keeps_the_network_in_hand(cx: &mut TestAppContext
 }
 
 #[gpui_kit::test]
+fn switching_back_supersedes_an_unanswered_connection(cx: &mut TestAppContext) {
+    let shared =
+        cx.update(|cx| super::Shared::for_test(Default::default(), Default::default(), cx));
+    let session = &shared.session;
+    session.update(cx, |session, cx| session.seed(on_node(), cx));
+    session.update(cx, |session, cx| session.switch(ORIGIN.into(), cx));
+    assert!(!state(session, cx).connecting);
+
+    let (reply, receive) = futures::channel::oneshot::channel();
+    let once = RefCell::new(Some(receive));
+    let source: super::StatusSource = Rc::new(move || {
+        let receive = once.borrow_mut().take().unwrap();
+        Box::pin(async move { Ok(receive.await.unwrap()) })
+    });
+    session.update(cx, |session, cx| {
+        session.connect_through(OTHER.into(), source, cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(state(session, cx).reaching, OTHER);
+    assert!(!reply.is_canceled());
+    session.update(cx, |session, cx| session.switch(ORIGIN.into(), cx));
+    cx.run_until_parked();
+    assert!(reply.send(testnet(7)).is_err());
+    cx.run_until_parked();
+    let kept = state(session, cx);
+    assert!(kept.connecting);
+    assert_eq!(kept.reaching, ORIGIN);
+    assert_eq!(kept.connected_rpc, ORIGIN);
+}
+
+#[gpui_kit::test]
 fn disconnecting_leaves_everything_of_the_network(cx: &mut TestAppContext) {
     let (session, _, heads) = following(|_| Ok(testnet(7)), cx);
     let (chain, account, _) = session.read_with(cx, |session, _| session.parts());

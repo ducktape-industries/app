@@ -751,6 +751,7 @@ pub struct Root {
     swipe: Option<(f32, f32)>,
     /// The tabs' swipe, under the finger or settling.
     paging: Option<Paging>,
+    network_keys: networks::Keys,
     drawer: Option<networks::Drawer>,
     /// The view's tree whose page the swipe drags instead, until let go.
     swiped: Option<WeakEntity<ViewTree>>,
@@ -894,6 +895,7 @@ impl Root {
             dragged: None,
             swipe: None,
             paging: None,
+            network_keys: networks::Keys::new(cx),
             drawer: None,
             swiped: None,
             width: 0.,
@@ -1945,7 +1947,7 @@ impl Root {
         });
     }
 
-    fn framed(&mut self, frame: Frame, cx: &mut Context<Self>) {
+    fn framed(&mut self, frame: Frame, window: &mut Window, cx: &mut Context<Self>) {
         self.keep_capsules_clear();
         let now = motion::now(cx);
         if self.moving.is_some_and(|moving| moving.tween.done(now)) {
@@ -1960,7 +1962,9 @@ impl Root {
         }
         self.networks_settled(cx);
         let on_home = frame.page == Some(Page::Root(Tab::Home));
-        if !on_home {
+        if on_home {
+            self.focus_networks(window, cx);
+        } else {
             self.drawer = None;
         }
         self.width = frame.width;
@@ -2400,6 +2404,7 @@ impl Root {
         cx: &mut Context<Self>,
     ) -> gpui_kit::Div {
         let shown = home::Shown {
+            network_title: self.network_keys.title.clone(),
             heading: self.drawn.heading(cx).clone(),
             rows: self.drawn.rows(cx).to_vec(),
             badges: self.drawn.badges(cx).clone(),
@@ -2478,8 +2483,8 @@ impl Render for Root {
             page: (!joining).then_some(page),
         };
         let this = cx.weak_entity();
-        window.defer(cx, move |_, cx| {
-            this.update(cx, |root, cx| root.framed(frame, cx))
+        window.defer(cx, move |window, cx| {
+            this.update(cx, |root, cx| root.framed(frame, window, cx))
                 .unwrap_or_default();
         });
         let mut root = self.held.on(div()
@@ -2549,7 +2554,7 @@ impl Render for Root {
             }
         };
         if let Some(open) = networks_open {
-            root = root.child(self.networks(open, frame.width, edges, palette, cx));
+            root = root.child(self.networks(open, frame.width, edges, palette, window, cx));
         }
         let said = self.shared.toast.read(cx).get().clone();
         let said = (!said.is_empty()).then_some(said);
@@ -2609,6 +2614,7 @@ impl Render for Root {
 mod tests {
     #[path = "https.rs"]
     mod https;
+    mod network_drawer;
     use super::*;
     use ducktape_host::runtime::Roster;
     use ducktape_host::session::Screen;
@@ -5187,7 +5193,7 @@ mod tests {
         open_it(cx);
         cx.update(|window, cx| {
             root.update(cx, |root, cx| {
-                root.pick_from_drawer(Some(ducktape_host::session::NetworkAction::Add), window, cx)
+                root.pick_from_drawer(ducktape_host::session::NetworkAction::Add, window, cx)
             })
         });
         let sheet = root.read_with(cx, |root, _| root.sheet);
@@ -5233,13 +5239,13 @@ mod tests {
         let (add, tile) = (bounds("networks/add", cx), bounds("networks/add/mark", cx));
         let label = bounds("networks/add/label", cx);
         let (initial, name) = (
-            bounds("networks/0/mark", cx),
-            bounds("networks/0/label", cx),
+            bounds("networks/http://127.0.0.1:1/mark", cx),
+            bounds("networks/http://127.0.0.1:1/label", cx),
         );
         assert_eq!(add.size.height, px(look::SHEET_ROW), "the add row's height");
         assert_eq!(
             tile.origin.x - add.origin.x,
-            px(look::GUTTER),
+            px(look::gap::SM),
             "the + tile's inset"
         );
         assert_eq!(

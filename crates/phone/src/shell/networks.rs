@@ -1,23 +1,109 @@
-//! The network drawer: Home's swipe to the right pulls it in from the left
-//! edge over Home, a row for each network this phone has reached, then Add a
-//! network… and Manage networks…; and `Root::act`, which every network row hands its pick.
+//! Home's network button and drawer. A row sends its displayed address through Root::act;
+//! the session owns which connection is current and which it is reaching.
 
+use super::home;
 use super::look::{self, Palette};
 use super::stack::Tab;
 use super::{PAGER, Page, Paging, Root, swipe};
-use ducktape_host::a11y::Control as _;
+use ducktape_host::a11y::{self, Control as _};
 use ducktape_host::motion::{self, Tween};
-use ducktape_host::session::{KnownNetwork, NetworkAction, SWITCHER_TAIL, Surface, networks_of};
+use ducktape_host::session::{KnownNetwork, NetworkAction, SWITCHER_TAIL, networks_of};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, App, Context, Div, Edges, FontWeight, InteractiveElement as _, IntoElement,
-    ParentElement as _, Pixels, Role, SharedString, Stateful, StatefulInteractiveElement as _,
-    Styled as _, Window, div, px, svg,
+    AnyElement, App, Context, Div, Edges, FocusHandle, FontWeight, InteractiveElement as _,
+    IntoElement, KeyDownEvent, ParentElement as _, Pixels, Role, ScrollHandle, SharedString,
+    Stateful, StatefulInteractiveElement as _, Styled as _, Transformation, Window, div, px,
+    radians, svg,
 };
 
 const SHARE_OF_WIDTH: f32 = 0.82;
 
-const MARK: f32 = 36.;
+const RAIL: f32 = look::HIT + 2. * look::gap::SM;
+
+pub(super) struct Keys {
+    pub(super) title: FocusHandle,
+    panel: FocusHandle,
+    close: FocusHandle,
+    manage: FocusHandle,
+    scroll: ScrollHandle,
+}
+
+impl Keys {
+    pub(super) fn new(cx: &App) -> Self {
+        Self {
+            title: cx.focus_handle().tab_stop(true),
+            panel: cx.focus_handle(),
+            close: cx.focus_handle().tab_stop(true),
+            manage: cx.focus_handle().tab_stop(true),
+            scroll: ScrollHandle::default(),
+        }
+    }
+}
+
+pub(super) fn header(shown: &home::Shown, on: String, palette: Palette, cx: &Context<Root>) -> Div {
+    let heading = &shown.heading;
+    let name = &heading.network;
+    let caption = match heading.connecting {
+        true => format!(
+            "Connecting to {}…",
+            noded_client::endpoint::host_of(&heading.reaching)
+        ),
+        false => home::caption(heading, on),
+    };
+    let title = div()
+        .flex()
+        .items_center()
+        .gap(px(look::gap::XXS))
+        .child(
+            look::text(look::BIG_TITLE, FontWeight::MEDIUM, palette.foreground())
+                .min_w_0()
+                .truncate()
+                .child(name.clone()),
+        )
+        .child(
+            svg()
+                .path("icons/chevron-right.svg")
+                .with_transformation(Transformation::rotate(radians(std::f32::consts::FRAC_PI_2)))
+                .size(px(look::ICON_ROW))
+                .flex_none()
+                .text_color(palette.foreground()),
+        );
+    let words = div()
+        .flex_1()
+        .min_w_0()
+        .flex()
+        .flex_col()
+        .child(title)
+        .child(
+            look::text(look::CAPTION, FontWeight::NORMAL, palette.muted())
+                .when(!heading.connecting, |text| text.truncate())
+                .child(caption.clone()),
+        );
+    let button = div()
+        .id("home/networks")
+        .debug_selector(|| "home/networks".to_owned())
+        .track_focus(&shown.network_title)
+        .control(Role::Button, format!("Switch network, {name}, {caption}"))
+        .flex_1()
+        .min_w_0()
+        .min_h(px(look::HEADER))
+        .flex()
+        .items_center()
+        .gap(px(look::gap::LG))
+        .pl(px(look::gap::SM))
+        .child(mark(name, look::SMALL_BUTTON, palette))
+        .child(words)
+        .active(|style| style.opacity(look::PRESSED))
+        .on_click(cx.listener(|root, _, _, cx| root.open_networks(cx)));
+    div()
+        .flex_none()
+        .flex()
+        .items_center()
+        .px(px(look::gap::SM))
+        .border_b_1()
+        .border_color(palette.border())
+        .child(a11y::keyboard(button, palette.foreground()))
+}
 
 /// The drawer over Home, by how open it is: 0 shut, 1 open.
 #[derive(Clone, Copy, Debug)]
@@ -35,6 +121,60 @@ fn drawer_width(width: f32) -> f32 {
 }
 
 impl Root {
+    fn open_networks(&mut self, cx: &mut Context<Self>) {
+        let from = self.networks_open_now(cx);
+        self.paging = None;
+        self.swipe = None;
+        self.settle_networks(from, true, 0., cx);
+    }
+
+    pub(super) fn focus_networks(&self, window: &mut Window, cx: &mut Context<Self>) {
+        let blocked = self.sheet.is_some() || self.alert.is_some() || self.consent.is_some();
+        if blocked {
+            return;
+        }
+        let keys = &self.network_keys;
+        let inside = keys.panel.contains_focused(window, cx);
+        match self.drawer {
+            Some(Drawer::Open | Drawer::Settling { open: true, .. }) if !inside => {
+                keys.close.focus(window, cx);
+            }
+            None | Some(Drawer::Settling { open: false, .. }) => {
+                let needs_title = inside || window.focused(cx).is_none();
+                if needs_title {
+                    keys.title.focus(window, cx);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn drawer_key(&mut self, event: &KeyDownEvent, window: &mut Window, cx: &mut Context<Self>) {
+        let stroke = &event.keystroke;
+        let mut modifiers = stroke.modifiers;
+        let backwards = modifiers.shift;
+        modifiers.shift = false;
+        if modifiers.modified() {
+            return;
+        }
+        let keys = &self.network_keys;
+        match stroke.key.as_str() {
+            "escape" => {
+                keys.title.focus(window, cx);
+                self.shut_networks(cx);
+            }
+            "tab" => match backwards {
+                true if keys.close.is_focused(window) => keys.manage.focus(window, cx),
+                false if keys.manage.is_focused(window) => keys.close.focus(window, cx),
+                true => window.focus_prev(cx),
+                false => window.focus_next(cx),
+            },
+            _ => return,
+        }
+        cx.stop_propagation();
+        window.prevent_default();
+    }
+
     fn networks_width(&self) -> f32 {
         drawer_width(self.width)
     }
@@ -188,14 +328,12 @@ impl Root {
 
     pub(super) fn pick_from_drawer(
         &mut self,
-        action: Option<NetworkAction>,
+        action: NetworkAction,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         self.shut_networks(cx);
-        if let Some(action) = action {
-            self.act(action, window, cx);
-        }
+        self.act(action, window, cx);
     }
 
     pub(super) fn networks(
@@ -204,6 +342,7 @@ impl Root {
         width: f32,
         edges: Edges<Pixels>,
         palette: Palette,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let width = drawer_width(width);
@@ -214,24 +353,53 @@ impl Root {
         let rows: Vec<_> = networks
             .iter()
             .enumerate()
-            .map(|(at, network)| network_row(at, network, palette, cx))
+            .map(|(at, network)| {
+                network_row(at, network, &self.network_keys.scroll, palette, window, cx)
+            })
             .collect();
-        let head = div()
-            .min_h(px(40.))
+        let close = div()
+            .id("networks/close")
+            .debug_selector(|| "networks/close".to_owned())
+            .control(Role::Button, "Close networks")
+            .track_focus(&self.network_keys.close)
+            .flex_none()
+            .size(px(look::HIT))
             .flex()
-            .items_end()
-            .pb(px(look::gap::XXS))
-            .px(px(look::GUTTER))
+            .items_center()
+            .justify_center()
+            .active(|style| style.opacity(look::PRESSED))
             .child(
-                look::text(look::CAPTION, FontWeight::MEDIUM, palette.muted()).child("Networks"),
-            );
+                svg()
+                    .path("icons/x.svg")
+                    .size(px(look::ICON_HIT))
+                    .text_color(palette.foreground()),
+            )
+            .on_click(cx.listener(|root, _, _, cx| root.shut_networks(cx)));
+        let head = div()
+            .flex_none()
+            .min_h(px(look::HEADER))
+            .mb(px(look::gap::SM))
+            .flex()
+            .items_center()
+            .pl(px(RAIL + look::GUTTER))
+            .pr(px(look::gap::SM))
+            .child(
+                look::text(look::BIG_TITLE, FontWeight::MEDIUM, palette.foreground())
+                    .flex_1()
+                    .min_w_0()
+                    .child("Networks"),
+            )
+            .child(a11y::keyboard(close, palette.foreground()));
         let tail: Vec<_> = SWITCHER_TAIL
             .into_iter()
-            .map(|action| tail_row(action, palette, cx))
+            .map(|action| tail_row(action, &self.network_keys.manage, palette, cx))
             .collect();
         let panel = div()
             .id("networks")
             .control(Role::Dialog, "Networks")
+            .track_focus(&self.network_keys.panel)
+            .tab_group()
+            .on_key_down(cx.listener(Self::drawer_key))
             .debug_selector(|| "networks".to_owned())
             .occlude()
             .absolute()
@@ -247,10 +415,22 @@ impl Root {
             .bg(palette.background())
             .border_r_1()
             .border_color(palette.border_strong())
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left_0()
+                    .w(edges.left + px(RAIL))
+                    .bg(palette.sidebar()),
+            )
             .child(head)
             .child(
                 div()
                     .id("networks/list")
+                    .track_scroll(&self.network_keys.scroll)
+                    .flex()
+                    .flex_col()
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
@@ -258,6 +438,7 @@ impl Root {
             )
             .child(
                 div()
+                    .flex_none()
                     .border_t_1()
                     .border_color(palette.border())
                     .children(tail),
@@ -282,7 +463,9 @@ impl Root {
 fn network_row(
     at: usize,
     network: &KnownNetwork,
+    scroll: &ScrollHandle,
     palette: Palette,
+    window: &mut Window,
     cx: &mut Context<Root>,
 ) -> AnyElement {
     let node = network.node_in_use();
@@ -295,32 +478,62 @@ fn network_row(
         Some(chain) => format!("{chain} · {}", node.host()),
         None => node.host().to_owned(),
     };
-    let initial: String = name.chars().take(1).flat_map(char::to_uppercase).collect();
-    let id = SharedString::from(format!("networks/{at}"));
+    let id = SharedString::from(format!("networks/{}", node.url));
+    let row = window.use_keyed_state(id.clone(), cx, |_, cx| {
+        (
+            cx.focus_handle().tab_stop(true),
+            std::cell::Cell::new(false),
+        )
+    });
+    let (focus, was_focused) = row.read(cx);
+    let focused = focus.is_focused(window);
+    let entered = !was_focused.replace(focused) && focused;
+    if entered {
+        scroll.scroll_to_item(at);
+    }
     let selector = id.to_string();
     let (tile, label) = (format!("{selector}/mark"), format!("{selector}/label"));
-    let picked = network.offers(Surface::Switcher, false).into_iter().next();
-    let spoken = match current {
-        true => format!("{name}, current"),
-        false => name.clone(),
+    let picked = NetworkAction::Switch(node.url.clone());
+    let (spoken, weight) = match current {
+        true => (format!("{name}, {caption}, current"), FontWeight::SEMIBOLD),
+        false => (format!("{name}, {caption}"), FontWeight::MEDIUM),
     };
-    div()
+    let button = div()
         .id(id)
         .control(Role::Button, spoken)
+        .track_focus(focus)
         .debug_selector(move || selector.clone())
+        .relative()
         .min_h(px(look::ROW_TALL))
+        .flex_none()
         .flex()
         .items_center()
-        .gap(px(look::gap::LG))
-        .px(px(look::GUTTER))
-        .border_b_1()
-        .border_color(palette.border())
+        .pr(px(look::gap::SM))
         .active(|style| style.opacity(look::PRESSED))
-        .child(mark(
-            tile,
-            look::text(look::BODY, FontWeight::MEDIUM, palette.foreground()).child(initial),
-            palette,
-        ))
+        .when(current, |row| {
+            row.child(
+                div()
+                    .absolute()
+                    .inset_0()
+                    .left(px(RAIL))
+                    .bg(palette.accent_soft()),
+            )
+        })
+        .child(
+            rail_cell(mark(&name, look::HIT, palette).debug_selector(move || tile)).when(
+                current,
+                |cell| {
+                    cell.child(
+                        div()
+                            .absolute()
+                            .left_0()
+                            .w(px(look::gap::XXS))
+                            .h(px(look::HIT))
+                            .bg(palette.accent()),
+                    )
+                },
+            ),
+        )
         .child(
             div()
                 .debug_selector(move || label)
@@ -328,59 +541,75 @@ fn network_row(
                 .min_w_0()
                 .flex()
                 .flex_col()
+                .py(px(look::gap::XS))
+                .pl(px(look::GUTTER))
+                .pr(px(look::gap::SM))
+                .child(look::text(look::BODY, weight, palette.foreground()).child(name))
                 .child(
-                    look::text(look::BODY, FontWeight::NORMAL, palette.foreground())
-                        .truncate()
-                        .child(name),
-                )
-                .child(
-                    look::text(look::CAPTION, FontWeight::NORMAL, palette.muted())
-                        .truncate()
-                        .child(caption),
+                    look::text(look::CAPTION, FontWeight::NORMAL, palette.muted()).child(caption),
                 ),
         )
         .when(current, |row| {
             row.child(
-                svg()
-                    .path("icons/check.svg")
-                    .size(px(look::ICON_ROW))
+                div()
+                    .size(px(look::HIT))
                     .flex_none()
-                    .text_color(palette.foreground()),
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        svg()
+                            .path("icons/check.svg")
+                            .size(px(look::ICON_ROW))
+                            .text_color(palette.foreground()),
+                    ),
             )
         })
-        .on_click(
-            cx.listener(move |root, _, window, cx| {
-                root.pick_from_drawer(picked.clone(), window, cx)
-            }),
-        )
-        .into_any_element()
+        .on_click(cx.listener(move |root, _, window, cx| {
+            root.pick_from_drawer(picked.clone(), window, cx)
+        }));
+    a11y::keyboard(button, palette.foreground()).into_any_element()
 }
 
-fn tail_row(action: NetworkAction, palette: Palette, cx: &mut Context<Root>) -> AnyElement {
+fn tail_row(
+    action: NetworkAction,
+    manage: &FocusHandle,
+    palette: Palette,
+    cx: &mut Context<Root>,
+) -> AnyElement {
     let (id, label, icon) = match action {
         NetworkAction::Manage => ("networks/manage", "Manage networks…", "icons/server.svg"),
         _ => ("networks/add", "Add a network…", "icons/plus.svg"),
     };
-    div()
+    let button = div()
         .id(id)
+        .when(action == NetworkAction::Manage, |button| {
+            button.track_focus(manage)
+        })
         .control(Role::Button, label)
         .debug_selector(move || id.to_owned())
         .h(px(look::SHEET_ROW))
         .flex()
         .items_center()
-        .gap(px(look::gap::LG))
-        .px(px(look::GUTTER))
+        .pr(px(look::GUTTER))
         .active(|style| style.opacity(look::PRESSED))
-        .child(mark(
-            format!("{id}/mark"),
-            svg()
-                .path(icon)
-                .size(px(look::ICON_ROW))
-                .text_color(palette.foreground()),
-            palette,
+        .child(rail_cell(
+            div()
+                .debug_selector(move || format!("{id}/mark"))
+                .size(px(look::HIT))
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(
+                    svg()
+                        .path(icon)
+                        .size(px(look::ICON_HIT))
+                        .text_color(palette.foreground()),
+                ),
         ))
         .child(
-            look::text(look::BODY, FontWeight::NORMAL, palette.foreground())
+            look::text(look::BODY, FontWeight::MEDIUM, palette.foreground())
+                .pl(px(look::GUTTER))
                 .debug_selector(move || format!("{id}/label"))
                 .flex_1()
                 .min_w_0()
@@ -388,19 +617,32 @@ fn tail_row(action: NetworkAction, palette: Palette, cx: &mut Context<Root>) -> 
                 .child(label),
         )
         .on_click(cx.listener(move |root, _, window, cx| {
-            root.pick_from_drawer(Some(action.clone()), window, cx)
-        }))
-        .into_any_element()
+            root.pick_from_drawer(action.clone(), window, cx)
+        }));
+    a11y::keyboard(button, palette.foreground()).into_any_element()
 }
 
-fn mark(selector: String, glyph: impl IntoElement, palette: Palette) -> Div {
+fn rail_cell(tile: Div) -> Div {
     div()
-        .debug_selector(move || selector)
-        .size(px(MARK))
+        .relative()
+        .flex_none()
+        .w(px(RAIL))
+        .flex()
+        .items_center()
+        .justify_center()
+        .child(tile)
+}
+
+fn mark(name: &str, size: f32, palette: Palette) -> Div {
+    div()
+        .size(px(size))
         .flex_none()
         .flex()
         .items_center()
         .justify_center()
         .bg(palette.surface_raised())
-        .child(glyph)
+        .child(
+            look::text(look::TITLE, FontWeight::MEDIUM, palette.foreground())
+                .child(home::initial(name)),
+        )
 }

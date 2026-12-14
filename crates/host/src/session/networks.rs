@@ -47,7 +47,6 @@ pub enum NetworkAction {
 /// the manager does everything.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Surface {
-    /// The header menu, Spotlight, the tray, the phone's drawer.
     Switcher,
     /// The menu a tile of the desktop's network rail opens.
     Rail,

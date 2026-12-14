@@ -927,7 +927,13 @@ draws nothing.
   menu also opens its network separately; the manager (Settings › Networks, a list whose row
   opens that network's page, the one `Overlays` holds by its place; the phone's
   Settings tab) also opens a network separately, sets verification and uses or forgets each
-  node, and Connect forgets the node a row shows.
+  node, and Connect forgets the node a row shows. On the phone, pressing Home's network
+  title or swiping right on Home opens one drawer (`crates/phone/src/shell/networks.rs`).
+  Its marks and names scroll together above Add and Manage. Each row sends `Switch` for
+  the node it shows (`node_in_use`), including the checked row. Only `Session::switch`
+  knows whether that means stay put or replace a pending connection. While waiting,
+  Home shows the destination under the connected name; dismissing the drawer leaves that
+  choice alone. A successful connection moves the check, a failed one leaves it in place.
 - **Layers.** `layers::WindowRoot` (`layers/root.rs`, one thin uncached
   view per OS window) holds `Entities` (every app-wide entity and
   `Windows`) and lays the window's layers out as siblings. Before the desk
