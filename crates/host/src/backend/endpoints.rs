@@ -6,6 +6,37 @@ use noded_client::endpoint::host_of;
 
 use super::prefs::{edit_prefs, read_prefs};
 
+pub(crate) fn network_marks() -> std::collections::BTreeMap<[u8; 32], [u8; 32]> {
+    marks_in(&read_prefs().unwrap_or_default())
+}
+
+fn marks_in(prefs: &serde_json::Value) -> std::collections::BTreeMap<[u8; 32], [u8; 32]> {
+    prefs["network_marks"]
+        .as_object()
+        .into_iter()
+        .flatten()
+        .filter_map(|(key, value)| Some((digest(key)?, digest(value.as_str()?)?)))
+        .collect()
+}
+
+pub(crate) fn note_mark(genesis: &[u8; 32], picture: Option<[u8; 32]>) {
+    edit_prefs(|prefs| put_mark(prefs, genesis, picture));
+}
+
+fn put_mark(prefs: &mut serde_json::Value, genesis: &[u8; 32], picture: Option<[u8; 32]>) {
+    let key = noded_client::hex::hex_encode(genesis);
+    match picture {
+        Some(digest) => {
+            prefs["network_marks"][key] = noded_client::hex::hex_encode(&digest).into();
+        }
+        None => {
+            if let Some(marks) = prefs["network_marks"].as_object_mut() {
+                marks.remove(&key);
+            }
+        }
+    }
+}
+
 /// A node URL this device connected to, and the network name it reported.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct RecentEndpoint {
@@ -124,7 +155,7 @@ fn place_of_json(value: &serde_json::Value) -> Option<NetworkPlace> {
     Some(NetworkPlace {
         network: value.get("network")?.as_str()?.to_owned(),
         founded: value["founded"].as_u64().unwrap_or_default(),
-        genesis: value["genesis"].as_str().and_then(genesis_of),
+        genesis: value["genesis"].as_str().and_then(digest),
     })
 }
 
@@ -170,12 +201,12 @@ fn endpoint_of_json(value: &serde_json::Value) -> Option<RecentEndpoint> {
         url: value.get("url")?.as_str()?.to_owned(),
         network: value.get("network")?.as_str()?.to_owned(),
         founded: value["founded"].as_u64().unwrap_or_default(),
-        genesis: value["genesis"].as_str().and_then(genesis_of),
+        genesis: value["genesis"].as_str().and_then(digest),
         signed_in: value["signed_in"].as_bool().unwrap_or_default(),
     })
 }
 
-fn genesis_of(text: &str) -> Option<[u8; 32]> {
+fn digest(text: &str) -> Option<[u8; 32]> {
     noded_client::hex::hex_decode(text).ok()?.try_into().ok()
 }
 
@@ -221,6 +252,11 @@ fn edit_known(prefs: &mut serde_json::Value, change: impl FnOnce(&mut Vec<Recent
     let order = order_in(prefs);
     let mut recent = endpoints_of(prefs);
     change(&mut recent);
+    if let Some(marks) = prefs["network_marks"].as_object_mut() {
+        let kept: std::collections::BTreeSet<_> =
+            recent.iter().filter_map(|node| node.genesis).collect();
+        marks.retain(|key, _| digest(key).is_some_and(|id| kept.contains(&id)));
+    }
     let order = placed(order, &recent);
     prefs["network_order"] = serde_json::Value::Array(order.iter().map(place_entry).collect());
     prefs["endpoints"] = serde_json::Value::Array(entries_of(&recent));
@@ -240,6 +276,9 @@ fn entries_of(recent: &[RecentEndpoint]) -> Vec<serde_json::Value> {
         })
         .collect()
 }
+
+#[cfg(test)]
+mod mark_tests;
 
 #[cfg(test)]
 mod tests {

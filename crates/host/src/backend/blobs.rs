@@ -426,6 +426,10 @@ async fn mapped_kept(path: PathBuf) -> Result<(Blob, &'static str), Fetch> {
         .map(|body| (body, "node"))
 }
 
+pub(crate) async fn already_kept(code: &BlobId) -> Result<Blob, Fetch> {
+    kept(kept_path(code), code).await?.ok_or(Fetch::NotHeld)
+}
+
 async fn kept(path: PathBuf, code: &BlobId) -> Result<Option<Blob>, Fetch> {
     let code = *code;
     let blob = blocking(move || match Blob::mapped(&path) {

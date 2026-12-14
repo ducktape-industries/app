@@ -46,7 +46,7 @@ impl OverlayLayer {
         let open = (states.network.as_ref())
             .and_then(|place| networks.iter().find(|network| network.place().is(place)));
         match open {
-            Some(network) => self.network_page(network, &states, &acts, ink),
+            Some(network) => self.network_page(network, &states, &acts, ink, cx),
             None => self.network_list(&networks, &states, &acts, ink),
         }
     }
@@ -97,6 +97,7 @@ impl OverlayLayer {
         states: &DialogStates,
         acts: &Acts,
         ink: &Ink,
+        cx: &App,
     ) -> Vec<Div> {
         let separable = cfg!(not(target_arch = "wasm32"));
         let offers = network.offers(Surface::Manager, separable);
@@ -143,8 +144,40 @@ impl OverlayLayer {
             .gap(px(12.))
             .pt(px(12.))
             .pb(px(8.))
+            .child(mark(network, ink))
             .child(titled(network.label(), network.current(), 20., 600, ink).flex_1())
             .children(buttons);
+        let logo = network
+            .current()
+            .then(|| self.net.rail.read(cx).mark_provider())
+            .flatten()
+            .map(|program| {
+                let net = self.net.clone();
+                let windows = acts.windows.clone();
+                let hover = ink.surface;
+                div().child(crate::a11y::keyboard(
+                    div()
+                        .id("settings/network/logo")
+                        .control(Role::Button, SharedString::from("Open network logo"))
+                        .cursor_pointer()
+                        .flex()
+                        .items_center()
+                        .py(px(design::spacing::SM as f32))
+                        .border_b_1()
+                        .border_color(ink.line)
+                        .hover(move |style| style.bg(hover))
+                        .child(
+                            sans(500, design::type_scale::BODY as f32)
+                                .flex_1()
+                                .child("Logo"),
+                        )
+                        .child(sans(400, 18.).text_color(ink.muted).child("›"))
+                        .on_click(move |_, _, cx| {
+                            windows.update(cx, |windows, cx| windows.select_view(program, &net, cx))
+                        }),
+                    ink.ink,
+                ))
+            });
         let nodes = network
             .nodes
             .iter()
@@ -169,8 +202,10 @@ impl OverlayLayer {
             halo::section(&self.net.halo, &states.halo, on, name, ink)
         });
         let leave = self.leave(network, states, ink);
-        [div().child(back), head, nodes]
+        [div().child(back), head]
             .into_iter()
+            .chain(logo)
+            .chain([nodes])
             .chain(here)
             .chain(checking)
             .chain(halo)
@@ -200,6 +235,28 @@ impl OverlayLayer {
         let row = setting(offer.title, offer.hint, button, ink);
         Some(section("Leave", [row], ink))
     }
+}
+
+fn mark(network: &KnownNetwork, ink: &Ink) -> Div {
+    let side = px(design::height::CONTROL as f32);
+    let initial: String = network
+        .name
+        .chars()
+        .take(1)
+        .flat_map(char::to_uppercase)
+        .collect();
+    sans(500, design::type_scale::BODY as f32)
+        .size(side)
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .bg(ink.surface)
+        .child(ducktape_host::render::network_mark(
+            network.mark.as_ref(),
+            side,
+            initial,
+        ))
 }
 
 fn listed(
@@ -272,6 +329,7 @@ fn listed(
             .cursor_pointer()
             .hover(move |style| style.bg(hover))
             .on_click(move |_, _, cx| open(cx))
+            .child(mark(network, ink))
             .child(named)
             .children(switch)
             .child(sans(400, 18.).text_color(ink.muted).child("›")),

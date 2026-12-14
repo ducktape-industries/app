@@ -290,6 +290,14 @@ impl Seats {
         cx: &mut Context<Self>,
     ) {
         match intent {
+            Intent::NetworkMark {
+                connection,
+                picture,
+            } => {
+                self.session.update(cx, |session, cx| {
+                    session.network_mark(connection, picture, cx)
+                });
+            }
             Intent::Badge(count) => self
                 .rail
                 .update(cx, |rail, cx| rail.set_badge(program, count, cx)),

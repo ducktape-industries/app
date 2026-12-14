@@ -41,6 +41,8 @@ pub use endpoints::{
     NetworkPlace, RecentEndpoint, add_endpoints, endpoints_in, forget_endpoint, move_network,
     network_order, note_endpoint, note_signed_in, recent_endpoints,
 };
+#[cfg(feature = "ui")]
+pub(crate) use endpoints::{network_marks, note_mark};
 pub use noded_client::Client as RpcClient;
 pub use noded_client::wire::{Layer, Status as NodeStatus};
 #[cfg(any(test, feature = "test-support"))]

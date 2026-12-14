@@ -56,6 +56,44 @@ pub struct Origin {
     pub program: &'static str,
 }
 
+#[derive(Clone, Debug)]
+pub struct NetworkMark {
+    pub(crate) digest: [u8; 32],
+    pub(crate) network: std::sync::Weak<super::Network>,
+}
+
+impl PartialEq for NetworkMark {
+    fn eq(&self, other: &Self) -> bool {
+        self.digest == other.digest && self.network.ptr_eq(&other.network)
+    }
+}
+
+impl Eq for NetworkMark {}
+
+impl NetworkMark {
+    pub(crate) fn origin(&self) -> Option<u64> {
+        self.network.upgrade().map(|network| network.id)
+    }
+
+    pub(crate) fn read(&self) -> Read {
+        let id = abi::BlobId::Sha256(self.digest);
+        let client = self
+            .network
+            .upgrade()
+            .and_then(|network| network.reached_client().map(|(client, _)| client));
+        answered(async move {
+            let bytes = match client {
+                Some(client) => crate::backend::blobs::kept_bytes(&client, &id)
+                    .await
+                    .map(|(body, _)| body),
+                None => crate::backend::blobs::already_kept(&id).await,
+            }
+            .map_err(|error| error.to_string())?;
+            joined_within(&[bytes], crate::backend::memory_bounds().picture_bytes)
+        })
+    }
+}
+
 #[derive(Clone)]
 pub struct PictureReader {
     read: Arc<dyn Fn(Vec<abi::BlobId>) -> Read + Send + Sync>,

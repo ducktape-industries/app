@@ -6,6 +6,8 @@ use super::{Bar, Chrome, Hang};
 use crate::a11y::Control as _;
 use crate::shell::entities::{NetworkTile, Overlay, Popover};
 use crate::shell::ink::{Ink, mono, sans};
+use ducktape_host::render::network_mark;
+use ducktape_host::runtime::pictures::NetworkMark;
 use ducktape_host::session::{NetworkAction, SWITCHER_TAIL, Surface};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -25,6 +27,7 @@ const MENU_ROW: f32 = 28.;
 struct DraggedTile {
     node: String,
     letter: SharedString,
+    picture: Option<NetworkMark>,
     fill: Hsla,
     glyph: Hsla,
 }
@@ -38,7 +41,11 @@ impl Render for DraggedTile {
             .justify_center()
             .bg(self.fill)
             .text_color(self.glyph)
-            .child(self.letter.clone())
+            .child(network_mark(
+                self.picture.as_ref(),
+                px(TILE),
+                self.letter.clone(),
+            ))
     }
 }
 
@@ -164,6 +171,7 @@ impl Chrome {
         let dragged = DraggedTile {
             node: node.clone(),
             letter: letter.clone(),
+            picture: network.mark.clone(),
             fill,
             glyph,
         };
@@ -217,7 +225,7 @@ impl Chrome {
                     let action = NetworkAction::Move(dragged.node.clone(), at);
                     windows.update(cx, |windows, cx| windows.act(action, &from, cx));
                 })
-                .child(letter),
+                .child(network_mark(network.mark.as_ref(), px(TILE), letter)),
             ink.ink,
         );
         let mark = match current {

@@ -8,9 +8,12 @@ use crate::runtime::pictures::{Origin, PictureReader, Read};
 
 pub use crate::runtime::pictures::PictureBytes;
 
+#[cfg(test)]
+mod mark_tests;
 mod rasters;
+use crate::runtime::pictures::NetworkMark;
 pub(crate) use rasters::Rasters;
-use rasters::Shown;
+use rasters::{Shown, Viewer};
 
 /// The bytes a raster decodes from.
 enum Decode {
@@ -28,6 +31,76 @@ async fn decoded(decode: Decode, fit: RasterFit) -> Result<RenderImage, String> 
         Decode::Read(read) => read.await?,
     };
     decode_fitted(&bytes, fit).ok_or_else(unfit)
+}
+
+fn blob_key(rasters: &Rasters, network: u64, ids: &[String], fit: RasterFit) -> u64 {
+    rasters.key(("blobs", network, ids, fit.drawn_box()))
+}
+
+fn start_decode(key: u64, decode: Decode, fit: RasterFit, viewer: Viewer, cx: &mut App) {
+    let decoding = cx.background_executor().spawn(decoded(decode, fit));
+    let landing = cx.spawn(async move |cx| {
+        let landed = decoding.await;
+        cx.update(|cx| rasters::land(key, landed, cx));
+    });
+    cx.default_global::<Rasters>()
+        .decoding(key, landing, viewer);
+}
+
+#[derive(gpui_kit::IntoElement)]
+struct Mark {
+    picture: NetworkMark,
+    size: Pixels,
+    initial: AnyElement,
+}
+
+pub fn network_mark(
+    picture: Option<&NetworkMark>,
+    size: Pixels,
+    initial: impl IntoElement,
+) -> AnyElement {
+    let initial = initial.into_any_element();
+    let Some(picture) = picture else {
+        return initial;
+    };
+    Mark {
+        picture: picture.clone(),
+        size,
+        initial,
+    }
+    .into_any_element()
+}
+
+impl gpui_kit::RenderOnce for Mark {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let mut tile = div().size(self.size).flex_none();
+        let fit = raster_fit(tile.style(), wire::ImageObjectFit::Contain, window);
+        let ids = [format!(
+            "sha256:{}",
+            noded_client::hex::hex_encode(&self.picture.digest)
+        )];
+        let origin = self.picture.origin().unwrap_or_default();
+        let key = blob_key(cx.default_global::<Rasters>(), origin, &ids, fit);
+        let pin = window.use_keyed_state(("network-mark", key), cx, |_, cx| {
+            let id = cx.entity_id();
+            cx.default_global::<Rasters>().pin(id, [key].into());
+            cx.on_release(move |_, cx| cx.default_global::<Rasters>().unpin(id))
+                .detach();
+        });
+        let viewer = Viewer::Shell(pin.downgrade());
+        let budget = crate::backend::memory_bounds().picture_bytes;
+        let shown = cx.default_global::<Rasters>().show(key, &viewer, budget);
+        match shown {
+            Shown::Drawn(image) => tile
+                .child(img(image).size_full().object_fit(ObjectFit::Contain))
+                .into_any_element(),
+            Shown::Undecoded => {
+                start_decode(key, Decode::Read(self.picture.read()), fit, viewer, cx);
+                self.initial
+            }
+            Shown::Pending | Shown::Failed => self.initial,
+        }
+    }
 }
 
 fn with_raster(mut element: Div, image: Arc<RenderImage>, style: &wire::ImageStyle) -> Div {
@@ -209,14 +282,12 @@ impl ViewTree {
         let origin = (self.reader.as_ref()).map_or_else(Origin::default, PictureReader::origin);
         let rasters = cx.default_global::<Rasters>();
         let key = match data {
-            Some(wire::ImageData::Blobs(ids)) => {
-                rasters.key(("blobs", origin.network, ids, fit.drawn_box()))
-            }
+            Some(wire::ImageData::Blobs(ids)) => blob_key(rasters, origin.network, ids, fit),
             _ => rasters.key(("held", origin, hash, fit.drawn_box())),
         };
         self.owned().pictures.insert(key);
         let budget = crate::backend::memory_bounds().picture_bytes;
-        let tree = cx.entity().downgrade();
+        let tree = Viewer::Tree(cx.entity().downgrade());
         let shown = cx.default_global::<Rasters>().show(key, &tree, budget);
         let Shown::Undecoded = shown else {
             return shown;
@@ -242,12 +313,7 @@ impl ViewTree {
                     .unwrap_or_else(|| Arc::new(data.clone())),
             ),
         };
-        let decoding = cx.background_executor().spawn(decoded(decode, fit));
-        let landing = cx.spawn(async move |_, cx| {
-            let landed = decoding.await;
-            cx.update(|cx| rasters::land(key, landed, cx));
-        });
-        cx.default_global::<Rasters>().decoding(key, landing, tree);
+        start_decode(key, decode, fit, tree, cx);
         Shown::Pending
     }
 

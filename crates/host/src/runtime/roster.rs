@@ -197,6 +197,11 @@ impl Network {
         *lock(&self.guest) = Some(guest);
     }
 
+    pub(crate) fn still_connected(&self, rev: u64) -> bool {
+        let connection = lock(&self.connection);
+        connection.rev == rev && connection.client.is_some()
+    }
+
     pub fn reached_client(
         &self,
     ) -> Option<(crate::backend::RpcClient, crate::backend::NetworkSeat)> {
@@ -658,6 +663,12 @@ impl Roster {
     /// answers them: `None` until read.
     pub fn roles(&self) -> Option<abi::Roles> {
         self.bound().roles.clone()
+    }
+
+    pub(crate) fn mark_provider(&self) -> Option<&'static str> {
+        let bound = self.bound();
+        let program = bound.roles.as_ref()?.bound("profile").ok()?;
+        Some(intern(program))
     }
 
     pub(super) fn renamed_from(&self, program: &str) -> Vec<String> {

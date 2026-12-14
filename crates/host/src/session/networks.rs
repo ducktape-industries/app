@@ -14,6 +14,7 @@ pub struct KnownNetwork {
     pub founded: u64,
     /// Its genesis, once one of its nodes reported it.
     pub genesis: Option<[u8; 32]>,
+    pub mark: Option<crate::runtime::pictures::NetworkMark>,
     /// Another network this device knows carries the same name.
     pub shares_its_name: bool,
     /// Its nodes, most recent first; never empty.
@@ -69,6 +70,7 @@ pub fn known_networks(recent: &[RecentEndpoint]) -> Vec<KnownNetwork> {
                 name: node.network.clone(),
                 founded: node.founded,
                 genesis: node.genesis,
+                mark: None,
                 shares_its_name: false,
                 nodes: vec![node.clone()],
                 in_hand: None,
@@ -92,6 +94,10 @@ pub fn known_networks(recent: &[RecentEndpoint]) -> Vec<KnownNetwork> {
 pub fn networks_of(known: &KnownState, state: &SessionState) -> Vec<KnownNetwork> {
     let mut networks = known_networks(&known.recent_endpoints);
     for network in &mut networks {
+        network.mark = network
+            .genesis
+            .and_then(|key| known.marks.get(&key))
+            .cloned();
         let holds_the_node_in_hand = network
             .nodes
             .iter()
@@ -242,7 +248,30 @@ mod tests {
         KnownState {
             recent_endpoints: recent,
             network_order: Vec::new(),
+            ..KnownState::default()
         }
+    }
+
+    #[test]
+    fn a_mark_stays_with_its_genesis_across_switches_and_nodes() {
+        let mut known = known(vec![
+            node("one", "same", 1, Some(1)),
+            node("two", "same", 1, Some(2)),
+            node("three", "same", 1, Some(1)),
+        ]);
+        let picture = crate::runtime::pictures::NetworkMark {
+            digest: [9; 32],
+            network: std::sync::Weak::new(),
+        };
+        known.marks.insert([1; 32], picture.clone());
+        for current in ["one", "two", "three"] {
+            let rows = networks_of(&known, &session(current));
+            assert_eq!(rows[0].mark.as_ref(), Some(&picture));
+            assert!(rows[1].mark.is_none());
+        }
+        known.marks.clear();
+        let rows = networks_of(&known, &session("one"));
+        assert!(rows.iter().all(|row| row.mark.is_none()));
     }
 
     #[test]

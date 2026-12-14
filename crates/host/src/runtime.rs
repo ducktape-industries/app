@@ -144,6 +144,10 @@ impl WindowKey {
 pub enum Intent {
     /// `host.badge`: its unread count on the menu bar; 0 or less clears it.
     Badge(i64),
+    NetworkMark {
+        connection: u64,
+        picture: Option<[u8; 32]>,
+    },
     /// `host.title`: the name of its window, cleaned (`kernel`); empty
     /// clears it.
     Title(String),

@@ -1203,6 +1203,24 @@ impl Session {
         )
     }
 
+    pub(super) fn network_mark(
+        &self,
+        connection: u64,
+        picture: Option<[u8; 32]>,
+        cx: &mut gpui_kit::App,
+    ) {
+        if !self.network.still_connected(connection) {
+            return;
+        }
+        let Some(node) = &self.chain.read(cx).node else {
+            return;
+        };
+        let genesis = node.genesis;
+        self.known.update(cx, |known, cx| {
+            known.mark(genesis, &self.network, picture, cx)
+        });
+    }
+
     #[cfg(any(test, feature = "test-support"))]
     pub fn known(&self) -> Entity<Known> {
         self.known.clone()

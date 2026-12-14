@@ -336,7 +336,15 @@ pub fn tab(
     .control(Role::Button, "Share the app's log")
     .active(|style| style.opacity(look::PRESSED))
     .on_click(cx.listener(|root, _, _, cx| root.share_log(cx)));
-    let networks = managed_networks(&drawn.known, &drawn.networks, drawn.founded, palette, cx);
+    let provider = shared.rail.read(cx).mark_provider();
+    let networks = managed_networks(
+        &drawn.known,
+        &drawn.networks,
+        drawn.founded,
+        provider,
+        palette,
+        cx,
+    );
     let add_network = row(
         "account/add-network",
         "icons/plus.svg",
@@ -708,6 +716,22 @@ pub(super) fn row(
     caption: Option<Div>,
     palette: Palette,
 ) -> Stateful<Div> {
+    let lead = div().w(px(24.)).flex_none().flex().justify_center().child(
+        svg()
+            .path(icon)
+            .size(px(look::ICON_ROW))
+            .text_color(palette.muted()),
+    );
+    row_with_lead(id, lead, title, caption, palette)
+}
+
+fn row_with_lead(
+    id: &'static str,
+    lead: Div,
+    title: impl Into<SharedString>,
+    caption: Option<Div>,
+    palette: Palette,
+) -> Stateful<Div> {
     let tall = caption.is_some();
     let words = div()
         .flex_1()
@@ -732,14 +756,7 @@ pub(super) fn row(
         .px(px(look::GUTTER))
         .border_b_1()
         .border_color(palette.border())
-        .child(
-            div().w(px(24.)).flex_none().flex().justify_center().child(
-                svg()
-                    .path(icon)
-                    .size(px(look::ICON_ROW))
-                    .text_color(palette.muted()),
-            ),
-        )
+        .child(lead)
         .child(words)
 }
 
@@ -747,6 +764,7 @@ fn managed_networks(
     known: &KnownState,
     session: &SessionState,
     founded: Option<u64>,
+    provider: Option<&'static str>,
     palette: Palette,
     cx: &mut Context<Root>,
 ) -> Vec<Stateful<Div>> {
@@ -758,9 +776,14 @@ fn managed_networks(
             _ => node.host().to_owned(),
         };
         let id = ducktape_host::runtime::intern(&format!("account/network/{at}"));
-        let mut head = row(
+        let mut head = row_with_lead(
             id,
-            "icons/server.svg",
+            super::networks::mark(
+                &network.name,
+                network.mark.as_ref(),
+                look::SMALL_BUTTON,
+                palette,
+            ),
             network.label(),
             Some(caption(said, palette).font_family(ducktape_host::fonts::FAMILY_MONO)),
             palette,
@@ -785,6 +808,16 @@ fn managed_networks(
             }
         }
         rows.push(head);
+        if let Some(program) = provider.filter(|_| network.current()) {
+            let logo = row_with_lead("account/network/logo", div(), "Logo", None, palette)
+                .control(Role::Button, "Open network logo")
+                .active(|style| style.opacity(look::PRESSED))
+                .child(chevron(palette))
+                .on_click(cx.listener(move |root, _, _, cx| {
+                    root.open(program, cx);
+                }));
+            rows.push(logo);
+        }
         rows.extend(verification);
         for node in &network.nodes {
             let id = ducktape_host::runtime::intern(&format!("account/node/{}", node.url));

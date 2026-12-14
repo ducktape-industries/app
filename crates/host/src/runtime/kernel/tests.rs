@@ -2341,3 +2341,47 @@ fn a_value_handed_once_goes_to_the_first_subscriber_alone() {
     cancel_subscription(&mut view, 51, &None);
     assert_eq!(heard(&mut view, "random/9"), [52]);
 }
+
+#[test]
+fn a_network_mark_comes_from_the_role_on_the_calling_connection() {
+    let network = own_network();
+    let mut view = view();
+    let send = |view: &mut View, picture: Option<[u8; 32]>| {
+        assert!(answer(
+            view,
+            Capability::Host,
+            "network_mark",
+            1,
+            &methods::encode(&picture),
+            &None
+        ));
+        refusal_code(view)
+    };
+    view.name = "network-art".into();
+    network
+        .roster
+        .bind(Some(abi::Roles::from_iter([("profile", "network-art")])));
+    assert_eq!(
+        send(&mut view, None).as_deref(),
+        Some(refusal::UNDECLARED_CAPABILITY)
+    );
+    assert!(view.intents.is_empty());
+    view.program = "network-art";
+    view.connection.rev = 91;
+    for picture in [Some([1; 32]), None] {
+        assert_eq!(send(&mut view, picture), None);
+        assert_eq!(
+            view.intents.pop(),
+            Some(Intent::NetworkMark {
+                connection: 91,
+                picture
+            })
+        );
+    }
+    network.roster.bind(None);
+    assert_eq!(
+        send(&mut view, Some([2; 32])).as_deref(),
+        Some(refusal::UNDECLARED_CAPABILITY)
+    );
+    assert!(view.intents.is_empty());
+}

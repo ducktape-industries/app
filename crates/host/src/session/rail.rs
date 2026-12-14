@@ -107,6 +107,14 @@ impl Rail {
         self.roster.lists(program)
     }
 
+    pub fn mark_provider(&self) -> Option<&'static str> {
+        let provider = self.roster.mark_provider()?;
+        self.rows
+            .iter()
+            .find(|row| row.program == provider && row.ships == crate::runtime::Ships::View)
+            .map(|row| row.program)
+    }
+
     pub fn rows(&self) -> &[RailRow] {
         &self.rows
     }

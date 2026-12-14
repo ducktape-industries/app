@@ -593,6 +593,29 @@ pub(super) fn answer(
             Ok(sound) => node::spawn_sound(view, id, sound),
             Err(error) => view.refuse(id, refusal::MALFORMED_REQUEST, error),
         },
+        (Capability::Host, "network_mark") => {
+            let picture = match methods::decode::<Option<[u8; 32]>>(payload) {
+                Ok(picture) => picture,
+                Err(error) => {
+                    view.refuse(id, refusal::MALFORMED_REQUEST, error);
+                    return true;
+                }
+            };
+            let provider = view.connection.on.roster().mark_provider();
+            if provider != Some(view.program) {
+                view.refuse(
+                    id,
+                    refusal::UNDECLARED_CAPABILITY,
+                    "Only the network’s profile role can supply its mark.",
+                );
+                return true;
+            }
+            view.intents.push(Intent::NetworkMark {
+                connection: view.connection.rev,
+                picture,
+            });
+            view.reply(id, Ok(Vec::new()));
+        }
         (Capability::Host, "badge") => match methods::decode::<i64>(payload).ok() {
             Some(count) => {
                 view.intents.push(Intent::Badge(count));

@@ -7,12 +7,38 @@ use std::collections::{HashMap, HashSet};
 use std::hash::{BuildHasher, Hash, RandomState};
 use std::sync::Arc;
 
+#[derive(Clone)]
+pub(super) enum Viewer {
+    Tree(WeakEntity<ViewTree>),
+    Shell(WeakEntity<()>),
+}
+
+impl Viewer {
+    fn entity_id(&self) -> EntityId {
+        match self {
+            Self::Tree(tree) => tree.entity_id(),
+            Self::Shell(element) => element.entity_id(),
+        }
+    }
+
+    fn ready(self, key: u64, cx: &mut App) {
+        match self {
+            Self::Tree(tree) => {
+                let _ = tree.update(cx, |tree, cx| tree.touch_picture(key, cx));
+            }
+            Self::Shell(element) => {
+                let _ = element.update(cx, |_, cx| cx.notify());
+            }
+        }
+    }
+}
+
 /// One picture's raster in the cache.
 enum Entry {
     /// Decoding off the UI thread; each tree that asked is told when it lands.
     Pending {
         _decoding: Task<()>,
-        waiting: Vec<WeakEntity<ViewTree>>,
+        waiting: Vec<Viewer>,
     },
     /// Decoded, with the use that drew it last.
     Drawn { image: Arc<RenderImage>, used: u64 },
@@ -37,7 +63,7 @@ pub(in crate::render) enum Shown {
 /// What a landed decode leaves to do: the trees to tell, and the rasters evicted to hold it.
 #[derive(Default)]
 pub(in crate::render) struct Landed {
-    pub(in crate::render) waiting: Vec<WeakEntity<ViewTree>>,
+    waiting: Vec<Viewer>,
     pub(in crate::render) evicted: Vec<Arc<RenderImage>>,
 }
 
@@ -96,12 +122,7 @@ impl Rasters {
         self.bytes
     }
 
-    pub(in crate::render) fn show(
-        &mut self,
-        key: u64,
-        tree: &WeakEntity<ViewTree>,
-        budget: u64,
-    ) -> Shown {
+    pub(super) fn show(&mut self, key: u64, tree: &Viewer, budget: u64) -> Shown {
         let refused = match self.entries.get_mut(&key) {
             None => return Shown::Undecoded,
             Some(Entry::Drawn { image, used }) => {
@@ -127,12 +148,7 @@ impl Rasters {
         }
     }
 
-    pub(in crate::render) fn decoding(
-        &mut self,
-        key: u64,
-        decoding: Task<()>,
-        tree: WeakEntity<ViewTree>,
-    ) {
+    pub(super) fn decoding(&mut self, key: u64, decoding: Task<()>, tree: Viewer) {
         #[cfg(test)]
         {
             self.decodes += 1;
@@ -307,8 +323,8 @@ pub(in crate::render) fn land(key: u64, landed: Result<RenderImage, String>, cx:
     for image in evicted {
         cx.drop_image(image, None);
     }
-    for tree in waiting {
-        let _ = tree.update(cx, |tree, cx| tree.touch_picture(key, cx));
+    for viewer in waiting {
+        viewer.ready(key, cx);
     }
 }
 
@@ -346,7 +362,7 @@ mod tests {
         tree: &WeakEntity<ViewTree>,
         budget: u64,
     ) -> Landed {
-        rasters.decoding(key, Task::ready(()), tree.clone());
+        rasters.decoding(key, Task::ready(()), Viewer::Tree(tree.clone()));
         rasters.landed(key, landed, budget)
     }
 
@@ -355,6 +371,28 @@ mod tests {
             Some(Entry::Drawn { image, .. }) => Some(image.clone()),
             _ => None,
         }
+    }
+
+    #[gpui_kit::test]
+    fn a_shell_mark_and_a_view_share_one_decode_and_both_hear_it_land(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let tree = a_tree(cx);
+        let shell = cx.update(|cx| cx.new(|_| ()));
+        let tile = Viewer::Shell(shell.downgrade());
+        let view = Viewer::Tree(tree.downgrade());
+        let mut rasters = Rasters::default();
+        rasters.decoding(4, Task::ready(()), tile.clone());
+        for viewer in [&view, &tile, &view] {
+            assert!(matches!(rasters.show(4, viewer, u64::MAX), Shown::Pending));
+        }
+        let ready = rasters.landed(4, Ok(a_picture(32)), u64::MAX);
+        let asked: Vec<_> = ready.waiting.iter().map(Viewer::entity_id).collect();
+        assert_eq!(asked, [shell.entity_id(), tree.entity_id()]);
+        for viewer in [&view, &tile] {
+            assert!(matches!(rasters.show(4, viewer, u64::MAX), Shown::Drawn(_)));
+        }
+        assert_eq!(rasters.decodes(), 1);
     }
 
     #[test]
@@ -380,13 +418,19 @@ mod tests {
         assert!(refused.evicted.is_empty(), "the raster a tree draws stays");
         assert!(drawn(&rasters, 2).is_none());
         for _frame in 0..3 {
-            assert!(matches!(rasters.show(2, &tree, budget), Shown::Failed));
+            assert!(matches!(
+                rasters.show(2, &Viewer::Tree(tree.clone()), budget),
+                Shown::Failed
+            ));
         }
         assert_eq!(rasters.decodes(), 2, "the refused picture was decoded once");
 
         rasters.pin(entity.entity_id(), HashSet::from([2]));
         assert!(
-            matches!(rasters.show(2, &tree, budget), Shown::Undecoded),
+            matches!(
+                rasters.show(2, &Viewer::Tree(tree.clone()), budget),
+                Shown::Undecoded
+            ),
             "once the tree no longer draws the other, there is room to decode it again"
         );
         let held = decoded_as(&mut rasters, 2, Ok(animation(1)), &tree, budget);
@@ -456,9 +500,15 @@ mod tests {
         let mut rasters = Rasters::default();
         decoded_as(&mut rasters, 5, Err("no such blob".into()), &tree, u64::MAX);
         rasters.pin(entity.entity_id(), HashSet::from([5]));
-        assert!(matches!(rasters.show(5, &tree, u64::MAX), Shown::Failed));
+        assert!(matches!(
+            rasters.show(5, &Viewer::Tree(tree.clone()), u64::MAX),
+            Shown::Failed
+        ));
         rasters.unpin(entity.entity_id());
-        assert!(matches!(rasters.show(5, &tree, u64::MAX), Shown::Undecoded));
+        assert!(matches!(
+            rasters.show(5, &Viewer::Tree(tree), u64::MAX),
+            Shown::Undecoded
+        ));
     }
 
     #[gpui_kit::test]

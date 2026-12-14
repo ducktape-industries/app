@@ -469,7 +469,7 @@ its meaning; the host and the views name the const, never the string.
    manifest did not declare it (logged once per capability).
 2. **Route.** `kernel::answer(view, capability, operation, id, payload)`
    tries `clipboard::answer`, `notify::answer`, `store::answer`, then its own
-   arms: host methods (`host.visible`, `host.badge`, `host.title`,
+   arms: host methods (`host.visible`, `host.badge`, `host.network_mark`, `host.title`,
    `host.route`, `host.showing`, `host.screen`, `host.offset`, `host.id`,
    `link.open`, `link.window`, `link.pane`, `clock.ticks`) are answered at once from app state
    (`host.screen` is a subscription to the routes the program's views show
@@ -684,7 +684,17 @@ draws nothing.
   sign-in noted, a forget, a move) goes through `Known`, which writes
   prefs.json, reads it back and notifies only when it moved; every list of
   networks and every `Session` reads it, so a forget on one Net reaches
-  each window's rail at once.
+  each window's rail at once. `Known` also keeps the last network mark by full
+  genesis, never by node address or display name. Only the program bound to the
+  `profile` role may supply `host.network_mark` on its connection. `Seats` routes
+  its digest or explicit clear to that session. A mark from a past connection
+  does not follow the person to another network. Forgetting the last node drops
+  the reference. The app keeps no second copy of the picture: the same blob
+  store and fitted raster cache draw the rail, the phone header and drawer,
+  and Settings. Off-network the store reads the verified blob without a node;
+  missing or undecodable pictures show the initial. Logo in the current
+  network's settings opens the role's view, if it ships one. The view alone
+  reads profile entries, checks editing rights and submits edits.
 - **Account** (`crates/host/src/session/account.rs`). `AccountState`: `key`
   (the seat's `KeySeat` for the network, copied only by `seat_moved`),
   `account`, `busy`, `error`, `approve`,
@@ -1390,8 +1400,8 @@ House words, and where one word means several things.
   redraw takes the queue. **refusal** — a `wire::Error{code, message}` reply
   with a snake_case code.
 - **intent** — what a view asked the app itself to do: `Intent::Badge`,
-  `Title`, `OpenLink`, `Notified`, `Seated`; routed by `Seats::route`
-  (`crates/host/src/session/seats.rs`) to `Rail`, `Windows`, `Notifications` and
+  `NetworkMark`, `Title`, `OpenLink`, `Notified`, `Seated`; routed by `Seats::route`
+  (`crates/host/src/session/seats.rs`) to `Rail`, `Known`, `Windows`, `Notifications` and
   the desks.
 - **props / session** — the session facts every view gets on
   `host.session` (`wire::methods::Session`, built by `runtime::props`).

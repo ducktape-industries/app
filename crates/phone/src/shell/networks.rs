@@ -91,7 +91,12 @@ pub(super) fn header(shown: &home::Shown, on: String, palette: Palette, cx: &Con
         .items_center()
         .gap(px(look::gap::LG))
         .pl(px(look::gap::SM))
-        .child(mark(name, look::SMALL_BUTTON, palette))
+        .child(mark(
+            name,
+            heading.mark.as_ref(),
+            look::SMALL_BUTTON,
+            palette,
+        ))
         .child(words)
         .active(|style| style.opacity(look::PRESSED))
         .on_click(cx.listener(|root, _, _, cx| root.open_networks(cx)));
@@ -520,19 +525,19 @@ fn network_row(
             )
         })
         .child(
-            rail_cell(mark(&name, look::HIT, palette).debug_selector(move || tile)).when(
-                current,
-                |cell| {
-                    cell.child(
-                        div()
-                            .absolute()
-                            .left_0()
-                            .w(px(look::gap::XXS))
-                            .h(px(look::HIT))
-                            .bg(palette.accent()),
-                    )
-                },
-            ),
+            rail_cell(
+                mark(&name, network.mark.as_ref(), look::HIT, palette).debug_selector(move || tile),
+            )
+            .when(current, |cell| {
+                cell.child(
+                    div()
+                        .absolute()
+                        .left_0()
+                        .w(px(look::gap::XXS))
+                        .h(px(look::HIT))
+                        .bg(palette.accent()),
+                )
+            }),
         )
         .child(
             div()
@@ -633,7 +638,12 @@ fn rail_cell(tile: Div) -> Div {
         .child(tile)
 }
 
-fn mark(name: &str, size: f32, palette: Palette) -> Div {
+pub(super) fn mark(
+    name: &str,
+    picture: Option<&ducktape_host::runtime::pictures::NetworkMark>,
+    size: f32,
+    palette: Palette,
+) -> Div {
     div()
         .size(px(size))
         .flex_none()
@@ -641,8 +651,10 @@ fn mark(name: &str, size: f32, palette: Palette) -> Div {
         .items_center()
         .justify_center()
         .bg(palette.surface_raised())
-        .child(
+        .child(ducktape_host::render::network_mark(
+            picture,
+            px(size),
             look::text(look::TITLE, FontWeight::MEDIUM, palette.foreground())
                 .child(home::initial(name)),
-        )
+        ))
 }

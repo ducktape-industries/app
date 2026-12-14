@@ -3,12 +3,16 @@
 //! goes through `Known`, and every list of networks reads it.
 
 use crate::backend;
+use crate::runtime::{Network, pictures::NetworkMark};
 use gpui_kit::Context;
+use std::collections::BTreeMap;
+use std::sync::{Arc, Weak};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct KnownState {
     pub recent_endpoints: Vec<backend::RecentEndpoint>,
     pub network_order: Vec<backend::NetworkPlace>,
+    pub marks: BTreeMap<[u8; 32], NetworkMark>,
 }
 
 impl KnownState {
@@ -16,6 +20,18 @@ impl KnownState {
         Self {
             recent_endpoints: backend::recent_endpoints(),
             network_order: backend::network_order(),
+            marks: backend::network_marks()
+                .into_iter()
+                .map(|(id, digest)| {
+                    (
+                        id,
+                        NetworkMark {
+                            digest,
+                            network: Weak::new(),
+                        },
+                    )
+                })
+                .collect(),
         }
     }
 }
@@ -55,8 +71,47 @@ impl Known {
         self.reread(cx);
     }
 
+    pub(super) fn mark(
+        &mut self,
+        genesis: [u8; 32],
+        network: &Arc<Network>,
+        picture: Option<[u8; 32]>,
+        cx: &mut Context<Self>,
+    ) {
+        let next = picture.map(|digest| NetworkMark {
+            digest,
+            network: Arc::downgrade(network),
+        });
+        let was = self.state.marks.get(&genesis);
+        if was == next.as_ref() {
+            return;
+        }
+        if was.map(|mark| mark.digest) != picture {
+            backend::note_mark(&genesis, picture);
+        }
+        match next {
+            Some(mark) => {
+                self.state.marks.insert(genesis, mark);
+            }
+            None => {
+                self.state.marks.remove(&genesis);
+            }
+        }
+        cx.notify();
+    }
+
     pub fn reread(&mut self, cx: &mut Context<Self>) {
-        let next = KnownState::load();
+        let mut next = KnownState::load();
+        for (genesis, mark) in &mut next.marks {
+            if let Some(last) = self
+                .state
+                .marks
+                .get(genesis)
+                .filter(|last| last.digest == mark.digest)
+            {
+                mark.network = last.network.clone();
+            }
+        }
         if next != self.state {
             self.state = next;
             cx.notify();

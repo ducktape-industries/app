@@ -454,6 +454,7 @@ fn passes_up_from_a_frame(intent: &Intent) -> bool {
         | Intent::Show(_)
         | Intent::Notified => true,
         Intent::Badge(_)
+        | Intent::NetworkMark { .. }
         | Intent::Title(_)
         | Intent::Seated
         | Intent::Float(_)
