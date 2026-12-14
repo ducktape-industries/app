@@ -6,7 +6,7 @@ use noded_client::wire::Layer;
 
 use crate::Node;
 
-pub(crate) const MODEL: &str = "model";
+pub(crate) use model::PROGRAM as MODEL;
 
 pub(crate) async fn model_node(node: &Node<'_>, owner: u64) -> Result<Vec<u8>, String> {
     let mut running = Vec::new();

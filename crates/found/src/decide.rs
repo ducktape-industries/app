@@ -4,7 +4,7 @@
 use std::fmt;
 
 use abi::founding::{Input, InputKind, Reply};
-use ducktape_founding::{Consent, Next, next};
+use ducktape_founding::{Consent, Next, Press, next};
 use noded_client::wire::Waiting;
 use serde::{Deserialize, Serialize};
 
@@ -67,15 +67,28 @@ pub struct Given {
     pub answer: Option<(At, Answer)>,
     pub found: Option<String>,
     pub restart: bool,
+    pub open_desk: Option<At>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Purpose {
+    Begin,
+    Replace,
+    Answer,
 }
 
 /// What the person is shown when the founding waits on them.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Shown<'a> {
+    Details,
+    Stopped(&'a str),
     /// A question.
     Input(&'a Input),
     /// The founder's consent to make its key for this network and founding time.
-    Key { network: &'a str, founded: u64 },
+    Key {
+        network: &'a str,
+        founded: u64,
+    },
     /// The founding stopped, and the sentence says why.
     Failed(&'a str),
 }
@@ -83,6 +96,7 @@ pub enum Shown<'a> {
 /// What this run does next.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Step<'a> {
+    OpenDesk,
     /// Watch for the founding's next state.
     Watch,
     /// Tell the node this answer.
@@ -90,12 +104,20 @@ pub enum Step<'a> {
     /// Make this model account, sealed to the node key the question names.
     Model {
         given: &'a ModelGiven,
+        purpose: Purpose,
         node: &'a [u8],
     },
     /// Finish the begun sign-in with this code, sealed to the node key the question names.
-    Paste { code: &'a str, node: &'a [u8] },
+    Paste {
+        code: &'a str,
+        node: &'a [u8],
+        purpose: Purpose,
+    },
     /// Make the founder's key for this network and founding time.
-    Key { network: &'a str, founded: u64 },
+    Key {
+        network: &'a str,
+        founded: u64,
+    },
     /// Sign this frame body with the consent's key.
     Sign {
         body: &'a [u8],
@@ -113,13 +135,29 @@ pub enum Step<'a> {
 
 pub fn step<'a>(waiting: &'a Waiting, at: At, held: &'a [Consent], given: &'a Given) -> Step<'a> {
     let (next, consent) = consented(waiting, held);
-    match next {
+    let press = match (
+        given.open_desk == Some(at),
+        given.restart,
+        given.found.as_deref(),
+    ) {
+        (true, _, _) => Press::OpenDesk,
+        (_, true, _) => Press::Retry,
+        (_, _, Some(name)) => Press::Found(name),
+        _ => Press::None,
+    };
+    match next.press(press) {
+        Next::Begin { node } => {
+            login(at, given, node, Purpose::Begin).unwrap_or(Step::Show(Shown::Details))
+        }
+        Next::Stopped { node, why } => {
+            login(at, given, node, Purpose::Replace).unwrap_or(Step::Show(Shown::Stopped(why)))
+        }
+        Next::OpenDesk => Step::OpenDesk,
+        Next::Restart => Step::Restart,
         Next::Wait => Step::Watch,
         Next::Ask(input) => answered(input, at, given).unwrap_or(Step::Show(Shown::Input(input))),
-        Next::Key { network, founded } => match given.found.as_deref() == Some(network) {
-            true => Step::Key { network, founded },
-            false => Step::Show(Shown::Key { network, founded }),
-        },
+        Next::Confirm { network, founded } => Step::Show(Shown::Key { network, founded }),
+        Next::Key { network, founded } => Step::Key { network, founded },
         Next::Sign(body) => match consent {
             Some(consent) => Step::Sign { body, consent },
             None => {
@@ -128,10 +166,7 @@ pub fn step<'a>(waiting: &'a Waiting, at: At, held: &'a [Consent], given: &'a Gi
         },
         Next::Refuse(why) => Step::Stop(why),
         Next::Done => Step::Done,
-        Next::Failed(why) => match given.restart {
-            true => Step::Restart,
-            false => Step::Show(Shown::Failed(why)),
-        },
+        Next::Failed(why) => Step::Show(Shown::Failed(why)),
     }
 }
 
@@ -147,6 +182,22 @@ fn consented<'a>(waiting: &'a Waiting, held: &'a [Consent]) -> (Next<'a>, Option
     (refused, None)
 }
 
+fn login<'a>(at: At, given: &'a Given, node: &'a [u8], purpose: Purpose) -> Option<Step<'a>> {
+    match &given.answer {
+        Some((for_at, Answer::Model(given))) if *for_at == at => Some(Step::Model {
+            given,
+            node,
+            purpose,
+        }),
+        Some((for_at, Answer::Paste(code))) if *for_at == at => Some(Step::Paste {
+            code,
+            node,
+            purpose,
+        }),
+        _ => None,
+    }
+}
+
 fn answered<'a>(input: &'a Input, at: At, given: &'a Given) -> Option<Step<'a>> {
     let (answered_at, answer) = given.answer.as_ref()?;
     if *answered_at != at {
@@ -159,10 +210,7 @@ fn answered<'a>(input: &'a Input, at: At, given: &'a Given) -> Option<Step<'a>> 
         (InputKind::Choose { .. }, Answer::Chosen(ids)) => {
             Some(Step::Reply(Reply::Chosen(ids.clone())))
         }
-        (InputKind::ModelAccount { node }, Answer::Model(given)) => {
-            Some(Step::Model { given, node })
-        }
-        (InputKind::ModelAccount { node }, Answer::Paste(code)) => Some(Step::Paste { code, node }),
+        (InputKind::ModelAccount { node }, _) => login(at, given, node, Purpose::Answer),
         _ => None,
     }
 }
@@ -275,6 +323,7 @@ mod tests {
             made,
             Step::Model {
                 given: &model,
+                purpose: Purpose::Answer,
                 node: &[4; 32]
             }
         );
@@ -284,6 +333,7 @@ mod tests {
             finished,
             Step::Paste {
                 code: "c0de",
+                purpose: Purpose::Answer,
                 node: &[4; 32]
             }
         );
@@ -346,6 +396,48 @@ mod tests {
             ..Given::default()
         };
         assert_eq!(step(&failed, AT, &[], &again), Step::Restart);
+    }
+
+    #[test]
+    fn a_login_is_for_one_state_and_only_a_recoverable_stop_can_open_the_desk() {
+        let start = Waiting::Details {
+            level: abi::founding::LEVEL,
+            node: vec![1; 32],
+        };
+        let stopped = Waiting::Stopped {
+            why: "full".into(),
+            node: vec![1; 32],
+        };
+        let paste = answering(AT, Answer::Paste("code".into()));
+        assert!(matches!(
+            step(&start, AT, &[], &paste),
+            Step::Paste {
+                purpose: Purpose::Begin,
+                ..
+            }
+        ));
+        let later = At { seen: 5, ..AT };
+        assert_eq!(
+            step(&stopped, later, &[], &paste),
+            Step::Show(Shown::Stopped("full"))
+        );
+        assert!(matches!(
+            step(&stopped, AT, &[], &paste),
+            Step::Paste {
+                purpose: Purpose::Replace,
+                ..
+            }
+        ));
+        let open = Given {
+            open_desk: Some(later),
+            ..Given::default()
+        };
+        assert_eq!(
+            step(&stopped, AT, &[], &open),
+            Step::Show(Shown::Stopped("full"))
+        );
+        assert_eq!(step(&stopped, later, &[], &open), Step::OpenDesk);
+        assert_eq!(step(&start, later, &[], &open), Step::Show(Shown::Details));
     }
 
     #[test]

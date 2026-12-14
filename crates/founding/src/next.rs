@@ -23,8 +23,16 @@ pub enum Next<'a> {
     Wait,
     /// The person answers this.
     Ask(&'a Input),
-    /// The founder presses once to make its key for this network and founding time.
-    Key { network: &'a str, founded: u64 },
+    Confirm {
+        network: &'a str,
+        founded: u64,
+    },
+    Restart,
+    OpenDesk,
+    Key {
+        network: &'a str,
+        founded: u64,
+    },
     /// Sign this frame's body, checked as the consented network's by the founder's key.
     Sign(&'a [u8]),
     /// A frame the founder did not consent to; the sentence says why it is not signed.
@@ -33,20 +41,58 @@ pub enum Next<'a> {
     Done,
     /// The founding stopped; the sentence says why.
     Failed(&'a str),
+    Begin {
+        node: &'a [u8],
+    },
+    Stopped {
+        why: &'a str,
+        node: &'a [u8],
+    },
 }
 
 pub fn next<'a>(waiting: &'a Waiting, consent: Option<&Consent>) -> Next<'a> {
     match waiting {
         Waiting::Working => Next::Wait,
         Waiting::Input(input) => Next::Ask(input),
-        Waiting::Key { network, founded } => Next::Key {
+        Waiting::Key { network, founded } => Next::Confirm {
             network,
             founded: *founded,
         },
         Waiting::Sign { body } => signable(body, consent),
         Waiting::Done => Next::Done,
         Waiting::Failed(why) => Next::Failed(why),
+        Waiting::Details { level, node } => begin(*level, node),
+        Waiting::Stopped { why, node } => Next::Stopped { why, node },
     }
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Press<'a> {
+    #[default]
+    None,
+    Found(&'a str),
+    Retry,
+    OpenDesk,
+}
+
+impl<'a> Next<'a> {
+    pub fn press(self, press: Press<'_>) -> Self {
+        match (self, press) {
+            (Self::Confirm { network, founded }, Press::Found(name)) if name == network => {
+                Self::Key { network, founded }
+            }
+            (Self::Failed(_) | Self::Stopped { .. }, Press::Retry) => Self::Restart,
+            (Self::Stopped { .. }, Press::OpenDesk) => Self::OpenDesk,
+            (next, _) => next,
+        }
+    }
+}
+
+fn begin(level: u32, node: &[u8]) -> Next<'_> {
+    if level != abi::founding::LEVEL {
+        return Next::Refuse("Update the app or node: their founding levels differ.".into());
+    }
+    Next::Begin { node }
 }
 
 fn signable<'a>(shown: &'a [u8], consent: Option<&Consent>) -> Next<'a> {
@@ -105,6 +151,7 @@ pub fn over(consent: Option<&Consent>) -> Result<&Consent, &'static str> {
 
 pub fn sealing_for(waiting: &Waiting) -> Option<&[u8]> {
     match waiting {
+        Waiting::Details { node, .. } | Waiting::Stopped { node, .. } => Some(node),
         Waiting::Input(Input {
             kind: InputKind::ModelAccount { node },
             ..
@@ -118,6 +165,41 @@ mod tests {
     use super::*;
     use abi::founding::InputKind;
     use noded_client::wire::Tip;
+
+    #[test]
+    fn the_bundle_and_a_replacement_are_sealed_for_the_halo_not_the_validator() {
+        let recipient = vec![7; 32];
+        let waiting = Waiting::Details {
+            level: abi::founding::LEVEL,
+            node: recipient.clone(),
+        };
+        assert_eq!(next(&waiting, None), Next::Begin { node: &recipient });
+        assert_eq!(sealing_for(&waiting), Some(recipient.as_slice()));
+        let older = Waiting::Details {
+            level: abi::founding::LEVEL - 1,
+            node: recipient.clone(),
+        };
+        assert!(matches!(next(&older, None), Next::Refuse(_)));
+        let stopped = Waiting::Stopped {
+            why: "no account".into(),
+            node: recipient.clone(),
+        };
+        assert_eq!(
+            next(&stopped, None),
+            Next::Stopped {
+                why: "no account",
+                node: &recipient
+            }
+        );
+        assert_eq!(sealing_for(&stopped), Some(recipient.as_slice()));
+        assert_eq!(next(&stopped, None).press(Press::Retry), Next::Restart);
+        assert_eq!(next(&stopped, None).press(Press::OpenDesk), Next::OpenDesk);
+        let failed = Waiting::Failed("before genesis".into());
+        assert_eq!(
+            next(&failed, None).press(Press::OpenDesk),
+            Next::Failed("before genesis")
+        );
+    }
 
     fn consent() -> Consent {
         Consent {
@@ -165,11 +247,19 @@ mod tests {
             network: "pond".to_owned(),
             founded: 7,
         };
-        let pressed = Next::Key {
+        let pressed = Next::Confirm {
             network: "pond",
             founded: 7,
         };
         assert_eq!(next(&key, None), pressed);
+        assert_eq!(next(&key, None).press(Press::Found("lake")), pressed);
+        assert_eq!(
+            next(&key, None).press(Press::Found("pond")),
+            Next::Key {
+                network: "pond",
+                founded: 7
+            }
+        );
         assert_eq!(next(&Waiting::Done, None), Next::Done);
         let failed = Waiting::Failed("no".to_owned());
         assert_eq!(next(&failed, None), Next::Failed("no"));

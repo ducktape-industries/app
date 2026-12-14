@@ -12,10 +12,10 @@ use view_wire::methods::{ModelPlan, ModelTo};
 
 use noded_client::Client as RpcClient;
 
+pub mod preflight;
 #[cfg(test)]
 mod tests;
 
-const PROGRAM: &str = "model";
 const GRANT_HEADER: &str = "authorization";
 const GRANT_PREFIX: &str = "Bearer ";
 
@@ -302,7 +302,7 @@ fn now_ms() -> Result<u64, Failed> {
 }
 
 async fn tokens(
-    client: &RpcClient,
+    client: &noded_client::oauth::Provider,
     facts: &Login,
     fields: &[(String, String)],
 ) -> Result<Tokens, Failed> {
@@ -317,12 +317,7 @@ async fn tokens(
     serde_json::from_slice(&body).map_err(|error| Failed::Asked(error.to_string()))
 }
 
-pub async fn finish(
-    client: &RpcClient,
-    login: &str,
-    pasted: &str,
-    to: ModelTo,
-) -> Result<Made, Failed> {
+fn take(login: &str) -> Result<Pending, Failed> {
     let taken = {
         let mut held = waiting();
         let at = held.iter().position(|kept| kept.login == login);
@@ -331,7 +326,16 @@ pub async fn finish(
     let waiting = taken.ok_or_else(|| {
         Failed::Asked("this sign-in is over or another began since: sign in again".to_owned())
     })?;
-    complete(client, waiting.pending, pasted, to).await
+    Ok(waiting.pending)
+}
+
+pub async fn finish(
+    client: &RpcClient,
+    login: &str,
+    pasted: &str,
+    to: ModelTo,
+) -> Result<Made, Failed> {
+    complete(client, take(login)?, pasted, to).await
 }
 
 pub async fn complete(
@@ -340,6 +344,18 @@ pub async fn complete(
     pasted: &str,
     to: ModelTo,
 ) -> Result<Made, Failed> {
+    let http = noded_client::oauth::Provider::from(client);
+    let account = grant(&http, pending, pasted, to.provider, to.name).await?;
+    sealed(to.node, &account, model::Kind::Grant)
+}
+
+async fn grant(
+    client: &noded_client::oauth::Provider,
+    pending: Pending,
+    pasted: &str,
+    provider: String,
+    name: String,
+) -> Result<Account, Failed> {
     let facts = self::login(pending.plan);
     let (code, state) = pasted_parts(pasted);
     let another = state.as_ref().is_some_and(|state| *state != pending.state);
@@ -387,38 +403,42 @@ pub async fn complete(
         scopes: Vec::new(),
         form: facts.form,
     };
-    let account = Account {
-        name: to.name,
-        service: to.provider,
+    Ok(Account {
+        name,
+        service: provider,
         base: facts.base.to_owned(),
         auth: Auth::Grant(grant),
         headers,
-    };
-    sealed(to.node, account, model::Kind::Grant)
+    })
 }
 
 pub fn key(keyed: Keyed, to: ModelTo) -> Result<Made, Failed> {
+    let (account, kind) = keyed_account(keyed, to.provider, to.name);
+    sealed(to.node, &account, kind)
+}
+
+fn keyed_account(keyed: Keyed, provider: String, name: String) -> (Account, model::Kind) {
     let auth = keyed.wire.auth(keyed.key.trim());
     let kind = match auth {
         Auth::None => model::Kind::None,
         Auth::Key { .. } | Auth::Grant(_) => model::Kind::Key,
     };
     let account = Account {
-        name: to.name,
-        service: to.provider,
+        name,
+        service: provider,
         base: keyed.base.trim_end_matches('/').to_owned(),
         auth,
         headers: Vec::new(),
     };
-    sealed(to.node, account, kind)
+    (account, kind)
 }
 
 fn plain(account: &Account) -> Result<Vec<u8>, Failed> {
     let json = serde_json::to_vec(account).map_err(|error| Failed::Asked(error.to_string()))?;
-    Ok(abi::encode(&(PROGRAM.to_owned(), json)))
+    Ok(abi::encode(&(model::PROGRAM.to_owned(), json)))
 }
 
-fn sealed(node: Vec<u8>, account: Account, kind: model::Kind) -> Result<Made, Failed> {
+fn sealed(node: Vec<u8>, account: &Account, kind: model::Kind) -> Result<Made, Failed> {
     let key: [u8; delivery::KEY] = node
         .as_slice()
         .try_into()
@@ -430,11 +450,11 @@ fn sealed(node: Vec<u8>, account: Account, kind: model::Kind) -> Result<Made, Fa
         file_key: rand::random(),
         nonce: rand::random(),
     };
-    let sealed = delivery::seal(recipient, &seeds, &plain(&account)?)
+    let sealed = delivery::seal(recipient, &seeds, &plain(account)?)
         .map_err(|refused| Failed::Asked(refused.to_string()))?;
     Ok(Made {
         node,
-        base: account.base,
+        base: account.base.clone(),
         kind,
         sealed,
     })

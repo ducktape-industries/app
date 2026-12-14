@@ -128,6 +128,12 @@ pub enum AccountEvent {
     Approved,
 }
 
+#[derive(PartialEq)]
+enum Unanswered {
+    Guest,
+    Failed(String),
+}
+
 pub struct Account {
     state: AccountState,
     screen: Entity<Slice<Screen>>,
@@ -147,7 +153,7 @@ pub struct Account {
     key_move: Option<Task<()>>,
     key_moved_from: String,
     opened_keys: Option<crate::contract::NetworkKeys>,
-    unanswered: bool,
+    unanswered: Option<Unanswered>,
     guest: Option<Visit>,
     holds_key: bool,
 }
@@ -184,7 +190,7 @@ impl Account {
             key_move: None,
             key_moved_from: String::new(),
             opened_keys: None,
-            unanswered: false,
+            unanswered: None,
             guest: None,
             holds_key: false,
         }
@@ -305,7 +311,7 @@ impl Account {
         cx: &mut Context<Self>,
     ) -> bool {
         let _timed = timed();
-        let left = keyring.dir != self.keyring;
+        let left = keyring.dir != self.keyring || seat.chain() != self.seat.chain();
         if left {
             self.leave_network(cx);
         }
@@ -361,6 +367,9 @@ impl Account {
             },
             cx,
         );
+        if self.state.signer_key() != shown {
+            self.unanswered = None;
+        }
         match key {
             backend::KeySeat::Open(_) => self.opened(cx),
             backend::KeySeat::Password => self.show_presumed_desk(cx),
@@ -389,7 +398,7 @@ impl Account {
         self.call = None;
         self.link = None;
         self.passkey = None;
-        self.unanswered = false;
+        self.unanswered = None;
         self.phrase = None;
         self.client = backend::rpc_client("");
         self.seat.unseat(cx.entity_id().as_u64());
@@ -407,7 +416,9 @@ impl Account {
             },
             cx,
         );
-        self.show(self.entry_screen(), cx);
+        if self.screen(cx) != Screen::Founding {
+            self.show(self.entry_screen(), cx);
+        }
     }
 
     pub fn open_device_key(&mut self, cx: &mut Context<Self>) {
@@ -465,6 +476,9 @@ impl Account {
         self.edit(|state| state.busy = false, cx);
         if !self.keyring.is_empty() {
             backend::note_device_key(&self.keyring, self.state.signer_key());
+        }
+        if self.screen(cx) == Screen::Founding {
+            return self.resolve(cx);
         }
         let shows_connect = self.screen(cx) == Screen::Connect;
         match (self.state.presumed_signed_in, shows_connect) {
@@ -571,8 +585,15 @@ impl Account {
         self.seat_moved(cx);
     }
 
+    pub(super) fn lookup_error(&self) -> Option<&str> {
+        match &self.unanswered {
+            Some(Unanswered::Failed(why)) => Some(why),
+            _ => None,
+        }
+    }
+
     pub fn resolve_unanswered(&mut self, cx: &mut Context<Self>) {
-        if self.unanswered {
+        if self.unanswered.is_some() {
             self.resolve(cx);
         }
     }
@@ -593,26 +614,31 @@ impl Account {
             self.seat.clone(),
             self.state.signer_key().to_owned(),
         );
-        let work = async move {
-            match backend::identity::account_of_key(&client, &network, key).await {
-                Ok(account) => Some(account),
-                Err(error) => {
-                    tracing::debug!(target: "ducktape::app", %error, "account not resolved");
-                    None
-                }
+        let chain = network.chain().to_owned();
+        let work = async move { backend::identity::account_of_key(&client, &network, key).await };
+        spawn_on_runtime(cx, work, move |this, result, cx| {
+            let current = this.seat.chain() == chain
+                && node == this.node()
+                && signer == this.state.signer_key();
+            if !current {
+                return;
             }
-        };
-        spawn_on_runtime(cx, work, move |this, account, cx| {
-            this.unanswered = account.is_none();
-            if let Some(account) = account {
-                this.resolved(&node, &signer, account, cx);
+            match result {
+                Ok(account) => this.resolved(&node, &signer, account, cx),
+                Err(error) => {
+                    let why = Unanswered::Failed(error.to_string());
+                    if this.unanswered.as_ref() != Some(&why) {
+                        this.unanswered = Some(why);
+                        cx.notify();
+                    }
+                }
             }
         })
         .detach();
     }
 
     fn resolve_guest(&mut self, visit: Visit, cx: &mut Context<Self>) {
-        self.unanswered = true;
+        self.unanswered = Some(Unanswered::Guest);
         if self.node().is_empty() {
             return;
         }
@@ -622,17 +648,17 @@ impl Account {
             self.seat.clone(),
             self.state.signer_key().to_owned(),
         );
+        let chain = network.chain().to_owned();
         let work = async move {
             backend::identity::foreign(&client, &network, visit.link, visit.account)
                 .await
                 .map(|issued| issued.map(|number| (number, visit.label)))
         };
         spawn_on_runtime(cx, work, move |this, issued, cx| match issued {
-            Ok(Some(account)) => {
-                this.unanswered = false;
+            Ok(Some(account)) if this.seat.chain() == chain => {
                 this.resolved(&node, &signer, Some(account), cx);
             }
-            Ok(None) => {}
+            Ok(_) => {}
             Err(error) => {
                 tracing::debug!(target: "ducktape::app", %error, "guest account not resolved");
             }
@@ -656,6 +682,9 @@ impl Account {
         let _timed = timed();
         if node != self.node() || key != self.state.signer_key() {
             return;
+        }
+        if self.unanswered.take().is_some() {
+            cx.notify();
         }
         if self.guest.is_none() {
             let signed_in = account.is_some();

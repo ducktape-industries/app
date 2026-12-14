@@ -31,8 +31,8 @@ pub use account::{Account, AccountEvent, AccountState, AskableAgents, Secret, St
 pub use chain::Chain;
 pub use founding::{
     Adding, Attached, Choice, Course, Founded, Founding, FoundingState, HARNESS, Heard, Input,
-    InputKind, Login, NodeAt, Offered, PROVIDERS, Progress, Provider, Stage, Step, Waiting, Way,
-    courses, model_name, newest, provider_named, providers_matching,
+    InputKind, Login, LoginId, LoginRow, NodeAt, Offered, PROVIDERS, Progress, Provider, Stage,
+    Step, TeamModel, Waiting, Way, courses, model_name, newest, provider_named, providers_matching,
 };
 pub use halo::{Halo, HaloState, Hosted, Ruled, Run as HaloRun, Slot, Switch};
 pub use known::{Known, KnownState};
@@ -164,7 +164,7 @@ impl Net {
         };
         let founding = {
             let (screen, session, account) = (screen.clone(), session.clone(), account.clone());
-            cx.new(|cx| Founding::new(screen, session, account, cx))
+            cx.new(|cx| Founding::new(screen, session, account, common.reach.clone(), cx))
         };
         let teardown = {
             let (chain, account, session) = (chain.clone(), account.clone(), session.clone());

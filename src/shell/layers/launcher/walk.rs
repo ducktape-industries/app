@@ -1,9 +1,9 @@
 //! What the founding screens say and mark, every word drawn from the one list of steps the
 //! founding's stage holds: the path's tag, its rail, and the headline while the node works.
 
-use ducktape_host::session::{Progress, Stage, Step, Waiting};
+use ducktape_host::session::{FoundingState, Progress, Stage, Step, Waiting};
 
-pub(super) const PHASES: [&str; 2] = ["Node", "Network"];
+pub(super) const PHASES: [&str; 5] = ["Where", "Details", "Node", "Building", "Opening"];
 
 pub(super) struct Walk<'a> {
     pub(super) at: usize,
@@ -11,19 +11,50 @@ pub(super) struct Walk<'a> {
     pub(super) network: Option<&'a str>,
 }
 
-pub(super) fn walk(stage: &Stage) -> Option<Walk<'_>> {
+pub(super) fn asks_details(state: &FoundingState) -> bool {
+    let Stage::Attached(attached) = &state.stage else {
+        return false;
+    };
+    let asked = matches!(state.stage.waiting(), Some(Waiting::Details { .. }));
+    let available = attached.stopped.is_none() && attached.refused.is_none();
+    let choosing = !state.busy || state.adding.is_some();
+    asked && available && choosing
+}
+
+pub(super) fn shown(state: &FoundingState) -> Option<Walk<'_>> {
+    if asks_details(state) {
+        return Some(Walk {
+            at: 1,
+            steps: &[],
+            network: None,
+        });
+    }
+    let mut current = walk(&state.stage)?;
+    let named = current.at >= 2 && !state.network.is_empty();
+    if named {
+        current.network = Some(&state.network);
+    }
+    Some(current)
+}
+
+fn walk(stage: &Stage) -> Option<Walk<'_>> {
     let (at, steps, network): (usize, &[Step], Option<&str>) = match stage {
         Stage::Closed => return None,
         Stage::Where | Stage::Address => (0, &[], None),
-        Stage::Installing(steps) => (0, steps, None),
+        Stage::Details => (1, &[], None),
+        Stage::Installing(steps) => (2, steps, None),
         Stage::Attached(attached) => {
             let steps = attached
                 .heard
                 .as_ref()
-                .map_or(&[][..], |heard| &heard.steps);
-            (1, steps, attached.network.as_deref())
+                .map_or(&[][..], |heard| &heard.progress);
+            let at = match stage.waiting() {
+                None | Some(Waiting::Details { .. }) => 2,
+                _ => 3,
+            };
+            (at, steps, attached.network.as_deref())
         }
-        Stage::Opening(opening) => (1, &opening.steps, Some(opening.network.as_str())),
+        Stage::Opening(opening) => (4, &[], Some(opening.network.as_str())),
     };
     Some(Walk { at, steps, network })
 }
@@ -95,7 +126,7 @@ mod tests {
             heard: Some(Heard {
                 founding: 1,
                 seen: 1,
-                steps: steps(marks),
+                progress: steps(marks),
                 waiting,
             }),
             chosen: Vec::new(),
@@ -110,6 +141,7 @@ mod tests {
         vec![
             Stage::Where,
             Stage::Address,
+            Stage::Details,
             Stage::Installing(steps(&[Not, Not, Not])),
             Stage::Installing(steps(&[Done, Running, Not])),
             Stage::Installing(steps(&[Done, Failed, Not])),
@@ -127,6 +159,7 @@ mod tests {
                 endpoint: "http://127.0.0.1:8844".into(),
                 steps: steps(&[Done, Done, Done]),
                 stopped: None,
+                missing: false,
             }),
         ]
     }
@@ -136,7 +169,7 @@ mod tests {
             Stage::Installing(steps) => Some(installing(steps).to_owned()),
             Stage::Attached(attached) => {
                 let heard = attached.heard.as_ref()?;
-                Some(working(&heard.steps, &heard.waiting).0)
+                Some(working(&heard.progress, &heard.waiting).0)
             }
             _ => None,
         }
@@ -162,26 +195,43 @@ mod tests {
     }
 
     #[test]
+    fn a_resumed_question_is_details_until_the_answers_are_sent() {
+        let waiting = Waiting::Details {
+            level: abi::founding::LEVEL,
+            node: vec![3; 32],
+        };
+        let mut state = super::FoundingState {
+            stage: attached(&[], waiting),
+            ..Default::default()
+        };
+        assert_eq!(super::shown(&state).unwrap().tag(), "Details");
+        state.busy = true;
+        assert_eq!(super::shown(&state).unwrap().tag(), "Node");
+    }
+
+    #[test]
     fn the_tag_and_the_rail_read_the_steps_the_stage_holds() {
         assert!(walk(&Stage::Closed).is_none());
         for stage in states() {
             let walked = walk(&stage).unwrap();
             let held: &[Step] = match &stage {
                 Stage::Installing(steps) => steps,
-                Stage::Attached(attached) => &attached.heard.as_ref().unwrap().steps,
-                Stage::Opening(opening) => &opening.steps,
+                Stage::Attached(attached) => &attached.heard.as_ref().unwrap().progress,
                 _ => &[],
             };
             assert_eq!(walked.steps, held);
             let phase = match &stage {
-                Stage::Attached(_) | Stage::Opening(_) => "Network",
+                Stage::Attached(_) => "Building",
+                Stage::Opening(_) => "Opening",
+                Stage::Where | Stage::Address => "Where",
+                Stage::Details => "Details",
                 _ => "Node",
             };
             assert_eq!(PHASES[walked.at], phase);
             assert!(walked.tag().starts_with(phase));
         }
         let moving = attached(&[Progress::Done, Progress::Running], Waiting::Working);
-        assert_eq!(walk(&moving).unwrap().tag(), "Network · 1 of 2 done");
+        assert_eq!(walk(&moving).unwrap().tag(), "Building · 1 of 2 done");
     }
 
     #[test]
@@ -196,7 +246,7 @@ mod tests {
             unreachable!()
         };
         let heard = attached.heard.as_ref().unwrap();
-        let lead = working(&heard.steps, &heard.waiting).1;
+        let lead = working(&heard.progress, &heard.waiting).1;
         assert_eq!(lead.as_deref(), Some("What step 1 does"));
     }
 }

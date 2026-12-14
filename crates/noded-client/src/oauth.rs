@@ -1,12 +1,42 @@
-//! An OAuth2 token endpoint asked once over the connection's `http`: the fields posted as a form
-//! or as JSON, answered with its status and body.
+//! A provider connection for signing in and reading the account's models and usage, with or without a node.
 
 use crate::relay::{FORM, url_encode};
 
 const JSON: &str = "application/json";
 
+pub struct Provider(crate::net::Net);
+
+impl Default for Provider {
+    fn default() -> Self {
+        Self(crate::net::Net::new(None))
+    }
+}
+
+impl From<&crate::Client> for Provider {
+    fn from(client: &crate::Client) -> Self {
+        Self(client.http().clone())
+    }
+}
+
+impl Provider {
+    pub async fn read(
+        &self,
+        url: &str,
+        headers: &[(String, String)],
+    ) -> Result<(u16, Vec<u8>), String> {
+        let answer = self
+            .0
+            .get_with(url, headers)
+            .await
+            .map_err(|error| error.to_string())?;
+        let status = answer.status();
+        let bytes = answer.bytes().await.map_err(|error| error.to_string())?;
+        Ok((status, bytes.to_vec()))
+    }
+}
+
 pub async fn exchange(
-    client: &crate::Client,
+    client: &Provider,
     url: &str,
     form: bool,
     fields: &[(String, String)],
@@ -28,7 +58,7 @@ pub async fn exchange(
         }
     };
     let answer = client
-        .http()
+        .0
         .post_text(url, kind, body)
         .await
         .map_err(|error| format!("{url} could not be reached: {error}"))?;

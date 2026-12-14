@@ -350,6 +350,23 @@ impl Windows {
             cx.subscribe(&net.session, move |this, _, event: &Identified, cx| {
                 this.identified(id, event, cx)
             }),
+            cx.subscribe(
+                &net.founding,
+                move |this, founding, event: &Identified, cx| {
+                    if this.home.session.entity_id() != id {
+                        return;
+                    }
+                    let chain = crate::runtime::chain_of(&event.status);
+                    let net = this.reach(
+                        chain,
+                        event.origin.clone(),
+                        event.source.clone(),
+                        Some(event.status.clone()),
+                        cx,
+                    );
+                    founding.update(cx, |source, cx| source.open_on(&net.founding, cx));
+                },
+            ),
             cx.observe(&net.session, move |this, session, cx| {
                 this.candidate_moved(id, &session, cx);
                 this.reopen_moved(id, cx);
@@ -3341,7 +3358,7 @@ impl Windows {
         source: StatusSource,
         answered: Option<crate::backend::NodeStatus>,
         cx: &mut Context<Self>,
-    ) {
+    ) -> Net {
         let Some(net) = self.net_of_chain(&chain, cx) else {
             return self.reach_new(chain, node, source, answered, cx);
         };
@@ -3360,6 +3377,7 @@ impl Windows {
             Self::connect_at(&net, node, source, answered, cx);
         }
         self.drop_unshown(cx);
+        net
     }
 
     fn reach_new(
@@ -3369,7 +3387,7 @@ impl Windows {
         source: StatusSource,
         answered: Option<crate::backend::NodeStatus>,
         cx: &mut Context<Self>,
-    ) {
+    ) -> Net {
         let unbound = self.home.network.chain().is_none() & !self.shows(&self.home);
         let net = match unbound {
             true => self.home.clone(),
@@ -3387,6 +3405,7 @@ impl Windows {
         };
         self.drop_unshown(cx);
         Self::connect_at(&net, node, source, answered, cx);
+        net
     }
 
     fn connect_at(

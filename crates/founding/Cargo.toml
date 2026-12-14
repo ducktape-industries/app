@@ -8,11 +8,13 @@ description = "The app's side of founding a ducktape network: the setup channel,
 [dependencies]
 abi.workspace = true
 base64.workspace = true
+chrono = { version = "0.4", default-features = false, features = ["std"] }
 delivery.workspace = true
 futures.workspace = true
 halo-contract.workspace = true
 identity.workspace = true
 model.workspace = true
+model-wire.workspace = true
 node-seal.workspace = true
 noded-client = { path = "../noded-client" }
 rand.workspace = true

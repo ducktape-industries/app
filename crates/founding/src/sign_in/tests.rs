@@ -141,7 +141,7 @@ fn the_sealed_value_names_the_model_program() {
     assert_eq!(program, "model");
     let read: serde_json::Value = serde_json::from_slice(&json).unwrap();
     assert_eq!(read["auth"], serde_json::json!("none"));
-    let short = sealed(vec![1; 31], account, model::Kind::None);
+    let short = sealed(vec![1; 31], &account, model::Kind::None);
     assert!(matches!(short, Err(Failed::Asked(_))));
 }
 

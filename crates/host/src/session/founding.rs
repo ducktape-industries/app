@@ -5,25 +5,29 @@
 use std::future::Future;
 use std::sync::Arc;
 
-use super::{Account, Link, Screen, Session, SessionState, Slice, on_runtime, spawn_on_runtime};
+use super::{
+    Account, Identified, Link, Screen, Session, SessionState, Slice, on_runtime, spawn_on_runtime,
+};
 use crate::backend::founding::{Seat, founder_key, held_founder_key};
 use crate::backend::rpc_client;
 use crate::contract::{Fetched, Started};
+use abi::founding::Reply;
 pub use abi::founding::{Choice, Input, InputKind};
-use abi::founding::{ModelAccount as SealedAccount, Reply};
+use ducktape_founding::opening::{Arrival, Lookup, Opening};
+use ducktape_founding::sign_in::preflight::{self, Outcome, Preparation};
+pub use ducktape_founding::sign_in::preflight::{LoginId, LoginRow, TeamModel};
 use ducktape_founding::sign_in::{self, Keyed};
 use ducktape_founding::{self as founding, Consent, ModelAccount, Next, Said};
 pub use ducktape_founding::{PROVIDERS, Provider, Way, provider_named};
-use gpui_kit::{Context, Entity, Subscription, Task};
+use gpui_kit::{Context, Entity, EventEmitter, Subscription, Task};
 use node_seal::SetupCode;
 use noded_client::Signer;
 pub use noded_client::wire::Waiting;
-use noded_client::wire::{Setup, Watching};
+use noded_client::wire::Watching;
 use serde::{Deserialize, Serialize};
-use view_wire::methods::{ModelPlan, ModelTo};
+use view_wire::methods::ModelPlan;
 
 pub const HARNESS: &str = "harness";
-const MODEL: &str = "model";
 const RECORD: &str = "ducktape founding";
 const INSTALL: [(&str, &str); 3] = [
     ("A folder for the node", "One of its own, for this network"),
@@ -39,50 +43,14 @@ const INSTALL: [(&str, &str); 3] = [
 const DOWNLOAD_STEP: usize = 1;
 const RUN_STEP: usize = 2;
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Course {
-    Back,
-    TryAgain,
-    StartOver,
-    Remove,
-}
+pub use abi::founding::{Progress, Step};
+pub use ducktape_founding::flow::{Attached, Course, Founded, Stage};
+pub use noded_client::wire::Setup as Heard;
 
 pub fn courses(state: &FoundingState) -> Vec<Course> {
-    let remove = state.node.is_some() && !state.busy;
-    let courses = match &state.stage {
-        Stage::Closed => Vec::new(),
-        Stage::Where | Stage::Address => vec![Some(Course::Back)],
-        Stage::Installing(steps) => {
-            let installing = steps
-                .get(RUN_STEP)
-                .is_some_and(|step| step.progress == Progress::Running);
-            let failed = steps.iter().any(|step| step.progress == Progress::Failed);
-            match state.busy && installing {
-                true => Vec::new(),
-                false => vec![
-                    (failed && !state.busy).then_some(Course::TryAgain),
-                    Some(Course::Back),
-                    remove.then_some(Course::Remove),
-                ],
-            }
-        }
-        Stage::Attached(attached) => {
-            let waiting = attached.heard.as_ref().map(|heard| &heard.waiting);
-            let failed = matches!(waiting, Some(Waiting::Failed(_)));
-            vec![
-                failed.then_some(Course::StartOver),
-                attached.stopped.is_some().then_some(Course::TryAgain),
-                Some(Course::Back),
-                Some(Course::Remove),
-            ]
-        }
-        Stage::Opening(opening) => vec![
-            opening.stopped.is_some().then_some(Course::TryAgain),
-            Some(Course::Back),
-            Some(Course::Remove),
-        ],
-    };
-    courses.into_iter().flatten().collect()
+    state
+        .stage
+        .courses(state.node.is_some(), !state.error.is_empty())
 }
 
 /// What the founding and models screens draw.
@@ -96,55 +64,10 @@ pub struct FoundingState {
     pub adding: Option<Adding>,
     pub login: Option<Login>,
     pub models: Vec<Offered>,
+    pub logins: Vec<LoginRow>,
+    pub network: String,
     pub asking: bool,
     pub node: Option<std::path::PathBuf>,
-}
-
-/// Where a founding from this app stands; the one place the founding screens are drawn from.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub enum Stage {
-    /// No founding is shown.
-    #[default]
-    Closed,
-    /// Where the new network's node runs, to choose.
-    Where,
-    /// The node being installed on this computer, step by step.
-    Installing(Vec<Step>),
-    /// Another computer's node, reached by the address and code it printed.
-    Address,
-    /// The founding the node runs, as it shows it.
-    Attached(Attached),
-    /// The founded network being opened with the founder's account.
-    Opening(Founded),
-}
-
-/// The founding a node runs, as the app last heard it.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Attached {
-    pub endpoint: String,
-    pub network: Option<String>,
-    pub heard: Option<Heard>,
-    pub chosen: Vec<String>,
-    pub stopped: Option<String>,
-    pub refused: Option<String>,
-}
-
-/// The founding's state as the app draws it: its steps and what it waits on.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Heard {
-    pub founding: u64,
-    pub seen: u64,
-    pub steps: Vec<Step>,
-    pub waiting: Waiting,
-}
-
-/// The founded network being opened: its name, the node, and why it is not open yet.
-#[derive(Clone, Debug, PartialEq)]
-pub struct Founded {
-    pub network: String,
-    pub endpoint: String,
-    pub steps: Vec<Step>,
-    pub stopped: Option<String>,
 }
 
 /// Where a new network's node runs.
@@ -201,27 +124,6 @@ fn matching<'a>(providers: &'a [Provider], typed: &str) -> Vec<&'a Provider> {
     providers.iter().filter(holds).collect()
 }
 
-/// One step as a progress list shows it.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Step {
-    pub title: String,
-    pub caption: String,
-    pub progress: Progress,
-}
-
-/// Where a step stands.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Progress {
-    /// Not started.
-    Waiting,
-    /// Under way.
-    Running,
-    /// Done.
-    Done,
-    /// Stopped; the error says why.
-    Failed,
-}
-
 /// What this device keeps of a founding until it is done, so a founding left is taken up again.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 struct Record {
@@ -255,6 +157,11 @@ pub struct Founding {
     record: Option<Record>,
     code: Option<SetupCode>,
     founder: Option<Founder>,
+    opening: Option<Opening>,
+    preparation: Preparation,
+    remote: Option<(String, String)>,
+    reach: super::Reach,
+    write_record: fn(Option<Record>) -> rt::Fut<'static, Result<(), String>>,
     keeping: Option<Task<()>>,
     watching: Option<Task<()>>,
     call: Option<Task<()>>,
@@ -266,19 +173,18 @@ pub struct Founding {
     _session: Subscription,
 }
 
+impl EventEmitter<Identified> for Founding {}
+
 impl Founding {
     pub fn new(
         screen: Entity<Slice<Screen>>,
         session: Entity<Session>,
         account: Entity<Account>,
+        reach: super::Reach,
         cx: &mut Context<Self>,
     ) -> Self {
-        let observing = cx.observe(&account, |this, account, cx| {
-            this.account_moved(&account, cx)
-        });
-        let hearing = cx.observe(&session, |this, session, cx| {
-            this.session_moved(&session, cx)
-        });
+        let observing = cx.observe(&account, |this, _, cx| this.arrival(cx));
+        let hearing = cx.observe(&session, |this, _, cx| this.arrival(cx));
         Self {
             state: FoundingState::default(),
             screen,
@@ -287,6 +193,11 @@ impl Founding {
             record: None,
             code: None,
             founder: None,
+            opening: None,
+            preparation: Preparation::Empty,
+            remote: None,
+            reach,
+            write_record: |record| Box::pin(keep(record)),
             keeping: None,
             watching: None,
             call: None,
@@ -375,11 +286,16 @@ impl Founding {
     }
 
     pub fn take(&mut self, course: Course, cx: &mut Context<Self>) {
+        if !courses(&self.state).contains(&course) {
+            return;
+        }
         match course {
             Course::Back => self.back(cx),
             Course::TryAgain => self.try_again(cx),
-            Course::StartOver => self.restart(cx),
-            Course::Remove => self.remove_node(cx),
+            Course::RetryStep | Course::StartOver => self.restart(cx),
+            Course::Remove | Course::Forget => self.remove_node(course, cx),
+            Course::AddModel => self.add_account(cx),
+            Course::OpenDesk => self.open_desk(cx),
         }
     }
 
@@ -391,8 +307,21 @@ impl Founding {
         self.watching = None;
         self.call = None;
         self.fetching = None;
+        self.catching = None;
+        self.finding = None;
+        self.edit(
+            |state| {
+                state.login = None;
+                state.adding = None;
+            },
+            cx,
+        );
         match &self.state.stage {
-            Stage::Installing(_) | Stage::Address => self.begin_again(cx),
+            Stage::Installing(_) => {
+                self.preparation.edit();
+                self.stage(Stage::Details, cx);
+            }
+            Stage::Details | Stage::Address => self.begin_again(cx),
             Stage::Closed | Stage::Where | Stage::Attached(_) | Stage::Opening(_) => self.leave(cx),
         }
     }
@@ -402,27 +331,28 @@ impl Founding {
             Stage::Installing(_) => self.install(cx),
             Stage::Attached(_) => self.watch_again(cx),
             Stage::Opening(_) => self.open_again(cx),
-            Stage::Closed | Stage::Where | Stage::Address => {}
+            Stage::Closed | Stage::Where | Stage::Details | Stage::Address => {}
         }
     }
 
-    fn remove_node(&mut self, cx: &mut Context<Self>) {
-        if !courses(&self.state).contains(&Course::Remove) {
-            return;
-        }
+    fn remove_node(&mut self, course: Course, cx: &mut Context<Self>) {
         self.keeping = None;
         self.watching = None;
         self.fetching = None;
-        self.code = None;
-        self.founder = None;
+        self.catching = None;
+        self.finding = None;
         let workspace = self.state.node.clone();
         let chain = self.record.as_ref().and_then(chain_of);
         self.begin(cx);
+        let write = self.write_record;
         let removing = async move {
-            if let Some(computer) = crate::contract::os().computer() {
+            if course == Course::Remove {
+                let computer = crate::contract::os()
+                    .computer()
+                    .ok_or("This app cannot remove a local node.")?;
                 removed_here(computer, workspace, chain).await?;
             }
-            keep(None).await
+            write(None).await
         };
         self.call = Some(spawn_on_runtime(cx, removing, Self::removed));
     }
@@ -433,6 +363,12 @@ impl Founding {
             return self.fail(error, cx);
         }
         self.record = None;
+        self.preparation = Preparation::Empty;
+        self.code = None;
+        self.founder = None;
+        self.remote = None;
+        self.opening = None;
+        self.edit(|state| *state = FoundingState::default(), cx);
         self.begin_again(cx);
     }
 
@@ -451,7 +387,6 @@ impl Founding {
     }
 
     fn begin_again(&mut self, cx: &mut Context<Self>) {
-        self.edit(|state| state.node = None, cx);
         match crate::contract::os().local_node() {
             Some(_) => self.stage(Stage::Where, cx),
             None => self.leave(cx),
@@ -459,7 +394,13 @@ impl Founding {
     }
 
     fn leave(&mut self, cx: &mut Context<Self>) {
-        self.stage(Stage::Closed, cx);
+        self.catching = None;
+        self.preparation = Preparation::Empty;
+        self.remote = None;
+        self.founder = None;
+        self.opening = None;
+        self.code = None;
+        self.edit(|state| *state = FoundingState::default(), cx);
         self.show(Screen::Connect, cx);
     }
 
@@ -469,8 +410,58 @@ impl Founding {
 
     pub fn place(&mut self, cx: &mut Context<Self>) {
         match self.state.place {
-            NodeAt::Here => self.install(cx),
+            NodeAt::Here => {
+                self.remote = None;
+                self.stage(Stage::Details, cx);
+            }
             NodeAt::Elsewhere => self.stage(Stage::Address, cx),
+        }
+    }
+
+    pub fn elsewhere(&mut self, endpoint: String, code: String, cx: &mut Context<Self>) {
+        let Some(origin) = noded_client::endpoint::endpoint_origin(&endpoint) else {
+            return self.fail(noded_client::endpoint::ENDPOINT_REFUSAL, cx);
+        };
+        if let Err(error) = founding::code(&code) {
+            return self.fail(error, cx);
+        }
+        self.remote = Some((origin, code));
+        self.stage(Stage::Details, cx);
+    }
+
+    pub fn confirm(
+        &mut self,
+        network: String,
+        name: String,
+        model: TeamModel,
+        cx: &mut Context<Self>,
+    ) {
+        if self.state.busy {
+            return;
+        }
+        let attached = self
+            .waiting()
+            .is_some_and(|waiting| matches!(waiting, Waiting::Details { .. }));
+        let accepts = attached || matches!(self.state.stage, Stage::Details);
+        if !accepts {
+            return;
+        }
+        if let Err(error) = self.preparation.confirm(&network, &name, model) {
+            return self.fail(error, cx);
+        }
+        self.edit(
+            |state| {
+                state.network = network.trim().into();
+            },
+            cx,
+        );
+        if attached {
+            self.act(cx);
+            return;
+        }
+        match self.remote.take() {
+            Some((endpoint, code)) => self.attach(endpoint, code, cx),
+            None => self.install(cx),
         }
     }
 
@@ -483,6 +474,9 @@ impl Founding {
         }
         self.stage(Stage::Installing(install_steps(0)), cx);
         self.begin(cx);
+        if let Some(workspace) = self.state.node.clone() {
+            return self.chose(Ok(workspace), cx);
+        }
         self.call = Some(spawn_on_runtime(
             cx,
             local.workspace(),
@@ -579,10 +573,20 @@ impl Founding {
             return self.fail(founded, cx);
         };
         self.installed_to(INSTALL.len(), cx);
-        self.attach(installed.address, code, cx);
+        self.attach_at(installed.address, code, self.state.node.clone(), cx);
     }
 
     pub fn attach(&mut self, endpoint: String, code: String, cx: &mut Context<Self>) {
+        self.attach_at(endpoint, code, None, cx);
+    }
+
+    fn attach_at(
+        &mut self,
+        endpoint: String,
+        code: String,
+        workspace: Option<std::path::PathBuf>,
+        cx: &mut Context<Self>,
+    ) {
         self.show(Screen::Founding, cx);
         let Some(origin) = noded_client::endpoint::endpoint_origin(&endpoint) else {
             return self.fail(noded_client::endpoint::ENDPOINT_REFUSAL, cx);
@@ -602,7 +606,7 @@ impl Founding {
             endpoint: origin,
             code,
             consent,
-            workspace: self.state.node.clone(),
+            workspace,
             keyring,
         };
         self.resume(record, cx);
@@ -615,11 +619,12 @@ impl Founding {
         };
         self.code = Some(code);
         self.founder = None;
-        let node = record.workspace.clone();
-        self.edit(|state| state.node = node.clone(), cx);
-        let unplaced = node.is_none() && on_this_computer(&record.endpoint);
-        if unplaced {
-            let finding = held_workspace(chain_of(&record));
+        self.finding = None;
+        self.edit(|state| state.node = record.workspace.clone(), cx);
+        let kept_already = self.record.as_ref() == Some(&record);
+        let lookup = kept_already.then(|| record.chain_to_locate()).flatten();
+        if let (Some(chain), Some(computer)) = (lookup, crate::contract::os().computer()) {
+            let finding = computer.workspace(&chain);
             self.finding = Some(spawn_on_runtime(cx, finding, Self::found_workspace));
         }
         let attached = Attached {
@@ -631,7 +636,6 @@ impl Founding {
             refused: None,
         };
         self.stage(Stage::Attached(attached), cx);
-        let kept_already = self.record.as_ref() == Some(&record);
         match kept_already {
             true => self.go_on(record, false, cx),
             false => self.keep(record, false, cx),
@@ -639,7 +643,7 @@ impl Founding {
     }
 
     fn keep(&mut self, record: Record, tell: bool, cx: &mut Context<Self>) {
-        let keeping = keep(Some(record.clone()));
+        let keeping = (self.write_record)(Some(record.clone()));
         self.keeping = Some(spawn_on_runtime(cx, keeping, move |this, kept, cx| {
             this.saved(record, tell, kept, cx)
         }));
@@ -683,8 +687,9 @@ impl Founding {
         if self.record.take().is_none() {
             return;
         }
+        let forgetting = (self.write_record)(None);
         cx.spawn(async move |this, cx| {
-            let forgotten = on_runtime(keep(None)).await;
+            let forgotten = on_runtime(forgetting).await;
             if let Err(error) = forgotten {
                 let _ = this.update(cx, |this, cx| this.fail(error, cx));
             }
@@ -701,12 +706,7 @@ impl Founding {
         self.watching = Some(spawn_on_runtime(cx, asked, |this, heard, cx| {
             this.watching = None;
             match heard {
-                Ok(heard) => {
-                    let next = this.heard(heard, cx);
-                    if let Some(next) = next {
-                        this.watch(next, cx);
-                    }
-                }
+                Ok(heard) => this.heard(heard, cx),
                 Err(error) => this.stop(error, cx),
             }
         }));
@@ -738,96 +738,66 @@ impl Founding {
         let Stage::Attached(attached) = &self.state.stage else {
             return;
         };
-        let watching = attached
-            .heard
+        let unsaved = self
+            .record
             .as_ref()
-            .map_or(first_watch(), |heard| Watching {
-                founding: heard.founding,
-                seen: heard.seen,
-            });
-        self.edit(
-            |state| {
-                if let Stage::Attached(attached) = &mut state.stage {
-                    attached.stopped = None;
-                }
-            },
-            cx,
-        );
-        self.watch(watching, cx);
-    }
-
-    fn heard(&mut self, heard: founding::Heard, cx: &mut Context<Self>) -> Option<Watching> {
-        let setup = match heard {
-            founding::Heard::State(setup) => setup,
-            founding::Heard::Over => {
-                self.done(cx);
-                return None;
-            }
-        };
-        let watching = Watching {
-            founding: setup.founding,
-            seen: setup.seen,
-        };
-        let newer = self.newer(&setup);
-        if !newer {
-            return Some(watching);
+            .is_none_or(|record| record.endpoint != attached.endpoint);
+        if unsaved {
+            let Some(code) = self.code.clone() else {
+                return;
+            };
+            return self.attach_at(
+                attached.endpoint.clone(),
+                code.to_string(),
+                self.state.node.clone(),
+                cx,
+            );
         }
-        self.show_setup(setup, cx);
-        let done = self.act(cx);
-        (!done).then_some(watching)
-    }
-
-    fn newer(&self, setup: &Setup) -> bool {
-        let Stage::Attached(attached) = &self.state.stage else {
-            return false;
-        };
-        let last = attached.heard.as_ref().map(|heard| Watching {
-            founding: heard.founding,
-            seen: heard.seen,
-        });
-        founding::moved(last, setup)
-    }
-
-    fn show_setup(&mut self, setup: Setup, cx: &mut Context<Self>) {
-        let chosen = match &setup.waiting {
-            Waiting::Input(input) => match &input.kind {
-                InputKind::Choose { choices, .. } => choices
-                    .iter()
-                    .filter(|choice| choice.chosen)
-                    .map(|choice| choice.id.clone())
-                    .collect(),
-                InputKind::Text { .. } | InputKind::ModelAccount { .. } => Vec::new(),
-            },
-            _ => Vec::new(),
-        };
-        let heard = Heard {
-            founding: setup.founding,
-            seen: setup.seen,
-            steps: setup.progress.iter().map(step_of).collect(),
-            waiting: setup.waiting,
-        };
         self.edit(
             |state| {
+                state.error.clear();
+                state.busy = false;
                 if let Stage::Attached(attached) = &mut state.stage {
-                    attached.heard = Some(heard);
-                    attached.chosen = chosen;
                     attached.stopped = None;
+                    attached.heard = None;
                     attached.refused = None;
                 }
-                state.busy = false;
             },
             cx,
         );
+        self.watch(first_watch(), cx);
+    }
+
+    fn heard(&mut self, heard: founding::Heard, cx: &mut Context<Self>) {
+        let Stage::Attached(attached) = &mut self.state.stage else {
+            return;
+        };
+        let founding::Heard::State(setup) = heard else {
+            return self.done(cx);
+        };
+        if !attached.accept(setup) {
+            return self.follow(cx);
+        }
+        self.state.error.clear();
+        cx.notify();
+        self.act(cx);
+    }
+
+    fn follow(&mut self, cx: &mut Context<Self>) {
+        let Stage::Attached(attached) = &self.state.stage else {
+            return;
+        };
+        if let Some(watching) = attached.watching() {
+            self.watch(watching, cx);
+        }
+    }
+
+    fn waiting(&self) -> Option<&Waiting> {
+        self.state.stage.waiting()
     }
 
     fn waits_on_founder(&self) -> bool {
-        let Stage::Attached(attached) = &self.state.stage else {
-            return false;
-        };
-        attached
-            .heard
-            .as_ref()
-            .is_some_and(|heard| matches!(heard.waiting, Waiting::Sign { .. } | Waiting::Done))
+        matches!(self.waiting(), Some(Waiting::Sign { .. } | Waiting::Done))
     }
 
     fn take_up(&mut self, after: Keying, cx: &mut Context<Self>) -> bool {
@@ -842,32 +812,43 @@ impl Founding {
         true
     }
 
-    fn act(&mut self, cx: &mut Context<Self>) -> bool {
-        if self.founder.is_none() && self.waits_on_founder() && self.take_up(Keying::ForAct, cx) {
-            return false;
+    fn act(&mut self, cx: &mut Context<Self>) {
+        let needs_key = self.founder.is_none() && self.waits_on_founder();
+        let taking_up = needs_key && self.take_up(Keying::ForAct, cx);
+        if taking_up {
+            return;
         }
         let Stage::Attached(attached) = &self.state.stage else {
-            return true;
+            return;
         };
         let Some(heard) = &attached.heard else {
-            return false;
+            return;
         };
         let consent = self.founder.as_ref().map(|founder| &founder.consent);
-        match founding::next(&heard.waiting, consent) {
-            Next::Sign(shown) => {
-                let shown = shown.to_vec();
-                self.sign(shown, cx);
-                false
+        match founding::next(&heard.waiting, consent).press(self.preparation.press()) {
+            Next::Begin { node } => match self.preparation.begin(node) {
+                Ok(Some(said)) => self.tell(said, cx),
+                Ok(None) => self.follow(cx),
+                Err(why) => self.fail(why, cx),
+            },
+            Next::Key { .. } => {
+                self.preparation = Preparation::Empty;
+                self.edit(|state| state.logins.clear(), cx);
+                self.found(cx);
             }
+            Next::Restart => self.tell(Said::Restart, cx),
+            Next::OpenDesk => self.tell(Said::OpenDesk, cx),
+            Next::Sign(shown) => self.sign(shown.to_vec(), cx),
             Next::Refuse(why) => {
                 self.refuse(why, cx);
-                false
+                self.follow(cx);
             }
-            Next::Done => {
-                self.done(cx);
-                true
-            }
-            Next::Wait | Next::Ask(_) | Next::Key { .. } | Next::Failed(_) => false,
+            Next::Done => self.done(cx),
+            Next::Wait
+            | Next::Ask(_)
+            | Next::Confirm { .. }
+            | Next::Failed(_)
+            | Next::Stopped { .. } => self.follow(cx),
         }
     }
 
@@ -879,9 +860,12 @@ impl Founding {
         let saying = async move { founding::signed(signer.as_ref(), &shown).await };
         self.call = Some(cx.spawn(async move |this, cx| {
             let said = on_runtime(saying).await;
-            let _ = this.update(cx, |this, cx| match said {
-                Ok(said) => this.tell(said, cx),
-                Err(error) => this.stop(error, cx),
+            let _ = this.update(cx, |this, cx| {
+                this.call = None;
+                match said {
+                    Ok(said) => this.tell(said, cx),
+                    Err(error) => this.stop(error, cx),
+                }
             });
         }));
     }
@@ -892,16 +876,18 @@ impl Founding {
         };
         let client = rpc_client(&attached.endpoint);
         self.begin(cx);
+        self.watching = None;
         let telling = async move { founding::tell(&client, &code, said).await };
-        self.call = Some(spawn_on_runtime(cx, telling, |this, heard, cx| {
-            this.call = None;
-            match heard {
-                Ok(heard) => {
-                    this.heard(heard, cx);
-                }
-                Err(error) => this.fail(error, cx),
-            }
-        }));
+        self.call = Some(spawn_on_runtime(cx, telling, Self::told));
+    }
+
+    fn told(&mut self, answer: Result<founding::Heard, String>, cx: &mut Context<Self>) {
+        self.call = None;
+        self.edit(|state| state.busy = false, cx);
+        match answer {
+            Ok(heard) => self.heard(heard, cx),
+            Err(error) => self.fail(error, cx),
+        }
     }
 
     pub fn answer_text(&mut self, text: String, cx: &mut Context<Self>) {
@@ -956,6 +942,8 @@ impl Founding {
         let Some(record) = self.record.clone() else {
             return;
         };
+        self.watching = None;
+        self.begin(cx);
         let consent = Some((network, founded));
         let record = Record {
             consent,
@@ -1011,9 +999,7 @@ impl Founding {
         self.founder = Some(Founder { consent, signer });
         match keying {
             Keying::Found => self.keep_keyring(keyring, key, cx),
-            Keying::ForAct => {
-                self.act(cx);
-            }
+            Keying::ForAct => self.act(cx),
             Keying::ForDone => self.done(cx),
         }
     }
@@ -1027,7 +1013,7 @@ impl Founding {
             ..record
         };
         self.record = Some(record.clone());
-        let keeping = keep(Some(record));
+        let keeping = (self.write_record)(Some(record));
         self.keeping = Some(spawn_on_runtime(cx, keeping, move |this, kept, cx| {
             this.keeping = None;
             match kept {
@@ -1038,12 +1024,28 @@ impl Founding {
     }
 
     pub fn restart(&mut self, cx: &mut Context<Self>) {
-        self.tell(Said::Restart, cx);
+        self.recover(founding::Press::Retry, cx);
+    }
+
+    pub fn open_desk(&mut self, cx: &mut Context<Self>) {
+        self.recover(founding::Press::OpenDesk, cx);
+    }
+
+    fn recover(&mut self, press: founding::Press<'_>, cx: &mut Context<Self>) {
+        let Some(waiting) = self.waiting() else {
+            return;
+        };
+        match founding::next(waiting, None).press(press) {
+            Next::OpenDesk => self.tell(Said::OpenDesk, cx),
+            Next::Restart => self.tell(Said::Restart, cx),
+            _ => {}
+        }
     }
 
     fn done(&mut self, cx: &mut Context<Self>) {
         self.watching = None;
-        if self.founder.is_none() && self.take_up(Keying::ForDone, cx) {
+        let taking_up = self.founder.is_none() && self.take_up(Keying::ForDone, cx);
+        if taking_up {
             return;
         }
         let Stage::Attached(attached) = &self.state.stage else {
@@ -1061,82 +1063,161 @@ impl Founding {
         let steps = attached
             .heard
             .as_ref()
-            .map(|heard| heard.steps.clone())
+            .map(|heard| heard.progress.clone())
             .unwrap_or_default();
         let opening = Founded {
             network,
             endpoint: attached.endpoint.clone(),
             steps,
             stopped: None,
+            missing: false,
         };
         self.code = None;
-        self.connect(&opening.endpoint, cx);
+        self.opening = None;
         self.stage(Stage::Opening(opening), cx);
-    }
-
-    fn connect(&self, endpoint: &str, cx: &mut Context<Self>) {
-        let endpoint = endpoint.to_owned();
-        self.session
-            .update(cx, |session, cx| session.connect(endpoint, cx));
+        self.open_again(cx);
     }
 
     pub fn open_again(&mut self, cx: &mut Context<Self>) {
         let Stage::Opening(opening) = &self.state.stage else {
             return;
         };
-        let endpoint = opening.endpoint.clone();
-        let session = self.session.read(cx).get();
-        let stopped = session.connected && matches!(session.link, Link::Disconnected(_));
-        match stopped {
-            true => self.session.update(cx, |session, cx| session.poll_now(cx)),
-            false => self.connect(&endpoint, cx),
+        let origin = opening.endpoint.clone();
+        let source = (self.reach.status)(&origin);
+        self.opening_reason(None, cx);
+        self.begin(cx);
+        self.call = Some(spawn_on_runtime(cx, source(), move |this, result, cx| {
+            this.call = None;
+            match result {
+                Ok(status) => this.identified(
+                    Identified {
+                        origin,
+                        source,
+                        status,
+                    },
+                    cx,
+                ),
+                Err(error) => this.fail(error.to_string(), cx),
+            }
+        }));
+    }
+
+    fn identified(&mut self, node: Identified, cx: &mut Context<Self>) {
+        let Some(founder) = &self.founder else { return };
+        let status = &node.status;
+        let chain = crate::runtime::chain_of(status);
+        let opened = Opening::identify(
+            &founder.consent,
+            &status.network,
+            status.time,
+            chain,
+            self.opening.as_ref(),
+        );
+        match opened {
+            Ok(opening) => {
+                self.opening = Some(opening);
+                cx.emit(node);
+            }
+            Err(why) => self.fail(why, cx),
         }
     }
 
-    fn session_moved(&mut self, session: &Entity<Session>, cx: &mut Context<Self>) {
-        let Stage::Opening(_) = &self.state.stage else {
+    pub fn open_on(&mut self, target: &Entity<Self>, cx: &mut Context<Self>) {
+        if !matches!(self.state.stage, Stage::Opening(_)) {
             return;
-        };
-        let unreached = unreached(session.read(cx).get());
+        }
+        if target.entity_id() == cx.entity_id() {
+            return self.look_up(cx);
+        }
+        let state = std::mem::take(&mut self.state);
+        let record = self.record.take();
+        let founder = self.founder.take();
+        let opening = self.opening.take();
+        self.show(Screen::Connect, cx);
+        cx.notify();
+        target.update(cx, |there, cx| {
+            there.state = state;
+            there.record = record;
+            there.founder = founder;
+            there.opening = opening;
+            there.look_up(cx);
+        });
+    }
+
+    fn look_up(&mut self, cx: &mut Context<Self>) {
+        self.show(Screen::Founding, cx);
+        self.edit(|state| state.busy = false, cx);
+        self.account.update(cx, |account, cx| {
+            account.ask_key(cx);
+            if matches!(account.get().key, crate::backend::KeySeat::Failed(_)) {
+                account.open_device_key(cx);
+            }
+            account.resolve_unanswered(cx);
+        });
+        self.arrival(cx);
+    }
+
+    fn opening_reason(&mut self, why: Option<String>, cx: &mut Context<Self>) {
         self.edit(
             |state| {
                 if let Stage::Opening(opening) = &mut state.stage {
-                    opening.stopped = unreached;
+                    opening.stopped = why;
+                    opening.missing = false;
                 }
             },
             cx,
         );
     }
 
-    fn account_moved(&mut self, account: &Entity<Account>, cx: &mut Context<Self>) {
-        let Stage::Opening(opening) = &self.state.stage else {
+    fn arrival(&mut self, cx: &mut Context<Self>) {
+        let (Stage::Opening(_), Some(opening)) = (&self.state.stage, &self.opening) else {
             return;
         };
-        let answer = {
-            let account = account.read(cx);
-            let on_this_network = account.network() == opening.network;
-            account.get().account.clone().filter(|_| on_this_network)
+        let reaching = self.state.busy || !self.state.error.is_empty();
+        if reaching {
+            return;
+        }
+        let session = self.session.read(cx).get();
+        if let Some(why) = unreached(session) {
+            return self.opening_reason(Some(why), cx);
+        }
+        let account = self.account.read(cx);
+        let state = account.get();
+        let failure = match &state.key {
+            crate::backend::KeySeat::Failed(why) => Some(why.as_str()),
+            crate::backend::KeySeat::Closed
+            | crate::backend::KeySeat::Locked
+            | crate::backend::KeySeat::Password => {
+                Some("The founder’s key is not open on this device.")
+            }
+            _ => account.lookup_error(),
         };
-        match answer {
-            Some(Some(_)) => {
+        let lookup = Lookup {
+            chain: account.seat().chain(),
+            signer: state.signer_key(),
+            account: state.account.as_ref().map(Option::is_some),
+            failure,
+        };
+        let connected = session.connected.then_some(session.chain.as_str());
+        match opening.arrival(connected, lookup) {
+            Arrival::Desk => {
+                self.opening = None;
                 self.founder = None;
                 self.forget(cx);
                 self.edit(|state| state.node = None, cx);
                 self.stage(Stage::Closed, cx);
                 self.account.update(cx, |account, cx| account.arrived(cx));
             }
-            Some(None) => {
-                let unknown = "The network knows no account for this device's founder key.";
-                self.edit(
-                    |state| {
-                        if let Stage::Opening(opening) = &mut state.stage {
-                            opening.stopped = Some(unknown.to_owned());
-                        }
-                    },
-                    cx,
-                );
+            Arrival::NoAccount => {
+                self.edit(|state| {
+                    if let Stage::Opening(opening) = &mut state.stage {
+                        opening.missing = true;
+                        opening.stopped = Some("This network has no account for the founder’s key. Forget this founding to start over.".into());
+                    }
+                }, cx);
             }
-            None => {}
+            Arrival::Stopped(why) => self.opening_reason(Some(why), cx),
+            Arrival::Waiting => self.opening_reason(None, cx),
         }
     }
 
@@ -1147,6 +1228,12 @@ impl Founding {
         let heard = attached.heard.as_ref()?;
         let node = founding::sealing_for(&heard.waiting)?;
         Some((node.to_vec(), attached.endpoint.clone()))
+    }
+
+    pub fn remove_login(&mut self, login: &LoginId, cx: &mut Context<Self>) {
+        if let Some(rows) = self.preparation.remove(login) {
+            self.edit(|state| state.logins = rows, cx);
+        }
     }
 
     pub fn add_account(&mut self, cx: &mut Context<Self>) {
@@ -1218,7 +1305,7 @@ impl Founding {
         plan: ModelPlan,
         cx: &mut Context<Self>,
     ) {
-        let name = free_name(provider, &self.state.accounts);
+        let name = free_name(provider, &self.state);
         let begun = match sign_in::begin(plan) {
             Ok(begun) => begun,
             Err(failed) => return self.fail(founding::said(failed), cx),
@@ -1259,19 +1346,13 @@ impl Founding {
         let Login {
             id, provider, name, ..
         } = login;
-        if let Some((node, endpoint)) = self.sealing_for() {
-            let client = rpc_client(&endpoint);
-            let to = ModelTo {
-                provider: provider.clone(),
+        if self.preflighting() {
+            let login = LoginId {
+                provider,
                 name: name.clone(),
-                node,
             };
-            let sealing = async move {
-                let made = sign_in::finish(&client, &id, &pasted, to).await;
-                made.map(|made| founding::founding_account(provider, name, made))
-                    .map_err(founding::said)
-            };
-            return self.sealed(sealing, cx);
+            let checking = async move { preflight::finish(&id, &pasted, name).await };
+            return self.check(login, checking, cx);
         }
         let Some(owner) = self.owner(cx) else {
             return self.fail("Your account is not made yet.", cx);
@@ -1306,16 +1387,12 @@ impl Founding {
             base: wire.base().to_owned(),
             key,
         };
-        if let Some((node, _)) = self.sealing_for() {
-            let to = ModelTo {
+        if self.preflighting() {
+            let login = LoginId {
                 provider: provider.id.to_owned(),
                 name: name.clone(),
-                node,
             };
-            let made = sign_in::key(keyed, to).map_err(founding::said);
-            let sealed =
-                made.map(|made| founding::founding_account(provider.id.to_owned(), name, made));
-            return self.sealed(async move { sealed }, cx);
+            return self.check(login, preflight::key(keyed, name), cx);
         }
         let Some(owner) = self.owner(cx) else {
             return self.fail("Your account is not made yet.", cx);
@@ -1329,27 +1406,62 @@ impl Founding {
         self.changed(job, cx);
     }
 
-    fn sealed(
+    fn preflighting(&self) -> bool {
+        matches!(self.state.stage, Stage::Details | Stage::Attached(_))
+    }
+
+    fn check(
         &mut self,
-        sealing: impl Future<Output = Result<SealedAccount, String>> + 'static,
+        login: LoginId,
+        checking: impl Future<Output = Result<Outcome, String>> + 'static,
         cx: &mut Context<Self>,
     ) {
+        if self.call.is_some() {
+            return;
+        }
+        self.catching = None;
+        let target = self.waiting().cloned();
         self.begin(cx);
-        self.call = Some(spawn_on_runtime(cx, sealing, |this, sealed, cx| {
+        self.call = Some(spawn_on_runtime(cx, checking, move |this, result, cx| {
             this.call = None;
-            this.catching = None;
-            match sealed {
-                Ok(sealed) => {
-                    this.edit(
-                        |state| {
-                            state.login = None;
-                            state.adding = None;
-                        },
-                        cx,
-                    );
-                    this.tell(Said::Reply(Reply::ModelAccount(sealed)), cx);
+            this.edit(
+                |state| {
+                    state.busy = false;
+                    state.login = None;
+                    state.adding = None;
+                },
+                cx,
+            );
+            if this.waiting() != target.as_ref() {
+                return;
+            }
+            match target {
+                None | Some(Waiting::Details { .. }) => {
+                    match this.preparation.checked(login, result) {
+                        Ok(rows) => {
+                            this.edit(|state| state.logins = rows, cx);
+                        }
+                        Err(why) => this.fail(why, cx),
+                    }
                 }
-                Err(error) => this.fail(error, cx),
+                Some(waiting) => {
+                    let checked = match result.and_then(Outcome::ready) {
+                        Ok(checked) => checked,
+                        Err(why) => return this.fail(why, cx),
+                    };
+                    let Some((node, _)) = this.sealing_for() else {
+                        return;
+                    };
+                    let account = match checked.seal(&node) {
+                        Ok(account) => account,
+                        Err(why) => return this.fail(why, cx),
+                    };
+                    let said = match waiting {
+                        Waiting::Stopped { .. } => Said::AddModel(account),
+                        _ => Said::Reply(Reply::ModelAccount(account)),
+                    };
+                    this.tell(said, cx);
+                }
             }
         }));
     }
@@ -1401,7 +1513,7 @@ impl Founding {
                 use futures::StreamExt as _;
                 let seat = Seat::new(client.clone(), &network)?;
                 let unheard = |error: noded_client::Error| error.to_string();
-                let model_wrote = client.changed_keys(MODEL).await.map_err(unheard)?;
+                let model_wrote = client.changed_keys(model::PROGRAM).await.map_err(unheard)?;
                 let model_wrote = model_wrote.map(|wrote| wrote.map(drop).map_err(unheard));
                 let seen = |accounts: Vec<ModelAccount>| {
                     let shown = |state: &mut FoundingState| {
@@ -1482,24 +1594,12 @@ fn chain_of(record: &Record) -> Option<ducktape_teardown::Chain> {
     Some(ducktape_teardown::Chain { name, founded })
 }
 
-fn on_this_computer(endpoint: &str) -> bool {
-    let host = noded_client::endpoint::host_of(endpoint);
-    ["127.", "localhost", "[::1]"]
-        .iter()
-        .any(|local| host.starts_with(local))
-}
-
-async fn held_workspace(
-    chain: Option<ducktape_teardown::Chain>,
-) -> Result<Option<std::path::PathBuf>, String> {
-    let os = crate::contract::os();
-    match (chain, os.computer(), os.local_node()) {
-        (Some(chain), Some(computer), _) => computer.workspace(&chain).await,
-        (None, _, Some(local)) => {
-            let waiting = local.workspace().await?;
-            Ok(waiting.exists().then_some(waiting))
+impl Record {
+    fn chain_to_locate(&self) -> Option<ducktape_teardown::Chain> {
+        if self.workspace.is_some() {
+            return None;
         }
-        _ => Ok(None),
+        chain_of(self)
     }
 }
 
@@ -1670,9 +1770,12 @@ pub fn model_name(models: &[Offered], nth: usize) -> &str {
     }
 }
 
-fn free_name(provider: &Provider, accounts: &[ModelAccount]) -> String {
+fn free_name(provider: &Provider, state: &FoundingState) -> String {
     let base = provider.name.to_lowercase();
-    let held = |name: &str| accounts.iter().any(|account| account.name == name);
+    let held = |name: &str| {
+        let saved = state.accounts.iter().any(|account| account.name == name);
+        saved || state.logins.iter().any(|row| row.login.name == name)
+    };
     let numbered = |nth: usize| match nth {
         1 => base.clone(),
         nth => format!("{base}-{nth}"),
@@ -1706,20 +1809,6 @@ fn first_watch() -> Watching {
     Watching {
         founding: 0,
         seen: 0,
-    }
-}
-
-fn step_of(step: &abi::founding::Step) -> Step {
-    let progress = match step.progress {
-        abi::founding::Progress::Waiting => Progress::Waiting,
-        abi::founding::Progress::Running => Progress::Running,
-        abi::founding::Progress::Done => Progress::Done,
-        abi::founding::Progress::Failed => Progress::Failed,
-    };
-    Step {
-        title: step.title.clone(),
-        caption: step.caption.clone(),
-        progress,
     }
 }
 

@@ -5,16 +5,16 @@ use std::io::{IsTerminal as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use abi::founding::{InputKind, ModelAccount, Progress, Reply};
+use abi::founding::{Details, InputKind, Progress, Reply};
+use ducktape_founding::sign_in::preflight::{self, Checked};
 use ducktape_founding::sign_in::{self, Keyed};
 use ducktape_founding::{self as founding, Consent, Heard, PROVIDERS, Said, Way};
 use node_seal::SetupCode;
 use noded_client::Client;
 use noded_client::wire::{Setup, Watching};
-use view_wire::methods::ModelTo;
 
 use ducktape_found::consent::{self, Kept};
-use ducktape_found::decide::{self, Answer, At, Given, Making, ModelGiven, Shown, Step};
+use ducktape_found::decide::{self, Answer, At, Given, Making, ModelGiven, Purpose, Shown, Step};
 use ducktape_found::pending::{self, Begun};
 
 const WAITS_ON_AN_ANSWER: u8 = 3;
@@ -74,6 +74,17 @@ struct Args {
         help = "the founder's consent: make its key for the network of this name"
     )]
     found: Option<String>,
+    #[arg(long, help = "the founder's account name")]
+    user: Option<String>,
+    #[arg(long, help = "the team's model id from the provider's catalog")]
+    use_model: Option<String>,
+    #[arg(
+        long,
+        requires = "at",
+        conflicts_with = "restart",
+        help = "open the desk without waiting for the greeting"
+    )]
+    open_desk: bool,
     #[arg(long, help = "run a stopped founding again from where it stopped")]
     restart: bool,
 }
@@ -97,7 +108,7 @@ struct Run {
 
 /// A model account made, or a plan's sign-in begun at this page.
 enum Made {
-    Account(ModelAccount),
+    Account(Checked),
     Begun(String),
 }
 
@@ -109,6 +120,8 @@ enum Pasted {
 
 /// What a step came to: the node's next state, an answer or consent to go on with, or the end.
 enum Then {
+    Beginning(Details),
+    Opening,
     Heard(Heard),
     Answered(At, Answer),
     Consented(String),
@@ -184,16 +197,22 @@ async fn found(args: Args) -> Result<Ended, String> {
                 Then::Heard(founding::watch(&run.client, &run.code, watching).await?)
             }
             Step::Reply(reply) => Then::Heard(run.tell(Said::Reply(reply)).await?),
-            Step::Model { given, node } => match run.model(at, given, node)? {
-                Made::Account(account) => {
-                    let said = Said::Reply(Reply::ModelAccount(account));
-                    Then::Heard(run.tell(said).await?)
-                }
-                Made::Begun(url) => run.signing_in(at, &url).await?,
+            Step::OpenDesk => Then::Opening,
+            Step::Model {
+                given,
+                node,
+                purpose,
+            } => match run.model(at, given).await? {
+                Made::Account(account) => run.checked(account, &args, node, purpose).await?,
+                Made::Begun(url) => run.signing_in(at, &url, purpose).await?,
             },
-            Step::Paste { code, node } => {
-                let account = run.pasted(at, code, node).await?;
-                Then::Heard(run.tell(Said::Reply(Reply::ModelAccount(account))).await?)
+            Step::Paste {
+                code,
+                node,
+                purpose,
+            } => {
+                let account = run.pasted(at, code).await?;
+                run.checked(account, &args, node, purpose).await?
             }
             Step::Key { network, founded } => {
                 let password = opened(&mut password, run.terminal)?;
@@ -226,6 +245,15 @@ async fn found(args: Args) -> Result<Ended, String> {
             Step::Stop(why) => Then::Ended(Ended::Stopped(why)),
         };
         heard = match then {
+            Then::Beginning(details) => {
+                given.found = Some(details.network.clone());
+                given.answer = None;
+                run.tell(Said::Begin(details)).await?
+            }
+            Then::Opening => {
+                given.open_desk = None;
+                run.tell(Said::OpenDesk).await?
+            }
             Then::Heard(heard) => heard,
             Then::Answered(at, answer) => {
                 given.answer = Some((at, answer));
@@ -249,7 +277,7 @@ impl Run {
         founding::tell(&self.client, &self.code, said).await
     }
 
-    fn model(&self, at: At, given: &ModelGiven, node: &[u8]) -> Result<Made, String> {
+    async fn model(&self, at: At, given: &ModelGiven) -> Result<Made, String> {
         let provider = founding::provider_named(&given.provider)
             .ok_or_else(|| format!("No provider is named {}.", given.provider))?;
         match &given.making {
@@ -262,15 +290,8 @@ impl Run {
                     base: wire.base().to_owned(),
                     key: key.clone(),
                 };
-                let to = ModelTo {
-                    provider: provider.id.to_owned(),
-                    name: given.name.clone(),
-                    node: node.to_vec(),
-                };
-                let made = sign_in::key(keyed, to).map_err(founding::said)?;
-                let id = provider.id.to_owned();
-                let account = founding::founding_account(id, given.name.clone(), made);
-                Ok(Made::Account(account))
+                let checked = preflight::key(keyed, given.name.clone()).await?;
+                checked.ready().map(Made::Account)
             }
             Making::Plan => {
                 let plan = provider
@@ -289,11 +310,15 @@ impl Run {
         }
     }
 
-    async fn signing_in(&self, at: At, url: &str) -> Result<Then, String> {
+    async fn signing_in(&self, at: At, url: &str, purpose: Purpose) -> Result<Then, String> {
         println!("Sign in at: {url}");
         if !self.terminal {
+            let details = match purpose {
+                Purpose::Begin => " --found <network> --user <your-name> --use-model <model-id>",
+                _ => "",
+            };
             println!(
-                "Then give the code the page shows, or the address the browser ended on:\n  {} --at {at} --paste '<code>'",
+                "Then give the code the page shows, or the address the browser ended on:\n  {} --at {at} --paste '<code>'{details}",
                 self.again
             );
             return Ok(Then::Ended(Ended::WaitsOnAnAnswer));
@@ -317,7 +342,7 @@ impl Run {
         Ok(Then::Answered(at, Answer::Paste(pasted)))
     }
 
-    async fn pasted(&self, at: At, code: &str, node: &[u8]) -> Result<ModelAccount, String> {
+    async fn pasted(&self, at: At, code: &str) -> Result<Checked, String> {
         let begun = pending::begun(&self.workspace)?.ok_or_else(|| {
             "No sign-in was begun here: answer with --model <provider> --plan first.".to_owned()
         })?;
@@ -327,21 +352,74 @@ impl Run {
                 begun.at
             ));
         }
-        let to = ModelTo {
-            provider: begun.provider.clone(),
-            name: begun.name.clone(),
-            node: node.to_vec(),
-        };
-        let made = sign_in::complete(&self.client, begun.pending, code, to)
-            .await
-            .map_err(founding::said)?;
         pending::forget(&self.workspace)?;
-        Ok(founding::founding_account(begun.provider, begun.name, made))
+        preflight::login(begun.pending, code, begun.name)
+            .await?
+            .ready()
+    }
+
+    async fn checked(
+        &self,
+        account: Checked,
+        args: &Args,
+        node: &[u8],
+        purpose: Purpose,
+    ) -> Result<Then, String> {
+        let said = match purpose {
+            Purpose::Answer => Said::Reply(Reply::ModelAccount(account.seal(node)?)),
+            Purpose::Replace => Said::AddModel(account.seal(node)?),
+            Purpose::Begin => {
+                for offered in account.models() {
+                    println!("  {}", offered.id);
+                }
+                let field = |value: &Option<String>, flag: &str, label: &str| {
+                    let answer = match value {
+                        Some(value) => value.clone(),
+                        None if self.terminal => prompt(&format!("{label}: "))?,
+                        None => {
+                            return Err(format!(
+                                "Give --{flag} with the login to found the network."
+                            ));
+                        }
+                    };
+                    let answer = answer.trim();
+                    match answer.is_empty() {
+                        true => Err(format!("{label} is empty.")),
+                        false => Ok(answer.to_owned()),
+                    }
+                };
+                let model = field(&args.use_model, "use-model", "Team model id")?;
+                let selected = account.select(&model)?;
+                let name = field(&args.user, "user", "Your name")?;
+                let network = field(&args.found, "found", "Network name")?;
+                if args.found.is_none() {
+                    let yes = prompt(&format!(
+                        "Found {network} as {name} using {model} with the key kept in this wallet? [y/N] "
+                    ))?;
+                    if !yes.eq_ignore_ascii_case("y") {
+                        return Ok(Then::Ended(Ended::Stopped("Not founded.".into())));
+                    }
+                }
+                return Ok(Then::Beginning(selected.details(network, name, node)?));
+            }
+        };
+        Ok(Then::Heard(self.tell(said).await?))
     }
 
     fn print_waiting(&self, waits: &Shown<'_>, at: At) {
         let again = &self.again;
         match waits {
+            Shown::Details => {
+                print_providers();
+                println!(
+                    "Use DUCKTAPE_PASSWORD for the founder's wallet.\n  {again} --at {at} --found <network> --user <your-name> --use-model <model-id> --model <provider> (--plan | --key-env <VARIABLE>)"
+                );
+            }
+            Shown::Stopped(why) => {
+                println!(
+                    "The founding stopped: {why}\n  {again} --restart\n  {again} --at {at} --model <provider> [--name <new-name>] (--plan | --key-env <VARIABLE>)\n  {again} --at {at} --open-desk"
+                );
+            }
             Shown::Input(input) => {
                 println!("The founding asks: {}", input.title);
                 if !input.caption.is_empty() {
@@ -389,6 +467,16 @@ impl Run {
 
 fn asked(waits: &Shown<'_>, at: At) -> Result<Then, String> {
     match waits {
+        Shown::Details => Ok(Then::Answered(at, Answer::Model(model_typed()?))),
+        Shown::Stopped(why) => {
+            println!("The founding stopped: {why}");
+            match prompt("Try again, add a model account, or open the desk without the greeting? [retry/add/open/leave] ")?.as_str() {
+                "retry" => Ok(Then::Restarting),
+                "add" => Ok(Then::Answered(at, Answer::Model(model_typed()?))),
+                "open" => Ok(Then::Opening),
+                _ => Ok(Then::Ended(Ended::Stopped((*why).to_owned()))),
+            }
+        }
         Shown::Input(input) => {
             println!("{}", input.title);
             if !input.caption.is_empty() {
@@ -502,9 +590,9 @@ fn print_providers() {
     }
 }
 
-fn print_progress(setup: &Setup, printed: &mut Vec<(String, Progress)>) {
+fn print_progress(setup: &Setup, printed: &mut Vec<(String, String, Progress)>) {
     for (nth, step) in setup.progress.iter().enumerate() {
-        let now = (step.title.clone(), step.progress);
+        let now = (step.title.clone(), step.caption.clone(), step.progress);
         if printed.get(nth) == Some(&now) {
             continue;
         }
@@ -514,12 +602,12 @@ fn print_progress(setup: &Setup, printed: &mut Vec<(String, Progress)>) {
             Progress::Done => "done",
             Progress::Failed => "failed",
         };
-        println!("{mark:>6}  {}", step.title);
+        println!("{mark:>6}  {}  {}", step.title, step.caption);
     }
     *printed = setup
         .progress
         .iter()
-        .map(|step| (step.title.clone(), step.progress))
+        .map(|step| (step.title.clone(), step.caption.clone(), step.progress))
         .collect();
 }
 
@@ -546,6 +634,7 @@ fn given(args: &Args) -> Result<Given, String> {
         answer,
         found: args.found.clone(),
         restart: args.restart,
+        open_desk: at.filter(|_| args.open_desk),
     })
 }
 

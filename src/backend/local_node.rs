@@ -223,6 +223,14 @@ async fn started(binary: &Path, workspace: &Path, home: &Path) -> Result<Started
 }
 
 async fn stopped(binary: &Path, workspace: &Path, home: &Path) -> Result<(), String> {
+    let path = workspace.to_path_buf();
+    let exists = rt::task::blocking(move || path.try_exists())
+        .await
+        .map_err(|_| "checking the node workspace did not finish".to_owned())?
+        .map_err(|error| format!("{}: {error}", workspace.display()))?;
+    if !exists {
+        return Ok(());
+    }
     ran_in(binary, workspace, "stop", home).await.map(drop)
 }
 
@@ -607,6 +615,19 @@ mod tests {
         std::fs::create_dir_all(local_workspace(root)).unwrap();
         let listed = [vec![local_workspace(root)], sorted].concat();
         assert_eq!(workspaces_in(root), Ok(listed));
+    }
+
+    #[test]
+    fn removing_a_proposed_workspace_needs_no_binary_but_a_created_one_must_stop() {
+        let home = tempfile::tempdir().unwrap();
+        let root = home.path();
+        let workspace = founding_workspace(root).unwrap();
+        let binary = installed_at(root);
+        let stop = || rt::task::handle().block_on(stopped(&binary, &workspace, root));
+        assert_eq!(stop(), Ok(()));
+        assert!(!workspace.exists());
+        std::fs::create_dir_all(&workspace).unwrap();
+        assert!(stop().is_err());
     }
 
     #[test]

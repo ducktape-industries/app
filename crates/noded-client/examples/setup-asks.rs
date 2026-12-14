@@ -1,17 +1,19 @@
 //! Prints every setup ask this app sends, one `<name> <hex>` line apiece, for ops/setup-wire-check.sh to decode as its channel's node does.
-use abi::founding::{ModelAccount, Reply};
+use abi::founding::{Details, LEVEL, ModelAccount, Reply};
 use noded_client::hex::hex_encode;
 use noded_client::wire::{Join, SetupAsk, Signed, Watching};
 
 fn named(ask: &SetupAsk) -> &'static str {
     match ask {
-        SetupAsk::Facts => "Facts",
-        SetupAsk::Found(_) => "Found",
+        SetupAsk::Begin(_) => "Begin",
+        SetupAsk::AddModel(_) => "AddModel",
+        SetupAsk::OpenDesk => "OpenDesk",
         SetupAsk::Join(_) => "Join",
         SetupAsk::Catalog => "Catalog",
         SetupAsk::Onboarding(_) => "Onboarding",
         SetupAsk::Shapes(_) => "Shapes",
         SetupAsk::Watch(_) => "Watch",
+        SetupAsk::WatchAt { .. } => "WatchAt",
         SetupAsk::Answer(Reply::Text(_)) => "Answer text",
         SetupAsk::Answer(Reply::Chosen(_)) => "Answer chosen",
         SetupAsk::Answer(Reply::ModelAccount(_)) => "Answer model account",
@@ -39,6 +41,23 @@ fn main() {
             founding: 7,
             seen: 2,
         }),
+        SetupAsk::WatchAt {
+            level: LEVEL,
+            watching: Watching {
+                founding: 7,
+                seen: 2,
+            },
+        },
+        SetupAsk::Begin(Details {
+            level: LEVEL,
+            network: "pond".into(),
+            name: "Ada".into(),
+            model: "chosen".into(),
+            account: account.clone(),
+            others: Vec::new(),
+        }),
+        SetupAsk::AddModel(account.clone()),
+        SetupAsk::OpenDesk,
         SetupAsk::Answer(Reply::Text("pond".to_owned())),
         SetupAsk::Answer(Reply::Chosen(vec!["chat".to_owned()])),
         SetupAsk::Answer(Reply::ModelAccount(account)),

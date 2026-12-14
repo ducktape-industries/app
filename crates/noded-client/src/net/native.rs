@@ -30,6 +30,14 @@ impl Net {
         Ok(Answer(self.0.get(url).send().await?))
     }
 
+    pub(crate) async fn get_with(&self, url: &str, headers: &[(String, String)]) -> Result<Answer> {
+        let mut request = self.0.get(url);
+        for (name, value) in headers {
+            request = request.header(name.as_str(), value.as_str());
+        }
+        Ok(Answer(request.send().await?))
+    }
+
     pub(crate) async fn post(&self, url: &str, body: Vec<u8>) -> Result<Answer> {
         Ok(Answer(self.0.post(url).body(body).send().await?))
     }

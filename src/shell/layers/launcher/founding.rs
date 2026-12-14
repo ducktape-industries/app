@@ -6,14 +6,53 @@ use super::super::super::entities::{Adding, Founding, FoundingState, NodeAt, Pro
 use super::super::super::ink::{self, *};
 use super::super::super::theme;
 use super::super::fields::{NativeInput, TextField};
-use super::{Back, Footer, LauncherLayer, LauncherScreen, progress, running, step_rows, walk};
+use super::{Back, Footer, LauncherLayer, LauncherScreen, walk};
 use crate::a11y::Control as _;
 use ducktape_host::session::{
-    Attached, Course, Founded, Input, InputKind, PROVIDERS, Stage, Step, Waiting, courses,
-    model_name, newest, provider_named, providers_matching,
+    Attached, Course, Founded, Input, InputKind, PROVIDERS, Stage, Step, TeamModel, Waiting,
+    courses, model_name, newest, provider_named, providers_matching,
 };
+use gpui_kit::component::select::{Select, SelectItem};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+
+#[derive(Clone)]
+pub(super) struct ModelChoice {
+    id: TeamModel,
+    label: SharedString,
+}
+
+impl SelectItem for ModelChoice {
+    type Value = TeamModel;
+
+    fn value(&self) -> &TeamModel {
+        &self.id
+    }
+
+    fn title(&self) -> SharedString {
+        self.label.clone()
+    }
+}
+
+pub(super) fn choices(state: &FoundingState) -> Vec<ModelChoice> {
+    state
+        .logins
+        .iter()
+        .flat_map(|row| {
+            row.models.iter().map(move |model| ModelChoice {
+                id: TeamModel {
+                    login: row.login.clone(),
+                    id: model.id.clone(),
+                },
+                label: format!(
+                    "{} · via {} ({})",
+                    model.name, row.login.name, row.login.provider
+                )
+                .into(),
+            })
+        })
+        .collect()
+}
 
 const COMPUTE_GUIDE: &str = "https://ducktape.industries/start.html#compute";
 
@@ -474,8 +513,9 @@ impl LauncherLayer {
         let stage = self.founding.read(cx).get().stage.clone();
         match stage {
             Stage::Closed | Stage::Where => self.place(window, cx),
+            Stage::Details => self.details(window, cx),
             Stage::Installing(steps) => self.installing(&steps, window, cx),
-            Stage::Address => self.address(window, cx),
+            Stage::Address => self.place(window, cx),
             Stage::Attached(attached) => self.attached(&attached, window, cx),
             Stage::Opening(opening) => self.opening(&opening, window, cx),
         }
@@ -508,18 +548,28 @@ impl LauncherLayer {
                     footer.back = Some(self.back());
                     continue;
                 }
-                Course::TryAgain => ("founding-try-again", "Try again", Kind::Primary),
-                Course::StartOver => ("founding-start-over", "Start over", Kind::Primary),
-                Course::Remove if state.node.is_some() => {
-                    ("founding-remove", "Remove this node", Kind::Secondary)
+                Course::TryAgain | Course::RetryStep => {
+                    ("founding-try-again", "Try again", Kind::Primary)
                 }
-                Course::Remove => ("founding-forget", "Forget this founding", Kind::Secondary),
+                Course::AddModel => (
+                    "founding-add-model",
+                    "Add a model account…",
+                    Kind::Secondary,
+                ),
+                Course::OpenDesk => ("founding-open-desk", "Open the desk", Kind::Secondary),
+                Course::StartOver => ("founding-start-over", "Start over", Kind::Primary),
+                Course::Remove => ("founding-remove", "Remove this node", Kind::Secondary),
+                Course::Forget => ("founding-forget", "Forget this founding", Kind::Secondary),
             };
             let act = self.on_founding(move |founding, cx| founding.take(course, cx));
-            let pressed = Press::busy(state.busy);
-            footer
-                .actions
-                .push(ink::button(id, label, kind, act, pressed, ink));
+            let available = matches!(course, Course::TryAgain | Course::Remove | Course::Forget);
+            let pressed = Press::busy(!available && state.busy);
+            let button = ink::button(id, label, kind, act, pressed, ink);
+            match course {
+                Course::Remove | Course::Forget => footer.links.push(button),
+                Course::AddModel | Course::OpenDesk => footer.actions.insert(0, button),
+                _ => footer.actions.push(button),
+            }
         }
         footer
     }
@@ -527,23 +577,62 @@ impl LauncherLayer {
     fn place(&self, window: &mut Window, cx: &App) -> AnyElement {
         let ink = self.ink(cx);
         let state = self.founding.read(cx).get();
-        let card = |place: NodeAt, title: &'static str, words: &'static str| {
-            let pick = self.on_founding(move |founding, cx| founding.pick_place(place, cx));
-            let id = SharedString::from(format!("place/{title}"));
-            choice(id, title, words, state.place == place, pick, &ink)
+        let remote_only = matches!(state.stage, Stage::Address);
+        let remote = remote_only || state.place == NodeAt::Elsewhere;
+        let mut body = Vec::new();
+        if !remote_only {
+            let card =
+                |place: NodeAt, id: &'static str, title: &'static str, words: &'static str| {
+                    let pick = self.on_founding(move |founding, cx| founding.pick_place(place, cx));
+                    let label = if state.place == place {
+                        format!("◉ {title}")
+                    } else {
+                        format!("○ {title}")
+                    };
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap_2()
+                        .child(ink::button(id, label, Kind::Secondary, pick, false, &ink))
+                        .child(sans(400, 13.).text_color(ink.muted).child(words))
+                };
+            body.push(
+                div()
+                    .flex()
+                    .gap_4()
+                    .children([
+                        card(
+                            NodeAt::Here,
+                            "place-here",
+                            "This computer",
+                            "Ducktape downloads and runs the node here.",
+                        ),
+                        card(
+                            NodeAt::Elsewhere,
+                            "place-elsewhere",
+                            "Another computer",
+                            "Use a node you started with ducktape run.",
+                        ),
+                    ])
+                    .into_any_element(),
+            );
+        }
+        let go = if remote {
+            let (fields, next) = self.address(window, cx);
+            body.extend(fields);
+            next
+        } else {
+            ink::button(
+                "place-continue",
+                "Continue",
+                Kind::Primary,
+                self.on_founding(Founding::place),
+                false,
+                &ink,
+            )
         };
-        let cards = div().flex().gap(px(8.)).children([
-            card(NodeAt::Here, "This computer", "Ducktape downloads the node and starts it in the background. Nothing to type."),
-            card(NodeAt::Elsewhere, "Another computer", "A node you started with ducktape run. Enter the address and setup code it printed."),
-        ]);
-        let go = ink::button(
-            "place-continue",
-            "Continue",
-            Kind::Primary,
-            self.on_founding(Founding::place),
-            false,
-            &ink,
-        );
         let compute = div()
             .flex()
             .flex_col()
@@ -560,10 +649,8 @@ impl LauncherLayer {
                 true,
                 &ink,
             ));
-        let body = [cards.into_any_element(), compute.into_any_element()]
-            .into_iter()
-            .chain(self.founding_error(cx, &ink))
-            .collect();
+        body.push(compute.into_any_element());
+        body.extend(self.founding_error(cx, &ink));
         self.frame(
             LauncherScreen {
                 id: "place",
@@ -572,29 +659,205 @@ impl LauncherLayer {
                 footer: self.footer(vec![go], cx, &ink),
                 label: "Node".into(),
                 headline: "Where will your network run?".into(),
-                lead: Some("On a node: a small program that keeps your network and keeps running when the app is closed.".into()),
+                lead: Some("Nothing is downloaded or installed until you press Found.".into()),
                 body,
             },
             window,
             cx,
         )
+    }
+
+    pub(super) fn confirm_details(&self) -> impl Fn(&mut App) + 'static {
+        let model = self.fields.team_model.clone();
+        let network = self.fields.network_name.state.clone();
+        let user = self.fields.founder_name.state.clone();
+        let founding = self.founding.entity().clone();
+        move |cx| {
+            let Some(model) = model.read(cx).selected_value().cloned() else {
+                return;
+            };
+            let network = network.read(cx).value().to_string();
+            let user = user.read(cx).value().to_string();
+            let empty = network.trim().is_empty() || user.trim().is_empty();
+            if empty {
+                return;
+            }
+            founding.update(cx, |founding, cx| {
+                founding.confirm(network, user, model, cx)
+            });
+        }
+    }
+
+    fn details(&self, window: &mut Window, cx: &App) -> AnyElement {
+        let ink = self.ink(cx);
+        let state = self.founding.read(cx).get();
+        let fields = &self.fields;
+        let name = |key, label| Typed {
+            key,
+            label,
+            mono: false,
+            caption: None,
+        };
+        let network = self.typed_field(
+            &fields.network_name,
+            name("network-name", "Network name"),
+            window,
+            cx,
+            &ink,
+        );
+        let user = self.typed_field(
+            &fields.founder_name,
+            name("founder-name", "Your name"),
+            window,
+            cx,
+            &ink,
+        );
+        let names = div()
+            .flex()
+            .gap_4()
+            .child(div().flex_1().min_w_0().child(network))
+            .child(div().flex_1().min_w_0().child(user));
+        let ready = state.logins.iter().any(|row| !row.models.is_empty());
+        let accounts = state.logins.iter().enumerate().map(|(index, row)| {
+            let login = &row.login;
+            let removed = login.clone();
+            let remove = self.on_founding(move |founding, cx| founding.remove_login(&removed, cx));
+            let provider = provider_named(&login.provider)
+                .map_or(login.provider.as_str(), |provider| provider.name);
+            let color = if row.models.is_empty() {
+                ink.danger
+            } else {
+                ink.muted
+            };
+            div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap_2()
+                .justify_between()
+                .child(sans(500, 14.).child(format!("{} · {provider}", login.name)))
+                .child(note(
+                    ("founding-account-status", index),
+                    row.status.clone(),
+                    color,
+                ))
+                .child(ink::button(
+                    ("founding-remove-login", index),
+                    "Remove",
+                    Kind::Small,
+                    remove,
+                    state.busy,
+                    &ink,
+                ))
+        });
+        let add = ink::button(
+            "founding-add-account",
+            "Add a model account…",
+            Kind::Secondary,
+            self.on_founding(Founding::add_account),
+            Press::busy(state.busy),
+            &ink,
+        );
+        let account = div()
+            .flex()
+            .flex_col()
+            .gap_2()
+            .child(sans(500, 14.).child("Model accounts"))
+            .children(accounts)
+            .child(div().flex().child(add));
+        let picker = Select::new(&fields.team_model)
+            .id("founding-team-model")
+            .accessibility_label("Team model")
+            .placeholder(if ready {
+                "Choose a model"
+            } else {
+                "No account can answer"
+            })
+            .disabled(!ready || state.busy);
+        let model = field(
+            "founding-model-label",
+            "Team model",
+            picker.into_any_element(),
+            None,
+            &ink,
+        );
+        let selected = fields
+            .team_model
+            .read(cx)
+            .selected_value()
+            .filter(|selected| state.logins.iter().any(|row| row.offers(selected)));
+        let network_missing = fields.network_name.state.read(cx).value().trim().is_empty();
+        let name_missing = fields.founder_name.state.read(cx).value().trim().is_empty();
+        let missing = match () {
+            _ if network_missing => Some("Name your network."),
+            _ if name_missing => Some("Enter your name."),
+            _ if !ready => Some("Add an account that can answer now."),
+            _ if selected.is_none() => Some("Choose a model for your team."),
+            _ => None,
+        };
+        let press = if state.busy {
+            Press::Busy
+        } else {
+            Press::from(missing.is_some())
+        };
+        let found = ink::button(
+            "founding-found",
+            "Found",
+            Kind::Primary,
+            self.confirm_details(),
+            press,
+            &ink,
+        );
+        let mut footer = self.footer(vec![found], cx, &ink);
+        footer.nudge = match missing {
+            Some(reason) => Some(reason.into()),
+            None => {
+                Some("All usable accounts will be added. Remove any you don’t want billed.".into())
+            }
+        };
+        let mut body = vec![
+            names.into_any_element(),
+            account.into_any_element(),
+            model.into_any_element(),
+        ];
+        body.extend(self.founding_error(cx, &ink));
+        let screen = self.frame(
+            LauncherScreen {
+                id: "founding-details",
+                caption: "A node of your own.".into(),
+                now: None,
+                footer,
+                label: "Details".into(),
+                headline: "About your network".into(),
+                lead: None,
+                body,
+            },
+            window,
+            cx,
+        );
+        self.with_account_sheet(screen, state, window, cx, &ink)
     }
 
     fn installing(&self, steps: &[Step], window: &mut Window, cx: &App) -> AnyElement {
         let ink = self.ink(cx);
-        let body = std::iter::once(progress("Node", steps, &ink))
-            .chain(step_rows(steps, &ink))
-            .chain(self.founding_error(cx, &ink))
-            .collect();
+        let current = steps.iter().find(|step| {
+            matches!(
+                step.progress,
+                ducktape_host::session::Progress::Running
+                    | ducktape_host::session::Progress::Failed
+            )
+        });
+        let lead = current.map(|step| format!("{} · {}", step.title, step.caption));
+        let body = self.founding_error(cx, &ink).into_iter().collect();
         self.frame(
             LauncherScreen {
                 id: "installing",
                 caption: "A node of your own.".into(),
-                now: running(steps),
+                now: None,
                 footer: self.footer(Vec::new(), cx, &ink),
                 label: "Node".into(),
                 headline: walk::installing(steps).into(),
-                lead: Some("On this computer, in the background.".into()),
+                lead,
                 body,
             },
             window,
@@ -602,7 +865,7 @@ impl LauncherLayer {
         )
     }
 
-    fn address(&self, window: &mut Window, cx: &App) -> AnyElement {
+    fn address(&self, window: &mut Window, cx: &App) -> ([AnyElement; 2], AnyElement) {
         let ink = self.ink(cx);
         let busy = self.founding.read(cx).get().busy;
         let fields = &self.fields;
@@ -620,7 +883,7 @@ impl LauncherLayer {
         };
         let attach = self.with_typed(
             [&fields.setup_endpoint, &fields.setup_code],
-            |founding, [endpoint, code], cx| founding.attach(endpoint, code, cx),
+            |founding, [endpoint, code], cx| founding.elsewhere(endpoint, code, cx),
         );
         let go = ink::button(
             "setup-continue",
@@ -630,28 +893,11 @@ impl LauncherLayer {
             Press::busy(busy),
             &ink,
         );
-        let body = [
-            Some(self.typed_field(&fields.setup_endpoint, address, window, cx, &ink)),
-            Some(self.typed_field(&fields.setup_code, code, window, cx, &ink)),
-            self.founding_error(cx, &ink),
-        ]
-        .into_iter()
-        .flatten()
-        .collect();
-        self.frame(
-            LauncherScreen {
-                id: "setup",
-                caption: "A node of your own.".into(),
-                now: None,
-                footer: self.footer(vec![go], cx, &ink),
-                label: "Node".into(),
-                headline: "Set up a new node".into(),
-                lead: Some("Run ducktape run on the computer that will host your network. It prints a setup code and the address it answers at.".into()),
-                body,
-            },
-            window,
-            cx,
-        )
+        let fields = [
+            self.typed_field(&fields.setup_endpoint, address, window, cx, &ink),
+            self.typed_field(&fields.setup_code, code, window, cx, &ink),
+        ];
+        (fields, go)
     }
 
     fn attached(&self, attached: &Attached, window: &mut Window, cx: &App) -> AnyElement {
@@ -691,6 +937,12 @@ impl LauncherLayer {
                     next.into_iter().collect(),
                 )
             }
+            Waiting::Key { .. } if state.busy => (
+                "Making your founder key".into(),
+                None,
+                Vec::new(),
+                Vec::new(),
+            ),
             Waiting::Key { network, .. } => {
                 let found = ink::button(
                     "founding-found",
@@ -708,20 +960,42 @@ impl LauncherLayer {
                     vec![found],
                 )
             }
-            Waiting::Failed(why) => {
-                let reason = alert("founding-failed", why.clone(), &ink);
+            Waiting::Details { .. } if walk::asks_details(state) => {
+                return self.details(window, cx);
+            }
+            Waiting::Details { .. } => (
+                "Handing over your answers".into(),
+                Some("Your model account is sealed for this node.".into()),
+                Vec::new(),
+                Vec::new(),
+            ),
+            Waiting::Stopped { why, .. } | Waiting::Failed(why) => {
+                let failed = heard
+                    .progress
+                    .iter()
+                    .find(|step| step.progress == ducktape_host::session::Progress::Failed);
+                let heading = failed
+                    .map(|step| format!("Stopped at {}", step.title))
+                    .unwrap_or_else(|| "Founding stopped".into());
                 (
-                    "Founding stopped".to_owned(),
-                    None,
-                    vec![reason],
+                    heading,
+                    failed.map(|step| step.caption.clone()),
+                    vec![alert("founding-stopped-step", why.clone(), &ink)],
                     Vec::new(),
                 )
             }
             Waiting::Working | Waiting::Sign { .. } | Waiting::Done => {
-                let (headline, lead) = walk::working(&heard.steps, &heard.waiting);
+                let (headline, lead) = walk::working(&heard.progress, &heard.waiting);
                 (headline, lead, Vec::new(), Vec::new())
             }
         };
+        for step in &heard.progress {
+            let note =
+                step.progress == ducktape_host::session::Progress::Done && !step.caption.is_empty();
+            if note {
+                body.push(alert("founding-step-result", step.caption.clone(), &ink));
+            }
+        }
         body.extend(stopped);
         body.extend((attached.refused.clone()).map(|why| alert("founding-refused", why, &ink)));
         body.extend(self.founding_error(cx, &ink));
@@ -740,10 +1014,21 @@ impl LauncherLayer {
             window,
             cx,
         );
+        self.with_account_sheet(screen, state, window, cx, &ink)
+    }
+
+    fn with_account_sheet(
+        &self,
+        screen: AnyElement,
+        state: &FoundingState,
+        window: &mut Window,
+        cx: &App,
+        ink: &Ink,
+    ) -> AnyElement {
         let Some(adding) = state.adding else {
             return screen;
         };
-        let sheet = self.adding_sheet(adding, state, window, cx, &ink);
+        let sheet = self.adding_sheet(adding, state, window, cx, ink);
         div()
             .id("founding-adding")
             .relative()
@@ -850,6 +1135,7 @@ impl LauncherLayer {
             .clone()
             .map(|why| alert("opening-stopped", why, &ink))
             .into_iter()
+            .chain(self.founding_error(cx, &ink))
             .collect();
         self.frame(
             LauncherScreen {
@@ -857,9 +1143,12 @@ impl LauncherLayer {
                 caption: "A node of your own.".into(),
                 now: None,
                 footer: self.footer(Vec::new(), cx, &ink),
-                label: "Done".into(),
-                headline: format!("{} is founded", opening.network),
-                lead: Some("Opening it with your account.".into()),
+                label: "Opening".into(),
+                headline: format!("Opening {}", opening.network),
+                lead: Some(format!(
+                    "Finding your account on the network at {}.",
+                    opening.endpoint
+                )),
                 body,
             },
             window,
@@ -1106,35 +1395,6 @@ fn sheet_row(shown: SheetRow, pick: impl Fn(&mut App) + 'static, ink: &Ink) -> A
     .into_any_element()
 }
 
-fn choice(
-    id: SharedString,
-    title: &'static str,
-    words: &'static str,
-    picked: bool,
-    pick: impl Fn(&mut App) + 'static,
-    ink: &Ink,
-) -> AnyElement {
-    let border = match picked {
-        true => ink.ink,
-        false => ink.line,
-    };
-    div()
-        .id(id)
-        .flex_1()
-        .min_w_0()
-        .p(px(16.))
-        .flex()
-        .flex_col()
-        .gap(px(6.))
-        .border_1()
-        .border_color(border)
-        .cursor_pointer()
-        .on_click(move |_, _, cx| pick(cx))
-        .child(sans(500, 15.).child(title))
-        .child(sans(400, 13.).text_color(ink.muted).child(words))
-        .into_any_element()
-}
-
 #[cfg(test)]
 mod tests {
     #[test]
@@ -1155,6 +1415,27 @@ mod tests {
             PROVIDERS.len()
         );
         assert_eq!(offered_caption(&PROVIDERS), every);
+    }
+
+    #[gpui_kit::test]
+    fn a_model_can_be_added_before_a_node_is_installed(cx: &mut gpui_kit::TestAppContext) {
+        use crate::shell::entities::Screen;
+        use crate::shell::layers::tests::{Seed, drawn, named, open_console, press};
+        let seed = Seed {
+            screen: Screen::Founding,
+            ..Seed::boot()
+        };
+        let (app, _, _, mut native) = open_console(seed, cx);
+        press("Continue", &mut native);
+        let details = drawn(&mut native);
+        assert!(named(&details, "Found"));
+        press("Add a model account…", &mut native);
+        assert!(named(&drawn(&mut native), "Claude"));
+        app.net.founding.read_with(&native, |founding, _| {
+            let state = founding.get();
+            assert_eq!(state.stage, super::Stage::Details);
+            assert!(state.node.is_none());
+        });
     }
 
     #[gpui_kit::test]

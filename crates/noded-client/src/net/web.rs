@@ -25,12 +25,16 @@ impl Net {
     }
 
     pub(crate) async fn get(&self, url: &str) -> Result<Answer> {
-        self.send(url, "GET", None, None, false).await
+        self.get_with(url, &[]).await
+    }
+
+    pub(crate) async fn get_with(&self, url: &str, headers: &[(String, String)]) -> Result<Answer> {
+        self.send(url, "GET", None, headers, false).await
     }
 
     pub(crate) async fn post(&self, url: &str, body: Vec<u8>) -> Result<Answer> {
         let body = js_sys::Uint8Array::from(&body[..]).into();
-        self.send(url, "POST", Some(body), None, false).await
+        self.send(url, "POST", Some(body), &[], false).await
     }
 
     pub(crate) async fn post_text(&self, url: &str, kind: &str, text: String) -> Result<Answer> {
@@ -38,7 +42,7 @@ impl Net {
             url,
             "POST",
             Some(JsValue::from_str(&text)),
-            Some(kind),
+            &[("content-type".into(), kind.into())],
             false,
         )
         .await
@@ -56,12 +60,10 @@ impl Net {
                 Err(error) => Err(JsValue::from_str(&error.to_string())),
             });
             let stream = wasm_streams::ReadableStream::from_stream(parts).into_raw();
-            return self
-                .send(url, "POST", Some(stream.into()), None, true)
-                .await;
+            return self.send(url, "POST", Some(stream.into()), &[], true).await;
         }
         let blob = folded(body).await?;
-        self.send(url, "POST", Some(blob.into()), None, false).await
+        self.send(url, "POST", Some(blob.into()), &[], false).await
     }
 
     pub(crate) async fn socket_kept(
@@ -163,7 +165,7 @@ impl Net {
         url: &str,
         method: &str,
         body: Option<JsValue>,
-        kind: Option<&str>,
+        headers: &[(String, String)],
         duplex: bool,
     ) -> Result<Answer> {
         let init = web_sys::RequestInit::new();
@@ -178,11 +180,8 @@ impl Net {
         let abort = web_sys::AbortController::new().map_err(unsent)?;
         init.set_signal(Some(&abort.signal()));
         let request = web_sys::Request::new_with_str_and_init(url, &init).map_err(unsent)?;
-        if let Some(kind) = kind {
-            request
-                .headers()
-                .set("content-type", kind)
-                .map_err(unsent)?;
+        for (name, value) in headers {
+            request.headers().set(name, value).map_err(unsent)?;
         }
         let window =
             web_sys::window().ok_or_else(|| Error::Transport("no window to fetch from".into()))?;

@@ -168,6 +168,16 @@ fn asked_to_run(run: Option<&NodeRun>, placing: bool) -> Next {
 }
 
 fn started_with(run: Option<&NodeRun>, started: Result<Started, String>, placing: bool) -> Next {
+    if matches!(
+        run,
+        Some(NodeRun::Stopping {
+            why: Why::Remove,
+            ..
+        })
+    ) {
+        let address = started.ok().map(|started| started.address);
+        return stopping(address, Why::Remove);
+    }
     let was_starting = run == Some(&NodeRun::Starting);
     if !was_starting {
         return (run.cloned(), vec![Command::Tell(started)]);
@@ -301,10 +311,13 @@ fn asked_to_remove(run: Option<&NodeRun>) -> Next {
             };
             (Some(removing), commands)
         }
-        Some(NodeRun::Starting) => {
-            let said = "its node is still starting; remove it once it runs".to_owned();
-            (run.cloned(), vec![Command::Removed(Err(said))])
-        }
+        Some(NodeRun::Starting) => (
+            Some(NodeRun::Stopping {
+                address: None,
+                why: Why::Remove,
+            }),
+            vec![Command::Tell(Err(REMOVING.to_owned()))],
+        ),
     }
 }
 
@@ -957,9 +970,19 @@ mod tests {
             let removal = step(run, Event::Remove);
             assert_eq!(removal, (Some(unheard(Why::Remove)), vec![Command::Stop]));
         }
+    }
+
+    #[test]
+    fn removing_during_launch_waits_for_start_then_stops_even_a_partial_launch() {
         let (run, commands) = step(Some(&NodeRun::Starting), Event::Remove);
-        assert_eq!(run, Some(NodeRun::Starting));
-        assert!(matches!(commands.as_slice(), [Command::Removed(Err(_))]));
+        assert_eq!(run, Some(unheard(Why::Remove)));
+        assert!(matches!(commands.as_slice(), [Command::Tell(Err(_))]));
+        for answer in [Ok(started()), Err("could not read setup".to_owned())] {
+            let (stopping, commands) = step(run.as_ref(), Event::Started(answer));
+            assert_eq!(commands, [Command::Stop]);
+            let removed = step(stopping.as_ref(), Event::StopAnswered(Ok(())));
+            assert_eq!(removed, (None, vec![Command::Removed(Ok(()))]));
+        }
     }
 
     #[test]

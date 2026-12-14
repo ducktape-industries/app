@@ -69,16 +69,6 @@ pub const RECENT: &str = "$recent";
 
 pub const CONSENT: &str = "$consent";
 
-/// The network an unfounded node is asked to found.
-#[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
-pub struct Found {
-    pub network: String,
-    pub time: u64,
-    pub founder: Vec<u8>,
-    pub halo: String,
-    pub picked: Vec<String>,
-}
-
 #[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
 pub struct ConsentAsk {
     pub account: u64,
@@ -203,67 +193,58 @@ pub enum Waiting {
     /// The person's answer.
     Input(abi::founding::Input),
     /// The founder's key, made for this network and founding time.
-    Key { network: String, founded: u64 },
+    Key {
+        network: String,
+        founded: u64,
+    },
     /// The founder's signature over this frame's body.
-    Sign { body: Vec<u8> },
+    Sign {
+        body: Vec<u8>,
+    },
     /// Nothing more: the founding is done.
     Done,
     /// A restart: the founding stopped, and the sentence says why.
     Failed(String),
+    Details {
+        level: u32,
+        node: Vec<u8>,
+    },
+    Stopped {
+        why: String,
+        node: Vec<u8>,
+    },
 }
 
-/// An ask on an unfounded node's setup channel.
 #[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
+#[borsh(use_discriminant = true)]
+#[repr(u8)]
 pub enum SetupAsk {
-    /// The node's keys and where members could reach it.
-    Facts,
-    /// Found the network.
-    Found(Found),
-    /// Join a network that runs already, as its halo node.
-    Join(Join),
-    Catalog,
-    /// A page of what Start seeds a new network with.
-    Onboarding(OnboardingAsk),
-    /// The shapes of the pack's programs.
-    Shapes(ShapesAsk),
-    /// The founding's state once it moves past the one seen.
-    Watch(Watching),
-    /// The person's answer to the input the founding waits on.
-    Answer(abi::founding::Reply),
-    /// The founder's public key the founding waits on.
-    Keyed(Vec<u8>),
-    /// The founder's signature the founding waits on.
-    Signed(Signed),
-    /// Found again from where a stopped founding stopped.
-    Restart,
+    Join(Join) = 2,
+    Catalog = 3,
+    Onboarding(OnboardingAsk) = 4,
+    Shapes(ShapesAsk) = 5,
+    Watch(Watching) = 6,
+    Answer(abi::founding::Reply) = 7,
+    Keyed(Vec<u8>) = 8,
+    Signed(Signed) = 9,
+    Restart = 10,
+    Begin(abi::founding::Details) = 11,
+    AddModel(abi::founding::ModelAccount) = 12,
+    OpenDesk = 13,
+    WatchAt { level: u32, watching: Watching } = 14,
 }
 
 /// What the setup channel answers.
 #[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
+#[borsh(use_discriminant = true)]
+#[repr(u8)]
 pub enum SetupAnswer {
-    /// The node's key and its halo address candidates.
-    Facts {
-        node: Vec<u8>,
-        halo: Vec<String>,
-    },
-    /// Founded: the node runs the network now.
-    Founded {
-        node: Vec<u8>,
-        halo: Vec<u8>,
-        read: Vec<String>,
-    },
-    /// Not founded, and why.
-    Refused(String),
-    /// Joined: the node serves the network's egress as a halo node now.
-    Joined {
-        node: Vec<u8>,
-    },
-    Catalog(Vec<Offered>),
-    Onboarding(OnboardingPage),
-    /// The shapes of the pack's programs.
-    Shapes(Vec<Shape>),
-    /// The founding's state.
-    State(Setup),
+    Refused(String) = 2,
+    Joined { node: Vec<u8> } = 3,
+    Catalog(Vec<Offered>) = 4,
+    Onboarding(OnboardingPage) = 5,
+    Shapes(Vec<Shape>) = 6,
+    State(Setup) = 7,
 }
 
 /// A secret as an age file sealed to the one-time recipient the node handed out for it.

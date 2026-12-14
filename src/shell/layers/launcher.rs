@@ -29,6 +29,7 @@ use super::super::spin::{self, Spin};
 use super::super::{WindowKey, theme};
 use super::fields::NativeInput;
 use ducktape_host::session::{Stage, Step, Waiting};
+use gpui_kit::component::select::{SelectEvent, SelectState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -144,13 +145,6 @@ fn progress(label: &str, steps: &[Step], ink: &Ink) -> AnyElement {
         .into_any_element()
 }
 
-fn running(steps: &[Step]) -> Option<String> {
-    let now = steps
-        .iter()
-        .find(|step| matches!(step.progress, Progress::Running));
-    now.map(|step| step.title.clone())
-}
-
 fn step_rows<'a>(steps: &'a [Step], ink: &'a Ink) -> impl Iterator<Item = AnyElement> + 'a {
     steps.iter().enumerate().map(move |(nth, step)| {
         let mark = walk::mark(step.progress);
@@ -193,7 +187,7 @@ struct Footer {
 }
 
 impl Footer {
-    fn draw(self, ink: &Ink) -> Option<Div> {
+    fn draw(self, ink: &Ink, wrap: bool) -> Option<Div> {
         let Footer {
             back,
             links,
@@ -212,6 +206,7 @@ impl Footer {
             div()
                 .flex_shrink_0()
                 .flex()
+                .when(wrap, |row| row.flex_wrap())
                 .items_center()
                 .gap(px(16.))
                 .px(px(40.))
@@ -219,7 +214,14 @@ impl Footer {
                 .border_t_1()
                 .border_color(ink.line)
                 .children(back)
-                .child(div().flex().items_center().gap(px(20.)).children(links))
+                .child(
+                    div()
+                        .flex()
+                        .when(wrap, |row| row.flex_wrap().min_w_0())
+                        .items_center()
+                        .gap(px(20.))
+                        .children(links),
+                )
                 .child(
                     div()
                         .flex_1()
@@ -228,7 +230,14 @@ impl Footer {
                         .justify_end()
                         .children(nudge),
                 )
-                .child(div().flex().items_center().gap(px(12.)).children(actions)),
+                .child(
+                    div()
+                        .flex()
+                        .when(wrap, |row| row.flex_wrap().min_w_0().justify_end())
+                        .items_center()
+                        .gap(px(12.))
+                        .children(actions),
+                ),
         )
     }
 }
@@ -263,6 +272,9 @@ pub(in crate::shell) struct Fields {
     pub(in crate::shell) name: NativeInput,
     pub(in crate::shell) setup_endpoint: NativeInput,
     pub(in crate::shell) setup_code: NativeInput,
+    network_name: NativeInput,
+    founder_name: NativeInput,
+    team_model: Entity<SelectState<Vec<founding::ModelChoice>>>,
     pub(in crate::shell) answer: NativeInput,
     pub(in crate::shell) model_name: NativeInput,
     pub(in crate::shell) model_search: NativeInput,
@@ -287,7 +299,7 @@ pub(in crate::shell) struct LauncherLayer {
     layout_stop: FocusHandle,
     others: std::collections::BTreeSet<String>,
     asked: Option<u64>,
-    _subscriptions: [Subscription; 4],
+    _subscriptions: [Subscription; 5],
 }
 
 impl LauncherLayer {
@@ -349,6 +361,12 @@ impl LauncherLayer {
             cx.notify();
         };
         let unentered = |_: &mut Self, _: &mut Context<Self>| {};
+        let items = founding::choices(founding.read(cx).get());
+        let team_model = cx.new(|cx| SelectState::new(items, None, window, cx).searchable(true));
+        let confirm = |this: &mut Self, cx: &mut Context<Self>| {
+            let submit = this.confirm_details();
+            submit(cx);
+        };
         let fields = Fields {
             endpoint: NativeInput::new(
                 "127.0.0.1:8844",
@@ -408,6 +426,9 @@ impl LauncherLayer {
                 window,
                 cx,
             ),
+            network_name: NativeInput::new("", false, founding_typed, confirm, window, cx),
+            founder_name: NativeInput::new("", false, founding_typed, confirm, window, cx),
+            team_model,
             answer: NativeInput::new("", false, founding_typed, unentered, window, cx),
             model_name: NativeInput::new("", false, founding_typed, unentered, window, cx),
             model_search: NativeInput::new(
@@ -431,6 +452,15 @@ impl LauncherLayer {
         let endpoint = session.read(cx).get().endpoint.clone();
         fields.endpoint.set(endpoint.clone(), window, cx);
         let subscriptions = [
+            cx.subscribe(
+                &fields.team_model,
+                |this, _, _: &SelectEvent<Vec<founding::ModelChoice>>, cx| {
+                    this.founding
+                        .entity()
+                        .update(cx, |founding, cx| founding.clear_error(cx));
+                    cx.notify();
+                },
+            ),
             cx.observe_in(&screen, window, |this, _, window, cx| {
                 this.screen_moved(window, cx)
             }),
@@ -587,7 +617,23 @@ impl LauncherLayer {
                 }
             }
         }
-        let sheet_closed = founding.read(cx).get().adding.is_none();
+        let state = founding.read(cx).get();
+        let sheet_closed = state.adding.is_none();
+        let choosing = matches!(state.stage, Stage::Details)
+            || matches!(state.stage.waiting(), Some(Waiting::Details { .. }));
+        let fresh = matches!(state.stage, Stage::Closed | Stage::Where | Stage::Address)
+            && state.logins.is_empty();
+        let sync = fresh || (choosing && sheet_closed);
+        let choices = sync.then(|| founding::choices(state));
+        if fresh {
+            self.fields.network_name.wipe(window, cx);
+            self.fields.founder_name.wipe(window, cx);
+        }
+        if let Some(items) = choices {
+            self.fields
+                .team_model
+                .update(cx, |select, cx| select.set_items(items, window, cx));
+        }
         if sheet_closed {
             let fields = &self.fields;
             let sheet = [
@@ -619,10 +665,11 @@ impl LauncherLayer {
         );
         let founding = self.founding.read(cx).get();
         let walked = match *self.screen.read(cx).get() {
-            Screen::Founding => walk::walk(&founding.stage),
+            Screen::Founding => walk::shown(founding),
             _ => None,
         };
         let label = walked.as_ref().map_or(label, walk::Walk::tag);
+        let wrap = walked.is_some();
         let walked = walked.map(|walked| rail(&walked, now, &ink));
         let titlebar = theme::traffic_lights(window).map(|lights| {
             div()
@@ -697,7 +744,7 @@ impl LauncherLayer {
                     .overflow_y_scroll()
                     .child(column),
             )
-            .children(footer.draw(&ink));
+            .children(footer.draw(&ink, wrap));
         div()
             .id("launcher")
             .size_full()

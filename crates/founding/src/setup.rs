@@ -1,7 +1,7 @@
 //! The setup channel a node answers under its setup code while it founds a network: the founding's
 //! state, watched, and what the founder says to what it waits on.
 
-use abi::founding::Reply;
+use abi::founding::{Details, ModelAccount, Reply};
 use node_seal::SetupCode;
 use noded_client::wire::{Setup, SetupAnswer, SetupAsk, Signed, Watching};
 use noded_client::{Client, Error};
@@ -20,6 +20,9 @@ pub enum Said {
     Signed(Signed),
     /// Found again from where it stopped.
     Restart,
+    Begin(Details),
+    AddModel(ModelAccount),
+    OpenDesk,
 }
 
 /// What the node answers on its setup channel.
@@ -37,7 +40,11 @@ pub fn code(text: &str) -> Result<SetupCode, String> {
 }
 
 pub async fn watch(client: &Client, code: &SetupCode, watching: Watching) -> Result<Heard, String> {
-    set_up(client, code, &SetupAsk::Watch(watching)).await
+    let ask = SetupAsk::WatchAt {
+        level: abi::founding::LEVEL,
+        watching,
+    };
+    set_up(client, code, &ask).await
 }
 
 pub async fn tell(client: &Client, code: &SetupCode, said: Said) -> Result<Heard, String> {
@@ -46,6 +53,9 @@ pub async fn tell(client: &Client, code: &SetupCode, said: Said) -> Result<Heard
         Said::Keyed(key) => SetupAsk::Keyed(key),
         Said::Signed(signed) => SetupAsk::Signed(signed),
         Said::Restart => SetupAsk::Restart,
+        Said::Begin(details) => SetupAsk::Begin(details),
+        Said::AddModel(account) => SetupAsk::AddModel(account),
+        Said::OpenDesk => SetupAsk::OpenDesk,
     };
     set_up(client, code, &ask).await
 }
@@ -79,7 +89,6 @@ fn heard(opened: &[u8]) -> Result<Heard, String> {
     let answer: SetupAnswer = abi::decode(opened).map_err(|_| ANOTHER_VERSION.to_owned())?;
     match answer {
         SetupAnswer::State(setup) => Ok(Heard::State(setup)),
-        SetupAnswer::Founded { .. } => Ok(Heard::Over),
         SetupAnswer::Refused(why) => Err(why),
         _ => Err("The node answered something other than its founding's state.".to_owned()),
     }
@@ -114,7 +123,7 @@ mod tests {
     }
 
     #[test]
-    fn the_node_answers_its_foundings_state_its_refusal_or_that_it_is_over() {
+    fn the_node_answers_its_foundings_state_or_its_refusal() {
         let setup = Setup {
             founding: 4,
             seen: 2,
@@ -125,17 +134,14 @@ mod tests {
         assert_eq!(heard(&state), Ok(Heard::State(setup)));
         let refused = abi::encode(&SetupAnswer::Refused("not now".to_owned()));
         assert_eq!(heard(&refused), Err("not now".to_owned()));
-        let founded = SetupAnswer::Founded {
-            node: vec![1],
-            halo: vec![2],
-            read: Vec::new(),
-        };
-        assert_eq!(heard(&abi::encode(&founded)), Ok(Heard::Over));
-        let facts = SetupAnswer::Facts {
-            node: vec![1],
-            halo: Vec::new(),
-        };
-        assert!(heard(&abi::encode(&facts)).is_err_and(|why| why.contains("other than")));
+        assert_eq!(state[0], 7);
+        assert_eq!(refused[0], 2);
+        let update = "Update the app before starting a new network.";
+        let mut legacy = vec![2];
+        legacy.extend(abi::encode(&update.to_owned()));
+        assert_eq!(heard(&legacy), Err(update.to_owned()));
+        let joined = SetupAnswer::Joined { node: vec![1] };
+        assert!(heard(&abi::encode(&joined)).is_err_and(|why| why.contains("other than")));
         assert!(heard(&[200, 1]).is_err_and(|why| why == ANOTHER_VERSION));
     }
 }

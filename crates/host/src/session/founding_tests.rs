@@ -1,7 +1,6 @@
 use super::{
     Attached, Course, Founded, Founder, Founding, FoundingState, Heard as Drawn, Link, Progress,
-    RUN_STEP, Record, Screen, SessionState, Stage, courses, install_steps, on_this_computer, reach,
-    removed_here, step_of, unreached,
+    Record, Screen, SessionState, Stage, courses, install_steps, reach, removed_here, unreached,
 };
 use abi::founding::{Choice, Input, InputKind};
 use ducktape_founding::{Consent, FOUNDED_ALREADY, Heard};
@@ -55,16 +54,54 @@ fn installing_runs_each_step_in_turn() {
     assert_eq!(steps[2].progress, Running);
 }
 
-#[test]
-fn each_step_the_node_shows_is_drawn_as_it_stands() {
-    let shown = abi::founding::Step {
-        title: "Program code".to_owned(),
-        caption: "Held".to_owned(),
-        progress: abi::founding::Progress::Failed,
+#[gpui_kit::test]
+fn the_node_owns_the_entire_progress_answer(cx: &mut TestAppContext) {
+    let at = Attaching::new(cx);
+    let setup = Setup {
+        founding: 7,
+        seen: 3,
+        progress: vec![abi::founding::Step {
+            title: "The network".to_owned(),
+            caption: "Waiting for program code".to_owned(),
+            progress: Progress::Running,
+        }],
+        waiting: Waiting::Working,
     };
-    let drawn = step_of(&shown);
-    assert_eq!(drawn.title, "Program code");
-    assert_eq!(drawn.progress, Progress::Failed);
+    at.founding
+        .update(cx, |this, cx| this.heard(Heard::State(setup.clone()), cx));
+    assert_eq!(at.drawn(cx), Some(setup));
+}
+
+#[gpui_kit::test]
+fn only_an_ack_ends_a_call_and_a_stale_ack_never_rewinds_setup(cx: &mut TestAppContext) {
+    let at = Attaching::new(cx);
+    at.founding.update(cx, |this, cx| this.begin(cx));
+    at.hear(2, Waiting::Working, cx);
+    let latest = at.drawn(cx).unwrap();
+    let mut old = latest.clone();
+    old.seen = 1;
+    old.waiting = Waiting::Failed("old refusal".into());
+    at.founding.update(cx, |this, cx| {
+        assert!(this.state.busy);
+        this.told(Ok(Heard::State(old)), cx);
+        assert!(!this.state.busy);
+        assert!(this.state.error.is_empty());
+    });
+    assert_eq!(at.drawn(cx), Some(latest));
+}
+
+#[gpui_kit::test]
+fn a_refusal_offers_retry_without_a_further_node_event(cx: &mut TestAppContext) {
+    let at = Attaching::new(cx);
+    at.hear(1, Waiting::Working, cx);
+    at.founding.update(cx, |this, cx| {
+        this.begin(cx);
+        this.told(Err("node refused the answer".into()), cx);
+        assert!(!this.state.busy);
+        assert_eq!(this.state.error, "node refused the answer");
+        let offered = [Course::TryAgain, Course::Back, Course::Forget];
+        assert_eq!(courses(&this.state), offered);
+    });
 }
 
 struct Attaching {
@@ -76,17 +113,25 @@ struct Attaching {
     key: String,
 }
 
+fn device(cx: &mut TestAppContext) -> Entity<Founding> {
+    let session = cx.update(super::super::tests::session);
+    let (_, account, screen) = session.read_with(cx, |session, _| session.parts());
+    cx.new(|cx| {
+        let mut founding =
+            Founding::new(screen, session, account, super::super::tests::still(), cx);
+        founding.write_record = |_| Box::pin(std::future::pending());
+        founding
+    })
+}
+
 impl Attaching {
     fn new(cx: &mut TestAppContext) -> Self {
-        let session = cx.update(super::super::tests::session);
-        let (_, account, screen) = session.read_with(cx, |session, _| session.parts());
-        let founding =
-            cx.new(|cx| Founding::new(screen.clone(), session.clone(), account.clone(), cx));
-        let (node, key, network) = account.read_with(cx, |account, _| {
-            let key = account.get().signer_key().to_owned();
-            let node = account.client().endpoint().to_owned();
-            (node, key, account.network().to_owned())
-        });
+        let founding = device(cx);
+        let (account, screen) =
+            founding.read_with(cx, |this, _| (this.account.clone(), this.screen.clone()));
+        let node = "http://127.0.0.1:1".to_owned();
+        let network = "pond".to_owned();
+        let key = "05".repeat(32);
         let attached = Attached {
             endpoint: node.clone(),
             network: None,
@@ -285,12 +330,20 @@ fn every_founding_state_has_a_way_on_or_out() {
             founded: 7,
         },
         Waiting::Sign { body: vec![1] },
+        Waiting::Details {
+            level: abi::founding::LEVEL,
+            node: vec![2; 32],
+        },
+        Waiting::Stopped {
+            why: "limit".into(),
+            node: vec![3; 32],
+        },
         Waiting::Done,
         Waiting::Failed("no".to_owned()),
     ];
     let endpoint = "http://127.0.0.1:8545".to_owned();
     let stops = [None, Some("unreached".to_owned())];
-    let mut stages = vec![Stage::Where, Stage::Address];
+    let mut stages = vec![Stage::Where, Stage::Address, Stage::Details];
     stages.extend(installs.into_iter().map(Stage::Installing));
     for network in [None, Some("pond".to_owned())] {
         for stopped in &stops {
@@ -298,7 +351,7 @@ fn every_founding_state_has_a_way_on_or_out() {
                 Some(Drawn {
                     founding: 9,
                     seen: 1,
-                    steps: Vec::new(),
+                    progress: Vec::new(),
                     waiting: waiting.clone(),
                 })
             });
@@ -320,6 +373,7 @@ fn every_founding_state_has_a_way_on_or_out() {
             endpoint: endpoint.clone(),
             steps: Vec::new(),
             stopped,
+            missing: false,
         }));
     }
     for stage in stages {
@@ -339,21 +393,18 @@ fn every_founding_state_has_a_way_on_or_out() {
 
 fn way_on_or_out(state: &FoundingState, open: &[Course]) {
     let leaves = open.contains(&Course::Back) || open.contains(&Course::Remove);
-    let installing = match &state.stage {
-        Stage::Installing(steps) => {
-            let running = steps.get(RUN_STEP).map(|step| step.progress);
-            state.busy && running == Some(Progress::Running)
-        }
-        _ => false,
-    };
-    assert!(leaves || installing, "{state:?} has no way on or out");
+    assert!(leaves, "{state:?} has no way on or out");
+    assert_eq!(open.contains(&Course::Remove), state.node.is_some());
     let (failed, stopped) = match &state.stage {
         Stage::Attached(attached) => {
             let waiting = attached.heard.as_ref().map(|heard| &heard.waiting);
             let failed = matches!(waiting, Some(Waiting::Failed(_)));
-            (failed, attached.stopped.is_some())
+            (
+                failed && attached.stopped.is_none(),
+                attached.stopped.is_some(),
+            )
         }
-        Stage::Opening(opening) => (false, opening.stopped.is_some()),
+        Stage::Opening(_) => (false, true),
         _ => (false, false),
     };
     assert!(!failed || open.contains(&Course::StartOver), "{state:?}");
@@ -400,6 +451,58 @@ fn a_done_founding_opens_its_network_and_the_founders_account_leads_to_the_desk(
     assert_eq!(opening.network, at.network);
     assert_eq!(opening.endpoint, at.node);
     let (node, key) = (at.node.clone(), at.key.clone());
+    let status = crate::backend::NodeStatus {
+        network: at.network.clone(),
+        time: 7,
+        genesis: [7; 32],
+        ..super::super::tests::status(1)
+    };
+    let chain = crate::runtime::chain_of(&status);
+    let session = at.founding.read_with(cx, |this, _| this.session.clone());
+    session.update(cx, |this, cx| {
+        this.seed(
+            SessionState {
+                chain: chain.clone(),
+                connected: true,
+                connected_rpc: node.clone(),
+                ..SessionState::default()
+            },
+            cx,
+        )
+    });
+    at.account.update(cx, |account, cx| {
+        account.seed_network(&node, &chain, "");
+        account.seed(
+            super::super::AccountState {
+                key: crate::backend::KeySeat::Open(key.clone()),
+                ..Default::default()
+            },
+            None,
+            None,
+            cx,
+        );
+    });
+    at.founding.update(cx, |this, cx| {
+        this.call = None;
+        let source = (this.reach.status)(&node);
+        this.identified(
+            super::Identified {
+                origin: node.clone(),
+                status,
+                source,
+            },
+            cx,
+        );
+        this.open_on(&at.founding, cx);
+    });
+    assert!(matches!(at.stage(cx), Stage::Opening(_)));
+    at.account
+        .update(cx, |account, cx| account.resolved(&node, &key, None, cx));
+    let Stage::Opening(missing) = at.stage(cx) else {
+        panic!("no account opened a desk")
+    };
+    assert!(missing.stopped.as_deref().unwrap().contains("no account"));
+    assert!(missing.missing);
     at.account.update(cx, |account, cx| {
         account.resolved(&node, &key, Some((4, "eddy".to_owned())), cx)
     });
@@ -432,9 +535,8 @@ fn a_model_account_the_founding_asks_for_is_sealed_to_the_node_it_names(cx: &mut
 
 #[gpui_kit::test]
 fn a_node_and_code_a_link_carries_open_the_founding_screen(cx: &mut TestAppContext) {
-    let session = cx.update(super::super::tests::session);
-    let (_, account, screen) = session.read_with(cx, |session, _| session.parts());
-    let founding = cx.new(|cx| Founding::new(screen.clone(), session.clone(), account.clone(), cx));
+    let founding = device(cx);
+    let screen = founding.read_with(cx, |this, _| this.screen.clone());
     founding.update(cx, |founding, cx| {
         founding.attach(
             "http://127.0.0.1:8545".to_owned(),
@@ -464,9 +566,7 @@ fn standing(founding: &Founding) -> (bool, Option<Record>, bool) {
 
 #[gpui_kit::test]
 fn an_attached_founding_is_kept_on_this_device_before_its_node_is_watched(cx: &mut TestAppContext) {
-    let session = cx.update(super::super::tests::session);
-    let (_, account, screen) = session.read_with(cx, |session, _| session.parts());
-    let founding = cx.new(|cx| Founding::new(screen.clone(), session.clone(), account.clone(), cx));
+    let founding = device(cx);
     let code = node_seal::SetupCode::mint().to_string();
     founding.update(cx, |founding, cx| {
         founding.attach("http://127.0.0.1:8545".to_owned(), code.clone(), cx)
@@ -508,6 +608,74 @@ fn a_founding_this_device_cannot_keep_says_why_and_is_not_watched(cx: &mut TestA
 }
 
 #[gpui_kit::test]
+fn choosing_a_computer_does_not_install_or_attach_before_a_checked_login(cx: &mut TestAppContext) {
+    let at = Attaching::new(cx);
+    at.founding.update(cx, |this, cx| {
+        this.stage(Stage::Where, cx);
+        this.place(cx);
+        assert_eq!(this.state.stage, Stage::Details);
+        let login = super::LoginId {
+            provider: "anthropic".into(),
+            name: "home".into(),
+        };
+        let model = super::TeamModel {
+            login,
+            id: "one".into(),
+        };
+        this.confirm("pond".into(), "Ada".into(), model, cx);
+        assert!(!this.state.error.is_empty());
+        assert!(this.call.is_none());
+        assert!(this.state.node.is_none());
+        this.elsewhere(
+            at.node.clone(),
+            node_seal::SetupCode::mint().to_string(),
+            cx,
+        );
+        assert_eq!(this.state.stage, Stage::Details);
+        assert!(this.keeping.is_none());
+        assert!(this.watching.is_none());
+    });
+}
+
+#[gpui_kit::test]
+fn automatic_key_consent_is_only_for_the_network_the_person_confirmed(cx: &mut TestAppContext) {
+    let at = Attaching::new(cx);
+    at.founding.update(cx, |this, _| {
+        this.record = Some(record(&at.node));
+        this.preparation = super::Preparation::Confirmed {
+            network: at.network.clone(),
+            name: "Ada".into(),
+            logins: Default::default(),
+            selected: super::TeamModel {
+                login: super::LoginId {
+                    provider: "anthropic".into(),
+                    name: "home".into(),
+                },
+                id: "one".into(),
+            },
+        };
+    });
+    at.hear(
+        1,
+        Waiting::Key {
+            network: "lake".into(),
+            founded: 7,
+        },
+        cx,
+    );
+    assert!(!at.founding.read_with(cx, |this, _| this.keeping.is_some()));
+    at.hear(
+        2,
+        Waiting::Key {
+            network: at.network.clone(),
+            founded: 7,
+        },
+        cx,
+    );
+    assert!(at.founding.read_with(cx, |this, _| this.keeping.is_some()));
+}
+
+#[gpui_kit::test]
 fn found_keeps_the_consent_before_the_founders_key_is_made(cx: &mut TestAppContext) {
     let at = Attaching::new(cx);
     let kept = record(&at.node);
@@ -518,13 +686,25 @@ fn found_keeps_the_consent_before_the_founders_key_is_made(cx: &mut TestAppConte
         founded: 7,
     };
     at.hear(4, key, cx);
-    at.founding.update(cx, |founding, cx| founding.found(cx));
+    at.founding.update(cx, |founding, cx| {
+        founding.write_record = |record| {
+            assert_eq!(record.unwrap().consent, Some(("pond".to_owned(), 7)));
+            Box::pin(std::future::ready(Err("Consent not saved".to_owned())))
+        };
+        founding.found(cx);
+    });
     let after = at.founding.read_with(cx, |founding, _| standing(founding));
     assert_eq!(after, (true, Some(kept), false));
     let making = at
         .founding
         .read_with(cx, |founding, _| founding.call.is_some());
     assert!(!making, "the key is made before the consent is kept");
+    cx.run_until_parked();
+    at.founding.read_with(cx, |founding, _| {
+        assert!(founding.keeping.is_none());
+        assert!(founding.call.is_none());
+        assert_eq!(founding.get().error, "Consent not saved");
+    });
     assert_eq!(at.attached(cx).network, None);
 }
 
@@ -617,10 +797,23 @@ fn removing_a_node_before_found_takes_its_service_and_workspace_only() {
 }
 
 #[test]
-fn a_founding_kept_by_an_older_build_looks_for_its_node_only_on_this_computer() {
-    assert!(on_this_computer("http://127.0.0.1:8844"));
-    assert!(on_this_computer("http://localhost:8844"));
-    assert!(!on_this_computer("https://example.org"));
+fn a_saved_network_is_looked_up_on_this_computer_regardless_of_its_endpoint() {
+    let mut saved = Record {
+        endpoint: "http://127.0.0.1:8844".into(),
+        consent: None,
+        code: String::new(),
+        workspace: None,
+        keyring: None,
+    };
+    assert!(saved.chain_to_locate().is_none());
+    saved.consent = Some(("pond".into(), 7));
+    for host in ["127.0.0.1", "localhost", "[::1]", "192.168.0.2", "host.lan"] {
+        saved.endpoint = format!("http://{host}:8844");
+        let chain = saved.chain_to_locate().unwrap();
+        assert_eq!((chain.name.as_str(), chain.founded), ("pond", 7));
+    }
+    saved.workspace = Some("pond".into());
+    assert!(saved.chain_to_locate().is_none());
 }
 
 #[gpui_kit::test]
@@ -645,7 +838,7 @@ fn a_resumed_founding_whose_node_is_silent_can_try_again_or_be_forgotten(cx: &mu
     );
     assert_eq!(
         courses(&state),
-        [Course::TryAgain, Course::Back, Course::Remove]
+        [Course::TryAgain, Course::Back, Course::Forget]
     );
 }
 
@@ -675,7 +868,10 @@ fn a_resumed_founding_whose_key_cannot_be_read_says_why_and_can_be_forgotten(
         !founder && !watching,
         "no key, so the node is not watched as its founder"
     );
-    assert_eq!(courses(&state), [Course::Back, Course::Remove]);
+    assert_eq!(
+        courses(&state),
+        [Course::TryAgain, Course::Back, Course::Forget]
+    );
 }
 
 #[test]
