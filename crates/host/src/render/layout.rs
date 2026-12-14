@@ -4,7 +4,40 @@
 //! content, `bar` is a scroller's bar on each way it scrolls.
 use super::*;
 use crate::render::native_id;
+use crate::runtime::Reveal;
 use gpui_kit::Overflow;
+
+pub(super) fn prepaint_field(
+    tree: &Entity<ViewTree>,
+    path: &AuthoredPath,
+    field: Bounds<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+    prepaint: impl FnOnce(&mut Window, &mut App),
+) {
+    let previous = window.take_autoscroll();
+    prepaint(window, cx);
+    let request = window.take_autoscroll();
+    if let Some(previous) = previous {
+        window.request_autoscroll(previous);
+    }
+    let Some(row) = request else {
+        return;
+    };
+    let request = Reveal::Field {
+        top: f32::from(field.top()),
+        bottom: f32::from(field.bottom()),
+        line_top: f32::from(row.top()),
+        line_bottom: f32::from(row.bottom()),
+    };
+    let tree = tree.downgrade();
+    let path = path.clone();
+    cx.defer(move |cx| {
+        let _ = tree.update(cx, |tree, cx| {
+            tree.reveal_around(&path, request, cx);
+        });
+    });
+}
 
 impl ViewTree {
     pub(super) fn container(
@@ -177,15 +210,20 @@ impl ViewTree {
     /// host's to move, and only vertically: a sideways-only scroller between
     /// the row and it is passed over.
     fn reveal(&self, path: &[wire::ElementIdWire], row: Bounds<Pixels>) -> bool {
-        let nearest = self.nearest_above(path);
-        let Some(scroller) = nearest.and_then(|above| self.scrolls.get(above)) else {
+        let Some((key, _)) = self.nearest_above(path) else {
             return false;
         };
-        let scroller = &scroller.handle;
-        let view = scroller.bounds();
-        let by = match row.top() < view.top() || row.size.height > view.size.height {
-            true => view.top() - row.top(),
-            false => (view.bottom() - row.bottom()).min(px(0.)),
+        let Some(scroller) = self.scrolls.get(key) else {
+            return false;
+        };
+        Self::show_row(&scroller.handle, row.top(), row.bottom())
+    }
+
+    fn show_row(scroller: &dyn gpui_base::ScrollbarHandle, top: Pixels, bottom: Pixels) -> bool {
+        let view = scroller.viewport_bounds();
+        let by = match top < view.top() || bottom - top > view.size.height {
+            true => view.top() - top,
+            false => (view.bottom() - bottom).min(px(0.)),
         };
         if by == px(0.) {
             return false;
@@ -198,30 +236,55 @@ impl ViewTree {
     fn nearest_above<'a>(
         &self,
         path: &'a [wire::ElementIdWire],
-    ) -> Option<&'a [wire::ElementIdWire]> {
-        (0..path.len()).rev().map(|end| &path[..end]).find(|above| {
-            self.scrolls.get(*above).is_some_and(Scroller::scrolls_down)
-                || self.uniform_lists.contains_key(*above)
-                || self.variable_lists.contains_key(*above)
+    ) -> Option<(&'a [wire::ElementIdWire], &dyn gpui_base::ScrollbarHandle)> {
+        (0..path.len()).rev().find_map(|end| {
+            let key = &path[..end];
+            Some((key, self.vertical_scroll(key)?))
         })
+    }
+
+    fn vertical_scroll(
+        &self,
+        path: &[wire::ElementIdWire],
+    ) -> Option<&dyn gpui_base::ScrollbarHandle> {
+        if let Some(list) = self.variable_lists.get(path) {
+            return Some(&list.state);
+        }
+        if let Some(list) = self.uniform_lists.get(path) {
+            return Some(&list.scroll);
+        }
+        let scroller = self.scrolls.get(path)?;
+        scroller.scrolls_down().then_some(&scroller.handle)
     }
 
     pub(crate) fn reveal_around(
         &mut self,
         path: &[wire::ElementIdWire],
-        wanted: RevealAbove,
+        wanted: Reveal,
         cx: &mut Context<Self>,
     ) {
-        let Some(scroller) = self.nearest_above(path) else {
+        let Some((key, handle)) = self.nearest_above(path) else {
             cx.emit(wanted);
             return;
         };
         let moved = match wanted {
-            RevealAbove::Row(row) => self.reveal(path, row),
-            RevealAbove::End => self.follow_end(scroller),
+            Reveal::Row { top, bottom } => Self::show_row(handle, px(top), px(bottom)),
+            Reveal::Field {
+                top,
+                bottom,
+                line_top,
+                line_bottom,
+            } => {
+                let fits = px(bottom - top) <= handle.viewport_bounds().size.height;
+                match fits {
+                    true => Self::show_row(handle, px(top), px(bottom)),
+                    false => Self::show_row(handle, px(line_top), px(line_bottom)),
+                }
+            }
+            Reveal::End => self.follow_end(key),
         };
         if moved {
-            cx.notify();
+            self.touch(key, cx);
         }
     }
 

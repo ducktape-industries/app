@@ -278,6 +278,7 @@ mod element_cost;
 mod embedded;
 #[cfg(target_os = "linux")]
 mod faces;
+mod field_reveal;
 mod file_drop;
 mod floating;
 mod follow;

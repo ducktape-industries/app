@@ -391,7 +391,7 @@ impl ViewTree {
         let follows_its_tail = list.state.is_following_tail();
         let item = match reveal {
             Reveal::End if follows_its_tail => {
-                return self.reveal_around(key, RevealAbove::End, cx);
+                return self.reveal_around(key, crate::runtime::Reveal::End, cx);
             }
             Reveal::End => list.item_count.checked_sub(1),
             Reveal::Item(index) => Some(index),
@@ -399,7 +399,11 @@ impl ViewTree {
         let Some(row) = item.and_then(|item| list.state.bounds_for_item(item)) else {
             return;
         };
-        self.reveal_around(key, RevealAbove::Row(row), cx);
+        let row = crate::runtime::Reveal::Row {
+            top: f32::from(row.top()),
+            bottom: f32::from(row.bottom()),
+        };
+        self.reveal_around(key, row, cx);
     }
 
     fn settle_list(&mut self, key: &AuthoredPath, handler: u32, cx: &mut Context<Self>) {

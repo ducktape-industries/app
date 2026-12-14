@@ -190,6 +190,12 @@ pub enum Intent {
 pub enum Reveal {
     /// The least move that shows the row between these, in the frame's coordinates.
     Row { top: f32, bottom: f32 },
+    Field {
+        top: f32,
+        bottom: f32,
+        line_top: f32,
+        line_bottom: f32,
+    },
     /// The scroller's end, which it then follows.
     End,
 }

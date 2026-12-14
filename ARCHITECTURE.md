@@ -313,8 +313,16 @@ roster ─► blob ─► ducktape.view ─► compile ─► seat ─► tick �
    Native state that must outlive one frame (focus handles, field text,
    scroll offsets, list state, decoded images) lives in maps on `ViewTree`
    keyed by `AuthoredPath`, the chain of wire ids from the root down; id-less
-   nodes share their nearest identified ancestor's path. `ViewTree::replace`
-   (`render/commands.rs`) walks the new root and `retain`s each map to the
+   nodes share their nearest identified ancestor's path. A field asks GPUI
+   to reveal its writing line on focus and when the visible viewport changes.
+   `render/layout.rs` scopes that request to the field's prepaint, whether in
+   its slot or floating, and routes it to the scroller around its authored
+   path after layout. Plain scrollers and both kinds of virtual list use their
+   own viewport and offset to show the field if it fits, otherwise its writing
+   line. `reveal_around` carries both extents across flowing frames in the
+   host's `runtime::Reveal` event so the scroller, not the field's current
+   clip, decides what fits. Ordinary draws do not override manual scrolling.
+   `ViewTree::replace` (`render/commands.rs`) walks the new root and `retain`s each map to the
    paths it still mounts. Every sized list (a `List` or `UniformList` whose
    sizing is not `Infer`) below the root and outside an overlay, sheet,
    deferred or anchored node is a state owner: its own gpui view

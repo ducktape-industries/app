@@ -444,7 +444,7 @@ impl ViewTree {
         let pixels = self
             .field_pixels(&path, window, cx)
             .expect("field inserted");
-        let (slot, floating) = floating::slot(&path, pixels, floats);
+        let (slot, floating) = floating::slot(cx.entity(), path, pixels, floats);
         if floating.is_some() {
             self.floating = floating;
         }

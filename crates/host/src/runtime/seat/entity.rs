@@ -600,17 +600,8 @@ impl Seat {
         reveal: crate::runtime::Reveal,
         cx: &mut Context<Self>,
     ) {
-        let wanted = match reveal {
-            crate::runtime::Reveal::Row { top, bottom } => {
-                crate::render::RevealAbove::Row(gpui_kit::Bounds::from_corners(
-                    gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(top)),
-                    gpui_kit::point(gpui_kit::px(0.), gpui_kit::px(bottom)),
-                ))
-            }
-            crate::runtime::Reveal::End => crate::render::RevealAbove::End,
-        };
         if let Some(tree) = &self.tree {
-            tree.update(cx, |tree, cx| tree.reveal_around(path, wanted, cx));
+            tree.update(cx, |tree, cx| tree.reveal_around(path, reveal, cx));
         }
     }
 
@@ -1745,16 +1736,9 @@ impl Seat {
         );
         self._tree_revealed = Some(cx.subscribe(
             &tree,
-            |this, _, above: &crate::render::RevealAbove, cx| {
+            |this, _, reveal: &crate::runtime::Reveal, cx| {
                 if this.framed.layout == wire::methods::FrameLayout::Flow {
-                    let reveal = match above {
-                        crate::render::RevealAbove::Row(row) => crate::runtime::Reveal::Row {
-                            top: f32::from(row.top()),
-                            bottom: f32::from(row.bottom()),
-                        },
-                        crate::render::RevealAbove::End => crate::runtime::Reveal::End,
-                    };
-                    cx.emit(crate::runtime::Turn(vec![Intent::Reveal(reveal)]));
+                    cx.emit(crate::runtime::Turn(vec![Intent::Reveal(*reveal)]));
                 }
             },
         ));

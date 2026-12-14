@@ -14,16 +14,7 @@ pub struct FramePlaced {
 
 impl EventEmitter<FramePlaced> for ViewTree {}
 
-/// What a tree asks of the scroller above its root, which it doesn't hold.
-#[derive(Clone, Debug, PartialEq)]
-pub enum RevealAbove {
-    /// The least move that shows this row.
-    Row(Bounds<Pixels>),
-    /// The scroller's end, which it then follows.
-    End,
-}
-
-impl EventEmitter<RevealAbove> for ViewTree {}
+impl EventEmitter<crate::runtime::Reveal> for ViewTree {}
 
 #[derive(Default)]
 pub(super) struct Frames {

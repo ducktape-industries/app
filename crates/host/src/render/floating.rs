@@ -28,23 +28,28 @@ impl Floating {
 
 /// A field's place in its tree: its pixels laid out there, and drawn there unless it floats.
 pub(super) struct Slot {
+    tree: Entity<ViewTree>,
+    path: AuthoredPath,
     pixels: AnyElement,
     floats: Rc<Cell<bool>>,
     place: Rc<RefCell<Option<Place>>>,
 }
 
 pub(super) fn slot(
-    path: &AuthoredPath,
+    tree: Entity<ViewTree>,
+    path: AuthoredPath,
     pixels: AnyElement,
     floats: bool,
 ) -> (Slot, Option<Floating>) {
     let slot = Slot {
+        tree,
+        path,
         pixels,
         floats: Rc::new(Cell::new(floats)),
         place: Rc::default(),
     };
     let floating = floats.then(|| Floating {
-        path: path.clone(),
+        path: slot.path.clone(),
         floats: slot.floats.clone(),
         place: slot.place.clone(),
     });
@@ -136,7 +141,9 @@ impl Element for Slot {
                 });
             }
             false => {
-                self.pixels.prepaint(window, cx);
+                layout::prepaint_field(&self.tree, &self.path, bounds, window, cx, |window, cx| {
+                    self.pixels.prepaint(window, cx);
+                });
             }
         }
         floats
@@ -207,12 +214,14 @@ fn float(
     window.with_text_style(Some(place.text.clone()), |window| {
         window.with_content_mask(Some(place.mask), |window| {
             super::pointer::within(place.scopes.clone(), window, cx, |window, cx| {
-                element.prepaint_as_root(
-                    place.bounds.origin,
-                    place.bounds.size.map(AvailableSpace::Definite),
-                    window,
-                    cx,
-                )
+                layout::prepaint_field(tree, &path, place.bounds, window, cx, |window, cx| {
+                    element.prepaint_as_root(
+                        place.bounds.origin,
+                        place.bounds.size.map(AvailableSpace::Definite),
+                        window,
+                        cx,
+                    );
+                });
             })
         })
     });
