@@ -211,7 +211,7 @@ pub struct Seat {
     opener: Option<super::frames::Opener>,
     depth: u32,
     pub(super) in_frame: Option<bool>,
-    framed: wire::methods::Framed,
+    framed: wire::methods::Framing,
     #[cfg(any(test, feature = "test-support"))]
     pub(super) turns: u64,
 }
@@ -527,7 +527,7 @@ impl Seat {
         self.in_frame = Some(false);
     }
 
-    pub(super) fn set_framed(&mut self, framed: wire::methods::Framed, cx: &mut Context<Self>) {
+    pub(super) fn set_framed(&mut self, framed: wire::methods::Framing, cx: &mut Context<Self>) {
         if self.framed == framed {
             return;
         }
@@ -536,7 +536,7 @@ impl Seat {
     }
 
     #[cfg(test)]
-    pub(super) fn framed(&self) -> &wire::methods::Framed {
+    pub(super) fn framed(&self) -> &wire::methods::Framing {
         &self.framed
     }
 
@@ -1746,7 +1746,7 @@ impl Seat {
         self._tree_revealed = Some(cx.subscribe(
             &tree,
             |this, _, above: &crate::render::RevealAbove, cx| {
-                if this.framed.flows {
+                if this.framed.layout == wire::methods::FrameLayout::Flow {
                     let reveal = match above {
                         crate::render::RevealAbove::Row(row) => crate::runtime::Reveal::Row {
                             top: f32::from(row.top()),

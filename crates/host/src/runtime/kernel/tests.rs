@@ -2191,15 +2191,20 @@ fn every_subscriber_of_the_hosts_state_hears_each_move() {
         view.sync_debug();
         methods::encode(&on)
     });
-    let framed = |hears: bool| methods::Framed {
+    let framing = |hears: bool| methods::Framing {
         given: vec![u8::from(hears)],
         hears,
-        flows: false,
+        layout: methods::FrameLayout::Fit,
     };
     let at = methods::FrameGiven::encode_reply(&methods::Framed::default());
     two_subscribers_hear_each_move(view(), "host.framed", at, |view, hears| {
-        view.sync_framed(&framed(hears));
-        methods::FrameGiven::encode_reply(&framed(hears))
+        view.sync_framed(&framing(hears));
+        methods::FrameGiven::encode_reply(&methods::Framed::from(&framing(hears)))
+    });
+    let at = methods::FramingGiven::encode_reply(&methods::Framing::default());
+    two_subscribers_hear_each_move(view(), "host.framing", at, |view, hears| {
+        view.sync_framed(&framing(hears));
+        methods::FramingGiven::encode_reply(&framing(hears))
     });
 }
 

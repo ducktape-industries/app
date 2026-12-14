@@ -10,7 +10,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use view_wire as wire;
-use wire::methods::Framed as Framing;
+use wire::methods::{FrameLayout, Framing};
 
 pub const MOST_NESTED: u32 = 2;
 
@@ -43,7 +43,7 @@ pub(super) struct Wanted {
     given: Vec<u8>,
     on_ask: Option<u32>,
     on_stopped: Option<u32>,
-    flows: bool,
+    layout: FrameLayout,
 }
 
 impl Wanted {
@@ -51,7 +51,7 @@ impl Wanted {
         Framing {
             given: self.given.clone(),
             hears: self.on_ask.is_some(),
-            flows: self.flows,
+            layout: self.layout,
         }
     }
 }
@@ -85,6 +85,7 @@ pub(super) fn wanted(root: &wire::Node) -> Vec<(AuthoredPath, Wanted)> {
             on_ask,
             on_stopped,
             flows,
+            fits,
             ..
         } = node
         {
@@ -97,7 +98,7 @@ pub(super) fn wanted(root: &wire::Node) -> Vec<(AuthoredPath, Wanted)> {
                     given,
                     on_ask,
                     on_stopped,
-                    flows: *flows,
+                    layout: FrameLayout::of(*flows, *fits),
                 },
             ));
         }

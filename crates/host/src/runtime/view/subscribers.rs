@@ -14,6 +14,7 @@ pub enum Topic {
     Route,
     Answered,
     Framed,
+    Framing,
     Items,
 }
 

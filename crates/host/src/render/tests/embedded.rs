@@ -20,6 +20,7 @@ fn framing(mut style: Div) -> wire::Node {
             on_stopped: None,
             flows: false,
             retired_lend: false,
+            fits: false,
         }],
     )
 }
@@ -510,6 +511,7 @@ fn page_with_frame(top: f32, below: f32) -> wire::Node {
                 on_stopped: None,
                 flows: false,
                 retired_lend: false,
+                fits: false,
             },
             container_with_style(
                 "below",
@@ -744,6 +746,7 @@ fn page_ending_in_a_frame(above: f32, least: f32) -> wire::Node {
                 on_stopped: None,
                 flows: false,
                 retired_lend: false,
+                fits: false,
             },
         ],
     )
@@ -822,6 +825,7 @@ fn page_with_a_flowing_frame() -> wire::Node {
                 on_stopped: None,
                 flows: true,
                 retired_lend: false,
+                fits: false,
             },
         ],
     )
@@ -862,6 +866,167 @@ fn a_flowing_frame_is_as_tall_as_its_view_draws_and_the_page_alone_scrolls_it(
         page_scrolled(&tree, &mut native),
         -500.,
         "a flowing frame is as tall as its view draws, past its style's least height and flex, and the wheel over it scrolls the page to its end"
+    );
+}
+
+fn bubble_with_a_fitting_frame() -> wire::Node {
+    let head = container_with_style(
+        "head",
+        div().w_full().flex_none().h(px(40.)).style().clone(),
+        [],
+    );
+    let frame = wire::Node::Embed {
+        id: named_id("frame"),
+        link: "test:frames-render".into(),
+        style: crate::render::test_style(div().w_full().max_h(px(440.)).min_h_0().style().clone()),
+        given: Vec::new(),
+        on_ask: None,
+        on_stopped: None,
+        flows: false,
+        retired_lend: false,
+        fits: true,
+    };
+    container_with_style(
+        "root",
+        div().size_full().flex().flex_col().style().clone(),
+        [container_with_style(
+            "bubble",
+            div()
+                .w_full()
+                .max_h(px(440.))
+                .flex()
+                .flex_col()
+                .style()
+                .clone(),
+            [head, frame],
+        )],
+    )
+}
+
+fn fitting_conversation(rows: u64) -> wire::Node {
+    let rows: Vec<wire::Node> = (0..rows)
+        .map(|key| {
+            let style = gpui_kit::StyleRefinement::default().h(px(40.)).w_full();
+            wire::Node::Container(view_wire::ContainerNode {
+                id: Some(wire::ElementIdWire::Integer(key)),
+                style: crate::render::test_style(style),
+                interactivity: Default::default(),
+                children: vec![],
+            })
+        })
+        .collect();
+    let list = wire::Node::List {
+        id: named_id("messages"),
+        path: ["fit", "shrinks", "room", "messages"]
+            .map(named_id)
+            .to_vec(),
+        item_count: rows.len(),
+        alignment: wire::ListAlignment::Bottom,
+        overdraw: 32.,
+        sizing: wire::ListSizingBehavior::Infer,
+        following_tail: true,
+        revision: 0,
+        commands: Vec::new(),
+        request_handler: 41,
+        scroll_handler: Some(42),
+        range_start: 0,
+        style: crate::render::test_style(div().w_full().flex_initial().min_h_0().style().clone()),
+        interactivity: Default::default(),
+        children: rows,
+    };
+    let composer = wire::Node::Sensor {
+        id: named_id("composer"),
+        on_bounds: Some(8),
+        style: crate::render::test_style(div().w_full().flex_none().style().clone()),
+        child: Box::new(container_with_style(
+            "field",
+            div().w_full().h(px(60.)).style().clone(),
+            [],
+        )),
+    };
+    let column = div()
+        .w_full()
+        .flex_initial()
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .style()
+        .clone();
+    let room = container_with_style("room", column.clone(), [list, composer]);
+    let shrinks = container_with_style("shrinks", column, [room]);
+    container_with_style(
+        "fit",
+        div()
+            .w_full()
+            .max_h_full()
+            .flex()
+            .flex_col()
+            .style()
+            .clone(),
+        [shrinks],
+    )
+}
+
+fn composer_in_a_fitting_frame(
+    rows: u64,
+    name: &'static str,
+    cx: &mut gpui_kit::TestAppContext,
+) -> (f32, f32) {
+    let network = crate::runtime::Network::new();
+    let _off = crate::perf::off_for_test();
+    cx.update(gpui_kit::init);
+    crate::runtime::seat_drawing_for_test(&network, name, 0, fitting_conversation(rows));
+    let page = bubble_with_a_fitting_frame();
+    let window = cx.open_window(size(px(300.), px(600.)), |_, _| ViewTree::new(page));
+    let tree = window.root(cx).unwrap();
+    let seat = cx.new(|cx| Seat::on(network.clone(), name, 1 << 46, cx));
+    cx.update_window(window.into(), |_, window, cx| {
+        let handle = window.window_handle();
+        seat.update(cx, |seat, cx| {
+            seat.place(handle, Some((300., 440.)), true, cx)
+        })
+    })
+    .unwrap();
+    cx.run_until_parked();
+    let at = ["root", "bubble", "frame"].map(named_id).to_vec();
+    tree.update(cx, |tree, cx| {
+        tree.set_frames(HashMap::from([(at, Framed::Seated(seat.clone()))]), cx)
+    });
+    let mut native = VisualTestContext::from_window(window.into(), cx);
+    native.update(|window, cx| {
+        crate::render::draw_frame(window, cx);
+        crate::render::draw_frame(window, cx);
+    });
+    native.run_until_parked();
+    native.update(crate::render::draw_frame);
+    let inner = native
+        .update(|_, cx| seat.read(cx).tree())
+        .expect("the framed tree");
+    let composer = ["fit", "shrinks", "room", "composer"]
+        .map(named_id)
+        .to_vec();
+    let told = inner.read_with(&native, |tree, _| tree.sensors[&composer].told);
+    let drawn = told.expect("the composer is drawn");
+    (f32::from(drawn.top()), f32::from(drawn.bottom()))
+}
+
+#[gpui_kit::test]
+fn a_fitting_frame_holding_more_than_its_box_shrinks_its_list_and_keeps_the_composer_inside(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    assert_eq!(
+        composer_in_a_fitting_frame(20, "frames-fit-tall", cx),
+        (380., 440.),
+        "the frame shrinks under the head to the bubble's most, and its view's root, its list's column and its composer keep to that height"
+    );
+}
+
+#[gpui_kit::test]
+fn a_fitting_frame_holding_little_stands_at_what_its_view_draws(cx: &mut gpui_kit::TestAppContext) {
+    assert_eq!(
+        composer_in_a_fitting_frame(2, "frames-fit-short", cx),
+        (120., 180.),
+        "two rows and the composer under the head, and no more"
     );
 }
 

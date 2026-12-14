@@ -35,6 +35,7 @@ fn framing(links: &[&str]) -> wire::Node {
             on_stopped: None,
             flows: false,
             retired_lend: false,
+            fits: false,
         })
         .collect();
     wire::Node::Container(view_wire::ContainerNode {
@@ -51,7 +52,7 @@ fn wanted_link(link: &str) -> Wanted {
         given: Vec::new(),
         on_ask: None,
         on_stopped: None,
-        flows: false,
+        layout: FrameLayout::Fill,
     }
 }
 
@@ -396,7 +397,7 @@ fn a_frame_is_handed_its_given_and_heard_only_through_on_ask(cx: &mut TestAppCon
         given: b"room".to_vec(),
         on_ask: Some(3),
         on_stopped: None,
-        flows: true,
+        layout: FrameLayout::Flow,
     };
     parent.update(cx, |seat, cx| {
         seat.reconcile_frames(vec![(at("a"), heard)], cx)
@@ -406,7 +407,7 @@ fn a_frame_is_handed_its_given_and_heard_only_through_on_ask(cx: &mut TestAppCon
     let given = Framing {
         given: b"room".to_vec(),
         hears: true,
-        flows: true,
+        layout: FrameLayout::Flow,
     };
     assert_eq!(child.read_with(cx, |seat, _| seat.framed().clone()), given);
     let asked = parent.update(cx, |seat, cx| seat.frames.asked(&at("a"), Some(5), cx));
@@ -467,7 +468,7 @@ fn heard_frame(
         given: Vec::new(),
         on_ask: Some(3),
         on_stopped: None,
-        flows: false,
+        layout: FrameLayout::Fill,
     };
     parent.update(cx, |seat, cx| {
         seat.reconcile_frames(vec![(at("a"), heard)], cx)
@@ -478,7 +479,7 @@ fn heard_frame(
     let framing = Framing {
         given: Vec::new(),
         hears: true,
-        flows: false,
+        layout: FrameLayout::Fill,
     };
     child.update(cx, |seat, _| {
         seat.with_view_for_test(|view| view.sync_framed(&framing))
@@ -638,7 +639,7 @@ fn stopping_frame(
         given: Vec::new(),
         on_ask: None,
         on_stopped,
-        flows: false,
+        layout: FrameLayout::Fill,
     };
     parent.update(cx, |seat, cx| {
         seat.reconcile_frames(vec![(at("a"), stops)], cx)
@@ -762,6 +763,7 @@ fn page_framing(child: &str, flows: bool) -> wire::Node {
                 on_stopped: None,
                 flows,
                 retired_lend: false,
+                fits: false,
             },
         ],
     })
@@ -899,4 +901,28 @@ fn a_frame_hides_its_web_while_its_embedder_is_covered_or_not_drawn_and_one_seat
 
 fn covered(seat: &Entity<Seat>, cx: &TestAppContext) -> bool {
     seat.read_with(cx, |seat, _| seat.web_covered())
+}
+
+#[test]
+fn an_embed_that_fits_is_laid_out_to_fit_and_one_that_also_flows_flows() {
+    let embed = |flows: bool, fits: bool| wire::Node::Embed {
+        id: wire::ElementIdWire::Name("frame".into()),
+        link: "test:frames-a".into(),
+        style: crate::render::plain_style(),
+        given: Vec::new(),
+        on_ask: None,
+        on_stopped: None,
+        flows,
+        retired_lend: false,
+        fits,
+    };
+    let laid_out = |flows: bool, fits: bool| -> Vec<FrameLayout> {
+        (wanted(&embed(flows, fits)).into_iter())
+            .map(|(_, wanted)| wanted.framing().layout)
+            .collect()
+    };
+    assert_eq!(laid_out(false, true), [FrameLayout::Fit]);
+    assert_eq!(laid_out(true, true), [FrameLayout::Flow]);
+    assert_eq!(laid_out(true, false), [FrameLayout::Flow]);
+    assert_eq!(laid_out(false, false), [FrameLayout::Fill]);
 }

@@ -607,6 +607,7 @@ pub(super) fn answer(
         (Capability::Host, "items") => items::follow(view, id, payload),
         (Capability::Host, "item") => items::answered(view, id, payload),
         (Capability::Host, "framed") => framing::follow(view, id, payload),
+        (Capability::Host, "framing") => framing::follow_framing(view, id, payload),
         (Capability::Host, "frame_ask") => framing::ask(view, id, payload),
         (Capability::Host, "frame_tell") => framing::tell(view, id, payload),
         (Capability::Host, "frame_answer") => framing::answered(view, id, payload),

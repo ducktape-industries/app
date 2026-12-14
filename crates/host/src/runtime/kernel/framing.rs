@@ -1,6 +1,6 @@
-//! `host.framed`, `host.frame_ask`, `host.frame_tell` and `host.frame_answer`: a framed view reads
-//! what its embed hands it, asks or tells its embedder, and the embedder answers each ask by number.
-//! The seat keeps the framing and carries asks, notices, answers and a stop between the two seats.
+//! The seat keeps what an embed hands its view and how to lay it out (`host.framing`
+//! from level 74 and `host.framed` for older views). It carries asks, notices, answers and a stop
+//! between the two seats.
 use super::*;
 use std::sync::atomic::AtomicU64;
 
@@ -12,7 +12,7 @@ fn next_ask() -> u64 {
 const UNHEARD: &str = "no view that embeds this one hears its asks";
 
 impl View {
-    pub(crate) fn sync_framed(&mut self, framed: &methods::Framed) {
+    pub(crate) fn sync_framed(&mut self, framed: &methods::Framing) {
         if self.framed == *framed {
             return;
         }
@@ -22,8 +22,10 @@ impl View {
                 self.refuse(id, refusal::UNHEARD, UNHEARD);
             }
         }
-        let given = methods::FrameGiven::encode_reply(&self.framed);
+        let given = methods::FrameGiven::encode_reply(&methods::Framed::from(&self.framed));
         self.publish(Topic::Framed, given);
+        let framing = methods::FramingGiven::encode_reply(&self.framed);
+        self.publish(Topic::Framing, framing);
     }
 
     pub(crate) fn frame_answered(&mut self, ask: u64, answer: Option<Vec<u8>>) {
@@ -72,8 +74,21 @@ pub(super) fn follow(view: &mut View, id: u64, payload: &[u8]) {
         );
         return;
     }
-    let given = methods::FrameGiven::encode_reply(&view.framed);
+    let given = methods::FrameGiven::encode_reply(&methods::Framed::from(&view.framed));
     view.subscribe(Topic::Framed, id, Some(given));
+}
+
+pub(super) fn follow_framing(view: &mut View, id: u64, payload: &[u8]) {
+    if !payload.is_empty() {
+        view.refuse(
+            id,
+            refusal::MALFORMED_REQUEST,
+            "framing subscription takes no payload",
+        );
+        return;
+    }
+    let framing = methods::FramingGiven::encode_reply(&view.framed);
+    view.subscribe(Topic::Framing, id, Some(framing));
 }
 
 pub(super) fn ask(view: &mut View, id: u64, payload: &[u8]) {
@@ -145,12 +160,25 @@ mod tests {
         })
     }
 
-    fn heard(given: &[u8]) -> methods::Framed {
-        methods::Framed {
+    fn heard(given: &[u8]) -> methods::Framing {
+        methods::Framing {
             given: given.to_vec(),
             hears: true,
-            flows: false,
+            layout: methods::FrameLayout::Fill,
         }
+    }
+
+    fn streamed_framing(view: &View, stream: u64) -> Vec<methods::Framing> {
+        (view.pending.iter())
+            .filter_map(|event| match event {
+                wire::Event::Response {
+                    id,
+                    result: Ok(item),
+                    ..
+                } if *id == stream => methods::FramingGiven::decode_reply(item).ok(),
+                _ => None,
+            })
+            .collect()
     }
 
     fn asking(kind: &str) -> Vec<u8> {
@@ -182,7 +210,46 @@ mod tests {
         view.sync_framed(&heard(b"room"));
         assert_eq!(
             streamed(&view, 7),
-            [methods::Framed::default(), heard(b"room")]
+            [
+                methods::Framed::default(),
+                methods::Framed::from(&heard(b"room"))
+            ]
+        );
+    }
+
+    #[test]
+    fn a_view_following_framing_hears_how_its_frame_is_laid_out_and_framed_keeps_its_shape() {
+        let mut view = crate::runtime::kernel::tests::view();
+        follow(&mut view, 7, &[]);
+        follow_framing(&mut view, 8, &[]);
+        let fits = methods::Framing {
+            given: b"room".to_vec(),
+            hears: true,
+            layout: methods::FrameLayout::Fit,
+        };
+        view.sync_framed(&fits);
+        let flows = methods::Framing {
+            layout: methods::FrameLayout::Flow,
+            ..fits.clone()
+        };
+        view.sync_framed(&flows);
+        assert_eq!(
+            streamed_framing(&view, 8),
+            [methods::Framing::default(), fits, flows]
+        );
+        let as_before = |flows| methods::Framed {
+            given: b"room".to_vec(),
+            hears: true,
+            flows,
+        };
+        assert_eq!(
+            streamed(&view, 7),
+            [
+                methods::Framed::default(),
+                as_before(false),
+                as_before(true)
+            ],
+            "a view built before host.framing reads a fitting frame as one that fills"
         );
     }
 
@@ -239,7 +306,7 @@ mod tests {
         let mut view = crate::runtime::kernel::tests::view();
         view.sync_framed(&heard(b""));
         ask(&mut view, 9, &asking("thread"));
-        view.sync_framed(&methods::Framed::default());
+        view.sync_framed(&methods::Framing::default());
         assert_eq!(refused(&view, 9).as_deref(), Some(refusal::UNHEARD));
     }
 

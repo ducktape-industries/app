@@ -275,7 +275,7 @@ pub(super) struct View {
     /// which `host.screen` lists while the view is on screen.
     pub(crate) showing: Option<String>,
     pub(crate) asked_items: std::collections::BTreeMap<u64, String>,
-    pub(crate) framed: wire::methods::Framed,
+    pub(crate) framed: wire::methods::Framing,
     pub(crate) frame_asks: std::collections::BTreeMap<u64, u64>,
     pub(crate) heard_asks: std::collections::BTreeSet<u64>,
     /// Whom a notifier runs for when not the person at this device
