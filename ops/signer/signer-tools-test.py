@@ -293,13 +293,17 @@ class Rig:
         pack_sha = hashlib.sha256(pack).hexdigest()
         (programs / f"programs-{pack_sha}.tar.zst").write_bytes(pack)
         (programs / "programs.sha256").write_text(pack_sha + "\n")
-        (programs / "release.json").write_text(json.dumps({"commit": "c0ffee" * 6 + "c0ff", "time": time}))
+        (programs / "release.json").write_text(json.dumps({
+            "commit": COMMIT, "time": time, "programs": "ab" * 20, "programs_time": time,
+            "pack": f"programs-{pack_sha}.tar.zst"}))
         web = self.inputs / "web"
         web.mkdir(parents=True)
         page = b"web pack"
         page_sha = hashlib.sha256(page).hexdigest()
         (web / f"web-{page_sha}.tar.zst").write_bytes(page)
         (web / "web.sha256").write_text(page_sha + "\n")
+        (web / "app.commit").write_text("ac" * 20 + "\n")
+        (web / "app.time").write_text("1792500001\n")
         for platform in DUCKTAPE_PLATFORMS:
             folder = self.inputs / platform
             folder.mkdir(parents=True)
@@ -695,9 +699,60 @@ class DucktapeMirror(unittest.TestCase):
 
     def test_it_mirrors_nothing_over_a_release_as_new_in_the_bucket(self):
         self.rig.ducktape_release()
-        ran = self.rig.run("ducktape-mirror.sh", STUB_BUCKET_RELEASE=json.dumps({"time": 1792500000}))
+        held = json.loads((self.rig.inputs / "programs/release.json").read_text())
+        held.update(app="ac" * 20, app_time=1792500001)
+        ran = self.rig.run("ducktape-mirror.sh", STUB_BUCKET_RELEASE=json.dumps(held))
         self.assertEqual(ran.returncode, 0, said(ran))
         self.assertIn("not mirrored", ran.stdout)
+        self.assertEqual(self.uploads(), [])
+
+    def test_same_core_and_pack_new_app_replaces_web_and_every_platform(self):
+        pack, web = self.rig.ducktape_release()
+        held = json.loads((self.rig.inputs / "programs/release.json").read_text())
+        held.update(app="aa" * 20, app_time=1792500000)
+        ran = self.rig.run("ducktape-mirror.sh", STUB_BUCKET_RELEASE=json.dumps(held))
+        self.assertEqual(ran.returncode, 0, said(ran))
+        names = [Path(entry["argv"][2]).name for entry in self.uploads()]
+        self.assertEqual(names, [web] + [f"{kind}-{platform}{suffix}" for platform in DUCKTAPE_PLATFORMS
+                                        for kind in ("ducktape", "halo", "ducktape-found")
+                                        for suffix in ("", ".sha256")] + ["index.html", "release.json"])
+        release = json.loads(Path(self.uploads()[-1]["argv"][2]).read_text())
+        self.assertEqual((release["commit"], release["time"], release["pack"]), (COMMIT, 1792500000, pack))
+        self.assertEqual((release["app"], release["app_time"]), ("ac" * 20, 1792500001))
+
+    def test_first_complete_build_supplies_missing_app_at_same_core(self):
+        _, web = self.rig.ducktape_release()
+        held = json.loads((self.rig.inputs / "programs/release.json").read_text())
+        ran = self.rig.run("ducktape-mirror.sh", STUB_BUCKET_RELEASE=json.dumps(held))
+        self.assertEqual(ran.returncode, 0, said(ran))
+        self.assertEqual(Path(self.uploads()[0]["argv"][2]).name, web)
+        release = json.loads(Path(self.uploads()[-1]["argv"][2]).read_text())
+        self.assertEqual(release["app"], "ac" * 20)
+
+    def test_stable_does_not_advance_a_pack_or_core_with_an_older_app(self):
+        self.rig.ducktape_release()
+        held = {"commit": "ca" * 20, "time": 1792499999, "app": "ea" * 20, "app_time": 1792500002,
+                "programs": "cb" * 20, "programs_time": 1792499999}
+        ran = self.rig.run("ducktape-mirror.sh", STUB_BUCKET_RELEASE=json.dumps(held))
+        self.assertNotEqual(ran.returncode, 0)
+        self.assertIn("rolling back", ran.stderr)
+        self.assertEqual(self.uploads(), [])
+
+    def test_stable_does_not_advance_binaries_over_a_newer_pack(self):
+        self.rig.ducktape_release()
+        held = {"commit": COMMIT, "time": 1792500000, "app": "aa" * 20, "app_time": 1792500000,
+                "programs": "cb" * 20, "programs_time": 1792500002}
+        ran = self.rig.run("ducktape-mirror.sh", STUB_BUCKET_RELEASE=json.dumps(held))
+        self.assertNotEqual(ran.returncode, 0)
+        self.assertEqual(self.uploads(), [])
+
+    def test_different_apps_at_the_same_date_are_not_ordered(self):
+        self.rig.ducktape_release()
+        held = json.loads((self.rig.inputs / "programs/release.json").read_text())
+        held.update(app="aa" * 20, app_time=1792500001)
+        ran = self.rig.run("ducktape-mirror.sh", STUB_BUCKET_RELEASE=json.dumps(held))
+        self.assertNotEqual(ran.returncode, 0)
+        self.assertIn("different app commits", ran.stderr)
         self.assertEqual(self.uploads(), [])
 
     def test_it_mirrors_over_an_older_release_in_the_bucket(self):
@@ -718,6 +773,7 @@ class DucktapeMirror(unittest.TestCase):
     def test_a_pack_alone_keeps_the_binaries_the_bucket_holds(self):
         pack = self.rig.ducktape_pack(programs_time=1792500100)
         held = {"commit": "c0ffee", "time": 1792500000, "programs_time": 1792500000, "pack": "programs-older.tar.zst",
+                "app": "ac" * 20, "app_time": 1792500001,
                 "binaries": {"linux-x86_64": {"url": "https://dl.ducktape.industries/ducktape/development/ducktape-linux-x86_64", "sha256": "ab", "size": 1}},
                 "halo": {}}
         ran = self.rig.run("ducktape-mirror.sh", SIGNER_ENV_CHANNEL="development", STUB_BUCKET_RELEASE=json.dumps(held))

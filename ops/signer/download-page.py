@@ -52,7 +52,7 @@ def node_release(key, text):
     rows = [(label, binaries[platform].get("url") or f"{MIRROR}{folder}/ducktape-{platform}",
              binaries[platform].get("size"), str(binaries[platform].get("sha256", "")))
             for platform, label in NODE.items() if platform in binaries]
-    published = time.strftime(WHEN, time.gmtime(max(int(released[key]) for key in ("time", "programs_time") if key in released)))
+    published = time.strftime(WHEN, time.gmtime(max(int(released[key]) for key in ("time", "programs_time", "app_time") if key in released)))
     return str(released.get("commit", ""))[:7], published, rows
 
 

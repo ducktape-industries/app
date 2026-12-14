@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The signer's ducktape-mirror tool: `ducktape-mirror.sh <inputs> <out>` uploads a ducktape release to the R2 mirror under ducktape/ or ducktape/development/ for CHANNEL: the programs pack (programs' pack or core's release-ducktape workflows), the web pack with each node, halo and ducktape-found binary and its .sha256 (core's), the download page (download-page.py), and release.json last.
-# Each part goes up only over an older one the bucket's release.json holds (the pack by its programs commit's time, the binaries by core's), and release.json keeps the newer of each; it stops on any other read, and reads the R2 credentials from the keychain (README.md).
+# Stable advances one set of inputs. Development may advance the pack independently of the core and app pair. Read the current release from the bucket and the R2 credentials from the keychain (README.md).
 ((BASH_VERSINFO[0] >= 5)) || { echo "ducktape-mirror: runs under bash 5 or later, as its tests do; this is bash $BASH_VERSION (ops/signer/README.md, Installing)" >&2; exit 1; }
 set -euo pipefail
 inputs=${1:?the inputs folder the signer hands over}
@@ -34,8 +34,16 @@ def packed(name):
     return pack.name
 handed = {"record": json.loads((inputs / "programs" / "release.json").read_text()), "pack": [], "binaries": [], "listed": {}}
 if (inputs / "programs" / "programs.sha256").is_file():
-    handed["pack"].append(packed("programs"))
+    pack = packed("programs")
+    if pack != handed["record"]["pack"]:
+        sys.exit("ducktape-mirror: release.json does not name the programs pack handed over")
+    handed["pack"].append(pack)
 if (inputs / "web").is_dir():
+    app = (inputs / "web" / "app.commit").read_text().strip()
+    app_time = int((inputs / "web" / "app.time").read_text())
+    if not app:
+        sys.exit("ducktape-mirror: the web pack names no app commit")
+    handed["record"].update(app=app, app_time=app_time)
     handed["binaries"].append(packed("web"))
     binaries, halos, founds = {}, {}, {}
     for platform in platforms:
@@ -78,37 +86,48 @@ from pathlib import Path
 staged, held_path, folder = Path(sys.argv[1]), Path(sys.argv[2]), sys.argv[3]
 handed = json.loads((staged / "handed.json").read_text())
 record = handed["record"]
-def made(document):
-    binaries = document.get("time")
-    pack = document.get("programs_time", binaries)
-    return (None if binaries is None else int(binaries)), (None if pack is None else int(pack))
-held = None
+held = {}
 if held_path.is_file():
-    try:
-        held = json.loads(held_path.read_text())
-        held_binaries, held_pack = made(held)
-    except (ValueError, TypeError, AttributeError):
-        held_pack = None
-    if held_pack is None:
-        sys.exit(f"ducktape-mirror: the bucket's {folder}/release.json names no time: not mirrored")
-handed_binaries, handed_pack = made(record)
-if handed["binaries"] and handed_binaries is None:
-    sys.exit("ducktape-mirror: the release.json handed over names no time for its binaries")
-if handed["pack"] and handed_pack is None:
-    sys.exit("ducktape-mirror: the release.json handed over names no time for its pack")
-newer_pack = bool(handed["pack"]) and (held is None or handed_pack > held_pack)
-newer_binaries = bool(handed["binaries"]) and (held is None or held_binaries is None or handed_binaries > held_binaries)
-merged = dict(held or {})
+    held = json.loads(held_path.read_text())
+    if "programs_time" not in held:
+        if "time" not in held:
+            sys.exit(f"ducktape-mirror: the bucket's {folder}/release.json names no time: not mirrored")
+        held["programs_time"] = held["time"]
+
+def advance(source, stamp):
+    commit, date = record[source], int(record[stamp])
+    if stamp not in held:
+        if source in held:
+            sys.exit(f"ducktape-mirror: the bucket names no {stamp} for {source}")
+        return 1
+    if held.get(source) == commit:
+        return 0
+    previous = int(held[stamp])
+    if date == previous:
+        sys.exit(f"ducktape-mirror: different {source} commits share {stamp} {date}: not mirrored")
+    return 1 if date > previous else -1
+
+stable = folder == "ducktape"
+if stable and not (handed["binaries"] and handed["pack"]):
+    sys.exit("ducktape-mirror: stable requires a complete release")
+pack = advance("programs", "programs_time") if handed["pack"] else 0
+core = advance("commit", "time") if handed["binaries"] else 0
+app = advance("app", "app_time") if handed["binaries"] else 0
+if stable and min(pack, core, app) < 0:
+    if max(pack, core, app) > 0:
+        sys.exit("ducktape-mirror: stable cannot advance one input while rolling back another")
+    sys.exit(0)
+merged = dict(held)
 order, times = [], []
-if newer_pack:
+if pack > 0:
     merged.update({key: record[key] for key in ("programs", "board", "pack", "programs_time") if key in record})
     order += handed["pack"]
-    times.append(handed_pack)
-if newer_binaries:
-    merged.update({key: record[key] for key in ("commit", "time")})
+    times.append(int(record["programs_time"]))
+if min(core, app) >= 0 and max(core, app) > 0:
+    merged.update({key: record[key] for key in ("commit", "time", "app", "app_time")})
     merged.update(handed["listed"])
     order += handed["binaries"]
-    times.append(handed_binaries)
+    times.extend((int(record["time"]), record["app_time"]))
 if order:
     (staged / "release.json").write_text(json.dumps(merged) + "\n")
     (staged / "order").write_text("\n".join(order + ["release.json"]) + "\n")
