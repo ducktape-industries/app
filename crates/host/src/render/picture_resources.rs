@@ -1,8 +1,9 @@
-//! Decoding a view's raster into a gpui `RenderImage`, and the bound the
-//! picture caches in pictures.rs share: the device's picture memory setting
-//! (`backend::memory_bounds`), which also bounds what one decode allocates.
+//! Decoding a view's picture (a raster, or an SVG drawn in its own colours) into a gpui
+//! `RenderImage`, bounded by the device's picture memory setting (`backend::memory_bounds`),
+//! and what the device viewer is handed of a picture it cannot show itself.
 use super::*;
 use image::{AnimationDecoder, ImageDecoder};
+use resvg::tiny_skia::{Pixmap, Transform};
 
 fn picture_bytes() -> u64 {
     crate::backend::memory_bounds().picture_bytes
@@ -35,6 +36,10 @@ fn encoded(bytes: &[u8], fit: Option<RasterFit>) -> Option<Vec<image::Frame>> {
     let mut reader = image::ImageReader::new(std::io::Cursor::new(bytes))
         .with_guessed_format()
         .ok()?;
+    if reader.format().is_none() {
+        let pixels = drawn_svg(bytes, fit, budget)?;
+        return Some(vec![image::Frame::new(pixels)]);
+    }
     let mut limits = image::Limits::no_limits();
     limits.max_alloc = Some(budget);
     if reader.format() == Some(image::ImageFormat::Gif) {
@@ -82,6 +87,56 @@ fn animated(
     (!frames.is_empty()).then_some(frames)
 }
 
+fn drawn_svg(bytes: &[u8], fit: Option<RasterFit>, budget: u64) -> Option<image::RgbaImage> {
+    let tree = super::svg_check::parse(bytes).ok()?;
+    let (width, height) = (tree.size().width(), tree.size().height());
+    let inside = |room: Room| (room.within.0 as f32 / width).min(room.within.1 as f32 / height);
+    let covering = |room: Room| (room.within.0 as f32 / width).max(room.within.1 as f32 / height);
+    let scale = match fit {
+        None => 1.,
+        Some(RasterFit::Inside(room)) if room.laid_out => inside(room),
+        Some(RasterFit::Covering(room)) if room.laid_out => covering(room),
+        Some(RasterFit::Covering(room)) => room.scale.min(covering(room)),
+        Some(RasterFit::Inside(room) | RasterFit::Window(room)) => room.scale.min(inside(room)),
+    };
+    let side = |length: f32| ((length * scale).round() as u32).max(1);
+    let (drawn_width, drawn_height) = (side(width), side(height));
+    if !rgba_fits(drawn_width, drawn_height, budget) {
+        return None;
+    }
+    let mut pixmap = Pixmap::new(drawn_width, drawn_height)?;
+    let transform = Transform::from_scale(drawn_width as f32 / width, drawn_height as f32 / height);
+    resvg::render(&tree, transform, &mut pixmap.as_mut());
+    let pixels = (pixmap.pixels().iter())
+        .flat_map(|pixel| {
+            let color = pixel.demultiply();
+            [color.red(), color.green(), color.blue(), color.alpha()]
+        })
+        .collect();
+    image::RgbaImage::from_raw(drawn_width, drawn_height, pixels)
+}
+
+pub(crate) fn viewer_item(name: String, chunks: Vec<Vec<u8>>) -> (String, Vec<Vec<u8>>) {
+    let raster = (chunks.first()).is_some_and(|first| image::guess_format(first).is_ok());
+    let drawn = (!raster).then(|| svg_png(&chunks.concat())).flatten();
+    match drawn {
+        Some(png) => {
+            let stem = name
+                .rsplit_once('.')
+                .map_or(name.as_str(), |(stem, _)| stem);
+            (format!("{stem}.png"), vec![png])
+        }
+        None => (name, chunks),
+    }
+}
+
+fn svg_png(bytes: &[u8]) -> Option<Vec<u8>> {
+    let pixels = drawn_svg(bytes, None, picture_bytes())?;
+    let mut png = Vec::new();
+    (pixels.write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)).ok()?;
+    Some(png)
+}
+
 fn played_delay(delay: image::Delay) -> image::Delay {
     let (numerator, denominator) = delay.numer_denom_ms();
     let at_most_ten_milliseconds = u64::from(numerator) <= 10 * u64::from(denominator);
@@ -106,15 +161,25 @@ fn rendered(frames: Vec<image::Frame>) -> RenderImage {
     RenderImage::new(frames)
 }
 
-/// How a blob picture is decoded, by its object fit, and the device-pixel bound it is decoded within.
+/// How a blob picture is decoded, by its object fit, within the device pixels its `Room` names.
 #[derive(Clone, Copy)]
 pub(super) enum RasterFit {
-    /// Contain and ScaleDown: fitted inside the drawn box, each side rounded up to a power of two.
-    Inside((u32, u32)),
-    /// Cover and Fill: covering the drawn box, each side rounded up to a power of two.
-    Covering((u32, u32)),
-    /// None, drawn at the raster's own size: fitted inside the window, read once per picture.
-    Window((u32, u32)),
+    /// Contain and ScaleDown: fitted inside the room.
+    Inside(Room),
+    /// Cover and Fill: covering the room.
+    Covering(Room),
+    /// None, drawn at the picture's own size: fitted inside the window, read once per picture.
+    Window(Room),
+}
+
+/// The device pixels a picture is decoded within: the box it is laid out in, each side rounded up
+/// to a power of two, where both sides are absolute (`laid_out`), else the window, only a bound;
+/// and the window's device pixels per logical pixel.
+#[derive(Clone, Copy)]
+pub(super) struct Room {
+    pub(super) within: (u32, u32),
+    pub(super) laid_out: bool,
+    pub(super) scale: f32,
 }
 
 pub(super) fn raster_fit(
@@ -126,36 +191,41 @@ pub(super) fn raster_fit(
     let scale = window.scale_factor();
     let drawn = |length: Option<gpui_kit::Length>, whole: Pixels| match length {
         Some(gpui_kit::Length::Definite(gpui_kit::DefiniteLength::Absolute(absolute))) => {
-            absolute.to_pixels(window.rem_size()).min(whole)
+            (absolute.to_pixels(window.rem_size()).min(whole), true)
         }
-        _ => whole,
+        _ => (whole, false),
     };
     let device_bucket = |length: Pixels| {
         let device = (f32::from(length) * scale).ceil().max(1.) as u32;
         device.checked_next_power_of_two().unwrap_or(u32::MAX)
     };
-    let drawn_box = (
-        device_bucket(drawn(style.size.width, viewport.width)),
-        device_bucket(drawn(style.size.height, viewport.height)),
-    );
+    let (width, width_laid_out) = drawn(style.size.width, viewport.width);
+    let (height, height_laid_out) = drawn(style.size.height, viewport.height);
+    let room = Room {
+        within: (device_bucket(width), device_bucket(height)),
+        laid_out: width_laid_out && height_laid_out,
+        scale,
+    };
     match fit {
-        wire::ImageObjectFit::Contain | wire::ImageObjectFit::ScaleDown => {
-            RasterFit::Inside(drawn_box)
-        }
-        wire::ImageObjectFit::Cover | wire::ImageObjectFit::Fill => RasterFit::Covering(drawn_box),
-        wire::ImageObjectFit::None => RasterFit::Window((
-            (f32::from(viewport.width) * scale) as u32,
-            (f32::from(viewport.height) * scale) as u32,
-        )),
+        wire::ImageObjectFit::Contain | wire::ImageObjectFit::ScaleDown => RasterFit::Inside(room),
+        wire::ImageObjectFit::Cover | wire::ImageObjectFit::Fill => RasterFit::Covering(room),
+        wire::ImageObjectFit::None => RasterFit::Window(Room {
+            within: (
+                (f32::from(viewport.width) * scale) as u32,
+                (f32::from(viewport.height) * scale) as u32,
+            ),
+            laid_out: false,
+            scale,
+        }),
     }
 }
 
 impl RasterFit {
-    pub(super) fn drawn_box(self) -> (u8, (u32, u32)) {
+    pub(super) fn drawn_box(self) -> (u8, (u32, u32), bool, u32) {
         match self {
-            RasterFit::Inside(within) => (0, within),
-            RasterFit::Covering(within) => (1, within),
-            RasterFit::Window(_) => (2, (0, 0)),
+            RasterFit::Inside(room) => (0, room.within, room.laid_out, room.scale.to_bits()),
+            RasterFit::Covering(room) => (1, room.within, room.laid_out, room.scale.to_bits()),
+            RasterFit::Window(room) => (2, (0, 0), false, room.scale.to_bits()),
         }
     }
 }
@@ -169,19 +239,19 @@ fn fitted(pixels: image::RgbaImage, fit: Option<RasterFit>) -> image::RgbaImage 
         return pixels;
     };
     let (width, height) = pixels.dimensions();
-    let ratios = |within: (u32, u32)| {
+    let ratios = |room: Room| {
         (
-            f64::from(within.0) / f64::from(width),
-            f64::from(within.1) / f64::from(height),
+            f64::from(room.within.0) / f64::from(width),
+            f64::from(room.within.1) / f64::from(height),
         )
     };
     let scale = match fit {
-        RasterFit::Inside(within) | RasterFit::Window(within) => {
-            let (width_ratio, height_ratio) = ratios(within);
+        RasterFit::Inside(room) | RasterFit::Window(room) => {
+            let (width_ratio, height_ratio) = ratios(room);
             f64::min(width_ratio, height_ratio)
         }
-        RasterFit::Covering(within) => {
-            let (width_ratio, height_ratio) = ratios(within);
+        RasterFit::Covering(room) => {
+            let (width_ratio, height_ratio) = ratios(room);
             f64::max(width_ratio, height_ratio)
         }
     };
@@ -283,9 +353,84 @@ mod resource_limits {
         }
     }
 
+    fn laid_out(within: (u32, u32)) -> Room {
+        Room {
+            within,
+            laid_out: true,
+            scale: 1.,
+        }
+    }
+
+    const BAR: &[u8] = br##"<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20" fill="#ff0000"/></svg>"##;
+
+    #[test]
+    fn an_svg_draws_in_its_own_colours_at_the_box_it_is_shown_in() {
+        let image = decode_fitted(BAR, RasterFit::Inside(laid_out((80, 80)))).unwrap();
+        assert_eq!(image.frame_count(), 1);
+        let bytes = image.as_bytes(0).unwrap();
+        assert_eq!(bytes.len(), 80 * 40 * 4);
+        assert_eq!(&bytes[..4], &[0, 0, 255, 255], "red, in gpui's BGRA");
+        let whole = decode_image(&wire::ImageData::Encoded(BAR.to_vec()), None).unwrap();
+        assert_eq!(whole.as_bytes(0).unwrap().len(), 40 * 20 * 4);
+        let covered = decode_fitted(BAR, RasterFit::Covering(laid_out((16, 16)))).unwrap();
+        assert_eq!(covered.as_bytes(0).unwrap().len(), 32 * 16 * 4);
+    }
+
+    #[test]
+    fn an_svg_whose_room_is_only_the_window_draws_at_its_own_size_in_device_pixels() {
+        let window = Room {
+            within: (4096, 2048),
+            laid_out: false,
+            scale: 2.,
+        };
+        for fit in [
+            RasterFit::Covering(window),
+            RasterFit::Inside(window),
+            RasterFit::Window(window),
+        ] {
+            let image = decode_fitted(BAR, fit).unwrap();
+            assert_eq!(image.as_bytes(0).unwrap().len(), 80 * 40 * 4);
+        }
+        let small = Room {
+            within: (40, 40),
+            ..window
+        };
+        let capped = decode_fitted(BAR, RasterFit::Inside(small)).unwrap();
+        assert_eq!(
+            capped.as_bytes(0).unwrap().len(),
+            40 * 20 * 4,
+            "never past the bound"
+        );
+    }
+
+    #[test]
+    fn an_svg_the_gate_refuses_or_past_the_budget_draws_nothing() {
+        let naming = br#"<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="4" height="4"><image href="file:///etc/passwd" width="4" height="4"/></svg>"#;
+        assert!(decode_fitted(naming, RasterFit::Inside(laid_out((8, 8)))).is_none());
+        assert!(decode_fitted(b"plain words", RasterFit::Inside(laid_out((8, 8)))).is_none());
+        assert!(drawn_svg(BAR, None, 40 * 20 * 4 - 1).is_none());
+    }
+
+    #[test]
+    fn the_device_viewer_is_handed_an_svg_as_the_png_drawn_of_it() {
+        let (name, chunks) = viewer_item(
+            "plan.v2.svg".into(),
+            vec![BAR[..30].to_vec(), BAR[30..].to_vec()],
+        );
+        assert_eq!(name, "plan.v2.png");
+        let [png] = &chunks[..] else {
+            panic!("one png");
+        };
+        let drawn = image::load_from_memory_with_format(png, image::ImageFormat::Png).unwrap();
+        assert_eq!((drawn.width(), drawn.height()), (40, 20));
+        let gif = gif(70);
+        let kept = viewer_item("a.gif".into(), vec![gif.clone()]);
+        assert_eq!(kept, ("a.gif".to_owned(), vec![gif]));
+    }
+
     #[test]
     fn a_fitted_gif_keeps_every_frame_each_fitted() {
-        let image = decode_fitted(&gif(70), RasterFit::Inside((4, 4))).unwrap();
+        let image = decode_fitted(&gif(70), RasterFit::Inside(laid_out((4, 4)))).unwrap();
         assert_eq!(image.frame_count(), 2);
         for frame in 0..2 {
             assert_eq!(image.as_bytes(frame).unwrap().len(), 4 * 2 * 4);

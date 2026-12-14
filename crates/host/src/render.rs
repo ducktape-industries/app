@@ -97,6 +97,7 @@ pub use commands::dialog_entry;
 pub(crate) use commands::walk_authored_paths;
 use inputs::Field;
 pub use inspect::{Inspected, Listening, address};
+pub(crate) use picture_resources::viewer_item;
 pub use pictures::PictureBytes;
 use pictures::Rasters;
 use sensors::SensorState;

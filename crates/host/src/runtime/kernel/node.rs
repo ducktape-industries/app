@@ -1632,10 +1632,11 @@ async fn previewed(
                     }
                 })
                 .collect::<Result<Vec<_>, _>>()?;
-            let parts: crate::contract::Parts = Box::pin(futures::stream::iter(
-                chunks.into_iter().map(|chunk| Ok(chunk.to_vec())),
-            ));
-            Ok((file.name, parts))
+            let chunks = chunks.into_iter().map(|chunk| chunk.to_vec()).collect();
+            let (name, chunks) = crate::render::viewer_item(file.name, chunks);
+            let parts: crate::contract::Parts =
+                Box::pin(futures::stream::iter(chunks.into_iter().map(Ok)));
+            Ok((name, parts))
         })
         .collect::<Result<Vec<_>, wire::Error>>()?;
     crate::runtime::picker::preview(files, items, ask.selected).await
