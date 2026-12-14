@@ -1374,7 +1374,7 @@ impl Root {
                         open: root.swipe_opens(cx),
                         tabs: root.swipe.is_none() && root.can_page(cx),
                         drawer: root.swipe.is_none() && root.drawer.is_some(),
-                        claimed: tree.map_or_else(Vec::new, |tree| tree.read(cx).sideways()),
+                        claimed: tree.map_or_else(Vec::new, |tree| tree.read(cx).sideways(cx)),
                     }
                 });
                 swipe::publish(shown.unwrap_or_default());

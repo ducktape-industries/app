@@ -527,8 +527,19 @@ fn framed_place(
     top: f32,
     below: f32,
 ) -> (Entity<ViewTree>, Entity<ViewTree>, VisualTestContext) {
+    framed(network, cx, name, chat_place(160.), top, below)
+}
+
+fn framed(
+    network: &std::sync::Arc<crate::runtime::Network>,
+    cx: &mut gpui_kit::TestAppContext,
+    name: &'static str,
+    drawing: wire::Node,
+    top: f32,
+    below: f32,
+) -> (Entity<ViewTree>, Entity<ViewTree>, VisualTestContext) {
     cx.update(gpui_kit::init);
-    crate::runtime::seat_drawing_for_test(network, name, 0, chat_place(160.));
+    crate::runtime::seat_drawing_for_test(network, name, 0, drawing);
     let around = page_with_frame(top, below);
     let window = cx.open_window(size(px(300.), px(500.)), |_, _| ViewTree::new(around));
     let tree = window.root(cx).unwrap();
@@ -852,4 +863,38 @@ fn a_flowing_frame_is_as_tall_as_its_view_draws_and_the_page_alone_scrolls_it(
         -500.,
         "a flowing frame is as tall as its view draws, past its style's least height and flex, and the wheel over it scrolls the page to its end"
     );
+}
+
+fn code_block() -> wire::Node {
+    let mut scroller = div().w_full().h(px(100.)).flex_none().flex();
+    scroller.style().overflow.x = Some(gpui_kit::Overflow::Scroll);
+    let mut line = div().w(px(2000.)).h(px(100.)).flex_none();
+    container_with_style(
+        "message",
+        div().size_full().flex().flex_col().style().clone(),
+        [container_with_style(
+            "code",
+            scroller.style().clone(),
+            [container_with_style("line", line.style().clone(), [])],
+        )],
+    )
+}
+
+#[gpui_kit::test]
+fn a_sideways_scroller_in_a_drawn_frame_takes_a_sideways_drag_over_the_tree_around_it(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    crate::contract::testing::touch_first_for_test(true);
+    let network = crate::runtime::Network::new();
+    let (tree, _inner, mut native) =
+        framed(&network, cx, "frames-sideways", code_block(), 100., 0.);
+    let claimed = native.update(|_, cx| tree.read(cx).sideways(cx));
+    crate::contract::testing::touch_first_for_test(false);
+    let [code] = claimed[..] else {
+        panic!("not one box takes a sideways drag: {claimed:?}");
+    };
+    assert_eq!(code.bounds.origin.y, px(100.));
+    assert_eq!(code.bounds.size.height, px(100.));
+    assert!(code.takes(code.bounds.center(), px(300.)));
+    assert!(!code.takes(point(px(150.), px(50.)), px(300.)));
 }

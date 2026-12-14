@@ -1,6 +1,6 @@
-//! What takes a sideways drag itself in the last draw, for the phone's swipe from anywhere: a
-//! sideways scroller with room to scroll takes either way, a node hearing the wheel (a finger's
-//! pan) takes the way its `pans` declares, either way when it declares none.
+//! What takes a sideways drag itself in a tree's last draw, the frames it drew included, for the
+//! phone's swipe from anywhere: a sideways scroller with room to scroll takes either way, a node
+//! hearing the wheel (a finger's pan) takes the way its `pans` declares, either way when it declares none.
 use super::*;
 use gpui_kit::Overflow;
 
@@ -70,7 +70,9 @@ impl ViewTree {
         element.child(super::layout::over_padding(&style.padding, mark))
     }
 
-    pub fn sideways(&self) -> Vec<SidewaysDrag> {
-        self.sideways_drawn()
+    pub fn sideways(&self, cx: &App) -> Vec<SidewaysDrag> {
+        let framed =
+            (self.drawn_frame_trees(cx).into_iter()).flat_map(|frame| frame.read(cx).sideways(cx));
+        self.sideways_drawn().into_iter().chain(framed).collect()
     }
 }
