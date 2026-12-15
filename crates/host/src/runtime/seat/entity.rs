@@ -23,6 +23,9 @@
 //! seat's waits for the landing and finishes the turn (`landed`), and a
 //! turn asked for meanwhile runs after it, as one asked for during a hold
 //! runs after the draw.
+#[cfg(any(test, feature = "test-support"))]
+mod test_support;
+
 use super::notice::Notice;
 use super::standin::{Standin, stage_words};
 use super::*;
@@ -1409,6 +1412,9 @@ impl Seat {
             let touched = view.take_touched().under(0);
             (native_root(tree), pictures, view.frame_rev, touched, fills)
         });
+        #[cfg(any(test, feature = "test-support"))]
+        let list_requests = (cx.is_test() && same && fresh.is_some())
+            .then(|| test_support::ListRequests::from_tick(view));
         let adopt = (!same).then(|| {
             (
                 view.alive.clone(),
@@ -1462,6 +1468,10 @@ impl Seat {
             cx.notify();
         }
         if let Some((root, pictures, rev, touched, fills)) = fresh {
+            #[cfg(any(test, feature = "test-support"))]
+            if let Some(requests) = list_requests {
+                requests.check_redraw(self.program, &root.root);
+            }
             let _replacing = crate::perf::time(key, "replace");
             self.revision = rev;
             if self.fills != fills {

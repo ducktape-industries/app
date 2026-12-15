@@ -452,6 +452,13 @@ here and in the release workflows, runs cargo as the rust toolchain's
 `target-used cargo` and ends with `target-used sweep`, so its cache line keeps
 only the units its build used.
 
+In a host layout test a seat can receive a `ListRequest` as soon as its
+window opens. A test view with no more rows to show answers `unchanged`.
+If it asks for a redraw instead, its list must include the requested rows
+that still exist. The seat fails the test with the program, list and row
+ranges before another draw can ask for the same missing rows. This checks
+the reply, not the elapsed time or a count of frames.
+
 The stable channel (see [Install](#install)) is built on forge by
 `.forge/workflows/release-stable.toml`, a `stable` dispatch at a `main` commit (a cut release is
 stable: nothing promotes it, and TestFlight uploads its phone archive, `phone/README.md`): Linux in a pods check (`ops/release-linux.sh`, whose CEF

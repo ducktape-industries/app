@@ -1,5 +1,7 @@
 //! The seat, turned off the draw path, under a bare root that draws it as
 //! `layers::PaneView` does: its tree, cached, or its standin.
+mod list_redraw;
+
 use super::tests::wait_for_seat;
 use super::*;
 use gpui_kit::{
