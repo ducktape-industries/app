@@ -649,6 +649,25 @@ pub fn seat_frame_for_test(
     seat_code_for_test(network, program, min_width, code);
 }
 
+#[cfg(any(test, feature = "test-support"))]
+pub fn seat_drawn_once_for_test(
+    network: &Network,
+    program: &'static str,
+    min_width: u32,
+    root: wire::Node,
+) {
+    let drawn = wire::Frame {
+        root: Some(root),
+        ..Default::default()
+    };
+    let unchanged = wire::Frame {
+        unchanged: true,
+        ..Default::default()
+    };
+    let code = frames_code(&drawn, 1, &unchanged);
+    seat_code_for_test(network, program, min_width, code);
+}
+
 /// [`seat_for_test`], its view saying `busy` (out of budget, tick again
 /// soon) on its first `busy_ticks` ticks and quiet from then on.
 #[cfg(any(test, feature = "test-support"))]
@@ -693,18 +712,16 @@ pub fn seat_frames_for_test(
 pub fn frames_code(first: &wire::Frame, first_ticks: u32, then: &wire::Frame) -> [u8; 32] {
     let (first, first_len) = wat_frame(first);
     let (then, then_len) = wat_frame(then);
-    assert!(
-        first_len < 4096 && then_len < 4096,
-        "test frames fit their pages"
-    );
+    let then_at = 65536 + first_len;
+    let pages = (then_at + then_len).div_ceil(65536);
     let first_tick = wire::abi::pack(65536, first_len);
-    let then_tick = wire::abi::pack(69632, then_len);
+    let then_tick = wire::abi::pack(then_at, then_len);
     view::prepared_for_test(format!(
         r#"(module
-            (memory (export "memory") 2)
+            (memory (export "memory") {pages})
             (global $n (mut i32) (i32.const 0))
             (data (i32.const 65536) "{first}")
-            (data (i32.const 69632) "{then}")
+            (data (i32.const {then_at}) "{then}")
             (func (export "alloc") (param i32) (result i32) i32.const 64)
             (func (export "init"))
             (func (export "tick") (param i32 i32) (result i64)

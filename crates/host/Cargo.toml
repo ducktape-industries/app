@@ -214,6 +214,8 @@ ducktape-web = { path = "../web", optional = true, features = ["native"] }
 
 [dev-dependencies]
 flate2 = "1"
+# the trees views send (`view_wire::trees`), which `render/tests/kept_trees.rs` draws
+view-wire = { workspace = true, features = ["manifest", "scenario"] }
 view-runner = { path = "../view-runner", features = ["test-support"] }
 libc.workspace = true
 # what the media pieces' tests read off a piece (empty without `av`)

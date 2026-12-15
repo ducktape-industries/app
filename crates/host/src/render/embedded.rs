@@ -1,6 +1,6 @@
 //! A frame (`wire::Node::Embed`): the seat its tree's seat holds for it, drawn in its box and
-//! told the body it lays out in and whether it shows; a card where no view opens its link, and an
-//! empty box at its style's size until its box first shows and it is seated.
+//! told the body it lays out in and whether it shows; a card where no view opens its link; and, its
+//! box styled by the view alone, always holding a body of the least height that can show.
 use super::*;
 use crate::runtime::Framed;
 use std::collections::HashSet;
@@ -135,12 +135,11 @@ impl ViewTree {
             Some(Framed::Seated(_)) => {}
             Some(Framed::Asleep) => {
                 self.frames.drawn.insert(path.clone());
-                let asleep = div()
-                    .id(native_id(id))
-                    .relative()
-                    .min_h(px(1.))
-                    .refine_style(&style);
-                return asleep.child(self.measure(path, cap, cx)).into_any_element();
+                let asleep = div().id(native_id(id)).relative().refine_style(&style);
+                return asleep
+                    .child(frame_body(*flows))
+                    .child(self.measure(path, cap, cx))
+                    .into_any_element();
             }
             Some(Framed::Card(_)) => {
                 return web::link_card(id, link, self.author_of(&native_id(id)), cx);
@@ -167,21 +166,13 @@ impl ViewTree {
         let measure = self.measure(path, cap, cx);
         let pressed = focus.clone();
         let left = focus.clone();
-        let frame = div()
-            .id(native_id(id))
-            .relative()
-            .min_h(px(1.))
-            .refine_style(&style);
+        let frame = div().id(native_id(id)).relative().refine_style(&style);
         let frame = if *flows {
             frame
         } else {
             frame.overflow_x_scroll().overflow_y_scroll()
         };
-        let body = if *flows {
-            div().w_full()
-        } else {
-            div().size_full()
-        };
+        let body = frame_body(*flows);
         frame
             .track_focus(&focus)
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
@@ -194,7 +185,7 @@ impl ViewTree {
                     window.blur(cx);
                 }
             })
-            .children(tree.map(|tree| body.child(gpui_kit::AnyView::from(tree))))
+            .child(body.children(tree.map(gpui_kit::AnyView::from)))
             .child(measure)
             .into_any_element()
     }
@@ -244,4 +235,12 @@ fn in_its_page(style: &mut gpui_kit::StyleRefinement) {
     style.flex_grow = None;
     style.flex_shrink = Some(0.);
     style.flex_basis = None;
+}
+
+fn frame_body(flows: bool) -> Div {
+    let body = match flows {
+        true => div().w_full(),
+        false => div().size_full(),
+    };
+    body.min_h(px(1.))
 }
