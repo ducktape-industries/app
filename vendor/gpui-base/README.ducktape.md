@@ -105,6 +105,18 @@ phase, before the window picks, and stand aside for an area inside them that cla
 main axis, as it did.
 Not offered upstream: it needs the window's gesture, which only ducktape's gpui-pre has.
 
+A seventh change, "input: a point means the offset the pointer resolves it to"
+(`src/input/base/state.rs`, `src/input/editor/display_map/text_wrapper.rs`,
+`src/input/editor/display_map/inline_line.rs`): the platform's
+`character_index_for_point` answers through `InputBaseState::index_for_mouse_position`, the one
+walk from a point to a text offset, which the pointer already uses. Before, it walked the rows on
+its own: it tested every row at the first row's height and answered nothing past a row's last
+glyph or outside the field, so iOS's `closestPositionToPoint:` (the keyboard's space-bar trackpad,
+a hardware keyboard's up and down arrows) left the caret where it was or put it on another row.
+That walk's `LineLayout::index_for_position` and `InputLine::index_for_x` are gone with it. Tests:
+`a_point_on_any_row_of_a_textarea_answers_the_caret_drawn_there` and
+`a_point_on_a_one_line_field_answers_the_caret_drawn_there` (`src/input/base/state.rs`).
+
 Besides the source files these changes name and this README, `diff -rq` against the archive lists
 `examples/ios-input/` (four files): the on-target probe, gpui-base's `Input` (or, with
 `PROBE_TEXTAREA` set, its multi-line `Textarea`) under gpui_ios on the simulator, which the

@@ -85,14 +85,6 @@ impl InputLine {
             }
         }
     }
-    pub(crate) fn index_for_x(&self, x: Pixels) -> Option<usize> {
-        match &self.content {
-            Content::Text(line) => line.index_for_x(x),
-            Content::Inline(_) => {
-                (x >= px(0.) && x <= self.width).then(|| self.closest_index_for_x(x))
-            }
-        }
-    }
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn paint(
         &self,

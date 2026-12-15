@@ -5070,17 +5070,10 @@ impl<M: InputModeKind> EntityInputHandler for InputBaseState<M> {
         _window: &mut Window,
         _cx: &mut Context<Self>,
     ) -> Option<usize> {
-        let last_layout = self.last_layout.as_ref()?;
-        let line_point = self.last_bounds?.localize(&point)?;
-
-        for (vi, line) in last_layout.lines.iter().enumerate() {
-            let offset = last_layout.visible_line_byte_offsets[vi];
-            if let Some(utf8_index) = line.index_for_position(line_point, last_layout) {
-                return Some(self.offset_to_utf16(self.offset_from_drawn(offset + utf8_index)));
-            }
-        }
-
-        None
+        self.last_layout.as_ref()?;
+        self.last_bounds?;
+        let (offset, _) = self.index_for_mouse_position(point);
+        Some(self.offset_to_utf16(offset))
     }
 
     // The UIKit text contract: iOS's keyboard reads the document back and writes
@@ -6765,6 +6758,63 @@ mod tests {
             let line = state.input_bounds;
             assert_eq!(line.center().y, px(30.), "line {line:?}");
         });
+    }
+
+    fn assert_each_caret_point_answers_its_offset<M: InputModeKind>(
+        view: InputView<M>,
+        cx: &mut TestAppContext,
+    ) {
+        use gpui::EntityInputHandler as _;
+        let mut cx = VisualTestContext::from_window(view.window_handle.into(), cx);
+        cx.update(|window, cx| window.draw(cx).clear(cx));
+        cx.update(|window, cx| {
+            view.input.update(cx, |state, cx| {
+                let bounds = state.text_bounds().expect("a laid-out field");
+                let text = state.text().to_string();
+                let length = text.encode_utf16().count();
+                for offset in 0..=length {
+                    let caret = state
+                        .bounds_for_range(offset..offset, bounds, window, cx)
+                        .expect("a laid-out caret");
+                    let on_caret = point(caret.origin.x, caret.center().y);
+                    assert_eq!(
+                        state.character_index_for_point(on_caret, window, cx),
+                        Some(offset),
+                        "the caret of {offset} in {text:?} is drawn at {on_caret:?}"
+                    );
+                }
+                let mut row_start = 0;
+                for row in text.split('\n') {
+                    let row_end = row_start + row.encode_utf16().count();
+                    let caret = state
+                        .bounds_for_range(row_end..row_end, bounds, window, cx)
+                        .expect("a laid-out caret");
+                    let past_the_row = point(bounds.right() - px(1.), caret.center().y);
+                    assert_eq!(
+                        state.character_index_for_point(past_the_row, window, cx),
+                        Some(row_end),
+                        "{past_the_row:?} is past the end of {row:?} in {text:?}"
+                    );
+                    row_start = row_end + 1;
+                }
+            })
+        });
+    }
+
+    #[gpui::test]
+    fn a_point_on_any_row_of_a_textarea_answers_the_caret_drawn_there(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let view = InputView::build_textarea(cx, |state| {
+            state.default_value("한글 첫 줄\nsecond row\n셋")
+        });
+        assert_each_caret_point_answers_its_offset(view, cx);
+    }
+
+    #[gpui::test]
+    fn a_point_on_a_one_line_field_answers_the_caret_drawn_there(cx: &mut TestAppContext) {
+        cx.update(crate::init);
+        let view = InputView::build(cx, |state| state.default_value("한글 ok"));
+        assert_each_caret_point_answers_its_offset(view, cx);
     }
 
     /// The UIKit text contract: the field reports its length and editable

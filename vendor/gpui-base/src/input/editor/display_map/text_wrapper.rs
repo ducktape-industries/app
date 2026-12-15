@@ -1213,16 +1213,6 @@ impl LineLayout {
         (past_end / last_layout.space_width).round() as usize
     }
 
-    pub(crate) fn index_for_position(
-        &self,
-        pos: Point<Pixels>,
-        last_layout: &LastLayout,
-    ) -> Option<usize> {
-        let (i, offset, x) = self.wrapped_line_at(pos, last_layout)?;
-
-        Some(offset + self.wrapped_lines[i].index_for_x(x)?)
-    }
-
     pub(crate) fn size(&self, line_height: Pixels) -> Size<Pixels> {
         let width = self
             .wrapped_lines
