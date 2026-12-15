@@ -9,8 +9,6 @@
 //!   Block → dropped, not even logged; Silent → logged only; Allow → on
 //!   to the rest;
 //! - banners off for the device (`desktop_notifications`) → logged only;
-//! - the view is the window the person is looking at → logged only, unless
-//!   they asked to see banners in front too.
 //!
 //! A non-empty `tag` replaces the view's standing banner under it, and
 //! folds the centre's rows under it into one with a count.

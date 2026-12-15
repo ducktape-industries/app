@@ -44,7 +44,6 @@ impl Permission {
 pub struct Settings {
     /// Banners at all. Default on: only an explicit `false` turns it off.
     pub banners: bool,
-    /// Banners for the window in front, too. Default off.
     pub in_front: bool,
     pub views: BTreeMap<String, Permission>,
     /// The word on a program `views` holds none for: `None` logs its
@@ -94,7 +93,10 @@ impl Settings {
             .collect();
         Self {
             banners: prefs[NOTIFY_PREF].as_bool().unwrap_or(true),
-            in_front: prefs[FRONT_PREF].as_str() == Some("show"),
+            in_front: match prefs.get(FRONT_PREF) {
+                Some(choice) => choice == "show",
+                None => prefs.is_object() && !os_asks,
+            },
             views,
             unasked: os_asks.then_some(Permission::Allow),
         }

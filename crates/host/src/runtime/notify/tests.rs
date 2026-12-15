@@ -276,7 +276,7 @@ fn the_log_keeps_every_row_until_cleared() {
 #[test]
 fn prefs_read_back_as_settings() {
     let read = Settings::of(&serde_json::json!({}), false);
-    assert_eq!((read.banners, read.in_front), (true, false));
+    assert_eq!((read.banners, read.in_front), (true, true));
     assert_eq!(read.unasked, None, "a desktop asks per program");
     let read = Settings::of(
         &serde_json::json!({
@@ -287,7 +287,14 @@ fn prefs_read_back_as_settings() {
     );
     assert_eq!((read.banners, read.in_front), (false, true));
     assert_eq!(read.views.len(), 1);
+    let hidden = Settings::of(&serde_json::json!({ FRONT_PREF: "hide" }), false);
+    assert!(!hidden.in_front);
+    let invalid = Settings::of(&serde_json::json!({ FRONT_PREF: null }), false);
+    assert!(!invalid.in_front);
+    assert!(!Settings::of(&serde_json::Value::Null, false).in_front);
     let phone = Settings::of(&serde_json::json!({}), true);
+    assert!(!phone.in_front);
+    assert!(Settings::of(&serde_json::json!({ FRONT_PREF: "show" }), true).in_front);
     assert_eq!(
         phone.unasked,
         Some(Permission::Allow),

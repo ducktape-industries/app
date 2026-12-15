@@ -1504,7 +1504,9 @@ House words, and where one word means several things.
 - **notice / banner / centre / tag / permission / in front** —
   what a view or a notifier posts (`notify.post`); the OS banner the host
   may raise; the per-chain log (`notify::Center`); a view-chosen fold key;
-  the person's Allow/Silent/Block choice; the view in the active window, which gets no banner.
+  the person's Allow/Silent/Block choice; the focused program on the active network.
+  On desktop, “While Ducktape is in front” defaults to Show. Hide suppresses
+  banners for that program on that network. Show leaves the other banner rules in place.
 - **notifier** — a program's headless half, in its view's own module
   (`notify_init`/`notify_tick` and a `ducktape.notify.manifest` section), or
   in code packed before that a module of its own (`ducktape.notify` in its
