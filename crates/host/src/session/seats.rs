@@ -53,6 +53,7 @@ pub enum SeatsEvent {
     Seated(&'static str),
     /// From the pane (`program`, `instance`): a link to open.
     OpenLink(&'static str, u64, String),
+    OpenLinkFrom(&'static str, u64, String, u64),
     OpenWindow(&'static str, u64, String),
     OpenPane(&'static str, u64, String, bool),
     /// From the pane (`program`, `instance`): an artifact to open in the Artifact window.
@@ -67,6 +68,7 @@ pub enum SeatsEvent {
     CloseItem(u64, view_wire::methods::SlotItem),
     /// From the slot's view `instance`: a pane of this program to open for the numbered ask to make one thing.
     Create(u64, u64, &'static str),
+    Act(u64, u64, &'static str, String, String),
     Turned(u64),
 }
 
@@ -226,6 +228,7 @@ impl Seats {
         let chain = self.session.read(cx).get().chain.clone();
         for instance in gone {
             crate::runtime::create::gone(&chain, instance);
+            crate::runtime::act::gone(&chain, instance);
             let Some(routed) = self.map.remove(&instance) else {
                 continue;
             };
@@ -307,6 +310,9 @@ impl Seats {
                 .update(cx, |notifications, cx| _ = notifications.refresh(cx)),
             Intent::Seated => cx.emit(SeatsEvent::Seated(program)),
             Intent::OpenLink(link) => cx.emit(SeatsEvent::OpenLink(program, instance, link)),
+            Intent::OpenLinkFrom(link, origin) => {
+                cx.emit(SeatsEvent::OpenLinkFrom(program, instance, link, origin))
+            }
             Intent::OpenWindow(link) => cx.emit(SeatsEvent::OpenWindow(program, instance, link)),
             Intent::OpenPaneBehind(link) => {
                 cx.emit(SeatsEvent::OpenPane(program, instance, link, false))
@@ -330,6 +336,15 @@ impl Seats {
                 match listed {
                     Some(made_by) => cx.emit(SeatsEvent::Create(instance, ask, made_by)),
                     None => crate::runtime::create::end(ask),
+                }
+            }
+            Intent::Act(ask, taken_by, item, link) => {
+                let listed = (self.rail.read(cx).rows().iter())
+                    .find(|row| row.program == taken_by)
+                    .map(|row| row.program);
+                match listed {
+                    Some(taken_by) => cx.emit(SeatsEvent::Act(instance, ask, taken_by, item, link)),
+                    None => crate::runtime::act::end(ask),
                 }
             }
             Intent::FrameAsk(..)

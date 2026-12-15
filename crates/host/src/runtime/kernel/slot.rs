@@ -7,6 +7,8 @@ use std::collections::BTreeMap;
 type Watch<T> = tokio::sync::watch::Sender<T>;
 type Windows = (Option<u32>, Vec<methods::SlotWindow>);
 type Hearers = HashMap<String, Vec<tokio::sync::mpsc::UnboundedSender<methods::SlotShowing>>>;
+type HearersFrom =
+    HashMap<String, Vec<tokio::sync::mpsc::UnboundedSender<methods::SlotShowingFrom>>>;
 
 pub const ROLE: &str = "sidebar";
 
@@ -18,6 +20,7 @@ struct Slot {
     unread: HashMap<String, Watch<methods::SlotUnread>>,
     findable: BTreeMap<(&'static str, u64), Vec<methods::Findable>>,
     opened: Hearers,
+    opened_from: HearersFrom,
 }
 
 pub(super) fn watch<'a, T: Default>(
@@ -74,6 +77,7 @@ pub fn publish_rail(chain: &str, rail: methods::SlotRail) {
         moved
     });
     create::republish(chain);
+    act::republish(chain);
 }
 
 pub(super) fn rail(chain: &str) -> methods::SlotRail {
@@ -88,9 +92,14 @@ pub fn publish_unread(chain: &str, unread: methods::SlotUnread) {
     });
 }
 
-pub fn opened(chain: &str, showing: methods::SlotShowing) {
-    if let Some(hearers) = slot().opened.get_mut(chain) {
+pub fn opened(chain: &str, showing: methods::SlotShowing, origin: Option<u64>) {
+    let mut slot = slot();
+    if let Some(hearers) = slot.opened.get_mut(chain) {
         hearers.retain(|hearer| hearer.send(showing.clone()).is_ok());
+    }
+    if let Some(hearers) = slot.opened_from.get_mut(chain) {
+        let from = methods::SlotShowingFrom { showing, origin };
+        hearers.retain(|hearer| hearer.send(from.clone()).is_ok());
     }
 }
 
@@ -208,6 +217,29 @@ fn follow_showings(view: &mut View, id: u64, encode: fn(methods::SlotShowing) ->
     });
 }
 
+pub(super) fn follow_showing_from(view: &mut View, id: u64) {
+    let mut heard = hear_opened_from(&view.connection.chain);
+    spawn_host_subscription(view, id, move |mut items| async move {
+        while let Some(from) = heard.recv().await {
+            if !items.send(Ok(methods::encode(&from))).await {
+                return;
+            }
+        }
+    });
+}
+
+pub fn hear_opened_from(
+    chain: &str,
+) -> tokio::sync::mpsc::UnboundedReceiver<methods::SlotShowingFrom> {
+    let (hearer, heard) = tokio::sync::mpsc::unbounded_channel();
+    slot()
+        .opened_from
+        .entry(chain.to_owned())
+        .or_default()
+        .push(hearer);
+    heard
+}
+
 pub(super) fn close(view: &mut View, id: u64, payload: &[u8]) {
     match methods::CloseSlotItem::decode_request(payload) {
         Ok(item) => {
@@ -279,7 +311,37 @@ mod tests {
                 .count()
         };
         assert_eq!(slot_kinds(false), 0);
-        assert_eq!(slot_kinds(true), 16);
+        assert_eq!(slot_kinds(true), 19);
+    }
+
+    #[test]
+    fn a_pane_change_reaches_both_feeds_and_only_the_from_feed_names_its_opener() {
+        let chain = "slot-from-net";
+        let mut plain = hear_opened(chain);
+        let mut from = hear_opened_from(chain);
+        let showing = methods::SlotShowing {
+            window: 1,
+            program: "chat".into(),
+            item: "general".into(),
+            title: "#general".into(),
+            retitled: false,
+            before: String::new(),
+        };
+        opened(chain, showing.clone(), Some(4));
+        opened(chain, showing.clone(), None);
+        assert_eq!(plain.try_recv().ok(), Some(showing.clone()));
+        assert_eq!(plain.try_recv().ok(), Some(showing.clone()));
+        let tagged = methods::SlotShowingFrom {
+            showing: showing.clone(),
+            origin: Some(4),
+        };
+        let untagged = methods::SlotShowingFrom {
+            showing,
+            origin: None,
+        };
+        assert_eq!(from.try_recv().ok(), Some(tagged));
+        assert_eq!(from.try_recv().ok(), Some(untagged));
+        assert!(from.try_recv().is_err());
     }
 
     #[test]

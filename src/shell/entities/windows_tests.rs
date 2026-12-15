@@ -2644,6 +2644,119 @@ fn a_title_sent_before_its_showing_in_one_turn_names_the_new_item_not_the_old(
     );
 }
 
+#[gpui_kit::test]
+fn only_the_change_a_tagged_open_made_names_its_opener(cx: &mut TestAppContext) {
+    use ducktape_host::session::SeatsEvent;
+    let (app, key) = console(cx);
+    let (seats, chain) = app.windows.read_with(cx, |windows, cx| {
+        let net = &windows.own(key).expect("its window").net;
+        (net.seats.clone(), net.session.read(cx).get().chain.clone())
+    });
+    let instance = desk_of(&app, key, cx).read_with(cx, |desk, _| desk.get().panes[0].instance);
+    let mut plain = crate::runtime::slot::hear_opened(&chain);
+    let mut from = crate::runtime::slot::hear_opened_from(&chain);
+    let mut turn = |route: &str, cx: &mut TestAppContext| {
+        seats.update(cx, |_, cx| {
+            cx.emit(SeatsEvent::Title(instance, format!("#{route}")));
+            cx.emit(SeatsEvent::Showing(instance, route.into()));
+            cx.emit(SeatsEvent::Turned(instance));
+        });
+        cx.run_until_parked();
+        let plain: Vec<_> = std::iter::from_fn(|| plain.try_recv().ok())
+            .filter(|opened| u64::from(opened.window) == key.0)
+            .map(|opened| opened.item)
+            .collect();
+        let from: Vec<_> = std::iter::from_fn(|| from.try_recv().ok())
+            .filter(|opened| u64::from(opened.showing.window) == key.0)
+            .map(|opened| (opened.showing.item, opened.origin))
+            .collect();
+        (plain, from)
+    };
+    app.windows
+        .update(cx, |windows, _| windows.opened_by_for_test(instance, 5));
+    assert_eq!(
+        turn("a", cx),
+        (vec!["a".to_owned()], vec![("a".to_owned(), Some(5))]),
+        "the pane's first change is the tagged open's"
+    );
+    assert_eq!(
+        turn("b", cx),
+        (vec!["b".to_owned()], vec![("b".to_owned(), None)]),
+        "a later change of the same pane is another open's"
+    );
+}
+
+#[gpui_kit::test]
+fn a_tagged_open_names_its_opener_once_the_view_names_its_item(cx: &mut TestAppContext) {
+    use ducktape_host::session::SeatsEvent;
+    const PROGRAM: &str = "item-named-later";
+    let (app, key) = console(cx);
+    listed(&app, &[PROGRAM], cx);
+    crate::runtime::seat_for_test(&app.net.network, PROGRAM, 200);
+    let desk = desk_of(&app, key, cx);
+    desk.update(cx, |desk, cx| desk.split(PROGRAM, cx));
+    cx.run_until_parked();
+    let instance = desk.read_with(cx, |desk, _| {
+        let panes = &desk.get().panes;
+        let pane = panes.iter().find(|pane| pane.program == PROGRAM);
+        pane.expect("its pane").instance
+    });
+    crate::runtime::follow_items_for_test(&app.net.network, PROGRAM, instance);
+    let (seats, chain) = app.windows.read_with(cx, |windows, cx| {
+        let net = &windows.own(key).expect("its window").net;
+        (net.seats.clone(), net.session.read(cx).get().chain.clone())
+    });
+    let mut plain = crate::runtime::slot::hear_opened(&chain);
+    let mut from = crate::runtime::slot::hear_opened_from(&chain);
+    let mut turn = |said: Vec<SeatsEvent>, cx: &mut TestAppContext| {
+        seats.update(cx, |_, cx| {
+            for event in said {
+                cx.emit(event);
+            }
+            cx.emit(SeatsEvent::Turned(instance));
+        });
+        cx.run_until_parked();
+        let plain: Vec<String> = std::iter::from_fn(|| plain.try_recv().ok())
+            .filter(|opened| u64::from(opened.window) == key.0)
+            .map(|opened| opened.item)
+            .collect();
+        let from: Vec<(String, Option<u64>)> = std::iter::from_fn(|| from.try_recv().ok())
+            .filter(|opened| u64::from(opened.showing.window) == key.0)
+            .map(|opened| (opened.showing.item, opened.origin))
+            .collect();
+        (plain, from)
+    };
+    let named = |route: &str| {
+        let asks = crate::runtime::item_asks_for_test(&app.net.network, PROGRAM, instance);
+        let ask = (asks.iter()).find(|(_, asked)| asked == route);
+        SeatsEvent::Item(instance, ask.expect("its ask").0, route.into())
+    };
+    let showing = |route: &str| SeatsEvent::Showing(instance, route.into());
+    let told =
+        |item: &str, origin: Option<u64>| (vec![item.to_owned()], vec![(item.to_owned(), origin)]);
+    app.windows
+        .update(cx, |windows, _| windows.opened_by_for_test(instance, 5));
+    assert_eq!(
+        turn(vec![showing("a")], cx),
+        (Vec::new(), Vec::new()),
+        "nothing is told before the view names the item"
+    );
+    assert_eq!(
+        turn(vec![named("a")], cx),
+        told("a", Some(5)),
+        "the change the tagged open made names its opener once its item is named"
+    );
+    app.windows
+        .update(cx, |windows, _| windows.opened_by_for_test(instance, 6));
+    assert_eq!(turn(vec![showing("b")], cx), (Vec::new(), Vec::new()));
+    assert_eq!(turn(vec![showing("c")], cx), (Vec::new(), Vec::new()));
+    assert_eq!(
+        turn(vec![named("b"), named("c")], cx),
+        told("c", None),
+        "an untagged change that supersedes the tagged one is not the opener's"
+    );
+}
+
 mod scenarios;
 
 #[gpui_kit::test]

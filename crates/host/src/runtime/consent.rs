@@ -562,6 +562,7 @@ pub fn needed(
             | identity::Op::RevokeMany { .. }
             | identity::Op::AddReaderKey { .. }
             | identity::Op::Foreign { .. }
+            | identity::Op::ForeignCard { .. }
             | identity::Op::PublishDeviceEntry { .. }
             | identity::Op::RetireDeviceEntry { .. }
             | identity::Op::SetScript {

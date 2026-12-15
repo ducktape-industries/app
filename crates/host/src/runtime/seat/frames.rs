@@ -447,6 +447,7 @@ fn seat(
 fn passes_up_from_a_frame(intent: &Intent) -> bool {
     match intent {
         Intent::OpenLink(_)
+        | Intent::OpenLinkFrom(..)
         | Intent::OpenWindow(_)
         | Intent::OpenPaneBehind(_)
         | Intent::OpenPaneInFront(_)
@@ -466,6 +467,7 @@ fn passes_up_from_a_frame(intent: &Intent) -> bool {
         | Intent::FrameAnswer(..)
         | Intent::LinkShows(..)
         | Intent::Create(..)
+        | Intent::Act(..)
         | Intent::MeasureText(..)
         | Intent::Stopped(_)
         | Intent::Reveal(_) => false,

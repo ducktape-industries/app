@@ -93,8 +93,10 @@ mod voice_seal;
 pub use node::{Answered, Sent, artifact, send_landed};
 pub(super) use node::{Reads, WriteQueue, spawn_reads};
 pub use node::{Writes, writes};
+pub mod act;
 pub mod create;
 mod framing;
+mod handed;
 mod items;
 mod lists;
 mod reads;
@@ -504,6 +506,7 @@ pub(super) fn answer(
             Intent::OpenPaneInFront,
         ),
         (Capability::Link, "press") => press_link(view, id, payload),
+        (Capability::Link, "open_from") => open_link_from(view, id, payload),
         (Capability::Link, "shows") => link_shows(view, id, payload),
         (Capability::Link, "window") => open_link(
             view,
@@ -636,6 +639,8 @@ pub(super) fn answer(
         (Capability::Host, "frame_answer") => framing::answered(view, id, payload),
         (Capability::Host, "create_asks") => create::follow_asks(view, id, payload),
         (Capability::Host, "created") => create::answered(view, id, payload),
+        (Capability::Host, "act_asks") => act::follow_asks(view, id, payload),
+        (Capability::Host, "acted") => act::answered(view, id, payload),
         (Capability::Host, "read_places") => reads::follow(view, id, payload),
         (Capability::Host, "notice_counts") => reads::count(view, id, payload),
         (Capability::Host, "shown") => reads::told(view, id, payload),
@@ -653,9 +658,12 @@ pub(super) fn answer(
         (Capability::Slot, "endings") => lists::list::<lists::Ending>(view, id, payload),
         (Capability::Slot, "opened") => slot::follow_opened(view, id),
         (Capability::Slot, "showing") => slot::follow_showing(view, id),
+        (Capability::Slot, "showing_from") => slot::follow_showing_from(view, id),
         (Capability::Slot, "close") => slot::close(view, id, payload),
         (Capability::Slot, "creatables") => create::follow_creatables(view, id),
         (Capability::Slot, "create") => create::create(view, id, payload),
+        (Capability::Slot, "actables") => act::follow_actables(view, id),
+        (Capability::Slot, "act") => act::act(view, id, payload),
         (Capability::Notify, "lists") => lists::follow_asks::<lists::Flat>(view, id, payload),
         (Capability::Notify, "list") => lists::answered::<lists::Flat>(view, id, payload),
         (Capability::Notify, "folder_lists") => {
@@ -825,6 +833,29 @@ fn open_link(
         return view.refuse(id, refusal::NEEDS_GESTURE, refused);
     }
     view.intents.push(opened(link));
+    view.reply(id, Ok(Vec::new()));
+}
+
+fn open_link_from(view: &mut View, id: u64, payload: &[u8]) {
+    let held = std::mem::take(&mut view.held);
+    let from = match methods::LinkOpenFrom::decode_request(payload) {
+        Ok(from) => from,
+        Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
+    };
+    let kind = methods::LinkOpenFrom::KIND;
+    if !openable(&from.link) {
+        let refused = format!("`{kind}` opens a duck:// or https:// link");
+        return view.refuse(id, refusal::MALFORMED_REQUEST, refused);
+    }
+    if !view.take_activation() {
+        let refused = format!("`{kind}` needs a press or key");
+        return view.refuse(id, refusal::NEEDS_GESTURE, refused);
+    }
+    let intent = match held.secondary {
+        false => Intent::OpenLinkFrom(from.link, from.origin),
+        true => opened_by(held)(from.link),
+    };
+    view.intents.push(intent);
     view.reply(id, Ok(Vec::new()));
 }
 

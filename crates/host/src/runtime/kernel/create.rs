@@ -1,33 +1,33 @@
 //! `slot.creatables`, `slot.create`, `host.create_asks` and `host.created`: the sidebar asks the
 //! view of a program to make one thing of a label its manifest names, the shell opens that
 //! program's pane and hands it the ask, and the view answers once, or its pane or view going ends it.
+use super::handed::{self, Handed, Pane};
 use super::*;
-use std::collections::{BTreeMap, BTreeSet};
-use std::sync::atomic::AtomicU64;
+use std::collections::BTreeMap;
 
 type Watch<T> = tokio::sync::watch::Sender<T>;
-type Pane = (String, u64);
 type Made = (String, String);
 
-struct Hearer {
-    token: u64,
-    asks: tokio::sync::mpsc::UnboundedSender<methods::CreateAsk>,
-}
-
-struct Owed {
-    chain: String,
-    label: String,
-    pane: Option<Pane>,
-    answer: tokio::sync::oneshot::Sender<methods::Created>,
-}
-
-#[derive(Default)]
 struct Creates {
     labels: BTreeMap<Made, Vec<String>>,
     creatables: HashMap<String, Watch<methods::Creatables>>,
-    hearers: BTreeMap<Pane, Hearer>,
-    owed: BTreeMap<u64, Owed>,
-    handed: BTreeMap<Pane, BTreeSet<u64>>,
+    asks: Handed<String, methods::CreateAsk, methods::Created>,
+}
+
+impl Default for Creates {
+    fn default() -> Self {
+        Self {
+            labels: BTreeMap::new(),
+            creatables: HashMap::new(),
+            asks: Handed::new(
+                |ask, label: &String| methods::CreateAsk {
+                    ask,
+                    label: label.clone(),
+                },
+                || methods::Created::Cancelled,
+            ),
+        }
+    }
 }
 
 fn creates() -> std::sync::MutexGuard<'static, Creates> {
@@ -36,11 +36,6 @@ fn creates() -> std::sync::MutexGuard<'static, Creates> {
         .get_or_init(Mutex::default)
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
-}
-
-fn next() -> u64 {
-    static NEXT: AtomicU64 = AtomicU64::new(0);
-    NEXT.fetch_add(1, Ordering::Relaxed) + 1
 }
 
 const UNHEARD: &str = "no view on this network's rail makes that";
@@ -94,22 +89,8 @@ struct Asking {
 
 impl Drop for Asking {
     fn drop(&mut self) {
-        take(&mut creates(), self.ask);
+        let _ = creates().asks.let_go(self.ask);
     }
-}
-
-fn take(creates: &mut Creates, ask: u64) -> Option<Owed> {
-    let owed = creates.owed.remove(&ask)?;
-    if let Some(pane) = &owed.pane {
-        let emptied = (creates.handed.get_mut(pane)).is_some_and(|asks| {
-            asks.remove(&ask);
-            asks.is_empty()
-        });
-        if emptied {
-            creates.handed.remove(pane);
-        }
-    }
-    Some(owed)
 }
 
 fn open(chain: &str, asked: methods::Creatable) -> Option<Asking> {
@@ -119,81 +100,29 @@ fn open(chain: &str, asked: methods::Creatable) -> Option<Asking> {
     if !made_here {
         return None;
     }
-    let ask = next();
-    let (answer, answered) = tokio::sync::oneshot::channel();
-    let owed = Owed {
-        chain: chain.to_owned(),
-        label: asked.label,
-        pane: None,
-        answer,
-    };
-    creates.owed.insert(ask, owed);
+    let ask = handed::next();
+    let answered = creates.asks.owe(ask, chain, asked.label);
     Some(Asking { ask, answered })
 }
 
 pub fn hand(chain: &str, ask: u64, instance: u64) {
-    let pane = (chain.to_owned(), instance);
-    let mut creates = creates();
-    let Creates {
-        hearers,
-        owed,
-        handed,
-        ..
-    } = &mut *creates;
-    let Some(owed) = owed.get_mut(&ask).filter(|owed| owed.chain == chain) else {
-        return;
-    };
-    let unhanded = owed.pane.is_none();
-    if !unhanded {
-        return;
-    }
-    owed.pane = Some(pane.clone());
-    handed.entry(pane.clone()).or_default().insert(ask);
-    if let Some(hearer) = hearers.get(&pane) {
-        let asked = methods::CreateAsk {
-            ask,
-            label: owed.label.clone(),
-        };
-        let _ = hearer.asks.send(asked);
-    }
+    creates().asks.hand(chain, ask, instance);
 }
 
 pub fn end(ask: u64) {
-    let owed = take(&mut creates(), ask);
-    if let Some(owed) = owed {
-        let _ = owed.answer.send(methods::Created::Cancelled);
-    }
+    creates().asks.end(ask);
 }
 
 pub fn gone(chain: &str, instance: u64) {
-    let pane = (chain.to_owned(), instance);
-    let mut creates = creates();
-    creates.hearers.remove(&pane);
-    cancel_handed(&mut creates, &pane);
-}
-
-fn cancel_handed(creates: &mut Creates, pane: &Pane) {
-    for ask in creates.handed.remove(pane).unwrap_or_default() {
-        if let Some(owed) = creates.owed.remove(&ask) {
-            let _ = owed.answer.send(methods::Created::Cancelled);
-        }
-    }
+    creates().asks.gone(&(chain.to_owned(), instance));
 }
 
 fn settle(pane: &Pane, answer: methods::CreateAnswer) {
-    let mut creates = creates();
-    let handed_here = (creates.handed.get(pane)).is_some_and(|asks| asks.contains(&answer.ask));
-    if !handed_here {
-        return;
-    }
-    let Some(owed) = take(&mut creates, answer.ask) else {
-        return;
-    };
     let created = match answer.item {
         Some(item) => methods::Created::Made(item),
         None => methods::Created::Cancelled,
     };
-    let _ = owed.answer.send(created);
+    creates().asks.settle(pane, answer.ask, created);
 }
 
 struct Heard {
@@ -203,13 +132,7 @@ struct Heard {
 
 impl Drop for Heard {
     fn drop(&mut self) {
-        let mut creates = creates();
-        let ours =
-            (creates.hearers.get(&self.pane)).is_some_and(|hearer| hearer.token == self.token);
-        if ours {
-            creates.hearers.remove(&self.pane);
-            cancel_handed(&mut creates, &self.pane);
-        }
+        creates().asks.unheard(&self.pane, self.token);
     }
 }
 
@@ -219,25 +142,8 @@ fn hear(
     Heard,
     tokio::sync::mpsc::UnboundedReceiver<methods::CreateAsk>,
 ) {
-    let (asks, asked) = tokio::sync::mpsc::unbounded_channel();
-    let token = next();
-    let mut creates = creates();
-    let Creates {
-        hearers,
-        owed,
-        handed,
-        ..
-    } = &mut *creates;
-    for ask in handed.get(&pane).into_iter().flatten() {
-        if let Some(owed) = owed.get(ask) {
-            let asking = methods::CreateAsk {
-                ask: *ask,
-                label: owed.label.clone(),
-            };
-            let _ = asks.send(asking);
-        }
-    }
-    hearers.insert(pane.clone(), Hearer { token, asks });
+    let token = handed::next();
+    let asked = creates().asks.hear(pane.clone(), token);
     (Heard { pane, token }, asked)
 }
 
@@ -414,7 +320,7 @@ mod tests {
             asking.answered.try_recv().ok(),
             Some(methods::Created::Made("general".into()))
         );
-        assert!(!creates().handed.contains_key(&pane));
+        assert!(!creates().asks.holds(&pane));
     }
 
     #[test]
@@ -460,6 +366,6 @@ mod tests {
         hand(chain, ask, 21);
         let (_heard, mut asks) = hear((chain.to_owned(), 21));
         assert!(asks.try_recv().is_err());
-        assert!(!creates().handed.contains_key(&(chain.to_owned(), 21)));
+        assert!(!creates().asks.holds(&(chain.to_owned(), 21)));
     }
 }

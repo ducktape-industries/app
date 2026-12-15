@@ -57,6 +57,7 @@ pub use notifier::{Carried, Fanout, Recipient, Said, notify_fanned, notify_unfan
 pub use kernel::shown_title;
 // a device's state line, kept whole up to the wire's 200 bytes
 // (render/av.rs)
+pub use kernel::act;
 pub use kernel::create;
 #[cfg(feature = "av")]
 pub use kernel::plain;
@@ -184,6 +185,8 @@ pub enum Intent {
     LinkShows(u64, Vec<String>),
     /// `slot.create`: a pane of this program to open for the numbered ask, handed back with `create::hand`.
     Create(u64, String),
+    Act(u64, String, String, String),
+    OpenLinkFrom(String, u64),
     MeasureText(u64, Vec<view_wire::methods::TextRun>),
     Stopped(String),
     Reveal(Reveal),
@@ -397,6 +400,7 @@ fn list_view(program: &'static str, chain: &str, bytes: &[u8]) -> Listing {
         view::level(&listing.wire),
     );
     create::seen(chain, program, view_wire::manifest::read_creates(bytes));
+    act::seen(chain, program, view_wire::manifest::read_acts(bytes));
     listing
 }
 

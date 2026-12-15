@@ -1831,6 +1831,7 @@ impl Root {
                 cx.notify();
             }
             SeatsEvent::OpenLink(_, _, link)
+            | SeatsEvent::OpenLinkFrom(_, _, link, _)
             | SeatsEvent::OpenWindow(_, _, link)
             | SeatsEvent::OpenArtifact(_, _, link) => self.open_link(link, cx),
             SeatsEvent::OpenPane(_, _, link, _) => self.open_link_as(link, true, cx),
@@ -1858,6 +1859,7 @@ impl Root {
             SeatsEvent::Item(..)
             | SeatsEvent::CloseItem(..)
             | SeatsEvent::Create(..)
+            | SeatsEvent::Act(..)
             | SeatsEvent::Turned(_) => {}
             SeatsEvent::Showing(instance, route) => self.stack.update(cx, |stack, cx| {
                 if stack.set_showing(*instance, route) {

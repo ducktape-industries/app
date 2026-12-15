@@ -162,6 +162,7 @@ pub(crate) struct Windows {
     held: Vec<(Option<String>, String, Opens)>,
     held_addresses: Vec<Address>,
     links_asking_their_item: BTreeMap<u64, (&'static str, String, Opens)>,
+    origins: BTreeMap<u64, u64>,
     starting: Option<String>,
     recent: BTreeMap<String, Net>,
     /// The chains whose windows were open as the app last ran: each comes
@@ -197,6 +198,7 @@ struct Floated {
 #[derive(Clone, Copy)]
 enum Opens {
     Desk(Option<(&'static str, u64)>),
+    Tagged(Option<(&'static str, u64)>, u64),
     Window,
     Pane(Option<(&'static str, u64)>, bool),
 }
@@ -308,6 +310,7 @@ impl Windows {
             desk_seats: None,
             parked: Vec::new(),
             links_asking_their_item: BTreeMap::new(),
+            origins: BTreeMap::new(),
             held: Vec::new(),
             held_addresses: Vec::new(),
             starting: None,
@@ -2511,6 +2514,52 @@ impl Windows {
         Some((chain, instance))
     }
 
+    pub(crate) fn open_to_act(
+        &mut self,
+        asker: u64,
+        program: &'static str,
+        item: &str,
+        link: &str,
+        cx: &mut Context<Self>,
+    ) -> Option<(String, u64)> {
+        let (key, chain) = self.by_window.iter().find_map(|(key, own)| {
+            let hosted = own.sidebar.read(cx).hosted()?;
+            let chain = own.net.session.read(cx).get().chain.clone();
+            (hosted.instance == asker).then_some((*key, chain))
+        })?;
+        let Opening::Seat {
+            program: opened,
+            route: Some(route),
+            ..
+        } = self.home.rail.read(cx).opening(link, &chain, cx)
+        else {
+            return None;
+        };
+        let its_program = opened == program;
+        if !its_program {
+            return None;
+        }
+        let own = self.by_window.get(&key)?;
+        let (desk, net) = (own.desk.clone(), own.net.clone());
+        let shown = (desk.read(cx).get().panes.iter())
+            .enumerate()
+            .find(|(_, pane)| (pane.program == program) & (pane.item.as_deref() == Some(item)))
+            .map(|(index, pane)| (index, pane.instance));
+        let instance = match shown {
+            Some((index, instance)) => {
+                desk.update(cx, |desk, cx| desk.focus(index, cx));
+                instance
+            }
+            None => {
+                let instance = desk.update(cx, |desk, cx| desk.open_new(program, None, true, cx));
+                crate::runtime::route_to(&net.network, program, instance, route);
+                instance
+            }
+        };
+        self.raise(key, cx);
+        Some((chain, instance))
+    }
+
     /// Pop-out `key`'s pane back onto the console's desk; its window goes.
     pub(crate) fn pop_in(&mut self, key: WindowKey, cx: &mut Context<Self>) {
         let _timed = timed();
@@ -2706,6 +2755,25 @@ impl Windows {
         cx: &mut Context<Self>,
     ) {
         self.open_link_into(link, Opens::Desk(from), cx);
+    }
+
+    pub(crate) fn open_link_from(
+        &mut self,
+        link: &str,
+        from: Option<(&'static str, u64)>,
+        origin: u64,
+        cx: &mut Context<Self>,
+    ) {
+        self.open_link_into(link, Opens::Tagged(from, origin), cx);
+    }
+
+    pub(crate) fn take_origin(&mut self, instance: u64) -> Option<u64> {
+        self.origins.remove(&instance)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn opened_by_for_test(&mut self, instance: u64, origin: u64) {
+        self.origins.insert(instance, origin);
     }
 
     pub(crate) fn open_link_window(
@@ -2991,7 +3059,9 @@ impl Windows {
         cx: &mut Context<Self>,
     ) {
         let by_item = match opens {
-            Opens::Desk(from) => from.is_none_or(|(from, _)| from != program),
+            Opens::Desk(from) | Opens::Tagged(from, _) => {
+                from.is_none_or(|(from, _)| from != program)
+            }
             Opens::Window => true,
             Opens::Pane(..) => false,
         };
@@ -3052,13 +3122,21 @@ impl Windows {
     ) {
         let raised = (item.zip(route.as_deref()))
             .is_some_and(|(item, route)| self.raise_item(program, &item, route, cx));
+        let origin = match opens {
+            Opens::Tagged(_, origin) => Some(origin),
+            _ => None,
+        };
         let slot = match opens {
-            Opens::Desk(Some((_, instance))) if route.is_some() => self.slot_window(instance, cx),
+            Opens::Desk(Some((_, instance))) | Opens::Tagged(Some((_, instance)), _)
+                if route.is_some() =>
+            {
+                self.slot_window(instance, cx)
+            }
             _ => None,
         };
         match (raised, slot) {
             (true, _) => {}
-            (false, Some(key)) => self.open_row_pane(key, program, route, cx),
+            (false, Some(key)) => self.open_row_pane(key, program, route, origin, cx),
             (false, None) => self.open_as_asked(program, route, opens, cx),
         }
     }
@@ -3075,6 +3153,7 @@ impl Windows {
         key: WindowKey,
         program: &'static str,
         route: Option<String>,
+        origin: Option<u64>,
         cx: &mut Context<Self>,
     ) {
         let Some(own) = self.by_window.get(&key) else {
@@ -3082,6 +3161,16 @@ impl Windows {
         };
         let (desk, net) = (own.desk.clone(), own.net.clone());
         let instance = desk.update(cx, |desk, cx| desk.open_new(program, None, true, cx));
+        if let Some(origin) = origin {
+            let by_window = &self.by_window;
+            self.origins.retain(|held, _| {
+                by_window.values().any(|own| {
+                    let panes = &own.desk.read(cx).get().panes;
+                    panes.iter().any(|pane| pane.instance == *held)
+                })
+            });
+            self.origins.insert(instance, origin);
+        }
         if let Some(route) = route {
             crate::runtime::route_to(&net.network, program, instance, route);
         }
@@ -3130,7 +3219,9 @@ impl Windows {
         cx: &mut Context<Self>,
     ) {
         match opens {
-            Opens::Desk(from) => self.open_seat(program, route, from, &self.home.clone(), cx),
+            Opens::Desk(from) | Opens::Tagged(from, _) => {
+                self.open_seat(program, route, from, &self.home.clone(), cx)
+            }
             Opens::Window => self.open_window_seat(program, route, cx),
             Opens::Pane(from, in_front) => self.open_pane_seat(program, route, from, in_front, cx),
         }

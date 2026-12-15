@@ -6,13 +6,13 @@
 //! windows (`SeatsEvent`): a title to the desk holding its pane, a view
 //! seated to the desks holding it, a link or a float to `Windows`.
 use super::{Desk, Hosted, Seats, Windows};
-use crate::runtime::{ItemAsked, Placed, WindowKey, create, slot};
+use crate::runtime::{ItemAsked, Placed, WindowKey, act, create, slot};
 use crate::shell::WindowKind;
 use crate::shell::layers::view_body;
 use crate::ui::layout::Layout;
 use ducktape_host::session::{Place, SeatsEvent};
 use gpui_kit::{App, Context, Entity, EntityId, Subscription, WeakEntity, px, size};
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 pub(crate) struct DeskSeats {
     windows: WeakEntity<Windows>,
@@ -20,6 +20,7 @@ pub(crate) struct DeskSeats {
     slotted: BTreeMap<(&'static str, u64), (String, u32)>,
     asked: BTreeMap<u64, u64>,
     turning: BTreeMap<u64, Named>,
+    origins: BTreeMap<u64, u64>,
     heard: Vec<(Entity<Seats>, Subscription)>,
     _observing: Subscription,
 }
@@ -32,6 +33,7 @@ impl DeskSeats {
             slotted: BTreeMap::new(),
             asked: BTreeMap::new(),
             turning: BTreeMap::new(),
+            origins: BTreeMap::new(),
             heard: Vec::new(),
             _observing: cx.observe(windows, |this, windows, cx| {
                 this.windows_moved(&windows, cx)
@@ -120,6 +122,10 @@ impl DeskSeats {
                 windows.nets().into_iter().map(|net| net.seats).collect();
             (layouts, windows.handles().clone(), windows.front(), nets)
         };
+        let live: BTreeSet<u64> = (layouts.values())
+            .flat_map(|held| held.0.panes.iter().map(|pane| pane.instance))
+            .collect();
+        self.origins.retain(|instance, _| live.contains(instance));
         let mut slotted = BTreeMap::new();
         let mut wanted: Vec<(Entity<Seats>, BTreeMap<u64, Place>)> = nets
             .into_iter()
@@ -191,6 +197,11 @@ impl DeskSeats {
                 }
             }
             SeatsEvent::Showing(instance, route) => {
+                let origin = windows.update(cx, |windows, _| windows.take_origin(*instance));
+                match origin {
+                    Some(origin) => _ = self.origins.insert(*instance, origin),
+                    None => _ = self.origins.remove(instance),
+                }
                 if let Some(desk) = holding(&windows, *instance, cx) {
                     self.turning_from(&windows, *instance, cx);
                     desk.update(cx, |desk, cx| {
@@ -224,7 +235,10 @@ impl DeskSeats {
             }
             SeatsEvent::Turned(instance) => {
                 if let Some(before) = self.turning.remove(instance) {
-                    tell_opened(&windows, *instance, before, cx);
+                    let origin = self.origins.get(instance).copied();
+                    if tell_opened(&windows, *instance, before, origin, cx) {
+                        self.origins.remove(instance);
+                    }
                 }
             }
             SeatsEvent::CloseItem(instance, item) => {
@@ -257,6 +271,20 @@ impl DeskSeats {
                 windows.update(cx, |windows, cx| {
                     windows.open_link(link, Some((program, *instance)), cx)
                 });
+            }
+            SeatsEvent::OpenLinkFrom(program, instance, link, origin) => {
+                windows.update(cx, |windows, cx| {
+                    windows.open_link_from(link, Some((program, *instance)), *origin, cx)
+                });
+            }
+            SeatsEvent::Act(asker, ask, program, item, link) => {
+                let opened = windows.update(cx, |windows, cx| {
+                    windows.open_to_act(*asker, program, item, link, cx)
+                });
+                match opened {
+                    Some((chain, instance)) => act::hand(&chain, *ask, instance),
+                    None => act::end(*ask),
+                }
             }
             SeatsEvent::OpenWindow(program, instance, link) => {
                 windows.update(cx, |windows, cx| {
@@ -320,9 +348,15 @@ fn named(windows: &Entity<Windows>, instance: u64, cx: &App) -> Named {
     })
 }
 
-fn tell_opened(windows: &Entity<Windows>, instance: u64, before: Named, cx: &App) {
+fn tell_opened(
+    windows: &Entity<Windows>,
+    instance: u64,
+    before: Named,
+    origin: Option<u64>,
+    cx: &App,
+) -> bool {
     let Some((window, chain, program, item, title)) = named(windows, instance, cx) else {
-        return;
+        return false;
     };
     let (was_item, was_title) = before
         .map(|(.., item, title)| (item, title))
@@ -331,21 +365,23 @@ fn tell_opened(windows: &Entity<Windows>, instance: u64, before: Named, cx: &App
         (was_item.as_deref(), was_title.as_deref()),
         (item.as_deref(), title.as_deref()),
     );
-    if let (Some(retitled), Some(item)) = (told, item) {
-        let before = match retitled {
-            true => String::new(),
-            false => was_item.unwrap_or_default(),
-        };
-        let showing = view_wire::methods::SlotShowing {
-            window,
-            program: program.to_owned(),
-            item,
-            title: title.unwrap_or_default(),
-            retitled,
-            before,
-        };
-        slot::opened(&chain, showing);
-    }
+    let (Some(retitled), Some(item)) = (told, item) else {
+        return false;
+    };
+    let before = match retitled {
+        true => String::new(),
+        false => was_item.unwrap_or_default(),
+    };
+    let showing = view_wire::methods::SlotShowing {
+        window,
+        program: program.to_owned(),
+        item,
+        title: title.unwrap_or_default(),
+        retitled,
+        before,
+    };
+    slot::opened(&chain, showing, origin);
+    true
 }
 
 fn opening(
