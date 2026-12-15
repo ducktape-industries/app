@@ -669,3 +669,87 @@ fn a_run_longer_than_one_path_paints_every_line() {
     assert_near(at(70, 20), [0, 0, 0, 255], "the first path's lines");
     assert_near(at(20, 100), [0, 0, 0, 255], "the line past the first path");
 }
+
+#[test]
+fn a_picture_taller_than_its_square_box_is_cut_to_the_box() {
+    let [left, middle, under] = portrait_in_a_square(wire::ImageObjectFit::Cover);
+    let painted = format!("left edge {left:?}, middle {middle:?}, under the box {under:?}");
+    assert_near(middle, RED, &painted);
+    assert_near(left, RED, &painted);
+    assert_near(under, WHITE, &painted);
+}
+
+#[test]
+fn a_picture_taller_than_its_square_box_is_held_whole_inside_the_box() {
+    let [left, middle, under] = portrait_in_a_square(wire::ImageObjectFit::Contain);
+    let painted = format!("left edge {left:?}, middle {middle:?}, under the box {under:?}");
+    assert_near(middle, RED, &painted);
+    assert_near(left, BLUE, &painted);
+    assert_near(under, WHITE, &painted);
+}
+
+#[test]
+fn a_picture_given_only_its_width_takes_its_height_from_its_own_shape() {
+    let picture = wire::Node::Image {
+        id: Some(named_id("picture")),
+        hash: 9,
+        data: Some(wire::ImageData::Rgba {
+            width: 30,
+            height: 40,
+            pixels: RED.repeat(30 * 40),
+        }),
+        label: None,
+        image_style: wire::ImageStyle {
+            grayscale: false,
+            object_fit: wire::ImageObjectFit::Contain,
+        },
+        loading: false,
+        fallback: false,
+        state_children: Vec::new(),
+        style: crate::render::test_style(div().w(px(30.)).style().clone()),
+        interactivity: Default::default(),
+    };
+    let [low, under, beside] = painted_at(div(), picture, [(15, 37), (15, 47), (45, 20)]);
+    let painted = format!("low in it {low:?}, under it {under:?}, beside it {beside:?}");
+    assert_near(low, RED, &painted);
+    assert_near(under, WHITE, &painted);
+    assert_near(beside, WHITE, &painted);
+}
+
+fn portrait_in_a_square(object_fit: wire::ImageObjectFit) -> [[u8; 4]; 3] {
+    let picture = wire::Node::Image {
+        id: Some(named_id("picture")),
+        hash: 8,
+        data: Some(wire::ImageData::Rgba {
+            width: 30,
+            height: 40,
+            pixels: RED.repeat(30 * 40),
+        }),
+        label: None,
+        image_style: wire::ImageStyle {
+            grayscale: false,
+            object_fit,
+        },
+        loading: false,
+        fallback: false,
+        state_children: Vec::new(),
+        style: crate::render::test_style(div().size_full().style().clone()),
+        interactivity: Default::default(),
+    };
+    let face = wire::Node::Container(view_wire::ContainerNode {
+        id: Some(named_id("face")),
+        style: crate::render::test_style(
+            div()
+                .size(px(40.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(rgb(0x0000ff))
+                .style()
+                .clone(),
+        ),
+        interactivity: Default::default(),
+        children: vec![picture],
+    });
+    painted_at(div(), face, [(2, 20), (20, 20), (20, 47)])
+}

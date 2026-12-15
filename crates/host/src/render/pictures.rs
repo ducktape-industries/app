@@ -104,12 +104,22 @@ impl gpui_kit::RenderOnce for Mark {
 }
 
 fn with_raster(mut element: Div, image: Arc<RenderImage>, style: &wire::ImageStyle) -> Div {
-    let mut picture = img(image)
+    let picture = img(image)
         .size_full()
         .grayscale(style.grayscale)
         .object_fit(primitive_object_fit(style.object_fit));
+    let given = element.style().size.clone();
+    let box_is_the_views = side_given(given.width) && side_given(given.height);
+    let mut picture = match box_is_the_views {
+        true => picture.absolute().top_0().left_0(),
+        false => picture,
+    };
     picture.style().corner_radii = element.style().corner_radii.clone();
     element.child(picture.id(host_id("raster")))
+}
+
+fn side_given(side: Option<gpui_kit::Length>) -> bool {
+    matches!(side, Some(gpui_kit::Length::Definite(_)))
 }
 
 mod svg_canvas;
