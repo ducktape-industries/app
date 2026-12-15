@@ -68,10 +68,12 @@ pub fn taker(
     chain: &str,
     taken: &str,
     lists: impl Fn(&str) -> bool,
+    now: impl Fn(&str) -> String,
 ) -> Option<(&'static str, u32)> {
     let chains = takers().lock().expect("takers");
+    let taken_now = |types: &[String]| types.iter().any(|listed| now(listed) == taken);
     (chains.get(chain)?.iter())
-        .find(|(program, (types, _))| types.iter().any(|listed| listed == taken) && lists(program))
+        .find(|(program, (types, _))| taken_now(types) && lists(program))
         .map(|(program, (_, level))| (*program, *level))
 }
 
@@ -125,30 +127,65 @@ mod tests {
         );
         takes(there, "takes-test-b", vec!["task/task".into()], 71);
         let listed = |program: &str| program.starts_with("takes-test-");
-        assert_eq!(taker(here, "chat/room", listed), Some(("takes-test-b", 70)));
-        assert_eq!(taker(here, "task/task", listed), Some(("takes-test-c", 71)));
-        assert_eq!(taker(here, "pages/page", listed), None);
+        let same = str::to_owned;
+        assert_eq!(
+            taker(here, "chat/room", listed, same),
+            Some(("takes-test-b", 70))
+        );
+        assert_eq!(
+            taker(here, "task/task", listed, same),
+            Some(("takes-test-c", 71))
+        );
+        assert_eq!(taker(here, "pages/page", listed, same), None);
         assert_eq!(
             (
-                taker(there, "chat/room", listed),
-                taker(there, "task/task", listed)
+                taker(there, "chat/room", listed, same),
+                taker(there, "task/task", listed, same)
             ),
             (None, Some(("takes-test-b", 71))),
             "another chain's manifest of the same program routes only that chain"
         );
         let only_c = |program: &str| program == "takes-test-c";
-        assert_eq!(taker(here, "chat/room", only_c), Some(("takes-test-c", 71)));
+        assert_eq!(
+            taker(here, "chat/room", only_c, same),
+            Some(("takes-test-c", 71))
+        );
         assert_eq!(view_for("/shared/chat/room", listed), None);
         takes(here, "takes-test-b", Vec::new(), 70);
-        assert_eq!(taker(here, "chat/room", listed), Some(("takes-test-c", 71)));
         assert_eq!(
-            taker(there, "task/task", listed),
+            taker(here, "chat/room", listed, same),
+            Some(("takes-test-c", 71))
+        );
+        assert_eq!(
+            taker(there, "task/task", listed, same),
             Some(("takes-test-b", 71))
         );
         takes(here, "takes-test-c", Vec::new(), 71);
         takes(there, "takes-test-b", Vec::new(), 71);
-        assert_eq!(taker(here, "chat/room", listed), None);
+        assert_eq!(taker(here, "chat/room", listed, same), None);
         assert!(!takers().lock().unwrap().contains_key(there));
+    }
+
+    #[test]
+    fn a_type_a_manifest_names_by_a_programs_old_name_is_taken_under_its_new_one() {
+        let here = "takes-renamed-test#here";
+        takes(
+            here,
+            "takes-renamed-test-chat",
+            vec!["chat/room".into()],
+            70,
+        );
+        let listed = |program: &str| program.starts_with("takes-renamed-test-");
+        let now = |taken: &str| taken.replace("chat/", "renamed/chat/");
+        assert_eq!(
+            taker(here, "renamed/chat/room", listed, now),
+            Some(("takes-renamed-test-chat", 70))
+        );
+        assert_eq!(
+            taker(here, "renamed/chat/room", listed, str::to_owned),
+            None
+        );
+        takes(here, "takes-renamed-test-chat", Vec::new(), 70);
     }
 
     #[test]

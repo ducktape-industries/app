@@ -72,7 +72,8 @@ impl Rail {
         let named = self.named();
         let lists = |program: &str| self.lists(program);
         let parsed = self.parse_link(link);
-        let taker = |taken: &str| crate::runtime::opens::taker(chain, taken, lists);
+        let now = |taken: &str| self.type_now(taken);
+        let taker = |taken: &str| crate::runtime::opens::taker(chain, &now(taken), lists, now);
         let read = Read {
             network_in_hand: self.network_in_hand(cx),
             rows: !self.rows.is_empty(),
@@ -107,6 +108,13 @@ impl Rail {
         Named {
             conversations: self.roster.current(conversations::PROGRAM),
             files: self.roster.current(files::PROGRAM),
+        }
+    }
+
+    fn type_now(&self, taken: &str) -> String {
+        match taken.rsplit_once('/') {
+            Some((program, kind)) => manifest::taken_type(&self.roster.current(program), kind),
+            None => taken.to_owned(),
         }
     }
 
@@ -433,6 +441,38 @@ mod tests {
             matches!(framed, Opening::Seat { program, .. } if program == conversations::PROGRAM),
             "{framed:?}"
         );
+    }
+
+    #[gpui_kit::test]
+    fn a_conversation_of_a_renamed_program_lands_in_the_view_that_takes_it_under_either_name(
+        cx: &mut TestAppContext,
+    ) {
+        const TAKER: &str = "renamed-chat-test-view";
+        const RENAMED: &str = "ducktape-industries/chat";
+        let here = "renamed-chat-test#0a1b2c3d";
+        let roster = Roster::listing(&[TAKER, RENAMED, conversations::PROGRAM]);
+        roster.renamed(vec![("chat".to_owned(), RENAMED.to_owned())]);
+        let (_send, changes) = futures::channel::mpsc::unbounded();
+        let session = cx.update(crate::session::tests::session);
+        let network = crate::runtime::Network::new();
+        let rail = cx.new(|cx| Rail::new(network, roster, changes, &session, cx));
+        let room = vec!["chat/room".to_owned()];
+        crate::runtime::opens::takes(here, TAKER, room, view_wire::MARKED_TAKEN_LEVEL);
+        let lands = Opening::Seat {
+            program: TAKER,
+            route: Some("room:general/5".into()),
+            notice: None,
+        };
+        for program in ["chat", RENAMED] {
+            let resource = conversations::Resource::new(program, "room", "general");
+            let at = conversations::Address::at(resource, Vec::new());
+            let path = conversations::link::path(&at, Some(5));
+            let tail: Vec<&str> = path.iter().map(String::as_str).collect();
+            let link = ducklink::mint(here, conversations::PROGRAM, &tail).unwrap();
+            let opened = rail.read_with(cx, |rail, app| rail.opening(&link, here, app));
+            assert_eq!(opened, lands, "{link}");
+        }
+        crate::runtime::opens::takes(here, TAKER, Vec::new(), 0);
     }
 
     #[gpui_kit::test]
