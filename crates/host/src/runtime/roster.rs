@@ -681,7 +681,7 @@ impl Roster {
             .collect()
     }
 
-    pub(super) fn current(&self, program: &str) -> String {
+    pub fn current(&self, program: &str) -> String {
         self.bound()
             .renames
             .iter()

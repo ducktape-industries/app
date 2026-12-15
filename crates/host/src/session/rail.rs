@@ -69,6 +69,7 @@ impl Rail {
     /// `chain`, the chain in hand. Each shell opens it its own way (the
     /// desktop's desk, the phone's stack).
     pub fn opening(&self, link: &str, chain: &str, cx: &App) -> Opening {
+        let named = self.named();
         let lists = |program: &str| self.lists(program);
         let parsed = self.parse_link(link);
         let taker = |taken: &str| crate::runtime::opens::taker(chain, taken, lists);
@@ -77,10 +78,10 @@ impl Rail {
             rows: !self.rows.is_empty(),
             manifests: !self.rows.iter().any(RailRow::coming),
         };
-        match taken(&parsed, taker, chain) {
+        match taken(&parsed, taker, chain, &named) {
             Some(taken) => taken,
-            None if waits_for_views(&parsed, chain, read) => Opening::Waiting,
-            None => self.drawn(parsed, chain),
+            None if waits_for_views(&parsed, chain, read, &named) => Opening::Waiting,
+            None => self.drawn(parsed, chain, &named),
         }
     }
 
@@ -93,13 +94,20 @@ impl Rail {
     }
 
     pub fn framing(&self, link: &str, chain: &str) -> Opening {
-        self.drawn(self.parse_link(link), chain)
+        self.drawn(self.parse_link(link), chain, &self.named())
     }
 
-    fn drawn(&self, parsed: Link, chain: &str) -> Opening {
+    fn drawn(&self, parsed: Link, chain: &str, named: &Named) -> Opening {
         let lists = |program: &str| self.lists(program);
         let opener = |path: &str| crate::runtime::opens::view_for(path, lists);
-        opening(parsed, lists, opener, chain)
+        opening(parsed, lists, opener, chain, named)
+    }
+
+    fn named(&self) -> Named {
+        Named {
+            conversations: self.roster.current(conversations::PROGRAM),
+            files: self.roster.current(files::PROGRAM),
+        }
     }
 
     /// Whether the node lists `program`.
@@ -204,7 +212,12 @@ struct Read {
     manifests: bool,
 }
 
-fn waits_for_views(parsed: &Link, chain: &str, read: Read) -> bool {
+struct Named {
+    conversations: String,
+    files: String,
+}
+
+fn waits_for_views(parsed: &Link, chain: &str, read: Read, named: &Named) -> bool {
     if !read.network_in_hand {
         return false;
     }
@@ -212,7 +225,7 @@ fn waits_for_views(parsed: &Link, chain: &str, read: Read) -> bool {
         _ if !read.rows => true,
         Link::Chain(link) if link.chain.to_string() == chain => {
             let a_manifest_picks_its_view =
-                link.program == conversations::PROGRAM || link.program == "files";
+                link.program == named.conversations || link.program == named.files;
             a_manifest_picks_its_view && !read.manifests
         }
         Link::Chain(_) | Link::View { .. } | Link::Web(_) | Link::Unknown => false,
@@ -223,11 +236,12 @@ fn taken(
     parsed: &Link,
     taker: impl Fn(&str) -> Option<(&'static str, u32)>,
     chain: &str,
+    named: &Named,
 ) -> Option<Opening> {
     let Link::Chain(link) = parsed else {
         return None;
     };
-    if link.program != conversations::PROGRAM || link.chain.to_string() != chain {
+    if link.program != named.conversations || link.chain.to_string() != chain {
         return None;
     }
     let tail: Vec<&str> = link.tail.iter().map(String::as_str).collect();
@@ -258,6 +272,7 @@ fn opening(
     lists: impl Fn(&str) -> bool,
     opener: impl Fn(&str) -> Option<&'static str>,
     chain: &str,
+    named: &Named,
 ) -> Opening {
     let seat = |program, route, notice| Opening::Seat {
         program,
@@ -265,7 +280,7 @@ fn opening(
         notice,
     };
     if let Link::Chain(file) = &parsed
-        && file.program == "files"
+        && file.program == named.files
         && file.chain.to_string() == chain
         && crate::runtime::valid_route(&file.tail.join("/"))
     {
@@ -304,6 +319,13 @@ mod tests {
     use super::*;
     use gpui_kit::{AppContext as _, TestAppContext};
 
+    fn named() -> Named {
+        Named {
+            conversations: conversations::PROGRAM.to_owned(),
+            files: files::PROGRAM.to_owned(),
+        }
+    }
+
     #[test]
     fn a_conversation_link_opens_in_the_view_that_takes_its_resource_type() {
         let here = "testkit#0a1b2c3d";
@@ -327,36 +349,54 @@ mod tests {
         };
         let thread = || vec![conversations::Part::new("thread", "7")];
         assert_eq!(
-            taken(&link(here, thread(), Some(9)), chat(older), here),
+            taken(&link(here, thread(), Some(9)), chat(older), here, &named()),
             seat("channel-1/thread:7/9")
         );
         assert_eq!(
-            taken(&link(here, Vec::new(), Some(9)), chat(older), here),
+            taken(
+                &link(here, Vec::new(), Some(9)),
+                chat(older),
+                here,
+                &named()
+            ),
             seat("channel-1/9")
         );
         assert_eq!(
-            taken(&link(here, Vec::new(), None), chat(older), here),
+            taken(&link(here, Vec::new(), None), chat(older), here, &named()),
             seat("channel-1")
         );
         let marking = view_wire::MARKED_TAKEN_LEVEL;
         assert_eq!(
-            taken(&link(here, thread(), Some(9)), chat(marking), here),
+            taken(
+                &link(here, thread(), Some(9)),
+                chat(marking),
+                here,
+                &named()
+            ),
             seat("room:channel-1/thread:7/9")
         );
         assert_eq!(
-            taken(&link(here, Vec::new(), None), chat(marking), here),
+            taken(&link(here, Vec::new(), None), chat(marking), here, &named()),
             seat("room:channel-1")
         );
         let nobody = |_: &str| None;
-        assert_eq!(taken(&link(here, Vec::new(), Some(9)), nobody, here), None);
+        assert_eq!(
+            taken(&link(here, Vec::new(), Some(9)), nobody, here, &named()),
+            None
+        );
         let elsewhere = "testkit#ffffffff";
         assert_eq!(
-            taken(&link(elsewhere, Vec::new(), Some(9)), chat(older), here),
+            taken(
+                &link(elsewhere, Vec::new(), Some(9)),
+                chat(older),
+                here,
+                &named()
+            ),
             None
         );
         let chat_link = ducklink::mint(here, "chat", &["room", "channel-1"]).unwrap();
         let chat_link = Link::Chain(ducklink::Link::parse(&chat_link).unwrap());
-        assert_eq!(taken(&chat_link, chat(older), here), None);
+        assert_eq!(taken(&chat_link, chat(older), here, &named()), None);
     }
 
     #[gpui_kit::test]
@@ -448,23 +488,32 @@ mod tests {
             rows: false,
             manifests: false,
         };
+        let waits =
+            |parsed: &Link, chain: &str, read: Read| waits_for_views(parsed, chain, read, &named());
         let conversation = to(here, conversations::PROGRAM);
-        assert!(waits_for_views(&conversation, here, unread));
-        assert!(waits_for_views(&conversation, here, rows_only));
-        assert!(!waits_for_views(&conversation, here, all));
-        assert!(waits_for_views(&to(here, "files"), here, rows_only));
-        assert!(waits_for_views(&to(here, "chat"), here, unread));
-        assert!(!waits_for_views(&to(here, "chat"), here, rows_only));
+        assert!(waits(&conversation, here, unread));
+        assert!(waits(&conversation, here, rows_only));
+        assert!(!waits(&conversation, here, all));
+        assert!(waits(&to(here, files::PROGRAM), here, rows_only));
+        assert!(waits(&to(here, "chat"), here, unread));
+        assert!(!waits(&to(here, "chat"), here, rows_only));
+        let renamed = Named {
+            conversations: conversations::PROGRAM.to_owned(),
+            files: "ducktape-industries/files".to_owned(),
+        };
+        let renamed_files = to(here, "ducktape-industries/files");
+        assert!(waits_for_views(&renamed_files, here, rows_only, &renamed));
+        assert!(!waits(&renamed_files, here, rows_only));
         let elsewhere = to("elsewhere#0a1b2c3d", conversations::PROGRAM);
-        assert!(waits_for_views(&elsewhere, here, unread));
-        assert!(!waits_for_views(&elsewhere, here, rows_only));
+        assert!(waits(&elsewhere, here, unread));
+        assert!(!waits(&elsewhere, here, rows_only));
         let web = Link::Web("https://ducktape.dev".into());
-        assert!(waits_for_views(&web, here, unread));
-        assert!(!waits_for_views(&web, here, rows_only));
-        assert!(waits_for_views(&Link::Unknown, here, unread));
-        assert!(!waits_for_views(&Link::Unknown, here, rows_only));
-        assert!(!waits_for_views(&conversation, here, none_in_hand));
-        assert!(!waits_for_views(&Link::Unknown, "", none_in_hand));
+        assert!(waits(&web, here, unread));
+        assert!(!waits(&web, here, rows_only));
+        assert!(waits(&Link::Unknown, here, unread));
+        assert!(!waits(&Link::Unknown, here, rows_only));
+        assert!(!waits(&conversation, here, none_in_hand));
+        assert!(!waits(&Link::Unknown, "", none_in_hand));
     }
 
     #[test]
@@ -475,7 +524,8 @@ mod tests {
             ducklink::Link::parse(&minted).unwrap()
         };
         let here = "testkit#0a1b2c3d";
-        let opening = |parsed, lists, here| super::opening(parsed, lists, |_: &str| None, here);
+        let opening =
+            |parsed, lists, here| super::opening(parsed, lists, |_: &str| None, here, &named());
         assert_eq!(
             opening(
                 Link::Chain(link(here, "chat", &["room", "42"])),
@@ -518,7 +568,8 @@ mod tests {
         let here = "testkit#0a1b2c3d";
         let lists = |program: &str| program == "files";
         let opener = |path: &str| path.ends_with(".grida").then_some("canvas");
-        let opening = |parsed, lists, opener, here| super::opening(parsed, lists, opener, here);
+        let opening =
+            |parsed, lists, opener, here| super::opening(parsed, lists, opener, here, &named());
         let files = |chain: &str, tail: &[&str]| {
             let minted = ducklink::mint(chain, "files", tail).unwrap();
             Link::Chain(ducklink::Link::parse(&minted).unwrap())
@@ -558,13 +609,51 @@ mod tests {
         );
     }
 
+    #[gpui_kit::test]
+    fn a_files_link_of_either_name_opens_and_frames_in_its_extension_view_once_files_is_renamed(
+        cx: &mut TestAppContext,
+    ) {
+        const CANVAS: &str = "renamed-files-canvas";
+        const RENAMED: &str = "ducktape-industries/files";
+        let here = "renamed-files-test#0a1b2c3d";
+        let roster = Roster::listing(&[CANVAS, RENAMED]);
+        roster.renamed(vec![(files::PROGRAM.to_owned(), RENAMED.to_owned())]);
+        let network = crate::runtime::Network::new();
+        network.bind_for_test(here);
+        let (_send, changes) = futures::channel::mpsc::unbounded();
+        let session = cx.update(crate::session::tests::session);
+        let rail = cx.new(|cx| Rail::new(network, roster, changes, &session, cx));
+        crate::runtime::opens::seen(CANVAS, vec!["grida".into()], false);
+        let tail = ["shared", "design", "box.grida", "desktop-light"];
+        let canvas = Opening::Seat {
+            program: CANVAS,
+            route: Some("/shared/design/box.grida/desktop-light".into()),
+            notice: None,
+        };
+        for program in [files::PROGRAM, RENAMED] {
+            let link = ducklink::mint(here, program, &tail).unwrap();
+            let (opened, framed) = rail.read_with(cx, |rail, app| {
+                (rail.opening(&link, here, app), rail.framing(&link, here))
+            });
+            assert_eq!(opened, canvas, "{link}");
+            assert_eq!(framed, canvas, "{link}");
+        }
+        crate::runtime::opens::seen(CANVAS, Vec::new(), false);
+    }
+
     #[test]
     fn a_web_link_goes_to_the_system_browser_even_where_a_view_named_browser_is_listed() {
         let here = "testkit#0a1b2c3d";
         let lists = |program: &str| program == "browser";
         let sign_in = "https://example.com/sign-in";
         assert_eq!(
-            super::opening(Link::Web(sign_in.into()), lists, |_: &str| None, here),
+            super::opening(
+                Link::Web(sign_in.into()),
+                lists,
+                |_: &str| None,
+                here,
+                &named()
+            ),
             Opening::Browser(sign_in.into())
         );
     }
