@@ -3132,18 +3132,123 @@ fn ready(app: &Entities, cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
-fn a_web_page_opens_settings_as_a_page_of_its_own(cx: &mut TestAppContext) {
-    let host = TestHost::Web;
+fn a_web_page_shows_settings_on_the_console_and_reuses_it_for_an_address(cx: &mut TestAppContext) {
+    let host = TestHost::OverCurrent;
     let (app, console) = settings_opened_on(host, cx);
     assert_eq!(
         windows_asked_for_test(),
         [(host, SETTINGS_ON_NOTIFICATIONS.to_owned())]
     );
     assert_eq!(window_count(&app, cx), 1, "the app keeps only its console");
-    let (settings, kept) = app.windows.read_with(cx, |windows, _| {
-        (settings_window(windows), windows.own(console).is_some())
+    let current = app.windows.read_with(cx, |windows, _| {
+        assert_eq!(settings_window(windows), None);
+        windows.own(console).unwrap().overlays.clone()
     });
-    assert_eq!((settings, kept), (None, true));
+    assert_eq!(
+        current.read_with(cx, |it, _| *it.get()),
+        Some(Overlay::Settings(super::SettingsPage::Notifications))
+    );
+    ready(&app, cx);
+    app.windows.update(cx, |windows, cx| {
+        windows.hold_links(vec!["ducktape:settings/appearance".to_owned()], cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        current.read_with(cx, |it, _| *it.get()),
+        Some(Overlay::Settings(super::SettingsPage::Appearance))
+    );
+    assert_eq!(window_count(&app, cx), 1);
+}
+
+fn separate(app: &Entities, cx: &mut TestAppContext) {
+    app.prefs.update(cx, |prefs, cx| {
+        prefs.set_layout(crate::backend::Layout::Headless, cx)
+    });
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn switching_to_separate_windows_keeps_the_settings_surface_until_closed(cx: &mut TestAppContext) {
+    let (app, console) = console(cx);
+    ready(&app, cx);
+    desk_of(&app, console, cx).update(cx, |desk, cx| drop(desk.close(0, cx)));
+    host_for_test(TestHost::OverCurrent);
+    app.windows
+        .update(cx, |windows, cx| windows.open_settings(None, cx));
+    separate(&app, cx);
+    let overlays = app.windows.read_with(cx, |windows, _| {
+        assert_eq!(windows.console(), Some(console));
+        windows.own(console).unwrap().overlays.clone()
+    });
+    let settings = Overlay::Settings(super::SettingsPage::Appearance);
+    assert_eq!(overlays.read_with(cx, |it, _| *it.get()), Some(settings));
+    overlays.update(cx, |it, cx| it.close(settings, cx));
+    cx.run_until_parked();
+    let left = app.windows.read_with(cx, |windows, _| windows.console());
+    assert_eq!(left, None);
+}
+
+#[gpui_kit::test]
+fn settings_draws_on_a_program_and_a_bell_without_a_console(cx: &mut TestAppContext) {
+    let (app, console) = console(cx);
+    cx.update(ducktape_host::ax::natives::serve);
+    ready(&app, cx);
+    separate(&app, cx);
+    let program = popped(&app, console, cx);
+    host_for_test(TestHost::OverCurrent);
+    app.windows
+        .update(cx, |windows, cx| windows.open_settings(None, cx));
+    cx.run_until_parked();
+    let (overlays, handle) = app.windows.read_with(cx, |windows, _| {
+        assert_eq!(windows.console(), None);
+        let own = windows.own(program).unwrap();
+        (own.overlays.clone(), windows.handles()[&program])
+    });
+    cx.update_window(handle, |_, window, cx| {
+        ducktape_host::render::draw_frame(window, cx);
+        window.simulate_next_frame(cx);
+        ducktape_host::render::draw_frame(window, cx);
+        crate::shell::layers::tests::native(None, "settings-close", window, cx);
+    })
+    .unwrap();
+    let settings = Overlay::Settings(super::SettingsPage::Appearance);
+    assert_eq!(overlays.read_with(cx, |it, _| *it.get()), Some(settings));
+    overlays.update(cx, |it, cx| it.close(settings, cx));
+    host_for_test(TestHost::Desktop);
+    app.windows
+        .update(cx, |windows, cx| windows.show_notifications(cx));
+    cx.run_until_parked();
+    let bell = app.windows.read_with(cx, |windows, _| {
+        let menu = Overlay::Menu(super::Popover::Notifications);
+        windows
+            .by_window()
+            .values()
+            .find(|own| own.kind == WindowKind::Dialog(menu))
+            .unwrap()
+            .overlays
+            .clone()
+    });
+    host_for_test(TestHost::OverCurrent);
+    let notifications = Overlay::Settings(super::SettingsPage::Notifications);
+    bell.update(cx, |it, cx| it.open(notifications, cx));
+    cx.run_until_parked();
+    assert_eq!(bell.read_with(cx, |it, _| *it.get()), Some(notifications));
+    assert_eq!(window_count(&app, cx), 2);
+}
+
+#[gpui_kit::test]
+fn a_popout_handled_by_the_host_leaves_only_the_console(cx: &mut TestAppContext) {
+    host_for_test(TestHost::Web);
+    let (app, _) = console(cx);
+    app.windows.update(cx, |windows, cx| {
+        windows.open_another(crate::ui::layout::HELP, &app.net, None, cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        windows_asked_for_test(),
+        [(TestHost::Web, "ducktape:help".to_owned())]
+    );
+    assert_eq!(window_count(&app, cx), 1);
 }
 
 #[gpui_kit::test]

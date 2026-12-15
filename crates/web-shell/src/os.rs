@@ -146,8 +146,9 @@ impl OsServices for WebOs {
     }
 
     fn open_window(&self, address: &str) -> NewWindow {
-        open_in_a_tab_of_its_own(&crate::page::page_of(address));
-        NewWindow::Shown
+        ducktape_app::open_web_window(address, |address| {
+            open_in_a_tab_of_its_own(&crate::page::page_of(address))
+        })
     }
 
     fn banners(&self) -> &dyn Banners {

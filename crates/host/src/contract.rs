@@ -116,11 +116,7 @@ pub trait OsServices: Send + Sync + 'static {
     fn open_web_page(&self, _url: &str) -> bool {
         false
     }
-    /// What a window the shell opens beside the one it shows is on this
-    /// host, asked with that window's address (a `duck://` link or a
-    /// `ducktape:` address): an OS window of its own (the desktop's, the
-    /// default), or the address shown by the host itself (a browser's tab
-    /// of its own).
+    #[doc = "Where this host opens a window beside the current one, given its address."]
     #[cfg(feature = "ui")]
     fn open_window(&self, _address: &str) -> NewWindow {
         NewWindow::Os
@@ -702,6 +698,8 @@ pub enum EditAction {
 pub enum NewWindow {
     /// An OS window of its own, which the shell opens.
     Os,
+    #[doc = "The shell draws the addressed dialog over its current window."]
+    OverCurrent,
     /// The host showed the window's address itself; the shell keeps no window for it.
     Shown,
 }
@@ -1266,6 +1264,8 @@ pub mod testing {
     pub enum TestHost {
         /// A desktop: a new window is an OS window of its own.
         Desktop,
+        #[doc = "A host requesting a dialog in the current window."]
+        OverCurrent,
         /// A browser page: a new window is a tab of its own.
         Web,
     }
@@ -1565,6 +1565,7 @@ pub mod testing {
             WINDOWS_ASKED.with_borrow_mut(|asked| asked.push((host, address.to_owned())));
             match host {
                 TestHost::Desktop => NewWindow::Os,
+                TestHost::OverCurrent => NewWindow::OverCurrent,
                 TestHost::Web => NewWindow::Shown,
             }
         }

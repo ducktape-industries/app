@@ -18,7 +18,7 @@ pub(crate) enum Address {
     /// What the app holds in memory.
     Memory,
     /// Settings, on one of its pages.
-    Settings(SettingsPage),
+    Settings(Option<SettingsPage>),
     /// The launcher.
     Spotlight,
     /// "Add a device…".
@@ -31,13 +31,25 @@ pub(crate) enum Address {
     Notifications,
 }
 
+pub fn open_web_window(
+    address: &str,
+    open_tab: impl FnOnce(&str),
+) -> ducktape_host::contract::NewWindow {
+    use ducktape_host::contract::NewWindow;
+    if matches!(Address::read(address), Some(Address::Settings(_))) {
+        return NewWindow::OverCurrent;
+    }
+    open_tab(address);
+    NewWindow::Shown
+}
+
 impl Address {
     pub(crate) fn of_overlay(overlay: Overlay, chain: Option<String>) -> Self {
         match overlay {
             Overlay::Spotlight => Self::Spotlight,
             Overlay::Approve => Self::AddDevice,
             Overlay::Consent(_) => Self::Consent,
-            Overlay::Settings(page) => Self::Settings(page),
+            Overlay::Settings(page) => Self::Settings(Some(page)),
             Overlay::Menu(Popover::Account) => Self::Account,
             Overlay::Menu(Popover::Notifications) => Self::Notifications,
             Overlay::Network
@@ -56,7 +68,8 @@ impl Address {
         match (surface, rest) {
             ("desk", None) => Some(Self::Desk(None)),
             ("desk", Some(chain)) => Some(Self::Desk(Some(chain.to_owned()))),
-            ("settings", Some(page)) => page_named(page).map(Self::Settings),
+            ("settings", Some("last")) => Some(Self::Settings(None)),
+            ("settings", Some(page)) => page_named(page).map(|page| Self::Settings(Some(page))),
             ("help", None) => Some(Self::Help),
             ("memory", None) => Some(Self::Memory),
             ("spotlight", None) => Some(Self::Spotlight),
@@ -77,7 +90,8 @@ impl fmt::Display for Address {
             Self::Desk(Some(chain)) => write!(formatter, "{ADDRESS_SCHEME}desk/{chain}"),
             Self::Help => write!(formatter, "{ADDRESS_SCHEME}help"),
             Self::Memory => write!(formatter, "{ADDRESS_SCHEME}memory"),
-            Self::Settings(page) => {
+            Self::Settings(None) => write!(formatter, "{ADDRESS_SCHEME}settings/last"),
+            Self::Settings(Some(page)) => {
                 write!(formatter, "{ADDRESS_SCHEME}settings/{}", page_name(*page))
             }
             Self::Spotlight => write!(formatter, "{ADDRESS_SCHEME}spotlight"),
@@ -126,12 +140,13 @@ mod tests {
             Address::Desk(Some("duckpond-725bcad1".into())),
             Address::Help,
             Address::Memory,
-            Address::Settings(SettingsPage::Appearance),
-            Address::Settings(SettingsPage::Notifications),
-            Address::Settings(SettingsPage::Networks),
-            Address::Settings(SettingsPage::Updates),
-            Address::Settings(SettingsPage::Sessions),
-            Address::Settings(SettingsPage::About),
+            Address::Settings(None),
+            Address::Settings(Some(SettingsPage::Appearance)),
+            Address::Settings(Some(SettingsPage::Notifications)),
+            Address::Settings(Some(SettingsPage::Networks)),
+            Address::Settings(Some(SettingsPage::Updates)),
+            Address::Settings(Some(SettingsPage::Sessions)),
+            Address::Settings(Some(SettingsPage::About)),
             Address::Spotlight,
             Address::AddDevice,
             Address::Consent,
@@ -140,6 +155,26 @@ mod tests {
         ];
         for address in addresses {
             assert_eq!(Address::read(&address.to_string()), Some(address));
+        }
+    }
+
+    #[test]
+    fn web_settings_never_asks_the_browser_for_a_tab() {
+        use ducktape_host::contract::NewWindow;
+        for page in [
+            None,
+            Some(SettingsPage::Appearance),
+            Some(SettingsPage::About),
+        ] {
+            let address = Address::Settings(page).to_string();
+            let opened = super::open_web_window(&address, |_| panic!("unexpected tab"));
+            assert_eq!(opened, NewWindow::OverCurrent);
+        }
+        for address in ["ducktape:help", "duck://test/chat", "ducktape:settings/x"] {
+            let mut tab = None;
+            let opened = super::open_web_window(address, |url| tab = Some(url.to_owned()));
+            assert_eq!(opened, NewWindow::Shown);
+            assert_eq!(tab.as_deref(), Some(address));
         }
     }
 

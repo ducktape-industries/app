@@ -262,11 +262,13 @@ impl WindowRoot {
     }
 
     pub(super) fn key_context(&self, cx: &gpui_kit::App) -> KeyContext {
-        context_of(
-            self.kind,
-            self.on_desk(cx),
-            self.drawn.read(cx).get().overlaid,
-        )
+        let drawn = self.drawn.read(cx).get();
+        let mut context = context_of(self.kind, self.on_desk(cx), drawn.overlaid);
+        let settings = drawn.settings && matches!(self.kind, WindowKind::View { .. });
+        if settings {
+            context.add("overlay");
+        }
+        context
     }
 
     fn another_window(&self, window: &gpui_kit::Window, cx: &mut Context<Self>) {

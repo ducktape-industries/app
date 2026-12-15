@@ -585,10 +585,15 @@ impl Windows {
             return;
         }
         let showing = (*own.overlays.read(cx).get()).filter(|open| open.alone());
+        if let Some(Overlay::Settings(page)) = showing {
+            if self.move_settings_from(console, page, cx) {
+                self.remove(console, cx);
+            }
+            return;
+        }
         self.remove(console, cx);
         match showing {
             Some(Overlay::Consent(_)) => self.sync_consent(cx),
-            Some(Overlay::Settings(page)) => self.open_settings(Some(page), cx),
             Some(open) => drop(self.in_dialog(open, cx)),
             None => {}
         }
@@ -1228,13 +1233,17 @@ impl Windows {
                     WindowKind::Console => false,
                 });
                 if let Some(foreign) = foreign {
+                    match foreign {
+                        Overlay::Settings(page) => {
+                            if !this.move_settings_from(key, page, cx) {
+                                return;
+                            }
+                        }
+                        foreign => drop(this.in_dialog(foreign, cx)),
+                    }
                     match dialog {
                         true => this.remove(key, cx),
                         false => overlays.update(cx, |overlays, cx| overlays.close(foreign, cx)),
-                    }
-                    match foreign {
-                        Overlay::Settings(page) => this.open_settings(Some(page), cx),
-                        foreign => drop(this.in_dialog(foreign, cx)),
                     }
                 }
                 let dialog_closed = open.is_none() && dialog;
@@ -1340,13 +1349,12 @@ impl Windows {
         let entities = self.entities(&net, cx);
         let this = cx.entity();
         cx.defer(move |cx| {
-            let beside_a_window = !this.read(cx).handles.is_empty();
-            if beside_a_window {
-                let address = this.read(cx).address_of(key, cx);
-                let new_window = ducktape_host::contract::os().open_window(&address);
-                if new_window == NewWindow::Shown {
-                    return this.update(cx, |this, cx| this.closed(key, cx));
-                }
+            let requested = this.read(cx).pending_address(key, cx);
+            let handled = requested.is_some_and(|address| {
+                ducktape_host::contract::os().open_window(&address.to_string()) == NewWindow::Shown
+            });
+            if handled {
+                return this.update(cx, |this, cx| this.closed(key, cx));
             }
             let mut opened_view = None;
             let (root_entities, windows) = (entities.clone(), this.clone());
@@ -1411,10 +1419,11 @@ impl Windows {
         });
     }
 
-    fn address_of(&self, key: WindowKey, cx: &App) -> String {
-        let Some(own) = self.by_window.get(&key) else {
-            return Address::Desk(None).to_string();
-        };
+    fn pending_address(&self, key: WindowKey, cx: &App) -> Option<Address> {
+        if self.handles.is_empty() {
+            return None;
+        }
+        let own = self.by_window.get(&key)?;
         let chain =
             Some(own.net.session.read(cx).get().chain.clone()).filter(|chain| !chain.is_empty());
         let address = match own.kind {
@@ -1425,13 +1434,7 @@ impl Windows {
             }
             WindowKind::View {
                 program: layout::SETTINGS,
-            } => {
-                let page = match *self.settings.read(cx).get() {
-                    Some(Overlay::Settings(page)) => page,
-                    _ => SettingsPage::default(),
-                };
-                Address::Settings(page)
-            }
+            } => return None,
             WindowKind::View {
                 program: layout::HELP,
             } => Address::Help,
@@ -1445,7 +1448,7 @@ impl Windows {
                 link.map_or(Address::Desk(chain), Address::Link)
             }
         };
-        address.to_string()
+        Some(address)
     }
 
     /// Window `key` gains or loses the front: the front moves, the keys
@@ -1654,18 +1657,51 @@ impl Windows {
         }
     }
 
-    /// The console brought forward, or opened if there is none (the tray's
-    /// Open; a node answering).
-    /// Settings in a window of its own, raised, in every layout: on `page`,
-    /// or where it was last left.
     pub(crate) fn open_settings(&mut self, page: Option<SettingsPage>, cx: &mut Context<Self>) {
-        let overlays = self.settings.clone();
         let home = self.home.clone();
-        match page {
-            Some(page) => Overlays::open_page(&overlays, page, cx),
-            None => overlays.update(cx, |overlays, cx| overlays.open_settings(cx)),
+        self.settings_seat(&home, page, None, false, None, cx);
+    }
+
+    fn settings_seat(
+        &mut self,
+        on: &Net,
+        page: Option<SettingsPage>,
+        showing: Option<WindowKey>,
+        another: bool,
+        at: Option<Bounds<Pixels>>,
+        cx: &mut Context<Self>,
+    ) -> NewWindow {
+        let current = showing
+            .or(self.console)
+            .or(self.front)
+            .or_else(|| self.handles.keys().next().copied());
+        if let Some(own) = current.and_then(|key| self.own(key)) {
+            let address = Address::Settings(page).to_string();
+            match ducktape_host::contract::os().open_window(&address) {
+                NewWindow::OverCurrent => {
+                    if showing.is_none() {
+                        Overlays::show_settings(&own.overlays, page, cx);
+                    }
+                    return NewWindow::OverCurrent;
+                }
+                NewWindow::Shown => return NewWindow::Shown,
+                NewWindow::Os => {}
+            }
         }
-        self.own_window_seat(&home, layout::SETTINGS, None, false, None, cx);
+        Overlays::show_settings(&self.settings, page, cx);
+        self.own_window_seat(on, layout::SETTINGS, None, another, at, cx);
+        NewWindow::Os
+    }
+
+    fn move_settings_from(
+        &mut self,
+        key: WindowKey,
+        page: SettingsPage,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let home = self.home.clone();
+        let placed = self.settings_seat(&home, Some(page), Some(key), false, None, cx);
+        placed != NewWindow::OverCurrent
     }
 
     fn open_address(&mut self, address: Address, cx: &mut Context<Self>) {
@@ -1680,7 +1716,7 @@ impl Windows {
             }
             Address::Help => self.open_help(cx),
             Address::Memory => self.open_memory(cx),
-            Address::Settings(page) => self.open_settings(Some(page), cx),
+            Address::Settings(page) => self.open_settings(page, cx),
             Address::Spotlight => self.show_spotlight(cx),
             Address::AddDevice => self.show_add_device(cx),
             Address::Consent => self.sync_consent(cx),
@@ -2528,6 +2564,10 @@ impl Windows {
         at: Option<Bounds<Pixels>>,
         cx: &mut Context<Self>,
     ) {
+        if program == layout::SETTINGS {
+            self.settings_seat(on, None, None, true, at, cx);
+            return;
+        }
         self.own_window_seat(on, program, None, true, at, cx);
     }
 

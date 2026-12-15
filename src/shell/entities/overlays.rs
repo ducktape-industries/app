@@ -275,6 +275,13 @@ impl Overlays {
         }
     }
 
+    pub(crate) fn show_settings(this: &Entity<Self>, page: Option<SettingsPage>, cx: &mut App) {
+        match page {
+            Some(page) => Self::open_page(this, page, cx),
+            None => this.update(cx, |overlays, cx| overlays.open_settings(cx)),
+        }
+    }
+
     pub(crate) fn open_settings(&mut self, cx: &mut Context<Self>) {
         self.open(Overlay::Settings(self.page), cx);
     }

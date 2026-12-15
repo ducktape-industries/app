@@ -856,12 +856,17 @@ draws nothing.
   host's to open (`OsServices::open_window`), asked with the window's
   address: a view's or an artifact's pane by its duck link, the app's own
   windows by a `ducktape:` address (ducktape:desk/CHAIN for a console,
-  ducktape:settings/PAGE,
+  ducktape:settings/PAGE (last for the page left open),
   ducktape:help, ducktape:memory, ducktape:spotlight, ducktape:add-device,
   ducktape:consent, ducktape:account, ducktape:notifications; a menu of the
   bar is its console's). The desktop answers with an OS window, which
-  `Windows` opens; the web page opens the address in a tab of its own, and
-  `Windows` keeps no window for it. A launch handed such an address (the
+  `Windows` opens. On the web, Settings opens over the current console:
+  `Windows::open_settings` asks the host before creating a pane, and
+  `NewWindow::OverCurrent` directs the request to the current window's
+  `Overlays`. Its `OverlayLayer` draws the movable dialog and its controls;
+  closing it leaves the desk and the last selected page in place. Other
+  pop-outs go to a tab of their own and leave no window in `Windows`.
+  A launch handed such an address (the
   page's path, a later launch's arguments: `Windows::hold_links`) opens that
   window again once the desk is up (`Windows::open_address`), so a page
   opened on one shows what the window showed. A link a view asks to open is
@@ -887,7 +892,10 @@ draws nothing.
   the tray live until the app quits. In the Headless layout
   (`Windows::headless`) the console shows only until the desk:
   `Windows::settle_console` pops each of its panes to a window of its own
-  and closes it, `open_seat` opens every program in its own window,
+  and closes it (on the web, only once its in-tab Settings closes).
+  Without a console, the current program or dialog can itself host Settings:
+  `WindowRoot` mounts an overlay layer while a program shows the dialog.
+  `open_seat` opens every program in its own window,
   `Windows::show_spotlight` opens the launcher as a window of its own
   (`WindowKind::Dialog(Spotlight)`: a popup on macOS, an undecorated
   normal window on Linux, gone when it closes or loses focus, as tall as
@@ -896,7 +904,7 @@ draws nothing.
   ⌘↵ opens another window of it, `Windows::open_another`). Nothing brings the
   console back on the desk: an artifact opens in a window of its own
   (`Windows::artifact_window`, raised when its page is already open);
-  Settings is a pop-out like any program's, addressed by its page
+  On desktop, Settings is a pop-out like any program's, addressed by its page
   (`layout::SETTINGS`, its pane drawing `OverlayLayer` alone over the one
   Settings `Overlays` that `Windows` keeps, on the console's network and
   moved with it when the console switches network, so it cycles, carries the

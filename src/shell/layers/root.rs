@@ -48,8 +48,6 @@ pub(in crate::shell) struct WindowRoot {
     /// The panes, drawn: one `PaneView` per pane, the keys' handoff between
     /// them, the pointer's and the keyboard's hold on one.
     pub(in crate::shell) panes: Entity<PaneLayer>,
-    /// Spotlight, Settings and "Add a device…" over the desk, and where the
-    /// keys go as anything opens or closes over it (the console only).
     pub(in crate::shell) overlay_layer: Option<Entity<OverlayLayer>>,
     /// The launcher screens (the console only).
     launcher: Option<Entity<LauncherLayer>>,
@@ -150,6 +148,23 @@ impl WindowRoot {
             app,
             _subscriptions: subscriptions,
         }
+    }
+
+    fn settings_layer(&mut self, open: bool, window: &mut Window, cx: &mut Context<Self>) {
+        if !open {
+            self.overlay_layer = None;
+            return;
+        }
+        if self.overlay_layer.is_some() {
+            return;
+        }
+        let Some(own) = self.app.windows.read(cx).own(self.key).cloned() else {
+            return;
+        };
+        let menu = self.menu.clone().unwrap_or_else(|| cx.focus_handle());
+        self.overlay_layer = Some(
+            cx.new(|cx| OverlayLayer::new(self.app.clone(), self.key, &own, menu, window, cx)),
+        );
     }
 
     pub(in crate::shell) fn over(
@@ -271,10 +286,15 @@ impl Render for WindowRoot {
         // what opens over the window (Settings, ⌘K, a dialog): on the
         // launcher's screens too, where the menu's Settings… and an update
         // notice's click open Settings before any network is joined
+        let drawn = self.drawn.read(cx).get().clone();
+        let view = matches!(self.kind, WindowKind::View { .. });
+        let popout = view && self.app.windows.read(cx).console() != Some(self.key);
+        if popout {
+            self.settings_layer(drawn.settings, window, cx);
+        }
         let overlays = self.overlay_layer.clone().map(|layer_view| {
             deferred(AnyView::from(layer_view).cached(layer())).with_priority(HOST_BAND)
         });
-        let drawn = self.drawn.read(cx).get().clone();
         let ink = ink::Ink::of(ducktape_host::theme::chosen(cx), drawn.dark);
         let content = match (launcher, &self.launcher) {
             _ if matches!(self.kind, WindowKind::Dialog(_)) => div()

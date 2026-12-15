@@ -399,6 +399,47 @@ fn a_press_on_the_menus_own_button_toggles_it_once(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn web_settings_draws_controls_over_the_same_desk_and_reopens_the_last_page(
+    cx: &mut TestAppContext,
+) {
+    use ducktape_host::contract::testing::{TestHost, host_for_test};
+    let (view, mut native) = open(seeds::desk(), cx);
+    host_for_test(TestHost::OverCurrent);
+    super::activate(&mut native);
+    let desk = native.update(|_, cx| view.read(cx).desk.clone());
+    let gear = bar_button(&mut native, "settings");
+    native.simulate_click(gear, gpui_kit::Modifiers::none());
+    native.run_until_parked();
+    native.update(draw);
+    native.update(|window, cx| {
+        draw(window, cx);
+        let nodes = crate::shell::layers::tests::natives("shell", window, cx);
+        find(&nodes, "Button", "Close settings");
+        find(&nodes, "RadioGroup", "Theme");
+        assert!(focus_inside(window, cx, Role::Dialog, "Settings"));
+    });
+    let notifications = bar_button(&mut native, "settings/notifications");
+    native.simulate_click(notifications, gpui_kit::Modifiers::none());
+    native.update(draw);
+    native.simulate_keystrokes("escape");
+    native.update(draw);
+    assert_eq!(open_now(&view, &mut native), None);
+    native.simulate_click(gear, gpui_kit::Modifiers::none());
+    native.run_until_parked();
+    native.update(draw);
+    native.update(|window, cx| {
+        draw(window, cx);
+        let nodes = crate::shell::layers::tests::natives("shell", window, cx);
+        find(&nodes, "Switch", "Desktop banners");
+        assert_eq!(view.read(cx).desk, desk);
+    });
+    let close = bar_button(&mut native, "settings-close");
+    native.simulate_click(close, gpui_kit::Modifiers::none());
+    native.update(draw);
+    assert_eq!(open_now(&view, &mut native), None);
+}
+
+#[gpui_kit::test]
 fn the_bells_settings_row_opens_the_notifications_page(cx: &mut TestAppContext) {
     let (view, mut native) = open(seeds::desk(), cx);
     super::activate(&mut native);

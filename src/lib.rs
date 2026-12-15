@@ -20,7 +20,7 @@ mod ui;
 #[cfg(not(target_arch = "wasm32"))]
 mod update;
 
-pub use shell::address::ADDRESS_SCHEME;
+pub use shell::address::{ADDRESS_SCHEME, open_web_window};
 
 #[cfg(not(target_arch = "wasm32"))]
 pub fn main() {

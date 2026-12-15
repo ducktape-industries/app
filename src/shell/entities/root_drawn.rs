@@ -1,6 +1,6 @@
 //! What one window's root lays out and keys by, derived at the top: the screen, whether a dialog
 //! holds the keys, the ink, the chrome's side and width, and whether the desk waits on the key.
-use super::{Account, Overlays, Prefs, Screen, Slice};
+use super::{Account, Overlay, Overlays, Prefs, Screen, Slice};
 use ducktape_host::session::{Derived, Reads};
 use gpui_kit::{App, AppContext as _, Entity};
 
@@ -9,6 +9,7 @@ use gpui_kit::{App, AppContext as _, Entity};
 pub(crate) struct RootDrawn {
     pub(crate) on_desk: bool,
     pub(crate) overlaid: bool,
+    pub(crate) settings: bool,
     pub(crate) layout: crate::backend::Layout,
     pub(crate) dark: bool,
     pub(crate) sidebar_width: Option<f32>,
@@ -27,9 +28,11 @@ pub(crate) struct RootSources {
 impl RootSources {
     fn drawn(&self, reads: &Reads) -> RootDrawn {
         let prefs = reads.read(&self.prefs).get();
+        let open = reads.read(&self.overlays).get();
         RootDrawn {
             on_desk: *reads.read(&self.screen).get() == Screen::Desk,
-            overlaid: reads.read(&self.overlays).get().is_some(),
+            overlaid: open.is_some(),
+            settings: matches!(open, Some(Overlay::Settings(_))),
             layout: prefs.layout_or_default(),
             dark: prefs.dark(),
             sidebar_width: prefs.sidebar_width,
