@@ -658,3 +658,55 @@ fn a_snap_to_the_end_lands_at_the_end_of_the_rows_laid_out_after_it(
         );
     });
 }
+
+#[gpui_kit::test]
+fn text_under_a_nowrap_parent_draws_its_line_breaks_on_one_line(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(gpui_kit::init);
+    let text = |key: &str, content: &str| {
+        wire::Node::Text(view_wire::TextNode {
+            id: Some(named_id(key)),
+            style: crate::render::test_style(div().style().clone()),
+            content: content.into(),
+            transform: None,
+        })
+    };
+    let parent = |nowrap: bool, child: wire::Node| {
+        let mut element = div().w(px(300.)).text_size(px(14.));
+        element = if nowrap {
+            element.truncate()
+        } else {
+            element.whitespace_normal()
+        };
+        wire::Node::Container(view_wire::ContainerNode {
+            id: None,
+            style: crate::render::test_style(element.style().clone()),
+            interactivity: Default::default(),
+            children: vec![child],
+        })
+    };
+    let three_lines = "first line\nsecond line\r\nthird line";
+    let root = axis_container(
+        "column",
+        Axis::Column,
+        [
+            parent(true, text("folded", three_lines)),
+            parent(true, text("reference", "first line")),
+            parent(false, text("wrapping", three_lines)),
+        ],
+    );
+    let window = cx.open_window(size(px(400.), px(300.)), |_, _| ViewTree::new(root));
+    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    native.update(crate::render::draw_frame);
+    native.update(|window, _| {
+        let bounds = |key: &'static str| window.find(crate::render::view_id(key)).bounds();
+        assert_eq!(
+            bounds("folded").size.height,
+            bounds("reference").size.height,
+            "nowrap text draws its line breaks on one line"
+        );
+        assert!(
+            bounds("wrapping").size.height > bounds("reference").size.height,
+            "wrapping text keeps its line breaks"
+        );
+    });
+}

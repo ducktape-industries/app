@@ -22,3 +22,8 @@ Published sources and the Apache-2.0 license retained.
   scroller that scrolls it (a scroll bar's gutter) offers the scroller's own `ScrollTargetId`
   (`ScrollHandle::scroll_target`, `UniformListScrollHandle::scroll_target`,
   `ListState::scroll_target`), so the scroller itself moves and nothing else does.
+- **Nowrap text is one line.** The published `TextLayout::layout` read `WhiteSpace::Nowrap` only as
+  "no soft wrap", so a hard `\n` still split the text into lines and a `truncate()` box given
+  multi-line text drew every line. Under nowrap it now lays the text out with each `\n` and `\r`
+  as a space, as CSS collapses them; the text keeps its byte length, so runs, indices and
+  selection ranges keep their offsets.
