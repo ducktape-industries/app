@@ -1914,26 +1914,42 @@ fn a_record_hold_keeps_the_counters_on_while_the_view_holds_it() {
 
 #[tokio::test]
 async fn perf_answers_each_open_seat_s_costs_a_page_at_a_time() {
+    use crate::runtime::{Network, seat};
+
     let _on = crate::perf::on_for_test();
-    let seat = |instance| crate::perf::Key::View {
+    let key = |instance| crate::perf::Key::View {
         program: "perf-view",
         instance,
     };
-    crate::perf::gauge(seat(1), "memory", 1 << 20);
-    crate::perf::record(seat(1), "fuel.tick", 500);
-    crate::perf::record(seat(1), "frame_bytes", 64);
-    crate::perf::record(seat(1), "host_call.chain.status", 40_000);
-    crate::perf::count(seat(1), "chain.status", 1);
-    crate::perf::count(seat(2), "renders", 3);
-    crate::perf::count(seat(3), "renders", 1);
-    let network = crate::runtime::roster::Network::new();
-    let _one = crate::runtime::seat::mounted(&network, "perf-view", 1);
-    let _two = crate::runtime::seat::mounted(&network, "perf-view", 2);
-    let mut view = view();
-    let first = perf_page(&mut view, None, 0).await;
+    crate::perf::gauge(key(1), "memory", 1 << 20);
+    crate::perf::record(key(1), "fuel.tick", 500);
+    crate::perf::record(key(1), "frame_bytes", 64);
+    crate::perf::record(key(1), "host_call.chain.status", 40_000);
+    crate::perf::count(key(1), "chain.status", 1);
+    crate::perf::count(key(2), "renders", 3);
+    crate::perf::count(key(3), "renders", 1);
+    let networks = [Network::new(), Network::new()];
+    let _one = seat::mounted(&networks[0], "perf-view", 1);
+    let _two = seat::mounted(&networks[1], "perf-view", 2);
+    let unrelated = Network::new();
+    let _before = seat::mounted(&unrelated, "before-perf", 1);
+    let _after = seat::mounted(&unrelated, "perf-view", 4);
+    let before = crate::perf::Key::View {
+        program: "before-perf",
+        instance: 1,
+    };
+    crate::perf::count(before, "renders", 1);
+    crate::perf::count(key(4), "renders", 1);
+    let page = |after, limit| perf::page_among(&methods::PerfAsk { after, limit }, &networks);
+    let expected = |instance| methods::Seat {
+        program: "perf-view".into(),
+        instance,
+    };
+    let first = page(None, 0);
     assert!(first.recording);
+    assert_eq!(first.views.len(), 1);
     let shown = &first.views[0];
-    assert_eq!(shown.seat.program, "perf-view");
+    assert_eq!(shown.seat, expected(1));
     assert_eq!(shown.memory, Some(1 << 20));
     assert_eq!(shown.fuel.sum, 500);
     assert_eq!(shown.frame_bytes.n, 1);
@@ -1941,23 +1957,31 @@ async fn perf_answers_each_open_seat_s_costs_a_page_at_a_time() {
     assert_eq!(shown.host_calls[0].kind, "chain.status");
     assert_eq!(shown.host_calls[0].micros.max, 40_000);
     assert_eq!(first.next.as_ref(), Some(&shown.seat));
-    let second = perf_page(&mut view, first.next, 0).await;
-    assert_eq!(second.views[0].seat.instance, 2);
+    let second = page(first.next, 0);
+    assert_eq!(second.views.len(), 1);
+    assert_eq!(second.views[0].seat, expected(2));
     assert_eq!(second.views[0].memory, None);
     assert_eq!(second.next, None);
-    crate::runtime::seat::let_go(&network, "perf-view", 2);
-    let after_close = perf_page(&mut view, None, 8).await;
-    let listed: Vec<u64> = after_close
-        .views
-        .iter()
-        .filter(|cost| cost.seat.program == "perf-view")
-        .map(|cost| cost.seat.instance)
-        .collect();
-    assert_eq!(
-        listed,
-        vec![1],
-        "a closed seat and one never seated go unlisted"
-    );
+    let end = page(Some(expected(2)), 1);
+    assert!(end.views.is_empty());
+    assert_eq!(end.next, None);
+
+    let mut view = view();
+    let across = perf_page(&mut view, Some(expected(0)), 2).await;
+    assert_eq!(across.views.len(), 2);
+    assert_eq!(across.views[0].seat, expected(1));
+    assert_eq!(across.views[0].fuel.sum, 500);
+    assert_eq!(across.views[1].seat, expected(2));
+    assert_eq!(across.next, Some(expected(2)));
+
+    seat::let_go(&networks[1], "perf-view", 2);
+    let after_close = page(None, 8);
+    assert_eq!(after_close.views.len(), 1);
+    assert_eq!(after_close.views[0].seat, expected(1));
+    assert_eq!(after_close.next, None);
+    let remaining = perf_page(&mut view, Some(expected(1)), 1).await;
+    assert_eq!(remaining.views.len(), 1);
+    assert_eq!(remaining.views[0].seat, expected(4));
 }
 
 async fn perf_page(view: &mut View, after: Option<methods::Seat>, limit: u32) -> methods::PerfPage {

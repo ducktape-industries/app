@@ -578,8 +578,16 @@ mod tests {
         record(VIEW, "fuel.tick", 30);
         count(other, "renders", 2);
         count(Key::Shell, "perf-test.calls", 1);
-        let every = |_: &'static str, _: u64| true;
-        let (first, more) = seats(None, 1, every);
+        for program in ["before", "unrelated"] {
+            let key = Key::View {
+                program,
+                instance: 8,
+            };
+            count(key, "renders", 1);
+        }
+        let keys = [VIEW, other];
+        let fixture = |program, instance| keys.contains(&Key::View { program, instance });
+        let (first, more) = seats(None, 1, fixture);
         assert!(more);
         assert_eq!((first[0].program, first[0].instance), ("perf-test", 7));
         assert_eq!(
@@ -597,12 +605,15 @@ mod tests {
                 max: 30
             }
         );
-        let (rest, more) = seats(Some(("perf-test", 7)), 1, every);
+        let (rest, more) = seats(Some(("perf-test", 7)), 1, fixture);
         assert!(!more);
         assert_eq!(rest[0].instance, 8);
         assert_eq!(rest[0].stages["renders"], Reading::Count(2));
-        assert_eq!(seats(Some(("perf-test", 8)), 1, every), (Vec::new(), false));
-        let (open, more) = seats(None, 2, |_, instance| instance == 8);
+        let end = seats(Some(("perf-test", 8)), 1, fixture);
+        assert_eq!(end, (Vec::new(), false));
+        let (open, more) = seats(None, 2, |program, instance| {
+            Key::View { program, instance } == other
+        });
         assert!(!more);
         assert_eq!((open.len(), open[0].instance), (1, 8));
     }

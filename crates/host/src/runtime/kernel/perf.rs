@@ -1,13 +1,19 @@
 //! `perf.views`: what the app's perf registry holds for each view open now, a page of views at a time.
 use super::wire::methods::{HostCalls, PerfAsk, PerfPage, Samples, Seat, ViewCost};
 use crate::perf::{self, Reading, SeatReadings};
+use crate::runtime::Network;
+use std::sync::Arc;
 
 pub(super) fn page(ask: &PerfAsk) -> PerfPage {
+    page_among(ask, &crate::runtime::networks())
+}
+
+pub(super) fn page_among(ask: &PerfAsk, networks: &[Arc<Network>]) -> PerfPage {
     let after = ask
         .after
         .as_ref()
         .map(|seat| (seat.program.as_str(), seat.instance));
-    let open = crate::runtime::open_seats();
+    let open = crate::runtime::open_seats(networks);
     let (seats, more) = perf::seats(after, (ask.limit as usize).max(1), |program, instance| {
         open.contains(&(program, instance))
     });
