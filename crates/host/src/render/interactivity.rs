@@ -810,6 +810,7 @@ pub(super) struct Follows {
     pub(super) at: Pressed,
     pub(super) moves: Option<u32>,
     pub(super) ups: Option<u32>,
+    pub(super) cancel: Option<u32>,
 }
 
 fn follow(
@@ -847,6 +848,10 @@ fn follow(
             }
             TouchPhase::Ended | TouchPhase::Cancelled => {
                 this.long_pressed = None;
+                if let (TouchPhase::Cancelled, Some(handler)) = (event.phase, follows.cancel) {
+                    cx.emit(wire::Event::PressCancel { handler });
+                    return;
+                }
                 let position = match event.phase {
                     TouchPhase::Ended => event.position,
                     _ => event.start_position,

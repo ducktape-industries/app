@@ -137,6 +137,7 @@ impl ViewTree {
                 },
                 moves: interactivity.on_mouse_move,
                 ups: interactivity.on_mouse_up,
+                cancel: interactivity.on_press_cancel,
             };
             element = element.child(super::interactivity::long_press(handler, follows, cx));
         }

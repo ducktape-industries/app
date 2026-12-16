@@ -1,6 +1,8 @@
 //! A finger held on a node that hears aux clicks: gpui-pre recognizes the
 //! long press, the host hands it to the node as its aux click. On a tooltip's
 //! source a held finger shows the tooltip until it lifts, unless it holds words.
+mod cancel;
+
 use super::*;
 
 /// `node` hearing clicks on `click` and aux clicks on `aux`.
