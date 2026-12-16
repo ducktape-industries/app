@@ -196,7 +196,7 @@ class Rig:
         self.repo = root / "repo"
         (self.repo / "ops" / "signer").mkdir(parents=True)
         for tool in ("developer-id.sh", "release-manifest.sh", "r2-mirror.sh", "download-page.py", "ducktape-mirror.sh", "testflight.sh",
-                     "release-record.sh", "r2.sh", "switch.sh"):
+                     "r2.sh", "switch.sh"):
             shutil.copy(HERE / tool, self.repo / "ops" / "signer" / tool)
         sign = self.repo / "ops" / "sign-app-macos.sh"
         sign.write_text(LOGGING + "\nlog('sign-app-macos', profile=Path(os.environ['DUCKTAPE_PROVISIONING_PROFILE']).read_text())\n"
@@ -435,19 +435,6 @@ class ReleaseManifest(unittest.TestCase):
         for value in SECRETS.values():
             self.assertNotIn(value, said(ran))
 
-    def test_a_phone_archive_it_is_handed_is_signed_as_the_ios_installer(self):
-        self.rig.xcarchive()
-        ran = self.rig.run("release-manifest.sh", SIGNER_ENV_CHANNEL="stable")
-        self.assertEqual(ran.returncode, 0, said(ran))
-        [publish] = self.rig.entries("publish-release")
-        argv = publish["argv"]
-        installers = [value for flag, value in zip(argv[::2], argv[1::2]) if flag == "--installer"]
-        self.assertEqual(installers, [f"macos-aarch64={self.rig.inputs}/macos-sign/ducktape-app-aarch64-apple-darwin.dmg",
-                                      f"ios-aarch64={self.rig.inputs}/archive/Ducktape.xcarchive.tar.gz"])
-        signed = json.loads(json.loads((self.rig.out / "stable.json").read_text())["manifest"])
-        self.assertEqual(sorted(signed["installers"]), ["ios-aarch64", "macos-aarch64"])
-        self.assertEqual(len((self.rig.out / "upload-order").read_text().split()), 5)
-
     def test_without_a_channel_it_builds_and_signs_nothing(self):
         ran = self.rig.run("release-manifest.sh")
         self.assertNotEqual(ran.returncode, 0)
@@ -462,17 +449,6 @@ class Mirror(unittest.TestCase):
 
     def tearDown(self):
         self.temp.cleanup()
-
-    def test_a_phone_archive_is_mirrored_by_its_signed_name_and_kept_for_good(self):
-        self.rig.xcarchive()
-        order = self.rig.published("stable")
-        ran = self.rig.run("r2-mirror.sh", SIGNER_ENV_CHANNEL="stable")
-        self.assertEqual(ran.returncode, 0, said(ran))
-        sent = [entry["argv"] for entry in self.rig.entries("aws") if entry["argv"][:2] == ["s3", "cp"]]
-        [phone] = [argv for argv in sent if "ios-aarch64" in argv[3]]
-        self.assertIn(Path(phone[2]).name, order)
-        self.assertEqual(Path(phone[2]).read_bytes(), (self.rig.inputs / "archive" / "Ducktape.xcarchive.tar.gz").read_bytes())
-        self.assertEqual(phone[phone.index("--cache-control") + 1], "public, max-age=31536000, immutable")
 
     def test_a_channel_file_the_publish_job_did_not_write_mirrors_nothing(self):
         self.rig.published("stable")
@@ -836,6 +812,14 @@ class TestFlight(unittest.TestCase):
     def tearDown(self):
         self.temp.cleanup()
 
+    def test_a_job_handed_no_archive_uploads_nothing(self):
+        shutil.rmtree(self.rig.inputs / "archive")
+        ran = self.rig.run("testflight.sh")
+        self.assertNotEqual(ran.returncode, 0)
+        self.assertIn("handed no archive", ran.stderr)
+        self.assertEqual(self.rig.entries("security"), [])
+        self.assertEqual(self.rig.entries("xcodebuild"), [])
+
     def test_it_uploads_the_archive_with_the_app_store_connect_key_and_asks_for_its_builds_tag(self):
         ran = self.rig.run("testflight.sh")
         self.assertEqual(ran.returncode, 0, said(ran))
@@ -893,94 +877,6 @@ class TestFlight(unittest.TestCase):
         self.assertEqual(self.rig.entries("security"), [])
         self.assertEqual(self.rig.entries("xcodebuild"), [])
         self.assertFalse((self.rig.out / "publish.json").exists())
-
-
-GIT_TAGS = """
-log("git")
-args = sys.argv[1:]
-if "-C" in args:
-    args = args[args.index("-C") + 2:]
-tags = json.loads(os.environ.get("STUB_TAGS", "{}"))
-if args[0] == "init":
-    Path(args[-1]).mkdir(parents=True, exist_ok=True)
-elif args[0] == "fetch":
-    if args[-1].split(":")[0] not in tags:
-        sys.exit(f"fatal: no {args[-1]}")
-elif args[0] == "for-each-ref":
-    print(tags[args[-1]])
-"""
-
-RECORD_INSTALLER = """
-args = sys.argv[1:]
-log("record-installer", record=Path(args[args.index("--record-file") + 1]).read_text())
-print(os.environ["STUB_INSTALLER"])
-"""
-
-
-class TestFlightFromStable(unittest.TestCase):
-    def setUp(self):
-        self.temp = tempfile.TemporaryDirectory()
-        self.rig = Rig(Path(self.temp.name))
-        self.rig.xcarchive()
-        handed = self.rig.inputs / "archive"
-        self.packed = self.rig.root / "Ducktape.xcarchive.tar.gz"
-        (handed / "Ducktape.xcarchive.tar.gz").rename(self.packed)
-        handed.rmdir()
-        (self.rig.inputs / "contract" / "sequence").write_text("1792500000\n")
-        git = self.rig.bin / "git"
-        git.write_text(LOGGING + GIT_TAGS)
-        git.chmod(0o755)
-        self.record_installer = self.rig.root / "record-installer"
-        self.record_installer.write_text(LOGGING + RECORD_INSTALLER)
-        mine = {"record": 1, "source": {"repo": "app", "commit": COMMIT, "check": 1}}
-        self.records = {"refs/tags/release/stable/1792500000": json.dumps(mine)}
-
-    def tearDown(self):
-        self.temp.cleanup()
-
-    def upload(self, sha=None, **env):
-        sha = sha or hashlib.sha256(self.packed.read_bytes()).hexdigest()
-        name = f"Ducktape-{sha}-ios-aarch64.gz"
-        stable = {"SIGNER_ENV_FROM": "stable", "STUB_TAGS": json.dumps(self.records),
-                  "STUB_BIN_RECORD_INSTALLER": str(self.record_installer),
-                  "STUB_INSTALLER": f"https://dl.ducktape.industries/app/{name} {sha}",
-                  "STUB_ANSWERS": json.dumps({f"/app/{name}": {"file": str(self.packed)}})}
-        return self.rig.run("testflight.sh", **{**stable, **env})
-
-    def test_it_uploads_the_archive_stables_record_of_the_commit_signs(self):
-        ran = self.upload()
-        self.assertEqual(ran.returncode, 0, said(ran))
-        [installer] = self.rig.entries("record-installer")
-        self.assertEqual(json.loads(installer["record"])["source"]["commit"], COMMIT, "stable's record of this commit")
-        named = dict(zip(installer["argv"][::2], installer["argv"][1::2]))
-        self.assertEqual((named["--from"], named["--commit"], named["--platform"]), ("stable", COMMIT, "ios-aarch64"))
-        tools = [entry["tool"] for entry in self.rig.entries()]
-        self.assertLess(tools.index("record-installer"), tools.index("security"), "the archive is verified before a key is read")
-        [export] = self.rig.entries("xcodebuild")
-        self.assertTrue(export["unpacked"], "the fetched archive is unpacked before the export")
-
-    def test_bytes_that_are_not_the_signed_archive_are_not_uploaded(self):
-        ran = self.upload(sha="00" * 32)
-        self.assertNotEqual(ran.returncode, 0)
-        self.assertIn("is not the archive the stable record signs", ran.stderr)
-        self.assertEqual(self.rig.entries("security"), [])
-        self.assertEqual(self.rig.entries("xcodebuild"), [])
-
-    def test_a_job_that_names_no_channel_uploads_nothing(self):
-        ran = self.upload(SIGNER_ENV_FROM="")
-        self.assertNotEqual(ran.returncode, 0)
-        self.assertIn("names the channel whose archive it uploads", ran.stderr)
-        self.assertEqual(self.rig.entries("record-installer"), [])
-        self.assertEqual(self.rig.entries("security"), [])
-        self.assertEqual(self.rig.entries("xcodebuild"), [])
-
-    def test_a_commit_stable_has_not_published_is_not_uploaded(self):
-        self.records = {}
-        ran = self.upload()
-        self.assertNotEqual(ran.returncode, 0)
-        self.assertIn("stable has not published it", ran.stderr)
-        self.assertEqual(self.rig.entries("security"), [])
-        self.assertEqual(self.rig.entries("xcodebuild"), [])
 
 
 def channel_file(sequence):

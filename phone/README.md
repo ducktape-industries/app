@@ -102,16 +102,15 @@ second dispatch:
    checked to hold none of them), then `make -C phone ios-archive BUILD=<build>`, which builds the phone's library for `aarch64-apple-ios` (its AX door
    opens only while Debug mode is on) and archives the app unsigned; the app must link WebKit, and `ios/privacy-scan.sh` fails the run if the binary
    reaches a required-reason API that `ios/PrivacyInfo.xcprivacy` does not declare. The only job that runs the
-   commit's code; it holds no key. Stable's `publish` signs the archive into `stable.json` as the `ios-aarch64`
-   installer, and its `mirror` puts it in R2 beside the desktop archives.
+   commit's code; it holds no key. Stable's `publish` and `mirror` do not need it: a failed archive
+   holds back TestFlight alone, and the desktop release goes out.
 2. **contract** (release-stable's, on pods): keeps the commit's committer time, the release record's sequence, and runs
    `ops/contract-gate.py` on the commit, which says `live` while duckpond's
    `/v1/status` answers the contract its `NODE_CONTRACT` speaks and `held` while duckpond is on an older one. An upload
    is the release to the testers, so no phone is offered an app on another contract: a `held` build is put in the R2
    mirror with the record a roll onto its contract waits on, and the `switch` workflow uploads it once duckpond answers it.
 3. **testflight** (the signer, account 63, `sign:dev.ducktape.app`, after `mirror`): its `testflight` tool (`ops/signer/README.md`) runs
-   nothing of the built commit. It reads stable's release record of the commit, verifies it under the pinned key and
-   fetches the archive it signs, refusing any other bytes. `xcodebuild -exportArchive` signs the archive with a cloud-managed distribution
+   nothing of the built commit. It takes the archive the `archive` job kept, as the signer hands it over. `xcodebuild -exportArchive` signs the archive with a cloud-managed distribution
    certificate through the App Store Connect API key (`-allowProvisioningUpdates`) and uploads it, and the signer tags
    the commit `testflight/<build>` on forge. App Store Connect processes the build (minutes) and offers it to the
    internal testers. TestFlight refuses a build number it already has, so a second run of one commit fails there.

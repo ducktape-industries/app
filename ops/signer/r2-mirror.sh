@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The signer's r2-mirror tool: `r2-mirror.sh <inputs> <out>` uploads a published release to the R2 mirror once the publish job has recorded CHANNEL's channel file and tagged it: the archives and installers, the phone's App Store archive among them when the archive job ran, then on the contract job's `live N` (inputs/contract/contract.txt) the download page (download-page.py) and the channel file installed apps read after them.
+# The signer's r2-mirror tool: `r2-mirror.sh <inputs> <out>` uploads a published release to the R2 mirror once the publish job has recorded CHANNEL's channel file and tagged it: the archives and installers, then on the contract job's `live N` (inputs/contract/contract.txt) the download page (download-page.py) and the channel file installed apps read after them.
 # On `held N` the channel file goes to app/contract/N/ instead, for the switch tool to offer at the roll; either way the record a roll onto N waits on (r2.sh) follows it. It mirrors only over an older sequence at the same place, writes only the record over the same one, and reads the R2 credentials from the keychain (ops/signer/README.md).
 ((BASH_VERSINFO[0] >= 5)) || { echo "r2-mirror: runs under bash 5 or later, as its tests do; this is bash $BASH_VERSION (ops/signer/README.md, Installing)" >&2; exit 1; }
 set -euo pipefail
@@ -16,14 +16,12 @@ esac
 mirror=$publisher/app
 channel_file=$inputs/publish/$channel.json
 [[ -f "$channel_file" ]] || { echo "r2-mirror: the publish job wrote no $channel.json: not mirrored" >&2; exit 1; }
-phone=()
-if [[ -d "$inputs/archive" ]]; then phone=(installers:ios-aarch64="$inputs/archive/Ducktape.xcarchive.tar.gz"); fi
 staged="$(dirname "$out")/mirrored"
 mkdir -p "$staged" "$out"
 sequence=$(python3 - "$channel_file" "$(dirname "$channel_file")/upload-order" "$staged" \
   artifacts:linux-x86_64="$inputs/linux/ducktape-app-x86_64-unknown-linux-gnu.tar.gz" \
   artifacts:macos-aarch64="$inputs/macos-sign/ducktape-app-aarch64-apple-darwin.app.tar.gz" \
-  installers:macos-aarch64="$inputs/macos-sign/ducktape-app-aarch64-apple-darwin.dmg" ${phone[@]+"${phone[@]}"} <<'PY'
+  installers:macos-aarch64="$inputs/macos-sign/ducktape-app-aarch64-apple-darwin.dmg" <<'PY'
 import hashlib, json, shutil, sys
 from pathlib import Path
 channel_file, order, staged = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3])
