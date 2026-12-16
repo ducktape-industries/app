@@ -133,7 +133,7 @@ impl ViewTree {
             let follows = super::interactivity::Follows {
                 at: super::interactivity::Pressed {
                     path: self.authored_path.clone(),
-                    id: native_id,
+                    id: native_id.clone(),
                 },
                 moves: interactivity.on_mouse_move,
                 ups: interactivity.on_mouse_up,
@@ -142,9 +142,18 @@ impl ViewTree {
         }
         for (index, child) in children.iter().enumerate() {
             self.sizing = self.held_beside(children, index);
-            element = element.child(self.node(child, window, cx));
+            let page_slot = scrolls
+                && child
+                    .interactivity()
+                    .is_some_and(|i| i.scroll_overlay.is_some());
+            let child = self.node(child, window, cx);
+            element = match page_slot {
+                true => element.child(over_padding(&style.padding, child)),
+                false => element.child(child),
+            };
         }
         self.sizing = None;
+        let mut viewport = None;
         if let Some(axis) = bar_axis(&style).filter(|_| id.is_some()) {
             let scroller =
                 (self.scrolls.entry(self.authored_path.clone())).or_insert_with(|| Scroller {
@@ -153,6 +162,7 @@ impl ViewTree {
                 });
             scroller.axis = axis;
             let handle = scroller.handle.clone();
+            viewport = scroller.scrolls_down().then(|| handle.clone());
             element = element
                 .track_scroll(&handle)
                 .child(over_padding(&style.padding, bar(&handle, axis)));
@@ -160,6 +170,18 @@ impl ViewTree {
                 let keeps = self.keeps_end(&self.authored_path, cx);
                 element = element.child(over_padding(&style.padding, keeps));
             }
+        } else if style.overflow.y == Some(Overflow::Scroll) {
+            use std::hash::{Hash, Hasher};
+            let mut key = std::hash::DefaultHasher::new();
+            (cx.entity_id(), &self.authored_path, native_id).hash(&mut key);
+            let handle = window.with_global_id(ElementId::Integer(key.finish()), |id, window| {
+                window.with_element_state(id, |handle: Option<ScrollHandle>, _| {
+                    let handle = handle.unwrap_or_default();
+                    (handle.clone(), handle)
+                })
+            });
+            element = element.track_scroll(&handle);
+            viewport = Some(handle);
         }
         let wheel = interactivity.on_scroll_wheel.is_some();
         element = self.mark_sideways(element, &style, id.is_some(), wheel, interactivity.pans);
@@ -168,9 +190,15 @@ impl ViewTree {
             use gpui_kit::test::TestSupportExt as _;
             element.test_support()
         };
-        match interactivity.page {
-            Some(_) => self.moving_page(element.into_any_element(), window, cx),
+        let element = match viewport {
+            Some(handle) => {
+                deferred::ScrollPage(element.into_any_element(), handle).into_any_element()
+            }
             None => element.into_any_element(),
+        };
+        match interactivity.page {
+            Some(_) => self.moving_page(element, window, cx),
+            None => element,
         }
     }
 
@@ -263,6 +291,12 @@ impl ViewTree {
         wanted: Reveal,
         cx: &mut Context<Self>,
     ) {
+        let frame_end = matches!(wanted, Reveal::End) && self.down_handle(path).is_some();
+        if frame_end {
+            self.follow_end(path);
+            self.touch(path, cx);
+            return;
+        }
         let Some((key, handle)) = self.nearest_above(path) else {
             cx.emit(wanted);
             return;
@@ -331,7 +365,7 @@ impl ViewTree {
         moves
     }
 
-    fn keeps_end(
+    pub(super) fn keeps_end(
         &self,
         path: &[wire::ElementIdWire],
         cx: &Context<Self>,

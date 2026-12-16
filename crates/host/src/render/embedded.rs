@@ -3,6 +3,7 @@
 //! box styled by the view alone, always holding a body of the least height that can show.
 use super::*;
 use crate::runtime::Framed;
+use gpui_kit::prelude::FluentBuilder as _;
 use std::collections::HashSet;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -163,17 +164,28 @@ impl ViewTree {
         let focus = (self.frames.focus.entry(path.clone()))
             .or_insert_with(|| cx.focus_handle())
             .clone();
-        let measure = self.measure(path, cap, cx);
+        let measure = self.measure(path.clone(), cap, cx);
         let pressed = focus.clone();
         let left = focus.clone();
         let frame = div().id(native_id(id)).relative().refine_style(&style);
-        let frame = if *flows {
+        let viewport = (!flows).then(|| {
+            self.scrolls
+                .entry(path.clone())
+                .or_insert_with(|| super::layout::Scroller {
+                    handle: ScrollHandle::default(),
+                    axis: gpui_base::ScrollbarAxis::Both,
+                })
+                .handle
+                .clone()
+        });
+        let frame = frame.when_some(viewport.as_ref(), |frame, handle| {
             frame
-        } else {
-            frame.overflow_x_scroll().overflow_y_scroll()
-        };
+                .overflow_x_scroll()
+                .overflow_y_scroll()
+                .track_scroll(handle)
+        });
         let body = frame_body(*flows);
-        frame
+        let frame = frame
             .track_focus(&focus)
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
                 if !pressed.contains_focused(window, cx) {
@@ -186,8 +198,18 @@ impl ViewTree {
                 }
             })
             .child(body.children(tree.map(gpui_kit::AnyView::from)))
-            .child(measure)
-            .into_any_element()
+            .when(self.follows.contains_key(&path), |frame| {
+                frame.child(super::layout::over_padding(
+                    &style.padding,
+                    self.keeps_end(&path, cx),
+                ))
+            })
+            .child(super::layout::over_padding(&style.padding, measure))
+            .into_any_element();
+        match viewport {
+            Some(handle) => deferred::ScrollPage(frame, handle).into_any_element(),
+            None => frame,
+        }
     }
 
     fn measure(

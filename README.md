@@ -396,6 +396,10 @@ records and received pieces remain available when a later read cuts. Callers
 own cache/trust policy and any resumption offset. Existing `blobs_stream`
 continues to stream framed full blobs.
 
+### Controls over a scrolling page
+
+A view can put a container in the vertical viewport with `scroll_overlay` (wire 77). The host draws it over the page, clipped to that viewport, either whenever there is more below or unconditionally. A flowing frame shares the enclosing page; a separately scrolling frame owns its viewport. The same owner receives a request from an expanded list to follow its end. Scrolling up pauses that follow; scrolling back down resumes it. No page offsets cross the wire.
+
 ## Dependency line
 
 Crates from `duck://duckpond-725bcad1/forge/programs` and `duck://duckpond-725bcad1/forge/core` sit at one rev of each repo for the whole workspace. `Cargo.toml`'s `[workspace.dependencies]` is the only place they are named with their revs; every member crate takes them with `workspace = true`, so a rev is read and moved there alone.

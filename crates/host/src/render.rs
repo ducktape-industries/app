@@ -783,6 +783,21 @@ impl ViewTree {
             None => element,
         };
         let element = self.marked(node, entered_scope, place, element, cx);
+        let element = match node {
+            Node::Container(container) => match container
+                .interactivity
+                .as_deref()
+                .and_then(|i| i.scroll_overlay)
+            {
+                Some(when) => {
+                    self.block_floating();
+                    self.owned().portals = true;
+                    deferred::scroll_overlay(element, when)
+                }
+                None => element,
+            },
+            _ => element,
+        };
         let capture = self.send_trace && entered_scope;
         let element = match self.perf_key.filter(|_| capture) {
             Some(key) => send_trace::recorded(

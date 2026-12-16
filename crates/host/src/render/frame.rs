@@ -111,8 +111,8 @@ impl ViewTree {
                 }) => Some(&drawn[*style]),
                 _ => None,
             };
-            let scrolls_here =
-                named_container.is_some_and(|style| super::layout::bar_axis(style).is_some());
+            let scrolls_here = matches!(node, wire::Node::Embed { flows: false, .. })
+                || named_container.is_some_and(|style| super::layout::bar_axis(style).is_some());
             if scrolls_here {
                 scrolls.insert(path.clone());
             }
