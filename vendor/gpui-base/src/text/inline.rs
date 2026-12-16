@@ -1080,22 +1080,10 @@ impl Inline {
 
     /// Paint each range highlight behind the text of its range.
     fn paint_range_highlights(&self, text_layout: &TextLayout, window: &mut Window) {
-        let glyphs = glyph_boxes(
-            text_layout,
-            window.text_style().text_align,
-            text_layout.bounds().size.width,
-        );
-        let origin = text_layout.bounds().origin;
-        let line_height = text_layout.line_height();
+        let geometry = TextRangeGeometry::new(text_layout, window.text_style().text_align);
         for (range, color) in &self.range_backgrounds {
-            for (row, left, right) in range_boxes(&glyphs, range.clone()) {
-                window.paint_quad(gpui::fill(
-                    Bounds::from_corners(
-                        point(origin.x + left, origin.y + line_height * row as f32),
-                        point(origin.x + right, origin.y + line_height * (row + 1) as f32),
-                    ),
-                    *color,
-                ));
+            for bounds in geometry.bounds(range.clone()) {
+                window.paint_quad(gpui::fill(bounds, *color));
             }
         }
     }
@@ -1556,6 +1544,37 @@ fn aligned_row_left(align: TextAlign, align_width: Pixels, width: Pixels) -> Pix
         TextAlign::Left => Pixels::ZERO,
         TextAlign::Center => (align_width - width) / 2.,
         TextAlign::Right => align_width - width,
+    }
+}
+
+pub struct TextRangeGeometry {
+    glyphs: Vec<GlyphBox>,
+    origin: Point<Pixels>,
+    line_height: Pixels,
+}
+
+impl TextRangeGeometry {
+    pub fn new(layout: &TextLayout, align: TextAlign) -> Self {
+        let bounds = layout.bounds();
+        Self {
+            glyphs: glyph_boxes(layout, align, bounds.size.width),
+            origin: bounds.origin,
+            line_height: layout.line_height(),
+        }
+    }
+
+    pub fn bounds(&self, range: Range<usize>) -> impl Iterator<Item = Bounds<Pixels>> + '_ {
+        let boxes = if range.is_empty() {
+            Vec::new()
+        } else {
+            range_boxes(&self.glyphs, range)
+        };
+        boxes.into_iter().map(|(row, left, right)| {
+            Bounds::from_corners(
+                self.origin + point(left, self.line_height * row as f32),
+                self.origin + point(right, self.line_height * (row + 1) as f32),
+            )
+        })
     }
 }
 

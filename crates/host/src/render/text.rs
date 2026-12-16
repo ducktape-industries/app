@@ -7,6 +7,9 @@ use crate::render::native_id;
 
 pub(super) mod links;
 
+#[cfg(test)]
+mod tests;
+
 thread_local! {
     static DRAG_CLIP: std::cell::Cell<Option<Bounds<Pixels>>> = const { std::cell::Cell::new(None) };
     static SETTLING: std::cell::Cell<Option<gpui_kit::WindowId>> = const { std::cell::Cell::new(None) };
@@ -218,108 +221,57 @@ fn same_offsets(written: &str, drawn: &str) -> bool {
             .eq(drawn.char_indices().map(|(at, _)| at))
 }
 
-fn line_boxes(layout: &TextLayout, range: &std::ops::Range<usize>) -> Vec<Bounds<Pixels>> {
-    let mut boxes = Vec::new();
-    let (Some(start), Some(end)) = (
-        layout.position_for_index(range.start),
-        layout.position_for_index(range.end),
-    ) else {
-        return boxes;
-    };
-    let height = layout.line_height();
-    if height <= px(0.) {
-        return boxes;
-    }
-    let mut y = start.y;
-    while y <= end.y {
-        let left = if y == start.y {
-            start.x
-        } else {
-            layout.bounds().left()
-        };
-        let right = if y == end.y {
-            end.x
-        } else {
-            layout.bounds().right()
-        };
-        boxes.push(Bounds::from_corners(
-            point(left, y),
-            point(right, y + height),
-        ));
-        y += height;
-    }
-    boxes
-}
-
-pub(super) fn paint_rich_selection(
-    layout: &TextLayout,
-    range: &std::ops::Range<usize>,
-    window: &mut Window,
-    cx: &App,
-) {
-    let color = gpui_kit::base::Theme::global(cx).tokens.colors.selection;
-    for bounds in line_boxes(layout, range) {
-        window.paint_quad(fill(bounds, color));
-    }
-}
-
-fn paint_picked_link(
-    layout: &TextLayout,
-    range: &std::ops::Range<usize>,
-    window: &mut Window,
-    cx: &App,
-) {
-    let ring = crate::a11y::ring(crate::a11y::ink(cx));
-    for bounds in line_boxes(layout, range) {
-        window.paint_quad(gpui_kit::quad(
-            bounds,
-            px(0.),
-            gpui_kit::transparent_black(),
-            ring.spread_radius,
-            ring.color,
-            gpui_kit::BorderStyle::Solid,
-        ));
-    }
-}
-
-fn code_fill_canvas(layout: TextLayout, ranges: Vec<std::ops::Range<usize>>) -> impl IntoElement {
+fn text_backdrop(
+    layout: TextLayout,
+    code: Vec<std::ops::Range<usize>>,
+    selection: std::rc::Rc<std::cell::RefCell<Option<std::ops::Range<usize>>>>,
+    picked: Option<std::ops::Range<usize>>,
+) -> impl IntoElement {
     canvas(
         |_, _, _| (),
         move |_, (), window, cx| {
-            let fill = crate::theme::hsla(crate::theme::palette(cx).code);
-            let corners = px(design::spacing::XXS as f32);
-            let outset = px(design::spacing::HAIR as f32);
-            for range in &ranges {
-                for bounds in line_boxes(&layout, range) {
+            let selection = selection.borrow();
+            let plain = code.is_empty() && selection.is_none() && picked.is_none();
+            if plain {
+                return;
+            }
+            let align = window.text_style().text_align;
+            let geometry = gpui_base::text::TextRangeGeometry::new(&layout, align);
+            if !code.is_empty() {
+                let color = crate::theme::hsla(crate::theme::palette(cx).code);
+                let corners = px(design::spacing::XXS as f32);
+                let pad = point(px(design::spacing::HAIR as f32), px(0.));
+                for bounds in code.iter().flat_map(|range| geometry.bounds(range.clone())) {
+                    let padded =
+                        Bounds::from_corners(bounds.origin - pad, bounds.bottom_right() + pad);
                     window.paint_quad(gpui_kit::quad(
-                        bounds.dilate(outset),
+                        padded.intersect(&layout.bounds()),
                         corners,
-                        fill,
+                        color,
                         px(0.),
                         gpui_kit::transparent_black(),
                         gpui_kit::BorderStyle::Solid,
                     ));
                 }
             }
-        },
-    )
-    .absolute()
-    .size_full()
-}
-
-fn selection_canvas(
-    layout: TextLayout,
-    range: std::rc::Rc<std::cell::RefCell<Option<std::ops::Range<usize>>>>,
-    picked: Option<std::ops::Range<usize>>,
-) -> impl IntoElement {
-    canvas(
-        |_, _, _| (),
-        move |_, (), window, cx| {
-            if let Some(range) = range.borrow().as_ref() {
-                paint_rich_selection(&layout, range, window, cx);
+            if let Some(range) = selection.as_ref() {
+                let color = gpui_kit::base::Theme::global(cx).tokens.colors.selection;
+                for bounds in geometry.bounds(range.clone()) {
+                    window.paint_quad(fill(bounds, color));
+                }
             }
             if let Some(range) = &picked {
-                paint_picked_link(&layout, range, window, cx);
+                let ring = crate::a11y::ring(crate::a11y::ink(cx));
+                for bounds in geometry.bounds(range.clone()) {
+                    window.paint_quad(gpui_kit::quad(
+                        bounds,
+                        px(0.),
+                        gpui_kit::transparent_black(),
+                        ring.spread_radius,
+                        ring.color,
+                        gpui_kit::BorderStyle::Solid,
+                    ));
+                }
             }
         },
     )
@@ -357,8 +309,9 @@ impl ViewTree {
         crate::fonts::refine_fallbacks(element.style());
         let mut element = element.id(native_id.clone());
         if !unselected {
-            element = element.child(selection_canvas(
+            element = element.child(text_backdrop(
                 layout.clone(),
+                Vec::new(),
                 selection_range.clone(),
                 None,
             ));
@@ -499,9 +452,7 @@ impl ViewTree {
             .and_then(|(_, linking)| linking.picked)
             .map(|index| clickable_ranges[index].clone());
         let selection_range = std::rc::Rc::new(std::cell::RefCell::new(None));
-        let selection = selection_canvas(layout.clone(), selection_range.clone(), picked);
-        let code_fills =
-            (!code_ranges.is_empty()).then(|| code_fill_canvas(layout.clone(), code_ranges));
+        let backdrop = text_backdrop(layout.clone(), code_ranges, selection_range.clone(), picked);
         let content = match linked {
             Some((mut boxed, linking)) => {
                 *boxed.style() = Arc::unwrap_or_clone(self.style(*style));
@@ -511,18 +462,13 @@ impl ViewTree {
                     linking,
                     cx.entity().downgrade(),
                 );
-                boxed
-                    .children(code_fills)
-                    .child(selection)
-                    .child(interactive)
-                    .into_any_element()
+                boxed.child(backdrop).child(interactive).into_any_element()
             }
             None => {
                 let mut content = div()
                     .id(native_id.clone())
                     .relative()
-                    .children(code_fills)
-                    .child(selection)
+                    .child(backdrop)
                     .child(interactive);
                 *content.style() = Arc::unwrap_or_clone(self.style(*style));
                 content.into_any_element()
