@@ -10,6 +10,9 @@ use super::{checked, in_order};
 use crate::runtime::WindowKey;
 use view_wire::methods::{self, Delivery, Notification};
 
+mod pushed_messages;
+mod read_parts;
+
 const CHAIN: &str = "";
 const DEV: &str = "dev";
 

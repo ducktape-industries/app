@@ -138,7 +138,7 @@ fn the_sealed_value_names_the_model_program() {
         headers: Vec::new(),
     };
     let (program, json): (String, Vec<u8>) = abi::decode(&plain(&account).unwrap()).unwrap();
-    assert_eq!(program, "model");
+    assert_eq!(program, model::PROGRAM);
     let read: serde_json::Value = serde_json::from_slice(&json).unwrap();
     assert_eq!(read["auth"], serde_json::json!("none"));
     let short = sealed(vec![1; 31], &account, model::Kind::None);

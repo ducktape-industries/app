@@ -96,3 +96,62 @@ pub(super) fn count(view: &mut View, id: u64, payload: &[u8]) {
         }
     });
 }
+
+pub(super) fn parts(view: &mut View, id: u64, payload: &[u8]) {
+    let parts = match methods::WatchReadParts::decode_request(payload) {
+        Ok(parts) => parts,
+        Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
+    };
+    if super::super::notify::stale(view) {
+        return view.refuse(id, refusal::STALE_CONNECTION, super::super::notify::STALE);
+    }
+    let center = view.center().clone();
+    let chain = view.connection.chain.clone();
+    let mut heard = center.lock().heard();
+    spawn_host_subscription(view, id, move |mut items| async move {
+        let mut sent = None;
+        loop {
+            let _seen = *heard.borrow_and_update();
+            let next = center.lock().read_parts(&chain, &parts);
+            if sent.as_ref() != Some(&next) {
+                let reply = methods::WatchReadParts::encode_reply(&next);
+                if !items.send(Ok(reply)).await {
+                    return;
+                }
+                sent = Some(next);
+            }
+            if heard.changed().await.is_err() {
+                return;
+            }
+        }
+    });
+}
+
+pub(super) fn start(view: &mut View, id: u64, payload: &[u8]) {
+    let starts = match methods::StartReadDisplay::decode_request(payload) {
+        Ok(starts) => starts,
+        Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
+    };
+    if super::super::notify::stale(view) {
+        return view.refuse(id, refusal::STALE_CONNECTION, super::super::notify::STALE);
+    }
+    view.center()
+        .lock()
+        .start_display(&view.connection.chain, starts);
+    view.reply(id, Ok(methods::StartReadDisplay::encode_reply(&())));
+}
+
+pub(super) fn oldest(view: &mut View, id: u64, payload: &[u8]) {
+    let item = match methods::SlotOldestUnread::decode_request(payload) {
+        Ok(item) => item,
+        Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
+    };
+    if super::super::notify::stale(view) {
+        return view.refuse(id, refusal::STALE_CONNECTION, super::super::notify::STALE);
+    }
+    let link = view
+        .center()
+        .lock()
+        .oldest_unread(&view.connection.chain, &item);
+    view.reply(id, Ok(methods::SlotOldestUnread::encode_reply(&link)));
+}

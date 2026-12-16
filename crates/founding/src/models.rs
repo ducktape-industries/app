@@ -338,6 +338,9 @@ mod tests {
     use super::*;
     use crate::fake::{Fake, node, unreached};
 
+    static ACCOUNTS: std::sync::LazyLock<String> =
+        std::sync::LazyLock::new(|| format!("{MODEL} accounts"));
+
     #[test]
     fn the_accounts_read_each_state_and_the_page_after_them() {
         let rows = json!([
@@ -346,10 +349,8 @@ mod tests {
             {"account": {"provider": "openai"}},
         ]);
         let accounts = json!({"accounts": {"items": rows, "next": 2}});
-        let (client, host) = (
-            unreached(),
-            Fake::answering(&[("model accounts", accounts)]),
-        );
+        let client = unreached();
+        let host = Fake::answering(&[(&ACCOUNTS, accounts)]);
         let (held, next) = block_on(model_accounts(&node(&client, &host), None)).unwrap();
         let work = ModelAccount {
             provider: "anthropic".to_owned(),
@@ -370,7 +371,7 @@ mod tests {
 
     fn accounts(rows: &[Value]) -> (&'static str, Value) {
         (
-            "model accounts",
+            &ACCOUNTS,
             json!({"accounts": {"items": rows, "next": null}}),
         )
     }

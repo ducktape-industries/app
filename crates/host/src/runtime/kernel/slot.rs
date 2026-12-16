@@ -308,10 +308,16 @@ mod tests {
             hosted(true, false, slotted)
                 .into_iter()
                 .filter(|kind| kind.starts_with("slot."))
-                .count()
+                .collect::<Vec<_>>()
         };
-        assert_eq!(slot_kinds(false), 0);
-        assert_eq!(slot_kinds(true), 19);
+        let expected: Vec<_> = methods::ALL
+            .iter()
+            .copied()
+            .filter(|kind| kind.starts_with("slot."))
+            .collect();
+        assert!(slot_kinds(false).is_empty());
+        assert!(expected.contains(&"slot.oldest_unread"));
+        assert_eq!(slot_kinds(true), expected);
     }
 
     #[test]

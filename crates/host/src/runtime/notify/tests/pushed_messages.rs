@@ -1,0 +1,139 @@
+use super::*;
+use crate::runtime::notify::center::About;
+
+const LINK: &str = "duck://test-12345678/@ducktape-industries/conversations/chat/room/r1/8";
+
+fn push(center: &mut Center, opened: bool) -> bool {
+    center.carried(
+        &settings(Some(Permission::Allow)),
+        &carried("message", "message/m", LINK),
+        120,
+        opened,
+    )
+}
+
+fn file(center: &mut Center, thread: Option<u64>) -> Option<Notice> {
+    center
+        .post_about(
+            CHAIN,
+            &settings(Some(Permission::Allow)),
+            "chat",
+            "Sidebar",
+            Notification {
+                link: LINK.into(),
+                ..post("message", "message/m")
+            },
+            About {
+                item: "r1".into(),
+                title: "room".into(),
+                thread,
+                attributed: true,
+                ..About::default()
+            },
+            100,
+        )
+        .1
+}
+
+fn read(center: &mut Center, threads: Vec<(u64, u64)>) {
+    center.shown(
+        CHAIN,
+        &methods::ReadPlace {
+            conversation: "chat/room/r1".into(),
+            read_to: 10,
+            threads,
+            since: 0,
+        },
+    );
+}
+
+#[test]
+fn a_push_with_no_thread_information_is_not_a_timeline_message() {
+    let mut center = Center::default();
+    assert!(push(&mut center, false));
+    let id = center.entries(CHAIN).next().unwrap().id;
+    read(&mut center, vec![(3, 9)]);
+    assert_eq!(center.unread(CHAIN), 1);
+    assert!(center.unread_items(CHAIN).is_empty());
+    assert!(center.counts(CHAIN, "chat", None).0.is_empty());
+    assert!(file(&mut center, Some(2)).is_none());
+    assert_eq!(rows(&center), [("message".into(), 1, false, 120)]);
+    assert_eq!(center.logged(CHAIN), Some(id));
+    assert_eq!(center.unread_items(CHAIN)[0].item, "r1");
+    assert_eq!(center.counts(CHAIN, "chat", None).0[0].unread, 1);
+    read(&mut center, vec![(2, 8)]);
+    assert_eq!(center.unread(CHAIN), 0);
+    assert!(center.unread_items(CHAIN).is_empty());
+}
+
+#[test]
+fn confirming_a_push_uses_its_own_place_and_keeps_an_explicit_open() {
+    for (thread, opened, shown) in [
+        (None, false, vec![]),
+        (Some(2), false, vec![(2, 8)]),
+        (Some(2), true, vec![]),
+    ] {
+        let mut center = Center::default();
+        read(&mut center, shown);
+        assert!(push(&mut center, opened));
+        assert!(file(&mut center, thread).is_none());
+        assert_eq!(rows(&center), [("message".into(), 1, true, 120)]);
+        assert!(center.unread_items(CHAIN).is_empty());
+    }
+}
+
+#[test]
+fn a_later_push_neither_replaces_a_confirmed_reply_nor_revives_it() {
+    let mut center = Center::default();
+    file(&mut center, Some(2));
+    assert!(!push(&mut center, false));
+    read(&mut center, vec![]);
+    assert_eq!(center.unread_items(CHAIN)[0].unread, 1);
+    assert!(push(&mut center, true));
+    assert!(!push(&mut center, false));
+    assert_eq!(rows(&center), [("message".into(), 1, true, 100)]);
+    assert!(center.unread_items(CHAIN).is_empty());
+}
+
+#[test]
+fn posted_acknowledgements_and_same_tag_folds_cannot_claim_a_pending_reply() {
+    let silent = settings(Some(Permission::Silent));
+    for pushed_first in [true, false] {
+        let mut center = Center::default();
+        if pushed_first {
+            assert!(push(&mut center, false));
+            assert!(!center.read_tag(CHAIN, "chat", "message/m"));
+            assert!(center.read_posted(CHAIN, "chat").is_empty());
+        }
+        let plain = Notification {
+            link: LINK.into(),
+            ..post("message", "message/m")
+        };
+        center.post(CHAIN, &silent, "chat", "Chat", plain, 150);
+        if !pushed_first {
+            assert!(push(&mut center, false));
+        }
+        assert_eq!(center.unread(CHAIN), 2);
+        assert_eq!(center.read_posted(CHAIN, "chat"), ["message/m"]);
+        center.post(
+            CHAIN,
+            &silent,
+            "chat",
+            "Chat",
+            post("other", "message/m"),
+            160,
+        );
+        assert!(center.read_tag(CHAIN, "chat", "message/m"));
+        assert_eq!(center.unread(CHAIN), 1);
+        assert!(file(&mut center, Some(2)).is_none());
+        assert_eq!(center.entries(CHAIN).count(), 2);
+        assert_eq!(center.unread_items(CHAIN)[0].unread, 1);
+        assert!(center.read_posted(CHAIN, "chat").is_empty());
+        assert!(!center.read_tag(CHAIN, "chat", "message/m"));
+        assert_eq!(
+            center.read_change(CHAIN, "message/m"),
+            (vec!["chat".to_owned()], true)
+        );
+        assert_eq!(center.unread(CHAIN), 0);
+    }
+}

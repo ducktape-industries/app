@@ -8,10 +8,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use conversations::ReadPosition;
-use view_wire::methods::Notification;
+use view_wire::methods::{Notification, PartRead, ReadPart, ReadStart, SlotItem};
 
 use super::center::{
-    About, CARRIED_KEPT, Entry, Notice, UnreadItem, WEEK, notifications_dir, ringing_until,
+    About, CARRIED_KEPT, Entry, Filing, Notice, UnreadItem, WEEK, notifications_dir, ringing_until,
 };
 
 pub(super) const READ_KEPT_FOR: i64 = WEEK;
@@ -21,18 +21,32 @@ pub(super) const READ_KEPT_FOR: i64 = WEEK;
 #[serde(rename_all = "snake_case")]
 enum Record {
     /// A row as it stands, and its turn among rows that came in the same second.
-    Row { arrival: u64, entry: Entry },
+    Row {
+        arrival: u64,
+        entry: Entry,
+    },
     /// A row taken out.
-    Unrow { id: u64 },
+    Unrow {
+        id: u64,
+    },
     /// Where the reader has read a conversation to.
     Place {
         conversation: String,
         position: ReadPosition,
     },
+    Display {
+        conversation: String,
+        after: u64,
+    },
     /// A copy the push server carried here, waiting for this device's own run of it.
-    Carried { key: u64, entry: Entry },
+    Carried {
+        key: u64,
+        entry: Entry,
+    },
     /// A carried copy matched or let go.
-    Uncarried { key: u64 },
+    Uncarried {
+        key: u64,
+    },
 }
 
 /// A chain's rows: in the order they came (their second, then their turn), by id, and by the
@@ -41,15 +55,20 @@ enum Record {
 pub(super) struct Rows {
     by_arrival: BTreeMap<(i64, u64), Entry>,
     key_of: HashMap<u64, (i64, u64)>,
-    in_conversation: HashMap<String, BTreeMap<u64, u64>>,
+    by_message: HashMap<(String, String, String), u64>,
     by_item: HashMap<(String, String), BTreeSet<u64>>,
     arrivals: u64,
     changed: BTreeSet<u64>,
     unread: Unread,
 }
 
+type ByPart = HashMap<Option<u64>, BTreeSet<(u64, u64)>>;
+type ByItem = HashMap<(String, String), BTreeSet<(i64, u64, u64)>>;
+
 #[derive(Default)]
 struct Unread {
+    parts: HashMap<String, ByPart>,
+    destinations: ByItem,
     total: usize,
     in_conversation: BTreeMap<(String, String), u32>,
     items: BTreeMap<(String, String), UnreadItem>,
@@ -58,21 +77,49 @@ struct Unread {
     moves: u64,
 }
 
-fn linked(entry: &Entry) -> Option<(String, String)> {
-    let (conversation, _) = message_of(&entry.link)?;
-    Some((program_of(&conversation)?, conversation))
+fn message_key(entry: &Entry) -> Option<(String, String, String)> {
+    if entry.filing() == Filing::Posted {
+        return None;
+    }
+    message_of(&entry.link)?;
+    Some((entry.program.clone(), entry.tag.clone(), entry.link.clone()))
+}
+
+fn linked(entry: &Entry) -> Option<(String, u64)> {
+    if entry.filing() == Filing::Pending {
+        return None;
+    }
+    message_of(&entry.link)
 }
 
 impl Unread {
-    fn tally(&mut self, entry: &Entry, up: bool) {
+    fn tally(&mut self, entry: &Entry, arrival: u64, up: bool) {
         match up {
             true => self.total += 1,
             false => self.total -= 1,
         }
-        self.tally_item(entry, up);
-        let Some(at) = linked(entry) else {
+        self.tally_item(entry, arrival, up);
+        let Some((conversation, seq)) = linked(entry) else {
             return;
         };
+        let Some(program) = program_of(&conversation) else {
+            return;
+        };
+        let parts = self.parts.entry(conversation.clone()).or_default();
+        let ids = parts.entry(entry.thread).or_default();
+        let key = (seq, entry.id);
+        if up {
+            ids.insert(key);
+        } else {
+            ids.remove(&key);
+            if ids.is_empty() {
+                parts.remove(&entry.thread);
+            }
+            if parts.is_empty() {
+                self.parts.remove(&conversation);
+            }
+        }
+        let at = (program, conversation);
         let count = self.in_conversation.entry(at.clone()).or_default();
         match up {
             true => *count += 1,
@@ -88,11 +135,23 @@ impl Unread {
         self.moved.insert((self.moves, at.0, at.1));
     }
 
-    fn tally_item(&mut self, entry: &Entry, up: bool) {
+    fn tally_item(&mut self, entry: &Entry, arrival: u64, up: bool) {
         if entry.item.is_empty() {
             return;
         }
         let key = (entry.program.clone(), entry.item.clone());
+        if !entry.link.is_empty() {
+            let links = self.destinations.entry(key.clone()).or_default();
+            let order = (entry.at, arrival, entry.id);
+            if up {
+                links.insert(order);
+            } else {
+                links.remove(&order);
+                if links.is_empty() {
+                    self.destinations.remove(&key);
+                }
+            }
+        }
         let item = self.items.entry(key.clone()).or_insert_with(|| UnreadItem {
             program: entry.program.clone(),
             item: entry.item.clone(),
@@ -149,6 +208,24 @@ impl Rows {
         self.by_arrival.get(self.key_of.get(&id)?)
     }
 
+    pub(super) fn message(&self, program: &str, tag: &str, link: &str) -> Option<u64> {
+        self.by_message
+            .get(&(program.to_owned(), tag.to_owned(), link.to_owned()))
+            .copied()
+    }
+
+    fn refile(&mut self, id: u64, amend: impl FnOnce(&mut Entry)) {
+        let Some(&(_, arrival)) = self.key_of.get(&id) else {
+            return;
+        };
+        let Some(mut entry) = self.take(id) else {
+            return;
+        };
+        amend(&mut entry);
+        self.place(arrival, entry);
+        self.changed.insert(id);
+    }
+
     pub(super) fn change(&mut self, id: u64, change: impl FnOnce(&mut Entry)) -> Option<Entry> {
         let key = *self.key_of.get(&id)?;
         let entry = self.by_arrival.get_mut(&key)?;
@@ -156,7 +233,7 @@ impl Rows {
         change(entry);
         self.changed.insert(id);
         if entry.read != read {
-            self.unread.tally(entry, !entry.read);
+            self.unread.tally(entry, key.1, !entry.read);
         }
         Some(entry.clone())
     }
@@ -238,12 +315,12 @@ impl Rows {
 
     pub(super) fn update(&mut self, mut change: impl FnMut(&mut Entry) -> bool) -> bool {
         let mut changed = false;
-        for entry in self.by_arrival.values_mut() {
+        for (&(_, arrival), entry) in &mut self.by_arrival {
             let read = entry.read;
             if change(entry) {
                 self.changed.insert(entry.id);
                 if entry.read != read {
-                    self.unread.tally(entry, !entry.read);
+                    self.unread.tally(entry, arrival, !entry.read);
                 }
                 changed = true;
             }
@@ -275,15 +352,14 @@ impl Rows {
     fn place(&mut self, arrival: u64, entry: Entry) {
         self.take(entry.id);
         if !entry.read {
-            self.unread.tally(&entry, true);
+            self.unread.tally(&entry, arrival, true);
         }
         if !entry.item.is_empty() {
             let key = (entry.program.clone(), entry.item.clone());
             self.by_item.entry(key).or_default().insert(entry.id);
         }
-        if let Some((conversation, seq)) = message_of(&entry.link) {
-            let linked = self.in_conversation.entry(conversation).or_default();
-            linked.insert(entry.id, seq);
+        if let Some(key) = message_key(&entry) {
+            self.by_message.insert(key, entry.id);
         }
         let key = (entry.at, arrival);
         self.key_of.insert(entry.id, key);
@@ -294,7 +370,7 @@ impl Rows {
         let key = self.key_of.remove(&id)?;
         let entry = self.by_arrival.remove(&key)?;
         if !entry.read {
-            self.unread.tally(&entry, false);
+            self.unread.tally(&entry, key.1, false);
         }
         let key = (entry.program.clone(), entry.item.clone());
         let emptied = self.by_item.get_mut(&key).is_some_and(|ids| {
@@ -304,22 +380,40 @@ impl Rows {
         if emptied {
             self.by_item.remove(&key);
         }
-        if let Some((conversation, _)) = message_of(&entry.link) {
-            let linked = self.in_conversation.get_mut(&conversation);
-            let emptied = linked.is_some_and(|ids| {
-                ids.remove(&id);
-                ids.is_empty()
-            });
-            if emptied {
-                self.in_conversation.remove(&conversation);
-            }
+        if let Some(key) = message_key(&entry) {
+            self.by_message.remove(&key);
         }
         Some(entry)
     }
 
-    fn linked_to(&self, conversation: &str) -> Vec<(u64, u64)> {
-        let linked = self.in_conversation.get(conversation).into_iter().flatten();
-        linked.map(|(id, seq)| (*id, *seq)).collect()
+    pub(super) fn oldest_unread(&self, item: &SlotItem) -> Option<String> {
+        let key = (item.program.clone(), item.item.clone());
+        let &(_, _, id) = self.unread.destinations.get(&key)?.first()?;
+        Some(self.get(id)?.link.clone())
+    }
+
+    fn passed(&mut self, conversation: &str, told: &ReadPosition, moved_since: bool) -> bool {
+        let Some(parts) = self.unread.parts.get(conversation) else {
+            return false;
+        };
+        let mut passed = Vec::new();
+        let mut through = |thread| {
+            if let Some(ids) = parts.get(&thread) {
+                let to = told.cursor(thread);
+                passed.extend(ids.range(..=(to, u64::MAX)).map(|&(_, id)| id));
+            }
+        };
+        if moved_since {
+            parts.keys().copied().for_each(through);
+        } else {
+            through(None);
+            told.threads.keys().copied().map(Some).for_each(through);
+        }
+        let read = !passed.is_empty();
+        for id in passed {
+            self.change(id, |entry| entry.read = true);
+        }
+        read
     }
 
     fn record(&self, id: u64) -> Record {
@@ -423,6 +517,8 @@ pub(crate) struct Log {
     carried: Carried,
     pub(super) places: BTreeMap<String, ReadPosition>,
     places_changed: BTreeSet<String>,
+    starts: BTreeMap<String, u64>,
+    starts_changed: BTreeSet<String>,
     pub(super) until: HashMap<String, u64>,
     pub(super) calls: HashMap<String, String>,
     pub(super) place_moves: BTreeMap<String, u64>,
@@ -448,6 +544,17 @@ impl Log {
             tracing::warn!(target: "ducktape::app", path = %path.display(), %error, "notification log unreadable, not saving over it");
             Log::default()
         });
+        for copy in log.carried.copies.values() {
+            let pending = log.rows.get(copy.id).is_some_and(|row| {
+                row.filing() == Filing::Posted
+                    && row.link == copy.link
+                    && row.tag == copy.tag
+                    && message_of(&row.link).is_some()
+            });
+            if pending {
+                log.rows.refile(copy.id, |row| row.pending_message = true);
+            }
+        }
         log.next = log.rows.iter().map(|entry| entry.id).max().unwrap_or(0);
         log.rows.changed.clear();
         log.carried.changed.clear();
@@ -526,6 +633,12 @@ impl Log {
             } => {
                 self.places.insert(conversation, position);
             }
+            Record::Display {
+                conversation,
+                after,
+            } => {
+                self.starts.insert(conversation, after);
+            }
             Record::Carried { key, entry } => {
                 self.carried.last = self.carried.last.max(key);
                 self.carried.copies.insert(key, entry);
@@ -544,7 +657,8 @@ impl Log {
 
     pub(super) fn unsaved(&mut self) -> Option<Save> {
         let changes = self.changes();
-        let live = self.rows.len() + self.places.len() + self.carried.copies.len();
+        let live =
+            self.rows.len() + self.places.len() + self.starts.len() + self.carried.copies.len();
         let journal = self.journal.as_ref()?;
         let behind = journal.behind.swap(false, Ordering::Relaxed);
         let nothing_to_write = changes.is_empty() && !journal.whole_next && !behind;
@@ -586,6 +700,14 @@ impl Log {
                 });
             }
         }
+        for conversation in std::mem::take(&mut self.starts_changed) {
+            if let Some(&after) = self.starts.get(&conversation) {
+                records.push(Record::Display {
+                    conversation,
+                    after,
+                });
+            }
+        }
         for key in std::mem::take(&mut self.carried.changed) {
             records.push(match self.carried.copies.get(&key) {
                 Some(entry) => Record::Carried {
@@ -611,7 +733,14 @@ impl Log {
             key,
             entry: entry.clone(),
         });
-        rows.chain(places).chain(carried).collect()
+        let starts = self
+            .starts
+            .iter()
+            .map(|(conversation, &after)| Record::Display {
+                conversation: conversation.clone(),
+                after,
+            });
+        rows.chain(places).chain(starts).chain(carried).collect()
     }
 
     pub(super) fn expire(&mut self, now: i64) {
@@ -628,6 +757,43 @@ impl Log {
         self.carried.push(copy);
     }
 
+    pub(super) fn start_display(&mut self, start: ReadStart) -> bool {
+        let name = start.conversation;
+        if self.places.get(&name).is_some_and(|p| p.since != 0) {
+            return false;
+        }
+        let std::collections::btree_map::Entry::Vacant(slot) = self.starts.entry(name.clone())
+        else {
+            return false;
+        };
+        slot.insert(start.display_after);
+        self.starts_changed.insert(name);
+        true
+    }
+
+    pub(super) fn part_read(&self, part: &ReadPart) -> PartRead {
+        let position = self.places.get(&part.conversation);
+        let read_to = position
+            .map(|p| p.cursor(part.thread))
+            .filter(|to| *to != 0);
+        let display_after = self
+            .starts
+            .get(&part.conversation)
+            .copied()
+            .or_else(|| position.map(|p| p.since).filter(|since| *since != 0));
+        let unread = self
+            .rows
+            .unread
+            .parts
+            .get(&part.conversation)
+            .and_then(|parts| parts.get(&part.thread));
+        PartRead {
+            read_to,
+            display_after,
+            unread_notices: unread.map_or(0, |ids| ids.len() as u32),
+        }
+    }
+
     pub(super) fn shown(
         &mut self,
         conversation: &str,
@@ -638,7 +804,7 @@ impl Log {
         let before = place.clone();
         place.join(told);
         let moved = *place != before;
-        let place = place.clone();
+        let moved_since = place.since > before.since;
         if moved {
             *moves += 1;
             if let Some(was) = (self.place_moves).insert(conversation.to_owned(), *moves) {
@@ -647,15 +813,7 @@ impl Log {
             self.moved_places.insert((*moves, conversation.to_owned()));
             self.places_changed.insert(conversation.to_owned());
         }
-        let mut read = false;
-        for (id, seq) in self.rows.linked_to(conversation) {
-            let row = self.rows.get(id);
-            let passed = row.is_some_and(|entry| !entry.read && seq <= place.cursor(entry.thread));
-            if passed {
-                self.rows.change(id, |entry| entry.read = true);
-                read = true;
-            }
-        }
+        let read = self.rows.passed(conversation, told, moved_since);
         moved || read
     }
 
@@ -679,18 +837,48 @@ impl Log {
     ) -> bool {
         self.expire(wall);
         let ring_until = ringing_until(&post);
-        let is_twin = |copy: &Entry| {
-            let worded =
-                (&copy.title, &copy.body, &copy.link) == (&post.title, &post.body, &post.link);
-            copy.program == program && copy.tag == post.tag && worded
+        let filing = about.filing();
+        let message = message_of(&post.link).is_some();
+        let pending = match (message, filing) {
+            (true, Filing::Attributed) => {
+                self.rows
+                    .message(program, &post.tag, &post.link)
+                    .filter(|id| {
+                        self.rows
+                            .get(*id)
+                            .is_some_and(|row| row.filing() == Filing::Pending)
+                    })
+            }
+            _ => None,
         };
-        if self.carried.take(is_twin) {
-            let row = self
-                .rows
-                .last(|entry| entry.program == program && entry.tag == post.tag);
-            self.logged = row;
-            if let Some(id) = row {
-                self.rows.change(id, |row| {
+        let is_twin = |copy: &Entry| {
+            let same = copy.program == program && copy.tag == post.tag && copy.link == post.link;
+            let matches = match message {
+                true => filing == Filing::Attributed,
+                false => copy.title == post.title && copy.body == post.body,
+            };
+            same && matches
+        };
+        let carried = self.carried.take(is_twin);
+        let already_logged = carried || pending.is_some();
+        if already_logged {
+            self.logged = match message {
+                true => pending,
+                false => self
+                    .rows
+                    .last(|row| row.filing() == Filing::Posted && is_twin(row)),
+            };
+            if let Some(id) = self.logged {
+                self.rows.refile(id, |row| {
+                    row.pending_message = false;
+                    row.read |= about.read;
+                    row.attributed = about.attributed;
+                    row.item = about.item;
+                    row.item_title = about.title;
+                    row.thread = about.thread;
+                    row.view = view.to_owned();
+                    row.body = post.body;
+                    row.title = post.title;
                     row.ring_until = ring_until;
                     row.waiting = post.attention;
                     row.attention = post.attention;
@@ -703,13 +891,14 @@ impl Log {
             true => None,
             false => self.rows.first(|entry| {
                 let under_tag = entry.program == program && entry.tag == post.tag;
-                under_tag && entry.attributed == about.attributed
+                under_tag && entry.filing() == filing
             }),
         };
         let entry = match folded.and_then(|id| self.rows.remove(id)) {
             Some(mut entry) => {
                 entry.count += 1;
                 entry.read = about.read;
+                entry.pending_message = false;
                 entry.thread = about.thread;
                 entry.title = post.title;
                 entry.body = post.body;
@@ -738,6 +927,7 @@ impl Log {
                     count: 1,
                     read: about.read,
                     thread: about.thread,
+                    pending_message: false,
                     attributed: about.attributed,
                     attention: post.attention,
                     answers: post.answers,

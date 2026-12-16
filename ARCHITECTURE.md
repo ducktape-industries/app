@@ -1526,6 +1526,16 @@ House words, and where one word means several things.
   the person's Allow/Silent/Block choice; the focused program on the active network.
   On desktop, “While Ducktape is in front” defaults to Show. Hide suppresses
   banners for that program on that network. Show leaves the other banner rules in place.
+  A pushed conversation message has a link but not its thread. The centre
+  holds it out of read-place matching until the device's own notice names
+  the part. The same program, tag and message link identify one row in
+  either order. Filing it keeps an explicit open and applies the part's
+  current read position before updating conversation and item counts.
+  `host.read_parts` subscribes to the requested timelines and threads in order.
+  `host.start_read_display` records the starting boundary for new-content marks
+  once, independently of read positions. Neither acknowledges a notice. The
+  sidebar asks `slot.oldest_unread` for one outstanding original link on a
+  particular item. This reads the centre's index without opening the row.
 - **notifier** — a program's headless half, in its view's own module
   (`notify_init`/`notify_tick` and a `ducktape.notify.manifest` section), or
   in code packed before that a module of its own (`ducktape.notify` in its

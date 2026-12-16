@@ -10,7 +10,9 @@ use super::chain_log::{Log, message_of, program_of, read_at};
 use super::settings::{Permission, Settings};
 use crate::runtime::WindowKey;
 use conversations::ReadPosition;
-use view_wire::methods::{Delivery, NoticeCount, Notification, ReadPlace};
+use view_wire::methods::{
+    Delivery, NoticeCount, Notification, PartRead, ReadPart, ReadPlace, ReadStart, SlotItem,
+};
 pub use view_wire::methods::{NoticeAnswer, NoticeKind};
 
 /// One banner as the host words it; a later one under the same non-empty
@@ -96,6 +98,8 @@ pub struct Entry {
     /// The thread a reply of a conversation sits in: its root's seq.
     #[serde(default)]
     pub thread: Option<u64>,
+    #[serde(default)]
+    pub pending_message: bool,
     /// Filed from an attribution change (`notify.change`), not posted by its program's view.
     #[serde(default)]
     pub attributed: bool,
@@ -141,7 +145,35 @@ pub(super) const CARRIED_KEPT: usize = 128;
 
 pub(super) const WEEK: i64 = 7 * 86_400;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Filing {
+    Pending,
+    Posted,
+    Attributed,
+}
+
+impl About {
+    pub(super) fn filing(&self) -> Filing {
+        match self.attributed {
+            true => Filing::Attributed,
+            false => Filing::Posted,
+        }
+    }
+}
+
 impl Entry {
+    pub(super) fn filing(&self) -> Filing {
+        match (self.pending_message, self.attributed) {
+            (true, _) => Filing::Pending,
+            (false, true) => Filing::Attributed,
+            (false, false) => Filing::Posted,
+        }
+    }
+
+    fn posted_by(&self, program: &str) -> bool {
+        self.program == program && self.filing() == Filing::Posted
+    }
+
     /// One of the host's own rows, the device's ([`Center::post_host`]),
     /// not a view's.
     pub fn host(&self) -> bool {
@@ -455,12 +487,16 @@ impl Center {
         let title = program_title(&notice.title, chain).to_owned();
         let says = |entry: &Entry| worded_as(entry, notice, chain);
         let log = self.log_of(chain);
-        let row = log.rows.last(|entry| {
-            entry.program == program && entry.tag == tag && (!tag.is_empty() || says(entry))
-        });
+        let message = message_of(&notice.link).is_some();
+        let row = match message {
+            true => log.rows.message(program, tag, &notice.link),
+            false => log.rows.last(|entry| {
+                entry.posted_by(program) && entry.tag == tag && (!tag.is_empty() || says(entry))
+            }),
+        };
         let logged = row.filter(|&id| {
             let row = log.rows.get(id);
-            row.is_some_and(|entry| entry.at >= at || (!entry.read && says(entry)))
+            message || row.is_some_and(|entry| entry.at >= at || (!entry.read && says(entry)))
         });
         match logged {
             Some(id) => {
@@ -493,6 +529,7 @@ impl Center {
                     link: notice.link.clone(),
                     at,
                     count,
+                    pending_message: message,
                     read: opened,
                     attention: notice.attention,
                     answers: notice.answers.clone(),
@@ -649,7 +686,7 @@ impl Center {
         };
         log.until.remove(&format!("{program}/{tag}"));
         let changed = log.rows.update(|entry| {
-            let posted = entry.program == program && !entry.attributed;
+            let posted = entry.posted_by(program);
             let under_tag = !tag.is_empty() && posted && entry.tag == tag;
             let unseen = !entry.read || entry.waiting;
             marked_seen(entry, under_tag && unseen)
@@ -668,7 +705,7 @@ impl Center {
         };
         let mut programs = BTreeSet::new();
         let changed = log.rows.update(|entry| {
-            let filed = entry.attributed && entry.tag == tag;
+            let filed = entry.filing() == Filing::Attributed && entry.tag == tag;
             if filed {
                 programs.insert(entry.program.clone());
             }
@@ -693,7 +730,7 @@ impl Center {
         let mut tags = Vec::new();
         log.rows.update(|entry| {
             let unseen = !entry.read || entry.waiting;
-            let posted_unseen = entry.program == program && !entry.attributed && unseen;
+            let posted_unseen = entry.posted_by(program) && unseen;
             if posted_unseen {
                 tags.push(entry.tag.clone());
             }
@@ -724,6 +761,29 @@ impl Center {
             self.touch();
         }
         changed
+    }
+
+    pub fn start_display(&mut self, chain: &str, starts: Vec<ReadStart>) {
+        let log = self.log_of(chain);
+        let mut changed = false;
+        for start in starts {
+            changed |= log.start_display(start);
+        }
+        if changed {
+            self.touch();
+        }
+    }
+
+    pub fn read_parts(&self, chain: &str, parts: &[ReadPart]) -> Vec<PartRead> {
+        let log = self.chains.get(chain);
+        parts
+            .iter()
+            .map(|part| log.map(|log| log.part_read(part)).unwrap_or_default())
+            .collect()
+    }
+
+    pub fn oldest_unread(&self, chain: &str, item: &SlotItem) -> Option<String> {
+        self.chains.get(chain)?.rows.oldest_unread(item)
     }
 
     /// Where the reader has read `program`'s conversations on `chain` to: every place with no
@@ -860,8 +920,12 @@ impl Center {
             .strip_prefix(&format!("{program}/"))
             .unwrap_or("");
         let says = |entry: &Entry| worded_as(entry, notice, chain);
-        let row =
-            (log.rows).last(|entry| entry.program == program && entry.tag == tag && says(entry));
+        let row = match message_of(&notice.link) {
+            Some(_) => log.rows.message(program, tag, &notice.link),
+            None => log
+                .rows
+                .last(|entry| entry.posted_by(program) && entry.tag == tag && says(entry)),
+        };
         Some(row)
     }
 
