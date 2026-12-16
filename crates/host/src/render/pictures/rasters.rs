@@ -114,6 +114,10 @@ fn first_frame(image: &RenderImage) -> Option<RenderImage> {
 }
 
 impl Rasters {
+    pub(in crate::render) fn pixel_budget(budget: u64) -> u64 {
+        budget.saturating_sub(ENTRY_BYTES as u64)
+    }
+
     pub(in crate::render) fn key(&self, named: impl Hash) -> u64 {
         self.keys.hash_one(named)
     }

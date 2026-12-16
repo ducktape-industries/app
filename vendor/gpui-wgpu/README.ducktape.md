@@ -20,3 +20,5 @@ For `vendor/gpui-mobile`, the headless renderer is behind an `offscreen` feature
   returns. That texture is registered under a placeholder `RenderImage`'s id, and `WgpuAtlas`
   hands it out as that image's tile, so `paint_image` draws it with no upload.
   `imports_dmabufs` says whether the device can.
+
+The atlas reports the device's maximum 2D texture side to GPUI for image sizing.

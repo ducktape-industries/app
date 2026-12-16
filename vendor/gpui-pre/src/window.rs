@@ -5062,6 +5062,11 @@ impl Window {
         Ok(())
     }
 
+    #[doc(hidden)]
+    pub fn max_image_side(&self) -> u32 {
+        self.sprite_atlas.max_tile_side()
+    }
+
     /// Paint an image into the scene for the next frame at the current z-index.
     /// This method will panic if the frame_index is not valid
     ///

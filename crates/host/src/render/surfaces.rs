@@ -56,6 +56,9 @@ impl ViewTree {
                 .refine_style(&style)
                 .flex()
                 .occlude();
+            if named {
+                layer = layer.on_scroll(|_, _, cx| cx.stop_propagation());
+            }
             if let Some(message) = on_dismiss {
                 let message = *message;
                 layer = layer.on_mouse_down(

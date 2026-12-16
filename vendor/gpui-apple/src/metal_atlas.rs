@@ -37,7 +37,16 @@ struct MetalAtlasTextures {
     polychrome_textures: AtlasTextureList<MetalAtlasTexture>,
 }
 
+const MAX_ATLAS_SIZE: Size<DevicePixels> = Size {
+    width: DevicePixels(16384),
+    height: DevicePixels(16384),
+};
+
 impl PlatformAtlas for MetalAtlas {
+    fn max_tile_side(&self) -> u32 {
+        MAX_ATLAS_SIZE.width.0 as u32
+    }
+
     fn get_or_insert_with<'a>(
         &self,
         key: AtlasKey,
@@ -129,11 +138,6 @@ impl MetalAtlasTextures {
         const DEFAULT_ATLAS_SIZE: Size<DevicePixels> = Size {
             width: DevicePixels(1024),
             height: DevicePixels(1024),
-        };
-        // Max texture size on all modern Apple GPUs. Anything bigger than that crashes in validateWithDevice.
-        const MAX_ATLAS_SIZE: Size<DevicePixels> = Size {
-            width: DevicePixels(16384),
-            height: DevicePixels(16384),
         };
         let size = min_size.min(&MAX_ATLAS_SIZE).max(&DEFAULT_ATLAS_SIZE);
         let texture_descriptor = metal::TextureDescriptor::new();

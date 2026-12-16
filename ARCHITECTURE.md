@@ -1259,7 +1259,11 @@ and `shell/layers/launcher/` (screens), `shell/layers/overlays/approve.rs`;
   (`runtime/pictures.rs`), the app's one cache of decoded pictures
   (`render/pictures/rasters.rs` `Rasters`, shared by every view and window:
   each raster keyed by its blobs, or by its view's program and hash, and by
-  the box it is drawn in, and decoded off the UI thread; past the bound it
+  its raster fit and atlas limit. Two explicit dimensions ask for the box's
+  device resolution, even beyond the window when only part is in view.
+  A raster never needs more than its source; an SVG is rasterised within
+  the picture budget. Moving the image changes none of those keys. Decoding
+  happens off the UI thread; past the bound the cache
   evicts the least recently drawn raster no tree draws, whose atlas tiles
   leave every window, and refuses one with no room beside what the trees
   draw until room frees), each entry charged its bytes and its own size, and

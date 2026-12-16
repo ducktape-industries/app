@@ -87,23 +87,53 @@ fn animated(
     (!frames.is_empty()).then_some(frames)
 }
 
+fn svg_dimensions(
+    width: f32,
+    height: f32,
+    fit: Option<RasterFit>,
+    budget: u64,
+) -> Option<(u32, u32)> {
+    let scale = fit.map_or(1., |fit| {
+        let target = fit.scale(f64::from(width), f64::from(height));
+        match fit.room().laid_out {
+            true => target,
+            false => target.min(f64::from(fit.room().scale)),
+        }
+    });
+    let sides = |factor: f64| {
+        let side = |length: f32| ((f64::from(length) * factor).round() as u32).max(1);
+        (side(width), side(height))
+    };
+    let requested = sides(scale);
+    if rgba_fits(requested.0, requested.1, budget) {
+        return Some(requested);
+    }
+    let can_reduce = fit.is_some_and(|fit| fit.room().laid_out) && rgba_fits(1, 1, budget);
+    if !can_reduce {
+        return None;
+    }
+    let mut fits = 0_u64;
+    let mut exceeds = scale.to_bits();
+    while exceeds - fits > 1 {
+        let middle = fits.midpoint(exceeds);
+        let (w, h) = sides(f64::from_bits(middle));
+        if rgba_fits(w, h, budget) {
+            fits = middle;
+        } else {
+            exceeds = middle;
+        }
+    }
+    Some(sides(f64::from_bits(fits)))
+}
+
 fn drawn_svg(bytes: &[u8], fit: Option<RasterFit>, budget: u64) -> Option<image::RgbaImage> {
     let tree = super::svg_check::parse(bytes).ok()?;
     let (width, height) = (tree.size().width(), tree.size().height());
-    let inside = |room: Room| (room.within.0 as f32 / width).min(room.within.1 as f32 / height);
-    let covering = |room: Room| (room.within.0 as f32 / width).max(room.within.1 as f32 / height);
-    let scale = match fit {
-        None => 1.,
-        Some(RasterFit::Inside(room)) if room.laid_out => inside(room),
-        Some(RasterFit::Covering(room)) if room.laid_out => covering(room),
-        Some(RasterFit::Covering(room)) => room.scale.min(covering(room)),
-        Some(RasterFit::Inside(room) | RasterFit::Window(room)) => room.scale.min(inside(room)),
+    let available = match fit {
+        Some(fit) if fit.room().laid_out => super::pictures::Rasters::pixel_budget(budget),
+        _ => budget,
     };
-    let side = |length: f32| ((length * scale).round() as u32).max(1);
-    let (drawn_width, drawn_height) = (side(width), side(height));
-    if !rgba_fits(drawn_width, drawn_height, budget) {
-        return None;
-    }
+    let (drawn_width, drawn_height) = svg_dimensions(width, height, fit, available)?;
     let mut pixmap = Pixmap::new(drawn_width, drawn_height)?;
     let transform = Transform::from_scale(drawn_width as f32 / width, drawn_height as f32 / height);
     resvg::render(&tree, transform, &mut pixmap.as_mut());
@@ -172,14 +202,12 @@ pub(super) enum RasterFit {
     Window(Room),
 }
 
-/// The device pixels a picture is decoded within: the box it is laid out in, each side rounded up
-/// to a power of two, where both sides are absolute (`laid_out`), else the window, only a bound;
-/// and the window's device pixels per logical pixel.
 #[derive(Clone, Copy)]
 pub(super) struct Room {
     pub(super) within: (u32, u32),
     pub(super) laid_out: bool,
     pub(super) scale: f32,
+    max_side: u32,
 }
 
 pub(super) fn raster_fit(
@@ -189,21 +217,28 @@ pub(super) fn raster_fit(
 ) -> RasterFit {
     let viewport = window.viewport_size();
     let scale = window.scale_factor();
-    let drawn = |length: Option<gpui_kit::Length>, whole: Pixels| match length {
+    let drawn = |length: Option<gpui_kit::Length>| match length {
         Some(gpui_kit::Length::Definite(gpui_kit::DefiniteLength::Absolute(absolute))) => {
-            (absolute.to_pixels(window.rem_size()).min(whole), true)
+            Some(absolute.to_pixels(window.rem_size()))
         }
-        _ => (whole, false),
+        _ => None,
     };
     let device_bucket = |length: Pixels| {
         let device = (f32::from(length) * scale).ceil().max(1.) as u32;
         device.checked_next_power_of_two().unwrap_or(u32::MAX)
     };
-    let (width, width_laid_out) = drawn(style.size.width, viewport.width);
-    let (height, height_laid_out) = drawn(style.size.height, viewport.height);
+    let (width, height, laid_out) = match (drawn(style.size.width), drawn(style.size.height)) {
+        (Some(width), Some(height)) => (width, height, true),
+        (width, height) => (
+            width.unwrap_or(viewport.width).min(viewport.width),
+            height.unwrap_or(viewport.height).min(viewport.height),
+            false,
+        ),
+    };
     let room = Room {
         within: (device_bucket(width), device_bucket(height)),
-        laid_out: width_laid_out && height_laid_out,
+        laid_out,
+        max_side: window.max_image_side(),
         scale,
     };
     match fit {
@@ -215,18 +250,43 @@ pub(super) fn raster_fit(
                 (f32::from(viewport.height) * scale) as u32,
             ),
             laid_out: false,
-            scale,
+            ..room
         }),
     }
 }
 
 impl RasterFit {
-    pub(super) fn drawn_box(self) -> (u8, (u32, u32), bool, u32) {
+    fn room(self) -> Room {
         match self {
-            RasterFit::Inside(room) => (0, room.within, room.laid_out, room.scale.to_bits()),
-            RasterFit::Covering(room) => (1, room.within, room.laid_out, room.scale.to_bits()),
-            RasterFit::Window(room) => (2, (0, 0), false, room.scale.to_bits()),
+            Self::Inside(room) | Self::Covering(room) | Self::Window(room) => room,
         }
+    }
+
+    fn scale(self, width: f64, height: f64) -> f64 {
+        let room = self.room();
+        let x = f64::from(room.within.0) / width;
+        let y = f64::from(room.within.1) / height;
+        let requested = match self {
+            Self::Inside(_) | Self::Window(_) => x.min(y),
+            Self::Covering(_) => x.max(y),
+        };
+        requested.min(f64::from(room.max_side) / width.max(height))
+    }
+
+    pub(super) fn drawn_box(self) -> (u8, (u32, u32), bool, u32, u32) {
+        let room = self.room();
+        let (kind, within) = match self {
+            Self::Inside(_) => (0, room.within),
+            Self::Covering(_) => (1, room.within),
+            Self::Window(_) => (2, (0, 0)),
+        };
+        (
+            kind,
+            within,
+            room.laid_out,
+            room.scale.to_bits(),
+            room.max_side,
+        )
     }
 }
 
@@ -239,22 +299,7 @@ fn fitted(pixels: image::RgbaImage, fit: Option<RasterFit>) -> image::RgbaImage 
         return pixels;
     };
     let (width, height) = pixels.dimensions();
-    let ratios = |room: Room| {
-        (
-            f64::from(room.within.0) / f64::from(width),
-            f64::from(room.within.1) / f64::from(height),
-        )
-    };
-    let scale = match fit {
-        RasterFit::Inside(room) | RasterFit::Window(room) => {
-            let (width_ratio, height_ratio) = ratios(room);
-            f64::min(width_ratio, height_ratio)
-        }
-        RasterFit::Covering(room) => {
-            let (width_ratio, height_ratio) = ratios(room);
-            f64::max(width_ratio, height_ratio)
-        }
-    };
+    let scale = fit.scale(f64::from(width), f64::from(height));
     if scale >= 1. {
         return pixels;
     }
@@ -353,9 +398,93 @@ mod resource_limits {
         }
     }
 
+    struct Sheet;
+
+    impl Render for Sheet {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_clipped_sheet_retains_detail_beyond_the_window(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(gpui_kit::init);
+        let window = cx.open_window(size(px(64.), px(64.)), |_, _| Sheet);
+        let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        native.update(|window, _| {
+            let fit = |width, left| {
+                let mut image = div().absolute().left(px(left)).w(px(width)).h(px(64.));
+                raster_fit(image.style(), wire::ImageObjectFit::Contain, window)
+            };
+            let detail = fit(512., -448.);
+            assert_eq!(detail.drawn_box(), fit(512., 0.).drawn_box());
+            assert_ne!(detail.drawn_box(), fit(64., 0.).drawn_box());
+            let stripes = image::RgbaImage::from_fn(512, 64, |x, _| {
+                image::Rgba([if matches!(x, 508 | 510) { 255 } else { 0 }, 0, 0, 255])
+            });
+            let thumbnail = fitted(stripes.clone(), Some(fit(64., 0.)));
+            assert!(thumbnail.width() < stripes.width());
+            let full = fitted(stripes, Some(detail));
+            assert_eq!(full.dimensions(), (512, 64));
+            assert_eq!([508, 509, 510].map(|x| full[(x, 0)][0]), [255, 0, 255]);
+        });
+    }
+
+    #[test]
+    fn the_atlas_bounds_both_fits_even_for_the_long_edge_of_a_cover() {
+        let room = Room {
+            max_side: 80,
+            ..laid_out((200, 200))
+        };
+        for fit in [RasterFit::Inside(room), RasterFit::Covering(room)] {
+            let sheet = fitted(image::RgbaImage::new(400, 200), Some(fit));
+            assert_eq!(sheet.dimensions(), (80, 40));
+            let vector = drawn_svg(BAR, Some(fit), picture_bytes()).unwrap();
+            assert_eq!(vector.dimensions(), (80, 40));
+            assert!(drawn_svg(BAR, Some(fit), 0).is_none());
+        }
+    }
+
+    #[test]
+    fn increasing_an_svg_box_never_loses_detail_when_a_bucket_exceeds_memory() {
+        let budget = super::super::pictures::Rasters::pixel_budget(64 << 20);
+        let pixels = budget / 4;
+        let draw = |within| {
+            let fit = RasterFit::Inside(Room {
+                max_side: 8192,
+                ..laid_out(within)
+            });
+            svg_dimensions(3., 2., Some(fit), budget).unwrap()
+        };
+        let before = draw((4096, 4096));
+        assert_eq!(before, (4096, 2731));
+        let (w, h) = draw((8192, 4096));
+        assert!(w >= 4098 && h >= 2732);
+        assert!(u64::from(w) * u64::from(h) <= pixels);
+        assert!(u64::from(w + 1) * u64::from(h) > pixels);
+        assert_eq!(draw((8192, 8192)), (w, h));
+    }
+
+    #[test]
+    fn the_largest_scale_accounts_for_rounding_both_sides() {
+        let fit = Some(RasterFit::Inside(laid_out((128, 128))));
+        let cases = [
+            (1, (1, 1)),
+            (2, (2, 1)),
+            (4, (2, 2)),
+            (5, (2, 2)),
+            (6, (3, 2)),
+        ];
+        for (pixels, expected) in cases {
+            let actual = svg_dimensions(3., 2., fit, pixels * 4);
+            assert_eq!(actual, Some(expected));
+        }
+    }
+
     fn laid_out(within: (u32, u32)) -> Room {
         Room {
             within,
+            max_side: u32::MAX,
             laid_out: true,
             scale: 1.,
         }
@@ -380,6 +509,7 @@ mod resource_limits {
     fn an_svg_whose_room_is_only_the_window_draws_at_its_own_size_in_device_pixels() {
         let window = Room {
             within: (4096, 2048),
+            max_side: u32::MAX,
             laid_out: false,
             scale: 2.,
         };

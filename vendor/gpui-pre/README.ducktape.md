@@ -27,3 +27,4 @@ Published sources and the Apache-2.0 license retained.
   multi-line text drew every line. Under nowrap it now lays the text out with each `\n` and `\r`
   as a space, as CSS collapses them; the text keeps its byte length, so runs, indices and
   selection ranges keep their offsets.
+- **Picture resolution.** `Window::max_image_side` exposes the sprite atlas's tile limit so a picture clipped by a viewport can ask for its actual display resolution without exceeding a device texture.

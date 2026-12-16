@@ -34,3 +34,5 @@ Published sources and the Apache-2.0 license retained.
 
 The crate is a member of the app's workspace, so the app's gates lint it and run its tests (on
 Linux its Apple code is compiled out).
+
+The Metal atlas reports its existing maximum tile side to GPUI for image sizing.

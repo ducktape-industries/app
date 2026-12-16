@@ -207,3 +207,56 @@ fn a_wheel_notch_over_a_lone_wide_block_moves_it_sideways(cx: &mut gpui_kit::Tes
         "the block moved sideways: {before:?} -> {after:?}"
     );
 }
+
+#[gpui_kit::test]
+fn opening_a_dialog_keeps_an_already_latched_list_still(cx: &mut gpui_kit::TestAppContext) {
+    use gpui_kit::TouchPhase::{Ended, Moved, Started};
+    cx.update(gpui_kit::init);
+    let screen = |open| {
+        let mut children = vec![wide_in_a_list()];
+        if open {
+            children.push(container_with_style(
+                "picture",
+                div().size(px(40.)).style().clone(),
+                [],
+            ));
+        }
+        wire::Node::Overlay {
+            id: named_id("preview"),
+            label: Some("Picture".into()),
+            on_dismiss: None,
+            children,
+            style: crate::render::test_style(div().size_full().style().clone()),
+        }
+    };
+    let window = cx.open_window(size(px(200.), px(100.)), |_, _| {
+        ViewTree::new(screen(false))
+    });
+    let tree = window.root(cx).unwrap();
+    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    let send = |native: &mut gpui_kit::VisualTestContext, touch_phase, x| {
+        native.update(|window, cx| {
+            let event = gpui_kit::ScrollEvent {
+                position: point(px(x), px(20.)),
+                delta: gpui_kit::ScrollDelta::Pixels(point(px(0.), px(-5.))),
+                touch_phase,
+                ..Default::default()
+            };
+            let _ = window.dispatch_event(event.to_platform_input(), cx);
+        });
+        native.run_until_parked();
+        wide_at(native).1
+    };
+    let before = wide_at(&mut native).1;
+    let moving = send(&mut native, Started, 20.);
+    assert!(moving < before);
+    tree.update(&mut native, |tree, cx| tree.replace(screen(true), &[], cx));
+    let behind = wide_at(&mut native).1;
+    assert_eq!(moving, behind);
+    assert_eq!(send(&mut native, Moved, 20.), behind);
+    assert_eq!(send(&mut native, Ended, 100.), behind);
+    assert_eq!(send(&mut native, Moved, 100.), behind);
+    tree.update(&mut native, |tree, cx| tree.replace(screen(false), &[], cx));
+    assert_eq!(wide_at(&mut native).1, behind);
+    assert!(send(&mut native, Started, 20.) < behind);
+}
