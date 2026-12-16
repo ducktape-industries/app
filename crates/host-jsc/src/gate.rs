@@ -21,6 +21,19 @@ use std::time::{Duration, Instant};
 /// The view memory every session runs under: the setting's default.
 pub const VIEW_BYTES: usize = 64 << 20;
 
+fn prepared(
+    runner: &dyn ViewRunner,
+    hash: [u8; 32],
+    code: &[u8],
+) -> Result<ducktape_host::contract::Prepared, String> {
+    use futures::FutureExt as _;
+    let prepared = runner.prepare(hash, Code::of(code), VIEW_BYTES);
+    match prepared.now_or_never() {
+        Some(prepared) => prepared.map_err(|failure| format!("prepare: {failure}")),
+        None => Err("prepare: the runner did not answer at once".into()),
+    }
+}
+
 /// One recorded session and what the wasmtime reference gives for it.
 pub struct Session {
     /// The view's name.
@@ -204,9 +217,7 @@ pub struct Ran {
 /// restored from it, the rest replayed and hashed).
 pub fn run(runner: &dyn ViewRunner, session: &Session) -> Result<Ran, String> {
     let hash = hash_of(&session.code);
-    let _held = runner
-        .prepare(hash, Code::of(&session.code), VIEW_BYTES)
-        .map_err(|failure| format!("prepare: {failure}"))?;
+    let _held = prepared(runner, hash, &session.code)?;
     let mut whole = seat(runner, hash, 1)?;
     whole.init()?;
     let (mut fuel, mut equal, mut ticks) = (0, 0, Vec::new());
@@ -283,9 +294,7 @@ pub fn revive(
     kill: Option<Kill<'_>>,
 ) -> Result<Revived, String> {
     let hash = hash_of(&session.code);
-    let held = runner
-        .prepare(hash, Code::of(&session.code), VIEW_BYTES)
-        .map_err(|failure| format!("prepare: {failure}"))?;
+    let held = prepared(runner, hash, &session.code)?;
     let k = session.snapshot_at;
     let last_kept = (k + 10).min(session.ticks.len() - 2);
     let mut old = seat(runner, hash, 4)?;
@@ -335,9 +344,7 @@ pub fn revive(
 /// names the entries it ran, `vv` and `nn`.
 pub fn entries(runner: &dyn ViewRunner, code: &[u8]) -> Result<(), String> {
     let hash = hash_of(code);
-    let _held = runner
-        .prepare(hash, Code::of(code), VIEW_BYTES)
-        .map_err(|failure| format!("prepare: {failure}"))?;
+    let _held = prepared(runner, hash, code)?;
     for (instance, entries, ran) in [(1, Entries::View, b"vv"), (2, Entries::Notifier, b"nn")] {
         let mut seat = seat_as(runner, hash, instance, entries)?;
         seat.init()?;

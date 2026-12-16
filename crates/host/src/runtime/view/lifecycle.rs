@@ -71,8 +71,9 @@ impl View {
                 bytes: &bytes,
                 file: Some((&path, 0)),
             };
-            let (hash, prepared) =
-                Self::prepare(&**runner, code, &shown).map_err(before_any_candidate)?;
+            let (hash, prepared) = Self::prepare(&**runner, code, &shown)
+                .await
+                .map_err(before_any_candidate)?;
             let view = Box::new(ViewCode {
                 from_file: Some(path.clone()),
                 ..view_code(runner, None, (hash, prepared.hold), &bytes)
@@ -166,7 +167,7 @@ impl View {
         // manifest before any of its code is compiled
         let listing = list_view(program, &asked_of.chain, &view_bytes);
         show(Slot::Listed(Box::new(listing.clone())));
-        let outcome = (|| -> Result<Loaded, Failure> {
+        let outcome: Result<Loaded, Failure> = async {
             // a view drawn of other code: this deployment replaces it, on
             // the seat's own thread once the code is prepared (`Mounted::swap`)
             let swap = {
@@ -183,7 +184,7 @@ impl View {
             show(Slot::Compiling(Box::new(listing)));
             let compiled = Instant::now();
             let runner = crate::contract::runner();
-            let code = Self::prepare(&**runner, view_bytes.code(), &shown);
+            let code = Self::prepare_hashed(&**runner, hash, view_bytes.code(), &shown).await;
             timing.compile = compiled.elapsed();
             crate::perf::record(key, "compile", timing.compile.as_micros() as u64);
             let (_, prepared) = code?;
@@ -218,7 +219,8 @@ impl View {
                 code: Box::new(view),
                 shown,
             })
-        })();
+        }
+        .await;
         timing.hash = Some(hash);
         timing.outcome = match &outcome {
             Ok(Loaded::Fresh(_)) => {
@@ -913,7 +915,10 @@ impl View {
     ) -> Result<Self, String> {
         let runner = crate::contract::runner();
         // held until the instance holds the code itself
-        let (code, _held) = Self::prepare(&**runner, Code::of(bytes), shown)
+        use futures::FutureExt as _;
+        let prepared = Self::prepare(&**runner, Code::of(bytes), shown).now_or_never();
+        let (code, _held) = prepared
+            .ok_or("the runner did not prepare at once")?
             .map_err(|failure| failure.to_string())?;
         let mut view = Self::instantiate(network, program, runner, code, shown)?;
         let listing = list_view(program, &view.connection.chain, bytes);
@@ -938,8 +943,19 @@ impl View {
     /// of a load, measured on its own: its sha256, which instances are
     /// seated by, and the runner's answer (`ViewRunner::prepare`), whose
     /// hold keeps the code prepared.
-    pub fn prepare(
+    pub async fn prepare(
         runner: &dyn ViewRunner,
+        code: Code<'_>,
+        shown: &str,
+    ) -> Result<([u8; 32], Prepared), Failure> {
+        use sha2::Digest as _;
+        let hash = sha2::Sha256::digest(code.bytes).into();
+        Self::prepare_hashed(runner, hash, code, shown).await
+    }
+
+    async fn prepare_hashed(
+        runner: &dyn ViewRunner,
+        hash: [u8; 32],
         code: Code<'_>,
         shown: &str,
     ) -> Result<([u8; 32], Prepared), Failure> {
@@ -960,12 +976,9 @@ impl View {
             // run all the same: what fails names the wire and the node
             tracing::warn!(target: "ducktape::app", reason = "view_wire_differs", "{shown}: {wire}");
         }
-        let hash = {
-            use sha2::Digest as _;
-            sha2::Sha256::digest(bytes).into()
-        };
         let prepared = runner
             .prepare(hash, code, Self::view_bytes())
+            .await
             .map_err(|failure| Failure::Refused(format!("{shown}: {failure}")))?;
         Ok((hash, prepared))
     }

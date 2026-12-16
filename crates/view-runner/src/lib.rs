@@ -5,12 +5,12 @@ use std::path::Path;
 use std::sync::Arc;
 
 pub trait ViewRunner: Send + Sync + 'static {
-    fn prepare(
-        &self,
+    fn prepare<'a>(
+        &'a self,
         hash: [u8; 32],
-        code: Code<'_>,
+        code: Code<'a>,
         view_bytes: usize,
-    ) -> Result<Prepared, Failure>;
+    ) -> rt::Fut<'a, Result<Prepared, Failure>>;
     fn instantiate(&self, hash: [u8; 32], seat: SeatId, entries: Entries, land: Landing);
     fn describe(
         &self,

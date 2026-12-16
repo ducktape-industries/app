@@ -155,13 +155,13 @@ impl Default for DeferredRunner {
 }
 
 impl ViewRunner for DeferredRunner {
-    fn prepare(
-        &self,
+    fn prepare<'a>(
+        &'a self,
         hash: [u8; 32],
-        code: crate::contract::Code<'_>,
+        code: crate::contract::Code<'a>,
         view_bytes: usize,
-    ) -> Result<crate::contract::Prepared, crate::contract::Failure> {
-        self.inner.prepare(hash, code, view_bytes)
+    ) -> rt::Fut<'a, Result<crate::contract::Prepared, crate::contract::Failure>> {
+        ViewRunner::prepare(&self.inner, hash, code, view_bytes)
     }
 
     fn holds_again(&self) -> bool {

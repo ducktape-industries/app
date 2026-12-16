@@ -379,7 +379,7 @@ impl Running {
     }
 }
 
-impl ViewRunner for WasmtimeRunner {
+impl WasmtimeRunner {
     fn prepare(
         &self,
         hash: [u8; 32],
@@ -411,6 +411,17 @@ impl ViewRunner for WasmtimeRunner {
             source,
             hold: module,
         })
+    }
+}
+
+impl ViewRunner for WasmtimeRunner {
+    fn prepare<'a>(
+        &'a self,
+        hash: [u8; 32],
+        code: Code<'a>,
+        view_bytes: usize,
+    ) -> rt::Fut<'a, Result<Prepared, Failure>> {
+        Box::pin(async move { WasmtimeRunner::prepare(self, hash, code, view_bytes) })
     }
 
     fn holds_again(&self) -> bool {

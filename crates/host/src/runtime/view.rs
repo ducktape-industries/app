@@ -585,8 +585,9 @@ pub fn prepared_on_for_test(
     // the tests write their views as text; a runner takes wasm
     let code = wat::parse_bytes(code).expect("the test's view parses");
     let view_bytes = usize::try_from(crate::backend::view_bytes()).unwrap_or(usize::MAX);
-    let prepared = runner
-        .prepare(hash, Code::of(&code), view_bytes)
+    let prepared = runner.prepare(hash, Code::of(&code), view_bytes);
+    let prepared = futures::FutureExt::now_or_never(prepared)
+        .expect("the test's runner prepares at once")
         .expect("the test's code compiles");
     HELD.lock().unwrap().push(prepared.hold);
     hash

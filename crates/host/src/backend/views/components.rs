@@ -10,7 +10,6 @@ pub struct Components {
     root: PathBuf,
     verified: bool,
     layouts: Mutex<BTreeMap<BlobId, SectionLayout>>,
-    reading: tokio::sync::Mutex<()>,
     reads: Mutex<BTreeMap<(BlobId, bool, Component), Read>>,
 }
 
@@ -24,7 +23,6 @@ impl Components {
             root: super::super::dirs().cache.join("sections").join(namespace),
             verified,
             layouts: Mutex::new(BTreeMap::new()),
-            reading: tokio::sync::Mutex::new(()),
             reads: Mutex::new(BTreeMap::new()),
         }
     }
@@ -135,7 +133,6 @@ impl Components {
         mut asking: impl FnMut(BlobId),
         mut each: impl FnMut((BlobId, bool), Read),
     ) {
-        let _reading = self.reading.lock().await;
         let mut whole = Vec::new();
         let mut ranges = Vec::new();
         let mut done = |code, result| each(code, result);

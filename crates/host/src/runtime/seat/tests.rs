@@ -140,14 +140,48 @@ fn a_load_a_pane_claimed_goes_first() {
             code: None,
         }
     };
+    let waiting = VecDeque::from([load(0), load(0), load(3), load(0)]);
     assert_eq!(
-        first_claimed_or_first_waiting_load(&VecDeque::from([load(0), load(0), load(3), load(0)])),
-        2
+        first_claimed_else_one_for_no_pane(&waiting, false),
+        Some((2, false))
     );
     assert_eq!(
-        first_claimed_or_first_waiting_load(&VecDeque::from([load(0), load(0)])),
-        0
+        first_claimed_else_one_for_no_pane(&waiting, true),
+        Some((2, false))
     );
+    let preloads = VecDeque::from([load(0), load(0)]);
+    assert_eq!(
+        first_claimed_else_one_for_no_pane(&preloads, false),
+        Some((0, true))
+    );
+    assert_eq!(first_claimed_else_one_for_no_pane(&preloads, true), None);
+    assert_eq!(
+        first_claimed_else_one_for_no_pane(&VecDeque::new(), false),
+        None
+    );
+}
+
+#[test]
+fn a_seat_a_pane_holds_is_shown_while_another_read_of_the_roster_hangs() {
+    const PROGRAM: &str = "seat-tests-held-in-a-roster-read";
+    let view = view_declaring("Held", "", Tint::None, "");
+    let hangs = ::programs::View {
+        name: "seat-tests-hangs-first".into(),
+        view: unserved(),
+    };
+    let held_view = ::programs::View {
+        name: PROGRAM.into(),
+        view: blob_id(&view),
+    };
+    let node = FakeNode::new(Vec::new(), vec![hangs, held_view], vec![view]);
+    let (roster, registry) = (Roster::default(), Registry::default());
+    let seat = Mounted::seat();
+    lock(&seat).instance = 7501;
+    lock(&registry).insert((PROGRAM, 7501), seat.clone());
+    handle().block_on(read_roster(node.asked_of.clone(), &roster, &registry));
+    node.wait_for_held(|held| held == 1);
+    wait_for_seat(&seat, |seat| !seat.slot.loading());
+    assert_eq!(node.held().0, 1, "the other read stopped hanging");
 }
 
 /// Claim: a roster read reads every preload's bytes before any is prepared,

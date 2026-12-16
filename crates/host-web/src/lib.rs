@@ -1,5 +1,5 @@
 //! The browser's view runner: view-runner's contract over the page's own WebAssembly, reached from Rust through js-sys.
-//! `prepare` meters the code (the page counts no fuel and bounds no memory) and starts the page's compile; a seat lands once the page instantiated it, and every call lands before it returns.
+//! `prepare` meters the code in a worker (the page counts no fuel and bounds no memory) and starts the page's compile; a seat lands once the page instantiated it, and every call lands before it returns.
 
 #[cfg(target_family = "wasm")]
 mod page;

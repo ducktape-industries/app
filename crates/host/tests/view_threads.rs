@@ -45,8 +45,9 @@ fn seated(
     Prepared,
 ) {
     let code = wat::parse_str(text).expect("parses");
-    let held = runner
-        .prepare(hash, Code::of(&code), 4 * PAGE)
+    let prepared = runner.prepare(hash, Code::of(&code), 4 * PAGE);
+    let held = futures::FutureExt::now_or_never(prepared)
+        .expect("the wasmtime runner answers at once")
         .expect("compiles");
     runner.instantiate(hash, SeatId("view-threads", 0), Entries::View, land);
     let Ok(Landed::Seated(instance)) = landing.recv_blocking() else {

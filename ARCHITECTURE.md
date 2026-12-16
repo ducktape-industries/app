@@ -171,7 +171,7 @@ quit) are `Windows`' methods.
 | **window / main** (GPUI foreground) | every entity method and the timers the entities and layers own (`Toast`'s dismiss, an open menu's ages in `layers::Chrome`, a `Seat`'s clocks); every `WindowRoot` render and its layers'; `Seat::turn`, which begins each wasm call and takes its answer in (a frame's sanitize, `merge`, `ViewTree::replace`); `ViewTree` layout and paint; AX door answers (`ax::serve`); the entities' own `Task` futures (connect, each `Session`'s `/v1/heads` follow, sign-in) — polled on the GPUI foreground inside `runtime.enter()` (`spawn_on_runtime`), so their HTTP bodies are decoded here | `shell/launch.rs` |
 | **`views-kernel`** (one tokio current-thread runtime) | the I/O driver for every `reqwest`/WebSocket; view-originated node calls (`kernel/node.rs` `spawn_asked`/`spawn_consented`, `changes`, `heads`); the banner queue (`notify::in_order`); its blocking pool runs `program.describe`, OS banners and device-key opening | `rt::task::handle` |
 | **view threads** (`view <program>`, one per seated instance on the desktop and Android) | instantiation (store, memory, linking and export binding), then `init`, `tick`, `snapshot` and `restore`, and the decode of each frame it answers (`Landing::reading_frames`), landed on the seat's `Landing`; a view stuck in a call holds only its own | `runner/wasmtime.rs` (`WasmtimeRunner::with_view_threads`) |
-| **`view-loader` threads** (at most `loaders()`, the parallelism the OS reports) | each takes the next queued load: fetch, verify and prepare (`View::load`), then park the code for the seat or finish a preload; a pane's load goes ahead of the preloads | `seat::queue` |
+| **`view-loader` threads** (at most `loaders()`, the parallelism the OS reports) | each takes the next queued load: fetch, verify and prepare (`View::load`), then park the code for the seat or finish a preload; a pane's load takes any free loader, a seat claimed while its load still waits is given one at once (`seat::mounted`), and the preloads run one at a time behind the panes' loads, since one compile already uses every core | `seat::queue` |
 | **`roster` thread** | one network's `/v1/programs` and its seat reconciliation on connect and on each new block; it queues the loads and returns, never waiting on one | `roster::spawn_roster_read` |
 | **`ax-door`** | TCP accept, then each connection read and parsed on a thread of its own, one request per connection (a caller that stalls or trickles holds up no other); each request is forwarded to the window thread, which answers them in turn (a long `/wait` holds the next caller's answer) | `ax/http.rs` |
 | **freedesktop listener** (non-macOS) | banner clicks off the session bus | `src/os/freedesktop.rs` |
@@ -194,9 +194,12 @@ roster ─► blob ─► ducktape.view ─► compile ─► seat ─► tick �
    query; the app takes every entry it lists), stores the
    list in that network's `Roster` (`Network::roster`, the
    one its `Net` hands its `Rail`), retires seats of programs that left,
-   creates a preloaded seat `(program, 0)` for each program and queues a
-   load for every seat whose active code moved (or that was never
-   asked of this node), then returns: nothing waits on a load. A head that
+   creates a preloaded seat `(program, 0)` for each program and reads the view of
+   every seat whose active code moved (or that was never asked of this
+   node), the seats a pane holds first (`seat::read_ahead`): a pane's seat is
+   listed and its load queued as its own bytes land, whatever the rest of
+   the read still waits for, and the seats no pane holds are listed together
+   once the last of them is read. Then it returns: nothing waits on a load. A head that
    moves the height (`Session::head_heard`, off the node's `/v1/heads`) is
    handed to `Network::head_reached`, which repeats it where the roster is due
    (`Network::deployments_checked`), one read in flight at a time; a read asked for during one starts when it ends. A load that finds the drawn view already current
@@ -221,7 +224,9 @@ roster ─► blob ─► ducktape.view ─► compile ─► seat ─► tick �
    not know is warned of and grants nothing), logs `view_wire_differs`
    when its wire is not this app's (the view runs all the
    same, and a failure of it says so), and hands the code to the view runner
-   (`ViewRunner::prepare`). The wasmtime runner (`runner/wasmtime.rs`, the desktop's
+   (`ViewRunner::prepare`), whose answer is a future: the browser's runner meters
+   the code in a worker, so the page's one thread only awaits it (`crates/host-web`).
+   The wasmtime runner (`runner/wasmtime.rs`, the desktop's
    and Android's) compiles it with Cranelift once `view_meter::accepts` takes it, finds
    the compiled module by the code's sha256 while anything holds it, and keeps
    compiled code across launches as one file per code (`code_file`), mapped as it is;

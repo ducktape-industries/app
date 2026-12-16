@@ -599,7 +599,7 @@ pub(super) fn mounted(
             View::start(load.program, load.code, &load.seat, &load.asked_of, timing)
         }),
         Some(load) => queue(load),
-        None => {}
+        None => a_loader_takes_the_waiting_load_of(&seat),
     }
     rail_moved();
     seat
@@ -651,11 +651,13 @@ pub(super) struct Load {
 struct Loaders {
     waiting: VecDeque<Load>,
     running: usize,
+    one_runs_for_no_pane: bool,
 }
 
 static LOADING: Mutex<Loaders> = Mutex::new(Loaders {
     waiting: VecDeque::new(),
     running: 0,
+    one_runs_for_no_pane: false,
 });
 
 pub(super) fn queue(load: Load) {
@@ -665,13 +667,30 @@ pub(super) fn queue(load: Load) {
         true => loaders.waiting.push_front(load),
         false => loaders.waiting.push_back(load),
     }
+    let no_loader_would_take_it = claimed || loaders.running == 0;
+    if no_loader_would_take_it {
+        start_a_loader(loaders);
+    }
+}
+
+fn a_loader_takes_the_waiting_load_of(seat: &Arc<Mutex<Mounted>>) {
+    let loaders = lock(&LOADING);
+    let its_load_waits = (loaders.waiting.iter()).any(|load| Arc::ptr_eq(&load.seat, seat));
+    if its_load_waits {
+        start_a_loader(loaders);
+    }
+}
+
+fn start_a_loader(mut loaders: std::sync::MutexGuard<'_, Loaders>) {
     if loaders.running >= super::loaders() {
         return;
     }
     loaders.running += 1;
     drop(loaders);
     let spawned = rt::task::worker("view-loader", async {
-        while let Some(load) = next_load() {
+        let mut ran_for_no_pane = false;
+        while let Some((load, for_no_pane)) = next_load(ran_for_no_pane) {
+            ran_for_no_pane = for_no_pane;
             load.run().await;
         }
     });
@@ -702,20 +721,30 @@ pub(super) fn queue(load: Load) {
     }
 }
 
-fn next_load() -> Option<Load> {
+fn next_load(ran_for_no_pane: bool) -> Option<(Load, bool)> {
     let mut loaders = lock(&LOADING);
-    let next = first_claimed_or_first_waiting_load(&loaders.waiting);
-    let load = loaders.waiting.remove(next);
-    if load.is_none() {
-        loaders.running -= 1;
+    if ran_for_no_pane {
+        loaders.one_runs_for_no_pane = false;
+    }
+    let next = first_claimed_else_one_for_no_pane(&loaders.waiting, loaders.one_runs_for_no_pane);
+    let load = next.and_then(|(at, for_no_pane)| Some((loaders.waiting.remove(at)?, for_no_pane)));
+    match &load {
+        Some((_, for_no_pane)) => loaders.one_runs_for_no_pane |= *for_no_pane,
+        None => loaders.running -= 1,
     }
     load
 }
 
-fn first_claimed_or_first_waiting_load(waiting: &VecDeque<Load>) -> usize {
-    (waiting.iter())
-        .position(|load| lock(&load.seat).instance != 0)
-        .unwrap_or(0)
+fn first_claimed_else_one_for_no_pane(
+    waiting: &VecDeque<Load>,
+    one_runs_for_no_pane: bool,
+) -> Option<(usize, bool)> {
+    let claimed = (waiting.iter()).position(|load| lock(&load.seat).instance != 0);
+    match claimed {
+        Some(at) => Some((at, false)),
+        None if one_runs_for_no_pane => None,
+        None => (!waiting.is_empty()).then_some((0, true)),
+    }
 }
 
 enum Read {
@@ -725,58 +754,69 @@ enum Read {
     Loader,
 }
 
-pub(super) fn read_ahead(loads: Vec<Load>) {
+pub(super) fn read_ahead(mut loads: Vec<Load>) {
     if loads.is_empty() {
         return;
     }
+    loads.sort_by_key(|load| lock(&load.seat).instance == 0);
     let network = loads[0].asked_of.on.get();
     drop(rt::task::spawn(async move {
         let began = Instant::now();
-        let read = read_every(loads).await;
-        let (programs, from_node) = (
-            read.len(),
-            (read.iter())
-                .filter(|(_, _, timing)| timing.blob == "node")
-                .count(),
-        );
-        let mut prepare = Vec::new();
-        {
-            let _rail = network.as_ref().map(|network| lock(&network.seats));
-            for (load, read, timing) in read {
-                if lock(&load.seat).generation != load.generation {
-                    continue;
-                }
-                match read {
-                    Read::View(listing) => {
-                        lock(&load.seat).show(load.generation, Slot::Listed(listing));
-                        prepare.push(load);
+        let shown_and_queued = |read: Vec<(Load, Read, LoadTiming)>| {
+            let mut prepare = Vec::new();
+            {
+                let _rail = network.as_ref().map(|network| lock(&network.seats));
+                for (load, read, timing) in read {
+                    if lock(&load.seat).generation != load.generation {
+                        continue;
                     }
-                    Read::Loader => prepare.push(load),
-                    Read::None => load.land(move |_, landed| {
-                        *landed = timing;
-                        Ok(Loaded::Empty)
-                    }),
-                    Read::Failed(failure) => load.land(move |_, landed| {
-                        *landed = timing;
-                        Err(Unloaded {
-                            hash: None,
-                            failure,
-                        })
-                    }),
+                    match read {
+                        Read::View(listing) => {
+                            lock(&load.seat).show(load.generation, Slot::Listed(listing));
+                            prepare.push(load);
+                        }
+                        Read::Loader => prepare.push(load),
+                        Read::None => load.land(move |_, landed| {
+                            *landed = timing;
+                            Ok(Loaded::Empty)
+                        }),
+                        Read::Failed(failure) => load.land(move |_, landed| {
+                            *landed = timing;
+                            Err(Unloaded {
+                                hash: None,
+                                failure,
+                            })
+                        }),
+                    }
                 }
             }
-        }
+            let views = prepare.len();
+            for load in prepare {
+                queue(load);
+            }
+            views
+        };
+        let (mut programs, mut from_node, mut views) = (0usize, 0usize, 0usize);
+        let mut of_no_pane = Vec::new();
+        read_every(loads, |load, read, timing| {
+            programs += 1;
+            from_node += usize::from(timing.blob == "node");
+            let a_pane_holds_it = lock(&load.seat).instance != 0;
+            match a_pane_holds_it {
+                true => views += shown_and_queued(vec![(load, read, timing)]),
+                false => of_no_pane.push((load, read, timing)),
+            }
+        })
+        .await;
+        views += shown_and_queued(of_no_pane);
         tracing::info!(
             target: "ducktape::perf",
             programs,
             from_node,
-            views = prepare.len(),
+            views,
             read_ms = began.elapsed().as_millis(),
             "view_read"
         );
-        for load in prepare {
-            queue(load);
-        }
     }));
 }
 
@@ -792,23 +832,22 @@ enum Source {
 type ViewBytes =
     Result<Option<(crate::backend::blobs::Blob, &'static str)>, crate::backend::blobs::Fetch>;
 
-async fn read_every(loads: Vec<Load>) -> Vec<(Load, Read, LoadTiming)> {
+async fn read_every(loads: Vec<Load>, mut each: impl FnMut(Load, Read, LoadTiming)) {
     use crate::backend::blobs::kept_bytes_each;
     use crate::backend::views::{view_in, view_of};
-    let mut read = Vec::with_capacity(loads.len());
     let mut asked = Vec::new();
     for load in loads {
         let mut timing = LoadTiming::default();
         match caught(&load, &mut timing, read_source) {
-            Ok(Source::Read(done)) => read.push((load, done, timing)),
+            Ok(Source::Read(done)) => each(load, done, timing),
             Ok(Source::Node { code, bare, client }) => {
                 asked.push((load, timing, code, bare, client))
             }
-            Err(failure) => read.push((load, Read::Failed(failure), timing)),
+            Err(failure) => each(load, Read::Failed(failure), timing),
         }
     }
     let Some(client) = asked.first().map(|asked| asked.4.clone()) else {
-        return read;
+        return;
     };
     let seats: Vec<_> = (asked.iter())
         .map(|(load, _, code, ..)| (*code, load.seat.clone(), load.generation))
@@ -843,12 +882,12 @@ async fn read_every(loads: Vec<Load>) -> Vec<(Load, Read, LoadTiming)> {
                         let done = caught(&load, &mut timing, |load, timing| {
                             read_listing(load, timing, view.clone())
                         });
-                        read.push((load, done.unwrap_or_else(Read::Failed), timing));
+                        each(load, done.unwrap_or_else(Read::Failed), timing);
                     }
                 },
             )
             .await;
-        return read;
+        return;
     }
     let mut codes = Vec::new();
     for asked in &asked {
@@ -869,7 +908,7 @@ async fn read_every(loads: Vec<Load>) -> Vec<(Load, Read, LoadTiming)> {
             let done = caught(&load, &mut timing, |load, timing| {
                 read_listing(load, timing, view)
             });
-            read.push((load, done.unwrap_or_else(Read::Failed), timing));
+            each(load, done.unwrap_or_else(Read::Failed), timing);
         }
     })
     .await;
@@ -878,13 +917,12 @@ async fn read_every(loads: Vec<Load>) -> Vec<(Load, Read, LoadTiming)> {
         let done = caught(&load, &mut timing, |load, timing| {
             read_listing(load, timing, view)
         });
-        read.push((load, done.unwrap_or_else(Read::Failed), timing));
+        each(load, done.unwrap_or_else(Read::Failed), timing);
     }
     for (load, timing, ..) in asked {
         let failure = Failure::Refused("the node's answer left this program's code out".into());
-        read.push((load, Read::Failed(failure), timing));
+        each(load, Read::Failed(failure), timing);
     }
-    read
 }
 
 fn caught<T>(

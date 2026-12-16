@@ -445,7 +445,9 @@ fn a_ticked_view_survives_a_swap_with_its_state() {
     let alive = old.alive.clone();
     let mounted = Mounted::seat();
     mounted.lock().unwrap().slot = Slot::Ready(Box::new(old));
-    let (code, prepared) = View::prepare(&**crate::contract::runner(), Code::of(&bytes), "probe")
+    let prepared = View::prepare(&**crate::contract::runner(), Code::of(&bytes), "probe");
+    let (code, prepared) = futures::FutureExt::now_or_never(prepared)
+        .expect("prepares at once")
         .map_err(|f| f.to_string())
         .expect("compiles");
     let mut deployment = ViewCode::for_test("", "", 0);
@@ -588,8 +590,10 @@ fn growing_past_memory(in_init: bool) -> View {
     ))
     .unwrap();
     let runner = crate::contract::runner();
-    let (code, _held) =
-        View::prepare(&**runner, Code::of(&bytes), "past-memory").expect("prepared");
+    let prepared = View::prepare(&**runner, Code::of(&bytes), "past-memory");
+    let (code, _held) = futures::FutureExt::now_or_never(prepared)
+        .expect("prepares at once")
+        .expect("prepared");
     let mut view = View::instantiate(&own_network(), "past-memory", runner, code, "past-memory")
         .expect("instantiated");
     view.wire = "0".into();

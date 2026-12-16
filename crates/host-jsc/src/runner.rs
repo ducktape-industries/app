@@ -357,21 +357,23 @@ impl JscRunner {
 }
 
 impl ViewRunner for JscRunner {
-    fn prepare(
-        &self,
+    fn prepare<'a>(
+        &'a self,
         hash: [u8; 32],
-        code: ducktape_host::contract::Code<'_>,
+        code: ducktape_host::contract::Code<'a>,
         view_bytes: usize,
-    ) -> Result<Prepared, Failure> {
-        self.wasm()?;
-        let view_bytes = u64::try_from(view_bytes).unwrap_or(u64::MAX);
-        let (hold, source) = self.shared.code.prepare(
-            self.shared.cache.as_deref(),
-            &hash,
-            code.bytes,
-            view_bytes,
-        )?;
-        Ok(Prepared { source, hold })
+    ) -> rt::Fut<'a, Result<Prepared, Failure>> {
+        Box::pin(async move {
+            self.wasm()?;
+            let view_bytes = u64::try_from(view_bytes).unwrap_or(u64::MAX);
+            let (hold, source) = self.shared.code.prepare(
+                self.shared.cache.as_deref(),
+                &hash,
+                code.bytes,
+                view_bytes,
+            )?;
+            Ok(Prepared { source, hold })
+        })
     }
 
     fn instantiate(&self, hash: [u8; 32], seat: SeatId, entries: Entries, land: Landing) {

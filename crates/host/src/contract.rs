@@ -759,7 +759,10 @@ pub struct OsFacts {
 pub struct Limits {
     /// Concurrent view loads. Desktop: `available_parallelism`. Phone: 1,
     /// because one Cranelift compile peaks at 200-315 MB and the phone's
-    /// memory killer is the owner.
+    /// memory killer is the owner. The browser: `hardwareConcurrency`, its
+    /// runner metering in workers. These are the loads panes wait for: the
+    /// loads of seats no pane holds run one at a time whatever this says,
+    /// since one compile already uses every core.
     pub loaders: usize,
     /// What a roster read does for a program nobody opened (SPEC §4.7).
     /// Read by `View::load`.

@@ -1,4 +1,4 @@
-//! The runner and its seats on the page's one thread: metered code by hash while it is held, its compile a promise of the page's, and each seat's exports in a map by id, so an instance stays `Send`.
+//! The runner and its seats on the page's one thread: code metered in a worker (`meter.js`) and kept by hash while it is held, its compile a promise of the page's, and each seat's exports in a map by id, so an instance stays `Send`.
 //! A call arms `gas_left`, runs the export and reads the meter after it, as the JavaScriptCore runner's page does, with no glue in between.
 
 use js_sys::{
@@ -14,18 +14,21 @@ use view_runner::{
     SeatId, ViewInstance, ViewRunner,
 };
 use wasm_bindgen::closure::Closure;
+use wasm_bindgen::prelude::wasm_bindgen;
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 
 const VIEW_FUEL: i64 = i64::MAX;
 const NOT_HELD: &str = "the view's code is not prepared, or nothing holds it any more";
+const UNSUPPORTED: &str = "unsupported";
 
 static NEXT: AtomicU64 = AtomicU64::new(1);
 
 thread_local! {
+    static METERING: RefCell<HashMap<([u8; 32], u64), Promise>> = RefCell::default();
     static COMPILES: RefCell<HashMap<u64, Promise>> = RefCell::default();
     static SEATS: RefCell<HashMap<u64, Seat>> = RefCell::default();
-    static DESCRIBED: RefCell<HashMap<[u8; 32], Option<Promise>>> = RefCell::default();
+    static DESCRIBED: RefCell<HashMap<[u8; 32], Promise>> = RefCell::default();
     static KEPT: RefCell<HashMap<u64, Kept>> = RefCell::default();
 }
 
@@ -64,43 +67,41 @@ impl WebRunner {
             .filter_map(Weak::upgrade)
             .find(|code| view_bytes.is_none_or(|bytes| code.view_bytes == bytes))
     }
-}
 
-fn compiling(id: u64) -> Option<Promise> {
-    COMPILES.with_borrow(|compiles| compiles.get(&id).cloned())
-}
+    fn held_compiling(&self, hash: &[u8; 32], view_bytes: u64) -> Option<Arc<Prepare>> {
+        self.held(hash, Some(view_bytes))
+            .filter(|held| compiling(held.id).is_some())
+    }
 
-fn compile(bytes: &[u8]) -> Promise {
-    WebAssembly::compile(&Uint8Array::from(bytes))
-}
-
-fn metered(code: &[u8], view_bytes: u64) -> Result<Vec<u8>, Failure> {
-    view_meter::meter(code, view_bytes).map_err(|refusal| match refusal {
-        view_meter::Refusal::Unsupported(_) => Failure::Unsupported(refusal.to_string()),
-        view_meter::Refusal::Memory { .. } => Failure::Runner(refusal.to_string()),
-    })
-}
-
-impl ViewRunner for WebRunner {
-    fn prepare(
+    async fn prepared(
         &self,
         hash: [u8; 32],
         code: Code<'_>,
         view_bytes: usize,
     ) -> Result<Prepared, Failure> {
         let view_bytes = u64::try_from(view_bytes).unwrap_or(u64::MAX);
-        let held = self
-            .held(&hash, Some(view_bytes))
-            .filter(|held| compiling(held.id).is_some());
-        if let Some(held) = held {
+        if let Some(held) = self.held_compiling(&hash, view_bytes) {
             return Ok(Prepared {
                 source: CodeSource::Memory,
                 hold: held,
             });
         }
-        let held = self.held(&hash, Some(view_bytes));
-        let promise = compile(&metered(code.bytes, view_bytes)?);
-        let prepared = match held {
+        let metered = METERING.with_borrow_mut(|metering| {
+            metering
+                .entry((hash, view_bytes))
+                .or_insert_with(|| metered_apart(code.bytes, view_bytes))
+                .clone()
+        });
+        let metered = JsFuture::from(metered).await;
+        METERING.with_borrow_mut(|metering| metering.remove(&(hash, view_bytes)));
+        let metered: Uint8Array = metered.map_err(refusal)?.unchecked_into();
+        if let Some(held) = self.held_compiling(&hash, view_bytes) {
+            return Ok(Prepared {
+                source: CodeSource::Memory,
+                hold: held,
+            });
+        }
+        let prepared = match self.held(&hash, Some(view_bytes)) {
             Some(held) => held,
             None => {
                 let fresh = Arc::new(Prepare {
@@ -116,11 +117,86 @@ impl ViewRunner for WebRunner {
                 fresh
             }
         };
-        COMPILES.with_borrow_mut(|compiles| compiles.insert(prepared.id, promise));
+        let compile = WebAssembly::compile(&metered);
+        COMPILES.with_borrow_mut(|compiles| compiles.insert(prepared.id, compile));
         Ok(Prepared {
             source: CodeSource::Cold,
             hold: prepared,
         })
+    }
+}
+
+#[wasm_bindgen]
+extern "C" {
+    #[wasm_bindgen(thread_local_v2, js_namespace = ["import", "meta"], js_name = url)]
+    static BINDINGS: String;
+}
+
+#[wasm_bindgen(module = "/src/meter.js")]
+extern "C" {
+    #[wasm_bindgen(js_name = meterApart)]
+    fn meter_apart(bindings: &str, module: &JsValue, code: Uint8Array, view_bytes: u64) -> Promise;
+    #[wasm_bindgen(js_name = compileApart)]
+    fn compile_apart(
+        bindings: &str,
+        module: &JsValue,
+        code: Uint8Array,
+        view_bytes: u64,
+    ) -> Promise;
+}
+
+#[wasm_bindgen(js_name = meterView)]
+pub fn meter_view(code: &[u8], view_bytes: u64) -> Result<Vec<u8>, JsValue> {
+    view_meter::meter(code, view_bytes).map_err(|refusal| {
+        let kind = match refusal {
+            view_meter::Refusal::Unsupported(_) => UNSUPPORTED,
+            view_meter::Refusal::Memory { .. } => "memory",
+        };
+        Array::of2(&kind.into(), &refusal.to_string().into()).into()
+    })
+}
+
+fn metered_apart(code: &[u8], view_bytes: u64) -> Promise {
+    BINDINGS.with(|bindings| {
+        meter_apart(
+            bindings,
+            &wasm_bindgen::module(),
+            Uint8Array::from(code),
+            view_bytes,
+        )
+    })
+}
+
+fn refusal(refused: JsValue) -> Failure {
+    let words = |value: JsValue| value.as_string().unwrap_or_else(|| format!("{value:?}"));
+    match refused.dyn_into::<Array>() {
+        Ok(refused) => {
+            let said = words(refused.get(1));
+            match refused.get(0).as_string().as_deref() == Some(UNSUPPORTED) {
+                true => Failure::Unsupported(said),
+                false => Failure::Runner(said),
+            }
+        }
+        Err(stopped) => Failure::Runner(words(stopped)),
+    }
+}
+
+fn compiling(id: u64) -> Option<Promise> {
+    COMPILES.with_borrow(|compiles| compiles.get(&id).cloned())
+}
+
+fn compile(bytes: &[u8]) -> Promise {
+    WebAssembly::compile(&Uint8Array::from(bytes))
+}
+
+impl ViewRunner for WebRunner {
+    fn prepare<'a>(
+        &'a self,
+        hash: [u8; 32],
+        code: Code<'a>,
+        view_bytes: usize,
+    ) -> rt::Fut<'a, Result<Prepared, Failure>> {
+        Box::pin(self.prepared(hash, code, view_bytes))
     }
 
     fn instantiate(&self, hash: [u8; 32], _: SeatId, entries: Entries, land: Landing) {
@@ -159,13 +235,18 @@ impl ViewRunner for WebRunner {
             described
                 .entry(hash)
                 .or_insert_with(|| {
-                    view_meter::meter(module.bytes, crate::DESCRIBE_MEMORY)
-                        .ok()
-                        .map(|metered| compile(&metered))
+                    BINDINGS.with(|bindings| {
+                        compile_apart(
+                            bindings,
+                            &wasm_bindgen::module(),
+                            Uint8Array::from(module.bytes),
+                            crate::DESCRIBE_MEMORY,
+                        )
+                    })
                 })
                 .clone()
         });
-        Box::pin(async move { described(promise?, &op).await })
+        Box::pin(async move { described(promise, &op).await })
     }
 
     fn module(

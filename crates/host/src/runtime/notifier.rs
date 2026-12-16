@@ -623,8 +623,9 @@ impl View {
         }
         let runner = crate::contract::runner();
         // held until the instance holds the code itself
-        let (code, _held) =
-            Self::prepare(&**runner, code, &shown).map_err(|failure| failure.to_string())?;
+        let (code, _held) = Self::prepare(&**runner, code, &shown)
+            .await
+            .map_err(|failure| failure.to_string())?;
         let mut notifier = Self::seated(
             program,
             INSTANCE,

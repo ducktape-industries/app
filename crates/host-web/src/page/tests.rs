@@ -56,11 +56,13 @@ async fn a_tick_hands_its_events_over_and_lands_the_frame() {
     let hash = [1; 32];
     let held = runner
         .prepare(hash, Code::of(&view(TICKS)), 4 * PAGE)
+        .await
         .expect("prepares");
     assert_eq!(held.source, CodeSource::Cold);
     assert_eq!(
         runner
             .prepare(hash, Code::of(&view(TICKS)), 4 * PAGE)
+            .await
             .expect("prepares")
             .source,
         CodeSource::Memory
@@ -85,6 +87,7 @@ async fn a_module_carrying_its_notifier_runs_the_entries_its_seat_names() {
     let code = wat::parse_str(view_runner::testing::VIEW_CARRYING_ITS_NOTIFIER).expect("parses");
     let _held = runner
         .prepare(hash, Code::of(&code), 4 * PAGE)
+        .await
         .expect("prepares");
     for (entries, ran) in [(Entries::View, b"vv"), (Entries::Notifier, b"nn")] {
         let (Landed::Seated(mut instance), landing) = seat_as(&runner, hash, entries).await else {
@@ -111,6 +114,7 @@ async fn a_grow_past_the_view_memory_setting_is_memory() {
     );
     let _held = runner
         .prepare(hash, Code::of(&code), 4 * PAGE)
+        .await
         .expect("prepares");
     let (mut instance, landing) = seated(&runner, hash).await;
     instance.begin_init();
@@ -128,6 +132,7 @@ async fn a_panic_hook_hands_its_first_line_over() {
     );
     let _held = runner
         .prepare(hash, Code::of(&code), 4 * PAGE)
+        .await
         .expect("prepares");
     let (mut instance, landing) = seated(&runner, hash).await;
     instance.begin_init();
@@ -151,6 +156,7 @@ async fn a_view_missing_an_export_is_a_fault() {
     let hash = [4; 32];
     let _held = runner
         .prepare(hash, Code::of(&view(r#"(func (export "init"))"#)), 4 * PAGE)
+        .await
         .expect("prepares");
     let (landed, _) = seat(&runner, hash).await;
     assert!(
@@ -165,6 +171,7 @@ async fn a_module_without_snapshot_and_restore_seats_and_traps_when_asked() {
     let hash = [5; 32];
     let _held = runner
         .prepare(hash, Code::of(&view(TICKS)), 4 * PAGE)
+        .await
         .expect("prepares");
     let (mut instance, landing) = seated(&runner, hash).await;
     instance.begin_snapshot();
@@ -194,6 +201,7 @@ async fn snapshot_and_restore_answer_a_result() {
     );
     let _held = runner
         .prepare(hash, Code::of(&code), 4 * PAGE)
+        .await
         .expect("prepares");
     let (mut instance, landing) = seated(&runner, hash).await;
     instance.begin_snapshot();
@@ -225,6 +233,7 @@ async fn an_unknown_import_traps_when_called() {
     .expect("parses");
     let _held = runner
         .prepare(hash, Code::of(&code), 4 * PAGE)
+        .await
         .expect("prepares");
     let (mut instance, landing) = seated(&runner, hash).await;
     instance.begin_init();
@@ -241,6 +250,7 @@ async fn code_nothing_holds_is_freed() {
     let hash = [8; 32];
     let held = runner
         .prepare(hash, Code::of(&view(TICKS)), 4 * PAGE)
+        .await
         .expect("prepares");
     let (instance, _) = seated(&runner, hash).await;
     drop(held);
@@ -257,6 +267,7 @@ async fn code_nothing_holds_is_freed() {
     assert_eq!(
         runner
             .prepare(hash, Code::of(&view(TICKS)), 4 * PAGE)
+            .await
             .expect("prepares")
             .source,
         CodeSource::Cold
@@ -264,17 +275,17 @@ async fn code_nothing_holds_is_freed() {
 }
 
 #[wasm_bindgen_test]
-fn the_runner_refuses_what_the_meter_refuses() {
+async fn the_runner_refuses_what_the_meter_refuses() {
     let runner = WebRunner::new();
     let started = wat::parse_str(r#"(module (memory (export "memory") 1) (func $go) (start $go))"#)
         .expect("parses");
     assert!(matches!(
-        runner.prepare([9; 32], Code::of(&started), 4 * PAGE),
+        runner.prepare([9; 32], Code::of(&started), 4 * PAGE).await,
         Err(Failure::Unsupported(_))
     ));
     let big = wat::parse_str(r#"(module (memory (export "memory") 8))"#).expect("parses");
     assert!(matches!(
-        runner.prepare([10; 32], Code::of(&big), 4 * PAGE),
+        runner.prepare([10; 32], Code::of(&big), 4 * PAGE).await,
         Err(Failure::Runner(_))
     ));
 }
