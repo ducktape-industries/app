@@ -1,7 +1,8 @@
 # Loading a view
 
-A view's load runs on a loader thread, from fetching its bytes to its
-first tree on screen. Every stage lands under the seat's key
+A loader fetches and prepares the view. On desktop and Android the view's
+own thread instantiates it and runs its calls. The window thread awaits
+the results and mounts the tree. Every stage lands under the seat's key
 (`Key::View { program, instance }`), so a swap's stages and the new view's
 ticks sit in one row. Times are µs; `fuel.*` are fuel units.
 
@@ -12,7 +13,7 @@ ticks sit in one row. Times are µs; `fuel.*` are fuel units.
 | `view_bytes` | gauge | same | the bytes' size |
 | `compile` | samples | same, around `View::prepare` | preparing the code |
 | `compile.memory`, `compile.disk`, `compile.cold` | counter | same, from the prepared code's `CodeSource` | an in-process cache hit, a disk-cache hit or a cold compile |
-| `instantiate`, `fuel.instantiate` | samples | `lifecycle.rs` | instantiating the module, and its start function's fuel |
+| `instantiate`, `fuel.instantiate` | samples | `lifecycle.rs` | from requesting an instance until it lands (including thread startup on desktop and Android), and its fuel use |
 | `snapshot`, `fuel.snapshot` | samples | `lifecycle.rs`, a swap only | the old view's snapshot |
 | `snapshot_bytes` | gauge | same | the snapshot's size |
 | `restore`, `fuel.restore` | samples | `lifecycle.rs`, a swap only | the new view reading that snapshot |

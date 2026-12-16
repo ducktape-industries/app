@@ -320,24 +320,17 @@ impl WasmtimeRunner {
     pub fn engine(&self) -> &Engine {
         &self.compiler.engine
     }
+}
 
-    fn instance(
-        &self,
-        hash: [u8; 32],
-        seat: SeatId,
+impl Running {
+    fn instantiate(
+        module: Arc<Module>,
+        view_bytes: usize,
         entries: Entries,
         land: &Landing,
-    ) -> Result<WasmtimeInstance, Fault> {
-        let held = lock(&self.code)
-            .get(&hash)
-            .and_then(|(module, view_bytes)| Some((module.upgrade()?, *view_bytes)));
-        let Some((module, view_bytes)) = held else {
-            return Err(Fault::Runner(
-                "the view's code is not prepared, or nothing holds it any more".into(),
-            ));
-        };
+    ) -> Result<Self, Fault> {
         let mut store = Store::new(
-            &self.compiler.engine,
+            module.engine(),
             HostState {
                 limits: ViewLimits::new(view_bytes),
                 panic: None,
@@ -346,7 +339,7 @@ impl WasmtimeRunner {
         store.limiter(|state| &mut state.limits);
         // A view's one import is the panic hook's (`wire::abi`); anything
         // else the module asks for traps if it is ever called.
-        let mut linker = Linker::<HostState>::new(&self.compiler.engine);
+        let mut linker = Linker::<HostState>::new(module.engine());
         linker
             .func_wrap(
                 wire::abi::IMPORT_MODULE,
@@ -377,23 +370,11 @@ impl WasmtimeRunner {
             .map_err(|error| Fault::Trap(first_line(&error)))?;
         let exports = Exports::bind(&mut store, &instance, entries)
             .map_err(|error| Fault::Trap(error.to_string()))?;
-        let running = Running {
+        Ok(Self {
             store,
             exports,
             land: land.clone(),
             _code_held_while_running: module,
-        };
-        let meter = Arc::new(Mutex::new(Meter::default()));
-        lock(&meter).took(&running);
-        let runs = match self.calls {
-            Calls::InPlace => Runs::Here(Box::new(running)),
-            Calls::OnViewThreads => Runs::OnItsThread(running.on_its_thread(seat, &meter)?),
-        };
-        Ok(WasmtimeInstance {
-            hash,
-            meter,
-            land: land.clone(),
-            runs,
         })
     }
 }
@@ -461,11 +442,17 @@ impl ViewRunner for WasmtimeRunner {
     }
 
     fn instantiate(&self, hash: [u8; 32], seat: SeatId, entries: Entries, land: Landing) {
-        let landed = match self.instance(hash, seat, entries, &land) {
-            Ok(instance) => Landed::Seated(Box::new(instance)),
-            Err(fault) => Landed::Fault(fault),
+        let held = lock(&self.code)
+            .get(&hash)
+            .and_then(|(module, view_bytes)| Some((module.upgrade()?, *view_bytes)));
+        let Some((module, view_bytes)) = held else {
+            return land.send(Landed::Fault(Fault::Runner(
+                "the view's code is not prepared, or nothing holds it any more".into(),
+            )));
         };
-        land.send(landed);
+        self.calls.seat(hash, seat, land, move |land| {
+            Running::instantiate(module, view_bytes, entries, land)
+        });
     }
 
     fn describe(
@@ -637,21 +624,62 @@ impl WasmtimeInstance {
     }
 }
 
-impl Running {
-    fn on_its_thread(
+impl Calls {
+    fn seat(
         self,
+        hash: [u8; 32],
         seat: SeatId,
-        meter: &Arc<Mutex<Meter>>,
-    ) -> Result<std::sync::mpsc::Sender<Call>, Fault> {
-        let (calls, called) = std::sync::mpsc::channel();
-        let meter = meter.clone();
-        std::thread::Builder::new()
-            .name(format!("view {}", seat.0))
-            .spawn(move || self.answer_each(called, &meter))
-            .map_err(|error| Fault::Runner(format!("no thread for the view: {error}")))?;
-        Ok(calls)
+        land: Landing,
+        instantiate: impl FnOnce(&Landing) -> Result<Running, Fault> + Send + 'static,
+    ) {
+        let build = move |land: &Landing| {
+            let running = match instantiate(land) {
+                Ok(running) => running,
+                Err(fault) => {
+                    land.send(Landed::Fault(fault));
+                    return None;
+                }
+            };
+            let mut meter = Meter::default();
+            meter.took(&running);
+            Some((running, Arc::new(Mutex::new(meter))))
+        };
+        let seated = move |land: &Landing, meter, runs| {
+            land.send(Landed::Seated(Box::new(WasmtimeInstance {
+                hash,
+                meter,
+                land: land.clone(),
+                runs,
+            })));
+        };
+        match self {
+            Self::InPlace => {
+                if let Some((running, meter)) = build(&land) {
+                    seated(&land, meter, Runs::Here(Box::new(running)));
+                }
+            }
+            Self::OnViewThreads => {
+                let destination = land.clone();
+                let spawned = std::thread::Builder::new()
+                    .name(format!("view {}", seat.0))
+                    .spawn(move || {
+                        let Some((running, meter)) = build(&destination) else {
+                            return;
+                        };
+                        let (calls, called) = std::sync::mpsc::channel();
+                        seated(&destination, meter.clone(), Runs::OnItsThread(calls));
+                        running.answer_each(called, &meter);
+                    });
+                if let Err(error) = spawned {
+                    let fault = Fault::Runner(format!("no thread for the view: {error}"));
+                    land.send(Landed::Fault(fault));
+                }
+            }
+        }
     }
+}
 
+impl Running {
     fn answer_each(mut self, called: std::sync::mpsc::Receiver<Call>, meter: &Mutex<Meter>) {
         for call in called {
             let answer = std::panic::AssertUnwindSafe(|| self.answer(call, meter));
@@ -1222,6 +1250,8 @@ fn first_line(error: &wasmtime::Error) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    mod seating;
 
     const PAGE: usize = 65_536;
 

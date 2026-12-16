@@ -170,8 +170,8 @@ quit) are `Windows`' methods.
 |---|---|---|
 | **window / main** (GPUI foreground) | every entity method and the timers the entities and layers own (`Toast`'s dismiss, an open menu's ages in `layers::Chrome`, a `Seat`'s clocks); every `WindowRoot` render and its layers'; `Seat::turn`, which begins each wasm call and takes its answer in (a frame's sanitize, `merge`, `ViewTree::replace`); `ViewTree` layout and paint; AX door answers (`ax::serve`); the entities' own `Task` futures (connect, each `Session`'s `/v1/heads` follow, sign-in) — polled on the GPUI foreground inside `runtime.enter()` (`spawn_on_runtime`), so their HTTP bodies are decoded here | `shell/launch.rs` |
 | **`views-kernel`** (one tokio current-thread runtime) | the I/O driver for every `reqwest`/WebSocket; view-originated node calls (`kernel/node.rs` `spawn_asked`/`spawn_consented`, `changes`, `heads`); the banner queue (`notify::in_order`); its blocking pool runs `program.describe`, OS banners and device-key opening | `rt::task::handle` |
-| **view threads** (`view <program>`, one per seated instance on the desktop and Android) | that instance's `init`, `tick`, `snapshot` and `restore`, and the decode of each frame it answers (`Landing::reading_frames`), landed on the seat's `Landing`; a view stuck in a call holds only its own | `runner/wasmtime.rs` (`WasmtimeRunner::with_view_threads`) |
-| **`view-loader` threads** (at most `loaders()`, the parallelism the OS reports) | each takes the next queued load: fetch, verify, compile, instantiate, snapshot/restore (`View::load`, the calls themselves on the view's thread), then the install; a pane's load goes ahead of the preloads | `seat::queue` |
+| **view threads** (`view <program>`, one per seated instance on the desktop and Android) | instantiation (store, memory, linking and export binding), then `init`, `tick`, `snapshot` and `restore`, and the decode of each frame it answers (`Landing::reading_frames`), landed on the seat's `Landing`; a view stuck in a call holds only its own | `runner/wasmtime.rs` (`WasmtimeRunner::with_view_threads`) |
+| **`view-loader` threads** (at most `loaders()`, the parallelism the OS reports) | each takes the next queued load: fetch, verify and prepare (`View::load`), then park the code for the seat or finish a preload; a pane's load goes ahead of the preloads | `seat::queue` |
 | **`roster` thread** | one network's `/v1/programs` and its seat reconciliation on connect and on each new block; it queues the loads and returns, never waiting on one | `roster::spawn_roster_read` |
 | **`ax-door`** | TCP accept, then each connection read and parsed on a thread of its own, one request per connection (a caller that stalls or trickles holds up no other); each request is forwarded to the window thread, which answers them in turn (a long `/wait` holds the next caller's answer) | `ax/http.rs` |
 | **freedesktop listener** (non-macOS) | banner clicks off the session bus | `src/os/freedesktop.rs` |
@@ -249,16 +249,19 @@ roster ─► blob ─► ducktape.view ─► compile ─► seat ─► tick �
    open. The pane that claims it queues it as a load: the loader holds
    the module again from the code cache (`seat::hold_code`,
    `ViewRunner::held`, which may read and deserialize the whole file, so
-   the window thread never calls it) and parks its start for the seat's
-   thread (`View::start`: instantiate and `init`, nothing fetched or
-   compiled again); with that file gone the load fetches and compiles
+   the window thread never calls it) and parks its start for the seat
+   (`View::start`, nothing fetched or compiled again); with that file gone the load fetches and compiles
    it. A seat claimed while its preload is on the way keeps the module
    that preload made, and the pane starts it once the preload lands.
    No loader seats a view or begins a call into one: over an empty seat a
-   pane holds, the prepared code is parked on the seat, whose own thread
-   seats it (`View::seated`: an instance with its exports bound, nothing run)
-   and `init`s it (`Loaded::Seat`, `seat::start_in`); a replacement is
-   `restore`d instead (`seat::swap_in`). The wasmtime runner's `ViewLimits`
+   pane holds, the prepared code is parked on the seat (`Loaded::Seat`).
+   The window thread asks for an instance (`View::seated`) and awaits
+   its `Landing` before asking for `init` (`seat::start_in`) or a
+   replacement's `restore` (`seat::swap_in`). On desktop and Android
+   the runner pins the prepared module and starts the instance's own
+   thread. That thread creates the store, links and binds the exports,
+   then reports a fault or returns the ready instance's handle and
+   serves its calls. The wasmtime runner's `ViewLimits`
    (`runner/wasmtime.rs`) bounds linear memory and tables at the
    `memory.view_bytes` setting `prepare` was given (`backend::view_bytes`); a
    grow past it traps as `Fault::Memory`.
@@ -381,9 +384,8 @@ prepares the new code (`ViewRunner::prepare`) and parks it on the seat
 drawn view has taken the input it heard (answers owed to it hold nothing
 back): the old view's `snapshot` (only if it has ticked
 at all, else the fresh one is `init`ed), the fresh instance, its `restore`,
-its `first_frame`, each begun once the one before landed (at once on the
-wasmtime runner, so the whole sequence runs in one poll there; later on a
-runner that answers across a process boundary). The seat does not turn the
+its `first_frame`, each begun once the one before landed. Only an in-place
+runner guarantees an immediate answer. The seat does not turn the
 drawn view meanwhile (`Mounted::owned`), so nothing can tick it between
 the snapshot and the install. The snapshot is taken mid-work: the old
 instance's requests end with it, and the fresh instance's `attach` asks
@@ -1289,7 +1291,7 @@ and `shell/layers/launcher/` (screens), `shell/layers/overlays/approve.rs`;
   on, switched in Settings › About): drawn uncached, it reads on each
   frame the window draws and asks for no frame of its own, and it walks
   the regions as it opens and on Read regions again.
-- **Window-thread work.** A view's wasm calls (`init`, `tick`, `snapshot`,
+- **Window-thread work.** Instantiation, a view's wasm calls (`init`, `tick`, `snapshot`,
   `restore`) and each frame's decode run on the view's own thread
   (`WasmtimeRunner::with_view_threads`; in place under `WasmtimeRunner::new`).
   The frame's sanitize (`shape`), `merge` and `ViewTree::replace` run on the
