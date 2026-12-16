@@ -6,53 +6,15 @@ use super::super::super::entities::{Adding, Founding, FoundingState, NodeAt, Pro
 use super::super::super::ink::{self, *};
 use super::super::super::theme;
 use super::super::fields::{NativeInput, TextField};
-use super::{Back, Footer, LauncherLayer, LauncherScreen, walk};
+use super::{Back, Footer, LauncherLayer, LauncherScreen, models, walk};
 use crate::a11y::Control as _;
 use ducktape_host::session::{
-    Attached, Course, Founded, Input, InputKind, PROVIDERS, Stage, Step, TeamModel, Waiting,
-    courses, model_name, newest, provider_named, providers_matching,
+    Attached, Course, Founded, Input, InputKind, PROVIDERS, Stage, Step, Waiting, courses,
+    provider_named, providers_matching,
 };
-use gpui_kit::component::select::{Select, SelectItem};
+use gpui_kit::component::{Disableable as _, checkbox::Checkbox, select::Select};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
-
-#[derive(Clone)]
-pub(super) struct ModelChoice {
-    id: TeamModel,
-    label: SharedString,
-}
-
-impl SelectItem for ModelChoice {
-    type Value = TeamModel;
-
-    fn value(&self) -> &TeamModel {
-        &self.id
-    }
-
-    fn title(&self) -> SharedString {
-        self.label.clone()
-    }
-}
-
-pub(super) fn choices(state: &FoundingState) -> Vec<ModelChoice> {
-    state
-        .logins
-        .iter()
-        .flat_map(|row| {
-            row.models.iter().map(move |model| ModelChoice {
-                id: TeamModel {
-                    login: row.login.clone(),
-                    id: model.id.clone(),
-                },
-                label: format!(
-                    "{} · via {} ({})",
-                    model.name, row.login.name, row.login.provider
-                )
-                .into(),
-            })
-        })
-        .collect()
-}
 
 const COMPUTE_GUIDE: &str = "https://ducktape.industries/start.html#compute";
 
@@ -453,24 +415,18 @@ impl LauncherLayer {
             };
             return vec![lead("models-none", none, ink).into_any_element()];
         }
-        let leading = newest(&state.models);
         let this = cx.weak_entity();
         let group = |provider: &str| {
             let label = provider_named(provider);
             let label = label.map_or(provider.to_owned(), |known| known.name.to_owned());
-            let theirs =
-                (0..state.models.len()).filter(|nth| state.models[*nth].provider == provider);
-            let (first, rest): (Vec<usize>, Vec<usize>) =
-                theirs.partition(|nth| leading.contains(nth));
+            let (first, rest) = models::on_node(&state.models, provider);
             let others = self.others.contains(provider);
-            let shown = first.iter().chain(rest.iter().filter(|_| others));
-            let chip = |nth: usize| {
-                let model = &state.models[nth];
-                let id = SharedString::from(format!("model/{}/{}", model.provider, model.id));
-                let name = model_name(&state.models, nth).to_owned();
-                mono(400, 13.).id(id).child(name).into_any_element()
-            };
-            let models: Vec<AnyElement> = shown.map(|&nth| chip(nth)).collect();
+            let count = rest.len();
+            let shown = first.into_iter().chain(rest.into_iter().filter(|_| others));
+            let models = shown.map(|model| {
+                let id = SharedString::from(format!("model/{provider}/{}", model.id));
+                mono(400, 13.).id(id).child(model.label)
+            });
             let this = this.clone();
             let expanding = provider.to_owned();
             let flip = move |cx: &mut App| {
@@ -481,10 +437,10 @@ impl LauncherLayer {
                     cx.notify();
                 });
             };
-            let toggle = (!rest.is_empty()).then(|| {
+            let toggle = (count != 0).then(|| {
                 let text = match others {
                     true => "Newest only".to_owned(),
-                    false => format!("Others ({})", rest.len()),
+                    false => format!("Others ({count})"),
                 };
                 ink::link_running("models-others", text, flip, true, ink)
             });
@@ -509,7 +465,7 @@ impl LauncherLayer {
         providers.into_iter().map(group).collect()
     }
 
-    pub(super) fn founding_screen(&self, window: &mut Window, cx: &App) -> AnyElement {
+    pub(super) fn founding_screen(&self, window: &mut Window, cx: &Context<Self>) -> AnyElement {
         let stage = self.founding.read(cx).get().stage.clone();
         match stage {
             Stage::Closed | Stage::Where => self.place(window, cx),
@@ -688,7 +644,7 @@ impl LauncherLayer {
         }
     }
 
-    fn details(&self, window: &mut Window, cx: &App) -> AnyElement {
+    fn details(&self, window: &mut Window, cx: &Context<Self>) -> AnyElement {
         let ink = self.ink(cx);
         let state = self.founding.read(cx).get();
         let fields = &self.fields;
@@ -774,10 +730,25 @@ impl LauncherLayer {
                 "No account can answer"
             })
             .disabled(!ready || state.busy);
+        let toggle = self.team_others.map(|expanded| {
+            Checkbox::new("founding-show-other-models")
+                .label("Show other models")
+                .checked(expanded)
+                .disabled(state.busy)
+                .on_change(cx.listener(|this, checked, window, cx| {
+                    this.refresh_models(*checked, window, cx);
+                }))
+        });
         let model = field(
             "founding-model-label",
             "Team model",
-            picker.into_any_element(),
+            div()
+                .flex()
+                .flex_col()
+                .gap_2()
+                .children(toggle)
+                .child(picker)
+                .into_any_element(),
             None,
             &ink,
         );
@@ -900,7 +871,7 @@ impl LauncherLayer {
         (fields, go)
     }
 
-    fn attached(&self, attached: &Attached, window: &mut Window, cx: &App) -> AnyElement {
+    fn attached(&self, attached: &Attached, window: &mut Window, cx: &Context<Self>) -> AnyElement {
         let ink = self.ink(cx);
         let state = self.founding.read(cx).get();
         let stopped = (attached.stopped.clone()).map(|why| alert("founding-stopped", why, &ink));

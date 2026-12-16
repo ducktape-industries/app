@@ -1721,55 +1721,6 @@ async fn offered_by(
     }
 }
 
-pub fn newest(models: &[Offered]) -> Vec<usize> {
-    let mut held: Vec<(&str, &str, Vec<u64>, usize)> = Vec::new();
-    for (nth, model) in models.iter().enumerate() {
-        let (family, version) = versioned(&model.name);
-        let kin = held
-            .iter_mut()
-            .find(|(provider, kin, ..)| *provider == model.provider.as_str() && *kin == family);
-        match kin {
-            Some(kin) if version > kin.2 => {
-                kin.2 = version;
-                kin.3 = nth;
-            }
-            Some(_) => {}
-            None => held.push((&model.provider, family, version, nth)),
-        }
-    }
-    held.into_iter().map(|(.., nth)| nth).collect()
-}
-
-fn versioned(name: &str) -> (&str, Vec<u64>) {
-    let Some((family, last)) = name.trim().rsplit_once(' ') else {
-        return (name, Vec::new());
-    };
-    let version: Option<Vec<u64>> = last.split('.').map(|part| part.parse().ok()).collect();
-    match version {
-        Some(version) => (family, version),
-        None => (name, Vec::new()),
-    }
-}
-
-pub fn model_name(models: &[Offered], nth: usize) -> &str {
-    let Some(model) = models.get(nth) else {
-        return "";
-    };
-    let first = |name: &str| name.split_once(' ').map(|(word, _)| word.len());
-    let word = first(&model.name).map(|len| &model.name[..len]);
-    let theirs = models
-        .iter()
-        .filter(|other| other.provider == model.provider);
-    let shared = word.filter(|word| {
-        let mut theirs = theirs.clone();
-        theirs.all(|other| other.name.split_once(' ').map(|(head, _)| head) == Some(*word))
-    });
-    match shared {
-        Some(word) => model.name[word.len()..].trim_start(),
-        None => &model.name,
-    }
-}
-
 fn free_name(provider: &Provider, state: &FoundingState) -> String {
     let base = provider.name.to_lowercase();
     let held = |name: &str| {

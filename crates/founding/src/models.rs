@@ -240,22 +240,26 @@ pub async fn listed(
     node: &Node<'_>,
     provider: &str,
 ) -> Result<(u64, Vec<(String, String)>), String> {
-    let page = json!({"after": null, "limit": MODELS_PAGE});
-    let query = json!({"provider_models": {"provider": provider, "page": page}});
-    let reply = ask(node, HARNESS, query).await?;
-    let rows = reply
-        .pointer("/provider_models/items")
-        .and_then(Value::as_array);
-    let height = reply
-        .pointer("/provider_models/height")
-        .and_then(Value::as_u64);
     let named = |row: &Value| {
         let id = row.get("id")?.as_str()?.to_owned();
         let name = row.get("name")?.as_str()?.to_owned();
         Some((id, name))
     };
-    let models = rows.into_iter().flatten().filter_map(named).collect();
-    Ok((height.unwrap_or_default(), models))
+    let mut models = Vec::new();
+    let mut after = Value::Null;
+    loop {
+        let page = json!({"after": after, "limit": MODELS_PAGE});
+        let query = json!({"provider_models": {"provider": provider, "page": page}});
+        let reply = ask(node, HARNESS, query).await?;
+        let listed = &reply["provider_models"];
+        if let Some(rows) = listed["items"].as_array() {
+            models.extend(rows.iter().filter_map(named));
+        }
+        after = listed["next"].clone();
+        if after.is_null() {
+            return Ok((listed["height"].as_u64().unwrap_or_default(), models));
+        }
+    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -440,14 +444,18 @@ mod tests {
     #[test]
     fn asking_for_models_lists_them_then_reads_what_is_listed() {
         let items = json!([{"id": "claude-opus-5", "name": "Claude Opus 5"}, {"id": 3}]);
-        let reply = json!({"provider_models": {"height": 12, "items": items}});
-        let (client, host) = (
-            unreached(),
-            Fake::answering(&[("harness provider_models", reply)]),
-        );
+        let first = json!({"provider_models": {"height": 12, "items": items, "next": "ab"}});
+        let newer = json!([{"id": "claude-opus-5-5", "name": "Opus"}]);
+        let last = json!({"provider_models": {"height": 12, "items": newer, "next": null}});
+        let client = unreached();
+        let host = Fake::answering(&[
+            ("harness provider_models", first),
+            ("harness provider_models", last),
+        ]);
         let listed = block_on(models(&node(&client, &host), "anthropic")).unwrap();
         let opus = ("claude-opus-5".to_owned(), "Claude Opus 5".to_owned());
-        assert_eq!(listed, (12, vec![opus]));
+        let latest = ("claude-opus-5-5".to_owned(), "Opus".to_owned());
+        assert_eq!(listed, (12, vec![opus, latest]));
         let asked = json!({"list_models": {"provider": "anthropic"}});
         assert_eq!(host.sent(), [(HARNESS.to_owned(), asked)]);
     }

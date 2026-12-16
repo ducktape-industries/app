@@ -38,6 +38,7 @@ mod connect;
 mod founding;
 mod key;
 mod layout;
+mod models;
 mod recovery;
 mod walk;
 
@@ -274,7 +275,7 @@ pub(in crate::shell) struct Fields {
     pub(in crate::shell) setup_code: NativeInput,
     network_name: NativeInput,
     founder_name: NativeInput,
-    team_model: Entity<SelectState<Vec<founding::ModelChoice>>>,
+    team_model: Entity<SelectState<models::Menu>>,
     pub(in crate::shell) answer: NativeInput,
     pub(in crate::shell) model_name: NativeInput,
     pub(in crate::shell) model_search: NativeInput,
@@ -298,6 +299,7 @@ pub(in crate::shell) struct LauncherLayer {
     layout: crate::backend::Layout,
     layout_stop: FocusHandle,
     others: std::collections::BTreeSet<String>,
+    team_others: Option<bool>,
     asked: Option<u64>,
     _subscriptions: [Subscription; 5],
 }
@@ -361,7 +363,7 @@ impl LauncherLayer {
             cx.notify();
         };
         let unentered = |_: &mut Self, _: &mut Context<Self>| {};
-        let items = founding::choices(founding.read(cx).get());
+        let (items, team_others) = models::choices(&founding.read(cx).get().logins, false, None);
         let team_model = cx.new(|cx| SelectState::new(items, None, window, cx).searchable(true));
         let confirm = |this: &mut Self, cx: &mut Context<Self>| {
             let submit = this.confirm_details();
@@ -452,9 +454,13 @@ impl LauncherLayer {
         let endpoint = session.read(cx).get().endpoint.clone();
         fields.endpoint.set(endpoint.clone(), window, cx);
         let subscriptions = [
-            cx.subscribe(
+            cx.subscribe_in(
                 &fields.team_model,
-                |this, _, _: &SelectEvent<Vec<founding::ModelChoice>>, cx| {
+                window,
+                |this, _, _: &SelectEvent<models::Menu>, window, cx| {
+                    if this.team_others == Some(false) {
+                        this.refresh_models(false, window, cx);
+                    }
                     this.founding
                         .entity()
                         .update(cx, |founding, cx| founding.clear_error(cx));
@@ -488,6 +494,7 @@ impl LauncherLayer {
             layout: Default::default(),
             layout_stop: cx.focus_handle().tab_stop(true),
             others: Default::default(),
+            team_others,
             asked: None,
             _subscriptions: subscriptions,
         }
@@ -588,6 +595,17 @@ impl LauncherLayer {
         }
     }
 
+    fn refresh_models(&mut self, expanded: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let logins = &self.founding.read(cx).get().logins;
+        let selected = self.fields.team_model.read(cx).selected_value();
+        let (items, toggle) = models::choices(logins, expanded, selected);
+        self.team_others = toggle;
+        self.fields
+            .team_model
+            .update(cx, |select, cx| select.set_items(items, window, cx));
+        cx.notify();
+    }
+
     fn founding_moved(
         &mut self,
         founding: &Entity<Founding>,
@@ -624,15 +642,12 @@ impl LauncherLayer {
         let fresh = matches!(state.stage, Stage::Closed | Stage::Where | Stage::Address)
             && state.logins.is_empty();
         let sync = fresh || (choosing && sheet_closed);
-        let choices = sync.then(|| founding::choices(state));
         if fresh {
             self.fields.network_name.wipe(window, cx);
             self.fields.founder_name.wipe(window, cx);
         }
-        if let Some(items) = choices {
-            self.fields
-                .team_model
-                .update(cx, |select, cx| select.set_items(items, window, cx));
+        if sync {
+            self.refresh_models(self.team_others == Some(true), window, cx);
         }
         if sheet_closed {
             let fields = &self.fields;
