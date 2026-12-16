@@ -29,7 +29,7 @@ fn path() -> AuthoredPath {
     vec![named_id("root"), named_id("frame")]
 }
 
-fn told(
+pub(super) fn told(
     tree: &Entity<ViewTree>,
     cx: &mut gpui_kit::TestAppContext,
 ) -> (Rc<RefCell<Vec<FramePlaced>>>, Subscription) {
@@ -93,7 +93,7 @@ fn a_seated_frame_is_told_its_body_and_told_when_no_draw_reaches_it(
     );
 }
 
-fn typed_in(inner: &Entity<ViewTree>, native: &mut VisualTestContext) -> String {
+pub(super) fn typed_in(inner: &Entity<ViewTree>, native: &mut VisualTestContext) -> String {
     native.update(|window, cx| {
         crate::render::draw_frame(window, cx);
         let fields = &inner.read(cx).fields;
@@ -590,7 +590,7 @@ fn page_scrolled(tree: &Entity<ViewTree>, native: &mut VisualTestContext) -> f32
     })
 }
 
-fn wheel(native: &mut VisualTestContext, at: gpui_kit::Point<gpui_kit::Pixels>, up: f32) {
+pub(super) fn wheel(native: &mut VisualTestContext, at: Point<Pixels>, up: f32) {
     native.update(|window, cx| {
         window.dispatch_event(
             gpui_kit::ScrollEvent {

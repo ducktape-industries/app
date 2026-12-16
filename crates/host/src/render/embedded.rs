@@ -139,7 +139,7 @@ impl ViewTree {
                 let asleep = div().id(native_id(id)).relative().refine_style(&style);
                 return asleep
                     .child(frame_body(*flows))
-                    .child(self.measure(path, cap, cx))
+                    .child(self.measure(path, cap, false, cx))
                     .into_any_element();
             }
             Some(Framed::Card(_)) => {
@@ -164,7 +164,6 @@ impl ViewTree {
         let focus = (self.frames.focus.entry(path.clone()))
             .or_insert_with(|| cx.focus_handle())
             .clone();
-        let measure = self.measure(path.clone(), cap, cx);
         let pressed = focus.clone();
         let left = focus.clone();
         let frame = div().id(native_id(id)).relative().refine_style(&style);
@@ -184,6 +183,7 @@ impl ViewTree {
                 .overflow_y_scroll()
                 .track_scroll(handle)
         });
+        let measure = self.measure(path.clone(), cap, viewport.is_some(), cx);
         let body = frame_body(*flows);
         let frame = frame
             .track_focus(&focus)
@@ -216,12 +216,17 @@ impl ViewTree {
         &self,
         path: AuthoredPath,
         cap: Option<gpui_kit::Length>,
+        scrolls: bool,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let weak = cx.entity().downgrade();
         canvas(
             move |bounds, window, cx| {
-                let visible = window.content_mask().bounds.intersects(&bounds);
+                let mask = window.content_mask().bounds;
+                let visible = match scrolls {
+                    true => !mask.is_empty(),
+                    false => !mask.intersect(&bounds).is_empty(),
+                };
                 let viewport = window.viewport_size().height;
                 let height = match cap {
                     Some(gpui_kit::Length::Definite(cap)) => cap.to_pixels(

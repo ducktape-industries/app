@@ -37,17 +37,13 @@ fn draw(native: &mut VisualTestContext) {
     native.run_until_parked();
 }
 
-fn drawn_height(tree: &Entity<ViewTree>, sensor: &str, native: &mut VisualTestContext) -> f32 {
+fn bubble_bounds(tree: &Entity<ViewTree>, native: &VisualTestContext) -> Bounds<Pixels> {
     let told = tree.read_with(native, |tree, _| {
         (tree.sensors.iter())
-            .find(|(path, _)| path.last().and_then(|id| id.name()) == Some(sensor))
+            .find(|(path, _)| path.last().and_then(|id| id.name()) == Some(BUBBLE))
             .and_then(|(_, sensed)| sensed.told)
     });
-    f32::from(
-        told.unwrap_or_else(|| panic!("{sensor} is drawn"))
-            .size
-            .height,
-    )
+    told.expect("the bubble is drawn")
 }
 
 fn bubble_holding_nothing_yet(cx: &mut TestAppContext) -> (Option<bool>, f32) {
@@ -67,7 +63,7 @@ fn bubble_holding_nothing_yet(cx: &mut TestAppContext) -> (Option<bool>, f32) {
     });
     let mut native = VisualTestContext::from_window(window.into(), cx);
     draw(&mut native);
-    let height = drawn_height(&tree, BUBBLE, &mut native);
+    let height = f32::from(bubble_bounds(&tree, &native).size.height);
     let shows = *shows.borrow();
     (shows, height)
 }
@@ -87,7 +83,10 @@ impl Render for Desk {
     }
 }
 
-fn bubble_seating(conversation: &'static str, cx: &mut TestAppContext) -> (Framed, f32) {
+fn bubble_seating(
+    conversation: &'static str,
+    cx: &mut TestAppContext,
+) -> (Entity<ViewTree>, Entity<ViewTree>, VisualTestContext) {
     let network = Network::new();
     let program: &'static str = match conversation {
         "conversation-fitting" => "kept-conversation",
@@ -117,7 +116,49 @@ fn bubble_seating(conversation: &'static str, cx: &mut TestAppContext) -> (Frame
         (framed.expect("the page frames its comments"), page.tree())
     });
     let tree = tree.expect("the page is drawn");
-    (framed, drawn_height(&tree, BUBBLE, &mut native))
+    let Framed::Seated(seat) = framed else {
+        panic!("the comments are not seated: {framed:?}")
+    };
+    let inner = seat.read_with(&native, |seat, _| seat.tree().unwrap());
+    (tree, inner, native)
+}
+
+#[gpui_kit::test]
+fn scrolling_to_the_composer_keeps_the_visible_conversation_active(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
+    let (tree, inner, mut native) = bubble_seating("conversation-fitting-long", cx);
+    let bounds = bubble_bounds(&tree, &native);
+    let (placed, _sub) = super::embedded::told(&tree, &mut native.cx);
+    let field_center = |native: &VisualTestContext| {
+        inner.read_with(native, |tree, cx| {
+            let field = tree.fields.values().next().unwrap();
+            let crate::render::inputs::Engine::Area(state) = &field.engine else {
+                panic!()
+            };
+            state.read(cx).input_bounds().center()
+        })
+    };
+    let shift = bounds.center().y - field_center(&native).y;
+    super::embedded::wheel(&mut native, bounds.center(), f32::from(shift));
+    draw(&mut native);
+    assert_eq!(bounds, bubble_bounds(&tree, &native));
+    let at = field_center(&native);
+    assert!(
+        bounds.contains(&at),
+        "{bounds:?} field at {at:?} after {shift:?}"
+    );
+    native.simulate_click(at, gpui_kit::Modifiers::none());
+    draw(&mut native);
+    native.simulate_input("ㅁㄴㄷㄹㅁㅈㄹ");
+    draw(&mut native);
+    assert_eq!(
+        super::embedded::typed_in(&inner, &mut native),
+        "ㅁㄴㄷㄹㅁㅈㄹ"
+    );
+    assert!(
+        placed.borrow().iter().all(|event| event.visible),
+        "typing into a visible field must not wait on its frame coming back into sight"
+    );
 }
 
 #[gpui_kit::test]
@@ -137,11 +178,8 @@ fn a_blocks_short_comments_seat_their_conversation_and_stand_at_what_it_holds(
 ) {
     cx.update(gpui_kit::init);
     let (_, head_alone) = bubble_holding_nothing_yet(cx);
-    let (framed, bubble) = bubble_seating("conversation-fitting", cx);
-    assert!(
-        matches!(framed, Framed::Seated(_)),
-        "the comments are seated: {framed:?}"
-    );
+    let (tree, _, native) = bubble_seating("conversation-fitting", cx);
+    let bubble = f32::from(bubble_bounds(&tree, &native).size.height);
     assert!(
         bubble > head_alone,
         "the conversation stands under the head: {bubble} over {head_alone}"
@@ -155,11 +193,8 @@ fn a_blocks_short_comments_seat_their_conversation_and_stand_at_what_it_holds(
 #[gpui_kit::test]
 fn a_blocks_long_comments_stand_at_their_bubbles_most(cx: &mut TestAppContext) {
     cx.update(gpui_kit::init);
-    let (framed, bubble) = bubble_seating("conversation-fitting-long", cx);
-    assert!(
-        matches!(framed, Framed::Seated(_)),
-        "the comments are seated: {framed:?}"
-    );
+    let (tree, _, native) = bubble_seating("conversation-fitting-long", cx);
+    let bubble = f32::from(bubble_bounds(&tree, &native).size.height);
     assert_eq!(
         bubble, BUBBLE_MOST,
         "thirty comments hold more than the bubble's most, which it stands at"
