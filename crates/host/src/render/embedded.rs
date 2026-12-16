@@ -121,6 +121,7 @@ impl ViewTree {
             link,
             style,
             flows,
+            shares_layer,
             ..
         } = node
         else {
@@ -166,6 +167,14 @@ impl ViewTree {
             .clone();
         let pressed = focus.clone();
         let left = focus.clone();
+        let frame_tree = tree.as_ref().map(|tree| tree.entity_id());
+        let lent = match (*shares_layer, self.portal.clone()) {
+            (true, Some(portal)) => Some(super::deferred::Lent {
+                portal,
+                body: self.lent.as_ref().map_or(self.body, |lent| lent.body),
+            }),
+            _ => None,
+        };
         let frame = div().id(native_id(id)).relative().refine_style(&style);
         let viewport = (!flows).then(|| {
             self.scrolls
@@ -192,12 +201,19 @@ impl ViewTree {
                     window.focus(&pressed, cx);
                 }
             })
-            .on_mouse_down_out(move |_, window, cx| {
-                if left.contains_focused(window, cx) {
+            .on_mouse_down_out(move |event, window, cx| {
+                let its_own = frame_tree.is_some_and(|tree| {
+                    super::pointer::presses_in(tree, event.position, window, cx)
+                });
+                if left.contains_focused(window, cx) && !its_own {
                     window.blur(cx);
                 }
             })
-            .child(body.children(tree.map(gpui_kit::AnyView::from)))
+            .child(super::deferred::Lending(
+                body.children(tree.map(gpui_kit::AnyView::from))
+                    .into_any_element(),
+                lent,
+            ))
             .when(self.follows.contains_key(&path), |frame| {
                 frame.child(super::layout::over_padding(
                     &style.padding,

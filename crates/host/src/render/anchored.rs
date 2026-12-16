@@ -60,6 +60,7 @@ impl ViewTree {
             local: *position_mode == wire::AnchoredPositionMode::Local,
             offset: offset.map_or_else(Point::default, |[x, y]| point(px(x * zoom), px(y * zoom))),
             margin,
+            base: self.overlay_base.clone(),
         }
         .into_any_element()
     }
@@ -72,6 +73,7 @@ pub(super) struct Fitted {
     pub(super) local: bool,
     pub(super) offset: Point<Pixels>,
     pub(super) margin: Edges<Pixels>,
+    pub(super) base: Option<Base>,
 }
 
 impl IntoElement for Fitted {
@@ -133,7 +135,10 @@ impl Element for Fitted {
         };
         let at = match (self.local, self.position) {
             (false, position) => position.unwrap_or(bounds.origin),
-            (true, position) => bounds.origin + position.unwrap_or_default(),
+            (true, position) => {
+                let from = self.base.as_ref().and_then(|base| base.get());
+                from.unwrap_or(bounds.origin) + position.unwrap_or_default()
+            }
         };
         let viewport = Bounds::new(Point::default(), window.viewport_size());
         let limits = window.content_mask().bounds.intersect(&viewport);
@@ -166,6 +171,65 @@ impl Element for Fitted {
         for child in &mut self.children {
             child.paint(window, cx);
         }
+    }
+}
+
+pub(super) type Base = std::rc::Rc<std::cell::Cell<Option<Point<Pixels>>>>;
+
+pub(super) struct Based(pub(super) AnyElement, pub(super) Base);
+
+impl IntoElement for Based {
+    type Element = Self;
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl Element for Based {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        (self.0.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.1.set(Some(bounds.origin));
+        self.0.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        _: Bounds<Pixels>,
+        _: &mut (),
+        _: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.0.paint(window, cx);
     }
 }
 

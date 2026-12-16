@@ -55,6 +55,7 @@ fn the_page_reveals_the_focused_composer_in_a_flowing_frame_as_the_keyboard_rise
         div().w_full().h(px(80.)).style().clone(),
     );
     let frame = wire::Node::Embed {
+        shares_layer: false,
         id: named_id("frame"),
         link: "test:talk".into(),
         style: crate::render::test_style(div().w_full().style().clone()),

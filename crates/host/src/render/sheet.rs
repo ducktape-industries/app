@@ -170,7 +170,11 @@ impl ViewTree {
         };
         let style = self.style(*style);
         let path = self.authored_path.clone();
-        let body = self.body.unwrap_or_else(|| window.viewport_size());
+        let body = match &self.lent {
+            Some(lent) => lent.body,
+            None => self.body,
+        };
+        let body = body.unwrap_or_else(|| window.viewport_size());
         let (body_width_in_view_pixels, _) = super::zoom::viewport_in_view_pixels(
             f32::from(body.width),
             f32::from(body.height),
@@ -224,7 +228,8 @@ impl ViewTree {
         }
         let fitted = detents.is_empty();
         let named = label.as_deref().is_some_and(|label| !label.is_empty());
-        let (content, own) = self.in_own_portal(named, |this| this.node(child, window, cx));
+        let owns = named || self.lent.is_some();
+        let (content, own) = self.in_own_portal(owns, |this| this.node(child, window, cx));
         let dismiss = leaving.is_none().then_some(*on_dismiss).flatten();
         let mut panel = div()
             .id(host_id("sheet-panel"))

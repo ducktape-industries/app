@@ -27,6 +27,7 @@ fn at(key: &str) -> AuthoredPath {
 fn framing(links: &[&str]) -> wire::Node {
     let children = (links.iter().enumerate())
         .map(|(at, link)| wire::Node::Embed {
+            shares_layer: false,
             id: wire::ElementIdWire::Name(format!("frame-{at}").into()),
             link: (*link).into(),
             style: crate::render::plain_style(),
@@ -757,6 +758,7 @@ fn page_framing(child: &str, flows: bool) -> wire::Node {
             wire::Node::Embed {
                 id: wire::ElementIdWire::Name("frame-0".into()),
                 link: format!("test:{child}"),
+                shares_layer: false,
                 style: crate::render::test_style(div().w_full().style().clone()),
                 given: Vec::new(),
                 on_ask: None,
@@ -906,6 +908,7 @@ fn covered(seat: &Entity<Seat>, cx: &TestAppContext) -> bool {
 #[test]
 fn an_embed_that_fits_is_laid_out_to_fit_and_one_that_also_flows_flows() {
     let embed = |flows: bool, fits: bool| wire::Node::Embed {
+        shares_layer: false,
         id: wire::ElementIdWire::Name("frame".into()),
         link: "test:frames-a".into(),
         style: crate::render::plain_style(),

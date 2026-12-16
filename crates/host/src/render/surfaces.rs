@@ -1,5 +1,5 @@
 //! The Overlay node: a base plus an optional modal layer (dialog, popover,
-//! backdrop, focus trap).
+//! backdrop, focus trap), laid over the view's layer.
 use super::*;
 use crate::render::native_id;
 
@@ -22,6 +22,7 @@ impl ViewTree {
         };
         let style = self.style(*style);
         let path = self.authored_path.clone();
+        let origin = super::anchored::Base::default();
         let mut element = div().id(native_id(id)).relative().size_full();
         if let Some(base) = children.first() {
             element = element.child(self.node(base, window, cx));
@@ -35,11 +36,15 @@ impl ViewTree {
                 modal => modal,
             };
             let anchored = matches!(shown, wire::Node::Anchored { .. });
-            let portal = match modal {
-                wire::Node::Deferred { priority, .. } => {
-                    self.portal.take().map(|portal| (portal, *priority))
-                }
-                _ => None,
+            let fills = (shown.style()).is_some_and(|shown| fills(&self.style(shown)));
+            let priority = match modal {
+                wire::Node::Deferred { priority, .. } => *priority,
+                _ => 0,
+            };
+            let placed = self.portal.clone().map(|portal| (portal, priority));
+            let lowered = match placed {
+                Some(_) => shown,
+                None => modal,
             };
             let shade = shades(anchored, &style).then(|| {
                 div()
@@ -69,9 +74,11 @@ impl ViewTree {
                     }),
                 );
             }
-            let (drawn, own) = self.in_own_portal(named && portal.is_none(), |this| {
-                this.node(modal, window, cx)
+            let around = self.overlay_base.replace(origin.clone());
+            let (drawn, own) = self.in_own_portal(named || placed.is_some(), |this| {
+                this.node(lowered, window, cx)
             });
+            self.overlay_base = around;
             let content = div()
                 .flex()
                 .flex_col()
@@ -89,28 +96,30 @@ impl ViewTree {
                 )
                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                 .child(drawn);
-            if let Some((portal, _)) = &portal {
-                self.portal = Some(portal.clone());
-            }
+            let content = match fills {
+                true => content.size_full(),
+                false => content,
+            };
             let layer = self.dialog(
                 path,
                 named,
                 nested,
-                layer.child(content).children(own),
+                layer.children(shade).child(content).children(own),
                 *on_dismiss,
                 node,
                 window,
                 cx,
             );
-            let layer = match portal {
+            let layer = match placed {
                 Some((portal, priority)) => {
-                    super::deferred::deferred(layer, priority, &portal).into_any_element()
+                    let lifted = super::pointer::lifted(cx.entity_id(), layer);
+                    super::deferred::over_layer(lifted, priority, &portal).into_any_element()
                 }
                 None => layer,
             };
-            element = element.children(shade).child(layer);
+            element = element.child(layer);
         }
-        element.into_any_element()
+        super::anchored::Based(element.into_any_element(), origin).into_any_element()
     }
 
     #[allow(
@@ -179,7 +188,12 @@ fn escape<E: gpui_kit::InteractiveElement>(
     }
 }
 
-pub(super) fn shades(anchored: bool, style: &gpui_kit::StyleRefinement) -> bool {
+pub(super) fn fills(style: &gpui_kit::StyleRefinement) -> bool {
+    let full = Some(gpui_kit::Length::Definite(gpui_kit::relative(1.)));
+    style.size.width == full && style.size.height == full
+}
+
+fn shades(anchored: bool, style: &gpui_kit::StyleRefinement) -> bool {
     let asked = style
         .background
         .as_ref()

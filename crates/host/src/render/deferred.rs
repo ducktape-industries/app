@@ -1,5 +1,5 @@
 //! A view's layer and a desk window's. A view's deferred draws are drawn by a
-//! portal by priority, its pane's or a dialog's own inside the dialog: over the
+//! portal by priority, its pane's (its embedder's, for a frame lent it) or a dialog's own inside the dialog: over the
 //! view, under the pane above it and every host layer. Desk windows draw masked.
 use super::*;
 use gpui_base::ScrollbarHandle as _;
@@ -11,6 +11,16 @@ use std::rc::Rc;
 type Scopes = Rc<RefCell<Option<Vec<super::pointer::ScopeKey>>>>;
 type Mask = Rc<Cell<Option<gpui_kit::ContentMask<Pixels>>>>;
 pub(super) type Portal = Rc<RefCell<Vec<Placed>>>;
+
+#[derive(Clone)]
+pub(super) struct Lent {
+    pub(super) portal: Portal,
+    pub(super) body: Option<gpui_kit::Size<Pixels>>,
+}
+
+pub(super) fn lent() -> Option<Lent> {
+    LENT.with_borrow(Clone::clone)
+}
 
 /// The host's band, over every window's rank and every priority a view
 /// asks for: each window draws at its rank (`PaneLayer`), and a view's
@@ -28,14 +38,15 @@ pub(super) fn over_window(layer: Portaled) -> gpui_kit::Deferred {
 }
 
 thread_local! {
-    static INSIDE: Cell<bool> = const { Cell::new(false) };
+    static DRAINING: RefCell<Vec<Portal>> = const { RefCell::new(Vec::new()) };
     static PAGE: RefCell<Option<Page>> = const { RefCell::new(None) };
+    static LENT: RefCell<Option<Lent>> = const { RefCell::new(None) };
 }
 
 pub(super) struct Placed {
     key: u64,
     priority: usize,
-    bounds: Bounds<Pixels>,
+    bounds: Option<Bounds<Pixels>>,
     element: AnyElement,
 }
 
@@ -57,7 +68,13 @@ impl ViewTree {
             return self.node(content, window, cx);
         };
         self.owned().portals = true;
-        deferred(self.node(content, window, cx), *priority, &portal).into_any_element()
+        let content = self.node(content, window, cx);
+        let lent = self.lent.as_ref().map(|lent| lent.portal.clone());
+        let content = match lent.is_some_and(|lent| Rc::ptr_eq(&lent, &portal)) {
+            true => super::pointer::lifted(cx.entity_id(), content),
+            false => content,
+        };
+        deferred(content, *priority, &portal).into_any_element()
     }
 
     pub(super) fn in_own_portal(
@@ -80,12 +97,17 @@ pub(super) fn deferred(child: AnyElement, priority: usize, portal: &Portal) -> S
     slot(child, priority, Destination::Pane(portal.clone()))
 }
 
+pub(super) fn over_layer(child: AnyElement, priority: usize, portal: &Portal) -> SlotDeferred {
+    slot(child, priority, Destination::Layer(portal.clone()))
+}
+
 pub(super) fn scroll_overlay(child: AnyElement, when: wire::ScrollOverlay) -> AnyElement {
     slot(child, 0, Destination::Page(when)).into_any_element()
 }
 
 enum Destination {
     Pane(Portal),
+    Layer(Portal),
     Page(wire::ScrollOverlay),
 }
 
@@ -140,11 +162,11 @@ impl Element for SlotDeferred {
         cx: &mut App,
     ) -> (LayoutId, bool) {
         let child = self.child.as_mut().expect("deferred child before prepaint");
-        let style = match self.destination {
-            Destination::Pane(_) if INSIDE.get() => {
+        let style = match &self.destination {
+            Destination::Pane(portal) | Destination::Layer(portal) if drains(portal) => {
                 return (child.request_layout(window, cx), true);
             }
-            Destination::Pane(_) => filling(),
+            Destination::Pane(_) | Destination::Layer(_) => filling(),
             Destination::Page(_) => gpui_kit::Style {
                 position: gpui_kit::Position::Absolute,
                 ..Default::default()
@@ -175,12 +197,15 @@ impl Element for SlotDeferred {
                 if place_is_clipped_out(bounds, window.content_mask().bounds) {
                     return;
                 }
-                (portal.clone(), bounds)
+                (portal.clone(), Some(bounds))
             }
+            Destination::Layer(portal) => (portal.clone(), None),
             Destination::Page(when) => {
                 let target = PAGE.with_borrow(|page| page.as_ref()?.target(*when));
-                let Some(target) = target else { return };
-                target
+                let Some((portal, bounds)) = target else {
+                    return;
+                };
+                (portal, Some(bounds))
             }
         };
         *self.scopes.borrow_mut() = super::pointer::stack(window, cx);
@@ -360,7 +385,7 @@ impl Element for Portaled {
         let mut placed = std::mem::take(&mut *self.0.borrow_mut());
         placed.sort_by_key(|placed| placed.priority);
         let mut seen = std::collections::HashMap::<u64, u64>::new();
-        inside(|| {
+        draining(&self.0, || {
             let mut drawn: Vec<_> = placed
                 .into_iter()
                 .map(|placed| {
@@ -368,15 +393,16 @@ impl Element for Portaled {
                     let mut hasher = std::hash::DefaultHasher::new();
                     (placed.key, *nth).hash(&mut hasher);
                     *nth += 1;
+                    let at = placed.bounds.unwrap_or(bounds);
                     let mut element = div()
                         .id(ElementId::Integer(hasher.finish()))
-                        .w(placed.bounds.size.width)
-                        .h(placed.bounds.size.height)
+                        .w(at.size.width)
+                        .h(at.size.height)
                         .child(placed.element)
                         .into_any_element();
                     element.prepaint_as_root(
-                        placed.bounds.origin,
-                        placed.bounds.size.map(AvailableSpace::Definite),
+                        at.origin,
+                        at.size.map(AvailableSpace::Definite),
                         window,
                         cx,
                     );
@@ -409,6 +435,73 @@ impl Element for Portaled {
         for element in drawn {
             element.paint(window, cx);
         }
+    }
+}
+
+pub(super) struct Lending(pub(super) AnyElement, pub(super) Option<Lent>);
+
+struct Restore(Option<Lent>);
+
+impl Drop for Restore {
+    fn drop(&mut self) {
+        let lent = self.0.take();
+        LENT.with_borrow_mut(|held| *held = lent);
+    }
+}
+
+impl IntoElement for Lending {
+    type Element = Self;
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl Element for Lending {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let lent = self.1.clone();
+        let _restore = Restore(LENT.with_borrow_mut(|held| std::mem::replace(held, lent)));
+        (self.0.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        _request_layout: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.0.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        _bounds: Bounds<Pixels>,
+        _request_layout: &mut (),
+        _prepaint: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        self.0.paint(window, cx);
     }
 }
 
@@ -619,15 +712,20 @@ impl Element for Layer {
     }
 }
 
-pub(super) fn inside<R>(f: impl FnOnce() -> R) -> R {
-    struct Restore(bool);
-    impl Drop for Restore {
+fn draining<R>(portal: &Portal, f: impl FnOnce() -> R) -> R {
+    struct Drained;
+    impl Drop for Drained {
         fn drop(&mut self) {
-            INSIDE.set(self.0);
+            DRAINING.with_borrow_mut(|draining| draining.pop());
         }
     }
-    let _outer = Restore(INSIDE.replace(true));
+    DRAINING.with_borrow_mut(|draining| draining.push(portal.clone()));
+    let _drained = Drained;
     f()
+}
+
+fn drains(portal: &Portal) -> bool {
+    DRAINING.with_borrow(|draining| draining.iter().any(|at| Rc::ptr_eq(at, portal)))
 }
 
 struct Inside(AnyElement, Scopes);
@@ -670,9 +768,7 @@ impl Element for Inside {
         cx: &mut App,
     ) {
         let scopes = self.1.borrow_mut().take();
-        super::pointer::within(scopes, window, cx, |window, cx| {
-            inside(|| self.0.prepaint(window, cx))
-        });
+        super::pointer::within(scopes, window, cx, |window, cx| self.0.prepaint(window, cx));
     }
 
     fn paint(
@@ -956,6 +1052,210 @@ mod tests {
             .order
     }
 
+    fn dialog() -> wire::Node {
+        wire::Node::Overlay {
+            id: wire::ElementIdWire::Name("dialog".to_owned().into()),
+            label: Some("Picture".to_owned()),
+            style: crate::render::test_style(gpui_kit::StyleRefinement::default()),
+            on_dismiss: None,
+            children: vec![
+                boxed(
+                    "base",
+                    gpui_kit::StyleRefinement::default().size_full(),
+                    None,
+                    Vec::new(),
+                ),
+                boxed(
+                    "modal",
+                    gpui_kit::StyleRefinement::default()
+                        .size_full()
+                        .bg(rgb(BELOW)),
+                    None,
+                    Vec::new(),
+                ),
+            ],
+        }
+    }
+
+    struct Embedder {
+        frame: Entity<ViewTree>,
+        lent: Option<Lent>,
+        layer: Portal,
+    }
+    impl Render for Embedder {
+        fn render(&mut self, _window: &mut Window, _cx: &mut Context<Self>) -> impl IntoElement {
+            self.layer.borrow_mut().clear();
+            let frame = gpui_kit::AnyView::from(self.frame.clone()).into_any_element();
+            div()
+                .relative()
+                .size(px(200.))
+                .child(crate::render::pointer::TipLayer)
+                .child(
+                    div()
+                        .relative()
+                        .size(px(50.))
+                        .overflow_hidden()
+                        .child(Lending(frame, self.lent.clone())),
+                )
+                .child(Portaled(self.layer.clone(), None))
+        }
+    }
+
+    fn drawn<R>(
+        root: wire::Node,
+        lends: bool,
+        cx: &mut gpui_kit::TestAppContext,
+        read: impl FnOnce(gpui_kit::EntityId, &mut Window, &mut App) -> R,
+    ) -> R {
+        cx.update(gpui_kit::init);
+        let layer = Portal::default();
+        let lent = lends.then(|| Lent {
+            portal: layer.clone(),
+            body: None,
+        });
+        let frame = cx.new(|_| ViewTree::new(root));
+        let id = frame.entity_id();
+        let window = cx.open_window(size(px(200.), px(200.)), move |_, _| Embedder {
+            frame,
+            lent,
+            layer,
+        });
+        let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        native.update(|window, cx| {
+            window.refresh();
+            crate::render::draw_frame(window, cx);
+            read(id, window, cx)
+        })
+    }
+
+    fn dialog_width(lends: bool, cx: &mut gpui_kit::TestAppContext) -> f32 {
+        drawn(dialog(), lends, cx, |_, window, _| {
+            let quad = (window.painted_quads().into_iter())
+                .find(|quad| quad.background.as_solid() == Some(rgb(BELOW).into()))
+                .expect("the dialog paints");
+            quad.bounds.size.width.0 / window.scale_factor()
+        })
+    }
+
+    #[gpui_kit::test]
+    fn a_frame_lent_its_embedders_layer_lays_its_dialog_over_the_embedders_pane(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        assert_eq!(dialog_width(true, cx), 200.);
+    }
+
+    #[gpui_kit::test]
+    fn a_frame_keeping_its_own_layer_lays_its_dialog_in_its_box(cx: &mut gpui_kit::TestAppContext) {
+        assert_eq!(dialog_width(false, cx), 50.);
+    }
+
+    fn dialog_holding_a_popup() -> wire::Node {
+        let popup = wire::Node::Deferred {
+            priority: 16,
+            content: Box::new(boxed(
+                "popup",
+                gpui_kit::StyleRefinement::default()
+                    .absolute()
+                    .top(px(40.))
+                    .size(px(8.))
+                    .bg(rgb(ABOVE)),
+                None,
+                Vec::new(),
+            )),
+        };
+        let field = boxed(
+            "field",
+            gpui_kit::StyleRefinement::default()
+                .relative()
+                .size(px(40.))
+                .overflow_hidden(),
+            None,
+            vec![popup],
+        );
+        wire::Node::Overlay {
+            id: wire::ElementIdWire::Name("dialog".to_owned().into()),
+            label: Some("Mention".to_owned()),
+            style: crate::render::test_style(gpui_kit::StyleRefinement::default()),
+            on_dismiss: None,
+            children: vec![
+                boxed(
+                    "base",
+                    gpui_kit::StyleRefinement::default().size_full(),
+                    None,
+                    Vec::new(),
+                ),
+                boxed(
+                    "modal",
+                    gpui_kit::StyleRefinement::default(),
+                    None,
+                    vec![field],
+                ),
+            ],
+        }
+    }
+
+    fn popup_paints(lends: bool, cx: &mut gpui_kit::TestAppContext) -> bool {
+        drawn(dialog_holding_a_popup(), lends, cx, |_, window, _| {
+            (window.painted_quads().into_iter())
+                .any(|quad| quad.background.as_solid() == Some(rgb(ABOVE).into()))
+        })
+    }
+
+    #[gpui_kit::test]
+    fn a_popup_in_a_lifted_dialog_draws_past_the_box_it_opens_from(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        assert!(popup_paints(true, cx));
+    }
+
+    #[gpui_kit::test]
+    fn a_popup_in_a_dialog_draws_past_the_box_it_opens_from(cx: &mut gpui_kit::TestAppContext) {
+        assert!(popup_paints(false, cx));
+    }
+
+    fn popup_beside() -> wire::Node {
+        let presses = wire::Interactivity {
+            on_click: Some(1),
+            consumes_click: true,
+            occlude: true,
+            ..Default::default()
+        };
+        let popup = wire::Node::Deferred {
+            priority: 16,
+            content: Box::new(boxed(
+                "popup",
+                gpui_kit::StyleRefinement::default()
+                    .absolute()
+                    .left(px(100.))
+                    .size(px(20.))
+                    .bg(rgb(ABOVE)),
+                Some(Box::new(presses)),
+                Vec::new(),
+            )),
+        };
+        boxed(
+            "root",
+            gpui_kit::StyleRefinement::default().size_full(),
+            None,
+            vec![popup],
+        )
+    }
+
+    #[gpui_kit::test]
+    fn a_press_on_what_a_frame_lifted_is_the_frames_where_it_paints(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let (on_it, beside) = drawn(popup_beside(), true, cx, |frame, window, cx| {
+            let at = |x: f32| point(px(x), px(10.));
+            (
+                crate::render::pointer::presses_in(frame, at(110.), window, cx),
+                crate::render::pointer::presses_in(frame, at(160.), window, cx),
+            )
+        });
+        assert!(on_it, "a press on the lifted popup is the frame's");
+        assert!(!beside, "a press beside it is not");
+    }
+
     struct Desk {
         below: Entity<ViewTree>,
         log: Rc<RefCell<Vec<&'static str>>>,
@@ -1131,8 +1431,12 @@ mod tests {
 
     #[test]
     fn a_caught_panic_leaves_no_deferral_inside() {
-        let caught = std::panic::catch_unwind(|| inside(|| panic!("prepaint")));
+        let caught =
+            std::panic::catch_unwind(|| draining(&Portal::default(), || panic!("prepaint")));
         assert!(caught.is_err());
-        assert!(!INSIDE.get(), "a caught panic left the thread inside");
+        assert!(
+            DRAINING.with_borrow(Vec::is_empty),
+            "a caught panic left the thread draining"
+        );
     }
 }

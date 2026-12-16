@@ -39,6 +39,7 @@ impl ScopeKey {
 enum Mark {
     Scope,
     Claim,
+    Surface,
 }
 
 fn mark_of(node: &wire::Node, styles: &super::DrawnStyles) -> Option<Mark> {
@@ -144,10 +145,20 @@ pub(super) fn pane(tree: EntityId, child: AnyElement) -> AnyElement {
     .into_any_element()
 }
 
+pub(super) fn lifted(tree: EntityId, child: AnyElement) -> AnyElement {
+    Marked {
+        mark: Mark::Surface,
+        key: ScopeKey::Pane(tree),
+        child,
+    }
+    .into_any_element()
+}
+
 struct Region {
     mark: Mark,
     key: ScopeKey,
     depth: usize,
+    trees: Vec<EntityId>,
     hitbox: Hitbox,
 }
 
@@ -889,6 +900,17 @@ pub fn region_at(
     })
 }
 
+pub(super) fn presses_in(tree: EntityId, at: Point<Pixels>, window: &Window, cx: &App) -> bool {
+    let Some(router) = router(window, cx) else {
+        return false;
+    };
+    let regions = router.borrow_mut().regions();
+    regions.iter().any(|region| {
+        let region = region.borrow();
+        region.trees.contains(&tree) && region.hitbox.is_hovered_at(at, window)
+    })
+}
+
 fn router(window: &Window, cx: &App) -> Option<Rc<RefCell<Router>>> {
     cx.try_global::<Routers>()?
         .0
@@ -918,6 +940,7 @@ fn element_id(mark: Mark, key: &ScopeKey) -> ElementId {
     let name = match mark {
         Mark::Scope => "selection-scope",
         Mark::Claim => "selection-claim",
+        Mark::Surface => "lifted-surface",
     };
     ElementId::NamedInteger(name.into(), hasher.finish())
 }
@@ -1129,13 +1152,22 @@ impl Element for Marked {
             self.child.prepaint(window, cx);
             return;
         };
+        let surface = self.mark == Mark::Surface;
+        if surface {
+            self.child.prepaint(window, cx);
+        }
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
         let depth = router.borrow().stack.len();
         let (mark, key) = (self.mark, self.key.clone());
+        let trees: Vec<EntityId> = (router.borrow().stack.iter())
+            .map(ScopeKey::tree)
+            .chain([key.tree()])
+            .collect();
         let made = || Region {
             mark,
             key: key.clone(),
             depth,
+            trees: trees.clone(),
             hitbox: hitbox.clone(),
         };
         let (region, new) = kept(element_id(mark, &key), window, made);
@@ -1143,18 +1175,22 @@ impl Element for Marked {
             mark,
             key: key.clone(),
             depth,
+            trees,
             hitbox,
         };
         if new {
             router.borrow_mut().regions.push(Rc::downgrade(&region));
         }
-        let scope = mark == Mark::Scope;
-        if scope {
-            router.borrow_mut().stack.push(key);
-        }
-        self.child.prepaint(window, cx);
-        if scope {
-            router.borrow_mut().stack.pop();
+        match mark {
+            Mark::Surface => {}
+            Mark::Scope => {
+                router.borrow_mut().stack.push(key);
+                self.child.prepaint(window, cx);
+                router.borrow_mut().stack.pop();
+            }
+            Mark::Claim => {
+                self.child.prepaint(window, cx);
+            }
         }
     }
 

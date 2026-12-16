@@ -457,6 +457,9 @@ pub struct ViewTree {
     send_trace: bool,
     trace_revision: u64,
     portal: Option<deferred::Portal>,
+    layer: Option<deferred::Portal>,
+    lent: Option<deferred::Lent>,
+    overlay_base: Option<anchored::Base>,
     over_window: bool,
     tip: Option<tips::Tip>,
     boundaries: HashMap<AuthoredPath, Entity<boundary::Boundary>>,
@@ -572,7 +575,10 @@ impl ViewTree {
             perf_key: None,
             send_trace: crate::send_trace::enabled(),
             trace_revision: 0,
-            portal: Some(Default::default()),
+            portal: None,
+            layer: Some(Default::default()),
+            lent: None,
+            overlay_base: None,
             over_window: false,
             tip: None,
             boundaries: HashMap::new(),
@@ -919,9 +925,14 @@ impl Render for ViewTree {
         self.floating = None;
         self.float_blocked = self.page_motion.is_some() || self.finger.is_some();
         self.faded = false;
-        if let Some(portal) = &self.portal {
-            portal.borrow_mut().clear();
+        if let Some(layer) = &self.layer {
+            layer.borrow_mut().clear();
         }
+        self.lent = self.layer.as_ref().and_then(|_| deferred::lent());
+        self.portal = match &self.lent {
+            Some(lent) => Some(lent.portal.clone()),
+            None => self.layer.clone(),
+        };
         cx.emit(Drawn);
         self.order_base = (cx.entity_id().as_u64() & u64::from(u32::MAX)) << 32;
         self.settle(cx);
@@ -961,7 +972,24 @@ impl Render for ViewTree {
         // reaches it): the pane's mask, which the view's layer (its
         // tooltips and deferred draws) is fitted and clipped to, unless that
         // layer is drawn over the window (`set_over_window`).
-        let layer = (self.portal.clone()).map(|portal| deferred::Portaled(portal, tip));
+        let sheet = sheet.map(|sheet| deferred::Layer(sheet, None).into_any_element());
+        let (lifted, layer) = match self.lent.clone() {
+            Some(lent) => {
+                let owner = cx.entity_id();
+                let lifted: Vec<AnyElement> = (sheet.into_iter().map(|sheet| (sheet, 0)))
+                    .chain(tip.map(|tip| (tip, deferred::VIEW_CEILING)))
+                    .map(|(drawn, priority)| {
+                        deferred::over_layer(pointer::lifted(owner, drawn), priority, &lent.portal)
+                            .into_any_element()
+                    })
+                    .collect();
+                (lifted, None)
+            }
+            None => {
+                let layer = (self.layer.clone()).map(|layer| deferred::Portaled(layer, tip));
+                (sheet.into_iter().collect(), layer)
+            }
+        };
         let (in_pane, over_window) = match self.over_window {
             false => (layer, None),
             true => (None, layer.map(deferred::over_window)),
@@ -980,7 +1008,7 @@ impl Render for ViewTree {
                 deferred::Layer(node, self.perf_key).into_any_element(),
             ))
             // over the whole body, in the view's layer like the rest
-            .children(sheet.map(|sheet| deferred::Layer(sheet, None)))
+            .children(lifted)
             .children(in_pane)
             .children(over_window)
             .into_any_element()

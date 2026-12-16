@@ -15,7 +15,7 @@ pub(super) fn build(
 ) -> gpui_kit::AnyView {
     let child = cx.new(|_| {
         let mut child = ViewTree::new(content);
-        child.portal = None;
+        child.layer = None;
         child.set_pictures(pictures);
         child.reader = reader;
         child
