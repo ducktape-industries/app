@@ -460,6 +460,21 @@ pub fn needed(
             identity::Op::PublishDeviceEntry {
                 program: ref entry, ..
             }
+            | identity::Op::FoundDeviceGroup {
+                program: ref entry, ..
+            }
+            | identity::Op::CommitDeviceGroup {
+                program: ref entry, ..
+            }
+            | identity::Op::PublishDeviceKeyPackages {
+                program: ref entry, ..
+            }
+            | identity::Op::SetAccountMlsKey {
+                program: ref entry, ..
+            }
+            | identity::Op::ShareSecret {
+                program: ref entry, ..
+            }
             | identity::Op::RetireDeviceEntry { program: ref entry }
                 if entry == program =>
             {
@@ -565,6 +580,11 @@ pub fn needed(
             | identity::Op::ForeignCard { .. }
             | identity::Op::PublishDeviceEntry { .. }
             | identity::Op::RetireDeviceEntry { .. }
+            | identity::Op::FoundDeviceGroup { .. }
+            | identity::Op::CommitDeviceGroup { .. }
+            | identity::Op::PublishDeviceKeyPackages { .. }
+            | identity::Op::SetAccountMlsKey { .. }
+            | identity::Op::ShareSecret { .. }
             | identity::Op::SetScript {
                 script: Some(_), ..
             } => None,
@@ -1229,7 +1249,40 @@ mod tests {
         let retire = abi::encode(&identity::Op::RetireDeviceEntry {
             program: "chat".into(),
         });
-        for body in [publish, retire] {
+        let group = [
+            identity::Op::FoundDeviceGroup {
+                program: "chat".into(),
+                generation: 1,
+                chain: vec![],
+            },
+            identity::Op::CommitDeviceGroup {
+                program: "chat".into(),
+                commit: vec![4],
+                welcome: None,
+                chain: vec![5],
+            },
+            identity::Op::PublishDeviceKeyPackages {
+                program: "chat".into(),
+                key_packages: vec![vec![6]],
+                last_resort: None,
+            },
+            identity::Op::SetAccountMlsKey {
+                program: "chat".into(),
+                generation: 1,
+                epoch: 2,
+                mls_signature_key: [7; 32],
+                sealed: vec![8],
+            },
+            identity::Op::ShareSecret {
+                program: "chat".into(),
+                name: [9; 32],
+                generation: 1,
+                epoch: 2,
+                sealed: vec![10],
+            },
+        ]
+        .map(|op| abi::encode(&op));
+        for body in [publish, retire].into_iter().chain(group) {
             let own = needed("chat", Some(&roles), identity::PROGRAM, &body, Some(7));
             assert_eq!(own, None);
             let other = needed("other", Some(&roles), identity::PROGRAM, &body, Some(7));
