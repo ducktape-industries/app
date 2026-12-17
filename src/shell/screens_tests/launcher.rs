@@ -219,6 +219,7 @@ fn the_team_model_list_opens_upward_once_the_room_above_the_footer_runs_out(
         let mut seed = Seed::boot();
         seed.screen = Screen::Founding;
         let (view, mut native) = open(seed, cx);
+        native.update(|_, cx| cx.set_reduce_motion(true));
         native.simulate_resize(size(px(960.), px(640.)));
         native.run_until_parked();
         let app = entities(&view, &mut native);
