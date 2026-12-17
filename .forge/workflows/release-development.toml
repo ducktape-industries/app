@@ -1,11 +1,11 @@
 # The development release: each push to main (each change that lands) builds that commit, Linux in a pod and macOS as a compute run on the Mac release slot (mac-release), the signer Developer ID signs the Mac app and publishes the release record as tag release/development/<sequence>, then mirrors it to R2 as app/development.json.
-# A newer push to main supersedes a run no runner has taken yet and a taken run goes on to its end unless a newer run of this file passes whole first; publish and mirror wait on the contract job as release-stable.toml's do, and ops/signer/README.md has the signer's half.
+# A new push replaces the entire previous development run, including started builds; publish and mirror wait on the contract job as release-stable.toml's do, and ops/signer/README.md has the signer's half.
 name = "release-development"
 
 [on]
 push = ["main"]
 trigger = false
-supersede = "unstarted"
+supersede = "latest"
 
 [[jobs]]
 id = "contract"
