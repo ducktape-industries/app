@@ -128,8 +128,10 @@ fn the_account_is_the_json_the_model_guest_reads() {
     );
 }
 
+const ASKED: &str = "pond/model-of-this-network";
+
 #[test]
-fn the_sealed_value_names_the_model_program() {
+fn the_sealed_value_names_the_program_the_asker_named() {
     let account = Account {
         name: "local".to_owned(),
         service: "openai".to_owned(),
@@ -137,11 +139,12 @@ fn the_sealed_value_names_the_model_program() {
         auth: Auth::None,
         headers: Vec::new(),
     };
-    let (program, json): (String, Vec<u8>) = abi::decode(&plain(&account).unwrap()).unwrap();
-    assert_eq!(program, model::PROGRAM);
+    let plaintext = plain(ASKED, &account).unwrap();
+    let (program, json): (String, Vec<u8>) = abi::decode(&plaintext).unwrap();
+    assert_eq!(program, ASKED);
     let read: serde_json::Value = serde_json::from_slice(&json).unwrap();
     assert_eq!(read["auth"], serde_json::json!("none"));
-    let short = sealed(vec![1; 31], &account, model::Kind::None);
+    let short = sealed(vec![1; 31], ASKED, &account, model::Kind::None);
     assert!(matches!(short, Err(Failed::Asked(_))));
 }
 
@@ -173,7 +176,7 @@ fn a_key_is_sealed_for_the_node_it_names() {
         provider: "anthropic".to_owned(),
         name: "anthropic-key-15-1".to_owned(),
         node: node.clone(),
-        program: model::PROGRAM.to_owned(),
+        program: ASKED.to_owned(),
     };
     let account = Account {
         name: "anthropic-key-15-1".to_owned(),
@@ -186,7 +189,12 @@ fn a_key_is_sealed_for_the_node_it_names() {
     assert_eq!(made.node, node);
     assert_eq!(made.kind, model::Kind::Key);
     let opened = delivery::open_as_node(&seed, &made.sealed).unwrap();
-    assert_eq!(opened, plain(&account).unwrap());
+    assert_eq!(opened, plain(ASKED, &account).unwrap());
+    let (program, _): (String, Vec<u8>) = abi::decode(&opened).unwrap();
+    assert_eq!(
+        program, ASKED,
+        "sealed for the program the asker named, not model's own id"
+    );
     let other = delivery::open_as_node(&[8; delivery::KEY], &made.sealed);
     assert!(other.is_err(), "another node's key opens it");
 }

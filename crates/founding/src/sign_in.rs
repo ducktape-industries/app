@@ -1,6 +1,7 @@
 //! A model account made on this machine for the node that will hold it: a browser sign-in's PKCE
 //! verifier and state kept here until its code comes back and is traded for the grant, or a key,
-//! made into the account the model extension takes and sealed to that node's key for it alone.
+//! made into the account the model extension takes and sealed to that node's key for the program
+//! there that the asker names, which alone opens it.
 
 use std::sync::{Mutex, PoisonError};
 
@@ -346,7 +347,7 @@ pub async fn complete(
 ) -> Result<Made, Failed> {
     let http = noded_client::oauth::Provider::from(client);
     let account = grant(&http, pending, pasted, to.provider, to.name).await?;
-    sealed(to.node, &account, model::Kind::Grant)
+    sealed(to.node, &to.program, &account, model::Kind::Grant)
 }
 
 async fn grant(
@@ -414,7 +415,7 @@ async fn grant(
 
 pub fn key(keyed: Keyed, to: ModelTo) -> Result<Made, Failed> {
     let (account, kind) = keyed_account(keyed, to.provider, to.name);
-    sealed(to.node, &account, kind)
+    sealed(to.node, &to.program, &account, kind)
 }
 
 fn keyed_account(keyed: Keyed, provider: String, name: String) -> (Account, model::Kind) {
@@ -433,12 +434,17 @@ fn keyed_account(keyed: Keyed, provider: String, name: String) -> (Account, mode
     (account, kind)
 }
 
-fn plain(account: &Account) -> Result<Vec<u8>, Failed> {
+fn plain(program: &str, account: &Account) -> Result<Vec<u8>, Failed> {
     let json = serde_json::to_vec(account).map_err(|error| Failed::Asked(error.to_string()))?;
-    Ok(abi::encode(&(model::PROGRAM.to_owned(), json)))
+    Ok(abi::encode(&(program.to_owned(), json)))
 }
 
-fn sealed(node: Vec<u8>, account: &Account, kind: model::Kind) -> Result<Made, Failed> {
+fn sealed(
+    node: Vec<u8>,
+    program: &str,
+    account: &Account,
+    kind: model::Kind,
+) -> Result<Made, Failed> {
     let key: [u8; delivery::KEY] = node
         .as_slice()
         .try_into()
@@ -450,7 +456,7 @@ fn sealed(node: Vec<u8>, account: &Account, kind: model::Kind) -> Result<Made, F
         file_key: rand::random(),
         nonce: rand::random(),
     };
-    let sealed = delivery::seal(recipient, &seeds, &plain(account)?)
+    let sealed = delivery::seal(recipient, &seeds, &plain(program, account)?)
         .map_err(|refused| Failed::Asked(refused.to_string()))?;
     Ok(Made {
         node,

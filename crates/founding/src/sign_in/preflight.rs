@@ -63,7 +63,7 @@ impl Checked {
     pub fn seal(&self, node: &[u8]) -> Result<abi::founding::ModelAccount, String> {
         let provider = self.account.service.clone();
         let name = self.account.name.clone();
-        let made = sealed(node.to_vec(), &self.account, self.kind).map_err(said)?;
+        let made = sealed(node.to_vec(), model::PROGRAM, &self.account, self.kind).map_err(said)?;
         Ok(founding_account(provider, name, made))
     }
 
@@ -400,7 +400,10 @@ mod tests {
         assert_eq!(details.model, "one");
         assert_eq!(details.account.provider, "anthropic");
         let plaintext = delivery::open_as_node(&seed, &details.account.sealed).unwrap();
-        assert_eq!(plaintext, super::super::plain(&checked().account).unwrap());
+        assert_eq!(
+            plaintext,
+            super::super::plain(model::PROGRAM, &checked().account).unwrap()
+        );
         assert!(delivery::open_as_node(&[8; delivery::KEY], &details.account.sealed).is_err());
     }
 

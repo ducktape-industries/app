@@ -2167,6 +2167,51 @@ fn no_namespace_a_persons_key_signs_under_is_prefix_related_to_view_sign() {
     }
 }
 
+fn list_on_the_roster(view: &View, program: &str) {
+    view.connection
+        .on
+        .roster()
+        .list_for_test(crate::backend::views::Program {
+            name: program.into(),
+            code: abi::BlobId::Sha256([0; 32]),
+            bare: false,
+        });
+}
+
+fn model_seal_ask(id: u64, ask: &methods::ModelSealAsk) -> wire::Request {
+    wire::Request {
+        id,
+        kind: "op.model_seal".into(),
+        payload: methods::encode(ask),
+    }
+}
+
+#[test]
+fn a_seal_for_a_program_the_network_does_not_run_is_refused_before_any_consent() {
+    let to = |program: &str| methods::ModelTo {
+        provider: "anthropic".into(),
+        name: "claude-15-1".into(),
+        node: vec![0xc3; 32],
+        program: program.into(),
+    };
+    let mut view = view();
+    list_on_the_roster(&view, "pond/model");
+    let unrun = methods::ModelSealAsk::Finish {
+        login: "login".into(),
+        pasted: "code".into(),
+        to: to("pond/elsewhere"),
+    };
+    view.answer(model_seal_ask(1, &unrun), &None);
+    let malformed = Some(refusal::MALFORMED_REQUEST);
+    assert_eq!(refusal_code(&mut view).as_deref(), malformed);
+    let unnamed = methods::ModelSealAsk::Key {
+        key: "sk-ant".into(),
+        to: to(""),
+    };
+    view.answer(model_seal_ask(2, &unnamed), &None);
+    assert_eq!(refusal_code(&mut view).as_deref(), malformed);
+}
+
 #[test]
 fn a_sign_in_is_sealed_for_a_node_only_after_a_press() {
     let finish = |id| wire::Request {
@@ -2179,11 +2224,12 @@ fn a_sign_in_is_sealed_for_a_node_only_after_a_press() {
                 provider: "anthropic".into(),
                 name: "claude-15-1".into(),
                 node: vec![0xc3; 32],
-                program: "model".into(),
+                program: "pond/model".into(),
             },
         }),
     };
     let mut view = view();
+    list_on_the_roster(&view, "pond/model");
     view.answer(finish(1), &None);
     assert_eq!(refusal_code(&mut view).as_deref(), Some("needs_gesture"));
 }

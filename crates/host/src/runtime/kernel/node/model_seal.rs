@@ -1,6 +1,6 @@
 //! `op.model_seal`: a model account's browser sign-in begun, or its pasted code or key made into the
-//! account and sealed for the node the view names (`ducktape_founding::sign_in`), a sign-in once the person
-//! confirmed that node (`node::spawn_model_seal`).
+//! account and sealed for the node and the program the view names (`ducktape_founding::sign_in`), once
+//! the network runs that program and, for a sign-in, the person confirmed both (`node::spawn_model_seal`).
 use super::*;
 use ducktape_founding::sign_in::{self, Failed, Keyed, Made, Wire};
 use view_wire::methods::{ModelSealAnswer, ModelSealAsk};

@@ -679,14 +679,14 @@ pub fn allowing(
     }))
 }
 
-pub fn sealing(program: &str, node: &[u8]) -> Words {
+pub fn sealing(program: &str, node: &[u8], opened_by: &str) -> Words {
     const PROGRAM: &str = "Program ";
     let hex = abi::hex(node);
     let short = design::short_hex(&hex);
     Words {
         title: SIGN_IN,
         said: format!(
-            "{PROGRAM}{program} asks to send your model sign-in, sealed, to node {short}. Its owner can then serve agents with this account. Approve only if you chose this node."
+            "{PROGRAM}{program} asks to send your model sign-in, sealed for {opened_by}, to node {short}. Its owner can then serve agents with this account. Approve only if you chose this node."
         ),
         id: Some(PROGRAM.len()..PROGRAM.len() + program.len()),
         shown: Some(hex.clone()),
@@ -695,6 +695,7 @@ pub fn sealing(program: &str, node: &[u8]) -> Words {
             title: ask_title("Send", &format!("your sign-in to node {short}")),
             facts: vec![
                 Fact::new("Program", program, true),
+                Fact::new("Opened by", opened_by, true),
                 Fact::new("Node", hex, true),
             ],
             warning: "The node's owner can serve agents with this account. Approve only if you chose this node.".to_owned(),
@@ -1543,10 +1544,10 @@ mod sealing_tests {
     use super::*;
 
     #[test]
-    fn a_sign_in_sealed_for_a_node_names_the_program_the_node_and_its_owner() {
+    fn a_sign_in_sealed_for_a_node_names_the_program_the_opener_the_node_and_its_owner() {
         let node = [0xc3; 32];
         let hex = abi::hex(&node);
-        let mut words = sealing("harness", &node);
+        let mut words = sealing("harness", &node, "pond/model");
         words.held_by(Some(148));
         assert_eq!(words.title, SIGN_IN);
         assert_eq!(&words.said[words.id.clone().unwrap()], "harness");
@@ -1554,6 +1555,7 @@ mod sealing_tests {
             words.said.contains("Its owner (account 148) can"),
             "{words:?}"
         );
+        assert!(words.said.contains("sealed for pond/model"), "{words:?}");
         assert_eq!(words.shown.as_deref(), Some(hex.as_str()));
         let facts: Vec<(&str, &str)> = words
             .card
@@ -1565,11 +1567,12 @@ mod sealing_tests {
             facts,
             [
                 ("Program", "harness"),
+                ("Opened by", "pond/model"),
                 ("Node", hex.as_str()),
                 ("Node owner", "account 148")
             ]
         );
-        let mut unclaimed = sealing("harness", &node);
+        let mut unclaimed = sealing("harness", &node, "pond/model");
         unclaimed.held_by(None);
         assert!(
             unclaimed.said.contains("Its owner (unclaimed)"),

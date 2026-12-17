@@ -160,13 +160,20 @@ pub(super) fn spawn_consented(
 }
 
 pub(super) fn spawn_model_seal(view: &mut View, id: u64, payload: &[u8]) {
-    let to = match methods::OpModelSeal::decode_request(payload) {
-        Ok(methods::ModelSealAsk::Finish { to, .. }) => to,
-        Ok(_) => {
+    let (to, asks_consent) = match methods::OpModelSeal::decode_request(payload) {
+        Ok(methods::ModelSealAsk::Begin { .. }) => {
             return spawn_asked(view, id, payload, model_seal, "host_call.op.model_seal");
         }
+        Ok(methods::ModelSealAsk::Finish { to, .. }) => (to, true),
+        Ok(methods::ModelSealAsk::Key { to, .. }) => (to, false),
         Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error.to_string()),
     };
+    if let Err(why) = runs_on_the_network(view, &to.program) {
+        return view.refuse(id, refusal::MALFORMED_REQUEST, why);
+    }
+    if !asks_consent {
+        return spawn_asked(view, id, payload, model_seal, "host_call.op.model_seal");
+    }
     if !may_ask(view, id) {
         return;
     }
@@ -174,7 +181,7 @@ pub(super) fn spawn_model_seal(view: &mut View, id: u64, payload: &[u8]) {
         waiting: consent::waiting(),
         program: view.program,
         instance: view.instance,
-        words: consent::sealing(view.program, &to.node),
+        words: consent::sealing(view.program, &to.node, &to.program),
         call: None,
         sealing: Some(to.node),
     };
@@ -187,6 +194,16 @@ pub(super) fn spawn_model_seal(view: &mut View, id: u64, payload: &[u8]) {
         Some(asking),
         None,
     );
+}
+
+fn runs_on_the_network(view: &View, program: &str) -> Result<(), String> {
+    let runs = matches!(view.connection.on.roster().code(program), Some((_, false)));
+    match runs {
+        true => Ok(()),
+        false => Err(format!(
+            "\"{program}\" is no program this network runs, so no node opens an account sealed for it"
+        )),
+    }
 }
 
 pub(super) fn allow(view: &mut View, id: u64, payload: &[u8], own: Option<u64>) {
