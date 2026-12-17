@@ -124,3 +124,13 @@ wasm-mobile Korean and Japanese flows (`lanes/P/maestro`) type into; not part of
 patch.
 
 Drop this vendored copy when the published crate carries the same.
+
+## Popup rooms
+
+`Positioner` places and clamps a popup inside the window's viewport, unless its
+trigger lies inside a `PopupRoom`. Then the innermost room's bounds take the
+viewport's place, both for choosing the side and for clamping. A screen wraps the
+scrolling body that sits between fixed bars (the launcher's body, above its footer)
+in a room. A popup opened from that body then flips upward when the body has no
+space below the trigger, and never covers the bar. A room is read only while the
+frame prepaints its deferred popups: it registers in prepaint and leaves in paint.

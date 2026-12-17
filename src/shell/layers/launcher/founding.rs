@@ -6,7 +6,7 @@ use super::super::super::entities::{Adding, Founding, FoundingState, NodeAt, Pro
 use super::super::super::ink::{self, *};
 use super::super::super::theme;
 use super::super::fields::{NativeInput, TextField};
-use super::{Back, Footer, LauncherLayer, LauncherScreen, models, walk};
+use super::{Back, Footer, LauncherLayer, LauncherScreen, models, part_list, walk};
 use crate::a11y::Control as _;
 use ducktape_host::session::{
     Attached, Course, Founded, Input, InputKind, PROVIDERS, Stage, Step, Waiting, courses,
@@ -948,16 +948,20 @@ impl LauncherLayer {
                 let heading = failed
                     .map(|step| format!("Stopped at {}", step.title))
                     .unwrap_or_else(|| "Founding stopped".into());
+                let parts = failed.map_or(&[][..], |step| step.parts.as_slice());
+                let mut body = vec![alert("founding-stopped-step", why.clone(), &ink)];
+                body.extend(part_list(parts, &ink));
                 (
                     heading,
                     failed.map(|step| step.caption.clone()),
-                    vec![alert("founding-stopped-step", why.clone(), &ink)],
+                    body,
                     Vec::new(),
                 )
             }
             Waiting::Working | Waiting::Sign { .. } | Waiting::Done => {
                 let (headline, lead) = walk::working(&heard.progress, &heard.waiting);
-                (headline, lead, Vec::new(), Vec::new())
+                let parts = part_list(walk::parts(&heard.progress), &ink);
+                (headline, lead, parts.into_iter().collect(), Vec::new())
             }
         };
         for step in &heard.progress {

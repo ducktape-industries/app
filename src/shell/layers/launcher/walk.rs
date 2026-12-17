@@ -1,7 +1,7 @@
 //! What the founding screens say and mark, every word drawn from the one list of steps the
 //! founding's stage holds: the path's tag, its rail, and the headline while the node works.
 
-use ducktape_host::session::{FoundingState, Progress, Stage, Step, Waiting};
+use ducktape_host::session::{FoundingState, Part, Progress, Stage, Step, Waiting};
 
 pub(super) const PHASES: [&str; 5] = ["Where", "Details", "Node", "Building", "Opening"];
 
@@ -86,13 +86,25 @@ pub(super) fn mark(progress: Progress) -> &'static str {
 pub(super) fn working(steps: &[Step], waiting: &Waiting) -> (String, Option<String>) {
     let running = steps.iter().find(|step| step.progress == Progress::Running);
     match (running, waiting) {
-        (Some(step), _) => (step.title.clone(), Some(step.caption.clone())),
+        (Some(step), _) => (step.title.clone(), Some(said(step))),
         (None, Waiting::Done) => (
             "The founding is done".to_owned(),
             Some("Opening it with your account".to_owned()),
         ),
         (None, _) => ("Your node is working".to_owned(), None),
     }
+}
+
+fn said(step: &Step) -> String {
+    match step.about.is_empty() {
+        true => step.caption.clone(),
+        false => step.about.clone(),
+    }
+}
+
+pub(super) fn parts(steps: &[Step]) -> &[Part] {
+    let running = steps.iter().find(|step| step.progress == Progress::Running);
+    running.map_or(&[][..], |step| step.parts.as_slice())
 }
 
 pub(super) fn installing(steps: &[Step]) -> &'static str {
@@ -108,13 +120,15 @@ pub(super) fn installing(steps: &[Step]) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::{PHASES, installing, walk, working};
-    use ducktape_host::session::{Attached, Founded, Heard, Progress, Stage, Step, Waiting};
+    use ducktape_host::session::{Attached, Founded, Heard, Part, Progress, Stage, Step, Waiting};
 
     fn steps(marks: &[Progress]) -> Vec<Step> {
         let marked = marks.iter().enumerate().map(|(nth, progress)| Step {
             title: format!("Step {nth}"),
             caption: format!("What step {nth} does"),
             progress: *progress,
+            about: String::new(),
+            parts: Vec::new(),
         });
         marked.collect()
     }
@@ -248,5 +262,26 @@ mod tests {
         let heard = attached.heard.as_ref().unwrap();
         let lead = working(&heard.progress, &heard.waiting).1;
         assert_eq!(lead.as_deref(), Some("What step 1 does"));
+    }
+
+    #[test]
+    fn a_stage_that_says_what_it_makes_leads_with_it_and_lists_its_parts() {
+        let mut progress = steps(&[Progress::Done, Progress::Running]);
+        progress[1].about = "Your agents get their accounts".into();
+        progress[1].parts = vec![
+            Part {
+                title: "Accounts".into(),
+                progress: Progress::Done,
+            },
+            Part {
+                title: "Prompts".into(),
+                progress: Progress::Running,
+            },
+        ];
+        let (headline, lead) = working(&progress, &Waiting::Working);
+        assert_eq!(headline, "Step 1");
+        assert_eq!(lead.as_deref(), Some("Your agents get their accounts"));
+        assert_eq!(super::parts(&progress), &progress[1].parts[..]);
+        assert!(super::parts(&steps(&[Progress::Done])).is_empty());
     }
 }

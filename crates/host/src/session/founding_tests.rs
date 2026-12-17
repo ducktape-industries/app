@@ -64,6 +64,11 @@ fn the_node_owns_the_entire_progress_answer(cx: &mut TestAppContext) {
             title: "The network".to_owned(),
             caption: "Waiting for program code".to_owned(),
             progress: Progress::Running,
+            about: "Your node creates the network".to_owned(),
+            parts: vec![abi::founding::Part {
+                title: "Waiting for program code".to_owned(),
+                progress: Progress::Running,
+            }],
         }],
         waiting: Waiting::Working,
     };

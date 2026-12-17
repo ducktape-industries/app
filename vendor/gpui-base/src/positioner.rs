@@ -5,9 +5,9 @@
 //! tooltips, and menus.
 
 use gpui::{
-    Anchor, AnyElement, App, Bounds, Decorations, Display, Edges, Element, GlobalElementId,
-    Half as _, HitboxBehavior, InspectorElementId, IntoElement, LayoutId, ParentElement, Pixels,
-    Point, Position, Size, Style, Window, point, px,
+    Anchor, AnyElement, App, Bounds, Decorations, Display, Edges, Element, ElementId, Global,
+    GlobalElementId, Half as _, HitboxBehavior, InspectorElementId, IntoElement, LayoutId,
+    ParentElement, Pixels, Point, Position, Size, Style, Window, WindowId, point, px,
 };
 
 use crate::Placement;
@@ -43,6 +43,15 @@ enum Strategy {
         align: Align,
         offset: Pixels,
     },
+}
+
+impl Strategy {
+    fn anchor(&self) -> Point<Pixels> {
+        match self {
+            Strategy::Corner { position, .. } => *position,
+            Strategy::Side { trigger_bounds, .. } => trigger_bounds.center(),
+        }
+    }
 }
 
 /// The bounds a popup resolved to, and the side it ended up on.
@@ -200,6 +209,113 @@ fn frame_insets(decorations: Decorations, client_inset: Pixels) -> Edges<Pixels>
             bottom: if tiling.bottom { px(0.) } else { client_inset },
             left: if tiling.left { px(0.) } else { client_inset },
         },
+    }
+}
+
+/// An element that keeps the popups anchored inside it within its bounds.
+///
+/// It lays out as its one child does. While a frame prepaints, its bounds are
+/// the room a [`Positioner`] whose trigger lies inside them is placed and
+/// clamped in, in place of the window's viewport; the innermost room counts.
+/// A screen wraps its scrolling body in one so a popup opened there neither
+/// runs over the bar below the body nor flips by the window's edge alone.
+pub struct PopupRoom {
+    child: AnyElement,
+}
+
+impl PopupRoom {
+    /// Keeps the popups anchored inside `child` within `child`'s bounds.
+    pub fn new(child: impl IntoElement) -> Self {
+        Self {
+            child: child.into_any_element(),
+        }
+    }
+}
+
+#[derive(Default)]
+struct Rooms(Vec<(WindowId, Bounds<Pixels>)>);
+
+impl Global for Rooms {}
+
+fn room_at(window: &Window, cx: &App, at: Point<Pixels>) -> Option<Bounds<Pixels>> {
+    let id = window.window_handle().window_id();
+    let area = |room: &Bounds<Pixels>| f32::from(room.size.width) * f32::from(room.size.height);
+    cx.try_global::<Rooms>()?
+        .0
+        .iter()
+        .filter(|(window, room)| *window == id && room.contains(&at))
+        .map(|(_, room)| *room)
+        .min_by(|one, other| area(one).total_cmp(&area(other)))
+}
+
+fn room_margin(room: Bounds<Pixels>, viewport: Size<Pixels>, margin: Pixels) -> Edges<Pixels> {
+    Edges {
+        top: room.top() + margin,
+        right: viewport.width - room.right() + margin,
+        bottom: viewport.height - room.bottom() + margin,
+        left: room.left() + margin,
+    }
+}
+
+impl IntoElement for PopupRoom {
+    type Element = Self;
+
+    fn into_element(self) -> Self::Element {
+        self
+    }
+}
+
+impl Element for PopupRoom {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, Self::RequestLayoutState) {
+        (self.child.request_layout(window, cx), ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut Self::RequestLayoutState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let room = (window.window_handle().window_id(), bounds);
+        let rooms = &mut cx.default_global::<Rooms>().0;
+        rooms.retain(|kept| *kept != room);
+        rooms.push(room);
+        self.child.prepaint(window, cx);
+    }
+
+    fn paint(
+        &mut self,
+        _: Option<&GlobalElementId>,
+        _: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _: &mut Self::RequestLayoutState,
+        _: &mut Self::PrepaintState,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let room = (window.window_handle().window_id(), bounds);
+        cx.default_global::<Rooms>().0.retain(|kept| *kept != room);
+        self.child.paint(window, cx);
     }
 }
 
@@ -399,12 +515,12 @@ impl Element for Positioner {
         {
             *position = tracked.get();
         }
-        let position = resolve(
-            strategy,
-            popup_size,
-            window.viewport_size(),
-            frame.map(|inset| *inset + self.margin),
-        );
+        let viewport = window.viewport_size();
+        let margin = match room_at(window, cx, strategy.anchor()) {
+            Some(room) => room_margin(room, viewport, self.margin),
+            None => frame.map(|inset| *inset + self.margin),
+        };
+        let position = resolve(strategy, popup_size, viewport, margin);
         if let Some(callback) = &self.on_position {
             callback(position);
         }
@@ -480,6 +596,40 @@ mod tests {
             viewport(),
             Edges::all(MARGIN),
         )
+    }
+
+    #[test]
+    fn a_room_keeps_a_side_popup_inside_it_and_flips_where_only_the_window_has_space() {
+        let viewport = Size::new(px(960.), px(640.));
+        let room = Bounds::new(point(px(281.), px(37.)), Size::new(px(679.), px(537.)));
+        let strategy = Strategy::Side {
+            trigger_bounds: trigger(340., 344., 580., 26.),
+            placement: Some(Placement::Bottom),
+            align: Align::Start,
+            offset: px(6.),
+        };
+        let roomed = |height: f32| {
+            let popup = Size::new(px(580.), px(height));
+            resolve(
+                strategy,
+                popup,
+                viewport,
+                room_margin(room, viewport, px(8.)),
+            )
+        };
+
+        let short = roomed(120.);
+        assert_eq!(short.placement, Some(Placement::Bottom));
+        assert!(short.bounds.bottom() <= room.bottom() - px(8.));
+
+        let taller = roomed(220.);
+        assert_eq!(taller.placement, Some(Placement::Top));
+        assert!(taller.bounds.top() >= room.top() + px(8.));
+
+        let popup = Size::new(px(580.), px(220.));
+        let windowed = resolve(strategy, popup, viewport, Edges::all(px(8.)));
+        assert_eq!(windowed.placement, Some(Placement::Bottom));
+        assert!(windowed.bounds.bottom() > room.bottom());
     }
 
     #[test]

@@ -31,8 +31,8 @@ pub use account::{Account, AccountEvent, AccountState, AskableAgents, Secret, St
 pub use chain::Chain;
 pub use founding::{
     Adding, Attached, Choice, Course, Founded, Founding, FoundingState, HARNESS, Heard, Input,
-    InputKind, Login, LoginId, LoginRow, NodeAt, Offered, PROVIDERS, Progress, Provider, Stage,
-    Step, TeamModel, Waiting, Way, courses, provider_named, providers_matching,
+    InputKind, Login, LoginId, LoginRow, NodeAt, Offered, PROVIDERS, Part, Progress, Provider,
+    Stage, Step, TeamModel, Waiting, Way, courses, provider_named, providers_matching,
 };
 pub use halo::{Halo, HaloState, Hosted, Ruled, Run as HaloRun, Slot, Switch};
 pub use known::{Known, KnownState};

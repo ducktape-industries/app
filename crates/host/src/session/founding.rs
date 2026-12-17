@@ -43,7 +43,7 @@ const INSTALL: [(&str, &str); 3] = [
 const DOWNLOAD_STEP: usize = 1;
 const RUN_STEP: usize = 2;
 
-pub use abi::founding::{Progress, Step};
+pub use abi::founding::{Part, Progress, Step};
 pub use ducktape_founding::flow::{Attached, Course, Founded, Stage};
 pub use noded_client::wire::Setup as Heard;
 
@@ -212,6 +212,11 @@ impl Founding {
 
     pub fn get(&self) -> &FoundingState {
         &self.state
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn seed(&mut self, state: FoundingState, cx: &mut Context<Self>) {
+        self.edit(|current| *current = state, cx);
     }
 
     fn edit(&mut self, edit: impl FnOnce(&mut FoundingState), cx: &mut Context<Self>) -> bool {
@@ -1306,6 +1311,7 @@ impl Founding {
         cx: &mut Context<Self>,
     ) {
         let name = free_name(provider, &self.state);
+        let account = format!("{name} · {}", provider.name);
         let begun = match sign_in::begin(plan) {
             Ok(begun) => begun,
             Err(failed) => return self.fail(founding::said(failed), cx),
@@ -1326,10 +1332,11 @@ impl Founding {
             cx,
         );
         let url = begun.url;
-        let back = async move { founding::came_back(&url).await };
+        let back = async move { founding::came_back(&url, &account).await };
         self.catching = Some(spawn_on_runtime(cx, back, |this, pasted, cx| {
             this.catching = None;
             if let Some(pasted) = pasted {
+                cx.activate(true);
                 this.finish_login(pasted, cx);
             }
         }));
@@ -1768,6 +1775,8 @@ fn install_steps(reached: usize) -> Vec<Step> {
         title: (*title).to_owned(),
         caption: (*caption).to_owned(),
         progress: Progress::Waiting,
+        about: String::new(),
+        parts: Vec::new(),
     });
     let mut steps: Vec<Step> = steps.collect();
     reach(&mut steps, reached);

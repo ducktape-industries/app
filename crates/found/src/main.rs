@@ -109,7 +109,7 @@ struct Run {
 /// A model account made, or a plan's sign-in begun at this page.
 enum Made {
     Account(Checked),
-    Begun(String),
+    Begun { url: String, account: String },
 }
 
 /// What finished a terminal sign-in first: the browser coming back, or the person's typed line.
@@ -204,7 +204,7 @@ async fn found(args: Args) -> Result<Ended, String> {
                 purpose,
             } => match run.model(at, given).await? {
                 Made::Account(account) => run.checked(account, &args, node, purpose).await?,
-                Made::Begun(url) => run.signing_in(at, &url, purpose).await?,
+                Made::Begun { url, account } => run.signing_in(at, &url, &account, purpose).await?,
             },
             Step::Paste {
                 code,
@@ -305,12 +305,19 @@ impl Run {
                     pending,
                 };
                 pending::keep(&self.workspace, &begun)?;
-                Ok(Made::Begun(url))
+                let account = format!("{} · {}", given.name, provider.name);
+                Ok(Made::Begun { url, account })
             }
         }
     }
 
-    async fn signing_in(&self, at: At, url: &str, purpose: Purpose) -> Result<Then, String> {
+    async fn signing_in(
+        &self,
+        at: At,
+        url: &str,
+        account: &str,
+        purpose: Purpose,
+    ) -> Result<Then, String> {
         println!("Sign in at: {url}");
         if !self.terminal {
             let details = match purpose {
@@ -324,7 +331,7 @@ impl Run {
             return Ok(Then::Ended(Ended::WaitsOnAnAnswer));
         }
         println!("Then paste the code the page shows, or the address the browser ended on.");
-        let back = founding::came_back(url);
+        let back = founding::came_back(url, account);
         let typed = rt::task::blocking(read_line);
         tokio::pin!(back, typed);
         let first = tokio::select! {

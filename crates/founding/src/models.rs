@@ -18,9 +18,7 @@ const STOPPED: &str = "The node stopped telling model's writes before an account
 #[cfg(not(target_arch = "wasm32"))]
 const HEAD_BYTES: usize = 16 * 1024;
 #[cfg(not(target_arch = "wasm32"))]
-const CAME_BACK: &str = "<!doctype html><meta charset=utf-8><title>Signed in</title><p>Signed in. You can close this tab and go back to ducktape.</p>";
-#[cfg(not(target_arch = "wasm32"))]
-const TURNED_AWAY: &str = "<!doctype html><meta charset=utf-8><title>Not signed in</title><p>The sign-in did not finish. Go back to ducktape and try again.</p>";
+const MARK: &str = include_str!("../../../assets/icon.svg");
 
 /// A model account a node holds, as the model program lists it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -264,7 +262,7 @@ pub async fn listed(
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub async fn came_back(url: &str) -> Option<String> {
+pub async fn came_back(url: &str, account: &str) -> Option<String> {
     use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
     let authorize = url::Url::parse(url).ok()?;
     let redirect = authorize
@@ -306,8 +304,14 @@ pub async fn came_back(url: &str) -> Option<String> {
         };
         let code = named("code").filter(|_| on_path);
         let page = match code {
-            Some(_) => CAME_BACK,
-            None => TURNED_AWAY,
+            Some(_) => landing(
+                "Signed in",
+                &format!("{} is signed in. You can close this tab.", escaped(account)),
+            ),
+            None => landing(
+                "Not signed in",
+                "The sign-in did not finish. Close this tab and try again in ducktape.",
+            ),
         };
         let reply = format!(
             "HTTP/1.1 200 OK\r\ncontent-type: text/html; charset=utf-8\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{page}",
@@ -327,8 +331,43 @@ pub async fn came_back(url: &str) -> Option<String> {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn landing(heading: &str, said: &str) -> String {
+    let palette = |palette: &design::Palette| {
+        format!(
+            "--bg:{};--ink:{};--muted:{}",
+            rgb(palette.background),
+            rgb(palette.foreground),
+            rgb(palette.muted)
+        )
+    };
+    let (light, dark) = (palette(&design::LIGHT), palette(&design::DARK));
+    format!(
+        "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\"><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"><meta name=\"color-scheme\" content=\"light dark\"><title>{heading} · ducktape</title><style>:root{{{light}}}@media (prefers-color-scheme:dark){{:root{{{dark}}}}}body{{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:var(--bg);color:var(--ink);font:15px/1.5 -apple-system,BlinkMacSystemFont,\"Segoe UI\",sans-serif}}main{{width:min(420px,100% - 48px);display:flex;flex-direction:column;gap:14px}}main>svg{{width:56px;height:56px;margin-left:-6px}}small{{font:13px ui-monospace,SFMono-Regular,Menlo,monospace;color:var(--muted)}}h1{{margin:0;font-size:28px;font-weight:500}}p{{margin:0;color:var(--muted)}}</style><main>{MARK}<small>Model account</small><h1>{heading}</h1><p>{said}</p></main></html>"
+    )
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn rgb([red, green, blue, _]: [f32; 4]) -> String {
+    let byte = |part: f32| (part * 255.).round() as u8;
+    format!("#{:02x}{:02x}{:02x}", byte(red), byte(green), byte(blue))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn escaped(text: &str) -> String {
+    text.chars()
+        .map(|said| match said {
+            '<' => "&lt;".to_owned(),
+            '>' => "&gt;".to_owned(),
+            '&' => "&amp;".to_owned(),
+            '"' => "&quot;".to_owned(),
+            other => other.to_string(),
+        })
+        .collect()
+}
+
 #[cfg(target_arch = "wasm32")]
-pub async fn came_back(_url: &str) -> Option<String> {
+pub async fn came_back(_url: &str, _account: &str) -> Option<String> {
     None
 }
 
@@ -379,6 +418,21 @@ mod tests {
 
     fn states(accounts: Vec<ModelAccount>) -> Vec<String> {
         accounts.into_iter().map(|account| account.state).collect()
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn the_page_a_sign_in_comes_back_to_names_the_account_in_both_palettes() {
+        let said = format!("{} is signed in.", escaped("home <1> · Anthropic"));
+        let page = landing("Signed in", &said);
+        assert!(page.contains("<h1>Signed in</h1>"));
+        assert!(page.contains("home &lt;1&gt; · Anthropic is signed in."));
+        assert!(page.contains(&rgb(design::LIGHT.background)));
+        assert!(page.contains(&format!(
+            "prefers-color-scheme:dark){{:root{{--bg:{}",
+            rgb(design::DARK.background)
+        )));
+        assert!(page.contains("<svg"));
     }
 
     #[test]

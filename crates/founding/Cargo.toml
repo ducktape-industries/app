@@ -27,6 +27,7 @@ view-wire.workspace = true
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 tokio = { version = "1", features = ["io-util", "net"] }
+design = { workspace = true }
 
 [dev-dependencies]
 commonware-codec.workspace = true

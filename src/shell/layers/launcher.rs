@@ -28,7 +28,7 @@ use super::super::ink::{self, *};
 use super::super::spin::{self, Spin};
 use super::super::{WindowKey, theme};
 use super::fields::NativeInput;
-use ducktape_host::session::{Stage, Step, Waiting};
+use ducktape_host::session::{Part, Stage, Step, Waiting};
 use gpui_kit::component::select::{SelectEvent, SelectState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -118,7 +118,40 @@ fn row(title: impl Into<String>, caption: impl Into<String>, progress: Progress)
         title: title.into(),
         caption: caption.into(),
         progress,
+        about: String::new(),
+        parts: Vec::new(),
     }
+}
+
+fn part_list(parts: &[Part], ink: &Ink) -> Option<AnyElement> {
+    if parts.is_empty() {
+        return None;
+    }
+    let rows = parts.iter().enumerate().map(|(nth, part)| {
+        let color = match part.progress {
+            Progress::Waiting => ink.muted,
+            Progress::Failed => ink.danger,
+            Progress::Done | Progress::Running => ink.ink,
+        };
+        div()
+            .id(SharedString::from(format!("part/{nth}")))
+            .flex()
+            .items_baseline()
+            .gap(px(10.))
+            .child(
+                sans(500, 12.)
+                    .text_color(color)
+                    .child(walk::mark(part.progress)),
+            )
+            .child(sans(400, 14.).text_color(color).child(part.title.clone()))
+    });
+    let list = div()
+        .id("parts")
+        .flex()
+        .flex_col()
+        .gap(px(8.))
+        .children(rows);
+    Some(list.into_any_element())
 }
 
 fn progress(label: &str, steps: &[Step], ink: &Ink) -> AnyElement {
@@ -751,14 +784,14 @@ impl LauncherLayer {
             .min_w_0()
             .flex()
             .flex_col()
-            .child(
+            .child(gpui_kit::base::PopupRoom::new(
                 div()
                     .id("launcher-body")
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scroll()
                     .child(column),
-            )
+            ))
             .children(footer.draw(&ink, wrap));
         div()
             .id("launcher")
