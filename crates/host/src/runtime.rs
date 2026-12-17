@@ -549,11 +549,12 @@ pub(crate) fn host_clock_micros(now: rt::time::Instant) -> u64 {
     u64::try_from(now.saturating_duration_since(origin).as_micros()).unwrap_or(u64::MAX)
 }
 
-fn open_seats(networks: &[Arc<Network>]) -> std::collections::HashSet<(&'static str, u64)> {
-    networks
+fn open_seats(networks: &[Arc<Network>]) -> Vec<(&'static str, u64)> {
+    let open: std::collections::BTreeSet<(&'static str, u64)> = networks
         .iter()
         .flat_map(|network| lock(&network.seats).keys().copied().collect::<Vec<_>>())
-        .collect()
+        .collect();
+    open.into_iter().collect()
 }
 
 /// Every seat of `program` holds a drawn view whose manifest says

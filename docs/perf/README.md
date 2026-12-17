@@ -72,7 +72,9 @@ marks.
 Off, every hook is one relaxed atomic load: `time` returns `None` before it
 reads the clock, and the writers return before the lock. On, a sample
 costs a lock, a map lookup and one ring write. The registry's lock is a
-leaf: reading it never takes a seat lock.
+leaf: reading it never takes a seat lock. One seat's rows (`view_perf`,
+`perf.views`) are read as a range of the map on that seat's key; only
+`/perf` and `perf_summary` read the whole map.
 
 ## Reading it
 
@@ -134,7 +136,7 @@ door's window list, an unnamed press going to the first window served.
   minutes from the `perf` thread when something changed, and once at quit
   (`cx.on_app_quit` in `src/shell/launch.rs`).
 - `view_perf`, at info: one line for an instance when it retires
-  (`perf::retire`), with that instance's stages.
+  (`perf::retire`), with that instance's stages, read by its key.
 - `view_load`, at info: one line per load ([view-load.md](view-load.md)).
 
 The app writes no line per frame or per tick: the file writer is a lock
@@ -148,7 +150,7 @@ other.
 
 - `perf.views` (`PerfAsk { after, limit }` answered by a `PerfPage`) reads
   the rows of the seats open now, in (program, instance) order, `limit` of
-  them after `after`, with `next` naming the last one when more follow
+  them after `after` (each seat's rows a range of the map on its key), with `next` naming the last one when more follow
   (`perf::seats`, `crates/host/src/runtime/kernel/perf.rs`). Each seat's row
   has `memory` (the gauge's last value), `fuel.tick`, `tick.call`,
   `frame_bytes`, `events_bytes` and `render` as count, sum and max, and each

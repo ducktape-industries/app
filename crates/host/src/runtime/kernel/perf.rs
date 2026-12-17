@@ -14,9 +14,7 @@ pub(super) fn page_among(ask: &PerfAsk, networks: &[Arc<Network>]) -> PerfPage {
         .as_ref()
         .map(|seat| (seat.program.as_str(), seat.instance));
     let open = crate::runtime::open_seats(networks);
-    let (seats, more) = perf::seats(after, (ask.limit as usize).max(1), |program, instance| {
-        open.contains(&(program, instance))
-    });
+    let (seats, more) = perf::seats(after, (ask.limit as usize).max(1), &open);
     let views: Vec<ViewCost> = seats.iter().map(cost).collect();
     let next = views.last().filter(|_| more).map(|view| view.seat.clone());
     PerfPage {

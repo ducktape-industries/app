@@ -115,36 +115,35 @@ pub struct SeatReadings {
 pub fn seats(
     after: Option<(&str, u64)>,
     limit: usize,
-    open: impl Fn(&'static str, u64) -> bool,
+    open: &[(&'static str, u64)],
 ) -> (Vec<SeatReadings>, bool) {
     let registry = registry();
+    let first_after = after.map_or(0, |after| open.partition_point(|&seat| seat <= after));
     let mut seats: Vec<SeatReadings> = Vec::new();
-    for ((key, stage), metric) in &registry.metrics {
-        let Key::View { program, instance } = *key else {
+    for &(program, instance) in &open[first_after..] {
+        let stages: BTreeMap<&'static str, Reading> =
+            rows_of(&registry, Key::View { program, instance })
+                .map(|(stage, metric)| (stage, reading(metric)))
+                .collect();
+        if stages.is_empty() {
             continue;
-        };
-        let past_after = after.is_none_or(|after| (program, instance) > after);
-        if !past_after || !open(program, instance) {
-            continue;
         }
-        let starts_a_seat = seats
-            .last()
-            .is_none_or(|seat| (seat.program, seat.instance) != (program, instance));
-        if starts_a_seat {
-            if seats.len() == limit {
-                return (seats, true);
-            }
-            seats.push(SeatReadings {
-                program,
-                instance,
-                stages: BTreeMap::new(),
-            });
+        if seats.len() == limit {
+            return (seats, true);
         }
-        if let Some(seat) = seats.last_mut() {
-            seat.stages.insert(stage, reading(metric));
-        }
+        seats.push(SeatReadings {
+            program,
+            instance,
+            stages,
+        });
     }
     (seats, false)
+}
+
+fn rows_of(registry: &Registry, key: Key) -> impl Iterator<Item = (&'static str, &Metric)> + '_ {
+    (registry.metrics.range((key, "")..))
+        .take_while(move |((row, _), _)| *row == key)
+        .map(|((_, stage), metric)| (*stage, metric))
 }
 
 fn reading(metric: &Metric) -> Reading {
@@ -479,13 +478,23 @@ pub fn retire(program: &'static str, instance: u64) {
     if !on() {
         return;
     }
-    let all = snapshot(true);
-    let name = format!("{program}/{instance}");
-    let own = &all["views"][name.as_str()];
-    if own.is_null() {
+    let Some(own) = own_row(program, instance) else {
         return;
-    }
+    };
     tracing::info!(target: "ducktape::perf", program, instance, perf = %own, "view_perf");
+}
+
+fn own_row(program: &'static str, instance: u64) -> Option<serde_json::Value> {
+    let registry = registry();
+    let mut stages = rows_of(&registry, Key::View { program, instance }).peekable();
+    stages.peek()?;
+    let mut own = serde_json::Map::new();
+    own.insert("program".into(), serde_json::json!(program));
+    own.insert("instance".into(), serde_json::json!(instance));
+    for (stage, metric) in stages {
+        own.insert(stage.to_string(), json_of(&[metric]));
+    }
+    Some(serde_json::Value::Object(own))
 }
 
 /// RSS peak and current, in bytes, as `rss.peak` and `rss.current`:
@@ -585,9 +594,8 @@ mod tests {
             };
             count(key, "renders", 1);
         }
-        let keys = [VIEW, other];
-        let fixture = |program, instance| keys.contains(&Key::View { program, instance });
-        let (first, more) = seats(None, 1, fixture);
+        let fixture = [("perf-test", 7), ("perf-test", 8)];
+        let (first, more) = seats(None, 1, &fixture);
         assert!(more);
         assert_eq!((first[0].program, first[0].instance), ("perf-test", 7));
         assert_eq!(
@@ -605,17 +613,54 @@ mod tests {
                 max: 30
             }
         );
-        let (rest, more) = seats(Some(("perf-test", 7)), 1, fixture);
+        let (rest, more) = seats(Some(("perf-test", 7)), 1, &fixture);
         assert!(!more);
         assert_eq!(rest[0].instance, 8);
         assert_eq!(rest[0].stages["renders"], Reading::Count(2));
-        let end = seats(Some(("perf-test", 8)), 1, fixture);
+        let end = seats(Some(("perf-test", 8)), 1, &fixture);
         assert_eq!(end, (Vec::new(), false));
-        let (open, more) = seats(None, 2, |program, instance| {
-            Key::View { program, instance } == other
-        });
+        let (open, more) = seats(None, 2, &[("perf-test", 8)]);
         assert!(!more);
         assert_eq!((open.len(), open[0].instance), (1, 8));
+    }
+
+    #[test]
+    fn a_seats_own_row_is_its_keys_range_among_its_neighbours() {
+        let _on = on_for_test();
+        let seat = |instance| Key::View {
+            program: "perf-own",
+            instance,
+        };
+        let neighbours = [
+            seat(6),
+            seat(8),
+            seat(70),
+            Key::View {
+                program: "perf-own-other",
+                instance: 7,
+            },
+            Key::View {
+                program: "perf-ow",
+                instance: 7,
+            },
+            Key::Shell,
+        ];
+        for neighbour in neighbours {
+            count(neighbour, "renders", 100);
+            record(neighbour, "fuel.tick", 100);
+        }
+        count(seat(7), "renders", 3);
+        record(seat(7), "fuel.tick", 9);
+        gauge(seat(7), "memory", 4096);
+        let own = own_row("perf-own", 7).expect("the seat's rows");
+        assert_eq!(own, snapshot(true)["views"]["perf-own/7"]);
+        assert_eq!(own["program"], "perf-own");
+        assert_eq!(own["instance"], 7);
+        assert_eq!(own["renders"], 3);
+        assert_eq!(own["fuel.tick"]["n"], 1);
+        assert_eq!(own["fuel.tick"]["sum"], 9);
+        assert_eq!(own["memory"]["max"], 4096);
+        assert_eq!(own_row("perf-own", 9), None);
     }
 
     #[test]
