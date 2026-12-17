@@ -1,6 +1,6 @@
-//! The sidebar slot's asks of program notifiers: flat lists (`slot.list`), a level at a time
-//! (`slot.folder_list`), row titles (`slot.titles`) and ended rows (`slot.endings`). A notifier here
-//! that follows `notify.lists`, `.folder_lists`, `.titles` or `.endings` answers that kind.
+//! The sidebar slot's asks of program notifiers: flat lists (`slot.list`), levels (`slot.folder_list`),
+//! row titles (`slot.titles`), ended rows (`slot.endings`) and each address's item (`slot.items_of`).
+//! A notifier here that follows `notify.lists`, `.folder_lists`, `.titles`, `.endings` or `.items_of` answers it.
 use super::*;
 use std::collections::BTreeMap;
 use std::marker::PhantomData;
@@ -30,6 +30,7 @@ pub(super) struct Flat;
 pub(super) struct Levels;
 pub(super) struct Titled;
 pub(super) struct Ending;
+pub(super) struct Itemed;
 
 fn guarded<K: Kind>(
     lists: &'static OnceLock<Mutex<Lists<K>>>,
@@ -199,6 +200,51 @@ impl Kind for Ending {
     }
     fn encode_answered() -> Vec<u8> {
         methods::AnswerEnded::encode_reply(&())
+    }
+    fn program(ask: &Self::Ask) -> &str {
+        &ask.program
+    }
+    fn opened(ask: u64, asked: &Self::Ask) -> Self::Asked {
+        methods::TitleAsked::Open {
+            ask,
+            items: asked.items.clone(),
+        }
+    }
+    fn closed(ask: u64) -> Self::Asked {
+        methods::TitleAsked::Closed { ask }
+    }
+    fn encode_asked(asked: &Self::Asked) -> Vec<u8> {
+        methods::encode(asked)
+    }
+    fn encode_listing(listing: &Self::Listing) -> Vec<u8> {
+        methods::encode(listing)
+    }
+    fn unlisted() -> Option<Self::Listing> {
+        None
+    }
+    fn gone() -> Option<Self::Listing> {
+        None
+    }
+}
+
+impl Kind for Itemed {
+    const HELD: bool = true;
+    type Ask = methods::TitleAsk;
+    type Asked = methods::TitleAsked;
+    type Listing = methods::ItemsOf;
+    fn lists() -> std::sync::MutexGuard<'static, Lists<Self>> {
+        static LISTS: OnceLock<Mutex<Lists<Itemed>>> = OnceLock::new();
+        guarded(&LISTS)
+    }
+    fn decode_ask(payload: &[u8]) -> Result<Self::Ask, String> {
+        methods::SlotItemsOf::decode_request(payload)
+    }
+    fn decode_answer(payload: &[u8]) -> Result<(u64, Self::Listing), String> {
+        (methods::AnswerItemsOf::decode_request(payload))
+            .map(|answer| (answer.ask, methods::ItemsOf { rows: answer.rows }))
+    }
+    fn encode_answered() -> Vec<u8> {
+        methods::AnswerItemsOf::encode_reply(&())
     }
     fn program(ask: &Self::Ask) -> &str {
         &ask.program
@@ -780,5 +826,56 @@ mod tests {
             Some(methods::TitleAsked::Closed { ask })
         );
         Ending::lists().listers.remove(&key);
+    }
+
+    #[test]
+    fn an_items_of_ask_is_held_for_its_programs_notifier_and_takes_its_rows_alone() {
+        let key = ("items-of-net".to_owned(), "lists-tests-items-of".to_owned());
+        let items = vec!["7".to_owned(), "7/1".to_owned()];
+        let mut asking = ask::<Itemed>(
+            "items-of-net",
+            methods::TitleAsk {
+                program: "lists-tests-items-of".into(),
+                items: items.clone(),
+            },
+        )
+        .expect("an items-of ask is held");
+        let ask = asking.ask;
+        assert!(listed::<Itemed>("items-of-net").is_empty());
+        let mut asked = lister::<Itemed>(&key);
+        assert_eq!(listed::<Itemed>("items-of-net"), ["lists-tests-items-of"]);
+        assert!(
+            listed::<Titled>("items-of-net").is_empty(),
+            "an items-of lister is no title lister"
+        );
+        assert_eq!(
+            asked.try_recv().ok(),
+            Some(methods::TitleAsked::Open { ask, items })
+        );
+        let belongs = |address: &str, item: &str| methods::ItemOf {
+            address: address.into(),
+            item: item.into(),
+        };
+        let rows = vec![belongs("7", "7"), belongs("7/1", "7")];
+        let answer = methods::AnswerItemsOf::encode_request(&methods::ItemsOfAnswer {
+            ask,
+            rows: rows.clone(),
+        });
+        let mut other = notifier("lists-tests-items-other", "items-of-net");
+        answered::<Itemed>(&mut other, 9, &answer);
+        assert!(
+            asking.answers.try_recv().is_err(),
+            "another program's answer moved nothing"
+        );
+        let mut view = notifier("lists-tests-items-of", "items-of-net");
+        answered::<Itemed>(&mut view, 9, &answer);
+        let told = methods::ItemsOf { rows };
+        assert_eq!(asking.answers.try_recv().ok(), Some(told));
+        drop(asking);
+        assert_eq!(
+            asked.try_recv().ok(),
+            Some(methods::TitleAsked::Closed { ask })
+        );
+        Itemed::lists().listers.remove(&key);
     }
 }

@@ -659,6 +659,8 @@ pub(super) fn answer(
         (Capability::Slot, "titled") => lists::follow_listed::<lists::Titled>(view, id),
         (Capability::Slot, "titles") => lists::list::<lists::Titled>(view, id, payload),
         (Capability::Slot, "endings") => lists::list::<lists::Ending>(view, id, payload),
+        (Capability::Slot, "itemed") => lists::follow_listed::<lists::Itemed>(view, id),
+        (Capability::Slot, "items_of") => lists::list::<lists::Itemed>(view, id, payload),
         (Capability::Slot, "opened") => slot::follow_opened(view, id),
         (Capability::Slot, "showing") => slot::follow_showing(view, id),
         (Capability::Slot, "showing_from") => slot::follow_showing_from(view, id),
@@ -677,6 +679,8 @@ pub(super) fn answer(
         (Capability::Notify, "title") => lists::answered::<lists::Titled>(view, id, payload),
         (Capability::Notify, "endings") => lists::follow_asks::<lists::Ending>(view, id, payload),
         (Capability::Notify, "ended") => lists::answered::<lists::Ending>(view, id, payload),
+        (Capability::Notify, "items_of") => lists::follow_asks::<lists::Itemed>(view, id, payload),
+        (Capability::Notify, "item_of") => lists::answered::<lists::Itemed>(view, id, payload),
         (Capability::Host, "title") => match methods::decode::<String>(payload) {
             Ok(title) => {
                 view.intents.push(Intent::Title(shown_title(&title)));
