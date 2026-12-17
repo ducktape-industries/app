@@ -6,7 +6,9 @@ use crate::runtime::{Framed, Network, Seat, seat_drawn_once_for_test};
 use gpui_kit::{AnyView, TestAppContext, VisualTestContext};
 
 const BUBBLE: &str = "pages-bubble-5-drawn";
-const BUBBLE_MOST: f32 = 440.;
+const FRAME_MOST: f32 = 440.;
+const BUBBLE_BORDER: f32 = 1.;
+const BUBBLE_MOST: f32 = FRAME_MOST + 2. * BUBBLE_BORDER;
 
 fn kept(name: &str) -> wire::Node {
     let mut frame = view_wire::trees::tree(name).unwrap_or_else(|error| panic!("{error}"));

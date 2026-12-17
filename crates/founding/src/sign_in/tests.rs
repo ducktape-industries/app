@@ -173,6 +173,7 @@ fn a_key_is_sealed_for_the_node_it_names() {
         provider: "anthropic".to_owned(),
         name: "anthropic-key-15-1".to_owned(),
         node: node.clone(),
+        program: model::PROGRAM.to_owned(),
     };
     let account = Account {
         name: "anthropic-key-15-1".to_owned(),

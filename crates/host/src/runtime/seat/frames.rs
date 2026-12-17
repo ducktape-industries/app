@@ -25,11 +25,31 @@ pub enum Framed {
     Asleep,
 }
 
+#[derive(Clone, Default)]
+pub(super) struct Nesting {
+    depth: u32,
+    composing: Vec<&'static str>,
+}
+
+impl Nesting {
+    fn child(&self, parent: &'static str, body: bool) -> Self {
+        let mut composing = Vec::new();
+        if body {
+            composing.extend_from_slice(&self.composing);
+            composing.push(parent);
+        }
+        Self {
+            depth: self.depth + 1,
+            composing,
+        }
+    }
+}
+
 pub(super) struct Parent {
     pub(super) network: Arc<Network>,
     pub(super) opener: Option<Opener>,
     pub(super) program: &'static str,
-    pub(super) depth: u32,
+    pub(super) nesting: Nesting,
     pub(super) props: Option<Vec<u8>>,
     pub(super) key: Option<Vec<u8>>,
     pub(super) keys_free: bool,
@@ -40,6 +60,7 @@ pub(super) struct Parent {
 #[derive(Clone, Debug, PartialEq)]
 pub(super) struct Wanted {
     link: String,
+    body: bool,
     given: Vec<u8>,
     on_ask: Option<u32>,
     on_stopped: Option<u32>,
@@ -58,6 +79,7 @@ impl Wanted {
 
 struct Frame {
     link: String,
+    body: bool,
     program: &'static str,
     instance: u64,
     seat: Entity<Seat>,
@@ -81,6 +103,7 @@ pub(super) fn wanted(root: &wire::Node) -> Vec<(AuthoredPath, Wanted)> {
     crate::render::walk_authored_paths(root, None, &mut Vec::new(), &mut |node, path| {
         if let wire::Node::Embed {
             link,
+            body,
             given,
             on_ask,
             on_stopped,
@@ -95,6 +118,7 @@ pub(super) fn wanted(root: &wire::Node) -> Vec<(AuthoredPath, Wanted)> {
                 path.clone(),
                 Wanted {
                     link,
+                    body: *body,
                     given,
                     on_ask,
                     on_stopped,
@@ -152,7 +176,7 @@ impl Frames {
                 self.frame(path, wanted, parent, &mut last, cx);
                 continue;
             }
-            if opening(&wanted.link, parent, cx).is_none() {
+            if opening(&wanted.link, wanted.body, parent, cx).is_none() {
                 self.asleep.remove(&path);
                 self.cards.insert(path, wanted.link);
                 continue;
@@ -175,7 +199,7 @@ impl Frames {
         last: &mut Vec<Intent>,
         cx: &mut Context<Seat>,
     ) {
-        let Some((program, route)) = opening(&wanted.link, parent, cx) else {
+        let Some((program, route)) = opening(&wanted.link, wanted.body, parent, cx) else {
             if let Some(frame) = self.seated.remove(&path) {
                 last.extend(let_go(frame, cx));
             }
@@ -183,7 +207,11 @@ impl Frames {
             return;
         };
         self.cards.remove(&path);
-        if let Some(frame) = self.seated.get_mut(&path) {
+        let same_role = self
+            .seated
+            .get_mut(&path)
+            .filter(|frame| frame.body == wanted.body);
+        if let Some(frame) = same_role {
             if frame.link == wanted.link {
                 frame.reframe(&wanted, cx);
                 return;
@@ -361,18 +389,24 @@ impl Frame {
     }
 }
 
-fn opening(link: &str, parent: &Parent, cx: &App) -> Option<(&'static str, Option<String>)> {
-    let nested_as_deep_as_frames_go = parent.depth >= MOST_NESTED;
-    if nested_as_deep_as_frames_go {
+fn opening(
+    link: &str,
+    body: bool,
+    parent: &Parent,
+    cx: &App,
+) -> Option<(&'static str, Option<String>)> {
+    if !body && parent.nesting.depth >= MOST_NESTED {
         return None;
     }
     let (program, route) = parent.opener.as_ref()?(link, cx)?;
-    let same_kind_as_its_parent = program == parent.program;
-    (!same_kind_as_its_parent).then_some((program, route))
+    if program == parent.program || (body && parent.nesting.composing.contains(&program)) {
+        return None;
+    }
+    Some((program, route))
 }
 
 pub(super) fn shows(link: &str, parent: &Parent, cx: &App) -> Option<wire::methods::Shows> {
-    let (program, _) = opening(link, parent, cx)?;
+    let (program, _) = opening(link, false, parent, cx)?;
     let stills = crate::runtime::opens::draws_stills(program);
     Some(wire::methods::Shows { stills })
 }
@@ -392,14 +426,15 @@ fn seat(
     }
     let network = parent.network.clone();
     let seat = cx.new(|cx| Seat::on(network, program, instance, cx));
-    let (opener, depth) = (parent.opener.clone(), parent.depth + 1);
+    let opener = parent.opener.clone();
+    let nesting = parent.nesting.child(parent.program, wanted.body);
     let (props, keys_free) = (parent.props.clone(), parent.keys_free);
     let key = parent.key.clone();
     let text_size = parent.text_size;
     let web_covered = parent.web_covered;
     let framing = wanted.framing();
     seat.update(cx, |seat, cx| {
-        seat.sit_in_a_frame(opener, depth);
+        seat.sit_in_a_frame(opener, nesting);
         seat.set_keys_free(keys_free, cx);
         seat.set_text_size(text_size, cx);
         seat.set_web_covered(web_covered, cx);
@@ -432,6 +467,7 @@ fn seat(
     });
     Frame {
         link: wanted.link,
+        body: wanted.body,
         program,
         instance,
         seat,

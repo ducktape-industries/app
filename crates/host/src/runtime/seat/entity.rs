@@ -208,7 +208,7 @@ pub struct Seat {
     _observers: Vec<Subscription>,
     pub(super) frames: super::frames::Frames,
     opener: Option<super::frames::Opener>,
-    depth: u32,
+    nesting: super::frames::Nesting,
     pub(super) in_frame: Option<bool>,
     framed: wire::methods::Framing,
     #[cfg(any(test, feature = "test-support"))]
@@ -337,7 +337,7 @@ impl Seat {
             _observers: vec![theme, phase],
             frames: Default::default(),
             opener: None,
-            depth: 0,
+            nesting: super::frames::Nesting::default(),
             in_frame: None,
             framed: Default::default(),
             #[cfg(any(test, feature = "test-support"))]
@@ -520,9 +520,13 @@ impl Seat {
         self.opener = Some(opener);
     }
 
-    pub(super) fn sit_in_a_frame(&mut self, opener: Option<super::frames::Opener>, depth: u32) {
+    pub(super) fn sit_in_a_frame(
+        &mut self,
+        opener: Option<super::frames::Opener>,
+        nesting: super::frames::Nesting,
+    ) {
         self.opener = opener;
-        self.depth = depth;
+        self.nesting = nesting;
         self.in_frame = Some(false);
     }
 
@@ -711,7 +715,7 @@ impl Seat {
             network: self.network.clone(),
             opener: self.opener.clone(),
             program: self.program(),
-            depth: self.depth,
+            nesting: self.nesting.clone(),
             props: self.props.clone(),
             key: self.key.clone(),
             keys_free: self.keys_free,

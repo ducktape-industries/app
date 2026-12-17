@@ -2120,6 +2120,7 @@ fn a_sign_in_is_sealed_for_a_node_only_after_a_press() {
                 provider: "anthropic".into(),
                 name: "claude-15-1".into(),
                 node: vec![0xc3; 32],
+                program: "model".into(),
             },
         }),
     };

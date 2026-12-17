@@ -63,6 +63,7 @@ fn the_page_reveals_the_focused_composer_in_a_flowing_frame_as_the_keyboard_rise
         on_ask: None,
         on_stopped: None,
         flows: true,
+        body: false,
         retired_lend: false,
         fits: false,
     };

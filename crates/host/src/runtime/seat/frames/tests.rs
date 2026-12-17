@@ -37,6 +37,7 @@ fn framing(links: &[&str]) -> wire::Node {
             flows: false,
             retired_lend: false,
             fits: false,
+            body: false,
         })
         .collect();
     wire::Node::Container(view_wire::ContainerNode {
@@ -50,6 +51,7 @@ fn framing(links: &[&str]) -> wire::Node {
 fn wanted_link(link: &str) -> Wanted {
     Wanted {
         link: link.into(),
+        body: false,
         given: Vec::new(),
         on_ask: None,
         on_stopped: None,
@@ -151,17 +153,29 @@ fn a_link_no_view_opens_and_a_frame_past_the_deepest_are_cards(cx: &mut TestAppC
     );
     let deepest = cx.new(|cx| Seat::on(network.clone(), "frames-deepest", instance(), cx));
     deepest.update(cx, |seat, _| {
-        seat.sit_in_a_frame(Some(opener()), MOST_NESTED)
+        seat.sit_in_a_frame(
+            Some(opener()),
+            Nesting {
+                depth: MOST_NESTED,
+                ..Nesting::default()
+            },
+        )
     });
     reconcile(&deepest, &[("a", "test:frames-a")], cx);
     assert_eq!(
         shown(&deepest, cx).get(&at("a")),
         Some(&Framed::Card("test:frames-a".into())),
-        "no frame opens deeper than the deepest"
+        "no preview opens deeper than the deepest"
     );
     let nested = cx.new(|cx| Seat::on(network.clone(), "frames-nested", instance(), cx));
     nested.update(cx, |seat, _| {
-        seat.sit_in_a_frame(Some(opener()), MOST_NESTED - 1)
+        seat.sit_in_a_frame(
+            Some(opener()),
+            Nesting {
+                depth: MOST_NESTED - 1,
+                ..Nesting::default()
+            },
+        )
     });
     reconcile(&nested, &[("a", "test:frames-a")], cx);
     let inner = seated(&shown(&nested, cx), &at("a"));
@@ -172,6 +186,93 @@ fn a_link_no_view_opens_and_a_frame_past_the_deepest_are_cards(cx: &mut TestAppC
         shown(&inner, cx).get(&at("b")),
         Some(&Framed::Card("test:frames-b".into())),
         "a frame's own frames count one deeper"
+    );
+}
+
+fn place_body(parent: &Entity<Seat>, link: &str, cx: &mut TestAppContext) -> Framed {
+    let node = wire::Node::Embed {
+        id: wire::ElementIdWire::Name("part".into()),
+        link: link.into(),
+        style: crate::render::plain_style(),
+        given: Vec::new(),
+        on_ask: None,
+        on_stopped: None,
+        flows: false,
+        retired_lend: false,
+        fits: false,
+        shares_layer: false,
+        body: true,
+    };
+    parent.update(cx, |seat, cx| seat.reconcile_frames(wanted(&node), cx));
+    in_sight(parent, cx);
+    shown(parent, cx)[&at("part")].clone()
+}
+
+#[gpui_kit::test]
+fn a_preview_shows_its_own_body_but_cannot_unfold_more_links(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
+    cx.update(gpui_kit::init);
+    let root = cx.new(|cx| Seat::on(network.clone(), "frames-root", instance(), cx));
+    root.update(cx, |seat, _| seat.set_opener(opener()));
+    let Framed::Seated(feed) = place_body(&root, "test:frames-feed/home", cx) else {
+        panic!("the standalone screen shows its body");
+    };
+    reconcile(&feed, &[("preview", "test:frames-detail/7")], cx);
+    let detail = seated(&shown(&feed, cx), &at("preview"));
+    let link = "test:frames-feed/7";
+    let card = Framed::Card(link.into());
+    detail.update(cx, |seat, cx| {
+        assert_eq!(shows(link, &seat.frame_parent(), cx), None);
+    });
+    reconcile(&detail, &[("part", link)], cx);
+    assert_eq!(shown(&detail, cx)[&at("part")], card);
+    let Framed::Seated(inner) = place_body(&detail, link, cx) else {
+        panic!("the very same link as the preview's body must seat");
+    };
+    assert_ne!(inner, feed);
+    assert_eq!(
+        place_body(&detail, "test:frames-feed/8", cx),
+        Framed::Seated(inner.clone())
+    );
+    reconcile(&inner, &[("link", "test:frames-more")], cx);
+    assert!(matches!(shown(&inner, cx)[&at("link")], Framed::Card(_)));
+    assert!(matches!(
+        place_body(&inner, "test:frames-detail/9", cx),
+        Framed::Card(_)
+    ));
+    assert!(matches!(
+        place_body(&inner, "test:frames-feed/9", cx),
+        Framed::Card(_)
+    ));
+    assert!(matches!(
+        place_body(&inner, "https://example.com", cx),
+        Framed::Card(_)
+    ));
+    reconcile(&detail, &[("part", link)], cx);
+    assert_eq!(shown(&detail, cx)[&at("part")], card);
+}
+
+#[gpui_kit::test]
+fn changing_the_role_at_one_path_replaces_its_composition_ancestry(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
+    cx.update(gpui_kit::init);
+    let root = cx.new(|cx| Seat::on(network.clone(), "frames-original", instance(), cx));
+    root.update(cx, |seat, _| seat.set_opener(opener()));
+    let link = "test:frames-part";
+    let original = "test:frames-original";
+    reconcile(&root, &[("part", link)], cx);
+    let preview = seated(&shown(&root, cx), &at("part"));
+    assert!(matches!(
+        place_body(&preview, original, cx),
+        Framed::Seated(_)
+    ));
+    let Framed::Seated(body) = place_body(&root, link, cx) else {
+        panic!("expected the new part");
+    };
+    assert_ne!(preview, body);
+    assert_eq!(
+        place_body(&body, original, cx),
+        Framed::Card(original.into())
     );
 }
 
@@ -395,6 +496,7 @@ fn a_frame_is_handed_its_given_and_heard_only_through_on_ask(cx: &mut TestAppCon
     parent.update(cx, |seat, _| seat.set_opener(opener()));
     let heard = Wanted {
         link: "test:frames-a".into(),
+        body: false,
         given: b"room".to_vec(),
         on_ask: Some(3),
         on_stopped: None,
@@ -466,6 +568,7 @@ fn heard_frame(
     parent.update(cx, |seat, _| seat.set_opener(opener()));
     let heard = Wanted {
         link: "test:frames-a".into(),
+        body: false,
         given: Vec::new(),
         on_ask: Some(3),
         on_stopped: None,
@@ -636,6 +739,7 @@ fn stopping_frame(
     parent.update(cx, |seat, _| seat.set_opener(opener()));
     ready(&parent, cx);
     let stops = Wanted {
+        body: false,
         link: "test:frames-a".into(),
         given: Vec::new(),
         on_ask: None,
@@ -766,6 +870,7 @@ fn page_framing(child: &str, flows: bool) -> wire::Node {
                 flows,
                 retired_lend: false,
                 fits: false,
+                body: false,
             },
         ],
     })
@@ -918,6 +1023,7 @@ fn an_embed_that_fits_is_laid_out_to_fit_and_one_that_also_flows_flows() {
         flows,
         retired_lend: false,
         fits,
+        body: false,
     };
     let laid_out = |flows: bool, fits: bool| -> Vec<FrameLayout> {
         (wanted(&embed(flows, fits)).into_iter())

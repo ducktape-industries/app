@@ -105,6 +105,7 @@ async fn held_by(
         provider,
         name,
         node: key,
+        program: MODEL.to_owned(),
     })
 }
 
