@@ -1,0 +1,161 @@
+use super::*;
+
+fn linked(window: &mut History, seat: u64, place: &[u8]) {
+    window.arrive(seat, Arrival::Link);
+    window.visit(seat, place.to_vec());
+}
+
+fn standing(window: &mut History, seat: u64, place: &[u8]) {
+    window.arrive(seat, Arrival::Front);
+    window.replace(seat, place.to_vec());
+}
+
+#[test]
+fn links_cross_seats_and_back_does_not_add_another_visit() {
+    let mut window = History::default();
+    let mut other = History::default();
+    standing(&mut other, 1, b"unrelated");
+    standing(&mut window, 1, b"document");
+    linked(&mut window, 2, b"room/17");
+    window.visit(2, b"room/17".to_vec());
+    linked(&mut window, 3, b"task");
+    assert_eq!(window.ahead(), Ahead::Seat(2));
+    assert_eq!(window.back(), Return::Focus(2));
+    assert_eq!(window.back(), Return::Focus(1));
+    assert_eq!(window.current(), Some(1));
+    assert_eq!(other.current(), Some(1));
+    assert_eq!(other.ahead(), Ahead::Root);
+}
+
+#[test]
+fn a_seat_a_link_moved_returns_to_the_place_it_was_left_at() {
+    let mut window = History::default();
+    standing(&mut window, 1, b"room/17");
+    linked(&mut window, 2, b"document");
+    linked(&mut window, 1, b"room/19");
+    window.visit(1, b"room/21".to_vec());
+    assert_eq!(window.ahead(), Ahead::Place(1));
+    assert_eq!(window.back(), Return::Restore(1, b"room/19".to_vec()));
+    assert_eq!(window.back(), Return::Focus(2));
+    assert_eq!(window.back(), Return::Restore(1, b"room/17".to_vec()));
+    assert_eq!(window.ahead(), Ahead::Root);
+}
+
+#[test]
+fn a_seat_brought_forward_by_hand_is_visited_where_it_stood() {
+    let mut window = History::default();
+    standing(&mut window, 1, b"room/17");
+    window.arrive(2, Arrival::Front);
+    window.arrive(1, Arrival::Front);
+    window.visit(1, b"room/19".to_vec());
+    assert_eq!(window.back(), Return::Restore(1, b"room/17".to_vec()));
+    assert_eq!(window.back(), Return::Focus(2));
+    assert_eq!(window.back(), Return::Focus(1));
+}
+
+#[test]
+fn a_place_that_went_is_not_returned_to_and_a_seat_behind_never_comes_forward() {
+    let mut window = History::default();
+    window.arrive(1, Arrival::Front);
+    window.visit(1, b"one".to_vec());
+    window.visit(1, b"two".to_vec());
+    window.visit(1, b"two/thread".to_vec());
+    window.replace(1, b"two".to_vec());
+    window.visit(2, b"other".to_vec());
+    window.replace(2, b"another".to_vec());
+    assert_eq!(window.current(), Some(1));
+    assert_eq!(window.back(), Return::Restore(1, b"one".to_vec()));
+}
+
+#[test]
+fn a_window_of_panes_keeps_its_last_visit_and_leads_nowhere_from_it() {
+    let mut window = History::default();
+    standing(&mut window, 1, b"room/17");
+    assert!(!window.leads_back());
+    assert_eq!(window.back(), Return::Root);
+    assert_eq!(window.current(), Some(1));
+    window.visit(1, b"room/19".to_vec());
+    assert_eq!(window.ahead(), Ahead::Place(1));
+    assert_eq!(window.back(), Return::Restore(1, b"room/17".to_vec()));
+}
+
+#[test]
+fn a_stacked_window_leaves_its_last_visit_by_its_seats_root_and_then_the_seat() {
+    let mut window = History::stacked();
+    assert!(!window.leads_back());
+    window.arrive(1, Arrival::Front);
+    assert!(!window.leads_back());
+    window.visit(1, b"room/17".to_vec());
+    assert!(window.leads_back());
+    assert_eq!(window.back(), Return::Restore(1, Vec::new()));
+    assert!(!window.leads_back());
+    assert_eq!(window.back(), Return::Root);
+    assert_eq!(window.current(), None);
+}
+
+#[test]
+fn a_seat_that_closed_leaves_no_visit_and_no_place() {
+    let mut window = History::default();
+    standing(&mut window, 1, b"one");
+    linked(&mut window, 2, b"other");
+    window.arrive(1, Arrival::Front);
+    window.remove(2);
+    assert!(!window.holds(2));
+    assert_eq!(window.seats().collect::<Vec<_>>(), [1]);
+    standing(&mut window, 2, b"new");
+    assert_eq!(window.back(), Return::Focus(1));
+    assert_eq!(window.leave(), [1]);
+    assert_eq!(window.current(), None);
+}
+
+#[test]
+fn a_views_own_back_on_the_only_visit_of_panes_returns_it_to_its_root() {
+    let mut window = History::default();
+    linked(&mut window, 1, b"group/4");
+    assert_eq!(window.ahead(), Ahead::Root);
+    assert_eq!(window.back(), Return::Root);
+    assert_eq!(window.back_asked(), Return::Restore(1, Vec::new()));
+    assert_eq!(window.back_asked(), Return::Root);
+    assert_eq!(window.current(), Some(1));
+    linked(&mut window, 2, b"task");
+    assert_eq!(window.back_asked(), Return::Focus(1));
+}
+
+#[test]
+fn a_seat_that_named_no_place_stood_on_its_root_and_a_link_s_visit_has_no_root_under_it() {
+    let mut window = History::default();
+    window.arrive(1, Arrival::Front);
+    assert!(!window.leads_back());
+    window.visit(1, b"5/stats".to_vec());
+    assert_eq!(window.ahead(), Ahead::Place(1));
+    window.arrive(2, Arrival::Link);
+    window.visit(2, b"room/17".to_vec());
+    assert_eq!(window.back(), Return::Focus(1));
+    assert_eq!(window.back(), Return::Restore(1, Vec::new()));
+    assert!(!window.leads_back());
+}
+
+#[test]
+fn a_step_up_returns_to_the_visit_of_its_place_and_drops_every_visit_made_since() {
+    let mut window = History::stacked();
+    window.arrive(1, Arrival::Front);
+    window.visit(1, b"5/stats".to_vec());
+    window.visit(1, b"5/calls".to_vec());
+    window.visit(1, b"5/calls/week".to_vec());
+    window.replace(1, Vec::new());
+    assert!(!window.leads_back(), "the list, with nothing before it");
+    assert_eq!(window.back(), Return::Root);
+    assert_eq!(window.current(), None);
+}
+
+#[test]
+fn a_step_up_does_not_reach_past_another_seats_visit() {
+    let mut window = History::default();
+    standing(&mut window, 1, b"page");
+    linked(&mut window, 2, b"room");
+    linked(&mut window, 1, b"other");
+    window.replace(1, b"page".to_vec());
+    assert_eq!(window.back(), Return::Focus(2));
+    assert_eq!(window.back(), Return::Focus(1));
+    assert!(!window.leads_back());
+}

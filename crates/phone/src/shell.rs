@@ -49,6 +49,7 @@ pub mod swipe;
 use ducktape_host::a11y::Control as _;
 use ducktape_host::backend::Appearance;
 use ducktape_host::contract::{Boot, KeyStorage, OsServices, Signal, SoftKeyboard};
+use ducktape_host::history::Arrival;
 use ducktape_host::kept::Keeper;
 use ducktape_host::motion::{self, Shown, Slide, Tween};
 use ducktape_host::render::ViewTree;
@@ -70,11 +71,12 @@ use gpui_kit::{
     Window, WindowOptions, canvas, div, px,
 };
 use sheet::Sheet;
-use stack::{Stack, Tab};
+use stack::{Popped, Stack, Tab};
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
+use view_wire::methods::Navigation;
 
 /// The door's name for the phone's one window: its ids read
 /// `phone:home/<program>`.
@@ -947,12 +949,16 @@ impl Root {
     /// `program` on top, in its seat, pushed over the screen it was on; the
     /// seat's instance.
     fn open(&mut self, program: &'static str, cx: &mut Context<Self>) -> u64 {
+        self.open_as(program, Arrival::Front, cx)
+    }
+
+    fn open_as(&mut self, program: &'static str, arrival: Arrival, cx: &mut Context<Self>) -> u64 {
         self.set_sheet(None, cx);
         let from = self.page(cx);
         self.pages.clear();
         let (instance, route) = self.stack.update(cx, |stack, cx| {
             let route = stack.waking(program);
-            let instance = stack.push(program);
+            let instance = stack.push_as(program, arrival);
             cx.notify();
             (instance, route)
         });
@@ -964,7 +970,7 @@ impl Root {
     }
 
     fn open_at(&mut self, program: &'static str, route: &str, cx: &mut Context<Self>) {
-        let instance = self.open(program, cx);
+        let instance = self.open_as(program, Arrival::Link, cx);
         let network = &self.shared.net.network;
         ducktape_host::runtime::route_to(network, program, instance, route.to_owned());
     }
@@ -1130,6 +1136,9 @@ impl Root {
             return Some(below.unwrap_or_else(|| top.unwrap_or(root)));
         }
         stack.top()?;
+        if stack.returns_within_its_seat() {
+            return None;
+        }
         let under = stack
             .under_seat()
             .map(|(program, instance)| Page::Program(program, instance));
@@ -1602,6 +1611,10 @@ impl Root {
         {
             return;
         }
+        self.history_back(cx);
+    }
+
+    fn history_back(&mut self, cx: &mut Context<Self>) {
         let now = Self::now(cx);
         let from = self.page(cx);
         let popped = self.stack.update(cx, |stack, cx| {
@@ -1609,10 +1622,31 @@ impl Root {
             cx.notify();
             popped
         });
-        if !popped {
-            crate::os::back_at_root();
+        match popped {
+            Popped::Nothing => crate::os::back_at_root(),
+            Popped::Screen => {}
+            Popped::Place(program, instance, place) => {
+                let network = &self.shared.net.network;
+                ducktape_host::runtime::return_to(network, program, instance, place);
+            }
         }
         self.moved(from, true, cx);
+    }
+
+    fn navigated(&mut self, instance: u64, step: &Navigation, cx: &mut Context<Self>) {
+        match step {
+            Navigation::Back => {
+                if self.stack.read(cx).top_instance() == Some(instance) {
+                    self.history_back(cx);
+                }
+            }
+            Navigation::Visit(place) => self
+                .stack
+                .update(cx, |stack, _| stack.visit(instance, place.clone())),
+            Navigation::Replace(place) => self
+                .stack
+                .update(cx, |stack, _| stack.replace(instance, place.clone())),
+        }
     }
 
     /// The seat of the program on top.
@@ -1750,9 +1784,13 @@ impl Root {
                 route,
                 notice,
             } => {
+                let arrival = match route {
+                    Some(_) => Arrival::Link,
+                    None => Arrival::Front,
+                };
                 let instance = match new_seat {
                     true => self.open_new(program, cx),
-                    false => self.open(program, cx),
+                    false => self.open_as(program, arrival, cx),
                 };
                 if let Some(route) = route {
                     let network = &self.shared.net.network;
@@ -1861,6 +1899,7 @@ impl Root {
             | SeatsEvent::Create(..)
             | SeatsEvent::Act(..)
             | SeatsEvent::Turned(_) => {}
+            SeatsEvent::Navigate(instance, step) => self.navigated(*instance, step, cx),
             SeatsEvent::Showing(instance, route) => self.stack.update(cx, |stack, cx| {
                 if stack.set_showing(*instance, route) {
                     cx.notify();

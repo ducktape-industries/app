@@ -5,6 +5,7 @@
 //! which has the keys is `ui::layout`'s; their seats are
 //! `entities::Seats`'.
 use super::*;
+use ducktape_host::history::Arrival;
 use gpui_kit::{Context, Window};
 
 pub(in crate::shell) fn label(rail: &[crate::runtime::RailRow], program: &str) -> String {
@@ -71,7 +72,7 @@ impl WindowRoot {
             PaneMessage::Open(program) => {
                 let seat = crate::ui::layout::Seat::Any;
                 _ = windows.update(cx, |windows, cx| {
-                    windows.open_program(key, program, seat, cx)
+                    windows.open_program(key, program, seat, Arrival::Front, cx)
                 })
             }
             message => self.desk.update(cx, |desk, cx| desk.moved_by(message, cx)),

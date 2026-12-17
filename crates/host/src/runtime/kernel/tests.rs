@@ -728,6 +728,65 @@ fn link_open_needs_an_activation_and_takes_it() {
     assert_eq!(view.intents.len(), 1);
 }
 
+#[test]
+fn back_needs_a_press_and_a_place_named_needs_none() {
+    let navigate = |step: methods::Navigation, pressed: bool| {
+        let mut view = view();
+        if pressed {
+            view.activation = Some(Instant::now());
+        }
+        view.answer(
+            wire::Request {
+                id: 1,
+                kind: "host.navigate".into(),
+                payload: methods::encode(&step),
+            },
+            &None,
+        );
+        (refusal_code(&mut view), std::mem::take(&mut view.intents))
+    };
+    for step in [
+        methods::Navigation::Visit(b"room/7".to_vec()),
+        methods::Navigation::Replace(Vec::new()),
+    ] {
+        let named = (None, vec![Intent::Navigate(step.clone())]);
+        assert_eq!(navigate(step, false), named);
+    }
+    let (refused, intents) = navigate(methods::Navigation::Back, false);
+    assert_eq!(refused.as_deref(), Some(refusal::NEEDS_GESTURE));
+    assert!(intents.is_empty());
+    let back = (None, vec![Intent::Navigate(methods::Navigation::Back)]);
+    assert_eq!(navigate(methods::Navigation::Back, true), back);
+}
+
+#[test]
+fn a_place_returned_to_is_handed_to_the_return_subscriber_and_a_route_to_the_route_s() {
+    const PROGRAM: &str = "history-return-test";
+    let network = own_network();
+    let mut view = view();
+    view.program = PROGRAM;
+    view.subscribers.add(Topic::Route, 1);
+    view.subscribers.add(Topic::Return, 2);
+    let handed = |view: &mut View| match view.pending.pop() {
+        Some(wire::Event::Response {
+            id,
+            result: Ok(item),
+            done: false,
+        }) => Some((id, item)),
+        _ => None,
+    };
+    let place = b"room/7".to_vec();
+    crate::runtime::return_to(&network, PROGRAM, view.instance, place.clone());
+    view.sync_route();
+    assert_eq!(handed(&mut view), Some((2, methods::encode(&place))));
+    view.sync_route();
+    assert_eq!(handed(&mut view), None, "a place is handed once");
+    crate::runtime::route_to(&network, PROGRAM, view.instance, "tx/1".into());
+    view.sync_route();
+    let route = methods::encode(&"tx/1".to_owned());
+    assert_eq!(handed(&mut view), Some((1, route)));
+}
+
 /// `host.show` brings up the reader's account on the view's activation,
 /// as `link.open` opens a link: none refuses it `needs_gesture`, and one
 /// press brings up one place. A reader with no account (the props name

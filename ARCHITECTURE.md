@@ -477,10 +477,14 @@ its meaning; the host and the views name the const, never the string.
 2. **Route.** `kernel::answer(view, capability, operation, id, payload)`
    tries `clipboard::answer`, `notify::answer`, `store::answer`, then its own
    arms: host methods (`host.visible`, `host.badge`, `host.network_mark`, `host.title`,
-   `host.route`, `host.showing`, `host.screen`, `host.offset`, `host.id`,
+   `host.route`, `host.showing`, `host.screen`, `host.navigate`, `host.return`, `host.offset`,
+   `host.id`,
    `link.open`, `link.window`, `link.pane`, `clock.ticks`) are answered at once from app state
    (`host.screen` is a subscription to the routes the program's views show
-   on screen, `kernel/screen.rs`); node methods are spawned. Three kinds
+   on screen, `kernel/screen.rs`; `host.navigate` is the view's step in its
+   window's history, which each shell keeps as a `history::History`, and
+   `host.return` the subscription the shell answers Back on, a place handed
+   as a pending route is, `runtime::return_to`); node methods are spawned. Three kinds
    never reach the kernel and are handled in `View::answer` after it
    returns `false`: `host.widget` (the one MessagePack method: a `WidgetCommand`),
    `host.session` (the props subscription) and `host.log`.
@@ -580,7 +584,7 @@ its meaning; the host and the views name the const, never the string.
    session, opened again on a lost session or a reconnect, its items the
    node's objects and announces), `voice.open` (`kernel/voice.rs`: the offer, then the call's
    state and data-channel text from its own thread, `crates/voice-call`), `clock.ticks`, `host.session`,
-   `host.route`, `host.offset`, `host.visible` answer many times with
+   `host.route`, `host.return`, `host.offset`, `host.visible` answer many times with
    `done: false`. After each item a node subscription parks on the
    `drained` watch until a redraw takes the queue
    (`Replies::subscription_item`), so a slow view holds its own backlog on
@@ -727,6 +731,20 @@ draws nothing.
   pointer that stays put notifies nobody). The desk's size and its seed
   come from the pane layer's next-frame callback (`PaneLayer::shown`:
   `resize`, then `seed` with the program in front), never from a draw.
+  The desk also keeps the window's history (`crates/host/src/history.rs`:
+  the visits the person made, across every pane, each a pane and the place
+  its view named, bytes only that view reads). An edit that brings another
+  pane in front is an arrival (`Arrival::Front`, or `Arrival::Link` where a
+  link was handed to it, whose place its view names next), a view's
+  `host.navigate` names its places (`navigate`: a `Visit` adds a visit, a
+  `Replace` returns to the visit of that place in the pane's unbroken run
+  and drops every visit made since, or rewrites the current visit where the
+  pane named no such place there; a pane that has named none stands on its
+  view's root), and `back` focuses the pane
+  of the visit before and hands its view that place over `host.return`.
+  The pane in front draws Back in its title strip while the history leads
+  back. The phone's `Stack` keeps the same `History`, stacked: one page
+  shows at a time, so a seat's last visit leaves by its view's root.
 - **Geometry.** `ui/layout.rs` is pure: `Layout` per window holds `Pane`s
   (frame, `instance`, `program`, z, title), focus, fill (the window in
   front covers the desk; frames untouched) and the desk size; operations

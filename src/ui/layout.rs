@@ -182,6 +182,7 @@ pub(crate) enum PaneMessage {
         at: Option<gpui_kit::Bounds<gpui_kit::Pixels>>,
     },
     PopIn,
+    Back,
     Cycle {
         forward: bool,
     },

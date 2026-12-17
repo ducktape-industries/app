@@ -372,6 +372,27 @@ pub(super) fn answer(
             }
             screen::follow(view, id);
         }
+        (Capability::Host, "navigate") => match methods::decode::<methods::Navigation>(payload) {
+            Ok(step) => {
+                let back = step == methods::Navigation::Back;
+                let refused = back && !view.take_activation();
+                if refused {
+                    view.refuse(id, refusal::NEEDS_GESTURE, "Back needs a press or key");
+                    return true;
+                }
+                view.intents.push(Intent::Navigate(step));
+                view.reply(id, Ok(Vec::new()));
+            }
+            Err(error) => view.refuse(id, refusal::MALFORMED_REQUEST, error),
+        },
+        (Capability::Host, "return") => {
+            if !payload.is_empty() {
+                view.refuse(id, refusal::MALFORMED_REQUEST, "return takes no payload");
+                return true;
+            }
+            view.subscribe(Topic::Return, id, None);
+            view.sync_route();
+        }
         (Capability::Host, "route") => {
             if !payload.is_empty() {
                 view.refuse(

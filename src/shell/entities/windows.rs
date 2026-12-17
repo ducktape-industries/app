@@ -43,6 +43,7 @@ use crate::ui::layout::{self, Layout, Pane};
 use ducktape_host::backend::quickchat::{self as asking, Asked};
 use ducktape_host::backend::search;
 use ducktape_host::contract::NewWindow;
+use ducktape_host::history::Arrival;
 use ducktape_host::runtime::Link;
 use ducktape_host::session::{Identified, Opening, StatusSource};
 use futures::StreamExt as _;
@@ -2460,6 +2461,7 @@ impl Windows {
         key: WindowKey,
         program: &'static str,
         seat: layout::Seat,
+        arrival: Arrival,
         cx: &mut Context<Self>,
     ) -> Option<u64> {
         let _timed = timed();
@@ -2488,7 +2490,10 @@ impl Windows {
                 Some(instance)
             }
             None => {
-                desk.update(cx, |desk, cx| desk.open(program, seat, cx));
+                desk.update(cx, |desk, cx| match arrival {
+                    Arrival::Front => desk.open(program, seat, cx),
+                    Arrival::Link => desk.open_for_link(program, seat, cx),
+                });
                 // `Layout::open` leaves the pane it opened or found focused
                 let layout = desk.read(cx).get();
                 let pane = layout.panes.get(layout.focused)?;
@@ -2510,7 +2515,7 @@ impl Windows {
             let chain = own.net.session.read(cx).get().chain.clone();
             (hosted.instance == asker).then_some((*key, chain))
         })?;
-        let instance = self.open_program(key, program, layout::Seat::Any, cx)?;
+        let instance = self.open_program(key, program, layout::Seat::Any, Arrival::Link, cx)?;
         Some((chain, instance))
     }
 
@@ -3201,7 +3206,7 @@ impl Windows {
         let Some((key, index, instance, desk, net)) = shown else {
             return false;
         };
-        desk.update(cx, |desk, cx| desk.focus(index, cx));
+        desk.update(cx, |desk, cx| desk.focus_for_link(index, cx));
         self.raise(key, cx);
         if self.active != Some(program) {
             self.active = Some(program);
@@ -3335,13 +3340,13 @@ impl Windows {
         if self.headless() {
             return self.own_window_seat(on, program, route, false, None, cx);
         }
-        let taken = match route.is_some() {
-            true => layout::Seat::Any,
-            false => layout::Seat::Root,
+        let (taken, arrival) = match route.is_some() {
+            true => (layout::Seat::Any, Arrival::Link),
+            false => (layout::Seat::Root, Arrival::Front),
         };
         let seat = self
             .console
-            .and_then(|console| self.open_program(console, program, taken, cx));
+            .and_then(|console| self.open_program(console, program, taken, arrival, cx));
         if let Some((route, instance)) = route.zip(seat) {
             crate::runtime::route_to(&self.home.network, program, instance, route);
         }

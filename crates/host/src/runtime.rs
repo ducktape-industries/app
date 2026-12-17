@@ -173,6 +173,7 @@ pub enum Intent {
     Float(wire::methods::Float),
     /// `host.unfloat`: its pane back on the desk it left.
     Unfloat,
+    Navigate(wire::methods::Navigation),
     Showing(String),
     /// `host.item`: the item the view names for one of the host's item asks, or the asked route
     /// itself when its seat went before it answered.
@@ -227,7 +228,12 @@ fn loaders() -> usize {
     crate::contract::os().limits().loaders
 }
 
-type Routes = Mutex<std::collections::BTreeMap<(u64, &'static str, u64), String>>;
+enum Destination {
+    Route(String),
+    Return(Vec<u8>),
+}
+
+type Routes = Mutex<std::collections::BTreeMap<(u64, &'static str, u64), Destination>>;
 
 /// The route a link asked of one seat's view, by the seat's registry key
 /// (`program`, its pane's instance), waiting for that view's first
@@ -243,10 +249,18 @@ fn pending_routes() -> &'static Routes {
 /// turn, and no other seat of the program hears of it.
 pub fn route_to(network: &Network, program: &'static str, instance: u64, route: String) {
     tracing::info!(target: "ducktape::app", program, instance, %route, "a link's route waits for its seat");
+    deliver(network, program, instance, Destination::Route(route));
+}
+
+pub fn return_to(network: &Network, program: &'static str, instance: u64, position: Vec<u8>) {
+    deliver(network, program, instance, Destination::Return(position));
+}
+
+fn deliver(network: &Network, program: &'static str, instance: u64, destination: Destination) {
     pending_routes()
         .lock()
         .expect("pending routes")
-        .insert((network.id, program, instance), route);
+        .insert((network.id, program, instance), destination);
     // registry, then seat: the order `retry` takes them in
     if let Some(seat) = lock(&network.seats).get(&(program, instance)) {
         lock(seat).wake.send_replace(());
@@ -255,10 +269,14 @@ pub fn route_to(network: &Network, program: &'static str, instance: u64, route: 
 
 /// The route waiting for seat `instance` of `program`, handed out once.
 pub fn take_route(network: &Network, program: &'static str, instance: u64) -> Option<String> {
-    pending_routes()
+    let destination = pending_routes()
         .lock()
         .expect("pending routes")
-        .remove(&(network.id, program, instance))
+        .remove(&(network.id, program, instance))?;
+    match destination {
+        Destination::Route(route) => Some(route),
+        Destination::Return(_) => None,
+    }
 }
 
 fn route_waiting(network: &Network, program: &'static str, instance: u64) -> Option<String> {
@@ -266,7 +284,26 @@ fn route_waiting(network: &Network, program: &'static str, instance: u64) -> Opt
         .lock()
         .expect("pending routes")
         .get(&(network.id, program, instance))
-        .cloned()
+        .and_then(|pending| match pending {
+            Destination::Route(route) => Some(route.clone()),
+            Destination::Return(_) => None,
+        })
+}
+
+fn take_destination(
+    network: &Network,
+    program: &'static str,
+    instance: u64,
+    subscribers: &view::Subscribers,
+) -> Option<(u64, Destination)> {
+    let key = (network.id, program, instance);
+    let mut pending = pending_routes().lock().expect("pending routes");
+    let topic = match pending.get(&key)? {
+        Destination::Route(_) => Topic::Route,
+        Destination::Return(_) => Topic::Return,
+    };
+    let id = subscribers.first(topic)?;
+    Some((id, pending.remove(&key)?))
 }
 
 type Answers = Mutex<std::collections::BTreeMap<(u64, &'static str, u64), wire::methods::Answered>>;

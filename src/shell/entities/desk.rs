@@ -7,13 +7,16 @@
 use super::Slice;
 use crate::runtime::Network;
 use crate::ui::layout::{Frame, Layout, Pane, PaneMessage, Seat, Side};
+use ducktape_host::history::{Arrival, History, Return};
 use ducktape_host::session::TextSize;
 use gpui_kit::Context;
 use std::sync::Arc;
+use view_wire::methods::Navigation;
 
 pub(crate) struct Desk {
     layout: Slice<Layout>,
     network: Arc<Network>,
+    history: History,
 }
 
 impl Desk {
@@ -21,11 +24,16 @@ impl Desk {
         Self {
             layout: Slice::new(layout),
             network,
+            history: History::default(),
         }
     }
 
     pub(crate) fn network(&self) -> &Arc<Network> {
         &self.network
+    }
+
+    pub(crate) fn leads_back(&self) -> bool {
+        self.history.leads_back()
     }
 }
 
@@ -49,16 +57,94 @@ fn timed() -> Option<crate::perf::Timer> {
 
 impl Desk {
     fn moved(&mut self, edit: impl FnOnce(&mut Layout, &Network), cx: &mut Context<Self>) -> bool {
+        self.arrived(Arrival::Front, edit, cx)
+    }
+
+    fn arrived(
+        &mut self,
+        arrival: Arrival,
+        edit: impl FnOnce(&mut Layout, &Network),
+        cx: &mut Context<Self>,
+    ) -> bool {
         let _timed = timed();
         let network = &self.network;
-        self.layout.edit(
+        let panes_before = self.pane_instances();
+        let changed = self.layout.edit(
             |layout| {
                 layout.initialized = true;
                 edit(layout, network);
                 layout.settle(network);
             },
             cx,
-        )
+        );
+        self.visit_the_front(arrival, panes_before, cx);
+        changed
+    }
+
+    fn pane_instances(&self) -> (usize, Option<u64>) {
+        let layout = self.layout.get();
+        let front = layout.panes.get(layout.focused).map(|pane| pane.instance);
+        (layout.panes.len(), front)
+    }
+
+    fn visit_the_front(
+        &mut self,
+        arrival: Arrival,
+        panes_before: (usize, Option<u64>),
+        cx: &mut Context<Self>,
+    ) {
+        let panes = self.pane_instances();
+        if panes == panes_before {
+            return;
+        }
+        let led_back = self.history.leads_back();
+        let layout = self.layout.get();
+        self.history
+            .retain(|seat| layout.panes.iter().any(|pane| pane.instance == seat));
+        if let Some(front) = panes.1 {
+            self.history.arrive(front, arrival);
+        }
+        if led_back != self.history.leads_back() {
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn navigate(&mut self, instance: u64, step: Navigation, cx: &mut Context<Self>) {
+        let led_back = self.history.leads_back();
+        match step {
+            Navigation::Visit(place) => self.history.visit(instance, place),
+            Navigation::Replace(place) => self.history.replace(instance, place),
+            Navigation::Back => {
+                let step = self.history.back_asked();
+                return self.returned(step, cx);
+            }
+        }
+        if led_back != self.history.leads_back() {
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn back(&mut self, cx: &mut Context<Self>) {
+        let step = self.history.back();
+        self.returned(step, cx);
+    }
+
+    fn returned(&mut self, step: Return, cx: &mut Context<Self>) {
+        let (seat, place) = match step {
+            Return::Root => return,
+            Return::Focus(seat) => (seat, None),
+            Return::Restore(seat, place) => (seat, Some(place)),
+        };
+        let panes = &self.layout.get().panes;
+        let Some(index) = panes.iter().position(|pane| pane.instance == seat) else {
+            return;
+        };
+        let program = panes[index].program;
+        if let Some(place) = place {
+            ducktape_host::runtime::return_to(&self.network, program, seat, place);
+        }
+        self.moved(|layout, _| _ = layout.focus(index), cx);
+        cx.notify();
     }
 
     pub(crate) fn select(&mut self, program: &'static str, cx: &mut Context<Self>) {
@@ -67,6 +153,23 @@ impl Desk {
 
     pub(crate) fn open(&mut self, program: &'static str, seat: Seat, cx: &mut Context<Self>) {
         self.moved(|layout, _| _ = layout.open(program, seat), cx);
+    }
+
+    pub(crate) fn open_for_link(
+        &mut self,
+        program: &'static str,
+        seat: Seat,
+        cx: &mut Context<Self>,
+    ) {
+        self.arrived(
+            Arrival::Link,
+            |layout, _| _ = layout.open(program, seat),
+            cx,
+        );
+    }
+
+    pub(crate) fn focus_for_link(&mut self, index: usize, cx: &mut Context<Self>) {
+        self.arrived(Arrival::Link, |layout, _| _ = layout.focus(index), cx);
     }
 
     pub(crate) fn split(&mut self, program: &'static str, cx: &mut Context<Self>) {
@@ -219,13 +322,18 @@ impl Desk {
 
     pub(crate) fn clear(&mut self, cx: &mut Context<Self>) {
         let _timed = timed();
+        let led_back = std::mem::take(&mut self.history).leads_back();
         self.edit(Layout::clear, cx);
+        if led_back {
+            cx.notify();
+        }
     }
 
     pub(crate) fn moved_by(&mut self, message: PaneMessage, cx: &mut Context<Self>) {
         match message {
             PaneMessage::Select(program) => self.select(program, cx),
             PaneMessage::Open(program) => self.open(program, Seat::Any, cx),
+            PaneMessage::Back => self.back(cx),
             PaneMessage::Split(program) => self.split(program, cx),
             PaneMessage::Focus(index) => self.focus(index, cx),
             PaneMessage::Cycle { forward } => self.cycle(forward, cx),

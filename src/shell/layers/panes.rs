@@ -686,6 +686,7 @@ enum PaneAction {
     PopIn,
     Close,
     CopyLink,
+    Back,
 }
 
 impl PaneAction {
@@ -718,6 +719,7 @@ impl PaneAction {
             ),
             Self::Close => ("close", format!("Close {window}"), IconName::X),
             Self::CopyLink => ("copy-link", format!("Copy link to {label}"), IconName::Link),
+            Self::Back => ("back", "Back".to_owned(), IconName::ArrowLeft),
         }
     }
 }
@@ -809,6 +811,7 @@ impl Strip {
                         PaneAction::Close => PaneMessage::Close(index),
                         PaneAction::PopOut => PaneMessage::PopOut { index, at: None },
                         PaneAction::PopIn => PaneMessage::PopIn,
+                        PaneAction::Back => PaneMessage::Back,
                         PaneAction::CopyLink => return this.copy_link(index, cx),
                     };
                     this.pane_message(message, window, cx);
@@ -828,6 +831,7 @@ impl Strip {
         let StripDrawn {
             index,
             focused,
+            leads_back,
             on_desk,
             filled,
             program,
@@ -864,6 +868,10 @@ impl Strip {
             .and_then(|root| root.read(cx).chrome.clone())
             .map(gpui_kit::AnyView::from);
         let handle = lights.is_some();
+        let back = leads_back.then(|| {
+            self.pane_button(index, program, PaneAction::Back, ink, cx)
+                .into_any_element()
+        });
         let (height, left, right) = match filled {
             true => (FILL_STRIP, 16., 4.),
             false => (TITLE, lights.unwrap_or(12.), 2.),
@@ -896,6 +904,7 @@ impl Strip {
                     }
                 }),
             )
+            .children(back)
             .when(on_desk || handle, |title| {
                 title.child(strip_name(
                     &shown.label,

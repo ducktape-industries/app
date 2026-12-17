@@ -1195,16 +1195,20 @@ impl View {
     /// A route a link left for this seat goes to its first route
     /// subscriber, once; with no subscriber it waits.
     pub fn sync_route(&mut self) {
-        let Some(id) = self.subscribers.first(super::Topic::Route) else {
-            return;
-        };
+        use crate::runtime::{Destination, take_destination};
         let Some(network) = self.connection.on.get() else {
             return;
         };
-        if let Some(route) = crate::runtime::take_route(&network, self.program, self.instance) {
-            tracing::info!(target: "ducktape::app", program = self.program, instance = self.instance, %route, "a seat's view is handed its route");
-            self.stream_item(id, wire::methods::encode(&route));
-        }
+        let Some((id, destination)) =
+            take_destination(&network, self.program, self.instance, &self.subscribers)
+        else {
+            return;
+        };
+        let payload = match destination {
+            Destination::Route(route) => wire::methods::encode(&route),
+            Destination::Return(place) => wire::methods::encode(&place),
+        };
+        self.stream_item(id, payload);
     }
 
     pub fn sync_answer(&mut self) {

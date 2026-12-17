@@ -6,6 +6,7 @@ use crate::runtime::Network;
 use crate::ui::layout::{Frame, Layout, Pane};
 use gpui_kit::{AppContext as _, Entity, TestAppContext};
 use std::sync::Arc;
+use view_wire::methods::Navigation;
 
 const DESK: (f32, f32) = (1280., 764.);
 
@@ -191,4 +192,62 @@ fn a_restored_window_past_the_desk_comes_back_inside(cx: &mut TestAppContext) {
             h: size.1,
         })
     );
+}
+
+fn pane_of(desk: &Entity<Desk>, program: &str, cx: &TestAppContext) -> (usize, u64) {
+    desk.read_with(cx, |desk, _| {
+        let panes = &desk.get().panes;
+        let at = panes.iter().position(|pane| pane.program == program);
+        let at = at.expect("the program has a pane");
+        (at, panes[at].instance)
+    })
+}
+
+fn front(desk: &Entity<Desk>, cx: &TestAppContext) -> u64 {
+    desk.read_with(cx, |desk, _| {
+        let layout = desk.get();
+        layout.panes[layout.focused].instance
+    })
+}
+
+fn leads_back(desk: &Entity<Desk>, cx: &TestAppContext) -> bool {
+    desk.read_with(cx, |desk, _| desk.leads_back())
+}
+
+#[gpui_kit::test]
+fn back_walks_the_panes_and_places_in_the_order_they_were_visited(cx: &mut TestAppContext) {
+    let desk = desk(cx);
+    let chat = front(&desk, cx);
+    let general = Navigation::Replace(b"general".to_vec());
+    desk.update(cx, |desk, cx| desk.navigate(chat, general, cx));
+    assert!(!leads_back(&desk, cx), "one pane on its first place");
+    desk.update(cx, |desk, cx| desk.split("files", cx));
+    let (files_at, files) = pane_of(&desk, "files", cx);
+    desk.update(cx, |desk, cx| desk.focus(files_at, cx));
+    assert_eq!(front(&desk, cx), files);
+    assert!(leads_back(&desk, cx));
+    let (chat_at, _) = pane_of(&desk, "chat", cx);
+    desk.update(cx, |desk, cx| desk.focus_for_link(chat_at, cx));
+    let linked = Navigation::Visit(b"random/3".to_vec());
+    desk.update(cx, |desk, cx| desk.navigate(chat, linked, cx));
+    desk.update(cx, |desk, cx| desk.back(cx));
+    assert_eq!(front(&desk, cx), files);
+    desk.update(cx, |desk, cx| desk.back(cx));
+    assert_eq!(front(&desk, cx), chat);
+    assert!(!leads_back(&desk, cx));
+    desk.update(cx, |desk, cx| desk.back(cx));
+    assert_eq!(front(&desk, cx), chat, "the last visit stays");
+}
+
+#[gpui_kit::test]
+fn a_pane_that_closed_is_not_gone_back_to(cx: &mut TestAppContext) {
+    let desk = desk(cx);
+    desk.update(cx, |desk, cx| desk.split("files", cx));
+    let (files_at, files) = pane_of(&desk, "files", cx);
+    desk.update(cx, |desk, cx| desk.focus(files_at, cx));
+    assert!(leads_back(&desk, cx));
+    let (chat_at, _) = pane_of(&desk, "chat", cx);
+    desk.update(cx, |desk, cx| _ = desk.close(chat_at, cx));
+    assert_eq!(front(&desk, cx), files);
+    assert!(!leads_back(&desk, cx));
 }

@@ -9,6 +9,7 @@
 //! It lives as long as the process, not the window: an Android Activity
 //! made again finds the stack and the seats as they were (SPEC §7.5).
 
+use ducktape_host::history::{Ahead, Arrival, History, Return};
 use ducktape_host::runtime::intern;
 use rt::time::Instant;
 use serde::{Deserialize, Serialize};
@@ -82,11 +83,22 @@ pub struct KeptOpen {
     pub showing: Option<String>,
 }
 
+/// What Back did.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Popped {
+    /// Nothing: Home was already showing.
+    Nothing,
+    /// The screen changed and no view has a place to show again.
+    Screen,
+    /// The view of `program` in this seat shows this place again.
+    Place(&'static str, u64, Vec<u8>),
+}
+
 /// The stack.
 #[derive(Debug)]
 pub struct Stack {
     tab: Tab,
-    pushed: Vec<u64>,
+    history: History,
     open: Vec<Opened>,
     next: u64,
     showing: BTreeMap<&'static str, String>,
@@ -96,7 +108,7 @@ impl Default for Stack {
     fn default() -> Self {
         Self {
             tab: Tab::default(),
-            pushed: Vec::new(),
+            history: History::stacked(),
             open: Vec::new(),
             next: 1,
             showing: BTreeMap::new(),
@@ -117,7 +129,7 @@ impl Stack {
 
     /// The seat on top, `None` at a tab root.
     pub fn top_instance(&self) -> Option<u64> {
-        self.pushed.last().copied()
+        self.history.current()
     }
 
     /// The program on top and its seat.
@@ -126,10 +138,27 @@ impl Stack {
         Some((self.program_of(instance)?, instance))
     }
 
-    /// The program under the top one and its seat.
+    /// The program under the top one and its seat, when Back leads to another seat.
     pub fn under_seat(&self) -> Option<(&'static str, u64)> {
-        let instance = *self.pushed.iter().rev().nth(1)?;
+        let Ahead::Seat(instance) = self.history.ahead() else {
+            return None;
+        };
         Some((self.program_of(instance)?, instance))
+    }
+
+    /// Whether Back leads to another place of the seat on top, which stays there.
+    pub fn returns_within_its_seat(&self) -> bool {
+        matches!(self.history.ahead(), Ahead::Place(_))
+    }
+
+    /// The view in seat `instance` shows `place` now.
+    pub fn visit(&mut self, instance: u64, place: Vec<u8>) {
+        self.history.visit(instance, place);
+    }
+
+    /// The place the view in seat `instance` showed is gone, and `place` stands in its visit.
+    pub fn replace(&mut self, instance: u64, place: Vec<u8>) {
+        self.history.replace(instance, place);
     }
 
     fn program_of(&self, instance: u64) -> Option<&'static str> {
@@ -168,6 +197,11 @@ impl Stack {
     /// was left in after): a program already on top is not pushed twice.
     /// Its seat instance.
     pub fn push(&mut self, program: &'static str) -> u64 {
+        self.push_as(program, Arrival::Front)
+    }
+
+    /// `program` on top as `push` puts it, by the way it came there.
+    pub fn push_as(&mut self, program: &'static str, arrival: Arrival) -> u64 {
         self.settle();
         let instance = match self
             .open
@@ -177,9 +211,7 @@ impl Stack {
             Some(at) => self.bring_forward(at),
             None => self.seat_new(program),
         };
-        if self.top_instance() != Some(instance) {
-            self.pushed.push(instance);
-        }
+        self.history.arrive(instance, arrival);
         instance
     }
 
@@ -187,7 +219,7 @@ impl Stack {
     pub fn push_new(&mut self, program: &'static str) -> u64 {
         self.settle();
         let instance = self.seat_new(program);
-        self.pushed.push(instance);
+        self.history.arrive(instance, Arrival::Front);
         instance
     }
 
@@ -213,7 +245,7 @@ impl Stack {
     }
 
     fn settle(&mut self) {
-        let pushed = self.pushed.clone();
+        let pushed: Vec<u64> = self.history.seats().collect();
         let mut kept: Vec<&'static str> = pushed
             .iter()
             .filter_map(|instance| self.program_of(*instance))
@@ -230,45 +262,58 @@ impl Stack {
         });
     }
 
-    /// Back: the top program goes (its seat kept); at a root other than
-    /// Home, Home; at Home, nothing, and `false` says so (the OS then does
-    /// what it does there).
-    pub fn back(&mut self, now: Instant) -> bool {
-        if let Some(instance) = self.pushed.pop() {
-            self.left(instance, now);
-            match self.pushed.last().copied() {
-                Some(top) => {
-                    let at = self.open.iter().position(|opened| opened.instance == top);
-                    if let Some(at) = at {
-                        self.bring_forward(at);
-                    }
-                }
-                None => self.settle(),
-            }
-            return true;
+    /// Back: the visit before this one, in the seat on top or the one under it (a seat left is
+    /// kept); at a root other than Home, Home; at Home, nothing (the OS then does what it does
+    /// there).
+    pub fn back(&mut self, now: Instant) -> Popped {
+        let Some(left) = self.history.current() else {
+            return self.back_from_a_root();
+        };
+        let (top, place) = match self.history.back() {
+            Return::Root => (None, None),
+            Return::Focus(seat) => (Some(seat), None),
+            Return::Restore(seat, place) => (Some(seat), Some(place)),
+        };
+        if top != Some(left) {
+            self.left(left, now);
         }
-        if self.tab != Tab::Home {
-            self.tab = Tab::Home;
-            return true;
+        let Some(top) = top else {
+            self.settle();
+            return Popped::Screen;
+        };
+        let at = self.open.iter().position(|opened| opened.instance == top);
+        if let Some(at) = at {
+            self.bring_forward(at);
         }
-        false
+        match (self.program_of(top), place) {
+            (Some(program), Some(place)) => Popped::Place(program, top, place),
+            _ => Popped::Screen,
+        }
+    }
+
+    fn back_from_a_root(&mut self) -> Popped {
+        if self.tab == Tab::Home {
+            return Popped::Nothing;
+        }
+        self.tab = Tab::Home;
+        Popped::Screen
     }
 
     /// `program` closed from Open: its seat goes, and it stays on Home.
     pub fn close(&mut self, program: &str) {
         self.open.retain(|opened| opened.program != program);
         let open = &self.open;
-        self.pushed
-            .retain(|pushed| open.iter().any(|opened| opened.instance == *pushed));
+        self.history
+            .retain(|seat| open.iter().any(|opened| opened.instance == seat));
         self.showing.remove(program);
     }
 
     /// The OS is short of memory: every seat not on the stack is let go
     /// (SPEC §7.5); a program listed unseated holds none and stays listed.
     pub fn trim(&mut self) {
-        let pushed = &self.pushed;
+        let history = &self.history;
         self.open
-            .retain(|opened| !opened.seated || pushed.contains(&opened.instance));
+            .retain(|opened| !opened.seated || history.holds(opened.instance));
         let open = &self.open;
         self.showing
             .retain(|program, _| open.iter().any(|opened| opened.program == *program));
@@ -276,7 +321,7 @@ impl Stack {
 
     /// The network was left: nothing is open, and Home is a new network's.
     pub fn clear(&mut self) {
-        self.pushed.clear();
+        self.history = History::stacked();
         self.open.clear();
         self.showing.clear();
         self.tab = Tab::Home;
@@ -321,9 +366,9 @@ impl Stack {
             tab: self.tab,
             pushed: {
                 let mut pushed: Vec<String> = self
-                    .pushed
-                    .iter()
-                    .filter_map(|instance| self.program_of(*instance))
+                    .history
+                    .seats()
+                    .filter_map(|instance| self.program_of(instance))
                     .map(str::to_owned)
                     .collect();
                 pushed.dedup();
@@ -369,7 +414,9 @@ impl Stack {
             .into_iter()
             .filter_map(|program| self.instance(program))
             .collect();
-        self.pushed = pushed;
+        for instance in pushed {
+            self.history.arrive(instance, Arrival::Front);
+        }
         let seated = self.open.iter().filter(|opened| opened.seated);
         seated
             .filter_map(|opened| {
@@ -380,14 +427,14 @@ impl Stack {
     }
 
     fn leave_all(&mut self, now: Instant) {
-        for instance in std::mem::take(&mut self.pushed) {
+        for instance in self.history.leave() {
             self.left(instance, now);
         }
         self.settle();
     }
 
     fn left(&mut self, instance: u64, now: Instant) {
-        if self.pushed.contains(&instance) {
+        if self.history.holds(instance) {
             return;
         }
         if let Some(opened) = self
@@ -413,7 +460,7 @@ mod tests {
         assert_ne!(first, second);
         assert_eq!(stack.top_seat(), Some(("chat", second)));
         assert_eq!(stack.under_seat(), Some(("chat", first)));
-        assert!(stack.back(now));
+        assert_eq!(stack.back(now), Popped::Screen);
         assert_eq!(stack.top_seat(), Some(("chat", first)));
         assert_eq!(stack.instance("chat"), Some(first));
         stack.push("forge");
@@ -429,18 +476,43 @@ mod tests {
         let mut stack = Stack::default();
         for tab in [Tab::Notifications, Tab::Account] {
             stack.pick(tab, now);
-            assert!(stack.back(now), "Back at {tab:?} was refused");
+            assert_eq!(stack.back(now), Popped::Screen, "Back at {tab:?}");
             assert_eq!(stack.tab(), Tab::Home, "Back at {tab:?}");
         }
         stack.pick(Tab::Open, now);
         let chat = stack.push("chat");
         assert_eq!(stack.push("chat"), chat, "one seat per program");
-        assert!(stack.back(now));
+        assert_eq!(stack.back(now), Popped::Screen);
         assert_eq!((stack.tab(), stack.top()), (Tab::Open, None));
         assert_eq!(stack.open()[0].left, Some(now));
-        assert!(stack.back(now));
+        assert_eq!(stack.back(now), Popped::Screen);
         assert_eq!(stack.tab(), Tab::Home);
-        assert!(!stack.back(now));
+        assert_eq!(stack.back(now), Popped::Nothing);
+    }
+
+    #[test]
+    fn back_returns_a_seat_to_the_place_a_link_took_it_from_before_it_leaves_the_seat() {
+        let now = Instant::now();
+        let mut stack = Stack::default();
+        let pages = stack.push("pages");
+        stack.visit(pages, b"7".to_vec());
+        let chat = stack.push_as("chat", Arrival::Link);
+        stack.visit(chat, b"general/9".to_vec());
+        assert_eq!(stack.push_as("chat", Arrival::Link), chat);
+        stack.visit(chat, b"random/3".to_vec());
+        assert!(stack.returns_within_its_seat());
+        assert_eq!(stack.under_seat(), None);
+        assert_eq!(
+            stack.back(now),
+            Popped::Place("chat", chat, b"general/9".to_vec())
+        );
+        assert_eq!(stack.top_seat(), Some(("chat", chat)));
+        assert_eq!(stack.under_seat(), Some(("pages", pages)));
+        assert_eq!(stack.back(now), Popped::Screen);
+        assert_eq!(stack.top_seat(), Some(("pages", pages)));
+        stack.replace(pages, Vec::new());
+        assert_eq!(stack.back(now), Popped::Screen);
+        assert_eq!(stack.top(), None);
     }
 
     #[test]
