@@ -46,7 +46,8 @@
 //! is held, each tag once, and goes when it does ([`Push::release`], at each
 //! new head): at a start or a reconnect, nothing waiting goes before that. One
 //! account's sends, from any thread, go in one order under its held lock, what
-//! is held first, each to the keys the answer it was checked with names.
+//! is held first, each to the keys the answer it was checked with names, and a
+//! withdraw reads what stands on the phones in that same order.
 //!
 //! A browser's subscription (`web`, [`WebPush`]) takes each notice and call as one Web Push
 //! sealed to it, `{kind, tag, group, title, body, link}`: `tag` the page's own banner's
@@ -541,14 +542,17 @@ impl Push {
     }
 
     fn delivered(&self, item: Held, now: u64) -> bool {
-        let mut held = lock(&self.held);
+        self.delivered_in(&mut lock(&self.held), item, now)
+    }
+
+    fn delivered_in(&self, held: &mut Vec<Held>, item: Held, now: u64) -> bool {
         let untagged = item.tag().is_empty();
         held.retain(|kept| untagged || kept.tag() != item.tag());
         let Some(acting) = self.acting() else {
             held.push(item);
             return false;
         };
-        for kept in std::mem::take(&mut *held) {
+        for kept in std::mem::take(held) {
             self.sent(kept, &acting, now);
         }
         self.sent(item, &acting, now)
@@ -1051,6 +1055,7 @@ impl Banners for Push {
     fn withdraw(&self, chain: &str, tag: &str) {
         self.log.withdraw(chain, tag);
         self.desks.withdraw(self.account, tag);
+        let mut held = lock(&self.held);
         let (until, moved) = {
             let mut shown = self.shown();
             let until = shown.standing.remove(tag);
@@ -1064,12 +1069,12 @@ impl Banners for Push {
         if moved {
             self.keep();
         }
-        lock(&self.held).retain(|kept| match kept {
+        held.retain(|kept| match kept {
             Held::Notice(notice) => notice.tag != tag && notice.group() != tag,
             Held::Withdraw(..) => true,
         });
         if let Some(until) = until.filter(|until| *until == 0 || *until > now) {
-            self.delivered(Held::Withdraw(tag.to_owned(), until), now);
+            self.delivered_in(&mut held, Held::Withdraw(tag.to_owned(), until), now);
         }
     }
 }
@@ -1281,6 +1286,63 @@ mod tests {
         assert!(!push.holding());
         push.release();
         assert!(http.0.lock().unwrap().is_empty(), "and never again");
+    }
+
+    struct Gated {
+        entered: Mutex<std::sync::mpsc::Sender<()>>,
+        go: Mutex<std::sync::mpsc::Receiver<()>>,
+        calls: std::sync::atomic::AtomicUsize,
+    }
+
+    impl Eligibility for Gated {
+        fn acting(&self, _: u64, _: &[String]) -> Result<BTreeSet<String>, String> {
+            use std::sync::atomic::Ordering::SeqCst;
+            match self.calls.fetch_add(1, SeqCst) {
+                0 => Err("the node did not answer".to_owned()),
+                1 => {
+                    self.entered.lock().unwrap().send(()).unwrap();
+                    self.go.lock().unwrap().recv().unwrap();
+                    Ok(BTreeSet::from(["key0".to_owned()]))
+                }
+                _ => Ok(BTreeSet::from(["key0".to_owned()])),
+            }
+        }
+    }
+
+    #[test]
+    fn a_withdraw_while_a_release_sends_its_notice_takes_it_down() {
+        let (entered, entering) = std::sync::mpsc::channel();
+        let (go, going) = std::sync::mpsc::channel();
+        let identity = Arc::new(Gated {
+            entered: Mutex::new(entered),
+            go: Mutex::new(going),
+            calls: Default::default(),
+        });
+        let (push, http) = push_checked(&[("apns", SEVEN)], identity);
+        let desks = Arc::new(Desks::default());
+        let push = Arc::new(push.with_desks(desks.clone()));
+        let (down, mut heard) = tokio::sync::mpsc::unbounded_channel();
+        desks.seat(2, "key9".into(), down);
+        assert!(!push.post(&message(1), None));
+        let releasing = std::thread::spawn({
+            let push = push.clone();
+            move || push.release()
+        });
+        entering.recv().unwrap();
+        let withdrawing = std::thread::spawn({
+            let push = push.clone();
+            move || push.withdraw(CHAIN, "chat/#general")
+        });
+        assert!(heard.blocking_recv().unwrap().contains("\"withdraw\""));
+        go.send(()).unwrap();
+        releasing.join().unwrap();
+        withdrawing.join().unwrap();
+        let sent = std::mem::take(&mut *http.0.lock().unwrap());
+        let kinds: Vec<&str> = (sent.iter())
+            .map(|request| header(request, "apns-push-type"))
+            .collect();
+        assert_eq!(kinds, ["alert", "background"], "{sent:#?}");
+        assert!(!push.holding());
     }
 
     #[test]
