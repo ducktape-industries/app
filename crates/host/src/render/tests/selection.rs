@@ -847,3 +847,57 @@ fn under_a_tip_layer_a_drag_selects_through_gpui_base_not_the_router(
     assert_eq!(router, "", "the router selected under a tip layer");
     assert!(base.contains("alpha"), "gpui-base selected {base:?}");
 }
+
+#[gpui_kit::test]
+fn a_drag_that_selects_takes_the_keys_from_a_focused_field(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(gpui_kit::init);
+    let root = container_with_style(
+        "form",
+        div().flex().flex_col().size_full().style().clone(),
+        [paragraph("alpha", "alpha"), input("Name", false, false)],
+    );
+    let tree = cx.new(|_| ViewTree::new(root));
+    let window = cx.open_window(size(px(300.), px(100.)), |_, _| Window2 {
+        tree: tree.clone(),
+    });
+    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    native.update(crate::render::draw_frame);
+    let field = native.update(|window, cx| {
+        let field = tree
+            .read(cx)
+            .first_input_for_test()
+            .expect("a one-line field");
+        field.update(cx, |field, cx| field.focus(window, cx));
+        field
+    });
+    native.run_until_parked();
+    native.update(crate::render::draw_frame);
+    let field_holds_the_keys = |native: &mut gpui_kit::VisualTestContext| {
+        native.update(|window, cx| field.read(cx).focus_handle(cx).is_focused(window))
+    };
+    assert!(
+        field_holds_the_keys(&mut native),
+        "the field holds the keys before the drag"
+    );
+    let (from, to) = (
+        gpui_kit::point(px(1.), px(10.)),
+        gpui_kit::point(px(290.), px(10.)),
+    );
+    native.simulate_mouse_move(from, None, Default::default());
+    native.simulate_mouse_down(from, MouseButton::Left, Default::default());
+    native.simulate_mouse_move(to, Some(MouseButton::Left), Default::default());
+    native.update(crate::render::draw_frame);
+    native.simulate_mouse_up(to, MouseButton::Left, Default::default());
+    native.update(crate::render::draw_frame);
+    let selected = native.update(crate::render::pointer::selected_text);
+    assert_eq!(selected, "alpha", "the drag selects the paragraph");
+    assert!(
+        !field_holds_the_keys(&mut native),
+        "the selection took the keys from the field"
+    );
+    let someone_holds_the_keys = native.update(|window, cx| window.focused(cx).is_some());
+    assert!(
+        someone_holds_the_keys,
+        "the keys went to the selection, not nowhere"
+    );
+}

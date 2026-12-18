@@ -1,6 +1,6 @@
-//! The window's pointer router: one listener per pointer event, and what it
-//! decides: the text a left drag selects in the scope it began in (the nearest
-//! scroller or overlay, else the view's pane), and which view tooltip is open.
+//! The window's pointer router: one listener per pointer event, and what it decides: the text a
+//! left drag selects in the scope it began in (the nearest scroller or overlay, else the view's
+//! pane), which takes the window's keys so Copy reaches it, and which view tooltip is open.
 use super::*;
 use gpui_kit::{
     DispatchPhase, EntityId, Global, Hitbox, HitboxBehavior, InputEvent as _, LongPressEvent,
@@ -253,6 +253,7 @@ struct Effects {
     arm: bool,
     tip: TipChange,
     claim: bool,
+    keys: bool,
 }
 
 type Rows = Vec<Rc<RefCell<Participant>>>;
@@ -277,6 +278,7 @@ pub struct Router {
     covering: bool,
     open: Option<OpenTip>,
     held: bool,
+    keys: Option<FocusHandle>,
 }
 
 impl Router {
@@ -416,7 +418,11 @@ impl Router {
             },
             _ => Gesture::Idle,
         };
-        changed(&before, &self.selection)
+        let words_taken = event.click_count > 1 && !self.text().is_empty();
+        Effects {
+            keys: words_taken,
+            ..changed(&before, &self.selection)
+        }
     }
 
     fn moved(&mut self, event: &MouseMoveEvent) -> Effects {
@@ -468,7 +474,10 @@ impl Router {
         if !taken {
             self.selection = None;
         }
-        changed(&before, &self.selection)
+        Effects {
+            keys: taken,
+            ..changed(&before, &self.selection)
+        }
     }
 
     fn frame(&mut self) -> Effects {
@@ -1057,6 +1066,12 @@ fn apply(router: &Rc<RefCell<Router>>, effects: Effects, window: &mut Window, cx
             });
         }
     }
+    if effects.keys {
+        let keys = router.borrow().keys.clone();
+        if let Some(keys) = keys {
+            keys.focus(window, cx);
+        }
+    }
     if effects.claim {
         window.prevent_default();
         cx.stop_propagation();
@@ -1451,6 +1466,12 @@ impl Element for Routing {
             routers.insert(window_id, Rc::downgrade(&router));
         }
         router.borrow_mut().selects = self.selects;
+        if self.selects {
+            let keys = (router.borrow_mut().keys)
+                .get_or_insert_with(|| cx.focus_handle())
+                .clone();
+            window.set_focus_handle(&keys, cx);
+        }
         router
     }
 

@@ -1569,11 +1569,46 @@ fn copy_takes_a_views_selection_wherever_the_window_holds_the_keys(cx: &mut Test
         .w(gpui_kit::px(200.))
         .h(gpui_kit::px(20.))
         .bg(gpui_kit::rgb(MAGENTA));
-    let root = wire::Node::Container(view_wire::ContainerNode {
+    let copied_line = wire::Node::Container(view_wire::ContainerNode {
         id: Some(wire::ElementIdWire::Name("copied".into())),
         style: crate::render::test_style(style.style().clone()),
         interactivity: Default::default(),
         children: vec![line("copy me")],
+    });
+    let mut field_style = gpui_kit::div()
+        .w(gpui_kit::px(200.))
+        .h(gpui_kit::px(24.))
+        .bg(gpui_kit::rgb(0x00ffff));
+    let field = wire::Node::Field {
+        id: wire::ElementIdWire::Name("composer".into()),
+        multiline: false,
+        value: String::new(),
+        cursor: wire::TextRange::caret(0),
+        generation: 1,
+        revision: 0,
+        tokens: Default::default(),
+        claims: Default::default(),
+        marks: Default::default(),
+        edge_claims: Default::default(),
+        conceal: Default::default(),
+        options: Box::new(wire::InputOptions {
+            label: "Message".into(),
+            ..Default::default()
+        }),
+        placeholder: String::new(),
+        secure: false,
+        on_change: Some(1),
+        on_key: None,
+        on_submit: None,
+        style: crate::render::test_style(field_style.style().clone()),
+        language: None,
+    };
+    let mut form_style = gpui_kit::div().flex().flex_col();
+    let root = wire::Node::Container(view_wire::ContainerNode {
+        id: Some(wire::ElementIdWire::Name("form".into())),
+        style: crate::render::test_style(form_style.style().clone()),
+        interactivity: Default::default(),
+        children: vec![copied_line, field],
     });
     let (app, _, view, mut native) = console(cx);
     crate::runtime::seat_drawing_for_test(&app.net.network, PROGRAM, 400, root);
@@ -1583,23 +1618,34 @@ fn copy_takes_a_views_selection_wherever_the_window_holds_the_keys(cx: &mut Test
         frame(&mut native);
     }
     let scale = native.update(|window, _| window.scale_factor());
-    let drawn = cached_frame_quads_without_reader(&mut native)
-        .into_iter()
-        .find(|quad| quad.background.as_solid() == Some(gpui_kit::rgb(MAGENTA).into()))
-        .expect("the view's line paints");
-    let middle = (drawn.bounds.origin.y.0 + drawn.bounds.size.height.0 / 2.) / scale;
-    let at = |x: f32| gpui_kit::point(gpui_kit::px(x / scale), gpui_kit::px(middle));
-    let from = at(drawn.bounds.origin.x.0 + 1.);
-    let to = at(drawn.bounds.origin.x.0 + drawn.bounds.size.width.0 - 1.);
+    let painted = |color: u32, native: &mut VisualTestContext| {
+        cached_frame_quads_without_reader(native)
+            .into_iter()
+            .find(|quad| quad.background.as_solid() == Some(gpui_kit::rgb(color).into()))
+            .map(|quad| quad.bounds)
+    };
+    let line =
+        |native: &mut VisualTestContext| painted(MAGENTA, native).expect("the view's line paints");
+    let at = |x: f32, y: f32| gpui_kit::point(gpui_kit::px(x / scale), gpui_kit::px(y / scale));
     let (left, none) = (gpui_kit::MouseButton::Left, gpui_kit::Modifiers::none());
-    native.simulate_mouse_move(from, None, none);
-    native.simulate_mouse_down(from, left, none);
-    native.simulate_mouse_move(to, Some(left), none);
-    frame(&mut native);
-    native.simulate_mouse_up(to, left, none);
-    frame(&mut native);
-    let selected = native.update(crate::render::pointer::selected_text);
-    assert_eq!(selected, "copy me", "the drag selects the view's line");
+    let select = |native: &mut VisualTestContext| {
+        let drawn = line(native);
+        let middle = drawn.origin.y.0 + drawn.size.height.0 / 2.;
+        let from = at(drawn.origin.x.0 + 1., middle);
+        let to = at(drawn.origin.x.0 + drawn.size.width.0 - 1., middle);
+        native.simulate_mouse_move(from, None, none);
+        native.simulate_mouse_down(from, left, none);
+        native.simulate_mouse_move(to, Some(left), none);
+        frame(native);
+        native.simulate_mouse_up(to, left, none);
+        frame(native);
+        native.update(crate::render::pointer::selected_text)
+    };
+    assert_eq!(
+        select(&mut native),
+        "copy me",
+        "the drag selects the view's line"
+    );
     let copied = |native: &mut VisualTestContext| {
         native.update(|_, cx| {
             cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(POISON.into()))
@@ -1625,4 +1671,40 @@ fn copy_takes_a_views_selection_wherever_the_window_holds_the_keys(cx: &mut Test
     });
     assert!(inside, "a control inside the window holds the keys");
     assert_eq!(copied(&mut native), "copy me", "keys inside the window");
+    let field = painted(0x00ffff, &mut native).expect("the view's field paints");
+    let on_field = at(
+        field.origin.x.0 + field.size.width.0 / 2.,
+        field.origin.y.0 + field.size.height.0 / 2.,
+    );
+    let held_before = native.update(|window, cx| window.focused(cx));
+    native.simulate_click(on_field, none);
+    frame(&mut native);
+    let held_after = native.update(|window, cx| window.focused(cx));
+    let the_click_gave_the_field_the_keys = held_after.is_some() && held_after != held_before;
+    assert!(
+        the_click_gave_the_field_the_keys,
+        "the view's field holds the keys"
+    );
+    assert_eq!(
+        select(&mut native),
+        "copy me",
+        "the drag selects beside the field"
+    );
+    assert_eq!(
+        copied(&mut native),
+        "copy me",
+        "a drag made while a field held the keys"
+    );
+    native.update(|window, cx| window.blur(cx));
+    frame(&mut native);
+    assert_eq!(
+        select(&mut native),
+        "copy me",
+        "the drag selects with no keys held"
+    );
+    assert_eq!(
+        copied(&mut native),
+        "copy me",
+        "a drag made while nothing held the keys"
+    );
 }
