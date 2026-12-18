@@ -368,9 +368,11 @@ it in the app), `unreached`, `refused`, `unconverted`, `no_such_window`,
 
 ## Layout
 
-New to the code? Start with [ARCHITECTURE.md](ARCHITECTURE.md): the map of
-`src/`, the life of a view and of a request, the threads, and the glossary
-of the app's house words. The plans for accessibility and performance
+New to the code? Start with [ARCHITECTURE.md](ARCHITECTURE.md): the app's
+boundary contracts (what crosses between a view and the app, the other
+seams, the entity graph) and the rule for clocks. Inside a component the
+code is the map: each module opens with a header saying what it owns, and
+the table below says where it lives. The plans for accessibility and performance
 tracking are [docs/ax.md](docs/ax.md) and [docs/perf/](docs/perf/README.md).
 
 

@@ -31,8 +31,8 @@
 //! - [`start`]: `start(Boot) -> (Host, Inbound)`, the stores and entities
 //!   made, the inbound drain spawned.
 //!
-//! `ARCHITECTURE.md` at the repository root is the guide; its map names
-//! these modules by their old `src/` paths until its phone section lands.
+//! `ARCHITECTURE.md` at the repository root holds the boundary contracts
+//! this crate keeps with views, shells, runners and nodes.
 //!
 //! Without the `ui` feature (default on) the crate is what a host with no
 //! screen runs (`crates/pushd`): [`runtime`] without its seats' entities or

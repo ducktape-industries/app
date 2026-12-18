@@ -141,3 +141,6 @@ line breaks.
 - `timers`: Nothing in the UI is timer-based, only event-driven: no timers, sleeps, intervals,
   timeouts, debounces or throttles in a crate that depends on gpui, gpui-kit or the view SDK. A
   state changes because an event arrived, never because time passed (orthory, mobile QA 72).
+  The one exception is a clock the screen or a connection itself needs (a toast's dismiss, a
+  reconnect wait, the update check), as `ARCHITECTURE.md`, Time, states (orthory, page
+  1797461594 blocks 43 and 44).
