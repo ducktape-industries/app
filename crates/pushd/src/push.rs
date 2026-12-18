@@ -1053,11 +1053,11 @@ impl Banners for Push {
         self.desks.withdraw(self.account, tag);
         let (until, moved) = {
             let mut shown = self.shown();
+            let until = shown.standing.remove(tag);
             let in_group = shown.tags_of.remove(tag).unwrap_or_default();
             for gone in &in_group {
                 shown.standing.remove(gone);
             }
-            let until = shown.standing.remove(tag);
             (until, until.is_some() || !in_group.is_empty())
         };
         let now = now();

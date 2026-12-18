@@ -452,7 +452,7 @@ artifact pieces then show links and HTTPS opens in the system browser.
 
 CI is `.forge/workflows/gates.toml`, run once in `main`'s merge line on the
 squash commit a change lands, never on a push: format, clippy (`-D warnings`, native, the host features and
-the wasm crates) and the unit tests, `cargo test --locked --workspace --lib`,
+the wasm crates) and the unit tests of every library and binary, `cargo test --locked --workspace --lib --bins`,
 then the view-wire scenario replay on its own (`every_view_wire_scenario` with
 `-- --ignored`): it reads the kernel's slot feeds, which are one per process.
 A unit test the pods sandbox cannot run (it allows no UDP and no unix
