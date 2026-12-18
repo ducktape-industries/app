@@ -9,6 +9,7 @@
 
 use noded_client::join::{self, Request};
 
+use super::identity::{invite_spent, standing_invite};
 use super::{NetworkSeat, RpcClient, auth_page};
 
 /// How long the relay holds a request, and so how long a code is waited
@@ -27,10 +28,17 @@ pub async fn join_from_device(
     let key = seat.seated_signer().map_err(|refusal| refusal.message)?;
     let label = crate::contract::os().facts().device_label;
     let relay = auth_page();
-    let joining = join::join_from_device(client, &relay, network, code, &key, label);
+    let scheme = seat.seated_scheme().map_err(|refusal| refusal.message)?;
+    let invite = standing_invite(client, seat, scheme).await;
+    let spends = invite.is_some();
+    let joining = join::join_from_device(client, &relay, network, code, &key, label, invite);
     rt::time::timeout(JOIN_WAIT, joining)
         .await
-        .unwrap_or_else(|_| Err("This code ran out. Make a new one.".into()))
+        .unwrap_or_else(|_| Err("This code ran out. Make a new one.".into()))?;
+    if spends {
+        invite_spent(client);
+    }
+    Ok(())
 }
 
 /// The request a new device put up under `code`, on the auth page's relay.

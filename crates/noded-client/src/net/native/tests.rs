@@ -191,7 +191,7 @@ async fn a_wss_socket_speaks_its_own_tls_whatever_providers_rustls_was_built_wit
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("wss://{}/v1/heads", listener.local_addr().unwrap());
     let hung_up = tokio::spawn(async move { drop(listener.accept().await.unwrap()) });
-    let opened = kept(&url, futures::stream::pending()).await;
+    let opened = Net::new(None).kept(&url, futures::stream::pending()).await;
     hung_up.await.unwrap();
     assert!(matches!(opened, Err(Error::Transport(_))));
 }

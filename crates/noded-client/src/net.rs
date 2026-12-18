@@ -11,6 +11,16 @@ mod web;
 #[cfg(target_family = "wasm")]
 pub(crate) use web::{Answer, Net};
 
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn of(deadlines: Option<(std::time::Duration, std::time::Duration)>, base: &str) -> Net {
+    Net::new(deadlines).by(base)
+}
+
+#[cfg(target_family = "wasm")]
+pub(crate) fn of(deadlines: Option<(std::time::Duration, std::time::Duration)>, _: &str) -> Net {
+    Net::new(deadlines)
+}
+
 pub(crate) type Duplex = (
     futures::channel::mpsc::UnboundedSender<Vec<u8>>,
     rt::BoxStream<'static, crate::Result<Vec<u8>>>,

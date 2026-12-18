@@ -102,7 +102,7 @@ fn connect_screen_exposes_the_endpoint_and_names_its_error(cx: &mut TestAppConte
 
     let nodes = native.update(draw);
     assert_eq!(
-        find(&nodes, "TextInput", "Node address")["value"],
+        find(&nodes, "TextInput", "Node address or access info")["value"],
         "127.0.0.1:9000"
     );
     assert_eq!(
@@ -113,7 +113,7 @@ fn connect_screen_exposes_the_endpoint_and_names_its_error(cx: &mut TestAppConte
     native.update(|window, cx| type_into("endpoint/field", "10.0.0.5:8844", window, cx));
     let nodes = native.update(draw);
     assert_eq!(
-        find(&nodes, "TextInput", "Node address")["value"],
+        find(&nodes, "TextInput", "Node address or access info")["value"],
         "10.0.0.5:8844"
     );
 }
@@ -305,7 +305,7 @@ fn a_screen_change_that_unmounts_the_focused_control_refocuses_the_window(cx: &m
     });
     let nodes = native.update(draw);
     assert_eq!(
-        find(&nodes, "TextInput", "Node address")["keys"],
+        find(&nodes, "TextInput", "Node address or access info")["keys"],
         true,
         "sanity: tab reaches the endpoint field"
     );
@@ -335,7 +335,7 @@ fn shift_tab_leaves_a_text_field_and_tab_comes_back(cx: &mut TestAppContext) {
         native.simulate_keystrokes(keys);
         native.update(|window, cx| {
             let nodes = draw(window, cx);
-            let field = &find(&nodes, "TextInput", "Node address")["keys"];
+            let field = &find(&nodes, "TextInput", "Node address or access info")["keys"];
             (window.focused(cx), *field == true)
         })
     };
@@ -488,7 +488,7 @@ fn the_address_field_shows_where_the_session_moved_it(cx: &mut TestAppContext) {
     });
     let nodes = native.update(draw);
     assert_eq!(
-        find(&nodes, "TextInput", "Node address")["value"],
+        find(&nodes, "TextInput", "Node address or access info")["value"],
         "http://127.0.0.1:1"
     );
     native.update(|window, cx| type_into("endpoint/field", "10.0.0.6:8844", window, cx));
@@ -513,7 +513,7 @@ fn the_reaching_line_names_the_address_the_connect_was_started_with(cx: &mut Tes
     native.update(|window, cx| type_into("endpoint/field", "http://127.0.0.1:19", window, cx));
     let nodes = native.update(draw);
     assert_eq!(
-        find(&nodes, "TextInput", "Node address")["value"],
+        find(&nodes, "TextInput", "Node address or access info")["value"],
         "http://127.0.0.1:19"
     );
     find(&nodes, "Status", "Reaching http://127.0.0.1:1…");

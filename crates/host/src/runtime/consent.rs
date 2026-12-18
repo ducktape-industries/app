@@ -586,6 +586,10 @@ pub fn needed(
             | identity::Op::SetAccountMlsKey { .. }
             | identity::Op::ShareSecret { .. }
             | identity::Op::NodeAccount { .. }
+            | identity::Op::Invite { .. }
+            | identity::Op::WithdrawInvite { .. }
+            | identity::Op::CreateInvited { .. }
+            | identity::Op::AddKeyInvited { .. }
             | identity::Op::SetScript {
                 script: Some(_), ..
             } => None,

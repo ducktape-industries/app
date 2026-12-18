@@ -98,12 +98,18 @@ else
     printf '%s\n' "$cfgs" | sed 's/^/      /'
 fi
 
-# Row 3: phone shell names no desktop. Row 4: no wasmtime on iOS.
+# Row 3: phone shell names no desktop. Row 4: no wasmtime on iOS. commonware's ed25519 (aws-lc)
+# is barred on Android alone, where the NDK by itself does not build it; iOS links it for the
+# host's `reach`.
 if [ -d crates/phone ]; then
-    phone_banned=(ducktape-app ducktape-updater updater tray-icon keyring zbus cef commonware-cryptography)
+    phone_banned=(ducktape-app ducktape-updater updater tray-icon keyring zbus cef)
     for target in aarch64-apple-ios aarch64-linux-android; do
         all=$(tree ducktape-phone "$target") || { fail "cargo tree -p ducktape-phone --target $target failed"; continue; }
-        found=$(names_in "$all" "${phone_banned[@]}")
+        banned=("${phone_banned[@]}")
+        if [ "$target" = aarch64-linux-android ]; then
+            banned+=(commonware-cryptography)
+        fi
+        found=$(names_in "$all" "${banned[@]}")
         if [ -z "$found" ]; then
             pass "phone tree on $target names no desktop crate"
         else

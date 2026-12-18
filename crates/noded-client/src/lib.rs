@@ -24,6 +24,8 @@ pub mod landing;
 mod net;
 pub mod oauth;
 pub mod relay;
+#[cfg(not(target_family = "wasm"))]
+pub mod ways;
 pub mod wire;
 pub mod words;
 
@@ -209,8 +211,8 @@ impl Client {
     pub fn new(base: impl Into<String>) -> Client {
         let base = base.into().trim_end_matches('/').to_owned();
         Client {
-            http: net::Net::new(None),
-            reads: net::Net::new(Some((READ_CONNECT, READ_IDLE))),
+            http: net::of(None, &base),
+            reads: net::of(Some((READ_CONNECT, READ_IDLE)), &base),
             base,
             newest: Default::default(),
             block_time: Default::default(),
@@ -248,6 +250,24 @@ impl Client {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(status.network.clone());
         Ok(status)
+    }
+
+    pub async fn access(&self, after: Option<u64>) -> Result<String> {
+        let url = match after {
+            Some(after) => format!("{}?after={after}", self.url(route::ACCESS)),
+            None => self.url(route::ACCESS),
+        };
+        let answer = self.http.get(&url).await?;
+        let status = answer.status();
+        let body = answer.bytes().await?;
+        let text = String::from_utf8_lossy(&body).into_owned();
+        if status != 200 {
+            return Err(Error::Failed {
+                status,
+                sentence: text,
+            });
+        }
+        Ok(text)
     }
 
     pub async fn artifact(&self) -> Result<Option<wire::Artifact>> {

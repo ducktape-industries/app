@@ -252,6 +252,11 @@ fn edit_known(prefs: &mut serde_json::Value, change: impl FnOnce(&mut Vec<Recent
     let order = order_in(prefs);
     let mut recent = endpoints_of(prefs);
     change(&mut recent);
+    #[cfg(feature = "reach")]
+    {
+        let urls: Vec<String> = recent.iter().map(|node| node.url.clone()).collect();
+        super::access::keep_only(prefs, &urls);
+    }
     if let Some(marks) = prefs["network_marks"].as_object_mut() {
         let kept: std::collections::BTreeSet<_> =
             recent.iter().filter_map(|node| node.genesis).collect();

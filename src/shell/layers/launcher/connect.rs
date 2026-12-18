@@ -18,14 +18,14 @@ impl LauncherLayer {
             ducktape_host::theme::chosen(cx),
             self.prefs.read(cx).get().dark(),
         );
-        let note = [&session.endpoint_error, &session.error]
+        let note = [&session.endpoint_error, &session.unreached, &session.error]
             .into_iter()
             .find(|note| !note.is_empty())
             .cloned();
         let input = self.fields.endpoint.input(
             "endpoint",
             TextField {
-                label: "Node address".into(),
+                label: "Node address or access info".into(),
                 private: false,
                 error: note.clone(),
                 size: 15.,
@@ -60,7 +60,7 @@ impl LauncherLayer {
         };
         let form = field(
             "endpoint-label",
-            "Node address",
+            "Node address or access info",
             field_box(input, focused, border, 44., &ink)
                 .font_family(theme::FAMILY_MONO)
                 .into_any_element(),

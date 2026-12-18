@@ -462,6 +462,24 @@ pub(super) fn answer(
             }
             spawn_asked(view, id, payload, invite, "host_call.invite.create")
         }
+        // a device invite carries the node's access info: a role's own view's, as `create`
+        (Capability::Invite, "device") => {
+            if !super::consent::bound(view.program, view.connection.on.roster().roles().as_ref()) {
+                view.refuse(
+                    id,
+                    refusal::UNDECLARED_CAPABILITY,
+                    "`invite.device` is a role's own view's: this view's program is bound to no role",
+                );
+                return true;
+            }
+            spawn_asked(
+                view,
+                id,
+                payload,
+                node::device_invite,
+                "host_call.invite.device",
+            )
+        }
         // a write: to any program, after the person's native yes where
         // the op removes or suspends a key or an agent, or is a view no
         // vote reviewed writing to a role (`consent::needed`)

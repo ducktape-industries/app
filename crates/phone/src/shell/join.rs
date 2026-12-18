@@ -364,7 +364,7 @@ impl Join {
         let unlocking = matches!(self.shared.screen.read(cx).get(), Screen::Unlock { .. });
         let problem = match switching {
             true => self.refused.clone(),
-            false => [&session.endpoint_error, &session.error]
+            false => [&session.endpoint_error, &session.unreached, &session.error]
                 .into_iter()
                 .chain(unlocking.then_some(&account.error))
                 .find(|said| !said.is_empty())
@@ -411,7 +411,7 @@ impl Join {
                     &self.node,
                     url_keyboard(),
                     "join/node",
-                    "Node address",
+                    "Node address or access info",
                     true,
                     focused,
                     problem.is_some(),

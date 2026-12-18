@@ -7,13 +7,16 @@
 //! node, kept on disk by their ids ([`blobs`]); asking an agent from
 //! Spotlight, among those harness says the account may ask ([`quickchat`]); finding typed text in message and page
 //! bodies for Spotlight ([`search`]); a view's
-//! wasm out of its program's blob ([`views`]); prefs.json ([`prefs`]) and
-//! the recent-nodes list ([`endpoints`]); where the host keeps its files
+//! wasm out of its program's blob ([`views`]); prefs.json ([`prefs`]),
+//! the recent-nodes list ([`endpoints`]); the access info each node gave this device
+//! (`access`) and the reach from anywhere it feeds (`reach`), both feature `reach`; where the host keeps its files
 //! ([`dirs`], the shell's word). What only the desktop runs (this device's
 //! key in the OS store, the key directory, a passkey's touch through the auth
 //! page and its loopback listener, invite minting with the node this machine
 //! runs) stays in the desktop shell's `backend/`.
 
+#[cfg(feature = "reach")]
+mod access;
 pub mod app_log;
 pub mod blobs;
 mod endpoints;
@@ -25,6 +28,8 @@ pub mod live;
 pub mod passkey;
 mod prefs;
 pub mod quickchat;
+#[cfg(feature = "reach")]
+pub mod reach;
 #[cfg(feature = "recovery")]
 pub mod recovery;
 pub mod search;
@@ -36,6 +41,16 @@ pub mod views;
 /// Where the host keeps its files: the shell's word (`contract::Dirs`).
 pub fn dirs() -> &'static crate::contract::Dirs {
     crate::contract::os().dirs()
+}
+#[cfg(feature = "reach")]
+pub use access::{
+    HeldAccess, device_invite, held_access, note_access, note_proof, open_access, spend_invite,
+};
+
+/// A device holds no access info to hand out without `reach`.
+#[cfg(not(feature = "reach"))]
+pub fn device_invite(_: &str) -> Option<(Vec<u8>, String)> {
+    None
 }
 pub use endpoints::{
     NetworkPlace, RecentEndpoint, add_endpoints, endpoints_in, forget_endpoint, move_network,

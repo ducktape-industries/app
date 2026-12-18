@@ -1,11 +1,14 @@
 //! The node's transport in a process: reqwest, with no redirect followed (a redirect would carry a
 //! signed frame on to another host, so it is the answer), and tokio-tungstenite for the node's
-//! sockets, on the TLS `rt::tls` decides and a TCP connection the OS keeps alive.
+//! sockets, over the node's address or the way the shell holds for its base (`crate::ways`), which
+//! already proves the node, so what crosses it is plain HTTP.
 
+use crate::ways::{Held, Route};
 use crate::{Error, Result, refusal};
 use bytes::Bytes;
 use futures::channel::mpsc;
 use futures::{Stream, StreamExt as _};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio_tungstenite::Connector;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
@@ -14,37 +17,71 @@ use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 
 #[derive(Clone)]
-pub(crate) struct Net(reqwest::Client);
+pub(crate) struct Net {
+    address: reqwest::Client,
+    routed: Arc<Routed>,
+}
+
+struct Routed {
+    deadlines: Option<(Duration, Duration)>,
+    base: Option<String>,
+    way: Mutex<Option<Way>>,
+}
+
+#[derive(Clone)]
+struct Way {
+    held: Held,
+    client: reqwest::Client,
+}
 
 impl Net {
     pub(crate) fn new(deadlines: Option<(Duration, Duration)>) -> Self {
-        let builder = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none());
-        let builder = match deadlines {
-            Some((connect, idle)) => builder.connect_timeout(connect).read_timeout(idle),
-            None => builder,
-        };
-        Self(builder.build().expect("the HTTP client"))
+        Self {
+            address: client(reqwest::Client::builder(), deadlines),
+            routed: Arc::new(Routed {
+                deadlines,
+                base: None,
+                way: Mutex::default(),
+            }),
+        }
+    }
+
+    pub(crate) fn by(self, base: &str) -> Self {
+        Self {
+            routed: Arc::new(Routed {
+                deadlines: self.routed.deadlines,
+                base: Some(base.trim_end_matches('/').to_owned()),
+                way: Mutex::default(),
+            }),
+            ..self
+        }
     }
 
     pub(crate) async fn get(&self, url: &str) -> Result<Answer> {
-        Ok(Answer(self.0.get(url).send().await?))
+        self.sent(url, |client, url| client.get(url)).await
     }
 
     pub(crate) async fn get_with(&self, url: &str, headers: &[(String, String)]) -> Result<Answer> {
-        let mut request = self.0.get(url);
-        for (name, value) in headers {
-            request = request.header(name.as_str(), value.as_str());
-        }
-        Ok(Answer(request.send().await?))
+        self.sent(url, |client, url| {
+            let mut request = client.get(url);
+            for (name, value) in headers {
+                request = request.header(name.as_str(), value.as_str());
+            }
+            request
+        })
+        .await
     }
 
     pub(crate) async fn post(&self, url: &str, body: Vec<u8>) -> Result<Answer> {
-        Ok(Answer(self.0.post(url).body(body).send().await?))
+        self.sent(url, |client, url| client.post(url).body(body))
+            .await
     }
 
     pub(crate) async fn post_text(&self, url: &str, kind: &str, text: String) -> Result<Answer> {
-        let request = self.0.post(url).header("content-type", kind);
-        Ok(Answer(request.body(text).send().await?))
+        self.sent(url, |client, url| {
+            client.post(url).header("content-type", kind).body(text)
+        })
+        .await
     }
 
     pub(crate) async fn post_stream(
@@ -52,22 +89,187 @@ impl Net {
         url: &str,
         body: impl Stream<Item = std::io::Result<Vec<u8>>> + Send + 'static,
     ) -> Result<Answer> {
-        let request = self.0.post(url).body(reqwest::Body::wrap_stream(body));
-        Ok(Answer(request.send().await?))
+        self.sent(url, |client, url| {
+            client.post(url).body(reqwest::Body::wrap_stream(body))
+        })
+        .await
     }
 
     pub(crate) async fn socket_kept(
         &self,
         url: &str,
     ) -> Result<rt::BoxStream<'static, Result<Vec<u8>>>> {
-        kept(url, futures::stream::pending::<Message>()).await
+        self.kept(url, futures::stream::pending::<Message>()).await
     }
 
     pub(crate) async fn duplex(&self, url: &str) -> Result<super::Duplex> {
         let (sender, sending) = mpsc::unbounded::<Vec<u8>>();
-        let socket = kept(url, sending.map(Message::Binary)).await?;
+        let socket = self.kept(url, sending.map(Message::Binary)).await?;
         Ok((sender, socket))
     }
+
+    async fn sent(
+        &self,
+        url: &str,
+        request: impl FnOnce(&reqwest::Client, &str) -> reqwest::RequestBuilder,
+    ) -> Result<Answer> {
+        let way = self.over(url).await;
+        let sent = match &way {
+            Some(way) => request(&way.client, &plain_scheme(url)),
+            None => request(&self.address, url),
+        };
+        match sent.send().await {
+            Ok(answer) => Ok(Answer(answer)),
+            Err(error) => {
+                let route_unsettled = error.is_connect() || way.is_some();
+                if route_unsettled {
+                    self.lost(url);
+                }
+                Err(error.into())
+            }
+        }
+    }
+
+    async fn kept(
+        &self,
+        url: &str,
+        outgoing: impl Stream<Item = Message> + Send + 'static,
+    ) -> Result<rt::BoxStream<'static, Result<Vec<u8>>>> {
+        let config = Some(unbounded());
+        let opened = match self.over(url).await {
+            Some(way) => {
+                let request = plain_scheme(url)
+                    .into_client_request()
+                    .map_err(not_opened)?;
+                let stream = tokio::net::UnixStream::connect(&way.held.socket)
+                    .await
+                    .map_err(|error| not_opened(WsError::Io(error)));
+                match stream {
+                    Ok(stream) => {
+                        tokio_tungstenite::client_async_with_config(request, stream, config)
+                            .await
+                            .map(|(socket, _)| socket.split())
+                            .map(|(sink, read)| (Box::pin(sink) as Sink, read.boxed()))
+                            .map_err(not_opened)
+                    }
+                    Err(error) => Err(error),
+                }
+            }
+            None => {
+                let request = url.into_client_request().map_err(not_opened)?;
+                match reached(request.uri()).await {
+                    Ok(stream) => {
+                        let tls = Some(Connector::Rustls(rt::tls::client()));
+                        tokio_tungstenite::client_async_tls_with_config(
+                            request, stream, config, tls,
+                        )
+                        .await
+                        .map(|(socket, _)| socket.split())
+                        .map(|(sink, read)| (Box::pin(sink) as Sink, read.boxed()))
+                        .map_err(not_opened)
+                    }
+                    Err(error) => Err(error),
+                }
+            }
+        };
+        let (sink, read) = opened.inspect_err(|_| self.lost(url))?;
+        Ok(kept(sink, read, outgoing))
+    }
+
+    async fn over(&self, url: &str) -> Option<Way> {
+        let base = self
+            .routed
+            .base
+            .as_deref()
+            .filter(|base| under(base, url))?;
+        let way = self.way_of(base)?;
+        match way.held.route() {
+            Route::Way => Some(way),
+            Route::Address => None,
+            Route::Undecided => match raced(&self.address, base, &way).await {
+                Route::Way => Some(way),
+                Route::Address | Route::Undecided => None,
+            },
+        }
+    }
+
+    fn way_of(&self, base: &str) -> Option<Way> {
+        let held = crate::ways::of(base)?;
+        let mut kept = self
+            .routed
+            .way
+            .lock()
+            .expect("a way lock is never poisoned");
+        if let Some(way) = kept.as_ref().filter(|way| way.held.same(&held)) {
+            return Some(way.clone());
+        }
+        let builder = reqwest::Client::builder().unix_socket(held.socket.clone());
+        let way = Way {
+            client: client(builder, self.routed.deadlines),
+            held,
+        };
+        *kept = Some(way.clone());
+        Some(way)
+    }
+
+    fn lost(&self, url: &str) {
+        let base = self.routed.base.as_deref().filter(|base| under(base, url));
+        if let Some(held) = base.and_then(crate::ways::of) {
+            held.took(Route::Undecided);
+        }
+    }
+}
+
+fn client(
+    builder: reqwest::ClientBuilder,
+    deadlines: Option<(Duration, Duration)>,
+) -> reqwest::Client {
+    let builder = builder.redirect(reqwest::redirect::Policy::none());
+    let builder = match deadlines {
+        Some((connect, idle)) => builder.connect_timeout(connect).read_timeout(idle),
+        None => builder,
+    };
+    builder.build().expect("the HTTP client")
+}
+
+fn under(base: &str, url: &str) -> bool {
+    let unschemed = |text: &str| {
+        text.split_once("://")
+            .map_or(text, |(_, rest)| rest)
+            .to_owned()
+    };
+    let (base, url) = (unschemed(base), unschemed(url));
+    url.strip_prefix(base.as_str())
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
+fn plain_scheme(url: &str) -> String {
+    match url.split_once("://") {
+        Some(("https", rest)) => format!("http://{rest}"),
+        Some(("wss", rest)) => format!("ws://{rest}"),
+        _ => url.to_owned(),
+    }
+}
+
+async fn raced(address: &reqwest::Client, base: &str, way: &Way) -> Route {
+    let status = format!("{base}{}", crate::wire::route::STATUS);
+    let answered = |sent: std::result::Result<reqwest::Response, reqwest::Error>| sent.is_ok();
+    let by_address = Box::pin(async { answered(address.get(&status).send().await) });
+    let by_way = Box::pin(async { answered(way.client.get(plain_scheme(&status)).send().await) });
+    let first = match futures::future::select(by_address, by_way).await {
+        futures::future::Either::Left((true, _)) => Route::Address,
+        futures::future::Either::Right((true, _)) => Route::Way,
+        futures::future::Either::Left((false, way)) => match way.await {
+            true => Route::Way,
+            false => Route::Undecided,
+        },
+        futures::future::Either::Right((false, address)) => match address.await {
+            true => Route::Address,
+            false => Route::Undecided,
+        },
+    };
+    way.held.took(first);
+    first
 }
 
 const TCP_KEEPALIVE_IDLE_AND_INTERVAL: Duration = Duration::from_secs(45);
@@ -95,18 +297,14 @@ async fn reached(uri: &Uri) -> Result<tokio::net::TcpStream> {
     Ok(stream)
 }
 
-async fn kept(
-    url: &str,
+type Sink = std::pin::Pin<Box<dyn futures::Sink<Message, Error = WsError> + Send>>;
+type Read = futures::stream::BoxStream<'static, std::result::Result<Message, WsError>>;
+
+fn kept(
+    sink: Sink,
+    read: Read,
     outgoing: impl Stream<Item = Message> + Send + 'static,
-) -> Result<rt::BoxStream<'static, Result<Vec<u8>>>> {
-    let request = url.into_client_request().map_err(not_opened)?;
-    let stream = reached(request.uri()).await?;
-    let config = Some(unbounded());
-    let tls = Some(Connector::Rustls(rt::tls::client()));
-    let (socket, _) = tokio_tungstenite::client_async_tls_with_config(request, stream, config, tls)
-        .await
-        .map_err(not_opened)?;
-    let (sink, read) = socket.split();
+) -> rt::BoxStream<'static, Result<Vec<u8>>> {
     let sent = outgoing
         .chain(futures::stream::pending())
         .map(Ok)
@@ -120,7 +318,7 @@ async fn kept(
         .chain(futures::stream::once(futures::future::ready(None)));
     let socket =
         futures::stream::select(heard, failed).scan((), |_, item| futures::future::ready(item));
-    Ok(Box::pin(socket))
+    Box::pin(socket)
 }
 
 fn binaries(

@@ -61,6 +61,9 @@ pub mod route {
     pub const CATALOG_PUT: &str = "/v1/catalog/put";
     pub const CONSENT: &str = "/v1/consent";
     pub const LANE_CALL: &str = "/v1/lane/call";
+    /// The node's signed access info as `ducktape-access:` text; `?after=<sequence>` answers once
+    /// the node holds a newer coordinator list than that.
+    pub const ACCESS: &str = "/v1/access";
 }
 
 /// The kernel's table of recent blocks (`host::RECENT`): every block

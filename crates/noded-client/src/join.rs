@@ -15,7 +15,7 @@ use identity::{CONSENT_NAMESPACE, Consent, Op};
 use sha2::{Digest as _, Sha256};
 
 use crate::hex::{hex_decode, hex_encode};
-use crate::identity::{admission, submit_signed};
+use crate::identity::{Invited, admission, invited, submit_signed};
 use crate::relay::{POLL, post, slot, take};
 use crate::{Client, Signer};
 
@@ -69,7 +69,8 @@ pub struct Request {
 
 /// Puts `signer`'s key up under `code` on the relay at `relay` (the auth
 /// host's origin), then waits for a device on the account to consent, and
-/// joins with that consent under `label` (how Account lists the key).
+/// joins with that consent under `label` (how Account lists the key), using up `invite` when the
+/// device came to the node by one.
 pub async fn join_from_device(
     client: &Client,
     relay: &str,
@@ -77,6 +78,7 @@ pub async fn join_from_device(
     code: &str,
     signer: &dyn Signer,
     label: &str,
+    invite: Option<Invited>,
 ) -> Result<(), String> {
     let code = normalized(code).ok_or("That code is malformed.")?;
     let device = signer.public_key();
@@ -95,6 +97,7 @@ pub async fn join_from_device(
         label: Some(label.into()),
         consent,
     };
+    let add = invited(add, invite);
     submit_signed(client, network, &add, signer).await.map(drop)
 }
 

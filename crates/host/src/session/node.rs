@@ -9,6 +9,8 @@ use futures::future::LocalBoxFuture;
 use futures::stream::LocalBoxStream;
 use futures::{FutureExt as _, StreamExt as _};
 use gpui_kit::{Context, Entity, EventEmitter, Task};
+#[cfg(feature = "reach")]
+use node_seal::reach::Pass;
 use std::rc::Rc;
 
 /// The session's compared value.
@@ -43,6 +45,9 @@ pub struct SessionState {
     /// cleared by the next keystroke or try. shell/windows.rs also parks a
     /// pop-out that would not open here, so it is only seen on that screen.
     pub error: String,
+    /// Why this device has not reached the node it reaches for from anywhere: each coordinator's
+    /// failed step (`backend::reach::unreached`); empty while that is under way or done.
+    pub unreached: String,
 }
 
 /// How the node in hand answers, as the shell says it.
@@ -134,11 +139,17 @@ pub type StatusSource =
 pub type HeadsSource =
     Rc<dyn Fn() -> LocalBoxStream<'static, Result<noded_client::wire::Head, noded_client::Error>>>;
 
-/// How a session reaches a node: the status asks and the heads of each origin.
+/// Where a node's access info comes from: its `/v1/access`, or a test's answer. Asked with the
+/// sequence last heard, it answers once the node holds a newer one.
+pub type AccessSource =
+    Rc<dyn Fn(Option<u64>) -> LocalBoxFuture<'static, Result<String, noded_client::Error>>>;
+
+/// How a session reaches a node: the status asks, the heads and the access info of each origin.
 #[derive(Clone)]
 pub struct Reach {
     pub status: Rc<dyn Fn(&str) -> StatusSource>,
     pub heads: Rc<dyn Fn(&str) -> HeadsSource>,
+    pub access: Rc<dyn Fn(&str) -> AccessSource>,
 }
 
 /// What every Net hands its Session from `Common`: the nodes this device knows and how it reaches
@@ -156,6 +167,7 @@ impl Reach {
         Self {
             status: Rc::new(Session::status_source),
             heads: Rc::new(Session::heads_source),
+            access: Rc::new(Session::access_source),
         }
     }
 }
@@ -173,6 +185,11 @@ pub struct Session {
     keys: backend::KeySeats,
     connect: Option<Task<()>>,
     follow: Option<Task<()>>,
+    access: Option<Task<()>>,
+    #[cfg(feature = "reach")]
+    vouching: Option<(String, Task<()>)>,
+    #[cfg(feature = "reach")]
+    reach_heard: Option<Task<()>>,
     asking: Option<Task<()>>,
     watched: bool,
     heard: Vec<Task<()>>,
@@ -216,6 +233,11 @@ impl Session {
             keys,
             connect: None,
             follow: None,
+            access: None,
+            #[cfg(feature = "reach")]
+            vouching: None,
+            #[cfg(feature = "reach")]
+            reach_heard: None,
             asking: None,
             watched: false,
             heard: Vec::new(),
@@ -360,6 +382,14 @@ impl Session {
         Rc::new(move || {
             let client = client.clone();
             async move { client.status().await }.boxed_local()
+        })
+    }
+
+    fn access_source(origin: &str) -> AccessSource {
+        let client = backend::rpc_client(origin);
+        Rc::new(move |after| {
+            let client = client.clone();
+            async move { client.access(after).await }.boxed_local()
         })
     }
 
@@ -541,18 +571,42 @@ impl Session {
         }
     }
 
+    /// The node the typed text names: an address, or access info a person brought, which this
+    /// device keeps and reaches the node by from anywhere.
     pub fn typed_origin(&mut self, cx: &mut Context<Self>) -> Option<String> {
-        let origin = noded_client::endpoint::endpoint_origin(&self.state.endpoint);
-        if origin.is_none() {
-            self.edit(
-                |state| {
-                    state.error.clear();
-                    state.endpoint_error = noded_client::endpoint::ENDPOINT_REFUSAL.into();
-                },
-                cx,
-            );
+        let typed = noded_client::endpoint::endpoint_origin(&self.state.endpoint)
+            .ok_or_else(|| noded_client::endpoint::ENDPOINT_REFUSAL.to_owned())
+            .or_else(|refusal| self.opened_access(refusal, cx));
+        match typed {
+            Ok(origin) => Some(origin),
+            Err(refusal) => {
+                self.edit(
+                    |state| {
+                        state.error.clear();
+                        state.endpoint_error = refusal;
+                    },
+                    cx,
+                );
+                None
+            }
         }
-        origin
+    }
+
+    #[cfg(feature = "reach")]
+    fn opened_access(&mut self, refusal: String, cx: &mut Context<Self>) -> Result<String, String> {
+        let pass = match Pass::read(&self.state.endpoint) {
+            Ok(pass) => pass,
+            Err(node_seal::reach::Unread::Prefix) => return Err(refusal),
+            Err(unread) => return Err(format!("This access info does not open: {unread}.")),
+        };
+        let origin = backend::open_access(pass);
+        self.known.update(cx, |known, cx| known.reread(cx));
+        Ok(origin)
+    }
+
+    #[cfg(not(feature = "reach"))]
+    fn opened_access(&mut self, refusal: String, _: &mut Context<Self>) -> Result<String, String> {
+        Err(refusal)
     }
 
     /// Reaches the node at `origin`: its first status answers, and the
@@ -652,10 +706,37 @@ impl Session {
                 state.error.clear();
                 state.connecting = true;
                 state.reaching = origin.to_owned();
+                state.unreached.clear();
             },
             cx,
         );
+        self.hear_reach(origin, cx);
     }
+
+    #[cfg(feature = "reach")]
+    fn hear_reach(&mut self, origin: &str, cx: &mut Context<Self>) {
+        let Some(mut reaching) = backend::reach::reaching(origin) else {
+            self.reach_heard = None;
+            return;
+        };
+        self.reach_heard = Some(cx.spawn(async move |this, cx| {
+            loop {
+                let words = backend::reach::unreached(&reaching.borrow_and_update());
+                let told = this.update(cx, |this, cx| {
+                    this.edit(|state| state.unreached = words, cx);
+                });
+                if told.is_err() {
+                    return;
+                }
+                if reaching.changed().await.is_err() {
+                    return;
+                }
+            }
+        }));
+    }
+
+    #[cfg(not(feature = "reach"))]
+    fn hear_reach(&mut self, _: &str, _: &mut Context<Self>) {}
 
     fn presume(&mut self, origin: &str, saved: backend::RecentEndpoint, cx: &mut Context<Self>) {
         let Some(genesis) = saved.genesis else {
@@ -968,6 +1049,80 @@ impl Session {
             })
             .await
         }));
+        self.follow_access(cx);
+    }
+
+    #[cfg(not(feature = "reach"))]
+    fn follow_access(&mut self, _: &mut Context<Self>) {}
+
+    #[cfg(feature = "reach")]
+    fn follow_access(&mut self, cx: &mut Context<Self>) {
+        let access = (self.reach.access)(&self.state.connected_rpc);
+        self.access = Some(cx.spawn(async move |this, cx| {
+            let mut after = None;
+            loop {
+                let heard = on_runtime(access(after)).await;
+                let pass = heard.ok().and_then(|text| Pass::read(&text).ok());
+                let Some(pass) = pass else {
+                    let _ = this.update(cx, |this, _| this.access = None);
+                    return;
+                };
+                after = Some(pass.signed.access.sequence);
+                let told = this.update(cx, |this, cx| this.access_heard(pass, cx));
+                if told.is_err() {
+                    return;
+                }
+            }
+        }));
+    }
+
+    #[cfg(feature = "reach")]
+    fn access_heard(&mut self, pass: Pass, cx: &mut Context<Self>) {
+        let url = self.state.connected_rpc.clone();
+        let node = pass.signed.access.node;
+        if backend::note_access(&url, pass) {
+            self.known.update(cx, |known, cx| known.reread(cx));
+        }
+        let vouched =
+            (backend::held_access().iter()).any(|held| held.url == url && held.proof.is_some());
+        let under_way = (self.vouching.as_ref()).is_some_and(|(at, _)| *at == url);
+        let vouches = !vouched && !under_way;
+        if vouches {
+            self.vouch(url, node, cx);
+        }
+    }
+
+    #[cfg(feature = "reach")]
+    fn vouch(&mut self, url: String, node: [u8; 32], cx: &mut Context<Self>) {
+        let seat = self.keys.of(&self.state.chain, &self.state.network);
+        let moves = self.keys.seat_moves();
+        let at = url.clone();
+        let task = cx.spawn(async move |this, cx| {
+            let mut noted = false;
+            loop {
+                if let Ok(signer) = seat.seated_signer() {
+                    let vouched = async move { backend::reach::vouched(&signer, &node).await };
+                    if let Some(proof) = on_runtime(vouched).await {
+                        backend::note_proof(&url, proof);
+                        noted = true;
+                    }
+                    break;
+                }
+                if moves.recv().await.is_err() {
+                    break;
+                }
+            }
+            let _ = this.update(cx, |this, cx| {
+                let ours = (this.vouching.as_ref()).is_some_and(|(at, _)| *at == url);
+                if ours {
+                    this.vouching = None;
+                }
+                if noted {
+                    this.known.update(cx, |known, cx| known.reread(cx));
+                }
+            });
+        });
+        self.vouching = Some((at, task));
     }
 
     fn head_heard(&mut self, head: noded_client::wire::Head, cx: &mut Context<Self>) {
@@ -1006,6 +1161,10 @@ impl Session {
         let asks = was_lost || self.confirming || self.watched;
         if asks {
             self.ask_status(cx);
+        }
+        let follows_access_again = was_lost && self.access.is_none();
+        if follows_access_again {
+            self.follow_access(cx);
         }
     }
 
@@ -1129,6 +1288,12 @@ impl Session {
         let _timed = timed();
         self.connect = None;
         self.follow = None;
+        self.access = None;
+        #[cfg(feature = "reach")]
+        {
+            self.vouching = None;
+            self.reach_heard = None;
+        }
         self.asking = None;
         self.source = None;
         self.confirming = false;

@@ -1243,6 +1243,30 @@ pub(in crate::runtime) fn spawn_reads(
     spawn_method(view, id, &[], read, stage, None, None);
 }
 
+/// `call` as this device signs it: identity's `Create` or `AddKey` in its invited form while the
+/// device holds a standing invite to the node (`backend::identity::invited_op`), and whether it
+/// uses that invite up.
+async fn invited(node: &Node, call: methods::Call) -> (methods::Call, bool) {
+    let op = abi::decode::<identity::Op>(&call.body).ok();
+    let binds = matches!(
+        op,
+        Some(identity::Op::Create { .. } | identity::Op::AddKey { .. })
+    );
+    let (Some(op), true, Ok(seat)) = (op, binds, node.seat()) else {
+        return (call, false);
+    };
+    let to_identity = node.client.bound(abi::role::IDENTITY).await.ok();
+    if to_identity.as_deref() != Some(call.target.as_str()) {
+        return (call, false);
+    }
+    let (op, spends) = crate::backend::identity::invited_op(&node.client, &seat, op).await;
+    let call = methods::Call {
+        target: call.target,
+        body: abi::encode(&op),
+    };
+    (call, spends)
+}
+
 fn submit(
     program: &'static str,
 ) -> impl FnOnce(Node, Vec<u8>, Claim) -> Answered + rt::MaybeSend + 'static {
@@ -1253,11 +1277,22 @@ fn submit(
             if let Some(guest) = guest {
                 return guest_submitted(&node, &guest, call).await;
             }
+            let (call, spends) = invited(&node, call).await;
+            let client = node.client.clone();
             let asks = node.on.get().map(|network| network.outbox.asks());
-            match asks {
+            let held = match asks {
                 Some(asks) => outbox::hold(asks, node, program, call).await,
                 None => Err(outbox::unowned()),
+            };
+            let applied = matches!(
+                held.as_deref().map(methods::decode::<methods::Submitted>),
+                Ok(Ok(methods::Submitted::Applied { .. }))
+            );
+            let spent = spends && applied;
+            if spent {
+                crate::backend::identity::invite_spent(&client);
             }
+            held
         })
     }
 }
@@ -2262,6 +2297,18 @@ pub(super) fn network(node: Node, ask: Vec<u8>) -> Answered {
             height: network.height,
             members,
         }))
+    })
+}
+
+pub(super) fn device_invite(node: Node, _: Vec<u8>) -> Answered {
+    Box::pin(async move {
+        let Some((key, text)) = crate::backend::device_invite(node.client.endpoint()) else {
+            return Err(wire::Error::new(
+                refusal::INVITE_UNSUPPORTED,
+                "This device holds no access info for this node to put in an invite.",
+            ));
+        };
+        Ok(methods::encode(&methods::DeviceInvite { key, text }))
     })
 }
 

@@ -79,6 +79,10 @@ passkey = ["dep:keyscheme"]
 # a recovery key made, or typed to join an account (`backend/recovery.rs`, keystore's BIP39 words and
 # the ML-DSA-65 key they hold, or the ed25519 key they held before): the desktop and the web shell.
 # Off by default for the same reason
+# this device reaching its nodes from anywhere (`backend/access.rs`, `backend/reach.rs`,
+# `crates/reach`): the nodes' signed access info and a halo on the device's own key, both of which
+# link commonware's ed25519; the desktop and iOS turn it on
+reach = ["dep:ducktape-reach", "node-seal/reach"]
 recovery = ["dep:keystore", "dep:commonware-cryptography", "dep:commonware-codec", "noded-client/commonware", "dep:mldsa", "noded-client/mldsa"]
 # the test helpers the desktop shell's tests reach (`*_for_test`,
 # `test_style`, ...): on for every test build, never for a shipped one;
@@ -172,6 +176,7 @@ tempfile.workspace = true
 # the node's client, shared with the phone; a signer is whatever the shell
 # seats (`noded_client::Signer`), so no key crate is named here
 noded-client = { path = "../noded-client" }
+ducktape-reach = { path = "../reach", optional = true }
 ducktape-founding = { path = "../founding" }
 ducktape-teardown = { path = "../teardown" }
 # a session's state track, each object checked against its leader node's key (`runtime/kernel/session.rs`):

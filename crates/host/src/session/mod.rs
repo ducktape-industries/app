@@ -45,7 +45,8 @@ pub use networks::{
     networks_of, node_of_chain,
 };
 pub use node::{
-    HeadsSource, Identified, Link, Nodes, Reach, Session, SessionEvent, SessionState, StatusSource,
+    AccessSource, HeadsSource, Identified, Link, Nodes, Reach, Session, SessionEvent, SessionState,
+    StatusSource,
 };
 pub use notifications::{Notifications, permission};
 pub use prefs::{
@@ -343,9 +344,13 @@ pub mod tests {
         let status = |_: &str| -> StatusSource {
             std::rc::Rc::new(|| futures::future::pending().boxed_local())
         };
+        let access = |_: &str| -> AccessSource {
+            std::rc::Rc::new(|_| futures::future::pending().boxed_local())
+        };
         Reach {
             status: std::rc::Rc::new(status),
             heads: std::rc::Rc::new(|_: &str| quiet()),
+            access: std::rc::Rc::new(access),
         }
     }
 

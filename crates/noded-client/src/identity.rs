@@ -206,6 +206,42 @@ pub async fn submit_signed(
     submit(client, frame.encode()).await
 }
 
+/// An invite a device came to the node by: its 32-byte public key, and its secret's signature over
+/// this use of it (identity's `InviteUse`, under `INVITE_NAMESPACE`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Invited {
+    pub key: Vec<u8>,
+    pub proof: Vec<u8>,
+}
+
+/// `op` as a device that came to the node by `invite` signs it: a `Create` or `AddKey` in its
+/// invited form, which uses the invite up; any other op as it is.
+pub fn invited(op: Op, invite: Option<Invited>) -> Op {
+    let Some(Invited { key: invite, proof }) = invite else {
+        return op;
+    };
+    match op {
+        Op::Create { name, scheme } => Op::CreateInvited {
+            name,
+            scheme,
+            invite,
+            proof,
+        },
+        Op::AddKey {
+            scheme,
+            label,
+            consent,
+        } => Op::AddKeyInvited {
+            scheme,
+            label,
+            consent,
+            invite,
+            proof,
+        },
+        op => op,
+    }
+}
+
 pub async fn submit(client: &Client, frame: Vec<u8>) -> Result<Vec<u8>, String> {
     let receipt = client
         .preconfirm(frame)

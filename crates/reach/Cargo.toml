@@ -1,0 +1,27 @@
+# ducktape-reach — how this device reaches a node from anywhere: per node, a halo on this device's
+# own halo key linked through the node's coordinators, and a Unix socket whose every connection
+# crosses to the node on the `ducktape/halo` lane, held as the way to the node's base
+# (noded-client `ways`). Unix only, and never on Android: commonware's ed25519 links aws-lc-rs,
+# which the NDK alone does not build. The host links it with its `reach` feature.
+
+[package]
+name = "ducktape-reach"
+edition.workspace = true
+version.workspace = true
+publish = false
+
+[dependencies]
+halo.workspace = true
+halo-lane.workspace = true
+node-seal = { workspace = true, features = ["reach"] }
+noded-client = { path = "../noded-client" }
+commonware-cryptography.workspace = true
+commonware-codec.workspace = true
+commonware-runtime.workspace = true
+tokio = { version = "1", features = ["io-util", "net", "rt", "sync"] }
+rand.workspace = true
+tracing.workspace = true
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt"] }

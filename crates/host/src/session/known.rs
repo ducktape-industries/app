@@ -1,6 +1,6 @@
 //! The networks this device knows, one owner for the app: every node reached, most recent first,
 //! and the order the networks stand in on the rail, as prefs.json keeps them. Every write of them
-//! goes through `Known`, and every list of networks reads it.
+//! goes through `Known`, and every list of networks reads it; each read reaches the nodes held.
 
 use crate::backend;
 use crate::runtime::{Network, pictures::NetworkMark};
@@ -42,6 +42,7 @@ pub struct Known {
 
 impl Known {
     pub fn load() -> Self {
+        tend_reach();
         Self {
             state: KnownState::load(),
         }
@@ -101,6 +102,7 @@ impl Known {
     }
 
     pub fn reread(&mut self, cx: &mut Context<Self>) {
+        tend_reach();
         let mut next = KnownState::load();
         for (genesis, mark) in &mut next.marks {
             if let Some(last) = self
@@ -123,4 +125,9 @@ impl Known {
         self.state = state;
         cx.notify();
     }
+}
+
+fn tend_reach() {
+    #[cfg(feature = "reach")]
+    backend::reach::tend(&backend::held_access());
 }
