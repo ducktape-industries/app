@@ -168,15 +168,24 @@ fn start() -> Result<(), String> {
             bad.node_url
         ));
     }
-    match (only, &config.networks[..]) {
-        (_, []) => Err("the config lists no [[networks]]".into()),
-        (Some(name), networks) => {
-            let network = networks
-                .iter()
+    if config.networks.is_empty() {
+        return Err("the config lists no [[networks]]".into());
+    }
+    let only = match only {
+        Some(name) => Some(
+            (config.networks.iter())
                 .find(|network| network.name == name)
-                .ok_or_else(|| format!("the config lists no network {name}"))?;
-            run(network, &config, &data, None)
-        }
+                .ok_or_else(|| format!("the config lists no network {name}"))?,
+        ),
+        None => None,
+    };
+    let home = match (only, &config.networks[..]) {
+        (Some(network), _) | (None, [network]) => data.join(&network.name),
+        (None, _) => data.clone(),
+    };
+    contract::install(Arc::new(Headless::new(&home)?));
+    match (only, &config.networks[..]) {
+        (Some(network), _) => run(network, &config, &data, None),
         (None, [network]) => {
             let door = open_door(&config, &data)?;
             run(network, &config, &data, door)
@@ -298,7 +307,6 @@ fn run(
     let (apns, fcm, web) = credentials(config)?;
     let http: Arc<dyn push::Http> = Arc::new(push::Client::new()?);
     let home = data.join(&network.name);
-    contract::install(Arc::new(Headless::new(&home)?));
     contract::install_runner(Arc::new(ducktape_host::runner::WasmtimeRunner::new(
         contract::RunnerConfig {
             signals_based_traps: true,
