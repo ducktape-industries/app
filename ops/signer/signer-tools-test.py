@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-# Tests for the signer's tools (developer-id.sh, release-manifest.sh, r2-mirror.sh, ducktape-mirror.sh, testflight.sh, switch.sh, all over r2.sh): each runs in a copy of its repo over stubs of security, the signing scripts, cargo, curl, aws and xcodebuild, which log what they saw.
+# Tests for the signer's tools (developer-id.sh, release-manifest.sh, r2-mirror.sh, ducktape-mirror.sh, testflight.sh, switch.sh, announce.sh, all over r2.sh): each runs in a copy of its repo over stubs of security, the signing scripts, cargo, curl, aws and xcodebuild, which log what they saw.
 # Run it with `python3 ops/signer/signer-tools-test.py`; it needs only python3, tar and bash 5 or later first on PATH, which each tool runs under by its path as the signer runs it.
 import base64
 import hashlib
@@ -196,7 +196,7 @@ class Rig:
         self.repo = root / "repo"
         (self.repo / "ops" / "signer").mkdir(parents=True)
         for tool in ("developer-id.sh", "release-manifest.sh", "r2-mirror.sh", "download-page.py", "ducktape-mirror.sh", "testflight.sh",
-                     "r2.sh", "switch.sh"):
+                     "r2.sh", "switch.sh", "announce.sh", "announce.py"):
             shutil.copy(HERE / tool, self.repo / "ops" / "signer" / tool)
         sign = self.repo / "ops" / "sign-app-macos.sh"
         sign.write_text(LOGGING + "\nlog('sign-app-macos', profile=Path(os.environ['DUCKTAPE_PROVISIONING_PROFILE']).read_text())\n"
@@ -341,7 +341,7 @@ def said(ran):
 
 class Modes(unittest.TestCase):
     def test_each_tool_the_signer_runs_is_executable(self):
-        for tool in ("developer-id.sh", "release-manifest.sh", "r2-mirror.sh", "ducktape-mirror.sh", "testflight.sh", "switch.sh"):
+        for tool in ("developer-id.sh", "release-manifest.sh", "r2-mirror.sh", "ducktape-mirror.sh", "testflight.sh", "switch.sh", "announce.sh"):
             self.assertTrue(os.access(HERE / tool, os.X_OK), f"the signer runs {tool} by its path, so it must be executable")
 
 
@@ -881,7 +881,8 @@ class TestFlight(unittest.TestCase):
 
 def channel_file(sequence):
     artifacts = {"macos-aarch64": {"sha256": "ab" * 32, "size": 1, "url": f"https://dl.ducktape.industries/app/Release-{sequence}.tar.gz"}}
-    return json.dumps({"manifest": json.dumps({"sequence": sequence, "artifacts": artifacts}), "signature": "00"})
+    release = {"display": "0.1.0+c0ffeec"}
+    return json.dumps({"manifest": json.dumps({"sequence": sequence, "release": release, "artifacts": artifacts}), "signature": "00"})
 
 
 class Switch(unittest.TestCase):
@@ -947,6 +948,90 @@ class Switch(unittest.TestCase):
         self.assertNotEqual(ran.returncode, 0)
         self.assertIn("does not answer contract 12 yet", ran.stderr)
         self.assertEqual(self.rig.entries(), [])
+
+    def test_it_announces_the_notes_held_beside_the_release_it_offers(self):
+        held = channel_file(1792500000)
+        answers = {"/app/contract/12/stable.json": held, "/app/stable.json": channel_file(1792400000),
+                   "/app/contract/12/stable-notes/1792500000.json": json.dumps(NOTES)}
+        ran = self.rig.run("switch.sh", SIGNER_ENV_CHANNEL="stable", SIGNER_ENV_ROOM="release", STUB_ANSWERS=json.dumps(answers))
+        self.assertEqual(ran.returncode, 0, said(ran))
+        self.assertIn("https://dl.ducktape.industries/app/contract/12/stable-notes/1792500000.json", [entry["argv"][-1] for entry in self.rig.entries("curl")])
+        root, details = json.loads((self.rig.out / "publish.json").read_text())["posts"]
+        self.assertEqual((root["id"], details["id"]), ("release-stable-1792500000", "release-stable-1792500000-details"))
+        self.assertEqual(root["text"].splitlines()[0], "**Desktop stable and TestFlight 0.1.0+c0ffeec: what's new**")
+
+
+NOTES = {
+    "previous": {"sequence": 1792400000, "commit": "be" * 20},
+    "notes": [{"change": "940", "note": "A long press on a message opens its menu."}, {"change": "938", "note": "Pictures cost less memory."}],
+    "quiet": ["939"],
+}
+
+
+class Announce(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.rig = Rig(Path(self.temp.name))
+        (self.rig.inputs / "notes").mkdir(parents=True)
+        (self.rig.inputs / "publish").mkdir(parents=True)
+        (self.rig.inputs / "publish" / "stable.json").write_text(channel_file(1792500000))
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def noted(self, notes):
+        (self.rig.inputs / "notes" / "notes.json").write_text(json.dumps(notes))
+
+    def test_live_it_asks_for_one_post_of_the_notes_and_its_details_in_that_posts_thread(self):
+        self.noted(NOTES)
+        ran = self.rig.run("announce.sh", SIGNER_ENV_CHANNEL="stable", SIGNER_ENV_ROOM="release")
+        self.assertEqual(ran.returncode, 0, said(ran))
+        root, details = json.loads((self.rig.out / "publish.json").read_text())["posts"]
+        self.assertEqual((root["id"], root["room"]), ("release-stable-1792500000", "release"))
+        self.assertEqual(root["text"].splitlines(), [
+            "**Desktop stable and TestFlight 0.1.0+c0ffeec: what's new**",
+            "• A long press on a message opens its menu.",
+            "• Pictures cost less memory.",
+        ])
+        self.assertEqual((details["id"], details["under"]), ("release-stable-1792500000-details", "release-stable-1792500000"))
+        self.assertIn("• Changes: 940, 938", details["text"])
+        self.assertIn("• Left out, release note none: 939", details["text"])
+        self.assertIn(f"`{'be' * 20}`", details["text"])
+        self.assertEqual(self.rig.entries(), [], "it reads no key and touches no mirror")
+
+    def test_a_release_whose_changes_all_say_none_asks_for_nothing(self):
+        self.noted({**NOTES, "notes": []})
+        ran = self.rig.run("announce.sh", SIGNER_ENV_CHANNEL="stable", SIGNER_ENV_ROOM="release")
+        self.assertEqual(ran.returncode, 0, said(ran))
+        self.assertFalse((self.rig.out / "publish.json").exists())
+
+    def test_held_it_puts_the_notes_beside_the_held_release_and_asks_for_nothing(self):
+        self.rig.verdict("held 12 (https://node.example speaks contract 11)")
+        self.noted(NOTES)
+        ran = self.rig.run("announce.sh", SIGNER_ENV_CHANNEL="stable", SIGNER_ENV_ROOM="release")
+        self.assertEqual(ran.returncode, 0, said(ran))
+        [upload] = self.rig.entries("aws")
+        self.assertEqual(upload["argv"][3], "s3://ducktape-bucket/app/contract/12/stable-notes/1792500000.json", "keyed by the release, so a second release held for 12 leaves this one's notes")
+        self.assertEqual(json.loads(upload["sent"]), NOTES)
+        self.assertFalse((self.rig.out / "publish.json").exists())
+
+    def test_live_it_names_the_release_the_signed_channel_file_names(self):
+        self.noted(NOTES)
+        (self.rig.inputs / "publish" / "stable.json").write_text(channel_file(1792600000))
+        ran = self.rig.run("announce.sh", SIGNER_ENV_CHANNEL="stable", SIGNER_ENV_ROOM="release")
+        self.assertEqual(ran.returncode, 0, said(ran))
+        root, details = json.loads((self.rig.out / "publish.json").read_text())["posts"]
+        self.assertEqual(root["id"], "release-stable-1792600000")
+        self.assertIn("• Release: release/stable/1792600000", details["text"])
+
+    def test_without_notes_or_a_room_it_announces_nothing(self):
+        ran = self.rig.run("announce.sh", SIGNER_ENV_CHANNEL="stable", SIGNER_ENV_ROOM="release")
+        self.assertNotEqual(ran.returncode, 0)
+        self.assertIn("wrote no notes.json", ran.stderr)
+        self.noted(NOTES)
+        ran = self.rig.run("announce.sh", SIGNER_ENV_CHANNEL="stable")
+        self.assertNotEqual(ran.returncode, 0)
+        self.assertFalse((self.rig.out / "publish.json").exists())
 
 
 if __name__ == "__main__":

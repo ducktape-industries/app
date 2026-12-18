@@ -25,6 +25,7 @@ steps = ["switch"]
 
 [jobs.env]
 CHANNEL = "stable"
+ROOM = "release"
 
 [[jobs]]
 id = "development"

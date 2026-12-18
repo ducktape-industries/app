@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The signer's switch tool: `switch.sh <inputs> <out>`, once the switch workflow's contract job says duckpond answers contract N (`live N`), offers what was held for N on CHANNEL: stable or development copies app/contract/N/<channel>.json over the channel file installed apps read, with the download page, when it is newer; phone uploads the held archive to TestFlight through testflight.sh.
+# The signer's switch tool: `switch.sh <inputs> <out>`, once the switch workflow's contract job says duckpond answers contract N (`live N`), offers what was held for N on CHANNEL: stable or development copies app/contract/N/<channel>.json over the channel file installed apps read, with the download page, when it is newer, and asks the signer to post the notes announce.sh held for that release (app/contract/N/<channel>-notes/<sequence>.json) in the room env ROOM names; phone uploads the held archive to TestFlight through testflight.sh.
 # It reads what the mirror holds over HTTPS, checks the held archive against its record's sha256 first, and reads the R2 credentials from the keychain (ops/signer/README.md).
 ((BASH_VERSINFO[0] >= 5)) || { echo "switch: runs under bash 5 or later, as its tests do; this is bash $BASH_VERSION (ops/signer/README.md, Installing)" >&2; exit 1; }
 set -euo pipefail
@@ -37,6 +37,9 @@ case "$channel" in
     r2 s3 cp "$work/index.html" "s3://$bucket/app/index.html" --cache-control "public, max-age=60" --content-type "text/html; charset=utf-8"
     r2 s3 cp "$held" "s3://$bucket/app/$channel.json" --cache-control "public, max-age=60"
     echo "switch: $publisher/app/$channel.json publishes the release held for contract $contract"
+    if [[ -n "${SIGNER_ENV_ROOM:-}" ]] && curl -fsS "$publisher/app/contract/$contract/$channel-notes/$(sequence "$held").json" > "$work/notes.json" 2>/dev/null; then
+      python3 "$here/announce.py" "$work/notes.json" "$held" "$SIGNER_ENV_ROOM" "$out/publish.json"
+    fi
     ;;
   phone)
     curl -fsS "$publisher/contract/$contract/phone.json" > "$work/phone.json" || {

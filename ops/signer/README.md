@@ -19,7 +19,11 @@ reaches the check's log even when it fails, and the job ends with the check's st
 `testflight.sh`, signs and uploads the phone's TestFlight builds for `release-stable.toml`'s
 `testflight` job (after its `mirror`), which names signer-eddy too: it uploads the phone archive the same run's
 `archive` job kept, and builds nothing; `publish` and `mirror` do not need `archive`, so a failed
-phone archive holds back TestFlight alone and the desktop release goes out. One more serves a contract roll:
+phone archive holds back TestFlight alone and the desktop release goes out. `announce.sh` serves `release-stable.toml`'s `announce` job (after `mirror` and the pods job `notes`,
+`ops/release-notes.py`, which gathers the notes since the stable release the mirror offered before this one, so
+`mirror` waits on it): it asks the signer to post those notes under the release `publish` signed, in the room the job's env `ROOM`
+names, which the signer's config bounds (`publish.app.announce.rooms`); a held release's notes wait in the
+mirror under its sequence for `switch.sh` to announce at the roll, and since each counts from the release offered then, the one the roll offers covers every release held before it. One more serves a contract roll:
 `switch.sh` for `switch.toml` (a `switch` dispatch once duckpond answers the new contract). It uses `r2.sh`,
 which writes `contract/<N>/<client>.json` in R2, the record core's `ducktape roll` waits on for
 each client (desktop-stable, phone) before it stamps N, after
@@ -35,7 +39,8 @@ each client (desktop-stable, phone) before it stamps N, after
 | `r2-mirror.sh` | `inputs/publish/<channel>.json` and `upload-order`, the same two archives and the DMG, `inputs/contract/contract.txt`, `SIGNER_ENV_CHANNEL` | nothing; it uploads to R2 the archives and the DMG, the download page `index.html` (`download-page.py`: this channel file, and the other channel and both node releases as the mirror holds them, each linked by the urls it names and left out while one of them doesn't answer), and the channel file after them, so a failed upload is mirrored again by a rerun; on `held N` the channel file goes to `app/contract/<N>/<channel>.json` with no page; either way the record `contract/<N>/desktop-<channel>.json` comes last, alone over a channel file of the same sequence |
 | `ducktape-mirror.sh` | core's release-ducktape outputs: `inputs/programs/` (`programs-<sha256>.tar.zst`, `programs.sha256`, `release.json`), `inputs/web/` (`web-<sha256>.tar.zst`, `web.sha256`, `app.commit`, `app.time`) and `inputs/<platform>/ducktape-<platform>`, `halo-<platform>` and `ducktape-found-<platform>`, each with its `.sha256`, for `linux-x86_64`, `linux-aarch64` and `macos-aarch64` | nothing; it uploads to R2 under `ducktape/`, or `ducktape/development/` for `SIGNER_ENV_CHANNEL` `development`, the programs pack by `programs_time` and the web pack and binaries together by core `time` and `app_time`. Stable takes a complete build; development also takes a programs pack alone. It writes the download page to `app/index.html` and the release record last. |
 | `testflight.sh` | `inputs/contract/contract.txt` and `inputs/archive/Ducktape.xcarchive.tar.gz`, from the `archive` job or, at a roll, the held one `switch` hands over | `publish.json`, asking for the tag `testflight/<build>`; on `live N` it uploads to TestFlight, then writes the record `contract/<N>/phone.json` naming the build; on `held N` it puts the archive at `contract/<N>/phone/` in R2 with the record `contract/<N>/phone.json` |
-| `switch.sh` | `inputs/contract/contract.txt` (`live N` only), `SIGNER_ENV_CHANNEL` | nothing; `stable` or `development` copies `app/contract/<N>/<channel>.json` over `app/<channel>.json`, with the download page, when it is newer; `phone` fetches the held archive, checks its sha256 against `contract/<N>/phone.json` and uploads it with `testflight.sh` |
+| `announce.sh` | `inputs/notes/notes.json`, `inputs/publish/<channel>.json`, `inputs/contract/contract.txt`, `SIGNER_ENV_CHANNEL`, `SIGNER_ENV_ROOM` | on `live N`, `publish.json` asking for posts (`announce.py`): one naming the release (the signed channel file's sequence and display) with each note, its deploy details in that post's thread, each id `release-stable-<sequence>`, so a rerun posts nothing twice, and none when every change said `none`; on `held N`, nothing: it puts the notes at `app/contract/<N>/<channel>-notes/<sequence>.json` in R2 |
+| `switch.sh` | `inputs/contract/contract.txt` (`live N` only), `SIGNER_ENV_CHANNEL`, `SIGNER_ENV_ROOM` | `publish.json` asking for the held notes' posts, as `announce.sh` would, when `ROOM` is set and the mirror holds notes for the release it switches (`app/contract/<N>/<channel>-notes/<sequence>.json`); `stable` or `development` copies `app/contract/<N>/<channel>.json` over `app/<channel>.json`, with the download page, when it is newer; `phone` fetches the held archive, checks its sha256 against `contract/<N>/phone.json` and uploads it with `testflight.sh` |
 
 - **developer-id** finds the Developer ID Application identity in the keychain, makes or reuses its
   provisioning profile (`ops/apple-profile.swift`, with the notary key) for the bundle's own
@@ -95,7 +100,7 @@ each client (desktop-stable, phone) before it stamps N, after
   `xcodebuild -exportArchive` with destination `upload`, team `8464KRUNQG` and the notary key, which
   signs with a cloud-managed distribution certificate (`-allowProvisioningUpdates`; the key's role
   must be Admin, or App Manager with access to those certificates). Then it writes the record
-  `contract/<N>/phone.json` naming the build and asks the signer for the tag `testflight/<build>` on the commit, which watch's TestFlight changelog reads. TestFlight refuses
+  `contract/<N>/phone.json` naming the build and asks the signer for the tag `testflight/<build>` on the commit. TestFlight refuses
   a build number it already has, so a second run of one commit fails at the upload. On `held N` it
   reads no App Store Connect key and uploads nothing to TestFlight: it puts the archive at
   `contract/<N>/phone/` in R2 with the record `contract/<N>/phone.json`, for `switch` at the roll.
@@ -113,14 +118,16 @@ ops/signer/dmgbuild-requirements.txt`), `swift`, `aws`, Xcode's tools and bash 5
 "repos": {"app": {"developer-id": ["main"], "testflight": ["main"],
                   "release-manifest": {"stable": ["main"], "development": ["main"]},
                   "r2-mirror": {"stable": ["main"], "development": ["main"]},
-                  "switch": ["main"]}},
+                  "switch": ["main"], "announce": ["main"]}},
 "tools": {"developer-id": ["<app checkout>/ops/signer/developer-id.sh"],
           "release-manifest": ["<app checkout>/ops/signer/release-manifest.sh"],
           "r2-mirror": ["<app checkout>/ops/signer/r2-mirror.sh"],
           "testflight": ["<app checkout>/ops/signer/testflight.sh"],
-          "switch": ["<app checkout>/ops/signer/switch.sh"]},
+          "switch": ["<app checkout>/ops/signer/switch.sh"],
+          "announce": ["<app checkout>/ops/signer/announce.sh"]},
 "publish": {"app": {"release-manifest": {"files": "/shared/releases/app/", "tags": "release/"},
-                    "testflight": {"tags": "testflight/"}}}
+                    "testflight": {"tags": "testflight/"},
+                    "announce": {"rooms": ["release"]}, "switch": {"rooms": ["release"]}}}
 ```
 
 Every key is read from the keychain at use, never from a file the signer keeps: the Developer ID

@@ -47,7 +47,7 @@ blob is successfully held. no local."
   waits on a Mac: Mac-only code (macOS and iOS) is built on `main` by the stable release's macOS build
   (`ops/release-macos.sh`) and the TestFlight archive (`ops/testflight-archive.sh`). Android's Rust is checked by no job: its C dependencies need the NDK, which no runner holds.
   It does not clone tools or invoke a shared execution wrapper.
-  A failed check is read on forge: one in the merge line takes the change out of the line, told in the change's room. No workflow posts to a chat room.
+  A failed check is read on forge: one in the merge line takes the change out of the line, told in the change's room. No check posts its outcome to a chat room; the one post a workflow makes is a stable release's notes, asked of the signer (below).
   No job states a time limit: a check ends when its run passes, fails or is lost.
 - Nobody pushes to forge's `main`. Every piece of work, from anyone,
   lands through a forge change: push the work as a branch, open a change from
@@ -57,10 +57,11 @@ blob is successfully held. no local."
   why, and the gates run. The body also holds a line of its own that starts
   `Release note:` and says in one sentence what changed for the people using
   the app, or `Release note: none` for a change they would not notice (tests,
-  CI, a refactor). watch puts these lines, from the changes merged since a
-  release channel's last entry, into that channel's daily entry in chat
-  `release` (core `ops/README.md`); a change with no such line shows its
-  title there. No merge commits. Forge cannot force-update a
+  CI, a refactor). A stable release's `notes` job (`ops/release-notes.py`)
+  gathers these lines from the changes merged since the stable release
+  installed apps are offered now, and the signer's `announce` posts them in
+  the chat room its env `ROOM` names (`ops/signer/README.md`); a change with
+  no such line shows its title there. No merge commits. Forge cannot force-update a
   branch and keeps every branch pushed to it, so when `main` has moved and the
   branch no longer merges cleanly, rebase it onto `forge/main`, push it as a
   new branch and open a new change.
