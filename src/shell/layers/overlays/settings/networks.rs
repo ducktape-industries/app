@@ -251,11 +251,10 @@ fn mark(network: &KnownNetwork, ink: &Ink) -> Div {
         .flex()
         .items_center()
         .justify_center()
-        .bg(ink.surface)
         .child(ducktape_host::render::network_mark(
             network.mark.as_ref(),
             side,
-            initial,
+            div().bg(ink.surface).child(initial),
         ))
 }
 

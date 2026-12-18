@@ -39,12 +39,11 @@ impl Render for DraggedTile {
             .flex()
             .items_center()
             .justify_center()
-            .bg(self.fill)
             .text_color(self.glyph)
             .child(network_mark(
                 self.picture.as_ref(),
                 px(TILE),
-                self.letter.clone(),
+                div().bg(self.fill).child(self.letter.clone()),
             ))
     }
 }
@@ -175,6 +174,12 @@ impl Chrome {
             fill,
             glyph,
         };
+        let initial = div()
+            .bg(fill)
+            .when(!current, |initial| {
+                initial.group_hover(group.clone(), move |style| style.bg(bg))
+            })
+            .child(letter);
         let face = crate::a11y::keyboard(
             sans(500, 13.)
                 .id(SharedString::from(format!("network-rail/{node}")))
@@ -185,7 +190,6 @@ impl Chrome {
                 .flex()
                 .items_center()
                 .justify_center()
-                .bg(fill)
                 .text_color(glyph)
                 .when(tile.connecting, |face| {
                     face.border_1().border_color(outline)
@@ -199,7 +203,7 @@ impl Chrome {
                 .when(!current, |face| {
                     face.cursor_pointer()
                         .group_hover(group.clone(), move |style| {
-                            style.bg(bg).border_1().border_color(strong)
+                            style.border_1().border_color(strong)
                         })
                         .on_mouse_down(MouseButton::Right, move |_, _, cx| {
                             cx.stop_propagation();
@@ -225,7 +229,7 @@ impl Chrome {
                     let action = NetworkAction::Move(dragged.node.clone(), at);
                     windows.update(cx, |windows, cx| windows.act(action, &from, cx));
                 })
-                .child(network_mark(network.mark.as_ref(), px(TILE), letter)),
+                .child(network_mark(network.mark.as_ref(), px(TILE), initial)),
             ink.ink,
         );
         let mark = match current {

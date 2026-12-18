@@ -650,11 +650,11 @@ pub(super) fn mark(
         .flex()
         .items_center()
         .justify_center()
-        .bg(palette.surface_raised())
         .child(ducktape_host::render::network_mark(
             picture,
             px(size),
             look::text(look::TITLE, FontWeight::MEDIUM, palette.foreground())
+                .bg(palette.surface_raised())
                 .child(home::initial(name)),
         ))
 }

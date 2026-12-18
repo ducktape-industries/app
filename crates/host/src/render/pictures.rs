@@ -57,9 +57,15 @@ struct Mark {
 pub fn network_mark(
     picture: Option<&NetworkMark>,
     size: Pixels,
-    initial: impl IntoElement,
+    initial: impl IntoElement + Styled,
 ) -> AnyElement {
-    let initial = initial.into_any_element();
+    let initial = initial
+        .size(size)
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .into_any_element();
     let Some(picture) = picture else {
         return initial;
     };

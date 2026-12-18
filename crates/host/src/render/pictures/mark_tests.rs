@@ -14,7 +14,7 @@ impl Render for Tile {
 }
 
 #[gpui_kit::test]
-fn the_initial_is_drawn_until_the_picture_lands_and_on_failure_or_removal(
+fn the_initial_fills_the_slot_until_the_picture_lands_and_on_failure_or_removal(
     cx: &mut gpui_kit::TestAppContext,
 ) {
     cx.update(gpui_kit::init);
@@ -24,9 +24,13 @@ fn the_initial_is_drawn_until_the_picture_lands_and_on_failure_or_removal(
     let initial = |native: &mut gpui_kit::VisualTestContext| {
         native.run_until_parked();
         native.update(crate::render::draw_frame);
-        native.update(|window, _| window.try_find(crate::render::view_id("initial")).is_some())
+        native.update(|window, _| {
+            let found = window.try_find(crate::render::view_id("initial"));
+            found.map(|initial| initial.bounds().size)
+        })
     };
-    assert!(initial(&mut native));
+    let slot = Some(size(px(32.), px(32.)));
+    assert_eq!(initial(&mut native), slot);
     for (byte, success) in [(1, true), (2, false)] {
         let key = native.update(|window, cx| {
             let picture = NetworkMark {
@@ -46,7 +50,7 @@ fn the_initial_is_drawn_until_the_picture_lands_and_on_failure_or_removal(
             });
             key
         });
-        assert!(initial(&mut native));
+        assert_eq!(initial(&mut native), slot);
         native.update(|_, cx| {
             let answer = match success {
                 true => Ok(RenderImage::new(vec![image::Frame::new(
@@ -56,7 +60,11 @@ fn the_initial_is_drawn_until_the_picture_lands_and_on_failure_or_removal(
             };
             rasters::land(key, answer, cx);
         });
-        assert_eq!(initial(&mut native), !success);
+        let shown = match success {
+            true => None,
+            false => slot,
+        };
+        assert_eq!(initial(&mut native), shown);
     }
     native.update(|_, cx| {
         tile.update(cx, |tile, cx| {
@@ -64,5 +72,5 @@ fn the_initial_is_drawn_until_the_picture_lands_and_on_failure_or_removal(
             cx.notify();
         });
     });
-    assert!(initial(&mut native));
+    assert_eq!(initial(&mut native), slot);
 }

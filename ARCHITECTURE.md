@@ -724,7 +724,10 @@ draws nothing.
   the reference. The app keeps no second copy of the picture: the same blob
   store and fitted raster cache draw the rail, the phone header and drawer,
   and Settings. Off-network the store reads the verified blob without a node;
-  missing or undecodable pictures show the initial. Logo in the current
+  missing or undecodable pictures show the initial. `network_mark` sizes the
+  initial, the tile its caller fills, to the slot; a drawn picture stands alone
+  at that size with nothing behind it, so the picture's own shape, transparent
+  corners included, is the slot's shape. Logo in the current
   network's settings opens the role's view, if it ships one. The view alone
   reads profile entries, checks editing rights and submits edits.
 - **Account** (`crates/host/src/session/account.rs`). `AccountState`: `key`
