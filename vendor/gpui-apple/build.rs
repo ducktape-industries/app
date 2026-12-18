@@ -151,6 +151,7 @@ mod apple_build {
         let metallib_output_path =
             PathBuf::from(env::var("OUT_DIR").unwrap()).join("shaders.metallib");
         let module_cache_path = PathBuf::from(env::var("OUT_DIR").unwrap()).join("module-cache");
+        let _ = std::fs::remove_dir_all(&module_cache_path);
         println!("cargo:rerun-if-changed={}", shader_path);
 
         // The metal compiler records the resolved absolute path of its input
