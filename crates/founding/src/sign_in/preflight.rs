@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use abi::founding::{Details, LEVEL};
 use model::usage::{Source, full_until, windows_of};
-use model_wire::{Offered, anthropic, codex};
+use model_wire::{Offered, anthropic, codex, google};
 use noded_client::oauth::Provider;
 use view_wire::methods::ModelPlan;
 
@@ -326,6 +326,7 @@ async fn offered(
     let (path, mut headers) = match wire {
         Wire::Anthropic => (anthropic::LISTED.to_owned(), anthropic::model_headers()),
         Wire::OpenAi => (codex::listed(), codex::client_version_headers()),
+        Wire::Google => (google::LISTED.to_owned(), Vec::new()),
     };
     headers.extend(credentials(&account));
     let target = format!("{}{path}", account.base);
@@ -348,6 +349,7 @@ fn read_models(wire: Wire, status: u16, body: &[u8]) -> Result<Vec<Offered>, Str
     let offered = match wire {
         Wire::Anthropic => anthropic::offered(body),
         Wire::OpenAi => codex::offered(body),
+        Wire::Google => google::offered(body),
     };
     let models = offered.ok_or("The provider returned an unreadable model list.")?;
     if models.is_empty() {

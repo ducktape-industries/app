@@ -23,7 +23,7 @@ pub enum Way {
     Key(Wire),
 }
 
-pub static PROVIDERS: [Provider; 2] = [
+pub static PROVIDERS: [Provider; 3] = [
     Provider {
         id: "anthropic",
         name: "Claude",
@@ -35,6 +35,12 @@ pub static PROVIDERS: [Provider; 2] = [
         name: "ChatGPT",
         company: "OpenAI",
         ways: &[Way::Plan(ModelPlan::ChatGpt), Way::Key(Wire::OpenAi)],
+    },
+    Provider {
+        id: "google",
+        name: "Gemini",
+        company: "Google",
+        ways: &[Way::Key(Wire::Google)],
     },
 ];
 
@@ -70,6 +76,9 @@ mod tests {
         let chatgpt = provider_named("openai").unwrap();
         assert_eq!(chatgpt.plan(), Some(ModelPlan::ChatGpt));
         assert_eq!(chatgpt.wire(), Some(Wire::OpenAi));
+        let gemini = provider_named("google").unwrap();
+        assert_eq!(gemini.plan(), None);
+        assert_eq!(gemini.wire(), Some(Wire::Google));
         assert_eq!(provider_named("Claude"), None);
     }
 }

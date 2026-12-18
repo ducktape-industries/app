@@ -152,6 +152,16 @@ fn the_sealed_value_names_the_program_the_asker_named() {
 fn a_providers_wire_is_its_name_before_the_member() {
     assert_eq!(Wire::of("anthropic.21"), Some(Wire::Anthropic));
     assert_eq!(Wire::of("openai"), Some(Wire::OpenAi));
+    assert_eq!(Wire::of("google"), Some(Wire::Google));
+    let gemini = serde_json::to_value(Wire::Google.auth("AIza-1")).unwrap();
+    assert_eq!(
+        gemini,
+        serde_json::json!({"key": {"header": "x-goog-api-key", "value": "AIza-1"}})
+    );
+    assert_eq!(
+        Wire::Google.base(),
+        "https://generativelanguage.googleapis.com/v1beta"
+    );
     assert_eq!(Wire::of("speech"), None);
 }
 

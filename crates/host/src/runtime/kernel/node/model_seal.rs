@@ -21,8 +21,9 @@ pub(in crate::runtime::kernel) fn model_seal(node: Node, ask: Vec<u8>) -> Answer
                 sign_in::finish(&node.client, &login, &pasted, to).await
             }
             ModelSealAsk::Key { key, to } => {
-                let wire = Wire::of(&to.provider)
-                    .ok_or_else(|| malformed("a key is for an anthropic or openai provider"))?;
+                let wire = Wire::of(&to.provider).ok_or_else(|| {
+                    malformed("a key is for an anthropic, openai or google provider")
+                })?;
                 let key = key.trim().to_owned();
                 if key.is_empty() {
                     return Err(malformed("the key is empty"));

@@ -42,6 +42,7 @@ pub enum Wire {
     #[default]
     Anthropic,
     OpenAi,
+    Google,
 }
 
 /// An account a key opens, or a server that needs none, at the base it answers.
@@ -174,6 +175,7 @@ impl Wire {
         match provider.split('.').next() {
             Some("anthropic") => Some(Wire::Anthropic),
             Some("openai") => Some(Wire::OpenAi),
+            Some("google") => Some(Wire::Google),
             _ => None,
         }
     }
@@ -182,6 +184,7 @@ impl Wire {
         match self {
             Wire::Anthropic => "anthropic",
             Wire::OpenAi => "openai",
+            Wire::Google => "google",
         }
     }
 
@@ -189,6 +192,7 @@ impl Wire {
         match self {
             Wire::Anthropic => "https://api.anthropic.com",
             Wire::OpenAi => "https://api.openai.com/v1",
+            Wire::Google => model_wire::google::BASE,
         }
     }
 
@@ -202,6 +206,10 @@ impl Wire {
             (Wire::OpenAi, false) => Auth::Key {
                 header: GRANT_HEADER.to_owned(),
                 value: format!("{GRANT_PREFIX}{key}"),
+            },
+            (Wire::Google, false) => Auth::Key {
+                header: model_wire::google::KEY_HEADER.to_owned(),
+                value: key.to_owned(),
             },
         }
     }

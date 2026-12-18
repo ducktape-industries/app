@@ -25,11 +25,7 @@ pub(super) type Answer = Result<Vec<u8>, wire::Error>;
 // The kinds this host answers (`host.methods`): every method but those its
 // build or its platform has none of, the ones `answer` hands back as
 // unknown (`return false`) where they are.
-const NOT_HOSTED_YET: [&str; 3] = [
-    methods::NotifyNeeds::KIND,
-    methods::StorePersonal::KIND,
-    methods::StoreScan::KIND,
-];
+const NOT_HOSTED_YET: [&str; 1] = [methods::NotifyNeeds::KIND];
 
 fn seated_account(props: &Option<Vec<u8>>) -> Option<u64> {
     props
@@ -284,8 +280,6 @@ pub(super) fn answer(
             view.stream_item(id, methods::encode(&true));
         }
         (Capability::Notify, "needs") => return false,
-        (Capability::Store, "personal") => return false,
-        (Capability::Store, "scan") => return false,
         (Capability::Key, "mls") => return false,
         (Capability::Key, "mls_turn") => return false,
         (Capability::Notify, "answered") => {
