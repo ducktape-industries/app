@@ -17,7 +17,8 @@
 #   with packaging/entitlements.plist plus the application identifier, team and
 #   keychain access group it authorizes: a Touch ID-locked key lives in the
 #   data protection keychain, which macOS opens to an app only with those
-#   (TN3137). Before notarizing, the signature is checked against the profile.
+#   (TN3137). The group is <team>.dev.ducktape.app, where the device key is
+#   kept, whatever the bundle identifier. Before notarizing, the signature is checked against the profile.
 #   Without a profile (ad-hoc, local) none of the three is signed: a restricted
 #   entitlement no profile authorizes gets the app killed at launch.
 # Every signature, with a profile or not, is launched once (`--version`)
@@ -59,13 +60,14 @@ if [[ -n "$profile" ]]; then
   security cms "${cms[@]}" -i "$contents/embedded.provisionprofile" > "$work/profile.plist"
   team=$(/usr/libexec/PlistBuddy -c "Print :TeamIdentifier:0" "$work/profile.plist")
   app_id="$team.$bundle_id"
+  keychain_group="$team.dev.ducktape.app"
   cp "$entitlements" "$work/entitlements.plist"
   entitlements="$work/entitlements.plist"
   /usr/libexec/PlistBuddy \
     -c "Add :com.apple.application-identifier string $app_id" \
     -c "Add :com.apple.developer.team-identifier string $team" \
     -c "Add :keychain-access-groups array" \
-    -c "Add :keychain-access-groups:0 string $app_id" \
+    -c "Add :keychain-access-groups:0 string $keychain_group" \
     "$entitlements"
 fi
 frameworks="$contents/Frameworks"

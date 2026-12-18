@@ -85,11 +85,15 @@ mod launchd {
         }
     }
 
-    pub(super) fn entry(launch: &[String], bundle_identifier: Option<&str>) -> String {
-        let arguments: String = launch
+    fn arguments(launch: &[String]) -> String {
+        launch
             .iter()
             .map(|argument| format!("\t\t<string>{}</string>\n", escaped(argument)))
-            .collect();
+            .collect()
+    }
+
+    pub(super) fn entry(launch: &[String], bundle_identifier: Option<&str>) -> String {
+        let arguments = arguments(launch);
         let associated = bundle_identifier.map_or(String::new(), |identifier| {
             format!(
                 "\t<key>AssociatedBundleIdentifiers</key>\n\t<array>\n\
@@ -136,6 +140,22 @@ mod launchd {
         }
         super::removed(&entry_path(home, EARLIER_LABEL))?;
         Ok(stays_on)
+    }
+
+    pub(super) fn refreshed(home: &Path, launch: &[String], entry: &str) -> Result<bool, String> {
+        let current = entry_path(home, LABEL);
+        let kept = match std::fs::read_to_string(&current) {
+            Ok(kept) => kept,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(format!("{}: {error}", current.display())),
+        };
+        let launches_this_app = kept.contains(&arguments(launch));
+        let written_by_another_build = kept != entry;
+        let rewritten = launches_this_app && written_by_another_build;
+        if rewritten {
+            super::written(&current, entry)?;
+        }
+        Ok(rewritten)
     }
 }
 
@@ -190,7 +210,7 @@ fn enabled() -> Result<(), String> {
 
 #[cfg(target_os = "macos")]
 pub(crate) fn carry_over() {
-    let carried = earlier_carried_over();
+    let carried = earlier_carried_over().and_then(|()| current_refreshed());
     if let Err(error) = carried {
         tracing::warn!(target: "ducktape::app", event = "login_item_not_carried_over", %error, "the earlier release's login item stays as it was");
     }
@@ -209,6 +229,13 @@ fn earlier_carried_over() -> Result<(), String> {
         true => enabled(),
         false => Ok(()),
     }
+}
+
+#[cfg(target_os = "macos")]
+fn current_refreshed() -> Result<(), String> {
+    let launch = launch()?;
+    let entry = launchd::entry(&launch, bundle_identifier().as_deref());
+    launchd::refreshed(&home()?, &launch, &entry).map(drop)
 }
 
 #[cfg(target_os = "macos")]
@@ -300,6 +327,55 @@ mod tests {
     use std::path::Path;
 
     use super::*;
+
+    fn bundle_identifier_in(plist: &str) -> &str {
+        let after_key = plist
+            .split("<key>CFBundleIdentifier</key><string>")
+            .nth(1)
+            .unwrap();
+        after_key.split("</string>").next().unwrap()
+    }
+
+    fn product_bundle_identifier_in(project: &str) -> &str {
+        project
+            .lines()
+            .find_map(|line| line.trim().strip_prefix("PRODUCT_BUNDLE_IDENTIFIER: "))
+            .unwrap()
+    }
+
+    const MAC_INFO_PLIST: &str = include_str!("../../packaging/Info.plist");
+
+    #[test]
+    fn the_mac_app_is_the_iphone_app_to_apple_so_a_mac_shows_a_mirrored_notice_once() {
+        let mac = bundle_identifier_in(MAC_INFO_PLIST);
+        let iphone = product_bundle_identifier_in(include_str!("../../phone/ios/project.yml"));
+        assert_eq!(mac, iphone);
+    }
+
+    #[test]
+    fn an_earlier_builds_entry_for_this_app_is_rewritten_and_another_apps_is_left() {
+        let launch = launchd::launched_as(
+            Path::new("/Applications/Ducktape.app/Contents/MacOS/ducktape-app"),
+            AT_LOGIN,
+        );
+        let entry = launchd::entry(&launch, Some(bundle_identifier_in(MAC_INFO_PLIST)));
+        let home = tempfile::tempdir().unwrap();
+        let current = launchd::entry_path(home.path(), launchd::LABEL);
+        assert!(!launchd::refreshed(home.path(), &launch, &entry).unwrap());
+        assert!(!current.exists());
+        written(&current, &launchd::entry(&launch, Some("dev.ducktape.app"))).unwrap();
+        assert!(launchd::refreshed(home.path(), &launch, &entry).unwrap());
+        assert_eq!(std::fs::read_to_string(&current).unwrap(), entry);
+        assert!(!launchd::refreshed(home.path(), &launch, &entry).unwrap());
+        let elsewhere = launchd::launched_as(
+            Path::new("/Users/p/Ducktape.app/Contents/MacOS/ducktape-app"),
+            AT_LOGIN,
+        );
+        let another_apps = launchd::entry(&elsewhere, Some("dev.ducktape.app"));
+        written(&current, &another_apps).unwrap();
+        assert!(!launchd::refreshed(home.path(), &launch, &entry).unwrap());
+        assert_eq!(std::fs::read_to_string(&current).unwrap(), another_apps);
+    }
 
     #[test]
     fn the_launch_agent_names_the_apps_bundle_so_the_os_lists_it_as_the_app() {

@@ -798,6 +798,14 @@ mod keychain {
 mod tests {
     use super::*;
 
+    #[test]
+    fn the_release_signature_grants_the_keychain_group_the_device_key_is_kept_in() {
+        let signing = include_str!("../../ops/sign-app-macos.sh");
+        let group = format!("keychain_group=\"$team.{SERVICE}\"");
+        assert!(signing.contains(&group));
+        assert!(signing.contains("-c \"Add :keychain-access-groups:0 string $keychain_group\""));
+    }
+
     #[cfg(target_os = "linux")]
     mod restart;
 

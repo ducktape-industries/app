@@ -128,8 +128,12 @@ CEF's framework and its helper apps in `Contents/Frameworks/`, all
 Developer ID signed and notarized, with a Developer ID provisioning profile
 embedded: it authorizes the app's application identifier and keychain access
 group, which a key locked by Touch ID needs (macOS keeps those in the data
-protection keychain). At its first start from `/Applications` it adopts
-itself as the install the updater owns.
+protection keychain). Its bundle identifier is the iPhone app's,
+`industries.ducktape.mobile`, so macOS takes the two for one app and shows a
+notice once, from the Mac app, instead of also mirroring the iPhone's copy;
+its keychain access group stays `<team>.dev.ducktape.app`, where the device
+key is kept. At its first start from `/Applications` it adopts itself as the
+install the updater owns.
 
 ```bash
 artifact=$(curl -fsS https://dl.ducktape.industries/app/stable.json \
