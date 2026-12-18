@@ -319,6 +319,11 @@ fn run(
     let devices = Devices::load(&file)?;
     tracing::info!(target: "pushd", network = network.name, chain, height = status.height,
         accounts = devices.accounts().len(), "following the node");
+    let eligibility: Arc<dyn push::Eligibility> = Arc::new(Identity {
+        client: client.clone(),
+        network: status.network.clone(),
+        reader: process_query_signing_key(),
+    });
     let desks = Arc::new(Desks::default());
     let pushes: Arc<Mutex<HashMap<u64, Arc<Push>>>> = Arc::default();
     let held = |pushes: &Mutex<HashMap<u64, Arc<Push>>>| {
@@ -402,6 +407,7 @@ fn run(
                             devices.clone(),
                             (apns.clone(), fcm.clone()),
                             http.clone(),
+                            eligibility.clone(),
                         )
                         .with_desks(desks.clone())
                         .with_web(web.clone())
@@ -468,7 +474,12 @@ fn run(
         loop {
             tokio::select! {
                 head = heads.next() => match head {
-                    Some(height) => carrying.head_reached(height),
+                    Some(height) => {
+                        carrying.head_reached(height);
+                        for push in held(&pushes).into_values().filter(|push| push.holding()) {
+                            tokio::task::spawn_blocking(move || push.release());
+                        }
+                    }
                     None => return "the node refused the heads".to_owned(),
                 },
                 wrote = programs_writes.next() => match wrote {
@@ -505,6 +516,52 @@ async fn roles_moved(client: &backend::RpcClient, roles: &abi::Roles) -> Option<
     }
 }
 
+struct Identity {
+    client: backend::RpcClient,
+    network: String,
+    reader: commonware_cryptography::ed25519::PrivateKey,
+}
+
+impl push::Eligibility for Identity {
+    fn acting(
+        &self,
+        account: u64,
+        keys: &[String],
+    ) -> Result<std::collections::BTreeSet<String>, String> {
+        rt::task::handle().block_on(async {
+            let mut acting = std::collections::BTreeSet::new();
+            for key in keys {
+                let Ok(bytes) = noded_client::hex::hex_decode(key) else {
+                    continue;
+                };
+                let of = noded_client::identity::account_of_key(
+                    &self.client,
+                    &self.network,
+                    bytes,
+                    &self.reader,
+                )
+                .await?;
+                if of.map(|(number, _)| number) == Some(account) {
+                    acting.insert(key.clone());
+                }
+            }
+            Ok(acting)
+        })
+    }
+}
+
+struct Probe;
+
+impl push::Eligibility for Probe {
+    fn acting(
+        &self,
+        _: u64,
+        keys: &[String],
+    ) -> Result<std::collections::BTreeSet<String>, String> {
+        Ok(keys.iter().cloned().collect())
+    }
+}
+
 fn probe(config: &Config) -> Result<(), String> {
     let (apns, fcm, _) = credentials(config)?;
     let http: Arc<dyn push::Http> = Arc::new(push::Client::new()?);
@@ -538,6 +595,7 @@ fn probe(config: &Config) -> Result<(), String> {
         devices,
         (apns, fcm),
         http,
+        Arc::new(Probe),
     );
     let taken = push.post(
         &Notice {

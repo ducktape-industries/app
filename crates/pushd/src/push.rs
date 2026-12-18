@@ -40,6 +40,14 @@
 //! in the `attention` category, whose content extension (`AskContent`) makes
 //! the answers its actions.
 //!
+//! Before every send to an account's devices, identity is asked which of
+//! their keys still act as the account ([`Eligibility`]): a device whose key
+//! left gets nothing. While identity does not answer, the notice or withdraw
+//! is held, each tag once, and goes when it does ([`Push::release`], at each
+//! new head): at a start or a reconnect, nothing waiting goes before that. One
+//! account's sends, from any thread, go in one order under its held lock, what
+//! is held first, each to the keys the answer it was checked with names.
+//!
 //! A browser's subscription (`web`, [`WebPush`]) takes each notice and call as one Web Push
 //! sealed to it, `{kind, tag, group, title, body, link}`: `tag` the page's own banner's
 //! (`<chain>/<id>`), so either replaces the other, `group` the notice's tag. The page's service
@@ -397,6 +405,8 @@ pub struct Push {
     pub desks: Arc<Desks>,
     shown: Mutex<Shown>,
     kept: Mutex<Option<PathBuf>>,
+    eligibility: Arc<dyn Eligibility>,
+    held: Mutex<Vec<Held>>,
 }
 
 /// What an account's phones show, kept across a restart: the standing tags.
@@ -405,6 +415,30 @@ struct Shown {
     standing: HashMap<String, u64>,
     #[serde(default)]
     tags_of: HashMap<String, BTreeSet<String>>,
+}
+
+pub trait Eligibility: Send + Sync {
+    fn acting(&self, account: u64, keys: &[String]) -> Result<BTreeSet<String>, String>;
+}
+
+enum Held {
+    Notice(Notice),
+    Withdraw(String, u64),
+}
+
+impl Held {
+    fn tag(&self) -> &str {
+        match self {
+            Held::Notice(notice) => &notice.tag,
+            Held::Withdraw(tag, _) => tag,
+        }
+    }
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 const ATTENTION_CATEGORY: &str = "attention";
@@ -423,6 +457,7 @@ impl Push {
         devices: Arc<Devices>,
         (apns, fcm): (Option<Arc<Apns>>, Option<Arc<Fcm>>),
         http: Arc<dyn Http>,
+        eligibility: Arc<dyn Eligibility>,
     ) -> Self {
         Self {
             log,
@@ -436,6 +471,8 @@ impl Push {
             desks: Arc::default(),
             shown: Mutex::default(),
             kept: Mutex::default(),
+            eligibility,
+            held: Mutex::default(),
         }
     }
 
@@ -484,13 +521,71 @@ impl Push {
         }
     }
 
-    fn tokens(&self, kind: &str) -> Vec<(String, String)> {
-        self.devices.tokens(self.account, kind)
+    fn tokens(&self, kind: &str, acting: &BTreeSet<String>) -> Vec<(String, String)> {
+        (self.devices.keyed_tokens(self.account, kind).into_iter())
+            .filter(|(key, ..)| acting.contains(key))
+            .map(|(_, token, env)| (token, env))
+            .collect()
     }
 
-    fn apns_for(&self, kind: &str, now: u64) -> Option<ApnsSend<'_>> {
+    fn acting(&self) -> Option<BTreeSet<String>> {
+        let keys = self.devices.keys(self.account);
+        match self.eligibility.acting(self.account, &keys) {
+            Ok(acting) => Some(acting),
+            Err(error) => {
+                tracing::warn!(target: "pushd", account = self.account, %error,
+                    "identity did not answer: held until it does");
+                None
+            }
+        }
+    }
+
+    fn delivered(&self, item: Held, now: u64) -> bool {
+        let mut held = lock(&self.held);
+        let untagged = item.tag().is_empty();
+        held.retain(|kept| untagged || kept.tag() != item.tag());
+        let Some(acting) = self.acting() else {
+            held.push(item);
+            return false;
+        };
+        for kept in std::mem::take(&mut *held) {
+            self.sent(kept, &acting, now);
+        }
+        self.sent(item, &acting, now)
+    }
+
+    fn sent(&self, item: Held, acting: &BTreeSet<String>, now: u64) -> bool {
+        match item {
+            Held::Notice(notice) if notice.until == 0 || notice.until > now => {
+                self.to_phones(&notice, acting, now)
+            }
+            Held::Withdraw(tag, until) if until == 0 || until > now => {
+                self.send(self.withdrawal(&tag, acting, until, now))
+            }
+            Held::Notice(_) | Held::Withdraw(..) => false,
+        }
+    }
+
+    pub fn holding(&self) -> bool {
+        !lock(&self.held).is_empty()
+    }
+
+    pub fn release(&self) {
+        let mut held = lock(&self.held);
+        if held.is_empty() {
+            return;
+        }
+        if let Some(acting) = self.acting() {
+            let now = now();
+            for kept in std::mem::take(&mut *held) {
+                self.sent(kept, &acting, now);
+            }
+        }
+    }
+
+    fn apns_for(&self, kind: &str, acting: &BTreeSet<String>, now: u64) -> Option<ApnsSend<'_>> {
         let apns = self.apns.as_deref()?;
-        let tokens = self.tokens(kind);
+        let tokens = self.tokens(kind, acting);
         if tokens.is_empty() {
             return None;
         }
@@ -523,11 +618,11 @@ impl Push {
         payload
     }
 
-    fn ring(&self, call: &Notice, now: u64) -> Vec<Request> {
+    fn ring(&self, call: &Notice, acting: &BTreeSet<String>, now: u64) -> Vec<Request> {
         let mut payload = self.payload(call, "call");
         payload["end"] = call.end_link.clone().into();
         let mut requests = Vec::new();
-        if let Some((apns, bearer, tokens)) = self.apns_for("voip", now) {
+        if let Some((apns, bearer, tokens)) = self.apns_for("voip", acting, now) {
             requests.extend(tokens.iter().map(|(token, env)| {
                 apns.request(
                     ("voip", token, env),
@@ -543,13 +638,27 @@ impl Push {
                 )
             }));
         }
-        requests.extend(self.fcm(strings(&payload), Some(&call.tag), call.until, now, "high"));
+        let fcm = self.fcm(
+            strings(&payload),
+            Some(&call.tag),
+            acting,
+            call.until,
+            now,
+            "high",
+        );
+        requests.extend(fcm);
         let web = self.web_payload(call, "call");
-        requests.extend(self.web(&web, call.until, now, "high"));
+        requests.extend(self.web(&web, acting, call.until, now, "high"));
         requests
     }
 
-    fn show(&self, notice: &Notice, now: u64, quiet: bool) -> Vec<Request> {
+    fn show(
+        &self,
+        notice: &Notice,
+        acting: &BTreeSet<String>,
+        now: u64,
+        quiet: bool,
+    ) -> Vec<Request> {
         let id = notice.os_id();
         let payload = |notice: &Notice| {
             let mut payload = self.payload(notice, "notice");
@@ -558,7 +667,7 @@ impl Push {
             payload
         };
         let mut requests = Vec::new();
-        if let Some((apns, bearer, tokens)) = self.apns_for("apns", now) {
+        if let Some((apns, bearer, tokens)) = self.apns_for("apns", acting, now) {
             let body = |notice: &Notice| {
                 let mut aps = serde_json::json!({
                     "alert": { "title": notice.title, "body": notice.body },
@@ -600,7 +709,7 @@ impl Push {
         let data = data(&fitted(notice, |notice| {
             serde_json::Value::Object(data(notice)).to_string().len()
         }));
-        requests.extend(self.fcm(data, None, notice.until, now, "high"));
+        requests.extend(self.fcm(data, None, acting, notice.until, now, "high"));
         let web = |notice: &Notice| {
             let mut web = self.web_payload(notice, "notice");
             web["quiet"] = quiet.into();
@@ -608,13 +717,19 @@ impl Push {
         };
         let sealed = |notice: &Notice| web(notice).to_string().len() + crate::web_push::OVERHEAD;
         let web = web(&fitted(notice, sealed));
-        requests.extend(self.web(&web, notice.until, now, "high"));
+        requests.extend(self.web(&web, acting, notice.until, now, "high"));
         requests
     }
 
-    fn withdrawal(&self, tag: &str, until: u64, now: u64) -> Vec<Request> {
+    fn withdrawal(
+        &self,
+        tag: &str,
+        acting: &BTreeSet<String>,
+        until: u64,
+        now: u64,
+    ) -> Vec<Request> {
         let mut requests = Vec::new();
-        if let Some((apns, bearer, tokens)) = self.apns_for("apns", now) {
+        if let Some((apns, bearer, tokens)) = self.apns_for("apns", acting, now) {
             let body = serde_json::json!({
                 "aps": { "content-available": 1 },
                 "kind": "withdraw",
@@ -634,7 +749,7 @@ impl Push {
         }
         let data = serde_json::json!({ "kind": "withdraw", "tag": tag });
         let data = data.as_object().cloned().unwrap_or_default();
-        requests.extend(self.fcm(data, None, until, now, "normal"));
+        requests.extend(self.fcm(data, None, acting, until, now, "normal"));
         requests
     }
 
@@ -642,6 +757,7 @@ impl Push {
         &self,
         data: serde_json::Map<String, serde_json::Value>,
         collapse: Option<&str>,
+        acting: &BTreeSet<String>,
         until: u64,
         now: u64,
         priority: &str,
@@ -649,7 +765,7 @@ impl Push {
         let Some(fcm) = self.fcm.as_deref() else {
             return Vec::new();
         };
-        let tokens = self.tokens("fcm");
+        let tokens = self.tokens("fcm", acting);
         if tokens.is_empty() {
             return Vec::new();
         }
@@ -701,6 +817,7 @@ impl Push {
     fn web(
         &self,
         payload: &serde_json::Value,
+        acting: &BTreeSet<String>,
         until: u64,
         now: u64,
         urgency: &str,
@@ -712,7 +829,7 @@ impl Push {
             0 => WEB_PUSH_KEPT,
             until => until.saturating_sub(now),
         };
-        self.tokens("web")
+        self.tokens("web", acting)
             .iter()
             .filter_map(|(token, _)| {
                 web.request(token, payload, (ttl, urgency), now)
@@ -763,11 +880,15 @@ impl Push {
             tracing::info!(target: "pushd", account = self.account, tag = notice.tag, to = "desk", "routed");
             return true;
         }
+        self.delivered(Held::Notice(notice.clone()), now)
+    }
+
+    fn to_phones(&self, notice: &Notice, acting: &BTreeSet<String>, now: u64) -> bool {
         let group = notice.group();
         let quiet = self.shown().standing.contains_key(&group);
         let taken = match notice.kind {
-            NoticeKind::Call => self.send(self.ring(notice, now)),
-            NoticeKind::Notice => self.send(self.show(notice, now, quiet)),
+            NoticeKind::Call => self.send(self.ring(notice, acting, now)),
+            NoticeKind::Notice => self.send(self.show(notice, acting, now, quiet)),
         };
         let stands_on_the_phones = taken && !notice.tag.is_empty();
         if stands_on_the_phones {
@@ -943,8 +1064,12 @@ impl Banners for Push {
         if moved {
             self.keep();
         }
+        lock(&self.held).retain(|kept| match kept {
+            Held::Notice(notice) => notice.tag != tag && notice.group() != tag,
+            Held::Withdraw(..) => true,
+        });
         if let Some(until) = until.filter(|until| *until == 0 || *until > now) {
-            self.send(self.withdrawal(tag, until, now));
+            self.delivered(Held::Withdraw(tag.to_owned(), until), now);
         }
     }
 }
@@ -995,6 +1120,13 @@ mod tests {
     }
 
     fn push(devices: &[(&str, &str)]) -> (Push, Arc<Recorded>) {
+        push_checked(devices, Arc::new(EveryKey))
+    }
+
+    fn push_checked(
+        devices: &[(&str, &str)],
+        eligibility: Arc<dyn Eligibility>,
+    ) -> (Push, Arc<Recorded>) {
         let apns = apns_with(None);
         let fcm = Fcm {
             project: "ducktape-test".into(),
@@ -1032,8 +1164,160 @@ mod tests {
             registry,
             (Some(Arc::new(apns)), Some(Arc::new(fcm))),
             http.clone(),
+            eligibility,
         );
         (push, http)
+    }
+
+    struct EveryKey;
+
+    impl Eligibility for EveryKey {
+        fn acting(&self, _: u64, keys: &[String]) -> Result<BTreeSet<String>, String> {
+            Ok(keys.iter().cloned().collect())
+        }
+    }
+
+    struct Scripted(Mutex<Vec<Result<BTreeSet<String>, String>>>);
+
+    impl Eligibility for Scripted {
+        fn acting(&self, _: u64, _: &[String]) -> Result<BTreeSet<String>, String> {
+            let mut answers = self.0.lock().unwrap();
+            match answers.len() {
+                1 => answers[0].clone(),
+                _ => answers.remove(0),
+            }
+        }
+    }
+
+    #[test]
+    fn nothing_goes_before_identity_answers_and_nothing_to_a_key_that_left() {
+        let unanswered = Err("the node did not answer".to_owned());
+        let answered = Ok(BTreeSet::from(["key0".to_owned()]));
+        let answers = vec![unanswered.clone(), unanswered, answered];
+        let identity = Arc::new(Scripted(Mutex::new(answers)));
+        let (push, http) = push_checked(&[("apns", SEVEN), ("apns", EIGHT)], identity);
+        assert!(!push.post(&message(1), None));
+        assert!(push.holding());
+        assert!(
+            http.0.lock().unwrap().is_empty(),
+            "nothing goes before identity answers"
+        );
+        push.release();
+        assert!(
+            http.0.lock().unwrap().is_empty(),
+            "nor while it still does not"
+        );
+        push.release();
+        let sent = std::mem::take(&mut *http.0.lock().unwrap());
+        assert_eq!(sent.len(), 1, "the held notice goes once: {sent:#?}");
+        assert!(
+            sent[0].url.ends_with(SEVEN),
+            "to the key that acts, never the one that left"
+        );
+        assert!(!push.holding());
+        push.release();
+        assert!(http.0.lock().unwrap().is_empty(), "and never again");
+    }
+
+    fn withdrawn_while_held(held: Notice, withdrawn: &str) {
+        let unanswered = Err("the node did not answer".to_owned());
+        let answered = Ok(BTreeSet::from(["key0".to_owned()]));
+        let answers = vec![unanswered.clone(), unanswered, answered];
+        let identity = Arc::new(Scripted(Mutex::new(answers)));
+        let (push, http) = push_checked(&[("apns", SEVEN), ("apns", EIGHT)], identity);
+        let outside = Notice {
+            tag: "task/7".into(),
+            link: format!("duck://{CHAIN}/task/7"),
+            ..message(2)
+        };
+        assert!(!push.post(&held, None));
+        assert!(!push.post(&outside, None));
+        push.withdraw(CHAIN, withdrawn);
+        push.release();
+        let sent = std::mem::take(&mut *http.0.lock().unwrap());
+        let shown: Vec<&Request> = (sent.iter())
+            .filter(|request| header(request, "apns-push-type") == "alert")
+            .collect();
+        let taken_down = (sent.iter())
+            .filter(|request| header(request, "apns-push-type") == "background")
+            .count();
+        assert_eq!(
+            shown.len(),
+            1,
+            "only the notice outside the withdraw shows: {sent:#?}"
+        );
+        assert!(shown[0].url.ends_with(SEVEN), "on the key that acts");
+        let body: serde_json::Value = serde_json::from_slice(&shown[0].body).unwrap();
+        assert_eq!(body["tag"], "task/7");
+        assert_eq!(taken_down, 0, "nothing stood, so no withdraw goes");
+        assert_eq!(sent.len(), 1);
+        assert!(!push.holding());
+    }
+
+    #[test]
+    fn a_withdraw_held_after_its_notice_showed_goes_once_to_the_key_that_acts() {
+        let both = Ok(BTreeSet::from(["key0".to_owned(), "key1".to_owned()]));
+        let unanswered = Err("the node did not answer".to_owned());
+        let key0 = Ok(BTreeSet::from(["key0".to_owned()]));
+        let identity = Arc::new(Scripted(Mutex::new(vec![both, unanswered, key0])));
+        let (push, http) = push_checked(&[("apns", SEVEN), ("apns", EIGHT)], identity);
+        assert!(push.post(&message(1), None));
+        let shown = std::mem::take(&mut *http.0.lock().unwrap());
+        assert_eq!(shown.len(), 2, "shown on both devices: {shown:#?}");
+        push.withdraw(CHAIN, "chat/#general");
+        assert!(push.holding());
+        assert!(
+            http.0.lock().unwrap().is_empty(),
+            "nothing while identity is silent"
+        );
+        push.release();
+        let sent = std::mem::take(&mut *http.0.lock().unwrap());
+        assert_eq!(sent.len(), 1, "one withdraw and no notice again: {sent:#?}");
+        assert_eq!(header(&sent[0], "apns-push-type"), "background");
+        assert!(
+            sent[0].url.ends_with(SEVEN),
+            "to the key that acts, never the one that left"
+        );
+        assert!(!push.holding());
+        push.release();
+        assert!(http.0.lock().unwrap().is_empty(), "and never again");
+    }
+
+    #[test]
+    fn what_is_held_goes_before_anything_newer() {
+        let unanswered = Err("the node did not answer".to_owned());
+        let answered = Ok(BTreeSet::from(["key0".to_owned()]));
+        let identity = Arc::new(Scripted(Mutex::new(vec![unanswered, answered])));
+        let (push, http) = push_checked(&[("apns", SEVEN), ("apns", EIGHT)], identity);
+        let newer = Notice {
+            tag: "task/7".into(),
+            link: format!("duck://{CHAIN}/task/7"),
+            ..message(2)
+        };
+        assert!(!push.post(&message(1), None));
+        assert!(push.post(&newer, None));
+        let sent = std::mem::take(&mut *http.0.lock().unwrap());
+        let tags: Vec<String> = (sent.iter())
+            .map(|request| serde_json::from_slice::<serde_json::Value>(&request.body).unwrap())
+            .map(|body| body["tag"].as_str().unwrap_or_default().to_owned())
+            .collect();
+        assert_eq!(tags, ["chat/#general", "task/7"], "{sent:#?}");
+        assert!(!push.holding());
+    }
+
+    #[test]
+    fn a_held_notice_withdrawn_by_its_tag_never_shows() {
+        withdrawn_while_held(message(1), "chat/#general");
+    }
+
+    #[test]
+    fn a_held_notice_withdrawn_by_its_group_never_shows() {
+        let reply = Notice {
+            tag: "chat/message/m7".into(),
+            link: format!("duck://{CHAIN}/@ducktape-industries/conversations/chat/room/r1/7"),
+            ..message(7)
+        };
+        withdrawn_while_held(reply, "chat/chat/room/r1");
     }
 
     fn call(until: u64) -> Notice {

@@ -144,13 +144,28 @@ impl Devices {
         self.moved.notify_one();
     }
 
-    /// `account`'s tokens of `kind`, each with its env.
+    #[cfg(test)]
     pub fn tokens(&self, account: u64, kind: &str) -> Vec<(String, String)> {
+        (self.keyed_tokens(account, kind).into_iter())
+            .map(|(_, token, env)| (token, env))
+            .collect()
+    }
+
+    pub fn keyed_tokens(&self, account: u64, kind: &str) -> Vec<(String, String, String)> {
         lock(&self.rows)
             .iter()
             .filter(|row| row.account == account && row.kind == kind && !row.token.is_empty())
-            .map(|row| (row.token.clone(), row.env.clone()))
+            .map(|row| (row.key.clone(), row.token.clone(), row.env.clone()))
             .collect()
+    }
+
+    pub fn keys(&self, account: u64) -> Vec<String> {
+        let keys: std::collections::BTreeSet<String> = lock(&self.rows)
+            .iter()
+            .filter(|row| row.account == account && !row.token.is_empty())
+            .map(|row| row.key.clone())
+            .collect();
+        keys.into_iter().collect()
     }
 
     /// Each account with a device, and its canonical signer: the smallest
