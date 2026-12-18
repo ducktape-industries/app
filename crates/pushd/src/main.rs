@@ -14,8 +14,8 @@
 //! own. Both come from the runtime's feeds (`runtime::heights`,
 //! `runtime::writes`), which wait out a gap in the node and read again once
 //! it answers, so one network's gap leaves the other networks' pushes
-//! running; a feed ends only when the node refuses it, and that ends the
-//! process, for its service manager to start again.
+//! running; a feed ends only when the node refuses it or its task dies,
+//! and either ends the process, for its service manager to start again.
 //! For the accounts with a device in the registry (`registry.rs`: a phone
 //! registers its push token signed by a key identity says acts as the
 //! account), it runs each listed program's notifier through the app's own
@@ -183,16 +183,16 @@ fn start() -> Result<(), String> {
         (Some(network), _) | (None, [network]) => data.join(&network.name),
         (None, _) => data.clone(),
     };
-    contract::install(Arc::new(Headless::new(&home)?));
+    let installed = installed::install(Arc::new(Headless::new(&home)?));
     match (only, &config.networks[..]) {
-        (Some(network), _) => run(network, &config, &data, None),
+        (Some(network), _) => run(network, &config, &data, None, &installed),
         (None, [network]) => {
-            let door = open_door(&config, &data)?;
-            run(network, &config, &data, door)
+            let door = open_door(&config, &data, &installed)?;
+            run(network, &config, &data, door, &installed)
         }
         (None, networks) => {
-            let door = open_door(&config, &data)?;
-            supervise(&config_path, &data, networks, door)
+            let door = open_door(&config, &data, &installed)?;
+            supervise(&config_path, &data, networks, door, &installed)
         }
     }
 }
@@ -205,9 +205,26 @@ fn is_single_path_segment(name: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
 }
 
+mod installed {
+    use super::{Arc, OsServices, contract};
+
+    /// What only [`install`] makes and every process path takes: none runs before the
+    /// process's services are in.
+    pub struct Installed(());
+
+    pub fn install(os: Arc<dyn OsServices>) -> Installed {
+        contract::install(os);
+        Installed(())
+    }
+}
+
 type DoorLost = tokio::sync::mpsc::UnboundedReceiver<String>;
 
-fn open_door(config: &Config, data: &Path) -> Result<Option<DoorLost>, String> {
+fn open_door(
+    config: &Config,
+    data: &Path,
+    _: &installed::Installed,
+) -> Result<Option<DoorLost>, String> {
     let Some(listen) = &config.listen else {
         tracing::warn!(target: "pushd", "no `listen`: no device can register");
         return Ok(None);
@@ -244,6 +261,7 @@ fn supervise(
     data: &Path,
     networks: &[Network],
     mut door: Option<DoorLost>,
+    _: &installed::Installed,
 ) -> Result<(), String> {
     let me = std::env::current_exe().map_err(|error| error.to_string())?;
     rt::task::handle().block_on(async {
@@ -267,8 +285,11 @@ fn supervise(
             },
             lost = door_lost(&mut door) => format!("the door: {lost}"),
         };
-        for (_, other) in &mut children {
-            let _ = other.start_kill();
+        for (name, other) in &mut children {
+            if let Err(error) = other.start_kill() {
+                tracing::warn!(target: "pushd", network = name.as_str(), %error,
+                    "its pushd was not sent the kill");
+            }
         }
         Err::<(), String>(ended)
     })
@@ -303,6 +324,7 @@ fn run(
     config: &Config,
     data: &Path,
     mut door: Option<DoorLost>,
+    _: &installed::Installed,
 ) -> Result<(), String> {
     let (apns, fcm, web) = credentials(config)?;
     let http: Arc<dyn push::Http> = Arc::new(push::Client::new()?);

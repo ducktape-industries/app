@@ -1847,6 +1847,63 @@ fn a_query_is_signed_by_its_recipients_reader_else_its_networks_seated_key() {
     crate::backend::test_seats().lock_signer();
 }
 
+/// A changes socket whose task dies (here a panic: no services for its reader) ends its
+/// followers with why on its way out, so none of them waits on a feed nothing feeds.
+#[test]
+fn a_changes_socket_whose_task_dies_ends_its_followers_with_why() {
+    let flaky = flaky_changes_node();
+    let readers: noded_client::Readers =
+        std::sync::Arc::new(|_: &str| -> std::sync::Arc<dyn noded_client::Signer> {
+            panic!("the shell installed no services")
+        });
+    let client = flaky.node.client.clone().reading_as(readers);
+    let slot = std::sync::Arc::new(Slot::merging(standing::delivered));
+    let followers = std::sync::Arc::new(std::sync::Mutex::new(Fanout {
+        slots: vec![std::sync::Arc::downgrade(&slot)],
+        newest: None,
+        ended: false,
+    }));
+    let socket = standing::socket(client, "programs".into(), followers, Default::default());
+    let died = handle().block_on(handle().spawn(socket));
+    assert!(
+        died.is_err_and(|died| died.is_panic()),
+        "the socket's task died"
+    );
+    let told = slot.pending.lock().unwrap().take();
+    assert!(
+        matches!(told.and_then(|delivery| delivery.change), Some(Err(_))),
+        "its followers heard no end"
+    );
+}
+
+/// A feed its last holder dropped (a view gone away) stops its socket without ending its
+/// followers: that is no failure, and a watch's standings outlive it for the view's return.
+#[test]
+fn a_feed_its_holders_dropped_stops_its_socket_without_ending_it() {
+    let slot = std::sync::Arc::new(Slot::merging(newest));
+    let followers: Followers<Answer> = std::sync::Arc::new(std::sync::Mutex::new(Fanout {
+        slots: vec![std::sync::Arc::downgrade(&slot)],
+        newest: None,
+        ended: false,
+    }));
+    let (gone, stopped) = tokio::sync::oneshot::channel::<()>();
+    let (began, begun) = tokio::sync::oneshot::channel::<()>();
+    let fed = followers.clone();
+    let socket = rt::task::spawn(async move {
+        let _gone = gone;
+        let _dying = Dying::new(&fed, |refusal: wire::Error| end(&fed, Err(refusal)));
+        let _ = began.send(());
+        std::future::pending::<()>().await
+    });
+    handle().block_on(begun).expect("the socket's task ran");
+    drop(Feed { followers, socket });
+    let _ = handle().block_on(stopped);
+    assert!(
+        slot.pending.lock().unwrap().is_none(),
+        "a dropped feed ended its followers"
+    );
+}
+
 #[test]
 fn a_programs_writes_are_heard_and_end_when_the_node_refuses() {
     let paced = std::sync::Arc::new(tokio::sync::Semaphore::new(0));

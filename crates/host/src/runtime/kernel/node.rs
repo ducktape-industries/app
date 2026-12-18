@@ -876,7 +876,43 @@ fn newest(pending: Option<Answer>, item: Answer) -> Answer {
 
 impl<T> Drop for Feed<T> {
     fn drop(&mut self) {
+        self.followers
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .ended = true;
         self.socket.abort();
+    }
+}
+
+/// A feed socket task's hold on its followers: should the task die before it ended them (a
+/// panic unwinding it), its drop ends them with why, so none waits on a feed nothing feeds.
+struct Dying<T, F: FnOnce(wire::Error)> {
+    followers: Followers<T>,
+    end: Option<F>,
+}
+
+impl<T, F: FnOnce(wire::Error)> Dying<T, F> {
+    fn new(followers: &Followers<T>, end: F) -> Self {
+        Self {
+            followers: followers.clone(),
+            end: Some(end),
+        }
+    }
+}
+
+impl<T, F: FnOnce(wire::Error)> Drop for Dying<T, F> {
+    fn drop(&mut self) {
+        let ended = self
+            .followers
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .ended;
+        if let (false, Some(end)) = (ended, self.end.take()) {
+            end(wire::Error::new(
+                refusal::HOST_FAULT,
+                "the feed's task died before it ended",
+            ));
+        }
     }
 }
 
@@ -1096,6 +1132,9 @@ fn tell_newest(followers: &Followers<Answer>, head: noded::Head) {
 
 async fn heads_socket(client: RpcClient, followers: Followers<Answer>) {
     use futures::StreamExt as _;
+    let _dying = Dying::new(&followers, |refusal: wire::Error| {
+        end(&followers, Err(refusal))
+    });
     let mut block_time_ms = client.block_time();
     let mut away = false;
     loop {

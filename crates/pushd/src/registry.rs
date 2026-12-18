@@ -602,7 +602,7 @@ impl Door {
             let missed = self.recheck(network, &accounts).await;
             keep_answered(&mut kept, moved.unwrap_or_default(), &missed);
             if writes.next().await.is_none() {
-                return "the node refused identity's changes".to_owned();
+                return "identity's changes ended".to_owned();
             }
         }
     }
@@ -682,10 +682,12 @@ impl Door {
         let handle = rt::task::handle();
         let (lost, ended) = tokio::sync::mpsc::unbounded_channel();
         for network in self.networks.clone() {
-            let (door, lost) = (self.clone(), lost.clone());
+            let (door, lost, name) = (self.clone(), lost.clone(), network.name.clone());
+            let followed = handle.spawn(async move { door.departures_followed(&network).await });
             handle.spawn(async move {
-                let ended = door.departures_followed(&network).await;
-                let _ = lost.send(format!("{}: {ended}", network.name));
+                let ended =
+                    (followed.await).unwrap_or_else(|died| format!("its task died: {died}"));
+                let _ = lost.send(format!("{name}: {ended}"));
             });
         }
         let listener = handle
@@ -1461,5 +1463,463 @@ mod tests {
             )
         );
         assert_eq!(health(Vec::new()).0, 503);
+    }
+
+    const FAKE_IDENTITY: &str = "identity";
+
+    #[derive(Debug, PartialEq, Eq)]
+    struct OfKeyAsked {
+        node: &'static str,
+        key: Vec<u8>,
+        revoked: bool,
+    }
+
+    fn asked(node: &'static str, key: u8, revoked: bool) -> OfKeyAsked {
+        OfKeyAsked {
+            node,
+            key: vec![key; 32],
+            revoked,
+        }
+    }
+
+    #[derive(Default)]
+    struct FakeIdentity {
+        accounts: HashMap<Vec<u8>, u64>,
+        revoked: std::collections::HashSet<Vec<u8>>,
+        departures: HashMap<u64, u64>,
+        changes: Vec<noded_client::wire::Change>,
+        following: Vec<tokio::sync::mpsc::UnboundedSender<noded_client::wire::Change>>,
+    }
+
+    /// A node on loopback whose identity answers `OfKey` and `Get` and, where it `departures`,
+    /// counts departures, else refuses that query as an identity from before it does. Where it
+    /// serves `changes`, its socket of identity's changes replays each to one that opens late;
+    /// else that socket is refused, as a node refuses a route it has not.
+    struct FakeNode {
+        name: &'static str,
+        departures: bool,
+        changes: bool,
+        genesis: u8,
+        kept: Mutex<FakeIdentity>,
+        told: tokio::sync::mpsc::UnboundedSender<OfKeyAsked>,
+    }
+
+    impl FakeNode {
+        fn start(
+            name: &'static str,
+            departures: bool,
+            changes: bool,
+            genesis: u8,
+            told: tokio::sync::mpsc::UnboundedSender<OfKeyAsked>,
+        ) -> (Arc<Self>, String) {
+            let key_of = |(account, key): (u64, u8)| (vec![key; 32], account);
+            let kept = FakeIdentity {
+                accounts: fake_keys(genesis).into_iter().map(key_of).collect(),
+                ..FakeIdentity::default()
+            };
+            let node = Arc::new(Self {
+                name,
+                departures,
+                changes,
+                genesis,
+                kept: Mutex::new(kept),
+                told,
+            });
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+            listener.set_nonblocking(true).unwrap();
+            let url = format!("http://{}", listener.local_addr().unwrap());
+            let serving = node.clone();
+            rt::task::handle().spawn(async move {
+                let listener = tokio::net::TcpListener::from_std(listener).unwrap();
+                while let Ok((stream, _)) = listener.accept().await {
+                    tokio::spawn(serving.clone().served(stream));
+                }
+            });
+            (node, url)
+        }
+
+        fn revoke(&self, account: u64, key: u8) {
+            let mut kept = lock(&self.kept);
+            kept.revoked.insert(vec![key; 32]);
+            *kept.departures.entry(account).or_default() += 1;
+            let change = noded_client::wire::Change {
+                height: 5 + kept.changes.len() as u64,
+                root: abi::Root([0; 32]),
+                writes: vec![(vec![key; 32], None)],
+            };
+            kept.changes.push(change.clone());
+            kept.following
+                .retain(|follower| follower.send(change.clone()).is_ok());
+        }
+
+        fn status(&self) -> noded_client::wire::Status {
+            noded_client::wire::Status {
+                network: self.name.into(),
+                genesis: [self.genesis; 32],
+                roles: abi::Roles::from_iter([(abi::role::IDENTITY, FAKE_IDENTITY)]),
+                ..binding_identity()
+            }
+        }
+
+        async fn served(self: Arc<Self>, mut stream: tokio::net::TcpStream) {
+            let Some((head, body)) = fake_request(&mut stream).await else {
+                return;
+            };
+            let mut words = head.split(' ');
+            let method = words.next().unwrap_or_default().to_owned();
+            let target = words.next().unwrap_or_default();
+            let path = target.split('?').next().unwrap_or_default().to_owned();
+            let changes = format!("/v1/changes/{FAKE_IDENTITY}");
+            match (method.as_str(), path.as_str()) {
+                ("GET", "/v1/status") => {
+                    fake_answer(&mut stream, 200, abi::encode(&self.status())).await
+                }
+                ("POST", "/v1/query") => match self.asked(&body) {
+                    Some(Ok(reply)) => fake_answer(&mut stream, 200, reply).await,
+                    Some(Err(refusal)) => {
+                        fake_answer(&mut stream, 400, abi::encode(&refusal)).await
+                    }
+                    None => fake_answer(&mut stream, 404, Vec::new()).await,
+                },
+                ("GET", path) if path == changes && self.changes => {
+                    self.follow(stream, &head).await
+                }
+                _ => fake_answer(&mut stream, 404, Vec::new()).await,
+            }
+        }
+
+        fn asked(&self, body: &[u8]) -> Option<Result<Vec<u8>, abi::Refusal>> {
+            let query: noded_client::wire::Query = abi::decode(body).ok()?;
+            let noded_client::wire::Ask::Signed(frame) = query.ask else {
+                return None;
+            };
+            let frame: noded_client::wire::Frame = abi::decode(&frame).ok()?;
+            if frame.body.target != FAKE_IDENTITY {
+                return None;
+            }
+            let reply = match abi::decode(&frame.body.payload).ok()? {
+                identity::Query::OfKey { key } => {
+                    let (acting, revoked) = {
+                        let kept = lock(&self.kept);
+                        (
+                            kept.accounts.get(&key).copied(),
+                            kept.revoked.contains(&key),
+                        )
+                    };
+                    let _ = self.told.send(OfKeyAsked {
+                        node: self.name,
+                        key,
+                        revoked,
+                    });
+                    identity::Reply::Number(acting.filter(|_| !revoked))
+                }
+                identity::Query::Get { number } => {
+                    identity::Reply::Account(Some(fake_account(number)))
+                }
+                identity::Query::Departures { accounts } if self.departures => {
+                    let kept = lock(&self.kept);
+                    let count =
+                        |account: &u64| kept.departures.get(account).copied().unwrap_or_default();
+                    identity::Reply::Departures(accounts.iter().map(count).collect())
+                }
+                identity::Query::Departures { .. } => {
+                    let refusal =
+                        abi::Refusal::new(abi::reason::INVALID_INPUT, "Unexpected variant tag: 34");
+                    return Some(Err(refusal));
+                }
+                _ => return None,
+            };
+            Some(Ok(abi::encode(&abi::encode(&reply))))
+        }
+
+        async fn follow(&self, mut stream: tokio::net::TcpStream, head: &str) {
+            use futures::{SinkExt as _, StreamExt as _};
+            use tokio::io::AsyncWriteExt as _;
+            use tokio_tungstenite::tungstenite::{Message, handshake, protocol::Role};
+            let key = fake_header(head, "sec-websocket-key").unwrap_or_default();
+            let accepted = format!(
+                "HTTP/1.1 101 Switching Protocols\r\nconnection: upgrade\r\nupgrade: websocket\r\n\
+                 sec-websocket-accept: {}\r\n\r\n",
+                handshake::derive_accept_key(key.as_bytes())
+            );
+            if stream.write_all(accepted.as_bytes()).await.is_err() {
+                return;
+            }
+            let mut socket =
+                tokio_tungstenite::WebSocketStream::from_raw_socket(stream, Role::Server, None)
+                    .await;
+            let (follower, mut changes) = tokio::sync::mpsc::unbounded_channel();
+            {
+                let mut kept = lock(&self.kept);
+                for change in &kept.changes {
+                    let _ = follower.send(change.clone());
+                }
+                kept.following.push(follower);
+            }
+            loop {
+                tokio::select! {
+                    change = changes.recv() => {
+                        let Some(change) = change else {
+                            return;
+                        };
+                        if socket.send(Message::Binary(abi::encode(&change))).await.is_err() {
+                            return;
+                        }
+                    }
+                    heard = socket.next() => match heard {
+                        Some(Ok(_)) => {}
+                        _ => return,
+                    },
+                }
+            }
+        }
+    }
+
+    async fn fake_request(stream: &mut tokio::net::TcpStream) -> Option<(String, Vec<u8>)> {
+        use tokio::io::AsyncReadExt as _;
+        let mut head = Vec::new();
+        while !head.ends_with(b"\r\n\r\n") {
+            head.push(stream.read_u8().await.ok()?);
+        }
+        let head = String::from_utf8(head).ok()?;
+        let length =
+            fake_header(&head, "content-length").map_or(0, |value| value.parse().unwrap_or(0));
+        let mut body = vec![0; length];
+        stream.read_exact(&mut body).await.ok()?;
+        Some((head, body))
+    }
+
+    fn fake_header<'a>(head: &'a str, name: &str) -> Option<&'a str> {
+        head.lines()
+            .filter_map(|line| line.split_once(':'))
+            .find(|(field, _)| field.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.trim())
+    }
+
+    async fn fake_answer(stream: &mut tokio::net::TcpStream, status: u16, body: Vec<u8>) {
+        use tokio::io::AsyncWriteExt as _;
+        let reason = match status {
+            200 => "OK",
+            400 => "Bad Request",
+            _ => "Not Found",
+        };
+        let head = format!(
+            "HTTP/1.1 {status} {reason}\r\ncontent-type: application/octet-stream\r\n\
+             content-length: {}\r\nconnection: close\r\n\r\n",
+            body.len()
+        );
+        let _ = stream.write_all(head.as_bytes()).await;
+        let _ = stream.write_all(&body).await;
+        let _ = stream.shutdown().await;
+    }
+
+    fn fake_account(number: u64) -> identity::Account {
+        let card = identity::Card {
+            name: format!("account {number}"),
+            avatar: None,
+            bio: None,
+            updated_at: 0,
+        };
+        identity::Account {
+            number,
+            card,
+            control: identity::Control::User { keys: Vec::new() },
+        }
+    }
+
+    /// Accounts 15 and 16, each with one key: its network's byte plus 1, plus 2.
+    fn fake_keys(network: u8) -> [(u64, u8); 2] {
+        [(15, network + 1), (16, network + 2)]
+    }
+
+    fn hex_key(key: u8) -> String {
+        format!("{key:02x}").repeat(32)
+    }
+
+    fn fake_followed(
+        folder: &Path,
+        name: &str,
+        client: noded_client::Client,
+        network: u8,
+    ) -> Arc<Followed> {
+        std::fs::create_dir_all(folder.join(name)).unwrap();
+        let file = folder.join(name).join("devices.json");
+        let row = |(account, key): (u64, u8)| Row {
+            account,
+            key: hex_key(key),
+            kind: "fcm".into(),
+            token: format!("t{account}"),
+            env: String::new(),
+            at: 1,
+            reader: String::new(),
+        };
+        let rows: Vec<Row> = fake_keys(network).into_iter().map(row).collect();
+        std::fs::write(&file, serde_json::to_vec(&rows).unwrap()).unwrap();
+        Arc::new(Followed {
+            name: name.into(),
+            devices: Devices::load(&file).unwrap(),
+            client,
+            chain: Mutex::default(),
+            attend: PathBuf::new(),
+        })
+    }
+
+    /// The accounts `network` holds a device for, as the door holds them and as its file does.
+    fn rows(folder: &Path, network: &Followed) -> Vec<(u64, String)> {
+        let held = network.devices.accounts();
+        let file = folder.join(&network.name).join("devices.json");
+        assert_eq!(Devices::load(&file).unwrap().accounts(), held);
+        held
+    }
+
+    type Lost = tokio::sync::mpsc::UnboundedReceiver<String>;
+
+    type Heard = tokio::sync::mpsc::UnboundedReceiver<OfKeyAsked>;
+
+    async fn heard_all(
+        heard: &mut Heard,
+        lost: &mut Lost,
+        wanted: &[OfKeyAsked],
+        seen: &mut Vec<OfKeyAsked>,
+    ) {
+        while !wanted.iter().all(|asked| seen.contains(asked)) {
+            tokio::select! {
+                biased;
+                ended = lost.recv() => panic!("a network was lost: {ended:?}"),
+                asked = heard.recv() => seen.push(asked.expect("the fake nodes are up")),
+            }
+        }
+    }
+
+    async fn rows_written(network: &Followed, lost: &mut Lost) {
+        tokio::select! {
+            biased;
+            ended = lost.recv() => panic!("a network was lost: {ended:?}"),
+            () = network.devices.moved() => {}
+        }
+    }
+
+    fn drained(heard: &mut Heard) -> Vec<OfKeyAsked> {
+        std::iter::from_fn(|| heard.try_recv().ok()).collect()
+    }
+
+    /// One door over two nodes, one whose identity counts departures and one whose identity
+    /// refuses that query: a key revoked on either, after the door's start lookup, is asked of
+    /// its node again and its row alone dropped, the other network's rows as they were.
+    #[test]
+    fn a_key_revoked_on_either_node_is_asked_again_and_only_its_row_is_dropped() {
+        let (told, mut heard) = tokio::sync::mpsc::unbounded_channel();
+        let folder = tempfile::tempdir().unwrap();
+        let (counting, at) = FakeNode::start("pond", true, true, 0xa0, told.clone());
+        let pond = fake_followed(folder.path(), "pond", noded_client::Client::new(at), 0xa0);
+        let (refusing, at) = FakeNode::start("dachs", false, true, 0xb0, told);
+        let dachs = fake_followed(folder.path(), "dachs", noded_client::Client::new(at), 0xb0);
+        let door = Arc::new(Door::new(
+            vec![pond.clone(), dachs.clone()],
+            Arc::new(key()),
+        ));
+        let mut lost = door
+            .serve(std::net::TcpListener::bind("127.0.0.1:0").unwrap())
+            .unwrap();
+        let mut seen = Vec::new();
+        let start = [
+            asked("pond", 0xa1, false),
+            asked("pond", 0xa2, false),
+            asked("dachs", 0xb1, false),
+            asked("dachs", 0xb2, false),
+        ];
+        rt::task::handle().block_on(async {
+            heard_all(&mut heard, &mut lost, &start, &mut seen).await;
+            counting.revoke(15, 0xa1);
+            rows_written(&pond, &mut lost).await;
+        });
+        seen.extend(drained(&mut heard));
+        assert!(seen.contains(&asked("pond", 0xa1, true)), "{seen:?}");
+        assert_eq!(rows(folder.path(), &pond), [(16, hex_key(0xa2))]);
+        assert_eq!(
+            rows(folder.path(), &dachs),
+            [(15, hex_key(0xb1)), (16, hex_key(0xb2))]
+        );
+        rt::task::handle().block_on(async {
+            refusing.revoke(15, 0xb1);
+            rows_written(&dachs, &mut lost).await;
+        });
+        seen.extend(drained(&mut heard));
+        assert!(seen.contains(&asked("dachs", 0xb1, true)), "{seen:?}");
+        assert_eq!(rows(folder.path(), &pond), [(16, hex_key(0xa2))]);
+        assert_eq!(rows(folder.path(), &dachs), [(16, hex_key(0xb2))]);
+    }
+
+    /// A network whose identity changes end (here its node refuses their socket) is the door's
+    /// report, by the network's name, that it is lost: the supervisor's cue to end pushd.
+    #[test]
+    fn a_network_whose_identity_changes_end_is_reported_lost_by_name() {
+        let (told, _heard) = tokio::sync::mpsc::unbounded_channel();
+        let folder = tempfile::tempdir().unwrap();
+        let (_node, at) = FakeNode::start("pond", true, false, 0xa0, told);
+        let pond = fake_followed(folder.path(), "pond", noded_client::Client::new(at), 0xa0);
+        let door = Arc::new(Door::new(vec![pond], Arc::new(key())));
+        let mut lost = door
+            .serve(std::net::TcpListener::bind("127.0.0.1:0").unwrap())
+            .unwrap();
+        let ended = rt::task::handle().block_on(lost.recv());
+        assert_eq!(ended.as_deref(), Some("pond: identity's changes ended"));
+    }
+
+    /// A network whose feed of identity's changes dies (here its task panics: no reader for the
+    /// node's reads) is reported lost by name all the same, never left silent.
+    #[test]
+    fn a_network_whose_identity_feed_dies_is_reported_lost_by_name() {
+        let (told, _heard) = tokio::sync::mpsc::unbounded_channel();
+        let folder = tempfile::tempdir().unwrap();
+        let (_node, at) = FakeNode::start("pond", true, true, 0xa0, told);
+        let readers: noded_client::Readers = Arc::new(|_: &str| -> Arc<dyn noded_client::Signer> {
+            panic!("the shell installed no services")
+        });
+        let client = noded_client::Client::new(at).reading_as(readers);
+        let pond = fake_followed(folder.path(), "pond", client, 0xa0);
+        let door = Arc::new(Door::new(vec![pond], Arc::new(key())));
+        let mut lost = door
+            .serve(std::net::TcpListener::bind("127.0.0.1:0").unwrap())
+            .unwrap();
+        let ended = rt::task::handle().block_on(lost.recv());
+        assert_eq!(ended.as_deref(), Some("pond: identity's changes ended"));
+    }
+
+    /// A reader whose signature panics, as one whose services were never installed does.
+    struct Unread;
+
+    impl noded_client::Signer for Unread {
+        fn scheme(&self) -> abi::Scheme {
+            abi::Scheme::Ed25519
+        }
+
+        fn public_key(&self) -> Vec<u8> {
+            vec![0; 32]
+        }
+
+        fn sign<'a>(
+            &'a self,
+            _: &'a [u8],
+            _: &'a [u8],
+        ) -> rt::Fut<'a, Result<Vec<u8>, noded_client::SignError>> {
+            panic!("the shell installed no services")
+        }
+    }
+
+    /// A network whose door task dies (here its reader panics) is reported lost by name, not
+    /// left to the report channel's close, which another network's task would hold open.
+    #[test]
+    fn a_network_whose_door_task_dies_is_reported_lost_by_name() {
+        let (told, _heard) = tokio::sync::mpsc::unbounded_channel();
+        let folder = tempfile::tempdir().unwrap();
+        let (_node, at) = FakeNode::start("pond", true, true, 0xa0, told);
+        let pond = fake_followed(folder.path(), "pond", noded_client::Client::new(at), 0xa0);
+        let door = Arc::new(Door::new(vec![pond], Arc::new(Unread)));
+        let mut lost = door
+            .serve(std::net::TcpListener::bind("127.0.0.1:0").unwrap())
+            .unwrap();
+        let ended = rt::task::handle().block_on(lost.recv()).unwrap_or_default();
+        assert!(ended.starts_with("pond: its task died"), "{ended}");
     }
 }

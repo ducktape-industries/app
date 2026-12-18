@@ -219,6 +219,7 @@ pub(super) async fn socket(
         followers: &followers,
         standings: &standings,
     };
+    let _dying = Dying::new(&followers, |refusal: wire::Error| pushing.end(refusal));
     pushing.run().await
 }
 
