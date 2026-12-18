@@ -84,6 +84,18 @@ fn kept(key: &str) -> &'static str {
     format!("{}-{key}", browser_kept_modifier()).leak()
 }
 
+fn network_modifier() -> &'static str {
+    match (mac(), on_a_mac_page()) {
+        (true, _) => "ctrl",
+        (false, true) => "ctrl-cmd",
+        (false, false) => "ctrl-alt",
+    }
+}
+
+fn network_chord(key: &str) -> &'static str {
+    format!("{}-{key}", network_modifier()).leak()
+}
+
 gpui_kit::actions!(
     desk,
     [
@@ -111,6 +123,10 @@ gpui_kit::actions!(
 #[derive(Clone, Debug, PartialEq, Action)]
 #[action(namespace = desk, no_json)]
 pub(crate) struct FocusPane(pub(crate) usize);
+
+#[derive(Clone, Debug, PartialEq, Action)]
+#[action(namespace = desk, no_json)]
+pub(crate) struct SwitchNetwork(pub(crate) usize);
 
 #[derive(Clone, Debug, PartialEq, Action)]
 #[action(namespace = desk, no_json)]
@@ -197,6 +213,11 @@ pub(crate) fn bind(cx: &mut gpui_kit::App) {
             kept(&(nth + 1).to_string()),
             FocusPane(nth),
             DESK,
+        ));
+        bindings.push(KeyBinding::new(
+            network_chord(&(nth + 1).to_string()),
+            SwitchNetwork(nth),
+            Some("Ducktape && on_desk"),
         ));
     }
     cx.bind_keys(bindings);
@@ -352,6 +373,16 @@ impl WindowRoot {
             .on_action(
                 cx.listener(|this, FocusPane(index): &FocusPane, window, cx| {
                     this.pane_message(PaneMessage::Focus(*index), window, cx)
+                }),
+            )
+            .on_action(
+                cx.listener(|this, SwitchNetwork(place): &SwitchNetwork, _, cx| {
+                    let (windows, key, place) = (this.app.windows.clone(), this.key, *place);
+                    cx.defer(move |cx| {
+                        windows.update(cx, |windows, cx| {
+                            windows.switch_to_network_at(key, place, cx)
+                        })
+                    });
                 }),
             )
             .on_action(cx.listener(|this, _: &ToggleSpotlight, _, cx| {
@@ -615,6 +646,35 @@ mod tests {
         }
         for (stroke, _) in SNAP_CTRL_ALT {
             assert!(!owned.iter().any(|it| it == stroke), "{stroke}");
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_network_keys_answer_past_the_launcher_beside_the_pane_keys(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        cx.update(bind);
+        let desk = "Ducktape console on_desk desk";
+        for nth in 1..=9 {
+            let place = nth.to_string();
+            let network = network_chord(&place);
+            for context in [desk, "Ducktape console on_desk overlay", "Ducktape on_desk"] {
+                assert_eq!(
+                    resolve(network, &[context], cx).as_deref(),
+                    Some("desk::SwitchNetwork"),
+                    "{network} in {context}"
+                );
+            }
+            assert_eq!(
+                resolve(network, &["Ducktape console"], cx),
+                None,
+                "the launcher"
+            );
+            assert_eq!(
+                resolve(kept(&place), &[desk], cx).as_deref(),
+                Some("desk::FocusPane"),
+                "{place}"
+            );
         }
     }
 

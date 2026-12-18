@@ -974,7 +974,11 @@ draws nothing.
   one handler (`Windows::act`, the phone's `Root::act`). The network rail
   (`layers/chrome/network_rail.rs`) stands down the console's left in the Sidebar and MenuBar
   layouts, in place of their network button; Headless and a pop-out's header keep the button
-  and its Networks menu. The switchers only switch, add and open the manager; a rail tile's
+  and its Networks menu. In any window past the launcher, a digit key switches to the network at
+  that place in this order, as a click on its rail tile does, and does nothing on the window's own
+  network (`desk::SwitchNetwork`, `Windows::switch_to_network_at`): ⌃1–9 on a Mac, Ctrl Alt 1–9
+  on Linux, whose Ctrl 1–9 picks a window, and in a page Ctrl Alt 1–9, or ⌃⌘1–9 on a Mac.
+  The switchers only switch, add and open the manager; a rail tile's
   menu also opens its network separately; the manager (Settings › Networks, a list whose row
   opens that network's page, the one `Overlays` holds by its place; the phone's
   Settings tab) also opens a network separately, sets verification and uses or forgets each

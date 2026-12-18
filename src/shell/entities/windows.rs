@@ -3578,6 +3578,34 @@ impl Windows {
         }
     }
 
+    pub(crate) fn switch_to_network_at(
+        &mut self,
+        key: WindowKey,
+        place: usize,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(net) = self.net_of(key) else {
+            return;
+        };
+        if let Some(switch) = self.network_switch_at(&net, place, cx) {
+            self.act(switch, &net.session, cx);
+        }
+    }
+
+    pub(crate) fn network_switch_at(
+        &self,
+        net: &Net,
+        place: usize,
+        cx: &App,
+    ) -> Option<ducktape_host::session::NetworkAction> {
+        let known = self.common.known.read(cx).get();
+        let session = net.session.read(cx).get();
+        let networks = ducktape_host::session::networks_of(known, session);
+        let network = networks.get(place)?;
+        let switcher = ducktape_host::session::Surface::Switcher;
+        network.offers(switcher, false).into_iter().next()
+    }
+
     pub(crate) fn leave(&mut self, cx: &mut Context<Self>) {
         let net = Net::new(&self.common, crate::runtime::Network::new(), cx);
         self.hear(&net, cx);

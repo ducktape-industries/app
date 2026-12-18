@@ -162,6 +162,7 @@ pub(super) fn help_view(
         Some((w, "Close the window")),
         Some((chord_label("`"), "The next window")),
         Some((chord_label("1–9"), "A window by its place")),
+        Some((network_label(), "A network by its place in your networks")),
         Some((chord_label("⇧↩"), "Fill the desk with this window")),
         Some((chord_label("⇧M"), "Move this window with the arrows")),
         Some((snap_label(), "Snap this window to half the desk")),
@@ -239,6 +240,14 @@ fn snap_label() -> String {
     match super::keys::mac_labels() {
         true => "⌘⇧←→↑↓".to_owned(),
         false => "Ctrl Alt H L K J".to_owned(),
+    }
+}
+
+fn network_label() -> String {
+    match (super::keys::mac(), super::keys::mac_labels()) {
+        (true, _) => "⌃1–9".to_owned(),
+        (false, true) => "⌃⌘1–9".to_owned(),
+        (false, false) => "Ctrl Alt 1–9".to_owned(),
     }
 }
 

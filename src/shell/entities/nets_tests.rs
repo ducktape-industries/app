@@ -353,6 +353,49 @@ fn the_rail_tiles_each_network_with_its_own_unread_and_a_dropped_tile_takes_its_
     );
 }
 
+#[gpui_kit::test]
+fn a_network_key_switches_to_the_network_at_its_place_never_to_the_windows_own(
+    cx: &mut TestAppContext,
+) {
+    use ducktape_host::session::NetworkAction::Switch;
+    let two = two("nets-network-keys", cx);
+    on_the_menu_bar(&two, cx);
+    let names = names_on_rail(&two, cx);
+    let place_of = |name: &str| names.iter().position(|it| it == name).expect("on the rail");
+    let switch_at = |key: WindowKey, place: usize, cx: &TestAppContext| {
+        let net = net_of(&two.app, key, cx);
+        two.app
+            .windows
+            .read_with(cx, |windows, cx| windows.network_switch_at(&net, place, cx))
+    };
+    let console_to_a = switch_at(two.console, place_of("nets-a"), cx);
+    assert_eq!(
+        console_to_a,
+        Some(Switch(A.into())),
+        "× the console did not go to A"
+    );
+    assert_eq!(
+        switch_at(two.console, place_of("nets-b"), cx),
+        None,
+        "× the console switched to its own network"
+    );
+    assert_eq!(
+        switch_at(two.console, names.len(), cx),
+        None,
+        "× a place no network stands at switched"
+    );
+    assert_eq!(
+        switch_at(two.popped, place_of("nets-b"), cx),
+        Some(Switch(B.into())),
+        "× the pop-out on A did not go to B"
+    );
+    assert_eq!(
+        switch_at(two.popped, place_of("nets-a"), cx),
+        None,
+        "× the pop-out switched to its own network"
+    );
+}
+
 fn resize(app: &Entities, key: WindowKey, w: f32, h: f32, cx: &mut TestAppContext) -> (f32, f32) {
     let handle = app
         .windows
