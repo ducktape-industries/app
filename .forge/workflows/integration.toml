@@ -3,7 +3,7 @@ name = "integration"
 [on]
 dispatch = ["integration"]
 
-# The library tests the pods sandbox refuses (it allows no UDP and no unix socket), each
+# The library and binary tests the pods sandbox refuses (it allows no UDP and no unix socket), each
 # #[ignore]d with that reason. They run on a hand dispatch only, never per push (orthory, 5640
 # thread: no automatic e2e), on the compute slots whose sandbox gives a run loopback UDP and Unix
 # sockets of its own.
@@ -17,6 +17,7 @@ steps = [
     "target-used cargo test --locked -p noded-client --lib ways -- --ignored",
     "target-used cargo test --locked -p ducktape-app --lib profile::tests -- --ignored",
     "target-used cargo test --locked -p ducktape-app --lib windows_tests::a_link_a_later_launch_hands_over -- --ignored",
+    "target-used cargo test --locked -p pushd --bins attend::tests::a_desk_says_where_it_is_and_a_seen_withdraws_on_its_socket -- --ignored",
     "target-used sweep",
 ]
 

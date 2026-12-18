@@ -520,6 +520,7 @@ mod tests {
     }
 
     #[test]
+    #[ignore = "needs a unix socket, which the pods sandbox refuses: integration.toml runs it"]
     fn a_desk_says_where_it_is_and_a_seen_withdraws_on_its_socket() {
         let home = tempfile::tempdir().unwrap();
         let path = socket(home.path());

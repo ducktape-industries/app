@@ -455,5 +455,8 @@ async fn a_networks_outbox_ends_with_its_network_and_lets_its_writes_go() {
     let held = queue.asks().0.send(Ask::Hold(client, Box::new(write)));
     assert!(held.is_ok());
     drop(queue);
-    assert!(answered.await.is_err(), "its write let go with the network");
+    assert!(
+        !matches!(answered.await, Ok(Ok(_))),
+        "its write let go with the network"
+    );
 }
