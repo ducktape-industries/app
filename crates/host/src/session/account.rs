@@ -434,6 +434,7 @@ impl Account {
     pub fn ask_key(&mut self, cx: &mut Context<Self>) {
         if std::mem::take(&mut self.holds_key) {
             self.open_key(false, cx);
+            self.show_presumed_desk(cx);
         }
     }
 

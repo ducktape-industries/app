@@ -707,7 +707,10 @@ impl Windows {
             let at = self.parked.iter().position(|console| console.net == *net);
             let next = match at {
                 Some(at) => self.parked.remove(at),
-                None => console_of(net, cx),
+                None => {
+                    (self.nets).update(cx, |nets, cx| nets.show(net, cx));
+                    console_of(net, cx)
+                }
             };
             let was = self.swap_in(next, cx);
             if was.key.is_some() {

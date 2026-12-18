@@ -987,3 +987,43 @@ fn a_guest_lands_on_the_desk_signing_with_its_home_key(cx: &mut TestAppContext) 
         Some(Some((31, "ada@home".into())))
     );
 }
+
+#[gpui_kit::test]
+fn a_presumed_network_shows_its_desk_once_its_held_key_is_asked(cx: &mut TestAppContext) {
+    cx.executor().allow_parking();
+    layout_picked();
+    let (account, screen) = fresh(cx);
+    account.update(cx, |account, cx| {
+        account.seed_network(UNREACHABLE_NODE, "testkit", "held-testkit");
+        account.hold_key();
+        account.open_device_key(cx);
+        account.presume(cx);
+    });
+    assert_eq!(state(&account, cx).key, backend::KeySeat::Closed);
+    assert_eq!(shown(&screen, cx), "Unlock");
+    account.update(cx, |account, cx| account.ask_key(cx));
+    let asked = state(&account, cx);
+    assert_eq!(asked.key, backend::KeySeat::Opening);
+    assert_eq!(
+        shown(&screen, cx),
+        "Desk",
+        "the key screen stayed up while the held key was asked"
+    );
+    assert!(asked.desk_waits_on_key());
+}
+
+#[gpui_kit::test]
+fn a_held_key_that_stays_locked_keeps_the_key_screen(cx: &mut TestAppContext) {
+    layout_picked();
+    let (account, screen) = fresh(cx);
+    account.update(cx, |account, cx| {
+        account.seed_network(UNREACHABLE_NODE, "testkit", "held-testkit");
+        account.hold_key();
+        opened(account, 0xab, cx);
+        account.lock(cx);
+        account.presume(cx);
+        account.ask_key(cx);
+    });
+    assert_eq!(state(&account, cx).key, backend::KeySeat::Locked);
+    assert_eq!(shown(&screen, cx), "Unlock");
+}
