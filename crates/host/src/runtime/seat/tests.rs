@@ -2207,3 +2207,45 @@ fn a_swap_takes_the_seat_whatever_the_drawn_view_still_holds() {
     let fresh = Box::new(crate::runtime::kernel::tests::view());
     assert!(swapped(&mut slot, fresh, &alive).is_ok());
 }
+
+#[test]
+fn a_rename_re_keys_the_seat_and_leaves_one_seat_for_the_pane() {
+    let node = FakeNode::new(
+        vec![listed("owner/seat-renamed", "seat-renamed")],
+        Vec::new(),
+        Vec::new(),
+    );
+    let (roster, registry) = (Roster::default(), Registry::default());
+    let seat = Mounted::seat();
+    lock(&registry).insert(("seat-renamed", 7), seat.clone());
+    let read = handle().block_on(read_roster(node.asked_of.clone(), &roster, &registry));
+    assert!(read.is_some(), "the roster read did not land");
+    let seats = lock(&registry);
+    assert_eq!(seats.len(), 1, "one seat for the pane, not one per id");
+    assert!(Arc::ptr_eq(&seats[&("owner/seat-renamed", 7)], &seat));
+    assert!(
+        !matches!(lock(&seat).slot, Slot::Empty),
+        "the seat is not retired"
+    );
+}
+
+#[test]
+fn a_pane_opened_under_a_former_id_reaches_its_seat_under_the_current_id() {
+    let network = Network::new();
+    let renames = vec![("seat-reached".into(), "owner/seat-reached".into())];
+    network.roster.renamed(renames);
+    let seats = &network.seats;
+    lock(seats).insert(("owner/seat-reached", 11), Mounted::seat());
+    route_to(&network, "seat-reached", 11, "room".into());
+    assert_eq!(
+        take_route(&network, "owner/seat-reached", 11),
+        Some("room".into())
+    );
+    let_go(&network, "seat-reached", 11);
+    assert!(!lock(seats).contains_key(&("owner/seat-reached", 11)));
+    assert!(
+        !lock(seats)
+            .keys()
+            .any(|(program, _)| *program == "seat-reached")
+    );
+}

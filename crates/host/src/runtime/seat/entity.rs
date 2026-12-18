@@ -278,6 +278,7 @@ impl Seat {
             this.tell_the_view_whether_it_is_on_screen(cx);
             this.turn(cx);
         });
+        let program = crate::runtime::current_id(&network, program);
         let mounted = mounted(&network, program, instance);
         // a seat claimed with its code compiled starts here and now
         start_here(&mounted, program, cx);
@@ -346,7 +347,7 @@ impl Seat {
     }
 
     pub fn program(&self) -> &'static str {
-        self.program
+        crate::runtime::current_id(&self.network, self.program)
     }
 
     pub fn network(&self) -> Arc<crate::runtime::Network> {
@@ -365,7 +366,7 @@ impl Seat {
         crate::render::host_id(format!(
             "{}{}",
             crate::render::VIEW_MARK,
-            super::super::slug(self.program)
+            super::super::slug(self.program())
         ))
     }
 
@@ -997,7 +998,7 @@ impl Seat {
         self._landing = None;
         self.in_flight = None;
         let (mounted, network, program) =
-            (self.mounted.clone(), self.network.clone(), self.program);
+            (self.mounted.clone(), self.network.clone(), self.program());
         cx.spawn(async move |_: &mut gpui_kit::AsyncApp| {
             leave_in(mounted, network, program, alive, path).await
         })
@@ -1115,7 +1116,7 @@ impl Seat {
         let mounted = self.mounted.clone();
         let mut locked = lock(&mounted);
         let shown = Instant::now();
-        let program = self.program;
+        let program = self.program();
         let Mounted {
             slot,
             props,
@@ -1470,7 +1471,7 @@ impl Seat {
         if let Some((root, pictures, rev, touched, fills)) = fresh {
             #[cfg(any(test, feature = "test-support"))]
             if let Some(requests) = list_requests {
-                requests.check_redraw(self.program, &root.root);
+                requests.check_redraw(self.program(), &root.root);
             }
             let _replacing = crate::perf::time(key, "replace");
             self.revision = rev;
@@ -1611,7 +1612,9 @@ impl Seat {
                     connection.network.clone(),
                     format!(
                         "View crash: {}\nApp: {app}\nNetwork: {}\nError: {}",
-                        self.program, connection.chain, standin.words,
+                        self.program(),
+                        connection.chain,
+                        standin.words,
                     ),
                     diagnostics.clone(),
                 )
@@ -1649,7 +1652,7 @@ impl Seat {
         // new, so the desk fits its windows to it
         cx.emit(crate::runtime::Turn(vec![Intent::Seated]));
         if crate::perf::on() {
-            crate::perf::mark(intern(&format!("first_seated.{}", self.program)));
+            crate::perf::mark(intern(&format!("first_seated.{}", self.program())));
         }
         self.generation = generation;
         self.alive = Some(alive.clone());
@@ -1672,14 +1675,14 @@ impl Seat {
             crate::render::ViewTree::new(root)
                 .with_presentation(presentation)
                 .with_perf_key(key)
-                .with_live(crate::runtime::HostLive::new(self.program, &self.network))
+                .with_live(crate::runtime::HostLive::new(self.program(), &self.network))
                 .with_reader(crate::runtime::pictures::PictureReader::on(
                     &self.network,
-                    self.program,
+                    self.program(),
                 ))
                 .with_code(crate::runtime::code::CodeReader::on(&self.network, code))
                 .with_keys_grant(self.keys_free)
-                .with_web_profile(&self.network, self.program)
+                .with_web_profile(&self.network, self.program())
         });
         let web_in_sight = self.web_in_sight();
         let text_size = self.placed.text_size;
@@ -1847,9 +1850,9 @@ impl Seat {
 
 impl Drop for Seat {
     fn drop(&mut self) {
-        let_go(&self.network, self.program, self.instance);
+        let_go(&self.network, self.program(), self.instance);
         // a route its view never read goes with it: no seat takes its key again
-        _ = take_route(&self.network, self.program, self.instance);
+        _ = take_route(&self.network, self.program(), self.instance);
         // the program's row is read off the seat put back, or another
         rail_moved();
     }

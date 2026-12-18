@@ -77,6 +77,7 @@ struct Disk {
     chain: String,
     signer: String,
     program: &'static str,
+    was: Vec<String>,
     account: u64,
 }
 
@@ -92,13 +93,12 @@ impl Disk {
         format!("{}.mls", self.file.path().to_string_lossy())
     }
 
-    fn named(&self, name: &str) -> String {
-        let owner = crate::secrets::Owner {
+    fn owner(&self) -> crate::secrets::Owner<'_> {
+        crate::secrets::Owner {
             chain: &self.chain,
             signer: &self.signer,
             program: self.program,
-        };
-        owner.named(name)
+        }
     }
 }
 
@@ -114,7 +114,10 @@ impl Store for Disk {
     }
 
     async fn secret(&self, name: &str) -> Result<[u8; 32], wire::Error> {
-        let named = self.named(name);
+        let owner = self.owner();
+        let named = owner.named(name);
+        let was = owner.named_before(name, &self.was);
+        crate::secrets::carry(&named, &was).map_err(super::secret::refused)?;
         let kept = crate::secrets::read(&named).map_err(super::secret::refused)?;
         if let Some(kept) = kept {
             return methods::decode::<[u8; 32]>(&kept)
@@ -197,6 +200,7 @@ fn located(view: &View, props: &Option<Vec<u8>>, asked: &str) -> Result<Disk, wi
         chain: view.connection.chain.clone(),
         signer: session.signer,
         program,
+        was: view.connection.on.roster().renamed_from(program),
         account,
     })
 }

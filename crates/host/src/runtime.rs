@@ -257,6 +257,7 @@ pub fn return_to(network: &Network, program: &'static str, instance: u64, positi
 }
 
 fn deliver(network: &Network, program: &'static str, instance: u64, destination: Destination) {
+    let program = current_id(network, program);
     pending_routes()
         .lock()
         .expect("pending routes")
@@ -269,6 +270,7 @@ fn deliver(network: &Network, program: &'static str, instance: u64, destination:
 
 /// The route waiting for seat `instance` of `program`, handed out once.
 pub fn take_route(network: &Network, program: &'static str, instance: u64) -> Option<String> {
+    let program = current_id(network, program);
     let destination = pending_routes()
         .lock()
         .expect("pending routes")
@@ -280,6 +282,7 @@ pub fn take_route(network: &Network, program: &'static str, instance: u64) -> Op
 }
 
 fn route_waiting(network: &Network, program: &'static str, instance: u64) -> Option<String> {
+    let program = current_id(network, program);
     pending_routes()
         .lock()
         .expect("pending routes")
@@ -296,6 +299,7 @@ fn take_destination(
     instance: u64,
     subscribers: &view::Subscribers,
 ) -> Option<(u64, Destination)> {
+    let program = current_id(network, program);
     let key = (network.id, program, instance);
     let mut pending = pending_routes().lock().expect("pending routes");
     let topic = match pending.get(&key)? {
@@ -319,6 +323,7 @@ pub fn answer_to(
     instance: u64,
     answered: wire::methods::Answered,
 ) {
+    let program = current_id(network, program);
     tracing::info!(target: "ducktape::app", program, instance, tag = %answered.tag, "an answer on a notice waits for its seat");
     pending_answers()
         .lock()
@@ -334,6 +339,7 @@ pub fn take_answer(
     program: &'static str,
     instance: u64,
 ) -> Option<wire::methods::Answered> {
+    let program = current_id(network, program);
     pending_answers()
         .lock()
         .expect("pending answers")
@@ -358,6 +364,10 @@ pub fn enter_scope(node: &wire::Node, row: Option<usize>, path: &mut AuthoredPat
         }
         None => false,
     }
+}
+
+pub(crate) fn current_id(network: &Network, program: &str) -> &'static str {
+    intern(&network.roster.current(program))
 }
 
 /// Leaks one copy of each distinct program name, so a name can be the

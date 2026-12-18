@@ -82,7 +82,7 @@ fn a_secret_needs_a_seated_key() {
         );
     }
     assert_eq!(
-        name_of(&view, &seated("aa01"), "dc/2").unwrap(),
+        name_of(&view, &seated("aa01"), "dc/2").unwrap().0,
         name("dev#01", "aa01", view.program, "dc/2")
     );
 }
@@ -101,10 +101,28 @@ fn a_secret_is_kept_by_the_key_store_read_back_and_removed() {
     let key = "kept-read-removed";
     let named = name("dev#01", "aa01", "telegram", key);
     let set = |value: Option<&[u8]>| Request::Set(key.into(), value.map(<[u8]>::to_vec));
-    ask(&mut view, 1, named.clone(), set(Some(b"auth key")));
-    ask(&mut view, 2, named.clone(), Request::Get(key.into()));
-    ask(&mut view, 3, named.clone(), set(None));
-    ask(&mut view, 4, named.clone(), Request::Get(key.into()));
+    ask(
+        &mut view,
+        1,
+        named.clone(),
+        Vec::new(),
+        set(Some(b"auth key")),
+    );
+    ask(
+        &mut view,
+        2,
+        named.clone(),
+        Vec::new(),
+        Request::Get(key.into()),
+    );
+    ask(&mut view, 3, named.clone(), Vec::new(), set(None));
+    ask(
+        &mut view,
+        4,
+        named.clone(),
+        Vec::new(),
+        Request::Get(key.into()),
+    );
     let done = methods::encode(&());
     assert_eq!(
         answers(&mut view, 4),
@@ -126,11 +144,18 @@ fn a_key_store_that_says_no_is_told_to_the_view() {
     );
     let mut view = crate::runtime::kernel::tests::view();
     let named = name("dev#01", "aa01", "telegram", "says-no");
-    ask(&mut view, 1, named.clone(), Request::Get("says-no".into()));
+    ask(
+        &mut view,
+        1,
+        named.clone(),
+        Vec::new(),
+        Request::Get("says-no".into()),
+    );
     ask(
         &mut view,
         2,
         named.clone(),
+        Vec::new(),
         Request::Set("says-no".into(), Some(b"k".to_vec())),
     );
     for (_, answer) in answers(&mut view, 2) {

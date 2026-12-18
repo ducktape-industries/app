@@ -58,7 +58,15 @@ What the app deliberately does not know:
   `Settings`), and the validators role (the node menu's This node opens its view
   at `here`), each at the id the node's `/v1/status` binds to the role
   (`noded_client::Client::bound`, `role_query`), so a renamed role program
-  is followed with no app release.
+  is followed with no app release. A program renamed while the app runs keeps
+  its seats: each roster read first re-keys every seat whose id the programs
+  role's renames (`Roster::current`) map elsewhere to the id it runs under
+  now, the same seat, so a pane keeps one seat. Every key into the seats,
+  routes and answers goes through `runtime::current_id`, so a pane opened
+  under the former id reaches that seat. What a view kept under the former
+  id moves to the new one on first use: its store files (`store::moved`) and
+  its secrets, the MLS member's device secret and state key included
+  (`secrets::carry`).
 - **No payload.** `program.query` and `op.submit` carry `Call{target, body}`;
   the app signs and forwards `body` and returns the program's bytes as
   they are. `program.describe` renders an op readable by running the

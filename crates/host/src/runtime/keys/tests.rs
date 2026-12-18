@@ -68,6 +68,7 @@ fn an_ended_turn_frees_its_holder() {
         signer: "aa".into(),
         program: "chat",
         account: 1,
+        was: Vec::new(),
     };
     left(&member, &disk);
     assert_eq!(lock(&member).holder, None);

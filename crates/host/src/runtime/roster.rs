@@ -1190,6 +1190,16 @@ pub(super) async fn read_roster(
         }
         let mut registry = lock(registry);
         let names: Vec<&'static str> = programs.iter().map(|p| intern(&p.name)).collect();
+        for renamed in registry
+            .keys()
+            .copied()
+            .filter(|(program, _)| roster.current(program) != *program)
+            .collect::<Vec<_>>()
+        {
+            if let Some(seat) = registry.remove(&renamed) {
+                registry.insert((intern(&roster.current(renamed.0)), renamed.1), seat);
+            }
+        }
         for gone in registry
             .keys()
             .copied()

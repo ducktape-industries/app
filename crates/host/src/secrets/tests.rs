@@ -45,3 +45,23 @@ fn a_secret_is_kept_read_back_and_removed_through_the_shells_store() {
     assert_eq!(read(&named).unwrap(), None);
     assert!(!crate::contract::testing::secrets_kept().contains_key(&named));
 }
+
+#[test]
+fn a_secret_kept_under_a_programs_former_id_moves_to_the_id_it_runs_under_now() {
+    let now = owner("dev#01", "aa01", "owner/carried");
+    let was = now.named_before("seal/device", &["carried".to_owned()]);
+    assert_eq!(
+        was,
+        [owner("dev#01", "aa01", "carried").named("seal/device")]
+    );
+    keep(&was[0], Some(b"device")).unwrap();
+    let named = now.named("seal/device");
+    carry(&named, &was).unwrap();
+    assert_eq!(read(&named).unwrap(), Some(b"device".to_vec()));
+    assert_eq!(read(&was[0]).unwrap(), None);
+    keep(&was[0], Some(b"stale")).unwrap();
+    carry(&named, &was).unwrap();
+    assert_eq!(read(&named).unwrap(), Some(b"device".to_vec()));
+    keep(&was[0], None).unwrap();
+    keep(&named, None).unwrap();
+}

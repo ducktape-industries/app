@@ -55,13 +55,17 @@ pub(super) fn answer(
     };
     let asked = read.and_then(|request| Ok((name_of(view, props, request.key())?, request)));
     match asked {
-        Ok((name, request)) => ask(view, id, name, request),
+        Ok(((name, was), request)) => ask(view, id, name, was, request),
         Err(refused) => view.reply(id, Err(refused)),
     }
     true
 }
 
-fn name_of(view: &View, props: &Option<Vec<u8>>, key: &str) -> Result<String, wire::Error> {
+fn name_of(
+    view: &View,
+    props: &Option<Vec<u8>>,
+    key: &str,
+) -> Result<(String, Vec<String>), wire::Error> {
     let connection = &view.connection;
     if connection.stale() {
         return Err(wire::Error::new(
@@ -90,10 +94,11 @@ fn name_of(view: &View, props: &Option<Vec<u8>>, key: &str) -> Result<String, wi
         signer: &signer,
         program: view.program,
     };
-    Ok(owner.named(key))
+    let renamed = connection.on.roster().renamed_from(view.program);
+    Ok((owner.named(key), owner.named_before(key, &renamed)))
 }
 
-fn ask(view: &mut View, id: u64, name: String, request: Request) {
+fn ask(view: &mut View, id: u64, name: String, was: Vec<String>, request: Request) {
     let (tell, answer) = tokio::sync::oneshot::channel();
     spawn_reply(view, id, async move {
         answer.await.unwrap_or_else(|_| {
@@ -105,11 +110,12 @@ fn ask(view: &mut View, id: u64, name: String, request: Request) {
     });
     let queue = name.clone();
     in_order(&queue, move || {
-        let _ = tell.send(kept(&name, &request));
+        let _ = tell.send(kept(&name, &was, &request));
     });
 }
 
-fn kept(name: &str, request: &Request) -> Answer {
+fn kept(name: &str, was: &[String], request: &Request) -> Answer {
+    crate::secrets::carry(name, was).map_err(refused)?;
     let answered = match request {
         Request::Get(_) => crate::secrets::read(name).map(|value| methods::encode(&value)),
         Request::Set(_, value) => {

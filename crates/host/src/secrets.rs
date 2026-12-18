@@ -1,5 +1,6 @@
 //! This device's secrets: one store at the top of the host for every account (a network and the key seated
-//! there), kept through the shell's `contract::Secrets`, each named under the program whose view keeps it.
+//! there), kept through the shell's `contract::Secrets`, each named under the program whose view keeps it
+//! and carried to the id that program runs under now from the ids it was renamed from (`carry`).
 
 use crate::contract::{KeyRefusal, Secrets};
 
@@ -24,6 +25,29 @@ impl Owner<'_> {
             escaped(key)
         )
     }
+
+    pub fn named_before(&self, key: &str, renamed: &[String]) -> Vec<String> {
+        let mut owner = *self;
+        let mut named = Vec::new();
+        for program in renamed {
+            owner.program = program.as_str();
+            named.push(owner.named(key));
+        }
+        named
+    }
+}
+
+pub fn carry(name: &str, was: &[String]) -> Result<(), KeyRefusal> {
+    if was.is_empty() || read(name)?.is_some() {
+        return Ok(());
+    }
+    for former in was {
+        if let Some(value) = read(former)? {
+            keep(name, Some(&value))?;
+            return keep(former, None);
+        }
+    }
+    Ok(())
 }
 
 pub fn read(name: &str) -> Result<Option<Vec<u8>>, KeyRefusal> {

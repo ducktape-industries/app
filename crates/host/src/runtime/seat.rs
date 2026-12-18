@@ -520,6 +520,7 @@ impl fmt::Display for Failure {
 pub(super) type Registry = Mutex<HashMap<(&'static str, u64), Arc<Mutex<Mounted>>>>;
 
 pub(super) fn let_go(network: &Network, program: &'static str, instance: u64) {
+    let program = current_id(network, program);
     let Some(seat) = lock(&network.seats).remove(&(program, instance)) else {
         return;
     };
@@ -559,6 +560,7 @@ pub(super) fn mounted(
     program: &'static str,
     instance: u64,
 ) -> Arc<Mutex<Mounted>> {
+    let program = current_id(network, program);
     let mut registry = lock(&network.seats);
     let seat = registry.remove(&(program, 0)).unwrap_or_else(Mounted::seat);
     registry.insert((program, instance), seat.clone());
@@ -610,6 +612,7 @@ pub(super) fn mounted(
 /// left. A failure goes back to loading, and a stopped view gives up its
 /// seat, so what lands is a fresh instance rather than a swap against it.
 pub fn retry(network: &Network, program: &'static str, instance: u64) {
+    let program = current_id(network, program);
     let registry = lock(&network.seats);
     let Some(seat) = registry.get(&(program, instance)).cloned() else {
         return;
