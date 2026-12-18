@@ -6,8 +6,11 @@
 //! chain's identity program saying the key acts as the account), then hands
 //! the connection to the process that runs the network's notifiers, over
 //! that network's socket (`<data>/<network>/attend.sock`): first an
-//! [`Opened`] line, then each [`Up`] the desk sends, one JSON line each,
-//! and each [`Down`] back. A [`Seen`] a phone posts goes the same way, as
+//! [`Opened`] line, answered [`Seated`]: the process seats a desk only for
+//! an account a phone gave pushd a reader key of, as pushd reads no other
+//! account's notices, and lets it go once that key is gone; the door closes
+//! a desk not seated, which then raises its own banners. Then each [`Up`]
+//! the desk sends, one JSON line each, and each [`Down`] back. A [`Seen`] a phone posts goes the same way, as
 //! a connection that is no desk, and so does each registration the door
 //! took, as an [`Opened`] that says `registered` ([`told`]): the process
 //! reads the registry again then, and at no other time. The door pings each desk
@@ -29,7 +32,7 @@ use futures::{SinkExt as _, StreamExt as _};
 use http_body_util::Full;
 use hyper::body::Bytes;
 use hyper::{Request, Response};
-use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _, BufReader};
+use tokio::io::{AsyncBufReadExt as _, AsyncRead, AsyncWrite, AsyncWriteExt as _, BufReader};
 use tokio::net::UnixStream;
 use tokio::sync::mpsc::UnboundedSender;
 use tokio_tungstenite::WebSocketStream;
@@ -61,10 +64,20 @@ pub struct Opened {
     pub registered: bool,
 }
 
+/// The process's answer to a desk's [`Opened`], before any [`Down`].
+#[derive(Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Seated {
+    /// Seated: its notices go down this line.
+    Carried,
+    /// Not seated: no phone of the account gave pushd a reader key, so pushd reads none of its
+    /// notices.
+    Unread,
+}
+
 struct Desk {
     id: u64,
     account: u64,
-    key: String,
     focused: bool,
     down: UnboundedSender<String>,
 }
@@ -75,7 +88,6 @@ pub struct Desks {
     desks: Mutex<Vec<Desk>>,
     paused: Mutex<HashMap<u64, u64>>,
     next: AtomicU64,
-    moved: tokio::sync::Notify,
 }
 
 impl Desks {
@@ -85,24 +97,28 @@ impl Desks {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// A desk of `account`, under `key`, whose lines go to `down`: its id.
-    pub fn seat(&self, account: u64, key: String, down: UnboundedSender<String>) -> u64 {
+    /// A desk of `account`, whose lines go to `down`: its id.
+    pub fn seat(&self, account: u64, down: UnboundedSender<String>) -> u64 {
         let id = self.next.fetch_add(1, Ordering::SeqCst);
         self.desks().push(Desk {
             id,
             account,
-            key,
             focused: false,
             down,
         });
-        self.moved.notify_one();
         id
     }
 
     /// Desk `id` gone.
     pub fn leave(&self, id: u64) {
         self.desks().retain(|desk| desk.id != id);
-        self.moved.notify_one();
+    }
+
+    /// Each desk of an account `devices` holds no reader key of, let go: its line ends, and the
+    /// desk raises its own banners again.
+    pub fn let_go_unread(&self, devices: &Devices) {
+        self.desks()
+            .retain(|desk| devices.reader(desk.account).is_some());
     }
 
     pub fn pause(&self, account: u64, until: u64) {
@@ -161,24 +177,13 @@ impl Desks {
         self.send(account, false, &Down::Withdraw { tag });
     }
 
-    /// Each account with a desk, and the smallest of its desks' keys.
-    pub fn accounts(&self) -> Vec<(u64, String)> {
-        let mut accounts: HashMap<u64, String> = HashMap::new();
-        for desk in self.desks().iter() {
-            let key = accounts
-                .entry(desk.account)
-                .or_insert_with(|| desk.key.clone());
-            if desk.key < *key {
-                *key = desk.key.clone();
-            }
-        }
-        let mut accounts: Vec<_> = accounts.into_iter().collect();
+    /// Each account with a desk.
+    #[cfg(test)]
+    pub fn accounts(&self) -> Vec<u64> {
+        let mut accounts: Vec<u64> = self.desks().iter().map(|desk| desk.account).collect();
         accounts.sort();
+        accounts.dedup();
         accounts
-    }
-
-    pub async fn moved(&self) {
-        self.moved.notified().await;
     }
 }
 
@@ -216,8 +221,11 @@ pub fn listen(
     Ok(())
 }
 
-async fn served(stream: UnixStream, desks: Arc<Desks>, devices: Arc<Devices>, withdraw: Withdraw) {
-    let (read, mut write) = stream.into_split();
+async fn served<S>(stream: S, desks: Arc<Desks>, devices: Arc<Devices>, withdraw: Withdraw)
+where
+    S: AsyncRead + AsyncWrite + Send + 'static,
+{
+    let (read, mut write) = tokio::io::split(stream);
     let mut lines = BufReader::new(read).lines();
     let Ok(Some(first)) = lines.next_line().await else {
         return;
@@ -229,21 +237,32 @@ async fn served(stream: UnixStream, desks: Arc<Desks>, devices: Arc<Devices>, wi
         devices.written_elsewhere();
         return;
     }
-    let desk = opened.desk.then(|| {
-        let (down, mut queued) = tokio::sync::mpsc::unbounded_channel::<String>();
-        tokio::spawn(async move {
-            while let Some(line) = queued.recv().await {
-                if write
-                    .write_all(format!("{line}\n").as_bytes())
-                    .await
-                    .is_err()
-                {
-                    return;
+    let desk = match (opened.desk, devices.reader(opened.account)) {
+        (false, _) => None,
+        (true, None) => {
+            let unread = serde_json::to_string(&Seated::Unread).unwrap_or_default();
+            let _ = write.write_all(format!("{unread}\n").as_bytes()).await;
+            return;
+        }
+        (true, Some(_)) => {
+            let (down, mut queued) = tokio::sync::mpsc::unbounded_channel::<String>();
+            let _ = down.send(serde_json::to_string(&Seated::Carried).unwrap_or_default());
+            let id = desks.seat(opened.account, down);
+            tokio::spawn(async move {
+                while let Some(line) = queued.recv().await {
+                    if write
+                        .write_all(format!("{line}\n").as_bytes())
+                        .await
+                        .is_err()
+                    {
+                        return;
+                    }
                 }
-            }
-        });
-        desks.seat(opened.account, opened.key.clone(), down)
-    });
+                let _ = write.shutdown().await;
+            });
+            Some(id)
+        }
+    };
     while let Ok(Some(line)) = lines.next_line().await {
         match (serde_json::from_str::<Up>(&line), desk) {
             (Ok(Up::Focused(focused)), Some(id)) => desks.focus(id, focused),
@@ -375,18 +394,33 @@ where
             return;
         }
     };
-    tracing::info!(target: "pushd", chain = attend.chain, account = attend.account, "desk attending");
     let (read, mut write) = stream.into_split();
     let mut lines = BufReader::new(read).lines();
     let first = serde_json::to_string(&opened).unwrap_or_default();
-    let attending = serde_json::to_string(&Down::Attending).unwrap_or_default();
-    if write
-        .write_all(format!("{first}\n").as_bytes())
-        .await
-        .is_err()
-    {
+    let seated = match write.write_all(format!("{first}\n").as_bytes()).await {
+        Ok(()) => lines.next_line().await.ok().flatten(),
+        Err(_) => None,
+    };
+    let refused = match seated.and_then(|line| serde_json::from_str::<Seated>(&line).ok()) {
+        Some(Seated::Carried) => None,
+        Some(Seated::Unread) => Some((CloseCode::Policy, "403 no reader key of this account")),
+        None => Some((
+            CloseCode::Again,
+            "503 the network's notifiers did not answer",
+        )),
+    };
+    if let Some((code, reason)) = refused {
+        tracing::info!(target: "pushd", account = attend.account, reason, "attend refused");
+        let _ = socket
+            .close(Some(CloseFrame {
+                code,
+                reason: reason.into(),
+            }))
+            .await;
         return;
     }
+    tracing::info!(target: "pushd", chain = attend.chain, account = attend.account, "desk attending");
+    let attending = serde_json::to_string(&Down::Attending).unwrap_or_default();
     if socket.send(Message::Text(attending)).await.is_err() {
         return;
     }
@@ -470,7 +504,6 @@ pub async fn seen(door: &Door, seen: Seen) -> Result<(), Refused> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use futures::FutureExt as _;
 
     fn notice(tag: &str) -> Notice {
         Notice {
@@ -492,10 +525,8 @@ mod tests {
         let desks = Desks::default();
         let (front, mut at_front) = tokio::sync::mpsc::unbounded_channel();
         let (back, mut at_back) = tokio::sync::mpsc::unbounded_channel();
-        let focused = desks.seat(2, "bb".into(), front);
-        desks.seat(2, "aa".into(), back);
-        assert!(desks.moved().now_or_never().is_some());
-        assert!(desks.moved().now_or_never().is_none());
+        let focused = desks.seat(2, front);
+        desks.seat(2, back);
         assert!(!desks.to_focused(2, &notice("chat/#a")));
         desks.focus(focused, true);
         assert!(desks.to_focused(2, &notice("chat/#a")));
@@ -512,9 +543,8 @@ mod tests {
             ]
         );
         assert_eq!(heard(&mut at_back), vec![withdrawn]);
-        assert_eq!(desks.accounts(), vec![(2, "aa".into())]);
+        assert_eq!(desks.accounts(), vec![2]);
         desks.leave(focused);
-        assert!(desks.moved().now_or_never().is_some());
         assert!(!desks.to_focused(2, &notice("chat/#a")));
         assert!(desks.to_every(2, &notice("chat/#a")));
     }
@@ -529,7 +559,7 @@ mod tests {
         let withdraw: Withdraw = Arc::new(move |account, tag| {
             let _ = said.send((account, tag));
         });
-        let devices = Arc::new(Devices::default());
+        let devices = reading(2);
         listen(&path, desks.clone(), devices.clone(), withdraw).unwrap();
         rt::task::handle().block_on(async {
             let desk = UnixStream::connect(&path).await.unwrap();
@@ -570,6 +600,11 @@ mod tests {
                 .unwrap();
             assert_eq!(withdrawn.recv().await, Some((2, "chat/#a".into())));
             let mut lines = BufReader::new(read).lines();
+            let seated = lines.next_line().await.unwrap().unwrap();
+            assert_eq!(
+                serde_json::from_str::<Seated>(&seated).unwrap(),
+                Seated::Carried
+            );
             while !desks.to_focused(2, &notice("chat/#b")) {
                 tokio::task::yield_now().await;
             }
@@ -582,6 +617,73 @@ mod tests {
             devices.moved().await;
             drop(write);
             drop(lines);
+        });
+    }
+
+    fn reading(account: u64) -> Arc<Devices> {
+        let devices = Arc::new(Devices::default());
+        let row = crate::registry::Row {
+            account,
+            key: "cc".repeat(32),
+            kind: "fcm".into(),
+            token: format!("t{account}"),
+            env: String::new(),
+            at: 1,
+            reader: "11".repeat(32),
+        };
+        devices.put(row).unwrap();
+        let _ = futures::FutureExt::now_or_never(devices.moved());
+        devices
+    }
+
+    type DoorEnd = (
+        tokio::io::Lines<BufReader<tokio::io::ReadHalf<tokio::io::DuplexStream>>>,
+        tokio::io::WriteHalf<tokio::io::DuplexStream>,
+    );
+
+    async fn a_desk_of(account: u64, desks: &Arc<Desks>, devices: &Arc<Devices>) -> DoorEnd {
+        let (door, process) = tokio::io::duplex(1024);
+        let withdraw: Withdraw = Arc::new(|_, _| {});
+        tokio::spawn(served(process, desks.clone(), devices.clone(), withdraw));
+        let (read, mut write) = tokio::io::split(door);
+        let opened = Opened {
+            account,
+            key: "aa".into(),
+            desk: true,
+            registered: false,
+        };
+        let line = serde_json::to_string(&opened).unwrap();
+        write
+            .write_all(format!("{line}\n").as_bytes())
+            .await
+            .unwrap();
+        (BufReader::new(read).lines(), write)
+    }
+
+    async fn answered(end: &mut DoorEnd) -> Option<Seated> {
+        let line = end.0.next_line().await.unwrap()?;
+        Some(serde_json::from_str(&line).unwrap())
+    }
+
+    /// A desk is seated only for an account pushd reads as, by the reader key one of its phones
+    /// gave: one of an account with none is answered unread and never seated, so it keeps its
+    /// own banners, and a seated one is let go once its account's key is gone.
+    #[test]
+    fn a_desk_is_carried_only_while_pushd_reads_its_account() {
+        let desks = Arc::new(Desks::default());
+        let devices = reading(2);
+        rt::task::handle().block_on(async {
+            let mut unread = a_desk_of(3, &desks, &devices).await;
+            assert_eq!(answered(&mut unread).await, Some(Seated::Unread));
+            assert_eq!(answered(&mut unread).await, None, "an unread desk was held");
+            assert!(desks.accounts().is_empty());
+            let mut carried = a_desk_of(2, &desks, &devices).await;
+            assert_eq!(answered(&mut carried).await, Some(Seated::Carried));
+            assert_eq!(desks.accounts(), vec![2]);
+            assert!(devices.drop_token("fcm", "t2").unwrap());
+            desks.let_go_unread(&devices);
+            assert!(desks.accounts().is_empty());
+            assert_eq!(answered(&mut carried).await, None, "a desk let go was held");
         });
     }
 }

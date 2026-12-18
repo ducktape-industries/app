@@ -22,6 +22,9 @@
 //! network ([`ATTEND_ROUTE`], a WebSocket), opened by an [`Attend`] its key
 //! signs over [`ATTEND_NAMESPACE`]: the server routes each notice to one
 //! place, a focused desk's connection or else the phones ([`Down`], [`Up`]).
+//! The server takes an attend only for an account whose notices it reads,
+//! by the reader key a phone of it registered; a desk it does not take
+//! raises its own banners.
 //! A device that read what a notice was about says so ([`Up::Seen`] on a
 //! desk's connection, a [`Seen`] to [`SEEN_ROUTE`] from a phone), and the
 //! server takes the notice down on every device it went to.

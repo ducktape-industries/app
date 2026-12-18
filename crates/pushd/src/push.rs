@@ -1322,7 +1322,7 @@ mod tests {
         let desks = Arc::new(Desks::default());
         let push = Arc::new(push.with_desks(desks.clone()));
         let (down, mut heard) = tokio::sync::mpsc::unbounded_channel();
-        desks.seat(2, "key9".into(), down);
+        desks.seat(2, down);
         assert!(!push.post(&message(1), None));
         let releasing = std::thread::spawn({
             let push = push.clone();
@@ -2228,7 +2228,7 @@ mod tests {
         let desks = Arc::new(Desks::default());
         let push = push.with_desks(desks.clone());
         let (down, mut heard) = tokio::sync::mpsc::unbounded_channel();
-        let desk = desks.seat(2, "key9".into(), down);
+        let desk = desks.seat(2, down);
         let notice = Notice {
             title: "ada".into(),
             tag: "chat/#room".into(),
@@ -2272,7 +2272,7 @@ mod tests {
         };
         assert!(!push.post(&notice, None));
         let (down, mut heard) = tokio::sync::mpsc::unbounded_channel();
-        desks.seat(2, "key9".into(), down);
+        desks.seat(2, down);
         assert!(push.post(&notice, None));
         assert!(http.0.lock().unwrap().is_empty());
         assert!(heard.try_recv().unwrap().contains("\"notice\""));
@@ -2284,7 +2284,7 @@ mod tests {
         let desks = Arc::new(Desks::default());
         let push = push.with_desks(desks.clone());
         let (down, _heard) = tokio::sync::mpsc::unbounded_channel();
-        let desk = desks.seat(2, "key9".into(), down);
+        let desk = desks.seat(2, down);
         let notice = Notice {
             title: "ada".into(),
             tag: "chat/#room".into(),

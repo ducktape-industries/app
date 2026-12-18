@@ -43,8 +43,10 @@
 //! A desk (the desktop app, open) attends over the door (`attend.rs`): while
 //! one of the account's desks is in front, a notice goes down its connection
 //! and to no phone; else to the phones; with no phone, to a desk out of
-//! focus. A seen from any device takes the notice down everywhere. An
-//! account with a desk and no phone is carried too, on the desk's key.
+//! focus. A seen from any device takes the notice down everywhere. A desk
+//! is carried only for an account a phone gave pushd a reader key of:
+//! pushd reads no other account's notices, so any other desk raises its own
+//! banners (`attend.rs`).
 //!
 //! The runtime keeps one network per process, so pushd runs one process per
 //! network: with several in the config and no `--network`, it starts itself
@@ -396,17 +398,11 @@ fn run(
     );
     let mut carried: HashMap<u64, (String, String, Carried)> = HashMap::new();
     let carry = |carried: &mut HashMap<u64, (String, String, Carried)>| {
-        let mut wanted: Vec<(u64, String, String)> = devices
+        let wanted: Vec<(u64, String, String)> = devices
             .accounts()
             .into_iter()
             .map(|(account, key)| (account, key, devices.reader(account).unwrap_or_default()))
             .collect();
-        for (account, key) in desks.accounts() {
-            let has_a_phone = wanted.iter().any(|(phone, ..)| *phone == account);
-            if !has_a_phone {
-                wanted.push((account, key, String::new()));
-            }
-        }
         carried.retain(|account, (signer, seed, _)| {
             wanted.contains(&(*account, signer.clone(), seed.clone()))
         });
@@ -522,12 +518,9 @@ fn run(
                     None => return "the node refused the programs role's writes".to_owned(),
                 },
                 lost = door_lost(&mut door) => return format!("the door: {lost}"),
-                () = desks.moved() => {
-                    carry(&mut carried);
-                    tracing::info!(target: "pushd", accounts = carried.len(), "desks moved");
-                }
                 () = devices.moved() => {
                     if devices.follow(&file) {
+                        desks.let_go_unread(&devices);
                         carry(&mut carried);
                         tracing::info!(target: "pushd", accounts = carried.len(), "devices read again");
                     }
