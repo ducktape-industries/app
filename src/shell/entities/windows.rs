@@ -694,11 +694,6 @@ impl Windows {
         self.nets.read(cx).of_chain(chain, cx)
     }
 
-    /// The Net of `node`'s network, by the chain Recent or a kept network names for it.
-    fn net_of_node(&self, node: &str, cx: &App) -> Option<Net> {
-        self.net_of_chain(&self.chain_of_node(node, cx)?, cx)
-    }
-
     /// `net`'s console to the front: the one in front parked while its
     /// window is open, and `net`'s own brought back, or made, its window
     /// raised or opened and its kept windows taken up.
@@ -1882,24 +1877,8 @@ impl Windows {
     }
 
     pub(crate) fn bring(&mut self, net: &Net, cx: &mut Context<Self>) {
-        let another_networks_console = !self.headless() & (*net != self.home);
-        if another_networks_console {
-            self.front_console(net, cx);
-        }
-    }
-
-    pub(crate) fn front_network(&mut self, node: String, cx: &mut Context<Self>) {
-        let Some(net) = self.net_of_node(&node, cx) else {
-            return self.switch(node, cx);
-        };
-        self.front_console(&net, cx);
-        let idle = {
-            let state = net.session.read(cx).get();
-            !state.connected & !state.connecting
-        };
-        if idle {
-            net.session
-                .update(cx, |session, cx| session.connect(node, cx));
+        if !self.headless() {
+            self.switch_console_to(net, cx);
         }
     }
 
@@ -3382,12 +3361,7 @@ impl Windows {
         let Some(net) = self.net_of_chain(&chain, cx) else {
             return self.reach_new(chain, node, source, answered, cx);
         };
-        if net != self.home {
-            match self.parked.iter().any(|console| console.net == net) {
-                true => self.front_console(&net, cx),
-                false => self.move_console(net.clone(), cx),
-            }
-        }
+        self.switch_console_to(&net, cx);
         let here = {
             let state = net.session.read(cx).get();
             let answering = matches!(state.link, ducktape_host::session::Link::Connected);
@@ -3398,6 +3372,17 @@ impl Windows {
         }
         self.hold_shown_nets(cx);
         net
+    }
+
+    fn switch_console_to(&mut self, net: &Net, cx: &mut Context<Self>) {
+        if *net == self.home {
+            return;
+        }
+        let has_its_own_console = self.parked.iter().any(|console| console.net == *net);
+        match has_its_own_console {
+            true => self.front_console(net, cx),
+            false => self.move_console(net.clone(), cx),
+        }
     }
 
     fn reach_new(

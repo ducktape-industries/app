@@ -1,6 +1,5 @@
 //! Spotlight's rows and the running of one: the one list of what a person can find and run,
 //! and the one way a row runs, which Spotlight and the app gateway both use.
-use ducktape_host::session::NetworkAction;
 use gpui_kit::{App, Entity};
 
 use super::{Entities, Overlays, Picked, Spot};
@@ -65,9 +64,6 @@ pub(crate) fn run(app: &Entities, picked: Picked, cx: &mut App) {
     let windows = &app.windows;
     match (spot, net) {
         (Spot::Settings, _) => windows.update(cx, |windows, cx| windows.open_settings(None, cx)),
-        (Spot::Network(NetworkAction::Switch(node)), _) => {
-            windows.update(cx, |windows, cx| windows.front_network(node, cx))
-        }
         (Spot::Network(action), _) => {
             let from = app.session.clone();
             windows.update(cx, |windows, cx| windows.act(action, &from, cx))

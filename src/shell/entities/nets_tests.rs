@@ -192,8 +192,43 @@ fn spotlight_lists_each_networks_view_by_its_name_and_a_pick_runs_on_its_own_net
             .any(|own| (own.desk.read(cx).get().panes.iter()).any(|pane| pane.program == VIEW));
         (windows.home().clone(), shown)
     });
+    let console = two
+        .app
+        .windows
+        .read_with(cx, |windows, _| windows.console());
+    assert_eq!(
+        console,
+        Some(two.console),
+        "A's row opened a second console"
+    );
     assert!(home == two.a, "A's console came forward for A's row");
     assert!(shown, "A's view opened on A");
+}
+
+#[gpui_kit::test]
+fn a_spotlight_switch_to_a_held_network_moves_the_console_in_place(cx: &mut TestAppContext) {
+    let two = two("nets-switch-held", cx);
+    let (view, handle) = two.app.windows.read_with(cx, |windows, _| {
+        let view = windows.views()[&two.console].clone();
+        (view, windows.handles()[&two.console])
+    });
+    let root = view.upgrade().expect("the console's root");
+    let mut native = VisualTestContext::from_window(handle, cx);
+    let switch = ducktape_host::session::NetworkAction::Switch(A.into());
+    let picked = super::Picked {
+        chain: None,
+        spot: super::Spot::Network(switch),
+    };
+    crate::shell::layers::tests::run_picked(&root, picked, &mut native);
+    native.run_until_parked();
+    let (console, home) =
+        (two.app.windows).read_with(cx, |windows, _| (windows.console(), windows.home().clone()));
+    assert_eq!(
+        console,
+        Some(two.console),
+        "the switch opened a second console"
+    );
+    assert!(home == two.a, "the console did not switch to A");
 }
 
 #[gpui_kit::test]
