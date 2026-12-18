@@ -18,13 +18,11 @@ pub(crate) fn unlock(account: &mut Account, password: String, cx: &mut Context<A
     }
     let password = Secret::new(password);
     let keyring = account.keyring().to_owned();
-    let network = account.network().to_owned();
     let opener = async move {
-        let opened = tokio::task::spawn_blocking(move || {
-            backend::open_password_locked(&keyring, &network, &password)
-        })
-        .await
-        .unwrap_or_else(|_| Err("opening this device's key did not finish".into()));
+        let opened =
+            tokio::task::spawn_blocking(move || backend::open_password_locked(&keyring, &password))
+                .await
+                .unwrap_or_else(|_| Err("opening this device's key did not finish".into()));
         match opened {
             Ok(key) => {
                 let key: std::sync::Arc<dyn noded_client::Signer> = std::sync::Arc::new(key);

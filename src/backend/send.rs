@@ -314,11 +314,8 @@ pub(crate) fn send(ask: &Ask) -> Result<Sent, Failure> {
     )
     .map_err(Failure::Keyring)?;
     let reader = ducktape_host::contract::os().reader();
-    let kept = super::device_key::open_all(
-        &keyring.dir,
-        &super::device_key::Prompt::new(&status.network),
-    )
-    .map_err(Failure::Key)?;
+    let kept = super::device_key::open_all(&keyring.dir, &super::device_key::Prompt::standing())
+        .map_err(Failure::Key)?;
     let moved = runtime
         .block_on(ducktape_host::backend::upgrade::moved_key(
             &client,
@@ -356,7 +353,7 @@ fn open_key(
     let password_locked = super::key_exists(keyring);
     match (kept, password_locked) {
         (Some(key), _) => Ok(key),
-        (None, true) => unlock(keyring, &status.network),
+        (None, true) => unlock(keyring),
         (None, false) => Err(Failure::NoKey {
             url: url.to_owned(),
             chain: format!("{}+{}", status.network, status.time),
@@ -364,12 +361,12 @@ fn open_key(
     }
 }
 
-fn unlock(keyring: &str, network: &str) -> Result<Arc<dyn noded_client::Signer>, Failure> {
+fn unlock(keyring: &str) -> Result<Arc<dyn noded_client::Signer>, Failure> {
     let password = zeroize::Zeroizing::new(
         rpassword::prompt_password("This device's key is locked with a password. Password: ")
             .map_err(Failure::Password)?,
     );
-    let key = super::open_password_locked(keyring, network, &password)
+    let key = super::open_password_locked(keyring, &password)
         .map_err(|error| Failure::Key(super::user_error(error)))?;
     Ok(Arc::new(key))
 }

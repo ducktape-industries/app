@@ -153,18 +153,15 @@ impl ducktape_host::contract::Videos for Movies {
     }
 }
 
-fn opened_once<T: Send + 'static>(
+fn opened_in_turn<T: Send + 'static>(
     keyring: &str,
-    network: &str,
     open: impl FnOnce(&str, &Prompt) -> Result<T, String> + Send + 'static,
 ) -> rt::Fut<'static, Result<T, KeyRefusal>> {
     let keyring = keyring.to_owned();
-    let prompt = Prompt::new(network);
-    let asked = prompt.clone();
     Box::pin(async move {
         let _one_question_at_a_time = crate::backend::device_key::turn().await;
-        let _prompt_ends_with_this_open = prompt.ends_when_dropped();
-        match rt::task::blocking(move || open(&keyring, &asked)).await {
+        let standing = Prompt::standing();
+        match rt::task::blocking(move || open(&keyring, &standing)).await {
             Ok(Ok(opened)) => Ok(opened),
             Ok(Err(sentence)) => Err(KeyRefusal::Denied(sentence)),
             Err(_) => Err(KeyRefusal::Broken(
@@ -183,23 +180,22 @@ impl OsServices for DesktopOs {
         &noded_client::fs::Native
     }
 
-    fn network_keys(
-        &self,
-        keyring: &str,
-        network: &str,
-    ) -> rt::Fut<'static, Result<NetworkKeys, KeyRefusal>> {
-        opened_once(keyring, network, crate::backend::device_key::open_all)
+    fn network_keys(&self, keyring: &str) -> rt::Fut<'static, Result<NetworkKeys, KeyRefusal>> {
+        opened_in_turn(keyring, crate::backend::device_key::open_all)
     }
 
     fn make_device_key(
         &self,
         keyring: &str,
-        network: &str,
         kind: KeyKind,
     ) -> rt::Fut<'static, Result<Option<Arc<dyn noded_client::Signer>>, KeyRefusal>> {
-        opened_once(keyring, network, move |keyring: &str, prompt: &Prompt| {
+        opened_in_turn(keyring, move |keyring: &str, prompt: &Prompt| {
             crate::backend::device_key::make(keyring, kind, prompt)
         })
+    }
+
+    fn keys_locked(&self) {
+        Prompt::end_standing();
     }
 
     /// Asked without Touch ID (`backend::device_key::level`).

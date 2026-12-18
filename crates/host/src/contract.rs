@@ -48,17 +48,15 @@ pub trait OsServices: Send + Sync + 'static {
     /// notification log, socket approvals, the keyring mark), each read and
     /// written whole: `noded_client::fs::Native` on a desktop and a phone.
     fn disk(&self) -> &dyn noded_client::fs::Disk;
-    /// Every key this device keeps for `keyring`, read in one open: a store
+    /// Every key this device keeps for `keyring`, read in one open. A store
     /// that asks the person before a key is read (Touch ID on a Mac) asks
-    /// once, naming `network`. Each key signs and is never handed out. A
-    /// store call that may block or prompt runs on `rt::task::blocking`,
-    /// never in this call or in its future itself: the caller awaits it on
-    /// the kernel's one thread.
-    fn network_keys(
-        &self,
-        keyring: &str,
-        network: &str,
-    ) -> rt::Fut<'static, Result<NetworkKeys, KeyRefusal>>;
+    /// once for the app's run, never once per network: the first read asks,
+    /// and every network's read after it rides that answer until the person
+    /// locks the keys ([`keys_locked`](Self::keys_locked)) or refuses. Each
+    /// key signs and is never handed out. A store call that may block or
+    /// prompt runs on `rt::task::blocking`, never in this call or in its
+    /// future itself: the caller awaits it on the kernel's one thread.
+    fn network_keys(&self, keyring: &str) -> rt::Fut<'static, Result<NetworkKeys, KeyRefusal>>;
     /// This device's key of `kind` for `keyring`, made and kept when the
     /// store keeps none, else read as `network_keys` reads it. `Ok(None)`:
     /// no OS-kept classical key, but a key from before keys moved into the
@@ -67,9 +65,12 @@ pub trait OsServices: Send + Sync + 'static {
     fn make_device_key(
         &self,
         keyring: &str,
-        network: &str,
         kind: KeyKind,
     ) -> rt::Fut<'static, Result<Option<Arc<dyn noded_client::Signer>>, KeyRefusal>>;
+    /// The person locked this device's keys (Lock): a store that asks the
+    /// person before a key is read asks again at the next read. Where no
+    /// store asks: nothing.
+    fn keys_locked(&self) {}
     /// Where that key is kept, in the store's own words (the Settings row
     /// "Key storage").
     fn key_storage(&self, keyring: &str, kind: KeyKind) -> Result<KeyStorage, KeyRefusal>;
@@ -1356,6 +1357,15 @@ pub mod testing {
         NETWORK_KEY_READS.with_borrow(|reads| reads.get(keyring).copied().unwrap_or(0))
     }
 
+    thread_local! {
+        static KEYS_LOCKED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    }
+
+    /// How many times this test thread told the OS its keys were locked.
+    pub fn keys_locked_for_test() -> usize {
+        KEYS_LOCKED.get()
+    }
+
     fn fake_key(keyring: &str, kind: KeyKind) -> Arc<dyn noded_client::Signer> {
         let mut seed = [0u8; 32];
         let name = keyring.as_bytes();
@@ -1499,11 +1509,7 @@ pub mod testing {
             Some(64 << 20)
         }
 
-        fn network_keys(
-            &self,
-            keyring: &str,
-            _: &str,
-        ) -> rt::Fut<'static, Result<NetworkKeys, KeyRefusal>> {
+        fn network_keys(&self, keyring: &str) -> rt::Fut<'static, Result<NetworkKeys, KeyRefusal>> {
             NETWORK_KEY_READS.with_borrow_mut(|reads| {
                 *reads.entry(keyring.to_owned()).or_default() += 1;
             });
@@ -1517,11 +1523,14 @@ pub mod testing {
         fn make_device_key(
             &self,
             keyring: &str,
-            _: &str,
             kind: KeyKind,
         ) -> rt::Fut<'static, Result<Option<Arc<dyn noded_client::Signer>>, KeyRefusal>> {
             HELD_KEYS.with_borrow_mut(|held| held.insert((keyring.to_owned(), kind)));
             Box::pin(std::future::ready(Ok(Some(fake_key(keyring, kind)))))
+        }
+
+        fn keys_locked(&self) {
+            KEYS_LOCKED.set(KEYS_LOCKED.get() + 1);
         }
 
         fn key_storage(&self, _: &str, _: KeyKind) -> Result<KeyStorage, KeyRefusal> {

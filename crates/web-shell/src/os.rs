@@ -90,11 +90,7 @@ impl OsServices for WebOs {
         &self.disk
     }
 
-    fn network_keys(
-        &self,
-        keyring: &str,
-        _network: &str,
-    ) -> rt::Fut<'static, Result<NetworkKeys, KeyRefusal>> {
+    fn network_keys(&self, keyring: &str) -> rt::Fut<'static, Result<NetworkKeys, KeyRefusal>> {
         let chain = self.chain_of(keyring);
         Box::pin(async move {
             let chain = chain?;
@@ -108,7 +104,6 @@ impl OsServices for WebOs {
     fn make_device_key(
         &self,
         keyring: &str,
-        _network: &str,
         kind: KeyKind,
     ) -> rt::Fut<'static, Result<Option<Arc<dyn noded_client::Signer>>, KeyRefusal>> {
         let chain = self.chain_of(keyring);
@@ -267,7 +262,7 @@ mod tests {
         let keyring = noded_client::keyring::bind(&os.disk, &os.dirs.remotes, "tabs", founded)
             .expect("bound");
         let key = os
-            .make_device_key(&keyring.dir, "tabs", KeyKind::Ed25519)
+            .make_device_key(&keyring.dir, KeyKind::Ed25519)
             .await
             .expect("a key");
         key.expect("made").public_key()

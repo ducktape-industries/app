@@ -14,20 +14,16 @@ use super::identity::landed;
 use super::{NetworkSeat, RpcClient, note_device_key};
 use crate::contract::{KeyKind, NetworkKeys};
 
-pub async fn network_keys(network: &str, keyring: &str) -> Result<NetworkKeys, String> {
+pub async fn network_keys(keyring: &str) -> Result<NetworkKeys, String> {
     crate::contract::os()
-        .network_keys(keyring, network)
+        .network_keys(keyring)
         .await
         .map_err(|refused| refused.sentence())
 }
 
-async fn made_key(
-    network: &str,
-    keyring: &str,
-    kind: KeyKind,
-) -> Result<Option<Arc<dyn Signer>>, String> {
+async fn made_key(keyring: &str, kind: KeyKind) -> Result<Option<Arc<dyn Signer>>, String> {
     crate::contract::os()
-        .make_device_key(keyring, network, kind)
+        .make_device_key(keyring, kind)
         .await
         .map_err(|refused| refused.sentence())
 }
@@ -57,7 +53,7 @@ pub async fn account_key(
     }
     match &keys.classical {
         Some(classical) => Ok(Some(classical.clone())),
-        None => made_key(network, keyring, KeyKind::Ed25519).await,
+        None => made_key(keyring, KeyKind::Ed25519).await,
     }
 }
 
@@ -108,7 +104,7 @@ async fn finish(
 ) -> Result<(), String> {
     let classical = match opened {
         Some(opened) => opened.classical,
-        None => network_keys(seat.network(), keyring).await?.classical,
+        None => network_keys(keyring).await?.classical,
     };
     let Some(classical) = classical else {
         return Ok(());
@@ -130,7 +126,7 @@ async fn start(
 ) -> Result<(), String> {
     let moved = match opened.and_then(|opened| opened.moved) {
         Some(moved) => moved,
-        None => made_key(seat.network(), keyring, KeyKind::MlDsa65)
+        None => made_key(keyring, KeyKind::MlDsa65)
             .await?
             .ok_or("This device's key store made no ML-DSA-65 key.")?,
     };

@@ -7,7 +7,10 @@
 //! On macOS the key lives in the data protection keychain, this device
 //! only, never synchronized, and reading it asks for Touch ID (the login
 //! password on a Mac without it): the key itself is locked, not a check in
-//! front of it. Keeping one asks nothing. A key the file keychain kept for
+//! front of it. The app asks once for its run, never once per network: the
+//! first read asks, every network's read after it rides that answer
+//! ([`Prompt`]), and only a refusal or Lock makes the next read ask again.
+//! Keeping one asks nothing. A key the file keychain kept for
 //! an earlier build moves there once; only once it is kept there is the
 //! file keychain's item overwritten with [`MOVED`], which is never a key.
 //! A build that can't reach the keychain (one from before, a rollback, a
@@ -91,39 +94,93 @@ enum KeyOpen {
     Held,
 }
 
-/// The one Touch ID question an open of a network asks, naming it; ending it fails its reads.
+/// The app's one Touch ID question and the person's answer to it: every network's key read rides it.
 #[derive(Clone)]
-pub(crate) struct Prompt {
+pub(crate) struct Prompt(Arc<Question>);
+
+struct Question {
     #[cfg(target_os = "macos")]
-    context: std::sync::Arc<keychain::Context>,
+    context: keychain::Context,
+    answer: std::sync::OnceLock<Result<(), i32>>,
+    no_longer_opens: std::sync::atomic::AtomicBool,
+}
+
+/// Where the app's one question stands: none yet, or the one every read rides.
+struct Standing(std::sync::Mutex<Option<Prompt>>);
+
+static STANDING: Standing = Standing::none();
+
+impl Standing {
+    const fn none() -> Self {
+        Self(std::sync::Mutex::new(None))
+    }
+
+    fn question(&self) -> Prompt {
+        let mut standing = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let spent = standing.as_ref().is_some_and(Prompt::spent);
+        if spent {
+            *standing = None;
+        }
+        standing.get_or_insert_with(Prompt::new).clone()
+    }
+
+    fn end(&self) {
+        let ended = self
+            .0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take();
+        if let Some(ended) = ended {
+            ended.end();
+        }
+    }
 }
 
 impl Prompt {
-    pub(crate) fn new(network: &str) -> Self {
-        #[cfg(not(target_os = "macos"))]
-        let _ = network;
-        Self {
-            #[cfg(target_os = "macos")]
-            context: std::sync::Arc::new(keychain::Context::new(network)),
-        }
+    pub(crate) fn standing() -> Self {
+        STANDING.question()
     }
 
-    pub(crate) fn ends_when_dropped(self) -> PromptEndsWhenDropped {
-        PromptEndsWhenDropped(self)
+    pub(crate) fn end_standing() {
+        STANDING.end();
+    }
+
+    fn new() -> Self {
+        Self(Arc::new(Question {
+            #[cfg(target_os = "macos")]
+            context: keychain::Context::new(),
+            answer: std::sync::OnceLock::new(),
+            no_longer_opens: std::sync::atomic::AtomicBool::new(false),
+        }))
+    }
+
+    fn spent(&self) -> bool {
+        let refused = matches!(self.0.answer.get(), Some(Err(_)));
+        refused
+            || self
+                .0
+                .no_longer_opens
+                .load(std::sync::atomic::Ordering::Relaxed)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn answered(&self, ask: impl FnOnce() -> Result<(), i32>) -> Result<(), i32> {
+        *self.0.answer.get_or_init(ask)
+    }
+
+    #[cfg(target_os = "macos")]
+    fn opens_no_more(&self) {
+        self.0
+            .no_longer_opens
+            .store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
     fn end(&self) {
         #[cfg(target_os = "macos")]
-        self.context.invalidate();
-    }
-}
-
-/// A prompt held by the open that asks it, ended when that open is dropped.
-pub(crate) struct PromptEndsWhenDropped(Prompt);
-
-impl Drop for PromptEndsWhenDropped {
-    fn drop(&mut self) {
-        self.0.end();
+        self.0.context.invalidate();
     }
 }
 
@@ -153,7 +210,7 @@ fn stores(
     let keychain: Option<Box<dyn Keychain>> = Some(Box::new(keychain::Item::new(
         SERVICE,
         account,
-        prompt.map(|prompt| prompt.context.clone()),
+        prompt.cloned(),
     )));
     #[cfg(not(target_os = "macos"))]
     let keychain = None;
@@ -259,7 +316,7 @@ fn open(
     prompt: &Prompt,
 ) -> Result<Option<ed25519::PrivateKey>, String> {
     #[cfg(test)]
-    tests::opened_on(keyring);
+    tests::opened_on(keyring, prompt);
     let stores = stores(keyring, KeyKind::Ed25519, Some(prompt))?;
     let (keychain, entry) = split(&stores);
     open_in(keychain, entry, &file(keyring, KeyKind::Ed25519)?, legacy)
@@ -452,8 +509,8 @@ fn load_file(path: &Path) -> Result<Option<ed25519::PrivateKey>, String> {
     }
 }
 
-pub(crate) fn save(keyring: &str, network: &str, key: &ed25519::PrivateKey) -> Result<(), String> {
-    let stores = stores(keyring, KeyKind::Ed25519, Some(&Prompt::new(network)))?;
+pub(crate) fn save(keyring: &str, key: &ed25519::PrivateKey) -> Result<(), String> {
+    let stores = stores(keyring, KeyKind::Ed25519, Some(&Prompt::standing()))?;
     let (keychain, entry) = split(&stores);
     save_in(keychain, entry, &file(keyring, KeyKind::Ed25519)?, key)
 }
@@ -541,7 +598,6 @@ mod keychain {
         kSecUseDataProtectionKeychain, kSecValueData,
     };
     use security_framework_sys::keychain_item::{SecItemAdd, SecItemCopyMatching, SecItemDelete};
-    use std::sync::Arc;
     use zeroize::Zeroizing;
 
     const RELEASE_SIGNING_TEAM: &str = "8464KRUNQG";
@@ -560,11 +616,11 @@ mod keychain {
         static kSecUseAuthenticationUIFail: CFStringRef;
     }
 
-    /// One open's `LAContext`: its one question, naming the network, and every read it allows.
+    const REASON: &str = "open this device's keys for your networks";
+
+    /// The app's `LAContext`: its one question, and every read its answer allows.
     pub(super) struct Context {
         context: Retained<AnyObject>,
-        reason: String,
-        answer: std::sync::OnceLock<Result<(), i32>>,
     }
 
     // SAFETY: LocalAuthentication lets an LAContext be evaluated, read and invalidated from any thread
@@ -582,22 +638,16 @@ mod keychain {
     }
 
     impl Context {
-        pub(super) fn new(network: &str) -> Self {
+        pub(super) fn new() -> Self {
             Self {
                 // SAFETY: `LAContext` is linked above; `new` is its own
                 context: unsafe { msg_send_id![class!(LAContext), new] },
-                reason: format!("sign in to {network} with this device's key"),
-                answer: std::sync::OnceLock::new(),
             }
         }
 
         pub(super) fn invalidate(&self) {
             // SAFETY: LAContext's own `invalidate`
             let () = unsafe { msg_send![&*self.context, invalidate] };
-        }
-
-        fn evaluate(&self, access: &CFType) -> Result<(), i32> {
-            *self.answer.get_or_init(|| self.ask(access))
         }
 
         fn ask(&self, access: &CFType) -> Result<(), i32> {
@@ -609,7 +659,7 @@ mod keychain {
                 };
                 let _ = answer.send(outcome);
             });
-            let reason = NSString::from_str(&self.reason);
+            let reason = NSString::from_str(REASON);
             let access = AccessControl(access.as_CFTypeRef());
             // SAFETY: LAContext's own method; the access control outlives the call, and the
             // block is copied by it
@@ -652,15 +702,15 @@ mod keychain {
     pub(super) struct Item {
         service: String,
         account: String,
-        context: Option<Arc<Context>>,
+        prompt: Option<super::Prompt>,
     }
 
     impl Item {
-        pub(super) fn new(service: &str, account: String, context: Option<Arc<Context>>) -> Self {
+        pub(super) fn new(service: &str, account: String, prompt: Option<super::Prompt>) -> Self {
             Self {
                 service: service.to_owned(),
                 account,
-                context,
+                prompt,
             }
         }
 
@@ -731,15 +781,18 @@ mod keychain {
                 Ok(_) | Err(super::LOCKED) => {}
                 Err(status) => return Err(status),
             }
-            let context = self.context.as_ref().ok_or(errSecParam)?;
-            context.evaluate(&protection()?)?;
+            let prompt = self.prompt.as_ref().ok_or(errSecParam)?;
+            let access = protection()?;
+            prompt.answered(|| prompt.0.context.ask(&access))?;
             // SAFETY: the Security framework's constant keys
-            let found = self.matching(unsafe {
-                [
-                    (kSecReturnData, CFBoolean::true_value().into_CFType()),
-                    (kSecUseAuthenticationContext, context.cf_type()),
-                ]
-            })?;
+            let found = self
+                .matching(unsafe {
+                    [
+                        (kSecReturnData, CFBoolean::true_value().into_CFType()),
+                        (kSecUseAuthenticationContext, prompt.0.context.cf_type()),
+                    ]
+                })
+                .inspect_err(|_| prompt.opens_no_more())?;
             let seed = found.downcast_into::<CFData>().ok_or(errSecParam)?;
             Ok(Zeroizing::new(seed.bytes().to_vec()))
         }
@@ -809,14 +862,77 @@ mod tests {
     #[cfg(target_os = "linux")]
     mod restart;
 
-    static OPENED: std::sync::Mutex<Vec<(String, std::thread::ThreadId)>> =
+    static OPENED: std::sync::Mutex<Vec<(String, std::thread::ThreadId, usize)>> =
         std::sync::Mutex::new(Vec::new());
 
-    pub(super) fn opened_on(keyring: &str) {
+    pub(super) fn opened_on(keyring: &str, prompt: &Prompt) {
+        let question = Arc::as_ptr(&prompt.0) as usize;
         OPENED
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .push((keyring.to_owned(), std::thread::current().id()));
+            .push((keyring.to_owned(), std::thread::current().id(), question));
+    }
+
+    fn asked_under(keyring: &str) -> usize {
+        let opened = OPENED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let asked = opened.iter().rev().find(|(ring, _, _)| ring == keyring);
+        asked
+            .map(|(_, _, question)| *question)
+            .expect("the keyring was opened")
+    }
+
+    #[test]
+    fn two_networks_opened_by_the_desktop_ride_one_question() {
+        use ducktape_host::contract::OsServices as _;
+        let os = crate::os::DesktopOs::new().unwrap();
+        let open = |keyring: &str| {
+            let opened = rt::task::handle().block_on(os.network_keys(keyring));
+            assert!(opened.is_ok(), "{keyring} did not open");
+            asked_under(keyring)
+        };
+        let first = open("one-question-first-network");
+        assert_eq!(
+            open("one-question-second-network"),
+            first,
+            "a second network asked the person again"
+        );
+    }
+
+    #[test]
+    fn a_question_stands_until_it_is_refused_stops_opening_or_is_locked() {
+        let same = |a: &Prompt, b: &Prompt| Arc::ptr_eq(&a.0, &b.0);
+        let standing = Standing::none();
+        let first = standing.question();
+        let _ = first.0.answer.set(Ok(()));
+        assert!(
+            same(&standing.question(), &first),
+            "an answered question was asked again"
+        );
+        let refused = Prompt::new();
+        let _ = refused.0.answer.set(Err(CANCELLED));
+        let standing = Standing(std::sync::Mutex::new(Some(refused.clone())));
+        let after_refusal = standing.question();
+        assert!(
+            !same(&after_refusal, &refused),
+            "a refused question was read under again"
+        );
+        let _ = after_refusal.0.answer.set(Ok(()));
+        after_refusal
+            .0
+            .no_longer_opens
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        let after_spent = standing.question();
+        assert!(
+            !same(&after_spent, &after_refusal),
+            "a question macOS no longer honours was read under again"
+        );
+        standing.end();
+        assert!(
+            !same(&standing.question(), &after_spent),
+            "a Lock left the question standing"
+        );
     }
 
     #[test]
@@ -828,11 +944,11 @@ mod tests {
                 .lock()
                 .unwrap_or_else(std::sync::PoisonError::into_inner)
                 .iter()
-                .any(|(ring, _)| ring == keyring)
+                .any(|(ring, _, _)| ring == keyring)
         };
         let os = crate::os::DesktopOs::new().unwrap();
         let asked = rt::task::handle().block_on(turn());
-        let mut open = os.make_device_key(keyring, keyring, KeyKind::Ed25519);
+        let mut open = os.make_device_key(keyring, KeyKind::Ed25519);
         let waker = futures::task::noop_waker();
         let polled = open
             .as_mut()
@@ -854,15 +970,14 @@ mod tests {
         let keyring = "opened-off-the-awaiting-thread";
         let os = crate::os::DesktopOs::new().unwrap();
         let caller = std::thread::current().id();
-        let opened =
-            rt::task::handle().block_on(os.make_device_key(keyring, keyring, KeyKind::Ed25519));
+        let opened = rt::task::handle().block_on(os.make_device_key(keyring, KeyKind::Ed25519));
         assert!(matches!(opened, Ok(Some(_))), "no key opened");
         let on: Vec<_> = OPENED
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .iter()
-            .filter(|(ring, _)| ring == keyring)
-            .map(|(_, on)| *on)
+            .filter(|(ring, _, _)| ring == keyring)
+            .map(|(_, on, _)| *on)
             .collect();
         assert!(!on.is_empty(), "the store was never opened");
         assert!(

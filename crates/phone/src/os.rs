@@ -783,11 +783,7 @@ impl OsServices for PhoneOs {
         &noded_client::fs::Native
     }
 
-    fn network_keys(
-        &self,
-        keyring: &str,
-        _network: &str,
-    ) -> rt::Fut<'static, Result<NetworkKeys, KeyRefusal>> {
+    fn network_keys(&self, keyring: &str) -> rt::Fut<'static, Result<NetworkKeys, KeyRefusal>> {
         #[cfg(any(target_os = "ios", target_os = "android"))]
         {
             let keyring = keyring.to_owned();
@@ -810,7 +806,6 @@ impl OsServices for PhoneOs {
     fn make_device_key(
         &self,
         keyring: &str,
-        _network: &str,
         kind: KeyKind,
     ) -> rt::Fut<'static, Result<Option<Arc<dyn noded_client::Signer>>, KeyRefusal>> {
         #[cfg(any(target_os = "ios", target_os = "android"))]

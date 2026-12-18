@@ -123,6 +123,7 @@ impl KeySeats {
             seat.phase = Phase::Locked;
             held || open
         });
+        crate::contract::os().keys_locked();
         self.moved();
         held
     }
@@ -267,7 +268,7 @@ impl NetworkSeat {
     ) -> Option<impl Future<Output = Option<Option<crate::contract::NetworkKeys>>> + 'static> {
         let (keyring, seat) = (keyring.to_owned(), self.clone());
         self.open_with(unlock, async move {
-            let keys = match super::upgrade::network_keys(seat.network(), &keyring).await {
+            let keys = match super::upgrade::network_keys(&keyring).await {
                 Ok(keys) => keys,
                 Err(sentence) => return (Err(sentence), None),
             };
@@ -799,12 +800,24 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_lock_tells_the_os_the_keys_are_locked_even_with_none_open() {
+        let seats = KeySeats::default();
+        let told = crate::contract::testing::keys_locked_for_test();
+        assert!(!seats.lock_signer(), "nothing was open to lock");
+        assert_eq!(
+            crate::contract::testing::keys_locked_for_test(),
+            told + 1,
+            "a Lock left the OS's answer to the person standing"
+        );
+    }
+
+    #[tokio::test]
     async fn an_open_reads_its_networks_keys_once_and_hands_them_on() {
         let seats = KeySeats::default();
         let once = seat(&seats, "once");
         let keyring = "read-once";
         crate::contract::os()
-            .make_device_key(keyring, "once", crate::contract::KeyKind::Ed25519)
+            .make_device_key(keyring, crate::contract::KeyKind::Ed25519)
             .await
             .expect("a key is made");
         let open =

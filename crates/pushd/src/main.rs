@@ -754,7 +754,7 @@ impl OsServices for Headless {
         &noded_client::fs::Native
     }
 
-    fn network_keys(&self, _: &str, _: &str) -> rt::Fut<'static, Result<NetworkKeys, KeyRefusal>> {
+    fn network_keys(&self, _: &str) -> rt::Fut<'static, Result<NetworkKeys, KeyRefusal>> {
         Box::pin(std::future::ready(Err(KeyRefusal::NoStore(
             "pushd holds no keys".into(),
         ))))
@@ -762,7 +762,6 @@ impl OsServices for Headless {
 
     fn make_device_key(
         &self,
-        _: &str,
         _: &str,
         _: KeyKind,
     ) -> rt::Fut<'static, Result<Option<Arc<dyn noded_client::Signer>>, KeyRefusal>> {
