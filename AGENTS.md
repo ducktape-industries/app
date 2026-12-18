@@ -38,11 +38,12 @@ blob is successfully held. no local."
   is its one branch of record. Its CI, desktop releases and
   TestFlight builds run on forge (`.forge/workflows/`); nothing is mirrored to
   GitHub, and nobody opens a pull request or an issue there.
-- Forge runs `.forge/workflows/gates.toml` in `main`'s merge line only: once, on the squash commit a
-  change lands, each job a required status. A push to a change runs nothing; a push to `main` runs
+- Forge runs `.forge/workflows/gates.toml` and `lint.toml` in `main`'s merge line: once, on the squash commit a
+  change lands, each job a required status. `lint.toml` also runs on each change opened or given a new head,
+  so a format, lint or dependency-gate failure shows before the change asks to merge; a push to `main` runs
   `release-development.toml` alone, the development release of that commit.
-  The workflow invokes Cargo fmt, clippy and tests directly, including its named feature and platform checks,
-  as jobs that run at once on pods (`gates`, `unit`, `host-features`, `wasm`, `setup-wire`). No change
+  The workflows invoke Cargo fmt, clippy and tests directly, including their named feature and platform checks,
+  as jobs that run at once on pods (`lint.toml`'s `gates`; `gates.toml`'s `unit`, `host-features`, `wasm`, `setup-wire`). No change
   waits on a Mac: Mac-only code (macOS and iOS) is built on `main` by the stable release's macOS build
   (`ops/release-macos.sh`) and the TestFlight archive (`ops/testflight-archive.sh`). Android's Rust is checked by no job: its C dependencies need the NDK, which no runner holds.
   It does not clone tools or invoke a shared execution wrapper.
