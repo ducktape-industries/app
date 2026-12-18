@@ -258,3 +258,78 @@ fn a_consumed_press_stops_at_the_node_that_consumes_it(cx: &mut gpui_kit::TestAp
         "the link took its presses, the card and the composite none"
     );
 }
+
+fn link_in_a_clickable_row() -> wire::Node {
+    let link = wire::Node::RichText {
+        id: Some(named_id("link")),
+        style: crate::render::plain_style(),
+        text: "Open link".into(),
+        runs: wire::RichTextRuns::Highlights(Vec::new()),
+        font_family_overrides: Vec::new(),
+        clickable_ranges: std::iter::once(0..9).collect(),
+        on_click: Some(72),
+        on_hover: None,
+        tooltip: None,
+        code_line: None,
+        language: None,
+        marks: Default::default(),
+    };
+    let mut row = container_with_style("row", div().size_full().style().clone(), [link]);
+    if let wire::Node::Container(view_wire::ContainerNode { interactivity, .. }) = &mut row {
+        interactivity.get_or_insert_default().on_click = Some(71);
+    }
+    row
+}
+
+fn place_a_link_press_holds(
+    text_size: Option<crate::session::TextSize>,
+    cx: &mut gpui_kit::TestAppContext,
+) -> Option<(f32, f32)> {
+    cx.update(gpui_kit::init);
+    let window = cx.open_window(size(px(120.), px(80.)), |_, _| {
+        ViewTree::new(link_in_a_clickable_row())
+    });
+    let tree = window.root(cx).unwrap();
+    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    let (events, _subscription) = emitted(&tree, &mut native);
+    tree.update(&mut native, |tree, cx| tree.set_text_size(text_size, cx));
+    native.update(crate::render::draw_frame);
+    let at = point(px(6.), px(6.));
+    native.simulate_mouse_move(at, None, Default::default());
+    native.simulate_mouse_down(at, MouseButton::Left, Default::default());
+    native.simulate_mouse_up(at, MouseButton::Left, Default::default());
+    let events = events.borrow();
+    assert!(
+        events.iter().any(|event| matches!(
+            event,
+            wire::Event::Select {
+                handler: 72,
+                index: 0
+            }
+        )),
+        "the link is pressed"
+    );
+    assert!(
+        events
+            .iter()
+            .any(|event| matches!(event, wire::Event::Click { handler: 71, .. })),
+        "the row under the link hears the same press"
+    );
+    tree.read_with(&native, |tree, _| tree.take_held().at)
+}
+
+#[gpui_kit::test]
+fn a_link_pressed_in_a_clickable_row_keeps_where_it_was_pressed(cx: &mut gpui_kit::TestAppContext) {
+    assert_eq!(place_a_link_press_holds(None, cx), Some((6., 6.)));
+}
+
+#[gpui_kit::test]
+fn the_place_of_a_press_is_in_the_views_pixels(cx: &mut gpui_kit::TestAppContext) {
+    let larger = crate::session::TextSize::step_at(23);
+    let zoom = larger.expect("23 points is a text size").scale();
+    let (x, y) = place_a_link_press_holds(larger, cx).expect("a pointer press has a place");
+    assert!(
+        (x - 6. / zoom).abs() < 0.01 && (y - 6. / zoom).abs() < 0.01,
+        "({x}, {y}) at zoom {zoom}"
+    );
+}

@@ -444,7 +444,7 @@ impl ViewTree {
                     {
                         return;
                     }
-                    this.activate_holding(window.modifiers());
+                    this.activate_holding_at(window.modifiers(), place_of(event));
                     cx.emit(wire::Event::Click {
                         handler,
                         event: (&super::gpui_of::view::click(event)).into(),
@@ -457,6 +457,14 @@ impl ViewTree {
             ));
         }
         element
+    }
+}
+
+fn place_of(event: &gpui_kit::ClickEvent) -> Option<gpui_kit::Point<gpui_kit::Pixels>> {
+    match event {
+        gpui_kit::ClickEvent::Mouse(click) => Some(click.up.position),
+        gpui_kit::ClickEvent::Touch(touch) => Some(touch.position),
+        gpui_kit::ClickEvent::Keyboard(_) => None,
     }
 }
 

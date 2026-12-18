@@ -132,7 +132,12 @@ impl ViewTree {
         at: Option<gpui_kit::Point<gpui_kit::Pixels>>,
     ) {
         self.held.set(crate::runtime::Holding {
-            at: at.map(|at| (f32::from(at.x), f32::from(at.y))),
+            at: at.map(|at| {
+                super::zoom::place_in_view_pixels(
+                    (f32::from(at.x), f32::from(at.y)),
+                    self.text_scale,
+                )
+            }),
             secondary: if matches!(crate::render::key_os(), gpui_kit::OperatingSystem::Mac) {
                 held.platform
             } else {

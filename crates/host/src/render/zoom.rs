@@ -73,6 +73,11 @@ pub(crate) fn viewport_in_view_pixels(width: f32, height: f32, zoom: Option<f32>
     (width / by, height / by)
 }
 
+pub(crate) fn place_in_view_pixels((x, y): (f32, f32), zoom: Option<f32>) -> (f32, f32) {
+    let by = zoom.unwrap_or(1.);
+    (x / by, y / by)
+}
+
 pub(crate) fn body_in_window_pixels((width, height): (f32, f32), zoom: Option<f32>) -> (f32, f32) {
     let by = zoom.unwrap_or(1.);
     (width * by, height * by)
