@@ -92,6 +92,8 @@ fn booted(
     let moves = crate::migrate::start(move |one| {
         let _ = moving.unbounded_send(one);
     });
+    #[cfg(target_os = "macos")]
+    crate::backend::login_item::carry_over();
     // the host's stores and the shared entities; what the OS feeds in
     // after this goes through `inbound` (the desktop: banner clicks)
     let (host, inbound) = ducktape_host::start::start(

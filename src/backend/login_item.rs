@@ -1,13 +1,11 @@
-//! Opening the app at login, as the OS keeps it: a LaunchAgent of the app's own on macOS, an
-//! autostart entry elsewhere, each launching it with `--at-login`. The OS's record is the setting.
+//! Opening the app at login, as the OS keeps it: a LaunchAgent of the app's own on macOS, naming
+//! the app's bundle so System Settings lists it as the app, an autostart entry elsewhere, each
+//! launching it with `--at-login`. The OS's record is the setting.
 use std::path::{Path, PathBuf};
 
 use ducktape_host::contract::LoginItem;
 
 use crate::shell::AT_LOGIN;
-
-#[cfg(target_os = "macos")]
-const LABEL: &str = "industries.ducktape.app";
 
 pub struct AtLogin;
 
@@ -59,53 +57,103 @@ fn removed(path: &Path) -> Result<(), String> {
     }
 }
 
-#[cfg(target_os = "macos")]
-fn entry_path() -> Result<PathBuf, String> {
-    let agents = home()?.join("Library").join("LaunchAgents");
-    Ok(agents.join(format!("{LABEL}.plist")))
-}
+#[cfg(any(target_os = "macos", test))]
+mod launchd {
+    use std::path::{Path, PathBuf};
 
-#[cfg(target_os = "macos")]
-fn launched_as(exe: &Path) -> Vec<String> {
-    let bundle = exe
-        .ancestors()
-        .find(|it| it.extension() == Some("app".as_ref()));
-    match bundle {
-        Some(bundle) => vec![
-            "/usr/bin/open".to_owned(),
-            "-a".to_owned(),
-            bundle.display().to_string(),
-            "--args".to_owned(),
-            AT_LOGIN.to_owned(),
-        ],
-        None => vec![exe.display().to_string(), AT_LOGIN.to_owned()],
+    pub(super) const LABEL: &str = "industries.ducktape.app.at-login";
+    pub(super) const EARLIER_LABEL: &str = "industries.ducktape.app";
+
+    pub(super) fn entry_path(home: &Path, label: &str) -> PathBuf {
+        let agents = home.join("Library").join("LaunchAgents");
+        agents.join(format!("{label}.plist"))
+    }
+
+    pub(super) fn launched_as(exe: &Path, at_login: &str) -> Vec<String> {
+        let bundle = exe
+            .ancestors()
+            .find(|it| it.extension() == Some("app".as_ref()));
+        match bundle {
+            Some(bundle) => vec![
+                "/usr/bin/open".to_owned(),
+                "-a".to_owned(),
+                bundle.display().to_string(),
+                "--args".to_owned(),
+                at_login.to_owned(),
+            ],
+            None => vec![exe.display().to_string(), at_login.to_owned()],
+        }
+    }
+
+    pub(super) fn entry(launch: &[String], bundle_identifier: Option<&str>) -> String {
+        let arguments: String = launch
+            .iter()
+            .map(|argument| format!("\t\t<string>{}</string>\n", escaped(argument)))
+            .collect();
+        let associated = bundle_identifier.map_or(String::new(), |identifier| {
+            format!(
+                "\t<key>AssociatedBundleIdentifiers</key>\n\t<array>\n\
+                 \t\t<string>{}</string>\n\t</array>\n",
+                escaped(identifier)
+            )
+        });
+        format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
+             <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \
+             \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
+             <plist version=\"1.0\">\n<dict>\n\
+             \t<key>Label</key>\n\t<string>{LABEL}</string>\n\
+             \t<key>ProgramArguments</key>\n\t<array>\n{arguments}\t</array>\n\
+             \t<key>RunAtLoad</key>\n\t<true/>\n\
+             \t<key>ProcessType</key>\n\t<string>Interactive</string>\n\
+             {associated}\
+             </dict>\n</plist>\n"
+        )
+    }
+
+    fn escaped(text: &str) -> String {
+        text.replace('&', "&amp;")
+            .replace('<', "&lt;")
+            .replace('>', "&gt;")
+    }
+
+    pub(super) fn disabled_in(printed: &str, label: &str) -> bool {
+        let named = format!("\"{label}\"");
+        printed
+            .lines()
+            .filter(|line| line.contains(&named))
+            .any(|line| line.contains("disabled") | line.contains("=> true"))
+    }
+
+    pub(super) fn carried_over(
+        home: &Path,
+        earlier_turned_off: bool,
+        entry: &str,
+    ) -> Result<bool, String> {
+        let stays_on = !earlier_turned_off;
+        if stays_on {
+            super::written(&entry_path(home, LABEL), entry)?;
+        }
+        super::removed(&entry_path(home, EARLIER_LABEL))?;
+        Ok(stays_on)
     }
 }
 
 #[cfg(target_os = "macos")]
-fn entry(launch: &[String]) -> String {
-    let arguments: String = launch
-        .iter()
-        .map(|argument| format!("\t\t<string>{}</string>\n", escaped(argument)))
-        .collect();
-    format!(
-        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n\
-         <!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" \
-         \"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n\
-         <plist version=\"1.0\">\n<dict>\n\
-         \t<key>Label</key>\n\t<string>{LABEL}</string>\n\
-         \t<key>ProgramArguments</key>\n\t<array>\n{arguments}\t</array>\n\
-         \t<key>RunAtLoad</key>\n\t<true/>\n\
-         \t<key>ProcessType</key>\n\t<string>Interactive</string>\n\
-         </dict>\n</plist>\n"
-    )
+fn entry_path() -> Result<PathBuf, String> {
+    Ok(launchd::entry_path(&home()?, launchd::LABEL))
 }
 
 #[cfg(target_os = "macos")]
-fn escaped(text: &str) -> String {
-    text.replace('&', "&amp;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
+fn launched_as(exe: &Path) -> Vec<String> {
+    launchd::launched_as(exe, AT_LOGIN)
+}
+
+#[cfg(target_os = "macos")]
+fn bundle_identifier() -> Option<String> {
+    // SAFETY: reading the main bundle's identifier is valid on any thread.
+    let identifier = unsafe { objc2_foundation::NSBundle::mainBundle().bundleIdentifier() };
+    identifier.map(|identifier| identifier.to_string())
 }
 
 #[cfg(target_os = "macos")]
@@ -114,32 +162,52 @@ fn registered_at(entry: &Path) -> Result<bool, String> {
     if !written {
         return Ok(false);
     }
-    Ok(!turned_off_in_system_settings()?)
+    Ok(!turned_off_in_system_settings(launchd::LABEL)?)
 }
 
 #[cfg(target_os = "macos")]
-fn turned_off_in_system_settings() -> Result<bool, String> {
+fn turned_off_in_system_settings(label: &str) -> Result<bool, String> {
     let printed = launchctl(&["print-disabled", &domain()?])?;
-    Ok(disabled_in(&printed))
-}
-
-#[cfg(target_os = "macos")]
-fn disabled_in(printed: &str) -> bool {
-    let named = format!("\"{LABEL}\"");
-    printed
-        .lines()
-        .filter(|line| line.contains(&named))
-        .any(|line| line.contains("disabled") | line.contains("=> true"))
+    Ok(launchd::disabled_in(&printed, label))
 }
 
 #[cfg(target_os = "macos")]
 fn registered_as(at: &Path, launch: &[String], open_at_login: bool) -> Result<(), String> {
     match open_at_login {
         true => {
-            written(at, &entry(launch))?;
-            launchctl(&["enable", &format!("{}/{LABEL}", domain()?)]).map(drop)
+            written(at, &launchd::entry(launch, bundle_identifier().as_deref()))?;
+            enabled()
         }
         false => removed(at),
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn enabled() -> Result<(), String> {
+    let service = format!("{}/{}", domain()?, launchd::LABEL);
+    launchctl(&["enable", &service]).map(drop)
+}
+
+#[cfg(target_os = "macos")]
+pub(crate) fn carry_over() {
+    let carried = earlier_carried_over();
+    if let Err(error) = carried {
+        tracing::warn!(target: "ducktape::app", event = "login_item_not_carried_over", %error, "the earlier release's login item stays as it was");
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn earlier_carried_over() -> Result<(), String> {
+    let home = home()?;
+    let earlier_written = launchd::entry_path(&home, launchd::EARLIER_LABEL).exists();
+    if !earlier_written {
+        return Ok(());
+    }
+    let earlier_turned_off = turned_off_in_system_settings(launchd::EARLIER_LABEL)?;
+    let entry = launchd::entry(&launch()?, bundle_identifier().as_deref());
+    match launchd::carried_over(&home, earlier_turned_off, &entry)? {
+        true => enabled(),
+        false => Ok(()),
     }
 }
 
@@ -234,6 +302,66 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_launch_agent_names_the_apps_bundle_so_the_os_lists_it_as_the_app() {
+        let launch = launchd::launched_as(
+            Path::new("/Applications/Ducktape.app/Contents/MacOS/ducktape-app"),
+            AT_LOGIN,
+        );
+        assert_eq!(
+            launch,
+            [
+                "/usr/bin/open",
+                "-a",
+                "/Applications/Ducktape.app",
+                "--args",
+                AT_LOGIN
+            ]
+        );
+        let bundled = launchd::entry(&launch, Some("dev.ducktape.app"));
+        assert!(bundled.contains(
+            "<key>AssociatedBundleIdentifiers</key>\n\t<array>\n\t\t<string>dev.ducktape.app</string>\n\t</array>\n</dict>"
+        ));
+        assert!(bundled.contains(&format!("<string>{}</string>", launchd::LABEL)));
+        assert_ne!(launchd::LABEL, launchd::EARLIER_LABEL);
+        let unbundled = launchd::entry(&launch, None);
+        assert!(!unbundled.contains("AssociatedBundleIdentifiers"));
+    }
+
+    #[test]
+    fn an_item_turned_off_in_system_settings_reads_as_off_under_its_own_label() {
+        let printed = format!(
+            "disabled services = {{\n\t\"{}\" => disabled\n}}\n",
+            launchd::LABEL
+        );
+        assert!(launchd::disabled_in(&printed, launchd::LABEL));
+        assert!(!launchd::disabled_in(&printed, launchd::EARLIER_LABEL));
+        assert!(!launchd::disabled_in(
+            "disabled services = {\n}\n",
+            launchd::LABEL
+        ));
+    }
+
+    #[test]
+    fn an_earlier_item_is_carried_over_as_the_person_left_it_and_never_left_behind() {
+        let launch = launchd::launched_as(Path::new("/Applications/Ducktape.app"), AT_LOGIN);
+        let entry = launchd::entry(&launch, Some("dev.ducktape.app"));
+        for earlier_turned_off in [false, true] {
+            let home = tempfile::tempdir().unwrap();
+            let earlier = launchd::entry_path(home.path(), launchd::EARLIER_LABEL);
+            let current = launchd::entry_path(home.path(), launchd::LABEL);
+            written(&earlier, "<plist/>").unwrap();
+            let stays_on = launchd::carried_over(home.path(), earlier_turned_off, &entry).unwrap();
+            assert_eq!(stays_on, !earlier_turned_off);
+            assert!(!earlier.exists());
+            assert_eq!(current.exists(), !earlier_turned_off);
+            if stays_on {
+                assert_eq!(std::fs::read_to_string(&current).unwrap(), entry);
+            }
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
     fn the_entry_launches_this_app_at_login_and_is_the_setting_both_ways() {
         let home = tempfile::tempdir().unwrap();
         let entry = home.path().join("item");
@@ -244,21 +372,6 @@ mod tests {
         removed(&entry).unwrap();
         assert!(!entry.exists());
         removed(&entry).unwrap();
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn an_app_in_a_bundle_opens_as_the_bundle_and_a_turned_off_item_reads_as_off() {
-        let launch = launched_as(Path::new(
-            "/Applications/Ducktape.app/Contents/MacOS/ducktape-app",
-        ));
-        assert_eq!(
-            launch[..3],
-            ["/usr/bin/open", "-a", "/Applications/Ducktape.app"]
-        );
-        let printed = "disabled services = {\n\t\"industries.ducktape.app\" => disabled\n}\n";
-        assert!(disabled_in(printed));
-        assert!(!disabled_in("disabled services = {\n}\n"));
     }
 
     #[cfg(not(target_os = "macos"))]
