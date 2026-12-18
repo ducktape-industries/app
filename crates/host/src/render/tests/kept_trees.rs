@@ -1,4 +1,4 @@
-//! A block's comments drawn from the trees pages-view and conversations-view send (`view_wire::trees`):
+//! A block's comments drawn from trees pages-view and conversations-view send, kept in `trees/`:
 //! the frame shows in its bubble before anything is seated in it, and seated it stands at what it holds.
 //! Each view draws its kept tree once and has nothing new for any input after, as a view holding no more does.
 use super::*;
@@ -10,8 +10,27 @@ const FRAME_MOST: f32 = 440.;
 const BUBBLE_BORDER: f32 = 1.;
 const BUBBLE_MOST: f32 = FRAME_MOST + 2. * BUBBLE_BORDER;
 
+const KEPT: [(&str, &str); 3] = [
+    (
+        "pages-comments-open",
+        include_str!("trees/pages-comments-open.json"),
+    ),
+    (
+        "conversation-fitting",
+        include_str!("trees/conversation-fitting.json"),
+    ),
+    (
+        "conversation-fitting-long",
+        include_str!("trees/conversation-fitting-long.json"),
+    ),
+];
+
 fn kept(name: &str) -> wire::Node {
-    let mut frame = view_wire::trees::tree(name).unwrap_or_else(|error| panic!("{error}"));
+    let (_, json) = KEPT
+        .iter()
+        .find(|(kept, _)| *kept == name)
+        .expect("a tree kept beside this file");
+    let mut frame: wire::Frame = serde_json::from_str(json).expect("a kept frame");
     let mut styles = wire::Styles::default();
     wire::sanitize(&mut frame, &mut styles).expect("the host takes a kept tree");
     let mut root = frame.root.expect("a kept tree holds a root");
