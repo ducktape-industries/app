@@ -9,7 +9,7 @@ use lyon::tessellation::{
 };
 
 pub use lyon::math::Transform;
-pub use lyon::tessellation::{FillOptions, FillRule, StrokeOptions};
+pub use lyon::tessellation::{FillOptions, FillRule, LineCap, LineJoin, StrokeOptions};
 
 use crate::{Path, Pixels, Point, point, px};
 
@@ -108,6 +108,12 @@ impl PathBuilder {
     pub fn dash_array(mut self, dash_array: &[Pixels]) -> Self {
         // If an odd number of values is provided, then the list of values is repeated to yield an even number of values.
         // Thus, 5,3,2 is equivalent to 5,3,2,5,3,2.
+        let drawn: f32 = dash_array.iter().map(|d| d.0).sum();
+        let dashes = dash_array.iter().all(|d| d.0.is_finite() && d.0 >= 0.) && drawn > 0.;
+        if !dashes {
+            self.dash_array = None;
+            return self;
+        }
         let array = if dash_array.len() % 2 == 1 {
             let mut new_dash_array = dash_array.to_vec();
             new_dash_array.extend_from_slice(dash_array);
@@ -259,7 +265,7 @@ impl PathBuilder {
         options: &FillOptions,
     ) -> Result<Path<Pixels>, Error> {
         // Will contain the result of the tessellation.
-        let mut buf: VertexBuffers<lyon::math::Point, u16> = VertexBuffers::new();
+        let mut buf: VertexBuffers<lyon::math::Point, u32> = VertexBuffers::new();
         let mut tessellator = FillTessellator::new();
 
         // Compute the tessellation.
@@ -305,7 +311,7 @@ impl PathBuilder {
         };
 
         // Will contain the result of the tessellation.
-        let mut buf: VertexBuffers<lyon::math::Point, u16> = VertexBuffers::new();
+        let mut buf: VertexBuffers<lyon::math::Point, u32> = VertexBuffers::new();
         let mut tessellator = StrokeTessellator::new();
 
         // Compute the tessellation.
@@ -319,7 +325,7 @@ impl PathBuilder {
     }
 
     /// Builds a [`Path`] from a [`lyon::tessellation::VertexBuffers`].
-    pub fn build_path(buf: VertexBuffers<lyon::math::Point, u16>) -> Path<Pixels> {
+    pub fn build_path(buf: VertexBuffers<lyon::math::Point, u32>) -> Path<Pixels> {
         if buf.vertices.is_empty() {
             return Path::new(Point::default());
         }

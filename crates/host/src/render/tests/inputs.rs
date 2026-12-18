@@ -1880,3 +1880,61 @@ fn a_secret_field_answers_each_caret_after_its_own_mask(cx: &mut gpui_kit::TestA
         assert!(within_half_a_pixel(pair[1] - pair[0], mask), "{carets:?}");
     }
 }
+
+#[test]
+fn a_canvas_of_curves_is_painted_as_paths_and_only_push_or_a_dash_offset_is_rasterized() {
+    use crate::render::canvas::native_canvas_commands;
+    let stroke = wire::CanvasStroke {
+        color: Default::default(),
+        width: 2.,
+        cap: wire::CanvasLineCap::Round,
+        join: wire::CanvasLineJoin::Round,
+        dash: vec![],
+        dash_offset: 0,
+    };
+    let curve = |stroke: wire::CanvasStroke| wire::CanvasCommand::Draw {
+        shape: wire::CanvasShape::Path(vec![
+            wire::CanvasSegment::Move([0., 0.]),
+            wire::CanvasSegment::Bezier {
+                a: [10., 10.],
+                b: [20., 10.],
+                end: [30., 0.],
+            },
+            wire::CanvasSegment::Ellipse {
+                center: [15., 15.],
+                radius: [10., 5.],
+                rotation: 0.,
+                start: 0.,
+                end: std::f32::consts::TAU,
+            },
+            wire::CanvasSegment::Close,
+        ]),
+        fill: Some(Default::default()),
+        even_odd: true,
+        stroke: Some(stroke),
+    };
+    let dashed = wire::CanvasStroke {
+        dash: vec![4., 2.],
+        ..stroke.clone()
+    };
+    assert!(native_canvas_commands(&[
+        curve(stroke.clone()),
+        curve(dashed.clone())
+    ]));
+    let offset = wire::CanvasStroke {
+        dash_offset: 3,
+        ..dashed
+    };
+    assert!(!native_canvas_commands(&[curve(offset)]));
+    let pushed = wire::CanvasCommand::Push {
+        translate: [1., 1.],
+        rotate: 0.,
+        scale: [1., 1.],
+        clip: None,
+    };
+    assert!(!native_canvas_commands(&[
+        pushed,
+        curve(stroke),
+        wire::CanvasCommand::Pop
+    ]));
+}

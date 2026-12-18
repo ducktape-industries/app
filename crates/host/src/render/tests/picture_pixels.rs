@@ -629,23 +629,32 @@ fn round_capped_lines_are_the_picture_they_were() {
     }
 }
 
+const PAST_SIXTEEN_BIT_INDICES: usize = (u16::MAX as usize + 1) / 4 + 1;
+
 #[test]
-fn a_path_takes_lines_up_to_its_sixteen_bit_indices() {
-    let built = |lines: usize| {
-        let mut path = gpui_kit::PathBuilder::stroke(px(1.));
-        for line in 0..lines {
-            let y = line as f32 / 1000.;
-            path.move_to(point(px(0.), px(y)));
-            path.line_to(point(px(10.), px(y)));
-        }
-        path.build().is_ok()
-    };
-    assert!(built(crate::render::canvas::LINES_PER_PATH));
-    assert!(!built(crate::render::canvas::LINES_PER_PATH + 1));
+fn a_path_takes_more_vertices_than_sixteen_bit_indices_hold() {
+    let mut path = gpui_kit::PathBuilder::stroke(px(1.));
+    for line in 0..PAST_SIXTEEN_BIT_INDICES {
+        let y = line as f32 / 1000.;
+        path.move_to(point(px(0.), px(y)));
+        path.line_to(point(px(10.), px(y)));
+    }
+    assert!(path.build().is_ok());
 }
 
 #[test]
-fn a_run_longer_than_one_path_paints_every_line() {
+fn a_dash_array_that_draws_nothing_strokes_the_line_whole() {
+    for dashes in [vec![0.], vec![0., 0.], vec![5., -5.], vec![f32::NAN, 2.]] {
+        let mut path = gpui_kit::PathBuilder::stroke(px(1.))
+            .dash_array(&dashes.iter().map(|d| px(*d)).collect::<Vec<_>>());
+        path.move_to(point(px(0.), px(0.)));
+        path.line_to(point(px(10.), px(0.)));
+        assert!(path.build().is_ok(), "{dashes:?}");
+    }
+}
+
+#[test]
+fn a_run_past_sixteen_bit_indices_paints_every_line() {
     let black = gpui_kit::rgba(0x000000ff);
     let line = |from: [f32; 2], to: [f32; 2]| {
         stroked(
@@ -656,7 +665,7 @@ fn a_run_longer_than_one_path_paints_every_line() {
             wire::CanvasLineCap::Butt,
         )
     };
-    let mut commands: Vec<_> = (0..crate::render::canvas::LINES_PER_PATH)
+    let mut commands: Vec<_> = (0..PAST_SIXTEEN_BIT_INDICES)
         .map(|at| match at % 2 {
             0 => line([20., 20.], [120., 20.]),
             _ => line([120., 20.], [20., 20.]),

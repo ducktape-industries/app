@@ -1,25 +1,14 @@
-//! The Canvas node's two painters. When every command is a primitive gpui
-//! draws itself (`native_canvas_commands`), `paint_canvas_commands` paints
-//! quads and paths; otherwise `canvas_svg` writes the commands out as an SVG
-//! for gpui's rasterizer. `ViewTree::drawing` (pictures.rs) picks between
-//! them.
+//! The Canvas node's two painters: `paint_canvas_commands` paints every Draw as gpui quads and
+//! tessellated paths; `canvas_svg` rasterizes only what gpui paths cannot carry (a transform or
+//! clip from Push, a dash offset). Both trace a shape through one `Trace`.
 use super::*;
 
 pub(super) fn native_canvas_commands(commands: &[wire::CanvasCommand]) -> bool {
-    commands.iter().all(|command| {
-        let wire::CanvasCommand::Draw { shape, stroke, .. } = command else {
-            return false;
-        };
-        let solid = stroke.as_ref().is_none_or(|s| s.dash.is_empty());
-        let primitive = match shape {
-            wire::CanvasShape::Rectangle { radius, .. } => radius.iter().all(|r| *r == radius[0]),
-            wire::CanvasShape::Circle { .. } => true,
-            wire::CanvasShape::Line { .. } => stroke
-                .as_ref()
-                .is_none_or(|s| s.cap != wire::CanvasLineCap::Square),
-            wire::CanvasShape::Path(_) => false,
-        };
-        solid && primitive
+    commands.iter().all(|command| match command {
+        wire::CanvasCommand::Draw { stroke, .. } => {
+            stroke.as_ref().is_none_or(|s| s.dash_offset == 0)
+        }
+        wire::CanvasCommand::Push { .. } | wire::CanvasCommand::Pop => false,
     })
 }
 
@@ -47,6 +36,7 @@ pub(super) fn paint_canvas_commands(
             continue;
         }
         let Some((from, to, stroke)) = line(first) else {
+            paint_shape(first, origin, window);
             rest = &rest[1..];
             continue;
         };
@@ -55,8 +45,7 @@ pub(super) fn paint_canvas_commands(
         let mut end = to;
         if stroke.cap == wire::CanvasLineCap::Butt {
             for (from, to, next) in rest[1..].iter().map_while(line) {
-                let path_full = run == LINES_PER_PATH;
-                if from != end || next != stroke || path_full {
+                if from != end || next != stroke {
                     break;
                 }
                 end = to;
@@ -88,7 +77,153 @@ pub(super) fn paint_canvas_commands(
     }
 }
 
-pub(super) const LINES_PER_PATH: usize = (u16::MAX as usize + 1) / 4;
+fn paint_shape(command: &wire::CanvasCommand, origin: Point<Pixels>, window: &mut Window) {
+    let wire::CanvasCommand::Draw {
+        shape,
+        fill,
+        even_odd,
+        stroke,
+    } = command
+    else {
+        return;
+    };
+    if let Some(color) = fill {
+        let rule = match even_odd {
+            true => gpui_kit::FillRule::EvenOdd,
+            false => gpui_kit::FillRule::NonZero,
+        };
+        let options = gpui_kit::FillOptions::default().with_fill_rule(rule);
+        let mut traced = Native {
+            path: gpui_kit::PathBuilder::fill().with_style(gpui_kit::PathStyle::Fill(options)),
+            origin,
+        };
+        trace(shape, &mut traced);
+        if let Ok(path) = traced.path.build() {
+            window.paint_path(path, super::gpui_of::hsla(*color));
+        }
+    }
+    let Some(stroke) = stroke else {
+        return;
+    };
+    let cap = match stroke.cap {
+        wire::CanvasLineCap::Butt => gpui_kit::LineCap::Butt,
+        wire::CanvasLineCap::Square => gpui_kit::LineCap::Square,
+        wire::CanvasLineCap::Round => gpui_kit::LineCap::Round,
+    };
+    let join = match stroke.join {
+        wire::CanvasLineJoin::Miter => gpui_kit::LineJoin::Miter,
+        wire::CanvasLineJoin::Round => gpui_kit::LineJoin::Round,
+        wire::CanvasLineJoin::Bevel => gpui_kit::LineJoin::Bevel,
+    };
+    let options = gpui_kit::StrokeOptions::default()
+        .with_line_width(stroke.width)
+        .with_line_cap(cap)
+        .with_line_join(join);
+    let mut path = gpui_kit::PathBuilder::stroke(px(stroke.width))
+        .with_style(gpui_kit::PathStyle::Stroke(options));
+    if !stroke.dash.is_empty() {
+        path = path.dash_array(&stroke.dash.iter().map(|d| px(*d)).collect::<Vec<_>>());
+    }
+    let mut traced = Native { path, origin };
+    trace(shape, &mut traced);
+    if let Ok(path) = traced.path.build() {
+        window.paint_path(path, super::gpui_of::hsla(stroke.color));
+    }
+}
+
+pub(super) trait Trace {
+    fn move_to(&mut self, to: [f32; 2]);
+    fn line_to(&mut self, to: [f32; 2]);
+    fn quad_to(&mut self, control: [f32; 2], to: [f32; 2]);
+    fn cubic_to(&mut self, a: [f32; 2], b: [f32; 2], to: [f32; 2]);
+    fn arc_to(&mut self, radius: [f32; 2], rotation: f32, large: bool, sweep: bool, to: [f32; 2]);
+    fn close(&mut self);
+}
+
+impl Trace for String {
+    fn move_to(&mut self, [x, y]: [f32; 2]) {
+        use std::fmt::Write;
+        let _ = write!(self, "M{x} {y} ");
+    }
+    fn line_to(&mut self, [x, y]: [f32; 2]) {
+        use std::fmt::Write;
+        let _ = write!(self, "L{x} {y} ");
+    }
+    fn quad_to(&mut self, [cx, cy]: [f32; 2], [x, y]: [f32; 2]) {
+        use std::fmt::Write;
+        let _ = write!(self, "Q{cx} {cy} {x} {y} ");
+    }
+    fn cubic_to(&mut self, a: [f32; 2], b: [f32; 2], to: [f32; 2]) {
+        use std::fmt::Write;
+        let _ = write!(
+            self,
+            "C{} {} {} {} {} {} ",
+            a[0], a[1], b[0], b[1], to[0], to[1]
+        );
+    }
+    fn arc_to(
+        &mut self,
+        [rx, ry]: [f32; 2],
+        rotation: f32,
+        large: bool,
+        sweep: bool,
+        [x, y]: [f32; 2],
+    ) {
+        use std::fmt::Write;
+        let _ = write!(
+            self,
+            "A{rx} {ry} {rotation} {} {} {x} {y} ",
+            i32::from(large),
+            i32::from(sweep)
+        );
+    }
+    fn close(&mut self) {
+        self.push_str("Z ");
+    }
+}
+
+struct Native {
+    path: gpui_kit::PathBuilder,
+    origin: Point<Pixels>,
+}
+
+impl Native {
+    fn at(&self, p: [f32; 2]) -> Point<Pixels> {
+        self.origin + point(px(p[0]), px(p[1]))
+    }
+}
+
+impl Trace for Native {
+    fn move_to(&mut self, to: [f32; 2]) {
+        let to = self.at(to);
+        self.path.move_to(to);
+    }
+    fn line_to(&mut self, to: [f32; 2]) {
+        let to = self.at(to);
+        self.path.line_to(to);
+    }
+    fn quad_to(&mut self, control: [f32; 2], to: [f32; 2]) {
+        let (control, to) = (self.at(control), self.at(to));
+        self.path.curve_to(to, control);
+    }
+    fn cubic_to(&mut self, a: [f32; 2], b: [f32; 2], to: [f32; 2]) {
+        let (a, b, to) = (self.at(a), self.at(b), self.at(to));
+        self.path.cubic_bezier_to(to, a, b);
+    }
+    fn arc_to(&mut self, radius: [f32; 2], rotation: f32, large: bool, sweep: bool, to: [f32; 2]) {
+        let to = self.at(to);
+        self.path.arc_to(
+            point(px(radius[0]), px(radius[1])),
+            px(rotation),
+            large,
+            sweep,
+            to,
+        );
+    }
+    fn close(&mut self) {
+        self.path.close();
+    }
+}
 
 fn line(command: &wire::CanvasCommand) -> Option<([f32; 2], [f32; 2], &wire::CanvasStroke)> {
     match command {
@@ -96,7 +231,10 @@ fn line(command: &wire::CanvasCommand) -> Option<([f32; 2], [f32; 2], &wire::Can
             shape: wire::CanvasShape::Line { from, to },
             stroke: Some(stroke),
             ..
-        } => Some((*from, *to, stroke)),
+        } => {
+            let plain = stroke.dash.is_empty() && stroke.cap != wire::CanvasLineCap::Square;
+            plain.then_some((*from, *to, stroke))
+        }
         _ => None,
     }
 }
@@ -111,13 +249,17 @@ fn quad(command: &wire::CanvasCommand, origin: Point<Pixels>) -> Option<gpui_kit
     else {
         return None;
     };
+    let dashed = stroke.as_ref().is_some_and(|s| !s.dash.is_empty());
+    if dashed {
+        return None;
+    }
     let position = |p: [f32; 2]| origin + point(px(p[0]), px(p[1]));
     let (bounds, radius) = match shape {
         wire::CanvasShape::Rectangle {
             position: p,
             size: s,
             radius,
-        } => (
+        } if radius.iter().all(|r| *r == radius[0]) => (
             Bounds::new(position(*p), size(px(s[0]), px(s[1]))),
             radius[0],
         ),
@@ -128,7 +270,9 @@ fn quad(command: &wire::CanvasCommand, origin: Point<Pixels>) -> Option<gpui_kit
             ),
             *radius,
         ),
-        wire::CanvasShape::Line { .. } | wire::CanvasShape::Path(_) => return None,
+        wire::CanvasShape::Rectangle { .. }
+        | wire::CanvasShape::Line { .. }
+        | wire::CanvasShape::Path(_) => return None,
     };
     let border = stroke.as_ref().map_or(0., |s| s.width);
     let expanded = Bounds::new(
@@ -203,7 +347,8 @@ pub(super) fn canvas_svg(commands: &[wire::CanvasCommand], width: f32, height: f
                 even_odd,
                 stroke,
             } => {
-                let path = canvas_path(shape);
+                let mut path = String::new();
+                trace(shape, &mut path);
                 let color = fill.map(svg_color).unwrap_or_else(|| "none".into());
                 let rule = match even_odd {
                     true => "evenodd",
@@ -249,7 +394,7 @@ pub(super) fn canvas_svg(commands: &[wire::CanvasCommand], width: f32, height: f
     svg.into_bytes()
 }
 
-fn canvas_path(shape: &wire::CanvasShape) -> String {
+fn trace(shape: &wire::CanvasShape, path: &mut impl Trace) {
     let segments = match shape {
         wire::CanvasShape::Rectangle {
             position,
@@ -270,23 +415,21 @@ fn canvas_path(shape: &wire::CanvasShape) -> String {
         ],
         wire::CanvasShape::Path(segments) => segments.clone(),
     };
-    let mut path = String::new();
     let mut cursor = [0.0, 0.0];
     let mut origin = cursor;
-    use std::fmt::Write;
     for segment in segments {
         match segment {
-            wire::CanvasSegment::Move([x, y]) => {
-                let _ = write!(path, "M{x} {y} ");
-                cursor = [x, y];
+            wire::CanvasSegment::Move(to) => {
+                path.move_to(to);
+                cursor = to;
                 origin = cursor;
             }
-            wire::CanvasSegment::Line([x, y]) => {
-                let _ = write!(path, "L{x} {y} ");
-                cursor = [x, y];
+            wire::CanvasSegment::Line(to) => {
+                path.line_to(to);
+                cursor = to;
             }
             wire::CanvasSegment::Close => {
-                path.push_str("Z ");
+                path.close();
                 cursor = origin;
             }
             wire::CanvasSegment::Rectangle {
@@ -294,52 +437,32 @@ fn canvas_path(shape: &wire::CanvasShape) -> String {
                 size: [w, h],
                 radius: [tl, tr, br, bl],
             } => {
-                let _ = write!(
-                    path,
-                    "M{} {y} H{} Q{} {y} {} {} V{} Q{} {} {} {} H{} Q{x} {} {x} {} V{} Q{x} {y} {} {y} Z ",
-                    x + tl,
-                    x + w - tr,
-                    x + w,
-                    x + w,
-                    y + tr,
-                    y + h - br,
-                    x + w,
-                    y + h,
-                    x + w - br,
-                    y + h,
-                    x + bl,
-                    y + h,
-                    y + h - bl,
-                    y + tl,
-                    x + tl
-                );
+                path.move_to([x + tl, y]);
+                path.line_to([x + w - tr, y]);
+                path.quad_to([x + w, y], [x + w, y + tr]);
+                path.line_to([x + w, y + h - br]);
+                path.quad_to([x + w, y + h], [x + w - br, y + h]);
+                path.line_to([x + bl, y + h]);
+                path.quad_to([x, y + h], [x, y + h - bl]);
+                path.line_to([x, y + tl]);
+                path.quad_to([x, y], [x + tl, y]);
+                path.close();
             }
             wire::CanvasSegment::Circle {
                 center: [x, y],
                 radius,
             } => {
-                let _ = write!(
-                    path,
-                    "M{} {y} a{radius} {radius} 0 1 0 {} 0 a{radius} {radius} 0 1 0 {} 0 Z ",
-                    x - radius,
-                    radius * 2.0,
-                    -radius * 2.0
-                );
+                path.move_to([x - radius, y]);
+                path.arc_to([radius, radius], 0.0, true, false, [x + radius, y]);
+                path.arc_to([radius, radius], 0.0, true, false, [x - radius, y]);
+                path.close();
             }
             wire::CanvasSegment::Bezier { a, b, end } => {
-                let _ = write!(
-                    path,
-                    "C{} {} {} {} {} {} ",
-                    a[0], a[1], b[0], b[1], end[0], end[1]
-                );
+                path.cubic_to(a, b, end);
                 cursor = end;
             }
             wire::CanvasSegment::Quadratic { control, end } => {
-                let _ = write!(
-                    path,
-                    "Q{} {} {} {} ",
-                    control[0], control[1], end[0], end[1]
-                );
+                path.quad_to(control, end);
                 cursor = end;
             }
             wire::CanvasSegment::Arc {
@@ -348,7 +471,7 @@ fn canvas_path(shape: &wire::CanvasShape) -> String {
                 start,
                 end,
             } => {
-                append_arc(&mut path, center, [radius, radius], 0.0, start, end);
+                append_arc(path, center, [radius, radius], 0.0, start, end);
                 cursor = [
                     center[0] + radius * end.cos(),
                     center[1] + radius * end.sin(),
@@ -361,7 +484,7 @@ fn canvas_path(shape: &wire::CanvasShape) -> String {
                 start,
                 end,
             } => {
-                append_arc(&mut path, center, radius, rotation, start, end);
+                append_arc(path, center, radius, rotation, start, end);
                 cursor = [
                     center[0] + radius[0] * end.cos() * rotation.cos()
                         - radius[1] * end.sin() * rotation.sin(),
@@ -371,22 +494,20 @@ fn canvas_path(shape: &wire::CanvasShape) -> String {
                 ];
             }
             wire::CanvasSegment::ArcTo { a, b, radius } => {
-                cursor = append_arc_to(&mut path, cursor, a, b, radius);
+                cursor = append_arc_to(path, cursor, a, b, radius);
             }
         }
     }
-    path
 }
 
 pub(super) fn append_arc(
-    path: &mut String,
+    path: &mut impl Trace,
     center: [f32; 2],
     radius: [f32; 2],
     rotation: f32,
     start: f32,
     end: f32,
 ) {
-    use std::fmt::Write;
     let point = |angle: f32| {
         let x = radius[0] * angle.cos();
         let y = radius[1] * angle.sin();
@@ -397,8 +518,8 @@ pub(super) fn append_arc(
     };
     use std::f32::consts::{PI, TAU};
     let a = point(start);
-    let sweep = i32::from(end >= start);
-    let _ = write!(path, "M{} {} ", a[0], a[1]);
+    let sweep = end >= start;
+    path.move_to(a);
     let turned = (end - start).abs();
     let past_a_turn = turned > TAU;
     let swept = match past_a_turn {
@@ -408,26 +529,17 @@ pub(super) fn append_arc(
     let steps = (swept.abs() / PI).ceil().max(1.0) as usize;
     for index in 1..=steps {
         let b = point(start + swept * index as f32 / steps as f32);
-        let _ = write!(
-            path,
-            "A{} {} {} 0 {sweep} {} {} ",
-            radius[0],
-            radius[1],
-            rotation.to_degrees(),
-            b[0],
-            b[1]
-        );
+        path.arc_to(radius, rotation.to_degrees(), false, sweep, b);
     }
 }
 
 pub(super) fn append_arc_to(
-    path: &mut String,
+    path: &mut impl Trace,
     current: [f32; 2],
     a: [f32; 2],
     b: [f32; 2],
     radius: f32,
 ) -> [f32; 2] {
-    use std::fmt::Write;
     let from = [current[0] - a[0], current[1] - a[1]];
     let to = [b[0] - a[0], b[1] - a[1]];
     let first = from[0].hypot(from[1]);
@@ -438,7 +550,7 @@ pub(super) fn append_arc_to(
         || second < f32::EPSILON
         || cross.abs() < f32::EPSILON;
     if degenerate {
-        let _ = write!(path, "L{} {} ", a[0], a[1]);
+        path.line_to(a);
         return a;
     }
     let from = [from[0] / first, from[1] / first];
@@ -447,11 +559,7 @@ pub(super) fn append_arc_to(
     let distance = radius / (angle / 2.0).tan();
     let enter = [a[0] + from[0] * distance, a[1] + from[1] * distance];
     let exit = [a[0] + to[0] * distance, a[1] + to[1] * distance];
-    let sweep = i32::from(cross < 0.0);
-    let _ = write!(
-        path,
-        "L{} {} A{radius} {radius} 0 0 {sweep} {} {} ",
-        enter[0], enter[1], exit[0], exit[1]
-    );
+    path.line_to(enter);
+    path.arc_to([radius, radius], 0.0, false, cross < 0.0, exit);
     exit
 }
