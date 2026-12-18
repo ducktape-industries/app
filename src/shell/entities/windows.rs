@@ -163,7 +163,7 @@ pub(crate) struct Windows {
     held: Vec<(Option<String>, String, Opens)>,
     held_addresses: Vec<Address>,
     links_asking_their_item: BTreeMap<u64, (&'static str, String, Opens)>,
-    origins: BTreeMap<u64, u64>,
+    origins: BTreeMap<u64, (Option<String>, u64)>,
     starting: Option<String>,
     recent: BTreeMap<String, Net>,
     /// The chains whose windows were open as the app last ran: each comes
@@ -2772,13 +2772,19 @@ impl Windows {
         self.open_link_into(link, Opens::Tagged(from, origin), cx);
     }
 
-    pub(crate) fn take_origin(&mut self, instance: u64) -> Option<u64> {
-        self.origins.remove(&instance)
+    pub(crate) fn origin_of_opening(&mut self, instance: u64, item: &str) -> Option<u64> {
+        let its_own = (self.origins.get(&instance))
+            .is_some_and(|(opened, _)| opened.as_deref().is_none_or(|opened| opened == item));
+        match its_own {
+            true => self.origins.remove(&instance).map(|(_, origin)| origin),
+            false => None,
+        }
     }
 
     #[cfg(test)]
-    pub(crate) fn opened_by_for_test(&mut self, instance: u64, origin: u64) {
-        self.origins.insert(instance, origin);
+    pub(crate) fn opened_by_for_test(&mut self, instance: u64, item: Option<&str>, origin: u64) {
+        self.origins
+            .insert(instance, (item.map(str::to_owned), origin));
     }
 
     pub(crate) fn open_link_window(
@@ -3125,8 +3131,8 @@ impl Windows {
         opens: Opens,
         cx: &mut Context<Self>,
     ) {
-        let raised = (item.zip(route.as_deref()))
-            .is_some_and(|(item, route)| self.raise_item(program, &item, route, cx));
+        let raised = (item.as_deref().zip(route.as_deref()))
+            .is_some_and(|(item, route)| self.raise_item(program, item, route, cx));
         let origin = match opens {
             Opens::Tagged(_, origin) => Some(origin),
             _ => None,
@@ -3141,7 +3147,7 @@ impl Windows {
         };
         match (raised, slot) {
             (true, _) => {}
-            (false, Some(key)) => self.open_row_pane(key, program, route, origin, cx),
+            (false, Some(key)) => self.open_row_pane(key, program, item, route, origin, cx),
             (false, None) => self.open_as_asked(program, route, opens, cx),
         }
     }
@@ -3157,6 +3163,7 @@ impl Windows {
         &mut self,
         key: WindowKey,
         program: &'static str,
+        item: Option<String>,
         route: Option<String>,
         origin: Option<u64>,
         cx: &mut Context<Self>,
@@ -3174,7 +3181,7 @@ impl Windows {
                     panes.iter().any(|pane| pane.instance == *held)
                 })
             });
-            self.origins.insert(instance, origin);
+            self.origins.insert(instance, (item, origin));
         }
         if let Some(route) = route {
             crate::runtime::route_to(&net.network, program, instance, route);

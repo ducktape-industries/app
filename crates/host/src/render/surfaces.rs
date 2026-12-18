@@ -1,5 +1,6 @@
 //! The Overlay node: a base plus an optional modal layer (dialog, popover,
-//! backdrop, focus trap), laid over the view's layer.
+//! backdrop, focus trap), laid over the view's layer. An anchored modal is
+//! also dismissed by a press anywhere in the window outside what it draws.
 use super::*;
 use crate::render::native_id;
 
@@ -64,6 +65,7 @@ impl ViewTree {
             if named {
                 layer = layer.on_scroll(|_, _, cx| cx.stop_propagation());
             }
+            let popup = super::anchored::Shown::default();
             if let Some(message) = on_dismiss {
                 let message = *message;
                 layer = layer.on_mouse_down(
@@ -73,12 +75,27 @@ impl ViewTree {
                         cx.emit(wire::Event::Message(message))
                     }),
                 );
+                if anchored {
+                    let popup = popup.clone();
+                    layer = layer.on_mouse_down_out(cx.listener(
+                        move |_, event: &MouseDownEvent, _, cx| {
+                            let on_the_popup =
+                                (popup.get()).is_some_and(|shown| shown.contains(&event.position));
+                            if !on_the_popup {
+                                cx.emit(wire::Event::Message(message))
+                            }
+                        },
+                    ));
+                }
             }
             let around = self.overlay_base.replace(origin.clone());
+            let popup_around =
+                std::mem::replace(&mut self.popup_shown, anchored.then(|| popup.clone()));
             let (drawn, own) = self.in_own_portal(named || placed.is_some(), |this| {
                 this.node(lowered, window, cx)
             });
             self.overlay_base = around;
+            self.popup_shown = popup_around;
             let content = div()
                 .flex()
                 .flex_col()

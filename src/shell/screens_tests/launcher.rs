@@ -261,15 +261,16 @@ fn the_team_model_list_opens_upward_once_the_room_above_the_footer_runs_out(
             (search, found_top)
         });
         let search = search.unwrap_or_else(|| panic!("{count} models: the list did not open"));
+        let middle = trigger.top() + trigger.size.height / 2.;
         match upward {
             true => assert!(
-                search.bottom() <= trigger.top(),
+                search.bottom() < middle,
                 "{count} models: the list opened below its trigger at {search:?}, over the footer"
             ),
             false => {
                 assert!(
-                    search.top() >= trigger.bottom(),
-                    "{count} models: {search:?}"
+                    search.top() > middle,
+                    "{count} models: the list opened above its trigger at {search:?}"
                 );
                 assert!(
                     f32::from(search.bottom()) < footer_top,

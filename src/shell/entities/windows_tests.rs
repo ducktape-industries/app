@@ -2672,8 +2672,9 @@ fn only_the_change_a_tagged_open_made_names_its_opener(cx: &mut TestAppContext) 
             .collect();
         (plain, from)
     };
-    app.windows
-        .update(cx, |windows, _| windows.opened_by_for_test(instance, 5));
+    app.windows.update(cx, |windows, _| {
+        windows.opened_by_for_test(instance, Some("a"), 5)
+    });
     assert_eq!(
         turn("a", cx),
         (vec!["a".to_owned()], vec![("a".to_owned(), Some(5))]),
@@ -2684,6 +2685,46 @@ fn only_the_change_a_tagged_open_made_names_its_opener(cx: &mut TestAppContext) 
         (vec!["b".to_owned()], vec![("b".to_owned(), None)]),
         "a later change of the same pane is another open's"
     );
+}
+
+#[gpui_kit::test]
+fn a_tagged_open_names_its_opener_on_its_items_opening_past_what_the_view_shows_first(
+    cx: &mut TestAppContext,
+) {
+    use ducktape_host::session::SeatsEvent;
+    let (app, key) = console(cx);
+    let (seats, chain) = app.windows.read_with(cx, |windows, cx| {
+        let net = &windows.own(key).expect("its window").net;
+        (net.seats.clone(), net.session.read(cx).get().chain.clone())
+    });
+    let instance = desk_of(&app, key, cx).read_with(cx, |desk, _| desk.get().panes[0].instance);
+    let mut from = crate::runtime::slot::hear_opened_from(&chain);
+    let mut turn = |route: &str, cx: &mut TestAppContext| {
+        seats.update(cx, |_, cx| {
+            cx.emit(SeatsEvent::Title(instance, format!("#{route}")));
+            cx.emit(SeatsEvent::Showing(instance, route.into()));
+            cx.emit(SeatsEvent::Turned(instance));
+        });
+        cx.run_until_parked();
+        std::iter::from_fn(|| from.try_recv().ok())
+            .filter(|opened| u64::from(opened.showing.window) == key.0)
+            .map(|opened| (opened.showing.item, opened.origin))
+            .collect::<Vec<_>>()
+    };
+    app.windows.update(cx, |windows, _| {
+        windows.opened_by_for_test(instance, Some("a"), 5)
+    });
+    assert_eq!(
+        turn("inbox", cx),
+        [("inbox".to_owned(), None)],
+        "what the view shows while the opened item loads is not the open's"
+    );
+    assert_eq!(
+        turn("a", cx),
+        [("a".to_owned(), Some(5))],
+        "the opened item's opening names its opener"
+    );
+    assert_eq!(turn("b", cx), [("b".to_owned(), None)], "once");
 }
 
 #[gpui_kit::test]
@@ -2734,8 +2775,9 @@ fn a_tagged_open_names_its_opener_once_the_view_names_its_item(cx: &mut TestAppC
     let showing = |route: &str| SeatsEvent::Showing(instance, route.into());
     let told =
         |item: &str, origin: Option<u64>| (vec![item.to_owned()], vec![(item.to_owned(), origin)]);
-    app.windows
-        .update(cx, |windows, _| windows.opened_by_for_test(instance, 5));
+    app.windows.update(cx, |windows, _| {
+        windows.opened_by_for_test(instance, Some("a"), 5)
+    });
     assert_eq!(
         turn(vec![showing("a")], cx),
         (Vec::new(), Vec::new()),
@@ -2746,8 +2788,9 @@ fn a_tagged_open_names_its_opener_once_the_view_names_its_item(cx: &mut TestAppC
         told("a", Some(5)),
         "the change the tagged open made names its opener once its item is named"
     );
-    app.windows
-        .update(cx, |windows, _| windows.opened_by_for_test(instance, 6));
+    app.windows.update(cx, |windows, _| {
+        windows.opened_by_for_test(instance, Some("b"), 6)
+    });
     assert_eq!(turn(vec![showing("b")], cx), (Vec::new(), Vec::new()));
     assert_eq!(turn(vec![showing("c")], cx), (Vec::new(), Vec::new()));
     assert_eq!(

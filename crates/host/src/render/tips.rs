@@ -69,6 +69,7 @@ impl ViewTree {
                 offset: Point::default(),
                 margin: Edges::default(),
                 base: None,
+                shown: None,
             }
             .into_any_element(),
         )

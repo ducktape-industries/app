@@ -28,6 +28,7 @@ impl ViewTree {
             unreachable!()
         };
         self.block_floating();
+        let shown = self.popup_shown.take();
         let zoom = self.text_scale.unwrap_or(1.);
         let anchor = match anchor {
             wire::Anchor::TopLeft => Anchor::TopLeft,
@@ -61,6 +62,7 @@ impl ViewTree {
             offset: offset.map_or_else(Point::default, |[x, y]| point(px(x * zoom), px(y * zoom))),
             margin,
             base: self.overlay_base.clone(),
+            shown,
         }
         .into_any_element()
     }
@@ -74,6 +76,7 @@ pub(super) struct Fitted {
     pub(super) offset: Point<Pixels>,
     pub(super) margin: Edges<Pixels>,
     pub(super) base: Option<Base>,
+    pub(super) shown: Option<Shown>,
 }
 
 impl IntoElement for Fitted {
@@ -151,7 +154,11 @@ impl Element for Fitted {
             self.margin,
         );
         let offset = origin - bounds.origin;
-        window.with_element_offset(point(offset.x.round(), offset.y.round()), |window| {
+        let offset = point(offset.x.round(), offset.y.round());
+        if let Some(shown) = &self.shown {
+            shown.set(Some(Bounds::new(content.origin + offset, content.size)));
+        }
+        window.with_element_offset(offset, |window| {
             for child in &mut self.children {
                 child.prepaint(window, cx);
             }
@@ -175,6 +182,8 @@ impl Element for Fitted {
 }
 
 pub(super) type Base = std::rc::Rc<std::cell::Cell<Option<Point<Pixels>>>>;
+
+pub(super) type Shown = std::rc::Rc<std::cell::Cell<Option<Bounds<Pixels>>>>;
 
 pub(super) struct Based(pub(super) AnyElement, pub(super) Base);
 

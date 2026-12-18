@@ -86,6 +86,106 @@ fn a_press_outside_a_menu_dismisses_it_and_reaches_nothing_under_it(
     assert_eq!(heard(&events), [format!("click {ITEM}")], "the item's own");
 }
 
+fn dialog(open: bool) -> wire::Node {
+    let mut children = vec![container("base", [clicking("row", "Message", ROW)])];
+    if open {
+        children.push(container("dialog", [clicking("item", "Copy", ITEM)]));
+    }
+    let overlay = wire::Node::Overlay {
+        id: named_id("form"),
+        label: None,
+        on_dismiss: Some(DISMISS),
+        children,
+        style: crate::render::test_style(div().size_full().style().clone()),
+    };
+    sized("root", overlay, Some(fill()), Some(fill()))
+}
+
+struct Beside {
+    tree: Entity<ViewTree>,
+    pressed: Rc<RefCell<usize>>,
+}
+
+impl Render for Beside {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let pressed = self.pressed.clone();
+        div()
+            .size_full()
+            .flex()
+            .child(div().w(px(200.)).h_full().child(self.tree.clone()))
+            .child(
+                div()
+                    .flex_1()
+                    .h_full()
+                    .on_mouse_down(MouseButton::Left, move |_, _, _| *pressed.borrow_mut() += 1),
+            )
+    }
+}
+
+fn opened_beside_a_pane(
+    page: fn(bool) -> wire::Node,
+    cx: &mut gpui_kit::TestAppContext,
+) -> (
+    Entity<ViewTree>,
+    Rc<RefCell<usize>>,
+    gpui_kit::VisualTestContext,
+) {
+    cx.update(gpui_kit::init);
+    let pressed = Rc::new(RefCell::new(0));
+    let counted = pressed.clone();
+    let window = cx.open_window(size(px(400.), px(300.)), move |_, cx| Beside {
+        tree: cx.new(|cx| {
+            let mut tree = ViewTree::new(page(false));
+            tree.set_over_window(true, cx);
+            tree
+        }),
+        pressed: counted,
+    });
+    let tree = window
+        .update(cx, |beside, _, _| beside.tree.clone())
+        .unwrap();
+    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    native.update(crate::render::draw_frame);
+    tree.update(&mut native, |tree, cx| tree.replace(page(true), &[], cx));
+    native.update(crate::render::draw_frame);
+    (tree, pressed, native)
+}
+
+#[gpui_kit::test]
+fn a_press_beside_its_pane_dismisses_a_menu_and_lands_where_it_was_made(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let (tree, pressed, mut native) = opened_beside_a_pane(page, cx);
+    let (events, _subscription) = emitted(&tree, &mut native);
+    press(&mut native, 20., 12.);
+    assert_eq!(heard(&events), ["dismiss"], "in its pane, once");
+    press(&mut native, 210., 160.);
+    assert_eq!(
+        heard(&events),
+        [format!("click {ITEM}")],
+        "its item, drawn past its pane, is its own"
+    );
+    press(&mut native, 350., 280.);
+    assert_eq!(heard(&events), ["dismiss"], "beside its pane, it closes");
+    assert_eq!(
+        *pressed.borrow(),
+        1,
+        "and the press lands where it was made"
+    );
+}
+
+#[gpui_kit::test]
+fn a_press_beside_its_pane_leaves_a_dialog_open(cx: &mut gpui_kit::TestAppContext) {
+    let (tree, pressed, mut native) = opened_beside_a_pane(dialog, cx);
+    let (events, _subscription) = emitted(&tree, &mut native);
+    press(&mut native, 350., 280.);
+    assert!(
+        heard(&events).is_empty(),
+        "a dialog is modal to its pane alone"
+    );
+    assert_eq!(*pressed.borrow(), 1);
+}
+
 fn framed(picture: (f32, f32)) -> wire::Node {
     let bar = |key: &str| {
         let style = div().w(px(120.)).h(px(40.)).flex_none().style().clone();
