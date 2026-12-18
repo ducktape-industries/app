@@ -905,6 +905,42 @@ impl Drop for Writes {
     }
 }
 
+/// Each new head's height, from the one heads feed the kernel keeps per node.
+pub struct Heights {
+    heard: tokio::sync::watch::Receiver<u64>,
+    follower: rt::task::Task,
+}
+
+impl Heights {
+    pub async fn next(&mut self) -> Option<u64> {
+        self.heard.changed().await.ok()?;
+        Some(*self.heard.borrow_and_update())
+    }
+}
+
+impl Drop for Heights {
+    fn drop(&mut self) {
+        self.follower.abort();
+    }
+}
+
+pub fn heights(client: &RpcClient) -> Heights {
+    let (tell, heard) = tokio::sync::watch::channel(0);
+    let (feed, slot) = heads_feed(client);
+    let follower = rt::task::spawn(async move {
+        let _feed = feed;
+        while let Ok(head) = slot.take().await {
+            match methods::decode::<methods::Head>(&head) {
+                Ok(head) => {
+                    tell.send_replace(head.height);
+                }
+                Err(_) => return,
+            }
+        }
+    });
+    Heights { heard, follower }
+}
+
 pub fn writes(client: &RpcClient, program: &str) -> Writes {
     let (tell, heard) = tokio::sync::mpsc::channel(1);
     let (feed, slot) = changes_feed(client, program);

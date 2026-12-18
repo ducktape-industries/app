@@ -10,8 +10,12 @@
 //! For each network it follows ONE node and trusts it, as the app does: no
 //! light client, no block sync. It moves on what that node tells it (each
 //! new head, each write of the programs role) and on what its door tells it
-//! (a desk came or went, a registration was taken), never on a clock; a
-//! node it loses ends the process, for its service manager to start again.
+//! (a desk came or went, a registration was taken), never on a clock of its
+//! own. Both come from the runtime's feeds (`runtime::heights`,
+//! `runtime::writes`), which wait out a gap in the node and read again once
+//! it answers, so one network's gap leaves the other networks' pushes
+//! running; a feed ends only when the node refuses it, and that ends the
+//! process, for its service manager to start again.
 //! For the accounts with a device in the registry (`registry.rs`: a phone
 //! registers its push token signed by a key identity says acts as the
 //! account), it runs each listed program's notifier through the app's own
@@ -67,7 +71,6 @@ use ducktape_host::runtime::notify::{
     CenterHandle, Click, Notice, NoticeKind, Permission, Settings,
 };
 use ducktape_host::runtime::{self, Answered, Carried, Fanout, Intent, Recipient};
-use futures::StreamExt as _;
 
 mod attend;
 mod push;
@@ -459,17 +462,14 @@ fn run(
     let programs = (roles.bound(abi::role::PROGRAMS))
         .map_err(|_| format!("{}: the network binds no programs role", network.node_url))?;
     let mut programs_writes = runtime::writes(&client, programs);
+    let mut heads = runtime::heights(&client);
     let handle = rt::task::handle();
-    let mut heads = handle
-        .block_on(client.heads_kept())
-        .map_err(|error| format!("{}: heads not followed: {error}", network.node_url))?;
     let lost = handle.block_on(async {
         loop {
             tokio::select! {
                 head = heads.next() => match head {
-                    Some(Ok(head)) => carrying.head_reached(head.height),
-                    Some(Err(error)) => return format!("heads lost: {error}"),
-                    None => return "the node let go of the heads".to_owned(),
+                    Some(height) => carrying.head_reached(height),
+                    None => return "the node refused the heads".to_owned(),
                 },
                 wrote = programs_writes.next() => match wrote {
                     Some(()) => {
@@ -478,7 +478,7 @@ fn run(
                             return moved;
                         }
                     }
-                    None => return "the node let go of the programs role's writes".to_owned(),
+                    None => return "the node refused the programs role's writes".to_owned(),
                 },
                 lost = door_lost(&mut door) => return format!("the door: {lost}"),
                 () = desks.moved() => {

@@ -34,7 +34,9 @@
 //! (`Query::Departures`): the door reads that count for the accounts it
 //! holds devices for when it starts and at each block that writes
 //! identity, asks identity again of each key of an account whose count
-//! moved, and drops one that no longer acts as its account.
+//! moved, and drops one that no longer acts as its account. Where identity
+//! answers no count (one from before it), every key the door holds is asked
+//! again at those same moments.
 //!
 //! The rows of each network live in `<data>/<network>/devices.json`,
 //! written whole, readable by its owner alone (a row keeps its reader's
@@ -446,6 +448,13 @@ fn departed_since(kept: &HashMap<u64, u64>, accounts: &[u64], counts: Vec<u64>) 
     accounts.iter().zip(counts).filter_map(moved).collect()
 }
 
+fn asked_again(moved: &Option<Vec<(u64, u64)>>, holding: Vec<u64>) -> Vec<u64> {
+    match moved {
+        Some(moved) => moved.iter().map(|(account, _)| *account).collect(),
+        None => holding,
+    }
+}
+
 fn keep_answered(kept: &mut HashMap<u64, u64>, moved: Vec<(u64, u64)>, missed: &[u64]) {
     for (account, count) in moved {
         let answered = !missed.contains(&account);
@@ -571,18 +580,25 @@ impl Door {
         let mut kept = HashMap::new();
         loop {
             let moved = self.departed(network, &kept).await;
-            let accounts: Vec<u64> = moved.iter().map(|(account, _)| *account).collect();
+            let holding = (network.devices.accounts().into_iter())
+                .map(|(account, _)| account)
+                .collect();
+            let accounts = asked_again(&moved, holding);
             let missed = self.recheck(network, &accounts).await;
-            keep_answered(&mut kept, moved, &missed);
+            keep_answered(&mut kept, moved.unwrap_or_default(), &missed);
             if writes.next().await.is_none() {
-                return "the node let go of identity's changes".to_owned();
+                return "the node refused identity's changes".to_owned();
             }
         }
     }
 
-    async fn departed(&self, network: &Followed, kept: &HashMap<u64, u64>) -> Vec<(u64, u64)> {
+    async fn departed(
+        &self,
+        network: &Followed,
+        kept: &HashMap<u64, u64>,
+    ) -> Option<Vec<(u64, u64)>> {
         let Some((_, name)) = network.chain().await else {
-            return Vec::new();
+            return Some(Vec::new());
         };
         let accounts: Vec<u64> = (network.devices.accounts().into_iter())
             .map(|(account, _)| account)
@@ -591,12 +607,14 @@ impl Door {
             accounts: accounts.clone(),
         };
         match noded_client::identity::ask(&network.client, &name, query, &*self.reader).await {
-            Ok(identity::Reply::Departures(counts)) => departed_since(kept, &accounts, counts),
-            Ok(_) => Vec::new(),
+            Ok(identity::Reply::Departures(counts)) => {
+                Some(departed_since(kept, &accounts, counts))
+            }
+            Ok(_) => None,
             Err(error) => {
                 tracing::warn!(target: "pushd", network = network.name, %error,
-                    "identity's departures not read: those devices stay");
-                Vec::new()
+                    "identity's departures not read: every device's key is asked again");
+                None
             }
         }
     }
@@ -1236,6 +1254,16 @@ mod tests {
             [(17, 0)],
             "an account identity did not answer for is asked again"
         );
+    }
+
+    #[test]
+    fn an_identity_that_counts_no_departures_has_every_held_key_asked_again() {
+        assert_eq!(asked_again(&Some(vec![(16, 2)]), vec![15, 16]), [16]);
+        assert_eq!(
+            asked_again(&Some(Vec::new()), vec![15, 16]),
+            Vec::<u64>::new()
+        );
+        assert_eq!(asked_again(&None, vec![15, 16]), [15, 16]);
     }
 
     #[test]
