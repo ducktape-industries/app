@@ -3,6 +3,7 @@
 //! (`grants`), answered as JSON (`server`).
 mod chain;
 mod grants;
+mod routes;
 mod server;
 mod shell;
 #[cfg(test)]
@@ -10,7 +11,8 @@ mod tests;
 
 use std::path::PathBuf;
 
-pub(crate) use grants::Grant;
+pub(crate) use grants::{Grant, Rights};
+pub(crate) use routes::guide;
 pub(crate) use shell::{Action, AppAnswer, AppVerb, Asked, Opens, Shown, WindowRow};
 
 pub(crate) fn grants_file(config: &std::path::Path) -> PathBuf {

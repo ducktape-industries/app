@@ -16,6 +16,7 @@ use tracing::warn;
 
 use super::chain;
 use super::grants::{Grant, Grants, Level, Rights};
+use super::routes::{self, App, Chain, Free, Verb};
 use super::shell::{AppAnswer, AppVerb, Asked, Opens};
 
 const TARGET: &str = "ducktape::gateway";
@@ -288,15 +289,10 @@ impl Gateway {
     }
 
     pub(super) fn serve_one(&self, mut stream: impl Read + Write) {
-        let open_route = |method: &str, target: &str| {
-            let (path, _) = split(target);
-            matches!(
-                (method, path),
-                ("GET", "/v1/networks") | ("POST", "/v1/grant")
-            )
-        };
         let admits = |method: &str, target: &str, bearer: Option<&str>| {
-            open_route(method, target) || self.admitted(bearer).is_some()
+            let free = routes::routed(method, split(target).0)
+                .is_some_and(|route| matches!(route.verb, Verb::Free(_)));
+            free || self.admitted(bearer).is_some()
         };
         let (status, body) = match http1::read_request(&mut stream, admits) {
             Err(_) => Failure::Malformed("not an HTTP/1.1 request".into()).reply(),
@@ -310,89 +306,80 @@ impl Gateway {
 
     fn answer(&self, request: &http1::Request) -> Result<Value, Failure> {
         let (path, params) = split(&request.target);
-        let method = request.method.as_str();
-        match (method, path) {
-            ("GET", "/v1/networks") => page(networks(), &params),
-            ("POST", "/v1/grant") => self.grant(json_of(&request.body)?),
-            _ => {
-                let grant = self
-                    .admitted(request.bearer.as_deref())
-                    .ok_or(Failure::NoGrant)?;
-                self.granted_answer(&grant, method, path, &params, &request.body)
-            }
+        let body = &request.body;
+        let grant = || {
+            self.admitted(request.bearer.as_deref())
+                .ok_or(Failure::NoGrant)
+        };
+        match routes::routed(&request.method, path).map(|route| route.verb) {
+            Some(Verb::Free(Free::Networks)) => page(networks(), &params),
+            Some(Verb::Free(Free::Grant)) => self.grant(json_of(body)?),
+            Some(Verb::Chain(verb)) => self.chain_answer(&grant()?, verb, body),
+            Some(Verb::App(verb)) => self.app_answer(&grant()?, verb, &params, body),
+            None => grant().and(Err(Failure::NoRoute)),
         }
     }
 
-    fn granted_answer(
-        &self,
-        grant: &Grant,
-        method: &str,
-        path: &str,
-        params: &[(String, String)],
-        body: &[u8],
-    ) -> Result<Value, Failure> {
-        match (method, path) {
-            ("DELETE", "/v1/grant") => {
+    fn chain_answer(&self, grant: &Grant, verb: Chain, body: &[u8]) -> Result<Value, Failure> {
+        match verb {
+            Chain::Revoke => {
                 self.revoke(grant.id);
                 Ok(json!({ "revoked": grant.id }))
             }
-            ("POST", "/v1/schema") => {
+            Chain::Schema => {
                 let ask = json_of(body)?;
                 self.runtime.block_on(chain::schema(grant, ask))
             }
-            ("POST", "/v1/query") => {
+            Chain::Query => {
                 let call: Call = json_of(body)?;
                 self.runtime
                     .block_on(chain::query(grant, &call.program, &call.op))
             }
-            ("POST", "/v1/op") => {
+            Chain::Op => {
                 let call: Call = json_of(body)?;
                 let approved = async |op: &Value| self.approved(grant, &call.program, op).await;
                 self.runtime
                     .block_on(chain::op(grant, &call.program, &call.op, approved))
             }
-            _ => self.app_answer(grant, method, path, params, body),
         }
     }
 
     fn app_answer(
         &self,
         grant: &Grant,
-        method: &str,
-        path: &str,
+        verb: App,
         params: &[(String, String)],
         body: &[u8],
     ) -> Result<Value, Failure> {
-        let verb = match (method, path) {
-            ("POST", "/v1/open") => {
+        if !grant.rights.app {
+            return Err(Failure::NoAppRight);
+        }
+        let verb = match verb {
+            App::Open => {
                 let ask: OpenAsk = json_of(body)?;
                 AppVerb::Open {
                     link: ask.link,
                     opens: ask.opens,
                 }
             }
-            ("GET", "/v1/windows") => AppVerb::Windows,
-            ("POST", "/v1/windows/focus") => AppVerb::Focus {
+            App::Windows => AppVerb::Windows,
+            App::Focus => AppVerb::Focus {
                 window: json_of::<WindowAsk>(body)?.window,
             },
-            ("POST", "/v1/windows/close") => AppVerb::Close {
+            App::Close => AppVerb::Close {
                 window: json_of::<WindowAsk>(body)?.window,
             },
-            ("GET", "/v1/actions") => AppVerb::Actions {
+            App::Actions => AppVerb::Actions {
                 query: param(params, "query").unwrap_or_default().to_owned(),
             },
-            ("POST", "/v1/actions/run") => {
+            App::Run => {
                 let ask: RunAsk = json_of(body)?;
                 AppVerb::Run {
                     network: ask.network,
                     key: ask.key,
                 }
             }
-            _ => return Err(Failure::NoRoute),
         };
-        if !grant.rights.app {
-            return Err(Failure::NoAppRight);
-        }
         let (answer, answered) = oneshot::channel();
         self.ask(Asked::Verb { verb, answer })?;
         match futures::executor::block_on(answered).map_err(|_| Failure::Closing)? {

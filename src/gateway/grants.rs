@@ -28,17 +28,45 @@ pub(crate) struct Rights {
     pub(crate) app: bool,
 }
 
+const APP: (&str, &str) = (
+    "App windows",
+    "Open links, list, focus and close the app's windows, and run Spotlight's actions.",
+);
+
+impl Level {
+    const ALL: [Level; 3] = [Level::Read, Level::Write, Level::ApproveEach];
+
+    fn said(self) -> (&'static str, &'static str) {
+        match self {
+            Level::Read => (
+                "Read",
+                "Read queries, and how each program writes its ops and queries.",
+            ),
+            Level::Write => (
+                "Write",
+                "Send ops as it asks, signed with your key for that network.",
+            ),
+            Level::ApproveEach => (
+                "Approve each op",
+                "Send ops, each shown to you on a card before it goes.",
+            ),
+        }
+    }
+}
+
 impl Rights {
     pub(crate) fn named(&self) -> Vec<&'static str> {
-        let level = match self.level {
-            Level::Read => "Read",
-            Level::Write => "Write",
-            Level::ApproveEach => "Approve each op",
-        };
+        let level = self.level.said().0;
         match self.app {
-            true => vec![level, "App windows"],
+            true => vec![level, APP.0],
             false => vec![level],
         }
+    }
+
+    pub(crate) fn offered() -> Vec<(&'static str, &'static str)> {
+        (Level::ALL.into_iter().map(Level::said))
+            .chain([APP])
+            .collect()
     }
 }
 

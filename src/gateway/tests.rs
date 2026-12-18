@@ -279,3 +279,37 @@ fn a_query_reads_its_percent_encoded_words() {
     let words = |(name, value): (&str, &str)| (name.to_owned(), value.to_owned());
     assert_eq!(params, [("query", "한글 chat"), ("limit", "5")].map(words));
 }
+
+#[test]
+fn every_route_is_answered_and_told_and_its_socket_is_one_shell_word() {
+    let _bound = bound_network();
+    let gateway = gateway(the_person_gives_what_is_asked);
+    for route in super::routes::ROUTES {
+        let token = granted(&gateway, "write", true);
+        let (_, answer) = request(
+            &gateway,
+            route.method,
+            route.path,
+            Some(&token),
+            Value::Null,
+        );
+        assert_ne!(
+            answer["error"], "no_route",
+            "{} {}",
+            route.method, route.path
+        );
+        assert_ne!(
+            answer["error"], "no_grant",
+            "{} {}",
+            route.method, route.path
+        );
+    }
+    let guide = super::guide(std::path::Path::new("/tmp/it's.gateway"));
+    assert!(
+        guide.contains(r"--unix-socket '/tmp/it'\''s.gateway' "),
+        "{guide}"
+    );
+    for route in super::routes::ROUTES {
+        assert!(guide.contains(&format!("{} {}", route.method, route.path)));
+    }
+}

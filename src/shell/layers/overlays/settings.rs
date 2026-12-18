@@ -1174,6 +1174,45 @@ fn launch_command(ink: &Ink) -> gpui_kit::Div {
         ))
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+fn subheading(text: &'static str, ink: &Ink) -> gpui_kit::Div {
+    use gpui_kit::*;
+    sans(600, 15.)
+        .text_color(ink.ink)
+        .pt(px(8.))
+        .pb(px(4.))
+        .child(words(text, text))
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+fn copyable(id: &'static str, text: String, label: &'static str, ink: &Ink) -> gpui_kit::Div {
+    use gpui_kit::*;
+    let copied = text.clone();
+    div()
+        .flex()
+        .items_start()
+        .gap(px(12.))
+        .child(
+            mono(400, 12.)
+                .flex_1()
+                .min_w_0()
+                .px(px(12.))
+                .py(px(8.))
+                .rounded(px(6.))
+                .bg(ink.surface)
+                .text_color(ink.ink)
+                .child(text),
+        )
+        .child(ink::button(
+            SharedString::from(format!("{id}/copy")),
+            label,
+            ink::Kind::Small,
+            move |cx: &mut App| cx.write_to_clipboard(ClipboardItem::new_string(copied.clone())),
+            false,
+            ink,
+        ))
+}
+
 fn pages() -> Vec<(gpui_kit::SharedString, gpui_kit::SharedString, SettingsPage)> {
     let mut pages = vec![
         (
@@ -1302,53 +1341,119 @@ impl OverlayLayer {
         let ink = *ink;
         let (muted, danger) = (ink.muted, ink.danger);
         let sessions = self.app.sessions.clone();
-        let rows = (sessions.read(cx).granted().into_iter()).map(|grant| {
-            let (entity, id) = (sessions.clone(), grant.id);
+        let rows = (sessions.read(cx).granted().into_iter())
+            .map(|grant| {
+                let (entity, id) = (sessions.clone(), grant.id);
+                div()
+                    .flex()
+                    .flex_col()
+                    .gap(px(4.))
+                    .py(px(12.))
+                    .border_b_1()
+                    .border_color(ink.line)
+                    .child(
+                        div()
+                            .flex()
+                            .items_baseline()
+                            .gap(px(12.))
+                            .child(
+                                sans(500, 15.)
+                                    .flex_1()
+                                    .min_w_0()
+                                    .truncate()
+                                    .child(grant.session.clone()),
+                            )
+                            .child(mono(400, 13.).text_color(muted).child(grant.chain.clone()))
+                            .child(crate::a11y::keyboard(
+                                sans(400, 14.)
+                                    .id(SharedString::from(format!("settings/revoke/{id}")))
+                                    .control(
+                                        Role::Button,
+                                        SharedString::from(format!("Revoke {}", grant.session)),
+                                    )
+                                    .underline()
+                                    .cursor_pointer()
+                                    .text_color(muted)
+                                    .hover(move |style| style.text_color(danger))
+                                    .on_click(move |_, _, cx| entity.read(cx).revoke(id))
+                                    .child("Revoke"),
+                                ink.ink,
+                            )),
+                    )
+                    .child(sans(400, 13.).text_color(muted).child(grant.rights.clone()))
+            })
+            .collect::<Vec<_>>();
+        let read = sessions.read(cx);
+        let connect = match read.connect() {
+            Ok(connect) => vec![
+                setting_below(
+                    "Gateway socket",
+                    "Where the agent reaches the app. It is there while the app runs.",
+                    copyable("sessions/socket", connect.socket, "Copy", &ink),
+                    &ink,
+                ),
+                setting_below(
+                    "Tell the agent",
+                    "Paste this to the agent: where the gateway is, how to ask for access, and every request it can send.",
+                    copyable("sessions/guide", connect.guide, "Copy instructions", &ink),
+                    &ink,
+                ),
+            ],
+            Err(error) => vec![ink::note(
+                "sessions/socket",
+                format!("The app could not name its gateway's socket: {error}"),
+                muted,
+            )],
+        };
+        let offered = (read.offered().into_iter()).map(|(name, said)| {
             div()
                 .flex()
-                .flex_col()
-                .gap(px(4.))
-                .py(px(12.))
-                .border_b_1()
-                .border_color(ink.line)
+                .gap(px(16.))
+                .py(px(6.))
                 .child(
-                    div()
-                        .flex()
-                        .items_baseline()
-                        .gap(px(12.))
-                        .child(
-                            sans(500, 15.)
-                                .flex_1()
-                                .min_w_0()
-                                .truncate()
-                                .child(grant.session.clone()),
-                        )
-                        .child(mono(400, 13.).text_color(muted).child(grant.chain.clone()))
-                        .child(crate::a11y::keyboard(
-                            sans(400, 14.)
-                                .id(SharedString::from(format!("settings/revoke/{id}")))
-                                .control(
-                                    Role::Button,
-                                    SharedString::from(format!("Revoke {}", grant.session)),
-                                )
-                                .underline()
-                                .cursor_pointer()
-                                .text_color(muted)
-                                .hover(move |style| style.text_color(danger))
-                                .on_click(move |_, _, cx| entity.read(cx).revoke(id))
-                                .child("Revoke"),
-                            ink.ink,
-                        )),
+                    sans(500, 14.)
+                        .w(px(160.))
+                        .flex_shrink_0()
+                        .child(words(name, name)),
                 )
-                .child(sans(400, 13.).text_color(muted).child(grant.rights.clone()))
+                .child(
+                    sans(400, 13.)
+                        .flex_1()
+                        .min_w_0()
+                        .text_color(muted)
+                        .child(words(SharedString::from(format!("{name}/said")), said)),
+                )
         });
+        let allowed = match rows.is_empty() {
+            true => vec![ink::note(
+                "sessions-none",
+                "No session is allowed yet. A session you allow shows here, and Revoke stops it from its next request.",
+                muted,
+            )],
+            false => rows,
+        };
         [
             heading("Outside sessions", &ink),
-            ink::note("sessions-intro", "Sessions on this device you let use the app through its gateway. Revoking one stops it from its next request.", muted)
-                .pb(px(12.)),
+            ink::note(
+                "sessions-intro",
+                "An agent or a script on this computer, such as Claude Code, Codex or one of your own, can use your networks and this app through the app's gateway. It asks first, and you allow it on a card.",
+                muted,
+            )
+            .pb(px(12.)),
+            subheading("Connect an agent", &ink),
         ]
         .into_iter()
-        .chain(rows)
+        .chain(connect)
+        .chain([subheading("What a session can be allowed", &ink).pt(px(24.))])
+        .chain(offered)
+        .chain([ink::note(
+            "sessions-card",
+            "Its card names the session, the network and the rights it asks. Allow gives exactly those; Cancel gives nothing.",
+            muted,
+        )
+        .pt(px(8.))])
+        .chain([subheading("Allowed sessions", &ink).pt(px(24.))])
+        .chain(allowed)
         .collect()
     }
 

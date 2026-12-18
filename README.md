@@ -317,6 +317,12 @@ the app's windows and runs Spotlight's rows. Nothing about the node, the
 programs or the frames changes: the gateway signs and sends through the same
 host path as the app's own screens.
 
+Settings, Outside sessions shows the socket and the instructions to paste to
+the agent, each with Copy, written by the gateway from the one route table it dispatches by
+(`src/gateway/routes.rs`). From a shell,
+`ducktape-app gateway` prints the socket; on macOS the binary is inside the
+bundle, `/Applications/Ducktape.app/Contents/MacOS/ducktape-app`, not on PATH.
+
 ```bash
 socket=$(ducktape-app gateway)
 curl --unix-socket "$socket" http://app/v1/networks
@@ -384,7 +390,7 @@ tracking are [docs/ax.md](docs/ax.md) and [docs/perf/](docs/perf/README.md).
 | `crates/host/src/runtime.rs`, `runtime/` | the wasm view runtime: seats, loads, swaps, the kernel relay |
 | `crates/host/src/render.rs`, `render/` | the wire tree presenter, its text fields the kit's engine holds (IME, caret, clipboard, undo) |
 | `src/os.rs`, `src/backend/` | the desktop's `OsServices` impl (its directories, the freedesktop / macOS banners, invites with the node this machine runs) and what only the desktop runs: the device key, passkeys, recovery keys, `ducktape-app send` (`src/backend/send.rs`) and the JSON it and the gateway convert (`src/backend/convert.rs`) |
-| `src/gateway/` | the app gateway: the socket outside sessions reach, the grants (`grants.rs`), the routes, the chain half over the host's send and query paths, and the asks handed to the shell, whose router (`src/shell/entities/gateway.rs`) runs app verbs through Spotlight's one list (`src/shell/entities/actions.rs`) |
+| `src/gateway/` | the app gateway: the socket outside sessions reach, the grants and what each right means (`grants.rs`), the one route table the server dispatches by and tells a session (`routes.rs`), the routes, the chain half over the host's send and query paths, and the asks handed to the shell, whose router (`src/shell/entities/gateway.rs`) runs app verbs through Spotlight's one list (`src/shell/entities/actions.rs`) |
 | `src/shell.rs`, `shell/` | the native chrome: the app's state as entities (`shell/entities/`, each written by its own methods) and each window's root with its layers (`shell/layers/`: launcher, menu bar, panes, dialogs, footer) |
 | `src/ui/layout.rs`, `src/shell/entities/{desk,windows}.rs` | panes floating on the desk, popped out into their own windows and back |
 
