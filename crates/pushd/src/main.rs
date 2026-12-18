@@ -8,18 +8,20 @@
 //! no notice.
 //!
 //! For each network it follows ONE node and trusts it, as the app does: no
-//! light client, no block sync. For each account with a device in the
-//! registry (`registry.rs`: a phone registers its push token signed by a
-//! key identity says acts as the account), it runs every listed program's
-//! notifier through the app's own runtime, as the desktop app runs it for
-//! the person at the screen: the same kernel contract, the same store, the
-//! same notification centre. Per account it is handed a session of its own
-//! (`signer` the account's canonical key, `connected`, no screen), a store
-//! under `--data`, a centre (the fold by tag) and a channel
-//! (`ducktape_host::runtime::notify_unfanned`). A notifier whose manifest
-//! declares `recipient` runs ONCE for every account instead
-//! (`notify_fanned`): it reads each room once and asks in an account's name
-//! only what concerns that account. Its queries for an account are signed
+//! light client, no block sync. It moves on what that node tells it (each
+//! new head, each write of the programs role) and on what its door tells it
+//! (a desk came or went, a registration was taken), never on a clock; a
+//! node it loses ends the process, for its service manager to start again.
+//! For the accounts with a device in the registry (`registry.rs`: a phone
+//! registers its push token signed by a key identity says acts as the
+//! account), it runs each listed program's notifier that declares
+//! `recipient` ONCE for all of them, through the app's own runtime
+//! (`ducktape_host::runtime::notify_fanned`): it reads each room once and
+//! asks in an account's name only what concerns that account, with that
+//! account's session (`signer` the account's canonical key, `connected`, no
+//! screen), store under `--data`, centre (the fold by tag) and channel. A
+//! notifier that declares no `recipient` serves the person at a device and
+//! runs here not at all. Its queries for an account are signed
 //! with the reader key the account's phone registered (identity's
 //! `AddReaderKey`: it reads as the account and signs nothing), else with
 //! pushd's own key. A notifier never signs (`op.submit` is not a
@@ -55,7 +57,6 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use ducktape_host::backend;
 use ducktape_host::contract::{
@@ -65,7 +66,8 @@ use ducktape_host::contract::{
 use ducktape_host::runtime::notify::{
     CenterHandle, Click, Notice, NoticeKind, Permission, Settings,
 };
-use ducktape_host::runtime::{self, Answered, Carried, Fanout, Intent, Recipient};
+use ducktape_host::runtime::{self, Answered, Fanout, Intent, Recipient};
+use futures::StreamExt as _;
 
 mod attend;
 mod push;
@@ -75,8 +77,6 @@ use attend::Desks;
 use push::{Apns, ApnsConfig, Fcm, FcmConfig, Push};
 use registry::{Devices, Door, Followed};
 use web_push::{WebPush, WebPushConfig};
-
-const STATUS_EVERY: Duration = Duration::from_secs(2);
 
 #[derive(Debug, serde::Deserialize)]
 struct Config {
@@ -172,15 +172,15 @@ fn start() -> Result<(), String> {
                 .iter()
                 .find(|network| network.name == name)
                 .ok_or_else(|| format!("the config lists no network {name}"))?;
-            run(network, &config, &data)
+            run(network, &config, &data, None)
         }
         (None, [network]) => {
-            open_door(&config, &data)?;
-            run(network, &config, &data)
+            let door = open_door(&config, &data)?;
+            run(network, &config, &data, door)
         }
         (None, networks) => {
-            open_door(&config, &data)?;
-            supervise(&config_path, &data, networks)
+            let door = open_door(&config, &data)?;
+            supervise(&config_path, &data, networks, door)
         }
     }
 }
@@ -193,10 +193,12 @@ fn is_single_path_segment(name: &str) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
 }
 
-fn open_door(config: &Config, data: &Path) -> Result<(), String> {
+type DoorLost = tokio::sync::mpsc::UnboundedReceiver<String>;
+
+fn open_door(config: &Config, data: &Path) -> Result<Option<DoorLost>, String> {
     let Some(listen) = &config.listen else {
         tracing::warn!(target: "pushd", "no `listen`: no device can register");
-        return Ok(());
+        return Ok(None);
     };
     let listener =
         std::net::TcpListener::bind(listen).map_err(|error| format!("{listen}: {error}"))?;
@@ -214,38 +216,50 @@ fn open_door(config: &Config, data: &Path) -> Result<(), String> {
         })
         .collect::<Result<Vec<_>, String>>()?;
     tracing::info!(target: "pushd", listen, networks = networks.len(), "the door is open");
-    Arc::new(Door::new(networks, Arc::new(process_query_signing_key()))).serve(listener)
+    let door = Arc::new(Door::new(networks, Arc::new(process_query_signing_key())));
+    door.serve(listener).map(Some)
 }
 
-fn supervise(config: &Path, data: &Path, networks: &[Network]) -> Result<(), String> {
+async fn door_lost(door: &mut Option<DoorLost>) -> String {
+    match door {
+        Some(door) => (door.recv().await).unwrap_or_else(|| "it stopped".to_owned()),
+        None => std::future::pending().await,
+    }
+}
+
+fn supervise(
+    config: &Path,
+    data: &Path,
+    networks: &[Network],
+    mut door: Option<DoorLost>,
+) -> Result<(), String> {
     let me = std::env::current_exe().map_err(|error| error.to_string())?;
-    let mut children = Vec::new();
-    for network in networks {
-        let child = std::process::Command::new(&me)
-            .arg("--config")
-            .arg(config)
-            .arg("--data")
-            .arg(data)
-            .args(["--network", &network.name])
-            .spawn()
-            .map_err(|error| format!("{}: {error}", network.name))?;
-        children.push((network.name.clone(), child));
-    }
-    loop {
-        for at in 0..children.len() {
-            let ended = children[at]
-                .1
-                .try_wait()
-                .map_err(|error| error.to_string())?;
-            if let Some(status) = ended {
-                for (_, other) in &mut children {
-                    let _ = other.kill();
-                }
-                return Err(format!("the pushd of {} ended: {status}", children[at].0));
-            }
+    rt::task::handle().block_on(async {
+        let mut children = Vec::new();
+        for network in networks {
+            let child = tokio::process::Command::new(&me)
+                .arg("--config")
+                .arg(config)
+                .arg("--data")
+                .arg(data)
+                .args(["--network", &network.name])
+                .spawn()
+                .map_err(|error| format!("{}: {error}", network.name))?;
+            children.push((network.name.clone(), child));
         }
-        std::thread::sleep(STATUS_EVERY);
-    }
+        let waits = children.iter_mut().map(|(_, child)| Box::pin(child.wait()));
+        let ended = tokio::select! {
+            (ended, at, _) = futures::future::select_all(waits) => match ended {
+                Ok(status) => format!("the pushd of {} ended: {status}", networks[at].name),
+                Err(error) => error.to_string(),
+            },
+            lost = door_lost(&mut door) => format!("the door: {lost}"),
+        };
+        for (_, other) in &mut children {
+            let _ = other.start_kill();
+        }
+        Err::<(), String>(ended)
+    })
 }
 
 type Credentials = (Option<Arc<Apns>>, Option<Arc<Fcm>>, Option<Arc<WebPush>>);
@@ -272,7 +286,12 @@ fn credentials(config: &Config) -> Result<Credentials, String> {
     Ok((apns, fcm, web))
 }
 
-fn run(network: &Network, config: &Config, data: &Path) -> Result<(), String> {
+fn run(
+    network: &Network,
+    config: &Config,
+    data: &Path,
+    mut door: Option<DoorLost>,
+) -> Result<(), String> {
     let (apns, fcm, web) = credentials(config)?;
     let http: Arc<dyn push::Http> = Arc::new(push::Client::new()?);
     let home = data.join(&network.name);
@@ -288,15 +307,9 @@ fn run(network: &Network, config: &Config, data: &Path) -> Result<(), String> {
         },
     )));
     let client = backend::rpc_client(network.node_url.clone());
-    let status = loop {
-        match rt::task::handle().block_on(client.status()) {
-            Ok(status) => break status,
-            Err(error) => {
-                tracing::warn!(target: "pushd", node = network.node_url, %error, "node not reached");
-                std::thread::sleep(STATUS_EVERY);
-            }
-        }
-    };
+    let status = rt::task::handle()
+        .block_on(client.status())
+        .map_err(|error| format!("{}: not reached: {error}", network.node_url))?;
     let chain = ducklink::ChainId::of(&status.network, &status.genesis)
         .map_or_else(|| status.network.clone(), |chain| chain.to_string());
     let file = devices_file(data, &network.name);
@@ -319,7 +332,13 @@ fn run(network: &Network, config: &Config, data: &Path) -> Result<(), String> {
             }
         })
     };
-    attend::listen(&attend::socket(&home), desks.clone(), withdraw)?;
+    attend::listen(
+        &attend::socket(&home),
+        desks.clone(),
+        devices.clone(),
+        withdraw,
+    )?;
+    devices.follow(&file);
     let carrying = runtime::Network::new();
     let fanout: Arc<Fanout> = Arc::new(tokio::sync::watch::channel(BTreeMap::new()).0);
     let (shared_said, _shared_heard) = futures::channel::mpsc::unbounded();
@@ -337,8 +356,8 @@ fn run(network: &Network, config: &Config, data: &Path) -> Result<(), String> {
         },
         fanout.clone(),
     );
-    let mut carried: HashMap<u64, (String, String, Carried)> = HashMap::new();
-    let carry = |carried: &mut HashMap<u64, (String, String, Carried)>| {
+    let mut carried: HashMap<u64, (String, String)> = HashMap::new();
+    let carry = |carried: &mut HashMap<u64, (String, String)>| {
         let mut wanted: Vec<(u64, String, String)> = devices
             .accounts()
             .into_iter()
@@ -350,7 +369,7 @@ fn run(network: &Network, config: &Config, data: &Path) -> Result<(), String> {
                 wanted.push((account, key, String::new()));
             }
         }
-        carried.retain(|account, (signer, seed, _)| {
+        carried.retain(|account, (signer, seed)| {
             wanted.contains(&(*account, signer.clone(), seed.clone()))
         });
         pushes
@@ -398,33 +417,20 @@ fn run(network: &Network, config: &Config, data: &Path) -> Result<(), String> {
                 .join("accounts")
                 .join(account.to_string())
                 .join("store");
-            let center = CenterHandle::of(&chain);
             fanned.push((
                 account,
                 Arc::new(Recipient {
-                    session: tokio::sync::watch::channel(Some(session.clone())).0,
-                    store: store.clone(),
-                    center: center.clone(),
-                    settings: Some(settings()),
-                    banners: push.clone(),
-                    said: said.clone(),
-                    reader: reader.clone(),
-                }),
-            ));
-            let handle = runtime::notify_unfanned(
-                &carrying,
-                Recipient {
                     session: tokio::sync::watch::channel(Some(session)).0,
                     store,
-                    center,
+                    center: CenterHandle::of(&chain),
                     settings: Some(settings()),
                     banners: push,
                     said,
                     reader,
-                },
-            );
+                }),
+            ));
             rt::task::handle().spawn(badges(heard, network.name.clone(), account));
-            carried.insert(account, (signer, seed, handle));
+            carried.insert(account, (signer, seed));
         }
         fanout.send_modify(|recipients| {
             recipients.retain(|account, _| carried.contains_key(account));
@@ -436,55 +442,54 @@ fn run(network: &Network, config: &Config, data: &Path) -> Result<(), String> {
     if let Err(other) = carrying.connected(&client, &seat) {
         tracing::error!(target: "pushd", bound = other.bound, reached = other.reached, "the node is of another chain");
     }
-    let mut height = status.height;
-    let mut roles = status.roles.clone();
-    let mut programs_writes = programs_writes_followed(&carrying, &client, &roles);
-    loop {
-        std::thread::sleep(STATUS_EVERY);
-        let (devices_moved, desks_moved) = (devices.follow(&file), desks.moved());
-        let moved = devices_moved || desks_moved;
-        if moved {
-            carry(&mut carried);
-            tracing::info!(target: "pushd", accounts = carried.len(), "devices read again");
-        }
-        match rt::task::handle().block_on(client.status()) {
-            Ok(status) => {
-                let reached = status.height;
-                let rebound = status.roles != roles;
-                if rebound {
-                    if let Some(followed) = programs_writes.take() {
-                        followed.abort();
+    let roles = status.roles;
+    let programs = (roles.bound(abi::role::PROGRAMS))
+        .map_err(|_| format!("{}: the network binds no programs role", network.node_url))?;
+    let mut programs_writes = runtime::writes(&client, programs);
+    let handle = rt::task::handle();
+    let mut heads = handle
+        .block_on(client.heads_kept())
+        .map_err(|error| format!("{}: heads not followed: {error}", network.node_url))?;
+    let lost = handle.block_on(async {
+        loop {
+            tokio::select! {
+                head = heads.next() => match head {
+                    Some(Ok(head)) => carrying.head_reached(head.height),
+                    Some(Err(error)) => return format!("heads lost: {error}"),
+                    None => return "the node let go of the heads".to_owned(),
+                },
+                wrote = programs_writes.next() => match wrote {
+                    Some(()) => {
+                        carrying.deployments_checked();
+                        if let Some(moved) = roles_moved(&client, &roles).await {
+                            return moved;
+                        }
                     }
-                    programs_writes = programs_writes_followed(&carrying, &client, &status.roles);
-                    roles = status.roles;
+                    None => return "the node let go of the programs role's writes".to_owned(),
+                },
+                lost = door_lost(&mut door) => return format!("the door: {lost}"),
+                () = desks.moved() => {
+                    carry(&mut carried);
+                    tracing::info!(target: "pushd", accounts = carried.len(), "desks moved");
                 }
-                let moved = reached != height;
-                if moved {
-                    height = reached;
-                    carrying.head_reached(height);
+                () = devices.moved() => {
+                    if devices.follow(&file) {
+                        carry(&mut carried);
+                        tracing::info!(target: "pushd", accounts = carried.len(), "devices read again");
+                    }
                 }
-            }
-            Err(error) => {
-                tracing::debug!(target: "pushd", %error, "status not answered");
             }
         }
-    }
+    });
+    Err(format!("{}: {lost}", network.node_url))
 }
 
-fn programs_writes_followed(
-    carrying: &Arc<runtime::Network>,
-    client: &backend::RpcClient,
-    roles: &abi::Roles,
-) -> Option<rt::task::Task> {
-    let program = roles.bound(abi::role::PROGRAMS).ok()?.to_owned();
-    let (carrying, client) = (carrying.clone(), client.clone());
-    Some(rt::task::spawn(async move {
-        let mut writes = runtime::writes(&client, &program);
-        while writes.next().await.is_some() {
-            carrying.deployments_checked();
-        }
-        tracing::warn!(target: "pushd", %program, "the node refused the changes socket of the programs role");
-    }))
+async fn roles_moved(client: &backend::RpcClient, roles: &abi::Roles) -> Option<String> {
+    match client.status().await {
+        Ok(status) if status.roles == *roles => None,
+        Ok(_) => Some("the network's roles moved".to_owned()),
+        Err(error) => Some(format!("status not read: {error}")),
+    }
 }
 
 fn probe(config: &Config) -> Result<(), String> {

@@ -29,26 +29,27 @@
 //! An empty token is the device leaving: its row stays as a tombstone (its
 //! `at` is what refuses a replay of the token it withdrew), and nothing is
 //! sent to it. A token registered under another key (the phone seated
-//! another account) leaves the old key's row the same way. Every hour each
-//! key is asked of identity again, and one that no longer acts as its
-//! account is dropped: a phone taken off an account stops hearing the
-//! account's notices then at the latest.
+//! another account) leaves the old key's row the same way. Identity keeps,
+//! for each account, how many times a key stopped acting for it
+//! (`Query::Departures`): the door reads that count for the accounts it
+//! holds devices for when it starts and at each block that writes
+//! identity, asks identity again of each key of an account whose count
+//! moved, and drops one that no longer acts as its account.
 //!
 //! The rows of each network live in `<data>/<network>/devices.json`,
 //! written whole, readable by its owner alone (a row keeps its reader's
 //! seed until the device leaves), and renamed into place. The process that
-//! runs a network's
-//! notifiers ([`Devices::follow`]) reads the file again when it moved, so
+//! runs a network's notifiers ([`Devices::follow`]) reads the file again
+//! when the door tells it it took a registration (`attend.rs`), so
 //! the door and the notifiers need not share a process: with several
 //! networks the supervisor holds the door and each child its network. Both
 //! write it (the door a registration, the child a token APNs or FCM calls
 //! gone), so each write is one [`Devices::edit`] under the file's lock.
 
 use std::collections::HashMap;
-use std::net::IpAddr;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, Instant, SystemTime};
+use std::time::{Duration, SystemTime};
 
 use commonware_codec::DecodeExt as _;
 use commonware_cryptography::Verifier as _;
@@ -64,11 +65,6 @@ const BODY_LIMIT: usize = 4096;
 
 const SIGNED_BODY_LIMIT: usize =
     BODY_LIMIT + 2 * (mldsa::PUBLIC_KEY_LEN - 32) + 2 * (mldsa::PROOF_LEN - 64);
-
-const RECHECK_EVERY: Duration = Duration::from_secs(60 * 60);
-
-const PER_CLIENT: u32 = 30;
-const OVERALL: u32 = 300;
 
 const REQUEST_HEAD_AND_BODY_DEADLINE: Duration = Duration::from_secs(10);
 
@@ -93,6 +89,7 @@ pub struct Devices {
     rows: Mutex<Vec<Row>>,
     seen: Mutex<Option<SystemTime>>,
     file: Option<PathBuf>,
+    moved: tokio::sync::Notify,
 }
 
 impl Devices {
@@ -110,6 +107,7 @@ impl Devices {
             rows: Mutex::new(rows),
             seen: Mutex::new(seen),
             file: Some(file.to_owned()),
+            moved: tokio::sync::Notify::new(),
         }))
     }
 
@@ -134,6 +132,14 @@ impl Devices {
                 false
             }
         }
+    }
+
+    pub async fn moved(&self) {
+        self.moved.notified().await;
+    }
+
+    pub fn written_elsewhere(&self) {
+        self.moved.notify_one();
     }
 
     /// `account`'s tokens of `kind`, each with its env.
@@ -229,6 +235,7 @@ impl Devices {
         *rows = fresh;
         drop(rows);
         *lock(&self.seen) = None;
+        self.moved.notify_one();
         Ok(answer)
     }
 }
@@ -431,44 +438,20 @@ fn health(said: Vec<Result<String, String>>) -> (u16, String) {
     (status, lines)
 }
 
-#[derive(Default)]
-struct Counts {
-    since: Option<Instant>,
-    all: u32,
-    per: HashMap<IpAddr, u32>,
+fn departed_since(kept: &HashMap<u64, u64>, accounts: &[u64], counts: Vec<u64>) -> Vec<(u64, u64)> {
+    let moved = |(account, count): (&u64, u64)| {
+        let unasked = kept.get(account) != Some(&count);
+        unasked.then_some((*account, count))
+    };
+    accounts.iter().zip(counts).filter_map(moved).collect()
 }
 
-impl Counts {
-    fn take(&mut self, client: IpAddr) -> bool {
-        if self
-            .since
-            .is_none_or(|since| since.elapsed() >= Duration::from_secs(60))
-        {
-            *self = Counts {
-                since: Some(Instant::now()),
-                ..Counts::default()
-            };
+fn keep_answered(kept: &mut HashMap<u64, u64>, moved: Vec<(u64, u64)>, missed: &[u64]) {
+    for (account, count) in moved {
+        let answered = !missed.contains(&account);
+        if answered {
+            kept.insert(account, count);
         }
-        if self.all >= OVERALL {
-            return false;
-        }
-        let sent = self.per.entry(client).or_default();
-        if *sent >= PER_CLIENT {
-            return false;
-        }
-        *sent += 1;
-        self.all += 1;
-        true
-    }
-}
-
-fn client_address_from_trusted_loopback_proxy(headers: &hyper::HeaderMap, peer: IpAddr) -> IpAddr {
-    let named = headers
-        .get("cf-connecting-ip")
-        .and_then(|value| value.to_str().ok()?.parse().ok());
-    match named.filter(|_| peer.is_loopback()).unwrap_or(peer) {
-        IpAddr::V6(v6) => IpAddr::V6((u128::from(v6) & !u128::from(u64::MAX)).into()),
-        v4 => v4,
     }
 }
 
@@ -477,7 +460,6 @@ fn client_address_from_trusted_loopback_proxy(headers: &hyper::HeaderMap, peer: 
 pub struct Door {
     pub networks: Vec<Arc<Followed>>,
     pub reader: Arc<dyn noded_client::Signer>,
-    counts: Mutex<Counts>,
     deadline: Duration,
     attends: Mutex<HashMap<String, u64>>,
 }
@@ -487,7 +469,6 @@ impl Door {
         Self {
             networks,
             reader,
-            counts: Mutex::default(),
             deadline: REQUEST_HEAD_AND_BODY_DEADLINE,
             attends: Mutex::default(),
         }
@@ -528,6 +509,10 @@ impl Door {
             })?;
         if !kept {
             return Err(bad("an older registration of this key and kind"));
+        }
+        if let Err(error) = crate::attend::told(&network.attend).await {
+            tracing::warn!(target: "pushd", network = network.name, %error,
+                "the notifiers' socket did not answer: they read the registration when they start");
         }
         Ok(())
     }
@@ -574,40 +559,73 @@ impl Door {
         Ok(network)
     }
 
-    /// Every kept key asked of identity again; one identity says no longer
-    /// acts as its account is dropped. A node that did not answer, or that
-    /// refused the query for a reason that is not the key's, keeps its rows.
-    pub async fn recheck(&self) {
-        for network in &self.networks {
-            let Some((_, name)) = network.chain().await else {
+    async fn departures_followed(&self, network: &Followed) -> String {
+        let roles = match network.client.status().await {
+            Ok(status) => status.roles,
+            Err(error) => return format!("status not read: {error}"),
+        };
+        let Ok(identity) = roles.bound(abi::role::IDENTITY) else {
+            return "the network binds no identity role".to_owned();
+        };
+        let mut writes = ducktape_host::runtime::writes(&network.client, identity);
+        let mut kept = HashMap::new();
+        loop {
+            let moved = self.departed(network, &kept).await;
+            let accounts: Vec<u64> = moved.iter().map(|(account, _)| *account).collect();
+            let missed = self.recheck(network, &accounts).await;
+            keep_answered(&mut kept, moved, &missed);
+            if writes.next().await.is_none() {
+                return "the node let go of identity's changes".to_owned();
+            }
+        }
+    }
+
+    async fn departed(&self, network: &Followed, kept: &HashMap<u64, u64>) -> Vec<(u64, u64)> {
+        let Some((_, name)) = network.chain().await else {
+            return Vec::new();
+        };
+        let accounts: Vec<u64> = (network.devices.accounts().into_iter())
+            .map(|(account, _)| account)
+            .collect();
+        let query = identity::Query::Departures {
+            accounts: accounts.clone(),
+        };
+        match noded_client::identity::ask(&network.client, &name, query, &*self.reader).await {
+            Ok(identity::Reply::Departures(counts)) => departed_since(kept, &accounts, counts),
+            Ok(_) => Vec::new(),
+            Err(error) => {
+                tracing::warn!(target: "pushd", network = network.name, %error,
+                    "identity's departures not read: those devices stay");
+                Vec::new()
+            }
+        }
+    }
+
+    async fn recheck(&self, network: &Followed, accounts: &[u64]) -> Vec<u64> {
+        let Some((_, name)) = network.chain().await else {
+            return accounts.to_vec();
+        };
+        let rows = lock(&network.devices.rows).clone();
+        let (mut dropped, mut missed) = (Vec::new(), Vec::new());
+        let departed = |row: &&Row| accounts.contains(&row.account) && !row.token.is_empty();
+        for row in rows.iter().filter(departed) {
+            let Ok(key) = noded_client::hex::hex_decode(&row.key) else {
                 continue;
             };
-            let rows = lock(&network.devices.rows).clone();
-            let (mut dropped, mut missed) = (Vec::new(), Vec::new());
-            for row in rows.iter().filter(|row| !row.token.is_empty()) {
-                let Ok(key) = noded_client::hex::hex_decode(&row.key) else {
-                    continue;
-                };
-                let acts = noded_client::identity::account_of_key(
-                    &network.client,
-                    &name,
-                    key,
-                    &*self.reader,
-                )
-                .await;
-                match acts {
-                    Ok(Some((number, _))) if number == row.account => {}
-                    Ok(_) => dropped.push((row.key.clone(), row.kind.clone())),
-                    Err(error) => missed.push(error),
-                }
+            let acts =
+                noded_client::identity::account_of_key(&network.client, &name, key, &*self.reader)
+                    .await;
+            match acts {
+                Ok(Some((number, _))) if number == row.account => {}
+                Ok(_) => dropped.push((row.key.clone(), row.kind.clone())),
+                Err(error) => missed.push((row.account, error)),
             }
-            if let Some(error) = missed.last() {
-                tracing::warn!(target: "pushd", network = network.name, kept = missed.len(), %error,
-                    "identity not asked again: those devices stay");
-            }
-            if dropped.is_empty() {
-                continue;
-            }
+        }
+        if let Some((_, error)) = missed.last() {
+            tracing::warn!(target: "pushd", network = network.name, kept = missed.len(), %error,
+                "identity did not answer: those devices are asked again at its next write");
+        }
+        if !dropped.is_empty() {
             let edited = network.devices.edit(|rows| {
                 rows.retain(|row| !dropped.contains(&(row.key.clone(), row.kind.clone())))
             });
@@ -616,29 +634,33 @@ impl Door {
                     dropped = dropped.len(), "devices whose key left the account dropped"),
                 Err(error) => tracing::warn!(target: "pushd", %error, "devices not saved"),
             }
+            let _ = crate::attend::told(&network.attend).await;
         }
+        missed.into_iter().map(|(account, _)| account).collect()
     }
 
-    /// The door served on `listener` for as long as the runtime runs, and
-    /// the hourly recheck beside it.
-    pub fn serve(self: Arc<Self>, listener: std::net::TcpListener) -> Result<(), String> {
+    pub fn serve(
+        self: Arc<Self>,
+        listener: std::net::TcpListener,
+    ) -> Result<tokio::sync::mpsc::UnboundedReceiver<String>, String> {
         listener
             .set_nonblocking(true)
             .map_err(|error| error.to_string())?;
         let handle = rt::task::handle();
-        let door = self.clone();
-        handle.spawn(async move {
-            loop {
-                tokio::time::sleep(RECHECK_EVERY).await;
-                door.recheck().await;
-            }
-        });
+        let (lost, ended) = tokio::sync::mpsc::unbounded_channel();
+        for network in self.networks.clone() {
+            let (door, lost) = (self.clone(), lost.clone());
+            handle.spawn(async move {
+                let ended = door.departures_followed(&network).await;
+                let _ = lost.send(format!("{}: {ended}", network.name));
+            });
+        }
         let listener = handle
             .block_on(async { tokio::net::TcpListener::from_std(listener) })
             .map_err(|error| error.to_string())?;
         handle.spawn(async move {
             loop {
-                let Ok((stream, peer)) = listener.accept().await else {
+                let Ok((stream, _)) = listener.accept().await else {
                     tokio::time::sleep(Duration::from_millis(10)).await;
                     continue;
                 };
@@ -648,7 +670,7 @@ impl Door {
                     let io = hyper_util::rt::TokioIo::new(stream);
                     let service = hyper::service::service_fn(move |request| {
                         let door = door.clone();
-                        async move { Ok::<_, hyper::Error>(door.answer(request, peer.ip()).await) }
+                        async move { Ok::<_, hyper::Error>(door.answer(request).await) }
                     });
                     let served = hyper::server::conn::http1::Builder::new()
                         .timer(hyper_util::rt::TokioTimer::new())
@@ -662,12 +684,7 @@ impl Door {
                 });
             }
         });
-        Ok(())
-    }
-
-    /// Whether `peer` may ask the door once more this minute.
-    pub(crate) fn admits(&self, headers: &hyper::HeaderMap, peer: IpAddr) -> bool {
-        lock(&self.counts).take(client_address_from_trusted_loopback_proxy(headers, peer))
+        Ok(ended)
     }
 
     async fn health(&self) -> Response<Full<Bytes>> {
@@ -685,15 +702,8 @@ impl Door {
     async fn body(
         &self,
         request: Request<hyper::body::Incoming>,
-        peer: IpAddr,
     ) -> Result<Bytes, Response<Full<Bytes>>> {
-        let (head, body) = request.into_parts();
-        if !self.admits(&head.headers, peer) {
-            return Err(reply(
-                429,
-                "too many registrations: retry in a minute\n".into(),
-            ));
-        }
+        let (_, body) = request.into_parts();
         let body = http_body_util::Limited::new(body, SIGNED_BODY_LIMIT).collect();
         match tokio::time::timeout(self.deadline, body).await {
             Err(_) => Err(reply(
@@ -708,20 +718,14 @@ impl Door {
     async fn answer(
         self: &Arc<Self>,
         request: Request<hyper::body::Incoming>,
-        peer: IpAddr,
     ) -> Response<Full<Bytes>> {
         let (method, path) = (request.method().clone(), request.uri().path().to_owned());
         match (method.as_str(), path.as_str()) {
             ("GET", "/") => reply(200, "pushd\n".into()),
-            ("GET", "/v1/health") => match self.admits(request.headers(), peer) {
-                true => self.health().await,
-                false => reply(429, "too many asks: retry in a minute\n".into()),
-            },
-            ("GET", path) if path == ATTEND_ROUTE => {
-                crate::attend::upgrade(self.clone(), request, peer)
-            }
+            ("GET", "/v1/health") => self.health().await,
+            ("GET", path) if path == ATTEND_ROUTE => crate::attend::upgrade(self.clone(), request),
             ("POST", path) if path == SEEN_ROUTE => {
-                let body = match self.body(request, peer).await {
+                let body = match self.body(request).await {
                     Ok(body) => body,
                     Err(refused) => return refused,
                 };
@@ -735,7 +739,7 @@ impl Door {
                 }
             }
             ("POST", path) if path == ROUTE => {
-                let body = match self.body(request, peer).await {
+                let body = match self.body(request).await {
                     Ok(body) => body,
                     Err(refused) => return refused,
                 };
@@ -1214,23 +1218,24 @@ mod tests {
     }
 
     #[test]
-    fn a_client_over_its_limit_is_told_to_wait() {
-        let at = door(Vec::new(), REQUEST_HEAD_AND_BODY_DEADLINE);
-        for _ in 0..PER_CLIENT {
-            assert_eq!(sent(at, &post("203.0.113.7", 2, "{}")), 400);
-        }
-        assert_eq!(sent(at, &post("203.0.113.7", 2, "{}")), 429);
-        assert_eq!(sent(at, &post("203.0.113.8", 2, "{}")), 400);
-        for host in 0..PER_CLIENT {
-            assert_eq!(sent(at, &post(&format!("2001:db8::{host}"), 2, "{}")), 400);
-        }
-        assert_eq!(sent(at, &post("2001:db8::ffff", 2, "{}")), 429);
-        let mut counts = Counts::default();
-        for n in 0..OVERALL {
-            assert!(counts.take(IpAddr::from([10, 0, (n >> 8) as u8, n as u8])));
-        }
-        assert!(!counts.take(IpAddr::from([10, 1, 0, 0])));
-        assert_eq!(counts.per.len(), OVERALL as usize);
+    fn only_the_accounts_whose_departures_moved_are_asked_again() {
+        let mut kept = HashMap::new();
+        let moved = departed_since(&kept, &[15, 16], vec![0, 2]);
+        assert_eq!(moved, [(15, 0), (16, 2)]);
+        keep_answered(&mut kept, moved, &[]);
+        assert_eq!(
+            departed_since(&kept, &[15, 16], vec![0, 2]),
+            Vec::<(u64, u64)>::new()
+        );
+        let moved = departed_since(&kept, &[15, 16, 17], vec![1, 2, 0]);
+        assert_eq!(moved, [(15, 1), (17, 0)]);
+        keep_answered(&mut kept, moved, &[17]);
+        let again = departed_since(&kept, &[15, 16, 17], vec![1, 2, 0]);
+        assert_eq!(
+            again,
+            [(17, 0)],
+            "an account identity did not answer for is asked again"
+        );
     }
 
     #[test]
@@ -1379,7 +1384,12 @@ mod tests {
             attend: PathBuf::new(),
         };
         let door = Door::new(vec![Arc::new(network)], Arc::new(key()));
-        rt::task::handle().block_on(door.recheck());
+        let missed = rt::task::handle().block_on(door.recheck(&door.networks[0], &[15, 16, 17]));
+        assert_eq!(
+            missed,
+            [17],
+            "the row the node did not judge is asked again"
+        );
         let kept = vec![(17, "cc".repeat(32))];
         assert_eq!(devices.accounts(), kept);
         assert_eq!(Devices::load(&file).unwrap().accounts(), kept);

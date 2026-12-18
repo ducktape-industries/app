@@ -22,7 +22,7 @@ use crate::contract::{
     Code, CodeSource, Entries, Failure, Fault, FrameBytes, Landed, Landing, Prepared, RunnerConfig,
     SeatId, ViewInstance, ViewRunner,
 };
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::ffi::OsString;
 use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
@@ -63,6 +63,7 @@ struct Compiler {
     dir: Option<PathBuf>,
     settings: u64,
     apart: Option<(PathBuf, [OsString; 3])>,
+    ledger: Mutex<Ledger>,
 }
 
 /// The argument that runs this binary as a compile child
@@ -71,7 +72,7 @@ struct Compiler {
 /// `offset` on, as the parent checked them (their hex sha256).
 pub const COMPILE_APART: &str = "--compile-view";
 
-/// What the cache dir keeps ([`prune`]).
+/// What the cache dir keeps ([`Ledger`]).
 const CACHE_BYTES: u64 = 512 << 20;
 
 /// A file in the cache dir that is not code, once it is older than this: a
@@ -81,6 +82,63 @@ const STALE: Duration = Duration::from_secs(60 * 60);
 /// Compiled code, as long as something holds it, and the `view_bytes` it
 /// was last prepared for.
 type Compiled = (Weak<Module>, usize);
+
+/// The cache dir's code files in the order they were last used, each with its bytes.
+struct Ledger {
+    limit: u64,
+    bytes: u64,
+    turns: u64,
+    by_use: BTreeMap<u64, (PathBuf, u64)>,
+    turn_of: HashMap<PathBuf, u64>,
+}
+
+impl Ledger {
+    fn new(limit: u64) -> Self {
+        Self {
+            limit,
+            bytes: 0,
+            turns: 0,
+            by_use: BTreeMap::new(),
+            turn_of: HashMap::new(),
+        }
+    }
+
+    fn used(&mut self, file: &Path) {
+        let Some(turn) = self.turn_of.get(file).copied() else {
+            return;
+        };
+        if let Some(entry) = self.by_use.remove(&turn) {
+            self.turns += 1;
+            self.turn_of.insert(file.to_owned(), self.turns);
+            self.by_use.insert(self.turns, entry);
+        }
+    }
+
+    fn kept(&mut self, file: PathBuf, bytes: u64) -> Vec<PathBuf> {
+        let before = self.turn_of.remove(&file);
+        if let Some((_, was)) = before.and_then(|turn| self.by_use.remove(&turn)) {
+            self.bytes -= was;
+        }
+        self.turns += 1;
+        self.turn_of.insert(file.clone(), self.turns);
+        self.by_use.insert(self.turns, (file, bytes));
+        self.bytes += bytes;
+        let mut gone = Vec::new();
+        while self.bytes > self.limit {
+            let newest_alone = self.by_use.len() <= 1;
+            if newest_alone {
+                break;
+            }
+            let Some((_, (file, bytes))) = self.by_use.pop_first() else {
+                break;
+            };
+            self.turn_of.remove(&file);
+            self.bytes -= bytes;
+            gone.push(file);
+        }
+        gone
+    }
+}
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex
@@ -216,10 +274,12 @@ impl WasmtimeRunner {
             (Some(dir), Some(exe)) => Some((exe, [COMPILE_APART.into(), traps, dir.into()])),
             _ => None,
         };
-        if let Some(dir) = config.cache_dir.clone() {
+        let mut ledger = Ledger::new(CACHE_BYTES);
+        if let Some(dir) = &config.cache_dir {
+            let gone = scanned(dir, &mut ledger);
             let _ = std::thread::Builder::new()
                 .name("view-cache-upkeep".into())
-                .spawn(move || prune(&dir, CACHE_BYTES));
+                .spawn(move || removed(gone));
         }
         Self {
             compiler: Arc::new(Compiler {
@@ -227,6 +287,7 @@ impl WasmtimeRunner {
                 engine,
                 dir: config.cache_dir,
                 apart,
+                ledger: Mutex::new(ledger),
             }),
             code: Mutex::default(),
             described: Arc::default(),
@@ -236,6 +297,20 @@ impl WasmtimeRunner {
 }
 
 impl Compiler {
+    fn used(&self, hash: &[u8; 32]) {
+        if let Some(dir) = &self.dir {
+            lock(&self.ledger).used(&code_file(dir, hash, self.settings));
+        }
+    }
+
+    fn kept(&self, file: &Path) {
+        let Ok(meta) = std::fs::metadata(file) else {
+            return;
+        };
+        let gone = lock(&self.ledger).kept(file.to_owned(), meta.len());
+        removed(gone);
+    }
+
     /// Compiles `code` (`hash`) into its file in a child of this binary,
     /// which reads the code out of the file it lies in, and says whether it
     /// found the compile there (`Disk`) or compiled it (`Cold`). Code held
@@ -291,10 +366,12 @@ impl Compiler {
         };
         let file = code_file(dir, &hash, self.settings);
         if let Some(module) = mapped(&self.engine, &file) {
+            lock(&self.ledger).used(&file);
             return Ok((module, CodeSource::Disk));
         }
         if let Some(source) = self.compile_apart(hash, code) {
             if let Some(module) = mapped(&self.engine, &file) {
+                self.kept(&file);
                 return Ok((module, source));
             }
             // the child compiled it and it is still not there (no room, or
@@ -305,6 +382,7 @@ impl Compiler {
             );
         }
         let compiled = compile_to(&self.engine, code.bytes, &file).map_err(failed)?;
+        self.kept(&file);
         let module = match mapped(&self.engine, &file) {
             Some(module) => module,
             // SAFETY: what this engine compiled just now
@@ -390,6 +468,7 @@ impl WasmtimeRunner {
             && let Some(module) = module.upgrade()
         {
             *bytes = view_bytes;
+            self.compiler.used(&hash);
             return Ok(Prepared {
                 source: CodeSource::Memory,
                 hold: module,
@@ -1209,12 +1288,7 @@ fn compile_into(
     Ok(CodeSource::Cold)
 }
 
-/// The cache dir's upkeep, once at start: what is not code there goes once
-/// it is older than [`STALE`] (a write a killed process left, what an older
-/// build kept), then the code least recently mapped goes until the rest
-/// fits `limit`. A map touches its file ([`mapped`]), so a file's time is
-/// its last use.
-fn prune(dir: &Path, limit: u64) {
+fn scanned(dir: &Path, ledger: &mut Ledger) -> Vec<PathBuf> {
     let now = SystemTime::now();
     let age = |meta: &std::fs::Metadata| {
         meta.modified()
@@ -1222,7 +1296,7 @@ fn prune(dir: &Path, limit: u64) {
             .and_then(|at| now.duration_since(at).ok())
             .unwrap_or_default()
     };
-    let mut code = Vec::new();
+    let (mut code, mut gone) = (Vec::new(), Vec::new());
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let (path, Ok(meta)) = (entry.path(), entry.metadata()) else {
             continue;
@@ -1230,19 +1304,22 @@ fn prune(dir: &Path, limit: u64) {
         if meta.is_file() && path.extension().is_some_and(|ext| ext == "cwasm") {
             code.push((age(&meta), meta.len(), path));
         } else if age(&meta) > STALE {
-            let _ = match meta.is_dir() {
-                true => std::fs::remove_dir_all(&path),
-                false => std::fs::remove_file(&path),
-            };
+            gone.push(path);
         }
     }
-    code.sort_by_key(|(unused, ..)| *unused);
-    let mut kept = 0;
+    code.sort_by_key(|(unused, ..)| std::cmp::Reverse(*unused));
     for (_, bytes, path) in code {
-        kept += bytes;
-        if kept > limit {
-            let _ = std::fs::remove_file(path);
-        }
+        gone.extend(ledger.kept(path, bytes));
+    }
+    gone
+}
+
+fn removed(paths: Vec<PathBuf>) {
+    for path in paths {
+        let _ = match path.is_dir() {
+            true => std::fs::remove_dir_all(&path),
+            false => std::fs::remove_file(&path),
+        };
     }
 }
 
@@ -1312,6 +1389,41 @@ mod tests {
             .prepare(hash, Code::of(&code), PAGE)
             .expect("prepares");
         assert!(matches!(prepared.source, CodeSource::Disk));
+    }
+
+    #[test]
+    fn code_kept_past_the_limit_drops_the_least_used_while_the_runner_runs() {
+        use sha2::Digest as _;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let runner = WasmtimeRunner::new(RunnerConfig {
+            signals_based_traps: true,
+            cache_dir: Some(dir.path().into()),
+            compile_apart: None,
+        });
+        let module = |n: u32| {
+            wat::parse_str(format!(
+                r#"(module
+                (memory (export "memory") 1)
+                (func (export "alloc") (param i32) (result i32) i32.const {n}))"#
+            ))
+            .expect("parses")
+        };
+        let prepare = |code: &[u8]| {
+            let hash: [u8; 32] = sha2::Sha256::digest(code).into();
+            runner
+                .prepare(hash, Code::of(code), PAGE)
+                .expect("prepares");
+            code_file(dir.path(), &hash, runner.compiler.settings)
+        };
+        let first = prepare(&module(1));
+        let bytes = std::fs::metadata(&first).expect("kept").len();
+        lock(&runner.compiler.ledger).limit = bytes * 5 / 2;
+        let second = prepare(&module(2));
+        prepare(&module(1));
+        let third = prepare(&module(3));
+        assert!(first.exists(), "used after the second");
+        assert!(!second.exists(), "used least recently");
+        assert!(third.exists(), "kept last");
     }
 
     /// Compiled code is kept as a file of its own, named by the code and
@@ -1484,7 +1596,7 @@ mod tests {
         std::fs::File::open(at("modules"))
             .and_then(|dir| dir.set_modified(hours_ago(9)))
             .expect("touch");
-        prune(dir.path(), 15);
+        removed(scanned(dir.path(), &mut Ledger::new(15)));
         assert!(!at("old.cwasm").exists());
         assert!(at("new.cwasm").exists());
         assert!(!at("new.1-0.partial").exists());

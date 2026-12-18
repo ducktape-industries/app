@@ -8,7 +8,9 @@
 //! that network's socket (`<data>/<network>/attend.sock`): first an
 //! [`Opened`] line, then each [`Up`] the desk sends, one JSON line each,
 //! and each [`Down`] back. A [`Seen`] a phone posts goes the same way, as
-//! a connection that is no desk. The door pings each desk
+//! a connection that is no desk, and so does each registration the door
+//! took, as an [`Opened`] that says `registered` ([`told`]): the process
+//! reads the registry again then, and at no other time. The door pings each desk
 //! ([`PING_EVERY`]) and lets go of one that did not answer the last ping.
 //!
 //! In that process [`Desks`] is who is connected and whether in front:
@@ -16,9 +18,8 @@
 //! desk out of focus; a withdraw goes to every desk too.
 
 use std::collections::HashMap;
-use std::net::IpAddr;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -36,7 +37,7 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 use tokio_tungstenite::tungstenite::protocol::{CloseFrame, Role};
 
-use crate::registry::{Door, Followed, Refused, reply, signed_by};
+use crate::registry::{Devices, Door, Followed, Refused, reply, signed_by};
 
 /// How often the door pings a desk: half of the 100 seconds of quiet after
 /// which Cloudflare's proxy, in front of the door, closes a WebSocket.
@@ -56,6 +57,8 @@ pub struct Opened {
     pub key: String,
     /// A desk's connection, which stays; false for one seen.
     pub desk: bool,
+    #[serde(default)]
+    pub registered: bool,
 }
 
 struct Desk {
@@ -72,7 +75,7 @@ pub struct Desks {
     desks: Mutex<Vec<Desk>>,
     paused: Mutex<HashMap<u64, u64>>,
     next: AtomicU64,
-    moved: AtomicBool,
+    moved: tokio::sync::Notify,
 }
 
 impl Desks {
@@ -92,14 +95,14 @@ impl Desks {
             focused: false,
             down,
         });
-        self.moved.store(true, Ordering::SeqCst);
+        self.moved.notify_one();
         id
     }
 
     /// Desk `id` gone.
     pub fn leave(&self, id: u64) {
         self.desks().retain(|desk| desk.id != id);
-        self.moved.store(true, Ordering::SeqCst);
+        self.moved.notify_one();
     }
 
     pub fn pause(&self, account: u64, until: u64) {
@@ -174,9 +177,8 @@ impl Desks {
         accounts
     }
 
-    /// Whether a desk came or went since the last ask.
-    pub fn moved(&self) -> bool {
-        self.moved.swap(false, Ordering::SeqCst)
+    pub async fn moved(&self) {
+        self.moved.notified().await;
     }
 }
 
@@ -186,7 +188,12 @@ pub type Withdraw = Arc<dyn Fn(u64, String) + Send + Sync>;
 
 /// The network's socket at `path` taken, its connections served on the
 /// runtime for as long as it runs.
-pub fn listen(path: &Path, desks: Arc<Desks>, withdraw: Withdraw) -> Result<(), String> {
+pub fn listen(
+    path: &Path,
+    desks: Arc<Desks>,
+    devices: Arc<Devices>,
+    withdraw: Withdraw,
+) -> Result<(), String> {
     let _ = std::fs::remove_file(path);
     let handle = rt::task::handle();
     let listener = handle
@@ -196,7 +203,8 @@ pub fn listen(path: &Path, desks: Arc<Desks>, withdraw: Withdraw) -> Result<(), 
         loop {
             match listener.accept().await {
                 Ok((stream, _)) => {
-                    tokio::spawn(served(stream, desks.clone(), withdraw.clone()));
+                    let devices = devices.clone();
+                    tokio::spawn(served(stream, desks.clone(), devices, withdraw.clone()));
                 }
                 Err(error) => {
                     tracing::warn!(target: "pushd", %error, "the desks' socket stopped");
@@ -208,7 +216,7 @@ pub fn listen(path: &Path, desks: Arc<Desks>, withdraw: Withdraw) -> Result<(), 
     Ok(())
 }
 
-async fn served(stream: UnixStream, desks: Arc<Desks>, withdraw: Withdraw) {
+async fn served(stream: UnixStream, desks: Arc<Desks>, devices: Arc<Devices>, withdraw: Withdraw) {
     let (read, mut write) = stream.into_split();
     let mut lines = BufReader::new(read).lines();
     let Ok(Some(first)) = lines.next_line().await else {
@@ -217,6 +225,10 @@ async fn served(stream: UnixStream, desks: Arc<Desks>, withdraw: Withdraw) {
     let Ok(opened) = serde_json::from_str::<Opened>(&first) else {
         return;
     };
+    if opened.registered {
+        devices.written_elsewhere();
+        return;
+    }
     let desk = opened.desk.then(|| {
         let (down, mut queued) = tokio::sync::mpsc::unbounded_channel::<String>();
         tokio::spawn(async move {
@@ -250,11 +262,22 @@ async fn served(stream: UnixStream, desks: Arc<Desks>, withdraw: Withdraw) {
     }
 }
 
+pub async fn told(socket: &Path) -> std::io::Result<()> {
+    let opened = Opened {
+        account: 0,
+        key: String::new(),
+        desk: false,
+        registered: true,
+    };
+    let line = serde_json::to_string(&opened).unwrap_or_default();
+    let mut stream = UnixStream::connect(socket).await?;
+    stream.write_all(format!("{line}\n").as_bytes()).await
+}
+
 /// `GET /v1/attend`: the WebSocket taken, and served once upgraded.
 pub fn upgrade(
     door: Arc<Door>,
     mut request: Request<hyper::body::Incoming>,
-    peer: IpAddr,
 ) -> Response<Full<Bytes>> {
     let headers = request.headers();
     let is_websocket = headers
@@ -266,9 +289,6 @@ pub fn upgrade(
     };
     if !is_websocket {
         return reply(400, "an attend is a WebSocket\n".into());
-    }
-    if !door.admits(headers, peer) {
-        return reply(429, "too many registrations: retry in a minute\n".into());
     }
     let accept = tokio_tungstenite::tungstenite::handshake::derive_accept_key(key.as_bytes());
     let upgrading = hyper::upgrade::on(&mut request);
@@ -340,6 +360,7 @@ where
         account: attend.account,
         key: attend.key.clone(),
         desk: true,
+        registered: false,
     };
     let stream = match UnixStream::connect(&network.attend).await {
         Ok(stream) => stream,
@@ -432,6 +453,7 @@ pub async fn seen(door: &Door, seen: Seen) -> Result<(), Refused> {
         account: seen.account,
         key: seen.key,
         desk: false,
+        registered: false,
     };
     let lines = format!(
         "{}\n{}\n",
@@ -448,6 +470,7 @@ pub async fn seen(door: &Door, seen: Seen) -> Result<(), Refused> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use futures::FutureExt as _;
 
     fn notice(tag: &str) -> Notice {
         Notice {
@@ -471,8 +494,8 @@ mod tests {
         let (back, mut at_back) = tokio::sync::mpsc::unbounded_channel();
         let focused = desks.seat(2, "bb".into(), front);
         desks.seat(2, "aa".into(), back);
-        assert!(desks.moved());
-        assert!(!desks.moved());
+        assert!(desks.moved().now_or_never().is_some());
+        assert!(desks.moved().now_or_never().is_none());
         assert!(!desks.to_focused(2, &notice("chat/#a")));
         desks.focus(focused, true);
         assert!(desks.to_focused(2, &notice("chat/#a")));
@@ -491,7 +514,7 @@ mod tests {
         assert_eq!(heard(&mut at_back), vec![withdrawn]);
         assert_eq!(desks.accounts(), vec![(2, "aa".into())]);
         desks.leave(focused);
-        assert!(desks.moved());
+        assert!(desks.moved().now_or_never().is_some());
         assert!(!desks.to_focused(2, &notice("chat/#a")));
         assert!(desks.to_every(2, &notice("chat/#a")));
     }
@@ -505,7 +528,8 @@ mod tests {
         let withdraw: Withdraw = Arc::new(move |account, tag| {
             let _ = said.send((account, tag));
         });
-        listen(&path, desks.clone(), withdraw).unwrap();
+        let devices = Arc::new(Devices::default());
+        listen(&path, desks.clone(), devices.clone(), withdraw).unwrap();
         rt::task::handle().block_on(async {
             let desk = UnixStream::connect(&path).await.unwrap();
             let (read, mut write) = desk.into_split();
@@ -513,6 +537,7 @@ mod tests {
                 account: 2,
                 key: "aa".into(),
                 desk: true,
+                registered: false,
             };
             let focused = serde_json::to_string(&Up::Focused(true)).unwrap();
             let first = serde_json::to_string(&opened).unwrap();
@@ -533,6 +558,7 @@ mod tests {
                 account: 2,
                 key: seen.key.clone(),
                 desk: false,
+                registered: false,
             };
             let mut other = UnixStream::connect(&path).await.unwrap();
             let up = serde_json::to_string(&Up::Seen { tag: seen.tag }).unwrap();
@@ -551,6 +577,8 @@ mod tests {
                 serde_json::from_str::<Down>(&line).unwrap(),
                 Down::Notice(Carried::of(&notice("chat/#b")))
             );
+            told(&path).await.unwrap();
+            devices.moved().await;
             drop(write);
             drop(lines);
         });

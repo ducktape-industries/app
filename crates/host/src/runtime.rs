@@ -49,8 +49,8 @@ pub use kernel::{
     Answered, Sent, artifact, day, local_offset, send_landed, set_debug, set_in_front,
 };
 pub use kernel::{Writes, writes};
-// a host with no screen runs each program's notifier per account (`crates/pushd`)
-pub use notifier::{Carried, Fanout, Recipient, Said, notify_fanned, notify_unfanned};
+// a host with no screen runs each `recipient` notifier once for its accounts (`crates/pushd`)
+pub use notifier::{Carried, Fanout, Recipient, Said, notify_fanned};
 // the web view cleans a page's title as a window's (render/web.rs), the
 // av pieces a device's name (render/av.rs)
 #[cfg(any(feature = "web", feature = "av"))]

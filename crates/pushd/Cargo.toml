@@ -1,7 +1,8 @@
-# pushd: the app's host without a window. For each account it carries
-# notices for, it runs every program's notifier (in its view's module, or
-# the older `ducktape.notify` section) as the desktop app runs it for the person at
-# the screen, and sends what the notifier posts to that account's devices.
+# pushd: the app's host without a window. For the accounts it carries
+# notices for, it runs once each program's notifier that declares
+# `recipient` (in its view's module, or the older `ducktape.notify`
+# section), and sends what it posts in each account's name to that
+# account's devices.
 # It follows one node per network and trusts it, as the app does.
 #
 # What becomes a notice, for whom, its words, tag and link, and when it is
@@ -27,13 +28,15 @@ commonware-cryptography.workspace = true
 # a moved device's ML-DSA-65 key signs its registrations, attends and seens
 mldsa.workspace = true
 commonware-codec.workspace = true
+# identity's departures the door compares (src/registry.rs)
+identity.workspace = true
 rand.workspace = true
 ducklink.workspace = true
 futures.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 toml = "0.8"
-tokio = { version = "1", features = ["net", "sync", "time", "io-util", "macros"] }
+tokio = { version = "1", features = ["net", "sync", "time", "io-util", "macros", "process"] }
 # a desk's connection to the door (src/attend.rs), served once hyper upgrades it
 tokio-tungstenite.workspace = true
 # the device registry's door (src/registry.rs): HTTP/1.1 served by the
@@ -55,5 +58,3 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 tempfile.workspace = true
 # a notifier's wire notice, through an account's centre to the push channel
 view-wire.workspace = true
-# the identity replies a fake node answers the door's recheck with
-identity.workspace = true

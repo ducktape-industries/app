@@ -20,7 +20,9 @@
 //! notice under it at once: a background push to the
 //! remote-notification token (never a second VoIP push, which iOS would
 //! ring) and `kind: withdraw` to Android, both naming the tag. Past its
-//! `until` a notice is dropped. Every notice is also one `log` line.
+//! `until` a notice is dropped. Every notice is also one `log` line. What
+//! stands is kept per account across a restart, each tag under its group,
+//! so a group taken down takes its tags out of what stands with it.
 //!
 //! A notice's title and body are cut to fit: APNs takes a payload of 4 KB
 //! at most, and FCM a message's data of 4 KB ([`fitted`]). A token APNs or
@@ -44,7 +46,7 @@
 //! worker shows every push (a browser revokes a subscription whose pushes show nothing), so a
 //! withdraw goes to no browser: an open page takes a withdrawn notice down itself.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -393,14 +395,16 @@ pub struct Push {
     pub http: Arc<dyn Http>,
     /// The network's desks: a focused one takes a notice before the phones.
     pub desks: Arc<Desks>,
-    standing: Mutex<HashMap<String, u64>>,
+    shown: Mutex<Shown>,
     kept: Mutex<Option<PathBuf>>,
 }
 
 /// What an account's phones show, kept across a restart: the standing tags.
-#[derive(Default, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 struct Shown {
     standing: HashMap<String, u64>,
+    #[serde(default)]
+    tags_of: HashMap<String, BTreeSet<String>>,
 }
 
 const ATTENTION_CATEGORY: &str = "attention";
@@ -430,7 +434,7 @@ impl Push {
             web: None,
             http,
             desks: Arc::default(),
-            standing: Mutex::default(),
+            shown: Mutex::default(),
             kept: Mutex::default(),
         }
     }
@@ -446,7 +450,7 @@ impl Push {
     }
 
     pub fn kept_at(self, file: PathBuf) -> Self {
-        let kept: Shown = match std::fs::read(&file) {
+        let mut kept: Shown = match std::fs::read(&file) {
             Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|error| {
                 tracing::warn!(target: "pushd", file = %file.display(), %error, "what the phones show is unreadable: starting from none");
                 Shown::default()
@@ -458,10 +462,9 @@ impl Push {
             }
         };
         let now = now();
-        let mut standing = kept.standing;
-        standing.retain(|_, until| *until == 0 || *until > now);
+        kept.standing.retain(|_, until| *until == 0 || *until > now);
         Self {
-            standing: Mutex::new(standing),
+            shown: Mutex::new(kept),
             kept: Mutex::new(Some(file)),
             ..self
         }
@@ -475,8 +478,7 @@ impl Push {
         let Some(file) = file.as_ref() else {
             return;
         };
-        let standing = self.standing().clone();
-        let kept = Shown { standing };
+        let kept = self.shown().clone();
         if let Err(error) = written_whole(file, &kept) {
             tracing::warn!(target: "pushd", account = self.account, file = %file.display(), %error, "what the phones show is not kept");
         }
@@ -762,7 +764,7 @@ impl Push {
             return true;
         }
         let group = notice.group();
-        let quiet = self.standing().contains_key(&group);
+        let quiet = self.shown().standing.contains_key(&group);
         let taken = match notice.kind {
             NoticeKind::Call => self.send(self.ring(notice, now)),
             NoticeKind::Notice => self.send(self.show(notice, now, quiet)),
@@ -770,9 +772,14 @@ impl Push {
         let stands_on_the_phones = taken && !notice.tag.is_empty();
         if stands_on_the_phones {
             {
-                let mut standing = self.standing();
-                standing.insert(notice.tag.clone(), notice.until);
-                standing.insert(group, notice.until);
+                let mut shown = self.shown();
+                shown.standing.insert(notice.tag.clone(), notice.until);
+                shown.standing.insert(group.clone(), notice.until);
+                shown
+                    .tags_of
+                    .entry(group)
+                    .or_default()
+                    .insert(notice.tag.clone());
             }
             self.keep();
         }
@@ -787,8 +794,8 @@ impl Push {
         false
     }
 
-    fn standing(&self) -> std::sync::MutexGuard<'_, HashMap<String, u64>> {
-        self.standing
+    fn shown(&self) -> std::sync::MutexGuard<'_, Shown> {
+        self.shown
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
@@ -923,9 +930,17 @@ impl Banners for Push {
     fn withdraw(&self, chain: &str, tag: &str) {
         self.log.withdraw(chain, tag);
         self.desks.withdraw(self.account, tag);
-        let until = self.standing().remove(tag);
+        let (until, moved) = {
+            let mut shown = self.shown();
+            let in_group = shown.tags_of.remove(tag).unwrap_or_default();
+            for gone in &in_group {
+                shown.standing.remove(gone);
+            }
+            let until = shown.standing.remove(tag);
+            (until, until.is_some() || !in_group.is_empty())
+        };
         let now = now();
-        if until.is_some() {
+        if moved {
             self.keep();
         }
         if let Some(until) = until.filter(|until| *until == 0 || *until > now) {
@@ -1566,6 +1581,23 @@ mod tests {
             "10",
             "read, the conversation sounds again"
         );
+    }
+
+    #[test]
+    fn a_group_taken_down_takes_its_tags_out_of_what_stands() {
+        let (push, _http) = push(&[("apns", "cd34"), ("fcm", "fcm-token")]);
+        let reply = |seq: u32| Notice {
+            tag: format!("chat/message/m{seq}"),
+            link: format!(
+                "duck://testkit-0a1b2c3d/@ducktape-industries/conversations/chat/room/r1/{seq}"
+            ),
+            ..message(seq)
+        };
+        assert!(push.post(&reply(7), None));
+        assert!(push.post(&reply(8), None));
+        push.withdraw(CHAIN, "chat/chat/room/r1");
+        assert!(push.shown().standing.is_empty());
+        assert!(push.shown().tags_of.is_empty());
     }
 
     #[test]
