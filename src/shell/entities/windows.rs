@@ -24,13 +24,13 @@
 //! window thread comes over the `Posted` channel (`posted`); a banner or a
 //! link of another network's opens in that network's own console, brought
 //! forward or opened, never the one in front switched (`front_console`).
-//! Every Recent network has its Net, connected whether a window shows it
-//! or not (`sync_recent`), its device key opened once one does (`make_own`).
+//! The Nets its windows show are `Nets`' (`nets.rs`): it hears each one held and tells `Nets`
+//! which ones its windows show (`hold_shown_nets`).
 use super::arrangement::{self, Arrangement, Placement, Seen};
 use super::spotlight::{ASK, Mode as SpotlightMode};
 use super::{
-    AccountEvent, Common, Desk, DeskSeats, Entities, Front, Listed, Net, Overlay, Overlays, Popped,
-    Screen, Session, SessionEvent, SettingsPage, Shared, Slice, Spotlight, Teardown,
+    AccountEvent, Common, Desk, DeskSeats, Entities, Front, Listed, Net, Nets, NetsEvent, Overlay,
+    Overlays, Popped, Screen, Session, SessionEvent, SettingsPage, Shared, Slice, Spotlight,
     WindowEntities, spawn_on_runtime,
 };
 use crate::runtime::notify::{CenterHandle, Entry};
@@ -58,12 +58,6 @@ use std::sync::{Mutex, OnceLock};
 /// Timed as `reducer.desk`, the name qa's hang rule reads (docs/perf/shell.md).
 fn timed() -> Option<crate::perf::Timer> {
     crate::perf::time(crate::perf::Key::Shell, "reducer.desk")
-}
-
-fn chain_bound_to(net: &Net, cx: &App) -> Option<String> {
-    let session_chain = net.session.read(cx).get().chain.clone();
-    let network_chain = net.network.chain().map(str::to_owned);
-    network_chain.or_else(|| Some(session_chain).filter(|chain| !chain.is_empty()))
 }
 
 fn lets_close(
@@ -101,8 +95,9 @@ pub(crate) fn close(windows: &Entity<Windows>, key: WindowKey, cx: &mut App) -> 
 pub(crate) struct Windows {
     common: Common,
     home: Net,
-    nets: Vec<(Net, Vec<Subscription>)>,
-    candidate: Option<Candidate>,
+    nets: Entity<Nets>,
+    heard: BTreeMap<EntityId, Vec<Subscription>>,
+    candidate: Option<Net>,
     center: CenterHandle,
     handles: BTreeMap<WindowKey, AnyWindowHandle>,
     /// Each OS window's root view (not a program's view).
@@ -137,8 +132,6 @@ pub(crate) struct Windows {
     /// The pop-outs' windows, derived (`popped_moved`): the console's
     /// chrome lists them.
     popped: Entity<Slice<Popped>>,
-    /// Every Net held, as the chrome's network rail reads them (`held_moved`).
-    held_nets: Entity<Slice<Vec<Net>>>,
     #[cfg(not(target_arch = "wasm32"))]
     sessions: Entity<super::Sessions>,
     /// The program in front: the focused pane's, wherever it is, or the
@@ -165,14 +158,6 @@ pub(crate) struct Windows {
     links_asking_their_item: BTreeMap<u64, (&'static str, String, Opens)>,
     origins: BTreeMap<u64, (Option<String>, u64)>,
     starting: Option<String>,
-    recent: BTreeMap<String, Net>,
-    /// The chains whose windows were open as the app last ran: each comes
-    /// back once its Net connects.
-    reopen: BTreeSet<String>,
-    /// The copies an earlier release opened separately that still run, by
-    /// profile, each with its socket: their networks are theirs until they
-    /// quit.
-    copies: BTreeMap<String, Option<std::path::PathBuf>>,
     kept: ducktape_host::kept::Keeper<Arrangement>,
     taken_up: Option<String>,
     keeping: Vec<(Net, String)>,
@@ -224,11 +209,6 @@ fn console_of(net: &Net, cx: &App) -> Console {
     }
 }
 
-struct Candidate {
-    net: Net,
-    chain: Option<String>,
-}
-
 fn quit_mode(layout: crate::backend::Layout) -> gpui_kit::QuitMode {
     match layout {
         crate::backend::Layout::Headless => gpui_kit::QuitMode::Explicit,
@@ -251,7 +231,8 @@ pub(super) fn next_window(
 }
 
 impl Windows {
-    pub(crate) fn new(common: Common, home: Net, cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(common: Common, nets: Entity<Nets>, cx: &mut Context<Self>) -> Self {
+        let home = nets.read(cx).console();
         let center = home.notifications.read(cx).center().clone();
         let launcher = *home.screen.read(cx).get() != Screen::Desk;
         let appearance = common.prefs.read(cx).get().appearance;
@@ -274,12 +255,15 @@ impl Windows {
                 this.stop_keeping(cx);
                 async {}
             }),
-            cx.observe(&common.known, |this, _, cx| this.sync_recent(cx)),
+            cx.subscribe(&nets, |this, _, event: &NetsEvent, cx| {
+                this.nets_said(event, cx)
+            }),
         ];
         let mut this = Self {
             common,
-            home: home.clone(),
-            nets: Vec::new(),
+            home,
+            nets: nets.clone(),
+            heard: BTreeMap::new(),
             candidate: None,
             center,
             handles: BTreeMap::new(),
@@ -299,7 +283,6 @@ impl Windows {
             slot_feed: None,
             menu_on_top: false,
             popped: cx.new(|_| Slice::new(Popped::default())),
-            held_nets: cx.new(|_| Slice::new(Vec::new())),
             #[cfg(not(target_arch = "wasm32"))]
             sessions: cx.new(|_| super::Sessions::new()),
             active: None,
@@ -315,9 +298,6 @@ impl Windows {
             held: Vec::new(),
             held_addresses: Vec::new(),
             starting: None,
-            recent: BTreeMap::new(),
-            reopen: BTreeSet::new(),
-            copies: BTreeMap::new(),
             kept: ducktape_host::kept::Keeper::load("windows.json"),
             taken_up: None,
             keeping: Vec::new(),
@@ -328,11 +308,19 @@ impl Windows {
             compositor_sizes: windows::compositor_sizes(cx),
             settings: cx.new(|_| Overlays::of_the_app()),
         };
-        this.reopen = (this.kept.records())
+        let reopened: Vec<(String, Option<String>)> = (this.kept.records())
             .filter(|(_, kept)| kept.open)
-            .map(|(chain, _)| chain.to_owned())
+            .map(|(chain, kept)| (chain.to_owned(), kept.node.clone()))
             .collect();
-        this.hear(&home, cx);
+        nets.update(cx, |nets, _| {
+            for (chain, node) in reopened {
+                nets.reopen(chain, node);
+            }
+        });
+        let held = nets.read(cx).held();
+        for net in held {
+            this.hear(&net, cx);
+        }
         let settings = this.settings.clone();
         this.subscriptions
             .push(cx.observe(&settings, |this, settings, cx| {
@@ -347,6 +335,9 @@ impl Windows {
 
     fn hear(&mut self, net: &Net, cx: &mut Context<Self>) {
         let id = net.session.entity_id();
+        if self.heard.contains_key(&id) {
+            return;
+        }
         let heard = vec![
             cx.subscribe(&net.session, move |this, _, event: &SessionEvent, cx| {
                 this.session_said(id, event, cx)
@@ -372,9 +363,7 @@ impl Windows {
                 },
             ),
             cx.observe(&net.session, move |this, session, cx| {
-                this.candidate_moved(id, &session, cx);
-                this.reopen_moved(id, cx);
-                this.sync_recent(cx);
+                this.candidate_moved(id, &session, cx)
             }),
             cx.subscribe(&net.account, move |this, _, event: &AccountEvent, cx| {
                 if this.home.session.entity_id() == id {
@@ -391,37 +380,24 @@ impl Windows {
                     this.open_held(cx);
                 }
             }),
-            cx.observe(&net.teardown, move |this, teardown, cx| {
-                this.teardown_moved(id, &teardown, cx)
-            }),
         ];
-        self.nets.push((net.clone(), heard));
-        self.held_moved(cx);
-        cx.notify();
+        self.heard.insert(id, heard);
     }
 
-    fn teardown_moved(
-        &mut self,
-        id: EntityId,
-        teardown: &Entity<Teardown>,
-        cx: &mut Context<Self>,
-    ) {
-        let state = teardown.read(cx).get();
-        let all_gone = state.all_gone();
-        if !all_gone {
-            return;
-        }
-        let mut ended = self.nets.iter().map(|(net, _)| net);
-        let Some(net) = ended.find(|net| net.session.entity_id() == id).cloned() else {
-            return;
-        };
-        let url = net.session.read(cx).get().connected_rpc.clone();
-        teardown.update(cx, |teardown, cx| teardown.close(cx));
-        net.session
-            .update(cx, |session, cx| session.forget(&url, cx));
-        match net == self.home {
-            true => self.leave(cx),
-            false => net.session.update(cx, |session, cx| session.disconnect(cx)),
+    fn nets_said(&mut self, event: &NetsEvent, cx: &mut Context<Self>) {
+        match event {
+            NetsEvent::Held(net) => self.hear(net, cx),
+            NetsEvent::Dropped(net) => {
+                self.heard.remove(&net.session.entity_id());
+                self.let_go(net, cx);
+                cx.notify();
+            }
+            NetsEvent::TornDown(net) => {
+                if *net == self.home {
+                    self.leave(cx);
+                }
+            }
+            NetsEvent::Reopened(net, chain) => self.reopened(net, chain, cx),
         }
     }
 
@@ -429,7 +405,7 @@ impl Windows {
         let candidate = self
             .candidate
             .as_ref()
-            .is_some_and(|it| it.net.session.entity_id() == id);
+            .is_some_and(|net| net.session.entity_id() == id);
         if candidate {
             if let SessionEvent::Connected = event {
                 self.console_answered(cx);
@@ -607,7 +583,7 @@ impl Windows {
         let candidate = self
             .candidate
             .as_ref()
-            .is_some_and(|it| it.net.session.entity_id() == id);
+            .is_some_and(|net| net.session.entity_id() == id);
         let state = session.read(cx).get();
         let failed = candidate && !state.connecting && !state.connected;
         if !failed {
@@ -615,7 +591,7 @@ impl Windows {
         }
         let error = state.error.clone();
         self.candidate = None;
-        self.drop_unshown(cx);
+        self.hold_shown_nets(cx);
         self.common
             .toast
             .update(cx, |toast, cx| toast.show(error, cx));
@@ -626,67 +602,12 @@ impl Windows {
         self.compositor_sizes = true;
     }
 
-    /// Every Recent network no Net holds yet gets one, connected to its
-    /// most recent node (D4), and so does every network whose windows
-    /// come back, its device key held until a window shows it. None
-    /// is asked while the console in front connects. A network is known by
-    /// its chain, so it never gets a second Net.
-    fn sync_recent(&mut self, cx: &mut Context<Self>) {
-        let kept = self.kept_networks(cx);
-        let forgotten = self.recent.keys().any(|chain| !kept.contains_key(chain));
-        if forgotten {
-            self.drop_unshown(cx);
-        }
-        if self.home.session.read(cx).get().connecting {
-            return;
-        }
-        for (chain, node) in kept {
-            let held = self.copy_of(&chain).is_some() | self.net_of_chain(&chain, cx).is_some();
-            if !held {
-                self.recent_net(chain, node, cx);
-            }
-        }
-    }
-
-    fn kept_networks(&self, cx: &App) -> BTreeMap<String, String> {
-        let recent = &self.common.known.read(cx).get().recent_endpoints;
-        let known = ducktape_host::session::known_networks(recent)
-            .into_iter()
-            .filter_map(|network| Some((network.chain()?, network.node().to_owned())));
-        let reopened = (self.kept.records())
-            .filter(|(chain, _)| self.reopen.contains(*chain))
-            .filter_map(|(chain, kept)| Some((chain.to_owned(), kept.node.clone()?)));
-        reopened.chain(known).collect()
-    }
-
-    fn hold_kept_networks(&mut self, cx: &App) {
-        let kept = self.kept_networks(cx);
-        self.recent.retain(|chain, _| kept.contains_key(chain));
-        let bound: Vec<(String, Net)> = (self.nets.iter())
-            .filter_map(|(net, _)| Some((chain_bound_to(net, cx)?, net.clone())))
-            .filter(|(chain, _)| kept.contains_key(chain))
-            .collect();
-        for (chain, net) in bound {
-            self.recent.entry(chain).or_insert(net);
-        }
-    }
-
-    fn recent_net(&mut self, chain: String, node: String, cx: &mut Context<Self>) -> Net {
-        let net = Net::new(&self.common, crate::runtime::Network::new(), cx);
-        self.hear(&net, cx);
-        self.recent.insert(chain, net.clone());
-        net.account.update(cx, |account, _| account.hold_key());
-        net.session
-            .update(cx, |session, cx| session.connect(node, cx));
-        net
-    }
-
     /// What moving an earlier release's data in said: a copy that still
     /// runs keeps its network, and a network that moved in opens again.
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn moved(&mut self, moved: crate::migrate::Moved, cx: &mut Context<Self>) {
         self.take_move(moved, cx);
-        self.sync_recent(cx);
+        (self.nets).update(cx, |nets, cx| nets.sync_recent(cx));
     }
 
     /// A move taken up before the launch connects anything, so the first
@@ -697,10 +618,10 @@ impl Windows {
         (self.common.known.clone()).update(cx, |known, cx| known.reread(cx));
         match moved {
             Moved::Held { profile, socket } => {
-                self.copies.insert(profile, socket);
+                (self.nets).update(cx, |nets, _| nets.copy_held(profile, socket));
             }
             Moved::Freed { profile, open } => {
-                self.copies.remove(&profile);
+                (self.nets).update(cx, |nets, _| nets.copy_freed(&profile));
                 if let Some(open) = open {
                     self.moved_open(open, cx);
                 }
@@ -719,17 +640,9 @@ impl Windows {
             .unwrap_or_default();
         arrangement.open = true;
         arrangement.node = open.node.or(arrangement.node);
+        let node = arrangement.node.clone();
         self.kept.keep(&open.chain, arrangement, cx);
-        self.reopen.insert(open.chain);
-    }
-
-    /// The socket of the copy still running `chain`, if one does.
-    fn copy_of(&self, chain: &str) -> Option<Option<std::path::PathBuf>> {
-        #[cfg(not(target_arch = "wasm32"))]
-        let profile = crate::profile::of_chain(chain).ok()?;
-        #[cfg(target_arch = "wasm32")]
-        let profile = chain.to_owned();
-        self.copies.get(&profile).cloned()
+        (self.nets).update(cx, |nets, _| nets.reopen(open.chain, node));
     }
 
     /// What a copy that still runs is handed: a link, or nothing to come
@@ -767,42 +680,18 @@ impl Windows {
     /// A network whose windows were open as the app last ran connected:
     /// its console comes back with its kept windows, and it is kept from
     /// here, so it closes once it is let go.
-    fn reopen_moved(&mut self, id: EntityId, cx: &mut Context<Self>) {
-        let moved = self.nets.iter().map(|(net, _)| net);
-        let Some(net) = moved
-            .clone()
-            .find(|net| net.session.entity_id() == id)
-            .cloned()
-        else {
-            return;
-        };
-        let state = net.session.read(cx).get();
-        if !state.connected {
-            return;
-        }
-        let chain = state.chain.clone();
-        if !self.reopen.remove(&chain) {
-            return;
-        }
+    fn reopened(&mut self, net: &Net, chain: &str, cx: &mut Context<Self>) {
+        let net = net.clone();
         self.keeping.retain(|(held, _)| *held != net);
-        self.keeping.push((net.clone(), chain));
+        self.keeping.push((net.clone(), chain.to_owned()));
         if (net != self.home) & self.console_showing(&net).is_none() {
             self.front_console(&net, cx);
         }
     }
 
     /// The Net bound to `chain`, if one is held.
-    pub(crate) fn net_of_chain(&self, chain: &str, cx: &App) -> Option<Net> {
-        let made = (self.recent.get(chain)).or_else(|| {
-            (self.candidate.as_ref())
-                .filter(|it| it.chain.as_deref() == Some(chain))
-                .map(|it| &it.net)
-        });
-        let bound = |net: &&Net| {
-            let session = net.session.read(cx).get();
-            net.network.chain() == Some(chain) || session.chain == chain
-        };
-        (made.cloned()).or_else(|| (self.nets.iter().map(|(net, _)| net)).find(bound).cloned())
+    fn net_of_chain(&self, chain: &str, cx: &App) -> Option<Net> {
+        self.nets.read(cx).of_chain(chain, cx)
     }
 
     /// The Net of `node`'s network, by the chain Recent or a kept network names for it.
@@ -835,6 +724,7 @@ impl Windows {
 
     fn set_home(&mut self, net: Net, cx: &mut Context<Self>) -> Net {
         let was = std::mem::replace(&mut self.home, net.clone());
+        (self.nets).update(cx, |nets, _| nets.front(&net));
         self.settings_follow_the_console(&net, cx);
         was
     }
@@ -860,7 +750,7 @@ impl Windows {
                 .update(cx, |notifications, cx| _ = notifications.refresh(cx));
             return self.open_link_into(link, Opens::Desk(None), cx);
         };
-        if let Some(socket) = self.copy_of(&chain) {
+        if let Some(socket) = self.nets.read(cx).copy_of(&chain) {
             return self.hand_to_copy(socket, vec![link.to_owned()], cx);
         }
         let Some(net) = self.net_of_chain(&chain, cx) else {
@@ -878,13 +768,10 @@ impl Windows {
         let Some(chain) = self.chain_of_node(&node, cx) else {
             return;
         };
-        if let Some(socket) = self.copy_of(&chain) {
+        if let Some(socket) = self.nets.read(cx).copy_of(&chain) {
             return self.hand_to_copy(socket, Vec::new(), cx);
         }
-        let net = match self.net_of_chain(&chain, cx) {
-            Some(net) => net,
-            None => self.recent_net(chain, node, cx),
-        };
+        let net = (self.nets).update(cx, |nets, cx| nets.kept(chain, node, cx));
         self.front_console(&net, cx);
     }
 
@@ -901,6 +788,7 @@ impl Windows {
     pub(crate) fn entities(&self, net: &Net, cx: &Context<Self>) -> Entities {
         Entities {
             shared: Shared::of(&self.common, net),
+            nets: self.nets.clone(),
             windows: cx.entity(),
             #[cfg(not(target_arch = "wasm32"))]
             sessions: self.sessions(),
@@ -914,10 +802,6 @@ impl Windows {
 
     pub(crate) fn home(&self) -> &Net {
         &self.home
-    }
-
-    pub(crate) fn nets(&self) -> Vec<Net> {
-        self.nets.iter().map(|(net, _)| net.clone()).collect()
     }
 
     /// The seats follow this window list from now on (`DeskSeats` lives
@@ -1064,7 +948,7 @@ impl Windows {
     /// anything opening over the desk lets go of the keyboard's hold, and
     /// "Add a device…" closing, however it did, forgets what it found.
     fn make_own(&mut self, key: WindowKey, kind: WindowKind, net: &Net, cx: &mut Context<Self>) {
-        net.account.update(cx, |account, cx| account.ask_key(cx));
+        (self.nets).update(cx, |nets, cx| nets.show(net, cx));
         let network = net.network.clone();
         let desk = cx.new(|_| Desk::new(Layout::default(), network));
         let session = net.session.clone();
@@ -1092,12 +976,13 @@ impl Windows {
             popped: self.popped.clone(),
             sidebar: sidebar.clone(),
             seats: net.seats.clone(),
-            held_nets: self.held_nets.clone(),
+            held_nets: self.nets.read(cx).slice(),
             known: self.common.known.clone(),
         }
         .derive(cx);
         let overlay = super::OverlaySources {
             windows: cx.weak_entity(),
+            held_nets: self.nets.read(cx).slice(),
             spotlight: self.spotlight.clone(),
             overlays: match is_settings {
                 true => self.settings.clone(),
@@ -1550,11 +1435,6 @@ impl Windows {
 
     /// `Popped` again: every desk's windows but the console's, and the one
     /// in front while a pop-out is.
-    fn held_moved(&self, cx: &mut App) {
-        let held = self.nets();
-        (self.held_nets).update(cx, |slice, cx| _ = slice.set(held, cx));
-    }
-
     fn popped_moved(&self, cx: &mut App) {
         let mut popped = Popped::default();
         for (key, own) in &self.by_window {
@@ -1764,8 +1644,9 @@ impl Windows {
         seats: &Entity<super::Seats>,
         cx: &mut Context<Self>,
     ) {
+        let held = self.nets.read(cx).held();
         let asking = std::iter::once(self.home.clone())
-            .chain(self.nets())
+            .chain(held)
             .find(|net| net.seats == *seats);
         if let Some(asking) = asking {
             self.show_account_of(&asking, cx);
@@ -1967,7 +1848,8 @@ impl Windows {
             return;
         };
         let mut chains: Vec<String> = Vec::new();
-        for net in self.nets() {
+        let held = self.nets.read(cx).held();
+        for net in held {
             let chain = net.session.read(cx).get().chain.clone();
             if chain.is_empty() || chains.contains(&chain) {
                 continue;
@@ -2155,7 +2037,7 @@ impl Windows {
         if self.front == Some(key) {
             self.front = None;
         }
-        self.drop_unshown(cx);
+        self.hold_shown_nets(cx);
         self.popped_moved(cx);
         self.sync_menu(cx);
         if let Some(net) = net {
@@ -2821,15 +2703,12 @@ impl Windows {
     ) {
         let copied = |node: &String| {
             let chain = self.chain_of_node(node, cx);
-            chain.and_then(|chain| self.copy_of(&chain)).is_some()
+            chain
+                .and_then(|chain| self.nets.read(cx).copy_of(&chain))
+                .is_some()
         };
         let connect = connect.filter(|node| !copied(node));
-        if let Some(node) = connect {
-            self.home
-                .session
-                .update(cx, |session, cx| session.connect(node, cx));
-        }
-        self.sync_recent(cx);
+        (self.nets).update(cx, |nets, cx| nets.start(connect, cx));
         self.starting = launch.activation;
         self.activate_starting(cx);
         self.open_node_of(&launch.args, cx);
@@ -3025,18 +2904,12 @@ impl Windows {
             signer,
             home_seat: guest.home_seat.clone(),
         };
-        let net = Net::new(&self.common, crate::runtime::Network::new(), cx);
-        net.network.host_as_guest(guest);
-        net.account
-            .update(cx, |held, cx| held.host_as_guest(visit, cx));
+        let net = (self.nets).update(cx, |nets, cx| nets.visit(guest, visit, cx));
         self.hear(&net, cx);
-        self.candidate = Some(Candidate {
-            net: net.clone(),
-            chain: None,
-        });
-        self.held.push((None, link, Opens::Desk(None)));
         net.session
             .update(cx, |session, cx| session.switch(node, cx));
+        self.candidate = Some(net);
+        self.held.push((None, link, Opens::Desk(None)));
     }
 
     /// A notification centre row picked: its link opened, else its view's
@@ -3517,9 +3390,9 @@ impl Windows {
             node == state.connected_rpc && !state.connecting && answering
         };
         if !here {
-            Self::connect_at(&net, node, source, answered, cx);
+            Nets::connect_at(&net, node, source, answered, cx);
         }
-        self.drop_unshown(cx);
+        self.hold_shown_nets(cx);
         net
     }
 
@@ -3535,33 +3408,14 @@ impl Windows {
         let net = match unbound {
             true => self.home.clone(),
             false => {
-                let net = Net::new(&self.common, crate::runtime::Network::new(), cx);
-                self.hear(&net, cx);
-                let chain = Some(chain);
-                let candidate = net.clone();
-                self.candidate = Some(Candidate {
-                    net: candidate,
-                    chain,
-                });
+                let net = self.ask_net(Some(chain), cx);
+                self.candidate = Some(net.clone());
                 net
             }
         };
-        self.drop_unshown(cx);
-        Self::connect_at(&net, node, source, answered, cx);
+        self.hold_shown_nets(cx);
+        Nets::connect_at(&net, node, source, answered, cx);
         net
-    }
-
-    fn connect_at(
-        net: &Net,
-        node: String,
-        source: StatusSource,
-        answered: Option<crate::backend::NodeStatus>,
-        cx: &mut Context<Self>,
-    ) {
-        net.session.update(cx, |session, cx| match answered {
-            Some(status) => session.connect_answered_by(node, source, status, cx),
-            None => session.connect_through(node, source, cx),
-        });
     }
 
     pub(crate) fn act(
@@ -3613,11 +3467,16 @@ impl Windows {
         network.offers(switcher, false).into_iter().next()
     }
 
-    pub(crate) fn leave(&mut self, cx: &mut Context<Self>) {
-        let net = Net::new(&self.common, crate::runtime::Network::new(), cx);
+    fn ask_net(&mut self, asked_for: Option<String>, cx: &mut Context<Self>) -> Net {
+        let net = (self.nets).update(cx, |nets, cx| nets.make(asked_for, cx));
         self.hear(&net, cx);
+        net
+    }
+
+    pub(crate) fn leave(&mut self, cx: &mut Context<Self>) {
+        let net = self.ask_net(None, cx);
         self.move_console(net, cx);
-        self.drop_unshown(cx);
+        self.hold_shown_nets(cx);
         self.raise_console(cx);
     }
 
@@ -3625,8 +3484,8 @@ impl Windows {
         let Some(candidate) = self.candidate.take() else {
             return;
         };
-        self.move_console(candidate.net, cx);
-        self.drop_unshown(cx);
+        self.move_console(candidate, cx);
+        self.hold_shown_nets(cx);
     }
 
     fn move_console(&mut self, net: Net, cx: &mut Context<Self>) {
@@ -3651,7 +3510,7 @@ impl Windows {
         if console_moves {
             self.swap_console(cx);
         }
-        self.drop_unshown(cx);
+        self.hold_shown_nets(cx);
         self.open_held(cx);
         cx.notify();
     }
@@ -3716,30 +3575,14 @@ impl Windows {
         self.by_window.get(&key).map(|own| own.net.clone())
     }
 
-    fn live(&self, net: &Net) -> bool {
-        *net == self.home
-            || self.candidate.as_ref().is_some_and(|it| it.net == *net)
-            || self.by_window.values().any(|own| own.net == *net)
-            || self.recent.values().any(|held| held == net)
-    }
-
-    fn drop_unshown(&mut self, cx: &mut Context<Self>) {
-        self.hold_kept_networks(cx);
-        let (kept, gone): (Vec<_>, Vec<_>) = std::mem::take(&mut self.nets)
-            .into_iter()
-            .partition(|(net, _)| self.live(net));
-        self.nets = kept;
-        for (net, _) in &gone {
-            self.let_go(net, cx);
-        }
-        self.held_moved(cx);
+    fn hold_shown_nets(&mut self, cx: &mut Context<Self>) {
+        let by_window = self.by_window.values().map(|own| own.net.clone());
+        let shown: Vec<Net> = std::iter::once(self.home.clone())
+            .chain(self.candidate.clone())
+            .chain(by_window)
+            .collect();
+        (self.nets).update(cx, |nets, cx| nets.hold(shown, cx));
         cx.notify();
-        for (net, heard) in gone {
-            drop(heard);
-            net.seats
-                .update(cx, |seats, cx| seats.place(BTreeMap::new(), cx));
-            net.session.update(cx, |session, cx| session.disconnect(cx));
-        }
     }
 
     // ---------- the console's shape ----------
@@ -4099,11 +3942,6 @@ impl Windows {
     #[cfg(test)]
     pub(in crate::shell) fn kept(&self, chain: &str) -> Option<Arrangement> {
         self.kept.of(chain).cloned()
-    }
-
-    #[cfg(test)]
-    pub(in crate::shell) fn recent_held(&self) -> usize {
-        self.recent.len()
     }
 
     #[cfg(test)]

@@ -90,23 +90,33 @@ network's `Session`, `Chain`, `Account`, `Screen`, `Rail`, `Notifications`,
 network it shows (the toast, the prefs, the rails' wakes, the
 notification centre and this computer's nodes) is `Common`, and a window draws from `Shared::of(common,
 net)`. Every OS window shows one network (`WindowEntities::net`). On the
-desktop `Windows` (`src/shell/entities/windows.rs`) keeps every `Net` it
-hears: the console in front shows `home`, every other network's console
-whose window is open is parked (`parked`). A network is known by its chain
+desktop every `Net` has one owner, `Nets` (`src/shell/entities/nets.rs`), whose
+lifetime is the app process's, not any window's. `Windows`
+(`src/shell/entities/windows.rs`) never makes, connects or drops a `Net`: it asks
+`Nets` for one (`make`, `kept`, `visit`), hears each one held (`NetsEvent`), and
+says which its windows show (`Windows::hold_shown_nets`, `Nets::hold`). A `Net`
+`Windows` asks for and then drives (`ask_net`, the guest visit) is heard before it
+is driven: a `Session` that answers at once emits `Connected` inside the same
+update, before a subscription made on `NetsEvent::Held` is live, so the console's
+`candidate` would never move. `Nets` drives only the `Net`s it keeps
+(`connect_kept`), whose `Connected` `Windows` does not wait on: a held `Net` the
+console fronts is read as it stands (`reach`, `front_console`). The console
+in front shows `home`, every other network's console whose window is open is
+parked (`parked`). A network is known by its chain
 before any `Net` is chosen for it: a node Recent knows names its chain, and
 another is asked for its status once, by the console's `Session` (`switch_by`,
 `Session::identify`), whose answer the chosen `Net`'s `Session` takes as it is
-(`connect_answered_by`); each chain has one `Net`,
-and a network no `Net` holds gets one, a `candidate` until it answers. Every
-Recent network gets a `Net` connected to its most recent node, shown or not
-(`sync_recent`), and keeps the one it has, whichever way it came (the launch's,
-a `candidate` that answered, or one made for it), until the device forgets that
-network (`hold_kept_networks`). Its device key opens only once a window shows it
-(`Account::hold_key`, then `ask_key` from `Windows::make_own`), so launching
-asks no Touch ID for a network no window shows, and its account resolves
-when it is shown. A `Net` that is not the console's, not a `candidate`, shown by
-no window and held for no network the device keeps is disconnected and dropped
-(`drop_unshown`), so a switch never drops the network it left.
+(`connect_answered_by`); each chain has one `Net` (`Nets::of_chain`),
+and a network no `Net` holds gets one, the console's `candidate` until it answers.
+Every network the device keeps (Recent, and each whose windows come back) gets a
+`Net` connected to its most recent node, shown or not (`Nets::sync_recent`), and
+keeps the one it has, whichever way it came (the launch's, a `candidate` that
+answered, or one made for it), until the device forgets that network. Its device
+key opens only once a window shows it (`Account::hold_key`, then `ask_key` from
+`Nets::show`), so launching asks no Touch ID for a network no window shows, and
+its account resolves when it is shown. A `Net` that is not the console's, not a
+`candidate`, shown by no window and held for no network the device keeps is
+disconnected and dropped (`Nets::hold`), so a switch never drops the network it left.
 
 The app reaches GPUI through `gpui-kit` and `gpui-base`. Each fork in `vendor/` names
 its base in `UPSTREAM.toml` and explains its changes in `README.ducktape.md`. The stable
@@ -247,7 +257,7 @@ roster ─► blob ─► ducktape.view ─► compile ─► seat ─► tick �
    and a `wake` (`watch::Sender<()>`) the loader signals when a load
    installs, a stage shows or a retry is asked. A pane's entity is
    `runtime::Seat` (`seat/entity.rs`), made by `DeskSeats`
-   (`shell/entities/seats.rs`, from its observers of `Windows` and every
+   (`shell/entities/seats.rs`, from its observers of `Windows`, `Nets` and every
    window's `Desk`) for every view pane the desks hold and keyed by the
    pane's `instance`; it is `place`d in the window whose desk holds the
    pane. `Seat::new` claims
@@ -641,14 +651,15 @@ The shell's state is a set of entities (the shared ones in
 by its own methods and by nothing else, each compared before it notifies;
 the layers observe them and draw; the controls call their methods. What
 crosses entities goes by observers and events, or by one-way calls
-(`Windows` into each window's `Desk`, `Overlays`, `Spotlight`, and into
+(`Windows` into `Nets`, each window's `Desk`, `Overlays`, `Spotlight`, and into
 `Toast`, `Prefs`, `Account`, `Notifications`, `Session`), never back
 into the caller. The cycles:
 
 ```
 shell control ─► entity method ─► its compared state ─► the layers observing it re-render
                                         └─ observers / events ─► another entity's method (Windows.active from a Desk,
-                                                                   Seats from Windows and every Desk, Rail from LeftNetwork)
+                                                                   Seats from Windows, Nets and every Desk, Windows from Nets,
+                                                                   Rail from LeftNetwork)
 
 loader / roster thread ─► runtime::changes_channel ─► Rail::refresh (rows, compared) ─► the layers reading the rail
                        └─► a seat's wake ─► Seat::turn ─► its pane's tree
@@ -682,20 +693,22 @@ draws nothing.
   `Screen`, and pushes the network into `Account::take_up`. Strictly one
   way — Session → Account → Screen — because an entity read under its own
   `update` panics: `Account` never reads `Session`.
-- **Nets** (`shell/entities/windows.rs`). One app process holds every
-  network this device knows at once. `Windows` keeps a `Net` for each (its
-  own `Session`, `Account`, `Chain`, `Rail`, `Notifications`, `Seats`),
-  connected whether a window shows it or not (`sync_recent`) and held until the
-  device forgets that network (`hold_kept_networks`), its key held
-  until a window shows it; a Recent
+- **Nets** (`shell/entities/nets.rs`). One app process holds every
+  network this device knows at once, and `Nets` is the one owner of a `Net` for
+  each (its own `Session`, `Account`, `Chain`, `Rail`, `Notifications`, `Seats`),
+  keyed by chain, connected whether a window shows it or not (`sync_recent`) and
+  held until the device forgets that network, its key held until a window shows
+  it (`show`); `Windows` only asks it for a `Net`, hears each one it holds (one
+  it drives before driving it) and says which its windows show (`hold`), and a Recent
   network whose node does not answer keeps its Net, which connects again
   when the person opens that network. A console shows one
   Net (`home`): switching to any node of a network already held moves the
   console to its Net, or brings that network's own console forward, and
   moves that Net to the node picked (`switch_by`, `reach`), and Open separately gives a network a
   console of its own (`open_apart`). The Nets held are a slice of their
-  own (`held_nets`), from which the network rail reads each network's unread
-  count and whether it is connecting (`chrome_drawn.rs`, `NetworkTile`).
+  own (`Nets::slice`), from which the network rail reads each network's unread
+  count and whether it is connecting (`chrome_drawn.rs`, `NetworkTile`), and
+  Spotlight, `DeskSeats` and the sidebar slots read the same list.
 - **Known** (`crates/host/src/session/known.rs`). The one owner of the
   networks this device knows, for every Net and window: `KnownState`, the
   nodes reached (most recent first, the boot node first) and the rail's
@@ -762,9 +775,9 @@ draws nothing.
 - **Windows** (`shell/entities/windows.rs`). The OS windows: each one's
   handle, root view and own entities (`WindowEntities`: its `Desk`, what
   is open over it, its Spotlight, its `Front` — derived from the desk by
-  an observer —, where the bar's well is, and the `Net` it shows), every
-  `Net` it holds (the console in front's `home`, each parked console's, a
-  `candidate`'s, the Recent networks'), which window is the console in
+  an observer —, where the bar's well is, and the `Net` it shows), the
+  `Net` each console shows (the console in front's `home`, each parked console's, a
+  `candidate`'s; `Nets` holds every one), which window is the console in
   front and which is in front, and the program in front (`active`: the focused
   pane's, wherever it is, from an observer of every desk, or the one a
   pick or a link just opened), and `Popped` (the pop-outs' windows and
@@ -867,9 +880,9 @@ draws nothing.
   (`Prefs::login_asked`), the console's desk asks once whether the OS should
   open the app at login (`asks_login`).
 - **Seats** (`crates/host/src/session/seats.rs`, with the desktop's
-  `DeskSeats` in `shell/entities/seats.rs`). Observes `Windows` and each
+  `DeskSeats` in `shell/entities/seats.rs`). Observes `Windows`, `Nets` and each
   window's current `Desk` and `SidebarSlot` by entity, refollowed whenever
-  `Windows` moves, since a console switching networks gets new ones
+  `Windows` or `Nets` moves, since a console switching networks gets new ones
   (`reconcile`): a new view pane gets a `Seat`, placed in
   its window; a gone pane's seat is told `hide`, its last intents routed,
   and dropped. A pane keeps its seat when it pops out to its own OS window

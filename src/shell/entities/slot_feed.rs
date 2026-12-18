@@ -1,7 +1,7 @@
 //! What the sidebar slots hear from the shell: each window's panes' items and titles, each network's
 //! rail and its notification centre's unread items, published to `runtime::slot` as their slices
 //! move (never a block); and what each console's slot seats: the `sidebar` role, in Sidebar layout.
-use super::{Derived, Prefs, Slice, Windows};
+use super::{Derived, Nets, Prefs, Slice, Windows};
 use crate::runtime::{WindowKey, slot};
 use crate::shell::WindowKind;
 use crate::ui::layout::Layout;
@@ -10,25 +10,29 @@ use view_wire::methods::{SlotPane, SlotRail, SlotRow, SlotUnread, SlotUnreadItem
 
 pub(crate) struct SlotFeed {
     windows: WeakEntity<Windows>,
+    nets: Entity<Nets>,
     prefs: Entity<Slice<Prefs>>,
     heard: Vec<Subscription>,
     slices: Vec<AnyEntity>,
-    _observing: [Subscription; 2],
+    _observing: [Subscription; 3],
 }
 
 impl SlotFeed {
     pub(crate) fn new(
         windows: &Entity<Windows>,
+        nets: &Entity<Nets>,
         prefs: &Entity<Slice<Prefs>>,
         cx: &mut Context<Self>,
     ) -> Self {
         let mut this = Self {
             windows: windows.downgrade(),
+            nets: nets.clone(),
             prefs: prefs.clone(),
             heard: Vec::new(),
             slices: Vec::new(),
             _observing: [
                 cx.observe(windows, |this, _, cx| this.rewire(cx)),
+                cx.observe(nets, |this, _, cx| this.rewire(cx)),
                 cx.observe(prefs, |this, _, cx| this.publish(cx)),
             ],
         };
@@ -45,7 +49,7 @@ impl SlotFeed {
             let desks: Vec<_> = (windows.by_window().iter())
                 .map(|(key, own)| (*key, own.desk.clone()))
                 .collect();
-            (desks, windows.nets())
+            (desks, self.nets.read(cx).held())
         };
         let (mut heard, mut slices) = (Vec::new(), Vec::new());
         for (key, desk) in desks {
@@ -85,7 +89,7 @@ impl SlotFeed {
                 .iter()
                 .map(|(key, own)| (*key, own.clone()))
                 .collect();
-            (windows.front(), owned, windows.nets())
+            (windows.front(), owned, self.nets.read(cx).held())
         };
         for net in nets {
             let chain = net.session.read(cx).get().chain.clone();

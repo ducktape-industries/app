@@ -58,6 +58,7 @@ pub(crate) struct OverlayDrawn {
 #[derive(Clone)]
 pub(crate) struct OverlaySources {
     pub(crate) windows: WeakEntity<Windows>,
+    pub(crate) held_nets: Entity<Slice<Vec<Net>>>,
     pub(crate) spotlight: Entity<Spotlight>,
     pub(crate) overlays: Entity<Overlays>,
     pub(crate) desk: Entity<Desk>,
@@ -160,7 +161,8 @@ impl OverlaySources {
         let windows = reads.read(&self.windows.upgrade()?);
         let framed = framed(reads.read(&self.desk).get());
         let known = reads.read(&self.known).get();
-        let networks = spot_networks(windows, known, prefs, reads);
+        let held = reads.read(&self.held_nets).get();
+        let networks = spot_networks(windows, held, known, prefs, reads);
         let offered = offered_on(&networks, windows, prefs, self.keeps_above, framed);
         let mut rows = spotlight.found(offered, &prefs.spotlight_recent);
         let bodies = spotlight.bodies(&row_networks(&networks), &rows);
@@ -173,7 +175,7 @@ impl OverlaySources {
         let home = reads.read(&windows.home().session).get();
         let known = ducktape_host::session::networks_of(reads.read(&self.known).get(), home);
         let mut held: Vec<(String, Net)> = Vec::new();
-        for net in windows.nets() {
+        for net in reads.read(&self.held_nets).get().iter().cloned() {
             let chain = reads.read(&net.session).get().chain.clone();
             let unheld = held.iter().all(|(other, _)| *other != chain);
             if unheld & !chain.is_empty() {
@@ -231,6 +233,7 @@ pub(crate) fn offered_on(
 
 pub(crate) fn spot_networks<'a>(
     windows: &'a Windows,
+    nets: &[Net],
     known: &KnownState,
     prefs: &Prefs,
     reads: &Reads<'a>,
@@ -239,7 +242,7 @@ pub(crate) fn spot_networks<'a>(
     let known =
         ducktape_host::session::networks_of(known, reads.read(&windows.home().session).get());
     let mut held: Vec<(String, Net)> = Vec::new();
-    for net in windows.nets() {
+    for net in nets.iter().cloned() {
         let chain = reads.read(&net.session).get().chain.clone();
         let unheld = held.iter().all(|(other, _)| *other != chain);
         if unheld & !chain.is_empty() {

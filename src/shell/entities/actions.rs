@@ -16,7 +16,8 @@ pub(crate) fn rows(app: &Entities, query: &str, cx: &App) -> Vec<super::SpotRow>
                 .is_some_and(|own| super::overlay_drawn::framed(reads.read(&own.desk).get()));
             let known = reads.read(&app.common.known).get();
             let prefs = reads.read(&app.prefs).get();
-            let networks = super::overlay_drawn::spot_networks(windows, known, prefs, reads);
+            let held = reads.read(&app.nets).held();
+            let networks = super::overlay_drawn::spot_networks(windows, &held, known, prefs, reads);
             super::overlay_drawn::offered_on(&networks, windows, prefs, keeps_above, framed)
         },
         cx,
@@ -55,7 +56,7 @@ pub(crate) fn run(app: &Entities, picked: Picked, cx: &mut App) {
         layout.panes.get(index)?.frame.map(|_| (desk, index))
     };
     let net = match chain.as_deref() {
-        Some(chain) => app.windows.read(cx).net_of_chain(chain, cx),
+        Some(chain) => app.nets.read(cx).of_chain(chain, cx),
         None => None,
     };
     if let Some(net) = &net {
@@ -72,7 +73,7 @@ pub(crate) fn run(app: &Entities, picked: Picked, cx: &mut App) {
             windows.update(cx, |windows, cx| windows.act(action, &from, cx))
         }
         (Spot::Lock, _) => {
-            let nets = windows.read(cx).nets();
+            let nets = app.nets.read(cx).held();
             for net in nets {
                 net.account.update(cx, |account, cx| account.lock(cx));
             }

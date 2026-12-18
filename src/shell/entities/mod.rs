@@ -15,6 +15,7 @@ mod front;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod gateway;
 mod help_drawn;
+mod nets;
 mod overlay_drawn;
 mod overlays;
 mod pane_drawn;
@@ -44,6 +45,7 @@ pub(crate) use ducktape_host::session::{
 pub(crate) use ducktape_host::session::{AccountState, KnownState, Secret};
 pub(crate) use front::{Front, Listed, Popped};
 pub(crate) use help_drawn::{HelpDrawn, HelpSources};
+pub(crate) use nets::{Nets, NetsEvent};
 pub(crate) use overlay_drawn::{DialogStates, OverlayDrawn, OverlaySources};
 pub(crate) use overlays::{
     Hosted, Overlay, Overlays, Picked, Popover, RowNetwork, SettingsPage, Spot, SpotRow,
@@ -78,6 +80,7 @@ use gpui_kit::{App, AppContext as _, Entity};
 #[derive(Clone)]
 pub(crate) struct Entities {
     shared: Shared,
+    pub(crate) nets: Entity<Nets>,
     pub(crate) windows: Entity<Windows>,
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) sessions: Entity<Sessions>,
@@ -93,15 +96,17 @@ impl std::ops::Deref for Entities {
 
 impl Entities {
     pub(crate) fn new(shared: Shared, cx: &mut App) -> Self {
-        let windows = cx.new(|cx| Windows::new(shared.common.clone(), shared.net.clone(), cx));
-        let desk_seats = cx.new(|cx| DeskSeats::new(&windows, cx));
+        let nets = cx.new(|cx| Nets::new(shared.common.clone(), shared.net.clone(), cx));
+        let windows = cx.new(|cx| Windows::new(shared.common.clone(), nets.clone(), cx));
+        let desk_seats = cx.new(|cx| DeskSeats::new(&windows, &nets, cx));
         windows.update(cx, |windows, _| windows.followed_by(desk_seats));
-        let slot_feed = cx.new(|cx| SlotFeed::new(&windows, &shared.prefs, cx));
+        let slot_feed = cx.new(|cx| SlotFeed::new(&windows, &nets, &shared.prefs, cx));
         windows.update(cx, |windows, _| windows.fed_by(slot_feed));
         Self {
             #[cfg(not(target_arch = "wasm32"))]
             sessions: windows.read(cx).sessions(),
             shared,
+            nets,
             windows,
         }
     }

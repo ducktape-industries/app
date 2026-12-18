@@ -435,6 +435,10 @@ fn unconnected(cx: &mut TestAppContext) -> Entities {
     })
 }
 
+fn recent_held(app: &Entities, cx: &TestAppContext) -> usize {
+    app.nets.read_with(cx, |nets, cx| nets.recent_held(cx))
+}
+
 #[gpui_kit::test]
 fn a_launch_connects_home_before_any_recent_network(cx: &mut TestAppContext) {
     use crate::migrate::{Moved, Open};
@@ -446,18 +450,20 @@ fn a_launch_connects_home_before_any_recent_network(cx: &mut TestAppContext) {
             windows: None,
         };
         windows.take_move(Moved::Open(open), cx);
-        assert_eq!(
-            windows.recent_held(),
-            0,
-            "a move taken before the launch connected"
-        );
-        windows.started(Some(NODE.into()), crate::profile::Launch::default(), cx);
-        assert_eq!(
-            windows.recent_held(),
-            0,
-            "the network home connects got a second Net"
-        );
     });
+    assert_eq!(
+        recent_held(&app, cx),
+        0,
+        "a move taken before the launch connected"
+    );
+    app.windows.update(cx, |windows, cx| {
+        windows.started(Some(NODE.into()), crate::profile::Launch::default(), cx);
+    });
+    assert_eq!(
+        recent_held(&app, cx),
+        0,
+        "the network home connects got a second Net"
+    );
     let reaching = app
         .session
         .read_with(cx, |session, _| session.get().reaching.clone());
@@ -485,12 +491,12 @@ fn a_launch_leaves_the_network_an_old_copy_holds_to_it(cx: &mut TestAppContext) 
         };
         windows.take_move(Moved::Open(open), cx);
         windows.started(Some(NODE.into()), crate::profile::Launch::default(), cx);
-        assert_eq!(
-            windows.recent_held(),
-            0,
-            "a Recent Net was made for the copy's network"
-        );
     });
+    assert_eq!(
+        recent_held(&app, cx),
+        0,
+        "a Recent Net was made for the copy's network"
+    );
     let connecting = app
         .session
         .read_with(cx, |session, _| session.get().connecting);

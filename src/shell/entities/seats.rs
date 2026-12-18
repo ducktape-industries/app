@@ -1,11 +1,11 @@
 //! The desktop's half of the seats: which view panes exist, and in which
-//! window, is the windows' desks' to say. `DeskSeats` follows `Windows`
-//! and every window's `Desk`, tells the shared `Seats` where each pane's
+//! window, is the windows' desks' to say. `DeskSeats` follows `Windows`,
+//! every window's `Desk` and the Nets `Nets` holds, tells the shared `Seats` where each pane's
 //! seat is placed (`Seats::place`: its window, floated by its view or
 //! not, kept on top or not), and answers what a seat asks of the
 //! windows (`SeatsEvent`): a title to the desk holding its pane, a view
 //! seated to the desks holding it, a link or a float to `Windows`.
-use super::{Desk, Hosted, Seats, Windows};
+use super::{Desk, Hosted, Nets, Seats, Windows};
 use crate::runtime::{ItemAsked, Placed, WindowKey, act, create, slot};
 use crate::shell::WindowKind;
 use crate::shell::layers::view_body;
@@ -16,26 +16,39 @@ use std::collections::{BTreeMap, HashMap};
 
 pub(crate) struct DeskSeats {
     windows: WeakEntity<Windows>,
+    nets: Entity<Nets>,
     followed: HashMap<EntityId, Subscription>,
     slotted: BTreeMap<(&'static str, u64), (String, u32)>,
     asked: BTreeMap<u64, u64>,
     turning: BTreeMap<u64, Named>,
     heard: Vec<(Entity<Seats>, Subscription)>,
-    _observing: Subscription,
+    _observing: [Subscription; 2],
 }
 
 impl DeskSeats {
-    pub(crate) fn new(windows: &Entity<Windows>, cx: &mut Context<Self>) -> Self {
+    pub(crate) fn new(
+        windows: &Entity<Windows>,
+        nets: &Entity<Nets>,
+        cx: &mut Context<Self>,
+    ) -> Self {
         let mut this = Self {
             windows: windows.downgrade(),
+            nets: nets.clone(),
             followed: HashMap::new(),
             slotted: BTreeMap::new(),
             asked: BTreeMap::new(),
             turning: BTreeMap::new(),
             heard: Vec::new(),
-            _observing: cx.observe(windows, |this, windows, cx| {
-                this.windows_moved(&windows, cx)
-            }),
+            _observing: [
+                cx.observe(windows, |this, windows, cx| {
+                    this.windows_moved(&windows, cx)
+                }),
+                cx.observe(nets, |this, _, cx| {
+                    if let Some(windows) = this.windows.upgrade() {
+                        this.windows_moved(&windows, cx)
+                    }
+                }),
+            ],
         };
         this.windows_moved(windows, cx);
         this
@@ -54,12 +67,8 @@ impl DeskSeats {
             self.follow(&sidebar, &mut followed, cx);
         }
         self.followed = followed;
-        let seats: Vec<Entity<Seats>> = windows
-            .read(cx)
-            .nets()
-            .into_iter()
-            .map(|net| net.seats)
-            .collect();
+        let held = self.nets.read(cx).held();
+        let seats: Vec<Entity<Seats>> = held.into_iter().map(|net| net.seats).collect();
         self.heard.retain(|(heard, _)| seats.contains(heard));
         for seats in seats {
             let heard = self.heard.iter().any(|(heard, _)| *heard == seats);
@@ -116,8 +125,8 @@ impl DeskSeats {
                     (*key, held)
                 })
                 .collect();
-            let nets: Vec<Entity<Seats>> =
-                windows.nets().into_iter().map(|net| net.seats).collect();
+            let held = self.nets.read(cx).held();
+            let nets: Vec<Entity<Seats>> = held.into_iter().map(|net| net.seats).collect();
             (layouts, windows.handles().clone(), windows.front(), nets)
         };
         let mut slotted = BTreeMap::new();

@@ -223,15 +223,13 @@ fn booted(
         Boot::Live(live) => super::live::boot(live, &entities, cx),
     }
     first_present(cx);
-    let door_windows = windows.downgrade();
+    let (door_windows, door_nets) = (windows.downgrade(), entities.nets.downgrade());
     let serve_door = move |calls: crate::ax::Calls, cx: &mut gpui_kit::App| {
-        let door_windows = door_windows.clone();
+        let (door_windows, door_nets) = (door_windows.clone(), door_nets.clone());
         cx.spawn(async move |cx: &mut AsyncApp| {
-            let (views_windows, stopped_windows, settle_windows) = (
-                door_windows.clone(),
-                door_windows.clone(),
-                door_windows.clone(),
-            );
+            let views_nets = door_nets.clone();
+            let stopped_nets = door_nets.clone();
+            let settle_nets = door_nets;
             let windows = move |cx: &gpui_kit::App| {
                 door_windows
                     .upgrade()
@@ -239,27 +237,27 @@ fn booted(
                     .unwrap_or_default()
             };
             let views = move |cx: &gpui_kit::App| {
-                let Some(windows) = views_windows.upgrade() else {
+                let Some(nets) = views_nets.upgrade() else {
                     return Vec::new();
                 };
-                let nets = windows.read(cx).nets();
+                let nets = nets.read(cx).held();
                 nets.iter()
                     .flat_map(|net| net.seats.read(cx).seated(cx))
                     .collect()
             };
             let stopped = move |cx: &gpui_kit::App| {
-                let Some(windows) = stopped_windows.upgrade() else {
+                let Some(nets) = stopped_nets.upgrade() else {
                     return Vec::new();
                 };
-                let nets = windows.read(cx).nets();
+                let nets = nets.read(cx).held();
                 nets.iter()
                     .flat_map(|net| net.seats.read(cx).stopped(cx))
                     .collect()
             };
             let settle = move |cx: &mut gpui_kit::App| {
-                let nets = settle_windows
+                let nets = settle_nets
                     .upgrade()
-                    .map(|windows| windows.read(cx).nets())
+                    .map(|nets| nets.read(cx).held())
                     .unwrap_or_default();
                 let landings: Vec<_> = nets
                     .iter()

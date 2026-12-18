@@ -619,7 +619,7 @@ fn rpc_of(net: &Net, cx: &TestAppContext) -> String {
 }
 
 fn nets_held(app: &Entities, cx: &TestAppContext) -> usize {
-    app.windows.read_with(cx, |windows, _| windows.nets().len())
+    app.nets.read_with(cx, |nets, _| nets.held().len())
 }
 
 #[gpui_kit::test]
@@ -699,7 +699,7 @@ fn adding_a_network_keeps_the_one_it_left_connected_and_asks_the_new_node_once(
         "the console did not reach C"
     );
     assert_eq!(asked.get(), 1, "C was asked for its status more than once");
-    let held = (two.app.windows).read_with(cx, |windows, _| windows.nets().contains(&two.b));
+    let held = (two.app.nets).read_with(cx, |nets, _| nets.held().contains(&two.b));
     assert!(held, "B's Net was dropped");
     assert_eq!(rpc_of(&two.b, cx), B, "B's Net left its node");
     let connected = two.b.session.read_with(cx, |session, _| {
@@ -715,9 +715,7 @@ fn switching_away_keeps_the_network_left_connected_and_switching_back_takes_up_i
     let (app, console, a) = on_a("nets-switch-back", cx);
     let b = to_b(&app, console, cx);
     assert!(b != a, "the console did not leave A");
-    let held = app
-        .windows
-        .read_with(cx, |windows, _| windows.nets().contains(&a));
+    let held = app.nets.read_with(cx, |nets, _| nets.held().contains(&a));
     assert!(held, "A's Net was dropped once no window showed it");
     let connected = a.session.read_with(cx, |session, _| {
         matches!(session.get().link, ducktape_host::session::Link::Connected)
@@ -743,8 +741,25 @@ fn a_network_the_device_forgets_lets_its_net_go(cx: &mut TestAppContext) {
     app.windows
         .update(cx, |windows, cx| windows.forget_every_network(cx));
     cx.run_until_parked();
-    let held = app
-        .windows
-        .read_with(cx, |windows, _| windows.nets().contains(&a));
+    let held = app.nets.read_with(cx, |nets, _| nets.held().contains(&a));
     assert!(!held, "A's Net outlived the device forgetting A");
+}
+
+#[gpui_kit::test]
+fn nets_keep_a_network_the_device_keeps_whatever_the_windows_show(cx: &mut TestAppContext) {
+    let (app, console, a) = on_a("nets-kept", cx);
+    let b = to_b(&app, console, cx);
+    app.nets.update(cx, |nets, cx| nets.hold(Vec::new(), cx));
+    cx.run_until_parked();
+    let held = app.nets.read_with(cx, |nets, _| nets.held());
+    assert!(held.contains(&a), "A's Net went with the windows");
+    assert!(held.contains(&b), "the console's Net was let go");
+    app.windows
+        .update(cx, |windows, cx| windows.forget_every_network(cx));
+    cx.run_until_parked();
+    let held = app.nets.read_with(cx, |nets, _| nets.held());
+    assert!(
+        !held.contains(&a),
+        "A's Net outlived the device forgetting A"
+    );
 }
