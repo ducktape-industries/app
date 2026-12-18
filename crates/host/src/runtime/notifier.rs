@@ -31,18 +31,18 @@
 //! - What it asks the app to move (a badge, a notice posted) reaches the
 //!   window thread over its network's intents, to that network's `Seats`.
 //!
-//! A host with no screen (`crates/pushd`) runs, for the accounts it carries
-//! notices for, only the notifiers whose manifest declares `recipient`: one
-//! per program for all of them ([`notify_fanned`], a [`Fanout`]). It reads
-//! each change once and asks in each account's name (`recipient.call`),
-//! answered as that account's own notifier would be, with that account's
+//! A host with no screen (`crates/pushd`) runs the notifiers for the
+//! accounts it carries notices for as each one's manifest asks. One that
+//! declares `recipient` runs once per program for all of them
+//! ([`notify_fanned`], a [`Fanout`]): it reads each change once and asks in
+//! each account's name (`recipient.call`), answered as that account's own
+//! notifier would be. One that declares none runs once per account
+//! ([`notify_unfanned`]), as for the person at a device. Each account is a
 //! [`Recipient`]: its session, store, centre, channel and reader key where
-//! the app's have the person's at this device. A notifier that declares no
-//! `recipient` serves the person at a device and runs on no such host. The
-//! program still decides every notice; the recipient only says whose they
-//! are and where they go. Such a host starts no notifier that declares
-//! `socket`: the session its socket carries stays on the person's own
-//! devices.
+//! the app's have the person's at this device. The program still decides
+//! every notice; the recipient only says whose they are and where they go.
+//! Such a host starts no notifier that declares `socket`: the session its
+//! socket carries stays on the person's own devices.
 use super::*;
 use crate::backend::views::Program;
 use crate::contract::{Banners, Entries};
@@ -138,12 +138,13 @@ impl FanoutSeat {
     }
 }
 
-/// Which notifiers a set runs: all of them, or only those that tell many accounts at once.
+/// Which notifiers a set runs: all of them, those that tell many accounts at once, or the rest.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Runs {
     #[default]
     Every,
     Fanned,
+    Unfanned,
 }
 
 impl Runs {
@@ -152,6 +153,7 @@ impl Runs {
         match self {
             Runs::Every => true,
             Runs::Fanned => fanned,
+            Runs::Unfanned => !fanned,
         }
     }
 }
@@ -164,6 +166,17 @@ pub(super) struct Notifiers {
     recipient: Option<Arc<Recipient>>,
     fanout: Option<Arc<Fanout>>,
     runs: Runs,
+}
+
+pub fn notify_unfanned(network: &Arc<Network>, recipient: Recipient) -> Carried {
+    carry(
+        network,
+        Notifiers {
+            recipient: Some(Arc::new(recipient)),
+            runs: Runs::Unfanned,
+            ..Notifiers::default()
+        },
+    )
 }
 
 /// One notifier per program `network` lists whose manifest declares

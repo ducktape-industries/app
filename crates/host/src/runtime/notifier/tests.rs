@@ -727,11 +727,12 @@ fn one_fanned_notifier_tells_each_account_in_its_own_name() {
 }
 
 #[test]
-fn a_host_carrying_many_accounts_runs_only_the_notifiers_that_tell_many() {
+fn a_host_carrying_many_accounts_runs_each_notifier_as_its_manifest_asks() {
     let fanned = [Capability::Notify, Capability::Recipient];
     let own = [Capability::Notify];
     assert!(Runs::Every.takes(&fanned) && Runs::Every.takes(&own));
     assert!(Runs::Fanned.takes(&fanned) && !Runs::Fanned.takes(&own));
+    assert!(!Runs::Unfanned.takes(&fanned) && Runs::Unfanned.takes(&own));
 }
 
 /// The tests that post into the app's centre, one at a time: the fake

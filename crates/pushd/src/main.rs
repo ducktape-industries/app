@@ -14,14 +14,14 @@
 //! node it loses ends the process, for its service manager to start again.
 //! For the accounts with a device in the registry (`registry.rs`: a phone
 //! registers its push token signed by a key identity says acts as the
-//! account), it runs each listed program's notifier that declares
-//! `recipient` ONCE for all of them, through the app's own runtime
-//! (`ducktape_host::runtime::notify_fanned`): it reads each room once and
-//! asks in an account's name only what concerns that account, with that
-//! account's session (`signer` the account's canonical key, `connected`, no
-//! screen), store under `--data`, centre (the fold by tag) and channel. A
-//! notifier that declares no `recipient` serves the person at a device and
-//! runs here not at all. Its queries for an account are signed
+//! account), it runs each listed program's notifier through the app's own
+//! runtime as its manifest asks: one that declares `recipient` ONCE for all
+//! of them (`ducktape_host::runtime::notify_fanned`), reading each room once
+//! and asking in an account's name only what concerns that account; one that
+//! declares none once per account (`notify_unfanned`), as the desktop runs it
+//! for the person at the screen. Each account has its own session (`signer`
+//! the account's canonical key, `connected`, no screen), store under
+//! `--data`, centre (the fold by tag) and channel. Its queries for an account are signed
 //! with the reader key the account's phone registered (identity's
 //! `AddReaderKey`: it reads as the account and signs nothing), else with
 //! pushd's own key. A notifier never signs (`op.submit` is not a
@@ -66,7 +66,7 @@ use ducktape_host::contract::{
 use ducktape_host::runtime::notify::{
     CenterHandle, Click, Notice, NoticeKind, Permission, Settings,
 };
-use ducktape_host::runtime::{self, Answered, Fanout, Intent, Recipient};
+use ducktape_host::runtime::{self, Answered, Carried, Fanout, Intent, Recipient};
 use futures::StreamExt as _;
 
 mod attend;
@@ -356,8 +356,8 @@ fn run(
         },
         fanout.clone(),
     );
-    let mut carried: HashMap<u64, (String, String)> = HashMap::new();
-    let carry = |carried: &mut HashMap<u64, (String, String)>| {
+    let mut carried: HashMap<u64, (String, String, Carried)> = HashMap::new();
+    let carry = |carried: &mut HashMap<u64, (String, String, Carried)>| {
         let mut wanted: Vec<(u64, String, String)> = devices
             .accounts()
             .into_iter()
@@ -369,7 +369,7 @@ fn run(
                 wanted.push((account, key, String::new()));
             }
         }
-        carried.retain(|account, (signer, seed)| {
+        carried.retain(|account, (signer, seed, _)| {
             wanted.contains(&(*account, signer.clone(), seed.clone()))
         });
         pushes
@@ -417,20 +417,33 @@ fn run(
                 .join("accounts")
                 .join(account.to_string())
                 .join("store");
+            let center = CenterHandle::of(&chain);
             fanned.push((
                 account,
                 Arc::new(Recipient {
+                    session: tokio::sync::watch::channel(Some(session.clone())).0,
+                    store: store.clone(),
+                    center: center.clone(),
+                    settings: Some(settings()),
+                    banners: push.clone(),
+                    said: said.clone(),
+                    reader: reader.clone(),
+                }),
+            ));
+            let own = runtime::notify_unfanned(
+                &carrying,
+                Recipient {
                     session: tokio::sync::watch::channel(Some(session)).0,
                     store,
-                    center: CenterHandle::of(&chain),
+                    center,
                     settings: Some(settings()),
                     banners: push,
                     said,
                     reader,
-                }),
-            ));
+                },
+            );
             rt::task::handle().spawn(badges(heard, network.name.clone(), account));
-            carried.insert(account, (signer, seed));
+            carried.insert(account, (signer, seed, own));
         }
         fanout.send_modify(|recipients| {
             recipients.retain(|account, _| carried.contains_key(account));
