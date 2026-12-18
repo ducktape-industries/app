@@ -8,7 +8,9 @@
 //! that network's socket (`<data>/<network>/attend.sock`): first an
 //! [`Opened`] line, answered [`Seated`]: the process seats a desk only for
 //! an account a phone gave pushd a reader key of, as pushd reads no other
-//! account's notices, and lets it go once that key is gone; the door closes
+//! account's notices, and lets it go once that key is gone (the seat reads
+//! the key under the lock the let-go takes, so one of the two sees a key
+//! that goes meanwhile); the door closes
 //! a desk not seated, which then raises its own banners. Then each [`Up`]
 //! the desk sends, one JSON line each, and each [`Down`] back. A [`Seen`] a phone posts goes the same way, as
 //! a connection that is no desk, and so does each registration the door
@@ -97,16 +99,32 @@ impl Desks {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// A desk of `account`, whose lines go to `down`: its id.
-    pub fn seat(&self, account: u64, down: UnboundedSender<String>) -> u64 {
+    /// A desk of `account`, whose lines go to `down`, seated only if `reads` says pushd reads
+    /// the account: its id. `reads` is asked under the lock [`Desks::let_go_unread`] takes, so
+    /// a last key that goes while a desk is seated is seen by the seat or by the let-go after.
+    pub fn seat_if(
+        &self,
+        account: u64,
+        down: UnboundedSender<String>,
+        reads: impl FnOnce(u64) -> bool,
+    ) -> Option<u64> {
+        let mut desks = self.desks();
+        if !reads(account) {
+            return None;
+        }
         let id = self.next.fetch_add(1, Ordering::SeqCst);
-        self.desks().push(Desk {
+        desks.push(Desk {
             id,
             account,
             focused: false,
             down,
         });
-        id
+        Some(id)
+    }
+
+    #[cfg(test)]
+    pub fn seat(&self, account: u64, down: UnboundedSender<String>) -> u64 {
+        self.seat_if(account, down, |_| true).unwrap_or_default()
     }
 
     /// Desk `id` gone.
@@ -237,31 +255,30 @@ where
         devices.written_elsewhere();
         return;
     }
-    let desk = match (opened.desk, devices.reader(opened.account)) {
-        (false, _) => None,
-        (true, None) => {
+    let desk = if opened.desk {
+        let (down, mut queued) = tokio::sync::mpsc::unbounded_channel::<String>();
+        let _ = down.send(serde_json::to_string(&Seated::Carried).unwrap_or_default());
+        let reads = |account: u64| devices.reader(account).is_some();
+        let Some(id) = desks.seat_if(opened.account, down, reads) else {
             let unread = serde_json::to_string(&Seated::Unread).unwrap_or_default();
             let _ = write.write_all(format!("{unread}\n").as_bytes()).await;
             return;
-        }
-        (true, Some(_)) => {
-            let (down, mut queued) = tokio::sync::mpsc::unbounded_channel::<String>();
-            let _ = down.send(serde_json::to_string(&Seated::Carried).unwrap_or_default());
-            let id = desks.seat(opened.account, down);
-            tokio::spawn(async move {
-                while let Some(line) = queued.recv().await {
-                    if write
-                        .write_all(format!("{line}\n").as_bytes())
-                        .await
-                        .is_err()
-                    {
-                        return;
-                    }
+        };
+        tokio::spawn(async move {
+            while let Some(line) = queued.recv().await {
+                if write
+                    .write_all(format!("{line}\n").as_bytes())
+                    .await
+                    .is_err()
+                {
+                    return;
                 }
-                let _ = write.shutdown().await;
-            });
-            Some(id)
-        }
+            }
+            let _ = write.shutdown().await;
+        });
+        Some(id)
+    } else {
+        None
     };
     while let Ok(Some(line)) = lines.next_line().await {
         match (serde_json::from_str::<Up>(&line), desk) {
@@ -685,5 +702,62 @@ mod tests {
             assert!(desks.accounts().is_empty());
             assert_eq!(answered(&mut carried).await, None, "a desk let go was held");
         });
+    }
+
+    /// A desk seated as its account's last key goes, the key gone after the seat read it: the
+    /// seat reads under the lock the let-go takes, so the let-go that follows the key's going
+    /// comes after the seat, lets the desk go, and its line ends.
+    #[test]
+    fn a_desk_seated_as_its_last_key_goes_is_let_go_by_the_cleanup_after() {
+        let desks = Desks::default();
+        let devices = reading(2);
+        let (down, mut line) = tokio::sync::mpsc::unbounded_channel();
+        let seated = desks.seat_if(2, down, |account| {
+            let read = devices.reader(account).is_some();
+            assert!(
+                desks.desks.try_lock().is_err(),
+                "the seat read its key outside the let-go's lock"
+            );
+            assert!(devices.drop_token("fcm", "t2").unwrap());
+            read
+        });
+        assert!(seated.is_some());
+        desks.let_go_unread(&devices);
+        assert!(desks.accounts().is_empty());
+        let ended = line.try_recv();
+        assert!(
+            matches!(
+                ended,
+                Err(tokio::sync::mpsc::error::TryRecvError::Disconnected)
+            ),
+            "a desk let go was held: {ended:?}"
+        );
+    }
+
+    /// While one reader key of the account stands, its desk stays seated and takes notices.
+    #[test]
+    fn a_desk_stays_while_one_key_of_its_account_remains() {
+        let desks = Desks::default();
+        let devices = reading(2);
+        let another = crate::registry::Row {
+            account: 2,
+            key: "dd".repeat(32),
+            kind: "apns".into(),
+            token: "aa11".into(),
+            env: "production".into(),
+            at: 1,
+            reader: "22".repeat(32),
+        };
+        devices.put(another).unwrap();
+        let (down, mut line) = tokio::sync::mpsc::unbounded_channel();
+        let reads = |account: u64| devices.reader(account).is_some();
+        assert!(desks.seat_if(2, down, reads).is_some());
+        assert!(devices.drop_token("fcm", "t2").unwrap());
+        desks.let_go_unread(&devices);
+        assert!(desks.to_every(2, &notice("chat/#a")));
+        assert_eq!(
+            heard(&mut line),
+            vec![Down::Notice(Carried::of(&notice("chat/#a")))]
+        );
     }
 }
