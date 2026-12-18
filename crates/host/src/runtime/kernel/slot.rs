@@ -125,17 +125,17 @@ pub fn hear_opened(chain: &str) -> Heard {
     heard
 }
 
-pub fn findable(chain: &str) -> Vec<(&'static str, methods::Findable)> {
+pub fn findable(chain: &str) -> Vec<methods::Findable> {
     let slot = slot();
-    let mut rows: Vec<(&'static str, methods::Findable)> = Vec::new();
+    let mut rows: Vec<methods::Findable> = Vec::new();
     let here = slot
         .findable
         .iter()
         .filter(|(seat, _)| slot.seats.get(seat).is_some_and(|(on, _)| on == chain));
-    for ((program, _), offered) in here {
+    for (_, offered) in here {
         for row in offered {
-            if !rows.iter().any(|(_, kept)| kept.link == row.link) {
-                rows.push((*program, row.clone()));
+            if !rows.iter().any(|kept| kept.link == row.link) {
+                rows.push(row.clone());
             }
         }
     }
@@ -399,9 +399,8 @@ mod tests {
         view.instance = 52;
         set_findable(&mut view, 2, &offered(&["duck://a", "duck://b"]));
         let found = findable("find-net");
-        let links: Vec<&str> = found.iter().map(|(_, row)| row.link.as_str()).collect();
+        let links: Vec<&str> = found.iter().map(|row| row.link.as_str()).collect();
         assert_eq!(links, ["duck://a", "duck://b"]);
-        assert!(found.iter().all(|(program, _)| *program == view.program));
         assert!(findable("elsewhere").is_empty());
         unseat(view.program, 51);
         unseat(view.program, 52);

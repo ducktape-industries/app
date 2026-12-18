@@ -208,6 +208,15 @@ pub(crate) fn row_networks(networks: &[SpotNetwork<'_>]) -> Vec<RowNetwork> {
         .collect()
 }
 
+fn owner_of(rail: &[RailRow], link: &str) -> String {
+    let Ok(link) = ducklink::Link::parse(link) else {
+        return String::new();
+    };
+    (rail.iter())
+        .find(|listed| listed.program == link.program)
+        .map_or(link.program, |listed| listed.label.clone())
+}
+
 pub(crate) fn listed(
     networks: &[SpotNetwork<'_>],
     headless: bool,
@@ -244,18 +253,10 @@ pub(crate) fn listed(
             network: Some(named.clone()),
         }));
         let items = crate::runtime::slot::findable(&reached.chain);
-        rows.extend(items.into_iter().map(|(program, item)| {
-            let offered_by = (reached.rail.iter())
-                .find(|listed| listed.program == program)
-                .map_or_else(|| program.to_owned(), |listed| listed.label.clone());
+        rows.extend(items.into_iter().map(|item| {
+            let owner = owner_of(reached.rail, &item.link);
             let spot = Spot::Link(item.link);
-            row(
-                &offered_by,
-                item.title,
-                String::new(),
-                spot,
-                Some(named.clone()),
-            )
+            row(&owner, item.title, String::new(), spot, Some(named.clone()))
         }));
     }
     for network in networks {
@@ -880,6 +881,19 @@ mod tests {
             Spot::Network(NetworkAction::Switch("https://duckpond.example".into()))
         );
         assert!(rows.iter().any(|row| row.spot == Spot::Notifications));
+    }
+
+    #[test]
+    fn an_offered_item_is_named_by_the_program_its_link_names_not_the_view_that_offered_it() {
+        let rail = [rail_row("ducktape-industries/task", "Tasks", Ships::View)];
+        let chain = ducklink::ChainId::of("search", &[0; 32])
+            .unwrap()
+            .to_string();
+        let task = ducklink::mint(&chain, "ducktape-industries/task", &["1594"]).unwrap();
+        let page = ducklink::mint(&chain, "ducktape-industries/pages", &["1797461594"]).unwrap();
+        assert_eq!(owner_of(&rail, &task), "Tasks");
+        assert_eq!(owner_of(&rail, &page), "ducktape-industries/pages");
+        assert_eq!(owner_of(&rail, "not a link"), "");
     }
 
     #[test]
