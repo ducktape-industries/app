@@ -4,15 +4,15 @@
 //! every window, and handed the session as
 //! its props (`Session`, `Account` and the appearance, observed here; a
 //! seat turns only when the bytes moved). It routes what a seat asks for:
-//! a badge to `Rail`, a notice to `Notifications`; what concerns the
-//! shell's windows (a title, a view seated, a link, a float) is a
-//! `SeatsEvent`.
+//! a badge to `Rail`, a notice to `Notifications`, a slot view's trails to
+//! `Trails`; what concerns the shell's windows (a title, a view seated, a
+//! link, a float) is a `SeatsEvent`.
 //! Which panes exist, and in which window, is the shell's
 //! (the desktop's `shell::entities::DeskSeats` follows its desks). Each
 //! program's notifier on its network (`runtime::notifier`) is handed the
 //! same session and has what it asks routed as a pane's.
 use super::rail::Opening;
-use super::{Account, Notifications, Rail, Session};
+use super::{Account, Notifications, Rail, Session, Trails};
 use crate::runtime::{Intent, Network, Opener, Placed, Seat, Turn};
 use futures::StreamExt as _;
 use gpui_kit::{
@@ -79,6 +79,7 @@ pub struct Seats {
     account: Entity<Account>,
     rail: Entity<Rail>,
     notifications: Entity<Notifications>,
+    trails: Entity<Trails>,
     network: Arc<Network>,
     props: Vec<u8>,
     key: Vec<u8>,
@@ -92,8 +93,7 @@ impl Seats {
     pub fn new(
         session: &Entity<Session>,
         account: &Entity<Account>,
-        rail: &Entity<Rail>,
-        notifications: &Entity<Notifications>,
+        (rail, notifications, trails): (&Entity<Rail>, &Entity<Notifications>, &Entity<Trails>),
         network: Arc<Network>,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -119,6 +119,7 @@ impl Seats {
             account: account.clone(),
             rail: rail.clone(),
             notifications: notifications.clone(),
+            trails: trails.clone(),
             network,
         };
         this.key = this.encode_key(cx);
@@ -245,6 +246,8 @@ impl Seats {
         }
         for (program, instance, intents) in hidden {
             self.turned(program, instance, intents, cx);
+            self.trails
+                .update(cx, |trails, cx| trails.forget(instance, cx));
         }
     }
 
@@ -331,6 +334,9 @@ impl Seats {
             Intent::Showing(route) => cx.emit(SeatsEvent::Showing(instance, route)),
             Intent::Item(ask, item) => cx.emit(SeatsEvent::Item(instance, ask, item)),
             Intent::CloseItem(item) => cx.emit(SeatsEvent::CloseItem(instance, item)),
+            Intent::Trails(rows) => self
+                .trails
+                .update(cx, |trails, cx| trails.set(instance, rows, cx)),
             Intent::Create(ask, made_by) => {
                 let listed = (self.rail.read(cx).rows().iter())
                     .find(|row| row.program == made_by)

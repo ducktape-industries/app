@@ -1031,7 +1031,8 @@ mod zip_tests {
         );
     }
 
-    const SITE: &str = "duck://duckpond-725bcad1/files/shared/site.zip";
+    const FILES: &str = "duck://duckpond-725bcad1/@ducktape-industries/files";
+    const SITE: &str = "duck://duckpond-725bcad1/@ducktape-industries/files/shared/site.zip";
 
     fn site() -> Vec<u8> {
         let mut zip = zip::ZipWriter::new(std::io::Cursor::new(Vec::new()));
@@ -1064,7 +1065,7 @@ mod zip_tests {
             })
         };
         let file = |path: &str| Some(Source::File(path.into()));
-        let on = |path: &str| format!("duck://duckpond-725bcad1/files/{path}");
+        let on = |path: &str| format!("{FILES}/{path}");
         for (address, read) in [
             (
                 format!("{SITE}/index.html"),

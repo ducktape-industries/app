@@ -137,6 +137,7 @@ flowchart LR
     Seats --> Account
     Seats --> Rail
     Seats --> Notifications
+    Seats --> Trails
   end
   Account --> Prefs
   Account --> Known

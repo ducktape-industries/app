@@ -585,6 +585,7 @@ pub fn needed(
             | identity::Op::PublishDeviceKeyPackages { .. }
             | identity::Op::SetAccountMlsKey { .. }
             | identity::Op::ShareSecret { .. }
+            | identity::Op::NodeAccount { .. }
             | identity::Op::SetScript {
                 script: Some(_), ..
             } => None,

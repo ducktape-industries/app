@@ -4,7 +4,7 @@
 use super::{Desk, Notifications, Prefs, Rail, Slice};
 use crate::shell::{WindowKind, pane_hold, panes};
 use crate::ui::layout::Frame;
-use ducktape_host::session::{Derived, Reads};
+use ducktape_host::session::{Derived, Reads, Trails};
 use gpui_kit::{App, AppContext as _, Context, Entity, Subscription};
 use std::collections::BTreeMap;
 
@@ -37,6 +37,7 @@ pub(crate) struct StripDrawn {
     pub(crate) on_desk: bool,
     pub(crate) filled: bool,
     pub(crate) title: Option<String>,
+    pub(crate) within: Vec<String>,
     pub(crate) program: &'static str,
     pub(crate) label: String,
     pub(crate) is_view: bool,
@@ -54,6 +55,7 @@ pub(crate) struct PaneSources {
     pub(crate) desk: Entity<Desk>,
     pub(crate) rail: Entity<Rail>,
     pub(crate) notifications: Entity<Notifications>,
+    pub(crate) trails: Entity<Trails>,
     pub(crate) prefs: Entity<Slice<Prefs>>,
 }
 
@@ -153,6 +155,9 @@ impl PaneSources {
             on_desk,
             filled: on_desk && layout.fills(index),
             title: pane.title.clone(),
+            within: (reads.read(&self.trails))
+                .within(pane.program, pane.item.as_deref().unwrap_or_default())
+                .to_vec(),
             program: pane.program,
             label: panes::label(reads.read(&self.rail).rows(), pane.program),
             is_view: pane.is_view(),

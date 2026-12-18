@@ -625,7 +625,7 @@ mod tests {
         );
     }
 
-    const PLAN: &str = "duck://duckpond-725bcad1/files/shared/plan.html";
+    const PLAN: &str = "duck://duckpond-725bcad1/@ducktape-industries/files/shared/plan.html";
     const NOTES: &str = "duck://duckpond-725bcad1/files/shared/notes.html";
 
     #[test]
@@ -723,7 +723,7 @@ mod tests {
             on_socket: None,
             on_open: None,
         };
-        let other = "duck://duckpond-725bcad1/files/shared/other.html";
+        let other = "duck://duckpond-725bcad1/@ducktape-industries/files/shared/other.html";
         assert_eq!(key(&path, &artifact(PLAN)), key(&path, &artifact(PLAN)));
         assert_ne!(key(&path, &artifact(PLAN)), key(&path, &artifact(other)));
         assert_eq!(
@@ -744,7 +744,7 @@ mod tests {
         )));
         for address in [
             "duck://duckpond-725bcad1/chat/general",
-            "duck://duckpond-725bcad1/files",
+            "duck://duckpond-725bcad1/@ducktape-industries/files",
             "duck://duckpond-725bcad1/blobs/ab",
             "duck://chat",
             "https://example.com/plan.html",

@@ -277,7 +277,10 @@ mod tests {
             panic!("link previews");
         };
         assert_eq!(asked.page.limit, Some(2));
-        assert_eq!(asked.paths[0], ["chat", "room", "design", "7"]);
+        assert_eq!(
+            asked.paths[0],
+            ["@ducktape-industries", "chat", "room", "design", "7"]
+        );
         assert_eq!(
             asked.paths[1],
             ["@ducktape-industries", "task", "task", "1408", "3"]
@@ -289,14 +292,14 @@ mod tests {
         let room = chat::room("design").key();
         assert_eq!(
             message_link(CHAIN, &room, 7),
-            ducklink::mint(CHAIN, "chat", &["design", "7"])
+            ducklink::mint(CHAIN, chat::PROGRAM, &["design", "7"])
         );
         let task = "ducktape-industries/task task 1408";
         let at = chat::conversation_path(&chat::address_of_root_key(task), 3);
         let tail: Vec<&str> = at.iter().map(String::as_str).collect();
         assert_eq!(
             message_link(CHAIN, task, 3),
-            ducklink::mint(CHAIN, "chat", &tail)
+            ducklink::mint(CHAIN, chat::PROGRAM, &tail)
         );
         assert_eq!(message_link("", &room, 7), None);
     }

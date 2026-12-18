@@ -1,6 +1,6 @@
 //! `slot.*`: what the view seated in a console's sidebar slot hears and hands back: its network's
-//! windows and their panes, the rail, the notification centre's unread items, and the rows Search
-//! offers under Items. The shell seats it and publishes windows, rail and unread items.
+//! windows and their panes, the rail, the notification centre's unread items, the rows Search offers
+//! under Items and what each pane's item sits within. The shell seats it and publishes the first three.
 use super::*;
 use std::collections::BTreeMap;
 
@@ -149,6 +149,16 @@ pub(super) fn set_findable(view: &mut View, id: u64, payload: &[u8]) {
                 .findable
                 .insert((view.program, view.instance), offered.rows);
             view.reply(id, Ok(methods::SetSlotFindable::encode_reply(&())));
+        }
+        Err(error) => view.refuse(id, refusal::MALFORMED_REQUEST, error),
+    }
+}
+
+pub(super) fn set_trails(view: &mut View, id: u64, payload: &[u8]) {
+    match methods::SetSlotTrails::decode_request(payload) {
+        Ok(handed) => {
+            view.intents.push(Intent::Trails(handed.rows));
+            view.reply(id, Ok(methods::SetSlotTrails::encode_reply(&())));
         }
         Err(error) => view.refuse(id, refusal::MALFORMED_REQUEST, error),
     }
@@ -348,6 +358,23 @@ mod tests {
         assert_eq!(from.try_recv().ok(), Some(tagged));
         assert_eq!(from.try_recv().ok(), Some(untagged));
         assert!(from.try_recv().is_err());
+    }
+
+    #[test]
+    fn handed_trails_go_to_the_shell_as_the_slot_views_intent() {
+        let mut view = crate::runtime::kernel::tests::view();
+        let rows = vec![methods::Trail {
+            program: "chat".into(),
+            item: "general".into(),
+            within: vec!["Specs".into(), "Rooms".into()],
+        }];
+        let handed = methods::SlotTrails { rows: rows.clone() };
+        set_trails(
+            &mut view,
+            1,
+            &methods::SetSlotTrails::encode_request(&handed),
+        );
+        assert_eq!(view.intents, [Intent::Trails(rows)]);
     }
 
     #[test]

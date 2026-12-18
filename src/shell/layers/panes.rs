@@ -47,11 +47,19 @@ pub(in crate::shell) fn view_body(
 
 pub(in crate::shell) fn strip_name(
     label: &str,
+    within: &[String],
     title: Option<&str>,
     filled: bool,
     ink: &super::super::ink::Ink,
 ) -> AnyElement {
     use super::super::ink::sans;
+    let place = (!within.is_empty()).then(|| {
+        sans(400, 12.5)
+            .text_color(ink.faint)
+            .min_w_0()
+            .truncate()
+            .child(format!("{} /", within.join(" / ")))
+    });
     let name = |first: Div, title: &str, second: Div| {
         div()
             .flex()
@@ -59,6 +67,7 @@ pub(in crate::shell) fn strip_name(
             .gap(px(8.))
             .min_w_0()
             .child(first.flex_shrink_0().child(label.to_owned()))
+            .children(place)
             .child(second.min_w_0().truncate().child(title.to_owned()))
             .into_any_element()
     };
@@ -908,6 +917,7 @@ impl Strip {
             .when(on_desk || handle, |title| {
                 title.child(strip_name(
                     &shown.label,
+                    &shown.within,
                     shown.title.as_deref(),
                     filled,
                     ink,

@@ -25,6 +25,7 @@ mod seats;
 mod slice;
 mod teardown;
 mod toast;
+mod trails;
 mod wakes;
 
 pub use account::{Account, AccountEvent, AccountState, AskableAgents, Secret, Standing, Visit};
@@ -58,6 +59,7 @@ pub use teardown::{
     After, Phase, Row as TeardownRow, Step as TeardownStep, Teardown, TeardownState,
 };
 pub use toast::Toast;
+pub use trails::Trails;
 pub use wakes::Wakes;
 #[cfg(test)]
 mod node_tests;
@@ -115,7 +117,7 @@ impl Common {
 
 /// One network's entities: its runtime `Network`, bound to one chain, the
 /// node it is connected to (`Session`), its chain, account, screen, rail,
-/// notifications and seats.
+/// notifications, seats and what its panes' items sit within (`Trails`).
 #[derive(Clone)]
 pub struct Net {
     pub network: Arc<Network>,
@@ -126,6 +128,7 @@ pub struct Net {
     pub rail: Entity<Rail>,
     pub notifications: Entity<Notifications>,
     pub seats: Entity<Seats>,
+    pub trails: Entity<Trails>,
     pub founding: Entity<Founding>,
     pub teardown: Entity<Teardown>,
     pub halo: Entity<Halo>,
@@ -182,9 +185,11 @@ impl Net {
         common
             .toast
             .update(cx, |toast, cx| toast.follow(&session, &account, cx));
+        let trails = cx.new(|_| Trails::default());
         let seats = {
             let network = network.clone();
-            cx.new(|cx| Seats::new(&session, &account, &rail, &notifications, network, cx))
+            let feeds = (&rail, &notifications, &trails);
+            cx.new(|cx| Seats::new(&session, &account, feeds, network, cx))
         };
         Self {
             network,
@@ -195,6 +200,7 @@ impl Net {
             rail,
             notifications,
             seats,
+            trails,
             founding,
             teardown,
             halo,

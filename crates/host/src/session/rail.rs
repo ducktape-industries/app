@@ -539,9 +539,9 @@ mod tests {
         assert!(!waits(&to(here, "chat"), here, rows_only));
         let renamed = Named {
             conversations: conversations::PROGRAM.to_owned(),
-            files: "ducktape-industries/files".to_owned(),
+            files: "renamed-files".to_owned(),
         };
-        let renamed_files = to(here, "ducktape-industries/files");
+        let renamed_files = to(here, "renamed-files");
         assert!(waits_for_views(&renamed_files, here, rows_only, &renamed));
         assert!(!waits(&renamed_files, here, rows_only));
         let elsewhere = to("elsewhere#0a1b2c3d", conversations::PROGRAM);
@@ -606,12 +606,12 @@ mod tests {
     #[test]
     fn a_files_link_opens_in_the_view_that_opens_its_extension() {
         let here = "testkit#0a1b2c3d";
-        let lists = |program: &str| program == "files";
+        let lists = |program: &str| program == files::PROGRAM;
         let opener = |path: &str| path.ends_with(".grida").then_some("canvas");
         let opening =
             |parsed, lists, opener, here| super::opening(parsed, lists, opener, here, &named());
         let files = |chain: &str, tail: &[&str]| {
-            let minted = ducklink::mint(chain, "files", tail).unwrap();
+            let minted = ducklink::mint(chain, files::PROGRAM, tail).unwrap();
             Link::Chain(ducklink::Link::parse(&minted).unwrap())
         };
         assert_eq!(
@@ -630,7 +630,7 @@ mod tests {
         assert_eq!(
             opening(files(here, &["shared", "notes.md"]), lists, opener, here),
             Opening::Seat {
-                program: "files",
+                program: files::PROGRAM,
                 route: Some("shared/notes.md".into()),
                 notice: None
             }
@@ -643,7 +643,7 @@ mod tests {
                 here
             ),
             Opening::Elsewhere {
-                program: "files",
+                program: files::PROGRAM,
                 chain: "elsewhere#0a1b2c3d".parse().unwrap()
             }
         );
@@ -657,7 +657,7 @@ mod tests {
         const RENAMED: &str = "ducktape-industries/files";
         let here = "renamed-files-test#0a1b2c3d";
         let roster = Roster::listing(&[CANVAS, RENAMED]);
-        roster.renamed(vec![(files::PROGRAM.to_owned(), RENAMED.to_owned())]);
+        roster.renamed(vec![("files".to_owned(), RENAMED.to_owned())]);
         let network = crate::runtime::Network::new();
         network.bind_for_test(here);
         let (_send, changes) = futures::channel::mpsc::unbounded();
@@ -670,7 +670,7 @@ mod tests {
             route: Some("/shared/design/box.grida/desktop-light".into()),
             notice: None,
         };
-        for program in [files::PROGRAM, RENAMED] {
+        for program in ["files", RENAMED] {
             let link = ducklink::mint(here, program, &tail).unwrap();
             let (opened, framed) = rail.read_with(cx, |rail, app| {
                 (rail.opening(&link, here, app), rail.framing(&link, here))

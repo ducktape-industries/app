@@ -500,6 +500,7 @@ fn passes_up_from_a_frame(intent: &Intent) -> bool {
         | Intent::Showing(_)
         | Intent::Item(..)
         | Intent::CloseItem(_)
+        | Intent::Trails(_)
         | Intent::FrameAsk(..)
         | Intent::FrameAnswer(..)
         | Intent::LinkShows(..)

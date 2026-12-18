@@ -1010,6 +1010,7 @@ impl Windows {
                 desk: desk.clone(),
                 rail: net.rail.clone(),
                 notifications: net.notifications.clone(),
+                trails: net.trails.clone(),
                 prefs: self.common.prefs.clone(),
             };
             cx.new(|cx| super::Panes::new(sources, cx))

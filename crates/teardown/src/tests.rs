@@ -208,7 +208,7 @@ fn a_link_closes_only_once_the_other_network_took_the_request() {
     let owed = json!({"deliveries": [["teardown-5-4", "owed"]]});
     let delivered = json!({"deliveries": [["teardown-5-4", "delivered"]]});
     let host = Fake::answering(&[
-        ("chat deliveries", owed),
+        ("ducktape-industries/chat deliveries", owed),
         ("crosspond link", open_link()),
         ("crosspond holder", json!({"holder": {"account": ME}})),
     ]);
@@ -218,7 +218,7 @@ fn a_link_closes_only_once_the_other_network_took_the_request() {
     assert_eq!(waiting, Ok(None));
     assert!(host.sent().is_empty());
     let host = Fake::answering(&[
-        ("chat deliveries", delivered),
+        ("ducktape-industries/chat deliveries", delivered),
         ("crosspond link", open_link()),
         ("crosspond holder", json!({"holder": {"account": ME}})),
     ])
@@ -235,7 +235,7 @@ fn a_link_closes_only_once_the_other_network_took_the_request() {
 #[test]
 fn a_refused_request_reads_as_the_other_networks_reason() {
     let refused = json!({"deliveries": [["teardown-5-4", {"refused": {"reason": "not_found", "sentence": "no such room"}}]]});
-    let host = Fake::answering(&[("chat deliveries", refused)]);
+    let host = Fake::answering(&[("ducktape-industries/chat deliveries", refused)]);
     let client = unreached();
     let said = block_on(delivery(&node(&client, &host), 4, "teardown-5-4"));
     assert_eq!(said, Ok(Delivery::Refused("no such room".to_owned())));
