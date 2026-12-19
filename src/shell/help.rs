@@ -57,12 +57,16 @@ pub(super) fn help_view(
              window on this desk."
         }
     };
+    let what_ducktape_is = "Ducktape is a shared workspace where people and agents work \
+         together on one network. Everyone there works under the same rules, the programs \
+         the network runs, and what is said, written and decided stays on the network your \
+         team runs.";
     let (heading, lead_text) = match welcome {
         true => (
             "Welcome to Ducktape",
-            format!("Your account is ready. {lists}"),
+            format!("Your account is ready. {what_ducktape_is} {lists}"),
         ),
-        false => ("Ducktape help", lists.to_owned()),
+        false => ("Ducktape help", format!("{what_ducktape_is} {lists}")),
     };
     let (chrome, chrome_title) = match side {
         false => ("the bar", "THE BAR"),
