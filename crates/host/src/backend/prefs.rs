@@ -88,6 +88,23 @@ pub fn save_appearance(mode: Appearance) -> bool {
     })
 }
 
+pub fn load_language() -> Option<String> {
+    read_prefs().unwrap_or_default()["language"]
+        .as_str()
+        .map(str::to_owned)
+}
+
+pub fn save_language(language: Option<&str>) -> bool {
+    edit_prefs(|prefs| match language {
+        Some(tag) => prefs["language"] = serde_json::json!(tag),
+        None => {
+            if let Some(prefs) = prefs.as_object_mut() {
+                prefs.remove("language");
+            }
+        }
+    })
+}
+
 pub fn load_look() -> design::Look {
     let prefs = read_prefs().unwrap_or_default();
     let pairs = prefs["look"]

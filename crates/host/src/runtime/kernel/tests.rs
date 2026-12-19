@@ -1542,6 +1542,23 @@ fn the_hosts_facts_cross_once_and_again_when_they_move() {
     );
 }
 
+#[test]
+fn the_readers_languages_cross_once_and_again_when_they_move() {
+    let mut view = view();
+    view.pending.clear();
+    let tags = vec!["ko-KR".to_owned(), "en".to_owned()];
+    view.sync_locale(tags.clone());
+    view.sync_locale(tags.clone());
+    assert_eq!(view.pending, [wire::Event::Locale { tags }]);
+    view.sync_locale(vec!["en".to_owned()]);
+    assert_eq!(
+        view.pending,
+        [wire::Event::Locale {
+            tags: vec!["en".to_owned()]
+        }]
+    );
+}
+
 /// `host.id` replies a borsh `String` like every other method
 /// (`HostId::decode_reply` is `methods::decode::<String>`): raw UTF-8 with
 /// no length prefix builds fine here and fails only in the view's decode.

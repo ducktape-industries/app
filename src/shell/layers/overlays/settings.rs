@@ -601,14 +601,36 @@ impl OverlayLayer {
             )
         };
         let tune = self.look_rows(look, ink, cx);
+        let says = |english: &'static str, korean: &'static str| {
+            ducktape_host::locale::says(cx, english, korean)
+        };
+        let chosen_language = states.prefs.language.clone();
+        let language = self.segmented(
+            "language",
+            says("Language", "언어"),
+            [
+                (says("System", "시스템"), None),
+                ("한국어", Some("ko")),
+                ("English", Some("en")),
+            ]
+            .map(|(label, tag)| {
+                (
+                    label.into(),
+                    chosen_language.as_deref() == tag,
+                    self.on_prefs(move |prefs, cx| prefs.set_language(tag.map(str::to_owned), cx)),
+                )
+            }),
+            ink,
+            cx,
+        );
         let headless = layout == Layout::Headless;
         let theme = self.segmented(
             "theme",
-            "Theme",
+            says("Theme", "테마"),
             [
-                ("Light", Appearance::Light),
-                ("Dark", Appearance::Dark),
-                ("System", Appearance::System),
+                (says("Light", "밝게"), Appearance::Light),
+                (says("Dark", "어둡게"), Appearance::Dark),
+                (says("System", "시스템"), Appearance::System),
             ]
             .map(|(label, mode)| {
                 (
@@ -622,11 +644,11 @@ impl OverlayLayer {
         );
         let layout = self.segmented(
             "layout",
-            "Layout",
+            says("Layout", "배치"),
             [
-                ("Menu bar", Layout::MenuBar),
-                ("Sidebar", Layout::Sidebar),
-                ("Separate windows", Layout::Headless),
+                (says("Menu bar", "메뉴 막대"), Layout::MenuBar),
+                (says("Sidebar", "사이드바"), Layout::Sidebar),
+                (says("Separate windows", "따로 뜨는 창"), Layout::Headless),
             ]
             .map(|(label, pick)| {
                 (
@@ -640,7 +662,7 @@ impl OverlayLayer {
         );
         let text_size = self.segmented(
             "text-size",
-            "Text size",
+            says("Text size", "글자 크기"),
             ducktape_host::session::DYNAMIC_TYPE_BODY.map(|points| {
                 let size = ducktape_host::session::TextSize::of_points(Some(points));
                 (
@@ -654,28 +676,42 @@ impl OverlayLayer {
         );
         let motion = self.switch(
             "motion",
-            "Animations",
+            says("Animations", "애니메이션"),
             motion,
             self.on_prefs(move |prefs, cx| prefs.set_motion(!motion, cx)),
             ink,
         );
         let layout_hint = match headless {
-            true => {
-                "No main window: each program opens in its own window, and the launcher finds any of them."
-            }
-            false => {
-                "Where your programs are listed: in a bar across the top, or in a list down the side."
-            }
+            true => says(
+                "No main window: each program opens in its own window, and the launcher finds any of them.",
+                "기본 창 없이 프로그램마다 자기 창에서 열리고, 런처로 어느 창이든 찾습니다.",
+            ),
+            false => says(
+                "Where your programs are listed: in a bar across the top, or in a list down the side.",
+                "프로그램 목록을 어디에 둘지 정합니다. 위쪽 막대나 옆쪽 목록입니다.",
+            ),
         };
         let mut page = vec![
-            heading("Appearance", ink),
+            heading(says("Appearance", "모양"), ink),
             setting(
-                "Theme",
-                "Light or dark. System follows your computer's setting.",
+                says("Theme", "테마"),
+                says(
+                    "Light or dark. System follows your computer's setting.",
+                    "밝게 또는 어둡게. 시스템은 컴퓨터 설정을 따릅니다.",
+                ),
                 theme,
                 ink,
             ),
         ];
+        page.push(setting(
+            says("Language", "언어"),
+            says(
+                "The language Ducktape and its programs speak to you in. System follows your computer's.",
+                "Ducktape와 프로그램이 쓰는 언어입니다. 시스템은 컴퓨터 언어를 따릅니다.",
+            ),
+            language,
+            ink,
+        ));
         page.push(setting_below(
             "Text size",
             "The size of text in every window, in points. View › Larger Text and Smaller Text change only the window in front; Default Text Size sets it back to this.",
@@ -683,7 +719,7 @@ impl OverlayLayer {
             ink,
         ));
         page.extend(tune);
-        page.push(setting("Layout", layout_hint, layout, ink));
+        page.push(setting(says("Layout", "배치"), layout_hint, layout, ink));
         if headless {
             page.push(setting(
                 "Launcher shortcut",

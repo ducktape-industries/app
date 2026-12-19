@@ -1236,6 +1236,7 @@ impl Seat {
         );
         let touch = crate::contract::os().facts().touch_first;
         view.sync_pointer(touch);
+        view.sync_locale(crate::locale::languages(cx));
         let width = if touch {
             width
         } else {

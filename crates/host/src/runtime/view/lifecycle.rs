@@ -5,6 +5,7 @@ pub struct Ambient {
     pub theme: Option<(bool, design::Look)>,
     pub touch: Option<bool>,
     pub viewport: Option<(f32, f32, f32)>,
+    pub locale: Option<Vec<String>>,
 }
 
 impl View {
@@ -472,6 +473,7 @@ impl View {
                 .viewport_sent
                 .zip(self.rem_sent)
                 .map(|((width, height), rem)| (width, height, rem)),
+            locale: self.locale_sent.clone(),
         }
     }
 
@@ -487,6 +489,9 @@ impl View {
         }
         if let Some((width, height, rem)) = ambient.viewport {
             self.sync_viewport(width, height, rem);
+        }
+        if let Some(tags) = ambient.locale {
+            self.sync_locale(tags);
         }
         self.sync_offset(kernel::offset_minutes());
         self.sync_keys();
@@ -660,6 +665,7 @@ impl View {
             rem_sent: _,
             offset_sent: _,
             keys_sent: _,
+            locale_sent: _,
             #[cfg(any(test, feature = "test-support"))]
                 ticked_with: _,
             widget_commands: _,
@@ -1066,6 +1072,7 @@ impl View {
             rem_sent: None,
             offset_sent: None,
             keys_sent: None,
+            locale_sent: None,
             #[cfg(any(test, feature = "test-support"))]
             ticked_with: Vec::new(),
             widget_commands: Vec::new(),

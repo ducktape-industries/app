@@ -61,7 +61,7 @@ fn module_asking(
     let manifest = |name: &str, capabilities: &str| {
         format!(
             "ducktape.view.manifest\\n{name}\\n\\n{capabilities}\\n1\\n{}\\nchat,\\n\\nnone",
-            wire::WIRE_ID
+            wire::WIRE_LEVEL
         )
     };
     let tick = format!(

@@ -95,6 +95,8 @@ impl Common {
         cx.set_global(text_size);
         let look = prefs.read(cx).get().look;
         crate::theme::choose(look, cx);
+        let language = prefs.read(cx).get().language.clone();
+        crate::locale::choose(language.as_deref(), cx);
         let toast = cx.new(|_| Toast::new());
         let known = cx.new(|_| Known::load());
         let wakes = cx.new(|cx| Wakes::new(changes, cx));

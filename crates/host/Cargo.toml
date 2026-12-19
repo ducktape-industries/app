@@ -146,6 +146,8 @@ tokio = { version = "1", features = ["io-util", "macros", "rt", "sync", "time"] 
 live-wire.workspace = true
 # the node address's host, which the QUIC dial resolves: reqwest's own parser, already in the graph
 url = "2"
+# the OS's preferred languages, most wanted first (`locale.rs`): cosmic-text's own, already in the graph
+sys-locale = "0.3"
 # `link.read`'s http(s) links, fetched from this machine (`runtime/kernel/node/link.rs`): the node client's own, already in the graph
 reqwest = { workspace = true, features = ["stream"] }
 tracing.workspace = true

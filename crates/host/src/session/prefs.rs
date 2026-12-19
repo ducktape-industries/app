@@ -35,6 +35,7 @@ pub struct Prefs {
     pub halos_off: Vec<String>,
     /// The app asked once whether to open at login, answered either way.
     pub login_asked: bool,
+    pub language: Option<String>,
 }
 
 const MIB: u64 = 1 << 20;
@@ -134,6 +135,7 @@ impl Prefs {
             spotlight_recent: backend::load_spotlight_recent(),
             halos_off: backend::load_halos_off(),
             login_asked: backend::load_login_asked(),
+            language: backend::load_language(),
         }
     }
 
@@ -172,6 +174,13 @@ impl Slice<Prefs> {
         backend::save_look(look);
         crate::theme::choose(look, cx);
         self.edit(|prefs| prefs.look = look, cx);
+    }
+
+    pub fn set_language(&mut self, language: Option<String>, cx: &mut Context<Self>) {
+        let _timed = timed();
+        backend::save_language(language.as_deref());
+        crate::locale::choose(language.as_deref(), cx);
+        self.edit(|prefs| prefs.language = language, cx);
     }
 
     pub fn set_motion(&mut self, on: bool, cx: &mut Context<Self>) {

@@ -99,6 +99,16 @@ impl View {
         }
     }
 
+    pub fn sync_locale(&mut self, tags: Vec<String>) {
+        if self.locale_sent.as_ref() != Some(&tags) {
+            self.pending
+                .retain(|event| !matches!(event, wire::Event::Locale { .. }));
+            self.pending
+                .push(wire::Event::Locale { tags: tags.clone() });
+            self.locale_sent = Some(tags);
+        }
+    }
+
     pub fn sync_keys(&mut self) {
         let command = crate::contract::os().facts().mac_modifiers;
         if self.keys_sent != Some(command) {

@@ -1381,7 +1381,7 @@ fn unserved() -> abi::BlobId {
 fn view_declaring(name: &str, icon: &str, tint: Tint, init: &str) -> Vec<u8> {
     let manifest = format!(
         "ducktape.view.manifest\\n{name}\\n\\n\\n320\\n{}\\n\\n{icon}\\n{}",
-        wire::WIRE_ID,
+        wire::WIRE_LEVEL,
         tint.as_str()
     );
     wat::parse_str(format!(
