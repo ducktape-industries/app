@@ -14,7 +14,6 @@ image = "rust-1.96.1"
 steps = [
     "target-used cargo test --locked -p ducktape-host --lib backend::live::client -- --ignored",
     "target-used cargo test --locked -p ducktape-voice-call --lib -- --ignored",
-    "target-used cargo test --locked -p noded-client --lib ways -- --ignored",
     "target-used cargo test --locked -p ducktape-app --lib profile::tests -- --ignored",
     "target-used cargo test --locked -p ducktape-app --lib windows_tests::a_link_a_later_launch_hands_over -- --ignored",
     "target-used cargo test --locked -p pushd --bins attend::tests::a_desk_says_where_it_is_and_a_seen_withdraws_on_its_socket -- --ignored",

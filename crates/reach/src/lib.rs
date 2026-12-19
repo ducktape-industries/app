@@ -1,11 +1,11 @@
 //! How this device reaches a node from anywhere: per node, a halo on this device's own halo key under
-//! the node's chain, asking the node's coordinators to introduce it until the link holds, and a Unix
-//! socket whose every connection crosses to the node on the `ducktape/halo` lane (`ways::hold`).
+//! the node's chain, asking the node's coordinators to introduce it until the link holds, and a way the
+//! client opens in this process, each stream of which crosses to the node on the `ducktape/halo` lane.
 use std::collections::HashMap;
 use std::io::{self, Write as _};
 use std::net::Ipv4Addr;
-use std::os::unix::fs::{OpenOptionsExt as _, PermissionsExt as _};
-use std::path::{Path, PathBuf};
+use std::os::unix::fs::OpenOptionsExt as _;
+use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -17,11 +17,12 @@ pub use halo::Unmet;
 use halo::{Class, Halo, Seat};
 use node_seal::reach::{Access, Coordinator};
 use noded_client::ways;
-use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::net::UnixListener;
-use tokio::sync::{mpsc, watch};
+use tokio::io::{AsyncRead, AsyncWrite, DuplexStream};
+use tokio::sync::{mpsc, oneshot, watch};
 
 const KEY: &str = "halo.key";
+
+const PIPED_BYTES: usize = 8 * 1024;
 
 pub struct Node {
     pub base: String,
@@ -39,7 +40,6 @@ pub enum Reaching {
 
 pub struct Reach {
     key: [u8; 32],
-    sockets: PathBuf,
     named: AtomicU64,
     asked: mpsc::UnboundedSender<Asked>,
 }
@@ -47,7 +47,7 @@ pub struct Reach {
 struct Bound {
     node: Node,
     named: u64,
-    listener: std::os::unix::net::UnixListener,
+    opened: mpsc::UnboundedReceiver<Opening>,
     held: Held,
 }
 
@@ -56,12 +56,27 @@ enum Asked {
     Release(String),
 }
 
+type Opening = oneshot::Sender<io::Result<DuplexStream>>;
+
+struct Ways(mpsc::UnboundedSender<Opening>);
+
+impl ways::Opener for Ways {
+    fn open(&self) -> ways::Opened {
+        let (answer, answered) = oneshot::channel();
+        let _ = self.0.send(answer);
+        Box::pin(async move {
+            let stopped = || io::Error::other("this device's reach has stopped");
+            let stream = answered.await.map_err(|_| stopped())??;
+            Ok(Box::new(stream) as Box<dyn ways::Carried>)
+        })
+    }
+}
+
 impl Reach {
-    pub fn start(keys: &Path, sockets: &Path) -> io::Result<Reach> {
+    pub fn start(keys: &Path) -> io::Result<Reach> {
         let identity = identity(&keys.join(KEY))?;
         let key = identity.public_key();
         let key = key.as_ref().try_into().expect("an ed25519 key is 32 bytes");
-        std::fs::create_dir_all(sockets)?;
         let (asked, heard) = mpsc::unbounded_channel();
         std::thread::Builder::new()
             .name("reach".to_owned())
@@ -70,7 +85,6 @@ impl Reach {
             })?;
         Ok(Reach {
             key,
-            sockets: sockets.to_owned(),
             named: AtomicU64::new(0),
             asked,
         })
@@ -83,24 +97,18 @@ impl Reach {
     pub fn reach(&self, node: Node) -> watch::Receiver<Reaching> {
         let (report, reported) = watch::channel(Reaching::Seeking);
         let named = self.named.fetch_add(1, Ordering::Relaxed) + 1;
-        let socket = self.sockets.join(format!("{named}.sock"));
-        let listener = match bound(&socket) {
-            Ok(listener) => listener,
-            Err(error) => {
-                report.send_replace(Reaching::Unstarted(error.to_string()));
-                return reported;
-            }
-        };
-        ways::hold(&node.base, socket.clone());
+        let (opens, opened) = mpsc::unbounded_channel();
+        let opener: Arc<dyn ways::Opener> = Arc::new(Ways(opens));
+        ways::hold(&node.base, opener.clone());
         let held = Held {
             base: node.base.clone(),
-            socket,
+            opener,
             tasks: Vec::new(),
         };
         let bound = Bound {
             node,
             named,
-            listener,
+            opened,
             held,
         };
         if let Err(mpsc::error::SendError(Asked::Reach(_, report))) =
@@ -142,30 +150,17 @@ fn identity(path: &Path) -> io::Result<PrivateKey> {
 
 struct Held {
     base: String,
-    socket: PathBuf,
+    opener: Arc<dyn ways::Opener>,
     tasks: Vec<tokio::task::JoinHandle<()>>,
 }
 
 impl Drop for Held {
     fn drop(&mut self) {
-        ways::release(&self.base, &self.socket);
+        ways::release(&self.base, &self.opener);
         for task in &self.tasks {
             task.abort();
         }
-        let _ = std::fs::remove_file(&self.socket);
     }
-}
-
-fn bound(socket: &Path) -> io::Result<std::os::unix::net::UnixListener> {
-    match std::fs::remove_file(socket) {
-        Ok(()) => {}
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-        Err(error) => return Err(error),
-    }
-    let listener = std::os::unix::net::UnixListener::bind(socket)?;
-    std::fs::set_permissions(socket, std::fs::Permissions::from_mode(0o600))?;
-    listener.set_nonblocking(true)?;
-    Ok(listener)
 }
 
 async fn reaching(
@@ -204,7 +199,7 @@ fn reached(
 ) -> io::Result<Held> {
     let Bound {
         node,
-        listener,
+        opened,
         mut held,
         ..
     } = bound;
@@ -230,9 +225,8 @@ fn reached(
     halo.prove(&key, node.proof);
     let coordinators = node.access.coordinators;
     halo.coordinate(seats(&coordinators));
-    let listener = UnixListener::from_std(listener)?;
     held.tasks = vec![
-        tokio::spawn(accepting(listener, halo.clone(), key.clone())),
+        tokio::spawn(accepting(opened, halo.clone(), key.clone())),
         tokio::spawn(tended(halo, key, coordinators, report)),
     ];
     Ok(held)
@@ -286,12 +280,12 @@ async fn tended(
     }
 }
 
-async fn accepting(listener: UnixListener, halo: Arc<Halo>, node: PublicKey) {
-    while let Ok((local, _)) = listener.accept().await {
+async fn accepting(mut opened: mpsc::UnboundedReceiver<Opening>, halo: Arc<Halo>, node: PublicKey) {
+    while let Some(answer) = opened.recv().await {
         let halo = halo.clone();
         let node = node.clone();
         tokio::spawn(async move {
-            let opened = async {
+            let stream = async {
                 halo.sought(&node).await.ok()?;
                 let plane = halo.plane();
                 plane
@@ -299,18 +293,24 @@ async fn accepting(listener: UnixListener, halo: Arc<Halo>, node: PublicKey) {
                     .await
                     .ok()
             };
-            piped(local, opened).await;
+            let Some(stream) = stream.await else {
+                let said = "no stream to the node opened over halo";
+                let _ = answer.send(Err(io::Error::new(io::ErrorKind::NotConnected, said)));
+                return;
+            };
+            let (near, far) = tokio::io::duplex(PIPED_BYTES);
+            let taken = answer.send(Ok(near)).is_ok();
+            if taken {
+                piped(far, stream).await;
+            }
         });
     }
 }
 
 async fn piped<L: AsyncRead + AsyncWrite + Unpin, S: AsyncRead + AsyncWrite>(
     mut local: L,
-    opened: impl Future<Output = Option<S>>,
+    stream: S,
 ) {
-    let Some(stream) = opened.await else {
-        return;
-    };
     let mut stream = Box::pin(stream);
     if let Err(error) = tokio::io::copy_bidirectional(&mut local, &mut stream).await {
         tracing::debug!(%error, "a connection to the node over halo ended with an error");

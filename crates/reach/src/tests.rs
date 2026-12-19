@@ -1,3 +1,6 @@
+use std::os::unix::fs::PermissionsExt as _;
+
+use noded_client::ways::Opener as _;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
 use super::*;
@@ -17,7 +20,7 @@ fn the_halo_key_is_made_once_and_read_back_after() {
 async fn a_connection_crosses_to_the_opened_stream_both_ways() {
     let (local, mut asker) = tokio::io::duplex(64);
     let (node, mut far) = tokio::io::duplex(64);
-    tokio::spawn(piped(local, async { Some(node) }));
+    tokio::spawn(piped(local, node));
     asker.write_all(b"asked").await.unwrap();
     let mut asked = [0; 5];
     far.read_exact(&mut asked).await.unwrap();
@@ -30,9 +33,27 @@ async fn a_connection_crosses_to_the_opened_stream_both_ways() {
 }
 
 #[tokio::test]
-async fn a_connection_no_stream_opens_for_is_closed() {
-    let (local, mut asker) = tokio::io::duplex(64);
-    piped(local, async { None::<tokio::io::DuplexStream> }).await;
-    let mut answer = Vec::new();
-    assert_eq!(asker.read_to_end(&mut answer).await.unwrap(), 0);
+async fn a_way_opened_carries_the_stream_its_reach_answers_with() {
+    let (opens, mut opened) = mpsc::unbounded_channel::<Opening>();
+    let opening = Ways(opens).open();
+    let (near, mut far) = tokio::io::duplex(64);
+    let answer = opened.recv().await.unwrap();
+    assert!(answer.send(Ok(near)).is_ok());
+    let Ok(mut way) = opening.await else {
+        panic!("the way did not open");
+    };
+    way.write_all(b"asked").await.unwrap();
+    let mut asked = [0; 5];
+    far.read_exact(&mut asked).await.unwrap();
+    assert_eq!(&asked, b"asked");
+}
+
+#[tokio::test]
+async fn a_way_whose_reach_has_stopped_opens_nothing() {
+    let (opens, opened) = mpsc::unbounded_channel::<Opening>();
+    drop(opened);
+    let Err(stopped) = Ways(opens).open().await else {
+        panic!("a stopped reach opened a way");
+    };
+    assert_eq!(stopped.to_string(), "this device's reach has stopped");
 }

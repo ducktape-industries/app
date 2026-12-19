@@ -1,6 +1,6 @@
 //! This device's reach to each node it holds access info for (`ducktape_reach`): one for the app,
-//! its halo key under the app's data and its sockets in the private runtime folder, each node reached
-//! by its URL with this device's proof while its access info is held, and how far each has come.
+//! its halo key under the app's data, each node reached by its URL with this device's proof while its
+//! access info is held, and how far each has come.
 
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
@@ -21,9 +21,7 @@ fn reach() -> Option<&'static Reach> {
     static REACH: OnceLock<Option<Reach>> = OnceLock::new();
     let started = REACH.get_or_init(|| {
         let dirs = super::dirs();
-        let keys = dirs.data.join("reach");
-        let sockets = dirs.runtime.join("reach");
-        Reach::start(&keys, &sockets)
+        Reach::start(&dirs.data.join("reach"))
             .inspect_err(|error| tracing::warn!(%error, "this device's reach did not start"))
             .ok()
     });

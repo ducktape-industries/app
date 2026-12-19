@@ -1,15 +1,21 @@
 //! The node's transport in a process: reqwest, with no redirect followed (a redirect would carry a
-//! signed frame on to another host, so it is the answer), and tokio-tungstenite for the node's
-//! sockets, over the node's address or the way the shell holds for its base (`crate::ways`), which
-//! already proves the node, so what crosses it is plain HTTP.
+//! signed frame on to another host, so it is the answer), and tokio-tungstenite for its sockets, over
+//! its address or the way the shell opens for its base in this process (`crate::ways`, hyper's client).
 
-use crate::ways::{Held, Route};
+use crate::ways::{Carried, Held, Opener, Route};
 use crate::{Error, Result, refusal};
 use bytes::Bytes;
 use futures::channel::mpsc;
 use futures::{Stream, StreamExt as _};
+use hyper_util::client::legacy::Client as WayClient;
+use hyper_util::client::legacy::connect::{Connected, Connection};
+use hyper_util::rt::{TokioExecutor, TokioIo};
+use std::io;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex};
+use std::task::{Context, Poll};
 use std::time::Duration;
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio_tungstenite::Connector;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
 use tokio_tungstenite::tungstenite::http::Uri;
@@ -31,7 +37,7 @@ struct Routed {
 #[derive(Clone)]
 struct Way {
     held: Held,
-    client: reqwest::Client,
+    client: WayClient<Opening, reqwest::Body>,
 }
 
 impl Net {
@@ -115,17 +121,21 @@ impl Net {
     ) -> Result<Answer> {
         let way = self.over(url).await;
         let sent = match &way {
-            Some(way) => request(&way.client, &plain_scheme(url)),
-            None => request(&self.address, url),
+            Some(way) => way.send(request(&self.address, &plain_scheme(url))).await,
+            None => request(&self.address, url)
+                .send()
+                .await
+                .map_err(Error::from),
         };
-        match sent.send().await {
+        match sent {
             Ok(answer) => Ok(Answer(answer)),
             Err(error) => {
-                let route_unsettled = error.is_connect() || way.is_some();
+                let unconnected = matches!(error, Error::Offline(_) | Error::Unreachable(_));
+                let route_unsettled = unconnected || way.is_some();
                 if route_unsettled {
                     self.lost(url);
                 }
-                Err(error.into())
+                Err(error)
             }
         }
     }
@@ -141,7 +151,10 @@ impl Net {
                 let request = plain_scheme(url)
                     .into_client_request()
                     .map_err(not_opened)?;
-                let stream = tokio::net::UnixStream::connect(&way.held.socket)
+                let stream = way
+                    .held
+                    .opener
+                    .open()
                     .await
                     .map_err(|error| not_opened(WsError::Io(error)));
                 match stream {
@@ -203,9 +216,12 @@ impl Net {
         if let Some(way) = kept.as_ref().filter(|way| way.held.same(&held)) {
             return Some(way.clone());
         }
-        let builder = reqwest::Client::builder().unix_socket(held.socket.clone());
+        let opening = Opening {
+            opener: held.opener.clone(),
+            deadlines: self.routed.deadlines,
+        };
         let way = Way {
-            client: client(builder, self.routed.deadlines),
+            client: WayClient::builder(TokioExecutor::new()).build(opening),
             held,
         };
         *kept = Some(way.clone());
@@ -253,9 +269,8 @@ fn plain_scheme(url: &str) -> String {
 
 async fn raced(address: &reqwest::Client, base: &str, way: &Way) -> Route {
     let status = format!("{base}{}", crate::wire::route::STATUS);
-    let answered = |sent: std::result::Result<reqwest::Response, reqwest::Error>| sent.is_ok();
-    let by_address = Box::pin(async { answered(address.get(&status).send().await) });
-    let by_way = Box::pin(async { answered(way.client.get(plain_scheme(&status)).send().await) });
+    let by_address = Box::pin(async { address.get(&status).send().await.is_ok() });
+    let by_way = Box::pin(async { way.send(address.get(plain_scheme(&status))).await.is_ok() });
     let first = match futures::future::select(by_address, by_way).await {
         futures::future::Either::Left((true, _)) => Route::Address,
         futures::future::Either::Right((true, _)) => Route::Way,
@@ -401,7 +416,7 @@ fn no_way_out(error: &reqwest::Error) -> bool {
     false
 }
 
-fn with_causes(error: &reqwest::Error) -> String {
+fn with_causes(error: &(dyn std::error::Error + 'static)) -> String {
     let mut sentence = error.to_string();
     let mut cause = std::error::Error::source(error);
     while let Some(inner) = cause {
@@ -413,6 +428,124 @@ fn with_causes(error: &reqwest::Error) -> String {
         cause = inner.source();
     }
     sentence
+}
+
+impl Way {
+    async fn send(&self, request: reqwest::RequestBuilder) -> Result<reqwest::Response> {
+        let request = http::Request::<reqwest::Body>::try_from(request.build()?)?;
+        let answer = self.client.request(request).await.map_err(way_failed)?;
+        Ok(reqwest::Response::from(answer.map(reqwest::Body::wrap)))
+    }
+}
+
+fn way_failed(error: hyper_util::client::legacy::Error) -> Error {
+    let said = with_causes(&error);
+    match error.is_connect() {
+        true => Error::Unreachable(said),
+        false => Error::Transport(said),
+    }
+}
+
+#[derive(Clone)]
+struct Opening {
+    opener: Arc<dyn Opener>,
+    deadlines: Option<(Duration, Duration)>,
+}
+
+impl tower_service::Service<http::Uri> for Opening {
+    type Response = TokioIo<Carrying>;
+    type Error = io::Error;
+    type Future = Pin<Box<dyn Future<Output = io::Result<TokioIo<Carrying>>> + Send>>;
+
+    fn poll_ready(&mut self, _: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Poll::Ready(Ok(()))
+    }
+
+    fn call(&mut self, _: http::Uri) -> Self::Future {
+        let opened = self.opener.open();
+        let deadlines = self.deadlines;
+        Box::pin(async move {
+            let stream = match deadlines {
+                Some((connect, _)) => tokio::time::timeout(connect, opened)
+                    .await
+                    .map_err(|_| io::Error::from(io::ErrorKind::TimedOut))??,
+                None => opened.await?,
+            };
+            let idle = deadlines.map(|(_, idle)| (idle, Box::pin(tokio::time::sleep(idle))));
+            Ok(TokioIo::new(Carrying { stream, idle }))
+        })
+    }
+}
+
+struct Carrying {
+    stream: Box<dyn Carried>,
+    idle: Option<(Duration, Pin<Box<tokio::time::Sleep>>)>,
+}
+
+impl Carrying {
+    fn heard(&mut self) {
+        if let Some((idle, deadline)) = &mut self.idle {
+            deadline.as_mut().reset(tokio::time::Instant::now() + *idle);
+        }
+    }
+
+    fn idled<T>(&mut self, cx: &mut Context<'_>) -> Poll<io::Result<T>> {
+        let Some((_, deadline)) = &mut self.idle else {
+            return Poll::Pending;
+        };
+        match deadline.as_mut().poll(cx) {
+            Poll::Ready(()) => Poll::Ready(Err(io::ErrorKind::TimedOut.into())),
+            Poll::Pending => Poll::Pending,
+        }
+    }
+}
+
+impl Connection for Carrying {
+    fn connected(&self) -> Connected {
+        Connected::new()
+    }
+}
+
+impl AsyncRead for Carrying {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        let this = &mut *self;
+        match Pin::new(&mut this.stream).poll_read(cx, buf) {
+            Poll::Ready(read) => {
+                this.heard();
+                Poll::Ready(read)
+            }
+            Poll::Pending => this.idled(cx),
+        }
+    }
+}
+
+impl AsyncWrite for Carrying {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        let this = &mut *self;
+        match Pin::new(&mut this.stream).poll_write(cx, buf) {
+            Poll::Ready(written) => {
+                this.heard();
+                Poll::Ready(written)
+            }
+            Poll::Pending => this.idled(cx),
+        }
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.stream).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.stream).poll_shutdown(cx)
+    }
 }
 
 fn unbounded() -> WebSocketConfig {

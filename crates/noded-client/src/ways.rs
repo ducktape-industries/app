@@ -1,9 +1,22 @@
-//! The way to a node other than its address: a Unix socket the shell holds for the node's base, carried
-//! over halo, and which of the two the base takes now, settled by racing one status read. A way is let
-//! go only by the socket that holds it, and takes effect on the base's next request.
+//! The way to a node other than its address: a stream the shell opens to the node for its base in this
+//! process, and which of the two the base takes now, settled by racing one status read. A way is let go
+//! only by the opener that holds it, and takes effect on the base's next request.
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::io;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex, OnceLock};
+
+use tokio::io::{AsyncRead, AsyncWrite};
+
+pub trait Carried: AsyncRead + AsyncWrite + Send + Unpin {}
+
+impl<T: AsyncRead + AsyncWrite + Send + Unpin> Carried for T {}
+
+pub type Opened = Pin<Box<dyn Future<Output = io::Result<Box<dyn Carried>>> + Send>>;
+
+pub trait Opener: Send + Sync {
+    fn open(&self) -> Opened;
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Route {
@@ -14,7 +27,7 @@ pub(crate) enum Route {
 
 #[derive(Clone)]
 pub(crate) struct Held {
-    pub(crate) socket: PathBuf,
+    pub(crate) opener: Arc<dyn Opener>,
     route: Arc<Mutex<Route>>,
 }
 
@@ -37,9 +50,9 @@ fn held() -> &'static Mutex<HashMap<String, Held>> {
     HELD.get_or_init(Mutex::default)
 }
 
-pub fn hold(base: &str, socket: PathBuf) {
+pub fn hold(base: &str, opener: Arc<dyn Opener>) {
     let way = Held {
-        socket,
+        opener,
         route: Arc::new(Mutex::new(Route::Undecided)),
     };
     held()
@@ -48,10 +61,13 @@ pub fn hold(base: &str, socket: PathBuf) {
         .insert(base.trim_end_matches('/').to_owned(), way);
 }
 
-pub fn release(base: &str, socket: &Path) {
+pub fn release(base: &str, opener: &Arc<dyn Opener>) {
     let mut held = held().lock().expect("the ways lock is never poisoned");
     let base = base.trim_end_matches('/');
-    if held.get(base).is_some_and(|way| way.socket == socket) {
+    let held_by_this_opener = held
+        .get(base)
+        .is_some_and(|way| Arc::ptr_eq(&way.opener, opener));
+    if held_by_this_opener {
         held.remove(base);
     }
 }
