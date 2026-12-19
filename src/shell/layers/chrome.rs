@@ -1,8 +1,8 @@
 //! The console's chrome, in the layout the prefs pick: the menu bar across
 //! the window's top (the programs as tabs, then Search (⌘K),
 //! the bell, the node's breath, who is signed in, and Settings), or the
-//! sidebar down its left (`sidebar.rs`: the same buttons, and under each
-//! program the windows it has open, its pop-outs too); and the menus
+//! sidebar down its left (`sidebar.rs`: the network's name, Search,
+//! the `sidebar` program's view, then the same buttons along its foot); and the menus
 //! hanging from its buttons (`menus.rs`, `bell.rs`). In the Headless layout a
 //! pop-out's header carries the bell, the node's status and the account
 //! (`header`), their menus hanging in that window. A cached view of its

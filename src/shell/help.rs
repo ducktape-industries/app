@@ -27,11 +27,12 @@ pub(super) fn help_view(
     welcome: bool,
     look: design::Look,
     dark: bool,
-    side: bool,
+    layout: crate::backend::Layout,
     on_top: bool,
 ) -> gpui_kit::AnyElement {
     use super::ink::*;
     use gpui_kit::*;
+    let side = layout == crate::backend::Layout::Sidebar;
     let ink = Ink::of(look, dark);
     let section = |id: &'static str, title: &'static str| {
         mono(400, 12.)
@@ -46,17 +47,7 @@ pub(super) fn help_view(
             div().pb(px(6.)).child(note(id, text, ink.ink))
         })
     };
-    let lists = match side {
-        false => {
-            "The bar across the top lists the programs your network runs; \
-             each one opens in a window on this desk."
-        }
-        true => {
-            "The column on the left lists the programs your network runs, \
-             and under each the windows it has open; each one opens in a \
-             window on this desk."
-        }
-    };
+    let (lists, chrome_line) = chrome_words(layout);
     let what_ducktape_is = "Ducktape is a shared workspace where people and agents work \
          together on one network. Everyone there works under the same rules, the programs \
          the network runs, and what is said, written and decided stays on the network your \
@@ -119,22 +110,7 @@ pub(super) fn help_view(
         ),
     ];
     let bar = [
-        match side {
-            false => "Left to right: the network's name, to switch networks; the \
-                 programs; Search; the bell, for notifications; the dot, for how \
-                 your node is doing; your name, for the account menu; and the \
-                 gear, for Ducktape's settings (appearance, notifications, \
-                 networks)."
-                .to_owned(),
-            true => "Top to bottom: the network's name, to switch networks; \
-                 Search; the programs, each with its open windows under it (click \
-                 one to bring it to the front; + beside a program opens another \
-                 window of it), then Help and empty windows. Along the foot: the \
-                 bell, for notifications; the dot, for how your node is doing; \
-                 your name, for the account menu; and the gear, for Ducktape's \
-                 settings (appearance, notifications, networks)."
-                .to_owned(),
-        },
+        chrome_line,
         format!(
             "Shift-click a program's name, or press Shift+{} on it, to show it \
                  in the window you are in.",
@@ -259,5 +235,68 @@ fn text_size_label() -> String {
     match super::keys::mac_labels() {
         true => "⌘= ⌘- ⌘0".to_owned(),
         false => "Ctrl = - 0".to_owned(),
+    }
+}
+
+fn chrome_words(layout: crate::backend::Layout) -> (&'static str, String) {
+    use crate::backend::Layout;
+    let tail = "the bell, for notifications; the dot, for how your node is doing; \
+         your name, for the account menu; and the gear, for Ducktape's settings \
+         (appearance, notifications, networks).";
+    let rail = "The tiles down the left edge are your networks: click one to switch \
+         to it, drop one on another to reorder them, and Add a network… and Manage \
+         networks… follow them.";
+    let bar_lists = "The bar across the top lists the programs your network runs; \
+         each one opens in a window on this desk.";
+    match layout {
+        Layout::Headless => (
+            bar_lists,
+            format!(
+                "Left to right: the network's name, to switch networks; the \
+                 programs; Search; {tail}"
+            ),
+        ),
+        Layout::MenuBar => (
+            bar_lists,
+            format!("Left to right: the programs; Search; {tail} {rail}"),
+        ),
+        Layout::Sidebar => (
+            "The column on the left holds Desk, what you starred over what you \
+             opened and were told of, and under it the network's Workspace or its \
+             Resources; each program opens in a window on this desk.",
+            format!(
+                "Top to bottom: the network's name; Search; Desk; then Workspace, \
+                 the network's folders and your direct rooms, or Resources, every \
+                 program the network runs. Along the foot: {tail} {rail}"
+            ),
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::chrome_words;
+    use crate::backend::Layout;
+
+    #[test]
+    fn only_the_headless_bar_switches_networks_by_name() {
+        let (_, headless) = chrome_words(Layout::Headless);
+        let (_, menu_bar) = chrome_words(Layout::MenuBar);
+        let (_, sidebar) = chrome_words(Layout::Sidebar);
+        assert!(headless.contains("the network's name, to switch networks"));
+        assert!(!menu_bar.contains("network's name"));
+        assert!(!sidebar.contains("to switch networks;"));
+        assert!(menu_bar.contains("Manage networks…"));
+        assert!(sidebar.contains("Manage networks…"));
+    }
+
+    #[test]
+    fn the_sidebar_is_told_by_the_sidebar_programs_sections() {
+        let (lists, line) = chrome_words(Layout::Sidebar);
+        for section in ["Desk", "Workspace", "Resources"] {
+            assert!(lists.contains(section));
+            assert!(line.contains(section));
+        }
+        assert!(!line.contains("empty windows"));
     }
 }

@@ -1,5 +1,5 @@
 //! What Help in a pane draws, derived at the top: whether the account is new here, the ink, and
-//! whether the chrome runs down the side.
+//! the layout the chrome is drawn in.
 use super::{Account, Prefs, Slice};
 use ducktape_host::session::{Derived, Reads};
 use gpui_kit::{App, AppContext as _, Entity};
@@ -9,7 +9,7 @@ use gpui_kit::{App, AppContext as _, Entity};
 pub(crate) struct HelpDrawn {
     pub(crate) welcome: bool,
     pub(crate) dark: bool,
-    pub(crate) side: bool,
+    pub(crate) layout: crate::backend::Layout,
 }
 
 /// The entities Help in a pane is derived from.
@@ -25,7 +25,7 @@ impl HelpSources {
         HelpDrawn {
             welcome: reads.read(&self.account).get().welcome,
             dark: prefs.dark(),
-            side: prefs.layout_or_default() == crate::backend::Layout::Sidebar,
+            layout: prefs.layout_or_default(),
         }
     }
 

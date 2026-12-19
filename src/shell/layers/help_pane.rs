@@ -29,14 +29,14 @@ impl Render for HelpPane {
         let HelpDrawn {
             welcome,
             dark,
-            side,
+            layout,
         } = self.drawn.read(cx).get().clone();
         let on_top = super::super::windows::can_keep_above(cx);
         help::help_view(
             welcome,
             ducktape_host::theme::chosen(cx),
             dark,
-            side,
+            layout,
             on_top,
         )
     }
