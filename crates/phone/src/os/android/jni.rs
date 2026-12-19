@@ -25,6 +25,7 @@
 //! - `link(url)`: a `duck://` or `ducktape://` intent's data.
 //! - `pushToken(kind, token)`: this device's push token (`fcm`), for the
 //!   device registry; empty when withdrawn.
+//! - `wake(wake) -> payload`: a push's wake worded as its notice, or null.
 //! - `notice(payload, at, front, opened) -> shows`: a program's notice
 //!   `Ring.kt` showed, opened or handed over in front; from Firebase's own
 //!   thread for one that came in front (it only hands on, through a
@@ -397,6 +398,25 @@ pub extern "system" fn Java_industries_ducktape_mobile_Native_pushToken<'caller>
         Ok(())
     })
     .resolve::<Policy>();
+}
+
+/// `Native.wake`: a push's sealed wake (`Ring.kt`), worded as the notice it
+/// names from its own network, as `Ring.notice`'s payload (JSON), its
+/// network's shown mark moved on ([`crate::push::woken`]); null when nothing here
+/// words it. Blocks Firebase's own thread while it reads.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_industries_ducktape_mobile_Native_wake<'caller>(
+    mut env: EnvUnowned<'caller>,
+    _: JClass<'caller>,
+    wake: JString<'caller>,
+) -> JString<'caller> {
+    env.with_env(|env: &mut Env| -> Result<_, jni::errors::Error> {
+        match crate::push::woken(&wake.to_string()) {
+            Some(payload) => JString::from_str(env, payload),
+            None => Ok(JString::default()),
+        }
+    })
+    .resolve::<Policy>()
 }
 
 /// `Native.notice`: a program's notice the OS showed (`Ring.kt`), its

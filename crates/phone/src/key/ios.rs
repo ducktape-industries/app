@@ -18,6 +18,10 @@
 //! - `ducktape_device_key_storage(alias, sealed, level)`: `sealed` is one
 //!   byte the caller owns; `*level` is set to a C string from `strdup`
 //!   that the caller frees.
+//! - `ducktape_wake_item_get(name, value, length)` and
+//!   `ducktape_wake_item_set(name, value, length)`: the wake items
+//!   `phone/ios/WakeStore.swift` keeps by name; `*value` is from `malloc`
+//!   and the caller frees it.
 //! - each answers null when done, else a sentence from `strdup` that the
 //!   caller frees with `free`.
 #![allow(unsafe_code, reason = "the C ABI to the Swift key store")]
@@ -51,7 +55,35 @@ unsafe extern "C" {
         value: *const u8,
         length: usize,
     ) -> *mut c_char;
+    fn ducktape_wake_item_get(
+        name: *const c_char,
+        value: *mut *mut u8,
+        length: *mut usize,
+    ) -> *mut c_char;
+    fn ducktape_wake_item_set(name: *const c_char, value: *const u8, length: usize) -> *mut c_char;
     fn free(pointer: *mut c_void);
+}
+
+pub(super) fn wake_item_get(name: &str) -> KeyResult<Option<Vec<u8>>> {
+    let name = c_string(name)?;
+    let mut value: *mut u8 = std::ptr::null_mut();
+    let mut length = 0usize;
+    // SAFETY: `name` lives for the call; Swift writes `value` and `length` once.
+    said(unsafe { ducktape_wake_item_get(name.as_ptr(), &mut value, &mut length) })?;
+    if value.is_null() {
+        return Ok(None);
+    }
+    // SAFETY: non-null, `length` bytes from `malloc`, ours to read and free.
+    let kept = unsafe { std::slice::from_raw_parts(value, length) }.to_vec();
+    // SAFETY: allocated by `malloc`, freed once, here.
+    unsafe { free(value.cast()) };
+    Ok(Some(kept))
+}
+
+pub(super) fn wake_item_set(name: &str, value: &[u8]) -> KeyResult<()> {
+    let name = c_string(name)?;
+    // SAFETY: `name` and `value` live for the call, and `length` is `value`'s.
+    said(unsafe { ducktape_wake_item_set(name.as_ptr(), value.as_ptr(), value.len()) })
 }
 
 pub(super) fn secret_get(name: &str) -> KeyResult<Option<Vec<u8>>> {

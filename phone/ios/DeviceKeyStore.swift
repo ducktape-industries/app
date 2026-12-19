@@ -118,14 +118,15 @@ enum DeviceKeyStore {
   /// Once a process, before any key is read: a container without the mark is a new install (or a restore without
   /// this device's Keychain), so the keys an earlier install left in the Keychain, and their seal key, are not this
   /// container's: they go, then the mark is written (in that order, so a stop between the two only deletes again).
-  /// Only this store's items go (the seal key by `sealKey`'s own query); nothing else in the app keeps anything in the
-  /// Keychain.
+  /// Only this store's items and the wakes `WakeStore` keeps go (the seal key by `sealKey`'s own query); nothing else in
+  /// the app keeps anything in the Keychain.
   private static func claim() throws {
     if claimed { return }
     if !UserDefaults.standard.bool(forKey: containerMark) {
       for name in [sealedService, seedService, secretService] {
         try delete([kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: name])
       }
+      try WakeStore.clear()
       try delete([
         kSecClass as String: kSecClassKey,
         kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom,

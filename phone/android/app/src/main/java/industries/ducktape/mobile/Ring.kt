@@ -24,6 +24,7 @@ import com.google.firebase.FirebaseApp
 import com.google.firebase.messaging.FirebaseMessaging
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
+import industries.ducktape.devicekey.DeviceKeyStore
 import org.json.JSONObject
 
 /**
@@ -304,6 +305,14 @@ object Ring {
         }, 2000)
     }
 
+    /** A network's [wake]: the notice it names, worded from that network ([Native.wake]), shown as any notice is. */
+    fun woken(context: Context, wake: String) {
+        if (!DeviceKeyStore.started) return
+        val payload = Native.wake(wake) ?: return
+        val json = JSONObject(payload)
+        notice(context, json.keys().asSequence().associateWith { json.getString(it) })
+    }
+
     /** A call's Decline: its ring down, on this phone alone. */
     class Decline : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -314,6 +323,7 @@ object Ring {
     /** The owner's Firebase project's messages and tokens. */
     class Messages : FirebaseMessagingService() {
         override fun onMessageReceived(message: RemoteMessage) {
+            message.data["wake"]?.let { return woken(this, it) }
             when (message.data["kind"]) {
                 "call" -> ring(this, message.data)
                 "notice" -> notice(this, message.data)

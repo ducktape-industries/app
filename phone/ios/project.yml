@@ -17,14 +17,16 @@ targets:
     platform: iOS
     scheme: {}
     dependencies:
-      # a notice's own answers (AskContent) and a huddle's shared screen (Broadcast)
+      # a notice's own answers (AskContent), a huddle's shared screen (Broadcast) and a push worded on a locked phone (Wake)
       - target: AskContent
       - target: Broadcast
+      - target: Wake
     sources:
       - App.swift
       - Artifact.swift
       - InlinePages.swift
       - DeviceKeyStore.swift
+      - WakeStore.swift
       - Phone.h
       - Assets.xcassets
       - path: PrivacyInfo.xcprivacy
@@ -80,3 +82,26 @@ targets:
         CURRENT_PROJECT_VERSION: "1"
         SWIFT_VERSION: "5.0"
         TARGETED_DEVICE_FAMILY: "1"
+  Wake:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "15.0"
+    sources:
+      - path: Wake
+        excludes:
+          - Info.plist
+          - Wake.entitlements
+      - WakeStore.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: industries.ducktape.mobile.Wake
+        INFOPLIST_FILE: Wake/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Wake/Wake.entitlements
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "5.0"
+        SWIFT_OBJC_BRIDGING_HEADER: Wake/Wake.h
+        TARGETED_DEVICE_FAMILY: "1"
+        LIBRARY_SEARCH_PATHS: $(PROJECT_DIR)/build/rust/$(PLATFORM_NAME)
+        OTHER_LDFLAGS: $(inherited) -lducktape_wake_extension $(RUST_WAKE_LIBS)
+        ENABLE_BITCODE: NO
+        "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64

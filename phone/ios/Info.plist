@@ -76,6 +76,9 @@
 	<!-- export compliance: TLS (rustls/ring) and Ed25519 only, as the Expo build answered (mobile #27) -->
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
+	<!-- the keychain group the wakes are kept in (WakeStore.swift), as the entitlements name it -->
+	<key>WakeAccessGroup</key>
+	<string>$(AppIdentifierPrefix)industries.ducktape.mobile.wake</string>
 	<key>UILaunchScreen</key>
 	<dict/>
 	<key>UIRequiresFullScreen</key>

@@ -261,7 +261,6 @@ pub unsafe extern "C" fn ducktape_phone_main(documents: *const c_char, caches: *
         }
         Err(why) => {
             tracing::warn!(target: "ducktape::phone", %why, "no remote-notification token");
-            crate::os::push_token("apns", String::new());
         }
     }));
     platform.on_remote_notification(Box::new(remote_notification));

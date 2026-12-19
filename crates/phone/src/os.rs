@@ -376,13 +376,13 @@ fn push_moved() -> Moved {
     PUSH_MOVED.with(Clone::clone)
 }
 
-/// Keeps `token` as this device's push token of `kind`; an empty one is
-/// withdrawn. The registrar is woken when the kept one moved.
+/// Keeps `token` as this device's push token of `kind`; an empty one says
+/// the OS took that kind back. The registrar is woken when the kept one moved.
 pub fn push_token(kind: &str, token: String) {
     tracing::debug!(target: "ducktape::phone", kind, "this device's push token");
-    let moved = tokens(|tokens| match token.is_empty() {
-        true => tokens.remove(kind).is_some(),
-        false => tokens.insert(kind.to_owned(), token.clone()) != Some(token),
+    let moved = tokens(|tokens| {
+        let kept = tokens.insert(kind.to_owned(), token.clone());
+        kept != Some(token)
     });
     if moved {
         push_moved().0.try_send(()).ok();
@@ -408,7 +408,8 @@ pub fn push_environment() -> &'static str {
     }
 }
 
-/// This device's push tokens by kind ([`push_token`]).
+/// What the OS said of each push token kind this run ([`push_token`]): its
+/// token, or empty once it took that kind back.
 pub fn push_tokens() -> std::collections::BTreeMap<String, String> {
     tokens(|tokens| tokens.clone())
 }
@@ -1439,7 +1440,8 @@ mod tests {
             Some("bb")
         );
         push_token("test-voip", String::new());
-        assert!(!push_tokens().contains_key("test-voip"));
+        let taken_back = push_tokens().get("test-voip").cloned();
+        assert_eq!(taken_back.as_deref(), Some(""));
         assert!(push_tokens().contains_key("test-fcm"));
         assert!(push_tokens_moved().try_recv().is_ok());
         assert!(push_tokens_moved().try_recv().is_err());

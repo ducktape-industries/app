@@ -59,6 +59,9 @@ object Native {
      */
     @JvmStatic external fun notice(payload: String, at: Long, front: Boolean, opened: Boolean): Boolean
 
+    /** A push's sealed [wake] worded as the notice it names, from its own network: [Ring.notice]'s payload, or null. */
+    @JvmStatic external fun wake(wake: String): String?
+
     /** This device's push token of [kind] (`fcm`), for the device registry; empty when withdrawn. */
     @JvmStatic external fun pushToken(kind: String, token: String)
 

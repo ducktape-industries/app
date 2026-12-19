@@ -61,9 +61,18 @@ futures.workspace = true
 ducklink.workspace = true
 # the host's places a view asks for (`SeatsEvent::Show`)
 view-wire.workspace = true
-# the push server's door (`push`): a registration posted as JSON, through
-# the HTTP client the node client already brings
-reqwest.workspace = true
+# the push program's ops, queries and sealed enrollment (`push`), sealed with
+# core's age delivery
+push.workspace = true
+# what this phone tells the notifications record: how far it received its notices (`push`)
+notifications-contract.workspace = true
+delivery.workspace = true
+# a seal's randomness and the wake secrets' (`push`)
+rand.workspace = true
+# the wake records the registrar keeps for the OS's notification handlers
+wake = { package = "ducktape-wake", path = "../wake" }
+# a browser subscription's keys, base64url (`push`)
+base64.workspace = true
 # debug mode reads the host's perf registry as `GET /perf` serves it
 serde_json.workspace = true
 serde.workspace = true
@@ -116,6 +125,8 @@ ducktape-host = { path = "../host", default-features = false, features = ["ui"] 
 gpui-pre-mobile = { workspace = true, features = ["device_info"] }
 # gpui-mobile's own JNI and NDK versions: one of each in the graph
 jni = "0.22"
+# a wake's notice read from its network while Firebase's thread waits (`push::woken`)
+tokio = { version = "1", features = ["rt"] }
 # gm's NativeActivity glue, which names `android_main` (os/android/jni.rs)
 android-activity = "0.6"
 tracing = { workspace = true, features = ["log-always"] }

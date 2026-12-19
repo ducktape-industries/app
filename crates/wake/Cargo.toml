@@ -1,0 +1,40 @@
+# ducktape-wake — what a push wakes a device with: the records the phone's registrar keeps, one
+# per network it enrolled with, and the opening of a wake's sealed locator against them. It links
+# no gpui, so a notification extension or a service worker takes it as the phone does.
+
+[package]
+name = "ducktape-wake"
+edition.workspace = true
+version.workspace = true
+publish = false
+
+[dependencies]
+abi.workspace = true
+borsh.workspace = true
+noded-client = { path = "../noded-client" }
+rt = { package = "ducktape-rt", path = "../rt" }
+ring = "0.17"
+commonware-utils = "2026.9.0"
+conversations.workspace = true
+identity.workspace = true
+notifications-contract.workspace = true
+notice-words.workspace = true
+push.workspace = true
+delivery.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+base64.workspace = true
+
+[lints.rust]
+unsafe_code = "deny"
+
+[lints.clippy]
+allow_attributes_without_reason = "deny"
+dbg_macro = "deny"
+todo = "deny"
+unimplemented = "deny"
+unwrap_used = "deny"
+expect_used = "deny"
+print_stdout = "deny"
+print_stderr = "deny"
+let_underscore_must_use = "deny"

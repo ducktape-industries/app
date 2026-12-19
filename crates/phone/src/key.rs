@@ -215,6 +215,26 @@ impl ducktape_host::contract::Secrets for PhoneSecrets {
     }
 }
 
+#[cfg(target_os = "ios")]
+pub(crate) fn wake_item(name: &str) -> KeyResult<Option<Vec<u8>>> {
+    store::wake_item_get(name)
+}
+
+#[cfg(target_os = "ios")]
+pub(crate) fn keep_wake_item(name: &str, bytes: &[u8]) -> KeyResult<()> {
+    store::wake_item_set(name, bytes)
+}
+
+#[cfg(target_os = "android")]
+pub(crate) fn wake_item(name: &str) -> KeyResult<Option<Vec<u8>>> {
+    store::secret_get(name)
+}
+
+#[cfg(target_os = "android")]
+pub(crate) fn keep_wake_item(name: &str, bytes: &[u8]) -> KeyResult<()> {
+    store::secret_set(name, bytes)
+}
+
 /// The key a query is signed with while no key is seated
 /// (`OsServices::reader`): a throwaway made per process, as the desktop's,
 /// so a read is never linkable to this device.

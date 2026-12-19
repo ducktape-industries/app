@@ -32,6 +32,10 @@ IOS_OUT := $(ROOT)/phone/ios/build/rust
 LINK_XCCONFIG = libs="$$(sed -n 's/^note: native-static-libs: //p' $(IOS_OUT)/rustc.log | tail -1)"; \
 	[ -n "$$libs" ] || { echo "no native-static-libs line in $(IOS_OUT)/rustc.log"; exit 1; }; \
 	printf 'RUST_NATIVE_LIBS = %s\n' "$$libs" > $(IOS_OUT)/link.xcconfig
+# The Wake extension's own library (`crates/wake-extension`), its frameworks added to the same xcconfig.
+WAKE_XCCONFIG = libs="$$(sed -n 's/^note: native-static-libs: //p' $(IOS_OUT)/wake-rustc.log | tail -1)"; \
+	[ -n "$$libs" ] || { echo "no native-static-libs line in $(IOS_OUT)/wake-rustc.log"; exit 1; }; \
+	printf 'RUST_WAKE_LIBS = %s\n' "$$libs" >> $(IOS_OUT)/link.xcconfig
 IOS_APP := $(ROOT)/phone/ios/build/derived/Build/Products/Debug-iphonesimulator/Ducktape.app
 IOS_ARCHIVE := $(ROOT)/phone/ios/build/Ducktape.xcarchive
 BUILD ?= 1
@@ -67,7 +71,12 @@ ios-sim:
 		--target aarch64-apple-ios-sim $(CARGO_FEATURES) --crate-type staticlib -- --print native-static-libs \
 		2> $(IOS_OUT)/rustc.log || { cat $(IOS_OUT)/rustc.log; exit 1; }
 	$(LINK_XCCONFIG)
+	cd $(ROOT) && IPHONEOS_DEPLOYMENT_TARGET=15.0 cargo rustc --color never -p ducktape-wake-extension --lib --profile phone \
+		--target aarch64-apple-ios-sim --crate-type staticlib -- --print native-static-libs \
+		2> $(IOS_OUT)/wake-rustc.log || { cat $(IOS_OUT)/wake-rustc.log; exit 1; }
+	$(WAKE_XCCONFIG)
 	cp $(CARGO_TARGET_DIR)/aarch64-apple-ios-sim/phone/libducktape_phone.a $(IOS_OUT)/iphonesimulator/
+	cp $(CARGO_TARGET_DIR)/aarch64-apple-ios-sim/phone/libducktape_wake_extension.a $(IOS_OUT)/iphonesimulator/
 	cd $(ROOT)/phone/ios && xcodegen generate --quiet
 	cd $(ROOT)/phone/ios && xcodebuild -project Ducktape.xcodeproj -scheme Ducktape -sdk iphonesimulator \
 		-configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath build/derived -jobs 4 -quiet build
@@ -78,6 +87,8 @@ ios-check:
 		-import-objc-header Phone.h App.swift Artifact.swift InlinePages.swift DeviceKeyStore.swift
 	cd $(ROOT)/phone/ios && xcrun --sdk iphonesimulator swiftc -typecheck -swift-version 5 -target arm64-apple-ios15.0-simulator \
 		-parse-as-library AskContent/*.swift
+	cd $(ROOT)/phone/ios && xcrun --sdk iphonesimulator swiftc -typecheck -swift-version 5 -target arm64-apple-ios15.0-simulator \
+		-import-objc-header Wake/Wake.h -parse-as-library Wake/*.swift WakeStore.swift
 
 # What ships to TestFlight (.forge/workflows/testflight.toml): the phone's
 # library on its default features, whatever FEATURES says, archived without a
@@ -88,14 +99,21 @@ ios-archive:
 		--target aarch64-apple-ios --crate-type staticlib -- --print native-static-libs \
 		2> $(IOS_OUT)/rustc.log || { cat $(IOS_OUT)/rustc.log; exit 1; }
 	$(LINK_XCCONFIG)
+	cd $(ROOT) && IPHONEOS_DEPLOYMENT_TARGET=15.0 cargo rustc --color never -p ducktape-wake-extension --lib --profile phone \
+		--target aarch64-apple-ios --crate-type staticlib -- --print native-static-libs \
+		2> $(IOS_OUT)/wake-rustc.log || { cat $(IOS_OUT)/wake-rustc.log; exit 1; }
+	$(WAKE_XCCONFIG)
 	cp $(CARGO_TARGET_DIR)/aarch64-apple-ios/phone/libducktape_phone.a $(IOS_OUT)/iphoneos/
+	cp $(CARGO_TARGET_DIR)/aarch64-apple-ios/phone/libducktape_wake_extension.a $(IOS_OUT)/iphoneos/
 	cd $(ROOT)/phone/ios && xcodegen generate --quiet
 	cd $(ROOT)/phone/ios && xcodebuild -project Ducktape.xcodeproj -scheme Ducktape -sdk iphoneos \
 		-configuration Release -destination 'generic/platform=iOS' -derivedDataPath build/derived -jobs 4 -quiet \
 		archive -archivePath $(IOS_ARCHIVE) CODE_SIGNING_ALLOWED=NO CURRENT_PROJECT_VERSION=$(BUILD)
 	# an unsigned archive carries no entitlements, and the export signs the app
 	# with those it carries: Push (the ring's PushKit) travels in an ad-hoc
-	# signature, which needs no identity
+	# signature, which needs no identity; the Wake extension, inside the app, is signed first with its keychain group
+	codesign --force --sign - --timestamp=none --entitlements $(ROOT)/phone/ios/Wake/Wake.entitlements \
+		$(IOS_ARCHIVE)/Products/Applications/Ducktape.app/PlugIns/Wake.appex
 	codesign --force --sign - --timestamp=none --entitlements $(ROOT)/phone/ios/Ducktape.entitlements \
 		$(IOS_ARCHIVE)/Products/Applications/Ducktape.app
 	@echo $(IOS_ARCHIVE)
