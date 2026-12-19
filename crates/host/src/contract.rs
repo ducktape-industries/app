@@ -403,6 +403,12 @@ pub enum NodeEnd {
         /// The log it wrote.
         log: PathBuf,
     },
+    /// It stopped to run the core its network's vote adopted for this protocol version, which
+    /// its workspace now holds and `ducktape start` runs.
+    Outdated {
+        /// The protocol version.
+        version: u64,
+    },
 }
 
 impl NodeEnd {
@@ -420,6 +426,11 @@ impl NodeEnd {
                 said: value["said"].as_str().unwrap_or_default().to_owned(),
                 log: PathBuf::from(log),
             }),
+            Some("outdated") => {
+                let version = value["version"].as_u64();
+                let version = version.ok_or_else(|| refused("no version"))?;
+                Ok(NodeEnd::Outdated { version })
+            }
             _ => Err(refused("no end it knows")),
         }
     }

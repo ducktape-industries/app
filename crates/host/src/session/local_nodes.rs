@@ -225,6 +225,7 @@ fn ended(run: Option<&NodeRun>, end: Result<NodeEnd, String>, placing: bool) -> 
 fn ended_unasked(end: Result<NodeEnd, String>, placing: bool) -> Next {
     match end {
         Ok(NodeEnd::Crashed) => starting(false, placing),
+        Ok(NodeEnd::Outdated { .. }) => starting(false, placing),
         Ok(NodeEnd::Asked) => (Some(NodeRun::Stopped), vec![Command::KeepStopped(true)]),
         Ok(NodeEnd::Failed { said, log }) => {
             let failed = NodeRun::Failed {
@@ -866,6 +867,9 @@ mod tests {
     fn an_end_nobody_asked_for_starts_a_crash_again_and_shows_a_failure() {
         let crashed = step(Some(&running()), Event::Ended(Ok(NodeEnd::Crashed)));
         assert_eq!(crashed, (Some(NodeRun::Starting), vec![Command::Start]));
+        let outdated = Event::Ended(Ok(NodeEnd::Outdated { version: 3 }));
+        let adopted = step(Some(&running()), outdated);
+        assert_eq!(adopted, (Some(NodeRun::Starting), vec![Command::Start]));
         let (run, commands) = step(Some(&running()), Event::Ended(Ok(failed())));
         let said = "past the roll height".to_owned();
         let log = Some(PathBuf::from("/w/service.log"));
