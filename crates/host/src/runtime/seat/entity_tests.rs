@@ -2745,6 +2745,56 @@ fn a_view_in_front_hears_the_app_leave_the_front_and_come_back(cx: &mut TestAppC
     assert!(crate::runtime::visible_for_test(&network, PROGRAM));
 }
 
+#[gpui_kit::test]
+fn a_view_in_front_hears_its_window_stop_being_presented_and_come_back(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
+    const PROGRAM: &str = "visible-through-presentation";
+    const VISIBILITY: u64 = 97;
+    let (seat, _, mut native, pump) = deferred(&network, cx, PROGRAM, &five_trees());
+    pump.at_once();
+    draw_now(&mut native);
+    {
+        let mounted = mounted_of(&seat, &native);
+        let mut locked = mounted.lock().unwrap();
+        let Slot::Ready(view) = &mut locked.slot else {
+            panic!("not seated");
+        };
+        view.subscribers
+            .add(crate::runtime::Topic::Visible, VISIBILITY);
+    }
+    assert!(crate::runtime::visible_for_test(&network, PROGRAM));
+    let not_presented = crate::runtime::Placed {
+        hidden: true,
+        ..Default::default()
+    };
+    native.update(|_, cx| seat.update(cx, |seat, cx| seat.set_placed(not_presented, cx)));
+    native.run_until_parked();
+    assert!(
+        !crate::runtime::visible_for_test(&network, PROGRAM),
+        "a window not presented shows no view on screen"
+    );
+    native.update(|_, cx| seat.update(cx, |seat, cx| seat.set_placed(Default::default(), cx)));
+    native.run_until_parked();
+    draw_now(&mut native);
+    let heard: Vec<Vec<u8>> = crate::runtime::ticks_for_test(&network, PROGRAM)
+        .into_iter()
+        .flatten()
+        .filter_map(|event| match event {
+            wire::Event::Response {
+                id: VISIBILITY,
+                result: Ok(item),
+                ..
+            } => Some(item),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        heard,
+        [wire::methods::encode(&false), wire::methods::encode(&true)]
+    );
+    assert!(crate::runtime::visible_for_test(&network, PROGRAM));
+}
+
 /// A frame that lands in the background begins nothing after it: no kept
 /// snapshot, however due (SPEC §4.3); the turn in front again takes it.
 #[gpui_kit::test]

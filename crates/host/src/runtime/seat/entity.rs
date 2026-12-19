@@ -506,15 +506,19 @@ impl Seat {
             self.window = Some(window);
             self.body = body;
             self.in_front = in_front;
-            let in_sight = self.in_frame != Some(false);
-            self.frames.place_all(window, in_front, in_sight, cx);
+            self.frames.place_all(window, in_front, self.in_sight(), cx);
             self.wake(cx);
         }
     }
 
-    fn on_screen(&self, cx: &App) -> bool {
+    fn in_sight(&self) -> bool {
+        let drawn = !self.placed.hidden;
         let shows_in_its_frame = self.in_frame != Some(false);
-        self.in_front && shows_in_its_frame && !backgrounded(cx)
+        drawn && shows_in_its_frame
+    }
+
+    fn on_screen(&self, cx: &App) -> bool {
+        self.in_front && self.in_sight() && !backgrounded(cx)
     }
 
     pub fn set_opener(&mut self, opener: super::frames::Opener) {
@@ -696,9 +700,7 @@ impl Seat {
         self.in_frame = Some(shows);
         self.tell_the_view_whether_it_is_on_screen(cx);
         self.tell_the_web_whether_it_is_in_sight(cx);
-        if let Some(window) = self.window {
-            self.frames.place_all(window, self.in_front, shows, cx);
-        }
+        self.place_frames_again(cx);
         if shows {
             self.wake(cx);
         }
@@ -747,7 +749,7 @@ impl Seat {
         let Some(window) = self.window else {
             return;
         };
-        let sight = (self.in_front, self.in_frame != Some(false));
+        let sight = (self.in_front, self.in_sight());
         let parent = self.frame_parent();
         let moved = (self.frames).place(placed, window, sight, &parent, cx);
         if !moved {
@@ -760,9 +762,7 @@ impl Seat {
     }
 
     fn web_in_sight(&self) -> bool {
-        let drawn = !self.placed.hidden;
-        let shows_in_its_frame = self.in_frame != Some(false);
-        drawn && !self.web_covered && shows_in_its_frame
+        self.in_sight() && !self.web_covered
     }
 
     fn tell_the_web_whether_it_is_in_sight(&self, cx: &mut App) {
@@ -771,6 +771,13 @@ impl Seat {
             tree.update(cx, |tree, cx| tree.set_web_in_sight(in_sight, cx));
         }
         self.frames.set_web_covered(!in_sight, cx);
+    }
+
+    fn place_frames_again(&self, cx: &mut App) {
+        if let Some(window) = self.window {
+            self.frames
+                .place_all(window, self.in_front, self.in_sight(), cx);
+        }
     }
 
     fn tell_the_view_whether_it_is_on_screen(&self, cx: &App) {
@@ -789,6 +796,7 @@ impl Seat {
     /// The shell says where the pane sits beyond its window ([`Placed`]).
     pub fn set_placed(&mut self, placed: Placed, cx: &mut Context<Self>) {
         if self.placed != placed {
+            let sight_moved = self.placed.hidden != placed.hidden;
             self.placed = placed;
             if placed.hidden {
                 self.holding = false;
@@ -801,6 +809,10 @@ impl Seat {
             }
             self.frames.set_text_size(placed.text_size, cx);
             self.tell_the_web_whether_it_is_in_sight(cx);
+            if sight_moved {
+                self.tell_the_view_whether_it_is_on_screen(cx);
+                self.place_frames_again(cx);
+            }
             self.wake(cx);
         }
     }
