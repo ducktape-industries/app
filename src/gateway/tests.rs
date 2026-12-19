@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use futures::FutureExt as _;
 
-use super::grants::{Grants, Level, Rights};
+use super::grants::Grants;
 use super::server::{AskPerson, Gateway};
 use super::shell::{Action, AppAnswer, AppVerb, Asked};
 
@@ -81,20 +81,10 @@ fn request(
 
 const NETWORK: &str = "gateway-test";
 
-fn bound_network() -> impl Sized {
-    crate::backend::note_endpoint(crate::backend::RecentEndpoint {
-        url: "http://127.0.0.1:9".into(),
-        network: NETWORK.into(),
-        founded: 1,
-        ..Default::default()
-    });
-}
-
-fn granted(gateway: &Gateway, level: &str, app: bool) -> String {
-    let asked = json!({ "session": "a test", "network": NETWORK, "rights": level, "app": app });
+fn granted(gateway: &Gateway) -> String {
+    let asked = json!({ "session": "a test" });
     let (status, answer) = request(gateway, "POST", "/v1/grant", None, asked);
     assert_eq!(status, 200, "{answer}");
-    assert_eq!(answer["chain"], format!("{NETWORK}+1"));
     answer["token"].as_str().unwrap().to_owned()
 }
 
@@ -129,8 +119,7 @@ fn the_person_gives_what_is_asked(asked: Asked) {
 }
 
 #[test]
-fn a_request_with_no_grant_is_refused_and_networks_need_none() {
-    let _bound = bound_network();
+fn a_request_with_no_grant_is_refused() {
     let gateway = gateway(the_person_gives_what_is_asked);
     let (status, answer) = request(&gateway, "GET", "/v1/windows", None, Value::Null);
     assert_eq!((status, answer["error"].as_str()), (401, Some("no_grant")));
@@ -142,34 +131,20 @@ fn a_request_with_no_grant_is_refused_and_networks_need_none() {
         Value::Null,
     );
     assert_eq!((status, answer["error"].as_str()), (401, Some("no_grant")));
-    let (status, answer) = request(&gateway, "GET", "/v1/networks", None, Value::Null);
-    assert_eq!(status, 200);
-    let chains: Vec<&str> = (answer["items"].as_array().unwrap().iter())
-        .filter_map(|network| network["chain"].as_str())
-        .collect();
-    assert!(chains.contains(&"gateway-test+1"), "{answer}");
 }
 
 #[test]
 fn a_refused_card_gives_no_token() {
-    let _bound = bound_network();
     let gateway = gateway_where(false, the_person_gives_what_is_asked);
-    let asked = json!({ "session": "a test", "network": NETWORK });
+    let asked = json!({ "session": "a test" });
     let (status, answer) = request(&gateway, "POST", "/v1/grant", None, asked);
     assert_eq!((status, answer["error"].as_str()), (403, Some("denied")));
 }
 
 #[test]
-fn app_verbs_need_the_app_right_and_answer_the_routers_outcome() {
-    let _bound = bound_network();
+fn app_verbs_answer_the_routers_outcome() {
     let gateway = gateway(the_person_gives_what_is_asked);
-    let reader = granted(&gateway, "read", false);
-    let (status, answer) = request(&gateway, "GET", "/v1/windows", Some(&reader), Value::Null);
-    assert_eq!(
-        (status, answer["error"].as_str()),
-        (403, Some("no_app_right"))
-    );
-    let app = granted(&gateway, "read", true);
+    let app = granted(&gateway);
     let (status, answer) = request(
         &gateway,
         "GET",
@@ -236,40 +211,33 @@ fn app_verbs_need_the_app_right_and_answer_the_routers_outcome() {
 }
 
 #[test]
-fn an_op_needs_a_grant_that_writes_and_a_network_open_in_the_app() {
-    let _bound = bound_network();
+fn no_grant_reaches_a_network() {
     let gateway = gateway(the_person_gives_what_is_asked);
+    let token = granted(&gateway);
     let op = json!({ "program": "chat", "op": { "post": {} } });
-    let reader = granted(&gateway, "read", false);
-    let (status, answer) = request(&gateway, "POST", "/v1/op", Some(&reader), op.clone());
-    assert_eq!((status, answer["error"].as_str()), (403, Some("read_only")));
-    let writer = granted(&gateway, "write", false);
-    let (status, answer) = request(&gateway, "POST", "/v1/op", Some(&writer), op);
-    assert_eq!((status, answer["error"].as_str()), (409, Some("not_open")));
+    for (method, path) in [
+        ("GET", "/v1/networks"),
+        ("POST", "/v1/schema"),
+        ("POST", "/v1/query"),
+        ("POST", "/v1/op"),
+    ] {
+        let (status, answer) = request(&gateway, method, path, Some(&token), op.clone());
+        assert_eq!(
+            (status, answer["error"].as_str()),
+            (404, Some("no_route")),
+            "{method} {path}"
+        );
+    }
 }
 
 #[test]
 fn a_session_drops_its_own_grant() {
-    let _bound = bound_network();
     let gateway = gateway(the_person_gives_what_is_asked);
-    let token = granted(&gateway, "read", true);
+    let token = granted(&gateway);
     let (status, _) = request(&gateway, "DELETE", "/v1/grant", Some(&token), Value::Null);
     assert_eq!(status, 200);
     let (status, answer) = request(&gateway, "GET", "/v1/windows", Some(&token), Value::Null);
     assert_eq!((status, answer["error"].as_str()), (401, Some("no_grant")));
-}
-
-#[test]
-fn rights_read_as_the_card_gives_them() {
-    let rights: Rights =
-        serde_json::from_value(json!({ "level": "approve_each", "app": true })).unwrap();
-    assert_eq!(
-        rights,
-        Rights {
-            level: Level::ApproveEach,
-            app: true
-        }
-    );
 }
 
 #[test]
@@ -282,10 +250,9 @@ fn a_query_reads_its_percent_encoded_words() {
 
 #[test]
 fn every_route_is_answered_and_told_and_its_socket_is_one_shell_word() {
-    let _bound = bound_network();
     let gateway = gateway(the_person_gives_what_is_asked);
     for route in super::routes::ROUTES {
-        let token = granted(&gateway, "write", true);
+        let token = granted(&gateway);
         let (_, answer) = request(
             &gateway,
             route.method,

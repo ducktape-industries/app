@@ -4,20 +4,6 @@
 use std::path::Path;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Free {
-    Networks,
-    Grant,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) enum Chain {
-    Schema,
-    Query,
-    Op,
-    Revoke,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum App {
     Open,
     Windows,
@@ -29,8 +15,8 @@ pub(super) enum App {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Verb {
-    Free(Free),
-    Chain(Chain),
+    Grant,
+    Revoke,
     App(App),
 }
 
@@ -52,41 +38,12 @@ const fn route(method: &'static str, path: &'static str, verb: Verb, said: &'sta
 
 pub(super) const ROUTES: &[Route] = &[
     route(
-        "GET",
-        "/v1/networks",
-        Verb::Free(Free::Networks),
-        ": the networks you may ask a grant for",
-    ),
-    route(
         "POST",
         "/v1/grant",
-        Verb::Free(Free::Grant),
-        r#" {"session": "<who you are, where>", "network": "<a name /v1/networks gives>", "rights": "read" | "write" | "approve_each", "app": false | true}: waits while the person allows or cancels it on a card; Allow answers {"token", "chain", "rights"}"#,
+        Verb::Grant,
+        r#" {"session": "<who you are, where>"}: waits while the person allows or cancels it on a card; Allow answers {"token"}"#,
     ),
-    route(
-        "POST",
-        "/v1/schema",
-        Verb::Chain(Chain::Schema),
-        r#" {"program", "op"?, "query"?, "whole"?}: how a program's ops and queries are written"#,
-    ),
-    route(
-        "POST",
-        "/v1/query",
-        Verb::Chain(Chain::Query),
-        r#" {"program", "query"}: the reply as JSON; {"program": "programs", "query": "roster"} lists the programs that run"#,
-    ),
-    route(
-        "POST",
-        "/v1/op",
-        Verb::Chain(Chain::Op),
-        r#" {"program", "op"}: signed with the person's key for the grant's network and sent, under approve_each once they approve it on a card; answers once a block carries it"#,
-    ),
-    route(
-        "DELETE",
-        "/v1/grant",
-        Verb::Chain(Chain::Revoke),
-        ": ends this grant",
-    ),
+    route("DELETE", "/v1/grant", Verb::Revoke, ": ends this grant"),
     route(
         "POST",
         "/v1/open",
@@ -142,14 +99,13 @@ pub(crate) fn guide(socket: &Path) -> String {
     };
     format!(
         "The Ducktape app on this computer serves a local gateway: HTTP/1.1 over a unix socket, there while the app runs.\n\
+         It opens and manages this app's windows and runs Spotlight's actions, and reaches no network: an agent acts on a network by connecting to it as an account of its own.\n\
          Send each request with curl --unix-socket {quoted} http://app<path>, a JSON body with -d.\n\
          Ask for a grant first: the person allows or cancels it on a card in the app.\n\n\
          Without a token:\n{}\n\n\
          With the header \"Authorization: Bearer <token>\":\n{}\n\n\
-         With a grant whose \"app\" is true:\n{}\n\n\
          Lists take ?limit= and ?after=, and answer \"next\". A failure answers {{\"error\", \"sentence\"}}.",
-        listed(|verb| matches!(verb, Verb::Free(_))),
-        listed(|verb| matches!(verb, Verb::Chain(_))),
-        listed(|verb| matches!(verb, Verb::App(_))),
+        listed(|verb| verb == Verb::Grant),
+        listed(|verb| verb != Verb::Grant),
     )
 }

@@ -1399,7 +1399,6 @@ impl OverlayLayer {
                                     .truncate()
                                     .child(grant.session.clone()),
                             )
-                            .child(mono(400, 13.).text_color(muted).child(grant.chain.clone()))
                             .child(crate::a11y::keyboard(
                                 sans(400, 14.)
                                     .id(SharedString::from(format!("settings/revoke/{id}")))
@@ -1416,7 +1415,6 @@ impl OverlayLayer {
                                 ink.ink,
                             )),
                     )
-                    .child(sans(400, 13.).text_color(muted).child(grant.rights.clone()))
             })
             .collect::<Vec<_>>();
         let read = sessions.read(cx);
@@ -1441,7 +1439,8 @@ impl OverlayLayer {
                 muted,
             )],
         };
-        let offered = (read.offered().into_iter()).map(|(name, said)| {
+        let (name, said) = read.right();
+        let offered = {
             div()
                 .flex()
                 .gap(px(16.))
@@ -1459,7 +1458,7 @@ impl OverlayLayer {
                         .text_color(muted)
                         .child(words(SharedString::from(format!("{name}/said")), said)),
                 )
-        });
+        };
         let allowed = match rows.is_empty() {
             true => vec![ink::note(
                 "sessions-none",
@@ -1472,7 +1471,7 @@ impl OverlayLayer {
             heading("Outside sessions", &ink),
             ink::note(
                 "sessions-intro",
-                "An agent or a script on this computer, such as Claude Code, Codex or one of your own, can use your networks and this app through the app's gateway. It asks first, and you allow it on a card.",
+                "An agent or a script on this computer, such as Claude Code, Codex or one of your own, can open and manage this app's windows and run Spotlight's actions through the app's gateway. It asks first, and you allow it on a card. To act on a network, an agent connects to that network as an account of its own.",
                 muted,
             )
             .pb(px(12.)),
@@ -1480,11 +1479,11 @@ impl OverlayLayer {
         ]
         .into_iter()
         .chain(connect)
-        .chain([subheading("What a session can be allowed", &ink).pt(px(24.))])
-        .chain(offered)
+        .chain([subheading("What a session is allowed", &ink).pt(px(24.))])
+        .chain([offered])
         .chain([ink::note(
             "sessions-card",
-            "Its card names the session, the network and the rights it asks. Allow gives exactly those; Cancel gives nothing.",
+            "Its card names the session and the right it asks. Allow gives exactly that; Cancel gives nothing.",
             muted,
         )
         .pt(px(8.))])

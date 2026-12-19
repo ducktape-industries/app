@@ -1,6 +1,6 @@
 //! The gateway's socket: one request a connection, each read on a thread of its own,
-//! admitted against the grants, routed, and answered as JSON. Chain work runs on the
-//! app's runtime; cards and app verbs go to the shell and wait for its answer.
+//! admitted against the grants, routed, and answered as JSON. Cards and app verbs go to the
+//! shell and wait for its answer.
 use std::io::{Read, Write};
 use std::os::unix::net::UnixListener;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -14,9 +14,8 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tracing::warn;
 
-use super::chain;
-use super::grants::{Grant, Grants, Level, Rights};
-use super::routes::{self, App, Chain, Free, Verb};
+use super::grants::{Grant, Grants, RIGHT};
+use super::routes::{self, App, Verb};
 use super::shell::{AppAnswer, AppVerb, Asked, Opens};
 
 const TARGET: &str = "ducktape::gateway";
@@ -31,24 +30,8 @@ pub(super) enum Failure {
     NoRoute,
     /// The token holds no grant, or none was sent.
     NoGrant,
-    /// The grant reads only.
-    ReadOnly,
-    /// The grant runs no app verbs.
-    NoAppRight,
     /// The person said no.
     Denied,
-    /// The node the app reaches for the grant's network runs another chain now.
-    Elsewhere { runs: String },
-    /// The grant's network is not open in the app.
-    NotOpen,
-    /// The network's key is locked in the app.
-    Locked,
-    /// The node did not answer.
-    Unreached(String),
-    /// The node or the program refused.
-    Refused { code: String, sentence: String },
-    /// JSON and the program's bytes did not convert.
-    Unconverted(crate::backend::convert::Unconverted),
     /// No window the verb may touch has the id.
     NoSuchWindow,
     /// Spotlight lists no row under the key.
@@ -67,29 +50,7 @@ impl Failure {
                 "no_grant",
                 "the token holds no grant: ask for one at POST /v1/grant".into(),
             ),
-            Failure::ReadOnly => (403, "read_only", "the grant reads only".into()),
-            Failure::NoAppRight => (403, "no_app_right", "the grant runs no app verbs".into()),
             Failure::Denied => (403, "denied", "the person said no".into()),
-            Failure::Elsewhere { runs } => (
-                409,
-                "elsewhere",
-                format!(
-                    "the node the app reaches for this network now runs {runs}, not the chain the grant names"
-                ),
-            ),
-            Failure::NotOpen => (
-                409,
-                "not_open",
-                "the grant's network is not open in the app: open it there".into(),
-            ),
-            Failure::Locked => (
-                409,
-                "locked",
-                "the network's key is locked in the app: unlock it there".into(),
-            ),
-            Failure::Unreached(sentence) => (502, "unreached", sentence.clone()),
-            Failure::Refused { code, sentence } => (409, "refused", format!("{code}: {sentence}")),
-            Failure::Unconverted(unconverted) => (400, "unconverted", unconverted.to_string()),
             Failure::NoSuchWindow => (
                 404,
                 "no_such_window",
@@ -177,22 +138,6 @@ pub(super) fn revoke(id: u64) {
 #[derive(Deserialize)]
 struct GrantAsk {
     session: String,
-    network: String,
-    #[serde(default = "reads_only")]
-    rights: Level,
-    #[serde(default)]
-    app: bool,
-}
-
-fn reads_only() -> Level {
-    Level::Read
-}
-
-#[derive(Deserialize)]
-struct Call {
-    program: String,
-    #[serde(alias = "query")]
-    op: Value,
 }
 
 #[derive(Deserialize)]
@@ -249,14 +194,6 @@ fn page<T: serde::Serialize>(items: Vec<T>, params: &[(String, String)]) -> Resu
     Ok(json!({ "items": shown, "next": next }))
 }
 
-fn networks() -> Vec<Value> {
-    let bound = crate::backend::send::bound(&crate::backend::recent_endpoints());
-    bound
-        .into_iter()
-        .map(|chain| json!({ "network": chain.network, "chain": chain.full(), "url": chain.url }))
-        .collect()
-}
-
 impl Gateway {
     pub(super) fn new(
         grants: Grants,
@@ -291,7 +228,7 @@ impl Gateway {
     pub(super) fn serve_one(&self, mut stream: impl Read + Write) {
         let admits = |method: &str, target: &str, bearer: Option<&str>| {
             let free = routes::routed(method, split(target).0)
-                .is_some_and(|route| matches!(route.verb, Verb::Free(_)));
+                .is_some_and(|route| route.verb == Verb::Grant);
             free || self.admitted(bearer).is_some()
         };
         let (status, body) = match http1::read_request(&mut stream, admits) {
@@ -312,48 +249,23 @@ impl Gateway {
                 .ok_or(Failure::NoGrant)
         };
         match routes::routed(&request.method, path).map(|route| route.verb) {
-            Some(Verb::Free(Free::Networks)) => page(networks(), &params),
-            Some(Verb::Free(Free::Grant)) => self.grant(json_of(body)?),
-            Some(Verb::Chain(verb)) => self.chain_answer(&grant()?, verb, body),
-            Some(Verb::App(verb)) => self.app_answer(&grant()?, verb, &params, body),
+            Some(Verb::Grant) => self.grant(json_of(body)?),
+            Some(Verb::Revoke) => {
+                let id = grant()?.id;
+                self.revoke(id);
+                Ok(json!({ "revoked": id }))
+            }
+            Some(Verb::App(verb)) => grant().and_then(|_| self.app_answer(verb, &params, body)),
             None => grant().and(Err(Failure::NoRoute)),
-        }
-    }
-
-    fn chain_answer(&self, grant: &Grant, verb: Chain, body: &[u8]) -> Result<Value, Failure> {
-        match verb {
-            Chain::Revoke => {
-                self.revoke(grant.id);
-                Ok(json!({ "revoked": grant.id }))
-            }
-            Chain::Schema => {
-                let ask = json_of(body)?;
-                self.runtime.block_on(chain::schema(grant, ask))
-            }
-            Chain::Query => {
-                let call: Call = json_of(body)?;
-                self.runtime
-                    .block_on(chain::query(grant, &call.program, &call.op))
-            }
-            Chain::Op => {
-                let call: Call = json_of(body)?;
-                let approved = async |op: &Value| self.approved(grant, &call.program, op).await;
-                self.runtime
-                    .block_on(chain::op(grant, &call.program, &call.op, approved))
-            }
         }
     }
 
     fn app_answer(
         &self,
-        grant: &Grant,
         verb: App,
         params: &[(String, String)],
         body: &[u8],
     ) -> Result<Value, Failure> {
-        if !grant.rights.app {
-            return Err(Failure::NoAppRight);
-        }
         let verb = match verb {
             App::Open => {
                 let ask: OpenAsk = json_of(body)?;
@@ -402,35 +314,12 @@ impl Gateway {
     }
 
     fn grant(&self, ask: GrantAsk) -> Result<Value, Failure> {
-        let bound = crate::backend::send::bound(&crate::backend::recent_endpoints());
-        let chain = crate::backend::send::named(&bound, &ask.network).ok_or_else(|| {
-            Failure::Malformed(format!("this app holds no network called {}", ask.network))
-        })?;
-        let rights = Rights {
-            level: ask.rights,
-            app: ask.app,
-        };
-        let words =
-            consent::outside_grant(&ask.session, &chain.network, chain.founded, &rights.named());
+        let words = consent::outside_grant(&ask.session, RIGHT.0);
         if !self.runtime.block_on((self.ask_person)(words)) {
             return Err(Failure::Denied);
         }
-        let (grant, token) =
-            self.grants()
-                .give(&ask.session, &chain.network, chain.founded, rights);
+        let (_, token) = self.grants().give(&ask.session);
         let _ = self.shell.unbounded_send(Asked::GrantsChanged);
-        Ok(json!({ "token": token, "chain": grant.chain(), "rights": grant.rights }))
-    }
-
-    async fn approved(&self, grant: &Grant, program: &str, op: &Value) -> bool {
-        let shown = serde_json::to_string_pretty(op).unwrap_or_else(|_| op.to_string());
-        let words = consent::outside_op(
-            &grant.session,
-            &grant.network,
-            grant.founded,
-            program,
-            &shown,
-        );
-        (self.ask_person)(words).await
+        Ok(json!({ "token": token }))
     }
 }

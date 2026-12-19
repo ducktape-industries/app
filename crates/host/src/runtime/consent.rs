@@ -42,7 +42,6 @@ pub const NETWORK: &str = "Confirm a change to the network";
 pub const CONNECT: &str = "Allow a connection from this device";
 pub const SIGN_IN: &str = "Confirm where your sign-in goes";
 pub const OUTSIDE: &str = "Allow a session outside the app";
-pub const OUTSIDE_OP: &str = "Confirm an op a session outside the app sends";
 
 /// What the dialog says for one op: its title ([`ACCOUNT`] or
 /// [`NETWORK`]), the sentence, the asking program's id in it (its bytes,
@@ -860,54 +859,23 @@ pub(super) fn queue_in(
     Some(Told(told))
 }
 
-fn founded_on(network: &str, founded: u64) -> String {
-    format!("{network} (founded {})", super::day(founded / 1000))
-}
-
-pub fn outside_grant(session: &str, network: &str, founded: u64, rights: &[&str]) -> Words {
-    let chain = founded_on(network, founded);
+pub fn outside_grant(session: &str, right: &str) -> Words {
     Words {
         title: OUTSIDE,
         said: format!(
-            "{session} asks to use this app on {chain} until you revoke it in Settings → Outside sessions."
+            "{session} asks to work this app's windows until you revoke it in Settings → Outside sessions."
         ),
         id: None,
-        shown: Some(rights.join("\n")),
+        shown: Some(right.to_owned()),
         described: false,
         card: Card {
             title: format!("Allow: {session}"),
             facts: vec![
                 Fact::new("Session", session, false),
-                Fact::new("Network", &chain, false),
-                Fact::new("Rights", rights.join(", "), false),
+                Fact::new("Right", right, false),
             ],
-            warning: "It acts as this app on that network until you revoke it in Settings.".into(),
+            warning: "It works this app's windows until you revoke it in Settings.".into(),
             verb: "Allow",
-            danger: false,
-        },
-        removal: None,
-    }
-}
-
-pub fn outside_op(session: &str, network: &str, founded: u64, program: &str, op: &str) -> Words {
-    let chain = founded_on(network, founded);
-    Words {
-        title: OUTSIDE_OP,
-        said: format!(
-            "{session} sends this op to {program} on {chain}. This device's key signs it."
-        ),
-        id: None,
-        shown: Some(op.to_owned()),
-        described: true,
-        card: Card {
-            title: format!("Send: {program}"),
-            facts: vec![
-                Fact::new("Session", session, false),
-                Fact::new("Network", &chain, false),
-                Fact::new("Program", program, true),
-            ],
-            warning: "This device's key signs it.".into(),
-            verb: "Send",
             danger: false,
         },
         removal: None,
@@ -958,21 +926,13 @@ mod tests {
     use super::*;
 
     #[test]
-    fn outside_cards_name_the_network_by_its_founding_day_and_box_the_op() {
-        let rights = ["Write", "App windows"];
-        let granted = outside_grant("Claude Code", "duckpond", 1_790_121_600_000, &rights);
-        assert_eq!(granted.shown.as_deref(), Some("Write\nApp windows"));
+    fn the_outside_card_names_the_session_and_the_right_it_asks() {
+        let granted = outside_grant("Claude Code", "App windows");
+        assert_eq!(granted.shown.as_deref(), Some("App windows"));
         assert!(!granted.described);
         assert_eq!(
             granted.said,
-            "Claude Code asks to use this app on duckpond (founded 23 Sep 2026) until you revoke it in Settings → Outside sessions."
-        );
-        let op = outside_op("Claude Code", "duckpond", 1_790_121_600_000, "task", "{}");
-        assert!(op.described);
-        assert_eq!(op.shown.as_deref(), Some("{}"));
-        assert_eq!(
-            op.said,
-            "Claude Code sends this op to task on duckpond (founded 23 Sep 2026). This device's key signs it."
+            "Claude Code asks to work this app's windows until you revoke it in Settings → Outside sessions."
         );
     }
 

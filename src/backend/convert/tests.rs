@@ -31,19 +31,3 @@ fn code_with_no_schema_section_is_schemaless() {
         "{failure:?}"
     );
 }
-
-#[test]
-fn the_schema_answers_a_programs_index_one_op_or_refuses_one_it_has_not() {
-    let code = crate::backend::send::tests::identity_code();
-    let asked = |op: Option<&str>| {
-        let op = op.map(str::to_owned);
-        Ask::of(Some("identity".into()), op, None, None, None, None).unwrap()
-    };
-    let index = schema("identity", &code, asked(None)).unwrap();
-    assert_eq!(index["program"], "identity");
-    assert!(index["ops"].get("set_name").is_some(), "{index}");
-    let one = schema("identity", &code, asked(Some("set_name"))).unwrap();
-    assert!(one.get("shape").is_some(), "{one}");
-    let none = schema("identity", &code, asked(Some("no_such_op"))).unwrap_err();
-    assert!(matches!(none, Unconverted::Unasked(_)), "{none:?}");
-}

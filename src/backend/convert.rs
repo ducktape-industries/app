@@ -1,18 +1,12 @@
-//! JSON and a program's bytes, both ways, by the schema its code carries: the code the roster
-//! lists for a program, its ops and queries encoded, its replies decoded, and what
-//! network_schema tells of it. `ducktape-app send` and the gateway both convert here.
+//! JSON and a program's bytes by the schema its code carries: the code the roster lists for a
+//! program, and an op encoded as the program's own bytes, for `ducktape-app send`.
 use std::fmt;
 
-use borsh_json::discover::{self, Ask, Refusal, Side};
-use borsh_json::tools::Described;
 use borsh_json::{Fault, Interface, SECTION, Unreadable};
 use serde_json::Value;
 
 use super::RpcClient;
 use super::blobs::{Blob, Fetch};
-
-const TOOLS_SECTION: &str = "ducktape.tools";
-const GUIDE_SECTION: &str = "ducktape.guide";
 
 /// Why JSON and a program's bytes did not convert.
 #[derive(Debug)]
@@ -29,12 +23,6 @@ pub(crate) enum Unconverted {
     Unreadable { program: String, why: Unreadable },
     /// The JSON does not fit the schema.
     Unencoded { program: String, fault: Fault },
-    /// The bytes do not read as the schema's reply.
-    Undecoded { program: String, fault: Fault },
-    /// What the schema ask names does not exist, or the ask is no ask.
-    Unasked(String),
-    /// The code's sections do not read together.
-    Corrupt { program: String, why: String },
 }
 
 impl fmt::Display for Unconverted {
@@ -58,16 +46,6 @@ impl fmt::Display for Unconverted {
             }
             Unconverted::Unencoded { program, fault } => {
                 write!(f, "the op does not fit {program}'s schema: {fault}")
-            }
-            Unconverted::Undecoded { program, fault } => {
-                write!(
-                    f,
-                    "the reply does not read as {program}'s schema says: {fault}"
-                )
-            }
-            Unconverted::Unasked(sentence) => f.write_str(sentence),
-            Unconverted::Corrupt { program, why } => {
-                write!(f, "the sections of {program}'s code do not read: {why}")
             }
         }
     }
@@ -115,70 +93,6 @@ pub(crate) fn op_bytes(
             program: program.to_owned(),
             fault,
         })
-}
-
-pub(crate) fn query_bytes(
-    program: &str,
-    interface: &Interface,
-    query: &Value,
-) -> Result<Vec<u8>, Unconverted> {
-    interface
-        .encode_query(query)
-        .map_err(|fault| Unconverted::Unencoded {
-            program: program.to_owned(),
-            fault,
-        })
-}
-
-pub(crate) fn reply_json(
-    program: &str,
-    interface: &Interface,
-    reply: &[u8],
-) -> Result<Value, Unconverted> {
-    interface
-        .decode_reply(reply)
-        .map_err(|fault| Unconverted::Undecoded {
-            program: program.to_owned(),
-            fault,
-        })
-}
-
-pub(crate) fn output_json(
-    program: &str,
-    interface: &Interface,
-    payload: &[u8],
-    output: &[u8],
-) -> Value {
-    interface.returned(program, payload, output)
-}
-
-pub(crate) fn schema(program: &str, code: &[u8], ask: Ask) -> Result<Value, Unconverted> {
-    let interface = interface_of(program, code)?;
-    let described = match super::views::section(code, TOOLS_SECTION) {
-        Some(section) => borsh_json::tools::read(section).map_err(|why| Unconverted::Corrupt {
-            program: program.to_owned(),
-            why,
-        })?,
-        None => Described::default(),
-    };
-    let guide = super::views::section(code, GUIDE_SECTION);
-    let answered = match ask {
-        Ask::Roster | Ask::Index(_) => Ok(discover::index(program, &interface, &described)),
-        Ask::Whole(_) => discover::whole(program, &interface),
-        Ask::Op(_, name) => discover::unfold(program, &interface, &described, Side::Op, &name),
-        Ask::Query(_, name) => {
-            discover::unfold(program, &interface, &described, Side::Query, &name)
-        }
-        Ask::Guide(_) => discover::guide_headings(program, guide),
-        Ask::Heading(_, heading) => discover::guide_section(program, guide, &heading),
-    };
-    answered.map_err(|refusal| match refusal {
-        Refusal::Asked(sentence) => Unconverted::Unasked(sentence),
-        Refusal::Corrupt(why) => Unconverted::Corrupt {
-            program: program.to_owned(),
-            why,
-        },
-    })
 }
 
 #[cfg(test)]

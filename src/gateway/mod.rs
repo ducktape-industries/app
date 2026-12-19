@@ -1,7 +1,6 @@
-//! The app gateway: an outside session on this device sends ops, queries and app verbs to
-//! the app over its profile's gateway socket, each under the grant the person gave it
-//! (`grants`), answered as JSON (`server`).
-mod chain;
+//! The app gateway: an outside session on this device runs app verbs over its profile's
+//! gateway socket, under the grant the person gave it (`grants`), answered as JSON
+//! (`server`).
 mod grants;
 mod routes;
 mod server;
@@ -11,7 +10,7 @@ mod tests;
 
 use std::path::PathBuf;
 
-pub(crate) use grants::{Grant, Rights};
+pub(crate) use grants::{Grant, RIGHT};
 pub(crate) use routes::guide;
 pub(crate) use shell::{Action, AppAnswer, AppVerb, Asked, Opens, Shown, WindowRow};
 

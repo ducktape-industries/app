@@ -1,5 +1,5 @@
-//! The grants the person gave outside sessions: which session, on which chain, with what
-//! rights, and the hash of each one's token. The one owner of that list, kept whole in the
+//! The grants the person gave outside sessions: which session asked, and the hash of its
+//! token. Each grant runs the app verbs; the one owner of that list, kept whole in the
 //! profile's config directory each time it changes.
 use std::path::PathBuf;
 
@@ -9,83 +9,19 @@ use tracing::warn;
 
 const TARGET: &str = "ducktape::gateway";
 
-/// How far a grant reaches into the chain.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-pub(crate) enum Level {
-    /// Queries and schemas only.
-    Read,
-    /// Ops too, signed and sent as asked.
-    Write,
-    /// Ops too, each shown to the person first.
-    ApproveEach,
-}
-
-/// What a grant allows: its reach into the chain, and whether it runs app verbs.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-pub(crate) struct Rights {
-    pub(crate) level: Level,
-    pub(crate) app: bool,
-}
-
-const APP: (&str, &str) = (
+/// The one right a grant gives, as the card and Settings name it.
+pub(crate) const RIGHT: (&str, &str) = (
     "App windows",
     "Open links, list, focus and close the app's windows, and run Spotlight's actions.",
 );
 
-impl Level {
-    const ALL: [Level; 3] = [Level::Read, Level::Write, Level::ApproveEach];
-
-    fn said(self) -> (&'static str, &'static str) {
-        match self {
-            Level::Read => (
-                "Read",
-                "Read queries, and how each program writes its ops and queries.",
-            ),
-            Level::Write => (
-                "Write",
-                "Send ops as it asks, signed with your key for that network.",
-            ),
-            Level::ApproveEach => (
-                "Approve each op",
-                "Send ops, each shown to you on a card before it goes.",
-            ),
-        }
-    }
-}
-
-impl Rights {
-    pub(crate) fn named(&self) -> Vec<&'static str> {
-        let level = self.level.said().0;
-        match self.app {
-            true => vec![level, APP.0],
-            false => vec![level],
-        }
-    }
-
-    pub(crate) fn offered() -> Vec<(&'static str, &'static str)> {
-        (Level::ALL.into_iter().map(Level::said))
-            .chain([APP])
-            .collect()
-    }
-}
-
-/// One grant: the session that asked, the chain it holds for, its rights, and its token's
-/// hash.
+/// One grant: the session that asked and its token's hash.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(crate) struct Grant {
     pub(crate) id: u64,
     pub(crate) session: String,
-    pub(crate) network: String,
-    pub(crate) founded: u64,
-    pub(crate) rights: Rights,
     token: String,
-}
-
-impl Grant {
-    pub(crate) fn chain(&self) -> String {
-        crate::backend::send::chain_name(&self.network, self.founded)
-    }
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -127,21 +63,12 @@ impl Grants {
         }
     }
 
-    pub(crate) fn give(
-        &mut self,
-        session: &str,
-        network: &str,
-        founded: u64,
-        rights: Rights,
-    ) -> (Grant, String) {
+    pub(crate) fn give(&mut self, session: &str) -> (Grant, String) {
         let token = noded_client::hex::hex_encode(&rand::random::<[u8; 32]>());
         self.kept.next += 1;
         let grant = Grant {
             id: self.kept.next,
             session: session.to_owned(),
-            network: network.to_owned(),
-            founded,
-            rights,
             token: hashed(&token),
         };
         self.kept.grants.push(grant.clone());
@@ -202,16 +129,10 @@ fn write_private(file: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
 mod tests {
     use super::*;
 
-    const READ: Rights = Rights {
-        level: Level::Read,
-        app: false,
-    };
-
     #[test]
     fn a_token_holds_its_grant_until_it_is_revoked_and_no_other_token_holds_it() {
         let mut grants = Grants::in_memory();
-        let (grant, token) = grants.give("Claude Code", "duckpond", 1, READ);
-        assert_eq!(grant.chain(), "duckpond+1");
+        let (grant, token) = grants.give("Claude Code");
         assert_eq!(grants.admitted(&token).map(|held| held.id), Some(grant.id));
         assert!(grants.admitted("not the token").is_none());
         assert!(grants.revoke(grant.id));
@@ -224,12 +145,33 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("gateway-grants.json");
         let mut grants = Grants::load(file.clone());
-        let (grant, token) = grants.give("aside", "duckpond", 1, READ);
+        let (grant, token) = grants.give("aside");
         let kept = std::fs::read_to_string(&file).unwrap();
         assert!(!kept.contains(&token), "the file holds no token");
         let mut again = Grants::load(file);
         assert_eq!(again.admitted(&token).map(|held| held.id), Some(grant.id));
-        let (next, _) = again.give("aside", "duckpond", 1, READ);
+        let (next, _) = again.give("aside");
         assert!(next.id > grant.id, "ids are never given twice");
+    }
+
+    #[test]
+    fn a_kept_grant_that_also_reached_a_network_is_no_grant() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("gateway-grants.json");
+        let token = "a token for a grant that reached a network";
+        let rights = serde_json::json!({ "level": "write", "app": true });
+        let grant = serde_json::json!({
+            "id": 1,
+            "session": "aside",
+            "network": "duckpond",
+            "founded": 1,
+            "rights": rights,
+            "token": hashed(token),
+        });
+        let kept = serde_json::json!({ "next": 1, "grants": [grant] });
+        std::fs::write(&file, kept.to_string()).unwrap();
+        let grants = Grants::load(file);
+        assert!(grants.admitted(token).is_none());
+        assert!(grants.listed().is_empty());
     }
 }
