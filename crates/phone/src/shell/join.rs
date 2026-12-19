@@ -445,6 +445,7 @@ impl Join {
         .child(
             div()
                 .flex_1()
+                .min_w_0()
                 .flex()
                 .flex_col()
                 .child(
@@ -457,7 +458,10 @@ impl Join {
                     ),
                 ),
         )
-        .child(super::account::toggle(verified, palette))
+        .child(
+            super::account::toggle(verified, palette)
+                .debug_selector(|| "join/verification/switch".to_owned()),
+        )
         .when(!busy, |row| {
             row.on_click(cx.listener(move |this, _, _, cx| {
                 this.shared.session.update(cx, |session, cx| {
@@ -1236,6 +1240,28 @@ pub(super) mod tests {
         assert_eq!(
             ducktape_host::contract::testing::keyboards_asked_for_test(),
             [SoftKeyboard::Show(url_keyboard())]
+        );
+    }
+
+    #[gpui_kit::test]
+    fn the_verify_switch_stays_inside_a_phone_width_beside_its_wrapping_words(
+        cx: &mut TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        cx.update(gpui_kit::init);
+        let shared = cx.update(|cx| Shared::for_test(Default::default(), Default::default(), cx));
+        let (_join, cx) = cx.add_window_view(|window, cx| Join::new(shared.clone(), window, cx));
+        cx.simulate_resize(gpui_kit::size(px(402.), px(874.)));
+        cx.run_until_parked();
+        let switch = cx
+            .debug_bounds("join/verification/switch")
+            .expect("the switch drawn");
+        let continue_button = cx.debug_bounds("join/connect").expect("Continue drawn");
+        assert!(
+            switch.right() <= continue_button.right(),
+            "the switch ends at {:?}, past the content edge at {:?}",
+            switch.right(),
+            continue_button.right()
         );
     }
 
