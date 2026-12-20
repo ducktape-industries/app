@@ -25,14 +25,15 @@ meaning. Changing zoom also remeasures retained variable-height list rows.
 
 A view's `list` sends the host the rows it lowered, and the host's List node
 (`crates/host/src/render/variable_list.rs`) owns their heights. It takes the
-rows as a frame arrives, never on a draw, and measures only the rows it lays
-out: no frame lays out a row it doesn't show, so opening a page or resizing its
-window costs the rows in view, whatever the page's length. When it holds every
-row (the view lowered them all, as a page does), each row not laid out yet
-counts at the height it was last laid out at, else the mean of the rows laid
-out so far, so the list's reach and scrollbar span every row; a row's real
-height replaces its estimate as it scrolls into view, and the wheel reaches the
-last row. Holding a window of rows (a room's history), it asks the view for a
+rows as a frame arrives, never on a draw. When it holds every row (the view
+lowered them all, as a page does), each frame lays out the rows in view, then
+measures the next rows not measured yet until they fill one view's height, and
+asks for the next frame while any is left. So a few frames after a page opens
+its reach and scrollbar are the sum of every row's real height, and no frame
+lays out more than its view and one view ahead: opening, resizing or zooming a
+long page never lays the whole page out at once. A new width or zoom measures
+every row again the same way, each counting at its last height until its turn,
+and a row that changes is measured again alone. Holding a window of rows (a room's history), it asks the view for a
 row it lacks, and scrolls as far as the rows it has measured reach.
 
 ## Debug information

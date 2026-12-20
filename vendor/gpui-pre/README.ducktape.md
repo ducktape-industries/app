@@ -30,19 +30,18 @@ Published sources and the Apache-2.0 license retained.
   `ScrollOffer` gives) said it was at its end with rows still below, and the wheel stopped there.
   It now measures until its rows pass the edge, so its reach ends short of its last row only when
   no row is left.
-- **A list estimates the items it has not laid out, while its owner asks.** The published list
+- **A list measures the items it has not laid out a view ahead per frame, while its owner asks.** The published list
   counts an item it has not measured as no height, unless its owner gave every item one uniform
   hint up front, and forgets every measured height when its width changes; so a list that lays
   out only the items in view reaches only as far as those, and the published `measure_all` gets
   the whole reach by laying out every item in one frame, again at each new width.
-  `ListState::set_estimates_unmeasured` makes every item not measured yet count at the height it
-  was last measured at, else the mean of the items measured so far, read from the tree's summary
-  (`ListItemSummary::measured_height` over `rendered_count`): a splice gives the items it puts that
-  mean, the first layout gives it to the items made before anything was measured
-  (`StateInner::estimate_unmeasured`), and a new width keeps each item's last height as its hint. The reach and
-  scrollbar span every item while each frame lays out only the items in view, and an item's real
-  height replaces its estimate once it is laid out (the host's List node, when the view sent every
-  row).
+  `ListState::set_measures_ahead` makes each prepaint, after the items it lays out, measure the
+  items not measured yet in order (reached through the tree's `unrendered_count`, never a walk of
+  every item) until those it measured fill the list's height, and ask for another frame while any
+  is left (`StateInner::measure_ahead`); a new width keeps each item's last height as its hint
+  until it is measured again. The reach and scrollbar are the sum of every item's real height a
+  few frames after the list opens, and no frame lays out more than its view and one view of items
+  ahead (the host's List node, when the view sent every row).
 - **Nowrap text is one line.** The published `TextLayout::layout` read `WhiteSpace::Nowrap` only as
   "no soft wrap", so a hard `\n` still split the text into lines and a `truncate()` box given
   multi-line text drew every line. Under nowrap it now lays the text out with each `\n` and `\r`

@@ -324,7 +324,7 @@ impl ViewTree {
             list.state.remeasure_items(index..index + 1);
         }
         let holds_every_row = list.rows.len() == list.item_count;
-        list.state.set_estimates_unmeasured(holds_every_row);
+        list.state.set_measures_ahead(holds_every_row);
     }
 
     pub(super) fn sync_list(&mut self, node: &wire::Node) {
