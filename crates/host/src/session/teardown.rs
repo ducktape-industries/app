@@ -534,6 +534,7 @@ async fn after(
     if refused {
         return after;
     }
+    network.drop_key();
     after.stop = Some(teardown::stop_node(computer, &plan).await);
     match teardown::remove_local(computer, &plan, consent).await {
         Ok(places) => after.places = places,

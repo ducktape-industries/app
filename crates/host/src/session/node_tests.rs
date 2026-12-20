@@ -699,7 +699,7 @@ fn a_presumed_desk_whose_key_does_not_open_shows_the_key_step_until_sign_in_open
 }
 
 #[gpui_kit::test]
-fn a_session_dropped_from_a_network_leaves_the_seat_another_session_holds(cx: &mut TestAppContext) {
+fn a_session_dropped_from_a_network_leaves_the_key_open_until_lock(cx: &mut TestAppContext) {
     cx.executor().allow_parking();
     const SAVED: &str = "http://127.0.0.1:42";
     saved(SAVED, true, [0; 32]);
@@ -725,6 +725,11 @@ fn a_session_dropped_from_a_network_leaves_the_seat_another_session_holds(cx: &m
         "the dropped session took the seat of the one that stays"
     );
     staying.update(cx, |session, cx| session.disconnect(cx));
+    assert!(
+        seat.seated(),
+        "the last session leaving put away the key this run opened"
+    );
+    keys.lock_signer();
     assert!(!seat.seated());
 }
 

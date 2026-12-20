@@ -61,7 +61,9 @@ struct Seat {
 }
 
 /// One app's seats, each network's under its chain: made once with the app and handed to
-/// whatever signs for it, so two apps (tests in one process) never share a key.
+/// whatever signs for it, so two apps (tests in one process) never share a key. An open key
+/// stays seated for the app's run after its last session leaves, until Lock or until this
+/// device leaves its network.
 #[derive(Clone, Default)]
 pub struct KeySeats(Arc<Held>);
 
@@ -377,10 +379,21 @@ impl NetworkSeat {
         if held_by_another {
             return false;
         }
+        let open_for_the_run = matches!(seat.phase, Phase::Open(_));
+        if open_for_the_run {
+            return false;
+        }
         seats.remove(&self.chain);
         drop(seats);
         self.seats.moved();
         true
+    }
+
+    pub fn drop_key(&self) {
+        let dropped = self.seats.seats().remove(&self.chain).is_some();
+        if dropped {
+            self.seats.moved();
+        }
     }
 
     /// The signer for the key seated now; locked, none.
@@ -555,8 +568,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_seat_two_sessions_hold_stays_until_the_last_one_leaves() {
-        let shared = seat(&KeySeats::default(), "shared");
+    async fn an_open_key_stays_seated_after_the_last_session_leaves_until_lock() {
+        let seats = KeySeats::default();
+        let shared = seat(&seats, "shared");
         shared
             .seat_key(Arc::new(ed25519::PrivateKey::from_seed(8)))
             .await;
@@ -570,8 +584,26 @@ mod tests {
             "one session leaving dropped the seat the other holds"
         );
         assert!(shared.seated());
-        assert!(shared.unseat(2));
-        assert!(!shared.seated());
+        assert!(
+            !shared.unseat(2),
+            "the last session leaving dropped the open key"
+        );
+        assert!(shared.seated());
+        let reread = (shared.open_key(super::super::rpc_client(""), "", false)).is_some();
+        assert!(!reread, "a session coming back read the store again");
+        seats.lock_signer();
+        assert!(!shared.seated(), "a Lock left the key seated");
+    }
+
+    #[tokio::test]
+    async fn a_network_this_device_left_drops_its_key() {
+        let left = seat(&KeySeats::default(), "left");
+        left.seat_key(Arc::new(ed25519::PrivateKey::from_seed(13)))
+            .await;
+        left.drop_key();
+        assert!(!left.seated(), "a network left kept its key seated");
+        let reread = (left.open_key(super::super::rpc_client(""), "", false)).is_some();
+        assert!(reread, "a network joined again never read its key");
     }
 
     #[tokio::test]
@@ -674,8 +706,7 @@ mod tests {
                 .await
                 .is_ok()
         );
-        a.hold_seat(1);
-        assert!(a.unseat(1));
+        a.drop_key();
         assert!(!a.seated() && b.seated(), "leaving a keeps b's key");
         assert!(
             seats
