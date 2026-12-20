@@ -625,6 +625,79 @@ fn a_list_drawn_with_no_overdraw_reaches_its_last_row_under_the_wheel(
 }
 
 #[gpui_kit::test]
+fn a_list_holding_every_row_scrolls_exactly_as_far_as_all_of_them_reach(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let heights: Vec<f32> = (0..45).map(|row| [20., 50., 80.][row % 3]).collect();
+    let rows = (0..45u64)
+        .zip(&heights)
+        .map(|(id, height)| fixed_row(id, *height, 0x111111))
+        .collect();
+    let (tree, mut native) = seated(cx, page_list(rows));
+    let page_height: f32 = heights.iter().sum();
+    let reach = tree.read_with(&native, |tree, _| {
+        let list = tree
+            .variable_lists
+            .values()
+            .next()
+            .expect("the list is mounted");
+        f32::from(list.state.max_offset_for_scrollbar().y)
+    });
+    assert_eq!(
+        reach,
+        page_height - LIST_HEIGHT,
+        "the reach is every row's height before any row below scrolls into view"
+    );
+    wheel_frame(&mut native, &[-page_height]);
+    let top = scroll_top(&tree, &mut native);
+    let above: f32 = heights[..top.item_ix].iter().sum();
+    assert_eq!(
+        above + f32::from(top.offset_in_item),
+        page_height - LIST_HEIGHT,
+        "one wheel turn reaches the last row"
+    );
+}
+
+#[gpui_kit::test]
+fn a_row_growing_below_the_view_of_a_list_holding_every_row_grows_its_reach(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let heights: Vec<f32> = (0..45).map(|row| [20., 50., 80.][row % 3]).collect();
+    let rows_with = |grown: f32| {
+        (0..45u64)
+            .zip(&heights)
+            .map(|(id, height)| {
+                let height = if id == 30 { grown } else { *height };
+                fixed_row(id, height, 0x111111)
+            })
+            .collect()
+    };
+    let reach_of = |tree: &Entity<ViewTree>, native: &mut gpui_kit::VisualTestContext| {
+        tree.read_with(native, |tree, _| {
+            let list = tree
+                .variable_lists
+                .values()
+                .next()
+                .expect("the list is mounted");
+            f32::from(list.state.max_offset_for_scrollbar().y)
+        })
+    };
+    let (tree, mut native) = seated(cx, page_list(rows_with(heights[30])));
+    let page_height: f32 = heights.iter().sum();
+    assert_eq!(reach_of(&tree, &mut native), page_height - LIST_HEIGHT);
+    tree.update(&mut native, |tree, cx| {
+        tree.replace(page_list(rows_with(200.)), &[], cx)
+    });
+    native.update(crate::render::draw_frame);
+    native.run_until_parked();
+    assert_eq!(
+        reach_of(&tree, &mut native),
+        page_height - heights[30] + 200. - LIST_HEIGHT,
+        "the grown row, far below the view, is measured again and only its change moves the reach"
+    );
+}
+
+#[gpui_kit::test]
 fn a_window_slid_by_two_splices_keeps_a_scrolled_reader_on_their_row(
     cx: &mut gpui_kit::TestAppContext,
 ) {
@@ -985,7 +1058,7 @@ fn zoom_remeasures_cached_rows_without_a_new_wire_revision(cx: &mut gpui_kit::Te
 fn zoom_discards_offscreen_measured_row_heights(cx: &mut gpui_kit::TestAppContext) {
     cx.update(gpui_kit::init);
     let rows = (0..20).map(|id| fixed_row(id, 20., 0xff0000)).collect();
-    let root = variable_list_node(20, wire::ListAlignment::Top, 0, rows);
+    let root = variable_list_node(21, wire::ListAlignment::Top, 0, rows);
     let window = cx.open_window(size(px(300.), px(100.)), |_, _| ViewTree::new(root));
     let tree = window.root(cx).unwrap();
     let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);

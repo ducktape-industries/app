@@ -30,6 +30,14 @@ Published sources and the Apache-2.0 license retained.
   `ScrollOffer` gives) said it was at its end with rows still below, and the wheel stopped there.
   It now measures until its rows pass the edge, so its reach ends short of its last row only when
   no row is left.
+- **A list measures every item while its owner asks.** The published `measure_all` is fixed when
+  the list is made, and a splice left the items it put unmeasured once the list had measured
+  everything. `ListState::set_measure_all` turns it on and off as the list's owner learns whether
+  it holds every item (the host's List node, when the view sent every row), and a splice now
+  measures the items it puts, so the list's height and reach stay the sum of every item's.
+  Measuring seeks only the items not measured yet (`ListItemSummary::unrendered_count`) and
+  replaces each in place, so a changed item costs its own layout; the published pass walked
+  every item and rebuilt the whole tree each time it ran.
 - **Nowrap text is one line.** The published `TextLayout::layout` read `WhiteSpace::Nowrap` only as
   "no soft wrap", so a hard `\n` still split the text into lines and a `truncate()` box given
   multi-line text drew every line. Under nowrap it now lays the text out with each `\n` and `\r`

@@ -305,6 +305,9 @@ struct Count(usize);
 #[derive(Clone, Debug, Default)]
 struct Height(Pixels);
 
+#[derive(Clone, Debug, Default)]
+struct Unmeasured(usize);
+
 impl ListState {
     /// Construct a new list state, for storage on a view.
     ///
@@ -338,6 +341,21 @@ impl ListState {
     pub fn measure_all(self) -> Self {
         self.0.borrow_mut().measuring_behavior = ListMeasuringBehavior::Measure(false);
         self
+    }
+
+    /// Turn measuring every item on or off after the list is made: while on, each item not
+    /// measured yet is laid out before the list's next layout, so its height and scroll reach
+    /// are the sum of every item's; while off, only the items in view are measured.
+    pub fn set_measure_all(&self, measure_all: bool) {
+        let state = &mut *self.0.borrow_mut();
+        let measures_all = matches!(state.measuring_behavior, ListMeasuringBehavior::Measure(_));
+        if measures_all == measure_all {
+            return;
+        }
+        state.measuring_behavior = match measure_all {
+            true => ListMeasuringBehavior::Measure(false),
+            false => ListMeasuringBehavior::Visible,
+        };
     }
 
     /// Pre-populate every unmeasured item with a uniform height hint so the scrollbar thumb
@@ -522,6 +540,7 @@ impl ListState {
         new_items.append(old_items.suffix(), ());
         drop(old_items);
         state.items = new_items;
+        state.measuring_behavior.reset();
 
         if let Some(anchor) = state.scroll_anchor.as_mut() {
             if anchor.provisional && old_range.start <= anchor.position.item_ix {
@@ -1018,24 +1037,26 @@ impl StateInner {
             }
         }
 
-        let mut cursor = self.items.cursor::<Count>(());
         let available_item_space = size(
             AvailableSpace::Definite(available_width),
             AvailableSpace::MinContent,
         );
 
-        let mut measured_items = Vec::default();
-
-        for (ix, item) in cursor.enumerate() {
-            let size = item.size().unwrap_or_else(|| {
-                let mut element = render_item(ix, window, cx);
-                element.layout_as_root(available_item_space, window, cx)
-            });
-
-            measured_items.push(item.with_measurement(size, self.is_item_ready(ix, cx)));
+        let old_items = self.items.clone();
+        let mut cursor = old_items.cursor::<ListItemSummary>(());
+        let mut items = cursor.slice(&Unmeasured(0), Bias::Right);
+        while let Some(item) = cursor.item() {
+            let ix = cursor.start().count;
+            let next_unmeasured = cursor.start().unrendered_count + 1;
+            let mut element = render_item(ix, window, cx);
+            let size = element.layout_as_root(available_item_space, window, cx);
+            let measured = item.with_measurement(size, self.is_item_ready(ix, cx));
+            items.extend(std::iter::once(measured), ());
+            cursor.next();
+            items.append(cursor.slice(&Unmeasured(next_unmeasured), Bias::Right), ());
         }
 
-        self.items = SumTree::from_iter(measured_items, ());
+        self.items = items;
         self.measuring_behavior =
             ListMeasuringBehavior::Measure(self.items.summary().unrendered_count == 0);
     }
@@ -1760,6 +1781,12 @@ impl sum_tree::SeekTarget<'_, ListItemSummary, ListItemSummary> for Count {
 impl sum_tree::SeekTarget<'_, ListItemSummary, ListItemSummary> for Height {
     fn cmp(&self, other: &ListItemSummary, _: ()) -> std::cmp::Ordering {
         Ord::cmp(&self.0, &other.height)
+    }
+}
+
+impl sum_tree::SeekTarget<'_, ListItemSummary, ListItemSummary> for Unmeasured {
+    fn cmp(&self, other: &ListItemSummary, _: ()) -> std::cmp::Ordering {
+        Ord::cmp(&self.0, &other.unrendered_count)
     }
 }
 

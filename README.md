@@ -21,6 +21,18 @@ The view host applies that scale to typography, line-height, absolute spacing
 and control dimensions together. Relative dimensions and auto layout keep their
 meaning. Changing zoom also remeasures retained variable-height list rows.
 
+## Lists
+
+A view's `list` sends the host the rows it lowered, and the host's List node
+(`crates/host/src/render/variable_list.rs`) owns their heights. It takes the
+rows as a frame arrives, never on a draw. When it holds every row (the view
+lowered them all, as a page does), it measures every row once and again only
+when a row changes, the list's width moves or zoom changes, so the list's height
+and how far it scrolls are the sum of every row's; each frame still lays out
+and paints only the rows in view. Holding a window of rows (a room's history),
+it measures the rows it lays out, asks the view for a row it lacks, and scrolls
+as far as the rows it has measured reach.
+
 ## Debug information
 
 Enable **Debug mode** in Account/settings. On the phone, **Open** shows each

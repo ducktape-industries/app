@@ -155,6 +155,25 @@ fn subtree(node: &wire::Node) -> u64 {
     1 + node.children().iter().map(subtree).sum::<u64>()
 }
 
+/// Where each row of a list stands in the order its tree is walked: the list's place, and each
+/// row's offset from it.
+pub(super) struct RowOrders {
+    base: u64,
+    offsets: Rc<HashMap<usize, u64>>,
+}
+
+pub(super) fn row_offsets<'a>(
+    rows: impl IntoIterator<Item = (usize, &'a wire::Node)>,
+) -> (Rc<HashMap<usize, u64>>, u64) {
+    let mut offsets = HashMap::new();
+    let mut span = 0;
+    for (index, row) in rows {
+        offsets.insert(index, span);
+        span += subtree(row);
+    }
+    (Rc::new(offsets), span)
+}
+
 fn at<'a>(root: &'a wire::Node, index: &[u32]) -> Option<&'a wire::Node> {
     index
         .iter()
@@ -490,22 +509,28 @@ impl ViewTree {
     pub(super) fn row_orders<'a>(
         &mut self,
         rows: impl IntoIterator<Item = (usize, &'a wire::Node)>,
-    ) -> Rc<HashMap<usize, u64>> {
-        let mut orders = HashMap::new();
-        for (index, row) in rows {
-            orders.insert(index, self.walked);
-            self.walked += subtree(row);
-        }
-        Rc::new(orders)
+    ) -> Rc<RowOrders> {
+        let (offsets, span) = row_offsets(rows);
+        self.rows_walked(offsets, span)
+    }
+
+    pub(super) fn rows_walked(
+        &mut self,
+        offsets: Rc<HashMap<usize, u64>>,
+        span: u64,
+    ) -> Rc<RowOrders> {
+        let base = self.walked;
+        self.walked += span;
+        Rc::new(RowOrders { base, offsets })
     }
 
     pub(super) fn in_row<R>(
         &mut self,
-        orders: &HashMap<usize, u64>,
+        orders: &RowOrders,
         index: usize,
         lower: impl FnOnce(&mut Self) -> R,
     ) -> R {
-        let at = orders.get(&index).copied().unwrap_or(self.walked);
+        let at = (orders.offsets.get(&index)).map_or(self.walked, |offset| orders.base + offset);
         let walked = std::mem::replace(&mut self.walked, at);
         let lowered = lower(self);
         self.walked = walked;

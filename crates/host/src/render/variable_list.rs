@@ -15,6 +15,8 @@ use super::*;
 pub(super) struct VariableList {
     pub(super) state: ListState,
     pub(super) rows: HashMap<usize, wire::Node>,
+    row_offsets: std::rc::Rc<HashMap<usize, u64>>,
+    rows_span: u64,
     item_count: usize,
     revision: u64,
     zoom: Option<f32>,
@@ -51,14 +53,9 @@ impl ViewTree {
         else {
             unreachable!()
         };
-        let orders = self.row_orders((*range_start..).zip(children.iter()));
         let key = path.clone();
         let scope = native_id(id);
         let zoom = self.text_scale;
-        let (trace, revision) = (
-            self.perf_key.filter(|_| self.send_trace),
-            self.trace_revision,
-        );
         self.sync_list(node);
         let list = self
             .variable_lists
@@ -69,42 +66,9 @@ impl ViewTree {
             list.zoom = zoom;
             list.inferred = None;
         }
-        let incoming = *range_start..range_start.saturating_add(children.len());
-        let mut changed = Vec::new();
-        for (index, row) in incoming.clone().zip(children) {
-            if list.rows.get(&index) != Some(row) {
-                list.rows.insert(index, row.clone());
-                changed.push(index);
-            }
-        }
-        list.rows.retain(|index, _| incoming.contains(index));
-        if let Some(view) = trace
-            && !changed.is_empty()
-        {
-            tracing::debug!(
-                target: "ducktape::send_trace",
-                stage = "list_rows_changed",
-                elapsed_us = crate::send_trace::elapsed_us(),
-                ?view,
-                path = ?key,
-                revision,
-                ?changed,
-                range_start = *range_start,
-                rows = children.len(),
-            );
-        }
-        #[cfg(test)]
-        {
-            list.remeasured += changed.len();
-        }
-        if !changed.is_empty() {
-            list.inferred = None;
-        }
-        for index in changed {
-            list.state.remeasure_items(index..index + 1);
-        }
-
+        let (row_offsets, rows_span) = (list.row_offsets.clone(), list.rows_span);
         let state = list.state.clone();
+        let orders = self.rows_walked(row_offsets, rows_span);
         let weak = cx.entity().downgrade();
         let render_key = key.clone();
         let owner = self.owner.clone();
@@ -294,8 +258,67 @@ impl ViewTree {
         let mut lists = vec![root];
         while let Some(node) = lists.pop() {
             self.sync_list(node);
+            self.take_rows(node);
             lists.extend(node.children());
         }
+    }
+
+    fn take_rows(&mut self, node: &wire::Node) {
+        let wire::Node::List {
+            path,
+            range_start,
+            children,
+            ..
+        } = node
+        else {
+            return;
+        };
+        let (trace, revision) = (
+            self.perf_key.filter(|_| self.send_trace),
+            self.trace_revision,
+        );
+        let (row_offsets, rows_span) =
+            super::boundary::row_offsets((*range_start..).zip(children.iter()));
+        let Some(list) = self.variable_lists.get_mut(path) else {
+            return;
+        };
+        let incoming = *range_start..range_start.saturating_add(children.len());
+        let mut changed = Vec::new();
+        for (index, row) in incoming.clone().zip(children) {
+            if list.rows.get(&index) != Some(row) {
+                list.rows.insert(index, row.clone());
+                changed.push(index);
+            }
+        }
+        list.rows.retain(|index, _| incoming.contains(index));
+        list.row_offsets = row_offsets;
+        list.rows_span = rows_span;
+        let rows_changed = !changed.is_empty();
+        if let Some(view) = trace.filter(|_| rows_changed) {
+            tracing::debug!(
+                target: "ducktape::send_trace",
+                stage = "list_rows_changed",
+                elapsed_us = crate::send_trace::elapsed_us(),
+                ?view,
+                ?path,
+                revision,
+                ?changed,
+                range_start = *range_start,
+                rows = children.len(),
+            );
+        }
+        #[cfg(test)]
+        {
+            list.remeasured += changed.len();
+        }
+        if rows_changed {
+            list.inferred = None;
+        }
+        for index in changed {
+            list.state.remeasure_items(index..index + 1);
+        }
+        let holds_every_row = list.rows.len() == list.item_count;
+        list.state.set_measure_all(holds_every_row);
     }
 
     pub(super) fn sync_list(&mut self, node: &wire::Node) {
@@ -337,6 +360,8 @@ impl ViewTree {
             VariableList {
                 state,
                 rows: HashMap::new(),
+                row_offsets: Default::default(),
+                rows_span: 0,
                 item_count: *item_count,
                 revision: *revision,
                 zoom,
