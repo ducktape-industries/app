@@ -403,14 +403,7 @@ pub fn needed(
     own: Option<u64>,
 ) -> Option<Words> {
     let bound = |name: &str| bound(name, roles);
-    const PROGRAM: &str = "Program ";
-    let (by, id) = match bound(program) {
-        true => ("System".to_owned(), None),
-        false => (
-            format!("{PROGRAM}{program}"),
-            Some(PROGRAM.len()..PROGRAM.len() + program.len()),
-        ),
-    };
+    let (by, id) = asker(program, roles);
     let words = |said: String, shown: Option<String>, card: Card| Words {
         title: ACCOUNT,
         said,
@@ -631,6 +624,129 @@ pub fn needed(
 
 pub(super) fn bound(program: &str, roles: Option<&abi::Roles>) -> bool {
     roles.is_some_and(|roles| roles.iter().any(|(_, bound)| bound == program))
+}
+
+fn asker(program: &str, roles: Option<&abi::Roles>) -> (String, Option<Range<usize>>) {
+    const PROGRAM: &str = "Program ";
+    match bound(program, roles) {
+        true => ("System".to_owned(), None),
+        false => (
+            format!("{PROGRAM}{program}"),
+            Some(PROGRAM.len()..PROGRAM.len() + program.len()),
+        ),
+    }
+}
+
+/// One step of an `op.bulk` as its card shows it.
+pub enum Row {
+    /// An op this app words itself (`needed`), its words made whole.
+    Worded { target: String, words: Words },
+    /// Any other op: its target's description, if it gives one, its size, and the warning
+    /// `needed` gives a role's op (empty where it asks nothing).
+    Described {
+        target: String,
+        description: Option<describe::Description>,
+        len: usize,
+        warning: String,
+    },
+}
+
+pub fn bulk(program: &str, roles: Option<&abi::Roles>, own: Option<u64>, rows: Vec<Row>) -> Words {
+    let (by, id) = asker(program, roles);
+    let identity_role = roles
+        .and_then(|roles| roles.bound(abi::role::IDENTITY).ok())
+        .map_or(identity::PROGRAM, String::as_str);
+    let count = rows.len();
+    let mut title = NETWORK;
+    let mut lines = Vec::with_capacity(count);
+    let mut facts = Vec::with_capacity(count + 1);
+    let mut warnings = Vec::new();
+    let mut danger = false;
+    for (index, row) in rows.into_iter().enumerate() {
+        let (target, what) = match row {
+            Row::Worded { target, words } => {
+                danger |= words.card.danger;
+                warnings.push(words.card.warning);
+                (target, words.card.title)
+            }
+            Row::Described {
+                target,
+                description,
+                len,
+                warning,
+            } => {
+                warnings.push(warning);
+                (
+                    target,
+                    shown(description.as_ref(), len).replace('\n', " · "),
+                )
+            }
+        };
+        if target == identity_role {
+            title = ACCOUNT;
+        }
+        let step = format!("{what} ({target})");
+        lines.push(format!("{}. {step}", index + 1));
+        facts.push(Fact::new(&format!("Step {}", index + 1), step, false));
+    }
+    facts.push(signs(own));
+    warnings
+        .push("They land together or not at all: if one is refused, none of them stays.".into());
+    let mut said = std::collections::HashSet::new();
+    warnings.retain(|warning| !warning.is_empty() && said.insert(warning.clone()));
+    Words {
+        title,
+        said: format!(
+            "{by} asks your key to sign {count} operations as one. Approve only if you meant to."
+        ),
+        id,
+        shown: Some(lines.join("\n")),
+        described: false,
+        card: Card {
+            title: format!("{APPROVE}: {count} operations together"),
+            facts,
+            warning: warnings.join(" "),
+            verb: APPROVE,
+            danger,
+        },
+        removal: None,
+    }
+}
+
+/// Where an earlier step's result goes in `shown`, a step's description: the one field that
+/// differs between the step described with the fill all 0x00 (`low`) and all 0xFF (`high`).
+pub fn fill_shown(
+    shown: &mut describe::Description,
+    low: Option<&describe::Description>,
+    high: Option<&describe::Description>,
+    from: u32,
+) -> Result<(), String> {
+    let unplaced = || {
+        format!(
+            "the card cannot show where the result of step {} goes",
+            from + 1
+        )
+    };
+    let (Some(low), Some(high)) = (low, high) else {
+        return Err(unplaced());
+    };
+    let shaped_as_shown = |other: &describe::Description| {
+        other.title == shown.title
+            && other.fields.len() == shown.fields.len()
+            && (other.fields.iter().zip(&shown.fields)).all(|(field, own)| field.label == own.label)
+    };
+    let both_shaped = shaped_as_shown(low) && shaped_as_shown(high);
+    if !both_shaped {
+        return Err(unplaced());
+    }
+    let differing: Vec<usize> = (0..low.fields.len())
+        .filter(|&at| low.fields[at].value != high.fields[at].value)
+        .collect();
+    let [field] = differing[..] else {
+        return Err(unplaced());
+    };
+    shown.fields[field].value = describe::Value::Text(format!("the result of step {}", from + 1));
+    Ok(())
 }
 
 pub fn allowing(
@@ -1543,5 +1659,98 @@ mod sealing_tests {
             unclaimed.said.contains("Its owner (unclaimed)"),
             "{unclaimed:?}"
         );
+    }
+}
+
+#[cfg(test)]
+mod bulk_tests {
+    use super::*;
+
+    fn relink(policy: &str) -> describe::Description {
+        describe::Description {
+            title: "Relink · files".into(),
+            fields: vec![
+                describe::Field {
+                    label: "key".into(),
+                    value: describe::Value::Text("/shared/agents/rover".into()),
+                },
+                describe::Field {
+                    label: "policy".into(),
+                    value: describe::Value::Text(policy.into()),
+                },
+            ],
+        }
+    }
+
+    #[test]
+    fn the_field_a_fill_writes_shows_as_the_earlier_steps_result() {
+        let mut shown = relink("#0");
+        let high = relink("#18446744073709551615");
+        fill_shown(&mut shown, Some(&relink("#0")), Some(&high), 3).unwrap();
+        assert_eq!(
+            shown.fields[1].value,
+            describe::Value::Text("the result of step 4".into())
+        );
+        assert_eq!(shown.fields[0], relink("#0").fields[0]);
+    }
+
+    #[test]
+    fn a_fill_the_card_cannot_place_is_refused() {
+        let mut shown = relink("#0");
+        assert!(fill_shown(&mut shown, None, Some(&relink("#1")), 0).is_err());
+        assert!(fill_shown(&mut shown, Some(&relink("#0")), Some(&relink("#0")), 0).is_err());
+        let mut two_fields = relink("#1");
+        two_fields.fields[0].value = describe::Value::Text("/elsewhere".into());
+        assert!(fill_shown(&mut shown, Some(&relink("#0")), Some(&two_fields), 0).is_err());
+    }
+
+    #[test]
+    fn one_card_lists_every_step_in_order_and_says_they_land_together() {
+        let rows = vec![
+            Row::Described {
+                target: "identity".into(),
+                description: Some(describe::Description {
+                    title: "Create agent · rover".into(),
+                    fields: Vec::new(),
+                }),
+                len: 9,
+                warning: String::new(),
+            },
+            Row::Described {
+                target: "files".into(),
+                description: None,
+                len: 12,
+                warning: String::new(),
+            },
+        ];
+        let words = bulk("harness-view", None, Some(15), rows);
+        assert_eq!(
+            words.said,
+            "Program harness-view asks your key to sign 2 operations as one. Approve only if you meant to."
+        );
+        assert_eq!(
+            words.shown.as_deref(),
+            Some("1. Create agent · rover (identity)\n2. 12 bytes this app cannot read (files)")
+        );
+        assert_eq!(words.title, ACCOUNT);
+        assert_eq!(words.card.facts.len(), 3);
+        assert_eq!(words.card.facts[0].label, "Step 1");
+        assert!(!words.described);
+        assert!(words.card.warning.contains("land together or not at all"));
+    }
+
+    #[test]
+    fn a_role_steps_warning_stays_on_the_bulk_card_once() {
+        let warning =
+            "This phone's key votes in the validators' program. Approve only if you meant to.";
+        let vote = || Row::Described {
+            target: "valset".into(),
+            description: None,
+            len: 4,
+            warning: warning.into(),
+        };
+        let words = bulk("harness-view", None, None, vec![vote(), vote()]);
+        assert!(words.card.warning.starts_with(warning));
+        assert_eq!(words.card.warning.matches(warning).count(), 1);
     }
 }

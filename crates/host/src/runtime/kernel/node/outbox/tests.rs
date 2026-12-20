@@ -42,6 +42,7 @@ fn write(
         landing: Landing::new(seat.network().as_bytes(), "chat", body.to_vec()),
         signer,
         answer: Some(answer),
+        bulk: false,
     };
     (write, answered)
 }
@@ -458,5 +459,39 @@ async fn a_networks_outbox_ends_with_its_network_and_lets_its_writes_go() {
     assert!(
         !matches!(answered.await, Ok(Ok(_))),
         "its write let go with the network"
+    );
+}
+
+#[test]
+fn a_bulk_receipt_names_the_step_it_was_refused_at_and_a_frame_refused_before_any_step_is_its_own()
+{
+    let refusal = wire::Error::new("refused", "no");
+    let refused = methods::Submitted::Refused {
+        frame: [1; 32],
+        until: 9,
+        refusal: refusal.clone(),
+    };
+    assert_eq!(
+        bulked(refused.clone(), 3),
+        Ok(methods::Bulked::Refused {
+            frame: [1; 32],
+            until: 9,
+            step: 2,
+            refusal: refusal.clone(),
+        })
+    );
+    assert_eq!(bulked(refused, 0), Err(refusal));
+    let applied = methods::Submitted::Applied {
+        frame: [1; 32],
+        until: 9,
+        output: abi::encode(&vec![vec![7u8], Vec::new()]),
+    };
+    assert_eq!(
+        bulked(applied, 2),
+        Ok(methods::Bulked::Applied {
+            frame: [1; 32],
+            until: 9,
+            outputs: vec![vec![7], Vec::new()],
+        })
     );
 }

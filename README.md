@@ -229,7 +229,9 @@ newest Linux archive of each channel.
   every method a borsh type in `view_wire::methods`, named `<capability>.<op>`:
   `program.query`/`op.submit`/`program.watch` `Call{target, body}` (`program.watch`: a standing
   query the node answers again with each block that moves it), `program.changes <program>`,
-  `program.describe`, `chain.status`/`block`/`blocks`/`heads`, `invite.create`,
+  `op.bulk` (several ops signed as one `$bulk` frame that lands whole or not at all; each step is
+  asked as `op.submit` asks it, and the steps that ask share one card), `program.describe`,
+  `chain.status`/`block`/`blocks`/`heads`, `invite.create`,
   `invite.device` (with feature `reach`: this node's signed access info carrying a fresh invite
   secret for one more device, which the view then registers with identity `Invite`),
   `blob.get` (a blob's body, kept on disk by its id once read), `blob.manifest`, `blob.section` (one custom section of a blob), each read through the host's blob store, `link.open`, `link.window`, `link.pane` (a new pane beside the view, a window of its own in the headless layout; a phone's goes over it), `link.read` (what a link holds, a range at a time: a `duck://` file or blob off the node its chain names, or an `http(s)` link at a public address, fetched from this machine), `host.widget` (the one MessagePack method: a tree

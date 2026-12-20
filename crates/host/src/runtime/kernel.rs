@@ -496,6 +496,7 @@ pub(super) fn answer(
                 Some(words) => node::spawn_consented(view, id, payload, call, words),
             }
         }
+        (Capability::Op, "bulk") => node::spawn_bulk(view, id, payload, seated_account(props)),
         (Capability::Op, "allow") => node::allow(view, id, payload, seated_account(props)),
         (Capability::Op, "held") => node::held(view, id, payload),
         // blobs put in the person's name, with no card: the host builds

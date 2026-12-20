@@ -66,7 +66,8 @@ programs and then moves the pin here.
   breach of this rule still to remove.
 - **No payload.** `program.query` and `op.submit` carry `Call{target, body}`:
   the app signs and forwards `body` and returns the program's bytes as they
-  are. `program.describe` makes an op readable by running the program's own
+  are. `op.bulk` carries several such steps, signs them as one `$bulk` frame
+  and returns each step's bytes. `program.describe` makes an op readable by running the program's own
   describe module, sandboxed.
 - **No program state.** The app's entities hold the node, the key, the
   account, which screen shows and where panes sit. What a person does inside

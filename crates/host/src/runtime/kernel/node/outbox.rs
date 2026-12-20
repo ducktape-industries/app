@@ -14,6 +14,7 @@ struct Write {
     signer: backend::Seated,
     landing: Landing,
     answer: Option<oneshot::Sender<Answer>>,
+    bulk: bool,
 }
 
 /// An ended write whose `op.submit` had no one left to answer, kept until a view of its program and key hears it.
@@ -114,6 +115,25 @@ pub(super) async fn hold(
     program: &'static str,
     call: methods::Call,
 ) -> Answer {
+    hold_write(asks, node, program, call, false).await
+}
+
+pub(super) async fn hold_bulk(
+    asks: Asks,
+    node: Node,
+    program: &'static str,
+    call: methods::Call,
+) -> Answer {
+    hold_write(asks, node, program, call, true).await
+}
+
+async fn hold_write(
+    asks: Asks,
+    node: Node,
+    program: &'static str,
+    call: methods::Call,
+    bulk: bool,
+) -> Answer {
     let signer = node.seat()?.seated_signer()?;
     let (answer, answered) = oneshot::channel();
     let write = Write {
@@ -123,6 +143,7 @@ pub(super) async fn hold(
         call,
         signer,
         answer: Some(answer),
+        bulk,
     };
     let held = asks.0.send(Ask::Hold(node.client.clone(), Box::new(write)));
     drop(asks);
@@ -306,9 +327,18 @@ impl Outbox {
         }
     }
 
-    fn end(&mut self, at: usize, answer: Result<methods::Submitted, wire::Error>) {
+    fn end(&mut self, at: usize, answer: Result<(methods::Submitted, usize), wire::Error>) {
         let mut write = self.writes.remove(at);
-        let encoded = answer.clone().map(|submitted| methods::encode(&submitted));
+        let encoded = match write.bulk {
+            true => answer
+                .clone()
+                .and_then(|(submitted, ran)| bulked(submitted, ran))
+                .map(|bulked| methods::encode(&bulked)),
+            false => answer
+                .clone()
+                .map(|(submitted, _)| methods::encode(&submitted)),
+        };
+        let answer = answer.map(|(submitted, _)| submitted);
         let answered = write
             .answer
             .take()
@@ -339,7 +369,7 @@ async fn step(
     write: &mut Write,
     client: &RpcClient,
     tip: noded::Tip,
-) -> Option<Result<methods::Submitted, wire::Error>> {
+) -> Option<Result<(methods::Submitted, usize), wire::Error>> {
     let landed = write.landing.on_head(client, &write.signer, tip).await?;
     Some(match landed {
         Landed::Carried { frame, located } => Ok(carried(&frame, &located)),
@@ -348,10 +378,11 @@ async fn step(
     })
 }
 
-fn carried(frame: &noded::Frame, located: &noded::Located) -> methods::Submitted {
+fn carried(frame: &noded::Frame, located: &noded::Located) -> (methods::Submitted, usize) {
     let (id, until) = (frame.body.id(), frame.body.until());
-    let outcome = located.tx.receipt.as_ref().map(|receipt| &receipt.outcome);
-    match outcome {
+    let receipt = located.tx.receipt.as_ref();
+    let ran = receipt.map_or(0, |receipt| receipt.nested.len());
+    let submitted = match receipt.map(|receipt| &receipt.outcome) {
         Some(abi::Outcome::Applied { output }) => methods::Submitted::Applied {
             frame: id,
             until,
@@ -363,6 +394,46 @@ fn carried(frame: &noded::Frame, located: &noded::Located) -> methods::Submitted
             refusal: wire::Error::new(refusal.reason.clone(), refusal.sentence.clone()),
         },
         None => methods::Submitted::InDoubt { frame: id, until },
+    };
+    (submitted, ran)
+}
+
+pub(super) fn bulked(
+    submitted: methods::Submitted,
+    ran: usize,
+) -> Result<methods::Bulked, wire::Error> {
+    match submitted {
+        methods::Submitted::Applied {
+            frame,
+            until,
+            output,
+        } => match methods::decode::<Vec<Vec<u8>>>(&output) {
+            Ok(outputs) => Ok(methods::Bulked::Applied {
+                frame,
+                until,
+                outputs,
+            }),
+            Err(error) => Err(wire::Error::new(
+                refusal::NODE_FAILED,
+                format!("a $bulk receipt's output is not its steps' outputs: {error}"),
+            )),
+        },
+        methods::Submitted::Refused {
+            frame,
+            until,
+            refusal,
+        } => match ran.checked_sub(1) {
+            Some(step) => Ok(methods::Bulked::Refused {
+                frame,
+                until,
+                step: step as u32,
+                refusal,
+            }),
+            None => Err(refusal),
+        },
+        methods::Submitted::InDoubt { frame, until } => {
+            Ok(methods::Bulked::InDoubt { frame, until })
+        }
     }
 }
 

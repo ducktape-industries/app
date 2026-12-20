@@ -25,6 +25,8 @@ mod outbox;
 pub(in crate::runtime) use outbox::WriteQueue;
 mod standing;
 pub(in crate::runtime) use standing::{Carried, carried};
+mod bulk;
+pub(super) use bulk::spawn_bulk;
 
 pub type Answered = rt::Fut<'static, Answer>;
 /// One node-backed method: the node to ask and the request's payload in,
@@ -1341,7 +1343,7 @@ async fn guest_submitted(
     guest: &super::super::roster::Guest,
     call: methods::Call,
 ) -> Answer {
-    let sent = guest_sent(&node.client, guest, &call.target, call.body).await?;
+    let (sent, _) = guest_sent(&node.client, guest, &call.target, call.body).await?;
     Ok(methods::encode(&sent))
 }
 
@@ -1350,7 +1352,7 @@ async fn guest_sent(
     guest: &super::super::roster::Guest,
     target: &str,
     payload: Vec<u8>,
-) -> Result<methods::Submitted, wire::Error> {
+) -> Result<(methods::Submitted, usize), wire::Error> {
     let signed = guest_frame(client, guest, target, payload).await;
     let frame = signed.map_err(|refusal| match transport_failed(&refusal) {
         true => wire::Error::new(refusal::RPC_CLIENT, refusal.message),
@@ -1358,14 +1360,18 @@ async fn guest_sent(
     })?;
     let (id, until) = (frame.body.id(), frame.body.until());
     let submitted = match guest.home.preconfirm(frame.encode()).await {
-        Ok(receipt) => match receipt.outcome {
-            abi::Outcome::Applied { .. } => methods::Submitted::InDoubt { frame: id, until },
-            abi::Outcome::Rejected(refusal) => methods::Submitted::Refused {
-                frame: id,
-                until,
-                refusal: wire::Error::new(refusal.reason, refusal.sentence),
-            },
-        },
+        Ok(receipt) => {
+            let ran = receipt.nested.len();
+            let submitted = match receipt.outcome {
+                abi::Outcome::Applied { .. } => methods::Submitted::InDoubt { frame: id, until },
+                abi::Outcome::Rejected(refusal) => methods::Submitted::Refused {
+                    frame: id,
+                    until,
+                    refusal: wire::Error::new(refusal.reason, refusal.sentence),
+                },
+            };
+            (submitted, ran)
+        }
         Err(
             error @ (noded_client::Error::Refused(_)
             | noded_client::Error::Unreachable(_)
@@ -1377,7 +1383,7 @@ async fn guest_sent(
             noded_client::Error::Transport(_)
             | noded_client::Error::Failed { .. }
             | noded_client::Error::Decode(_),
-        ) => methods::Submitted::InDoubt { frame: id, until },
+        ) => (methods::Submitted::InDoubt { frame: id, until }, 0),
     };
     Ok(submitted)
 }
@@ -1409,7 +1415,7 @@ pub async fn send_landed(
     payload: Vec<u8>,
 ) -> Result<Sent, wire::Error> {
     if let Some(guest) = guest {
-        return match guest_sent(&client, &guest, &target, payload).await? {
+        return match guest_sent(&client, &guest, &target, payload).await?.0 {
             methods::Submitted::Refused {
                 frame,
                 until,
