@@ -4,13 +4,15 @@
 //! no recovery phrase: a lost device's key is not recovered, the ACCOUNT is
 //! (another device, a passkey or a recovery key adds the new device's key).
 //!
-//! On macOS the key lives in the data protection keychain, this device
-//! only, never synchronized, and reading it asks for Touch ID (the login
-//! password on a Mac without it): the key itself is locked, not a check in
-//! front of it. The app asks once for its run, never once per network: the
-//! first read asks, every network's read after it rides that answer
-//! ([`Prompt`]), and only a refusal or Lock makes the next read ask again.
-//! Keeping one asks nothing. A key the file keychain kept for
+//! On macOS the keys live in the data protection keychain, this device
+//! only, never synchronized. One item there is behind Touch ID (the login
+//! password on a Mac without it): the vault key, which every network's key
+//! is sealed under ([`Sealed`]), so the keys themselves are locked, not a
+//! check in front of them. That item is the only read that asks: a run's
+//! first read of it asks, every later read rides that answer ([`Prompt`]),
+//! and only a refusal or Lock makes the next read ask again, however many
+//! networks the device holds. A key an earlier build kept behind Touch ID
+//! on its own is sealed once and its item deleted. A key the file keychain kept for
 //! an earlier build moves there once; only once it is kept there is the
 //! file keychain's item overwritten with [`MOVED`], which is never a key.
 //! A build that can't reach the keychain (one from before, a rollback, a
@@ -86,6 +88,117 @@ trait Keychain {
     fn delete(&self) -> Result<(), i32>;
 }
 
+/// One network's key on a Mac: sealed under the vault key, the one item behind Touch ID, and kept
+/// beside it asking nothing; `before` is where an earlier build kept it behind Touch ID on its own.
+#[cfg(any(target_os = "macos", test))]
+struct Sealed {
+    vault: Box<dyn Keychain>,
+    sealed: Box<dyn Keychain>,
+    before: Box<dyn Keychain>,
+}
+
+#[cfg(any(target_os = "macos", test))]
+const UNREADABLE: i32 = -26275;
+
+#[cfg(any(target_os = "macos", test))]
+const NONCE: usize = 12;
+
+#[cfg(any(target_os = "macos", test))]
+impl Sealed {
+    fn made_vault_key(&self) -> Result<Zeroizing<Vec<u8>>, i32> {
+        match self.vault.copy() {
+            Err(NOT_FOUND) => {}
+            read => return read,
+        }
+        let vault_key = Zeroizing::new(new_seed().to_vec());
+        match self.vault.add(&vault_key) {
+            Ok(()) => Ok(vault_key),
+            Err(DUPLICATE) => self.vault.copy(),
+            Err(status) => Err(status),
+        }
+    }
+
+    fn seal(&self, seed: &[u8]) -> Result<(), i32> {
+        let vault_key = self.made_vault_key()?;
+        self.sealed.add(&sealed_box(&vault_key, seed)?)
+    }
+}
+
+#[cfg(any(target_os = "macos", test))]
+impl Keychain for Sealed {
+    fn copy(&self) -> Result<Zeroizing<Vec<u8>>, i32> {
+        match self.sealed.copy() {
+            Ok(sealed) => {
+                let vault_key = match self.vault.copy() {
+                    Err(NOT_FOUND) => Err(UNREADABLE),
+                    read => read,
+                }?;
+                return opened_box(&vault_key, &sealed);
+            }
+            Err(NOT_FOUND) => {}
+            Err(status) => return Err(status),
+        }
+        let seed = self.before.copy()?;
+        self.seal(&seed)?;
+        match self.before.delete() {
+            Ok(()) | Err(NOT_FOUND) => Ok(seed),
+            Err(status) => Err(status),
+        }
+    }
+
+    fn find(&self) -> Result<(), i32> {
+        match self.sealed.find() {
+            Err(NOT_FOUND) => self.before.find(),
+            found => found,
+        }
+    }
+
+    fn add(&self, seed: &[u8]) -> Result<(), i32> {
+        match self.before.find() {
+            Ok(()) | Err(LOCKED) => return Err(DUPLICATE),
+            Err(NOT_FOUND) => {}
+            Err(status) => return Err(status),
+        }
+        self.seal(seed)
+    }
+
+    fn delete(&self) -> Result<(), i32> {
+        match (self.sealed.delete(), self.before.delete()) {
+            (Err(NOT_FOUND), Err(NOT_FOUND)) => Err(NOT_FOUND),
+            (Ok(()) | Err(NOT_FOUND), Ok(()) | Err(NOT_FOUND)) => Ok(()),
+            (Err(status), _) | (_, Err(status)) => Err(status),
+        }
+    }
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn cipher(vault_key: &[u8]) -> Result<chacha20poly1305::ChaCha20Poly1305, i32> {
+    use chacha20poly1305::aead::KeyInit as _;
+    chacha20poly1305::ChaCha20Poly1305::new_from_slice(vault_key).map_err(|_| UNREADABLE)
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn sealed_box(vault_key: &[u8], seed: &[u8]) -> Result<Vec<u8>, i32> {
+    use chacha20poly1305::aead::Aead as _;
+    use rand::RngCore as _;
+    let mut nonce = [0u8; NONCE];
+    rand::rngs::OsRng.fill_bytes(&mut nonce);
+    let sealed = cipher(vault_key)?
+        .encrypt(chacha20poly1305::Nonce::from_slice(&nonce), seed)
+        .map_err(|_| UNREADABLE)?;
+    Ok([nonce.as_slice(), &sealed].concat())
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn opened_box(vault_key: &[u8], sealed: &[u8]) -> Result<Zeroizing<Vec<u8>>, i32> {
+    use chacha20poly1305::aead::Aead as _;
+    let (nonce, sealed) = sealed.split_at_checked(NONCE).ok_or(UNREADABLE)?;
+    cipher(vault_key)?
+        .decrypt(chacha20poly1305::Nonce::from_slice(nonce), sealed)
+        .map(Zeroizing::new)
+        .map_err(|_| UNREADABLE)
+}
+
 type Stores = Option<(Option<Box<dyn Keychain>>, keyring::Entry)>;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -94,15 +207,15 @@ enum KeyOpen {
     Held,
 }
 
-/// The app's one Touch ID question and the person's answer to it: every network's key read rides it.
+/// The app's one Touch ID question: the context every read of the one Touch ID item rides, until
+/// it is refused or locked.
 #[derive(Clone)]
 pub(crate) struct Prompt(Arc<Question>);
 
 struct Question {
     #[cfg(target_os = "macos")]
     context: keychain::Context,
-    answer: std::sync::OnceLock<Result<(), i32>>,
-    no_longer_opens: std::sync::atomic::AtomicBool,
+    refused: std::sync::atomic::AtomicBool,
 }
 
 /// Where the app's one question stands: none yet, or the one every read rides.
@@ -152,29 +265,18 @@ impl Prompt {
         Self(Arc::new(Question {
             #[cfg(target_os = "macos")]
             context: keychain::Context::new(),
-            answer: std::sync::OnceLock::new(),
-            no_longer_opens: std::sync::atomic::AtomicBool::new(false),
+            refused: std::sync::atomic::AtomicBool::new(false),
         }))
     }
 
     fn spent(&self) -> bool {
-        let refused = matches!(self.0.answer.get(), Some(Err(_)));
-        refused
-            || self
-                .0
-                .no_longer_opens
-                .load(std::sync::atomic::Ordering::Relaxed)
+        self.0.refused.load(std::sync::atomic::Ordering::Relaxed)
     }
 
-    #[cfg(target_os = "macos")]
-    fn answered(&self, ask: impl FnOnce() -> Result<(), i32>) -> Result<(), i32> {
-        *self.0.answer.get_or_init(ask)
-    }
-
-    #[cfg(target_os = "macos")]
-    fn opens_no_more(&self) {
+    #[cfg(any(target_os = "macos", test))]
+    fn refuse(&self) {
         self.0
-            .no_longer_opens
+            .refused
             .store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
@@ -207,11 +309,23 @@ fn stores(
     os_store().map_err(refused)?;
     let entry = keyring::Entry::new(SERVICE, &account).map_err(refused)?;
     #[cfg(target_os = "macos")]
-    let keychain: Option<Box<dyn Keychain>> = Some(Box::new(keychain::Item::new(
-        SERVICE,
-        account,
-        prompt.cloned(),
-    )));
+    let keychain: Option<Box<dyn Keychain>> = Some(Box::new(Sealed {
+        vault: Box::new(keychain::Item::new(
+            SERVICE,
+            format!("device-key-vault:{}", home.display()),
+            keychain::Access::TouchId(prompt.cloned()),
+        )),
+        sealed: Box::new(keychain::Item::new(
+            SERVICE,
+            format!("sealed-{account}"),
+            keychain::Access::WhenUnlocked,
+        )),
+        before: Box::new(keychain::Item::new(
+            SERVICE,
+            account,
+            keychain::Access::TouchId(Some(Prompt::new())),
+        )),
+    }));
     #[cfg(not(target_os = "macos"))]
     let keychain = None;
     Ok(Some((keychain, entry)))
@@ -575,15 +689,13 @@ fn level_in(keychain: Option<&dyn Keychain>) -> Result<KeyLevel, String> {
 
 #[cfg(target_os = "macos")]
 mod keychain {
-    use block2::RcBlock;
     use core_foundation::base::{CFType, TCFType as _, kCFAllocatorDefault};
     use core_foundation::boolean::CFBoolean;
     use core_foundation::data::CFData;
     use core_foundation::dictionary::CFDictionary;
     use core_foundation::string::{CFString, CFStringRef};
-    use objc2::encode::{Encode, Encoding};
     use objc2::rc::Retained;
-    use objc2::runtime::{AnyObject, Bool};
+    use objc2::runtime::AnyObject;
     use objc2::{class, msg_send, msg_send_id};
     use objc2_foundation::NSString;
     use security_framework_sys::access_control::{
@@ -601,12 +713,6 @@ mod keychain {
     use zeroize::Zeroizing;
 
     const RELEASE_SIGNING_TEAM: &str = "8464KRUNQG";
-    const LA_ACCESS_CONTROL_OPERATION_USE_ITEM: isize = 1;
-    const LA_ERROR_AUTHENTICATION_FAILED: isize = -1;
-    const LA_ERROR_USER_CANCEL: isize = -2;
-    const LA_ERROR_SYSTEM_CANCEL: isize = -4;
-    const LA_ERROR_APP_CANCEL: isize = -9;
-    const LA_ERROR_NOT_INTERACTIVE: isize = -1004;
 
     #[link(name = "LocalAuthentication", kind = "framework")]
     unsafe extern "C" {}
@@ -628,54 +734,19 @@ mod keychain {
     // SAFETY: as above
     unsafe impl Sync for Context {}
 
-    /// A `SecAccessControlRef`, as an Objective-C argument.
-    #[repr(transparent)]
-    struct AccessControl(*const std::ffi::c_void);
-
-    // SAFETY: a `SecAccessControlRef` points to Security's opaque `__SecAccessControl`
-    unsafe impl Encode for AccessControl {
-        const ENCODING: Encoding = Encoding::Pointer(&Encoding::Struct("__SecAccessControl", &[]));
-    }
-
     impl Context {
         pub(super) fn new() -> Self {
-            Self {
-                // SAFETY: `LAContext` is linked above; `new` is its own
-                context: unsafe { msg_send_id![class!(LAContext), new] },
-            }
+            // SAFETY: `LAContext` is linked above; `new` is its own
+            let context: Retained<AnyObject> = unsafe { msg_send_id![class!(LAContext), new] };
+            let reason = NSString::from_str(REASON);
+            // SAFETY: LAContext's own setter
+            let () = unsafe { msg_send![&*context, setLocalizedReason: &*reason] };
+            Self { context }
         }
 
         pub(super) fn invalidate(&self) {
             // SAFETY: LAContext's own `invalidate`
             let () = unsafe { msg_send![&*self.context, invalidate] };
-        }
-
-        fn ask(&self, access: &CFType) -> Result<(), i32> {
-            let (answer, answered) = std::sync::mpsc::channel();
-            let reply = RcBlock::new(move |granted: Bool, error: *mut AnyObject| {
-                let outcome = match granted.as_bool() {
-                    true => Ok(()),
-                    false => Err(touch_id_refused(error)),
-                };
-                let _ = answer.send(outcome);
-            });
-            let reason = NSString::from_str(REASON);
-            let access = AccessControl(access.as_CFTypeRef());
-            // SAFETY: LAContext's own method; the access control outlives the call, and the
-            // block is copied by it
-            let () = unsafe {
-                msg_send![
-                    &*self.context,
-                    evaluateAccessControl: access,
-                    operation: LA_ACCESS_CONTROL_OPERATION_USE_ITEM,
-                    localizedReason: &*reason,
-                    reply: &*reply
-                ]
-            };
-            let outcome = answered.recv().unwrap_or(Err(errSecParam));
-            // SAFETY: LAContext's own setter
-            let () = unsafe { msg_send![&*self.context, setInteractionNotAllowed: Bool::YES] };
-            outcome
         }
 
         fn cf_type(&self) -> CFType {
@@ -684,33 +755,25 @@ mod keychain {
         }
     }
 
-    fn touch_id_refused(error: *mut AnyObject) -> i32 {
-        // SAFETY: the reply's NSError, alive while the reply runs
-        let Some(error) = (unsafe { error.as_ref() }) else {
-            return errSecParam;
-        };
-        // SAFETY: NSError's own `code`
-        let code: isize = unsafe { msg_send![error, code] };
-        match code {
-            LA_ERROR_USER_CANCEL | LA_ERROR_SYSTEM_CANCEL | LA_ERROR_APP_CANCEL => super::CANCELLED,
-            LA_ERROR_AUTHENTICATION_FAILED => super::AUTH_FAILED,
-            LA_ERROR_NOT_INTERACTIVE => super::LOCKED,
-            _ => errSecParam,
-        }
+    /// Who an item asks before it is read: the person, by Touch ID, on the run's one question; or
+    /// no one while this Mac is unlocked.
+    pub(super) enum Access {
+        TouchId(Option<super::Prompt>),
+        WhenUnlocked,
     }
 
     pub(super) struct Item {
         service: String,
         account: String,
-        prompt: Option<super::Prompt>,
+        access: Access,
     }
 
     impl Item {
-        pub(super) fn new(service: &str, account: String, prompt: Option<super::Prompt>) -> Self {
+        pub(super) fn new(service: &str, account: String, access: Access) -> Self {
             Self {
                 service: service.to_owned(),
                 account,
-                prompt,
+                access,
             }
         }
 
@@ -775,24 +838,34 @@ mod keychain {
         }
     }
 
-    impl super::Keychain for Item {
-        fn copy(&self) -> Result<Zeroizing<Vec<u8>>, i32> {
+    impl Item {
+        fn read(&self) -> Result<CFType, i32> {
+            // SAFETY: the Security framework's constant key
+            self.matching(unsafe { [(kSecReturnData, CFBoolean::true_value().into_CFType())] })
+        }
+
+        fn asked(&self, prompt: &super::Prompt) -> Result<CFType, i32> {
             match self.attributes() {
                 Ok(_) | Err(super::LOCKED) => {}
                 Err(status) => return Err(status),
             }
-            let prompt = self.prompt.as_ref().ok_or(errSecParam)?;
-            let access = protection()?;
-            prompt.answered(|| prompt.0.context.ask(&access))?;
             // SAFETY: the Security framework's constant keys
-            let found = self
-                .matching(unsafe {
-                    [
-                        (kSecReturnData, CFBoolean::true_value().into_CFType()),
-                        (kSecUseAuthenticationContext, prompt.0.context.cf_type()),
-                    ]
-                })
-                .inspect_err(|_| prompt.opens_no_more())?;
+            let found = self.matching(unsafe {
+                [
+                    (kSecReturnData, CFBoolean::true_value().into_CFType()),
+                    (kSecUseAuthenticationContext, prompt.0.context.cf_type()),
+                ]
+            });
+            found.inspect_err(|_| prompt.refuse())
+        }
+    }
+
+    impl super::Keychain for Item {
+        fn copy(&self) -> Result<Zeroizing<Vec<u8>>, i32> {
+            let found = match &self.access {
+                Access::TouchId(prompt) => self.asked(prompt.as_ref().ok_or(errSecParam)?)?,
+                Access::WhenUnlocked => self.read()?,
+            };
             let seed = found.downcast_into::<CFData>().ok_or(errSecParam)?;
             Ok(Zeroizing::new(seed.bytes().to_vec()))
         }
@@ -802,7 +875,7 @@ mod keychain {
         }
 
         fn add(&self, seed: &[u8]) -> Result<(), i32> {
-            let access = protection()?;
+            let access = protection(&self.access)?;
             // SAFETY: the Security framework's constant keys
             let query = unsafe {
                 self.query([
@@ -821,14 +894,18 @@ mod keychain {
         }
     }
 
-    fn protection() -> Result<CFType, i32> {
+    fn protection(access: &Access) -> Result<CFType, i32> {
+        let flags = match access {
+            Access::TouchId(_) => kSecAccessControlUserPresence,
+            Access::WhenUnlocked => 0,
+        };
         // SAFETY: a constant protection class and flags; a null answer
         // is the failure
         let access = unsafe {
             SecAccessControlCreateWithFlags(
                 kCFAllocatorDefault,
                 kSecAttrAccessibleWhenUnlockedThisDeviceOnly.cast(),
-                kSecAccessControlUserPresence,
+                flags,
                 std::ptr::null_mut(),
             )
         };
@@ -850,6 +927,7 @@ mod keychain {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::rc::Rc;
 
     #[test]
     fn the_release_signature_grants_the_keychain_group_the_device_key_is_kept_in() {
@@ -901,36 +979,23 @@ mod tests {
     }
 
     #[test]
-    fn a_question_stands_until_it_is_refused_stops_opening_or_is_locked() {
+    fn a_question_stands_until_it_is_refused_or_locked() {
         let same = |a: &Prompt, b: &Prompt| Arc::ptr_eq(&a.0, &b.0);
         let standing = Standing::none();
         let first = standing.question();
-        let _ = first.0.answer.set(Ok(()));
         assert!(
             same(&standing.question(), &first),
-            "an answered question was asked again"
+            "a standing question was asked again"
         );
-        let refused = Prompt::new();
-        let _ = refused.0.answer.set(Err(CANCELLED));
-        let standing = Standing(std::sync::Mutex::new(Some(refused.clone())));
+        first.refuse();
         let after_refusal = standing.question();
         assert!(
-            !same(&after_refusal, &refused),
+            !same(&after_refusal, &first),
             "a refused question was read under again"
-        );
-        let _ = after_refusal.0.answer.set(Ok(()));
-        after_refusal
-            .0
-            .no_longer_opens
-            .store(true, std::sync::atomic::Ordering::Relaxed);
-        let after_spent = standing.question();
-        assert!(
-            !same(&after_spent, &after_refusal),
-            "a question macOS no longer honours was read under again"
         );
         standing.end();
         assert!(
-            !same(&standing.question(), &after_spent),
+            !same(&standing.question(), &after_refusal),
             "a Lock left the question standing"
         );
     }
@@ -1154,6 +1219,155 @@ mod tests {
                 None => Err(NOT_FOUND),
             }
         }
+    }
+
+    struct Shared(Rc<Fake>);
+
+    impl Keychain for Shared {
+        fn copy(&self) -> Result<Zeroizing<Vec<u8>>, i32> {
+            self.0.copy()
+        }
+
+        fn find(&self) -> Result<(), i32> {
+            self.0.find()
+        }
+
+        fn add(&self, seed: &[u8]) -> Result<(), i32> {
+            self.0.add(seed)
+        }
+
+        fn delete(&self) -> Result<(), i32> {
+            self.0.delete()
+        }
+    }
+
+    fn sealed_under(vault: &Rc<Fake>, sealed: &Rc<Fake>, before: &Rc<Fake>) -> Sealed {
+        Sealed {
+            vault: Box::new(Shared(vault.clone())),
+            sealed: Box::new(Shared(sealed.clone())),
+            before: Box::new(Shared(before.clone())),
+        }
+    }
+
+    #[test]
+    fn every_network_opens_on_the_one_touch_id_item() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("device.key");
+        let vault = Rc::new(Fake::default());
+        let networks: Vec<_> = (3u8..6)
+            .map(|seed| {
+                let key = decode(&[seed; 32]).unwrap();
+                (key, Rc::new(Fake::default()), Rc::new(Fake::default()))
+            })
+            .collect();
+        for (key, sealed, before) in &networks {
+            assert!(add(&sealed_under(&vault, sealed, before), key).unwrap());
+            let kept = sealed.held().expect("the network's key was kept");
+            let in_the_clear = kept
+                .windows(32)
+                .any(|window| window == key.encode().as_ref());
+            assert!(!in_the_clear, "a network's key was kept in the clear");
+        }
+        let opened_from = |(key, sealed, before): &(ed25519::PrivateKey, Rc<Fake>, Rc<Fake>)| {
+            let asked_before = before.asked.get();
+            let kept = sealed_under(&vault, sealed, before);
+            let opened = open_in(Some(&kept), None, &file, false).unwrap().unwrap();
+            assert_eq!(opened.public_key(), key.public_key());
+            before.asked.get() - asked_before
+        };
+        for network in &networks {
+            assert_eq!(
+                opened_from(network),
+                0,
+                "a network's key was read from a Touch ID item of its own"
+            );
+        }
+        assert!(vault.held().is_some(), "the vault key was not kept");
+        assert!(!file.exists());
+    }
+
+    #[test]
+    fn a_key_behind_its_own_touch_id_item_is_sealed_once_and_that_item_deleted() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("device.key");
+        let key = decode(&[3u8; 32]).unwrap();
+        let (vault, sealed) = (Rc::new(Fake::default()), Rc::new(Fake::default()));
+        let before = Rc::new(Fake::holding(&key));
+        let opened = open_in(
+            Some(&sealed_under(&vault, &sealed, &before)),
+            None,
+            &file,
+            false,
+        );
+        assert_eq!(opened.unwrap().unwrap().public_key(), key.public_key());
+        assert!(
+            before.held().is_none(),
+            "the earlier build's item was left behind"
+        );
+        assert!(sealed.held().is_some(), "the moved key was not sealed");
+        assert!(vault.held().is_some(), "no vault key sealed the moved key");
+        let asked = before.asked.get();
+        let again = open_in(
+            Some(&sealed_under(&vault, &sealed, &before)),
+            None,
+            &file,
+            false,
+        );
+        assert_eq!(again.unwrap().unwrap().public_key(), key.public_key());
+        assert_eq!(
+            before.asked.get(),
+            asked,
+            "a sealed key was looked for behind its own Touch ID again"
+        );
+        assert!(forget_in(Some(&sealed_under(&vault, &sealed, &before)), None).unwrap());
+        assert!(
+            sealed.held().is_none(),
+            "a left network's key stayed sealed"
+        );
+        assert!(
+            vault.held().is_some(),
+            "leaving one network dropped every network's vault key"
+        );
+        assert!(!file.exists());
+    }
+
+    #[test]
+    fn a_sealed_key_opens_only_under_its_vault_key_and_a_refusal_writes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("device.key");
+        let key = decode(&[3u8; 32]).unwrap();
+        let (vault, sealed) = (Rc::new(Fake::default()), Rc::new(Fake::default()));
+        let before = Rc::new(Fake::default());
+        assert!(add(&sealed_under(&vault, &sealed, &before), &key).unwrap());
+        let kept = sealed.held();
+        vault.read.set(Some(CANCELLED));
+        let open = |vault: &Rc<Fake>| {
+            open_in(
+                Some(&sealed_under(vault, &sealed, &before)),
+                None,
+                &file,
+                false,
+            )
+        };
+        let sentence = open(&vault).expect_err("a cancelled Touch ID opened the key");
+        assert!(sentence.contains("cancelled"), "{sentence}");
+        let other_vault = Rc::new(Fake::default());
+        other_vault.held.replace(Some(vec![9u8; 32]));
+        assert!(
+            open(&other_vault).is_err(),
+            "a key opened under another vault key"
+        );
+        let no_vault = Rc::new(Fake::default());
+        assert!(
+            open(&no_vault).is_err(),
+            "a sealed key with no vault key was taken for none"
+        );
+        assert!(
+            no_vault.held().is_none(),
+            "a vault key was made over a sealed key"
+        );
+        assert_eq!(sealed.held(), kept, "a refusal wrote over the sealed key");
+        assert!(!file.exists());
     }
 
     #[test]
@@ -1432,7 +1646,7 @@ mod tests {
         let item = keychain::Item::new(
             service,
             account.clone(),
-            Some(std::sync::Arc::new(keychain::Context::new("probe"))),
+            keychain::Access::TouchId(Some(Prompt::new())),
         );
         assert_eq!(item.copy().map(drop), Err(NOT_ENTITLED));
         assert_eq!(item.find(), Err(NOT_ENTITLED));
