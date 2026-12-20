@@ -60,6 +60,7 @@ fn draw_panics_on_the_page() {
 }
 
 fn show_stopped(said: &str) {
+    end_the_loading();
     let Some(document) = crate::node::page().document() else {
         return;
     };
@@ -67,16 +68,32 @@ fn show_stopped(said: &str) {
         return;
     };
     note.set_id("stopped");
-    note.set_text_content(Some(&format!(
-        "The page stopped: {said}\nReload to start again."
+    note.set_text_content(Some(&crate::document::stop_note(
+        &browser_languages(),
+        said,
     )));
-    let _ = note.set_attribute("style", STOPPED_STYLE);
     if let Some(body) = document.body() {
         let _ = body.append_child(&note);
     }
 }
 
-const STOPPED_STYLE: &str = "position: fixed; left: 0; right: 0; bottom: 0; margin: 0; padding: 12px; max-height: 50vh; overflow: auto; white-space: pre-wrap; background: #fff3f3; color: #7a0000; font: 12px ui-monospace, monospace; z-index: 1;";
+fn browser_languages() -> Vec<String> {
+    crate::node::page()
+        .navigator()
+        .languages()
+        .iter()
+        .filter_map(|tag| tag.as_string())
+        .collect()
+}
+
+fn end_the_loading() {
+    let loading = crate::node::page()
+        .document()
+        .and_then(|document| document.get_element_by_id("loading"));
+    if let Some(loading) = loading {
+        loading.remove();
+    }
+}
 
 fn renderer() -> gpui_kit::web::WebBackendPreference {
     let search = crate::node::page().location().search().unwrap_or_default();
@@ -110,6 +127,7 @@ async fn boot() {
             gpui_kit::web::CanvasFontFallback::EmojiAndCjk,
         ),
     );
+    platform.on_graphics_unavailable(|error| show_stopped(&format!("{error:#}")));
     let http = Arc::new(platform.fetch_http_client());
     let application = Application::with_platform(platform).with_http_client(http);
     let application = match crate::os::touch_is_the_primary_pointer() {
@@ -225,6 +243,7 @@ fn launch(
     crate::push::tell_of_the_home_screen(&shared, cx);
     crate::update::follow(shared, cx);
     cx.activate(true);
+    end_the_loading();
 }
 
 struct Registered {
@@ -298,12 +317,35 @@ mod tests {
             .get_element_by_id("stopped")
             .expect("the note is drawn");
         let said = note.text_content().unwrap_or_default();
-        assert!(
-            said.starts_with("The page stopped: panicked at crates/x.rs:1:1:"),
-            "{said}"
+        assert_eq!(
+            said,
+            crate::document::stop_note(
+                &super::browser_languages(),
+                "panicked at crates/x.rs:1:1:\nboom"
+            )
         );
-        assert!(said.ends_with("Reload to start again."), "{said}");
         note.remove();
+    }
+
+    #[wasm_bindgen_test]
+    fn a_stop_takes_the_place_of_the_loading() {
+        let document = crate::node::page().document().expect("a document");
+        let loading = document.create_element("div").expect("an element");
+        loading.set_id("loading");
+        document
+            .body()
+            .expect("a body")
+            .append_child(&loading)
+            .expect("the loading is drawn");
+        super::show_stopped("panicked at crates/x.rs:1:1:\nboom");
+        assert!(
+            document.get_element_by_id("loading").is_none(),
+            "the loading still shows beside the stop"
+        );
+        document
+            .get_element_by_id("stopped")
+            .expect("the note is drawn")
+            .remove();
     }
 
     #[wasm_bindgen_test]

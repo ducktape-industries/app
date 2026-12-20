@@ -1,7 +1,7 @@
 #!/bin/sh
 # Builds the web page from this tree into $1 (default target/web/page), and $1.sha256 listing every file it holds: the
 # shell with the `web` profile for wasm32, wasm-bindgen's page glue (the lock's version, installed when missing), wasm-opt
-# -Oz, the page, its service worker, manifest and icon, the artifact origin's loader and worker (artifact/), and a brotli
+# -Oz, the page (its index printed by the crate's ducktape-web-page, the design tokens and its words filled in), its service worker, manifest and icon, the artifact origin's loader and worker (artifact/), and a brotli
 # and a gzip copy beside each file. It compiles on a build node; core's release packs it for the node to serve.
 set -eu
 PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
@@ -15,7 +15,7 @@ if [ "$(wasm-bindgen --version 2>/dev/null)" != "wasm-bindgen $bindgen" ]; then
   cargo install --locked wasm-bindgen-cli --version "$bindgen"
 fi
 command -v brotli > /dev/null || { apt-get update && apt-get install -y --no-install-recommends brotli; } > /dev/null
-cargo build --locked --profile web --target wasm32-unknown-unknown -p ducktape-web-shell
+cargo build --locked --profile web --target wasm32-unknown-unknown -p ducktape-web-shell --lib
 rm -rf "$out"
 mkdir -p "$out"
 wasm-bindgen --target web --no-typescript --out-dir "$out" \
@@ -29,7 +29,7 @@ mv "$out/ducktape_web_shell_bg.wasm" "$out/$wasm"
 sed -i "s#ducktape_web_shell_bg\.wasm#$wasm#g" "$out/ducktape_web_shell.js"
 script=ducktape_web_shell.$(sha256sum "$out/ducktape_web_shell.js" | cut -c1-16).js
 mv "$out/ducktape_web_shell.js" "$out/$script"
-sed "s#/ducktape_web_shell\.js#/$script#" crates/web-shell/www/index.html > "$out/index.html"
+cargo run --locked --quiet -p ducktape-web-shell --bin ducktape-web-page | sed "s#/ducktape_web_shell\.js#/$script#" > "$out/index.html"
 grep -q "/$script" "$out/index.html"
 cp crates/web-shell/www/sw.js crates/web-shell/www/manifest.json assets/icon.svg "$out/"
 mkdir "$out/artifact"

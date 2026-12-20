@@ -142,6 +142,7 @@ struct WebPlatformCallbacks {
     validate_app_menu_command: Option<Box<dyn FnMut(&dyn Action) -> bool>>,
     keyboard_layout_change: Option<Box<dyn FnMut()>>,
     thermal_state_change: Option<Box<dyn FnMut()>>,
+    graphics_unavailable: Option<Box<dyn FnOnce(&anyhow::Error)>>,
 }
 
 impl WebPlatform {
@@ -226,6 +227,10 @@ impl WebPlatform {
         user_agent: &str,
     ) -> anyhow::Result<FetchHttpClient> {
         FetchHttpClient::with_user_agent(self.dispatcher.clone(), user_agent)
+    }
+
+    pub fn on_graphics_unavailable(&self, told: impl FnOnce(&anyhow::Error) + 'static) {
+        self.callbacks.borrow_mut().graphics_unavailable = Some(Box::new(told));
     }
 }
 
@@ -333,6 +338,7 @@ impl Platform for WebPlatform {
         let window_lifecycle = self.window_lifecycle.clone();
         let browser_window = self.browser_window.clone();
         let backend_preference = self.backend_preference;
+        let graphics_unavailable = self.callbacks.borrow_mut().graphics_unavailable.take();
         wasm_bindgen_futures::spawn_local(async move {
             match initialize_graphics(&browser_window, backend_preference).await {
                 Ok((canvas, context, surface)) => {
@@ -347,7 +353,10 @@ impl Platform for WebPlatform {
                 Err(error) => {
                     window_lifecycle.set(WebWindowLifecycle::Unavailable);
                     log::error!("Failed to initialize browser graphics: {error:#}");
-                    show_graphics_unavailable_message(&browser_window, &error);
+                    match graphics_unavailable {
+                        Some(told) => told(&error),
+                        None => show_graphics_unavailable_message(&browser_window, &error),
+                    }
                 }
             }
         });

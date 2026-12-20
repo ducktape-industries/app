@@ -11,6 +11,11 @@ publish = false
 [lib]
 crate-type = ["cdylib", "rlib"]
 
+[dependencies]
+design.workspace = true
+view-wire.workspace = true
+serde_json.workspace = true
+
 [target.'cfg(target_family = "wasm")'.dependencies]
 ducktape-host = { path = "../host", default-features = false, features = ["ui", "live-client", "sockets", "call", "browser", "passkey", "recovery"] }
 ducktape-av = { path = "../av" }
@@ -31,7 +36,6 @@ commonware-codec.workspace = true
 commonware-utils = "2026.9.0"
 futures.workspace = true
 rand.workspace = true
-serde_json.workspace = true
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"

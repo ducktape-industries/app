@@ -3,19 +3,39 @@
   <head>
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="color-scheme" content="light dark" />
     <title>ducktape</title>
     <link rel="manifest" href="/app/manifest.json" />
     <link rel="icon" href="/app/icon.svg" type="image/svg+xml" />
     <style>
       * { margin: 0; padding: 0; box-sizing: border-box; }
-      body { overflow: hidden; width: 100vw; height: 100vh; }
+      /* tokens */
+      body { overflow: hidden; width: 100vw; height: 100vh; background: var(--background); }
       body > canvas { position: fixed; inset: 0; display: block; width: 100%; height: 100%; }
+      #loading { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; }
+      #loading::before { content: ""; width: var(--ring); height: var(--ring); border: var(--ring-width) solid var(--border); border-top-color: var(--muted); border-radius: var(--pill); animation: turning 1s linear infinite; }
+      @media (prefers-reduced-motion: reduce) { #loading::before { animation: none; } }
+      @keyframes turning { to { transform: rotate(1turn); } }
+      #stopped { position: fixed; left: 0; right: 0; bottom: 0; padding: var(--inset); max-height: 50vh; overflow: auto; white-space: pre-wrap; background: var(--danger-soft); color: var(--danger); font: var(--mono) ui-monospace, monospace; z-index: 1; }
     </style>
   </head>
   <body>
+    <div id="loading" role="status"></div>
     <script type="module">
-      import init from "/app/ducktape_web_shell.js";
-      init();
+      const words = /* words */;
+      const wanted = (navigator.languages ?? [navigator.language]).map((tag) => tag.split(/[-_]/)[0].toLowerCase());
+      const said = wanted.find((language) => language === "en" || language === "ko") === "ko" ? words.ko : words.en;
+      document.getElementById("loading").setAttribute("aria-label", said.loading);
+      import("/app/ducktape_web_shell.js")
+        .then(({ default: init }) => init())
+        .catch((error) => {
+          document.getElementById("loading")?.remove();
+          if (document.getElementById("stopped")) return;
+          const note = document.createElement("pre");
+          note.id = "stopped";
+          note.textContent = `${said.stopped} ${error}\n${said.reload}`;
+          document.body.append(note);
+        });
     </script>
   </body>
 </html>
