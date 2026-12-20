@@ -30,7 +30,7 @@ pub struct KnownNetwork {
 pub enum NetworkAction {
     /// Show this node's network: the one the shell already holds, else reached anew.
     Switch(String),
-    /// Leave for Connect, where a network is added.
+    /// Open Connect, where a network is added, beside the network in hand, which keeps its windows.
     Add,
     /// Open the manager.
     Manage,

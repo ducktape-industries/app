@@ -42,7 +42,7 @@ pub(crate) struct Nets {
 
 impl EventEmitter<NetsEvent> for Nets {}
 
-fn chain_bound_to(net: &Net, cx: &App) -> Option<String> {
+pub(super) fn chain_bound_to(net: &Net, cx: &App) -> Option<String> {
     let session_chain = net.session.read(cx).get().chain.clone();
     let network_chain = net.network.chain().map(str::to_owned);
     network_chain.or_else(|| Some(session_chain).filter(|chain| !chain.is_empty()))

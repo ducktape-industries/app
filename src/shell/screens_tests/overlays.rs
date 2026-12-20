@@ -553,9 +553,13 @@ fn approved(told: &mut consent::Told) -> bool {
 }
 
 #[gpui_kit::test]
-fn settings_networks_add_a_network_leaves_for_the_launcher(cx: &mut TestAppContext) {
+fn settings_networks_add_a_network_opens_connect_beside_this_window(cx: &mut TestAppContext) {
     let (view, mut native) = open(seeds::desk(), cx);
     let app = super::super::layers::tests::entities(&view, &mut native);
+    let was = app.screen.read_with(&native, |screen, _| *screen.get());
+    let (console, network) = (app.windows).read_with(&native, |windows, _| {
+        (windows.console(), windows.home().clone())
+    });
     show(
         &view,
         &mut native,
@@ -573,10 +577,19 @@ fn settings_networks_add_a_network_leaves_for_the_launcher(cx: &mut TestAppConte
     );
     native.run_until_parked();
     let screen = app.screen.read_with(&native, |screen, _| *screen.get());
+    assert!(screen == was, "Add a network changed this window's screen");
+    let (front, home) = (app.windows).read_with(&native, |windows, _| {
+        (windows.console(), windows.home().clone())
+    });
+    assert_ne!(front, console, "Add a network opened no console of its own");
     assert!(
-        screen == crate::shell::entities::Screen::Connect,
-        "Add a network did not leave for the launcher"
+        home != network,
+        "the added console stands on this window's network"
     );
+    let connect = (home.screen).read_with(&native, |screen, _| {
+        *screen.get() == crate::shell::entities::Screen::Connect
+    });
+    assert!(connect, "the added console does not show Connect");
 }
 
 #[gpui_kit::test]

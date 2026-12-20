@@ -351,7 +351,7 @@ impl Windows {
             cx.subscribe(
                 &net.founding,
                 move |this, founding, event: &Identified, cx| {
-                    if this.home.session.entity_id() != id {
+                    if !this.front_console_of(id, cx) {
                         return;
                     }
                     let chain = crate::runtime::chain_of(&event.status);
@@ -702,6 +702,7 @@ impl Windows {
     /// raised or opened and its kept windows taken up.
     fn front_console(&mut self, net: &Net, cx: &mut Context<Self>) {
         if *net != self.home {
+            let windowless_desk = self.headless_desk();
             let at = self.parked.iter().position(|console| console.net == *net);
             let next = match at {
                 Some(at) => self.parked.remove(at),
@@ -711,16 +712,30 @@ impl Windows {
                 }
             };
             let was = self.swap_in(next, cx);
-            if was.key.is_some() {
+            let parks = was.key.is_some() || windowless_desk;
+            if parks {
                 self.parked.push(was);
             }
         }
-        self.raise_console(cx);
+        match self.headless_desk() {
+            true => self.settle_console(cx),
+            false => self.raise_console(cx),
+        }
         let console_placed = !self.launcher && self.take_up(cx);
         if console_placed {
             self.swap_console(cx);
         }
         cx.notify();
+    }
+
+    fn front_console_of(&mut self, id: EntityId, cx: &mut Context<Self>) -> bool {
+        let parked = (self.parked.iter())
+            .find(|console| console.net.session.entity_id() == id)
+            .map(|console| console.net.clone());
+        if let Some(net) = parked {
+            self.front_console(&net, cx);
+        }
+        self.home.session.entity_id() == id
     }
 
     fn set_home(&mut self, net: Net, cx: &mut Context<Self>) -> Net {
@@ -3344,7 +3359,7 @@ impl Windows {
     }
 
     fn identified(&mut self, id: EntityId, event: &Identified, cx: &mut Context<Self>) {
-        if self.home.session.entity_id() != id {
+        if !self.front_console_of(id, cx) {
             return;
         }
         let chain = crate::runtime::chain_of(&event.status);
@@ -3388,7 +3403,14 @@ impl Windows {
         }
         let has_its_own_console = self.parked.iter().any(|console| console.net == *net);
         match has_its_own_console {
-            true => self.front_console(net, cx),
+            true => {
+                let unbound = super::nets::chain_bound_to(&self.home, cx).is_none();
+                let spent = self.console.filter(|_| self.launcher && unbound);
+                self.front_console(net, cx);
+                if let Some(key) = spent {
+                    self.remove(key, cx);
+                }
+            }
             false => self.move_console(net.clone(), cx),
         }
     }
@@ -3424,7 +3446,7 @@ impl Windows {
         use ducktape_host::session::NetworkAction;
         match action {
             NetworkAction::Switch(node) => self.switch(node, cx),
-            NetworkAction::Add => self.leave(cx),
+            NetworkAction::Add => self.add(cx),
             NetworkAction::Manage => self.open_settings(Some(SettingsPage::Networks), cx),
             NetworkAction::Apart(node) => self.open_apart(node, cx),
             NetworkAction::Move(node, before) => (self.common.known.clone())
@@ -3475,6 +3497,24 @@ impl Windows {
         self.move_console(net, cx);
         self.hold_shown_nets(cx);
         self.raise_console(cx);
+    }
+
+    fn add(&mut self, cx: &mut Context<Self>) {
+        let waiting = {
+            let app: &App = cx;
+            let front = std::iter::once((&self.home, self.launcher));
+            let parked = (self.parked.iter()).map(|console| (&console.net, console.launcher));
+            let waits = |(net, launcher): &(&Net, bool)| {
+                *launcher && super::nets::chain_bound_to(net, app).is_none()
+            };
+            front.chain(parked).find(waits).map(|(net, _)| net.clone())
+        };
+        let net = match waiting {
+            Some(net) => net,
+            None => self.ask_net(None, cx),
+        };
+        self.front_console(&net, cx);
+        self.hold_shown_nets(cx);
     }
 
     fn console_answered(&mut self, cx: &mut Context<Self>) {
@@ -3574,9 +3614,11 @@ impl Windows {
 
     fn hold_shown_nets(&mut self, cx: &mut Context<Self>) {
         let by_window = self.by_window.values().map(|own| own.net.clone());
+        let parked = self.parked.iter().map(|console| console.net.clone());
         let shown: Vec<Net> = std::iter::once(self.home.clone())
             .chain(self.candidate.clone())
             .chain(by_window)
+            .chain(parked)
             .collect();
         (self.nets).update(cx, |nets, cx| nets.hold(shown, cx));
         cx.notify();

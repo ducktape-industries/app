@@ -1592,7 +1592,9 @@ fn headless_brings_up_the_key_step_in_a_console_once_the_seat_locks(cx: &mut Tes
 }
 
 #[gpui_kit::test]
-fn headless_adding_a_network_shows_its_launcher_in_a_console(cx: &mut TestAppContext) {
+fn headless_adding_a_network_shows_its_launcher_in_a_console_and_closing_it_gives_it_back(
+    cx: &mut TestAppContext,
+) {
     let (app, _) = console(cx);
     app.screen
         .update(cx, |screen, cx| screen.set(super::Screen::Desk, cx));
@@ -1605,7 +1607,8 @@ fn headless_adding_a_network_shows_its_launcher_in_a_console(cx: &mut TestAppCon
         .windows
         .read_with(cx, |windows, _| (windows.console(), windows.home().clone()));
     assert_eq!(emptied, None);
-    app.windows.update(cx, |windows, cx| windows.leave(cx));
+    let add = ducktape_host::session::NetworkAction::Add;
+    (app.windows).update(cx, |windows, cx| windows.act(add, &app.session, cx));
     cx.run_until_parked();
     let (shown, home) = app.windows.read_with(cx, |windows, _| {
         let shown = (windows.console())
@@ -1622,6 +1625,21 @@ fn headless_adding_a_network_shows_its_launcher_in_a_console(cx: &mut TestAppCon
         .screen
         .read_with(cx, |screen, _| *screen.get() != super::Screen::Desk);
     assert!(launcher, "the console does not show the launcher");
+    let added = (app.windows)
+        .read_with(cx, |windows, _| windows.console())
+        .expect("the added console");
+    cx.update(|cx| super::windows::close(&app.windows, added, cx));
+    cx.run_until_parked();
+    let (console, home) =
+        (app.windows).read_with(cx, |windows, _| (windows.console(), windows.home().clone()));
+    assert_eq!(
+        console, None,
+        "closing the added console left a console on the desk"
+    );
+    assert!(
+        home == left,
+        "closing the added console did not give the network back"
+    );
 }
 
 #[gpui_kit::test]

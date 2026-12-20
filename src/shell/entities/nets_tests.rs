@@ -337,6 +337,19 @@ fn act(
     cx.run_until_parked();
 }
 
+fn added(two: &Two, cx: &mut TestAppContext) -> WindowKey {
+    act(two, ducktape_host::session::NetworkAction::Add, &two.b, cx);
+    (two.app.windows)
+        .read_with(cx, |windows, _| windows.console())
+        .expect("a console in front")
+}
+
+fn keys(app: &Entities, cx: &TestAppContext) -> Vec<WindowKey> {
+    (app.windows).read_with(cx, |windows, _| {
+        windows.by_window().keys().copied().collect()
+    })
+}
+
 #[gpui_kit::test]
 fn the_rail_tiles_each_network_with_its_own_unread_and_a_dropped_tile_takes_its_place(
     cx: &mut TestAppContext,
@@ -662,9 +675,8 @@ fn adding_another_node_of_a_network_held_moves_its_one_net_there(cx: &mut TestAp
     const A2: &str = "http://127.0.0.1:3";
     let two = two("nets-add-node", cx);
     let held = nets_held(&two.app, cx);
-    two.app.windows.update(cx, |windows, cx| windows.leave(cx));
-    cx.run_until_parked();
-    let typed = net_of(&two.app, two.console, cx).session;
+    let added = added(&two, cx);
+    let typed = net_of(&two.app, added, cx).session;
     typed.update(cx, |session, cx| session.set_endpoint(A2.into(), cx));
     let on_a = source(|_| Ok(node("nets-a", 1))).0;
     two.app.windows.update(cx, |windows, cx| {
@@ -672,8 +684,12 @@ fn adding_another_node_of_a_network_held_moves_its_one_net_there(cx: &mut TestAp
     });
     cx.run_until_parked();
     assert!(
-        net_of(&two.app, two.console, cx) == two.a,
-        "A's own Net is not in the console"
+        net_of(&two.app, added, cx) == two.a,
+        "A's own Net is not in the console it was added from"
+    );
+    assert!(
+        net_of(&two.app, two.console, cx) == two.b,
+        "B's console left B"
     );
     assert_eq!(
         rpc_of(&two.a, cx),
@@ -719,9 +735,8 @@ fn adding_a_network_keeps_the_one_it_left_connected_and_asks_the_new_node_once(
 ) {
     const C: &str = "http://127.0.0.1:5";
     let two = two("nets-add-other", cx);
-    two.app.windows.update(cx, |windows, cx| windows.leave(cx));
-    cx.run_until_parked();
-    let typed = net_of(&two.app, two.console, cx).session;
+    let added = added(&two, cx);
+    let typed = net_of(&two.app, added, cx).session;
     typed.update(cx, |session, cx| session.set_endpoint(C.into(), cx));
     let (on_c, asked) = source(|_| Ok(node("nets-c", 1)));
     two.app.windows.update(cx, |windows, cx| {
@@ -729,9 +744,13 @@ fn adding_a_network_keeps_the_one_it_left_connected_and_asks_the_new_node_once(
     });
     cx.run_until_parked();
     assert_eq!(
-        chain_of(&net_of(&two.app, two.console, cx), cx),
+        chain_of(&net_of(&two.app, added, cx), cx),
         crate::runtime::chain_of(&node("nets-c", 1)),
-        "the console did not reach C"
+        "the console it was added from did not reach C"
+    );
+    assert!(
+        net_of(&two.app, two.console, cx) == two.b,
+        "B's console left B"
     );
     assert_eq!(asked.get(), 1, "C was asked for its status more than once");
     let held = (two.app.nets).read_with(cx, |nets, _| nets.held().contains(&two.b));
@@ -796,5 +815,114 @@ fn nets_keep_a_network_the_device_keeps_whatever_the_windows_show(cx: &mut TestA
     assert!(
         !held.contains(&a),
         "A's Net outlived the device forgetting A"
+    );
+}
+
+#[gpui_kit::test]
+fn adding_a_network_opens_connect_in_a_console_of_its_own_and_every_window_stays(
+    cx: &mut TestAppContext,
+) {
+    let two = two("nets-add-beside", cx);
+    let before = keys(&two.app, cx);
+    let added = added(&two, cx);
+    assert_ne!(added, two.console, "adding a network took B's console");
+    assert!(
+        net_of(&two.app, two.console, cx) == two.b,
+        "B's console left B"
+    );
+    assert!(
+        net_of(&two.app, two.popped, cx) == two.a,
+        "A's pop-out left A"
+    );
+    let after = keys(&two.app, cx);
+    let kept = before.iter().all(|key| after.contains(key));
+    assert!(kept, "a window closed as a network was added");
+    let fresh = net_of(&two.app, added, cx);
+    assert_eq!(
+        chain_of(&fresh, cx),
+        "",
+        "the added console stands on a network"
+    );
+    let connect = (fresh.screen).read_with(cx, |screen, _| *screen.get() != Screen::Desk);
+    assert!(connect, "the added console does not show Connect");
+}
+
+#[gpui_kit::test]
+fn closing_the_added_console_leaves_every_network_as_it_was(cx: &mut TestAppContext) {
+    let two = two("nets-add-closed", cx);
+    let held = nets_held(&two.app, cx);
+    let added = added(&two, cx);
+    cx.update(|cx| super::windows::close(&two.app.windows, added, cx));
+    cx.run_until_parked();
+    let (front, home) =
+        (two.app.windows).read_with(cx, |windows, _| (windows.console(), windows.home().clone()));
+    assert_eq!(
+        front,
+        Some(two.console),
+        "B's console is not in front again"
+    );
+    assert!(home == two.b, "the network in front is not B");
+    assert!(
+        net_of(&two.app, two.console, cx) == two.b,
+        "B's console left B"
+    );
+    assert_eq!(
+        nets_held(&two.app, cx),
+        held,
+        "the Net the closed console stood on is still held"
+    );
+}
+
+#[gpui_kit::test]
+fn a_network_the_added_console_reaches_behind_another_brings_it_forward(cx: &mut TestAppContext) {
+    const C: &str = "http://127.0.0.1:5";
+    let two = two("nets-add-parked", cx);
+    let added = added(&two, cx);
+    let fresh = net_of(&two.app, added, cx);
+    (two.app.windows).update(cx, |windows, cx| windows.open_apart(B.into(), cx));
+    cx.run_until_parked();
+    let front = (two.app.windows).read_with(cx, |windows, _| windows.console());
+    assert_eq!(front, Some(two.console), "B's console did not come forward");
+    let on_c = source(|_| Ok(node("nets-c", 1))).0;
+    (fresh.session).update(cx, |session, cx| session.identify(C.into(), on_c, cx));
+    cx.run_until_parked();
+    let front = (two.app.windows).read_with(cx, |windows, _| windows.console());
+    assert_eq!(
+        front,
+        Some(added),
+        "the added console stayed behind as its network answered"
+    );
+    assert_eq!(
+        chain_of(&net_of(&two.app, added, cx), cx),
+        crate::runtime::chain_of(&node("nets-c", 1)),
+        "the added console did not reach C"
+    );
+    assert!(
+        net_of(&two.app, two.console, cx) == two.b,
+        "B's console left B"
+    );
+}
+
+#[gpui_kit::test]
+fn picking_a_network_with_its_own_console_from_the_added_console_closes_it(
+    cx: &mut TestAppContext,
+) {
+    let two = two("nets-add-pick", cx);
+    let held = nets_held(&two.app, cx);
+    let added = added(&two, cx);
+    (two.app.windows).update(cx, |windows, cx| windows.switch(B.into(), cx));
+    cx.run_until_parked();
+    let front = (two.app.windows).read_with(cx, |windows, _| windows.console());
+    assert_eq!(
+        front,
+        Some(two.console),
+        "B's own console did not come forward"
+    );
+    let open = keys(&two.app, cx).contains(&added);
+    assert!(!open, "the added console stayed open with nothing to add");
+    assert_eq!(
+        nets_held(&two.app, cx),
+        held,
+        "the Net the added console stood on is still held"
     );
 }
