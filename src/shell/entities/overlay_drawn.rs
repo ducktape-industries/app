@@ -5,7 +5,7 @@
 use super::spotlight::{AskDrawn, AskNetwork, Mode, SpotlightState, row_networks};
 use super::{
     Account, Chain, Desk, Known, Net, Notifications, Overlay, Overlays, Prefs, Rail, Reached,
-    Screen, Session, Slice, SpotNetwork, SpotRow, Spotlight, Teardown, Windows, listed,
+    Screen, Session, Slice, Spot, SpotNetwork, SpotRow, Spotlight, Teardown, Windows, listed,
 };
 use crate::runtime::RailRow;
 use ducktape_host::session::{
@@ -158,6 +158,19 @@ impl OverlaySources {
         prefs: &Prefs,
         reads: &Reads,
     ) -> Option<Vec<SpotRow>> {
+        if let Some(act) = spotlight.filling() {
+            let about = act.asked().map(|(_, about)| about.clone());
+            let filled = SpotRow {
+                kind: String::new(),
+                title: act.title.clone(),
+                meta: about.unwrap_or_default(),
+                spot: Spot::Act(act.clone()),
+                held: false,
+                section: None,
+                network: None,
+            };
+            return Some(vec![filled]);
+        }
         let windows = reads.read(&self.windows.upgrade()?);
         let framed = framed(reads.read(&self.desk).get());
         let known = reads.read(&self.known).get();

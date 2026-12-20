@@ -2,6 +2,7 @@
 //! keeps connected, and the ones the text finds, best fit first. The field owns what is typed and
 //! writes it here; only the overlay layer reads it, so a keystroke draws Spotlight and nothing else.
 //! In Ask the same text goes to an agent as a new quickchat; here is where that ask stands.
+use super::overlays::ActSpot;
 use super::{Picked, RowNetwork, Slice, Spot, SpotRow};
 use crate::backend::SpotlightRecent;
 use crate::runtime::{RailRow, Ships};
@@ -20,6 +21,7 @@ pub(crate) struct SpotlightState {
     pub(crate) asking: Asking,
     pub(crate) ask_picked: Option<(String, u64)>,
     pub(crate) searched: Searched,
+    pub(crate) filling: Option<Picked>,
 }
 
 /// What Spotlight's one field does: find a row to run, or ask an agent.
@@ -84,6 +86,22 @@ impl Spotlight {
 
     pub(crate) fn opened(&mut self, mode: Mode, cx: &mut Context<Self>) {
         self.edit(|spotlight| spotlight.open_in(mode), cx);
+    }
+
+    pub(crate) fn fill(&mut self, picked: Picked, cx: &mut Context<Self>) {
+        self.edit(
+            |spotlight| {
+                spotlight.typed(String::new());
+                spotlight.filling = Some(picked);
+            },
+            cx,
+        );
+    }
+
+    pub(crate) fn filled(&mut self, cx: &mut Context<Self>) -> Option<Picked> {
+        let mut ran = None;
+        self.edit(|spotlight| ran = spotlight.take_value(), cx);
+        ran
     }
 
     pub(crate) fn switch_mode(&mut self, cx: &mut Context<Self>) {
@@ -275,6 +293,26 @@ pub(crate) fn listed(
             let spot = Spot::Link(item.link);
             row(&owner, item.title, String::new(), spot, Some(named.clone()))
         }));
+        let acts = crate::runtime::acts::offered(&reached.chain);
+        rows.extend(acts.into_iter().map(|offered| {
+            let owner = (reached.rail.iter())
+                .find(|listed| listed.program == offered.program)
+                .map_or_else(|| offered.program.to_owned(), |listed| listed.label.clone());
+            let act = offered.offer;
+            let title = format!("{} · {}", act.name, act.target);
+            let inputs = (act.inputs.into_iter())
+                .map(|input| (input.name, input.about))
+                .collect();
+            let spot = Spot::Act(ActSpot {
+                chain: offered.chain,
+                instance: offered.instance,
+                key: act.key,
+                title: title.clone(),
+                inputs,
+                values: Vec::new(),
+            });
+            row(&owner, title, act.place, spot, Some(named.clone()))
+        }));
     }
     for network in networks {
         let meta = match network.reached {
@@ -393,6 +431,31 @@ pub(crate) fn listed(
 }
 
 impl SpotlightState {
+    pub(crate) fn filling(&self) -> Option<&ActSpot> {
+        match &self.filling.as_ref()?.spot {
+            Spot::Act(act) => Some(act),
+            _ => None,
+        }
+    }
+
+    fn take_value(&mut self) -> Option<Picked> {
+        let value = self.query.clone();
+        let Some(Picked {
+            spot: Spot::Act(act),
+            ..
+        }) = self.filling.as_mut()
+        else {
+            return None;
+        };
+        act.values.push(value);
+        let asks_more = act.asked().is_some();
+        self.typed(String::new());
+        match asks_more {
+            true => None,
+            false => self.filling.take(),
+        }
+    }
+
     pub(crate) fn found(&self, listed: Vec<SpotRow>, recent: &SpotlightRecent) -> Vec<SpotRow> {
         found_for(&self.query, listed, recent)
     }
@@ -445,6 +508,7 @@ impl SpotlightState {
 
     fn open_in(&mut self, mode: Mode) {
         self.typed(String::new());
+        self.filling = None;
         self.mode = mode;
         self.searched = Searched::default();
     }
@@ -1400,5 +1464,80 @@ mod opening_tests {
         assert_eq!(state.searched, Searched::default());
         state.typed("plan".to_owned());
         assert_eq!(state.to_search().as_deref(), Some("plan"));
+    }
+}
+
+#[cfg(test)]
+mod act_tests {
+    use super::*;
+    use crate::shell::entities::overlays::{act_key, act_of_key};
+
+    fn renaming() -> Picked {
+        Picked {
+            chain: Some("pond-chain".into()),
+            spot: Spot::Act(ActSpot {
+                chain: "pond-chain".into(),
+                instance: 4,
+                key: 9,
+                title: "Rename · Plans".into(),
+                inputs: vec![
+                    ("title".into(), "The new title".into()),
+                    ("note".into(), "Why it changed".into()),
+                ],
+                values: Vec::new(),
+            }),
+        }
+    }
+
+    fn filling() -> SpotlightState {
+        SpotlightState {
+            filling: Some(renaming()),
+            ..SpotlightState::default()
+        }
+    }
+
+    #[test]
+    fn spotlight_asks_each_input_in_its_field_then_runs_the_act_with_every_value() {
+        let mut spotlight = filling();
+        let asked = |spotlight: &SpotlightState| spotlight.filling()?.asked().cloned();
+        assert_eq!(
+            asked(&spotlight).map(|(name, _)| name).as_deref(),
+            Some("title")
+        );
+        spotlight.typed("Roadmap".into());
+        assert_eq!(spotlight.take_value(), None);
+        assert_eq!(spotlight.query, "");
+        assert_eq!(
+            asked(&spotlight).map(|(name, _)| name).as_deref(),
+            Some("note")
+        );
+        spotlight.typed("clearer".into());
+        let ran = spotlight.take_value();
+        let values = match ran.map(|picked| picked.spot) {
+            Some(Spot::Act(act)) => act.values,
+            _ => Vec::new(),
+        };
+        assert_eq!(values, ["Roadmap", "clearer"]);
+        assert_eq!(spotlight.filling(), None);
+    }
+
+    #[test]
+    fn opening_spotlight_again_lets_a_half_filled_act_go() {
+        let mut spotlight = filling();
+        spotlight.typed("Roadmap".into());
+        spotlight.take_value();
+        spotlight.open_in(Mode::default());
+        assert_eq!(spotlight.filling(), None);
+    }
+
+    #[test]
+    fn an_acts_key_names_this_run_of_the_app_and_a_key_from_another_run_names_nothing() {
+        let key = act_key(4, 9);
+        assert_eq!(act_of_key(&key), Some((4, 9)));
+        let boot = crate::runtime::acts::boot();
+        let other = format!("act/{}/4/9", boot.wrapping_add(1));
+        assert_eq!(act_of_key(&other), None);
+        assert_eq!(act_of_key(&format!("{key}/1")), None);
+        assert_eq!(act_of_key("help"), None);
     }
 }

@@ -16,6 +16,7 @@ impl View {
         if self.connection.rev == connection.rev {
             return;
         }
+        kernel::acts::reconnected(&self.connection.chain, self.instance);
         self.connection = connection.clone();
         self.clipboard = Default::default();
         kernel::reconnected(self, connection);

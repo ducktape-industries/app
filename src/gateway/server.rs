@@ -16,7 +16,7 @@ use tracing::warn;
 
 use super::grants::{Grant, Grants, RIGHT};
 use super::routes::{self, App, Verb};
-use super::shell::{AppAnswer, AppVerb, Asked, Opens};
+use super::shell::{Acted, AppAnswer, AppVerb, Asked, Opens};
 
 const TARGET: &str = "ducktape::gateway";
 const PAGE: usize = 20;
@@ -157,6 +157,8 @@ struct RunAsk {
     #[serde(deserialize_with = "Option::deserialize")]
     network: Option<String>,
     key: String,
+    #[serde(default)]
+    values: std::collections::BTreeMap<String, String>,
 }
 
 fn json_of<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<T, Failure> {
@@ -289,6 +291,7 @@ impl Gateway {
                 AppVerb::Run {
                     network: ask.network,
                     key: ask.key,
+                    values: ask.values,
                 }
             }
         };
@@ -302,6 +305,18 @@ impl Gateway {
             AppAnswer::KeptOut => Ok(json!({ "closed": false })),
             AppAnswer::Actions(actions) => page(actions, params),
             AppAnswer::Ran => Ok(json!({ "ran": true })),
+            AppAnswer::Acted(Acted::Done(said)) => {
+                Ok(json!({ "ran": true, "outcome": "done", "said": said }))
+            }
+            AppAnswer::Acted(Acted::Refused(reason)) => {
+                Ok(json!({ "ran": false, "outcome": "refused", "said": reason }))
+            }
+            AppAnswer::Acted(Acted::Cancelled) => {
+                Ok(json!({ "ran": false, "outcome": "cancelled" }))
+            }
+            AppAnswer::Acted(Acted::Unconfirmed) => {
+                Ok(json!({ "ran": null, "outcome": "unconfirmed" }))
+            }
             AppAnswer::NoSuchWindow => Err(Failure::NoSuchWindow),
             AppAnswer::NoSuchAction => Err(Failure::NoSuchAction),
         }

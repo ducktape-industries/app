@@ -478,6 +478,7 @@ fn lead(spot: &Spot) -> IconName {
         Spot::Network(ducktape_host::session::NetworkAction::Manage) => IconName::Settings,
         Spot::Network(_) => IconName::Globe,
         Spot::Link(_) => IconName::FileText,
+        Spot::Act(_) => IconName::PanelLeft,
         Spot::Settings => IconName::Settings,
         Spot::Notifications => IconName::Bell,
         Spot::FillWindow | Spot::HoldWindow | Spot::KeepOnTop => IconName::PanelLeft,

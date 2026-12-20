@@ -31,6 +31,7 @@ pub(crate) enum AppVerb {
     Run {
         network: Option<String>,
         key: String,
+        values: std::collections::BTreeMap<String, String>,
     },
 }
 
@@ -59,13 +60,30 @@ pub(crate) struct Action {
     pub(crate) kind: String,
     pub(crate) title: String,
     pub(crate) meta: String,
+    pub(crate) inputs: Vec<ActionInput>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub(crate) struct ActionInput {
+    pub(crate) name: String,
+    pub(crate) about: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Acted {
+    Done(String),
+    Refused(String),
+    Cancelled,
+    Unconfirmed,
 }
 
 /// What the shell's router made of an app verb.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum AppAnswer {
     /// The link opened; the window in front after it, if one of ours is.
-    Opened { window: Option<u64> },
+    Opened {
+        window: Option<u64>,
+    },
     /// The app's windows.
     Windows(Vec<WindowRow>),
     /// The window came to the front.
@@ -78,6 +96,7 @@ pub(crate) enum AppAnswer {
     Actions(Vec<Action>),
     /// The row ran.
     Ran,
+    Acted(Acted),
     /// No window of ours the verb may touch has that id.
     NoSuchWindow,
     /// Spotlight lists no row under that network and key now.

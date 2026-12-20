@@ -12,7 +12,9 @@ use std::path::PathBuf;
 
 pub(crate) use grants::{Grant, RIGHT, RIGHT_KO};
 pub(crate) use routes::guide;
-pub(crate) use shell::{Action, AppAnswer, AppVerb, Asked, Opens, Shown, WindowRow};
+pub(crate) use shell::{
+    Acted, Action, ActionInput, AppAnswer, AppVerb, Asked, Opens, Shown, WindowRow,
+};
 
 pub(crate) fn grants_file(config: &std::path::Path) -> PathBuf {
     config.join("gateway-grants.json")

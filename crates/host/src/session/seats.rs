@@ -231,6 +231,7 @@ impl Seats {
         for instance in gone {
             crate::runtime::create::gone(&chain, instance);
             crate::runtime::act::gone(&chain, instance);
+            crate::runtime::acts::gone(&chain, instance);
             let Some(routed) = self.map.remove(&instance) else {
                 continue;
             };

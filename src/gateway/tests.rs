@@ -12,7 +12,7 @@ use futures::FutureExt as _;
 
 use super::grants::Grants;
 use super::server::{AskPerson, Gateway};
-use super::shell::{Action, AppAnswer, AppVerb, Asked};
+use super::shell::{Acted, Action, ActionInput, AppAnswer, AppVerb, Asked};
 
 struct Connection {
     asked: Cursor<Vec<u8>>,
@@ -102,10 +102,11 @@ fn the_person_gives_what_is_asked(asked: Asked) {
                             kind: "Command".into(),
                             title: key.into(),
                             meta: String::new(),
+                            inputs: Vec::new(),
                         })
                         .collect(),
                 ),
-                AppVerb::Run { network, key } => match (network.as_deref(), key.as_str()) {
+                AppVerb::Run { network, key, .. } => match (network.as_deref(), key.as_str()) {
                     (None, "help") | (Some(NETWORK), "lock") => AppAnswer::Ran,
                     _ => AppAnswer::NoSuchAction,
                 },
@@ -208,6 +209,75 @@ fn app_verbs_answer_the_routers_outcome() {
         json!({ "link": "duck://chat", "as": "window" }),
     );
     assert_eq!(opened, (200, json!({ "window": 1 })));
+}
+
+fn a_screen_answers_its_action_once_it_is_done(asked: Asked) {
+    let Asked::Verb { verb, answer } = asked else {
+        return;
+    };
+    let answered = match verb {
+        AppVerb::Actions { .. } => AppAnswer::Actions(vec![Action {
+            network: Some(NETWORK.into()),
+            key: "act/7/1/3".into(),
+            kind: "Sidebar".into(),
+            title: "Rename · Plans".into(),
+            meta: "Desk".into(),
+            inputs: vec![ActionInput {
+                name: "title".into(),
+                about: "The new title".into(),
+            }],
+        }]),
+        AppVerb::Run { values, .. } => {
+            let title = values.get("title").cloned().unwrap_or_default();
+            AppAnswer::Acted(match title.as_str() {
+                "refused" => Acted::Refused("That row is no longer on Desk.".into()),
+                "cancelled" => Acted::Cancelled,
+                "gone" => Acted::Unconfirmed,
+                _ => Acted::Done(format!("Renamed to {title}")),
+            })
+        }
+        _ => AppAnswer::NoSuchAction,
+    };
+    std::thread::spawn(move || {
+        let _ = answer.send(answered);
+    });
+}
+
+#[test]
+fn a_screens_action_lists_its_inputs_takes_named_values_and_answers_its_outcome() {
+    let gateway = gateway(a_screen_answers_its_action_once_it_is_done);
+    let app = granted(&gateway);
+    let (_, listed) = request(&gateway, "GET", "/v1/actions", Some(&app), Value::Null);
+    assert_eq!(
+        listed["items"][0]["inputs"],
+        json!([{ "name": "title", "about": "The new title" }])
+    );
+    let run = |title: &str| {
+        let asked = json!({ "network": NETWORK, "key": "act/7/1/3", "values": { "title": title } });
+        request(&gateway, "POST", "/v1/actions/run", Some(&app), asked)
+    };
+    assert_eq!(
+        run("Roadmap"),
+        (
+            200,
+            json!({ "ran": true, "outcome": "done", "said": "Renamed to Roadmap" })
+        )
+    );
+    assert_eq!(
+        run("refused"),
+        (
+            200,
+            json!({ "ran": false, "outcome": "refused", "said": "That row is no longer on Desk." })
+        )
+    );
+    assert_eq!(
+        run("cancelled"),
+        (200, json!({ "ran": false, "outcome": "cancelled" }))
+    );
+    assert_eq!(
+        run("gone"),
+        (200, json!({ "ran": null, "outcome": "unconfirmed" }))
+    );
 }
 
 #[test]

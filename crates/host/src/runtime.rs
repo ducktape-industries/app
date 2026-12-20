@@ -58,6 +58,7 @@ pub use kernel::shown_title;
 // a device's state line, kept whole up to the wire's 200 bytes
 // (render/av.rs)
 pub use kernel::act;
+pub use kernel::acts;
 pub use kernel::create;
 #[cfg(feature = "av")]
 pub use kernel::plain;

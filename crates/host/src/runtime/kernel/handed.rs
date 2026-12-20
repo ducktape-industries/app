@@ -100,7 +100,7 @@ impl<Body, Ask, Answer> Handed<Body, Ask, Answer> {
         self.cancel_handed(pane);
     }
 
-    fn cancel_handed(&mut self, pane: &Pane) {
+    pub(super) fn cancel_handed(&mut self, pane: &Pane) {
         for ask in self.handed.remove(pane).unwrap_or_default() {
             if let Some(owed) = self.owed.remove(&ask) {
                 let _ = owed.answer.send((self.cancelled)());
@@ -139,6 +139,10 @@ impl<Body, Ask, Answer> Handed<Body, Ask, Answer> {
             self.hearers.remove(pane);
             self.cancel_handed(pane);
         }
+    }
+
+    pub(super) fn hears(&self, pane: &Pane) -> bool {
+        self.hearers.contains_key(pane)
     }
 
     #[cfg(test)]

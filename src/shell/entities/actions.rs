@@ -1,8 +1,9 @@
 //! Spotlight's rows and the running of one: the one list of what a person can find and run,
 //! and the one way a row runs, which Spotlight and the app gateway both use.
-use gpui_kit::{App, Entity};
+use gpui_kit::{App, AsyncApp, Entity};
 
-use super::{Entities, Overlays, Picked, Spot};
+use super::{ActSpot, Entities, Overlays, Picked, Spot};
+use crate::runtime::acts::Ran;
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn rows(app: &Entities, query: &str, cx: &App) -> Vec<super::SpotRow> {
@@ -26,20 +27,81 @@ pub(crate) fn rows(app: &Entities, query: &str, cx: &App) -> Vec<super::SpotRow>
     super::spotlight::found_for(query, offered, recent)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn chain_named(app: &Entities, label: &str, cx: &App) -> Option<String> {
+    ducktape_host::session::read_once(
+        |reads| {
+            let windows = reads.read(&app.windows);
+            let known = reads.read(&app.common.known).get();
+            let prefs = reads.read(&app.prefs).get();
+            let held = reads.read(&app.nets).held();
+            let networks = super::overlay_drawn::spot_networks(windows, &held, known, prefs, reads);
+            let named = networks.into_iter().find(|network| network.label == label);
+            named.and_then(|network| network.reached.map(|reached| reached.chain))
+        },
+        cx,
+    )
+}
+
 pub(crate) fn picked(
     overlays: &Entity<Overlays>,
     app: &Entities,
     picked: Option<Picked>,
     cx: &mut App,
 ) {
+    if let Some(asking) = picked.clone().filter(asks_first) {
+        let spotlight = app.windows.read(cx).spotlight().clone();
+        spotlight.update(cx, |spotlight, cx| spotlight.fill(asking, cx));
+        return;
+    }
     let ran = overlays.update(cx, |overlays, cx| overlays.submit(picked, cx));
     let Some(picked) = ran else {
         return;
     };
-    app.prefs.update(cx, |prefs, cx| {
-        prefs.note_spotlight(picked.chain.as_deref(), &picked.spot.key(), cx)
-    });
+    let recurs = !matches!(picked.spot, Spot::Act(_));
+    if recurs {
+        app.prefs.update(cx, |prefs, cx| {
+            prefs.note_spotlight(picked.chain.as_deref(), &picked.spot.key(), cx)
+        });
+    }
     run(app, picked, cx);
+}
+
+fn asks_first(picked: &Picked) -> bool {
+    matches!(&picked.spot, Spot::Act(act) if act.asked().is_some())
+}
+
+pub(crate) async fn act(act: ActSpot) -> Ran {
+    match crate::runtime::acts::run(&act.chain, act.instance, act.key, act.values) {
+        Ok(answered) => answered.await.unwrap_or(Ran::Unconfirmed),
+        Err(ended) => ended,
+    }
+}
+
+pub(crate) fn said(title: &str, ran: &Ran, t: ducktape_host::locale::Tongue) -> String {
+    match ran {
+        Ran::Done(said) if said.is_empty() => title.to_owned(),
+        Ran::Done(said) => said.clone(),
+        Ran::Refused(reason) => format!("{title}: {reason}"),
+        Ran::Cancelled => t.says(format!("{title}: let go"), format!("{title}: 취소됨")),
+        Ran::Unconfirmed => t.says(
+            format!("{title}: it could not be confirmed done"),
+            format!("{title}: 완료 확인 불가"),
+        ),
+    }
+}
+
+fn act_said(app: &Entities, spot: ActSpot, cx: &mut App) {
+    let toast = app.common.toast.clone();
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        let title = spot.title.clone();
+        let ran = act(spot).await;
+        cx.update(|cx| {
+            let said = said(&title, &ran, ducktape_host::locale::Tongue::of(cx));
+            toast.update(cx, |toast, cx| toast.show(said, cx));
+        });
+    })
+    .detach();
 }
 
 pub(crate) fn run(app: &Entities, picked: Picked, cx: &mut App) {
@@ -82,6 +144,7 @@ pub(crate) fn run(app: &Entities, picked: Picked, cx: &mut App) {
         (Spot::Link(link), _) => {
             windows.update(cx, |windows, cx| windows.open_link(&link, None, cx))
         }
+        (Spot::Act(spot), _) => act_said(app, spot, cx),
         #[cfg(not(target_arch = "wasm32"))]
         (Spot::Notifications, _) => {
             windows.update(cx, |windows, cx| windows.show_notifications(cx))

@@ -370,8 +370,19 @@ fails at once.
   {window}`, `POST /v1/windows/close {window}`, `GET /v1/actions?query=`
   (Spotlight's one list across the networks this device knows, each row with
   its `network` as Spotlight names it, null for a row of the whole app such
-  as Settings, and its fixed `key`), `POST /v1/actions/run {network, key}` (`network` is required, null
-  for a row of the whole app). Dialogs are never listed, focused or closed.
+  as Settings, its fixed `key`, and the `inputs` it asks, each `{name, about}`),
+  `POST /v1/actions/run {network, key, values}` (`network` is required, null
+  for a row of the whole app; `values` names a text for each input, and a row
+  that asks no inputs refuses any value). Among the
+  rows are the actions a screen open on this device offers for the person's own
+  screen, such as starring a row of their Desk (view-wire `host.acts`); such a
+  run answers once the screen says it is done: `{ran: true, outcome: "done", said}`,
+  `{ran: false, outcome: "refused", said}`, `{ran: false, outcome: "cancelled"}`,
+  or `{ran: null, outcome: "unconfirmed"}` when the screen, its connection or the
+  account went away first. Such an action is found only under the network whose
+  screen offered it, and only a view in a pane offers one. A fact a program keeps is never changed this way: an
+  agent sends that program's op as its own account. Dialogs are never listed,
+  focused or closed.
 - Lists take `limit` (20 if omitted) and `after`, and answer `next`.
 
 A failure is `{error, sentence}`: `no_grant`, `denied`, `no_route`,
@@ -404,7 +415,7 @@ tracking are [docs/ax.md](docs/ax.md) and [docs/perf/](docs/perf/README.md).
 | `crates/host/src/runtime.rs`, `runtime/` | the wasm view runtime: seats, loads, swaps, the kernel relay |
 | `crates/host/src/render.rs`, `render/` | the wire tree presenter, its text fields the kit's engine holds (IME, caret, clipboard, undo) |
 | `src/os.rs`, `src/backend/` | the desktop's `OsServices` impl (its directories, the freedesktop / macOS banners, invites with the node this machine runs) and what only the desktop runs: the device key, passkeys, recovery keys, `ducktape-app send` (`src/backend/send.rs`) and the JSON it converts (`src/backend/convert.rs`) |
-| `src/gateway/` | the app gateway: the socket outside sessions reach, the grants and the one right they give (`grants.rs`), the one route table the server dispatches by and tells a session (`routes.rs`), the routes, and the asks handed to the shell, whose router (`src/shell/entities/gateway.rs`) runs app verbs through Spotlight's one list (`src/shell/entities/actions.rs`) |
+| `src/gateway/` | the app gateway: the socket outside sessions reach, the grants and the one right they give (`grants.rs`), the one route table the server dispatches by and tells a session (`routes.rs`), the routes, and the asks handed to the shell, whose router (`src/shell/entities/gateway.rs`) runs app verbs through Spotlight's one list (`src/shell/entities/actions.rs`), whose screen actions are the ones open views offer, kept and run by the host's one index of them (`crates/host/src/runtime/kernel/acts.rs`) |
 | `src/shell.rs`, `shell/` | the native chrome: the app's state as entities (`shell/entities/`, each written by its own methods) and each window's root with its layers (`shell/layers/`: launcher, menu bar, panes, dialogs, footer) |
 | `src/ui/layout.rs`, `src/shell/entities/{desk,windows}.rs` | panes floating on the desk, popped out into their own windows and back |
 

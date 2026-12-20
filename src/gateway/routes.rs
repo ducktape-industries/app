@@ -72,13 +72,13 @@ pub(super) const ROUTES: &[Route] = &[
         "GET",
         "/v1/actions",
         Verb::App(App::Actions),
-        r#"?query=<words>: Spotlight's rows, each with its "network" and "key""#,
+        r#"?query=<words>: Spotlight's rows, each with its "network", "key" and the "inputs" it asks ({"name", "about"}; a screen's action may ask some)"#,
     ),
     route(
         "POST",
         "/v1/actions/run",
         Verb::App(App::Run),
-        r#" {"network", "key"}: runs one row; "network" is null for a row of the whole app"#,
+        r#" {"network", "key", "values"}: runs one row; "network" is null for a row of the whole app; "values" names a text for each of its "inputs"; a screen's action answers once it is done: {"ran": true, "outcome": "done", "said"}, {"ran": false, "outcome": "refused", "said"}, {"ran": false, "outcome": "cancelled"}, or {"ran": null, "outcome": "unconfirmed"} when the screen closed first"#,
     ),
 ];
 

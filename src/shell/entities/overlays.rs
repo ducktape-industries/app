@@ -93,6 +93,38 @@ pub(crate) enum Spot {
     Notifications,
     Account,
     Link(String),
+    Act(ActSpot),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) struct ActSpot {
+    pub(crate) chain: String,
+    pub(crate) instance: u64,
+    pub(crate) key: u64,
+    pub(crate) title: String,
+    pub(crate) inputs: Vec<(String, String)>,
+    pub(crate) values: Vec<String>,
+}
+
+impl ActSpot {
+    pub(crate) fn asked(&self) -> Option<&(String, String)> {
+        self.inputs.get(self.values.len())
+    }
+}
+
+pub(crate) fn act_key(instance: u64, key: u64) -> String {
+    format!("act/{}/{instance}/{key}", crate::runtime::acts::boot())
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn act_of_key(key: &str) -> Option<(u64, u64)> {
+    let mut parts = key.strip_prefix("act/")?.split('/');
+    let boot = parts.next()?.parse::<u64>().ok()?;
+    let instance = parts.next()?.parse::<u64>().ok()?;
+    let act = parts.next()?.parse::<u64>().ok()?;
+    let this_run = boot == crate::runtime::acts::boot();
+    let whole = parts.next().is_none();
+    (this_run && whole).then_some((instance, act))
 }
 
 fn network_key(action: &ducktape_host::session::NetworkAction) -> String {
@@ -127,6 +159,7 @@ impl Spot {
             Spot::KeepOnTop => "keep-on-top".into(),
             Spot::Notifications => "notifications".into(),
             Spot::Account => "account".into(),
+            Spot::Act(act) => act_key(act.instance, act.key),
         }
     }
 }

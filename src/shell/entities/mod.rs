@@ -48,8 +48,10 @@ pub(crate) use front::{Front, Listed, Popped};
 pub(crate) use help_drawn::{HelpDrawn, HelpSources};
 pub(crate) use nets::{Nets, NetsEvent};
 pub(crate) use overlay_drawn::{DialogStates, OverlayDrawn, OverlaySources};
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use overlays::act_of_key;
 pub(crate) use overlays::{
-    Hosted, Overlay, Overlays, Picked, Popover, RowNetwork, SettingsPage, Spot, SpotRow,
+    ActSpot, Hosted, Overlay, Overlays, Picked, Popover, RowNetwork, SettingsPage, Spot, SpotRow,
 };
 pub(crate) use pane_drawn::{PaneDrawn, PaneSources, Panes, StripDrawn};
 pub(crate) use programs_drawn::{ProgramsDrawn, ProgramsSources};

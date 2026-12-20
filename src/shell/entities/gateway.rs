@@ -1,13 +1,103 @@
 //! The app gateway's verbs in the shell: each runs here through the very functions the
 //! person's own clicks run, and answers its outcome. Dialogs are no session's to touch.
-use gpui_kit::App;
+use std::collections::BTreeMap;
 
-use super::{Entities, SpotRow, WindowEntities};
-use crate::gateway::{Action, AppAnswer, AppVerb, Opens, Shown, WindowRow};
+use futures::channel::oneshot;
+use gpui_kit::{App, AsyncApp};
+
+use super::{ActSpot, Entities, Spot, SpotRow, WindowEntities, act_of_key};
+use crate::gateway::{Acted, Action, ActionInput, AppAnswer, AppVerb, Opens, Shown, WindowRow};
 use crate::runtime::WindowKey;
+use crate::runtime::acts::Ran;
 use crate::shell::WindowKind;
 
-pub(crate) fn answer(app: &Entities, verb: AppVerb, cx: &mut App) -> AppAnswer {
+pub(crate) fn answer(
+    app: &Entities,
+    verb: AppVerb,
+    answer: oneshot::Sender<AppAnswer>,
+    cx: &mut App,
+) {
+    let act = match &verb {
+        AppVerb::Run { key, .. } => act_of_key(key),
+        _ => None,
+    };
+    match (verb, act) {
+        (
+            AppVerb::Run {
+                network, values, ..
+            },
+            Some((instance, key)),
+        ) => {
+            let chain = network.and_then(|label| super::actions::chain_named(app, &label, cx));
+            ran(chain, instance, key, values, answer, cx)
+        }
+        (verb, _) => {
+            let _ = answer.send(answered(app, verb, cx));
+        }
+    }
+}
+
+fn ran(
+    chain: Option<String>,
+    instance: u64,
+    key: u64,
+    named: BTreeMap<String, String>,
+    answer: oneshot::Sender<AppAnswer>,
+    cx: &mut App,
+) {
+    let Some(chain) = chain else {
+        let _ = answer.send(AppAnswer::NoSuchAction);
+        return;
+    };
+    let Some(inputs) = crate::runtime::acts::inputs(&chain, instance, key) else {
+        let _ = answer.send(AppAnswer::NoSuchAction);
+        return;
+    };
+    let values = match valued(&inputs, named) {
+        Ok(values) => values,
+        Err(refused) => {
+            let _ = answer.send(AppAnswer::Acted(Acted::Refused(refused)));
+            return;
+        }
+    };
+    let spot = ActSpot {
+        chain,
+        instance,
+        key,
+        title: String::new(),
+        inputs: Vec::new(),
+        values,
+    };
+    cx.spawn(async move |_: &mut AsyncApp| {
+        let acted = match super::actions::act(spot).await {
+            Ran::Done(said) => Acted::Done(said),
+            Ran::Refused(reason) => Acted::Refused(reason),
+            Ran::Cancelled => Acted::Cancelled,
+            Ran::Unconfirmed => Acted::Unconfirmed,
+        };
+        let _ = answer.send(AppAnswer::Acted(acted));
+    })
+    .detach();
+}
+
+fn valued(
+    inputs: &[view_wire::methods::ActInput],
+    mut named: BTreeMap<String, String>,
+) -> Result<Vec<String>, String> {
+    let mut values = Vec::new();
+    for input in inputs {
+        let value = named.remove(&input.name);
+        values.push(value.ok_or_else(|| format!("it needs a value named {}", input.name))?);
+    }
+    match named.into_keys().next() {
+        Some(name) => Err(format!("it takes no value named {name}")),
+        None => Ok(values),
+    }
+}
+
+const TAKES_NONE: &str = "this action takes no values";
+
+fn answered(app: &Entities, verb: AppVerb, cx: &mut App) -> AppAnswer {
     match verb {
         AppVerb::Open { link, opens } => {
             app.windows.update(cx, |windows, cx| match opens {
@@ -39,15 +129,20 @@ pub(crate) fn answer(app: &Entities, verb: AppVerb, cx: &mut App) -> AppAnswer {
             let rows = super::actions::rows(app, &query, cx);
             AppAnswer::Actions(rows.into_iter().map(action).collect())
         }
-        AppVerb::Run { network, key } => {
+        AppVerb::Run {
+            network,
+            key,
+            values,
+        } => {
             let named = (super::actions::rows(app, "", cx).into_iter())
                 .find(|row| network_of(row) == network && row.spot.key() == key);
-            match named {
-                Some(row) => {
+            match (named, values.is_empty()) {
+                (None, _) => AppAnswer::NoSuchAction,
+                (Some(_), false) => AppAnswer::Acted(Acted::Refused(TAKES_NONE.to_owned())),
+                (Some(row), true) => {
                     super::actions::run(app, row.picked(), cx);
                     AppAnswer::Ran
                 }
-                None => AppAnswer::NoSuchAction,
             }
         }
     }
@@ -94,11 +189,58 @@ fn network_of(row: &SpotRow) -> Option<String> {
 }
 
 fn action(row: SpotRow) -> Action {
+    let inputs = match &row.spot {
+        Spot::Act(act) => (act.inputs.iter())
+            .map(|(name, about)| ActionInput {
+                name: name.clone(),
+                about: about.clone(),
+            })
+            .collect(),
+        _ => Vec::new(),
+    };
     Action {
         network: network_of(&row),
         key: row.spot.key(),
         kind: row.kind,
         title: row.title,
         meta: row.meta,
+        inputs,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use view_wire::methods::ActInput;
+
+    fn input(name: &str) -> ActInput {
+        ActInput {
+            name: name.into(),
+            about: String::new(),
+        }
+    }
+
+    fn named(pairs: &[(&str, &str)]) -> BTreeMap<String, String> {
+        (pairs.iter())
+            .map(|(name, value)| (name.to_string(), value.to_string()))
+            .collect()
+    }
+
+    #[test]
+    fn a_runs_named_values_land_in_the_order_the_act_asks_them_and_nothing_else_is_taken() {
+        let inputs = [input("title"), input("note")];
+        assert_eq!(
+            valued(&inputs, named(&[("note", "clearer"), ("title", "Roadmap")])),
+            Ok(vec!["Roadmap".to_string(), "clearer".to_string()])
+        );
+        assert_eq!(
+            valued(&inputs, named(&[("title", "Roadmap")])),
+            Err("it needs a value named note".to_string())
+        );
+        assert_eq!(
+            valued(&[], named(&[("title", "Roadmap")])),
+            Err("it takes no value named title".to_string())
+        );
+        assert_eq!(valued(&[], BTreeMap::new()), Ok(Vec::new()));
     }
 }

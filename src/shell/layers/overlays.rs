@@ -74,6 +74,7 @@ pub(in crate::shell) struct OverlayLayer {
     card: FocusHandle,
     alone: bool,
     field_mode: SpotlightMode,
+    field_asks: Option<(u64, usize)>,
     _subscriptions: [Subscription; 4],
 }
 
@@ -200,6 +201,7 @@ impl OverlayLayer {
             card: cx.focus_handle(),
             alone: false,
             field_mode: SpotlightMode::Search,
+            field_asks: None,
             _subscriptions: subscriptions,
         }
     }
@@ -302,7 +304,12 @@ impl OverlayLayer {
         let state = self.spotlight.read(cx).get().clone();
         match state.mode {
             SpotlightMode::Search => {
-                let picked = state.picked(&self.rows(cx));
+                let picked = match state.filling.is_some() {
+                    true => self
+                        .spotlight
+                        .update(cx, |spotlight, cx| spotlight.filled(cx)),
+                    false => state.picked(&self.rows(cx)),
+                };
                 super::super::entities::actions::picked(&self.overlays, &self.app, picked, cx);
             }
             SpotlightMode::Ask => self.submit_ask(&state, cx),
@@ -310,17 +317,34 @@ impl OverlayLayer {
     }
 
     fn mode_shown(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let mode = self.spotlight.read(cx).get().mode;
-        if self.field_mode == mode {
+        let state = self.spotlight.read(cx).get();
+        let mode = state.mode;
+        let filling = state.filling();
+        let asks = filling.map(|act| (act.key, act.values.len()));
+        let asked = filling
+            .and_then(|act| act.asked())
+            .map(|(name, _)| name.clone());
+        let unmoved = (self.field_mode, self.field_asks) == (mode, asks);
+        if unmoved {
             return;
         }
+        let asks_moved = self.field_asks != asks;
         self.field_mode = mode;
+        self.field_asks = asks;
         let (english, korean) = match mode {
             SpotlightMode::Search => SEARCH_PLACEHOLDER,
             SpotlightMode::Ask => ASK_PLACEHOLDER,
         };
-        let placeholder = ducktape_host::locale::Tongue::of(cx).says(english, korean);
+        let placeholder = match asked {
+            Some(name) => name,
+            None => ducktape_host::locale::Tongue::of(cx)
+                .says(english, korean)
+                .to_owned(),
+        };
         self.field.update(cx, |field, cx| {
+            if asks_moved {
+                field.set_value("", window, cx);
+            }
             field.set_placeholder(placeholder, window, cx)
         });
     }

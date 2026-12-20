@@ -160,8 +160,7 @@ fn booted(
         while let Some(asked) = gateway_asked.next().await {
             cx.update(|cx| match asked {
                 crate::gateway::Asked::Verb { verb, answer } => {
-                    let answered = super::entities::gateway::answer(&gateway_app, verb, cx);
-                    let _ = answer.send(answered);
+                    super::entities::gateway::answer(&gateway_app, verb, answer, cx)
                 }
                 crate::gateway::Asked::GrantsChanged => gateway_app
                     .sessions

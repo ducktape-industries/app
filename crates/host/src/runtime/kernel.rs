@@ -94,6 +94,7 @@ pub use node::{Answered, Sent, artifact, send_landed};
 pub use node::{Heights, Writes, heights, writes};
 pub(super) use node::{Reads, WriteQueue, spawn_reads};
 pub mod act;
+pub mod acts;
 pub mod create;
 mod framing;
 mod handed;
@@ -681,6 +682,9 @@ pub(super) fn answer(
         (Capability::Host, "created") => create::answered(view, id, payload),
         (Capability::Host, "act_asks") => act::follow_asks(view, id, payload),
         (Capability::Host, "acted") => act::answered(view, id, payload),
+        (Capability::Host, "acts") => acts::offer_acts(view, id, payload),
+        (Capability::Host, "act_runs") => acts::follow_runs(view, id, payload),
+        (Capability::Host, "act_ran") => acts::answered(view, id, payload),
         (Capability::Host, "read_parts") => reads::parts(view, id, payload),
         (Capability::Host, "start_read_display") => reads::start(view, id, payload),
         (Capability::Host, "read_places") => reads::follow(view, id, payload),
