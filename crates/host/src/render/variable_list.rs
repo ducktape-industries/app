@@ -29,6 +29,8 @@ pub(super) struct VariableList {
     reveal: Option<Reveal>,
     #[cfg(test)]
     pub(super) remeasured: usize,
+    #[cfg(test)]
+    pub(super) lowered: Vec<usize>,
 }
 
 impl ViewTree {
@@ -86,6 +88,10 @@ impl ViewTree {
                         this.in_row(&orders, index, |this| this.node(&row, window, cx))
                     });
                     this.authored_path = parent;
+                    #[cfg(test)]
+                    if let Some(list) = this.variable_lists.get_mut(&render_key) {
+                        list.lowered.push(index);
+                    }
                     return element;
                 }
                 request_row(this, &render_key, index, request_route, cx);
@@ -318,7 +324,7 @@ impl ViewTree {
             list.state.remeasure_items(index..index + 1);
         }
         let holds_every_row = list.rows.len() == list.item_count;
-        list.state.set_measure_all(holds_every_row);
+        list.state.set_estimates_unmeasured(holds_every_row);
     }
 
     pub(super) fn sync_list(&mut self, node: &wire::Node) {
@@ -374,6 +380,8 @@ impl ViewTree {
                 reveal: None,
                 #[cfg(test)]
                 remeasured: 0,
+                #[cfg(test)]
+                lowered: Vec::new(),
             }
         });
         let previous_revision = list.revision;

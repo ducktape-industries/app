@@ -624,42 +624,114 @@ fn a_list_drawn_with_no_overdraw_reaches_its_last_row_under_the_wheel(
     );
 }
 
-#[gpui_kit::test]
-fn a_list_holding_every_row_scrolls_exactly_as_far_as_all_of_them_reach(
-    cx: &mut gpui_kit::TestAppContext,
-) {
-    let heights: Vec<f32> = (0..45).map(|row| [20., 50., 80.][row % 3]).collect();
-    let rows = (0..45u64)
-        .zip(&heights)
-        .map(|(id, height)| fixed_row(id, *height, 0x111111))
-        .collect();
-    let (tree, mut native) = seated(cx, page_list(rows));
-    let page_height: f32 = heights.iter().sum();
-    let reach = tree.read_with(&native, |tree, _| {
+fn first_row_past_the_view(heights: &[f32]) -> usize {
+    heights
+        .iter()
+        .scan(0., |top, height| {
+            let at = *top;
+            *top += height;
+            Some(at)
+        })
+        .position(|top| top >= LIST_HEIGHT)
+        .expect("rows below the view")
+}
+
+fn rows_lowered_past(
+    tree: &Entity<ViewTree>,
+    native: &mut gpui_kit::VisualTestContext,
+    last_drawn: usize,
+) -> Vec<usize> {
+    tree.update(native, |tree, _| {
+        let list = tree
+            .variable_lists
+            .values_mut()
+            .next()
+            .expect("the list is mounted");
+        let past = (list.lowered.iter().copied())
+            .filter(|row| *row > last_drawn)
+            .collect();
+        list.lowered.clear();
+        past
+    })
+}
+
+fn wheeled_to_the_end(
+    tree: &Entity<ViewTree>,
+    native: &mut gpui_kit::VisualTestContext,
+    heights: &[f32],
+) -> f32 {
+    let mut reached = None;
+    for _ in heights {
+        wheel_frame(native, &[-LIST_HEIGHT]);
+        let top = scroll_top(tree, native);
+        let above: f32 = heights[..top.item_ix].iter().sum();
+        let at = above + f32::from(top.offset_in_item);
+        if reached == Some(at) {
+            break;
+        }
+        reached = Some(at);
+    }
+    reached.unwrap_or_default()
+}
+
+fn reach(tree: &Entity<ViewTree>, native: &mut gpui_kit::VisualTestContext) -> f32 {
+    tree.read_with(native, |tree, _| {
         let list = tree
             .variable_lists
             .values()
             .next()
             .expect("the list is mounted");
         f32::from(list.state.max_offset_for_scrollbar().y)
-    });
+    })
+}
+
+#[gpui_kit::test]
+fn a_list_holding_every_row_lays_out_only_the_rows_it_shows_and_reads_to_its_last_row(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let heights: Vec<f32> = (0..300).map(|row| [20., 50., 80.][row % 3]).collect();
+    let rows = (0..300u64)
+        .zip(&heights)
+        .map(|(id, height)| fixed_row(id, *height, 0x111111))
+        .collect();
+    let (tree, mut native) = seated(cx, page_list(rows));
+    let last_drawn = first_row_past_the_view(&heights);
     assert_eq!(
-        reach,
-        page_height - LIST_HEIGHT,
-        "the reach is every row's height before any row below scrolls into view"
+        rows_lowered_past(&tree, &mut native, last_drawn),
+        Vec::<usize>::new(),
+        "opening the list laid out a row it doesn't show"
     );
-    wheel_frame(&mut native, &[-page_height]);
-    let top = scroll_top(&tree, &mut native);
-    let above: f32 = heights[..top.item_ix].iter().sum();
+    let drawn: f32 = heights[..=last_drawn].iter().sum();
+    let mean = drawn / (last_drawn + 1) as f32;
+    let estimated = drawn + mean * (heights.len() - last_drawn - 1) as f32 - LIST_HEIGHT;
+    let opened = reach(&tree, &mut native);
+    assert!(
+        (opened - estimated).abs() < 1.,
+        "each row not laid out counts at the mean of those laid out: {opened} against {estimated}"
+    );
+    native.simulate_resize(size(px(800.), px(LIST_HEIGHT)));
+    native.update(crate::render::draw_frame);
+    native.run_until_parked();
     assert_eq!(
-        above + f32::from(top.offset_in_item),
+        rows_lowered_past(&tree, &mut native, last_drawn),
+        Vec::<usize>::new(),
+        "a new width laid out a row the list doesn't show"
+    );
+    let resized = reach(&tree, &mut native);
+    assert!(
+        (resized - opened).abs() < 1.,
+        "a new width keeps every row's last height: {resized} against {opened}"
+    );
+    let page_height: f32 = heights.iter().sum();
+    assert_eq!(
+        wheeled_to_the_end(&tree, &mut native, &heights),
         page_height - LIST_HEIGHT,
-        "one wheel turn reaches the last row"
+        "the wheel reaches the last row"
     );
 }
 
 #[gpui_kit::test]
-fn a_row_growing_below_the_view_of_a_list_holding_every_row_grows_its_reach(
+fn a_row_changing_below_the_view_of_a_list_holding_every_row_is_laid_out_once_it_shows(
     cx: &mut gpui_kit::TestAppContext,
 ) {
     let heights: Vec<f32> = (0..45).map(|row| [20., 50., 80.][row % 3]).collect();
@@ -672,28 +744,26 @@ fn a_row_growing_below_the_view_of_a_list_holding_every_row_grows_its_reach(
             })
             .collect()
     };
-    let reach_of = |tree: &Entity<ViewTree>, native: &mut gpui_kit::VisualTestContext| {
-        tree.read_with(native, |tree, _| {
-            let list = tree
-                .variable_lists
-                .values()
-                .next()
-                .expect("the list is mounted");
-            f32::from(list.state.max_offset_for_scrollbar().y)
-        })
-    };
     let (tree, mut native) = seated(cx, page_list(rows_with(heights[30])));
-    let page_height: f32 = heights.iter().sum();
-    assert_eq!(reach_of(&tree, &mut native), page_height - LIST_HEIGHT);
+    let last_drawn = first_row_past_the_view(&heights);
+    rows_lowered_past(&tree, &mut native, last_drawn);
     tree.update(&mut native, |tree, cx| {
         tree.replace(page_list(rows_with(200.)), &[], cx)
     });
     native.update(crate::render::draw_frame);
     native.run_until_parked();
     assert_eq!(
-        reach_of(&tree, &mut native),
-        page_height - heights[30] + 200. - LIST_HEIGHT,
-        "the grown row, far below the view, is measured again and only its change moves the reach"
+        rows_lowered_past(&tree, &mut native, last_drawn),
+        Vec::<usize>::new(),
+        "the row that changed far below was laid out before it showed"
+    );
+    let mut grown = heights.clone();
+    grown[30] = 200.;
+    let page_height: f32 = grown.iter().sum();
+    assert_eq!(
+        wheeled_to_the_end(&tree, &mut native, &grown),
+        page_height - LIST_HEIGHT,
+        "once it shows, its real height reaches the end"
     );
 }
 
