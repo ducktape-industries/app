@@ -298,6 +298,7 @@ mod long_press;
 #[cfg(target_os = "linux")]
 mod measure;
 mod motion;
+mod moving_pictures;
 mod overlay;
 mod own_keys;
 mod page_motion;

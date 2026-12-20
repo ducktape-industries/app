@@ -42,3 +42,9 @@ Published sources and the Apache-2.0 license retained.
   animated `img` (its frames and its loading delay) read `BackgroundExecutor::now`, the real clock
   in an app and the test scheduler's in a test, where the published ones read `Instant::now`. A
   test steps them a frame at a time with `advance_clock` and never waits on real time.
+- **A moving picture wakes its window when its next frame is due.** The published animated `img`
+  asked for a frame on every frame it drew (`Window::request_animation_frame`), so a GIF on screen
+  re-rendered its whole view at the display's refresh rate whatever its frames' delays: a 40 cs
+  frame drew some 48 times at 120 Hz. Now the element keeps one timer for the time its next frame
+  is due (`ImgState::next_frame`) and notifies its view then, so the window draws once per GIF
+  frame and is idle between them; an inactive window or Reduce Motion keeps no timer.
