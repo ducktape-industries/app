@@ -1,6 +1,8 @@
 //! Every network this app process holds, one `Net` for each by its chain, whatever the windows
 //! show: the launch's, each one the device keeps (connected whether shown or not, its key opened
 //! once a window shows it), and each a window asks for, let go once none shows it and none is kept.
+//! It owns the networks open on screen (`OpenNetworks`): what its windows show, never what it holds.
+use super::open_networks::OpenNetworks;
 use super::{Common, Net, Slice, Teardown};
 use crate::backend::NodeStatus;
 use ducktape_host::session::{StatusSource, Visit};
@@ -15,7 +17,7 @@ pub(crate) enum NetsEvent {
     Dropped(Net),
     /// A Net's teardown ended: its network left and its node forgotten.
     TornDown(Net),
-    /// A Net reached a network whose windows were open as the app last ran.
+    /// A Net reached a network open on screen that has not connected since the app started.
     Reopened(Net, String),
 }
 
@@ -34,7 +36,7 @@ pub(crate) struct Nets {
     held: Vec<Held>,
     console: Net,
     shown: Vec<Net>,
-    reopen: BTreeMap<String, Option<String>>,
+    open: OpenNetworks,
     copies: BTreeMap<String, Option<std::path::PathBuf>>,
     slice: Entity<Slice<Vec<Net>>>,
     _known: Subscription,
@@ -62,7 +64,7 @@ impl Nets {
             held: Vec::new(),
             console: launch.clone(),
             shown: Vec::new(),
-            reopen: BTreeMap::new(),
+            open: OpenNetworks::load(cx),
             copies: BTreeMap::new(),
             slice: cx.new(|_| Slice::new(Vec::new())),
             _known: known,
@@ -107,16 +109,34 @@ impl Nets {
         self.copies.remove(profile);
     }
 
-    pub(crate) fn reopen(&mut self, chain: String, node: Option<String>) {
-        self.reopen.insert(chain, node);
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) fn reopen(&mut self, chain: String, node: String, cx: &mut Context<Self>) {
+        self.open.reopen(&chain, node, cx);
     }
 
-    pub(crate) fn waiting_to_reopen(&self) -> impl Iterator<Item = &str> {
-        self.reopen.keys().map(String::as_str)
+    pub(crate) fn in_front(&self) -> Option<(String, String)> {
+        self.open.in_front()
     }
 
-    pub(crate) fn front(&mut self, net: &Net) {
+    pub(crate) fn open_chain_of_node(&self, node: &str) -> Option<String> {
+        self.open.chain_of_node(node)
+    }
+
+    pub(crate) fn quit(&mut self) {
+        self.open.quit();
+    }
+
+    pub(crate) fn front(&mut self, net: &Net, cx: &mut Context<Self>) {
         self.console = net.clone();
+        if let Some(chain) = self.chain_of_net(net, cx) {
+            self.open.front(&chain, cx);
+        }
+    }
+
+    fn chain_of_net(&self, net: &Net, cx: &App) -> Option<String> {
+        let held = self.held.iter().find(|held| held.net == *net);
+        let asked = held.and_then(|held| held.asked_for.clone().or_else(|| held.kept_for.clone()));
+        asked.or_else(|| chain_bound_to(net, cx))
     }
 
     pub(crate) fn show(&mut self, net: &Net, cx: &mut Context<Self>) {
@@ -124,11 +144,13 @@ impl Nets {
         if !self.shown.contains(net) {
             self.shown.push(net.clone());
         }
+        self.keep_open(cx);
     }
 
     pub(crate) fn hold(&mut self, shown: Vec<Net>, cx: &mut Context<Self>) {
         self.shown = shown;
         self.drop_unheld(cx);
+        self.keep_open(cx);
     }
 
     pub(crate) fn make(&mut self, asked_for: Option<String>, cx: &mut Context<Self>) -> Net {
@@ -171,7 +193,17 @@ impl Nets {
         });
     }
 
-    pub(crate) fn start(&mut self, node: Option<String>, cx: &mut Context<Self>) {
+    pub(crate) fn start(
+        &mut self,
+        node: Option<String>,
+        front: Option<String>,
+        cx: &mut Context<Self>,
+    ) {
+        let console = self.console.clone();
+        let held = self.held.iter_mut().find(|held| held.net == console);
+        if let Some(held) = held.filter(|_| front.is_some()) {
+            held.asked_for = front;
+        }
         if let Some(node) = node {
             self.console
                 .session
@@ -202,9 +234,7 @@ impl Nets {
         let known = ducktape_host::session::known_networks(recent)
             .into_iter()
             .filter_map(|network| Some((network.chain()?, network.node().to_owned())));
-        let reopened =
-            (self.reopen.iter()).filter_map(|(chain, node)| Some((chain.clone(), node.clone()?)));
-        reopened.chain(known).collect()
+        self.open.waiting().into_iter().chain(known).collect()
     }
 
     fn connect_kept(&mut self, chain: String, node: String, cx: &mut Context<Self>) -> Net {
@@ -227,6 +257,7 @@ impl Nets {
         let heard = [
             cx.observe(&net.session, move |this, _, cx| {
                 this.reopen_moved(id, cx);
+                this.keep_open(cx);
                 this.sync_recent(cx);
             }),
             cx.observe(&net.teardown, move |this, teardown, cx| {
@@ -301,10 +332,35 @@ impl Nets {
             return;
         }
         let chain = state.chain.clone();
-        if self.reopen.remove(&chain).is_none() {
+        if !self.open.reached(&chain) {
             return;
         }
+        if !self.shown.contains(&net) {
+            self.shown.push(net.clone());
+        }
         cx.emit(NetsEvent::Reopened(net, chain));
+    }
+
+    fn keep_open(&mut self, cx: &mut Context<Self>) {
+        let mut shown_chains = Vec::new();
+        let shown: Vec<Net> = std::iter::once(self.console.clone())
+            .chain(self.shown.iter().cloned())
+            .collect();
+        for net in shown {
+            let guest = net.account.read(cx).is_guest();
+            let Some(chain) = chain_bound_to(&net, cx).filter(|_| !guest) else {
+                continue;
+            };
+            let state = net.session.read(cx).get();
+            let node = Some(state.connected_rpc.clone()).filter(|_| state.connected);
+            let node = node.filter(|node| !node.is_empty());
+            if let Some(node) = node {
+                let in_front = net == self.console;
+                self.open.opened(&chain, node, in_front, cx);
+            }
+            shown_chains.push(chain);
+        }
+        self.open.close_all_but(&shown_chains, cx);
     }
 
     fn teardown_moved(
@@ -327,6 +383,11 @@ impl Nets {
             net.session.update(cx, |session, cx| session.disconnect(cx));
         }
         cx.emit(NetsEvent::TornDown(net));
+    }
+
+    #[cfg(test)]
+    pub(in crate::shell) fn open_in_front_order(&self) -> Vec<String> {
+        self.open.in_front_order()
     }
 
     #[cfg(test)]

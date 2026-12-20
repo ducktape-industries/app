@@ -1,6 +1,6 @@
 //! A record per network, by chain id, kept in one JSON file under the config folder: read once as
-//! the shell starts, and written whole off the window thread on every change, the newest waiting
-//! while one is written.
+//! the shell starts (saying whether the file was there), and written whole off the window thread on
+//! every change, the newest waiting while one is written.
 use gpui_kit::App;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
@@ -15,6 +15,7 @@ mod tests;
 pub struct Keeper<R> {
     path: Option<PathBuf>,
     networks: BTreeMap<String, R>,
+    found: bool,
     last: Option<(u64, Vec<u8>)>,
     queued: Arc<Mutex<Queued>>,
     written: Arc<Mutex<u64>>,
@@ -36,20 +37,25 @@ impl<R: Serialize + DeserializeOwned + PartialEq> Keeper<R> {
         let read = crate::backend::read_or_set_aside(&path, |bytes| {
             serde_json::from_slice::<BTreeMap<String, R>>(bytes)
         });
-        let (path, networks) = match read {
-            Ok(networks) => (Some(path), networks.unwrap_or_default()),
+        let (path, found, networks) = match read {
+            Ok(networks) => (Some(path), networks.is_some(), networks.unwrap_or_default()),
             Err(error) => {
                 tracing::warn!(target: "ducktape::app", path = %path.display(), %error, "a kept record is unreadable and nothing is kept in it");
-                (None, BTreeMap::new())
+                (None, true, BTreeMap::new())
             }
         };
         Self {
             path,
             networks,
+            found,
             last: None,
             queued: Arc::default(),
             written: Arc::default(),
         }
+    }
+
+    pub fn found(&self) -> bool {
+        self.found
     }
 
     pub fn of(&self, chain: &str) -> Option<&R> {

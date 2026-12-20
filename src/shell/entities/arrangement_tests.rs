@@ -1,7 +1,9 @@
 //! The arrangement kept across launches: the windows an app had as it quit, or restarted to update,
 //! are the ones the next launch on that network opens, each at its bounds with its panes and routes.
-//! A network stays open across a quit and closes once it is let go; an old copy keeps its own.
+//! Which networks open is `OpenNetworks`': a network stays open across a quit, closes once no window
+//! shows it, and a network reached in the background never opens; an old copy keeps its own.
 use super::arrangement::{Arrangement, Open, Seen};
+use super::open_networks::Opened;
 use super::tests::{desk_of, entities};
 use super::{Entities, Screen, SessionEvent, SessionState, Windows};
 use crate::runtime::WindowKey;
@@ -303,10 +305,10 @@ fn full_size_and_a_float_read_back_as_they_were_kept() {
 }
 
 const OPEN: &str = "open-flag#0c0c0c0c";
+const OPEN_NODE: &str = "http://127.0.0.1:11";
 
-fn kept_open(app: &Entities, chain: &str, cx: &TestAppContext) -> Option<bool> {
-    app.windows
-        .read_with(cx, |windows, _| windows.kept_open(chain))
+fn open_now(app: &Entities, cx: &TestAppContext) -> Vec<String> {
+    app.nets.read_with(cx, |nets, _| nets.open_in_front_order())
 }
 
 fn seeded(app: &Entities, key: WindowKey, cx: &mut TestAppContext) {
@@ -317,58 +319,51 @@ fn seeded(app: &Entities, key: WindowKey, cx: &mut TestAppContext) {
     place(app, key, at(0., 0., 1200., 780.).size, cx);
 }
 
+fn on_node(app: &Entities, chain: &str, node: &str, cx: &mut TestAppContext) {
+    let state = SessionState {
+        connected: true,
+        chain: chain.into(),
+        connected_rpc: node.into(),
+        ..SessionState::default()
+    };
+    app.session
+        .update(cx, |session, cx| session.seed(state, cx));
+    cx.run_until_parked();
+}
+
 #[gpui_kit::test]
-fn a_quit_keeps_a_network_open_and_closing_its_last_window_closes_it(
+fn a_quit_keeps_the_network_open_and_its_last_window_closing_keeps_the_one_left(
     cx_a: &mut TestAppContext,
     cx_b: &mut TestAppContext,
 ) {
     let (before, console) = launched(OPEN, cx_a);
+    on_node(&before, OPEN, OPEN_NODE, cx_a);
     seeded(&before, console, cx_a);
     before.windows.update(cx_a, |windows, cx| windows.quit(cx));
     close(&before, console, cx_a);
-    assert_eq!(
-        kept_open(&before, OPEN, cx_a),
-        Some(true),
-        "a quit closed the network"
-    );
+    assert_eq!(open_now(&before, cx_a), [OPEN], "a quit closed the network");
 
     let (after, console) = launched(OPEN, cx_b);
-    seeded(&after, console, cx_b);
+    on_node(&after, OPEN, OPEN_NODE, cx_b);
     close(&after, console, cx_b);
     assert_eq!(
-        kept_open(&after, OPEN, cx_b),
-        Some(false),
-        "its last window closed and it stayed open"
+        open_now(&after, cx_b),
+        [OPEN],
+        "the only network open closed with its last window, so the next launch opens none"
     );
 }
 
 #[gpui_kit::test]
-fn closing_a_network_whose_console_shows_the_launcher_keeps_it_closed(cx: &mut TestAppContext) {
-    const LAUNCHER: &str = "launcher-closed#1d1d1d1d";
-    let (app, console) = launched(LAUNCHER, cx);
-    seeded(&app, console, cx);
-    app.screen.update(cx, |screen, cx| {
-        screen.set(Screen::Connect, cx);
-    });
-    cx.run_until_parked();
-    close(&app, console, cx);
-    assert_eq!(
-        kept_open(&app, LAUNCHER, cx),
-        Some(false),
-        "a network closed on its launcher opens again"
-    );
-}
-
-#[gpui_kit::test]
-fn a_network_left_by_disconnecting_is_kept_closed(cx: &mut TestAppContext) {
+fn a_network_left_by_disconnecting_is_open_no_more(cx: &mut TestAppContext) {
     const LEFT: &str = "left#1e1e1e1e";
     let (app, console) = launched(LEFT, cx);
+    on_node(&app, LEFT, OPEN_NODE, cx);
     seeded(&app, console, cx);
+    assert_eq!(open_now(&app, cx), [LEFT]);
     app.windows.update(cx, |windows, cx| windows.leave(cx));
     cx.run_until_parked();
-    assert_eq!(
-        kept_open(&app, LEFT, cx),
-        Some(false),
+    assert!(
+        open_now(&app, cx).is_empty(),
         "a network left by disconnecting opens again"
     );
 }
@@ -416,9 +411,8 @@ fn a_network_an_old_copy_holds_is_handed_to_it_and_one_freed_opens_here(cx: &mut
         };
         windows.moved(freed, cx)
     });
-    assert_eq!(
-        kept_open(&app, &chain, cx),
-        Some(true),
+    assert!(
+        open_now(&app, cx).contains(&chain),
         "the network freed does not open again"
     );
 }
@@ -666,58 +660,47 @@ const SHOWN: &str = "shown-at-quit#2a2a2a2a";
 const NOT_SHOWN: &str = "not-shown-at-quit#2b2b2b2b";
 const NEVER_BACK: &str = "never-back#2c2c2c2c";
 const SHOWN_NODE: &str = "http://127.0.0.1:21";
+const NOT_SHOWN_NODE: &str = "http://127.0.0.1:22";
+const NEVER_BACK_NODE: &str = "http://127.0.0.1:23";
 
 #[gpui_kit::test]
-fn a_relaunch_opens_only_the_network_shown_at_quit(
+fn a_relaunch_opens_the_networks_open_at_quit_never_one_reached_in_the_background(
     cx_a: &mut TestAppContext,
     cx_b: &mut TestAppContext,
 ) {
     let (before, console) = launched(SHOWN, cx_a);
-    let state = SessionState {
+    on_node(&before, SHOWN, SHOWN_NODE, cx_a);
+    seeded(&before, console, cx_a);
+    before.nets.update(cx_a, |nets, cx| {
+        nets.reopen(NEVER_BACK.into(), NEVER_BACK_NODE.into(), cx)
+    });
+    let background = before.nets.update(cx_a, |nets, cx| {
+        nets.kept(NOT_SHOWN.into(), NOT_SHOWN_NODE.into(), cx)
+    });
+    let answered = SessionState {
         connected: true,
-        chain: SHOWN.into(),
-        connected_rpc: SHOWN_NODE.into(),
+        chain: NOT_SHOWN.into(),
+        connected_rpc: NOT_SHOWN_NODE.into(),
         ..SessionState::default()
     };
-    before
+    background
         .session
-        .update(cx_a, |session, cx| session.seed(state, cx));
-    seeded(&before, console, cx_a);
-    before.windows.update(cx_a, |windows, cx| {
-        let reached_later = Arrangement {
-            fronted: 7,
-            node: Some("http://127.0.0.1:22".into()),
-            ..Arrangement::default()
-        };
-        windows.keep_for_test(NOT_SHOWN, reached_later, cx);
-        let never_back = Arrangement {
-            open: true,
-            node: Some("http://127.0.0.1:23".into()),
-            ..Arrangement::default()
-        };
-        windows.keep_for_test(NEVER_BACK, never_back, cx);
-    });
-    before.nets.update(cx_a, |nets, _| {
-        nets.reopen(NEVER_BACK.into(), Some("http://127.0.0.1:23".into()))
-    });
+        .update(cx_a, |session, cx| session.seed(answered, cx));
+    cx_a.run_until_parked();
+    assert_eq!(
+        open_now(&before, cx_a),
+        [SHOWN, NEVER_BACK],
+        "a network that answered in the background opened"
+    );
     before.windows.update(cx_a, |windows, cx| windows.quit(cx));
     close(&before, console, cx_a);
-    assert_eq!(
-        kept_open(&before, NEVER_BACK, cx_a),
-        Some(false),
-        "a network no window showed this run stays open for the next"
-    );
-    let shown = before
-        .windows
-        .read_with(cx_a, |windows, _| windows.kept(SHOWN))
-        .expect("the network shown is kept");
-    assert!(shown.open, "the network shown at quit closed");
-    assert!(
-        shown.fronted > 0,
-        "the quit did not stamp the network in front"
-    );
 
     let after = unconnected(cx_b);
+    assert_eq!(
+        open_now(&after, cx_b),
+        [SHOWN, NEVER_BACK],
+        "an open network that never connected closed across the restart"
+    );
     after.windows.update(cx_b, |windows, cx| {
         windows.started(None, crate::profile::Launch::default(), cx);
     });
@@ -726,7 +709,7 @@ fn a_relaunch_opens_only_the_network_shown_at_quit(
         .read_with(cx_b, |session, _| session.get().reaching.clone());
     assert_eq!(
         reaching, SHOWN_NODE,
-        "the launch reached a network that was not shown at quit"
+        "the launch reached a network that was not in front at quit"
     );
 }
 
@@ -735,29 +718,25 @@ const ANSWERS_SECOND: &str = "answers-second#2e2e2e2e";
 const STAMPED_NODE: &str = "http://127.0.0.1:24";
 const SECOND_NODE: &str = "http://127.0.0.1:25";
 
+fn kept_open(networks: &[(&str, &str, u64)], cx: &mut TestAppContext) {
+    cx.update(|cx| {
+        let mut kept = ducktape_host::kept::Keeper::<Opened>::load("open.json");
+        for (chain, node, fronted) in networks {
+            let node = (*node).to_owned();
+            let fronted = *fronted;
+            kept.keep(chain, Opened { node, fronted }, cx);
+        }
+        kept.flush();
+    });
+}
+
 #[gpui_kit::test]
 fn a_network_kept_open_behind_comes_back_behind_the_one_in_front(cx: &mut TestAppContext) {
+    kept_open(
+        &[(STAMPED, STAMPED_NODE, 4), (ANSWERS_SECOND, SECOND_NODE, 2)],
+        cx,
+    );
     let app = unconnected(cx);
-    app.windows.update(cx, |windows, cx| {
-        let stamped = Arrangement {
-            open: true,
-            fronted: 4,
-            node: Some(STAMPED_NODE.into()),
-            ..Arrangement::default()
-        };
-        windows.keep_for_test(STAMPED, stamped, cx);
-        let behind = Arrangement {
-            open: true,
-            fronted: 2,
-            node: Some(SECOND_NODE.into()),
-            ..Arrangement::default()
-        };
-        windows.keep_for_test(ANSWERS_SECOND, behind, cx);
-    });
-    app.nets.update(cx, |nets, _| {
-        nets.reopen(STAMPED.into(), Some(STAMPED_NODE.into()));
-        nets.reopen(ANSWERS_SECOND.into(), Some(SECOND_NODE.into()));
-    });
     app.windows.update(cx, |windows, cx| {
         windows.open(crate::shell::WindowKind::Console, None, None, cx);
         windows.started(None, crate::profile::Launch::default(), cx);

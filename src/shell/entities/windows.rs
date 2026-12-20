@@ -160,7 +160,6 @@ pub(crate) struct Windows {
     origins: BTreeMap<u64, (Option<String>, u64)>,
     starting: Option<String>,
     kept: ducktape_host::kept::Keeper<Arrangement>,
-    fronts: u64,
     launch_front: Option<String>,
     taken_up: Option<String>,
     keeping: Vec<(Net, String)>,
@@ -304,7 +303,6 @@ impl Windows {
             held_addresses: Vec::new(),
             starting: None,
             kept: ducktape_host::kept::Keeper::load("windows.json"),
-            fronts: 0,
             launch_front: None,
             taken_up: None,
             keeping: Vec::new(),
@@ -315,19 +313,6 @@ impl Windows {
             compositor_sizes: windows::compositor_sizes(cx),
             settings: cx.new(|_| Overlays::of_the_app()),
         };
-        this.fronts = (this.kept.records())
-            .map(|(_, kept)| kept.fronted)
-            .max()
-            .unwrap_or_default();
-        let reopened: Vec<(String, Option<String>)> = (this.kept.records())
-            .filter(|(_, kept)| kept.open)
-            .map(|(chain, kept)| (chain.to_owned(), kept.node.clone()))
-            .collect();
-        nets.update(cx, |nets, _| {
-            for (chain, node) in reopened {
-                nets.reopen(chain, node);
-            }
-        });
         let held = nets.read(cx).held();
         for net in held {
             this.hear(&net, cx);
@@ -400,7 +385,7 @@ impl Windows {
             NetsEvent::Held(net) => self.hear(net, cx),
             NetsEvent::Dropped(net) => {
                 self.heard.remove(&net.session.entity_id());
-                self.let_go(net, cx);
+                self.let_go(net);
                 cx.notify();
             }
             NetsEvent::TornDown(net) => {
@@ -643,17 +628,19 @@ impl Windows {
 
     #[cfg(not(target_arch = "wasm32"))]
     fn moved_open(&mut self, open: crate::migrate::Open, cx: &mut Context<Self>) {
+        let node = (open.node.clone()).or_else(|| {
+            let windows = open.windows.as_ref()?;
+            windows.get("node")?.as_str().map(str::to_owned)
+        });
         let windows = open
             .windows
-            .and_then(|windows| serde_json::from_value(windows).ok());
-        let mut arrangement: Arrangement = windows
-            .or_else(|| self.kept.of(&open.chain).cloned())
-            .unwrap_or_default();
-        arrangement.open = true;
-        arrangement.node = open.node.or(arrangement.node);
-        let node = arrangement.node.clone();
-        self.kept.keep(&open.chain, arrangement, cx);
-        (self.nets).update(cx, |nets, _| nets.reopen(open.chain, node));
+            .and_then(|windows| serde_json::from_value::<Arrangement>(windows).ok());
+        if let Some(arrangement) = windows {
+            self.kept.keep(&open.chain, arrangement, cx);
+        }
+        if let Some(node) = node {
+            (self.nets).update(cx, |nets, cx| nets.reopen(open.chain, node, cx));
+        }
     }
 
     /// What a copy that still runs is handed: a link, or nothing to come
@@ -688,9 +675,8 @@ impl Windows {
         let _ = (socket, args, cx);
     }
 
-    /// A network whose windows were open as the app last ran connected:
-    /// its console comes back with its kept windows, and it is kept from
-    /// here, so it closes once it is let go.
+    /// A network open on screen as the app started connected: its console
+    /// comes back with its kept windows, and its windows are kept from here.
     fn reopened(&mut self, net: &Net, chain: &str, cx: &mut Context<Self>) {
         let net = net.clone();
         self.keeping.retain(|(held, _)| *held != net);
@@ -763,7 +749,7 @@ impl Windows {
 
     fn set_home(&mut self, net: Net, cx: &mut Context<Self>) -> Net {
         let was = std::mem::replace(&mut self.home, net.clone());
-        (self.nets).update(cx, |nets, _| nets.front(&net));
+        (self.nets).update(cx, |nets, cx| nets.front(&net, cx));
         self.settings_follow_the_console(&net, cx);
         was
     }
@@ -814,14 +800,11 @@ impl Windows {
         self.front_console(&net, cx);
     }
 
-    /// `node`'s chain, as Recent knows it or a kept network names it.
+    /// `node`'s chain, as Recent knows it or an open network names it.
     fn chain_of_node(&self, node: &str, cx: &App) -> Option<String> {
         let recent = &self.common.known.read(cx).get().recent_endpoints;
-        ducktape_host::session::chain_of_node(recent, node).or_else(|| {
-            (self.kept.records())
-                .find(|(_, kept)| kept.node.as_deref() == Some(node))
-                .map(|(chain, _)| chain.to_owned())
-        })
+        ducktape_host::session::chain_of_node(recent, node)
+            .or_else(|| self.nets.read(cx).open_chain_of_node(node))
     }
 
     pub(crate) fn entities(&self, net: &Net, cx: &Context<Self>) -> Entities {
@@ -2049,9 +2032,6 @@ impl Windows {
         self.placed.remove(&key);
         self.moves.remove(&key);
         self.hidden.remove(&key);
-        if let Some(net) = &net {
-            self.shown_moved(net, cx);
-        }
         if self.console == Some(key) {
             self.console = None;
         }
@@ -2734,14 +2714,18 @@ impl Windows {
                 .and_then(|chain| self.nets.read(cx).copy_of(&chain))
                 .is_some()
         };
-        let in_front = Arrangement::in_front(self.kept.records())
-            .map(|(chain, node)| (chain.to_owned(), node));
+        let in_front = self.nets.read(cx).in_front();
         let named = connect.is_some();
+        let front = match &connect {
+            Some(node) => self.chain_of_node(node, cx),
+            None => in_front.as_ref().map(|(chain, _)| chain.clone()),
+        };
         let connect = connect
-            .or_else(|| in_front.as_ref().map(|(_, node)| node.clone()))
+            .or_else(|| in_front.map(|(_, node)| node))
             .filter(|node| !copied(node));
-        self.launch_front = in_front.map(|(chain, _)| chain).filter(|_| !named);
-        (self.nets).update(cx, |nets, cx| nets.start(connect, cx));
+        let front = front.filter(|_| connect.is_some());
+        self.launch_front = front.clone().filter(|_| !named);
+        (self.nets).update(cx, |nets, cx| nets.start(connect, front, cx));
         self.starting = launch.activation;
         self.activate_starting(cx);
         self.open_node_of(&launch.args, cx);
@@ -3283,7 +3267,7 @@ impl Windows {
             .map(|(net, _)| net.clone())
             .collect();
         for net in left {
-            self.let_go(&net, cx);
+            self.let_go(&net);
         }
         if self.home.session.entity_id() == id {
             self.taken_up = None;
@@ -3556,7 +3540,7 @@ impl Windows {
         let _timed = timed();
         self.taken_up = None;
         self.active = None;
-        let left = self.set_home(net.clone(), cx);
+        self.set_home(net.clone(), cx);
         if let Some(console) = self.console {
             let kind = self
                 .by_window
@@ -3565,7 +3549,6 @@ impl Windows {
             self.make_own(console, kind, &net, cx);
             self.draw_over(console, &net, cx);
         }
-        self.shown_moved(&left, cx);
         let launcher = *net.screen.read(cx).get() != Screen::Desk;
         let launcher_moved = launcher != self.launcher;
         self.launcher = launcher;
@@ -3808,7 +3791,7 @@ impl Windows {
         let home = self.home.clone();
         let elsewhere = (self.keeping.iter()).any(|(net, kept)| *net == home && *kept != chain);
         if elsewhere {
-            self.let_go(&home, cx);
+            self.let_go(&home);
         }
         self.keeping.retain(|(net, _)| *net != home);
         self.keeping.push((home, chain.clone()));
@@ -3939,18 +3922,10 @@ impl Windows {
             })
         });
         let mut arrangement = Arrangement::of(carried.into_iter().chain(open));
-        let before = self.kept.of(chain);
-        if !arrangement.open {
-            let Some(before) = before.cloned() else {
-                return;
-            };
-            arrangement = before;
-        } else {
-            arrangement.keep_lasting_of(before);
-            let node = net.session.read(cx).get().connected_rpc.clone();
-            let node = Some(node).filter(|node| !node.is_empty());
-            arrangement.node = node.or_else(|| before.and_then(|before| before.node.clone()));
+        if arrangement.windows.is_empty() {
+            return;
         }
+        arrangement.keep_lasting_of(self.kept.of(chain));
         self.kept.keep(chain, arrangement, cx);
     }
 
@@ -3959,34 +3934,10 @@ impl Windows {
         self.kept.of(chain)?.last_size(program)
     }
 
-    /// A window of `net` closed or went to another network: with none of
-    /// its own left, its chain is kept closed, and `net` stays kept for the
-    /// windows it opens next.
-    fn shown_moved(&mut self, net: &Net, cx: &mut Context<Self>) {
-        let shown = self.by_window.values().any(|own| own.net == *net);
-        let kept = self.keeping.iter().find(|(held, _)| held == net);
-        if let Some(chain) = kept.map(|(_, chain)| chain.clone()).filter(|_| !shown) {
-            self.kept_closed(&chain, cx);
-        }
-    }
-
-    /// `net` keeps its chain's windows no more (it left the network, went
-    /// to another chain, or was dropped): every way out of `keeping` but a
-    /// quit. That chain stays closed as the app starts again, with its
-    /// windows kept for when it opens.
-    fn let_go(&mut self, net: &Net, cx: &mut Context<Self>) {
-        let Some(at) = self.keeping.iter().position(|(held, _)| held == net) else {
-            return;
-        };
-        let (_, chain) = self.keeping.remove(at);
-        self.kept_closed(&chain, cx);
-    }
-
-    fn kept_closed(&mut self, chain: &str, cx: &mut Context<Self>) {
-        if let Some(mut arrangement) = self.kept.of(chain).cloned() {
-            arrangement.open = false;
-            self.kept.keep(chain, arrangement, cx);
-        }
+    /// `net` keeps its chain's windows no more: it left the network, went to another chain, or
+    /// was dropped. Its windows stay kept for when it opens again.
+    fn let_go(&mut self, net: &Net) {
+        self.keeping.retain(|(held, _)| held != net);
     }
 
     fn stop_keeping(&mut self, cx: &mut Context<Self>) {
@@ -3994,47 +3945,16 @@ impl Windows {
         for net in keeping {
             self.keep_of(&net, cx);
         }
-        let never_reopened: Vec<String> = (self.nets.read(cx).waiting_to_reopen())
-            .map(str::to_owned)
-            .collect();
-        for chain in never_reopened {
-            self.kept_closed(&chain, cx);
-        }
-        self.stamp_in_front(cx);
         self.keeping.clear();
         self.kept.flush();
-    }
-
-    fn stamp_in_front(&mut self, cx: &mut Context<Self>) {
-        let chain = self.home.session.read(cx).get().chain.clone();
-        let Some(mut kept) = self.kept.of(&chain).cloned() else {
-            return;
-        };
-        self.fronts += 1;
-        kept.fronted = self.fronts;
-        self.kept.keep(&chain, kept, cx);
+        (self.nets).update(cx, |nets, _| nets.quit());
     }
 
     // ---------- tests' seams ----------
 
     #[cfg(test)]
-    pub(in crate::shell) fn kept_open(&self, chain: &str) -> Option<bool> {
-        self.kept.of(chain).map(|kept| kept.open)
-    }
-
-    #[cfg(test)]
     pub(in crate::shell) fn kept(&self, chain: &str) -> Option<Arrangement> {
         self.kept.of(chain).cloned()
-    }
-
-    #[cfg(test)]
-    pub(in crate::shell) fn keep_for_test(
-        &mut self,
-        chain: &str,
-        kept: Arrangement,
-        cx: &mut Context<Self>,
-    ) {
-        self.kept.keep(chain, kept, cx);
     }
 
     #[cfg(test)]

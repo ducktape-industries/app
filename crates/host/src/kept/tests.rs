@@ -79,3 +79,17 @@ fn a_forgotten_network_is_gone_from_the_next_read_and_the_rest_are_listed(cx: &m
     let listed: Vec<String> = read.records().map(|(chain, _)| chain.to_owned()).collect();
     assert_eq!(listed, ["two#02020202"]);
 }
+
+#[gpui_kit::test]
+fn a_keeper_says_whether_its_file_was_there(cx: &mut TestAppContext) {
+    let dir = tempfile::tempdir().expect("a folder");
+    let path = dir.path().join("kept.json");
+    let mut kept = Keeper::<Vec<String>>::at(path.clone());
+    assert!(!kept.found(), "a file never written was found");
+    cx.update(|cx| kept.keep("one#01010101", words(&["first"]), cx));
+    kept.flush();
+    assert!(
+        Keeper::<Vec<String>>::at(path).found(),
+        "a file written was not found"
+    );
+}

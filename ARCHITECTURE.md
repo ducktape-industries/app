@@ -171,6 +171,16 @@ it shows, its `Desk`, its `Overlays` and the entities derived from them for
 drawing. A view's seat is reached through
 `Seats`, which `DeskSeats` tells which panes the desks hold.
 
+Two facts decide which networks the desktop holds, each with one owner. The
+networks the device keeps (Recent: each network it joined, until the person
+forgets it) are connected in the background whatever the windows show, so the
+switcher's unread counts, Search, Ask and notices cover them. The networks open
+on screen are `OpenNetworks`' (`src/shell/entities/open_networks.rs`), kept in
+open.json beside the prefs, front first: a network a window shows joins once it
+connects, one no window shows any more leaves, and a launch opens each of them
+again, the one in front in the main window. A background connection never adds
+to or reorders them, and windows.json keeps only each network's window layout.
+
 The reader's languages are one global, `ducktape_host::locale::Languages`,
 which only `locale::choose` sets: the language chosen in Settings, else the
 OS's. Every word the shell shows is said through it: a layer that draws

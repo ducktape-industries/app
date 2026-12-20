@@ -1,7 +1,7 @@
 //! Two networks at once, each on its own Net: the console switching to B leaves a pop-out on A
 //! with A's network, a notice of A's opens A's own console beside B's, whose window stays on B
 //! (D2), the console seats each network's sidebar on it, and each network keeps its own windows,
-//! kept closed once none of them shows.
+//! open no more once none of them shows it.
 use super::tests::{desk_of, entities, source, status};
 use super::{Entities, Net, Screen, Windows};
 use crate::runtime::{WindowKey, slot};
@@ -617,9 +617,11 @@ fn connect_from_a_console_bound_to_another_network_opens_the_network_at_that_nod
     );
 }
 
-fn kept_open(app: &Entities, chain: &str, cx: &TestAppContext) -> Option<bool> {
-    app.windows
-        .read_with(cx, |windows, _| windows.kept_open(chain))
+fn is_open(app: &Entities, chain: &str, cx: &TestAppContext) -> bool {
+    app.nets
+        .read_with(cx, |nets, _| nets.open_in_front_order())
+        .iter()
+        .any(|open| open == chain)
 }
 
 #[gpui_kit::test]
@@ -627,17 +629,15 @@ fn a_network_the_console_left_with_no_window_of_its_own_stays_closed(cx: &mut Te
     let (app, console, a) = on_a("nets-left-view", cx);
     cx.run_until_parked();
     let chain_a = chain_of(&a, cx);
-    assert_eq!(
-        kept_open(&app, &chain_a, cx),
-        Some(true),
-        "A's desk was never kept"
+    assert!(
+        is_open(&app, &chain_a, cx),
+        "A shown in the console is not open"
     );
     let b = to_b(&app, console, cx);
     assert!(b != a, "the console did not reach B");
-    assert_eq!(
-        kept_open(&app, &chain_a, cx),
-        Some(false),
-        "A opens again with no window of its own"
+    assert!(
+        !is_open(&app, &chain_a, cx),
+        "A stays open with no window of its own"
     );
 }
 
@@ -645,18 +645,16 @@ fn a_network_the_console_left_with_no_window_of_its_own_stays_closed(cx: &mut Te
 fn a_network_the_console_left_stays_open_while_its_popout_shows(cx: &mut TestAppContext) {
     let two = two("nets-left-popout", cx);
     let chain_a = chain_of(&two.a, cx);
-    assert_eq!(
-        kept_open(&two.app, &chain_a, cx),
-        Some(true),
+    assert!(
+        is_open(&two.app, &chain_a, cx),
         "A closed with its pop-out still showing"
     );
     let handle = (two.app.windows).read_with(cx, |windows, _| windows.handles()[&two.popped]);
     cx.update(|cx| handle.update(cx, |_, window, _| window.remove_window()))
         .unwrap();
     cx.run_until_parked();
-    assert_eq!(
-        kept_open(&two.app, &chain_a, cx),
-        Some(false),
+    assert!(
+        !is_open(&two.app, &chain_a, cx),
         "A stays open with its last window closed"
     );
 }

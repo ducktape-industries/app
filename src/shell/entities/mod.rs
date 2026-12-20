@@ -16,6 +16,7 @@ mod front;
 pub(crate) mod gateway;
 mod help_drawn;
 mod nets;
+mod open_networks;
 mod overlay_drawn;
 mod overlays;
 mod pane_drawn;
