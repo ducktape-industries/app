@@ -84,6 +84,9 @@ struct Standing {
 impl Table {
     fn told(&mut self, id: u32, watched: Watched) -> Option<(u64, Watched)> {
         let standing = self.held.get_mut(&id)?;
+        if standing.ended() {
+            return None;
+        }
         standing.retried = false;
         let same = match (&standing.last, &watched) {
             (Some((_, Watched::Answered(before))), Watched::Answered(now)) => before == now,
@@ -95,13 +98,14 @@ impl Table {
         }
         self.told += 1;
         let told = (self.told, watched);
-        match told.1 {
-            Watched::Ended(_) => {
-                self.held.remove(&id);
-            }
-            _ => standing.last = Some(told.clone()),
-        }
+        standing.last = Some(told.clone());
         Some(told)
+    }
+}
+
+impl Standing {
+    fn ended(&self) -> bool {
+        matches!(self.last, Some((_, Watched::Ended(_))))
     }
 }
 
@@ -110,10 +114,9 @@ impl Standings {
         let signer = node.signer();
         let key = signer.public_key();
         let mut table = lock(&self.table);
-        let found = table
-            .held
-            .iter_mut()
-            .find(|(_, standing)| standing.key == key && standing.body == body);
+        let found = table.held.iter_mut().find(|(_, standing)| {
+            standing.key == key && standing.body == body && !standing.ended()
+        });
         if let Some((id, standing)) = found {
             standing.holders += 1;
             return Held {
@@ -329,7 +332,9 @@ impl Pushing<'_> {
             let asks: Vec<_> = table
                 .held
                 .iter()
-                .filter(|(id, _)| !sent.contains(*id) && !parked.contains(*id))
+                .filter(|(id, standing)| {
+                    !sent.contains(*id) && !parked.contains(*id) && !standing.ended()
+                })
                 .map(|(id, standing)| {
                     let signer = standing.signer.clone();
                     (*id, standing.body.clone(), signer, standing.network.clone())
@@ -751,3 +756,6 @@ impl Joined {
         told.contains(&true)
     }
 }
+
+#[cfg(test)]
+mod tests;

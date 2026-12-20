@@ -228,7 +228,8 @@ newest Linux archive of each channel.
 - **Relay.** A view asks through the kernel contract (`crates/host/src/runtime/kernel.rs`),
   every method a borsh type in `view_wire::methods`, named `<capability>.<op>`:
   `program.query`/`op.submit`/`program.watch` `Call{target, body}` (`program.watch`: a standing
-  query the node answers again with each block that moves it), `program.changes <program>`,
+  query the node answers again with each block that moves it, until its end, which every view
+  still holding it hears, however late it joined), `program.changes <program>`,
   `op.bulk` (several ops signed as one `$bulk` frame that lands whole or not at all; each step is
   asked as `op.submit` asks it, and the steps that ask share one card), `program.describe`,
   `chain.status`/`block`/`blocks`/`heads`, `invite.create`,
