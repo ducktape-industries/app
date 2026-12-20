@@ -1,5 +1,5 @@
 //! The app's help, in a window on the desk: how to open a program, how the
-//! windows and the bar (or the sidebar) work, the account, and the keys,
+//! windows and the layout's bar, sidebar or window tops work, the account, and the keys,
 //! in the words of the layout the prefs pick. A new account, or a founder
 //! once the team started, opens on it, greeted, in front; ⌘/, ⌘K's Help
 //! and the empty desk's Help bring it back.
@@ -49,7 +49,8 @@ pub(super) fn help_view(
             div().pb(px(6.)).child(note(id, text, ink.ink))
         })
     };
-    let (lists, chrome_line) = chrome_words(layout, t);
+    let lists = super::layouts::shows(layout, t);
+    let chrome = chrome_words(layout, t);
     let what_ducktape_is = t.says(
         "Ducktape is a shared workspace where people and agents work \
          together on one network. Everyone there works under the same rules, the programs \
@@ -72,26 +73,21 @@ pub(super) fn help_view(
             format!("{what_ducktape_is} {lists}"),
         ),
     };
-    let (chrome, chrome_title) = match side {
-        false => (t.says("the bar", "막대"), t.says("THE BAR", "막대")),
-        true => (
-            t.says("the column", "옆 목록"),
-            t.says("THE SIDEBAR", "사이드바"),
-        ),
-    };
     let (n, k, w) = (chord_label("N"), chord_label("K"), chord_label("W"));
-    let open = [
+    let click = chrome.names_in.map(|names_in| {
         t.says(
             format!(
-                "Click a program's name in {chrome}. It opens in the window you are \
+                "Click a program's name in {names_in}. It opens in the window you are \
                  in if that one is empty, brings its window to the front if it \
                  is already open, and otherwise opens a window of its own."
             ),
             format!(
-                "{chrome}에서 프로그램 이름을 누르세요. 지금 창이 비어 있으면 그 창에서 열리고, \
+                "{names_in}에서 프로그램 이름을 누르세요. 지금 창이 비어 있으면 그 창에서 열리고, \
                  이미 열려 있으면 그 창을 앞으로 가져오고, 아니면 자기 창을 따로 엽니다."
             ),
-        ),
+        )
+    });
+    let open = [
         t.says(
             format!(
                 "{n} opens an empty window: type part of a program's name, pick it \
@@ -114,6 +110,7 @@ pub(super) fn help_view(
             ),
         ),
     ];
+    let open: Vec<String> = click.into_iter().chain(open).collect();
     let windows = [
         t.says(
             "Drag a title bar to move a window, and any edge or corner to size it. \
@@ -122,14 +119,7 @@ pub(super) fn help_view(
              제목 막대를 두 번 누르면 데스크를 채우고, 한 번 더 누르면 되돌립니다.",
         )
         .to_owned(),
-        t.says(
-            "In a title bar, + opens another window of the same program, the \
-             arrow moves the window out into one of its own (its arrow brings it \
-             back), and × closes it.",
-            "제목 막대의 +는 같은 프로그램의 창을 하나 더 열고, 화살표는 창을 따로 떼어 내며 \
-             (떼어 낸 창의 화살표로 되돌립니다), ×는 창을 닫습니다.",
-        )
-        .to_owned(),
+        chrome.buttons.to_owned(),
         {
             let (fill, hold) = (chord_label("⇧↩"), chord_label("⇧M"));
             let size = match super::keys::mac_labels() {
@@ -171,8 +161,7 @@ pub(super) fn help_view(
             ),
         ),
     ];
-    let bar = [
-        chrome_line,
+    let shift_click = chrome.names_in.is_some().then(|| {
         t.says(
             format!(
                 "Shift-click a program's name, or press Shift+{} on it, to show it \
@@ -184,8 +173,9 @@ pub(super) fn help_view(
                  지금 창에 보여 줍니다.",
                 super::pane_hold::keep_key()
             ),
-        ),
-    ];
+        )
+    });
+    let bar: Vec<String> = std::iter::once(chrome.line).chain(shift_click).collect();
     let account = [
         t.says(
             format!(
@@ -344,11 +334,11 @@ pub(super) fn help_view(
                 .child(h1("heading", heading, &ink))
                 .child(div().pt(px(12.)).child(lead("lead", lead_text, &ink)))
                 .child(section("open", "OPEN A PROGRAM", "프로그램 열기"))
-                .children(lines("open", open.into()))
+                .children(lines("open", open))
                 .child(section("windows", "WINDOWS", "창"))
                 .children(lines("windows", windows.into()))
-                .child(section("bar", chrome_title, chrome_title))
-                .children(lines("bar", bar.into()))
+                .child(section("bar", chrome.title, chrome.title))
+                .children(lines("bar", bar))
                 .child(section("account", "YOUR ACCOUNT", "내 계정"))
                 .children(lines("account", account.into()))
                 .child(section("keys", "KEYS", "키"))
@@ -379,71 +369,94 @@ fn text_size_label() -> String {
     }
 }
 
-fn chrome_words(
-    layout: crate::backend::Layout,
-    t: ducktape_host::locale::Tongue,
-) -> (&'static str, String) {
+struct ChromeWords {
+    names_in: Option<&'static str>,
+    title: &'static str,
+    buttons: &'static str,
+    line: String,
+}
+
+fn chrome_words(layout: crate::backend::Layout, t: ducktape_host::locale::Tongue) -> ChromeWords {
     use crate::backend::Layout;
     if t == ducktape_host::locale::Tongue::Korean {
         return chrome_words_ko(layout);
     }
-    let tail = "the bell, for notifications; the dot, for how your node is doing; \
-         your name, for the account menu; and the gear, for Ducktape's settings \
-         (appearance, notifications, networks).";
+    let marks = "the bell, for notifications; the dot, for how your node is doing;";
+    let tail = format!(
+        "{marks} your name, for the account menu; and the gear, for Ducktape's settings \
+         (appearance, notifications, networks)."
+    );
     let rail = "The tiles down the left edge are your networks: click one to switch \
          to it, drop one on another to reorder them, and Add a network… and Manage \
          networks… follow them.";
-    let bar_lists = "The bar across the top lists the programs your network runs; \
-         each one opens in a window on this desk.";
+    let desk_buttons = "In a title bar, + opens another window of the same program, the \
+         arrow moves the window out into one of its own (its arrow brings it \
+         back), and × closes it.";
     match layout {
-        Layout::Headless => (
-            bar_lists,
-            format!(
-                "Left to right: the network's name, to switch networks; the \
-                 programs; Search; {tail}"
+        Layout::Headless => ChromeWords {
+            names_in: None,
+            title: "EACH WINDOW'S TOP",
+            buttons: "In a title bar, × closes the window.",
+            line: format!(
+                "At the top of each window: the network's name, to switch networks; \
+                 {marks} and your name, for the account menu."
             ),
-        ),
-        Layout::MenuBar => (
-            bar_lists,
-            format!("Left to right: the programs; Search; {tail} {rail}"),
-        ),
-        Layout::Sidebar => (
-            "The column on the left holds Desk, what you starred over what you \
-             opened and were told of, and under it the network's Workspace or its \
-             Resources; each program opens in a window on this desk.",
-            format!(
+        },
+        Layout::MenuBar => ChromeWords {
+            names_in: Some("the bar"),
+            title: "THE BAR",
+            buttons: desk_buttons,
+            line: format!("Left to right: the programs; Search; {tail} {rail}"),
+        },
+        Layout::Sidebar => ChromeWords {
+            names_in: Some("the column"),
+            title: "THE SIDEBAR",
+            buttons: desk_buttons,
+            line: format!(
                 "Top to bottom: the network's name; Search; Desk; then Workspace, \
                  the network's folders and your direct rooms, or Resources, every \
                  program the network runs. Along the foot: {tail} {rail}"
             ),
-        ),
+        },
     }
 }
 
-fn chrome_words_ko(layout: crate::backend::Layout) -> (&'static str, String) {
+fn chrome_words_ko(layout: crate::backend::Layout) -> ChromeWords {
     use crate::backend::Layout;
-    let tail = "알림을 보는 종; 노드 상태를 보는 점; 계정 메뉴를 여는 내 이름; \
-         Ducktape 설정(모양, 알림, 네트워크)을 여는 톱니바퀴.";
+    let marks = "알림을 보는 종; 노드 상태를 보는 점;";
+    let tail = format!(
+        "{marks} 계정 메뉴를 여는 내 이름; \
+         Ducktape 설정(모양, 알림, 네트워크)을 여는 톱니바퀴."
+    );
     let rail = "왼쪽 가장자리의 타일이 내 네트워크입니다. 누르면 그 네트워크로 전환하고, \
          다른 타일 위에 놓으면 순서가 바뀌며, 그 아래에 네트워크 추가…와 네트워크 관리…가 있습니다.";
-    let bar_lists = "위쪽 막대에 네트워크가 돌리는 프로그램이 나열되고, 각 프로그램은 이 데스크의 창에서 열립니다.";
+    let desk_buttons = "제목 막대의 +는 같은 프로그램의 창을 하나 더 열고, 화살표는 창을 따로 떼어 내며 \
+         (떼어 낸 창의 화살표로 되돌립니다), ×는 창을 닫습니다.";
     match layout {
-        Layout::Headless => (
-            bar_lists,
-            format!("왼쪽부터: 네트워크를 전환하는 네트워크 이름; 프로그램; 검색; {tail}"),
-        ),
-        Layout::MenuBar => (
-            bar_lists,
-            format!("왼쪽부터: 프로그램; 검색; {tail} {rail}"),
-        ),
-        Layout::Sidebar => (
-            "왼쪽 목록에는 데스크(별표한 것이 연 것과 알림받은 것 위에 옵니다)가 있고, 그 아래에 \
-             네트워크의 작업 공간이나 리소스가 있습니다. 각 프로그램은 이 데스크의 창에서 열립니다.",
-            format!(
+        Layout::Headless => ChromeWords {
+            names_in: None,
+            title: "각 창의 위쪽",
+            buttons: "제목 막대의 ×는 창을 닫습니다.",
+            line: format!(
+                "각 창 위쪽에: 네트워크를 전환하는 네트워크 이름; {marks} \
+                 계정 메뉴를 여는 내 이름."
+            ),
+        },
+        Layout::MenuBar => ChromeWords {
+            names_in: Some("막대"),
+            title: "막대",
+            buttons: desk_buttons,
+            line: format!("왼쪽부터: 프로그램; 검색; {tail} {rail}"),
+        },
+        Layout::Sidebar => ChromeWords {
+            names_in: Some("옆 목록"),
+            title: "사이드바",
+            buttons: desk_buttons,
+            line: format!(
                 "위부터: 네트워크 이름; 검색; 데스크; 그다음 작업 공간(네트워크의 폴더와 내 개인 방) \
                  또는 리소스(네트워크가 돌리는 모든 프로그램). 아래쪽: {tail} {rail}"
             ),
-        ),
+        },
     }
 }
 
@@ -451,22 +464,29 @@ fn chrome_words_ko(layout: crate::backend::Layout) -> (&'static str, String) {
 mod tests {
     use super::chrome_words;
     use crate::backend::Layout;
+    use ducktape_host::locale::Tongue;
 
     #[test]
-    fn only_the_headless_bar_switches_networks_by_name() {
-        let (_, headless) = chrome_words(Layout::Headless, ducktape_host::locale::Tongue::English);
-        let (_, menu_bar) = chrome_words(Layout::MenuBar, ducktape_host::locale::Tongue::English);
-        let (_, sidebar) = chrome_words(Layout::Sidebar, ducktape_host::locale::Tongue::English);
-        assert!(headless.contains("the network's name, to switch networks"));
-        assert!(!menu_bar.contains("network's name"));
-        assert!(!sidebar.contains("to switch networks;"));
-        assert!(menu_bar.contains("Manage networks…"));
-        assert!(sidebar.contains("Manage networks…"));
+    fn only_window_tops_switch_networks_by_name_and_list_no_programs() {
+        let headless = chrome_words(Layout::Headless, Tongue::English);
+        let menu_bar = chrome_words(Layout::MenuBar, Tongue::English);
+        let sidebar = chrome_words(Layout::Sidebar, Tongue::English);
+        assert!(headless.line.contains("name, to switch networks"));
+        assert!(!headless.line.contains("Search"));
+        assert!(!headless.line.contains("the programs"));
+        assert_eq!(headless.names_in, None);
+        assert!(!headless.buttons.contains('+'));
+        assert!(menu_bar.buttons.contains("+ opens another window"));
+        assert!(!menu_bar.line.contains("network's name"));
+        assert!(!sidebar.line.contains("to switch networks;"));
+        assert!(menu_bar.line.contains("Manage networks…"));
+        assert!(sidebar.line.contains("Manage networks…"));
     }
 
     #[test]
     fn the_sidebar_is_told_by_the_sidebar_programs_sections() {
-        let (lists, line) = chrome_words(Layout::Sidebar, ducktape_host::locale::Tongue::English);
+        let lists = crate::shell::layouts::shows(Layout::Sidebar, Tongue::English);
+        let line = chrome_words(Layout::Sidebar, Tongue::English).line;
         for section in ["Desk", "Workspace", "Resources"] {
             assert!(lists.contains(section));
             assert!(line.contains(section));

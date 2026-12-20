@@ -47,6 +47,7 @@ mod keys;
 #[cfg(not(target_arch = "wasm32"))]
 mod launch;
 mod layers;
+mod layouts;
 #[cfg_attr(target_arch = "wasm32", path = "shell/sign_in_web.rs")]
 mod sign_in;
 pub(in crate::shell) use layers::WindowRoot;

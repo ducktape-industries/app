@@ -135,9 +135,9 @@ pub fn save_look(look: design::Look) -> bool {
     })
 }
 
-/// Where the programs are listed: across the top, down the side, or with no
-/// main window at all, each program in a window of its own. Per device, like
-/// the theme.
+/// How the app sits on screen: a bar across the top, a column down the side,
+/// or no main window at all, each program in a window of its own. Per device,
+/// like the theme.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Layout {
     #[default]

@@ -661,6 +661,7 @@ impl OverlayLayer {
             cx,
         );
         let headless = layout == Layout::Headless;
+        let layout_hint = crate::shell::layouts::shows(layout, Tongue::of(cx));
         let theme = self.segmented(
             "theme",
             says("Theme", "테마"),
@@ -682,14 +683,9 @@ impl OverlayLayer {
         let layout = self.segmented(
             "layout",
             says("Layout", "배치"),
-            [
-                (says("Menu bar", "메뉴 막대"), Layout::MenuBar),
-                (says("Sidebar", "사이드바"), Layout::Sidebar),
-                (says("Separate windows", "따로 뜨는 창"), Layout::Headless),
-            ]
-            .map(|(label, pick)| {
+            crate::shell::layouts::LAYOUTS.map(|pick| {
                 (
-                    label.into(),
+                    crate::shell::layouts::name(pick, Tongue::of(cx)).into(),
                     layout == pick,
                     self.on_prefs(move |prefs, cx| prefs.set_layout(pick, cx)),
                 )
@@ -718,16 +714,6 @@ impl OverlayLayer {
             self.on_prefs(move |prefs, cx| prefs.set_motion(!motion, cx)),
             ink,
         );
-        let layout_hint = match headless {
-            true => says(
-                "No main window: each program opens in its own window, and the launcher finds any of them.",
-                "기본 창 없이 프로그램마다 자기 창에서 열리고, 런처로 어느 창이든 찾습니다.",
-            ),
-            false => says(
-                "Where your programs are listed: in a bar across the top, or in a list down the side.",
-                "프로그램 목록을 어디에 둘지 정합니다. 위쪽 막대나 옆쪽 목록입니다.",
-            ),
-        };
         let mut page = vec![
             heading(says("Appearance", "모양"), ink),
             setting(
