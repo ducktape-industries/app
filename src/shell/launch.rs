@@ -135,7 +135,10 @@ fn booted(
     .detach();
     let (handed, mut launches) = futures::channel::mpsc::unbounded::<crate::profile::Launch>();
     if let Some(error) = profile.unbound() {
-        let said = format!("A second launch of Ducktape can't hand over to this one: {error}");
+        let said = ducktape_host::locale::Tongue::of(cx).says(
+            format!("A second launch of Ducktape can't hand over to this one: {error}"),
+            format!("두 번째로 실행한 Ducktape가 이쪽으로 넘겨주지 못합니다: {error}"),
+        );
         entities.toast.update(cx, |toast, cx| toast.show(said, cx));
     }
     let gateway = profile.serve(move |launch| handed.unbounded_send(launch).is_ok());
@@ -146,7 +149,10 @@ fn booted(
         crate::gateway::serve(listener, grants, gateway_asks)
     });
     if let Err(error) = gateway {
-        let said = format!("Sessions outside the app can't reach it: {error}");
+        let said = ducktape_host::locale::Tongue::of(cx).says(
+            format!("Sessions outside the app can't reach it: {error}"),
+            format!("앱 밖의 세션이 앱에 닿지 못합니다: {error}"),
+        );
         entities.toast.update(cx, |toast, cx| toast.show(said, cx));
     }
     let gateway_app = entities.clone();
@@ -266,11 +272,12 @@ fn booted(
                 landings.into_iter().flatten().next()
             };
             let keep = super::kept_restore;
+            let english_chords = || chords(ducktape_host::locale::Tongue::English);
             let door = crate::ax::Door {
                 windows: &windows,
                 settle: &settle,
                 keep: &keep,
-                chords: &chords,
+                chords: &english_chords,
                 views: &views,
                 reach: &crate::ax::reach,
                 stopped: &stopped,

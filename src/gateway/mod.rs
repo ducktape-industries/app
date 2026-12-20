@@ -10,7 +10,7 @@ mod tests;
 
 use std::path::PathBuf;
 
-pub(crate) use grants::{Grant, RIGHT};
+pub(crate) use grants::{Grant, RIGHT, RIGHT_KO};
 pub(crate) use routes::guide;
 pub(crate) use shell::{Action, AppAnswer, AppVerb, Asked, Opens, Shown, WindowRow};
 

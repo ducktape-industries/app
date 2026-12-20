@@ -10,6 +10,7 @@ use gpui_kit::*;
 
 impl OverlayLayer {
     pub(super) fn approve(&self, window: &mut Window, cx: &App) -> AnyElement {
+        let t = ducktape_host::locale::Tongue::of(cx);
         let entity = self.account.clone();
         let Some(states) = self.states(cx) else {
             return div().into_any_element();
@@ -25,7 +26,7 @@ impl OverlayLayer {
                 let code = self.approve_code.input(
                     "approve-code",
                     TextField {
-                        label: "Code".into(),
+                        label: t.says("Code", "코드").into(),
                         private: false,
                         error: failed,
                         size: 15.,
@@ -34,14 +35,17 @@ impl OverlayLayer {
                 );
                 let focused = self.approve_code.focused(window, cx);
                 (
-                    "On the new device, choose \"Add this device from another device\". Type the code it shows.",
+                    t.says(
+                        "On the new device, choose \"Add this device from another device\". Type the code it shows.",
+                        "새 기기에서 \"다른 기기에서 이 기기 추가\"를 고르고, 거기 나온 코드를 입력하세요.",
+                    ),
                     div()
                         .flex()
                         .flex_col()
                         .gap(px(16.))
                         .child(field(
                             "approve-code-label",
-                            "Code",
+                            t.says("Code", "코드"),
                             field_box(code, focused, ink.field, 44., &ink)
                                 .font_family(super::super::super::theme::FAMILY_MONO)
                                 .into_any_element(),
@@ -50,7 +54,7 @@ impl OverlayLayer {
                         ))
                         .child(div().flex().child(button(
                             "approve-find",
-                            "Next",
+                            t.says("Next", "다음"),
                             Kind::Primary,
                             {
                                 let code = self.approve_code.state.clone();
@@ -65,7 +69,10 @@ impl OverlayLayer {
                 )
             }
             Some(fingerprint) => (
-                "Approve only if the new device shows these same characters. It can then write as your account.",
+                t.says(
+                    "Approve only if the new device shows these same characters. It can then write as your account.",
+                    "새 기기에 똑같은 글자가 보일 때만 승인하세요. 승인하면 그 기기가 내 계정으로 쓸 수 있습니다.",
+                ),
                 div()
                     .flex()
                     .flex_col()
@@ -79,7 +86,7 @@ impl OverlayLayer {
                     .children(error)
                     .child(div().flex().child(button(
                         "approve-confirm",
-                        "Approve",
+                        t.says("Approve", "승인"),
                         Kind::Primary,
                         move |cx| entity.update(cx, Account::approve_confirm),
                         account.busy,
@@ -91,7 +98,7 @@ impl OverlayLayer {
             let overlays = self.overlays.clone();
             link_running(
                 "approve-cancel",
-                "Cancel",
+                t.says("Cancel", "취소"),
                 move |cx| overlays.update(cx, |overlays, cx| overlays.close(Overlay::Approve, cx)),
                 false,
                 &ink,
@@ -101,7 +108,7 @@ impl OverlayLayer {
         scrim(
             "approve",
             Role::Dialog,
-            "Add a device",
+            t.says("Add a device", "기기 추가"),
             Overlay::Approve,
             &self.overlays,
             &self.modal,
@@ -114,7 +121,11 @@ impl OverlayLayer {
                 };
                 card.gap(px(18.))
                     .p(px(24.))
-                    .child(tag("approve-title", "Add a device", &ink))
+                    .child(tag(
+                        "approve-title",
+                        t.says("Add a device", "기기 추가"),
+                        &ink,
+                    ))
                     .child(ink::note("approve-instruction", said, ink.muted))
                     .child(fields)
                     .child(cancel)

@@ -4,6 +4,7 @@ use super::networks::eyebrow;
 use super::setting;
 use crate::shell::ink::{self, Ink, sans};
 use ducktape_host::contract::HaloStop;
+use ducktape_host::locale::Tongue;
 use ducktape_host::session::{Halo, HaloRun, HaloState, Hosted, Ruled, Switch};
 use gpui_kit::*;
 
@@ -13,29 +14,38 @@ pub(super) fn section(
     on: bool,
     network: &str,
     ink: &Ink,
+    t: Tongue,
 ) -> Div {
+    let run_here = t.says("Run a halo here", "여기서 halo 실행");
     let run = setting(
-        "Run a halo here",
-        format!(
-            "While the app is open, this computer serves {network} as a halo node. Off stops it."
+        run_here,
+        t.says(
+            format!("While the app is open, this computer serves {network} as a halo node. Off stops it."),
+            format!("앱이 열려 있는 동안 이 컴퓨터가 {network}의 halo 노드로 일합니다. 끄면 멈춥니다."),
         ),
         ink::switch(
             "settings/halo/run",
-            "Run a halo here",
+            run_here,
             on,
             sent(halo, move |halo, cx| halo.set_on(!on, cx)),
             ink,
         ),
         ink,
     );
-    let mut rows = vec![eyebrow("This computer's halo", ink), run];
+    let mut rows = vec![
+        eyebrow(t.says("This computer's halo", "이 컴퓨터의 halo"), ink),
+        run,
+    ];
     if on {
-        rows.push(running(halo, state, network, ink));
-        rows.extend(state.key.as_deref().map(|key| key_row(key, ink)));
+        rows.push(running(halo, state, network, ink, t));
+        rows.extend(state.key.as_deref().map(|key| key_row(key, ink, t)));
         rows.extend(state.refused.as_deref().map(|why| {
             ink::note(
                 "settings/halo/refused",
-                format!("Not done: {why}"),
+                t.says(
+                    format!("Not done: {why}"),
+                    format!("하지 못했습니다: {why}"),
+                ),
                 ink.danger,
             )
             .py(px(8.))
@@ -45,12 +55,15 @@ pub(super) fn section(
             Some(Err(why)) => rows.push(
                 ink::note(
                     "settings/halo/unread",
-                    format!("What you rule here could not be read: {why}"),
+                    t.says(
+                        format!("What you rule here could not be read: {why}"),
+                        format!("여기서 정한 설정을 읽지 못했습니다: {why}"),
+                    ),
                     ink.danger,
                 )
                 .py(px(8.)),
             ),
-            Some(Ok(ruled)) => rows.extend(ruled_rows(halo, ruled, network, ink)),
+            Some(Ok(ruled)) => rows.extend(ruled_rows(halo, ruled, network, ink, t)),
         }
     }
     div().flex().flex_col().children(rows)
@@ -64,7 +77,7 @@ fn sent(
     move |cx: &mut App| halo.update(cx, |halo, cx| run(halo, cx))
 }
 
-fn running(halo: &Entity<Halo>, state: &HaloState, network: &str, ink: &Ink) -> Div {
+fn running(halo: &Entity<Halo>, state: &HaloState, network: &str, ink: &Ink, t: Tongue) -> Div {
     let muted = ink.muted;
     let said = |title: String, color: Hsla, detail: Option<String>| {
         div()
@@ -84,21 +97,33 @@ fn running(halo: &Entity<Halo>, state: &HaloState, network: &str, ink: &Ink) -> 
         .border_b_1()
         .border_color(ink.line);
     match &state.run {
-        HaloRun::Off | HaloRun::Starting => row.child(said("Starting…".to_owned(), ink.ink, None)),
-        HaloRun::Fetching(percent) => {
-            row.child(said(format!("Getting the halo… {percent}%"), ink.ink, None))
-        }
-        HaloRun::Listed => row.child(said(
-            "Running".to_owned(),
+        HaloRun::Off | HaloRun::Starting => row.child(said(
+            t.says("Starting…", "시작하는 중…").to_owned(),
             ink.ink,
-            Some(format!("Listed on {network}")),
+            None,
+        )),
+        HaloRun::Fetching(percent) => row.child(said(
+            t.says(
+                format!("Getting the halo… {percent}%"),
+                format!("halo 받는 중… {percent}%"),
+            ),
+            ink.ink,
+            None,
+        )),
+        HaloRun::Listed => row.child(said(
+            t.says("Running", "실행 중").to_owned(),
+            ink.ink,
+            Some(t.says(
+                format!("Listed on {network}"),
+                format!("{network}에 올라 있음"),
+            )),
         )),
         HaloRun::Stopped(stop) => {
-            let (title, detail) = stopped(stop, network);
+            let (title, detail) = stopped(stop, network, t);
             let start = ink::button_named(
                 "settings/halo/start",
-                "Start",
-                "Start the halo",
+                t.says("Start", "시작"),
+                t.says("Start the halo", "halo 시작"),
                 ink::Kind::Small,
                 sent(halo, |halo, cx| halo.start_again(cx)),
                 ink,
@@ -109,15 +134,28 @@ fn running(halo: &Entity<Halo>, state: &HaloState, network: &str, ink: &Ink) -> 
     }
 }
 
-fn stopped(stop: &HaloStop, network: &str) -> (String, String) {
+fn stopped(stop: &HaloStop, network: &str, t: Tongue) -> (String, String) {
     match stop {
-        HaloStop::Unstarted(why) => ("Couldn't start".to_owned(), why.clone()),
-        HaloStop::Exited(said) => ("Stopped unexpectedly".to_owned(), said.clone()),
-        HaloStop::Unlisted(why) => (format!("Stopped: {network} hasn't listed it"), why.clone()),
+        HaloStop::Unstarted(why) => (
+            t.says("Couldn't start", "시작하지 못했습니다").to_owned(),
+            why.clone(),
+        ),
+        HaloStop::Exited(said) => (
+            t.says("Stopped unexpectedly", "예기치 않게 멈췄습니다")
+                .to_owned(),
+            said.clone(),
+        ),
+        HaloStop::Unlisted(why) => (
+            t.says(
+                format!("Stopped: {network} hasn't listed it"),
+                format!("멈춤: {network}이(가) 올려 주지 않았습니다"),
+            ),
+            why.clone(),
+        ),
     }
 }
 
-fn key_row(key: &str, ink: &Ink) -> Div {
+fn key_row(key: &str, ink: &Ink, t: Tongue) -> Div {
     let copied = key.to_owned();
     div()
         .flex()
@@ -126,7 +164,12 @@ fn key_row(key: &str, ink: &Ink) -> Div {
         .py(px(12.))
         .border_b_1()
         .border_color(ink.line)
-        .child(sans(500, 14.).w(px(120.)).flex_shrink_0().child("Node key"))
+        .child(
+            sans(500, 14.)
+                .w(px(120.))
+                .flex_shrink_0()
+                .child(t.says("Node key", "노드 키")),
+        )
         .child(
             sans(400, 13.)
                 .flex_1()
@@ -137,7 +180,7 @@ fn key_row(key: &str, ink: &Ink) -> Div {
         )
         .child(ink::button(
             "settings/halo/key-copy",
-            "Copy",
+            t.says("Copy", "복사"),
             ink::Kind::Small,
             move |cx: &mut App| cx.write_to_clipboard(ClipboardItem::new_string(copied.clone())),
             false,
@@ -145,17 +188,22 @@ fn key_row(key: &str, ink: &Ink) -> Div {
         ))
 }
 
-fn ruled_rows(halo: &Entity<Halo>, ruled: &Ruled, network: &str, ink: &Ink) -> Vec<Div> {
+fn ruled_rows(halo: &Entity<Halo>, ruled: &Ruled, network: &str, ink: &Ink, t: Tongue) -> Vec<Div> {
     let attached = ruled.attached;
     let shell = ruled.shell();
-    let attach = setting(
+    let let_place = t.says(
         format!("Let {network} place here"),
-        format!(
-            "On: each program's placers on {network} may also place here. Off: only you decide what runs here."
+        format!("{network}이(가) 여기에 배치하도록 허용"),
+    );
+    let attach = setting(
+        let_place.clone(),
+        t.says(
+            format!("On: each program's placers on {network} may also place here. Off: only you decide what runs here."),
+            format!("켜면 {network}에서 각 프로그램을 배치하는 이들도 여기에 배치할 수 있습니다. 끄면 여기서 무엇을 돌릴지 나만 정합니다."),
         ),
         ink::switch(
             "settings/halo/attach",
-            format!("Let {network} place here"),
+            let_place,
             attached,
             sent(halo, move |halo, cx| {
                 halo.switch(Switch::Attach(!attached), cx)
@@ -165,11 +213,14 @@ fn ruled_rows(halo: &Entity<Halo>, ruled: &Ruled, network: &str, ink: &Ink) -> V
         ink,
     );
     let shell = setting(
-        "Shell",
-        "Lets programs placed here run shell commands on this computer.",
+        t.says("Shell", "셸"),
+        t.says(
+            "Lets programs placed here run shell commands on this computer.",
+            "여기에 배치된 프로그램이 이 컴퓨터에서 셸 명령을 실행하게 합니다.",
+        ),
         ink::switch(
             "settings/halo/shell",
-            "Shell",
+            t.says("Shell", "셸"),
             shell,
             sent(halo, move |halo, cx| halo.switch(Switch::Shell(!shell), cx)),
             ink,
@@ -182,22 +233,28 @@ fn ruled_rows(halo: &Entity<Halo>, ruled: &Ruled, network: &str, ink: &Ink) -> V
         .gap(px(4.))
         .pt(px(16.))
         .pb(px(8.))
-        .child(sans(500, 14.).child("Programs"))
+        .child(sans(500, 14.).child(t.says("Programs", "프로그램")))
         .child(
             sans(400, 13.)
                 .line_height(px(13. * 1.5))
                 .text_color(ink.muted)
-                .child(format!("Programs with halo code {network} approved. On places one here; off takes it off.")),
+                .child(t.says(
+                    format!("Programs with halo code {network} approved. On places one here; off takes it off."),
+                    format!("{network}이(가) 승인한 halo 코드가 있는 프로그램입니다. 켜면 여기에 배치하고, 끄면 내립니다."),
+                )),
         );
-    let rows = (ruled.programs.iter()).map(|hosted| program_row(halo, hosted, network, ink));
+    let rows = (ruled.programs.iter()).map(|hosted| program_row(halo, hosted, network, ink, t));
     [attach, shell, programs].into_iter().chain(rows).collect()
 }
 
-fn program_row(halo: &Entity<Halo>, hosted: &Hosted, network: &str, ink: &Ink) -> Div {
+fn program_row(halo: &Entity<Halo>, hosted: &Hosted, network: &str, ink: &Ink, t: Tongue) -> Div {
     let placed = hosted.slot.is_some();
     let by = match hosted.slot {
-        Some(slot) if slot.by_owner => "placed by you".to_owned(),
-        Some(_) => format!("placed by {network}"),
+        Some(slot) if slot.by_owner => t.says("placed by you", "내가 배치함").to_owned(),
+        Some(_) => t.says(
+            format!("placed by {network}"),
+            format!("{network}이(가) 배치함"),
+        ),
         None => String::new(),
     };
     let program = hosted.program.clone();

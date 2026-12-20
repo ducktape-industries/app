@@ -52,8 +52,13 @@ const _: () = assert!(LAUNCHER_SIZE.0 >= FIGURE_W + COLUMN_MIN);
 
 type Back = (&'static str, &'static str, Box<dyn Fn(&mut App)>);
 
-fn rail(walked: &walk::Walk, now: Option<String>, ink: &Ink) -> Stateful<Div> {
-    let phases = walk::PHASES.iter().enumerate().map(|(nth, phase)| {
+fn rail(
+    walked: &walk::Walk,
+    now: Option<String>,
+    ink: &Ink,
+    t: ducktape_host::locale::Tongue,
+) -> Stateful<Div> {
+    let phases = walk::phases(t).into_iter().enumerate().map(|(nth, phase)| {
         let here = nth == walked.at;
         let (mark, color, weight) = match nth.cmp(&walked.at) {
             std::cmp::Ordering::Less => ("✓", ink.ink, 400),
@@ -62,7 +67,7 @@ fn rail(walked: &walk::Walk, now: Option<String>, ink: &Ink) -> Stateful<Div> {
         };
         let name = match walked.network.filter(|_| here) {
             Some(network) => format!("{phase} · {network}"),
-            None => (*phase).to_owned(),
+            None => phase.to_owned(),
         };
         let steps: &[Step] = match here {
             true => walked.steps,
@@ -109,7 +114,11 @@ fn rail(walked: &walk::Walk, now: Option<String>, ink: &Ink) -> Stateful<Div> {
         .flex()
         .flex_col()
         .gap(px(10.))
-        .child(tag("flow-path", "Founding a network", ink))
+        .child(tag(
+            "flow-path",
+            t.says("Founding a network", "네트워크 만들기"),
+            ink,
+        ))
         .children(phases)
 }
 
@@ -154,7 +163,12 @@ fn part_list(parts: &[Part], ink: &Ink) -> Option<AnyElement> {
     Some(list.into_any_element())
 }
 
-fn progress(label: &str, steps: &[Step], ink: &Ink) -> AnyElement {
+fn progress(
+    label: &str,
+    steps: &[Step],
+    ink: &Ink,
+    t: ducktape_host::locale::Tongue,
+) -> AnyElement {
     let done = steps
         .iter()
         .filter(|step| matches!(step.progress, Progress::Done))
@@ -168,7 +182,10 @@ fn progress(label: &str, steps: &[Step], ink: &Ink) -> AnyElement {
         .flex()
         .flex_col()
         .gap(px(10.))
-        .child(sans(500, 13.).child(format!("{label} · {done} of {} done", steps.len())))
+        .child(sans(500, 13.).child(t.says(
+            format!("{label} · {done} of {} done", steps.len()),
+            format!("{label} · {}개 중 {done}개 완료", steps.len()),
+        )))
         .child(
             div()
                 .h(px(4.))
@@ -344,6 +361,7 @@ impl LauncherLayer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let t = ducktape_host::locale::Tongue::of(cx);
         let (screen, session, account, prefs) = (
             entities.screen.clone(),
             entities.session.clone(),
@@ -396,7 +414,12 @@ impl LauncherLayer {
             cx.notify();
         };
         let unentered = |_: &mut Self, _: &mut Context<Self>| {};
-        let (items, team_others) = models::choices(&founding.read(cx).get().logins, false, None);
+        let (items, team_others) = models::choices(
+            &founding.read(cx).get().logins,
+            false,
+            None,
+            ducktape_host::locale::Tongue::of(cx),
+        );
         let team_model = cx.new(|cx| SelectState::new(items, None, window, cx).searchable(true));
         let confirm = |this: &mut Self, cx: &mut Context<Self>| {
             let submit = this.confirm_details();
@@ -429,7 +452,10 @@ impl LauncherLayer {
                 cx,
             ),
             restore: NativeInput::new(
-                "24 words, separated by spaces",
+                ducktape_host::locale::Tongue::of(cx).says(
+                    "24 words, separated by spaces",
+                    "띄어쓰기로 구분한 24개 단어",
+                ),
                 false,
                 typed,
                 enter(|fields| &fields.restore, Account::recover_with),
@@ -446,7 +472,7 @@ impl LauncherLayer {
                 cx,
             ),
             setup_endpoint: NativeInput::new(
-                "The address the node printed",
+                t.says("The address the node printed", "노드가 출력한 주소"),
                 false,
                 founding_typed,
                 unentered,
@@ -467,7 +493,7 @@ impl LauncherLayer {
             answer: NativeInput::new("", false, founding_typed, unentered, window, cx),
             model_name: NativeInput::new("", false, founding_typed, unentered, window, cx),
             model_search: NativeInput::new(
-                "Search providers",
+                t.says("Search providers", "제공자 검색"),
                 false,
                 founding_typed,
                 unentered,
@@ -476,7 +502,10 @@ impl LauncherLayer {
             ),
             model_key: NativeInput::new("", true, founding_typed, unentered, window, cx),
             model_pasted: NativeInput::new(
-                "code#state, or the whole address",
+                ducktape_host::locale::Tongue::of(cx).says(
+                    "code#state, or the whole address",
+                    "code#state 또는 주소 전체",
+                ),
                 false,
                 founding_typed,
                 unentered,
@@ -631,7 +660,12 @@ impl LauncherLayer {
     fn refresh_models(&mut self, expanded: bool, window: &mut Window, cx: &mut Context<Self>) {
         let logins = &self.founding.read(cx).get().logins;
         let selected = self.fields.team_model.read(cx).selected_value();
-        let (items, toggle) = models::choices(logins, expanded, selected);
+        let (items, toggle) = models::choices(
+            logins,
+            expanded,
+            selected,
+            ducktape_host::locale::Tongue::of(cx),
+        );
         self.team_others = toggle;
         self.fields
             .team_model
@@ -716,9 +750,10 @@ impl LauncherLayer {
             Screen::Founding => walk::shown(founding),
             _ => None,
         };
-        let label = walked.as_ref().map_or(label, walk::Walk::tag);
+        let t = ducktape_host::locale::Tongue::of(cx);
+        let label = walked.as_ref().map_or(label, |walked| walked.tag(t));
         let wrap = walked.is_some();
-        let walked = walked.map(|walked| rail(&walked, now, &ink));
+        let walked = walked.map(|walked| rail(&walked, now, &ink, t));
         let titlebar = theme::traffic_lights(window).map(|lights| {
             div()
                 .id("launcher-titlebar")

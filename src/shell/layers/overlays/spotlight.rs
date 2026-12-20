@@ -21,6 +21,7 @@ const SECONDARY: &str = "ctrl";
 impl OverlayLayer {
     pub(super) fn spotlight(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let ink = Ink::of(ducktape_host::theme::chosen(cx), self.dark(cx));
+        let t = ducktape_host::locale::Tongue::of(cx);
         let input = self.field.clone();
         let field = fields::bare(
             "spotlight",
@@ -58,9 +59,13 @@ impl OverlayLayer {
             );
             row.held || switches_network
         });
-        let mut verbs = vec![(if switches { "Switch" } else { "Open" }, vec!["↵"])];
+        let opens = match switches {
+            true => t.says("Switch", "전환"),
+            false => t.says("Open", "열기"),
+        };
+        let mut verbs = vec![(opens, vec!["↵"])];
         if another.is_some() {
-            verbs.push(("New window", vec![SECONDARY, "↵"]));
+            verbs.push((t.says("New window", "새 창"), vec![SECONDARY, "↵"]));
         }
         let network = (rows.get(pick))
             .and_then(|row| row.network.as_ref())
@@ -73,7 +78,7 @@ impl OverlayLayer {
         let alone = self.inset(window, cx).alone;
         let mut list = div()
             .id("spotlight-rows")
-            .control(Role::ListBox, "Results")
+            .control(Role::ListBox, t.says("Results", "결과"))
             .when(!alone, |list| list.max_h(px(380.)))
             .min_h_0()
             .overflow_y_scroll()
@@ -81,7 +86,7 @@ impl OverlayLayer {
             .py(px(6.));
         let mut children = 0;
         let mut at = Vec::with_capacity(count);
-        let chords = crate::shell::chords();
+        let chords = crate::shell::chords(t);
         let mut section = None;
         for (nth, row) in rows.into_iter().enumerate() {
             if row.section != section {
@@ -94,7 +99,7 @@ impl OverlayLayer {
                             .px(px(design::spacing::BLOCK as f32))
                             .pt(px(design::spacing::SM as f32))
                             .pb(px(design::spacing::XXS as f32))
-                            .child(head),
+                            .child(crate::shell::entities::spotlight_label(head, t)),
                     );
                 }
             }
@@ -171,7 +176,7 @@ impl OverlayLayer {
                                 .border_1()
                                 .border_color(ink.line)
                                 .text_color(ink.muted)
-                                .child("Open window"),
+                                .child(t.says("Open window", "열린 창")),
                         )
                     })
                     .when_some(chord, |line, chord| line.child(keycap(&ink, chord)))
@@ -182,7 +187,7 @@ impl OverlayLayer {
                         sans(400, design::type_scale::CAPTION as f32)
                             .flex_none()
                             .text_color(ink.muted)
-                            .child(row.kind),
+                            .child(crate::shell::entities::spotlight_label(&row.kind, t)),
                     ),
             );
         }
@@ -192,7 +197,10 @@ impl OverlayLayer {
                     .px(px(design::spacing::BLOCK as f32))
                     .py(px(design::spacing::LG as f32))
                     .text_color(ink.muted)
-                    .child(format!("Nothing matches \u{201c}{query}\u{201d}")),
+                    .child(t.says(
+                        format!("Nothing matches \u{201c}{query}\u{201d}"),
+                        format!("\u{201c}{query}\u{201d}와(과) 맞는 항목이 없습니다"),
+                    )),
             );
         }
         let combo = crate::a11y::combo_box("spotlight/search", &input.read(cx).focus_handle(cx), {
@@ -201,7 +209,7 @@ impl OverlayLayer {
                 input.update(cx, |input, cx| input.replace_all(value, window, cx))
             }
         })
-        .aria_label("Search")
+        .aria_label(t.says("Search", "검색"))
         .aria_value(input.read(cx).value().to_string())
         .aria_expanded(count > 0)
         .flex()
@@ -211,7 +219,7 @@ impl OverlayLayer {
             fields::inspected(
                 &input,
                 Some(Role::EditableComboBox),
-                Some("Search".into()),
+                Some(t.says("Search", "검색").into()),
                 false,
                 cx,
             )
@@ -241,7 +249,13 @@ impl OverlayLayer {
                 )
             })
             .child(div().flex_1().child(field))
-            .child(ask::mode_switch(&ink, state.mode, &self.spotlight, &input))
+            .child(ask::mode_switch(
+                &ink,
+                state.mode,
+                &self.spotlight,
+                &input,
+                t,
+            ))
             .child(keycap(&ink, "esc"));
         let header = crate::a11y::around_field(header, focused && !popped, ink.ring(false));
         let ask = (self.drawn.read(cx).get().ask.clone()).filter(|_| asks);
@@ -253,7 +267,7 @@ impl OverlayLayer {
         };
         let (body, foot) = match &ask {
             Some(ask) => {
-                let (body, foot) = self.ask_parts(ask, &state, &ink);
+                let (body, foot) = self.ask_parts(ask, &state, &ink, t);
                 (body, Some(foot))
             }
             None => (
@@ -272,7 +286,7 @@ impl OverlayLayer {
         scrim(
             "spotlight",
             Role::Dialog,
-            "Search",
+            t.says("Search", "검색"),
             Overlay::Spotlight,
             &self.overlays,
             &self.modal,

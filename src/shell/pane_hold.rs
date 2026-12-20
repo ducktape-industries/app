@@ -21,15 +21,24 @@ pub(super) struct Holding {
     previous: Option<gpui_kit::FocusHandle>,
 }
 
-pub(super) fn hold_words(rail: &[crate::runtime::RailRow], program: &str) -> String {
+pub(super) fn hold_words(
+    rail: &[crate::runtime::RailRow],
+    program: &str,
+    t: ducktape_host::locale::Tongue,
+) -> String {
     let (size, keep) = match super::keys::mac_labels() {
         true => ("Option", "Return"),
         false => ("Alt", "Enter"),
     };
-    format!(
-        "Moving {} window. Arrows move, Shift further, {size} sizes, {keep} keeps, Escape puts back",
-        panes::label(rail, program),
-    )
+    let label = panes::label(rail, program, t);
+    match t {
+        ducktape_host::locale::Tongue::English => format!(
+            "Moving {label} window. Arrows move, Shift further, {size} sizes, {keep} keeps, Escape puts back"
+        ),
+        ducktape_host::locale::Tongue::Korean => format!(
+            "{label} 창을 옮기는 중입니다. 화살표로 옮기고, Shift는 더 멀리, {size}는 크기 조절, {keep}는 그대로 두기, Escape는 되돌리기"
+        ),
+    }
 }
 
 pub(super) fn keep_key() -> &'static str {

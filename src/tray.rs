@@ -182,6 +182,7 @@ pub(crate) struct Seen<'a> {
     pub(crate) named: bool,
     pub(crate) headless: bool,
     pub(crate) windows: &'a [(u64, String)],
+    pub(crate) tongue: ducktape_host::locale::Tongue,
 }
 
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -196,15 +197,23 @@ pub(crate) struct Snapshot {
 impl Snapshot {
     pub(crate) fn of(seen: &Seen) -> Self {
         let session = seen.session;
+        let t = seen.tongue;
         let network = match session.network.is_empty() {
-            true => "No network".to_owned(),
+            true => t.says("No network", "네트워크 없음").to_owned(),
             false => session.network.clone(),
         };
         let trouble = match (session.connecting, session.connected, &session.link) {
-            (true, _, _) => Some(format!("Reaching {}…", session.reaching)),
-            (false, false, _) => Some("Not connected".to_owned()),
-            (false, true, Link::Reconnecting) => Some("Reconnecting…".to_owned()),
-            (false, true, Link::Disconnected(_)) => Some("Disconnected".to_owned()),
+            (true, _, _) => Some(t.says(
+                format!("Reaching {}…", session.reaching),
+                format!("{}에 연결하는 중…", session.reaching),
+            )),
+            (false, false, _) => Some(t.says("Not connected", "연결 안 됨").to_owned()),
+            (false, true, Link::Reconnecting) => {
+                Some(t.says("Reconnecting…", "다시 연결하는 중…").to_owned())
+            }
+            (false, true, Link::Disconnected(_)) => {
+                Some(t.says("Disconnected", "연결 끊김").to_owned())
+            }
             (false, true, Link::Connected) => None,
         };
         let place = match &trouble {
@@ -217,19 +226,19 @@ impl Snapshot {
         items.extend(unread(seen));
         match seen.headless {
             true => {
-                items.push(Item::Row(row("Open…", Pick::Spotlight)));
-                items.push(open_windows(seen.windows));
+                items.push(Item::Row(row(t.says("Open…", "열기…"), Pick::Spotlight)));
+                items.push(open_windows(seen.windows, t));
             }
             false => items.push(Item::Row(Row {
                 key: "o",
-                ..row("Open Ducktape", Pick::Open)
+                ..row(t.says("Open Ducktape", "Ducktape 열기"), Pick::Open)
             })),
         }
-        items.push(do_not_disturb(seen.paused_until, now));
+        items.push(do_not_disturb(seen.paused_until, now, t));
         items.push(Item::Line);
         items.push(Item::Row(Row {
             key: "q",
-            ..row("Quit Ducktape", Pick::Quit)
+            ..row(t.says("Quit Ducktape", "Ducktape 종료"), Pick::Quit)
         }));
         Self {
             connected: session.connected,
@@ -243,12 +252,13 @@ impl Snapshot {
 fn you(seen: &Seen, place: &str) -> Item {
     use ducktape_host::session::{NetworkAction, Surface, networks_of};
     let session = seen.session;
+    let t = seen.tongue;
     let standing = seen.account.standing();
     let label = match &standing {
         Standing::Account(_, name) => format!("{name} · {place}"),
         _ => place.to_owned(),
     };
-    let mut items = vec![Item::Header("Networks".into())];
+    let mut items = vec![Item::Header(t.says("Networks", "네트워크").into())];
     items.extend(networks_of(seen.known, session).into_iter().map(|network| {
         let pick = network
             .offers(Surface::Switcher, false)
@@ -264,19 +274,25 @@ fn you(seen: &Seen, place: &str) -> Item {
             ..Row::default()
         })
     }));
-    items.push(Item::Row(row("Add a network…", Pick::AddNetwork)));
-    items.push(Item::Row(row("Manage networks…", Pick::ManageNetworks)));
+    items.push(Item::Row(row(
+        t.says("Add a network…", "네트워크 추가…"),
+        Pick::AddNetwork,
+    )));
+    items.push(Item::Row(row(
+        t.says("Manage networks…", "네트워크 관리…"),
+        Pick::ManageNetworks,
+    )));
     items.push(Item::Line);
     if matches!(standing, Standing::Account(..)) {
-        items.push(Item::Row(row("Account…", Pick::Account)));
+        items.push(Item::Row(row(t.says("Account…", "계정…"), Pick::Account)));
     }
     items.push(Item::Row(Row {
         key: ",",
-        ..row("Settings…", Pick::Settings)
+        ..row(t.says("Settings…", "설정…"), Pick::Settings)
     }));
     let unlocked = !seen.account.signer_key().is_empty();
     if unlocked {
-        items.push(Item::Row(row("Lock", Pick::Lock)));
+        items.push(Item::Row(row(t.says("Lock", "잠그기"), Pick::Lock)));
     }
     Item::Menu(
         Row {
@@ -304,7 +320,8 @@ fn needs_you(seen: &Seen) -> Vec<Item> {
     if needing.is_empty() {
         return Vec::new();
     }
-    let mut items = vec![Item::Header("Needs you".into())];
+    let t = seen.tongue;
+    let mut items = vec![Item::Header(t.says("Needs you", "확인이 필요한 것").into())];
     items.extend(needing.iter().take(NEEDS_YOU_SHOWN).map(|(entry, what)| {
         Item::Row(Row {
             tip: said(&entry.title, &entry.body),
@@ -314,7 +331,10 @@ fn needs_you(seen: &Seen) -> Vec<Item> {
     }));
     let more = needing.len().saturating_sub(NEEDS_YOU_SHOWN);
     if more > 0 {
-        items.push(Item::Row(row(format!("{more} more…"), Pick::Notifications)));
+        items.push(Item::Row(row(
+            t.says(format!("{more} more…"), format!("{more}개 더…")),
+            Pick::Notifications,
+        )));
     }
     items.push(Item::Line);
     items
@@ -368,7 +388,7 @@ fn unread(seen: &Seen) -> Vec<Item> {
     }
     let mut items = Vec::new();
     if !places.is_empty() {
-        items.push(Item::Header("Unread".into()));
+        items.push(Item::Header(seen.tongue.says("Unread", "읽지 않음").into()));
     }
     items.extend(places.iter().take(PLACES_SHOWN).map(|place| {
         Item::Row(Row {
@@ -377,39 +397,45 @@ fn unread(seen: &Seen) -> Vec<Item> {
             ..row(clip(&place.label), Pick::Row(place.newest.id))
         })
     }));
-    items.push(Item::Row(row("All notifications…", Pick::Notifications)));
+    items.push(Item::Row(row(
+        seen.tongue.says("All notifications…", "모든 알림…"),
+        Pick::Notifications,
+    )));
     items.push(Item::Line);
     items
 }
 
-fn open_windows(listed: &[(u64, String)]) -> Item {
+fn open_windows(listed: &[(u64, String)], t: ducktape_host::locale::Tongue) -> Item {
     let mut items: Vec<Item> = listed
         .iter()
         .map(|(key, label)| Item::Row(row(clip(label), Pick::Window(*key))))
         .collect();
     if items.is_empty() {
         items.push(Item::Row(Row {
-            label: "No windows open".into(),
+            label: t.says("No windows open", "열린 창 없음").into(),
             ..Row::default()
         }));
     }
     Item::Menu(
         Row {
-            label: "Windows".into(),
+            label: t.says("Windows", "창").into(),
             ..Row::default()
         },
         items,
     )
 }
 
-fn do_not_disturb(paused_until: u64, now: u64) -> Item {
+fn do_not_disturb(paused_until: u64, now: u64, t: ducktape_host::locale::Tongue) -> Item {
     let off = paused_until <= now;
     let always = paused_until == u64::MAX;
     let trailing = match (off, always) {
         (true, _) => String::new(),
-        (false, true) => "On".to_owned(),
+        (false, true) => t.says("On", "켜짐").to_owned(),
         (false, false) => i64::try_from(paused_until)
-            .map(|until| format!("until {}", crate::clock::time_of_day(until)))
+            .map(|until| {
+                let at = crate::clock::time_of_day(until);
+                t.says(format!("until {at}"), format!("{at}까지"))
+            })
             .unwrap_or_default(),
     };
     let choice = |label: &str, pausing: Pausing, checked: bool| {
@@ -420,15 +446,23 @@ fn do_not_disturb(paused_until: u64, now: u64) -> Item {
     };
     Item::Menu(
         Row {
-            label: "Do Not Disturb".into(),
+            label: t.says("Do Not Disturb", "방해 금지").into(),
             trailing,
             ..Row::default()
         },
         vec![
-            choice("Off", Pausing::Resume, off),
-            choice("For 1 hour", Pausing::Hour, false),
-            choice("Until tomorrow morning", Pausing::Morning, false),
-            choice("Until I turn it off", Pausing::Always, always),
+            choice(t.says("Off", "끄기"), Pausing::Resume, off),
+            choice(t.says("For 1 hour", "1시간 동안"), Pausing::Hour, false),
+            choice(
+                t.says("Until tomorrow morning", "내일 아침까지"),
+                Pausing::Morning,
+                false,
+            ),
+            choice(
+                t.says("Until I turn it off", "내가 끌 때까지"),
+                Pausing::Always,
+                always,
+            ),
         ],
     )
 }
@@ -498,6 +532,7 @@ pub struct Tray {
     _windows: Subscription,
     _prefs: Subscription,
     _known: Subscription,
+    _languages: Subscription,
 }
 
 fn follows(net: &Net, cx: &mut Context<Tray>) -> [Subscription; 4] {
@@ -555,6 +590,9 @@ pub(crate) fn init(app: &Entities, cx: &mut App) -> (Entity<Tray>, UnboundedRece
             }),
             _prefs: cx.observe(&app.prefs, |tray: &mut Tray, _, cx| tray.follow(cx)),
             _known: cx.observe(&app.known, |tray: &mut Tray, _, cx| tray.follow(cx)),
+            _languages: cx.observe_global::<ducktape_host::locale::Languages>(
+                |tray: &mut Tray, cx| tray.follow(cx),
+            ),
         };
         tray.follow(cx);
         tray
@@ -593,6 +631,7 @@ impl Tray {
             named: self.named,
             headless,
             windows: &listed,
+            tongue: ducktape_host::locale::Tongue::of(cx),
         });
         self.sync(next);
         self.hold_shortcut(held_shortcut.as_deref());

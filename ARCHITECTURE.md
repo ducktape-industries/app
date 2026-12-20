@@ -170,6 +170,16 @@ it shows, its `Desk`, its `Overlays` and the entities derived from them for
 drawing. A view's seat is reached through
 `Seats`, which `DeskSeats` tells which panes the desks hold.
 
+The reader's languages are one global, `ducktape_host::locale::Languages`,
+which only `locale::choose` sets: the language chosen in Settings, else the
+OS's. Every word the shell shows is said through it: a layer that draws
+takes `Tongue::of(cx)` and says each word as `t.says(english, korean)`, a
+derived slice reads it as `Tongue::read(reads)` so it derives again when
+the language moves, and the menu bar and the tray build again on the same
+change. Code that compares a word keeps the English one and translates only
+what it shows. Views hear the same languages as the view wire's
+`Event::Locale`.
+
 ## Time
 
 The doctrine's rule holds: no state or logic reacts to time, and motion runs

@@ -703,32 +703,62 @@ impl PaneAction {
         self,
         label: &str,
         program: &str,
+        t: ducktape_host::locale::Tongue,
     ) -> (&'static str, String, gpui_kit::assets::IconName) {
         use gpui_kit::assets::IconName;
         let window = match program {
-            layout::EMPTY => "empty window".to_owned(),
-            _ => format!("{label} window"),
+            layout::EMPTY => t.says("empty window", "빈 창").to_owned(),
+            _ => t.says(format!("{label} window"), format!("{label} 창")),
         };
         match self {
-            Self::Split => ("split", format!("Open another {window}"), IconName::Plus),
+            Self::Split => (
+                "split",
+                t.says(
+                    format!("Open another {window}"),
+                    format!("{window} 하나 더 열기"),
+                ),
+                IconName::Plus,
+            ),
             Self::Restore => (
                 "restore",
-                "Put every window back".to_owned(),
+                t.says("Put every window back", "모든 창 제자리로")
+                    .to_owned(),
                 IconName::WindowRestore,
             ),
             Self::PopOut => (
                 "popout",
-                format!("Open {label} in a new window"),
+                t.says(
+                    format!("Open {label} in a new window"),
+                    format!("{label}을(를) 새 창으로 열기"),
+                ),
                 IconName::SquareArrowOutUpRight,
             ),
             Self::PopIn => (
                 "popin",
-                format!("Move {label} to the main window"),
+                t.says(
+                    format!("Move {label} to the main window"),
+                    format!("{label}을(를) 기본 창으로 옮기기"),
+                ),
                 IconName::ArrowDownLeft,
             ),
-            Self::Close => ("close", format!("Close {window}"), IconName::X),
-            Self::CopyLink => ("copy-link", format!("Copy link to {label}"), IconName::Link),
-            Self::Back => ("back", "Back".to_owned(), IconName::ArrowLeft),
+            Self::Close => (
+                "close",
+                t.says(format!("Close {window}"), format!("{window} 닫기")),
+                IconName::X,
+            ),
+            Self::CopyLink => (
+                "copy-link",
+                t.says(
+                    format!("Copy link to {label}"),
+                    format!("{label} 링크 복사"),
+                ),
+                IconName::Link,
+            ),
+            Self::Back => (
+                "back",
+                t.says("Back", "뒤로").to_owned(),
+                IconName::ArrowLeft,
+            ),
         }
     }
 }
@@ -795,7 +825,11 @@ impl Strip {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let hover = ink.surface;
-        let (id, name, glyph) = action.parts(&self.drawn.read(cx).get().label, program);
+        let (id, name, glyph) = action.parts(
+            &self.drawn.read(cx).get().label,
+            program,
+            ducktape_host::locale::Tongue::of(cx),
+        );
         let tip = SharedString::from(name.clone());
         crate::a11y::keyboard(
             div()
@@ -935,6 +969,7 @@ impl Strip {
         ink: &super::super::ink::Ink,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let t = ducktape_host::locale::Tongue::of(cx);
         use super::super::ink::*;
         use crate::runtime::notify::Permission;
         let name = self.drawn.read(cx).get().label.clone();
@@ -945,7 +980,10 @@ impl Strip {
         };
         bar(
             format!("notify-ask/{at}"),
-            format!("{name} wants to show desktop notifications"),
+            ducktape_host::locale::Tongue::of(cx).says(
+                format!("{name} wants to show desktop notifications"),
+                format!("{name}에서 데스크톱 알림을 보내려고 합니다"),
+            ),
             ink,
         )
         .child(
@@ -960,13 +998,14 @@ impl Strip {
                 .flex()
                 .flex_col()
                 .gap(px(1.))
-                .child(
-                    sans(500, 14.)
-                        .text_color(ink.ink)
-                        .child(format!("{name} wants to show desktop notifications")),
-                ),
+                .child(sans(500, 14.).text_color(ink.ink).child(
+                    ducktape_host::locale::Tongue::of(cx).says(
+                        format!("{name} wants to show desktop notifications"),
+                        format!("{name}에서 데스크톱 알림을 보내려고 합니다"),
+                    ),
+                )),
         )
-        .child(button("allow", "Allow", true, {
+        .child(button("allow", t.says("Allow", "허용"), true, {
             let notifications = notifications.clone();
             Box::new(move |cx| {
                 super::super::entities::permission(
@@ -980,7 +1019,7 @@ impl Strip {
         }))
         .child(button(
             "not-now",
-            "Not now",
+            t.says("Not now", "나중에"),
             false,
             Box::new(move |cx| {
                 notifications.update(cx, |notifications, cx| notifications.not_now(program, cx))

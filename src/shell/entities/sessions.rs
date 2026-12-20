@@ -39,8 +39,8 @@ impl Sessions {
         })
     }
 
-    pub(crate) fn right(&self) -> (&'static str, &'static str) {
-        crate::gateway::RIGHT
+    pub(crate) fn right(&self, t: ducktape_host::locale::Tongue) -> (&'static str, &'static str) {
+        t.says(crate::gateway::RIGHT, crate::gateway::RIGHT_KO)
     }
 
     pub(crate) fn changed(&mut self, cx: &mut Context<Self>) {

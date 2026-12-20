@@ -11,6 +11,7 @@ use gpui_kit::*;
 
 impl LauncherLayer {
     pub(super) fn recover(&self, window: &mut Window, cx: &App) -> AnyElement {
+        let t = ducktape_host::locale::Tongue::of(cx);
         let account = self.account.read(cx).get();
         let ink = Ink::of(
             ducktape_host::theme::chosen(cx),
@@ -20,7 +21,7 @@ impl LauncherLayer {
         let phrase = self.fields.restore.input(
             "restore-phrase",
             TextField {
-                label: "Recovery key".into(),
+                label: t.says("Recovery key", "복구 키").into(),
                 private: true,
                 error: failed.then(|| account.error.clone()),
                 size: 15.,
@@ -31,13 +32,19 @@ impl LauncherLayer {
         let network = self.session.read(cx).get().network.clone();
         let moving = account.recover_moves_words();
         let doing = match moving {
-            true => format!("Moving your recovery key on {network}"),
-            false => format!("Adding this device to {network}"),
+            true => t.says(
+                format!("Moving your recovery key on {network}"),
+                format!("{network}에서 복구 키 옮기는 중"),
+            ),
+            false => t.says(
+                format!("Adding this device to {network}"),
+                format!("{network}에 이 기기 추가하는 중"),
+            ),
         };
         let adding = Vec::from_iter(account.busy.then(|| {
             row(
                 doing.clone(),
-                "With the recovery key you typed",
+                t.says("With the recovery key you typed", "입력한 복구 키로"),
                 Progress::Running,
             )
         }));
@@ -47,7 +54,7 @@ impl LauncherLayer {
             .gap(px(16.))
             .child(field(
                 "restore-phrase-label",
-                "Recovery key",
+                t.says("Recovery key", "복구 키"),
                 field_box(
                     phrase,
                     focused,
@@ -66,10 +73,10 @@ impl LauncherLayer {
         let add = ink::button(
             "recover-submit",
             match (moving, account.busy) {
-                (true, true) => "Moving…",
-                (true, false) => "Move recovery key",
-                (false, true) => "Adding…",
-                (false, false) => "Add this device",
+                (true, true) => t.says("Moving…", "옮기는 중…"),
+                (true, false) => t.says("Move recovery key", "복구 키 옮기기"),
+                (false, true) => t.says("Adding…", "추가하는 중…"),
+                (false, false) => t.says("Add this device", "이 기기 추가"),
             },
             Kind::Primary,
             self.with_field(&self.fields.restore, Account::recover_with),
@@ -84,17 +91,20 @@ impl LauncherLayer {
                 footer: Footer {
                     back: Some((
                         "recover-back",
-                        "Back",
+                        t.says("Back", "뒤로"),
                         Box::new(self.on_account(Account::recover_cancel)),
                     )),
                     actions: vec![add],
                     ..Footer::default()
                 },
-                label: "Account · recovery key".into(),
-                headline: format!("Your {} recovery key", self.session.read(cx).get().network),
+                label: t.says("Account · recovery key", "계정 · 복구 키").into(),
+                headline: {
+                    let network = &self.session.read(cx).get().network;
+                    t.says(format!("Your {network} recovery key"), format!("{network} 복구 키"))
+                },
                 lead: Some(match moving {
-                    true => "Type this account's 24 words once more. They stay the same words; the key they make moves to one a quantum computer can't forge.",
-                    false => "The 24 words you wrote down for this account. They add this device; nothing else changes.",
+                    true => t.says("Type this account's 24 words once more. They stay the same words; the key they make moves to one a quantum computer can't forge.", "이 계정의 24단어를 한 번 더 입력하세요. 단어는 그대로이고, 그 단어로 만드는 키가 양자 컴퓨터도 위조할 수 없는 키로 바뀝니다."),
+                    false => t.says("The 24 words you wrote down for this account. They add this device; nothing else changes.", "이 계정을 위해 적어 둔 24단어입니다. 이 기기를 추가할 뿐 다른 것은 바뀌지 않습니다."),
                 }.into()),
                 body: vec![form.into_any_element()],
             },
@@ -104,6 +114,7 @@ impl LauncherLayer {
     }
 
     pub(super) fn phrase(&self, window: &mut Window, cx: &App) -> AnyElement {
+        let t = ducktape_host::locale::Tongue::of(cx);
         let ink = Ink::of(
             ducktape_host::theme::chosen(cx),
             self.prefs.read(cx).get().dark(),
@@ -147,7 +158,7 @@ impl LauncherLayer {
         );
         let done = ink::button(
             "phrase-done",
-            "I wrote them down",
+            t.says("I wrote them down", "적어 두었습니다"),
             Kind::Primary,
             self.on_account(Account::phrase_written_down),
             false,
@@ -155,12 +166,15 @@ impl LauncherLayer {
         );
         let warning = ink::note(
             "phrase-warning",
-            "Nobody can recover them for you.",
+            t.says(
+                "Nobody can recover them for you.",
+                "누구도 대신 찾아 줄 수 없습니다.",
+            ),
             ink.muted,
         );
         let not_now = link_running(
             "phrase-cancel",
-            "Not now",
+            t.says("Not now", "나중에"),
             self.on_account(Account::phrase_cancel),
             true,
             &ink,
@@ -168,20 +182,23 @@ impl LauncherLayer {
         self.frame(
             LauncherScreen {
                 id: "recovery",
-                caption: "Twenty-four words, on paper.".into(),
+                caption: t.says("Twenty-four words, on paper.", "종이에 적은 24단어.").into(),
                 now: None,
                 footer: Footer {
                     links: vec![not_now],
-                    nudge: Some("Next: three of them, to check.".into()),
+                    nudge: Some(t.says("Next: three of them, to check.", "다음: 확인을 위해 그중 세 단어.").into()),
                     actions: vec![done],
                     ..Footer::default()
                 },
-                label: "Recovery key".into(),
-                headline: "Write these down".into(),
-                lead: Some(format!(
-                "In order, on paper. With them a new device joins your {} account when no other is at hand — and so can anyone holding them.",
-                self.session.read(cx).get().network
-            )),
+                label: t.says("Recovery key", "복구 키").into(),
+                headline: t.says("Write these down", "이 단어들을 적어 두세요").into(),
+                lead: Some({
+                    let network = &self.session.read(cx).get().network;
+                    t.says(
+                        format!("In order, on paper. With them a new device joins your {network} account when no other is at hand — and so can anyone holding them."),
+                        format!("순서대로 종이에 적으세요. 다른 기기가 없을 때 이 단어로 새 기기가 {network} 계정에 들어올 수 있고, 단어를 가진 누구라도 그렇게 할 수 있습니다."),
+                    )
+                }),
                 body: vec![sheet.into_any_element(), warning.into_any_element()],
             },
             window,
@@ -195,6 +212,7 @@ impl LauncherLayer {
         window: &mut Window,
         cx: &App,
     ) -> AnyElement {
+        let t = ducktape_host::locale::Tongue::of(cx);
         let account = self.account.read(cx).get();
         let ink = Ink::of(
             ducktape_host::theme::chosen(cx),
@@ -208,7 +226,9 @@ impl LauncherLayer {
                 let input = word.input(
                     key,
                     TextField {
-                        label: format!("Word {}", nth + 1).into(),
+                        label: t
+                            .says(format!("Word {}", nth + 1), format!("{}번째 단어", nth + 1))
+                            .into(),
                         private: true,
                         error: None,
                         size: 15.,
@@ -218,7 +238,7 @@ impl LauncherLayer {
                 let focused = word.focused(window, cx);
                 field(
                     SharedString::from(format!("{key}-label")),
-                    format!("Word {}", nth + 1),
+                    t.says(format!("Word {}", nth + 1), format!("{}번째 단어", nth + 1)),
                     field_box(input, focused, ink.field, 44., &ink).into_any_element(),
                     None,
                     &ink,
@@ -228,8 +248,8 @@ impl LauncherLayer {
             .collect();
         let confirming = Vec::from_iter(account.busy.then(|| {
             row(
-                "Adding the recovery key",
-                "Signed by this device",
+                t.says("Adding the recovery key", "복구 키 추가하는 중"),
+                t.says("Signed by this device", "이 기기가 서명함"),
                 Progress::Running,
             )
         }));
@@ -245,7 +265,7 @@ impl LauncherLayer {
             .children(step_rows(&confirming, &ink));
         let confirm = ink::button(
             "phrase-check",
-            "Confirm",
+            t.says("Confirm", "확인"),
             Kind::Primary,
             self.check_phrase(),
             account.busy,
@@ -253,24 +273,29 @@ impl LauncherLayer {
         );
         let again = link_running(
             "phrase-show",
-            "See the words again",
+            t.says("See the words again", "단어 다시 보기"),
             self.on_account(Account::phrase_show_again),
             true,
             &ink,
         );
-        let prompt = format!("Type words {a}, {b} and {c} from your paper.");
+        let prompt = t.says(
+            format!("Type words {a}, {b} and {c} from your paper."),
+            format!("종이에 적은 {a}, {b}, {c}번째 단어를 입력하세요."),
+        );
         self.frame(
             LauncherScreen {
                 id: "recovery-check",
-                caption: "Twenty-four words, on paper.".into(),
+                caption: t
+                    .says("Twenty-four words, on paper.", "종이에 적은 24단어.")
+                    .into(),
                 now: None,
                 footer: Footer {
                     links: vec![again],
                     actions: vec![confirm],
                     ..Footer::default()
                 },
-                label: "Recovery key · check".into(),
-                headline: "Now, three of them".into(),
+                label: t.says("Recovery key · check", "복구 키 · 확인").into(),
+                headline: t.says("Now, three of them", "이제 그중 세 단어").into(),
                 lead: Some(prompt),
                 body: vec![form.into_any_element()],
             },

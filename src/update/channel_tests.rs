@@ -19,7 +19,13 @@ fn reading() -> Reading {
 fn offered_size_is_visible_only_for_the_accepted_channel() {
     let mut reading = reading();
     assert_eq!(
-        Shown::of(Channel::Stable, false, &reading).download_size,
+        Shown::of(
+            Channel::Stable,
+            false,
+            &reading,
+            ducktape_host::locale::Tongue::English
+        )
+        .download_size,
         None
     );
     reading.banner = Some(UpdateBanner::Available {
@@ -27,16 +33,33 @@ fn offered_size_is_visible_only_for_the_accepted_channel() {
         display: "next".into(),
         size: 123_400_000,
     });
-    let shown = Shown::of(Channel::Stable, false, &reading);
+    let shown = Shown::of(
+        Channel::Stable,
+        false,
+        &reading,
+        ducktape_host::locale::Tongue::English,
+    );
     assert_eq!(shown.download_size.as_deref(), Some("123.4 MB"));
     assert!(shown.update_now);
     assert_eq!(
-        Shown::of(Channel::Development, false, &reading).download_size,
+        Shown::of(
+            Channel::Development,
+            false,
+            &reading,
+            ducktape_host::locale::Tongue::English
+        )
+        .download_size,
         None
     );
     reading.banner = Some(UpdateBanner::Refused(ManifestRefusal::SequenceNotNewer));
     assert_eq!(
-        Shown::of(Channel::Stable, false, &reading).download_size,
+        Shown::of(
+            Channel::Stable,
+            false,
+            &reading,
+            ducktape_host::locale::Tongue::English
+        )
+        .download_size,
         None
     );
 }
@@ -57,7 +80,12 @@ fn downloading_shows_the_archive_total_for_manual_and_automatic_updates() {
         asked: false,
     });
     for automatic in [false, true] {
-        let shown = Shown::of(Channel::Stable, automatic, &reading);
+        let shown = Shown::of(
+            Channel::Stable,
+            automatic,
+            &reading,
+            ducktape_host::locale::Tongue::English,
+        );
         assert_eq!(shown.download_size.as_deref(), Some("1.2 GB"));
         assert_eq!(shown.status, "Downloading next");
         assert!(!shown.update_now);
@@ -84,8 +112,10 @@ fn a_download_reads_as_the_bytes_received_of_its_own_archive() {
         successor_key: None,
         asked: true,
     });
-    let read =
-        |received| progress(&reading, received).map(|progress| (progress.have, progress.said));
+    let read = |received| {
+        progress(&reading, received, ducktape_host::locale::Tongue::English)
+            .map(|progress| (progress.have, progress.said))
+    };
     assert_eq!(read(None), Some((0, "0 bytes of 175.6 MB".into())));
     assert_eq!(
         read(Some((target, 45_000_000))),
@@ -95,7 +125,14 @@ fn a_download_reads_as_the_bytes_received_of_its_own_archive() {
         read(Some((Sha::digest(b"other"), 45_000_000))),
         Some((0, "0 bytes of 175.6 MB".into()))
     );
-    assert_eq!(progress(&self::reading(), Some((target, 45_000_000))), None);
+    assert_eq!(
+        progress(
+            &self::reading(),
+            Some((target, 45_000_000)),
+            ducktape_host::locale::Tongue::English
+        ),
+        None
+    );
 }
 
 #[test]

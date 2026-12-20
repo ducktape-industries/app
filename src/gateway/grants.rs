@@ -15,6 +15,11 @@ pub(crate) const RIGHT: (&str, &str) = (
     "Open links, list, focus and close the app's windows, and run Spotlight's actions.",
 );
 
+pub(crate) const RIGHT_KO: (&str, &str) = (
+    "앱 창",
+    "링크를 열고, 앱의 창을 나열·선택·닫고, Spotlight 동작을 실행합니다.",
+);
+
 /// One grant: the session that asked and its token's hash.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]

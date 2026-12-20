@@ -17,7 +17,8 @@ pub(crate) fn rows(app: &Entities, query: &str, cx: &App) -> Vec<super::SpotRow>
             let prefs = reads.read(&app.prefs).get();
             let held = reads.read(&app.nets).held();
             let networks = super::overlay_drawn::spot_networks(windows, &held, known, prefs, reads);
-            super::overlay_drawn::offered_on(&networks, windows, prefs, keeps_above, framed)
+            let t = ducktape_host::locale::Tongue::read(reads);
+            super::overlay_drawn::offered_on(&networks, windows, prefs, keeps_above, framed, t)
         },
         cx,
     );

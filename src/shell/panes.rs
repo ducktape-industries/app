@@ -8,21 +8,25 @@ use super::*;
 use ducktape_host::history::Arrival;
 use gpui_kit::{Context, Window};
 
-pub(in crate::shell) fn label(rail: &[crate::runtime::RailRow], program: &str) -> String {
+pub(in crate::shell) fn label(
+    rail: &[crate::runtime::RailRow],
+    program: &str,
+    t: ducktape_host::locale::Tongue,
+) -> String {
     if program == layout::EMPTY {
-        return "Empty".to_owned();
+        return t.says("Empty", "빈 창").to_owned();
     }
     if program == layout::HELP {
-        return "Help".to_owned();
+        return t.says("Help", "도움말").to_owned();
     }
     if program == layout::MEMORY {
-        return "Memory".to_owned();
+        return t.says("Memory", "메모리").to_owned();
     }
     if program == layout::ARTIFACT {
-        return "Artifact".to_owned();
+        return t.says("Artifact", "아티팩트").to_owned();
     }
     if program == layout::SETTINGS {
-        return "Settings".to_owned();
+        return t.says("Settings", "설정").to_owned();
     }
     rail.iter()
         .find(|row| row.program == program)

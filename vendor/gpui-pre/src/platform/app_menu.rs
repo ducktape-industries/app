@@ -10,6 +10,9 @@ pub struct Menu {
 
     /// Whether this menu is disabled
     pub disabled: bool,
+
+    /// Whether the OS lists the application's windows in this menu
+    pub windows: bool,
 }
 
 impl Menu {
@@ -19,6 +22,7 @@ impl Menu {
             name: name.into(),
             items: vec![],
             disabled: false,
+            windows: false,
         }
     }
 
@@ -34,12 +38,19 @@ impl Menu {
         self
     }
 
+    /// Make this the menu the OS lists the application's windows in, whatever its name
+    pub fn windows(mut self) -> Self {
+        self.windows = true;
+        self
+    }
+
     /// Create an OwnedMenu from this Menu
     pub fn owned(self) -> OwnedMenu {
         OwnedMenu {
             name: self.name.to_string().into(),
             items: self.items.into_iter().map(|item| item.owned()).collect(),
             disabled: self.disabled,
+            windows: self.windows,
         }
     }
 }
@@ -244,6 +255,9 @@ pub struct OwnedMenu {
 
     /// Whether this menu is disabled
     pub disabled: bool,
+
+    /// Whether the OS lists the application's windows in this menu
+    pub windows: bool,
 }
 
 /// The different kinds of items that can be in a menu
@@ -412,6 +426,7 @@ mod tests {
             name: "Submenu".into(),
             items: vec![],
             disabled: true,
+            windows: false,
         });
         assert_eq!(
             match &submenu {

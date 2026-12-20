@@ -4,21 +4,25 @@
 use super::networks::eyebrow;
 use super::setting;
 use crate::shell::ink::{self, Ink, sans};
+use ducktape_host::locale::Tongue;
 use ducktape_host::session::{LocalNodes, LocalNodesShown, NodeRun, StopWhy};
 use gpui_kit::*;
 use std::path::{Path, PathBuf};
 
 const LOGIN: &str = "Open Ducktape at login";
 const LOGIN_HINT: &str = "Opens Ducktape without a window when you log in, so a node that stopped while it was closed runs again.";
+const LOGIN_KO: &str = "로그인할 때 Ducktape 열기";
+const LOGIN_HINT_KO: &str =
+    "로그인하면 창 없이 Ducktape를 열어, 앱이 닫혀 있는 동안 멈춘 노드가 다시 돌아가게 합니다.";
 
 type Act = fn(&mut LocalNodes, PathBuf, &mut Context<LocalNodes>);
 
-pub(super) fn login(shown: &LocalNodesShown, ink: &Ink) -> Option<Div> {
+pub(super) fn login(shown: &LocalNodesShown, ink: &Ink, t: Tongue) -> Option<Div> {
     ducktape_host::contract::os().login_item()?;
     let on = matches!(shown.login, Some(Ok(true)));
     let switch = ink::switch(
         "settings/login",
-        LOGIN,
+        t.says(LOGIN, LOGIN_KO),
         on,
         sent(move |nodes, cx| nodes.set_login(!on, cx)),
         ink,
@@ -27,19 +31,27 @@ pub(super) fn login(shown: &LocalNodesShown, ink: &Ink) -> Option<Div> {
         Some(Err(why)) => Some(
             ink::note(
                 "settings/login/refused",
-                format!("Not done: {why}"),
+                t.says(
+                    format!("Not done: {why}"),
+                    format!("하지 못했습니다: {why}"),
+                ),
                 ink.danger,
             )
             .py(px(8.)),
         ),
         _ => None,
     };
-    let row = setting(LOGIN, LOGIN_HINT, switch, ink);
+    let row = setting(
+        t.says(LOGIN, LOGIN_KO),
+        t.says(LOGIN_HINT, LOGIN_HINT_KO),
+        switch,
+        ink,
+    );
     Some(div().flex().flex_col().child(row).children(unread))
 }
 
-pub(super) fn section(workspace: &Path, run: &NodeRun, ink: &Ink) -> Div {
-    let (title, detail, color) = state(run, ink);
+pub(super) fn section(workspace: &Path, run: &NodeRun, ink: &Ink, t: Tongue) -> Div {
+    let (title, detail, color) = state(run, ink, t);
     let said = div()
         .flex()
         .flex_col()
@@ -56,15 +68,21 @@ pub(super) fn section(workspace: &Path, run: &NodeRun, ink: &Ink) -> Div {
         .border_b_1()
         .border_color(ink.line)
         .child(said)
-        .children(actions(workspace, run, ink));
-    let mut rows = vec![eyebrow("This computer's node", ink), line];
+        .children(actions(workspace, run, ink, t));
+    let mut rows = vec![
+        eyebrow(t.says("This computer's node", "이 컴퓨터의 노드"), ink),
+        line,
+    ];
     match run {
         NodeRun::Running {
             refused: Some(why), ..
         } => rows.push(
             ink::note(
                 "settings/node/refused",
-                format!("Not stopped: {why}"),
+                t.says(
+                    format!("Not stopped: {why}"),
+                    format!("멈추지 못했습니다: {why}"),
+                ),
                 ink.danger,
             )
             .py(px(8.)),
@@ -73,45 +91,64 @@ pub(super) fn section(workspace: &Path, run: &NodeRun, ink: &Ink) -> Div {
             sans(400, 13.)
                 .text_color(ink.muted)
                 .py(px(8.))
-                .child(format!("Its log: {}", log.display())),
+                .child(t.says(
+                    format!("Its log: {}", log.display()),
+                    format!("로그: {}", log.display()),
+                )),
         ),
         _ => {}
     }
     div().flex().flex_col().children(rows)
 }
 
-fn state(run: &NodeRun, ink: &Ink) -> (String, Option<String>, Hsla) {
+fn state(run: &NodeRun, ink: &Ink, t: Tongue) -> (String, Option<String>, Hsla) {
     let plain = |said: &str, color: Hsla| (said.to_owned(), None, color);
     match run {
-        NodeRun::Starting => plain("Starting…", ink.muted),
+        NodeRun::Starting => plain(t.says("Starting…", "시작하는 중…"), ink.muted),
         NodeRun::Running { address, .. } => {
             let at = address.trim_start_matches("http://");
             (
-                "Running".to_owned(),
-                Some(format!("Answers at {at}")),
+                t.says("Running", "실행 중").to_owned(),
+                Some(t.says(format!("Answers at {at}"), format!("{at}에서 응답"))),
                 ink.ink,
             )
         }
         NodeRun::Stopping {
             why: StopWhy::Restart,
             ..
-        } => plain("Restarting…", ink.muted),
+        } => plain(t.says("Restarting…", "다시 시작하는 중…"), ink.muted),
         NodeRun::Stopping {
             why: StopWhy::Update,
             ..
         }
-        | NodeRun::Updating => plain("Updating to the new release…", ink.muted),
-        NodeRun::Stopping { .. } => plain("Stopping…", ink.muted),
+        | NodeRun::Updating => plain(
+            t.says(
+                "Updating to the new release…",
+                "새 릴리스로 업데이트하는 중…",
+            ),
+            ink.muted,
+        ),
+        NodeRun::Stopping { .. } => plain(t.says("Stopping…", "멈추는 중…"), ink.muted),
         NodeRun::Stopped => (
-            "Stopped by you".to_owned(),
-            Some("It stays stopped until you start it.".to_owned()),
+            t.says("Stopped by you", "내가 멈춤").to_owned(),
+            Some(
+                t.says(
+                    "It stays stopped until you start it.",
+                    "다시 시작할 때까지 멈춰 있습니다.",
+                )
+                .to_owned(),
+            ),
             ink.ink,
         ),
-        NodeRun::Failed { said, .. } => ("Failed".to_owned(), Some(said.clone()), ink.danger),
+        NodeRun::Failed { said, .. } => (
+            t.says("Failed", "실패").to_owned(),
+            Some(said.clone()),
+            ink.danger,
+        ),
     }
 }
 
-fn actions(workspace: &Path, run: &NodeRun, ink: &Ink) -> Vec<AnyElement> {
+fn actions(workspace: &Path, run: &NodeRun, ink: &Ink, t: Tongue) -> Vec<AnyElement> {
     let offered: Vec<(&'static str, Act)> = match run {
         NodeRun::Running { .. } => vec![
             ("Stop", LocalNodes::stop as Act),
@@ -124,7 +161,12 @@ fn actions(workspace: &Path, run: &NodeRun, ink: &Ink) -> Vec<AnyElement> {
         let workspace = workspace.to_path_buf();
         let id = SharedString::from(format!("settings/node/{label}/{}", workspace.display()));
         let press = sent(move |nodes, cx| act(nodes, workspace.clone(), cx));
-        ink::button(id, label, ink::Kind::Small, press, false, ink)
+        let shown = match label {
+            "Stop" => t.says("Stop", "멈춤"),
+            "Restart" => t.says("Restart", "다시 시작"),
+            _ => t.says("Start", "시작"),
+        };
+        ink::button(id, shown, ink::Kind::Small, press, false, ink)
     };
     offered.into_iter().map(button).collect()
 }

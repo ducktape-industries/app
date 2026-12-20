@@ -33,9 +33,11 @@ fn matching(rows: Vec<RailRow>, query: &str) -> Vec<RailRow> {
         .collect()
 }
 
-fn empty_panes_message(rail: &[RailRow]) -> Option<&'static str> {
-    (rail.iter().all(|row| row.ships == Ships::Nothing))
-        .then_some("This network runs no program with a view.")
+fn empty_panes_message(rail: &[RailRow], t: ducktape_host::locale::Tongue) -> Option<&'static str> {
+    (rail.iter().all(|row| row.ships == Ships::Nothing)).then_some(t.says(
+        "This network runs no program with a view.",
+        "이 네트워크에는 화면이 있는 프로그램이 없습니다.",
+    ))
 }
 
 enum Place {
@@ -113,7 +115,10 @@ impl EmptyPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let field = cx.new(|cx| InputState::new(window, cx).placeholder("Open a program"));
+        let t = ducktape_host::locale::Tongue::of(cx);
+        let field = cx.new(|cx| {
+            InputState::new(window, cx).placeholder(t.says("Open a program", "프로그램 열기"))
+        });
         let changed = cx.subscribe_in(&field, window, |this, _, event, _, cx| {
             if let InputEvent::Change = event {
                 if let Some(command) = this.command() {
@@ -234,7 +239,12 @@ impl EmptyPane {
         self.on_desk(cx, |desk, cx| desk.open_here(index, program, window, cx));
     }
 
-    fn desk_body(spin: &Entity<Spin>, rail: &[RailRow], ink: &Ink) -> AnyElement {
+    fn desk_body(
+        spin: &Entity<Spin>,
+        rail: &[RailRow],
+        ink: &Ink,
+        t: ducktape_host::locale::Tongue,
+    ) -> AnyElement {
         div()
             .size_full()
             .flex()
@@ -243,7 +253,7 @@ impl EmptyPane {
             .justify_center()
             .gap(px(20.))
             .child(spin::drawing(spin))
-            .child(match empty_panes_message(rail) {
+            .child(match empty_panes_message(rail, t) {
                 Some(message) => ink::mono(400, 12.)
                     .text_color(ink.muted)
                     .child(ink::words("empty-desk/message", message))
@@ -254,16 +264,24 @@ impl EmptyPane {
                     .child(desk_button(
                         "empty-desk/new",
                         "N",
-                        "New window",
+                        t.says("New window", "새 창"),
                         ink,
                         || Box::new(super::super::keys::NewWindow),
                     ))
-                    .child(desk_button("empty-desk/search", "K", "Search", ink, || {
-                        Box::new(super::super::keys::ToggleSpotlight)
-                    }))
-                    .child(desk_button("empty-desk/help", "/", "Help", ink, || {
-                        Box::new(super::super::keys::OpenHelp)
-                    }))
+                    .child(desk_button(
+                        "empty-desk/search",
+                        "K",
+                        t.says("Search", "검색"),
+                        ink,
+                        || Box::new(super::super::keys::ToggleSpotlight),
+                    ))
+                    .child(desk_button(
+                        "empty-desk/help",
+                        "/",
+                        t.says("Help", "도움말"),
+                        ink,
+                        || Box::new(super::super::keys::OpenHelp),
+                    ))
                     .into_any_element(),
             })
             .into_any_element()
@@ -277,6 +295,7 @@ impl EmptyPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let t = ducktape_host::locale::Tongue::of(cx);
         use ink::*;
         let (rail, badges) = {
             let programs = self.programs.read(cx).get();
@@ -316,7 +335,7 @@ impl EmptyPane {
                     true => command_field(&field, cx),
                     false => sans(400, 17.)
                         .text_color(ink.muted)
-                        .child("Open a program")
+                        .child(t.says("Open a program", "프로그램 열기"))
                         .into_any_element(),
                 }),
             );
@@ -365,15 +384,22 @@ impl EmptyPane {
         });
         let found = !programs.is_empty();
         let hints = [
-            "↑↓ pick".to_owned(),
-            "↵ open".to_owned(),
-            format!("{} search everything", chord_label("K")),
+            ducktape_host::locale::Tongue::of(cx)
+                .says("↑↓ pick", "↑↓ 고르기")
+                .to_owned(),
+            ducktape_host::locale::Tongue::of(cx)
+                .says("↵ open", "↵ 열기")
+                .to_owned(),
+            ducktape_host::locale::Tongue::of(cx).says(
+                format!("{} search everything", chord_label("K")),
+                format!("{} 전체 검색", chord_label("K")),
+            ),
         ]
         .into_iter()
         .map(|hint| div().whitespace_nowrap().child(hint));
         let rows = div()
             .id("empty-window/rows")
-            .control(Role::ListBox, "Programs")
+            .control(Role::ListBox, t.says("Programs", "프로그램"))
             .flex_1()
             .min_h_0()
             .overflow_y_scroll()
@@ -387,7 +413,10 @@ impl EmptyPane {
                         .px(px(16.))
                         .py(px(12.))
                         .text_color(ink.muted)
-                        .child("Nothing here by that name."),
+                        .child(t.says(
+                            "Nothing here by that name.",
+                            "그런 이름의 프로그램이 없습니다.",
+                        )),
                 )
             });
         let search = match focused {
@@ -398,7 +427,7 @@ impl EmptyPane {
                         field.update(cx, |field, cx| field.replace_all(value, window, cx))
                     }
                 })
-                .aria_label("Open a program")
+                .aria_label(t.says("Open a program", "프로그램 열기"))
                 .aria_value(query)
                 .aria_expanded(found)
             }
@@ -406,7 +435,7 @@ impl EmptyPane {
         };
         div()
             .id("empty-window")
-            .control(Role::Group, "Open in this window")
+            .control(Role::Group, t.says("Open in this window", "이 창에서 열기"))
             .size_full()
             .flex()
             .justify_center()
@@ -473,7 +502,12 @@ impl Render for EmptyPane {
         let programs = self.programs.read(cx).get().clone();
         let ink = Ink::of(ducktape_host::theme::chosen(cx), programs.dark);
         if let Place::Desk { spin, .. } = &self.place {
-            return Self::desk_body(spin, &programs.rows, &ink);
+            return Self::desk_body(
+                spin,
+                &programs.rows,
+                &ink,
+                ducktape_host::locale::Tongue::of(cx),
+            );
         }
         let at = (self.pane.as_ref())
             .map(|pane| pane.read(cx).get())
@@ -588,16 +622,22 @@ mod tests {
     #[test]
     fn names_the_network_only_when_the_rail_itself_is_empty() {
         assert_eq!(
-            empty_panes_message(&[]),
+            empty_panes_message(&[], ducktape_host::locale::Tongue::English),
             Some("This network runs no program with a view.")
         );
         assert_eq!(
-            empty_panes_message(&[row("chat", "Chat", true)]),
+            empty_panes_message(
+                &[row("chat", "Chat", true)],
+                ducktape_host::locale::Tongue::English
+            ),
             Some("This network runs no program with a view."),
             "a rail of empty-slot rows still has nothing to open"
         );
         assert_eq!(
-            empty_panes_message(&[row("chat", "Chat", true), row("chat", "Chat", false)]),
+            empty_panes_message(
+                &[row("chat", "Chat", true), row("chat", "Chat", false)],
+                ducktape_host::locale::Tongue::English,
+            ),
             None
         );
     }

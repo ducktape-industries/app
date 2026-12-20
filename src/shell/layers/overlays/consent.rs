@@ -27,6 +27,7 @@ impl OverlayLayer {
     /// a press that began on another card is not one on it. In a short
     /// window the description scrolls and Approve stays on screen.
     pub(super) fn consent(&self, ask: u64, window: &Window, cx: &App) -> AnyElement {
+        let t = ducktape_host::locale::Tongue::of(cx);
         let ink = Ink::of(ducktape_host::theme::chosen(cx), self.dark(cx));
         let Some((_, words)) = consent::front().filter(|(front, _)| *front == ask) else {
             return div().into_any_element();
@@ -46,7 +47,7 @@ impl OverlayLayer {
         }
         let approve = button_on(
             "consent-approve",
-            "Approve",
+            t.says("Approve", "승인"),
             Kind::Primary,
             move |click, cx| {
                 if consent::counts(click) {
@@ -58,7 +59,7 @@ impl OverlayLayer {
         );
         let cancel = link_running(
             "consent-cancel",
-            "Cancel",
+            t.says("Cancel", "취소"),
             move |cx| answer(false, cx),
             false,
             &ink,

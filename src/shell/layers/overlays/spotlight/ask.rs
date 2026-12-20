@@ -65,6 +65,7 @@ pub(super) fn mode_switch(
     mode: SpotlightMode,
     spotlight: &Entity<Spotlight>,
     input: &Entity<InputState>,
+    t: ducktape_host::locale::Tongue,
 ) -> Div {
     let side = |id: &'static str, name: &'static str, to: SpotlightMode| {
         let on = mode == to;
@@ -97,10 +98,14 @@ pub(super) fn mode_switch(
         .border_color(ink.line)
         .child(side(
             "spotlight/search-mode",
-            "Search",
+            t.says("Search", "검색"),
             SpotlightMode::Search,
         ))
-        .child(side("spotlight/ask-mode", "Ask", SpotlightMode::Ask))
+        .child(side(
+            "spotlight/ask-mode",
+            t.says("Ask", "묻기"),
+            SpotlightMode::Ask,
+        ))
 }
 
 impl OverlayLayer {
@@ -110,6 +115,7 @@ impl OverlayLayer {
         ask: &AskDrawn,
         state: &SpotlightState,
         ink: &Ink,
+        t: ducktape_host::locale::Tongue,
     ) -> (AnyElement, Div) {
         let rows = ask.menu();
         let mut body = div().flex().flex_col().min_h_0().child(
@@ -117,12 +123,12 @@ impl OverlayLayer {
                 .flex()
                 .px(px(design::spacing::BLOCK as f32))
                 .py(px(design::spacing::SM as f32))
-                .child(chip(ink, ask, state.menu, &self.spotlight, &self.field)),
+                .child(chip(ink, ask, state.menu, &self.spotlight, &self.field, t)),
         );
-        body = body.children(standing(ink, &state.asking));
+        body = body.children(standing(ink, &state.asking, t));
         let (network, verbs) = match state.menu {
             Some(at) => {
-                body = body.child(menu(ink, ask, &rows, at, &self.spotlight));
+                body = body.child(menu(ink, ask, &rows, at, &self.spotlight, t));
                 let network = rows.get(at).map(|row| {
                     let on = ask
                         .networks
@@ -133,16 +139,25 @@ impl OverlayLayer {
                         on.is_some_and(|network| network.connected),
                     )
                 });
-                (network, vec![("Choose", vec!["↵"]), ("Close", vec!["esc"])])
+                (
+                    network,
+                    vec![
+                        (t.says("Choose", "고르기"), vec!["↵"]),
+                        (t.says("Close", "닫기"), vec!["esc"]),
+                    ],
+                )
             }
             None => {
                 let network = ask.network();
                 let network = network.map(|network| (network.label.clone(), network.connected));
                 let sends = match ask.agent() {
-                    Some(_) => "Ask",
-                    None => "Choose agent",
+                    Some(_) => t.says("Ask", "묻기"),
+                    None => t.says("Choose agent", "에이전트 선택"),
                 };
-                (network, vec![(sends, vec!["↵"]), ("Search", vec!["tab"])])
+                (
+                    network,
+                    vec![(sends, vec!["↵"]), (t.says("Search", "검색"), vec!["tab"])],
+                )
             }
         };
         (body.into_any_element(), footer(ink, network, verbs))
@@ -190,14 +205,18 @@ fn chip(
     menu: Option<usize>,
     spotlight: &Entity<Spotlight>,
     input: &Entity<InputState>,
+    t: ducktape_host::locale::Tongue,
 ) -> Stateful<Div> {
-    let words = ask.chip();
+    let words = ask.chip(t);
     let start = ask.menu_start();
     let open = menu.is_some();
     let (spotlight, input) = (spotlight.clone(), input.clone());
     sans(500, design::type_scale::SECONDARY as f32)
         .id("spotlight/agent")
-        .control(Role::Button, SharedString::from(format!("Agent: {words}")))
+        .control(
+            Role::Button,
+            SharedString::from(t.says(format!("Agent: {words}"), format!("에이전트: {words}"))),
+        )
         .aria_expanded(open)
         .flex()
         .items_center()
@@ -223,15 +242,23 @@ fn chip(
         })
 }
 
-fn standing(ink: &Ink, asking: &Asking) -> Option<Div> {
+fn standing(ink: &Ink, asking: &Asking, t: ducktape_host::locale::Tongue) -> Option<Div> {
     let (said, tone) = match asking {
         Asking::Typing => return None,
-        Asking::Sending { .. } => ("Sending\u{2026}".to_owned(), ink.muted),
-        Asking::Refused(said) => (format!("Not sent: {said}"), ink.danger),
+        Asking::Sending { .. } => (t.says("Sending\u{2026}", "보내는 중\u{2026}").to_owned(), ink.muted),
+        Asking::Refused(said) => (
+            t.says(format!("Not sent: {said}"), format!("보내지 못했습니다: {said}")),
+            ink.danger,
+        ),
         Asking::Unknown { said, .. } => (
-            format!(
-                "No answer came back ({said}). \u{21b5} sends it again as the same message, \
-                 so it is never posted twice."
+            t.says(
+                format!(
+                    "No answer came back ({said}). \u{21b5} sends it again as the same message, \
+                     so it is never posted twice."
+                ),
+                format!(
+                    "응답이 돌아오지 않았습니다({said}). \u{21b5}를 누르면 같은 메시지로 다시 보내므로 두 번 올라가지 않습니다."
+                ),
             ),
             ink.danger,
         ),
@@ -245,14 +272,29 @@ fn standing(ink: &Ink, asking: &Asking) -> Option<Div> {
     )
 }
 
-fn no_agents(ask: &AskDrawn) -> String {
+fn no_agents(ask: &AskDrawn, t: ducktape_host::locale::Tongue) -> String {
     let Some(network) = ask.network() else {
-        return "No network is connected.".into();
+        return t
+            .says("No network is connected.", "연결된 네트워크가 없습니다.")
+            .into();
     };
     match &network.agents {
-        None => "Reading the agents that answer you\u{2026}".into(),
-        Some(Err(why)) => format!("The agents that answer you could not be read: {why}"),
-        Some(Ok(_)) => "No agent answers you yet.".into(),
+        None => t
+            .says(
+                "Reading the agents that answer you\u{2026}",
+                "나에게 답하는 에이전트를 읽는 중\u{2026}",
+            )
+            .into(),
+        Some(Err(why)) => t.says(
+            format!("The agents that answer you could not be read: {why}"),
+            format!("나에게 답하는 에이전트를 읽지 못했습니다: {why}"),
+        ),
+        Some(Ok(_)) => t
+            .says(
+                "No agent answers you yet.",
+                "아직 나에게 답하는 에이전트가 없습니다.",
+            )
+            .into(),
     }
 }
 
@@ -262,10 +304,11 @@ fn menu(
     rows: &[AgentRow],
     at: usize,
     spotlight: &Entity<Spotlight>,
+    t: ducktape_host::locale::Tongue,
 ) -> Stateful<Div> {
     let mut list = div()
         .id("spotlight/agents")
-        .control(Role::ListBox, "Agents")
+        .control(Role::ListBox, t.says("Agents", "에이전트"))
         .border_t_1()
         .border_color(ink.line)
         .py(px(6.))
@@ -278,7 +321,7 @@ fn menu(
                 .px(px(design::spacing::BLOCK as f32))
                 .py(px(design::spacing::LG as f32))
                 .text_color(ink.muted)
-                .child(no_agents(ask)),
+                .child(no_agents(ask, t)),
         );
     }
     let mut network: Option<&str> = None;
@@ -349,13 +392,15 @@ fn menu(
                         .min_w_0()
                         .truncate()
                         .text_color(ink.muted)
-                        .when(row.chosen, |caption| caption.child("Ask sends here")),
+                        .when(row.chosen, |caption| {
+                            caption.child(t.says("Ask sends here", "여기로 보냄"))
+                        }),
                 )
                 .child(
                     sans(400, design::type_scale::CAPTION as f32)
                         .flex_none()
                         .text_color(ink.muted)
-                        .child("Agent"),
+                        .child(t.says("Agent", "에이전트")),
                 ),
         );
     }

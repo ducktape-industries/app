@@ -128,6 +128,7 @@ pub(super) fn choices(
     logins: &[LoginRow],
     expanded: bool,
     selected: Option<&TeamModel>,
+    t: ducktape_host::locale::Tongue,
 ) -> (Menu, Option<bool>) {
     let mut catalogue = Catalogue::new();
     for row in logins {
@@ -139,7 +140,12 @@ pub(super) fn choices(
                         login: login.clone(),
                         id: model.id.clone(),
                     },
-                    label: format!("{label} · via {} ({})", login.name, login.provider).into(),
+                    label: t
+                        .says(
+                            format!("{label} · via {} ({})", login.name, login.provider),
+                            format!("{label} · {} 경유 ({})", login.name, login.provider),
+                        )
+                        .into(),
                 }
             });
         }
@@ -148,13 +154,13 @@ pub(super) fn choices(
     let mut menu = Menu::new(vec![]);
     let toggle = (!latest.is_empty() && !others.is_empty()).then_some(expanded);
     if !latest.is_empty() {
-        menu.push(SelectGroup::new("Latest").items(latest));
+        menu.push(SelectGroup::new(t.says("Latest", "최신")).items(latest));
     }
     if toggle == Some(false) {
         others.retain(|item| Some(&item.id) == selected);
     }
     if !others.is_empty() {
-        menu.push(SelectGroup::new("Others").items(others));
+        menu.push(SelectGroup::new(t.says("Others", "그 밖의 모델")).items(others));
     }
     (menu, toggle)
 }

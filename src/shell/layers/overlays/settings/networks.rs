@@ -8,6 +8,7 @@ use crate::shell::entities::{DialogStates, Overlays, Phase, Session, Windows};
 use crate::shell::ink::{self, Ink, sans, words};
 use crate::shell::layers::teardown;
 use ducktape_host::backend::RecentEndpoint;
+use ducktape_host::locale::Tongue;
 use ducktape_host::session::{KnownNetwork, NetworkAction, Surface, networks_of};
 use gpui_kit::*;
 use std::rc::Rc;
@@ -15,6 +16,9 @@ use std::rc::Rc;
 const INTRO: &str =
     "The networks this computer has joined. Choose one to see its nodes and settings.";
 const VERIFY_HINT: &str = "On: Ducktape downloads every program in full and checks it itself. Off: it trusts the node and loads only what it shows you.";
+const INTRO_KO: &str =
+    "이 컴퓨터가 참여한 네트워크입니다. 하나를 고르면 그 네트워크의 노드와 설정을 봅니다.";
+const VERIFY_HINT_KO: &str = "켜면 Ducktape가 모든 프로그램을 통째로 내려받아 직접 확인합니다. 끄면 노드를 믿고 노드가 보여 주는 것만 불러옵니다.";
 
 #[derive(Clone)]
 struct Acts {
@@ -34,8 +38,9 @@ impl OverlayLayer {
         let Some(states) = self.states(cx) else {
             return Vec::new();
         };
+        let t = Tongue::of(cx);
         if states.teardown.phase != Phase::Closed {
-            let sheet = teardown::sheet(&states.teardown, &self.teardown, ink);
+            let sheet = teardown::sheet(&states.teardown, &self.teardown, ink, t);
             return vec![div().child(sheet)];
         }
         let acts = Acts {
@@ -47,7 +52,7 @@ impl OverlayLayer {
             .and_then(|place| networks.iter().find(|network| network.place().is(place)));
         match open {
             Some(network) => self.network_page(network, &states, &acts, ink, cx),
-            None => self.network_list(&networks, &states, &acts, ink),
+            None => self.network_list(&networks, &states, &acts, ink, t),
         }
     }
 
@@ -57,33 +62,34 @@ impl OverlayLayer {
         states: &DialogStates,
         acts: &Acts,
         ink: &Ink,
+        t: Tongue,
     ) -> Vec<Div> {
         let rows = networks.iter().map(|network| {
             let key = (network.name.clone(), network.founded);
             let runs_here = states.nodes.of_network.contains_key(&key);
-            listed(network, runs_here, &self.overlays, acts, ink)
+            listed(network, runs_here, &self.overlays, acts, ink, t)
         });
         let add = div().pt(px(16.)).child(ink::button(
             "settings/add-network",
-            "Add a network…",
+            t.says("Add a network…", "네트워크 추가…"),
             ink::Kind::Secondary,
             acts.of(NetworkAction::Add),
             false,
             ink,
         ));
-        let every = node::login(&states.nodes, ink).map(|login| {
+        let every = node::login(&states.nodes, ink, t).map(|login| {
             div()
                 .flex()
                 .flex_col()
                 .pt(px(8.))
-                .child(eyebrow("Every network", ink))
+                .child(eyebrow(t.says("Every network", "모든 네트워크"), ink))
                 .child(login)
         });
-        let intro = ink::note("networks-intro", INTRO, ink.muted)
+        let intro = ink::note("networks-intro", t.says(INTRO, INTRO_KO), ink.muted)
             .pb(px(16.))
             .border_b_1()
             .border_color(ink.line);
-        [heading("Networks", ink), intro]
+        [heading(t.says("Networks", "네트워크"), ink), intro]
             .into_iter()
             .chain(rows)
             .chain(std::iter::once(add))
@@ -99,6 +105,7 @@ impl OverlayLayer {
         ink: &Ink,
         cx: &App,
     ) -> Vec<Div> {
+        let t = Tongue::of(cx);
         let separable = cfg!(not(target_arch = "wasm32"));
         let offers = network.offers(Surface::Manager, separable);
         let back = {
@@ -106,12 +113,15 @@ impl OverlayLayer {
             crate::a11y::keyboard(
                 sans(500, 13.)
                     .id("settings/networks/back")
-                    .control(Role::Button, SharedString::from("Back to Networks"))
+                    .control(
+                        Role::Button,
+                        SharedString::from(t.says("Back to Networks", "네트워크 목록으로")),
+                    )
                     .cursor_pointer()
                     .text_color(ink.muted)
                     .hover(move |style| style.text_color(hover))
                     .on_click(move |_, _, cx| Overlays::show_network(&overlays, None, cx))
-                    .child("‹ Networks"),
+                    .child(t.says("‹ Networks", "‹ 네트워크")),
                 ink.ink,
             )
         };
@@ -119,13 +129,19 @@ impl OverlayLayer {
             let (id, label, name) = match action {
                 NetworkAction::Switch(url) => (
                     format!("settings/switch/{url}"),
-                    "Switch",
-                    format!("Switch to {}", network.name),
+                    t.says("Switch", "전환"),
+                    t.says(
+                        format!("Switch to {}", network.name),
+                        format!("{}(으)로 전환", network.name),
+                    ),
                 ),
                 NetworkAction::Apart(url) => (
                     format!("settings/apart/{url}"),
-                    "Open separately",
-                    format!("Open {} separately", network.name),
+                    t.says("Open separately", "따로 열기"),
+                    t.says(
+                        format!("Open {} separately", network.name),
+                        format!("{} 따로 열기", network.name),
+                    ),
                 ),
                 _ => return None,
             };
@@ -145,7 +161,7 @@ impl OverlayLayer {
             .pt(px(12.))
             .pb(px(8.))
             .child(mark(network, ink))
-            .child(titled(network.label(), network.current(), 20., 600, ink).flex_1())
+            .child(titled(network.label(), network.current(), 20., 600, ink, t).flex_1())
             .children(buttons);
         let logo = network
             .current()
@@ -158,7 +174,10 @@ impl OverlayLayer {
                 div().child(crate::a11y::keyboard(
                     div()
                         .id("settings/network/logo")
-                        .control(Role::Button, SharedString::from("Open network logo"))
+                        .control(
+                            Role::Button,
+                            SharedString::from(t.says("Open network logo", "네트워크 로고 열기")),
+                        )
                         .cursor_pointer()
                         .flex()
                         .items_center()
@@ -169,7 +188,7 @@ impl OverlayLayer {
                         .child(
                             sans(500, design::type_scale::BODY as f32)
                                 .flex_1()
-                                .child("Logo"),
+                                .child(t.says("Logo", "로고")),
                         )
                         .child(sans(400, 18.).text_color(ink.muted).child("›"))
                         .on_click(move |_, _, cx| {
@@ -181,27 +200,28 @@ impl OverlayLayer {
         let nodes = network
             .nodes
             .iter()
-            .map(|node| node_row(network, node, acts, ink));
-        let nodes = section("Nodes", nodes, ink);
+            .map(|node| node_row(network, node, acts, ink, t));
+        let nodes = section(t.says("Nodes", "노드"), nodes, ink);
         let here = (states.nodes.of_network)
             .get(&(network.name.clone(), network.founded))
-            .map(|(workspace, run)| node::section(workspace, run, ink));
+            .map(|(workspace, run)| node::section(workspace, run, ink, t));
         let verify = offers.iter().find_map(|action| match action {
             NetworkAction::Verify(to) => Some(*to),
             _ => None,
         });
         let checking = verify.map(|to| {
             let flip = Rc::new(acts.of(NetworkAction::Verify(to)));
-            let switch = self.switch("settings/verification", "Verify everything", !to, flip, ink);
-            let row = setting("Verify everything", VERIFY_HINT, switch, ink);
-            section("Checking", [row], ink)
+            let verify = t.says("Verify everything", "모두 직접 확인");
+            let switch = self.switch("settings/verification", verify, !to, flip, ink);
+            let row = setting(verify, t.says(VERIFY_HINT, VERIFY_HINT_KO), switch, ink);
+            section(t.says("Checking", "확인"), [row], ink)
         });
         let halo = (network.current() && ducktape_host::session::Halo::here()).then(|| {
             let on = states.prefs.halo_on(&states.session.chain);
             let name = &states.session.network;
-            halo::section(&self.net.halo, &states.halo, on, name, ink)
+            halo::section(&self.net.halo, &states.halo, on, name, ink, t)
         });
-        let leave = self.leave(network, states, ink);
+        let leave = self.leave(network, states, ink, t);
         [div().child(back), head]
             .into_iter()
             .chain(logo)
@@ -213,13 +233,19 @@ impl OverlayLayer {
             .collect()
     }
 
-    fn leave(&self, network: &KnownNetwork, states: &DialogStates, ink: &Ink) -> Option<Div> {
+    fn leave(
+        &self,
+        network: &KnownNetwork,
+        states: &DialogStates,
+        ink: &Ink,
+        t: Tongue,
+    ) -> Option<Div> {
         let chain = ducktape_teardown::Chain {
             name: network.name.clone(),
             founded: network.founded,
         };
         let ending = states.teardown.offered_for(&chain)?;
-        let offer = teardown::offered(ending, &network.name);
+        let offer = teardown::offered(ending, &network.name, t);
         let teardown = self.teardown.clone();
         let button = ink::button_named(
             SharedString::from(format!("settings/end/{}", network.node_in_use().url)),
@@ -233,7 +259,7 @@ impl OverlayLayer {
             ink,
         );
         let row = setting(offer.title, offer.hint, button, ink);
-        Some(section("Leave", [row], ink))
+        Some(section(t.says("Leave", "떠나기"), [row], ink))
     }
 }
 
@@ -264,11 +290,15 @@ fn listed(
     overlays: &Entity<Overlays>,
     acts: &Acts,
     ink: &Ink,
+    t: Tongue,
 ) -> Div {
     let label = network.label();
     let host = network.node_in_use().host().to_owned();
     let through = match runs_here {
-        true => format!("Node on this computer · {host}"),
+        true => t.says(
+            format!("Node on this computer · {host}"),
+            format!("이 컴퓨터의 노드 · {host}"),
+        ),
         false => host,
     };
     let open: Rc<dyn Fn(&mut App)> = {
@@ -281,8 +311,11 @@ fn listed(
         };
         Some(ink::button_named(
             SharedString::from(format!("settings/switch/{url}")),
-            "Switch",
-            format!("Switch to {}", network.name),
+            t.says("Switch", "전환"),
+            t.says(
+                format!("Switch to {}", network.name),
+                format!("{}(으)로 전환", network.name),
+            ),
             ink::Kind::Small,
             acts.of(NetworkAction::Switch(url)),
             ink,
@@ -294,7 +327,10 @@ fn listed(
         crate::a11y::keyboard(
             div()
                 .id(SharedString::from(format!("settings/network/{key}")))
-                .control(Role::Button, SharedString::from(format!("Open {label}")))
+                .control(
+                    Role::Button,
+                    SharedString::from(t.says(format!("Open {label}"), format!("{label} 열기"))),
+                )
                 .flex_1()
                 .min_w_0()
                 .flex()
@@ -304,7 +340,7 @@ fn listed(
                     cx.stop_propagation();
                     open(cx)
                 })
-                .child(titled(label.clone(), network.current(), 15., 500, ink))
+                .child(titled(label.clone(), network.current(), 15., 500, ink, t))
                 .child(
                     sans(400, 13.)
                         .text_color(ink.muted)
@@ -335,17 +371,25 @@ fn listed(
     )
 }
 
-fn node_row(network: &KnownNetwork, node: &RecentEndpoint, acts: &Acts, ink: &Ink) -> Div {
+fn node_row(
+    network: &KnownNetwork,
+    node: &RecentEndpoint,
+    acts: &Acts,
+    ink: &Ink,
+    t: Tongue,
+) -> Div {
     let in_use = network.in_hand.as_deref() == Some(node.url.as_str());
     let actions = network.node_offers(node).into_iter().map(|action| {
         let (id, name, label) = match &action {
-            NetworkAction::Switch(url) => {
-                (format!("settings/use/{url}"), format!("Use {url}"), "Use")
-            }
+            NetworkAction::Switch(url) => (
+                format!("settings/use/{url}"),
+                t.says(format!("Use {url}"), format!("{url} 사용")),
+                t.says("Use", "사용"),
+            ),
             _ => (
                 format!("settings/forget/{}", node.url),
-                format!("Forget {}", node.url),
-                "Forget",
+                t.says(format!("Forget {}", node.url), format!("{} 잊기", node.url)),
+                t.says("Forget", "잊기"),
             ),
         };
         ink::button_named(
@@ -361,7 +405,7 @@ fn node_row(network: &KnownNetwork, node: &RecentEndpoint, acts: &Acts, ink: &In
         sans(500, 12.)
             .text_color(ink.muted)
             .flex_shrink_0()
-            .child("In use")
+            .child(t.says("In use", "사용 중"))
     });
     div()
         .flex()
@@ -389,12 +433,12 @@ fn node_row(network: &KnownNetwork, node: &RecentEndpoint, acts: &Acts, ink: &In
         .children(actions)
 }
 
-fn titled(label: String, current: bool, size: f32, weight: u16, ink: &Ink) -> Div {
+fn titled(label: String, current: bool, size: f32, weight: u16, ink: &Ink, t: Tongue) -> Div {
     let mark = current.then(|| {
         sans(500, 12.)
             .text_color(ink.muted)
             .flex_shrink_0()
-            .child("Current")
+            .child(t.says("Current", "현재"))
     });
     div()
         .min_w_0()

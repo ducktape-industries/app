@@ -14,6 +14,7 @@ impl Render for Page {
             None,
             |_| {},
             &Ink::of(design::Look::default(), false),
+            ducktape_host::locale::Tongue::English,
         )
     }
 }

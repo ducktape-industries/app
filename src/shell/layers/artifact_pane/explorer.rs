@@ -219,10 +219,10 @@ impl Explorer {
         self.find = text;
     }
 
-    pub(super) fn rows(&self, current: Option<&str>) -> Vec<Row> {
+    pub(super) fn rows(&self, current: Option<&str>, t: ducktape_host::locale::Tongue) -> Vec<Row> {
         let find = self.find.trim().to_lowercase();
         let found = |name: &str| find.is_empty() || name.to_lowercase().contains(&find);
-        let mut rows = vec![Row::Head("Opened".to_owned())];
+        let mut rows = vec![Row::Head(t.says("Opened", "열어 본 항목").to_owned())];
         rows.extend(self.opened.iter().rev().filter_map(|link| {
             let name = name_of(link);
             found(&name).then(|| Row::Opened {

@@ -90,13 +90,14 @@ impl Chrome {
                 let action = NetworkAction::Move(dragged.node.clone(), last);
                 windows.update(cx, |windows, cx| windows.act(action, &from, cx));
             });
+        let t = ducktape_host::locale::Tongue::of(cx);
         let tail: Vec<Stateful<Div>> = SWITCHER_TAIL
             .into_iter()
-            .map(|action| self.tail_tile(action, ink).mx(px(GAP)))
+            .map(|action| self.tail_tile(action, ink, t).mx(px(GAP)))
             .collect();
         div()
             .id("network-rail")
-            .control(Role::Toolbar, "Networks")
+            .control(Role::Toolbar, t.says("Networks", "네트워크"))
             .aria_orientation(accesskit::Orientation::Vertical)
             .capture_key_down(|event: &KeyDownEvent, window, cx| {
                 let down = match event.keystroke.key.as_str() {
@@ -152,8 +153,14 @@ impl Chrome {
             .then_some(tile.unread)
             .filter(|unread| *unread > 0);
         let name = match (current, unread) {
-            (true, _) => format!("{label}, current network"),
-            (false, Some(unread)) => format!("{label}, {unread} unread"),
+            (true, _) => ducktape_host::locale::Tongue::of(cx).says(
+                format!("{label}, current network"),
+                format!("{label}, 지금 네트워크"),
+            ),
+            (false, Some(unread)) => ducktape_host::locale::Tongue::of(cx).says(
+                format!("{label}, {unread} unread"),
+                format!("{label}, 읽지 않음 {unread}개"),
+            ),
             (false, None) => label.clone(),
         };
         let (fill, glyph) = match (current, tile.connecting) {
@@ -311,10 +318,23 @@ impl Chrome {
             .into_any_element()
     }
 
-    fn tail_tile(&self, action: NetworkAction, ink: &Ink) -> Stateful<Div> {
+    fn tail_tile(
+        &self,
+        action: NetworkAction,
+        ink: &Ink,
+        t: ducktape_host::locale::Tongue,
+    ) -> Stateful<Div> {
         let (id, name, glyph) = match &action {
-            NetworkAction::Add => ("network-rail/add", "Add a network…", "+"),
-            _ => ("network-rail/manage", "Manage networks…", "≡"),
+            NetworkAction::Add => (
+                "network-rail/add",
+                t.says("Add a network…", "네트워크 추가…"),
+                "+",
+            ),
+            _ => (
+                "network-rail/manage",
+                t.says("Manage networks…", "네트워크 관리…"),
+                "≡",
+            ),
         };
         let run = self.on_network(action);
         let surface = ink.surface;
@@ -349,6 +369,7 @@ impl Chrome {
         ink: &Ink,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let t = ducktape_host::locale::Tongue::of(cx);
         let separable = cfg!(not(target_arch = "wasm32"));
         let surface = ink.surface;
         let label = tile.network.label();
@@ -356,7 +377,9 @@ impl Chrome {
             .filter_map(|action| {
                 let (id, words) = match &action {
                     NetworkAction::Switch(_) => ("switch", format!("Switch to {label}")),
-                    NetworkAction::Apart(_) => ("apart", "Open separately".to_owned()),
+                    NetworkAction::Apart(_) => {
+                        ("apart", t.says("Open separately", "따로 열기").to_owned())
+                    }
                     _ => return None,
                 };
                 let run = self.on_network(action);
@@ -383,7 +406,7 @@ impl Chrome {
         self.hanging(
             "network-tile-menu",
             Role::Menu,
-            "Network",
+            t.says("Network", "네트워크"),
             Hang::Beside,
             MENU,
             div().py(px(3.)).children(rows),

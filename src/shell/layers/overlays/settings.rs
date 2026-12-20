@@ -7,6 +7,7 @@ use super::super::fields::TextField;
 use super::{DIALOG_EDGE, OverlayLayer, dialog_fit, scrim};
 use crate::a11y::Control as _;
 use crate::shell::entities::{Overlay, Overlays, Prefs, SettingsPage, Slice};
+use ducktape_host::locale::Tongue;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{App, Context, Window};
 use std::cell::Cell;
@@ -95,7 +96,8 @@ impl OverlayLayer {
     ) -> gpui_kit::AnyElement {
         use gpui_kit::*;
         let ink = Ink::of(ducktape_host::theme::chosen(cx), self.dark(cx));
-        let pages = pages();
+        let t = Tongue::of(cx);
+        let pages = pages(t);
         let at = pages
             .iter()
             .position(|(_, _, page)| *page == shown)
@@ -198,7 +200,7 @@ impl OverlayLayer {
                 crate::a11y::roving(
                     div()
                         .id("settings-nav")
-                        .control(Role::TabList, "Settings pages"),
+                        .control(Role::TabList, t.says("Settings pages", "설정 페이지")),
                     &stop,
                     accesskit::Orientation::Vertical,
                     [at, pages.len()],
@@ -265,11 +267,11 @@ impl OverlayLayer {
                     cx.notify();
                 }),
             )
-            .child(sans(500, 13.).child("Settings"))
+            .child(sans(500, 13.).child(t.says("Settings", "설정")))
             .child(crate::a11y::keyboard(
                 div()
                     .id("settings-close")
-                    .control(Role::Button, "Close settings")
+                    .control(Role::Button, t.says("Close settings", "설정 닫기"))
                     .size(px(28.))
                     .flex()
                     .items_center()
@@ -292,7 +294,7 @@ impl OverlayLayer {
         scrim(
             "settings-window",
             Role::Dialog,
-            "Settings",
+            t.says("Settings", "설정"),
             Overlay::Settings(shown),
             &self.overlays,
             &self.modal,
@@ -338,6 +340,7 @@ impl OverlayLayer {
         use ducktape_host::theme::hsla;
         use gpui_kit::SharedString;
         let dark = gpui_kit::component::Theme::global(cx).is_dark();
+        let t = Tongue::of(cx);
         let presets = [
             Preset::Original,
             Preset::Quiet,
@@ -347,7 +350,7 @@ impl OverlayLayer {
         ];
         let preset_choices = presets.map(|preset| {
             (
-                SharedString::from(preset.name()),
+                SharedString::from(preset_name(preset, t)),
                 look.preset == preset,
                 self.pick_look(design::Look { preset, ..look }),
             )
@@ -355,20 +358,20 @@ impl OverlayLayer {
         let preset_swatches = presets.map(|preset| Some(hsla(preset.palette(dark).accent)));
         let colours = self.segmented_with(
             "look/preset",
-            "Colours",
+            t.says("Colours", "색 구성"),
             preset_choices,
             preset_swatches,
             ink,
             cx,
         );
         let accents = [
-            ("Default", Accent::Preset),
-            ("Ink", Accent::Ink),
-            ("Indigo", Accent::Indigo),
-            ("Terracotta", Accent::Terracotta),
-            ("Green", Accent::Green),
-            ("Blue", Accent::Blue),
-            ("Purple", Accent::Purple),
+            (t.says("Default", "기본"), Accent::Preset),
+            (t.says("Ink", "잉크"), Accent::Ink),
+            (t.says("Indigo", "남색"), Accent::Indigo),
+            (t.says("Terracotta", "테라코타"), Accent::Terracotta),
+            (t.says("Green", "초록"), Accent::Green),
+            (t.says("Blue", "파랑"), Accent::Blue),
+            (t.says("Purple", "보라"), Accent::Purple),
         ];
         let preset_accent = look.preset.palette(dark).accent;
         let ink_accent = look.palette(dark).foreground;
@@ -389,16 +392,16 @@ impl OverlayLayer {
         });
         let accent = self.segmented_with(
             "look/accent",
-            "Accent",
+            t.says("Accent", "강조 색"),
             accent_choices,
             accent_swatches,
             ink,
             cx,
         );
         let greys = [
-            ("Warm", Greys::Warm),
-            ("Neutral", Greys::Neutral),
-            ("Cool", Greys::Cool),
+            (t.says("Warm", "따뜻하게"), Greys::Warm),
+            (t.says("Neutral", "중립"), Greys::Neutral),
+            (t.says("Cool", "차갑게"), Greys::Cool),
         ]
         .map(|(label, greys)| {
             (
@@ -407,11 +410,11 @@ impl OverlayLayer {
                 self.pick_look(design::Look { greys, ..look }),
             )
         });
-        let greys = self.segmented("look/greys", "Greys", greys, ink, cx);
+        let greys = self.segmented("look/greys", t.says("Greys", "회색 톤"), greys, ink, cx);
         let contrast = [
-            ("Soft", Contrast::Soft),
-            ("Standard", Contrast::Standard),
-            ("Crisp", Contrast::Crisp),
+            (t.says("Soft", "부드럽게"), Contrast::Soft),
+            (t.says("Standard", "표준"), Contrast::Standard),
+            (t.says("Crisp", "선명하게"), Contrast::Crisp),
         ]
         .map(|(label, contrast)| {
             (
@@ -420,22 +423,36 @@ impl OverlayLayer {
                 self.pick_look(design::Look { contrast, ..look }),
             )
         });
-        let contrast = self.segmented("look/contrast", "Contrast", contrast, ink, cx);
-        let emphasis = [("Regular", Emphasis::Regular), ("Medium", Emphasis::Medium)].map(
-            |(label, emphasis)| {
-                (
-                    SharedString::from(label),
-                    look.emphasis == emphasis,
-                    self.pick_look(design::Look { emphasis, ..look }),
-                )
-            },
+        let contrast = self.segmented(
+            "look/contrast",
+            t.says("Contrast", "대비"),
+            contrast,
+            ink,
+            cx,
         );
-        let emphasis = self.segmented("look/emphasis", "Emphasis", emphasis, ink, cx);
+        let emphasis = [
+            (t.says("Regular", "보통"), Emphasis::Regular),
+            (t.says("Medium", "굵게"), Emphasis::Medium),
+        ]
+        .map(|(label, emphasis)| {
+            (
+                SharedString::from(label),
+                look.emphasis == emphasis,
+                self.pick_look(design::Look { emphasis, ..look }),
+            )
+        });
+        let emphasis = self.segmented(
+            "look/emphasis",
+            t.says("Emphasis", "강조"),
+            emphasis,
+            ink,
+            cx,
+        );
         let is_original = look == design::Look::default();
         let reset = self.pick_look(design::Look::default());
         let reset = ink::button(
             "look/reset",
-            "Reset to Original",
+            t.says("Reset to Original", "원래대로 되돌리기"),
             ink::Kind::Small,
             move |cx| reset(cx),
             is_original,
@@ -443,36 +460,56 @@ impl OverlayLayer {
         );
         vec![
             setting_below(
-                "Colours",
-                "A colour scheme for every window and program.",
+                t.says("Colours", "색 구성"),
+                t.says(
+                    "A colour scheme for every window and program.",
+                    "모든 창과 프로그램에 쓰는 색 구성입니다.",
+                ),
                 colours,
                 ink,
             ),
             setting_below(
-                "Accent",
-                "The colour of selected items, links and main buttons.",
+                t.says("Accent", "강조 색"),
+                t.says(
+                    "The colour of selected items, links and main buttons.",
+                    "선택한 항목, 링크, 주요 버튼의 색입니다.",
+                ),
                 accent,
                 ink,
             ),
             setting(
-                "Greys",
-                "Whether backgrounds, lines and text lean warm, cool or neutral.",
+                t.says("Greys", "회색 톤"),
+                t.says(
+                    "Whether backgrounds, lines and text lean warm, cool or neutral.",
+                    "배경, 선, 글자가 따뜻한 쪽, 차가운 쪽, 중립 중 어디에 가까울지 정합니다.",
+                ),
                 greys,
                 ink,
             ),
             setting(
-                "Contrast",
-                "How strongly faint text and lines stand out from the background.",
+                t.says("Contrast", "대비"),
+                t.says(
+                    "How strongly faint text and lines stand out from the background.",
+                    "흐린 글자와 선이 배경에서 얼마나 뚜렷하게 보일지 정합니다.",
+                ),
                 contrast,
                 ink,
             ),
             setting(
-                "Emphasis",
-                "How bold unread rooms and section names are.",
+                t.says("Emphasis", "강조"),
+                t.says(
+                    "How bold unread rooms and section names are.",
+                    "읽지 않은 방과 구역 이름을 얼마나 굵게 보일지 정합니다.",
+                ),
                 emphasis,
                 ink,
             ),
-            setting("Reset", "Back to the original look.", reset, ink),
+            setting(
+                t.says("Reset", "초기화"),
+                t.says("Back to the original look.", "원래 모양으로 돌아갑니다."),
+                reset,
+                ink,
+            ),
         ]
     }
 
@@ -519,7 +556,7 @@ impl OverlayLayer {
         let input = self.view_memory.input(
             "view-memory",
             TextField {
-                label: "View memory, MiB".into(),
+                label: ducktape_host::locale::says(cx, "View memory, MiB", "뷰 메모리, MiB").into(),
                 private: false,
                 error: refused.map(str::to_owned),
                 size: 13.,
@@ -556,7 +593,7 @@ impl OverlayLayer {
         let input = self.launcher_shortcut.input(
             "launcher-shortcut",
             TextField {
-                label: "Launcher shortcut".into(),
+                label: ducktape_host::locale::says(cx, "Launcher shortcut", "런처 단축키").into(),
                 private: false,
                 error: refused.clone(),
                 size: 13.,
@@ -713,8 +750,11 @@ impl OverlayLayer {
             ink,
         ));
         page.push(setting_below(
-            "Text size",
-            "The size of text in every window, in points. View › Larger Text and Smaller Text change only the window in front; Default Text Size sets it back to this.",
+            says("Text size", "글자 크기"),
+            says(
+                "The size of text in every window, in points. View › Larger Text and Smaller Text change only the window in front; Default Text Size sets it back to this.",
+                "모든 창의 글자 크기(포인트)입니다. 보기 › 글자 크게와 글자 작게는 앞에 있는 창만 바꾸고, 기본 글자 크기는 이 값으로 되돌립니다.",
+            ),
             text_size,
             ink,
         ));
@@ -722,33 +762,44 @@ impl OverlayLayer {
         page.push(setting(says("Layout", "배치"), layout_hint, layout, ink));
         if headless {
             page.push(setting(
-                "Launcher shortcut",
-                "A key combination that opens the launcher, even while another app is in front. Type one, like Ctrl+Alt+Space, and press Enter. Leave it empty for none.",
+                says("Launcher shortcut", "런처 단축키"),
+                says(
+                    "A key combination that opens the launcher, even while another app is in front. Type one, like Ctrl+Alt+Space, and press Enter. Leave it empty for none.",
+                    "다른 앱이 앞에 있어도 런처를 여는 키 조합입니다. Ctrl+Alt+Space처럼 입력하고 Enter를 누르세요. 비워 두면 없습니다.",
+                ),
                 self.launcher_shortcut_field(ink, window, cx),
                 ink,
             ));
             #[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
             page.push(setting_below(
-                "Your own key binder",
-                "Or make a shortcut for this command in your desktop's keyboard settings. While Ducktape is running, the command opens the launcher.",
-                launch_command(ink),
+                says("Your own key binder", "직접 정하는 단축키"),
+                says(
+                    "Or make a shortcut for this command in your desktop's keyboard settings. While Ducktape is running, the command opens the launcher.",
+                    "또는 데스크톱 키보드 설정에서 이 명령에 단축키를 만드세요. Ducktape가 실행 중이면 이 명령이 런처를 엽니다.",
+                ),
+                launch_command(ink, Tongue::of(cx)),
                 ink,
             ));
         }
         page.extend([
             setting(
-                "Animations",
-                "Lets the small pictures in the app move, and the connection dot pulse while it reconnects. Off keeps everything still.",
+                says("Animations", "애니메이션"),
+                says(
+                    "Lets the small pictures in the app move, and the connection dot pulse while it reconnects. Off keeps everything still.",
+                    "앱의 작은 그림이 움직이고, 다시 연결하는 동안 연결 점이 깜박이게 합니다. 끄면 모두 멈춰 있습니다.",
+                ),
                 motion,
                 ink,
             ),
         ]);
         let device_most =
             ducktape_host::session::view_mib(ducktape_host::backend::device_view_bytes());
+        let tongue = Tongue::of(cx);
         page.push(setting(
-            "View memory",
-            format!(
-                "The most memory one program may use, in MiB. Leave it empty to allow this device's limit, {device_most} MiB. A change applies to programs opened after it; an open program keeps its old limit until you open it again."
+            tongue.says("View memory", "뷰 메모리"),
+            tongue.says(
+                format!("The most memory one program may use, in MiB. Leave it empty to allow this device's limit, {device_most} MiB. A change applies to programs opened after it; an open program keeps its old limit until you open it again."),
+                format!("프로그램 하나가 쓸 수 있는 최대 메모리(MiB)입니다. 비워 두면 이 기기의 한도인 {device_most} MiB까지 허용합니다. 바꾼 값은 그 뒤에 여는 프로그램부터 적용되고, 열려 있는 프로그램은 다시 열 때까지 이전 한도를 지킵니다."),
             ),
             self.view_memory_field(ink, window, cx),
             ink,
@@ -763,10 +814,11 @@ impl OverlayLayer {
         let Some(states) = self.states(cx) else {
             return Vec::new();
         };
+        let t = Tongue::of(cx);
         let settings = states.prefs.notify.clone();
         let banners = self.switch(
             "notify/banners",
-            "Desktop banners",
+            t.says("Desktop banners", "데스크톱 배너"),
             settings.banners,
             self.on_prefs({
                 let on = settings.banners;
@@ -776,8 +828,12 @@ impl OverlayLayer {
         );
         let front = self.segmented(
             "notify/front",
-            "While Ducktape is in front",
-            [("Show", true), ("Hide", false)].map(|(label, show)| {
+            t.says("While Ducktape is in front", "Ducktape가 앞에 있을 때"),
+            [
+                (t.says("Show", "보이기"), true),
+                (t.says("Hide", "숨기기"), false),
+            ]
+            .map(|(label, show)| {
                 (
                     label.into(),
                     settings.in_front == show,
@@ -803,12 +859,12 @@ impl OverlayLayer {
                 let chosen = settings.views.get(program).copied();
                 let week = self.notifications.read(cx).this_week(program, now);
                 let hint = match week {
-                    0 => "None yet".to_owned(),
-                    week => format!("{week} this week"),
+                    0 => t.says("None yet", "아직 없음").to_owned(),
+                    week => t.says(format!("{week} this week"), format!("이번 주 {week}개")),
                 };
                 let control = self.segmented(
                     &format!("notify/view/{at}"),
-                    &format!("{name} notifications"),
+                    &t.says(format!("{name} notifications"), format!("{name} 알림")),
                     Permission::ALL.map(|permission| {
                         let (notifications, prefs) =
                             (self.notifications.clone(), self.prefs.clone());
@@ -821,7 +877,11 @@ impl OverlayLayer {
                                 cx,
                             )
                         });
-                        (permission.word().into(), chosen == Some(permission), pick)
+                        (
+                            permission_word(permission, t).into(),
+                            chosen == Some(permission),
+                            pick,
+                        )
                     }),
                     &ink,
                     cx,
@@ -853,24 +913,33 @@ impl OverlayLayer {
             })
             .collect();
         [
-            heading("Notifications", &ink),
+            heading(t.says("Notifications", "알림"), &ink),
             ink::note(
                 "notifications-intro",
-                "Which notifications this device shows. Programs ask to notify you; these settings decide what appears.",
+                t.says(
+                    "Which notifications this device shows. Programs ask to notify you; these settings decide what appears.",
+                    "이 기기가 보여 줄 알림입니다. 프로그램이 알림을 요청하면, 무엇을 보여 줄지는 이 설정이 정합니다.",
+                ),
                 ink.muted,
             )
             .pb(px(12.))
             .border_b_1()
             .border_color(ink.line),
             setting(
-                "Desktop banners",
-                "Pop-ups on your desktop. Off: notifications still collect in Notifications, without a pop-up.",
+                t.says("Desktop banners", "데스크톱 배너"),
+                t.says(
+                    "Pop-ups on your desktop. Off: notifications still collect in Notifications, without a pop-up.",
+                    "데스크톱에 뜨는 팝업입니다. 끄면 팝업 없이 알림 목록에만 쌓입니다.",
+                ),
                 banners,
                 &ink,
             ),
             setting(
-                "While Ducktape is in front",
-                "Whether pop-ups show while you are using Ducktape. A pop-up about the window you are looking at never shows.",
+                t.says("While Ducktape is in front", "Ducktape가 앞에 있을 때"),
+                t.says(
+                    "Whether pop-ups show while you are using Ducktape. A pop-up about the window you are looking at never shows.",
+                    "Ducktape를 쓰는 동안 팝업을 보일지 정합니다. 지금 보고 있는 창에 관한 팝업은 뜨지 않습니다.",
+                ),
                 front,
                 &ink,
             ),
@@ -880,7 +949,7 @@ impl OverlayLayer {
                 .pb(px(8.))
                 .border_b_1()
                 .border_color(ink.line)
-                .child(words("views", "Views")),
+                .child(words("views", t.says("Views", "뷰"))),
         ]
         .into_iter()
         .chain(views)
@@ -985,9 +1054,10 @@ impl OverlayLayer {
     fn updates_page(&mut self, ink: &Ink, cx: &gpui_kit::App) -> Vec<gpui_kit::Div> {
         use crate::update::{Channel, Updates};
         use gpui_kit::*;
+        let t = Tongue::of(cx);
         let mut rows = vec![
-            heading("Updates", ink),
-            line("Version", crate::update::version(), ink),
+            heading(t.says("Updates", "업데이트"), ink),
+            line(t.says("Version", "버전"), crate::update::version(), ink),
         ];
         let status = |said: String, bar: Option<(f32, String)>| {
             div()
@@ -1004,7 +1074,7 @@ impl OverlayLayer {
                         .flex()
                         .flex_col()
                         .gap(px(4.))
-                        .child(sans(500, 14.).child(words("Status", "Status")))
+                        .child(sans(500, 14.).child(words("Status", t.says("Status", "상태"))))
                         .child(
                             sans(400, 13.)
                                 .line_height(px(13. * 1.5))
@@ -1030,18 +1100,26 @@ impl OverlayLayer {
                         }),
                 )
         };
-        let shown = match crate::update::updates() {
+        let shown = match crate::update::updates(t) {
             Updates::Here(shown) => shown,
             Updates::Off => {
                 rows.push(status(
-                    "Off: this copy is not an installed one".into(),
+                    t.says(
+                        "Off: this copy is not an installed one",
+                        "꺼짐: 설치된 사본이 아닙니다",
+                    )
+                    .into(),
                     None,
                 ));
                 return rows;
             }
             Updates::Elsewhere => {
                 rows.push(status(
-                    "Another running Ducktape updates this install".into(),
+                    t.says(
+                        "Another running Ducktape updates this install",
+                        "실행 중인 다른 Ducktape가 이 설치본을 업데이트합니다",
+                    )
+                    .into(),
                     None,
                 ));
                 return rows;
@@ -1049,11 +1127,11 @@ impl OverlayLayer {
         };
         let channel = self.segmented(
             "updates/channel",
-            "Channel",
+            t.says("Channel", "채널"),
             Channel::ALL.map(|channel| {
                 let label = match channel {
-                    Channel::Stable => "Stable",
-                    Channel::Development => "Development",
+                    Channel::Stable => t.says("Stable", "안정"),
+                    Channel::Development => t.says("Development", "개발"),
                 };
                 let pick: Pick = Rc::new(move |cx| {
                     crate::update::choose(channel);
@@ -1067,7 +1145,7 @@ impl OverlayLayer {
         let on = shown.automatic;
         let automatic = self.switch(
             "updates/automatic",
-            "Update automatically",
+            t.says("Update automatically", "자동 업데이트"),
             on,
             Rc::new(move |cx| {
                 crate::update::automate(!on);
@@ -1088,7 +1166,11 @@ impl OverlayLayer {
         };
         let windows = self.app.windows.clone();
         let restart = crate::a11y::keyboard(
-            button("updates/restart", "Restart to update").on_click(move |_, _, cx| {
+            button(
+                "updates/restart",
+                t.says("Restart to update", "다시 시작해 업데이트"),
+            )
+            .on_click(move |_, _, cx| {
                 if crate::update::restart().is_ok() {
                     windows.update(cx, |windows, cx| windows.quit(cx));
                 }
@@ -1096,7 +1178,8 @@ impl OverlayLayer {
             ink.ink,
         );
         let update_now = crate::a11y::keyboard(
-            button("updates/now", "Update now").on_click(|_, _, _| crate::update::update_now()),
+            button("updates/now", t.says("Update now", "지금 업데이트"))
+                .on_click(|_, _, _| crate::update::update_now()),
             ink.ink,
         );
         let check = match shown.checking {
@@ -1104,13 +1187,13 @@ impl OverlayLayer {
                 .busy()
                 .disabled()
                 .on(crate::a11y::keyboard(
-                    button("updates/check", "Checking…")
+                    button("updates/check", t.says("Checking…", "확인하는 중…"))
                         .cursor_default()
                         .opacity(0.3),
                     ink.ink,
                 )),
             false => crate::a11y::keyboard(
-                button("updates/check", "Check now").on_click(|_, _, cx| {
+                button("updates/check", t.says("Check now", "지금 확인")).on_click(|_, _, cx| {
                     crate::update::check_now();
                     cx.refresh_windows();
                 }),
@@ -1141,21 +1224,47 @@ impl OverlayLayer {
                 }),
         );
         rows.push(setting(
-            "Channel",
-            "Stable gets each release. Development gets the newest changes, built as they land.",
+            t.says("Channel", "채널"),
+            t.says(
+                "Stable gets each release. Development gets the newest changes, built as they land.",
+                "안정 채널은 릴리스마다 받습니다. 개발 채널은 가장 새로운 변경을 들어오는 대로 빌드해 받습니다.",
+            ),
             channel,
             ink,
         ));
         rows.push(setting(
-            "Update automatically",
-            "Install new versions by itself. Off: Ducktape still tells you when a new version is out, and installs it only when you press Update now.",
+            t.says("Update automatically", "자동 업데이트"),
+            t.says(
+                "Install new versions by itself. Off: Ducktape still tells you when a new version is out, and installs it only when you press Update now.",
+                "새 버전을 알아서 설치합니다. 끄면 새 버전이 나왔다고 알려만 주고, 지금 업데이트를 누를 때만 설치합니다.",
+            ),
             automatic,
             ink,
         ));
         if let Some(size) = shown.download_size {
-            rows.push(line("Download size", size, ink));
+            rows.push(line(t.says("Download size", "내려받을 크기"), size, ink));
         }
         rows
+    }
+}
+
+fn permission_word(permission: crate::runtime::notify::Permission, t: Tongue) -> &'static str {
+    use crate::runtime::notify::Permission;
+    match permission {
+        Permission::Allow => t.says("Allow", "허용"),
+        Permission::Silent => t.says("Silent", "조용히"),
+        Permission::Block => t.says("Block", "차단"),
+    }
+}
+
+fn preset_name(preset: design::look::Preset, t: Tongue) -> &'static str {
+    use design::look::Preset;
+    match preset {
+        Preset::Original => t.says("Original", "기본"),
+        Preset::Quiet => t.says("Quiet", "차분하게"),
+        Preset::Paper => t.says("Paper", "종이"),
+        Preset::Console => t.says("Console", "콘솔"),
+        Preset::Tiles => t.says("Tiles", "타일"),
     }
 }
 
@@ -1180,7 +1289,7 @@ fn shell_word(path: &std::path::Path) -> String {
 }
 
 #[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
-fn launch_command(ink: &Ink) -> gpui_kit::Div {
+fn launch_command(ink: &Ink, t: Tongue) -> gpui_kit::Div {
     use gpui_kit::*;
     static COMMAND: std::sync::OnceLock<SharedString> = std::sync::OnceLock::new();
     let command = COMMAND
@@ -1200,7 +1309,7 @@ fn launch_command(ink: &Ink) -> gpui_kit::Div {
         )
         .child(ink::button(
             "launch-command-copy",
-            "Copy",
+            t.says("Copy", "복사"),
             ink::Kind::Small,
             move |cx: &mut App| {
                 cx.write_to_clipboard(ClipboardItem::new_string(copied.to_string()))
@@ -1249,37 +1358,41 @@ fn copyable(id: &'static str, text: String, label: &'static str, ink: &Ink) -> g
         ))
 }
 
-fn pages() -> Vec<(gpui_kit::SharedString, gpui_kit::SharedString, SettingsPage)> {
+fn pages(t: Tongue) -> Vec<(gpui_kit::SharedString, gpui_kit::SharedString, SettingsPage)> {
     let mut pages = vec![
         (
             "settings/appearance".into(),
-            "Appearance".into(),
+            t.says("Appearance", "모양").into(),
             SettingsPage::Appearance,
         ),
         (
             "settings/notifications".into(),
-            "Notifications".into(),
+            t.says("Notifications", "알림").into(),
             SettingsPage::Notifications,
         ),
     ];
     #[cfg(not(target_arch = "wasm32"))]
     pages.push((
         "settings/updates".into(),
-        "Updates".into(),
+        t.says("Updates", "업데이트").into(),
         SettingsPage::Updates,
     ));
     #[cfg(not(target_arch = "wasm32"))]
     pages.push((
         "settings/sessions".into(),
-        "Outside sessions".into(),
+        t.says("Outside sessions", "외부 세션").into(),
         SettingsPage::Sessions,
     ));
     pages.push((
         "settings/networks".into(),
-        "Networks".into(),
+        t.says("Networks", "네트워크").into(),
         SettingsPage::Networks,
     ));
-    pages.push(("settings/about".into(), "About".into(), SettingsPage::About));
+    pages.push((
+        "settings/about".into(),
+        t.says("About", "정보").into(),
+        SettingsPage::About,
+    ));
     pages
 }
 
@@ -1376,6 +1489,7 @@ impl OverlayLayer {
         use gpui_kit::*;
         let ink = *ink;
         let (muted, danger) = (ink.muted, ink.danger);
+        let t = Tongue::of(cx);
         let sessions = self.app.sessions.clone();
         let rows = (sessions.read(cx).granted().into_iter())
             .map(|grant| {
@@ -1404,14 +1518,17 @@ impl OverlayLayer {
                                     .id(SharedString::from(format!("settings/revoke/{id}")))
                                     .control(
                                         Role::Button,
-                                        SharedString::from(format!("Revoke {}", grant.session)),
+                                        SharedString::from(t.says(
+                                            format!("Revoke {}", grant.session),
+                                            format!("{} 취소", grant.session),
+                                        )),
                                     )
                                     .underline()
                                     .cursor_pointer()
                                     .text_color(muted)
                                     .hover(move |style| style.text_color(danger))
                                     .on_click(move |_, _, cx| entity.read(cx).revoke(id))
-                                    .child("Revoke"),
+                                    .child(t.says("Revoke", "권한 취소")),
                                 ink.ink,
                             )),
                     )
@@ -1421,25 +1538,39 @@ impl OverlayLayer {
         let connect = match read.connect() {
             Ok(connect) => vec![
                 setting_below(
-                    "Gateway socket",
-                    "Where the agent reaches the app. It is there while the app runs.",
-                    copyable("sessions/socket", connect.socket, "Copy", &ink),
+                    t.says("Gateway socket", "게이트웨이 소켓"),
+                    t.says(
+                        "Where the agent reaches the app. It is there while the app runs.",
+                        "에이전트가 앱에 닿는 곳입니다. 앱이 실행되는 동안 있습니다.",
+                    ),
+                    copyable("sessions/socket", connect.socket, t.says("Copy", "복사"), &ink),
                     &ink,
                 ),
                 setting_below(
-                    "Tell the agent",
-                    "Paste this to the agent: where the gateway is, how to ask for access, and every request it can send.",
-                    copyable("sessions/guide", connect.guide, "Copy instructions", &ink),
+                    t.says("Tell the agent", "에이전트에게 알려 주기"),
+                    t.says(
+                        "Paste this to the agent: where the gateway is, how to ask for access, and every request it can send.",
+                        "이것을 에이전트에게 붙여 넣으세요. 게이트웨이 위치, 권한을 요청하는 법, 보낼 수 있는 모든 요청이 들어 있습니다.",
+                    ),
+                    copyable(
+                        "sessions/guide",
+                        connect.guide,
+                        t.says("Copy instructions", "안내 복사"),
+                        &ink,
+                    ),
                     &ink,
                 ),
             ],
             Err(error) => vec![ink::note(
                 "sessions/socket",
-                format!("The app could not name its gateway's socket: {error}"),
+                t.says(
+                    format!("The app could not name its gateway's socket: {error}"),
+                    format!("앱이 게이트웨이 소켓 위치를 정하지 못했습니다: {error}"),
+                ),
                 muted,
             )],
         };
-        let (name, said) = read.right();
+        let (name, said) = read.right(t);
         let offered = {
             div()
                 .flex()
@@ -1462,32 +1593,41 @@ impl OverlayLayer {
         let allowed = match rows.is_empty() {
             true => vec![ink::note(
                 "sessions-none",
-                "No session is allowed yet. A session you allow shows here, and Revoke stops it from its next request.",
+                t.says(
+                    "No session is allowed yet. A session you allow shows here, and Revoke stops it from its next request.",
+                    "아직 허용한 세션이 없습니다. 허용한 세션은 여기에 보이고, 권한 취소를 누르면 다음 요청부터 막힙니다.",
+                ),
                 muted,
             )],
             false => rows,
         };
         [
-            heading("Outside sessions", &ink),
+            heading(t.says("Outside sessions", "외부 세션"), &ink),
             ink::note(
                 "sessions-intro",
-                "An agent or a script on this computer, such as Claude Code, Codex or one of your own, can open and manage this app's windows and run Spotlight's actions through the app's gateway. It asks first, and you allow it on a card. To act on a network, an agent connects to that network as an account of its own.",
+                t.says(
+                    "An agent or a script on this computer, such as Claude Code, Codex or one of your own, can open and manage this app's windows and run Spotlight's actions through the app's gateway. It asks first, and you allow it on a card. To act on a network, an agent connects to that network as an account of its own.",
+                    "Claude Code, Codex 또는 직접 만든 것처럼 이 컴퓨터의 에이전트나 스크립트가 앱의 게이트웨이를 거쳐 이 앱의 창을 열고 관리하며 Spotlight 동작을 실행할 수 있습니다. 먼저 요청하고, 카드에서 내가 허용합니다. 네트워크에서 일하려면 에이전트가 그 네트워크에 자기 계정으로 연결합니다.",
+                ),
                 muted,
             )
             .pb(px(12.)),
-            subheading("Connect an agent", &ink),
+            subheading(t.says("Connect an agent", "에이전트 연결"), &ink),
         ]
         .into_iter()
         .chain(connect)
-        .chain([subheading("What a session is allowed", &ink).pt(px(24.))])
+        .chain([subheading(t.says("What a session is allowed", "세션에 허용되는 것"), &ink).pt(px(24.))])
         .chain([offered])
         .chain([ink::note(
             "sessions-card",
-            "Its card names the session and the right it asks. Allow gives exactly that; Cancel gives nothing.",
+            t.says(
+                "Its card names the session and the right it asks. Allow gives exactly that; Cancel gives nothing.",
+                "카드에 세션과 요청한 권한이 적혀 있습니다. 허용하면 정확히 그것만 주고, 취소하면 아무것도 주지 않습니다.",
+            ),
             muted,
         )
         .pt(px(8.))])
-        .chain([subheading("Allowed sessions", &ink).pt(px(24.))])
+        .chain([subheading(t.says("Allowed sessions", "허용한 세션"), &ink).pt(px(24.))])
         .chain(allowed)
         .collect()
     }
@@ -1499,32 +1639,40 @@ impl OverlayLayer {
             .map(|path| path.display().to_string())
             .unwrap_or_default();
         #[cfg(target_arch = "wasm32")]
-        let log = String::from("the browser's console");
+        let log = String::from(ducktape_host::locale::says(
+            cx,
+            "the browser's console",
+            "브라우저 콘솔",
+        ));
+        let t = Tongue::of(cx);
         let rows = vec![
-            heading("About", ink),
+            heading(t.says("About", "정보"), ink),
             sans(400, 22.)
                 .pb(px(12.))
                 .child(words("product", "Ducktape")),
-            line("Version", crate::version(), ink),
+            line(t.says("Version", "버전"), crate::version(), ink),
             line(
-                "Node contract",
+                t.says("Node contract", "노드 계약"),
                 format!("v{}", noded_client::wire::NODE_CONTRACT),
                 ink,
             ),
-            line("Log", log, ink),
+            line(t.says("Log", "로그"), log, ink),
         ];
         let debug = self.states(cx).is_some_and(|states| states.prefs.debug);
         let switch = self.switch(
             "about/debug",
-            "Debug mode",
+            t.says("Debug mode", "디버그 모드"),
             debug,
             self.on_prefs(move |prefs, cx| prefs.set_debug(!debug, cx)),
             ink,
         );
         let mut rows = rows;
         rows.push(setting(
-            "Debug mode",
-            "Shows performance counters, and adds Memory to the account menu: how much memory each part of the app uses.",
+            t.says("Debug mode", "디버그 모드"),
+            t.says(
+                "Shows performance counters, and adds Memory to the account menu: how much memory each part of the app uses.",
+                "성능 카운터를 보여 주고, 계정 메뉴에 메모리 항목을 더해 앱의 각 부분이 메모리를 얼마나 쓰는지 보여 줍니다.",
+            ),
             switch,
             ink,
         ));
@@ -1534,7 +1682,7 @@ impl OverlayLayer {
             let on = openh264::enabled();
             let switch = self.switch(
                 "about/openh264",
-                "Video calls with H.264",
+                t.says("Video calls with H.264", "H.264 영상 통화"),
                 on,
                 Rc::new(move |cx| {
                     openh264::set_enabled(!on);
@@ -1543,7 +1691,7 @@ impl OverlayLayer {
                 ink,
             );
             rows.push(setting(
-                "Video calls with H.264",
+                t.says("Video calls with H.264", "H.264 영상 통화"),
                 openh264::ATTRIBUTION,
                 switch,
                 ink,
@@ -1554,10 +1702,17 @@ impl OverlayLayer {
                     .text_color(ink.muted)
                     .child(words(
                         "about/openh264/hint",
-                        "Video in calls uses Cisco's free H.264 codec, downloaded the first time a call sends or shows video. Off: calls are voice only.",
+                        t.says(
+                            "Video in calls uses Cisco's free H.264 codec, downloaded the first time a call sends or shows video. Off: calls are voice only.",
+                            "통화 영상에는 Cisco의 무료 H.264 코덱을 쓰며, 통화에서 처음 영상을 보내거나 볼 때 내려받습니다. 끄면 음성 통화만 됩니다.",
+                        ),
                     )),
             );
-            rows.push(line("H.264 licence", openh264::license_path(), ink));
+            rows.push(line(
+                t.says("H.264 licence", "H.264 라이선스"),
+                openh264::license_path(),
+                ink,
+            ));
             rows
         };
         rows

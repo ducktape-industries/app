@@ -172,6 +172,7 @@ impl ArtifactPane {
     }
 
     fn row(&self, row: Row, ink: &Ink, cx: &mut Context<Self>) -> AnyElement {
+        let t = ducktape_host::locale::Tongue::of(cx);
         use gpui_kit::assets::IconName;
         let line = |depth: usize| {
             sans(400, 13.)
@@ -198,7 +199,7 @@ impl ArtifactPane {
             Row::Asking { depth } => {
                 return line(depth)
                     .text_color(ink.muted)
-                    .child("Reading…")
+                    .child(t.says("Reading…", "읽는 중…"))
                     .into_any_element();
             }
             Row::Failed {
@@ -262,7 +263,7 @@ impl ArtifactPane {
             }
             Row::More { folder, depth } => (
                 format!("more/{folder}"),
-                "More".to_owned(),
+                t.says("More", "더 보기").to_owned(),
                 depth,
                 IconName::ChevronDown,
                 false,
@@ -291,9 +292,10 @@ impl ArtifactPane {
     }
 
     fn files(&mut self, ink: &Ink, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
+        let t = ducktape_host::locale::Tongue::of(cx);
         if self.find.is_none() {
             self.find = Some(NativeInput::new(
-                "Find a page",
+                t.says("Find a page", "페이지 찾기"),
                 false,
                 |pane: &mut Self, text, cx| {
                     pane.explorer.find(text);
@@ -308,7 +310,7 @@ impl ArtifactPane {
             find.input(
                 "artifact-files-find",
                 TextField {
-                    label: "Find a page".into(),
+                    label: t.says("Find a page", "페이지 찾기").into(),
                     private: false,
                     error: None,
                     size: 13.,
@@ -319,7 +321,7 @@ impl ArtifactPane {
         let shown = self.shown(cx);
         let rows: Vec<AnyElement> = self
             .explorer
-            .rows(shown.as_deref())
+            .rows(shown.as_deref(), ducktape_host::locale::Tongue::of(cx))
             .into_iter()
             .map(|row| self.row(row, ink, cx))
             .collect();
@@ -376,6 +378,7 @@ impl ArtifactPane {
     }
 
     fn bar(&self, link: &str, ink: &Ink, cx: &mut Context<Self>) -> AnyElement {
+        let t = ducktape_host::locale::Tongue::of(cx);
         use gpui_kit::assets::IconName;
         let code = self.code.is_some();
         let hover = ink.surface;
@@ -385,8 +388,8 @@ impl ArtifactPane {
                 .control(
                     Role::Button,
                     match self.files_shown {
-                        true => "Hide files",
-                        false => "Show files",
+                        true => t.says("Hide files", "파일 숨기기"),
+                        false => t.says("Show files", "파일 보기"),
                     },
                 )
                 .aria_toggled(self.files_shown.into())
@@ -431,25 +434,28 @@ impl ArtifactPane {
                     .border_color(ink.strong)
                     .child(self.bar_button(
                         "artifact-preview",
-                        "Preview",
+                        t.says("Preview", "미리보기"),
                         !code,
                         ink,
                         cx,
                         |pane, cx| pane.show_code(false, cx),
                     ))
-                    .child(
-                        self.bar_button("artifact-code", "Code", code, ink, cx, |pane, cx| {
-                            pane.show_code(true, cx)
-                        }),
-                    ),
+                    .child(self.bar_button(
+                        "artifact-code",
+                        t.says("Code", "코드"),
+                        code,
+                        ink,
+                        cx,
+                        |pane, cx| pane.show_code(true, cx),
+                    )),
             )
             .into_any_element()
     }
 
-    fn code(&self, ink: &Ink) -> Option<AnyElement> {
+    fn code(&self, ink: &Ink, t: ducktape_host::locale::Tongue) -> Option<AnyElement> {
         let (_, read) = self.code.as_ref()?;
         let (text, color) = match read {
-            None => ("Reading…".to_owned(), ink.muted),
+            None => (t.says("Reading…", "읽는 중…").to_owned(), ink.muted),
             Some(Ok(text)) => (text.clone(), ink.ink),
             Some(Err(words)) => (words.clone(), ink.muted),
         };
@@ -531,14 +537,15 @@ fn quiet(words: &str) -> AnyElement {
 
 impl Render for ArtifactPane {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = ducktape_host::locale::Tongue::of(cx);
         crate::perf::count(crate::perf::Key::Window(self.key), "renders.artifact", 1);
         let Some(link) = self.shown(cx) else {
-            return quiet("No artifact is open.");
+            return quiet(t.says("No artifact is open.", "열린 아티팩트가 없습니다."));
         };
         let ink = Ink::of(ducktape_host::theme::chosen(cx), *self.dark.read(cx).get());
         let files = self.files_shown.then(|| self.files(&ink, window, cx));
         let bar = self.bar(&link, &ink, cx);
-        let body = match self.code(&ink) {
+        let body = match self.code(&ink, ducktape_host::locale::Tongue::of(cx)) {
             Some(code) => code,
             None => self.page(&link, window, cx),
         };

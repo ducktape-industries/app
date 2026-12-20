@@ -50,7 +50,10 @@ fn the_first_page_roots_the_tree_at_its_folder_and_asks_it_once() {
     );
     assert_eq!(show(&mut explorer, &link("/system.html")), vec![]);
     assert_eq!(
-        explorer.rows(Some(&link("/system.html"))),
+        explorer.rows(
+            Some(&link("/system.html")),
+            ducktape_host::locale::Tongue::English
+        ),
         vec![
             Row::Head("Opened".into()),
             Row::Opened {
@@ -75,7 +78,7 @@ fn a_page_in_no_files_folder_is_opened_but_roots_no_tree() {
     let blob = "duck://duckpond-725bcad1/blobs/00ff";
     assert_eq!(explorer.showed(blob, None), vec![]);
     assert_eq!(
-        explorer.rows(Some(blob)),
+        explorer.rows(Some(blob), ducktape_host::locale::Tongue::English),
         vec![
             Row::Head("Opened".into()),
             Row::Opened {
@@ -100,7 +103,11 @@ fn folders_list_first_and_an_opened_folder_shows_its_entries_under_it() {
         &ask(&link("/app")),
         listed(vec![file("/app/desk.html")], None),
     );
-    let tree: Vec<Row> = explorer.rows(None).into_iter().skip(3).collect();
+    let tree: Vec<Row> = explorer
+        .rows(None, ducktape_host::locale::Tongue::English)
+        .into_iter()
+        .skip(3)
+        .collect();
     assert_eq!(
         tree,
         vec![
@@ -125,7 +132,12 @@ fn folders_list_first_and_an_opened_folder_shows_its_entries_under_it() {
         ]
     );
     assert_eq!(explorer.toggle(&link("/app")), None);
-    assert_eq!(explorer.rows(None).len(), 5);
+    assert_eq!(
+        explorer
+            .rows(None, ducktape_host::locale::Tongue::English)
+            .len(),
+        5
+    );
     assert_eq!(explorer.toggle(&link("/app")), None);
 }
 
@@ -137,7 +149,9 @@ fn a_page_deeper_in_the_tree_keeps_the_root_and_opens_the_folders_down_to_it() {
         show(&mut explorer, &link("/app/phone/home.html")),
         vec![ask(&link("/app")), ask(&link("/app/phone"))]
     );
-    assert!(matches!(&explorer.rows(None)[3], Row::Head(root) if root == "/shared/design"));
+    assert!(
+        matches!(&explorer.rows(None, ducktape_host::locale::Tongue::English)[3], Row::Head(root) if root == "/shared/design")
+    );
 }
 
 #[test]
@@ -167,7 +181,9 @@ fn more_asks_the_next_page_once_and_adds_it_in_order() {
     show(&mut explorer, &link("/b.html"));
     explorer.answered(&ask(DESIGN), listed(vec![file("/b.html")], Some(vec![7])));
     assert_eq!(
-        explorer.rows(None).last(),
+        explorer
+            .rows(None, ducktape_host::locale::Tongue::English)
+            .last(),
         Some(&Row::More {
             folder: DESIGN.into(),
             depth: 0,
@@ -177,7 +193,11 @@ fn more_asks_the_next_page_once_and_adds_it_in_order() {
     assert_eq!(more.after, Some(vec![7]));
     assert_eq!(explorer.more(DESIGN), None);
     explorer.answered(&more, listed(vec![file("/a.html")], None));
-    let names: Vec<Row> = explorer.rows(None).into_iter().skip(3).collect();
+    let names: Vec<Row> = explorer
+        .rows(None, ducktape_host::locale::Tongue::English)
+        .into_iter()
+        .skip(3)
+        .collect();
     assert!(
         matches!(&names[..], [Row::File { name: a, .. }, Row::File { name: b, .. }] if a == "a.html" && b == "b.html")
     );
@@ -189,7 +209,9 @@ fn a_failed_listing_says_why_and_is_asked_again() {
     show(&mut explorer, &link("/b.html"));
     explorer.answered(&ask(DESIGN), Err("the app is on no network".into()));
     assert_eq!(
-        explorer.rows(None).last(),
+        explorer
+            .rows(None, ducktape_host::locale::Tongue::English)
+            .last(),
         Some(&Row::Failed {
             folder: DESIGN.into(),
             words: "the app is on no network".into(),
@@ -225,7 +247,7 @@ fn find_lists_the_listed_files_whose_name_holds_it_by_their_path_under_the_root(
     explorer.toggle(&link("/telegram"));
     explorer.find("Room".into());
     assert_eq!(
-        explorer.rows(None),
+        explorer.rows(None, ducktape_host::locale::Tongue::English),
         vec![
             Row::Head("Opened".into()),
             Row::Head("/shared/design".into()),

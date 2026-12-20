@@ -39,6 +39,7 @@ impl ToastView {
 
 impl Render for ToastView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = ducktape_host::locale::Tongue::of(cx);
         crate::perf::count(crate::perf::Key::Window(self.key), "renders.toast", 1);
         let ToastDrawn {
             lost,
@@ -71,7 +72,10 @@ impl Render for ToastView {
         };
         let text = |said: String| sans(400, 14.).flex_1().min_w_0().child(said);
         let lost = lost.map(|(network, why)| {
-            let said = format!("{network} is disconnected: {why}. What you write stays here.");
+            let said = t.says(
+                format!("{network} is disconnected: {why}. What you write stays here."),
+                format!("{network} 연결이 끊겼습니다: {why}. 쓴 내용은 여기 남아 있습니다."),
+            );
             crate::a11y::live(
                 bar("disconnected"),
                 Role::Status,
@@ -82,7 +86,7 @@ impl Render for ToastView {
             .child(text(said))
             .child(button(
                 "reconnect",
-                "Retry now",
+                t.says("Retry now", "지금 다시 시도"),
                 Kind::Small,
                 {
                     let session = self.session.clone();
@@ -102,7 +106,7 @@ impl Render for ToastView {
             .child(text(toast))
             .child(button(
                 "toast-dismiss",
-                "Dismiss",
+                t.says("Dismiss", "닫기"),
                 Kind::Small,
                 {
                     let toast = self.toast.clone();

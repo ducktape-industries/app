@@ -341,7 +341,11 @@ impl Render for WindowRoot {
                         })
                     });
                 let desk = match drawn.waits_on_key {
-                    true => key_opening(&ink, self.account.clone()),
+                    true => key_opening(
+                        &ink,
+                        self.account.clone(),
+                        ducktape_host::locale::Tongue::of(cx),
+                    ),
                     false => self.panes.clone().into_any_element(),
                 };
                 let console = div().id("console").size_full().flex();
@@ -389,7 +393,11 @@ impl Render for WindowRoot {
     }
 }
 
-fn key_opening(ink: &ink::Ink, account: Entity<Account>) -> gpui_kit::AnyElement {
+fn key_opening(
+    ink: &ink::Ink,
+    account: Entity<Account>,
+    t: ducktape_host::locale::Tongue,
+) -> gpui_kit::AnyElement {
     use gpui_kit::InteractiveElement as _;
     div()
         .id("key-opening")
@@ -400,11 +408,11 @@ fn key_opening(ink: &ink::Ink, account: Entity<Account>) -> gpui_kit::AnyElement
         .items_center()
         .justify_center()
         .text_color(ink.muted)
-        .child("Opening this device's key…")
+        .child(t.says("Opening this device's key…", "이 기기의 키를 여는 중…"))
         .child("If the system shows no prompt, Unlock asks again.")
         .child(ink::button(
             "unlock",
-            "Unlock",
+            t.says("Unlock", "잠금 해제"),
             ink::Kind::Primary,
             move |cx| account.update(cx, |account, cx| account.sign_in(cx)),
             false,

@@ -56,6 +56,7 @@ fn snapshot_as(account: &AccountState, entries: &[Entry], paused_until: u64, now
         named: false,
         headless: false,
         windows: &[],
+        tongue: ducktape_host::locale::Tongue::English,
     })
 }
 
@@ -299,6 +300,7 @@ fn headless_offers_open_and_the_open_windows_in_place_of_open_ducktape() {
         named: false,
         headless: true,
         windows: &windows,
+        tongue: ducktape_host::locale::Tongue::English,
     });
     assert!(!labels(&menu.items).contains(&"Open Ducktape"));
     assert_eq!(row_of(&menu.items, "Open…").pick, Some(Pick::Spotlight));
@@ -310,4 +312,25 @@ fn headless_offers_open_and_the_open_windows_in_place_of_open_ducktape() {
         panic!("a row")
     };
     assert_eq!(chat.pick, Some(Pick::Window(4)));
+}
+
+#[test]
+fn the_menu_speaks_korean_once_korean_is_chosen() {
+    let session = SessionState::default();
+    let menu = Snapshot::of(&Seen {
+        session: &session,
+        known: &crate::shell::entities::KnownState::default(),
+        account: &AccountState::default(),
+        entries: &[],
+        paused_until: 0,
+        now: 100,
+        named: false,
+        headless: false,
+        windows: &[],
+        tongue: ducktape_host::locale::Tongue::Korean,
+    });
+    let shown = labels(&menu.items);
+    assert!(shown.contains(&"Ducktape 종료"), "{shown:?}");
+    assert!(!shown.contains(&"Quit Ducktape"), "{shown:?}");
+    assert_eq!(menu.tooltip, "네트워크 없음 — 연결 안 됨");
 }

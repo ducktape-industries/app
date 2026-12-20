@@ -7,10 +7,13 @@ use ducktape_host::session::LocalNodes;
 use gpui_kit::*;
 
 const TITLE: &str = "Open Ducktape when you log in?";
+const TITLE_KO: &str = "로그인할 때 Ducktape를 열까요?";
 const SAID: &str = "Your node runs apart from Ducktape. When you log in, Ducktape opens without a window and starts the node again if it stopped. You can change this in Settings › Networks.";
+const SAID_KO: &str = "노드는 Ducktape와 따로 돌아갑니다. 로그인하면 Ducktape가 창 없이 열리고, 노드가 멈춰 있으면 다시 시작합니다. 설정 › 네트워크에서 바꿀 수 있습니다.";
 
 impl OverlayLayer {
     pub(super) fn open_at_login(&self, cx: &App) -> AnyElement {
+        let t = ducktape_host::locale::Tongue::of(cx);
         let dark = self.dark(cx);
         let ink = Ink::of(ducktape_host::theme::chosen(cx), dark);
         let answer = |open_at_login: bool| {
@@ -22,7 +25,7 @@ impl OverlayLayer {
         };
         let not_now = ink::button(
             "open-at-login/not-now",
-            "Not now",
+            t.says("Not now", "나중에"),
             ink::Kind::Secondary,
             answer(false),
             false,
@@ -30,7 +33,7 @@ impl OverlayLayer {
         );
         let open = ink::button(
             "open-at-login/open",
-            "Open at login",
+            t.says("Open at login", "로그인할 때 열기"),
             ink::Kind::Primary,
             answer(true),
             false,
@@ -38,7 +41,7 @@ impl OverlayLayer {
         );
         let card = div()
             .id("open-at-login")
-            .control(Role::Dialog, TITLE)
+            .control(Role::Dialog, t.says(TITLE, TITLE_KO))
             .occlude()
             .flex()
             .flex_col()
@@ -51,12 +54,12 @@ impl OverlayLayer {
             .border_1()
             .border_color(ink.line)
             .rounded(px(10.))
-            .child(sans(600, 16.).child(TITLE))
+            .child(sans(600, 16.).child(t.says(TITLE, TITLE_KO)))
             .child(
                 sans(400, 13.)
                     .line_height(px(13. * 1.5))
                     .text_color(ink.muted)
-                    .child(SAID),
+                    .child(t.says(SAID, SAID_KO)),
             )
             .child(
                 div()

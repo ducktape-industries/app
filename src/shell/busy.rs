@@ -105,6 +105,7 @@ struct BusyView {
 
 impl Render for BusyView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = ducktape_host::locale::Tongue::of(cx);
         use gpui_kit::*;
         let dark = matches!(
             window.appearance(),
@@ -119,15 +120,24 @@ impl Render for BusyView {
             .p(px(24.))
             .bg(ink.bg)
             .text_color(ink.ink)
-            .child(ink::sans(500, 17.).child("Another Ducktape is using this profile"))
-            .child(ink::sans(400, 13.).text_color(ink.muted).child(format!(
-                "This one opens when that one quits. It couldn't hand over to it ({}).",
-                self.reason
+            .child(ink::sans(500, 17.).child(t.says(
+                "Another Ducktape is using this profile",
+                "다른 Ducktape가 이 프로필을 쓰고 있습니다",
+            )))
+            .child(ink::sans(400, 13.).text_color(ink.muted).child(t.says(
+                format!(
+                    "This one opens when that one quits. It couldn't hand over to it ({}).",
+                    self.reason
+                ),
+                format!(
+                    "그쪽이 종료되면 이쪽이 열립니다. 그쪽으로 넘겨주지 못했습니다 ({}).",
+                    self.reason
+                ),
             )))
             .child(div().flex_1())
             .child(div().flex().justify_end().child(ink::button(
                 "busy/quit",
-                "Quit",
+                t.says("Quit", "종료"),
                 Kind::Primary,
                 |cx: &mut App| cx.quit(),
                 false,

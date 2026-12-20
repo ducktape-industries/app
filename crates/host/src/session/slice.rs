@@ -1,7 +1,8 @@
 //! What every shell entity is built from: a value whose one write compares
 //! first, a value the top derives from exactly the entities its derive reads,
 //! the handle a view reads an entity through, and how an entity runs work on the kernel's runtime.
-use gpui_kit::{App, Context, Entity, EntityId, Subscription};
+use gpui_kit::{App, Context, Entity, EntityId, Global, Subscription};
+use std::any::TypeId;
 use std::cell::RefCell;
 use std::future::Future;
 
@@ -60,25 +61,40 @@ pub fn edit_compared<T: Clone + PartialEq, E: 'static>(
 
 type Follow = Box<dyn FnOnce(&mut App, Box<dyn Fn(&mut App)>) -> Subscription>;
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Followed {
+    Entity(EntityId),
+    Global(TypeId),
+}
+
 /// What a derive reads entities through: each entity it reads is one its slice follows, so what a
 /// slice reads and what it follows are one list, made again by every derive.
 pub struct Reads<'a> {
     app: &'a App,
-    read: RefCell<Vec<(EntityId, Follow)>>,
+    read: RefCell<Vec<(Followed, Follow)>>,
 }
 
 impl<'a> Reads<'a> {
     pub fn read<E: 'static>(&self, entity: &Entity<E>) -> &'a E {
-        let id = entity.entity_id();
-        let mut read = self.read.borrow_mut();
-        let unread = read.iter().all(|(seen, _)| *seen != id);
-        if unread {
-            let followed = entity.clone();
-            let follow: Follow =
-                Box::new(move |cx, moved| cx.observe(&followed, move |_, cx| moved(cx)));
-            read.push((id, follow));
-        }
+        let followed = entity.clone();
+        self.follow(Followed::Entity(entity.entity_id()), move || {
+            Box::new(move |cx, moved| cx.observe(&followed, move |_, cx| moved(cx)))
+        });
         entity.read(self.app)
+    }
+
+    pub fn global<G: Global>(&self) -> Option<&'a G> {
+        self.follow(Followed::Global(TypeId::of::<G>()), || {
+            Box::new(|cx, moved| cx.observe_global::<G>(move |cx| moved(cx)))
+        });
+        self.app.try_global::<G>()
+    }
+
+    fn follow(&self, id: Followed, follow: impl FnOnce() -> Follow) {
+        let mut read = self.read.borrow_mut();
+        if read.iter().all(|(seen, _)| *seen != id) {
+            read.push((id, follow()));
+        }
     }
 }
 
@@ -87,7 +103,7 @@ impl<'a> Reads<'a> {
 pub struct Derived<T: PartialEq + 'static> {
     value: T,
     derive: Box<dyn Fn(&Reads) -> T>,
-    following: Vec<(EntityId, Subscription)>,
+    following: Vec<(Followed, Subscription)>,
 }
 
 impl<T: PartialEq + 'static> Derived<T> {
@@ -117,7 +133,7 @@ impl<T: PartialEq + 'static> Derived<T> {
         true
     }
 
-    fn follow(&mut self, read: Vec<(EntityId, Follow)>, cx: &mut Context<Self>) {
+    fn follow(&mut self, read: Vec<(Followed, Follow)>, cx: &mut Context<Self>) {
         let this = cx.weak_entity();
         let mut was = std::mem::take(&mut self.following);
         for (id, follow) in read {
@@ -140,7 +156,7 @@ pub fn read_once<T>(derive: impl Fn(&Reads) -> T, cx: &App) -> T {
     derived(&derive, cx).0
 }
 
-fn derived<T>(derive: &dyn Fn(&Reads) -> T, cx: &App) -> (T, Vec<(EntityId, Follow)>) {
+fn derived<T>(derive: &dyn Fn(&Reads) -> T, cx: &App) -> (T, Vec<(Followed, Follow)>) {
     let reads = Reads {
         app: cx,
         read: RefCell::new(Vec::new()),

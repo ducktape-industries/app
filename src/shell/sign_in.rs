@@ -9,12 +9,19 @@ use crate::backend;
 use gpui_kit::Context;
 
 pub(crate) fn unlock(account: &mut Account, password: String, cx: &mut Context<Account>) {
+    let t = ducktape_host::locale::Tongue::of(cx);
     let password_kept = account.get().key == backend::KeySeat::Password;
     if !account.unlock(cx) || !password_kept {
         return;
     }
     if password.is_empty() {
-        return account.fail("Type this key's password first.", cx);
+        return account.fail(
+            t.says(
+                "Type this key's password first.",
+                "먼저 이 키의 비밀번호를 입력하세요.",
+            ),
+            cx,
+        );
     }
     let password = Secret::new(password);
     let keyring = account.keyring().to_owned();

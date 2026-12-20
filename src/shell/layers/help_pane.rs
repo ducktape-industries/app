@@ -38,6 +38,7 @@ impl Render for HelpPane {
             dark,
             layout,
             on_top,
+            ducktape_host::locale::Tongue::of(cx),
         )
     }
 }

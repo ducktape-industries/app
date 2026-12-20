@@ -10,26 +10,38 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::rc::Rc;
 
-const CARDS: [(Layout, &str, &str); 3] = [
+type Said = (&'static str, &'static str);
+
+const CARDS: [(Layout, Said, Said); 3] = [
     (
         Layout::MenuBar,
-        "Menu bar",
-        "Programs in a bar across the top. Their windows open on one desk, to move, stack and split.",
+        ("Menu bar", "메뉴 막대"),
+        (
+            "Programs in a bar across the top. Their windows open on one desk, to move, stack and split.",
+            "프로그램이 위쪽 막대에 놓입니다. 창은 한 데스크에 열리고, 옮기고 겹치고 나눌 수 있습니다.",
+        ),
     ),
     (
         Layout::Sidebar,
-        "Sidebar",
-        "Programs in a list down the side, each with its open windows under it.",
+        ("Sidebar", "사이드바"),
+        (
+            "Programs in a list down the side, each with its open windows under it.",
+            "프로그램이 옆쪽 목록에 놓이고, 각 프로그램 아래에 열린 창이 붙습니다.",
+        ),
     ),
     (
         Layout::Headless,
-        "Separate windows",
-        "No main window. Each program opens a window of its own; the tray icon or a shortcut finds the rest.",
+        ("Separate windows", "따로 뜨는 창"),
+        (
+            "No main window. Each program opens a window of its own; the tray icon or a shortcut finds the rest.",
+            "기본 창이 없습니다. 프로그램마다 제 창이 열리고, 나머지는 트레이 아이콘이나 단축키로 찾습니다.",
+        ),
     ),
 ];
 
 impl LauncherLayer {
     pub(super) fn layout_step(&self, window: &mut Window, cx: &Context<Self>) -> AnyElement {
+        let t = ducktape_host::locale::Tongue::of(cx);
         let ink = Ink::of(
             ducktape_host::theme::chosen(cx),
             self.prefs.read(cx).get().dark(),
@@ -56,11 +68,12 @@ impl LauncherLayer {
             .iter()
             .position(|(layout, ..)| *layout == picked)
             .unwrap_or_default();
-        let cards = CARDS.map(|(layout, name, line)| {
+        let cards = CARDS.map(|(layout, (key, name_ko), (line_en, line_ko))| {
+            let (name, line) = t.says((key, line_en), (name_ko, line_ko));
             let on = layout == picked;
             let pick = pick.clone();
             let card = div()
-                .id(SharedString::from(format!("layout-cards/{name}")))
+                .id(SharedString::from(format!("layout-cards/{key}")))
                 .control(Role::RadioButton, name)
                 .aria_description(line)
                 .aria_toggled(on.into())
@@ -112,7 +125,7 @@ impl LauncherLayer {
         .children(cards);
         let go = ink::button(
             "layout-continue",
-            "Continue",
+            t.says("Continue", "계속"),
             Kind::Primary,
             move |cx| go(cx),
             false,
@@ -124,13 +137,30 @@ impl LauncherLayer {
                 caption: self.node_caption(cx),
                 now: None,
                 footer: Footer {
-                    nudge: Some("Change it any time in Settings, Appearance.".into()),
+                    nudge: Some(
+                        t.says(
+                            "Change it any time in Settings, Appearance.",
+                            "설정의 모양에서 언제든 바꿀 수 있습니다.",
+                        )
+                        .into(),
+                    ),
                     actions: vec![go],
                     ..Footer::default()
                 },
-                label: "Screen layout".into(),
-                headline: "How should Ducktape sit on your screen?".into(),
-                lead: Some("This only arranges windows and the program list. Every program stays available.".into()),
+                label: t.says("Screen layout", "화면 배치").into(),
+                headline: t
+                    .says(
+                        "How should Ducktape sit on your screen?",
+                        "Ducktape를 화면에 어떻게 놓을까요?",
+                    )
+                    .into(),
+                lead: Some(
+                    t.says(
+                        "This only arranges windows and the program list. Every program stays available.",
+                        "창과 프로그램 목록의 배치만 바뀝니다. 모든 프로그램은 그대로 쓸 수 있습니다.",
+                    )
+                    .into(),
+                ),
                 body: vec![group.into_any_element()],
             },
             window,

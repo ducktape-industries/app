@@ -375,6 +375,7 @@ fn run_example() {
             name: "GPUI Typography".into(),
             disabled: false,
             items: vec![],
+            windows: false,
         }]);
 
         let fonts = [include_bytes!(

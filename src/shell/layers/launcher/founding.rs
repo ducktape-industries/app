@@ -8,6 +8,7 @@ use super::super::super::theme;
 use super::super::fields::{NativeInput, TextField};
 use super::{Back, Footer, LauncherLayer, LauncherScreen, models, part_list, walk};
 use crate::a11y::Control as _;
+use ducktape_host::locale::Tongue;
 use ducktape_host::session::{
     Attached, Course, Founded, Input, InputKind, PROVIDERS, Stage, Step, Waiting, courses,
     provider_named, providers_matching,
@@ -109,7 +110,13 @@ impl LauncherLayer {
         (!error.is_empty()).then(|| alert("founding-error", error.clone(), ink))
     }
 
-    fn account_rows(&self, state: &FoundingState, provider: &str, ink: &Ink) -> Vec<AnyElement> {
+    fn account_rows(
+        &self,
+        state: &FoundingState,
+        provider: &str,
+        ink: &Ink,
+        t: Tongue,
+    ) -> Vec<AnyElement> {
         let danger = ink.danger;
         let theirs = state.accounts.iter();
         let theirs = theirs.filter(|account| account.provider == provider);
@@ -146,7 +153,7 @@ impl LauncherLayer {
                 )
                 .child(div().text_color(danger).child(ink::link_running(
                     "model-remove",
-                    "Remove",
+                    t.says("Remove", "제거"),
                     remove,
                     true,
                     ink,
@@ -164,6 +171,7 @@ impl LauncherLayer {
         cx: &App,
         ink: &Ink,
     ) -> Vec<AnyElement> {
+        let t = ducktape_host::locale::Tongue::of(cx);
         let fields = &self.fields;
         let busy = Press::busy(state.busy);
         let mut add = Vec::new();
@@ -173,10 +181,10 @@ impl LauncherLayer {
             }
             let pasted = Typed {
                 key: "model-pasted",
-                label: "If the browser doesn't come back",
+                label: t.says("If the browser doesn't come back", "브라우저가 돌아오지 않으면"),
                 mono: true,
                 caption: Some(
-                    "Paste the code the sign-in page shows, or the whole address the browser ended on. It goes to the node sealed.",
+                    t.says("Paste the code the sign-in page shows, or the whole address the browser ended on. It goes to the node sealed.", "로그인 페이지에 보이는 코드나, 브라우저가 마지막에 머문 주소 전체를 붙여 넣으세요. 노드에 봉인되어 전달됩니다."),
                 ),
             };
             add.push(self.typed_field(&fields.model_pasted, pasted, window, cx, ink));
@@ -185,7 +193,7 @@ impl LauncherLayer {
             });
             add.push(ink::button(
                 "model-finish",
-                "Finish",
+                t.says("Finish", "마치기"),
                 Kind::Primary,
                 finish,
                 busy,
@@ -195,23 +203,33 @@ impl LauncherLayer {
         }
         let named = Typed {
             key: "model-name",
-            label: "Name",
+            label: t.says("Name", "이름"),
             mono: false,
             caption: None,
         };
         add.push(self.typed_field(&fields.model_name, named, window, cx, ink));
         let key = Typed {
             key: "model-key",
-            label: "API key",
+            label: t.says("API key", "API 키"),
             mono: true,
-            caption: Some("It goes to the node sealed; this device keeps only the name."),
+            caption: Some(t.says(
+                "It goes to the node sealed; this device keeps only the name.",
+                "노드에 봉인되어 전달되고, 이 기기에는 이름만 남습니다.",
+            )),
         };
         add.push(self.typed_field(&fields.model_key, key, window, cx, ink));
         let added = self.with_typed(
             [&fields.model_name, &fields.model_key],
             |founding, [name, key], cx| founding.add_key(name, key, cx),
         );
-        let add_account = ink::button("model-add", "Add account", Kind::Primary, added, busy, ink);
+        let add_account = ink::button(
+            "model-add",
+            t.says("Add account", "계정 추가"),
+            Kind::Primary,
+            added,
+            busy,
+            ink,
+        );
         add.push(
             div()
                 .flex()
@@ -230,10 +248,11 @@ impl LauncherLayer {
         cx: &App,
         ink: &Ink,
     ) -> AnyElement {
+        let t = ducktape_host::locale::Tongue::of(cx);
         let press = self.sheet_press(cx);
         let cancel = ink::link_pressed(
             "models-sheet-cancel",
-            "Cancel",
+            t.says("Cancel", "취소"),
             self.on_founding(Founding::cancel_adding),
             true,
             press,
@@ -242,7 +261,10 @@ impl LauncherLayer {
         let (title, body) = match adding {
             Adding::Providers => (
                 sans(500, 18.)
-                    .child(words("models-sheet-title", "Add an account"))
+                    .child(words(
+                        "models-sheet-title",
+                        t.says("Add an account", "계정 추가"),
+                    ))
                     .into_any_element(),
                 self.provider_rows(window, cx, ink),
             ),
@@ -260,7 +282,7 @@ impl LauncherLayer {
         };
         let card = div()
             .id("models-sheet")
-            .control(Role::Dialog, "Add an account")
+            .control(Role::Dialog, t.says("Add an account", "계정 추가"))
             .occlude()
             .w_full()
             .max_w(px(560.))
@@ -306,13 +328,14 @@ impl LauncherLayer {
     }
 
     fn provider_rows(&self, window: &mut Window, cx: &App, ink: &Ink) -> Vec<AnyElement> {
+        let t = ducktape_host::locale::Tongue::of(cx);
         let press = self.sheet_press(cx);
         let search = &self.fields.model_search;
         let typed = search.state.read(cx).value().to_string();
         let input = search.input(
             "model-search",
             TextField {
-                label: "Search providers".into(),
+                label: t.says("Search providers", "제공자 검색").into(),
                 private: false,
                 error: None,
                 size: 15.,
@@ -323,7 +346,7 @@ impl LauncherLayer {
         let boxed = field_box(input, focused, ink.field, 44., ink).into_any_element();
         let row = |provider: &'static Provider| {
             let pick = self.on_founding(move |founding, cx| founding.pick_provider(provider, cx));
-            let ways = provider.ways.iter().map(|way| way_short(*way));
+            let ways = provider.ways.iter().map(|way| way_named(*way, t));
             let caption = std::iter::once(provider.company).chain(ways);
             let shown = SheetRow {
                 id: SharedString::from(format!("provider/{}", provider.id)),
@@ -340,7 +363,10 @@ impl LauncherLayer {
             true => vec![
                 note(
                     "models-sheet-none",
-                    format!("No provider is called \"{}\".", typed.trim()),
+                    t.says(
+                        format!("No provider is called \"{}\".", typed.trim()),
+                        format!("\"{}\"(이)라는 제공자가 없습니다.", typed.trim()),
+                    ),
                     ink.muted,
                 )
                 .into_any_element(),
@@ -368,15 +394,19 @@ impl LauncherLayer {
         ink: &Ink,
     ) -> Vec<AnyElement> {
         let press = self.sheet_press(cx);
+        let t = Tongue::of(cx);
         let company = note("models-sheet-company", provider.company, ink.muted);
         let mut shown = vec![company.into_any_element()];
         let choosing = provider.ways.len() > 1;
         if choosing {
-            let asked = format!("How will this network reach {}?", provider.name);
+            let asked = t.says(
+                format!("How will this network reach {}?", provider.name),
+                format!("이 네트워크가 {}에 어떻게 닿을까요?", provider.name),
+            );
             let asked = sans(500, 15.).child(words("models-sheet-ask", asked));
             shown.push(asked.into_any_element());
             let rows = provider.ways.iter().map(|&way| {
-                let (title, caption) = way_words(provider, way);
+                let (title, caption) = way_words(provider, way, t);
                 let pick = self.on_founding(move |founding, cx| founding.pick_way(way, cx));
                 let shown = SheetRow {
                     id: SharedString::from(format!("way/{}", way_short(way))),
@@ -397,6 +427,7 @@ impl LauncherLayer {
     }
 
     fn providers(&self, state: &FoundingState, cx: &Context<Self>, ink: &Ink) -> Vec<AnyElement> {
+        let t = ducktape_host::locale::Tongue::of(cx);
         let mut providers: Vec<&str> = Vec::new();
         let named = state
             .accounts
@@ -410,8 +441,14 @@ impl LauncherLayer {
         }
         if providers.is_empty() {
             let none = match state.asking {
-                true => "Asking the providers you signed in to for their models.",
-                false => "No account yet. Each subscription you sign in to brings its models.",
+                true => t.says(
+                    "Asking the providers you signed in to for their models.",
+                    "로그인한 제공자들에게 모델을 묻는 중입니다.",
+                ),
+                false => t.says(
+                    "No account yet. Each subscription you sign in to brings its models.",
+                    "아직 계정이 없습니다. 로그인하는 구독마다 그 모델을 가져옵니다.",
+                ),
             };
             return vec![lead("models-none", none, ink).into_any_element()];
         }
@@ -439,8 +476,8 @@ impl LauncherLayer {
             };
             let toggle = (count != 0).then(|| {
                 let text = match others {
-                    true => "Newest only".to_owned(),
-                    false => format!("Others ({count})"),
+                    true => t.says("Newest only", "최신만").to_owned(),
+                    false => t.says(format!("Others ({count})"), format!("다른 모델 ({count})")),
                 };
                 ink::link_running("models-others", text, flip, true, ink)
             });
@@ -450,7 +487,7 @@ impl LauncherLayer {
                 .flex_col()
                 .gap(px(8.))
                 .child(tag("models-provider", label, ink))
-                .children(self.account_rows(state, provider, ink))
+                .children(self.account_rows(state, provider, ink, t))
                 .child(
                     div()
                         .flex()
@@ -484,15 +521,16 @@ impl LauncherLayer {
         )
     }
 
-    fn back(&self) -> Back {
+    fn back(&self, t: Tongue) -> Back {
         (
             "founding-back",
-            "Back",
+            t.says("Back", "뒤로"),
             Box::new(self.on_founding(Founding::back)),
         )
     }
 
     fn footer(&self, forward: Vec<AnyElement>, cx: &App, ink: &Ink) -> Footer {
+        let t = ducktape_host::locale::Tongue::of(cx);
         let state = self.founding.read(cx).get();
         let mut footer = Footer {
             actions: forward,
@@ -501,21 +539,39 @@ impl LauncherLayer {
         for course in courses(state) {
             let (id, label, kind) = match course {
                 Course::Back => {
-                    footer.back = Some(self.back());
+                    footer.back = Some(self.back(t));
                     continue;
                 }
-                Course::TryAgain | Course::RetryStep => {
-                    ("founding-try-again", "Try again", Kind::Primary)
-                }
+                Course::TryAgain | Course::RetryStep => (
+                    "founding-try-again",
+                    t.says("Try again", "다시 시도"),
+                    Kind::Primary,
+                ),
                 Course::AddModel => (
                     "founding-add-model",
-                    "Add a model account…",
+                    t.says("Add a model account…", "모델 계정 추가…"),
                     Kind::Secondary,
                 ),
-                Course::OpenDesk => ("founding-open-desk", "Open the desk", Kind::Secondary),
-                Course::StartOver => ("founding-start-over", "Start over", Kind::Primary),
-                Course::Remove => ("founding-remove", "Remove this node", Kind::Secondary),
-                Course::Forget => ("founding-forget", "Forget this founding", Kind::Secondary),
+                Course::OpenDesk => (
+                    "founding-open-desk",
+                    t.says("Open the desk", "데스크 열기"),
+                    Kind::Secondary,
+                ),
+                Course::StartOver => (
+                    "founding-start-over",
+                    t.says("Start over", "처음부터 다시"),
+                    Kind::Primary,
+                ),
+                Course::Remove => (
+                    "founding-remove",
+                    t.says("Remove this node", "이 노드 제거"),
+                    Kind::Secondary,
+                ),
+                Course::Forget => (
+                    "founding-forget",
+                    t.says("Forget this founding", "이 네트워크 만들기 잊기"),
+                    Kind::Secondary,
+                ),
             };
             let act = self.on_founding(move |founding, cx| founding.take(course, cx));
             let available = matches!(course, Course::TryAgain | Course::Remove | Course::Forget);
@@ -531,6 +587,7 @@ impl LauncherLayer {
     }
 
     fn place(&self, window: &mut Window, cx: &App) -> AnyElement {
+        let t = ducktape_host::locale::Tongue::of(cx);
         let ink = self.ink(cx);
         let state = self.founding.read(cx).get();
         let remote_only = matches!(state.stage, Stage::Address);
@@ -562,14 +619,20 @@ impl LauncherLayer {
                         card(
                             NodeAt::Here,
                             "place-here",
-                            "This computer",
-                            "Ducktape downloads and runs the node here.",
+                            t.says("This computer", "이 컴퓨터"),
+                            t.says(
+                                "Ducktape downloads and runs the node here.",
+                                "Ducktape가 여기서 노드를 내려받아 실행합니다.",
+                            ),
                         ),
                         card(
                             NodeAt::Elsewhere,
                             "place-elsewhere",
-                            "Another computer",
-                            "Use a node you started with ducktape run.",
+                            t.says("Another computer", "다른 컴퓨터"),
+                            t.says(
+                                "Use a node you started with ducktape run.",
+                                "ducktape run으로 시작한 노드를 씁니다.",
+                            ),
                         ),
                     ])
                     .into_any_element(),
@@ -582,7 +645,7 @@ impl LauncherLayer {
         } else {
             ink::button(
                 "place-continue",
-                "Continue",
+                t.says("Continue", "계속"),
                 Kind::Primary,
                 self.on_founding(Founding::place),
                 false,
@@ -595,12 +658,12 @@ impl LauncherLayer {
             .gap(px(4.))
             .child(ink::note(
                 "place-compute",
-                "Builds and checks (compute) run on a Linux computer or a Mac. You can add one to your network at any time.",
+                t.says("Builds and checks (compute) run on a Linux computer or a Mac. You can add one to your network at any time.", "빌드와 확인(compute)은 Linux 컴퓨터나 Mac에서 돌아갑니다. 언제든 네트워크에 추가할 수 있습니다."),
                 ink.muted,
             ))
             .child(ink::link_running(
                 "place-compute-guide",
-                "How to add compute",
+                t.says("How to add compute", "compute 추가 방법"),
                 |cx| cx.open_url(COMPUTE_GUIDE),
                 true,
                 &ink,
@@ -610,12 +673,23 @@ impl LauncherLayer {
         self.frame(
             LauncherScreen {
                 id: "place",
-                caption: "A node of your own.".into(),
+                caption: t.says("A node of your own.", "나만의 노드.").into(),
                 now: None,
                 footer: self.footer(vec![go], cx, &ink),
-                label: "Node".into(),
-                headline: "Where will your network run?".into(),
-                lead: Some("Nothing is downloaded or installed until you press Found.".into()),
+                label: t.says("Node", "노드").into(),
+                headline: t
+                    .says(
+                        "Where will your network run?",
+                        "네트워크를 어디서 돌릴까요?",
+                    )
+                    .into(),
+                lead: Some(
+                    t.says(
+                        "Nothing is downloaded or installed until you press Found.",
+                        "만들기를 누르기 전에는 아무것도 내려받거나 설치하지 않습니다.",
+                    )
+                    .into(),
+                ),
                 body,
             },
             window,
@@ -645,6 +719,7 @@ impl LauncherLayer {
     }
 
     fn details(&self, window: &mut Window, cx: &Context<Self>) -> AnyElement {
+        let t = ducktape_host::locale::Tongue::of(cx);
         let ink = self.ink(cx);
         let state = self.founding.read(cx).get();
         let fields = &self.fields;
@@ -656,14 +731,14 @@ impl LauncherLayer {
         };
         let network = self.typed_field(
             &fields.network_name,
-            name("network-name", "Network name"),
+            name("network-name", t.says("Network name", "네트워크 이름")),
             window,
             cx,
             &ink,
         );
         let user = self.typed_field(
             &fields.founder_name,
-            name("founder-name", "Your name"),
+            name("founder-name", t.says("Your name", "내 이름")),
             window,
             cx,
             &ink,
@@ -699,7 +774,7 @@ impl LauncherLayer {
                 ))
                 .child(ink::button(
                     ("founding-remove-login", index),
-                    "Remove",
+                    t.says("Remove", "제거"),
                     Kind::Small,
                     remove,
                     state.busy,
@@ -708,7 +783,7 @@ impl LauncherLayer {
         });
         let add = ink::button(
             "founding-add-account",
-            "Add a model account…",
+            t.says("Add a model account…", "모델 계정 추가…"),
             Kind::Secondary,
             self.on_founding(Founding::add_account),
             Press::busy(state.busy),
@@ -718,21 +793,21 @@ impl LauncherLayer {
             .flex()
             .flex_col()
             .gap_2()
-            .child(sans(500, 14.).child("Model accounts"))
+            .child(sans(500, 14.).child(t.says("Model accounts", "모델 계정")))
             .children(accounts)
             .child(div().flex().child(add));
         let picker = Select::new(&fields.team_model)
             .id("founding-team-model")
-            .accessibility_label("Team model")
+            .accessibility_label(t.says("Team model", "팀 모델"))
             .placeholder(if ready {
-                "Choose a model"
+                t.says("Choose a model", "모델 선택")
             } else {
-                "No account can answer"
+                t.says("No account can answer", "응답할 수 있는 계정이 없습니다")
             })
             .disabled(!ready || state.busy);
         let toggle = self.team_others.map(|expanded| {
             Checkbox::new("founding-show-other-models")
-                .label("Show other models")
+                .label(t.says("Show other models", "다른 모델 보기"))
                 .checked(expanded)
                 .disabled(state.busy)
                 .on_change(cx.listener(|this, checked, window, cx| {
@@ -741,7 +816,7 @@ impl LauncherLayer {
         });
         let model = field(
             "founding-model-label",
-            "Team model",
+            t.says("Team model", "팀 모델"),
             div()
                 .flex()
                 .flex_col()
@@ -760,10 +835,15 @@ impl LauncherLayer {
         let network_missing = fields.network_name.state.read(cx).value().trim().is_empty();
         let name_missing = fields.founder_name.state.read(cx).value().trim().is_empty();
         let missing = match () {
-            _ if network_missing => Some("Name your network."),
-            _ if name_missing => Some("Enter your name."),
-            _ if !ready => Some("Add an account that can answer now."),
-            _ if selected.is_none() => Some("Choose a model for your team."),
+            _ if network_missing => Some(t.says("Name your network.", "네트워크 이름을 정하세요.")),
+            _ if name_missing => Some(t.says("Enter your name.", "이름을 입력하세요.")),
+            _ if !ready => Some(t.says(
+                "Add an account that can answer now.",
+                "지금 응답할 수 있는 계정을 추가하세요.",
+            )),
+            _ if selected.is_none() => {
+                Some(t.says("Choose a model for your team.", "팀이 쓸 모델을 고르세요."))
+            }
             _ => None,
         };
         let press = if state.busy {
@@ -773,7 +853,7 @@ impl LauncherLayer {
         };
         let found = ink::button(
             "founding-found",
-            "Found",
+            t.says("Found", "만들기"),
             Kind::Primary,
             self.confirm_details(),
             press,
@@ -782,9 +862,13 @@ impl LauncherLayer {
         let mut footer = self.footer(vec![found], cx, &ink);
         footer.nudge = match missing {
             Some(reason) => Some(reason.into()),
-            None => {
-                Some("All usable accounts will be added. Remove any you don’t want billed.".into())
-            }
+            None => Some(
+                t.says(
+                    "All usable accounts will be added. Remove any you don’t want billed.",
+                    "쓸 수 있는 계정이 모두 추가됩니다. 요금이 나가지 않게 할 계정은 제거하세요.",
+                )
+                .into(),
+            ),
         };
         let mut body = vec![
             names.into_any_element(),
@@ -795,11 +879,11 @@ impl LauncherLayer {
         let screen = self.frame(
             LauncherScreen {
                 id: "founding-details",
-                caption: "A node of your own.".into(),
+                caption: t.says("A node of your own.", "나만의 노드.").into(),
                 now: None,
                 footer,
-                label: "Details".into(),
-                headline: "About your network".into(),
+                label: t.says("Details", "세부 정보").into(),
+                headline: t.says("About your network", "네트워크 정보").into(),
                 lead: None,
                 body,
             },
@@ -810,6 +894,7 @@ impl LauncherLayer {
     }
 
     fn installing(&self, steps: &[Step], window: &mut Window, cx: &App) -> AnyElement {
+        let t = ducktape_host::locale::Tongue::of(cx);
         let ink = self.ink(cx);
         let current = steps.iter().find(|step| {
             matches!(
@@ -823,11 +908,11 @@ impl LauncherLayer {
         self.frame(
             LauncherScreen {
                 id: "installing",
-                caption: "A node of your own.".into(),
+                caption: t.says("A node of your own.", "나만의 노드.").into(),
                 now: None,
                 footer: self.footer(Vec::new(), cx, &ink),
-                label: "Node".into(),
-                headline: walk::installing(steps).into(),
+                label: t.says("Node", "노드").into(),
+                headline: walk::installing(steps, t).into(),
                 lead,
                 body,
             },
@@ -837,20 +922,24 @@ impl LauncherLayer {
     }
 
     fn address(&self, window: &mut Window, cx: &App) -> ([AnyElement; 2], AnyElement) {
+        let t = ducktape_host::locale::Tongue::of(cx);
         let ink = self.ink(cx);
         let busy = self.founding.read(cx).get().busy;
         let fields = &self.fields;
         let address = Typed {
             key: "setup-endpoint",
-            label: "Node address",
+            label: t.says("Node address", "노드 주소"),
             mono: true,
             caption: None,
         };
         let code = Typed {
             key: "setup-code",
-            label: "Setup code",
+            label: t.says("Setup code", "설정 코드"),
             mono: true,
-            caption: Some("Only someone holding this code can found the network."),
+            caption: Some(t.says(
+                "Only someone holding this code can found the network.",
+                "이 코드를 가진 사람만 네트워크를 만들 수 있습니다.",
+            )),
         };
         let attach = self.with_typed(
             [&fields.setup_endpoint, &fields.setup_code],
@@ -858,7 +947,7 @@ impl LauncherLayer {
         );
         let go = ink::button(
             "setup-continue",
-            "Continue",
+            t.says("Continue", "계속"),
             Kind::Primary,
             attach,
             Press::busy(busy),
@@ -872,6 +961,7 @@ impl LauncherLayer {
     }
 
     fn attached(&self, attached: &Attached, window: &mut Window, cx: &Context<Self>) -> AnyElement {
+        let t = ducktape_host::locale::Tongue::of(cx);
         let ink = self.ink(cx);
         let state = self.founding.read(cx).get();
         let stopped = (attached.stopped.clone()).map(|why| alert("founding-stopped", why, &ink));
@@ -883,14 +973,17 @@ impl LauncherLayer {
             return self.frame(
                 LauncherScreen {
                     id: "founding-reaching",
-                    caption: "A node of your own.".into(),
+                    caption: t.says("A node of your own.", "나만의 노드.").into(),
                     now: None,
                     footer: self.footer(Vec::new(), cx, &ink),
-                    label: "Network".into(),
-                    headline: "Reaching your node".into(),
-                    lead: Some(format!(
-                        "The node at {} shows its founding here.",
-                        attached.endpoint
+                    label: t.says("Network", "네트워크").into(),
+                    headline: t.says("Reaching your node", "노드에 닿는 중").into(),
+                    lead: Some(t.says(
+                        format!("The node at {} shows its founding here.", attached.endpoint),
+                        format!(
+                            "{}의 노드가 여기서 네트워크 만들기를 보여 줍니다.",
+                            attached.endpoint
+                        ),
                     )),
                     body,
                 },
@@ -909,7 +1002,8 @@ impl LauncherLayer {
                 )
             }
             Waiting::Key { .. } if state.busy => (
-                "Making your founder key".into(),
+                t.says("Making your founder key", "창립자 키 만드는 중")
+                    .into(),
                 None,
                 Vec::new(),
                 Vec::new(),
@@ -917,15 +1011,15 @@ impl LauncherLayer {
             Waiting::Key { network, .. } => {
                 let found = ink::button(
                     "founding-found",
-                    format!("Found {network}"),
+                    t.says(format!("Found {network}"), format!("{network} 만들기")),
                     Kind::Primary,
                     self.on_founding(Founding::found),
                     Press::busy(state.busy),
                     &ink,
                 );
-                let lead = "This device makes the founder's key and signs the network's first steps. You press once; the node does the rest.";
+                let lead = t.says("This device makes the founder's key and signs the network's first steps. You press once; the node does the rest.", "이 기기가 창립자 키를 만들고 네트워크의 첫 단계에 서명합니다. 한 번만 누르면 나머지는 노드가 합니다.");
                 (
-                    format!("Found {network}"),
+                    t.says(format!("Found {network}"), format!("{network} 만들기")),
                     Some(lead.to_owned()),
                     Vec::new(),
                     vec![found],
@@ -935,8 +1029,14 @@ impl LauncherLayer {
                 return self.details(window, cx);
             }
             Waiting::Details { .. } => (
-                "Handing over your answers".into(),
-                Some("Your model account is sealed for this node.".into()),
+                t.says("Handing over your answers", "답을 넘기는 중").into(),
+                Some(
+                    t.says(
+                        "Your model account is sealed for this node.",
+                        "모델 계정이 이 노드용으로 봉인됐습니다.",
+                    )
+                    .into(),
+                ),
                 Vec::new(),
                 Vec::new(),
             ),
@@ -946,8 +1046,16 @@ impl LauncherLayer {
                     .iter()
                     .find(|step| step.progress == ducktape_host::session::Progress::Failed);
                 let heading = failed
-                    .map(|step| format!("Stopped at {}", step.title))
-                    .unwrap_or_else(|| "Founding stopped".into());
+                    .map(|step| {
+                        t.says(
+                            format!("Stopped at {}", step.title),
+                            format!("{}에서 멈췄습니다", step.title),
+                        )
+                    })
+                    .unwrap_or_else(|| {
+                        t.says("Founding stopped", "네트워크 만들기가 멈췄습니다")
+                            .into()
+                    });
                 let parts = failed.map_or(&[][..], |step| step.parts.as_slice());
                 let mut body = vec![alert("founding-stopped-step", why.clone(), &ink)];
                 body.extend(part_list(parts, &ink));
@@ -959,7 +1067,7 @@ impl LauncherLayer {
                 )
             }
             Waiting::Working | Waiting::Sign { .. } | Waiting::Done => {
-                let (headline, lead) = walk::working(&heard.progress, &heard.waiting);
+                let (headline, lead) = walk::working(&heard.progress, &heard.waiting, t);
                 let parts = part_list(walk::parts(&heard.progress), &ink);
                 (headline, lead, parts.into_iter().collect(), Vec::new())
             }
@@ -974,11 +1082,11 @@ impl LauncherLayer {
         body.extend(stopped);
         body.extend((attached.refused.clone()).map(|why| alert("founding-refused", why, &ink)));
         body.extend(self.founding_error(cx, &ink));
-        let label = "Network".to_owned();
+        let label = t.says("Network", "네트워크").to_owned();
         let screen = self.frame(
             LauncherScreen {
                 id: "founding",
-                caption: "A node of your own.".into(),
+                caption: t.says("A node of your own.", "나만의 노드.").into(),
                 now: None,
                 footer: self.footer(actions, cx, &ink),
                 label,
@@ -1022,11 +1130,12 @@ impl LauncherLayer {
         cx: &App,
         ink: &Ink,
     ) -> (Vec<AnyElement>, Option<AnyElement>) {
+        let t = ducktape_host::locale::Tongue::of(cx);
         match &input.kind {
             InputKind::Text { .. } => {
                 let typed = Typed {
                     key: "founding-answer",
-                    label: "Answer",
+                    label: t.says("Answer", "답"),
                     mono: false,
                     caption: None,
                 };
@@ -1036,7 +1145,7 @@ impl LauncherLayer {
                 });
                 let next = ink::button(
                     "founding-next",
-                    "Next",
+                    t.says("Next", "다음"),
                     Kind::Primary,
                     next,
                     Press::busy(busy),
@@ -1071,7 +1180,7 @@ impl LauncherLayer {
                 };
                 let next = ink::button(
                     "founding-next",
-                    "Next",
+                    t.says("Next", "다음"),
                     Kind::Primary,
                     self.on_founding(Founding::answer_chosen),
                     press,
@@ -1087,7 +1196,7 @@ impl LauncherLayer {
                     .gap(px(16.))
                     .child(ink::button(
                         "founding-add-account",
-                        "+ Add a model account",
+                        t.says("+ Add a model account", "+ 모델 계정 추가"),
                         Kind::Primary,
                         self.on_founding(Founding::add_account),
                         Press::busy(busy),
@@ -1095,7 +1204,7 @@ impl LauncherLayer {
                     ))
                     .child(note(
                         "founding-offered",
-                        offered_caption(&PROVIDERS),
+                        offered_caption(&PROVIDERS, t),
                         ink.muted,
                     ));
                 (vec![add.into_any_element()], None)
@@ -1104,6 +1213,7 @@ impl LauncherLayer {
     }
 
     fn opening(&self, opening: &Founded, window: &mut Window, cx: &App) -> AnyElement {
+        let t = ducktape_host::locale::Tongue::of(cx);
         let ink = self.ink(cx);
         let body = opening
             .stopped
@@ -1115,14 +1225,23 @@ impl LauncherLayer {
         self.frame(
             LauncherScreen {
                 id: "opening",
-                caption: "A node of your own.".into(),
+                caption: t.says("A node of your own.", "나만의 노드.").into(),
                 now: None,
                 footer: self.footer(Vec::new(), cx, &ink),
-                label: "Opening".into(),
-                headline: format!("Opening {}", opening.network),
-                lead: Some(format!(
-                    "Finding your account on the network at {}.",
-                    opening.endpoint
+                label: t.says("Opening", "여는 중").into(),
+                headline: t.says(
+                    format!("Opening {}", opening.network),
+                    format!("{} 여는 중", opening.network),
+                ),
+                lead: Some(t.says(
+                    format!(
+                        "Finding your account on the network at {}.",
+                        opening.endpoint
+                    ),
+                    format!(
+                        "{}의 네트워크에서 내 계정을 찾는 중입니다.",
+                        opening.endpoint
+                    ),
                 )),
                 body,
             },
@@ -1132,6 +1251,7 @@ impl LauncherLayer {
     }
 
     pub(super) fn models(&self, window: &mut Window, cx: &Context<Self>) -> AnyElement {
+        let t = ducktape_host::locale::Tongue::of(cx);
         let ink = self.ink(cx);
         let founding = self.founding.read(cx);
         let state = founding.get();
@@ -1142,7 +1262,7 @@ impl LauncherLayer {
             .gap(px(16.))
             .child(ink::button(
                 "models-add",
-                "+ Add an account",
+                t.says("+ Add an account", "+ 계정 추가"),
                 Kind::Secondary,
                 self.on_founding(Founding::add_account),
                 Press::busy(state.busy),
@@ -1150,12 +1270,12 @@ impl LauncherLayer {
             ))
             .child(note(
                 "models-offered",
-                offered_caption(&PROVIDERS),
+                offered_caption(&PROVIDERS, t),
                 ink.muted,
             ));
         let done = ink::button(
             "models-done",
-            "Done",
+            t.says("Done", "완료"),
             Kind::Secondary,
             self.on_founding(Founding::leave_models),
             false,
@@ -1174,18 +1294,25 @@ impl LauncherLayer {
         let screen = self.frame(
             LauncherScreen {
                 id: "models",
-                caption: "The models this network reaches, and the sign-ins it reaches them with."
+                caption: t
+                    .says(
+                        "The models this network reaches, and the sign-ins it reaches them with.",
+                        "이 네트워크가 쓰는 모델과, 그 모델에 닿는 로그인입니다.",
+                    )
                     .into(),
                 now: None,
                 footer: Footer {
                     actions: vec![done],
                     ..Footer::default()
                 },
-                label: "Models".into(),
-                headline: "Models".into(),
+                label: t.says("Models", "모델").into(),
+                headline: t.says("Models", "모델").into(),
                 lead: Some(
-                    "Each subscription this network signs in with, and the models it brings."
-                        .into(),
+                    t.says(
+                        "Each subscription this network signs in with, and the models it brings.",
+                        "이 네트워크가 로그인하는 구독마다, 그 구독이 가져오는 모델입니다.",
+                    )
+                    .into(),
                 ),
                 body,
             },
@@ -1262,37 +1389,55 @@ fn way_short(way: Way) -> &'static str {
     }
 }
 
-fn way_words(provider: &Provider, way: Way) -> (String, String) {
+fn way_named(way: Way, t: Tongue) -> &'static str {
+    match way {
+        Way::Plan(_) => t.says("Plan sign-in", "요금제 로그인"),
+        Way::Key(_) => t.says("API key", "API 키"),
+    }
+}
+
+fn way_words(provider: &Provider, way: Way, t: Tongue) -> (String, String) {
     match way {
         Way::Plan(_) => (
-            format!("Sign in with a {} plan", provider.name),
-            format!("Opens {}'s sign-in in your browser.", provider.name),
+            t.says(
+                format!("Sign in with a {} plan", provider.name),
+                format!("{} 요금제로 로그인", provider.name),
+            ),
+            t.says(
+                format!("Opens {}'s sign-in in your browser.", provider.name),
+                format!("브라우저에서 {} 로그인을 엽니다.", provider.name),
+            ),
         ),
         Way::Key(_) => (
-            "API key".to_owned(),
-            format!("A key you make in your {} account.", provider.company),
+            t.says("API key", "API 키").to_owned(),
+            t.says(
+                format!("A key you make in your {} account.", provider.company),
+                format!("{} 계정에서 만든 키입니다.", provider.company),
+            ),
         ),
     }
 }
 
-fn offered_caption(providers: &[Provider]) -> String {
+fn offered_caption(providers: &[Provider], t: Tongue) -> String {
     let mut ways: Vec<&str> = Vec::new();
     for way in providers.iter().flat_map(|provider| provider.ways) {
         let named = match way {
-            Way::Plan(_) => "a plan sign-in",
-            Way::Key(_) => "an API key",
+            Way::Plan(_) => t.says("a plan sign-in", "요금제 로그인"),
+            Way::Key(_) => t.says("an API key", "API 키"),
         };
         if !ways.contains(&named) {
             ways.push(named);
         }
     }
-    let counted = match providers.len() {
-        1 => "1 provider".to_owned(),
-        count => format!("{count} providers"),
+    let counted = match (providers.len(), t) {
+        (1, Tongue::English) => "1 provider".to_owned(),
+        (count, Tongue::English) => format!("{count} providers"),
+        (count, Tongue::Korean) => format!("제공자 {count}곳"),
     };
+    let or = t.says(" or ", " 또는 ");
     let either = match ways.split_last() {
         Some((last, [])) => (*last).to_owned(),
-        Some((last, rest)) => format!("{} or {last}", rest.join(", ")),
+        Some((last, rest)) => format!("{}{or}{last}", rest.join(", ")),
         None => String::new(),
     };
     format!("{counted}: {either}")
@@ -1381,15 +1526,21 @@ mod tests {
             company: "Plans",
             ways: &[Way::Plan(view_wire::methods::ModelPlan::Claude)],
         };
-        let one = offered_caption(std::slice::from_ref(&plans));
+        let one = offered_caption(
+            std::slice::from_ref(&plans),
+            ducktape_host::locale::Tongue::English,
+        );
         assert_eq!(one, "1 provider: a plan sign-in");
-        let both = offered_caption(&PROVIDERS[..1]);
+        let both = offered_caption(&PROVIDERS[..1], ducktape_host::locale::Tongue::English);
         assert_eq!(both, "1 provider: a plan sign-in or an API key");
         let every = format!(
             "{} providers: a plan sign-in or an API key",
             PROVIDERS.len()
         );
-        assert_eq!(offered_caption(&PROVIDERS), every);
+        assert_eq!(
+            offered_caption(&PROVIDERS, ducktape_host::locale::Tongue::English),
+            every
+        );
     }
 
     #[gpui_kit::test]

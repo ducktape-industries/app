@@ -129,6 +129,7 @@ pub(crate) struct Windows {
     /// The macOS Window menu's Keep on Top check, as last set: the front
     /// window's state (`sync_menu`).
     menu_on_top: bool,
+    menu_tongue: Option<ducktape_host::locale::Tongue>,
     /// The pop-outs' windows, derived (`popped_moved`): the console's
     /// chrome lists them.
     popped: Entity<Slice<Popped>>,
@@ -239,6 +240,7 @@ impl Windows {
         let layout = common.prefs.read(cx).get().layout_or_default();
         cx.set_quit_mode(quit_mode(layout));
         let subscriptions = vec![
+            cx.observe_global::<ducktape_host::locale::Languages>(|this, cx| this.sync_menu(cx)),
             cx.observe(&common.prefs, |this, prefs, cx| {
                 let appearance = prefs.read(cx).get().appearance;
                 if appearance != this.appearance {
@@ -282,6 +284,7 @@ impl Windows {
             linked: BTreeMap::new(),
             slot_feed: None,
             menu_on_top: false,
+            menu_tongue: None,
             popped: cx.new(|_| Slice::new(Popped::default())),
             #[cfg(not(target_arch = "wasm32"))]
             sessions: cx.new(|_| super::Sessions::new()),
@@ -1164,11 +1167,12 @@ impl Windows {
             .by_window
             .get(&key)
             .map_or_else(|| self.home.clone(), |own| own.net.clone());
+        let t = ducktape_host::locale::Tongue::of(cx);
         let title = match kind {
             WindowKind::Console => "Ducktape".to_owned(),
-            WindowKind::Dialog(overlay) => overlay.title().to_owned(),
+            WindowKind::Dialog(overlay) => overlay.title(t).to_owned(),
             WindowKind::View { program } => {
-                crate::shell::panes::label(net.rail.read(cx).rows(), program)
+                crate::shell::panes::label(net.rail.read(cx).rows(), program, t)
             }
         };
         // the launcher is a small window of a fixed size; the desk grows
@@ -1534,8 +1538,11 @@ impl Windows {
     /// bar, not one item).
     fn sync_menu(&mut self, cx: &mut App) {
         let on = self.front.is_some_and(|front| self.on_top.contains(&front));
-        if on != self.menu_on_top {
+        let tongue = Some(ducktape_host::locale::Tongue::of(cx));
+        let menu_moved = (on, tongue) != (self.menu_on_top, self.menu_tongue);
+        if menu_moved {
             self.menu_on_top = on;
+            self.menu_tongue = tongue;
             crate::shell::keys::menus(on, cx);
         }
     }
@@ -1701,12 +1708,13 @@ impl Windows {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn titled(&self, cx: &App) -> Vec<(u64, String)> {
         let rail = self.home.rail.read(cx).rows();
+        let t = ducktape_host::locale::Tongue::of(cx);
         self.by_window
             .iter()
             .filter(|(key, _)| !self.is_console(**key))
             .filter_map(|(key, own)| {
                 let program = own.desk.read(cx).get().panes.first()?.program;
-                Some((key.0, crate::shell::panes::label(rail, program)))
+                Some((key.0, crate::shell::panes::label(rail, program, t)))
             })
             .collect()
     }

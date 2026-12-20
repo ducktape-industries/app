@@ -35,14 +35,14 @@ impl Overlay {
         )
     }
 
-    pub(crate) fn title(self) -> &'static str {
+    pub(crate) fn title(self, t: ducktape_host::locale::Tongue) -> &'static str {
         match self {
-            Self::Settings(_) => "Settings",
-            Self::Approve => "Add a device",
-            Self::Consent(_) => "Confirm",
-            Self::Menu(Popover::Account) => "Account",
-            Self::Menu(Popover::Notifications) => "Notifications",
-            Self::Network => "Networks",
+            Self::Settings(_) => t.says("Settings", "설정"),
+            Self::Approve => t.says("Add a device", "기기 추가"),
+            Self::Consent(_) => t.says("Confirm", "확인"),
+            Self::Menu(Popover::Account) => t.says("Account", "계정"),
+            Self::Menu(Popover::Notifications) => t.says("Notifications", "알림"),
+            Self::Network => t.says("Networks", "네트워크"),
             _ => "Ducktape",
         }
     }

@@ -34,8 +34,9 @@ impl Chrome {
             )
             .child(drag_handle("sidebar-handle", titlebar));
         let rail = self.network_rail(&bar, ink, cx);
+        let t = ducktape_host::locale::Tongue::of(cx);
         let search = self
-            .search(false, ink)
+            .search(false, ink, t)
             .w_full()
             .px(px(14.))
             .justify_between();
@@ -60,7 +61,7 @@ impl Chrome {
                     .min_w_0(),
                 None => div().flex_1().min_w_0(),
             })
-            .child(self.gear(ink).h_full());
+            .child(self.gear(ink, t).h_full());
         div()
             .id("sidebar")
             .control(Role::MenuBar, "Ducktape")

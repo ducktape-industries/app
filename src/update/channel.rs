@@ -596,7 +596,12 @@ impl Updater {
 
     #[cfg(test)]
     pub(super) fn shown(&self) -> Shown {
-        Shown::of(self.channel, read_automatic(&self.layout), &self.reading())
+        Shown::of(
+            self.channel,
+            read_automatic(&self.layout),
+            &self.reading(),
+            ducktape_host::locale::Tongue::English,
+        )
     }
 
     fn publish(&self) {
@@ -839,12 +844,13 @@ pub(crate) fn rendered_here() -> usize {
     RENDERED_HERE.with(std::cell::Cell::get)
 }
 
-pub(crate) fn updates() -> Updates {
+pub(crate) fn updates(t: ducktape_host::locale::Tongue) -> Updates {
     match (*lock(&CHOSEN), lock(&READING).clone()) {
         (Some(chosen), Some(reading)) => Updates::Here(Shown::of(
             chosen,
             AUTOMATIC.load(Ordering::SeqCst),
             &reading,
+            t,
         )),
         _ if ELSEWHERE.load(Ordering::SeqCst) => Updates::Elsewhere,
         _ => Updates::Off,
@@ -852,7 +858,12 @@ pub(crate) fn updates() -> Updates {
 }
 
 impl Shown {
-    fn of(chosen: Channel, automatic: bool, reading: &Reading) -> Shown {
+    fn of(
+        chosen: Channel,
+        automatic: bool,
+        reading: &Reading,
+        t: ducktape_host::locale::Tongue,
+    ) -> Shown {
         let restart = matches!(&reading.phase, Phase::Staged(staged) if staged.refused.is_none() && (automatic || staged.asked));
         let update_now = !automatic
             && matches!(
@@ -862,13 +873,13 @@ impl Shown {
         Shown {
             channel: chosen,
             automatic,
-            status: status(chosen, reading),
+            status: status(chosen, reading, t),
             download_size: download_size(chosen, reading),
             restart,
             update_now,
-            checked: last_check(chosen, reading),
+            checked: last_check(chosen, reading, t),
             checking: CHECKING.load(Ordering::SeqCst),
-            progress: progress(reading, *lock(&RECEIVED)),
+            progress: progress(reading, *lock(&RECEIVED), t),
         }
     }
 }
@@ -885,7 +896,11 @@ fn download_size(chosen: Channel, reading: &Reading) -> Option<String> {
     Some(bytes(size))
 }
 
-fn progress(reading: &Reading, received: Option<(Sha, u64)>) -> Option<Progress> {
+fn progress(
+    reading: &Reading,
+    received: Option<(Sha, u64)>,
+    t: ducktape_host::locale::Tongue,
+) -> Option<Progress> {
     let Phase::Downloading(downloading) = &reading.phase else {
         return None;
     };
@@ -896,7 +911,10 @@ fn progress(reading: &Reading, received: Option<(Sha, u64)>) -> Option<Progress>
     Some(Progress {
         have,
         size,
-        said: format!("{} of {}", bytes(have), bytes(size)),
+        said: t.says(
+            format!("{} of {}", bytes(have), bytes(size)),
+            format!("{} 중 {}", bytes(size), bytes(have)),
+        ),
     })
 }
 
@@ -917,23 +935,45 @@ fn title(channel: Channel) -> &'static str {
     }
 }
 
-fn status(chosen: Channel, reading: &Reading) -> String {
+fn title_in(channel: Channel, t: ducktape_host::locale::Tongue) -> &'static str {
+    match channel {
+        Channel::Stable => t.says(title(channel), "안정"),
+        Channel::Development => t.says(title(channel), "개발"),
+    }
+}
+
+fn status(chosen: Channel, reading: &Reading, t: ducktape_host::locale::Tongue) -> String {
     match &reading.phase {
         Phase::Staged(staged) => {
             return match &staged.refused {
-                None => format!(
-                    "{} is ready: it takes over at the next start",
-                    staged.display
+                None => t.says(
+                    format!(
+                        "{} is ready: it takes over at the next start",
+                        staged.display
+                    ),
+                    format!(
+                        "{}이(가) 준비됐습니다. 다음에 시작할 때 바뀝니다",
+                        staged.display
+                    ),
                 ),
-                Some(reason) => {
+                Some(reason) => t.says(
                     format!(
                         "{} did not start ({reason}): this one keeps running",
                         staged.display
-                    )
-                }
+                    ),
+                    format!(
+                        "{}이(가) 시작하지 못했습니다({reason}). 지금 버전이 계속 돌아갑니다",
+                        staged.display
+                    ),
+                ),
             };
         }
-        Phase::Downloading(downloading) => return format!("Downloading {}", downloading.display),
+        Phase::Downloading(downloading) => {
+            return t.says(
+                format!("Downloading {}", downloading.display),
+                format!("{} 내려받는 중", downloading.display),
+            );
+        }
         _ => {}
     }
     if let Some(rolled_back) = &reading.rolled_back {
@@ -941,40 +981,77 @@ fn status(chosen: Channel, reading: &Reading) -> String {
             true => rolled_back.failed.short(),
             false => rolled_back.display.clone(),
         };
-        return format!("Went back from {failed}: it never came up");
+        return t.says(
+            format!("Went back from {failed}: it never came up"),
+            format!("{failed}에서 되돌렸습니다. 끝내 시작되지 않았습니다"),
+        );
     }
     if chosen != reading.channel {
-        return format!("Checking {}…", title(chosen));
+        return t.says(
+            format!("Checking {}…", title(chosen)),
+            format!("{} 확인하는 중…", title_in(chosen, t)),
+        );
     }
     match &reading.banner {
-        None => "Not checked yet".into(),
-        Some(UpdateBanner::UpToDate | UpdateBanner::Ready { .. }) => "Up to date".into(),
-        Some(UpdateBanner::Available { display, .. }) => {
-            format!("{display} is available: it is not installed")
+        None => t.says("Not checked yet", "아직 확인하지 않았습니다").into(),
+        Some(UpdateBanner::UpToDate | UpdateBanner::Ready { .. }) => {
+            t.says("Up to date", "최신 버전입니다").into()
         }
-        Some(UpdateBanner::Refused(ManifestRefusal::SequenceNotNewer)) => format!(
-            "{} has nothing newer than this version yet: this one stays until it does",
-            title(reading.channel)
+        Some(UpdateBanner::Available { display, .. }) => t.says(
+            format!("{display} is available: it is not installed"),
+            format!("{display}을(를) 받을 수 있습니다. 아직 설치하지 않았습니다"),
         ),
-        Some(UpdateBanner::Refused(refusal)) => format!("Last check refused: {refusal}"),
-        Some(UpdateBanner::DownloadFailed { reason, .. }) => format!("Download failed: {reason}"),
-        Some(UpdateBanner::VerifyRefused { reason, .. }) => {
-            format!("Verification refused: {reason}")
-        }
-        Some(UpdateBanner::QualifyFailed { reason, .. }) => {
-            format!("The new release did not start: {reason}")
-        }
+        Some(UpdateBanner::Refused(ManifestRefusal::SequenceNotNewer)) => t.says(
+            format!(
+                "{} has nothing newer than this version yet: this one stays until it does",
+                title(reading.channel)
+            ),
+            format!(
+                "{} 채널에 아직 이 버전보다 새 것이 없습니다. 나올 때까지 이 버전을 씁니다",
+                title_in(reading.channel, t)
+            ),
+        ),
+        Some(UpdateBanner::Refused(refusal)) => t.says(
+            format!("Last check refused: {refusal}"),
+            format!("마지막 확인이 거절됐습니다: {refusal}"),
+        ),
+        Some(UpdateBanner::DownloadFailed { reason, .. }) => t.says(
+            format!("Download failed: {reason}"),
+            format!("내려받지 못했습니다: {reason}"),
+        ),
+        Some(UpdateBanner::VerifyRefused { reason, .. }) => t.says(
+            format!("Verification refused: {reason}"),
+            format!("검증이 거절됐습니다: {reason}"),
+        ),
+        Some(UpdateBanner::QualifyFailed { reason, .. }) => t.says(
+            format!("The new release did not start: {reason}"),
+            format!("새 릴리스가 시작하지 못했습니다: {reason}"),
+        ),
     }
 }
 
-fn last_check(chosen: Channel, reading: &Reading) -> Option<String> {
+fn last_check(
+    chosen: Channel,
+    reading: &Reading,
+    t: ducktape_host::locale::Tongue,
+) -> Option<String> {
     if matches!(reading.phase, Phase::Downloading(_)) || chosen != reading.channel {
         return None;
     }
     let Checked { at, answered } = reading.checked?;
     Some(match answered {
-        true => format!("checked at {}", clock(at)),
-        false => format!("{} did not answer at {}", title(reading.channel), clock(at)),
+        true => t.says(
+            format!("checked at {}", clock(at)),
+            format!("{}에 확인함", clock(at)),
+        ),
+        false => t.says(
+            format!("{} did not answer at {}", title(reading.channel), clock(at)),
+            format!(
+                "{}이(가) {}에 응답하지 않음",
+                title_in(reading.channel, t),
+                clock(at)
+            ),
+        ),
     })
 }
 

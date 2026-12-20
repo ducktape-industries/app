@@ -9,26 +9,48 @@ use crate::a11y::Control as _;
 use ducktape_host::memory::{self, Figure, Group, OsMemory, Owned, Region};
 use gpui_kit::*;
 
-const GROUPS: &[(Group, &str, &str)] = &[
-    (Group::View, "views", "VIEWS · WASM MEMORY"),
-    (Group::Notifier, "notifiers", "NOTIFIERS · WASM MEMORY"),
-    (Group::Pictures, "pictures", "PICTURES THE VIEWS SENT"),
-    (Group::Rasters, "rasters", "DECODED PICTURES"),
-    (Group::SvgRasters, "svg", "SVG RASTERS"),
+const GROUPS: &[(Group, &str, (&str, &str))] = &[
+    (
+        Group::View,
+        "views",
+        ("VIEWS · WASM MEMORY", "뷰 · WASM 메모리"),
+    ),
+    (
+        Group::Notifier,
+        "notifiers",
+        ("NOTIFIERS · WASM MEMORY", "알림기 · WASM 메모리"),
+    ),
+    (
+        Group::Pictures,
+        "pictures",
+        ("PICTURES THE VIEWS SENT", "뷰가 보낸 그림"),
+    ),
+    (
+        Group::Rasters,
+        "rasters",
+        ("DECODED PICTURES", "디코딩한 그림"),
+    ),
+    (Group::SvgRasters, "svg", ("SVG RASTERS", "SVG 래스터")),
     (
         Group::Code,
         "code",
-        "COMPILED VIEW CODE · NOT IN THE FOOTPRINT",
+        (
+            "COMPILED VIEW CODE · NOT IN THE FOOTPRINT",
+            "컴파일한 뷰 코드 · 사용량에 들지 않음",
+        ),
     ),
     (
         Group::PreparedCode,
         "prepared",
-        "PREPARED WASM · NATIVE HEAP",
+        ("PREPARED WASM · NATIVE HEAP", "준비한 WASM · 네이티브 힙"),
     ),
     (
         Group::Fonts,
         "fonts",
-        "BUNDLED FONTS · NOT IN THE FOOTPRINT",
+        (
+            "BUNDLED FONTS · NOT IN THE FOOTPRINT",
+            "번들 글꼴 · 사용량에 들지 않음",
+        ),
     ),
 ];
 
@@ -91,6 +113,7 @@ impl Render for MemoryPane {
             self.regions.as_deref(),
             again,
             &ink,
+            ducktape_host::locale::Tongue::of(cx),
         )
     }
 }
@@ -105,6 +128,7 @@ fn page(
     regions: Option<&[Region]>,
     again: impl Fn(&mut App) + 'static,
     ink: &Ink,
+    t: ducktape_host::locale::Tongue,
 ) -> AnyElement {
     let section = |id: &str, title: String| {
         mono(400, 12.)
@@ -150,10 +174,10 @@ fn page(
                 .items_center()
                 .justify_between()
                 .gap(px(16.))
-                .child(h1("memory/heading", "Memory", ink))
+                .child(h1("memory/heading", t.says("Memory", "메모리"), ink))
                 .child(button(
                     "memory/regions",
-                    "Read regions again",
+                    t.says("Read regions again", "영역 다시 읽기"),
                     Kind::Small,
                     again,
                     false,
@@ -162,20 +186,40 @@ fn page(
         )
         .child(said(
             "memory/lead",
-            "Read on each frame this window draws, and the OS's regions when it opened and on Read regions again.",
+            t.says(
+                "Read on each frame this window draws, and the OS's regions when it opened and on Read regions again.",
+                "이 창이 그릴 때마다 읽고, OS 영역은 창이 열릴 때와 영역 다시 읽기를 누를 때 읽습니다.",
+            ),
         ))
-        .child(section("memory/os", "AS THE OS COUNTS IT".to_owned()));
+        .child(section(
+            "memory/os",
+            t.says("AS THE OS COUNTS IT", "OS가 센 값").to_owned(),
+        ));
     match os {
         Some(os) => {
             let figure = match os.figure {
-                Figure::Footprint => "Footprint (Activity Monitor's figure)",
-                Figure::Resident => "Resident pages",
+                Figure::Footprint => t.says(
+                    "Footprint (Activity Monitor's figure)",
+                    "사용량 (활동 모니터의 수치)",
+                ),
+                Figure::Resident => t.says("Resident pages", "상주 페이지"),
             };
             let figures = [
                 ("total", figure, Some(os.bytes)),
-                ("peak", "Peak", os.peak),
-                ("heap", "Heap in use (the allocator's figure)", os.heap),
-                ("graphics", "Graphics (the OS's ledger)", os.graphics),
+                ("peak", t.says("Peak", "최대"), os.peak),
+                (
+                    "heap",
+                    t.says(
+                        "Heap in use (the allocator's figure)",
+                        "쓰는 힙 (할당기의 수치)",
+                    ),
+                    os.heap,
+                ),
+                (
+                    "graphics",
+                    t.says("Graphics (the OS's ledger)", "그래픽 (OS의 장부)"),
+                    os.graphics,
+                ),
             ];
             for (id, name, bytes) in figures {
                 if let Some(bytes) = bytes {
@@ -186,11 +230,15 @@ fn page(
         None => {
             body = body.child(said(
                 "memory/os/none",
-                "This system reports no figure for the app.",
+                t.says(
+                    "This system reports no figure for the app.",
+                    "이 시스템은 앱의 수치를 알려 주지 않습니다.",
+                ),
             ))
         }
     }
-    for &(group, id, title) in GROUPS {
+    for &(group, id, (title_en, title_ko)) in GROUPS {
+        let title = t.says(title_en, title_ko);
         let mut held: Vec<&Owned> = owners.iter().filter(|owned| owned.group == group).collect();
         if held.is_empty() {
             continue;
@@ -203,9 +251,10 @@ fn page(
         ));
         for (n, owned) in held.into_iter().enumerate() {
             let value = match owned.resident {
-                Some(resident) if resident != owned.bytes => {
-                    format!("{} · {} resident", mib(owned.bytes), mib(resident))
-                }
+                Some(resident) if resident != owned.bytes => t.says(
+                    format!("{} · {} resident", mib(owned.bytes), mib(resident)),
+                    format!("{} · 상주 {}", mib(owned.bytes), mib(resident)),
+                ),
                 _ => mib(owned.bytes),
             };
             body = body.child(row(format!("memory/{id}/{n}"), owned.name.clone(), value));
@@ -213,7 +262,8 @@ fn page(
     }
     body = body.child(section(
         "memory/regions/title",
-        "OS REGIONS · DIRTY · RESIDENT".to_owned(),
+        t.says("OS REGIONS · DIRTY · RESIDENT", "OS 영역 · 더티 · 상주")
+            .to_owned(),
     ));
     match regions {
         Some(regions) if !regions.is_empty() => {
@@ -228,13 +278,16 @@ fn page(
         _ => {
             body = body.child(said(
                 "memory/region/none",
-                "This system reports no regions.",
+                t.says(
+                    "This system reports no regions.",
+                    "이 시스템은 영역을 알려 주지 않습니다.",
+                ),
             ))
         }
     }
     div()
         .id("memory")
-        .control(Role::Document, "Memory")
+        .control(Role::Document, t.says("Memory", "메모리"))
         .size_full()
         .overflow_scroll()
         .child(

@@ -12,6 +12,7 @@ use gpui_kit::*;
 
 impl LauncherLayer {
     pub(super) fn connect(&self, window: &mut Window, cx: &App) -> AnyElement {
+        let t = ducktape_host::locale::Tongue::of(cx);
         let session = self.session.read(cx).get();
         let known = self.known.read(cx).get();
         let ink = Ink::of(
@@ -25,7 +26,9 @@ impl LauncherLayer {
         let input = self.fields.endpoint.input(
             "endpoint",
             TextField {
-                label: "Node address or access info".into(),
+                label: t
+                    .says("Node address or access info", "노드 주소 또는 접속 정보")
+                    .into(),
                 private: false,
                 error: note.clone(),
                 size: 15.,
@@ -41,8 +44,14 @@ impl LauncherLayer {
             (Some(note), _) => Some(alert("connect-error", note.clone(), &ink)),
             (None, true) => {
                 let reaching = [row(
-                    format!("Reaching {}", session.reaching),
-                    "Waiting for the node to answer",
+                    t.says(
+                        format!("Reaching {}", session.reaching),
+                        format!("{}에 닿는 중", session.reaching),
+                    ),
+                    t.says(
+                        "Waiting for the node to answer",
+                        "노드의 응답을 기다리는 중",
+                    ),
                     Progress::Running,
                 )];
                 Some(
@@ -50,7 +59,10 @@ impl LauncherLayer {
                         div().id("connect-status"),
                         Role::Status,
                         accesskit::Live::Polite,
-                        format!("Reaching {}…", session.reaching),
+                        t.says(
+                            format!("Reaching {}…", session.reaching),
+                            format!("{}에 닿는 중…", session.reaching),
+                        ),
                     )
                     .children(step_rows(&reaching, &ink))
                     .into_any_element(),
@@ -60,7 +72,7 @@ impl LauncherLayer {
         };
         let form = field(
             "endpoint-label",
-            "Node address or access info",
+            t.says("Node address or access info", "노드 주소 또는 접속 정보"),
             field_box(input, focused, border, 44., &ink)
                 .font_family(theme::FAMILY_MONO)
                 .into_any_element(),
@@ -114,7 +126,10 @@ impl LauncherLayer {
                 .id(SharedString::from(format!("forget/{}", entry.url)))
                 .control(
                     Role::Button,
-                    SharedString::from(format!("Forget {}", entry.url)),
+                    SharedString::from(t.says(
+                        format!("Forget {}", entry.url),
+                        format!("{} 잊기", entry.url),
+                    )),
                 )
                 .cursor_pointer()
                 .flex_shrink_0()
@@ -143,7 +158,7 @@ impl LauncherLayer {
                 .flex()
                 .flex_col()
                 .child(
-                    tag("recent-title", "Recent", &ink)
+                    tag("recent-title", t.says("Recent", "최근"), &ink)
                         .pb(px(8.))
                         .border_b_1()
                         .border_color(ink.line),
@@ -154,7 +169,7 @@ impl LauncherLayer {
         let set_up = closing(
             [ink::link_running(
                 "set-up-node",
-                "Set up a new node",
+                t.says("Set up a new node", "새 노드 설정"),
                 self.on_founding(Founding::open),
                 false,
                 &ink,
@@ -163,14 +178,14 @@ impl LauncherLayer {
         )
         .into_any_element();
         let caption = match known.recent_endpoints.is_empty() {
-            true => "No network yet.",
-            false => "A node, drawn in characters.",
+            true => t.says("No network yet.", "아직 네트워크가 없습니다."),
+            false => t.says("A node, drawn in characters.", "글자로 그린 노드."),
         };
         let connect = ink::button(
             "connect",
             match session.connecting {
-                true => "Connecting…",
-                false => "Connect",
+                true => t.says("Connecting…", "연결하는 중…"),
+                false => t.says("Connect", "연결"),
             },
             Kind::Primary,
             {
@@ -188,13 +203,13 @@ impl LauncherLayer {
                 footer: Footer {
                     nudge: session
                         .connecting
-                        .then(|| "Moves on by itself when the node answers.".into()),
+                        .then(|| t.says("Moves on by itself when the node answers.", "노드가 응답하면 저절로 넘어갑니다.").into()),
                     actions: vec![connect],
                     ..Footer::default()
                 },
-                label: "Network".into(),
-                headline: "Connect to a network".into(),
-                lead: Some("Any node on it will do. The node serves the programs you use and keeps your account.".into()),
+                label: t.says("Network", "네트워크").into(),
+                headline: t.says("Connect to a network", "네트워크에 연결").into(),
+                lead: Some(t.says("Any node on it will do. The node serves the programs you use and keeps your account.", "그 네트워크의 노드라면 어느 것이든 됩니다. 노드가 내가 쓰는 프로그램을 제공하고 내 계정을 지킵니다.").into()),
                 body: std::iter::once(form.into_any_element())
                     .chain(recent)
                     .chain(std::iter::once(set_up))

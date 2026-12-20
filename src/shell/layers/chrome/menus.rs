@@ -18,6 +18,7 @@ impl Chrome {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let t = ducktape_host::locale::Tongue::of(cx);
         let drawn = self.drawn.read(cx).get().clone();
         let Some(states) = drawn.menu else {
             return div().into_any_element();
@@ -35,7 +36,11 @@ impl Chrome {
                 .items_baseline()
                 .px(px(16.))
                 .py(px(7.))
-                .child(sans(400, 13.).text_color(ink.muted).child(words(key, key)))
+                .child(
+                    sans(400, 13.)
+                        .text_color(ink.muted)
+                        .child(words(key, fact_label(key, t))),
+                )
                 .child(
                     match code {
                         true => mono(400, 13.),
@@ -47,7 +52,7 @@ impl Chrome {
         };
         let mut rows = vec![];
         if let Some(node) = &chain.node {
-            for (key, value, code) in node_facts(node, block_age, ok) {
+            for (key, value, code) in node_facts(node, block_age, ok, t) {
                 rows.push(row(key, value, code));
                 if key == "Epoch" {
                     rows.push(
@@ -62,21 +67,22 @@ impl Chrome {
                 }
             }
         }
-        let heard = match (ok, &chain.node) {
-            (false, Some(node)) => Some(
-                div().px(px(16.)).pb(px(10.)).child(
-                    sans(400, 13.)
-                        .text_color(ink.muted)
-                        .child(last_heard(node.height, heard_age)),
-                ),
-            ),
-            _ => None,
-        };
+        let heard =
+            match (ok, &chain.node) {
+                (false, Some(node)) => Some(div().px(px(16.)).pb(px(10.)).child(
+                    sans(400, 13.).text_color(ink.muted).child(last_heard(
+                        node.height,
+                        heard_age,
+                        t,
+                    )),
+                )),
+                _ => None,
+            };
         let copy = {
             let url = session.connected_rpc.clone();
             self.menu_row(
                 "copy-node",
-                "Copy node address",
+                t.says("Copy node address", "노드 주소 복사"),
                 move |cx| cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(url.clone())),
                 ink,
             )
@@ -103,9 +109,11 @@ impl Chrome {
                             .child(sans(500, 15.).child(words(
                                 "sync",
                                 match &session.link {
-                                    Link::Connected => "In sync",
-                                    Link::Reconnecting => "Reconnecting",
-                                    Link::Disconnected(_) => "Disconnected",
+                                    Link::Connected => t.says("In sync", "동기화됨"),
+                                    Link::Reconnecting => {
+                                        t.says("Reconnecting", "다시 연결하는 중")
+                                    }
+                                    Link::Disconnected(_) => t.says("Disconnected", "연결 끊김"),
                                 },
                             )))
                             .child(
@@ -122,13 +130,13 @@ impl Chrome {
             .child(
                 div()
                     .id("node-actions")
-                    .control(Role::Menu, "Node actions")
+                    .control(Role::Menu, t.says("Node actions", "노드 작업"))
                     .flex()
                     .flex_col()
                     .children((!ok).then(|| {
                         self.menu_row(
                             "node-retry",
-                            "Retry now",
+                            t.says("Retry now", "지금 다시 시도"),
                             self.on_session(Session::poll_now),
                             ink,
                         )
@@ -137,7 +145,7 @@ impl Chrome {
                     .children(self.role_view(abi::role::VALIDATORS, cx).map(|view| {
                         self.menu_row(
                             "node-view",
-                            "This node…",
+                            t.says("This node…", "이 노드…"),
                             self.closing(
                                 Overlay::Menu(Popover::Node),
                                 self.on_windows(move |windows, cx| {
@@ -151,7 +159,7 @@ impl Chrome {
                         let founding = self.founding.clone();
                         self.menu_row(
                             "node-models",
-                            "Models on this node…",
+                            t.says("Models on this node…", "이 노드의 모델…"),
                             move |cx| founding.update(cx, Founding::open_models),
                             ink,
                         )
@@ -162,6 +170,7 @@ impl Chrome {
     }
 
     fn other_nodes(&self, ink: &Ink, cx: &mut Context<Self>) -> Vec<Stateful<Div>> {
+        let t = ducktape_host::locale::Tongue::of(cx);
         let Some(states) = self.drawn.read(cx).get().menu.clone() else {
             return Vec::new();
         };
@@ -174,7 +183,10 @@ impl Chrome {
             .map(|node| {
                 self.menu_row(
                     format!("node-use/{}", node.url),
-                    format!("Use {}", node.host()),
+                    t.says(
+                        format!("Use {}", node.host()),
+                        format!("{} 사용", node.host()),
+                    ),
                     self.on_network(NetworkAction::Switch(node.url.clone())),
                     ink,
                 )
@@ -188,11 +200,15 @@ impl Chrome {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let t = ducktape_host::locale::Tongue::of(cx);
         let bar = self.drawn.read(cx).get().bar.clone();
         let Standing::Account(number, name) = bar.standing else {
             return div().into_any_element();
         };
-        let detail = format!("account {number} · {}", bar.network);
+        let detail = t.says(
+            format!("account {number} · {}", bar.network),
+            format!("계정 {number} · {}", bar.network),
+        );
         let menu = Overlay::Menu(Popover::Account);
         let words_to_move = self
             .drawn
@@ -211,7 +227,7 @@ impl Chrome {
         let mut rows = div().flex().flex_col().children(account_view.map(|view| {
             self.menu_row(
                 "account-view",
-                "Account settings",
+                t.says("Account settings", "계정 설정"),
                 opens(view, Some("account")),
                 ink,
             )
@@ -227,14 +243,14 @@ impl Chrome {
         if bar.debug {
             rows = rows.child(self.menu_row(
                 "account-memory",
-                "Memory",
+                t.says("Memory", "메모리"),
                 self.closing(menu, self.on_windows(|windows, cx| windows.open_memory(cx))),
                 ink,
             ));
         }
         rows = rows.child(self.menu_row(
             "copy-account",
-            "Copy account number",
+            t.says("Copy account number", "계정 번호 복사"),
             move |cx| {
                 cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(number.to_string()))
             },
@@ -243,7 +259,7 @@ impl Chrome {
         rows = rows
             .child(self.menu_row(
                 "add-device",
-                "Add a device…",
+                t.says("Add a device…", "기기 추가…"),
                 {
                     let open = self.overlaying(|overlays, cx| overlays.open(Overlay::Approve, cx));
                     let forget = self.on_account(Account::approve_open);
@@ -256,14 +272,14 @@ impl Chrome {
             ))
             .child(self.menu_row(
                 "recovery-key",
-                "Make a recovery key…",
+                t.says("Make a recovery key…", "복구 키 만들기…"),
                 self.closing(menu, self.on_account(Account::recovery_key_make)),
                 ink,
             ));
         if words_to_move {
             rows = rows.child(self.menu_row(
                 "recovery-key-move",
-                "Move your recovery key…",
+                t.says("Move your recovery key…", "복구 키 옮기기…"),
                 self.closing(menu, self.on_account(Account::recover_show)),
                 ink,
             ));
@@ -286,24 +302,26 @@ impl Chrome {
                             .text_color(ink.muted)
                             .child(words("detail", detail)),
                     )
-                    .child(
-                        sans(400, 13.)
-                            .text_color(ink.muted)
-                            .child(words("key", "This device's key, kept by the system")),
-                    ),
+                    .child(sans(400, 13.).text_color(ink.muted).child(words(
+                        "key",
+                        t.says(
+                            "This device's key, kept by the system",
+                            "시스템이 보관하는 이 기기의 키",
+                        ),
+                    ))),
             )
             .child(div().h(px(1.)).mb(px(6.)).bg(ink.line))
             .child(
                 div()
                     .id("account-actions")
-                    .control(Role::Menu, "Account actions")
+                    .control(Role::Menu, t.says("Account actions", "계정 작업"))
                     .flex()
                     .flex_col()
                     .child(rows)
                     .child(div().h(px(1.)).my(px(6.)).bg(ink.line))
                     .child(div().child(self.menu_row(
                         "lock",
-                        "Lock",
+                        t.says("Lock", "잠그기"),
                         self.closing(menu, self.on_account(Account::lock)),
                         ink,
                     ))),
@@ -332,6 +350,7 @@ impl Chrome {
         ink: &Ink,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let t = ducktape_host::locale::Tongue::of(cx);
         let Some(states) = self.drawn.read(cx).get().menu.clone() else {
             return div().into_any_element();
         };
@@ -414,7 +433,7 @@ impl Chrome {
                         .child(node.host().to_owned()),
                 )
                 .child(mono(400, 12.).text_color(ink.muted).child(if current {
-                    "Current"
+                    t.says("Current", "현재")
                 } else {
                     ""
                 }))
@@ -422,8 +441,14 @@ impl Chrome {
             .collect();
         let tail = SWITCHER_TAIL.map(|action| {
             let (id, label) = match action {
-                NetworkAction::Manage => ("network-menu/manage", "Manage networks…"),
-                _ => ("network-menu/add", "Add a network…"),
+                NetworkAction::Manage => (
+                    "network-menu/manage",
+                    t.says("Manage networks…", "네트워크 관리…"),
+                ),
+                _ => (
+                    "network-menu/add",
+                    t.says("Add a network…", "네트워크 추가…"),
+                ),
             };
             item(
                 id.into(),
@@ -452,7 +477,7 @@ impl Chrome {
                     .px(px(16.))
                     .py(px(12.))
                     .text_color(ink.muted)
-                    .child(format!("Networks · {count}")),
+                    .child(t.says(format!("Networks · {count}"), format!("네트워크 · {count}"))),
             )
             .children(rows)
             .child(
@@ -466,12 +491,18 @@ impl Chrome {
                     .children(tail),
             );
         if self.alone(cx) {
-            return self.alone_card("network-menu", Role::Menu, "Networks", body, ink);
+            return self.alone_card(
+                "network-menu",
+                Role::Menu,
+                t.says("Networks", "네트워크"),
+                body,
+                ink,
+            );
         }
         self.hanging(
             "network-menu",
             Role::Menu,
-            "Networks",
+            t.says("Networks", "네트워크"),
             super::Hang::From(Anchor::TopLeft),
             if narrow { 300. } else { 400. },
             body,
@@ -505,12 +536,16 @@ fn node_facts(
     node: &crate::backend::NodeStatus,
     block_age: i64,
     answering: bool,
+    t: ducktape_host::locale::Tongue,
 ) -> Vec<(&'static str, String, bool)> {
     let mut facts = vec![("Height", comma_grouped_count(node.height), true)];
     if answering {
         let last = match block_age {
-            ..=0 => "just now".to_owned(),
-            age => format!("{} ago", ago(age)),
+            ..=0 => t.says("just now", "방금").to_owned(),
+            age => t.says(
+                format!("{} ago", ago(age, t)),
+                format!("{} 전", ago(age, t)),
+            ),
         };
         facts.push(("Last block", last, false));
     }
@@ -545,21 +580,42 @@ fn epoch_share(node: &crate::backend::NodeStatus) -> f32 {
     }
 }
 
-fn last_heard(height: u64, heard_age: i64) -> String {
-    format!(
-        "Last heard at block {}, {} ago. The numbers below are what it said then.",
-        comma_grouped_count(height),
-        ago(heard_age)
+fn last_heard(height: u64, heard_age: i64, t: ducktape_host::locale::Tongue) -> String {
+    let (height, age) = (comma_grouped_count(height), ago(heard_age, t));
+    t.says(
+        format!(
+            "Last heard at block {height}, {age} ago. The numbers below are what it said then."
+        ),
+        format!(
+            "{age} 전 블록 {height}에서 마지막으로 응답했습니다. 아래 숫자는 그때 알려 준 값입니다."
+        ),
     )
 }
 
-fn ago(seconds: i64) -> String {
-    match seconds.max(0) {
-        seconds @ ..60 => format!("{seconds}s"),
-        seconds @ 60..3_600 => format!("{}m", seconds / 60),
-        seconds @ 3_600..86_400 => format!("{}h", seconds / 3_600),
-        seconds => format!("{}d", seconds / 86_400),
-    }
+fn fact_label(key: &'static str, t: ducktape_host::locale::Tongue) -> &'static str {
+    let korean = match key {
+        "Height" => "높이",
+        "Last block" => "마지막 블록",
+        "Block time" => "블록 시간",
+        "Epoch" => "에포크",
+        "Tip" => "최신 블록",
+        "State root" => "상태 루트",
+        "Node identity" => "노드 식별자",
+        "Contract version" => "계약 버전",
+        "Chain founded" => "체인 시작일",
+        _ => key,
+    };
+    t.says(key, korean)
+}
+
+fn ago(seconds: i64, t: ducktape_host::locale::Tongue) -> String {
+    let (count, unit) = match seconds.max(0) {
+        seconds @ ..60 => (seconds, t.says("s", "초")),
+        seconds @ 60..3_600 => (seconds / 60, t.says("m", "분")),
+        seconds @ 3_600..86_400 => (seconds / 3_600, t.says("h", "시간")),
+        seconds => (seconds / 86_400, t.says("d", "일")),
+    };
+    format!("{count}{unit}")
 }
 
 fn founding_timestamp_as_day(time: u64) -> String {
@@ -607,10 +663,11 @@ mod tests {
 
     #[test]
     fn the_popover_says_what_nodes_says() {
-        let facts: Vec<(&str, String)> = node_facts(&node(), 0, true)
-            .into_iter()
-            .map(|(key, value, _)| (key, value))
-            .collect();
+        let facts: Vec<(&str, String)> =
+            node_facts(&node(), 0, true, ducktape_host::locale::Tongue::English)
+                .into_iter()
+                .map(|(key, value, _)| (key, value))
+                .collect();
         let expected = [
             ("Height", "4,295"),
             ("Last block", "just now"),
@@ -637,17 +694,24 @@ mod tests {
 
     #[test]
     fn a_node_not_answering_says_when_it_was_last_heard() {
-        let keys: Vec<&str> = node_facts(&node(), 38, false)
-            .into_iter()
-            .map(|(key, _, _)| key)
-            .collect();
+        let keys: Vec<&str> =
+            node_facts(&node(), 38, false, ducktape_host::locale::Tongue::English)
+                .into_iter()
+                .map(|(key, _, _)| key)
+                .collect();
         assert!(!keys.contains(&"Last block"), "{keys:?}");
         assert_eq!(
-            last_heard(4295, 38),
+            last_heard(4295, 38, ducktape_host::locale::Tongue::English),
             "Last heard at block 4,295, 38s ago. The numbers below are what it said then."
         );
-        assert_eq!(node_facts(&node(), 13, true)[1].1, "13s ago");
-        assert!(last_heard(4295, 150).starts_with("Last heard at block 4,295, 2m ago."));
-        assert_eq!(ago(-1), "0s");
+        assert_eq!(
+            node_facts(&node(), 13, true, ducktape_host::locale::Tongue::English)[1].1,
+            "13s ago"
+        );
+        assert!(
+            last_heard(4295, 150, ducktape_host::locale::Tongue::English)
+                .starts_with("Last heard at block 4,295, 2m ago.")
+        );
+        assert_eq!(ago(-1, ducktape_host::locale::Tongue::English), "0s");
     }
 }

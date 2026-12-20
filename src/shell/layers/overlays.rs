@@ -77,8 +77,11 @@ pub(in crate::shell) struct OverlayLayer {
     _subscriptions: [Subscription; 4],
 }
 
-const SEARCH_PLACEHOLDER: &str = "Search programs, networks, actions";
-const ASK_PLACEHOLDER: &str = "Ask an agent";
+const SEARCH_PLACEHOLDER: (&str, &str) = (
+    "Search programs, networks, actions",
+    "프로그램, 네트워크, 동작 검색",
+);
+const ASK_PLACEHOLDER: (&str, &str) = ("Ask an agent", "에이전트에게 묻기");
 
 impl EventEmitter<Shown> for OverlayLayer {}
 
@@ -98,7 +101,10 @@ impl OverlayLayer {
             app.account.clone(),
             app.prefs.clone(),
         );
-        let field = cx.new(|cx| InputState::new(window, cx).placeholder(SEARCH_PLACEHOLDER));
+        let t = ducktape_host::locale::Tongue::of(cx);
+        let (search_en, search_ko) = SEARCH_PLACEHOLDER;
+        let search = t.says(search_en, search_ko);
+        let field = cx.new(|cx| InputState::new(window, cx).placeholder(search));
         let approve_code = NativeInput::new(
             "XXXX-XXXX",
             false,
@@ -115,7 +121,7 @@ impl OverlayLayer {
             cx,
         );
         let launcher_shortcut = NativeInput::new(
-            "None",
+            t.says("None", "없음"),
             false,
             |this: &mut Self, _, _| this.launcher_shortcut_refused = None,
             |this: &mut Self, cx| this.set_launcher_shortcut(cx),
@@ -129,7 +135,7 @@ impl OverlayLayer {
         .to_owned();
         launcher_shortcut.set(held_shortcut, window, cx);
         let view_memory = NativeInput::new(
-            "Device most",
+            t.says("Device most", "기기 최대"),
             false,
             |this: &mut Self, _, _| this.view_memory_refused = None,
             |this: &mut Self, cx| this.set_view_memory(cx),
@@ -309,10 +315,11 @@ impl OverlayLayer {
             return;
         }
         self.field_mode = mode;
-        let placeholder = match mode {
+        let (english, korean) = match mode {
             SpotlightMode::Search => SEARCH_PLACEHOLDER,
             SpotlightMode::Ask => ASK_PLACEHOLDER,
         };
+        let placeholder = ducktape_host::locale::Tongue::of(cx).says(english, korean);
         self.field.update(cx, |field, cx| {
             field.set_placeholder(placeholder, window, cx)
         });

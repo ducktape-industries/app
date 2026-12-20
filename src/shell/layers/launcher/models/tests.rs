@@ -52,7 +52,7 @@ fn both_catalogues_put_only_the_newest_requested_families_first() {
         all.sort();
         assert_eq!(ids, all);
         let row = login(provider, "home", &models);
-        let (menu, toggle) = choices(&[row], false, None);
+        let (menu, toggle) = choices(&[row], false, None, ducktape_host::locale::Tongue::English);
         assert_eq!(toggle, Some(false));
         assert_eq!(menu.items_count(0), expected.len());
         for model in latest.iter().chain(&others) {
@@ -102,17 +102,27 @@ fn a_pick_from_others_keeps_the_exact_login_and_id_until_removed() {
     ];
     let key = team(provider, "home", "claude-opus-5");
     let duplicate = team(provider, "work", "claude-opus-5");
-    let (menu, toggle) = choices(&rows, true, None);
+    let (menu, toggle) = choices(&rows, true, None, ducktape_host::locale::Tongue::English);
     assert_eq!(toggle, Some(true));
     let choice = menu.item(menu.position(&key).unwrap()).unwrap();
     assert_eq!(choice.title().as_ref(), "Opus 5 · via home (anthropic)");
     assert_eq!(choice.value(), &key);
     assert!(rows[0].offers(choice.value()));
     assert!(menu.position(&duplicate).is_some());
-    let (collapsed, _) = choices(&rows, false, Some(&key));
+    let (collapsed, _) = choices(
+        &rows,
+        false,
+        Some(&key),
+        ducktape_host::locale::Tongue::English,
+    );
     assert!(collapsed.position(&key).is_some());
     assert!(collapsed.position(&duplicate).is_none());
-    let (removed, _) = choices(&rows[1..], true, Some(&key));
+    let (removed, _) = choices(
+        &rows[1..],
+        true,
+        Some(&key),
+        ducktape_host::locale::Tongue::English,
+    );
     assert!(removed.position(&key).is_none());
     assert!(removed.position(&duplicate).is_some());
 }
@@ -120,13 +130,13 @@ fn a_pick_from_others_keeps_the_exact_login_and_id_until_removed() {
 #[test]
 fn accounts_without_a_featured_family_can_still_supply_the_team_model() {
     let row = login("openai", "work", &[offered("openai", "unfamiliar", "")]);
-    let (menu, toggle) = choices(&[row], false, None);
+    let (menu, toggle) = choices(&[row], false, None, ducktape_host::locale::Tongue::English);
     assert_eq!(toggle, None);
     assert!(
         menu.position(&team("openai", "work", "unfamiliar"))
             .is_some()
     );
-    let (empty, toggle) = choices(&[], true, None);
+    let (empty, toggle) = choices(&[], true, None, ducktape_host::locale::Tongue::English);
     assert_eq!(toggle, None);
     assert_eq!(empty.items_count(0), 0);
 }

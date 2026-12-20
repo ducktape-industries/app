@@ -163,7 +163,8 @@ impl OverlaySources {
         let known = reads.read(&self.known).get();
         let held = reads.read(&self.held_nets).get();
         let networks = spot_networks(windows, held, known, prefs, reads);
-        let offered = offered_on(&networks, windows, prefs, self.keeps_above, framed);
+        let t = ducktape_host::locale::Tongue::read(reads);
+        let offered = offered_on(&networks, windows, prefs, self.keeps_above, framed, t);
         let mut rows = spotlight.found(offered, &prefs.spotlight_recent);
         let bodies = spotlight.bodies(&row_networks(&networks), &rows);
         rows.extend(bodies);
@@ -225,10 +226,11 @@ pub(crate) fn offered_on(
     prefs: &Prefs,
     keeps_above: bool,
     framed: bool,
+    t: ducktape_host::locale::Tongue,
 ) -> Vec<SpotRow> {
     let headless = prefs.layout_or_default() == crate::backend::Layout::Headless;
     let on_top = keeps_above.then(|| windows.console().is_some_and(|key| windows.on_top(key)));
-    listed(networks, headless, framed, on_top)
+    listed(networks, t, headless, framed, on_top)
 }
 
 pub(crate) fn spot_networks<'a>(

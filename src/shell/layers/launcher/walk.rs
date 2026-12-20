@@ -4,6 +4,11 @@
 use ducktape_host::session::{FoundingState, Part, Progress, Stage, Step, Waiting};
 
 pub(super) const PHASES: [&str; 5] = ["Where", "Details", "Node", "Building", "Opening"];
+const PHASES_KO: [&str; 5] = ["위치", "세부 정보", "노드", "만드는 중", "여는 중"];
+
+pub(super) fn phases(t: ducktape_host::locale::Tongue) -> [&'static str; 5] {
+    t.says(PHASES, PHASES_KO)
+}
 
 pub(super) struct Walk<'a> {
     pub(super) at: usize,
@@ -60,11 +65,14 @@ fn walk(stage: &Stage) -> Option<Walk<'_>> {
 }
 
 impl Walk<'_> {
-    pub(super) fn tag(&self) -> String {
-        let phase = PHASES[self.at];
+    pub(super) fn tag(&self, t: ducktape_host::locale::Tongue) -> String {
+        let phase = phases(t)[self.at];
         match self.steps.len() {
             0 => phase.to_owned(),
-            all => format!("{phase} · {} of {all} done", done(self.steps)),
+            all => t.says(
+                format!("{phase} · {} of {all} done", done(self.steps)),
+                format!("{phase} · {all}개 중 {}개 완료", done(self.steps)),
+            ),
         }
     }
 }
@@ -83,15 +91,27 @@ pub(super) fn mark(progress: Progress) -> &'static str {
     }
 }
 
-pub(super) fn working(steps: &[Step], waiting: &Waiting) -> (String, Option<String>) {
+pub(super) fn working(
+    steps: &[Step],
+    waiting: &Waiting,
+    t: ducktape_host::locale::Tongue,
+) -> (String, Option<String>) {
     let running = steps.iter().find(|step| step.progress == Progress::Running);
     match (running, waiting) {
         (Some(step), _) => (step.title.clone(), Some(said(step))),
         (None, Waiting::Done) => (
-            "The founding is done".to_owned(),
-            Some("Opening it with your account".to_owned()),
+            t.says("The founding is done", "네트워크를 만들었습니다")
+                .to_owned(),
+            Some(
+                t.says("Opening it with your account", "내 계정으로 여는 중")
+                    .to_owned(),
+            ),
         ),
-        (None, _) => ("Your node is working".to_owned(), None),
+        (None, _) => (
+            t.says("Your node is working", "노드가 일하는 중입니다")
+                .to_owned(),
+            None,
+        ),
     }
 }
 
@@ -107,13 +127,13 @@ pub(super) fn parts(steps: &[Step]) -> &[Part] {
     running.map_or(&[][..], |step| step.parts.as_slice())
 }
 
-pub(super) fn installing(steps: &[Step]) -> &'static str {
+pub(super) fn installing(steps: &[Step], t: ducktape_host::locale::Tongue) -> &'static str {
     let failed = steps.iter().any(|step| step.progress == Progress::Failed);
     let started = !steps.is_empty() && done(steps) == steps.len();
     match (failed, started) {
-        (true, _) => "Your node did not start",
-        (false, true) => "Your node is running",
-        (false, false) => "Starting your node",
+        (true, _) => t.says("Your node did not start", "노드가 시작되지 않았습니다"),
+        (false, true) => t.says("Your node is running", "노드가 실행 중입니다"),
+        (false, false) => t.says("Starting your node", "노드를 시작하는 중"),
     }
 }
 
@@ -180,10 +200,19 @@ mod tests {
 
     fn headline(stage: &Stage) -> Option<String> {
         match stage {
-            Stage::Installing(steps) => Some(installing(steps).to_owned()),
+            Stage::Installing(steps) => {
+                Some(installing(steps, ducktape_host::locale::Tongue::English).to_owned())
+            }
             Stage::Attached(attached) => {
                 let heard = attached.heard.as_ref()?;
-                Some(working(&heard.progress, &heard.waiting).0)
+                Some(
+                    working(
+                        &heard.progress,
+                        &heard.waiting,
+                        ducktape_host::locale::Tongue::English,
+                    )
+                    .0,
+                )
             }
             _ => None,
         }
@@ -195,8 +224,15 @@ mod tests {
             let walked = walk(&stage).unwrap();
             let all = walked.steps.len();
             let finished = all > 0 && super::done(walked.steps) == all;
-            let says_all_done = walked.tag().ends_with(&format!("{all} of {all} done"));
-            assert_eq!(says_all_done, finished, "{} while {stage:?}", walked.tag());
+            let says_all_done = walked
+                .tag(ducktape_host::locale::Tongue::English)
+                .ends_with(&format!("{all} of {all} done"));
+            assert_eq!(
+                says_all_done,
+                finished,
+                "{} while {stage:?}",
+                walked.tag(ducktape_host::locale::Tongue::English)
+            );
             let Some(headline) = headline(&stage) else {
                 continue;
             };
@@ -218,9 +254,19 @@ mod tests {
             stage: attached(&[], waiting),
             ..Default::default()
         };
-        assert_eq!(super::shown(&state).unwrap().tag(), "Details");
+        assert_eq!(
+            super::shown(&state)
+                .unwrap()
+                .tag(ducktape_host::locale::Tongue::English),
+            "Details"
+        );
         state.busy = true;
-        assert_eq!(super::shown(&state).unwrap().tag(), "Node");
+        assert_eq!(
+            super::shown(&state)
+                .unwrap()
+                .tag(ducktape_host::locale::Tongue::English),
+            "Node"
+        );
     }
 
     #[test]
@@ -242,10 +288,19 @@ mod tests {
                 _ => "Node",
             };
             assert_eq!(PHASES[walked.at], phase);
-            assert!(walked.tag().starts_with(phase));
+            assert!(
+                walked
+                    .tag(ducktape_host::locale::Tongue::English)
+                    .starts_with(phase)
+            );
         }
         let moving = attached(&[Progress::Done, Progress::Running], Waiting::Working);
-        assert_eq!(walk(&moving).unwrap().tag(), "Building · 1 of 2 done");
+        assert_eq!(
+            walk(&moving)
+                .unwrap()
+                .tag(ducktape_host::locale::Tongue::English),
+            "Building · 1 of 2 done"
+        );
     }
 
     #[test]
@@ -260,7 +315,12 @@ mod tests {
             unreachable!()
         };
         let heard = attached.heard.as_ref().unwrap();
-        let lead = working(&heard.progress, &heard.waiting).1;
+        let lead = working(
+            &heard.progress,
+            &heard.waiting,
+            ducktape_host::locale::Tongue::English,
+        )
+        .1;
         assert_eq!(lead.as_deref(), Some("What step 1 does"));
     }
 
@@ -278,7 +338,11 @@ mod tests {
                 progress: Progress::Running,
             },
         ];
-        let (headline, lead) = working(&progress, &Waiting::Working);
+        let (headline, lead) = working(
+            &progress,
+            &Waiting::Working,
+            ducktape_host::locale::Tongue::English,
+        );
         assert_eq!(headline, "Step 1");
         assert_eq!(lead.as_deref(), Some("Your agents get their accounts"));
         assert_eq!(super::parts(&progress), &progress[1].parts[..]);

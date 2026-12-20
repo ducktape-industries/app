@@ -7,19 +7,19 @@
 use super::*;
 use crate::a11y::Control as _;
 
-const CHORDED: [(&str, &str); 6] = [
-    ("New window", "N"),
-    ("Search", "K"),
-    ("Help", "/"),
-    ("Fill window", "⇧↩"),
-    ("Move or size window", "⇧M"),
-    ("Keep on top", "⇧T"),
+const CHORDED: [(&str, &str, &str); 6] = [
+    ("New window", "새 창", "N"),
+    ("Search", "검색", "K"),
+    ("Help", "도움말", "/"),
+    ("Fill window", "창 채우기", "⇧↩"),
+    ("Move or size window", "창 옮기기·크기 바꾸기", "⇧M"),
+    ("Keep on top", "항상 위에", "⇧T"),
 ];
 
-pub(crate) fn chords() -> Vec<(String, String)> {
+pub(crate) fn chords(t: ducktape_host::locale::Tongue) -> Vec<(String, String)> {
     CHORDED
         .iter()
-        .map(|(name, key)| ((*name).to_owned(), chord_label(key)))
+        .map(|(english, korean, key)| (t.says(*english, *korean).to_owned(), chord_label(key)))
         .collect()
 }
 
@@ -29,12 +29,14 @@ pub(super) fn help_view(
     dark: bool,
     layout: crate::backend::Layout,
     on_top: bool,
+    t: ducktape_host::locale::Tongue,
 ) -> gpui_kit::AnyElement {
     use super::ink::*;
     use gpui_kit::*;
     let side = layout == crate::backend::Layout::Sidebar;
     let ink = Ink::of(look, dark);
-    let section = |id: &'static str, title: &'static str| {
+    let section = |id: &'static str, english: &'static str, korean: &'static str| {
+        let title = t.says(english, korean);
         mono(400, 12.)
             .text_color(ink.muted)
             .pt(px(28.))
@@ -47,117 +49,256 @@ pub(super) fn help_view(
             div().pb(px(6.)).child(note(id, text, ink.ink))
         })
     };
-    let (lists, chrome_line) = chrome_words(layout);
-    let what_ducktape_is = "Ducktape is a shared workspace where people and agents work \
+    let (lists, chrome_line) = chrome_words(layout, t);
+    let what_ducktape_is = t.says(
+        "Ducktape is a shared workspace where people and agents work \
          together on one network. Everyone there works under the same rules, the programs \
          the network runs, and what is said, written and decided stays on the network your \
-         team runs.";
+         team runs.",
+        "Ducktape는 사람과 에이전트가 한 네트워크에서 함께 일하는 공유 작업 공간입니다. \
+         그곳의 모두가 네트워크가 돌리는 프로그램이라는 같은 규칙 아래에서 일하고, \
+         말하고 쓰고 정한 것은 팀이 돌리는 네트워크에 남습니다.",
+    );
     let (heading, lead_text) = match welcome {
         true => (
-            "Welcome to Ducktape",
-            format!("Your account is ready. {what_ducktape_is} {lists}"),
+            t.says("Welcome to Ducktape", "Ducktape에 오신 것을 환영합니다"),
+            t.says(
+                format!("Your account is ready. {what_ducktape_is} {lists}"),
+                format!("계정이 준비됐습니다. {what_ducktape_is} {lists}"),
+            ),
         ),
-        false => ("Ducktape help", format!("{what_ducktape_is} {lists}")),
+        false => (
+            t.says("Ducktape help", "Ducktape 도움말"),
+            format!("{what_ducktape_is} {lists}"),
+        ),
     };
     let (chrome, chrome_title) = match side {
-        false => ("the bar", "THE BAR"),
-        true => ("the column", "THE SIDEBAR"),
+        false => (t.says("the bar", "막대"), t.says("THE BAR", "막대")),
+        true => (
+            t.says("the column", "옆 목록"),
+            t.says("THE SIDEBAR", "사이드바"),
+        ),
     };
     let (n, k, w) = (chord_label("N"), chord_label("K"), chord_label("W"));
     let open = [
-        format!(
-            "Click a program's name in {chrome}. It opens in the window you are \
+        t.says(
+            format!(
+                "Click a program's name in {chrome}. It opens in the window you are \
                  in if that one is empty, brings its window to the front if it \
                  is already open, and otherwise opens a window of its own."
+            ),
+            format!(
+                "{chrome}에서 프로그램 이름을 누르세요. 지금 창이 비어 있으면 그 창에서 열리고, \
+                 이미 열려 있으면 그 창을 앞으로 가져오고, 아니면 자기 창을 따로 엽니다."
+            ),
         ),
-        format!(
-            "{n} opens an empty window: type part of a program's name, pick it \
+        t.says(
+            format!(
+                "{n} opens an empty window: type part of a program's name, pick it \
                  with ↑↓ and open it with ↵."
+            ),
+            format!(
+                "{n}은(는) 빈 창을 엽니다. 프로그램 이름 일부를 입력하고 ↑↓로 고른 뒤 ↵로 여세요."
+            ),
         ),
-        format!(
-            "{k} searches programs, networks and actions from anywhere. Tab there, or {}, \
+        t.says(
+            format!(
+                "{k} searches programs, networks and actions from anywhere. Tab there, or {}, \
                  switches it to Ask: what you type goes to an agent as a new quickchat.",
-            chord_label("E")
+                chord_label("E")
+            ),
+            format!(
+                "{k}은(는) 어디서든 프로그램, 네트워크, 동작을 찾습니다. 거기서 Tab이나 {}를 누르면 \
+                 묻기로 바뀌어, 입력한 내용이 새 퀵챗으로 에이전트에게 갑니다.",
+                chord_label("E")
+            ),
         ),
     ];
     let windows = [
-        "Drag a title bar to move a window, and any edge or corner to size it. \
-             Double-click a title bar to fill the desk; again to put it back."
-            .to_owned(),
-        "In a title bar, + opens another window of the same program, the \
+        t.says(
+            "Drag a title bar to move a window, and any edge or corner to size it. \
+             Double-click a title bar to fill the desk; again to put it back.",
+            "제목 막대를 끌면 창이 옮겨지고, 가장자리나 모서리를 끌면 크기가 바뀝니다. \
+             제목 막대를 두 번 누르면 데스크를 채우고, 한 번 더 누르면 되돌립니다.",
+        )
+        .to_owned(),
+        t.says(
+            "In a title bar, + opens another window of the same program, the \
              arrow moves the window out into one of its own (its arrow brings it \
-             back), and × closes it."
-            .to_owned(),
-        format!(
-            "{} fills the desk with the window you are in; {} lets the arrows \
-                 move it ({} sizes it).",
-            chord_label("⇧↩"),
-            chord_label("⇧M"),
-            match super::keys::mac_labels() {
+             back), and × closes it.",
+            "제목 막대의 +는 같은 프로그램의 창을 하나 더 열고, 화살표는 창을 따로 떼어 내며 \
+             (떼어 낸 창의 화살표로 되돌립니다), ×는 창을 닫습니다.",
+        )
+        .to_owned(),
+        {
+            let (fill, hold) = (chord_label("⇧↩"), chord_label("⇧M"));
+            let size = match super::keys::mac_labels() {
                 true => "⌥",
                 false => "Alt",
-            }
-        ),
-        format!(
-            "{} snaps the window you are in to the left, right, top or bottom \
+            };
+            t.says(
+                format!(
+                    "{fill} fills the desk with the window you are in; {hold} lets the arrows \
+                     move it ({size} sizes it)."
+                ),
+                format!(
+                    "{fill}은(는) 지금 창으로 데스크를 채웁니다. {hold}을(를) 누르면 화살표로 \
+                     창을 옮기고, {size}와 함께 누르면 크기를 바꿉니다."
+                ),
+            )
+        },
+        t.says(
+            format!(
+                "{} snaps the window you are in to the left, right, top or bottom \
                  half of the desk.",
-            snap_label()
+                snap_label()
+            ),
+            format!(
+                "{}은(는) 지금 창을 데스크의 왼쪽, 오른쪽, 위, 아래 절반에 붙입니다.",
+                snap_label()
+            ),
         ),
-        format!(
-            "While Fill is on, whichever window comes forward fills the desk; \
+        t.says(
+            format!(
+                "While Fill is on, whichever window comes forward fills the desk; \
                  Restore or {} puts every window back.",
-            chord_label("⇧↩")
+                chord_label("⇧↩")
+            ),
+            format!(
+                "채우기가 켜져 있으면 앞으로 나오는 창이 데스크를 채웁니다. 되돌리기나 {}로 \
+                 모든 창을 원래대로 돌립니다.",
+                chord_label("⇧↩")
+            ),
         ),
     ];
     let bar = [
         chrome_line,
-        format!(
-            "Shift-click a program's name, or press Shift+{} on it, to show it \
+        t.says(
+            format!(
+                "Shift-click a program's name, or press Shift+{} on it, to show it \
                  in the window you are in.",
-            super::pane_hold::keep_key()
+                super::pane_hold::keep_key()
+            ),
+            format!(
+                "프로그램 이름을 Shift와 함께 누르거나, 이름 위에서 Shift+{}를 누르면 \
+                 지금 창에 보여 줍니다.",
+                super::pane_hold::keep_key()
+            ),
         ),
     ];
     let account = [
-        format!(
-            "The key that signs for you is kept by this device's system. The \
+        t.says(
+            format!(
+                "The key that signs for you is kept by this device's system. The \
                  account menu, {} your name, holds the rest:",
-            match side {
-                false => "under",
-                true => "above",
-            }
+                match side {
+                    false => "under",
+                    true => "above",
+                }
+            ),
+            format!(
+                "나를 대신해 서명하는 키는 이 기기의 시스템이 보관합니다. 나머지는 이름 {} \
+                 계정 메뉴에 있습니다:",
+                match side {
+                    false => "아래의",
+                    true => "위의",
+                }
+            ),
         ),
-        "Add a device… signs another device in to this account: type the code \
-             it shows, and approve only if both show the same fingerprint."
-            .to_owned(),
-        "Make a recovery key… writes down words that get you back in if you \
-             lose every device. Keep them on paper, somewhere safe."
-            .to_owned(),
-        "Lock puts this device's key away until you unlock it. The node menu's Use … \
-             moves to another node of this network; Manage networks… forgets one."
-            .to_owned(),
+        t.says(
+            "Add a device… signs another device in to this account: type the code \
+             it shows, and approve only if both show the same fingerprint.",
+            "기기 추가…는 다른 기기를 이 계정에 로그인시킵니다. 그 기기가 보여 주는 코드를 \
+             입력하고, 양쪽에 같은 지문이 보일 때만 승인하세요.",
+        )
+        .to_owned(),
+        t.says(
+            "Make a recovery key… writes down words that get you back in if you \
+             lose every device. Keep them on paper, somewhere safe.",
+            "복구 키 만들기…는 기기를 모두 잃어도 다시 들어올 수 있는 단어를 적게 합니다. \
+             종이에 적어 안전한 곳에 두세요.",
+        )
+        .to_owned(),
+        t.says(
+            "Lock puts this device's key away until you unlock it. The node menu's Use … \
+             moves to another node of this network; Manage networks… forgets one.",
+            "잠그기는 잠금을 풀 때까지 이 기기의 키를 치워 둡니다. 노드 메뉴의 … 사용은 \
+             이 네트워크의 다른 노드로 옮기고, 네트워크 관리…는 네트워크를 잊습니다.",
+        )
+        .to_owned(),
     ];
     let keys = [
-        Some((n, "An empty window: type to find a program for it")),
-        Some((k, "Search programs, networks and actions")),
-        Some((w, "Close the window")),
-        Some((chord_label("`"), "The next window")),
-        Some((chord_label("1–9"), "A window by its place")),
-        Some((network_label(), "A network by its place in your networks")),
-        Some((chord_label("⇧↩"), "Fill the desk with this window")),
-        Some((chord_label("⇧M"), "Move this window with the arrows")),
-        Some((snap_label(), "Snap this window to half the desk")),
+        Some((
+            n,
+            t.says(
+                "An empty window: type to find a program for it",
+                "빈 창: 입력해서 넣을 프로그램 찾기",
+            ),
+        )),
+        Some((
+            k,
+            t.says(
+                "Search programs, networks and actions",
+                "프로그램, 네트워크, 동작 찾기",
+            ),
+        )),
+        Some((w, t.says("Close the window", "창 닫기"))),
+        Some((chord_label("`"), t.says("The next window", "다음 창"))),
+        Some((
+            chord_label("1–9"),
+            t.says("A window by its place", "자리 순서로 창 고르기"),
+        )),
+        Some((
+            network_label(),
+            t.says(
+                "A network by its place in your networks",
+                "내 네트워크 순서로 네트워크 고르기",
+            ),
+        )),
+        Some((
+            chord_label("⇧↩"),
+            t.says("Fill the desk with this window", "이 창으로 데스크 채우기"),
+        )),
+        Some((
+            chord_label("⇧M"),
+            t.says("Move this window with the arrows", "화살표로 이 창 옮기기"),
+        )),
+        Some((
+            snap_label(),
+            t.says(
+                "Snap this window to half the desk",
+                "이 창을 데스크 절반에 붙이기",
+            ),
+        )),
         Some((
             text_size_label(),
-            "This window's text larger, smaller, or back to Settings' text size",
+            t.says(
+                "This window's text larger, smaller, or back to Settings' text size",
+                "이 창의 글자를 크게, 작게, 또는 설정의 글자 크기로",
+            ),
         )),
-        on_top.then(|| (chord_label("⇧T"), "Keep this window above other apps")),
-        Some((chord_label("/"), "This help")),
-        Some(("Esc".to_owned(), "Close search, a menu or settings")),
+        on_top.then(|| {
+            (
+                chord_label("⇧T"),
+                t.says(
+                    "Keep this window above other apps",
+                    "이 창을 다른 앱 위에 두기",
+                ),
+            )
+        }),
+        Some((chord_label("/"), t.says("This help", "이 도움말"))),
         Some((
-            "Esc, then Tab".to_owned(),
-            "In a text editor, move on (Tab alone indents)",
+            "Esc".to_owned(),
+            t.says("Close search, a menu or settings", "검색, 메뉴, 설정 닫기"),
         )),
-        Some((chord_label("Q"), "Quit")),
+        Some((
+            t.says("Esc, then Tab", "Esc 다음 Tab").to_owned(),
+            t.says(
+                "In a text editor, move on (Tab alone indents)",
+                "글 편집기에서 다음으로 넘어가기(Tab만 누르면 들여쓰기)",
+            ),
+        )),
+        Some((chord_label("Q"), t.says("Quit", "끝내기"))),
     ]
     .into_iter()
     .flatten()
@@ -185,7 +326,7 @@ pub(super) fn help_view(
     });
     div()
         .id("help")
-        .control(Role::Document, "Help")
+        .control(Role::Document, t.says("Help", "도움말"))
         .size_full()
         .overflow_scroll()
         .child(
@@ -202,15 +343,15 @@ pub(super) fn help_view(
                 .flex_col()
                 .child(h1("heading", heading, &ink))
                 .child(div().pt(px(12.)).child(lead("lead", lead_text, &ink)))
-                .child(section("open", "OPEN A PROGRAM"))
+                .child(section("open", "OPEN A PROGRAM", "프로그램 열기"))
                 .children(lines("open", open.into()))
-                .child(section("windows", "WINDOWS"))
+                .child(section("windows", "WINDOWS", "창"))
                 .children(lines("windows", windows.into()))
-                .child(section("bar", chrome_title))
+                .child(section("bar", chrome_title, chrome_title))
                 .children(lines("bar", bar.into()))
-                .child(section("account", "YOUR ACCOUNT"))
+                .child(section("account", "YOUR ACCOUNT", "내 계정"))
                 .children(lines("account", account.into()))
-                .child(section("keys", "KEYS"))
+                .child(section("keys", "KEYS", "키"))
                 .children(keys),
         )
         .into_any_element()
@@ -238,8 +379,14 @@ fn text_size_label() -> String {
     }
 }
 
-fn chrome_words(layout: crate::backend::Layout) -> (&'static str, String) {
+fn chrome_words(
+    layout: crate::backend::Layout,
+    t: ducktape_host::locale::Tongue,
+) -> (&'static str, String) {
     use crate::backend::Layout;
+    if t == ducktape_host::locale::Tongue::Korean {
+        return chrome_words_ko(layout);
+    }
     let tail = "the bell, for notifications; the dot, for how your node is doing; \
          your name, for the account menu; and the gear, for Ducktape's settings \
          (appearance, notifications, networks).";
@@ -273,6 +420,33 @@ fn chrome_words(layout: crate::backend::Layout) -> (&'static str, String) {
     }
 }
 
+fn chrome_words_ko(layout: crate::backend::Layout) -> (&'static str, String) {
+    use crate::backend::Layout;
+    let tail = "알림을 보는 종; 노드 상태를 보는 점; 계정 메뉴를 여는 내 이름; \
+         Ducktape 설정(모양, 알림, 네트워크)을 여는 톱니바퀴.";
+    let rail = "왼쪽 가장자리의 타일이 내 네트워크입니다. 누르면 그 네트워크로 전환하고, \
+         다른 타일 위에 놓으면 순서가 바뀌며, 그 아래에 네트워크 추가…와 네트워크 관리…가 있습니다.";
+    let bar_lists = "위쪽 막대에 네트워크가 돌리는 프로그램이 나열되고, 각 프로그램은 이 데스크의 창에서 열립니다.";
+    match layout {
+        Layout::Headless => (
+            bar_lists,
+            format!("왼쪽부터: 네트워크를 전환하는 네트워크 이름; 프로그램; 검색; {tail}"),
+        ),
+        Layout::MenuBar => (
+            bar_lists,
+            format!("왼쪽부터: 프로그램; 검색; {tail} {rail}"),
+        ),
+        Layout::Sidebar => (
+            "왼쪽 목록에는 데스크(별표한 것이 연 것과 알림받은 것 위에 옵니다)가 있고, 그 아래에 \
+             네트워크의 작업 공간이나 리소스가 있습니다. 각 프로그램은 이 데스크의 창에서 열립니다.",
+            format!(
+                "위부터: 네트워크 이름; 검색; 데스크; 그다음 작업 공간(네트워크의 폴더와 내 개인 방) \
+                 또는 리소스(네트워크가 돌리는 모든 프로그램). 아래쪽: {tail} {rail}"
+            ),
+        ),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::chrome_words;
@@ -280,9 +454,9 @@ mod tests {
 
     #[test]
     fn only_the_headless_bar_switches_networks_by_name() {
-        let (_, headless) = chrome_words(Layout::Headless);
-        let (_, menu_bar) = chrome_words(Layout::MenuBar);
-        let (_, sidebar) = chrome_words(Layout::Sidebar);
+        let (_, headless) = chrome_words(Layout::Headless, ducktape_host::locale::Tongue::English);
+        let (_, menu_bar) = chrome_words(Layout::MenuBar, ducktape_host::locale::Tongue::English);
+        let (_, sidebar) = chrome_words(Layout::Sidebar, ducktape_host::locale::Tongue::English);
         assert!(headless.contains("the network's name, to switch networks"));
         assert!(!menu_bar.contains("network's name"));
         assert!(!sidebar.contains("to switch networks;"));
@@ -292,7 +466,7 @@ mod tests {
 
     #[test]
     fn the_sidebar_is_told_by_the_sidebar_programs_sections() {
-        let (lists, line) = chrome_words(Layout::Sidebar);
+        let (lists, line) = chrome_words(Layout::Sidebar, ducktape_host::locale::Tongue::English);
         for section in ["Desk", "Workspace", "Resources"] {
             assert!(lists.contains(section));
             assert!(line.contains(section));

@@ -81,6 +81,7 @@ impl Chrome {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let t = ducktape_host::locale::Tongue::of(cx);
         const WIDTH: f32 = 400.;
         let viewport = window.viewport_size();
         let wide = f32::from(viewport.width);
@@ -116,7 +117,7 @@ impl Chrome {
             .flex_shrink_0()
             .border_b_1()
             .border_color(ink.line)
-            .child(sans(500, 14.).child("Notifications"))
+            .child(sans(500, 14.).child(t.says("Notifications", "알림")))
             .child(
                 mono(400, 12.)
                     .flex_1()
@@ -127,10 +128,10 @@ impl Chrome {
                 header.child(
                     small_link(
                         "notif-mark-all",
-                        "Mark all read",
+                        t.says("Mark all read", "모두 읽음으로 표시"),
                         Box::new(self.on_notifications(Notifications::mark_all_read)),
                     )
-                    .child("Mark all read")
+                    .child(t.says("Mark all read", "모두 읽음으로 표시"))
                     .text_color(ink.ink)
                     .underline(),
                 )
@@ -140,19 +141,18 @@ impl Chrome {
                 div().id("notif-empty"),
                 Role::Status,
                 accesskit::Live::Polite,
-                "You\u{2019}re all caught up",
+                t.says("You\u{2019}re all caught up", "모두 확인했습니다"),
             )
             .flex()
             .flex_col()
             .items_center()
             .gap(px(6.))
             .py(px(44.))
-            .child(sans(500, 14.).child("You\u{2019}re all caught up"))
-            .child(
-                sans(400, 13.)
-                    .text_color(ink.muted)
-                    .child("Notices from your programs land here."),
-            )
+            .child(sans(500, 14.).child(t.says("You\u{2019}re all caught up", "모두 확인했습니다")))
+            .child(sans(400, 13.).text_color(ink.muted).child(t.says(
+                "Notices from your programs land here.",
+                "프로그램이 보낸 알림이 여기에 모입니다.",
+            )))
             .into_any_element(),
             _ => {
                 let drawn = Drawn {
@@ -173,7 +173,7 @@ impl Chrome {
         };
         let list = div()
             .id("notif-rows")
-            .control(Role::Menu, "Notifications")
+            .control(Role::Menu, t.says("Notifications", "알림"))
             .flex()
             .flex_col()
             .max_h(px(
@@ -193,16 +193,16 @@ impl Chrome {
                 footer.child(
                     small_link(
                         "notif-clear-read",
-                        "Clear read",
+                        t.says("Clear read", "읽은 알림 지우기"),
                         Box::new(self.on_notifications(Notifications::clear_read)),
                     )
-                    .child("Clear read"),
+                    .child(t.says("Clear read", "읽은 알림 지우기")),
                 )
             })
             .child(
                 small_link(
                     "notif-settings",
-                    "Notification settings",
+                    t.says("Notification settings", "알림 설정"),
                     Box::new({
                         let close = self.overlaying(|overlays, cx| {
                             overlays.close(Overlay::Menu(Popover::Notifications), cx)
@@ -224,7 +224,7 @@ impl Chrome {
                     gpui_kit::component::Icon::new(gpui_kit::assets::IconName::Settings)
                         .size(px(13.)),
                 )
-                .child("Notification settings"),
+                .child(t.says("Notification settings", "알림 설정")),
             );
         let body = div()
             .flex()
@@ -237,6 +237,7 @@ impl Chrome {
 }
 
 fn row(ix: usize, drawn: &Drawn, cx: &App) -> AnyElement {
+    let t = ducktape_host::locale::Tongue::of(cx);
     let Some((entry, above)) = drawn.notifications.read(cx).row_at(ix) else {
         return div().into_any_element();
     };
@@ -270,7 +271,11 @@ fn row(ix: usize, drawn: &Drawn, cx: &App) -> AnyElement {
     };
     let said = format!(
         "{}{}: {}",
-        if entry.read { "" } else { "Unread. " },
+        if entry.read {
+            ""
+        } else {
+            t.says("Unread. ", "읽지 않음. ")
+        },
         entry.title,
         entry.body
     );
@@ -398,7 +403,11 @@ fn row(ix: usize, drawn: &Drawn, cx: &App) -> AnyElement {
                     .pb(px(6.))
                     .border_b_1()
                     .border_color(ink.line)
-                    .child(if today { "Today" } else { "Earlier" }),
+                    .child(if today {
+                        t.says("Today", "오늘")
+                    } else {
+                        t.says("Earlier", "이전")
+                    }),
             )
         })
         .child(shown)

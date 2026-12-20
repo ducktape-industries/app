@@ -116,14 +116,15 @@ impl PaneSources {
         };
         let pane = &layout.panes[index];
         let rows = reads.read(&self.rail).rows();
+        let t = ducktape_host::locale::Tongue::read(reads);
         let on_desk = self.kind == WindowKind::Console && pane.frame.is_some();
         PaneDrawn {
             here: true,
             index,
             program: pane.program,
             title: pane.title.clone(),
-            label: panes::label(rows, pane.program),
-            hold_words: pane_hold::hold_words(rows, pane.program),
+            label: panes::label(rows, pane.program, t),
+            hold_words: pane_hold::hold_words(rows, pane.program, t),
             frame: pane.frame,
             focused: index == layout.focused,
             multi: layout.panes.len() > 1,
@@ -159,7 +160,11 @@ impl PaneSources {
                 .within(pane.program, pane.item.as_deref().unwrap_or_default())
                 .to_vec(),
             program: pane.program,
-            label: panes::label(reads.read(&self.rail).rows(), pane.program),
+            label: panes::label(
+                reads.read(&self.rail).rows(),
+                pane.program,
+                ducktape_host::locale::Tongue::read(reads),
+            ),
             is_view: pane.is_view(),
             pops_out: pane.pops_out(),
             links: pane.links(),
