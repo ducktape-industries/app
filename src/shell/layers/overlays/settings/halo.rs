@@ -79,6 +79,10 @@ fn sent(
 
 fn running(halo: &Entity<Halo>, state: &HaloState, network: &str, ink: &Ink, t: Tongue) -> Div {
     let muted = ink.muted;
+    let waits = matches!(
+        state.run,
+        HaloRun::Off | HaloRun::Starting | HaloRun::Fetching(_)
+    );
     let said = |title: String, color: Hsla, detail: Option<String>| {
         div()
             .flex()
@@ -86,7 +90,14 @@ fn running(halo: &Entity<Halo>, state: &HaloState, network: &str, ink: &Ink, t: 
             .flex_1()
             .min_w_0()
             .gap(px(2.))
-            .child(sans(500, 14.).text_color(color).child(title))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .child(sans(500, 14.).text_color(color).child(title))
+                    .children(waits.then(|| ink::in_progress("settings/halo/waiting", color))),
+            )
             .children(detail.map(|detail| sans(400, 13.).text_color(muted).child(detail)))
     };
     let row = div()
@@ -98,14 +109,14 @@ fn running(halo: &Entity<Halo>, state: &HaloState, network: &str, ink: &Ink, t: 
         .border_color(ink.line);
     match &state.run {
         HaloRun::Off | HaloRun::Starting => row.child(said(
-            t.says("Starting…", "시작하는 중…").to_owned(),
+            t.says("Starting", "시작하는 중").to_owned(),
             ink.ink,
             None,
         )),
         HaloRun::Fetching(percent) => row.child(said(
             t.says(
-                format!("Getting the halo… {percent}%"),
-                format!("halo 받는 중… {percent}%"),
+                format!("Getting the halo {percent}%"),
+                format!("halo 받는 중 {percent}%"),
             ),
             ink.ink,
             None,
@@ -178,12 +189,10 @@ fn key_row(key: &str, ink: &Ink, t: Tongue) -> Div {
                 .text_color(ink.muted)
                 .child(key.to_owned()),
         )
-        .child(ink::button(
+        .child(ink::copy_button(
             "settings/halo/key-copy",
             t.says("Copy", "복사"),
-            ink::Kind::Small,
-            move |cx: &mut App| cx.write_to_clipboard(ClipboardItem::new_string(copied.clone())),
-            false,
+            copied,
             ink,
         ))
 }

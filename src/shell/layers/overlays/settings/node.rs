@@ -52,13 +52,24 @@ pub(super) fn login(shown: &LocalNodesShown, ink: &Ink, t: Tongue) -> Option<Div
 
 pub(super) fn section(workspace: &Path, run: &NodeRun, ink: &Ink, t: Tongue) -> Div {
     let (title, detail, color) = state(run, ink, t);
+    let waits = matches!(
+        run,
+        NodeRun::Starting | NodeRun::Stopping { .. } | NodeRun::Updating
+    );
     let said = div()
         .flex()
         .flex_col()
         .flex_1()
         .min_w_0()
         .gap(px(2.))
-        .child(sans(500, 14.).text_color(color).child(title))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .gap(px(6.))
+                .child(sans(500, 14.).text_color(color).child(title))
+                .children(waits.then(|| ink::in_progress("settings/node/waiting", color))),
+        )
         .children(detail.map(|detail| sans(400, 13.).text_color(ink.muted).child(detail)));
     let line = div()
         .flex()
@@ -104,7 +115,7 @@ pub(super) fn section(workspace: &Path, run: &NodeRun, ink: &Ink, t: Tongue) -> 
 fn state(run: &NodeRun, ink: &Ink, t: Tongue) -> (String, Option<String>, Hsla) {
     let plain = |said: &str, color: Hsla| (said.to_owned(), None, color);
     match run {
-        NodeRun::Starting => plain(t.says("Starting…", "시작하는 중…"), ink.muted),
+        NodeRun::Starting => plain(t.says("Starting", "시작하는 중"), ink.muted),
         NodeRun::Running { address, .. } => {
             let at = address.trim_start_matches("http://");
             (
@@ -116,19 +127,16 @@ fn state(run: &NodeRun, ink: &Ink, t: Tongue) -> (String, Option<String>, Hsla) 
         NodeRun::Stopping {
             why: StopWhy::Restart,
             ..
-        } => plain(t.says("Restarting…", "다시 시작하는 중…"), ink.muted),
+        } => plain(t.says("Restarting", "다시 시작하는 중"), ink.muted),
         NodeRun::Stopping {
             why: StopWhy::Update,
             ..
         }
         | NodeRun::Updating => plain(
-            t.says(
-                "Updating to the new release…",
-                "새 릴리스로 업데이트하는 중…",
-            ),
+            t.says("Updating to the new release", "새 릴리스로 업데이트하는 중"),
             ink.muted,
         ),
-        NodeRun::Stopping { .. } => plain(t.says("Stopping…", "멈추는 중…"), ink.muted),
+        NodeRun::Stopping { .. } => plain(t.says("Stopping", "멈추는 중"), ink.muted),
         NodeRun::Stopped => (
             t.says("Stopped by you", "내가 멈춤").to_owned(),
             Some(

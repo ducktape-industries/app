@@ -184,7 +184,7 @@ impl LauncherLayer {
         let connect = ink::button(
             "connect",
             match session.connecting {
-                true => t.says("Connecting…", "연결하는 중…"),
+                true => t.says("Connecting", "연결하는 중"),
                 false => t.says("Connect", "연결"),
             },
             Kind::Primary,

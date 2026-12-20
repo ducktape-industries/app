@@ -73,9 +73,9 @@ impl LauncherLayer {
         let add = ink::button(
             "recover-submit",
             match (moving, account.busy) {
-                (true, true) => t.says("Moving…", "옮기는 중…"),
+                (true, true) => t.says("Moving", "옮기는 중"),
                 (true, false) => t.says("Move recovery key", "복구 키 옮기기"),
-                (false, true) => t.says("Adding…", "추가하는 중…"),
+                (false, true) => t.says("Adding", "추가하는 중"),
                 (false, false) => t.says("Add this device", "이 기기 추가"),
             },
             Kind::Primary,

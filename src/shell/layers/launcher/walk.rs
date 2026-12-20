@@ -82,12 +82,12 @@ pub(super) fn done(steps: &[Step]) -> usize {
     done.count()
 }
 
-pub(super) fn mark(progress: Progress) -> &'static str {
+pub(super) fn mark(progress: Progress) -> Option<&'static str> {
     match progress {
-        Progress::Done => "✓",
-        Progress::Running => "…",
-        Progress::Waiting => "○",
-        Progress::Failed => "×",
+        Progress::Done => Some("✓"),
+        Progress::Running => None,
+        Progress::Waiting => Some("○"),
+        Progress::Failed => Some("×"),
     }
 }
 

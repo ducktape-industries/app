@@ -77,7 +77,7 @@ impl LauncherLayer {
         let create = ink::button(
             "create-account",
             match busy {
-                true => t.says("Creating…", "만드는 중…"),
+                true => t.says("Creating", "만드는 중"),
                 false => t.says("Create account", "계정 만들기"),
             },
             Kind::Primary,
@@ -252,17 +252,13 @@ impl LauncherLayer {
                         .child(text),
                 ))
         };
-        let copy = {
-            let code = account.link_code.clone();
-            ink::button(
-                "link-code-copy",
-                t.says("Copy", "복사"),
-                Kind::Small,
-                move |cx: &mut App| cx.write_to_clipboard(ClipboardItem::new_string(code.clone())),
-                false,
-                &ink,
-            )
-        };
+        let copy = ink::copy_button(
+            "link-code-copy",
+            t.says("Copy", "복사"),
+            account.link_code.clone(),
+            &ink,
+        )
+        .into_any_element();
         let network = self.session.read(cx).get().network.clone();
         let approval = [row(
             t.says("Waiting for approval", "승인을 기다리는 중"),

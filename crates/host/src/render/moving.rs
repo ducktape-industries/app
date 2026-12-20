@@ -465,10 +465,15 @@ impl Swing {
             true => ease(1. - (2. * t - 1.).abs()),
             false => ease(t),
         });
+        let animation = match (timing.curve.steps.filter(|steps| *steps > 0), alternate) {
+            (Some(steps), true) => animation.with_steps(steps.saturating_mul(2)),
+            (Some(steps), false) => animation.with_steps(steps),
+            (None, _) => animation,
+        };
         let legs = match timing.delay_ms {
             0 => vec![animation],
             delay => vec![
-                Animation::new(Duration::from_millis(u64::from(delay))),
+                Animation::new(Duration::from_millis(u64::from(delay))).with_steps(1),
                 animation,
             ],
         };

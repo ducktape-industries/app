@@ -1483,7 +1483,7 @@ fn sheet_row(shown: SheetRow, pick: impl Fn(&mut App) + 'static, ink: &Ink) -> A
         .px(px(14.))
         .py(px(10.))
         .when(picked, |row| row.bg(ink.surface))
-        .when(disabled, |row| row.opacity(0.3))
+        .when(press == Press::Off, |row| row.opacity(0.3))
         .when(!disabled, move |row| {
             row.cursor_pointer()
                 .hover(move |style| style.bg(hover))
@@ -1505,7 +1505,13 @@ fn sheet_row(shown: SheetRow, pick: impl Fn(&mut App) + 'static, ink: &Ink) -> A
                         .child(caption),
                 ),
         )
-        .child(sans(400, 15.).text_color(ink.muted).child("›"));
+        .child(match press {
+            Press::Busy => in_progress("busy", ink.muted),
+            _ => sans(400, 15.)
+                .text_color(ink.muted)
+                .child("›")
+                .into_any_element(),
+        });
     crate::a11y::Patch {
         busy: matches!(press, Press::Busy),
         disabled,

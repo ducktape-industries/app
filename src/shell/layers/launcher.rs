@@ -85,11 +85,7 @@ fn rail(
                 .items_baseline()
                 .gap(px(10.))
                 .pl(px(25.))
-                .child(
-                    sans(500, 12.)
-                        .text_color(color)
-                        .child(walk::mark(step.progress)),
-                )
+                .child(progress_mark(step.progress, 12., color))
                 .child(sans(400, 13.).text_color(color).child(step.title.clone()))
         });
         let now = now.clone().filter(|_| here && steps.is_empty());
@@ -147,11 +143,7 @@ fn part_list(parts: &[Part], ink: &Ink) -> Option<AnyElement> {
             .flex()
             .items_baseline()
             .gap(px(10.))
-            .child(
-                sans(500, 12.)
-                    .text_color(color)
-                    .child(walk::mark(part.progress)),
-            )
+            .child(progress_mark(part.progress, 12., color))
             .child(sans(400, 14.).text_color(color).child(part.title.clone()))
     });
     let list = div()
@@ -196,9 +188,18 @@ fn progress(
         .into_any_element()
 }
 
+fn progress_mark(progress: Progress, size: f32, color: Hsla) -> AnyElement {
+    match walk::mark(progress) {
+        Some(glyph) => sans(500, size)
+            .text_color(color)
+            .child(glyph)
+            .into_any_element(),
+        None => in_progress("mark", color),
+    }
+}
+
 fn step_rows<'a>(steps: &'a [Step], ink: &'a Ink) -> impl Iterator<Item = AnyElement> + 'a {
     steps.iter().enumerate().map(move |(nth, step)| {
-        let mark = walk::mark(step.progress);
         let color = match step.progress {
             Progress::Waiting => ink.muted,
             Progress::Failed => ink.danger,
@@ -212,7 +213,7 @@ fn step_rows<'a>(steps: &'a [Step], ink: &'a Ink) -> impl Iterator<Item = AnyEle
             .py(px(12.))
             .border_b_1()
             .border_color(ink.line)
-            .child(sans(500, 15.).text_color(color).child(mark))
+            .child(progress_mark(step.progress, 15., color))
             .child(
                 div()
                     .flex()

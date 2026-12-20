@@ -1,6 +1,7 @@
 //! A node's declared motion, read off gpui's scene: a changed look starts from the look it had and
 //! lands on the new one once gpui's clock passes its time, Reduce Motion draws it at once, a node that
-//! leaves is drawn going out, a box entering turned lands unturned, and a press eases into its look.
+//! leaves is drawn going out, a box entering turned lands unturned, a press eases into its look, and
+//! a stepped repeat wakes its view once each step is due, never on every frame.
 use super::*;
 
 fn red() -> gpui_kit::Hsla {
@@ -75,6 +76,70 @@ fn the_frame_a_look_changes_on_starts_from_the_look_it_had(cx: &mut gpui_kit::Te
     })
     .unwrap();
     assert!(painted(&mut native, red()), "the change starts from red");
+}
+
+fn pulsing() -> wire::Node {
+    let timing = wire::Timing {
+        duration_ms: 300,
+        delay_ms: 0,
+        curve: wire::Curve {
+            steps: Some(3),
+            ..Default::default()
+        },
+    };
+    wire::Node::Container(view_wire::ContainerNode {
+        id: Some(named_id("pulse")),
+        style: crate::render::test_style(div().w(px(40.)).h(px(40.)).bg(red()).style().clone()),
+        interactivity: Some(Box::new(wire::Interactivity {
+            motion: Some(Box::new(wire::Motion {
+                repeat: Some(wire::Leg {
+                    pose: wire::Pose {
+                        scale: Some(2.),
+                        ..Default::default()
+                    },
+                    timing,
+                    alternate: false,
+                }),
+                ..Default::default()
+            })),
+            ..Default::default()
+        })),
+        children: Vec::new(),
+    })
+}
+
+#[gpui_kit::test]
+fn a_stepped_repeat_wakes_its_view_only_when_its_next_step_is_due(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    let window = cx.open_window(size(px(300.), px(200.)), |_, _| {
+        ViewTree::new(container("root", [pulsing()]))
+    });
+    let tree = window.root(cx).unwrap();
+    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    native.update(crate::render::refresh_and_draw);
+    native.run_until_parked();
+    let woken = std::rc::Rc::new(std::cell::Cell::new(0));
+    let counted = woken.clone();
+    native
+        .update(|_, cx| cx.observe(&tree, move |_, _| counted.set(counted.get() + 1)))
+        .detach();
+    let asked = native.update(|window, cx| {
+        window.draw(cx).clear(cx);
+        window.simulate_next_frame(cx)
+    });
+    assert_eq!(asked, 0, "drawing a stepped repeat asks for no next frame");
+    native.run_until_parked();
+    assert_eq!(woken.get(), 0, "nothing wakes the view inside a step");
+    native
+        .executor()
+        .advance_clock(std::time::Duration::from_millis(100));
+    native.run_until_parked();
+    assert!(
+        woken.get() >= 1,
+        "the view is woken once the next step is due"
+    );
 }
 
 fn later(native: &mut gpui_kit::VisualTestContext) {

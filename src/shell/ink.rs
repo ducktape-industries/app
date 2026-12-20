@@ -173,9 +173,10 @@ pub(super) fn field(
         .children(below)
 }
 
-/// Whether a button takes a press: `Off` reads at 0.3, and `Busy` is off
-/// because the work it starts is in flight, which it says to assistive
-/// technology too. A `bool` is whether it is off.
+/// Whether a button takes a press: `Off` reads at 0.3, and `Busy` takes
+/// none because the work it started is in flight, which the in-progress
+/// mark beside its words shows and assistive technology hears. A `bool` is
+/// whether it is off.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Press {
     Ready,
@@ -213,8 +214,9 @@ pub(super) enum Kind {
 }
 
 /// `<button>`: `height 44px; padding 0 18px; border 1.5px solid ink;
-/// font 500 15px`, filled for [`Kind::Primary`]. Off or busy, it reads at
-/// 0.3 ([`Press`]). Pressed, it runs `run`.
+/// font 500 15px`, filled for [`Kind::Primary`]. Off, it reads at 0.3;
+/// busy, the in-progress mark moves beside its words ([`Press`]). Pressed,
+/// it runs `run`.
 pub(super) fn button(
     id: impl Into<ElementId>,
     text: impl Into<SharedString>,
@@ -258,6 +260,63 @@ pub(super) fn button_named(
     )
 }
 
+struct Copied(Option<(SharedString, SharedString)>);
+
+impl Global for Copied {}
+
+#[derive(IntoElement)]
+pub(super) struct CopyButton {
+    id: SharedString,
+    label: SharedString,
+    text: SharedString,
+    ink: Ink,
+}
+
+pub(super) fn copy_button(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    text: impl Into<SharedString>,
+    ink: &Ink,
+) -> CopyButton {
+    CopyButton {
+        id: id.into(),
+        label: label.into(),
+        text: text.into(),
+        ink: *ink,
+    }
+}
+
+impl CopyButton {
+    fn said(&self, cx: &App) -> SharedString {
+        let copied = cx
+            .try_global::<Copied>()
+            .and_then(|copied| copied.0.as_ref());
+        match copied == Some(&(self.id.clone(), self.text.clone())) {
+            true => ducktape_host::locale::says(cx, "Copied", "복사됨").into(),
+            false => self.label.clone(),
+        }
+    }
+}
+
+impl RenderOnce for CopyButton {
+    fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
+        let said = self.said(cx);
+        let copied = (self.id.clone(), self.text.clone());
+        button(
+            self.id,
+            said,
+            Kind::Small,
+            move |cx| {
+                cx.write_to_clipboard(ClipboardItem::new_string(copied.1.to_string()));
+                cx.set_global(Copied(Some(copied.clone())));
+                cx.refresh_windows();
+            },
+            Press::Ready,
+            &self.ink,
+        )
+    }
+}
+
 fn drawn(
     id: ElementId,
     text: SharedString,
@@ -290,14 +349,17 @@ fn drawn(
         .border_color(edge)
         .bg(bg)
         .text_color(fg)
-        .when(disabled, |button| button.opacity(0.3))
+        .when(press == Press::Off, |button| button.opacity(0.3))
         .when(!disabled, |button| {
             button.cursor_pointer().on_click(move |click, _, cx| {
                 cx.stop_propagation();
                 run(click, cx)
             })
         })
-        .child(text);
+        .child(text)
+        .when(press == Press::Busy, |button| {
+            button.gap(px(8.)).child(in_progress("busy", fg))
+        });
     crate::a11y::Patch {
         busy: matches!(press, Press::Busy),
         disabled,
@@ -367,7 +429,8 @@ pub(super) fn link_running(
     link_pressed(id, text, run, small, Press::Ready, ink)
 }
 
-/// [`link_running`] that is off or busy as [`Press`] says, reading at 0.3.
+/// [`link_running`] that is off or busy as [`Press`] says: off, it reads at
+/// 0.3; busy, the in-progress mark moves after its words.
 pub(super) fn link_pressed(
     id: &'static str,
     text: impl Into<SharedString>,
@@ -388,7 +451,7 @@ pub(super) fn link_pressed(
         .control(Role::Button, text.clone())
         .text_color(color)
         .underline()
-        .when(disabled, |link| link.opacity(0.3))
+        .when(press == Press::Off, |link| link.opacity(0.3))
         .when(!disabled, move |link| {
             link.cursor_pointer()
                 .hover(move |style| style.text_color(hover))
@@ -397,7 +460,13 @@ pub(super) fn link_pressed(
                     run(cx)
                 })
         })
-        .child(text);
+        .child(text)
+        .when(press == Press::Busy, |link| {
+            link.flex()
+                .items_center()
+                .gap(px(6.))
+                .child(in_progress("busy", color))
+        });
     crate::a11y::Patch {
         busy: matches!(press, Press::Busy),
         disabled,
@@ -405,6 +474,36 @@ pub(super) fn link_pressed(
     }
     .on(crate::a11y::keyboard(link, ink.ink))
     .into_any_element()
+}
+
+const DOTS: u32 = 3;
+const STEP: std::time::Duration = std::time::Duration::from_millis(400);
+const UNLIT: f32 = 0.5;
+
+/// The in-progress mark, the views' own: three dots in `lit`, each lit for
+/// its step and dimming over the two after, on gpui's stepped animation, so
+/// its view wakes once a step and nothing of the shell follows time.
+pub(super) fn in_progress(id: impl Into<ElementId>, lit: Hsla) -> AnyElement {
+    div()
+        .id(id)
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap(px(3.))
+        .children((0..DOTS).map(move |place| {
+            div().size(px(4.)).rounded_full().bg(lit).with_animation(
+                ("dot", place as usize),
+                Animation::new(STEP * DOTS).repeat_synced().with_steps(DOTS),
+                move |dot, delta| dot.bg(lit.opacity(lit_share(place, delta))),
+            )
+        }))
+        .into_any_element()
+}
+
+fn lit_share(place: u32, delta: f32) -> f32 {
+    let step = ((delta * DOTS as f32) as u32).min(DOTS - 1);
+    let since = (step + DOTS - place) % DOTS;
+    1. - (1. - UNLIT) * since as f32 / DOTS as f32
 }
 
 /// `<input>`'s box around a bare field: `height 44px; padding 0 12px;
@@ -452,6 +551,73 @@ mod tests {
         let mut off = super::field_box(field(), false, ink.danger, 44., &ink);
         assert_eq!(off.style().box_shadow, None);
         assert_eq!(off.style().border_color, Some(ink.danger));
+    }
+
+    struct Copies;
+
+    impl gpui_kit::Render for Copies {
+        fn render(
+            &mut self,
+            _: &mut gpui_kit::Window,
+            _: &mut gpui_kit::Context<Self>,
+        ) -> impl gpui_kit::IntoElement {
+            use gpui_kit::ParentElement as _;
+            let ink = Ink::of(design::Look::default(), false);
+            gpui_kit::div()
+                .flex()
+                .flex_col()
+                .child(super::copy_button(
+                    "socket",
+                    "Copy",
+                    "/run/ducktape.sock",
+                    &ink,
+                ))
+                .child(super::copy_button(
+                    "guide",
+                    "Copy instructions",
+                    "Run the agent",
+                    &ink,
+                ))
+        }
+    }
+
+    #[gpui_kit::test]
+    fn a_copy_button_says_copied_until_something_else_is_copied(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::{Modifiers, MouseButton, point, px};
+        cx.update(gpui_kit::init);
+        let window = cx.open_window(gpui_kit::size(px(400.), px(200.)), |_, _| Copies);
+        let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        let ink = Ink::of(design::Look::default(), false);
+        let said = |native: &mut gpui_kit::VisualTestContext, id, label, text| {
+            native.update(|_, cx| {
+                super::copy_button(id, label, text, &ink)
+                    .said(cx)
+                    .to_string()
+            })
+        };
+        let press = |native: &mut gpui_kit::VisualTestContext, y: f32| {
+            let at = point(px(6.), px(y));
+            native.simulate_mouse_move(at, None::<MouseButton>, Modifiers::none());
+            native.simulate_click(at, Modifiers::none());
+        };
+        let socket = "/run/ducktape.sock";
+        assert_eq!(said(&mut native, "socket", "Copy", socket), "Copy");
+        press(&mut native, 10.);
+        let copied = native.read_from_clipboard().and_then(|item| item.text());
+        assert_eq!(copied.as_deref(), Some(socket));
+        assert_eq!(said(&mut native, "socket", "Copy", socket), "Copied");
+        assert_eq!(
+            said(&mut native, "socket", "Copy", "/run/other.sock"),
+            "Copy",
+            "a new text reads its label again"
+        );
+        press(&mut native, 50.);
+        let guide = "Run the agent";
+        assert_eq!(
+            said(&mut native, "guide", "Copy instructions", guide),
+            "Copied"
+        );
+        assert_eq!(said(&mut native, "socket", "Copy", socket), "Copy");
     }
 
     /// WCAG 2.2's contrast ratio of two opaque colors.
@@ -625,6 +791,19 @@ mod tests {
             // a click moves the mouse: the focus stays, the ring goes
             native.simulate_click(point(px(5.), px(5.)), Modifiers::default());
             assert_eq!(shown(&mut native), vec![bare.clone(), bare]);
+        }
+    }
+
+    #[test]
+    fn the_mark_lights_one_dot_a_step_and_dims_the_two_behind_it() {
+        use super::{DOTS, UNLIT, lit_share};
+        for step in 0..DOTS {
+            let delta = (step as f32 + 0.5) / DOTS as f32;
+            let shares: Vec<f32> = (0..DOTS).map(|place| lit_share(place, delta)).collect();
+            assert_eq!(shares[step as usize], 1., "the step's own dot is lit");
+            assert_eq!(shares.iter().filter(|share| **share == 1.).count(), 1);
+            let behind = |by: u32| shares[((step + DOTS - by) % DOTS) as usize];
+            assert!(behind(1) < 1. && behind(2) < behind(1) && behind(2) > UNLIT);
         }
     }
 

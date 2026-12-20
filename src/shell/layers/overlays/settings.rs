@@ -1045,7 +1045,7 @@ impl OverlayLayer {
             heading(t.says("Updates", "업데이트"), ink),
             line(t.says("Version", "버전"), crate::update::version(), ink),
         ];
-        let status = |said: String, bar: Option<(f32, String)>| {
+        let status = |said: String, bar: Option<(f32, String)>, waits: bool| {
             div()
                 .flex()
                 .items_center()
@@ -1062,10 +1062,19 @@ impl OverlayLayer {
                         .gap(px(4.))
                         .child(sans(500, 14.).child(words("Status", t.says("Status", "상태"))))
                         .child(
-                            sans(400, 13.)
-                                .line_height(px(13. * 1.5))
-                                .text_color(ink.muted)
-                                .child(words("Status/value", said)),
+                            div()
+                                .flex()
+                                .items_center()
+                                .gap(px(6.))
+                                .child(
+                                    sans(400, 13.)
+                                        .line_height(px(13. * 1.5))
+                                        .text_color(ink.muted)
+                                        .child(words("Status/value", said)),
+                                )
+                                .when(waits, |line| {
+                                    line.child(ink::in_progress("updates/waiting", ink.muted))
+                                }),
                         )
                         .when_some(bar, |column, (fraction, said)| {
                             column
@@ -1096,6 +1105,7 @@ impl OverlayLayer {
                     )
                     .into(),
                     None,
+                    false,
                 ));
                 return rows;
             }
@@ -1107,6 +1117,7 @@ impl OverlayLayer {
                     )
                     .into(),
                     None,
+                    false,
                 ));
                 return rows;
             }
@@ -1173,9 +1184,12 @@ impl OverlayLayer {
                 .busy()
                 .disabled()
                 .on(crate::a11y::keyboard(
-                    button("updates/check", t.says("Checking…", "확인하는 중…"))
+                    button("updates/check", t.says("Checking", "확인하는 중"))
                         .cursor_default()
-                        .opacity(0.3),
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .child(ink::in_progress("updates/checking", ink.ink)),
                     ink.ink,
                 )),
             false => crate::a11y::keyboard(
@@ -1198,7 +1212,7 @@ impl OverlayLayer {
         });
         let downloading = bar.is_some();
         rows.push(
-            status(said, bar)
+            status(said, bar, shown.switching)
                 .when(!downloading, |row| {
                     row.child(div().flex_shrink_0().child(check))
                 })
@@ -1293,14 +1307,10 @@ fn launch_command(ink: &Ink, t: Tongue) -> gpui_kit::Div {
                 .text_color(ink.ink)
                 .child(command),
         )
-        .child(ink::button(
+        .child(ink::copy_button(
             "launch-command-copy",
             t.says("Copy", "복사"),
-            ink::Kind::Small,
-            move |cx: &mut App| {
-                cx.write_to_clipboard(ClipboardItem::new_string(copied.to_string()))
-            },
-            false,
+            copied,
             ink,
         ))
 }
@@ -1334,14 +1344,7 @@ fn copyable(id: &'static str, text: String, label: &'static str, ink: &Ink) -> g
                 .text_color(ink.ink)
                 .child(text),
         )
-        .child(ink::button(
-            SharedString::from(format!("{id}/copy")),
-            label,
-            ink::Kind::Small,
-            move |cx: &mut App| cx.write_to_clipboard(ClipboardItem::new_string(copied.clone())),
-            false,
-            ink,
-        ))
+        .child(ink::copy_button(format!("{id}/copy"), label, copied, ink))
 }
 
 fn pages(t: Tongue) -> Vec<(gpui_kit::SharedString, gpui_kit::SharedString, SettingsPage)> {

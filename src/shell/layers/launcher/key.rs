@@ -41,7 +41,7 @@ impl LauncherLayer {
             ),
             (false, false, false) => (
                 t.says("Key", "키").to_owned(),
-                t.says("Opening this device's key…", "이 기기의 키를 여는 중…").to_string(),
+                t.says("Opening this device's key", "이 기기의 키를 여는 중").to_string(),
                 Some(
                     t.says("It signs what you write, and the system keeps it: no password, nothing to write down.", "내가 쓰는 것에 서명하고 시스템이 보관합니다. 비밀번호도, 적어 둘 것도 없습니다."),
                 ),

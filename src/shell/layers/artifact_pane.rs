@@ -8,7 +8,7 @@ mod explorer_tests;
 
 use super::super::WindowKey;
 use super::super::entities::{Derived, Desk, Entities, Net, Observed, Windows};
-use super::super::ink::{Ink, mono, sans};
+use super::super::ink::{Ink, in_progress, mono, sans};
 use super::fields::{NativeInput, TextField};
 use crate::a11y::Control as _;
 use ducktape_host::runtime::artifact;
@@ -199,7 +199,8 @@ impl ArtifactPane {
             Row::Asking { depth } => {
                 return line(depth)
                     .text_color(ink.muted)
-                    .child(t.says("Reading…", "읽는 중…"))
+                    .child(t.says("Reading", "읽는 중"))
+                    .child(in_progress("reading", ink.muted))
                     .into_any_element();
             }
             Row::Failed {
@@ -455,7 +456,7 @@ impl ArtifactPane {
     fn code(&self, ink: &Ink, t: ducktape_host::locale::Tongue) -> Option<AnyElement> {
         let (_, read) = self.code.as_ref()?;
         let (text, color) = match read {
-            None => (t.says("Reading…", "읽는 중…").to_owned(), ink.muted),
+            None => (t.says("Reading", "읽는 중").to_owned(), ink.muted),
             Some(Ok(text)) => (text.clone(), ink.ink),
             Some(Err(words)) => (words.clone(), ink.muted),
         };
@@ -466,7 +467,16 @@ impl ArtifactPane {
                 .overflow_scroll()
                 .p(px(16.))
                 .bg(ink.bg)
-                .child(mono(400, 12.).text_color(color).child(text))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .child(mono(400, 12.).text_color(color).child(text))
+                        .when(read.is_none(), |line| {
+                            line.child(in_progress("artifact-code-reading", ink.muted))
+                        }),
+                )
                 .into_any_element(),
         )
     }

@@ -56,3 +56,12 @@ Published sources and the Apache-2.0 license retained.
   frame drew some 48 times at 120 Hz. Now the element keeps one timer for the time its next frame
   is due (`ImgState::next_frame`) and notifies its view then, so the window draws once per GIF
   frame and is idle between them; an inactive window or Reduce Motion keeps no timer.
+- **A stepped animation wakes its view at its next step.** The published `AnimationElement` asked
+  for a frame on every frame it drew, however its value moved, so a stepped or held animation
+  re-rendered its whole view at the display's refresh rate. `Animation::with_steps(n)` declares
+  that the eased value only changes where normalized time crosses a multiple of `1/n`; the element
+  keeps one timer for the next crossing (`AnimationState::next_step`) and notifies its view then. A
+  leg that ends and hands over to the next still asks for one frame; an animation without steps is
+  unchanged. The position into a leg is kept in whole nanoseconds and the crossing is booked in
+  integers, so the wake lands on the step itself rather than where f32 rounding puts it; the delta
+  the easing reads is taken from that position in f64.

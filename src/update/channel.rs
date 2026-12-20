@@ -818,6 +818,7 @@ pub(crate) struct Shown {
     pub(crate) update_now: bool,
     pub(crate) checked: Option<String>,
     pub(crate) checking: bool,
+    pub(crate) switching: bool,
     pub(crate) progress: Option<Progress>,
 }
 
@@ -879,6 +880,7 @@ impl Shown {
             update_now,
             checked: last_check(chosen, reading, t),
             checking: CHECKING.load(Ordering::SeqCst),
+            switching: chosen != reading.channel,
             progress: progress(reading, *lock(&RECEIVED), t),
         }
     }
@@ -988,8 +990,8 @@ fn status(chosen: Channel, reading: &Reading, t: ducktape_host::locale::Tongue) 
     }
     if chosen != reading.channel {
         return t.says(
-            format!("Checking {}…", title(chosen)),
-            format!("{} 확인하는 중…", title_in(chosen, t)),
+            format!("Checking {}", title(chosen)),
+            format!("{} 확인하는 중", title_in(chosen, t)),
         );
     }
     match &reading.banner {

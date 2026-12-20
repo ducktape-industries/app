@@ -25,6 +25,9 @@ pub struct Animation {
     /// The maximum number of times per second this animation re-renders.
     /// When `None`, the animation re-renders on every frame.
     pub max_fps: Option<f32>,
+    /// How many equal parts of its time the eased value holds still across.
+    /// When `None`, the value may change on every frame.
+    pub steps: Option<u32>,
 }
 
 impl Animation {
@@ -37,6 +40,7 @@ impl Animation {
             synced: false,
             easing: Rc::new(linear),
             max_fps: None,
+            steps: None,
         }
     }
 
@@ -68,6 +72,15 @@ impl Animation {
     /// are ignored.
     pub fn with_max_fps(mut self, max_fps: f32) -> Self {
         self.max_fps = Some(max_fps);
+        self
+    }
+
+    /// Declares that the eased value only changes where normalized time
+    /// crosses a multiple of `1 / steps`, as a stepped easing does. Instead
+    /// of re-rendering on every frame, the animation wakes its view once the
+    /// next such crossing is due. Zero is ignored.
+    pub fn with_steps(mut self, steps: u32) -> Self {
+        self.steps = (steps > 0).then_some(steps);
         self
     }
 }
@@ -247,6 +260,9 @@ struct AnimationState {
     /// already scheduled, so overlapping renders don't stack extra timers.
     delayed_frame_pending: Rc<Cell<bool>>,
     restart_key: Option<u64>,
+    /// The timer that wakes a stepped animation's view at its next step
+    /// (see [`Animation::with_steps`]); dropping it cancels the wake.
+    next_step: Option<crate::Task<()>>,
 }
 
 struct SpringElementState {
@@ -415,6 +431,7 @@ impl<E: IntoElement + 'static> Element for AnimationElement<E> {
                 animation_ix: 0,
                 delayed_frame_pending: Rc::new(Cell::new(false)),
                 restart_key: self.restart_key,
+                next_step: None,
             });
             let restarts = state.restart_key != self.restart_key;
             if restarts {
@@ -422,14 +439,14 @@ impl<E: IntoElement + 'static> Element for AnimationElement<E> {
                 state.animation_ix = 0;
                 state.restart_key = self.restart_key;
             }
-            let (animation_ix, delta, done) = if cx.reduce_motion() {
+            let (animation_ix, delta, done, at) = if cx.reduce_motion() {
                 let animation_ix = self.animations.len() - 1;
                 let delta = if self.animations[animation_ix].oneshot {
                     1.0
                 } else {
                     0.0
                 };
-                (animation_ix, delta, true)
+                (animation_ix, delta, true, Duration::ZERO)
             } else {
                 let animation_ix = state.animation_ix;
                 let duration = self.animations[animation_ix].duration;
@@ -441,10 +458,9 @@ impl<E: IntoElement + 'static> Element for AnimationElement<E> {
                 } else {
                     now.duration_since(state.start)
                 };
-                let mut delta = elapsed.as_secs_f32() / duration.as_secs_f32();
-
+                let mut at = elapsed;
                 let mut done = false;
-                if delta > 1.0 {
+                if elapsed > duration {
                     if self.animations[animation_ix].oneshot {
                         if animation_ix >= self.animations.len() - 1 {
                             done = true;
@@ -452,23 +468,41 @@ impl<E: IntoElement + 'static> Element for AnimationElement<E> {
                             state.start = now;
                             state.animation_ix += 1;
                         }
-                        delta = 1.0;
+                        at = duration;
                     } else {
-                        delta %= 1.0;
+                        at = Duration::from_nanos(
+                            (elapsed.as_nanos() % duration.as_nanos().max(1)) as u64,
+                        );
                     }
                 }
-                (animation_ix, delta, done)
+                let delta = (at.as_secs_f64() / duration.as_secs_f64()) as f32;
+                (animation_ix, delta, done, at)
             };
-            let delta = (self.animations[animation_ix].easing)(delta);
+            let eased = (self.animations[animation_ix].easing)(delta);
 
-            debug_assert!(delta.is_finite(), "animated value should be finite");
+            debug_assert!(eased.is_finite(), "animated value should be finite");
 
             let element = self.element.take().expect("should only be called once");
-            let mut element = (self.animator)(element, animation_ix, delta).into_any_element();
+            let mut element = (self.animator)(element, animation_ix, eased).into_any_element();
 
+            let animation = &self.animations[animation_ix];
+            let leg_ended = state.animation_ix != animation_ix;
+            state.next_step = None;
             if !done {
-                match self.animations[animation_ix].max_fps {
-                    Some(max_fps) if max_fps.is_finite() && max_fps > 0.0 => {
+                match (animation.steps.filter(|_| !leg_ended), animation.max_fps) {
+                    (Some(steps), _) => {
+                        let next = (delta * steps as f32).floor() as u128 + 1;
+                        let due =
+                            (animation.duration.as_nanos() * next).div_ceil(u128::from(steps));
+                        let wait =
+                            Duration::from_nanos(due.saturating_sub(at.as_nanos()).max(1) as u64);
+                        let view = window.current_view();
+                        state.next_step = Some(window.spawn(cx, async move |cx| {
+                            cx.background_executor().timer(wait).await;
+                            cx.update(move |_, cx| cx.notify(view)).ok();
+                        }));
+                    }
+                    (None, Some(max_fps)) if max_fps.is_finite() && max_fps > 0.0 => {
                         if !state.delayed_frame_pending.get() {
                             state.delayed_frame_pending.set(true);
                             let delayed_frame_pending = state.delayed_frame_pending.clone();
@@ -587,6 +621,7 @@ mod tests {
     struct AnimationTestView {
         rendered_deltas: Rc<RefCell<Vec<f32>>>,
         max_fps: Option<f32>,
+        steps: Option<u32>,
     }
 
     struct SyncedAnimationTestView {
@@ -655,6 +690,9 @@ mod tests {
             } else {
                 animation = animation.repeat();
             }
+            if let Some(steps) = self.steps {
+                animation = animation.with_steps(steps);
+            }
             div().size_full().child(div().with_animation(
                 "repeating-animation",
                 animation,
@@ -669,12 +707,13 @@ mod tests {
     fn open_test_window(
         cx: &mut TestAppContext,
     ) -> (Rc<RefCell<Vec<f32>>>, WindowHandle<AnimationTestView>) {
-        open_test_window_with_max_fps(cx, None)
+        open_test_window_with(cx, None, None)
     }
 
-    fn open_test_window_with_max_fps(
+    fn open_test_window_with(
         cx: &mut TestAppContext,
         max_fps: Option<f32>,
+        steps: Option<u32>,
     ) -> (Rc<RefCell<Vec<f32>>>, WindowHandle<AnimationTestView>) {
         let rendered_deltas = Rc::new(RefCell::new(Vec::new()));
         let window = cx.open_window(size(px(100.), px(100.)), {
@@ -682,6 +721,7 @@ mod tests {
             move |_, _| AnimationTestView {
                 rendered_deltas,
                 max_fps,
+                steps,
             }
         });
         cx.run_until_parked();
@@ -950,7 +990,7 @@ mod tests {
 
     #[gpui::test]
     fn test_max_fps_schedules_timer_driven_frames(cx: &mut TestAppContext) {
-        let (rendered_deltas, window) = open_test_window_with_max_fps(cx, Some(10.0));
+        let (rendered_deltas, window) = open_test_window_with(cx, Some(10.0), None);
 
         // The test scheduler's clock jitters forward slightly on each poll,
         // so compare against expectations loosely.
@@ -978,6 +1018,24 @@ mod tests {
         cx.executor().advance_clock(Duration::from_millis(105));
         cx.run_until_parked();
         assert_deltas_approx_eq(&[0.0, 0.105, 0.21]);
+    }
+
+    #[gpui::test]
+    fn test_steps_wake_the_view_once_each_step_is_due(cx: &mut TestAppContext) {
+        let (rendered_deltas, window) = open_test_window_with(cx, None, Some(4));
+        assert_eq!(rendered_deltas.borrow().len(), 1);
+
+        // No per-frame callback is scheduled; a step's end wakes the view.
+        assert_eq!(simulate_next_frame(&window, cx), 0);
+
+        cx.executor().advance_clock(Duration::from_millis(200));
+        cx.run_until_parked();
+        assert_eq!(rendered_deltas.borrow().len(), 1, "no render inside a step");
+
+        cx.executor().advance_clock(Duration::from_millis(60));
+        cx.run_until_parked();
+        assert_eq!(rendered_deltas.borrow().len(), 2, "one render once the step is due");
+        assert!(rendered_deltas.borrow()[1] >= 0.25);
     }
 
     #[gpui::test]
