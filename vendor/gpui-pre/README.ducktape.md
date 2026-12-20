@@ -22,6 +22,14 @@ Published sources and the Apache-2.0 license retained.
   scroller that scrolls it (a scroll bar's gutter) offers the scroller's own `ScrollTargetId`
   (`ScrollHandle::scroll_target`, `UniformListScrollHandle::scroll_target`,
   `ListState::scroll_target`), so the scroller itself moves and nothing else does.
+- **A list's reach passes its edge while rows are left.** A `list` knows how far it scrolls only
+  from the rows it has measured, an unmeasured row counting as no height, and the published one
+  stopped measuring once its rows reached the viewport's bottom plus its overdraw. With no
+  overdraw, rows ending exactly on that edge (where its own clamp leaves it after each wheel turn)
+  kept the next row unmeasured, so its reach (`max_offset_for_scrollbar`, the reach its
+  `ScrollOffer` gives) said it was at its end with rows still below, and the wheel stopped there.
+  It now measures until its rows pass the edge, so its reach ends short of its last row only when
+  no row is left.
 - **Nowrap text is one line.** The published `TextLayout::layout` read `WhiteSpace::Nowrap` only as
   "no soft wrap", so a hard `\n` still split the text into lines and a `truncate()` box given
   multi-line text drew every line. Under nowrap it now lays the text out with each `\n` and `\r`

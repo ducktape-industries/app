@@ -592,6 +592,38 @@ fn one_frame_of_the_wheel_moves_a_list_as_far_as_its_overdraw(cx: &mut gpui_kit:
     assert_eq!(moved(600.), 600., "chat's overdraw");
 }
 
+fn page_list(rows: Vec<wire::Node>) -> wire::Node {
+    let mut node = variable_list_node(rows.len(), wire::ListAlignment::Top, 0, rows);
+    if let wire::Node::List { overdraw, .. } = &mut node {
+        *overdraw = 0.;
+    }
+    node
+}
+
+#[gpui_kit::test]
+fn a_list_drawn_with_no_overdraw_reaches_its_last_row_under_the_wheel(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let mut reached = |row_height: f32| {
+        let (tree, mut native) = seated(cx, page_list(keyed_rows(0..10, row_height)));
+        for _ in 0..6 {
+            wheel_frame(&mut native, &[-150.]);
+        }
+        let top = scroll_top(&tree, &mut native);
+        top.item_ix as f32 * row_height + f32::from(top.offset_in_item)
+    };
+    assert_eq!(
+        reached(100.),
+        1_000. - LIST_HEIGHT,
+        "rows ending on the viewport's edge"
+    );
+    assert_eq!(
+        reached(70.),
+        700. - LIST_HEIGHT,
+        "a row cut by the viewport's edge"
+    );
+}
+
 #[gpui_kit::test]
 fn a_window_slid_by_two_splices_keeps_a_scrolled_reader_on_their_row(
     cx: &mut gpui_kit::TestAppContext,
