@@ -1,0 +1,938 @@
+//! A node's declared motion (`wire::Motion`) played on gpui's own animation: its look, scale and
+//! turn eased from the ones it had as it enters, changes, is pressed, repeats or moves in its
+//! layout, and a node that leaves drawn as an inert ghost going out. The view's state is already
+//! the new one; nothing here is. Only the pressed look is the host's, and it is render-only.
+use super::*;
+use gpui_kit::{
+    AbsoluteLength, Animation, AnimationExt as _, AnyElement, App, Bounds, DefiniteLength,
+    ElementId, Fill, GlobalElementId, Hsla, InspectorElementId, IntoElement, LayoutId, Length,
+    Pixels, Point, Refineable as _, Rgba, StyleRefinement, Styled, Window, canvas, div, point, px,
+};
+use std::cell::{Cell, RefCell};
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
+
+type Places = Rc<RefCell<HashMap<AuthoredPath, Placed>>>;
+
+const STILL: wire::Timing = wire::Timing {
+    duration_ms: 1,
+    delay_ms: 0,
+    curve: wire::Curve {
+        bezier: None,
+        spring_damping: None,
+        steps: None,
+    },
+};
+
+const UNTURNED: [f32; 2] = [1., 0.];
+const SETTLED_DECAY: f32 = 7.;
+const BISECTIONS: u32 = 24;
+
+#[derive(Default)]
+pub(super) struct Moving {
+    seen: HashMap<(AuthoredPath, ElementId), Seen>,
+    places: Places,
+    ghosts: Vec<Ghost>,
+    pane: Rc<Cell<Option<Point<Pixels>>>>,
+    walk: u64,
+    drawn_before: bool,
+    ghosts_made: u64,
+    pressed: Option<u64>,
+}
+
+struct Seen {
+    look: Arc<StyleRefinement>,
+    generation: u64,
+    play: Option<Play>,
+    last: u64,
+    pressed: bool,
+}
+
+#[derive(Clone)]
+struct Play {
+    from: Arc<StyleRefinement>,
+    by: [f32; 2],
+    turn: [f32; 2],
+    timing: wire::Timing,
+}
+
+#[derive(Clone, Copy)]
+struct Placed {
+    seen: Bounds<Pixels>,
+    laid: Point<Pixels>,
+    moved: Option<Point<Pixels>>,
+}
+
+struct Ghost {
+    node: wire::Node,
+    styles: super::DrawnStyles,
+    path: AuthoredPath,
+    at: Bounds<Pixels>,
+    pose: StyleRefinement,
+    by: [f32; 2],
+    turn: [f32; 2],
+    timing: wire::Timing,
+    id: u64,
+    done: Rc<Cell<bool>>,
+}
+
+struct Place {
+    path: AuthoredPath,
+    layout: bool,
+    places: Places,
+}
+
+struct Shifted<E> {
+    child: Option<E>,
+    drawn: Option<AnyElement>,
+    by: [f32; 2],
+    turn: [f32; 2],
+    at: Point<Pixels>,
+    place: Option<Place>,
+    ends: Option<Rc<Cell<bool>>>,
+}
+
+struct Swing {
+    from: Arc<StyleRefinement>,
+    to: Arc<StyleRefinement>,
+    by_from: [f32; 2],
+    by_to: [f32; 2],
+    turn_from: [f32; 2],
+    turn_to: [f32; 2],
+}
+
+enum Plays {
+    Once(Option<Rc<Cell<bool>>>),
+    Repeat { alternate: bool },
+}
+
+impl Moving {
+    pub(super) fn begin(&mut self) {
+        let walk = self.walk;
+        self.seen.retain(|_, seen| seen.last == walk);
+        self.ghosts.retain(|ghost| !ghost.done.get());
+        self.drawn_before = walk > 0;
+        self.walk += 1;
+    }
+
+    pub(super) fn pane_mark(&self) -> impl IntoElement + use<> {
+        let pane = self.pane.clone();
+        canvas(
+            move |bounds, _, _| pane.set(Some(bounds.origin)),
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .inset_0()
+    }
+
+    pub(super) fn arrived(
+        &mut self,
+        was: &wire::Node,
+        now: &wire::Node,
+        styles: &super::DrawnStyles,
+        scale: Option<f32>,
+    ) {
+        let mut kept = HashSet::new();
+        super::walk_authored_paths(now, None, &mut Vec::new(), &mut |node, path| {
+            if node.identity().is_some() {
+                kept.insert(path.clone());
+            }
+        });
+        let places = self.places.clone();
+        let mut places = places.borrow_mut();
+        let mut gone: Vec<AuthoredPath> = Vec::new();
+        let ghosts = &mut self.ghosts;
+        let made = &mut self.ghosts_made;
+        super::walk_authored_paths(was, None, &mut Vec::new(), &mut |node, path| {
+            let exit = node
+                .interactivity()
+                .and_then(|interactivity| interactivity.motion.as_deref())
+                .and_then(|motion| motion.exit.as_ref());
+            let Some(exit) = exit else {
+                return;
+            };
+            let identified = node.identity().is_some();
+            let stays = kept.contains(path);
+            let inside_a_ghost = gone.iter().any(|ghost| path.starts_with(ghost));
+            let leaves = identified && !stays && !inside_a_ghost;
+            let Some(placed) = places.get(path).filter(|_| leaves) else {
+                return;
+            };
+            let mut node = node.clone();
+            inert(&mut node);
+            let pose = exit
+                .pose
+                .style
+                .map(|id| super::interactivity::drawn(styles, id, scale))
+                .unwrap_or_default();
+            *made += 1;
+            gone.push(path.clone());
+            ghosts.push(Ghost {
+                node,
+                styles: styles.clone(),
+                path: path.clone(),
+                at: placed.seen,
+                pose,
+                by: exit.pose.translate.unwrap_or_default(),
+                turn: turn_of(&exit.pose),
+                timing: exit.timing.clone(),
+                id: *made,
+                done: Default::default(),
+            });
+        });
+        places.retain(|path, _| kept.contains(path));
+    }
+
+    fn take_moved(&self, path: &AuthoredPath) -> Option<Point<Pixels>> {
+        let mut places = self.places.borrow_mut();
+        places.get_mut(path).and_then(|placed| placed.moved.take())
+    }
+}
+
+impl Seen {
+    fn next(
+        self,
+        look: &Arc<StyleRefinement>,
+        motion: &wire::Motion,
+        moved: Option<Point<Pixels>>,
+        walk: u64,
+        pressed: bool,
+    ) -> Seen {
+        let changed = *self.look != **look;
+        let laid = motion.layout.clone().zip(moved).map(|(timing, by)| Play {
+            from: look.clone(),
+            by: [f32::from(by.x), f32::from(by.y)],
+            turn: UNTURNED,
+            timing,
+        });
+        let timing = match self.pressed != pressed {
+            true => motion.press.clone().or_else(|| motion.change.clone()),
+            false => motion.change.clone(),
+        };
+        let changes = timing.filter(|_| changed).map(|timing| Play {
+            from: self.look.clone(),
+            by: [0.; 2],
+            turn: UNTURNED,
+            timing,
+        });
+        match laid.or(changes) {
+            Some(play) => Seen {
+                look: look.clone(),
+                generation: self.generation + 1,
+                play: Some(play),
+                last: walk,
+                pressed,
+            },
+            None => Seen {
+                look: look.clone(),
+                last: walk,
+                pressed,
+                ..self
+            },
+        }
+    }
+}
+
+impl ViewTree {
+    pub(super) fn moving<E: IntoElement + Styled + 'static>(
+        &mut self,
+        element: E,
+        native_id: &ElementId,
+        identified: bool,
+        motion: Option<&wire::Motion>,
+        active: Option<wire::StyleId>,
+        look: &Arc<StyleRefinement>,
+    ) -> AnyElement {
+        let Some(motion) = motion else {
+            return element.into_any_element();
+        };
+        let path = self.authored_path.clone();
+        let mut element = element;
+        let pressed =
+            motion.press.is_some() && self.motions.pressed == Some(motion_key(&path, native_id));
+        let look = match active.filter(|_| pressed) {
+            Some(style) => {
+                let lit = super::interactivity::drawn(&self.styles, style, self.text_scale);
+                element.style().refine(&lit);
+                let mut look = (**look).clone();
+                look.refine(&lit);
+                Arc::new(look)
+            }
+            None => look.clone(),
+        };
+        let look = &look;
+        let place = identified.then(|| Place {
+            path: path.clone(),
+            layout: motion.layout.is_some(),
+            places: self.motions.places.clone(),
+        });
+        let shifted = Shifted {
+            child: Some(element),
+            drawn: None,
+            by: [0.; 2],
+            turn: UNTURNED,
+            at: Point::default(),
+            place,
+            ends: None,
+        };
+        let id = ElementId::Integer(motion_key(&path, native_id));
+        if let Some(repeat) = &motion.repeat {
+            let swing = Swing {
+                from: look.clone(),
+                to: Arc::new(self.posed(look, &repeat.pose)),
+                by_from: [0.; 2],
+                by_to: repeat.pose.translate.unwrap_or_default(),
+                turn_from: UNTURNED,
+                turn_to: turn_of(&repeat.pose),
+            };
+            let plays = Plays::Repeat {
+                alternate: repeat.alternate,
+            };
+            return swing.play(shifted, id, &repeat.timing, plays, 0);
+        }
+        let entering = motion.enter.as_ref().map(|leg| Play {
+            from: Arc::new(self.posed(look, &leg.pose)),
+            by: leg.pose.translate.unwrap_or_default(),
+            turn: turn_of(&leg.pose),
+            timing: leg.timing.clone(),
+        });
+        let moved = match identified {
+            true => self.motions.take_moved(&path),
+            false => None,
+        };
+        let walk = self.motions.walk;
+        let drawn_before = self.motions.drawn_before;
+        let key = (path, native_id.clone());
+        let seen = match self.motions.seen.remove(&key) {
+            None => Seen {
+                look: look.clone(),
+                generation: 0,
+                play: entering.filter(|_| drawn_before),
+                last: walk,
+                pressed,
+            },
+            Some(seen) => seen.next(look, motion, moved, walk, pressed),
+        };
+        let element = match &seen.play {
+            Some(play) => Swing {
+                from: play.from.clone(),
+                to: look.clone(),
+                by_from: play.by,
+                by_to: [0.; 2],
+                turn_from: play.turn,
+                turn_to: UNTURNED,
+            }
+            .play(
+                shifted,
+                id,
+                &play.timing,
+                Plays::Once(None),
+                seen.generation,
+            ),
+            None => Swing {
+                from: look.clone(),
+                to: look.clone(),
+                by_from: [0.; 2],
+                by_to: [0.; 2],
+                turn_from: UNTURNED,
+                turn_to: UNTURNED,
+            }
+            .play(shifted, id, &STILL, Plays::Once(None), seen.generation),
+        };
+        self.motions.seen.insert(key, seen);
+        element
+    }
+
+    pub(super) fn ghosts(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let Some(pane) = self.motions.pane.get() else {
+            return Vec::new();
+        };
+        let mut ghosts = std::mem::take(&mut self.motions.ghosts);
+        let mut drawn = Vec::new();
+        for ghost in &mut ghosts {
+            let mut path = ghost.path.clone();
+            if wire::identity::segment(ghost.node.identity().cloned(), None).is_some() {
+                path.pop();
+            }
+            let path = std::mem::replace(&mut self.authored_path, path);
+            let index = std::mem::take(&mut self.render_index);
+            std::mem::swap(&mut self.styles, &mut ghost.styles);
+            let node = self.node(&ghost.node, window, cx);
+            std::mem::swap(&mut self.styles, &mut ghost.styles);
+            self.render_index = index;
+            self.authored_path = path;
+            let at = ghost.at.origin - pane;
+            let frame = div()
+                .absolute()
+                .left(at.x)
+                .top(at.y)
+                .w(ghost.at.size.width)
+                .h(ghost.at.size.height)
+                .child(node);
+            let shifted = Shifted {
+                child: Some(frame),
+                drawn: None,
+                by: [0.; 2],
+                turn: UNTURNED,
+                at: Point::default(),
+                place: None,
+                ends: None,
+            };
+            let swing = Swing {
+                from: Arc::new(StyleRefinement::default()),
+                to: Arc::new(ghost.pose.clone()),
+                by_from: [0.; 2],
+                by_to: ghost.by,
+                turn_from: UNTURNED,
+                turn_to: ghost.turn,
+            };
+            let plays = Plays::Once(Some(ghost.done.clone()));
+            let id = ElementId::Integer(ghost.id);
+            drawn.push(swing.play(shifted, id, &ghost.timing, plays, 0));
+        }
+        self.motions.ghosts = ghosts;
+        drawn
+    }
+
+    pub(super) fn held_while_pressed<E: gpui_kit::InteractiveElement>(
+        &self,
+        element: E,
+        native_id: &ElementId,
+        cx: &mut Context<Self>,
+    ) -> E {
+        let key = motion_key(&self.authored_path, native_id);
+        let left = gpui_kit::MouseButton::Left;
+        element
+            .on_mouse_down(
+                left,
+                cx.listener(move |this, _: &gpui_kit::MouseDownEvent, _, cx| {
+                    this.motions.pressed = Some(key);
+                    cx.notify();
+                }),
+            )
+            .on_mouse_up(
+                left,
+                cx.listener(move |this, _: &gpui_kit::MouseUpEvent, _, cx| this.released(key, cx)),
+            )
+            .on_mouse_up_out(
+                left,
+                cx.listener(move |this, _: &gpui_kit::MouseUpEvent, _, cx| this.released(key, cx)),
+            )
+    }
+
+    fn released(&mut self, key: u64, cx: &mut Context<Self>) {
+        if self.motions.pressed == Some(key) {
+            self.motions.pressed = None;
+            cx.notify();
+        }
+    }
+
+    fn posed(&self, look: &StyleRefinement, pose: &wire::Pose) -> StyleRefinement {
+        let mut posed = look.clone();
+        if let Some(id) = pose.style {
+            posed.refine(&super::interactivity::drawn(
+                &self.styles,
+                id,
+                self.text_scale,
+            ));
+        }
+        posed
+    }
+}
+
+impl Swing {
+    fn play<E: IntoElement + Styled + 'static>(
+        self,
+        mut shifted: Shifted<E>,
+        id: ElementId,
+        timing: &wire::Timing,
+        plays: Plays,
+        restart: u64,
+    ) -> AnyElement {
+        let ease = easing(&timing.curve);
+        let length = Duration::from_millis(u64::from(timing.duration_ms.max(1)));
+        let (animation, alternate, ends) = match plays {
+            Plays::Repeat { alternate } => (Animation::new(length).repeat(), alternate, None),
+            Plays::Once(ends) => (Animation::new(length), false, ends),
+        };
+        let animation = animation.with_easing(move |t| match alternate {
+            true => ease(1. - (2. * t - 1.).abs()),
+            false => ease(t),
+        });
+        let legs = match timing.delay_ms {
+            0 => vec![animation],
+            delay => vec![
+                Animation::new(Duration::from_millis(u64::from(delay))),
+                animation,
+            ],
+        };
+        let last = legs.len() - 1;
+        shifted.ends = ends.clone();
+        shifted
+            .with_animations(id, legs, move |mut shifted, leg, t| {
+                let held = leg < last;
+                let t = match held {
+                    true => 0.,
+                    false => t,
+                };
+                if let Some(child) = shifted.child.as_mut() {
+                    ease_into(child.style(), &self.from, &self.to, t);
+                }
+                shifted.by = [
+                    mix(self.by_from[0], self.by_to[0], t),
+                    mix(self.by_from[1], self.by_to[1], t),
+                ];
+                shifted.turn = [
+                    mix(self.turn_from[0], self.turn_to[0], t),
+                    mix(self.turn_from[1], self.turn_to[1], t),
+                ];
+                let ended = !held && t >= 1.;
+                if let Some(ends) = ends.as_ref().filter(|_| ended) {
+                    ends.set(true);
+                }
+                shifted
+            })
+            .restarting_on(restart)
+            .into_any_element()
+    }
+}
+
+impl<E: IntoElement + 'static> Shifted<E> {
+    fn shift(&self, bounds: Bounds<Pixels>, window: &mut Window) -> Point<Pixels> {
+        let by = point(px(self.by[0]), px(self.by[1]));
+        if self.ends.as_ref().is_some_and(|ends| ends.get()) {
+            window.request_animation_frame();
+        }
+        let Some(place) = &self.place else {
+            return by;
+        };
+        let laid = bounds.origin - window.element_offset();
+        let mut places = place.places.borrow_mut();
+        let was = places.get(&place.path).copied();
+        let moved = was
+            .filter(|was| place.layout && was.laid != laid)
+            .map(|was| was.laid - laid + by);
+        if moved.is_some() {
+            window.request_animation_frame();
+        }
+        let held = was.and_then(|was| was.moved);
+        places.insert(
+            place.path.clone(),
+            Placed {
+                seen: bounds,
+                laid,
+                moved: moved.or(held),
+            },
+        );
+        moved.unwrap_or(by)
+    }
+}
+
+impl<E: IntoElement + 'static> IntoElement for Shifted<E> {
+    type Element = Self;
+    fn into_element(self) -> Self {
+        self
+    }
+}
+
+impl<E: IntoElement + 'static> Element for Shifted<E> {
+    type RequestLayoutState = ();
+    type PrepaintState = ();
+
+    fn id(&self) -> Option<ElementId> {
+        None
+    }
+    fn source_location(&self) -> Option<&'static core::panic::Location<'static>> {
+        None
+    }
+
+    fn request_layout(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> (LayoutId, ()) {
+        let mut drawn = (self.child.take())
+            .expect("an element is laid out once")
+            .into_any_element();
+        let layout = drawn.request_layout(window, cx);
+        self.drawn = Some(drawn);
+        (layout, ())
+    }
+
+    fn prepaint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _request_layout: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let by = self.shift(bounds, window);
+        self.at = by;
+        if let Some(drawn) = self.drawn.as_mut() {
+            window.with_element_offset(by, |window| drawn.prepaint(window, cx));
+        }
+    }
+
+    fn paint(
+        &mut self,
+        _id: Option<&GlobalElementId>,
+        _inspector_id: Option<&InspectorElementId>,
+        bounds: Bounds<Pixels>,
+        _request_layout: &mut (),
+        _prepaint: &mut (),
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let Some(drawn) = self.drawn.as_mut() else {
+            return;
+        };
+        if self.turn == UNTURNED {
+            drawn.paint(window, cx);
+            return;
+        }
+        let [scale, turns] = self.turn;
+        let centre = (bounds.center() + self.at).scale(window.scale_factor());
+        let back = point(
+            gpui_kit::ScaledPixels(-centre.x.0),
+            gpui_kit::ScaledPixels(-centre.y.0),
+        );
+        let transformation = gpui_kit::TransformationMatrix::unit()
+            .translate(centre)
+            .rotate(gpui_kit::radians(turns * std::f32::consts::TAU))
+            .scale(gpui_kit::size(scale, scale))
+            .translate(back);
+        window.with_element_transform(transformation, |window| drawn.paint(window, cx));
+    }
+}
+
+fn turn_of(pose: &wire::Pose) -> [f32; 2] {
+    [pose.scale.unwrap_or(1.), pose.rotate_turns.unwrap_or(0.)]
+}
+
+fn inert(node: &mut wire::Node) {
+    if let Some(interactivity) = node.interactivity_mut() {
+        *interactivity = Default::default();
+    }
+    node.children_mut().iter_mut().for_each(inert);
+}
+
+fn motion_key(path: &AuthoredPath, id: &ElementId) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut key = std::hash::DefaultHasher::new();
+    (path, id, "motion").hash(&mut key);
+    key.finish()
+}
+
+fn easing(curve: &wire::Curve) -> Rc<dyn Fn(f32) -> f32> {
+    if let Some(steps) = curve.steps.filter(|steps| *steps > 0) {
+        let steps = steps as f32;
+        return Rc::new(move |t| (t * steps).floor().min(steps) / steps);
+    }
+    if let Some(damping) = curve.spring_damping {
+        return Rc::new(move |t| spring(damping, t));
+    }
+    if let Some(points) = curve.bezier {
+        return Rc::new(move |t| bezier(points, t));
+    }
+    Rc::new(|t| t)
+}
+
+fn spring(damping: f32, t: f32) -> f32 {
+    if t >= 1. {
+        return 1.;
+    }
+    let damping = damping.clamp(f32::EPSILON, 1.);
+    let natural = SETTLED_DECAY / damping;
+    let decay = (-damping * natural * t).exp();
+    if damping >= 1. {
+        return 1. - (1. + natural * t) * decay;
+    }
+    let damped = natural * (1. - damping * damping).sqrt();
+    1. - decay * ((damped * t).cos() + damping * natural / damped * (damped * t).sin())
+}
+
+fn bezier([x1, y1, x2, y2]: [f32; 4], t: f32) -> f32 {
+    let (x1, x2) = (x1.clamp(0., 1.), x2.clamp(0., 1.));
+    let along = |a: f32, b: f32, u: f32| {
+        3. * (1. - u) * (1. - u) * u * a + 3. * (1. - u) * u * u * b + u * u * u
+    };
+    let (mut low, mut high) = (0f32, 1f32);
+    for _ in 0..BISECTIONS {
+        let middle = (low + high) / 2.;
+        match along(x1, x2, middle) < t {
+            true => low = middle,
+            false => high = middle,
+        }
+    }
+    along(y1, y2, (low + high) / 2.)
+}
+
+fn mix(from: f32, to: f32, t: f32) -> f32 {
+    from + (to - from) * t
+}
+
+macro_rules! ease_fields {
+    ($slot:expr, $from:expr, $to:expr, $t:expr, $mixed:expr, [$($field:ident),+]) => {
+        $( eased(&mut $slot.$field, &$from.$field, &$to.$field, $t, $mixed); )+
+    };
+}
+
+pub(super) fn ease_into(
+    style: &mut StyleRefinement,
+    from: &StyleRefinement,
+    to: &StyleRefinement,
+    t: f32,
+) {
+    let ends = match t >= 1. {
+        true => to,
+        false => from,
+    };
+    if from.display != to.display {
+        style.display = ends.display;
+    }
+    if from.visibility != to.visibility {
+        style.visibility = ends.visibility;
+    }
+    if from.box_shadow != to.box_shadow {
+        style.box_shadow = ends.box_shadow.clone();
+    }
+    if from.opacity != to.opacity {
+        let opacity = mix(from.opacity.unwrap_or(1.), to.opacity.unwrap_or(1.), t);
+        style.opacity = Some(opacity);
+    }
+    eased(
+        &mut style.background,
+        &from.background,
+        &to.background,
+        t,
+        fill,
+    );
+    eased(
+        &mut style.border_color,
+        &from.border_color,
+        &to.border_color,
+        t,
+        colour,
+    );
+    eased(
+        &mut style.text.color,
+        &from.text.color,
+        &to.text.color,
+        t,
+        colour,
+    );
+    eased(
+        &mut style.text.font_size,
+        &from.text.font_size,
+        &to.text.font_size,
+        t,
+        absolute,
+    );
+    ease_fields!(
+        style.padding,
+        from.padding,
+        to.padding,
+        t,
+        definite,
+        [top, right, bottom, left]
+    );
+    ease_fields!(
+        style.margin,
+        from.margin,
+        to.margin,
+        t,
+        length,
+        [top, right, bottom, left]
+    );
+    ease_fields!(
+        style.inset,
+        from.inset,
+        to.inset,
+        t,
+        length,
+        [top, right, bottom, left]
+    );
+    ease_fields!(
+        style.border_widths,
+        from.border_widths,
+        to.border_widths,
+        t,
+        absolute,
+        [top, right, bottom, left]
+    );
+    ease_fields!(
+        style.corner_radii,
+        from.corner_radii,
+        to.corner_radii,
+        t,
+        absolute,
+        [top_left, top_right, bottom_right, bottom_left]
+    );
+    ease_fields!(style.size, from.size, to.size, t, length, [width, height]);
+    ease_fields!(
+        style.min_size,
+        from.min_size,
+        to.min_size,
+        t,
+        length,
+        [width, height]
+    );
+    ease_fields!(
+        style.max_size,
+        from.max_size,
+        to.max_size,
+        t,
+        length,
+        [width, height]
+    );
+    ease_fields!(style.gap, from.gap, to.gap, t, definite, [width, height]);
+}
+
+fn eased<T: PartialEq>(
+    slot: &mut Option<T>,
+    from: &Option<T>,
+    to: &Option<T>,
+    t: f32,
+    mixed: fn(&Option<T>, &Option<T>, f32) -> Option<T>,
+) {
+    if from != to {
+        *slot = mixed(from, to, t);
+    }
+}
+
+fn colour(from: &Option<Hsla>, to: &Option<Hsla>, t: f32) -> Option<Hsla> {
+    if t >= 1. {
+        return *to;
+    }
+    let clear = |colour: Hsla| Hsla { a: 0., ..colour };
+    let (from, to) = match (from, to) {
+        (Some(from), Some(to)) => (*from, *to),
+        (None, Some(to)) => (clear(*to), *to),
+        (Some(from), None) => (*from, clear(*from)),
+        (None, None) => return None,
+    };
+    let (from, to) = (Rgba::from(from), Rgba::from(to));
+    Some(Hsla::from(Rgba {
+        r: mix(from.r, to.r, t),
+        g: mix(from.g, to.g, t),
+        b: mix(from.b, to.b, t),
+        a: mix(from.a, to.a, t),
+    }))
+}
+
+fn fill(from: &Option<Fill>, to: &Option<Fill>, t: f32) -> Option<Fill> {
+    if t >= 1. {
+        return to.clone();
+    }
+    let solid = |fill: &Option<Fill>| match fill {
+        Some(Fill::Color(background)) => background.as_solid().map(Some),
+        None => Some(None),
+    };
+    match (solid(from), solid(to)) {
+        (Some(from_solid), Some(to_solid)) => colour(&from_solid, &to_solid, t)
+            .map(|mixed| Fill::Color(gpui_kit::solid_background(mixed))),
+        _ => from.clone(),
+    }
+}
+
+fn pixels(length: AbsoluteLength) -> Option<f32> {
+    match length {
+        AbsoluteLength::Pixels(pixels) => Some(f32::from(pixels)),
+        AbsoluteLength::Rems(_) => None,
+    }
+}
+
+fn absolute(
+    from: &Option<AbsoluteLength>,
+    to: &Option<AbsoluteLength>,
+    t: f32,
+) -> Option<AbsoluteLength> {
+    if t >= 1. {
+        return *to;
+    }
+    let none = AbsoluteLength::Pixels(px(0.));
+    match (pixels(from.unwrap_or(none)), pixels(to.unwrap_or(none))) {
+        (Some(a), Some(b)) => Some(AbsoluteLength::Pixels(px(mix(a, b, t)))),
+        _ => *from,
+    }
+}
+
+fn definite(
+    from: &Option<DefiniteLength>,
+    to: &Option<DefiniteLength>,
+    t: f32,
+) -> Option<DefiniteLength> {
+    if t >= 1. {
+        return *to;
+    }
+    let none = DefiniteLength::Absolute(AbsoluteLength::Pixels(px(0.)));
+    match (from.unwrap_or(none), to.unwrap_or(none)) {
+        (DefiniteLength::Absolute(a), DefiniteLength::Absolute(b)) => {
+            absolute(&Some(a), &Some(b), t).map(DefiniteLength::Absolute)
+        }
+        (DefiniteLength::Fraction(a), DefiniteLength::Fraction(b)) => {
+            Some(DefiniteLength::Fraction(mix(a, b, t)))
+        }
+        _ => *from,
+    }
+}
+
+fn length(from: &Option<Length>, to: &Option<Length>, t: f32) -> Option<Length> {
+    if t >= 1. {
+        return *to;
+    }
+    match (from, to) {
+        (Some(Length::Definite(a)), Some(Length::Definite(b))) => {
+            definite(&Some(*a), &Some(*b), t).map(Length::Definite)
+        }
+        _ => *from,
+    }
+}
+
+#[cfg(test)]
+mod curve_tests {
+    use super::*;
+
+    #[test]
+    fn every_curve_starts_at_rest_and_ends_arrived() {
+        let curves = [
+            wire::Curve::default(),
+            wire::Curve {
+                bezier: Some([0.05, 0.7, 0.1, 1.0]),
+                ..Default::default()
+            },
+            wire::Curve {
+                spring_damping: Some(0.6),
+                ..Default::default()
+            },
+            wire::Curve {
+                steps: Some(3),
+                ..Default::default()
+            },
+        ];
+        for curve in curves {
+            let ease = easing(&curve);
+            assert!(ease(0.).abs() < 1e-3, "{curve:?}");
+            assert!((ease(1.) - 1.).abs() < 1e-3, "{curve:?}");
+        }
+    }
+
+    #[test]
+    fn a_colour_halfway_is_between_its_ends() {
+        let red: Hsla = gpui_kit::rgb(0xff0000).into();
+        let blue: Hsla = gpui_kit::rgb(0x0000ff).into();
+        let half = Rgba::from(colour(&Some(red), &Some(blue), 0.5).unwrap());
+        assert!((half.r - 0.5).abs() < 0.02, "{half:?}");
+        assert!((half.b - 0.5).abs() < 0.02, "{half:?}");
+    }
+}

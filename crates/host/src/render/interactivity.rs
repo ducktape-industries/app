@@ -65,10 +65,6 @@ pub(super) fn apply<E: StatefulInteractiveElement>(
         let style = drawn(styles, style, scale);
         element = element.hover(move |_| style);
     }
-    if let Some(style) = interactivity.active {
-        let style = drawn(styles, style, scale);
-        element = element.active(move |_| style);
-    }
     if let Some(group) = interactivity.group_hover.as_ref().filter(|_| hovers) {
         let style = drawn(styles, group.style, scale);
         element = element.group_hover(group.group.clone(), move |_| style);

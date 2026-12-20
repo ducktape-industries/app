@@ -56,6 +56,7 @@ mod inspect;
 mod interactivity;
 mod layout;
 mod measure;
+mod moving;
 pub use measure::measure_text;
 mod page_motion;
 mod picture_resources;
@@ -473,6 +474,7 @@ pub struct ViewTree {
     floating: Option<floating::Floating>,
     float_blocked: bool,
     faded: bool,
+    motions: moving::Moving,
     #[cfg(test)]
     renders: u64,
     #[cfg(test)]
@@ -589,6 +591,7 @@ impl ViewTree {
             owner: Vec::new(),
             drawing: None,
             unpinned_on_release: None,
+            motions: Default::default(),
             #[cfg(test)]
             renders: 0,
             #[cfg(test)]
@@ -921,6 +924,7 @@ impl Render for ViewTree {
         });
         self.authored_path.clear();
         self.render_index = 0;
+        self.motions.begin();
         self.text_scale = crate::session::text_scale(self.text_size, cx);
         let focused = window.focused(cx);
         self.focused = focused;
@@ -946,6 +950,7 @@ impl Render for ViewTree {
         let root = std::mem::replace(&mut self.root, wire::Node::empty());
         let node = self.node(&root, window, cx);
         self.root = root;
+        let ghosts = self.ghosts(window, cx);
         let sheet = match self.sheet_layer.take() {
             Some(sheet) => {
                 self.leaving = None;
@@ -1010,6 +1015,8 @@ impl Render for ViewTree {
                 deferred::Layer(node, self.perf_key).into_any_element(),
             ))
             // over the whole body, in the view's layer like the rest
+            .child(self.motions.pane_mark())
+            .children(ghosts)
             .children(lifted)
             .children(in_pane)
             .children(over_window)

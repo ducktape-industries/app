@@ -20,5 +20,10 @@ For `vendor/gpui-mobile`, the headless renderer is behind an `offscreen` feature
   returns. That texture is registered under a placeholder `RenderImage`'s id, and `WgpuAtlas`
   hands it out as that image's tile, so `paint_image` draws it with no upload.
   `imports_dmabufs` says whether the device can.
+- **Transformed records.** The WGSL (`shaders.wgsl`) and WebGL (`shaders_webgl.wgsl`) shaders read
+  the grown `Quad` (192 bytes, 12 texels: `transformation` and `pad`), `Shadow`, `Underline` and
+  `PolychromeSprite` records (`vendor/gpui-pre` README, Paint through a transformation): a vertex
+  goes through its record's matrix and a fragment maps back into the box's own frame before its
+  SDF, gradient or wave. An unturned quad keeps the fast path.
 
 The atlas reports the device's maximum 2D texture side to GPUI for image sizing.

@@ -174,7 +174,7 @@ impl ViewTree {
         } else if style.overflow.y == Some(Overflow::Scroll) {
             use std::hash::{Hash, Hasher};
             let mut key = std::hash::DefaultHasher::new();
-            (cx.entity_id(), &self.authored_path, native_id).hash(&mut key);
+            (cx.entity_id(), &self.authored_path, &native_id).hash(&mut key);
             let handle = window.with_global_id(ElementId::Integer(key.finish()), |id, window| {
                 window.with_element_state(id, |handle: Option<ScrollHandle>, _| {
                     let handle = handle.unwrap_or_default();
@@ -186,16 +186,26 @@ impl ViewTree {
         }
         let wheel = interactivity.on_scroll_wheel.is_some();
         element = self.mark_sideways(element, &style, id.is_some(), wheel, interactivity.pans);
+        let motion = interactivity.motion.as_deref();
+        if motion.is_some_and(|motion| motion.press.is_some()) && interactivity.active.is_some() {
+            element = self.held_while_pressed(element, &native_id, cx);
+        }
         #[cfg(any(test, feature = "test-support"))]
         let element = {
             use gpui_kit::test::TestSupportExt as _;
             element.test_support()
         };
+        let element = self.moving(
+            element,
+            &native_id,
+            id.is_some(),
+            motion,
+            interactivity.active,
+            &style,
+        );
         let element = match viewport {
-            Some(handle) => {
-                deferred::ScrollPage(element.into_any_element(), handle).into_any_element()
-            }
-            None => element.into_any_element(),
+            Some(handle) => deferred::ScrollPage(element, handle).into_any_element(),
+            None => element,
         };
         match interactivity.page {
             Some(_) => self.moving_page(element, window, cx),

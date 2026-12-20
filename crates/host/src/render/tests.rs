@@ -280,6 +280,8 @@ mod embedded;
 mod faces;
 mod field_reveal;
 mod file_drop;
+#[cfg(target_os = "linux")]
+mod film;
 mod floating;
 mod follow;
 mod gpui_activation;
@@ -295,6 +297,7 @@ mod links;
 mod long_press;
 #[cfg(target_os = "linux")]
 mod measure;
+mod motion;
 mod overlay;
 mod own_keys;
 mod page_motion;

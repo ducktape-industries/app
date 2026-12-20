@@ -28,3 +28,17 @@ Published sources and the Apache-2.0 license retained.
   as a space, as CSS collapses them; the text keeps its byte length, so runs, indices and
   selection ranges keep their offsets.
 - **Picture resolution.** `Window::max_image_side` exposes the sprite atlas's tile limit so a picture clipped by a viewport can ask for its actual display resolution without exceeding a device texture.
+- **Paint through a transformation.** `Window::with_element_transform` (paint phase) draws what its
+  closure paints through a `TransformationMatrix`, composed with any already in effect; the host
+  scales and turns a box with it. Quads, shadows, underlines and image and emoji sprites carry the
+  matrix (`Quad` grew `transformation` and `pad` to 192 bytes, `Shadow`, `Underline` and
+  `PolychromeSprite` grew `transformation`), glyph sprites compose with it, an svg's own matrix
+  composes under it and a path's vertices are mapped on the CPU. A content mask pushed inside is
+  in the element's own frame and the clip at entry stays exact; the scene orders a primitive by
+  its painted box (`Primitive::painted_bounds`). Layout and hit testing are unchanged, and a
+  surface is not transformed. Every renderer's shaders read the grown records (`vendor/gpui-apple`
+  Metal, `vendor/gpui-wgpu` WGSL and WebGL); the published `gpui-pre-windows` HLSL does not.
+- **Animations keep the executor's time.** `AnimationElement`, `SpringAnimationElement` and an
+  animated `img` (its frames and its loading delay) read `BackgroundExecutor::now`, the real clock
+  in an app and the test scheduler's in a test, where the published ones read `Instant::now`. A
+  test steps them a frame at a time with `advance_clock` and never waits on real time.

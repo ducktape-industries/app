@@ -398,6 +398,8 @@ impl ViewTree {
             element = gpui_base::StyledExt::refine_style(element, &lit);
         }
         let path = node.identity().is_some().then_some(&self.authored_path);
+        let eases_press = matches!(node, wire::Node::Container(_))
+            && (interactivity.motion.as_ref()).is_some_and(|motion| motion.press.is_some());
         element = super::interactivity::apply(
             element,
             interactivity,
@@ -407,6 +409,11 @@ impl ViewTree {
             path,
             cx,
         );
+        // a pressed look the host eases (`moving`) is the host's to draw, not gpui's at once
+        if let Some(style) = interactivity.active.filter(|_| !eases_press) {
+            let style = super::interactivity::drawn(&self.styles, style, self.text_scale);
+            element = element.active(move |_| style);
+        }
         if let Some(handler) = interactivity.on_click
             && !aria
                 .actions

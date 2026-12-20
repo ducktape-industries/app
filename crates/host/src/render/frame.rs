@@ -246,6 +246,8 @@ impl ViewTree {
         self.videos.retain(&root);
         self.calls.retain(&root);
         self.sync_lists(&root);
+        self.motions
+            .arrived(&self.root, &root, &self.styles, self.text_scale);
         let touched = self.arrived(&mut root, &styles, touched);
         self.root = root;
         self.styles = drawn;

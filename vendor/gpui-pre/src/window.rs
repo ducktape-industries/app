@@ -1246,6 +1246,7 @@ pub struct Window {
     pub(crate) text_style_stack: Vec<TextStyleRefinement>,
     pub(crate) rendered_entity_stack: Vec<EntityId>,
     pub(crate) element_offset_stack: Vec<Point<Pixels>>,
+    pub(crate) element_transform_stack: Vec<(TransformationMatrix, ContentMask<ScaledPixels>)>,
     pub(crate) element_opacity: f32,
     pub(crate) content_mask_stack: Vec<ContentMask<Pixels>>,
     pub(crate) requested_autoscroll: Option<Bounds<Pixels>>,
@@ -2155,6 +2156,7 @@ impl Window {
             text_style_stack: Vec::new(),
             rendered_entity_stack: Vec::new(),
             element_offset_stack: Vec::new(),
+            element_transform_stack: Vec::new(),
             content_mask_stack: Vec::new(),
             element_opacity: 1.0,
             requested_autoscroll: None,
@@ -3242,7 +3244,7 @@ impl Window {
     ) {
         self.invalidator.debug_assert_paint();
         let underline = self.underline(origin, width, style);
-        if exclusions.is_empty() {
+        if exclusions.is_empty() || underline.transformation != TransformationMatrix::unit() {
             self.next_frame.scene.insert_primitive(underline);
             return;
         }
@@ -3301,6 +3303,7 @@ impl Window {
                 .opacity(self.element_opacity()),
             thickness: self.snap_stroke(style.thickness),
             wavy: style.wavy.into(),
+            transformation: self.element_transformation(),
         }
     }
 
@@ -3344,8 +3347,12 @@ impl Window {
 
     #[inline]
     fn snapped_content_mask(&self) -> ContentMask<ScaledPixels> {
-        ContentMask {
-            bounds: self.cover_bounds(self.content_mask().bounds),
+        let bounds = self.cover_bounds(self.content_mask().bounds);
+        match self.element_transform_stack.last() {
+            Some((transformation, screen)) => ContentMask {
+                bounds: transformation.bounds_of(bounds).intersect(&screen.bounds),
+            },
+            None => ContentMask { bounds },
         }
     }
 
@@ -4229,6 +4236,43 @@ impl Window {
         result
     }
 
+    /// Paints what `f` paints through `transformation` (scaled pixels, about the window's
+    /// origin), composed with any transformation already in effect. A content mask pushed
+    /// inside is in the element's own frame; layout and hit testing are unchanged. This
+    /// method should only be called during the paint phase of element drawing.
+    pub fn with_element_transform<R>(
+        &mut self,
+        transformation: TransformationMatrix,
+        f: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        self.invalidator.debug_assert_paint();
+        if transformation == TransformationMatrix::unit() {
+            return f(self);
+        }
+        let screen = self.snapped_content_mask();
+        let composed = self.element_transformation().compose(transformation);
+        let local = composed.inverse().bounds_of(screen.bounds);
+        let scale_factor = self.scale_factor();
+        let local = Bounds {
+            origin: local.origin.map(|value| px(value.0 / scale_factor)),
+            size: local.size.map(|value| px(value.0 / scale_factor)),
+        };
+        self.element_transform_stack.push((composed, screen));
+        self.content_mask_stack.push(ContentMask { bounds: local });
+        let result = f(self);
+        self.content_mask_stack.pop();
+        self.element_transform_stack.pop();
+        result
+    }
+
+    /// The transformation what is painted now is drawn through.
+    pub fn element_transformation(&self) -> TransformationMatrix {
+        self.element_transform_stack
+            .last()
+            .map(|(transformation, _)| *transformation)
+            .unwrap_or_else(TransformationMatrix::unit)
+    }
+
     pub(crate) fn with_element_opacity<R>(
         &mut self,
         opacity: Option<f32>,
@@ -4604,6 +4648,7 @@ impl Window {
                 element_corner_radii,
                 inset: 0,
                 pad: 0,
+                transformation: self.element_transformation(),
             });
         }
     }
@@ -4649,6 +4694,7 @@ impl Window {
                 element_corner_radii,
                 inset: 1,
                 pad: 0,
+                transformation: self.element_transformation(),
             });
         }
     }
@@ -4716,9 +4762,12 @@ impl Window {
             corner_radii: quad.corner_radii.scale(self.scale_factor()),
             border_widths: snapped_border_widths,
             border_style: quad.border_style,
+            transformation: self.element_transformation(),
+            pad: [0; 2],
         };
 
-        if !quad.background.is_transparent() {
+        if !quad.background.is_transparent() || quad.transformation != TransformationMatrix::unit()
+        {
             self.next_frame.scene.insert_primitive(quad);
             return;
         }
@@ -4781,9 +4830,13 @@ impl Window {
         path.content_mask = content_mask;
         let color: Background = color.into();
         path.color = color.opacity(opacity);
-        self.next_frame
-            .scene
-            .insert_primitive(path.scale(scale_factor));
+        let path = path.scale(scale_factor);
+        let transformation = self.element_transformation();
+        let path = match transformation == TransformationMatrix::unit() {
+            true => path,
+            false => path.transformed(transformation, self.snapped_content_mask()),
+        };
+        self.next_frame.scene.insert_primitive(path);
     }
 
     /// Paint an underline into the scene for the next frame at the current z-index.
@@ -4827,6 +4880,7 @@ impl Window {
             thickness: self.snap_stroke(style.thickness),
             color: style.color.unwrap_or_default().opacity(opacity),
             wavy: false.into(),
+            transformation: self.element_transformation(),
         });
     }
 
@@ -4899,7 +4953,7 @@ impl Window {
                     content_mask,
                     color: color.opacity(element_opacity),
                     tile,
-                    transformation: TransformationMatrix::unit(),
+                    transformation: self.element_transformation(),
                 });
             } else {
                 self.next_frame.scene.insert_primitive(MonochromeSprite {
@@ -4909,7 +4963,7 @@ impl Window {
                     content_mask,
                     color: color.opacity(element_opacity),
                     tile,
-                    transformation: TransformationMatrix::unit(),
+                    transformation: self.element_transformation(),
                 });
             }
         }
@@ -4992,6 +5046,7 @@ impl Window {
                 content_mask,
                 tile,
                 opacity,
+                transformation: self.element_transformation(),
             });
         }
         Ok(())
@@ -5056,7 +5111,7 @@ impl Window {
             content_mask,
             color: color.opacity(element_opacity),
             tile,
-            transformation,
+            transformation: self.element_transformation().compose(transformation),
         });
 
         Ok(())
@@ -5169,6 +5224,7 @@ impl Window {
             corner_radii,
             tile: sub_tile,
             opacity,
+            transformation: self.element_transformation(),
         });
         Ok(())
     }

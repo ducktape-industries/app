@@ -87,7 +87,7 @@ impl Scene {
     pub fn insert_primitive(&mut self, primitive: impl Into<Primitive>) {
         let mut primitive = primitive.into();
         let clipped_bounds = primitive
-            .bounds()
+            .painted_bounds()
             .intersect(&primitive.content_mask().bounds);
 
         if clipped_bounds.is_empty() {
@@ -256,6 +256,20 @@ impl Primitive {
             Primitive::PolychromeSprite(sprite) => &sprite.content_mask,
             Primitive::Surface(surface) => &surface.content_mask,
         }
+    }
+
+    /// The box the primitive covers once its transformation is applied.
+    pub fn painted_bounds(&self) -> Bounds<ScaledPixels> {
+        let transformation = match self {
+            Primitive::Shadow(shadow) => shadow.transformation,
+            Primitive::Quad(quad) => quad.transformation,
+            Primitive::Underline(underline) => underline.transformation,
+            Primitive::MonochromeSprite(sprite) => sprite.transformation,
+            Primitive::SubpixelSprite(sprite) => sprite.transformation,
+            Primitive::PolychromeSprite(sprite) => sprite.transformation,
+            Primitive::Path(_) | Primitive::Surface(_) => return *self.bounds(),
+        };
+        transformation.bounds_of(*self.bounds())
     }
 }
 
@@ -541,6 +555,8 @@ pub struct Quad {
     pub border_color: Hsla,
     pub corner_radii: Corners<ScaledPixels>,
     pub border_widths: Edges<ScaledPixels>,
+    pub transformation: TransformationMatrix,
+    pub pad: [u32; 2],
 }
 
 impl From<Quad> for Primitive {
@@ -560,6 +576,7 @@ pub struct Underline {
     pub color: Hsla,
     pub thickness: ScaledPixels,
     pub wavy: PaddedBool32,
+    pub transformation: TransformationMatrix,
 }
 
 impl From<Underline> for Primitive {
@@ -583,6 +600,7 @@ pub struct Shadow {
     /// 0 = drop shadow (rendered outside the element), 1 = inset shadow (rendered inside).
     pub inset: u32,
     pub pad: u32, // align to 8 bytes
+    pub transformation: TransformationMatrix,
 }
 
 impl From<Shadow> for Primitive {
@@ -686,6 +704,58 @@ impl TransformationMatrix {
         }
     }
 
+    /// The matrix that undoes this one; the unit matrix when this one is singular.
+    pub fn inverse(self) -> TransformationMatrix {
+        let [[a, b], [c, d]] = self.rotation_scale;
+        let determinant = a * d - b * c;
+        if determinant == 0.0 {
+            return Self::unit();
+        }
+        let [x, y] = self.translation;
+        TransformationMatrix {
+            rotation_scale: [
+                [d / determinant, -b / determinant],
+                [-c / determinant, a / determinant],
+            ],
+            translation: [(b * y - d * x) / determinant, (c * x - a * y) / determinant],
+        }
+    }
+
+    /// The smallest box holding `bounds` once transformed.
+    pub fn bounds_of(&self, bounds: Bounds<ScaledPixels>) -> Bounds<ScaledPixels> {
+        if *self == Self::unit() {
+            return bounds;
+        }
+        let corners = [
+            bounds.origin,
+            bounds.top_right(),
+            bounds.bottom_left(),
+            bounds.bottom_right(),
+        ]
+        .map(|corner| self.map(corner));
+        let (mut left, mut top) = (f32::MAX, f32::MAX);
+        let (mut right, mut bottom) = (f32::MIN, f32::MIN);
+        for corner in corners {
+            left = left.min(corner.x.0);
+            right = right.max(corner.x.0);
+            top = top.min(corner.y.0);
+            bottom = bottom.max(corner.y.0);
+        }
+        Bounds::from_corners(
+            point(ScaledPixels(left), ScaledPixels(top)),
+            point(ScaledPixels(right), ScaledPixels(bottom)),
+        )
+    }
+
+    fn map(&self, at: Point<ScaledPixels>) -> Point<ScaledPixels> {
+        let [[a, b], [c, d]] = self.rotation_scale;
+        let [x, y] = self.translation;
+        point(
+            ScaledPixels(a * at.x.0 + b * at.y.0 + x),
+            ScaledPixels(c * at.x.0 + d * at.y.0 + y),
+        )
+    }
+
     /// Apply transformation to a point, mainly useful for debugging
     pub fn apply(&self, point: Point<Pixels>) -> Point<Pixels> {
         let input = [point.x.0, point.y.0];
@@ -755,6 +825,7 @@ pub struct PolychromeSprite {
     pub bounds: Bounds<ScaledPixels>,
     pub content_mask: ContentMask<ScaledPixels>,
     pub corner_radii: Corners<ScaledPixels>,
+    pub transformation: TransformationMatrix,
 }
 
 impl From<PolychromeSprite> for Primitive {
@@ -908,6 +979,22 @@ impl Path<Pixels> {
             st_position: st.2,
             content_mask: Default::default(),
         });
+    }
+}
+
+impl Path<ScaledPixels> {
+    /// This path as `transformation` draws it, clipped by `content_mask` on screen.
+    pub fn transformed(
+        mut self,
+        transformation: TransformationMatrix,
+        content_mask: ContentMask<ScaledPixels>,
+    ) -> Self {
+        for vertex in &mut self.vertices {
+            vertex.xy_position = transformation.map(vertex.xy_position);
+        }
+        self.bounds = transformation.bounds_of(self.bounds);
+        self.content_mask = content_mask;
+        self
     }
 }
 

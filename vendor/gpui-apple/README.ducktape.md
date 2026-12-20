@@ -31,6 +31,11 @@ Published sources and the Apache-2.0 license retained.
   shader and its `.air` under `OUT_DIR`, and the app embeds the metallib, so a shipped iOS app named
   the build machine's home folder; `-ffile-prefix-map` and `-fdebug-prefix-map` do not reach those
   records. The library carries no shader line tables for a GPU frame capture.
+- **Transformed records.** `shaders.metal` reads the grown `Quad`, `Shadow`, `Underline` and
+  `PolychromeSprite` records (`vendor/gpui-pre` README, Paint through a transformation): a vertex
+  goes through its record's matrix and a fragment maps back into the box's own frame. The header
+  `build.rs` makes comes from `vendor/gpui/src/scene.rs`, a copy of `vendor/gpui-pre/src/scene.rs`
+  that must stay identical to it.
 
 The crate is a member of the app's workspace, so the app's gates lint it and run its tests (on
 Linux its Apple code is compiled out).
