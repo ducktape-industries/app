@@ -95,6 +95,7 @@ struct Sealed {
     vault: Box<dyn Keychain>,
     sealed: Box<dyn Keychain>,
     before: Box<dyn Keychain>,
+    question: Option<Prompt>,
 }
 
 #[cfg(any(target_os = "macos", test))]
@@ -105,17 +106,29 @@ const NONCE: usize = 12;
 
 #[cfg(any(target_os = "macos", test))]
 impl Sealed {
+    fn vault_key(
+        &self,
+        read: impl FnOnce() -> Result<Zeroizing<Vec<u8>>, i32>,
+    ) -> Result<Zeroizing<Vec<u8>>, i32> {
+        match &self.question {
+            Some(question) => question.vault_key(read),
+            None => read(),
+        }
+    }
+
     fn made_vault_key(&self) -> Result<Zeroizing<Vec<u8>>, i32> {
-        match self.vault.copy() {
-            Err(NOT_FOUND) => {}
-            read => return read,
-        }
-        let vault_key = Zeroizing::new(new_seed().to_vec());
-        match self.vault.add(&vault_key) {
-            Ok(()) => Ok(vault_key),
-            Err(DUPLICATE) => self.vault.copy(),
-            Err(status) => Err(status),
-        }
+        self.vault_key(|| {
+            match self.vault.copy() {
+                Err(NOT_FOUND) => {}
+                read => return read,
+            }
+            let vault_key = Zeroizing::new(new_seed().to_vec());
+            match self.vault.add(&vault_key) {
+                Ok(()) => Ok(vault_key),
+                Err(DUPLICATE) => self.vault.copy(),
+                Err(status) => Err(status),
+            }
+        })
     }
 
     fn seal(&self, seed: &[u8]) -> Result<(), i32> {
@@ -129,10 +142,10 @@ impl Keychain for Sealed {
     fn copy(&self) -> Result<Zeroizing<Vec<u8>>, i32> {
         match self.sealed.copy() {
             Ok(sealed) => {
-                let vault_key = match self.vault.copy() {
+                let vault_key = self.vault_key(|| match self.vault.copy() {
                     Err(NOT_FOUND) => Err(UNREADABLE),
                     read => read,
-                }?;
+                })?;
                 return opened_box(&vault_key, &sealed);
             }
             Err(NOT_FOUND) => {}
@@ -207,15 +220,24 @@ enum KeyOpen {
     Held,
 }
 
-/// The app's one Touch ID question: the context every read of the one Touch ID item rides, until
-/// it is refused or locked.
+/// The app's one Touch ID question: the context the one Touch ID item is read under and the vault
+/// key that read opened, held until it is refused or locked.
 #[derive(Clone)]
 pub(crate) struct Prompt(Arc<Question>);
 
 struct Question {
     #[cfg(target_os = "macos")]
     context: keychain::Context,
-    refused: std::sync::atomic::AtomicBool,
+    spent: std::sync::atomic::AtomicBool,
+    vault_key: std::sync::Mutex<Option<Zeroizing<Vec<u8>>>>,
+}
+
+impl Question {
+    fn held_vault_key(&self) -> std::sync::MutexGuard<'_, Option<Zeroizing<Vec<u8>>>> {
+        self.vault_key
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
 }
 
 /// Where the app's one question stands: none yet, or the one every read rides.
@@ -265,22 +287,44 @@ impl Prompt {
         Self(Arc::new(Question {
             #[cfg(target_os = "macos")]
             context: keychain::Context::new(),
-            refused: std::sync::atomic::AtomicBool::new(false),
+            spent: std::sync::atomic::AtomicBool::new(false),
+            vault_key: std::sync::Mutex::new(None),
         }))
     }
 
     fn spent(&self) -> bool {
-        self.0.refused.load(std::sync::atomic::Ordering::Relaxed)
+        self.0.spent.load(std::sync::atomic::Ordering::Relaxed)
     }
 
     #[cfg(any(target_os = "macos", test))]
     fn refuse(&self) {
         self.0
-            .refused
+            .spent
             .store(true, std::sync::atomic::Ordering::Relaxed);
     }
 
+    #[cfg(any(target_os = "macos", test))]
+    fn vault_key(
+        &self,
+        read: impl FnOnce() -> Result<Zeroizing<Vec<u8>>, i32>,
+    ) -> Result<Zeroizing<Vec<u8>>, i32> {
+        let opened = self.0.held_vault_key().clone();
+        if let Some(vault_key) = opened {
+            return Ok(vault_key);
+        }
+        let vault_key = read()?;
+        let mut held = self.0.held_vault_key();
+        if !self.spent() {
+            *held = Some(vault_key.clone());
+        }
+        Ok(vault_key)
+    }
+
     fn end(&self) {
+        self.0
+            .spent
+            .store(true, std::sync::atomic::Ordering::Relaxed);
+        self.0.held_vault_key().take();
         #[cfg(target_os = "macos")]
         self.0.context.invalidate();
     }
@@ -325,6 +369,7 @@ fn stores(
             account,
             keychain::Access::TouchId(Some(Prompt::new())),
         )),
+        question: prompt.cloned(),
     }));
     #[cfg(not(target_os = "macos"))]
     let keychain = None;
@@ -1246,7 +1291,104 @@ mod tests {
             vault: Box::new(Shared(vault.clone())),
             sealed: Box::new(Shared(sealed.clone())),
             before: Box::new(Shared(before.clone())),
+            question: None,
         }
+    }
+
+    fn sealed_asking(
+        vault: &Rc<Fake>,
+        sealed: &Rc<Fake>,
+        before: &Rc<Fake>,
+        question: &Prompt,
+    ) -> Sealed {
+        Sealed {
+            question: Some(question.clone()),
+            ..sealed_under(vault, sealed, before)
+        }
+    }
+
+    #[test]
+    fn a_question_reads_the_vault_key_once_for_every_network_and_kind_until_it_is_locked() {
+        struct Network {
+            key: ed25519::PrivateKey,
+            classical: (Rc<Fake>, Rc<Fake>),
+            moved: (Rc<Fake>, Rc<Fake>),
+        }
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("device.key");
+        let mldsa_file = dir.path().join("device-mldsa65.key");
+        let vault = Rc::new(Fake::default());
+        let fakes = || (Rc::new(Fake::default()), Rc::new(Fake::default()));
+        let networks: Vec<Network> = (3u8..6)
+            .map(|seed| Network {
+                key: decode(&[seed; 32]).unwrap(),
+                classical: fakes(),
+                moved: fakes(),
+            })
+            .collect();
+        let standing = Standing::none();
+        let first = standing.question();
+        for network in &networks {
+            let (sealed, before) = &network.classical;
+            let classical = sealed_asking(&vault, sealed, before, &first);
+            assert!(add(&classical, &network.key).unwrap());
+            let (sealed, before) = &network.moved;
+            let moved = sealed_asking(&vault, sealed, before, &first);
+            let made = open_seed_in(Some(&moved), None, &mldsa_file, KeyOpen::Made);
+            assert!(made.unwrap().is_some());
+        }
+        let open_every_network = |question: &Prompt| {
+            for network in &networks {
+                let (sealed, before) = &network.classical;
+                let classical = sealed_asking(&vault, sealed, before, question);
+                let opened = open_in(Some(&classical), None, &file, false);
+                assert_eq!(
+                    opened.unwrap().unwrap().public_key(),
+                    network.key.public_key()
+                );
+                let (sealed, before) = &network.moved;
+                let moved = sealed_asking(&vault, sealed, before, question);
+                let opened = open_seed_in(Some(&moved), None, &mldsa_file, KeyOpen::Held);
+                assert!(opened.unwrap().is_some());
+            }
+        };
+        let asked_by_the_first_question = vault.asked.get();
+        open_every_network(&first);
+        open_every_network(&standing.question());
+        assert_eq!(
+            vault.asked.get(),
+            asked_by_the_first_question,
+            "a network, a kind or a switch read the vault again under the run's question"
+        );
+        standing.end();
+        open_every_network(&first);
+        assert_eq!(
+            vault.asked.get(),
+            asked_by_the_first_question + 6,
+            "a Lock left the vault key held by the question it ended"
+        );
+        let after_lock = standing.question();
+        open_every_network(&after_lock);
+        open_every_network(&after_lock);
+        assert_eq!(
+            vault.asked.get(),
+            asked_by_the_first_question + 7,
+            "the question after a Lock did not read the vault exactly once"
+        );
+        standing.end();
+        vault.read.set(Some(CANCELLED));
+        let (sealed, before) = &networks[0].classical;
+        let refused = sealed_asking(&vault, sealed, before, &standing.question());
+        assert!(open_in(Some(&refused), None, &file, false).is_err());
+        open_every_network(&standing.question());
+        open_every_network(&standing.question());
+        assert_eq!(
+            vault.asked.get(),
+            asked_by_the_first_question + 9,
+            "after a refusal the next open did not read the vault exactly once"
+        );
+        assert!(!file.exists());
+        assert!(!mldsa_file.exists());
     }
 
     #[test]
