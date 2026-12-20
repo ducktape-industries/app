@@ -40,7 +40,10 @@ impl LauncherLayer {
         let below = match account.error.is_empty() {
             true => ink::note(
                 "account-name-note",
-                t.says("The account number is given when it's created. Change the name later in Account.", "계정 번호는 만들 때 정해집니다. 이름은 나중에 계정에서 바꿀 수 있습니다."),
+                t.says(
+                    "The account number is given when it's created.",
+                    "계정 번호는 만들 때 정해집니다.",
+                ),
                 ink.muted,
             )
             .into_any_element(),
