@@ -1,6 +1,6 @@
 //! The windows each network last had, as `windows.json` beside the prefs keeps them: every window's
-//! display, bounds and full size, its panes, each pane's route and its text size. `Windows` keeps it
-//! as each window reports where it is, and takes it up once a network's desk first shows.
+//! display, bounds, panes, routes and text size, whether it was open at quit and which quit found it
+//! in front, which says the network a launch opens. `Windows` keeps it and takes it up on a desk.
 use crate::ui::layout::{self, Frame, Layout, Pane};
 use ducktape_host::session::TextSize;
 use gpui_kit::{
@@ -18,6 +18,8 @@ pub(crate) struct Arrangement {
     pub(crate) node: Option<String>,
     #[serde(default)]
     pub(crate) sizes: BTreeMap<String, (f32, f32)>,
+    #[serde(default)]
+    pub(crate) fronted: u64,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -132,13 +134,27 @@ impl Arrangement {
             windows,
             node: None,
             sizes,
+            fronted: 0,
         }
     }
 
-    pub(crate) fn keep_sizes_of(&mut self, before: Option<&Self>) {
+    pub(crate) fn keep_lasting_of(&mut self, before: Option<&Self>) {
         let mut sizes = before.map_or_else(BTreeMap::new, |before| before.sizes.clone());
         sizes.append(&mut self.sizes);
         self.sizes = sizes;
+        self.fronted = before.map_or(0, |before| before.fronted);
+    }
+
+    pub(crate) fn in_front<'c, 'a>(
+        kept: impl IntoIterator<Item = (&'c str, &'a Self)>,
+    ) -> Option<(&'c str, String)> {
+        let reachable = (kept.into_iter()).filter_map(|(chain, kept)| {
+            let node = kept.node.clone()?;
+            Some(((kept.open, kept.fronted), chain, node))
+        });
+        reachable
+            .max_by_key(|(rank, _, _)| *rank)
+            .map(|(_, chain, node)| (chain, node))
     }
 
     pub(crate) fn last_size(&self, program: &str) -> Option<gpui_kit::Size<Pixels>> {
@@ -426,7 +442,7 @@ mod tests {
             Some(size(px(900.), px(700.)))
         );
         let mut closed = Arrangement::default();
-        closed.keep_sizes_of(Some(&with_files));
+        closed.keep_lasting_of(Some(&with_files));
         assert_eq!(
             closed.last_size("files"),
             Some(size(px(900.), px(700.))),
@@ -434,6 +450,48 @@ mod tests {
         );
         let before: Arrangement = serde_json::from_str(r#"{"windows":[]}"#).unwrap();
         assert_eq!(before.last_size("files"), None);
+        assert_eq!(before.fronted, 0, "a record from before no quit stamped");
+    }
+
+    fn record(open: bool, fronted: u64, node: Option<&str>) -> Arrangement {
+        Arrangement {
+            open,
+            fronted,
+            node: node.map(str::to_owned),
+            ..Arrangement::default()
+        }
+    }
+
+    #[test]
+    fn a_launch_opens_a_network_kept_open_before_one_a_later_quit_found_closed() {
+        let duckpond = record(true, 3, Some("https://duckpond.example"));
+        let reached_later = record(false, 9, Some("https://other.example"));
+        let open_earlier = record(true, 1, Some("https://third.example"));
+        let open = [
+            ("other", &reached_later),
+            ("duckpond", &duckpond),
+            ("third", &open_earlier),
+        ];
+        assert_eq!(
+            Arrangement::in_front(open),
+            Some(("duckpond", "https://duckpond.example".to_owned())),
+            "open beats closed, then the later quit in front"
+        );
+        let closed_earlier = record(false, 2, Some("https://first.example"));
+        let closed = [("first", &closed_earlier), ("other", &reached_later)];
+        assert_eq!(
+            Arrangement::in_front(closed).map(|(chain, _)| chain),
+            Some("other"),
+            "none open: the one the last quit found in front"
+        );
+        let no_node = record(true, 5, None);
+        let passed_over = [("no-node", &no_node), ("third", &open_earlier)];
+        assert_eq!(
+            Arrangement::in_front(passed_over).map(|(chain, _)| chain),
+            Some("third"),
+            "a record naming no node is passed over"
+        );
+        assert_eq!(Arrangement::in_front(std::iter::empty()), None);
     }
 
     #[test]

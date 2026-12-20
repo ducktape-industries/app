@@ -661,3 +661,126 @@ fn the_desk_takes_its_kept_place_when_the_node_answers_after_it_shows(
         .expect("the desk's console");
     assert_eq!(bounds_of(&after, console, cx_b).size, kept.size);
 }
+
+const SHOWN: &str = "shown-at-quit#2a2a2a2a";
+const NOT_SHOWN: &str = "not-shown-at-quit#2b2b2b2b";
+const NEVER_BACK: &str = "never-back#2c2c2c2c";
+const SHOWN_NODE: &str = "http://127.0.0.1:21";
+
+#[gpui_kit::test]
+fn a_relaunch_opens_only_the_network_shown_at_quit(
+    cx_a: &mut TestAppContext,
+    cx_b: &mut TestAppContext,
+) {
+    let (before, console) = launched(SHOWN, cx_a);
+    let state = SessionState {
+        connected: true,
+        chain: SHOWN.into(),
+        connected_rpc: SHOWN_NODE.into(),
+        ..SessionState::default()
+    };
+    before
+        .session
+        .update(cx_a, |session, cx| session.seed(state, cx));
+    seeded(&before, console, cx_a);
+    before.windows.update(cx_a, |windows, cx| {
+        let reached_later = Arrangement {
+            fronted: 7,
+            node: Some("http://127.0.0.1:22".into()),
+            ..Arrangement::default()
+        };
+        windows.keep_for_test(NOT_SHOWN, reached_later, cx);
+        let never_back = Arrangement {
+            open: true,
+            node: Some("http://127.0.0.1:23".into()),
+            ..Arrangement::default()
+        };
+        windows.keep_for_test(NEVER_BACK, never_back, cx);
+    });
+    before.nets.update(cx_a, |nets, _| {
+        nets.reopen(NEVER_BACK.into(), Some("http://127.0.0.1:23".into()))
+    });
+    before.windows.update(cx_a, |windows, cx| windows.quit(cx));
+    close(&before, console, cx_a);
+    assert_eq!(
+        kept_open(&before, NEVER_BACK, cx_a),
+        Some(false),
+        "a network no window showed this run stays open for the next"
+    );
+    let shown = before
+        .windows
+        .read_with(cx_a, |windows, _| windows.kept(SHOWN))
+        .expect("the network shown is kept");
+    assert!(shown.open, "the network shown at quit closed");
+    assert!(
+        shown.fronted > 0,
+        "the quit did not stamp the network in front"
+    );
+
+    let after = unconnected(cx_b);
+    after.windows.update(cx_b, |windows, cx| {
+        windows.started(None, crate::profile::Launch::default(), cx);
+    });
+    let reaching = after
+        .session
+        .read_with(cx_b, |session, _| session.get().reaching.clone());
+    assert_eq!(
+        reaching, SHOWN_NODE,
+        "the launch reached a network that was not shown at quit"
+    );
+}
+
+const STAMPED: &str = "stamped-front#2d2d2d2d";
+const ANSWERS_SECOND: &str = "answers-second#2e2e2e2e";
+const STAMPED_NODE: &str = "http://127.0.0.1:24";
+const SECOND_NODE: &str = "http://127.0.0.1:25";
+
+#[gpui_kit::test]
+fn a_network_kept_open_behind_comes_back_behind_the_one_in_front(cx: &mut TestAppContext) {
+    let app = unconnected(cx);
+    app.windows.update(cx, |windows, cx| {
+        let stamped = Arrangement {
+            open: true,
+            fronted: 4,
+            node: Some(STAMPED_NODE.into()),
+            ..Arrangement::default()
+        };
+        windows.keep_for_test(STAMPED, stamped, cx);
+        let behind = Arrangement {
+            open: true,
+            fronted: 2,
+            node: Some(SECOND_NODE.into()),
+            ..Arrangement::default()
+        };
+        windows.keep_for_test(ANSWERS_SECOND, behind, cx);
+    });
+    app.nets.update(cx, |nets, _| {
+        nets.reopen(STAMPED.into(), Some(STAMPED_NODE.into()));
+        nets.reopen(ANSWERS_SECOND.into(), Some(SECOND_NODE.into()));
+    });
+    app.windows.update(cx, |windows, cx| {
+        windows.open(crate::shell::WindowKind::Console, None, None, cx);
+        windows.started(None, crate::profile::Launch::default(), cx);
+    });
+    cx.run_until_parked();
+    reached(&app, STAMPED, cx);
+    let second = app.nets.update(cx, |nets, cx| {
+        nets.kept(ANSWERS_SECOND.into(), SECOND_NODE.into(), cx)
+    });
+    let state = SessionState {
+        connected: true,
+        chain: ANSWERS_SECOND.into(),
+        ..SessionState::default()
+    };
+    second
+        .session
+        .update(cx, |session, cx| session.seed(state, cx));
+    cx.run_until_parked();
+    let home = app
+        .windows
+        .read_with(cx, |windows, _| windows.home().clone());
+    assert!(
+        home == app.net,
+        "the network that answered second took the front from the one kept in front"
+    );
+}

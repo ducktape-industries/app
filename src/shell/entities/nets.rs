@@ -111,6 +111,10 @@ impl Nets {
         self.reopen.insert(chain, node);
     }
 
+    pub(crate) fn waiting_to_reopen(&self) -> impl Iterator<Item = &str> {
+        self.reopen.keys().map(String::as_str)
+    }
+
     pub(crate) fn front(&mut self, net: &Net) {
         self.console = net.clone();
     }

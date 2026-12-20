@@ -223,7 +223,8 @@ fn booted(
     });
     match boot {
         Boot::Console => {
-            super::boot::console(&entities, entities::Session::boot_target(), launch, cx)
+            let named = entities::Session::rpc_named_at_launch();
+            super::boot::console(&entities, named, launch, cx)
         }
         #[cfg(debug_assertions)]
         Boot::Live(live) => super::live::boot(live, &entities, cx),

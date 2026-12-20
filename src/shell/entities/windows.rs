@@ -160,6 +160,8 @@ pub(crate) struct Windows {
     origins: BTreeMap<u64, (Option<String>, u64)>,
     starting: Option<String>,
     kept: ducktape_host::kept::Keeper<Arrangement>,
+    fronts: u64,
+    launch_front: Option<String>,
     taken_up: Option<String>,
     keeping: Vec<(Net, String)>,
     placed: BTreeMap<WindowKey, Seen>,
@@ -302,6 +304,8 @@ impl Windows {
             held_addresses: Vec::new(),
             starting: None,
             kept: ducktape_host::kept::Keeper::load("windows.json"),
+            fronts: 0,
+            launch_front: None,
             taken_up: None,
             keeping: Vec::new(),
             placed: BTreeMap::new(),
@@ -311,6 +315,10 @@ impl Windows {
             compositor_sizes: windows::compositor_sizes(cx),
             settings: cx.new(|_| Overlays::of_the_app()),
         };
+        this.fronts = (this.kept.records())
+            .map(|(_, kept)| kept.fronted)
+            .max()
+            .unwrap_or_default();
         let reopened: Vec<(String, Option<String>)> = (this.kept.records())
             .filter(|(_, kept)| kept.open)
             .map(|(chain, kept)| (chain.to_owned(), kept.node.clone()))
@@ -687,8 +695,23 @@ impl Windows {
         let net = net.clone();
         self.keeping.retain(|(held, _)| *held != net);
         self.keeping.push((net.clone(), chain.to_owned()));
-        if (net != self.home) & self.console_showing(&net).is_none() {
-            self.front_console(&net, cx);
+        let comes_back = (net != self.home) & self.console_showing(&net).is_none();
+        if !comes_back {
+            return;
+        }
+        let kept_in_front = self.launch_front.as_deref() == Some(chain);
+        match kept_in_front {
+            true => self.front_console(&net, cx),
+            false => self.console_behind(&net, cx),
+        }
+    }
+
+    fn console_behind(&mut self, net: &Net, cx: &mut Context<Self>) {
+        let in_front = self.home.clone();
+        let in_front_has_a_window = self.console.is_some();
+        self.front_console(net, cx);
+        if in_front_has_a_window {
+            self.front_console(&in_front, cx);
         }
     }
 
@@ -2699,8 +2722,6 @@ impl Windows {
         self.open_link_into(link, Opens::Pane(from, in_front), cx);
     }
 
-    /// The launch: home connects to `connect` unless a copy holds its
-    /// network, and only then do the Recent networks no Net holds.
     pub(crate) fn started(
         &mut self,
         connect: Option<String>,
@@ -2713,7 +2734,13 @@ impl Windows {
                 .and_then(|chain| self.nets.read(cx).copy_of(&chain))
                 .is_some()
         };
-        let connect = connect.filter(|node| !copied(node));
+        let in_front = Arrangement::in_front(self.kept.records())
+            .map(|(chain, node)| (chain.to_owned(), node));
+        let named = connect.is_some();
+        let connect = connect
+            .or_else(|| in_front.as_ref().map(|(_, node)| node.clone()))
+            .filter(|node| !copied(node));
+        self.launch_front = in_front.map(|(chain, _)| chain).filter(|_| !named);
         (self.nets).update(cx, |nets, cx| nets.start(connect, cx));
         self.starting = launch.activation;
         self.activate_starting(cx);
@@ -3919,7 +3946,7 @@ impl Windows {
             };
             arrangement = before;
         } else {
-            arrangement.keep_sizes_of(before);
+            arrangement.keep_lasting_of(before);
             let node = net.session.read(cx).get().connected_rpc.clone();
             let node = Some(node).filter(|node| !node.is_empty());
             arrangement.node = node.or_else(|| before.and_then(|before| before.node.clone()));
@@ -3967,8 +3994,25 @@ impl Windows {
         for net in keeping {
             self.keep_of(&net, cx);
         }
+        let never_reopened: Vec<String> = (self.nets.read(cx).waiting_to_reopen())
+            .map(str::to_owned)
+            .collect();
+        for chain in never_reopened {
+            self.kept_closed(&chain, cx);
+        }
+        self.stamp_in_front(cx);
         self.keeping.clear();
         self.kept.flush();
+    }
+
+    fn stamp_in_front(&mut self, cx: &mut Context<Self>) {
+        let chain = self.home.session.read(cx).get().chain.clone();
+        let Some(mut kept) = self.kept.of(&chain).cloned() else {
+            return;
+        };
+        self.fronts += 1;
+        kept.fronted = self.fronts;
+        self.kept.keep(&chain, kept, cx);
     }
 
     // ---------- tests' seams ----------
@@ -3981,6 +4025,16 @@ impl Windows {
     #[cfg(test)]
     pub(in crate::shell) fn kept(&self, chain: &str) -> Option<Arrangement> {
         self.kept.of(chain).cloned()
+    }
+
+    #[cfg(test)]
+    pub(in crate::shell) fn keep_for_test(
+        &mut self,
+        chain: &str,
+        kept: Arrangement,
+        cx: &mut Context<Self>,
+    ) {
+        self.kept.keep(chain, kept, cx);
     }
 
     #[cfg(test)]

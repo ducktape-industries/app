@@ -361,11 +361,15 @@ impl Session {
     /// The node to reach at launch: `DUCKTAPE_RPC`, else the last one
     /// reached, else none.
     pub fn boot_target() -> Option<String> {
-        std::env::var("DUCKTAPE_RPC").ok().or_else(|| {
+        Self::rpc_named_at_launch().or_else(|| {
             backend::recent_endpoints()
                 .first()
                 .map(|entry| entry.url.clone())
         })
+    }
+
+    pub fn rpc_named_at_launch() -> Option<String> {
+        std::env::var("DUCKTAPE_RPC").ok()
     }
 
     pub fn get(&self) -> &SessionState {
