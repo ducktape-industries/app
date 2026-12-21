@@ -856,6 +856,7 @@ fn an_old_manifest_naming_targets_still_loads() {
             tint: view_wire::manifest::Tint::Teal,
             group: None,
             order: None,
+            doorless: false,
             description: "From before.".into(),
             min_width: 480,
             width: None,

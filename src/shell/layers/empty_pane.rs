@@ -301,6 +301,7 @@ impl EmptyPane {
             let programs = self.programs.read(cx).get();
             let rail: Vec<RailRow> = (programs.rows.iter())
                 .filter(|row| row.ships == Ships::View)
+                .filter(|row| row.door != crate::runtime::Door::LinksOnly)
                 .cloned()
                 .collect();
             (rail, programs.badges.clone())
@@ -594,6 +595,7 @@ mod tests {
                 false => crate::runtime::Ships::View,
             },
             prep: crate::runtime::Prep::Settled,
+            door: crate::runtime::Door::Rail,
         }
     }
 

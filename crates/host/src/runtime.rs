@@ -63,11 +63,11 @@ pub use kernel::create;
 #[cfg(feature = "av")]
 pub use kernel::plain;
 pub use kernel::slot;
+pub use roster::{Door, Link, Prep, RailRow, Ships, key_props, props, valid_route};
 pub use roster::{
     Guest, Network, OpenNetwork, OtherChain, Roster, chain_named, chain_of, changes_channel, named,
     open_network, slug, visit,
 };
-pub use roster::{Link, Prep, RailRow, Ships, key_props, props, valid_route};
 pub use seat::{Back, Failure};
 #[cfg(feature = "ui")]
 pub use seat::{Backgrounded, Framed, MOST_NESTED, Opener, Placed, Seat, serve_starts};
@@ -407,6 +407,7 @@ pub struct Listing {
     pub tint: Tint,
     pub group: Option<String>,
     pub order: Option<u32>,
+    pub doorless: bool,
     pub description: String,
     pub min_width: u32,
     pub width: Option<u32>,
@@ -432,6 +433,7 @@ fn manifest_of(bytes: &[u8]) -> Listing {
             hosts: view_wire::manifest::read_hosts(bytes),
             group: view_wire::manifest::read_group(bytes),
             order: view_wire::manifest::read_order(bytes),
+            doorless: view_wire::manifest::read_doorless(bytes),
             wire: manifest.wire_id,
         })
         .unwrap_or_default()
@@ -469,6 +471,7 @@ pub fn listing(network: &Network, program: &str) -> Option<Listing> {
                 tint: $held.tint,
                 group: $held.group.clone(),
                 order: $held.order,
+                doorless: $held.doorless,
                 description: $held.description.clone(),
                 min_width: $held.min_width,
                 width: $held.width,

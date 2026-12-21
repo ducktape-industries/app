@@ -446,6 +446,7 @@ mod tests {
             note: None,
             ships: crate::runtime::Ships::View,
             prep: crate::runtime::Prep::Settled,
+            door: crate::runtime::Door::Rail,
         };
         let rows = [
             row("ducktape-industries/pages", "icons/file-text.svg"),

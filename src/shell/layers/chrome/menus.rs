@@ -234,7 +234,8 @@ impl Chrome {
         }));
         let account_group = bar.rows.iter().filter(|row| {
             let ships_a_view = row.ships == crate::runtime::Ships::View;
-            row.in_settings() & ships_a_view & (Some(row.program) != account_view)
+            let in_settings = row.door == crate::runtime::Door::Settings;
+            in_settings & ships_a_view & (Some(row.program) != account_view)
         });
         for row in account_group {
             let id = format!("account-view/{}", crate::runtime::slug(row.program));

@@ -1,5 +1,6 @@
 //! `slot.*`: what the view seated in a console's sidebar slot hears and hands back: its network's
-//! windows and their panes, the rail, the notification centre's unread items, the rows Search offers
+//! windows and their panes, the rail and which of its programs have no door of their own, the
+//! notification centre's unread items, the rows Search offers
 //! under Items and what each pane's item sits within. The shell seats it and publishes the first three.
 use super::*;
 use std::collections::BTreeMap;
@@ -17,6 +18,7 @@ struct Slot {
     seats: BTreeMap<(&'static str, u64), (String, u32)>,
     windows: HashMap<String, Watch<Windows>>,
     rails: HashMap<String, Watch<methods::SlotRail>>,
+    doorless: HashMap<String, Watch<methods::SlotDoorless>>,
     unread: HashMap<String, Watch<methods::SlotUnread>>,
     findable: BTreeMap<(&'static str, u64), Vec<methods::Findable>>,
     opened: Hearers,
@@ -78,6 +80,14 @@ pub fn publish_rail(chain: &str, rail: methods::SlotRail) {
     });
     create::republish(chain);
     act::republish(chain);
+}
+
+pub fn publish_doorless(chain: &str, doorless: methods::SlotDoorless) {
+    watch(&mut slot().doorless, chain).send_if_modified(|now| {
+        let moved = *now != doorless;
+        *now = doorless;
+        moved
+    });
 }
 
 pub(super) fn rail(chain: &str) -> methods::SlotRail {
@@ -271,6 +281,22 @@ pub(super) fn follow_rail(view: &mut View, id: u64) {
                 return;
             }
             if rail.changed().await.is_err() {
+                return;
+            }
+        }
+    });
+}
+
+pub(super) fn follow_doorless(view: &mut View, id: u64) {
+    let mut doorless = watch(&mut slot().doorless, &view.connection.chain).subscribe();
+    spawn_host_subscription(view, id, move |mut items| async move {
+        loop {
+            let now = doorless.borrow_and_update().clone();
+            let delivered = items.send(Ok(methods::encode(&now))).await;
+            if !delivered {
+                return;
+            }
+            if doorless.changed().await.is_err() {
                 return;
             }
         }

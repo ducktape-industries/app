@@ -693,6 +693,7 @@ pub(super) fn answer(
         (Capability::Slot, _) if !slot::seated(view) => return false,
         (Capability::Slot, "windows") => slot::follow_windows(view, id),
         (Capability::Slot, "rail") => slot::follow_rail(view, id),
+        (Capability::Slot, "doorless") => slot::follow_doorless(view, id),
         (Capability::Slot, "unread") => slot::follow_unread(view, id),
         (Capability::Slot, "oldest_unread") => reads::oldest(view, id, payload),
         (Capability::Slot, "findable") => slot::set_findable(view, id, payload),

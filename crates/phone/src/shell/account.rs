@@ -246,7 +246,8 @@ pub fn tab(
     let grouped: Vec<_> = (rows.iter())
         .filter(|row| {
             let ships_a_view = row.ships == ducktape_host::runtime::Ships::View;
-            row.in_settings() && ships_a_view && Some(row.program) != account_program
+            let in_settings = row.door == ducktape_host::runtime::Door::Settings;
+            in_settings && ships_a_view && Some(row.program) != account_program
         })
         .map(|row| (row.program, ducktape_host::runtime::intern(&row.label)))
         .collect();

@@ -277,7 +277,8 @@ pub(crate) fn listed(
         let views = reached
             .rail
             .iter()
-            .filter(|listed| listed.ships == Ships::View);
+            .filter(|listed| listed.ships == Ships::View)
+            .filter(|listed| listed.door != crate::runtime::Door::LinksOnly);
         rows.extend(views.map(|listed| SpotRow {
             kind: PROGRAM.to_owned(),
             title: listed.label.clone(),
@@ -857,6 +858,7 @@ mod tests {
             note: None,
             ships,
             prep: Prep::Settled,
+            door: crate::runtime::Door::Rail,
         }
     }
 
@@ -875,6 +877,10 @@ mod tests {
             rail_row("chat", "Chat", Ships::View),
             rail_row("access", "access", Ships::Unknown),
             rail_row("blobs", "blobs", Ships::Nothing),
+            RailRow {
+                door: crate::runtime::Door::LinksOnly,
+                ..rail_row("conversations", "Conversations", Ships::View)
+            },
         ];
         let acme = [
             rail_row("chat", "Chat", Ships::View),
@@ -920,7 +926,7 @@ mod tests {
                 ("Chat", Some("acme")),
                 ("Forge", Some("acme"))
             ],
-            "a view still coming and a program with none stay out"
+            "a view still coming, a program with none and a view with no door of its own stay out"
         );
         let networks_rows: Vec<_> = (rows.iter())
             .filter(|row| row.kind == NETWORK)

@@ -883,15 +883,19 @@ pub struct RailRow {
     /// How far its code has come on this device (its readiest seat's):
     /// what a count of the programs being prepared reads.
     pub prep: Prep,
+    pub door: Door,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Door {
+    Rail,
+    Settings,
+    LinksOnly,
 }
 
 const SETTINGS_GROUP: &str = "Settings";
 
 impl RailRow {
-    pub fn in_settings(&self) -> bool {
-        self.group.as_deref() == Some(SETTINGS_GROUP)
-    }
-
     pub fn coming(&self) -> bool {
         self.ships == Ships::Unknown && self.prep != Prep::Settled
     }
@@ -944,6 +948,7 @@ struct Manifest<'a> {
     tint: Tint,
     group: Option<&'a str>,
     order: Option<u32>,
+    doorless: bool,
     description: &'a str,
 }
 
@@ -956,6 +961,7 @@ impl<'a> Manifest<'a> {
                 tint: view.tint,
                 group: view.group.as_deref(),
                 order: view.order,
+                doorless: view.doorless,
                 description: &view.description,
             },
             Slot::Compiled(code) => Manifest {
@@ -964,6 +970,7 @@ impl<'a> Manifest<'a> {
                 tint: code.tint,
                 group: code.group.as_deref(),
                 order: code.order,
+                doorless: code.doorless,
                 description: &code.description,
             },
             Slot::Listed(listing) | Slot::Compiling(listing) | Slot::Failed(_, Some(listing)) => {
@@ -973,6 +980,7 @@ impl<'a> Manifest<'a> {
                     tint: listing.tint,
                     group: listing.group.as_deref(),
                     order: listing.order,
+                    doorless: listing.doorless,
                     description: &listing.description,
                 }
             }
@@ -1058,6 +1066,12 @@ impl Roster {
                     }
                 };
                 let order = manifest.as_ref().and_then(|manifest| manifest.order);
+                let doorless = manifest.as_ref().is_some_and(|manifest| manifest.doorless);
+                let door = match (doorless, group.as_deref() == Some(SETTINGS_GROUP)) {
+                    (true, _) => Door::LinksOnly,
+                    (false, true) => Door::Settings,
+                    (false, false) => Door::Rail,
+                };
                 let place = (group.clone(), order.unwrap_or(u32::MAX));
                 let row = RailRow {
                     program,
@@ -1069,6 +1083,7 @@ impl Roster {
                     note,
                     ships,
                     prep,
+                    door,
                 };
                 (place, row)
             })
@@ -1432,6 +1447,7 @@ mod local_link_tests {
             note: None,
             ships: Ships::View,
             prep: Prep::Settled,
+            door: Door::Rail,
         }];
         assert_eq!(local_seat("duck://catalog", &rows), Some("catalog"));
         assert_eq!(local_seat("duck://preferences", &rows), Some("catalog"));
@@ -1473,6 +1489,7 @@ mod local_link_tests {
             note: None,
             ships: Ships::View,
             prep: Prep::Settled,
+            door: Door::Rail,
         });
         assert_eq!(local_seat("duck://preferences", &rows), None);
         rows[1].ships = Ships::Nothing;
@@ -1493,6 +1510,7 @@ mod local_link_tests {
             note: Some("Loading"),
             ships: Ships::View,
             prep: Prep::Reading,
+            door: Door::Rail,
         };
         let mut rows = vec![shown("owner/named")];
         assert_eq!(local_seat("duck://named", &rows), Some("owner/named"));
@@ -1560,6 +1578,7 @@ mod local_link_tests {
             note: None,
             ships: Ships::View,
             prep: Prep::Settled,
+            door: Door::Rail,
         }];
         let view = |route: Option<&str>| Link::View {
             program: "catalog",
@@ -1596,6 +1615,7 @@ mod local_link_tests {
             note: None,
             ships: Ships::View,
             prep: Prep::Settled,
+            door: Door::Rail,
         }];
         for name in ["forge:web:3", "보고서 #1", "a b"] {
             let link = ducklink::mint("testkit#0a1b2c3d", "chat", &[name, "42"]).unwrap();
@@ -1671,8 +1691,40 @@ mod rail_tests {
         let rows = Network::new().rail(&roster);
         let row = |name: &str| rows.iter().find(|row| row.program == name).expect("listed");
         assert_eq!(row(account).group.as_deref(), Some(SETTINGS_GROUP));
-        assert!(row(account).in_settings());
-        assert!(!row(other).in_settings());
+        assert_eq!(row(account).door, Door::Settings);
+        assert_eq!(row(other).door, Door::Rail);
+    }
+
+    #[test]
+    fn a_view_with_no_door_of_its_own_stays_on_the_rail_and_a_link_opens_it() {
+        let (doorless, settings) = ("rail-tests-doorless", "rail-tests-doorless-settings");
+        let seat_of = |group: Option<&str>| {
+            let seat = Mounted::seat();
+            lock(&seat).slot = Slot::Listed(Box::new(Listing {
+                name: "Conversations".into(),
+                group: group.map(str::to_owned),
+                doorless: true,
+                ..Default::default()
+            }));
+            seat
+        };
+        let network = Network::new();
+        lock(&network.seats).insert((doorless, 0), seat_of(None));
+        lock(&network.seats).insert((settings, 0), seat_of(Some(SETTINGS_GROUP)));
+        let roster = Roster::listing(&[doorless, settings]);
+        let rows = network.rail(&roster);
+        let row = |name: &str| rows.iter().find(|row| row.program == name).expect("listed");
+        assert_eq!(row(doorless).door, Door::LinksOnly);
+        assert_eq!(row(doorless).ships, Ships::View);
+        assert_eq!(
+            row(settings).door,
+            Door::LinksOnly,
+            "no door of its own outweighs the Settings group"
+        );
+        assert!(matches!(
+            network.parse_link(&roster, &format!("duck://{doorless}")),
+            Link::View { program, route: None } if program == doorless
+        ));
     }
 
     #[test]

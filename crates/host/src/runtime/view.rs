@@ -115,6 +115,7 @@ pub(super) struct View {
     pub tint: Tint,
     pub group: Option<String>,
     pub order: Option<u32>,
+    pub doorless: bool,
     /// The manifest's description: what Home's tile and product page say.
     pub description: String,
     /// The capabilities the manifest declares: a method whose capability is

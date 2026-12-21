@@ -1,12 +1,14 @@
 //! What the sidebar slots hear from the shell: each window's panes' items and titles, each network's
-//! rail and its notification centre's unread items, published to `runtime::slot` as their slices
+//! rail, which of its programs have no door of their own, and its notification centre's unread items, published to `runtime::slot` as their slices
 //! move (never a block); and what each console's slot seats: the `sidebar` role, in Sidebar layout.
 use super::{Derived, Nets, Prefs, Slice, Windows};
 use crate::runtime::{WindowKey, slot};
 use crate::shell::WindowKind;
 use crate::ui::layout::Layout;
 use gpui_kit::{AnyEntity, AppContext as _, Context, Entity, Subscription, WeakEntity};
-use view_wire::methods::{SlotPane, SlotRail, SlotRow, SlotUnread, SlotUnreadItem, SlotWindow};
+use view_wire::methods::{
+    SlotDoorless, SlotPane, SlotRail, SlotRow, SlotUnread, SlotUnreadItem, SlotWindow,
+};
 
 pub(crate) struct SlotFeed {
     windows: WeakEntity<Windows>,
@@ -103,6 +105,7 @@ impl SlotFeed {
             }
             slot::publish_windows(&chain, front.map(number), shown);
             let rail = net.rail.read(cx);
+            slot::publish_doorless(&chain, doorless_of(rail.rows()));
             let rows = rail
                 .rows()
                 .iter()
@@ -127,6 +130,15 @@ impl SlotFeed {
             slot::publish_unread(&chain, SlotUnread { items });
         }
     }
+}
+
+fn doorless_of(rows: &[crate::runtime::RailRow]) -> SlotDoorless {
+    let programs = (rows.iter())
+        .filter(|row| row.ships == crate::runtime::Ships::View)
+        .filter(|row| row.door == crate::runtime::Door::LinksOnly)
+        .map(|row| row.program.to_owned())
+        .collect();
+    SlotDoorless { programs }
 }
 
 fn sidebar_of(chain: &super::Chain) -> Option<&'static str> {
@@ -168,6 +180,32 @@ fn window_of(key: WindowKey, layout: &Layout) -> SlotWindow {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_slot_hears_which_views_on_the_rail_have_no_door_of_their_own() {
+        let row = |program: &'static str, ships, door| crate::runtime::RailRow {
+            program,
+            label: program.into(),
+            icon: String::new(),
+            tint: view_wire::manifest::Tint::None,
+            group: None,
+            description: String::new(),
+            note: None,
+            ships,
+            prep: crate::runtime::Prep::Settled,
+            door,
+        };
+        use crate::runtime::{Door, Ships};
+        let rows = [
+            row("chat", Ships::View, Door::Rail),
+            row("conversations", Ships::View, Door::LinksOnly),
+            row("profile", Ships::View, Door::LinksOnly),
+            row("identity", Ships::View, Door::Settings),
+            row("blobs", Ships::Nothing, Door::Rail),
+        ];
+        assert_eq!(doorless_of(&rows).programs, ["conversations", "profile"]);
+        assert!(doorless_of(&rows[..1]).programs.is_empty());
+    }
 
     #[test]
     fn a_window_lists_its_views_with_their_items_and_titles_and_which_is_in_front() {

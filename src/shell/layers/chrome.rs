@@ -1008,7 +1008,15 @@ impl Chrome {
             let mut hasher = std::collections::hash_map::DefaultHasher::new();
             bar.network.hash(&mut hasher);
             for row in &bar.rows {
-                (row.program, &row.label, row.note, row.ships, &row.group).hash(&mut hasher);
+                (
+                    row.program,
+                    &row.label,
+                    row.note,
+                    row.ships,
+                    &row.group,
+                    row.door,
+                )
+                    .hash(&mut hasher);
             }
             bar.standing.hash(&mut hasher);
             hasher.finish()
@@ -1374,7 +1382,10 @@ impl Tab<'_> {
 
 fn shelf<'a>(rows: &[&'a crate::runtime::RailRow]) -> Vec<Tab<'a>> {
     let mut shelf: Vec<Tab<'a>> = Vec::new();
-    for &row in rows.iter().filter(|row| !row.in_settings()) {
+    for &row in rows
+        .iter()
+        .filter(|row| row.door == crate::runtime::Door::Rail)
+    {
         let Some(group) = row.group.as_deref() else {
             shelf.push(Tab::Program(row));
             continue;
@@ -1418,10 +1429,16 @@ mod tests {
             note: None,
             ships: crate::runtime::Ships::View,
             prep: crate::runtime::Prep::Settled,
+            door: crate::runtime::Door::Rail,
+        };
+        let doorless = RailRow {
+            door: crate::runtime::Door::LinksOnly,
+            ..row("conversations", None)
         };
         let rows = [
             row("chat", None),
             row("valset", Some("Monitor")),
+            doorless,
             row("forge", None),
             row("compute", Some("Monitor")),
         ];
@@ -1464,6 +1481,7 @@ mod tests {
                 note: None,
                 ships: crate::runtime::Ships::View,
                 prep: crate::runtime::Prep::Settled,
+                door: crate::runtime::Door::Rail,
             };
             super::folded_icon(&row, &gpui_kit::assets::AllAssets)
         };

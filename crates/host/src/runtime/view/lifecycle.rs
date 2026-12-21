@@ -638,6 +638,7 @@ impl View {
             tint,
             group,
             order,
+            doorless,
             description,
             capabilities,
             hosts,
@@ -730,6 +731,7 @@ impl View {
         let (name, icon, tint, description) =
             (name.clone(), icon.clone(), *tint, description.clone());
         let (group, order) = (group.clone(), *order);
+        let doorless = *doorless;
         let (capabilities, hosts) = (capabilities.clone(), hosts.clone());
         let (min_width, width, height, wire) = (*min_width, *width, *height, wire.clone());
         let (code, hash, notifier, recipient) = (code.clone(), *hash, *notifier, recipient.clone());
@@ -744,6 +746,7 @@ impl View {
             sibling.tint = tint;
             sibling.group = group;
             sibling.order = order;
+            sibling.doorless = doorless;
             sibling.description = description;
             sibling.capabilities = capabilities;
             sibling.hosts = hosts;
@@ -934,6 +937,7 @@ impl View {
         view.tint = listing.tint;
         view.group = listing.group;
         view.order = listing.order;
+        view.doorless = listing.doorless;
         view.description = listing.description;
         view.capabilities = listing.capabilities;
         view.hosts = listing.hosts;
@@ -1048,6 +1052,7 @@ impl View {
             tint: Tint::None,
             group: None,
             order: None,
+            doorless: false,
             description: String::new(),
             capabilities: Vec::new(),
             hosts: Vec::new(),
@@ -1284,6 +1289,7 @@ fn view_code(
         tint: listing.tint,
         group: listing.group,
         order: listing.order,
+        doorless: listing.doorless,
         description: listing.description,
         min_width: listing.min_width,
         width: listing.width,

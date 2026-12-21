@@ -13,7 +13,7 @@ use super::look::{self, Palette};
 use super::stack::{Opened, Tab};
 use ducktape_host::a11y::Control as _;
 use ducktape_host::runtime::notify::{Entry, wall};
-use ducktape_host::runtime::{Prep, RailRow, Ships};
+use ducktape_host::runtime::{Door, Prep, RailRow, Ships};
 use ducktape_host::session::{Link, Notifications, Seats};
 use gpui_kit::component::RoleOverride;
 use gpui_kit::component::input::{Input, InputState};
@@ -82,7 +82,7 @@ pub fn name_of(row: &RailRow) -> String {
 /// (Home's grid leaves out the ones still on their way).
 pub fn listed(rows: &[RailRow]) -> Vec<RailRow> {
     rows.iter()
-        .filter(|row| row.ships == Ships::View && !row.in_settings())
+        .filter(|row| row.ships == Ships::View && row.door == Door::Rail)
         .cloned()
         .collect()
 }
@@ -1277,7 +1277,9 @@ pub fn tab_bar(
 }
 
 fn waits(rail: &[RailRow]) -> bool {
-    let coming = rail.iter().any(|row| row.coming() && !row.in_settings());
+    let coming = rail
+        .iter()
+        .any(|row| row.coming() && row.door == Door::Rail);
     rail.is_empty() || coming
 }
 
@@ -1310,6 +1312,25 @@ mod tests {
     }
 
     #[test]
+    fn home_lists_only_the_views_with_a_door_on_the_rail() {
+        let doorless = RailRow {
+            program: "conversations",
+            door: Door::LinksOnly,
+            ..row("Conversations", None)
+        };
+        let settings = RailRow {
+            program: "identity",
+            door: Door::Settings,
+            ..row("Account", None)
+        };
+        let shown: Vec<&str> = listed(&[row("Chat", None), doorless, settings])
+            .into_iter()
+            .map(|row| row.program)
+            .collect();
+        assert_eq!(shown, ["chat"]);
+    }
+
+    #[test]
     fn home_paint_reports_first_draw_and_readiness_once() {
         let mut drawn = Drawn::default();
         assert_eq!(drawn.frame(false), Some(true));
@@ -1333,6 +1354,7 @@ mod tests {
             note,
             ships: Ships::View,
             prep: Prep::Settled,
+            door: Door::Rail,
         }
     }
 
