@@ -93,6 +93,33 @@ fn a_fence_is_read_once_in_its_language_and_drawn_in_its_colours(
 }
 
 #[gpui_kit::test]
+fn code_that_scrolls_sideways_draws_each_of_its_lines(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(gpui_kit::init);
+    let mut height = |text: &str, language: Option<&str>| {
+        let (reader, _, _) = reading(vec![span(0..2, "keyword")]);
+        let lines = container_with_style(
+            "lines",
+            div().whitespace_nowrap().style().clone(),
+            [code(text, language, None)],
+        );
+        let mut sideways = div().flex().flex_col().items_start().style().clone();
+        sideways.overflow.x = Some(gpui_kit::Overflow::Scroll);
+        let scroller = container_with_style("scroller", sideways, [lines]);
+        let (_, mut native) = drawn(ViewTree::new(scroller).with_code(reader), cx);
+        native.update(|window, _| {
+            let lines = window.find(crate::render::view_id("lines"));
+            lines.bounds().size.height
+        })
+    };
+    for language in [None, Some("rust")] {
+        let one = height("fn main() {", language);
+        let three = height("fn main() {\n    run();\n}", language);
+        assert!(one > px(0.));
+        assert_eq!(three, one * 3., "a line of its own for each, {language:?}");
+    }
+}
+
+#[gpui_kit::test]
 fn a_row_of_an_opened_text_reads_the_whole_text_once_and_draws_its_own_line(
     cx: &mut gpui_kit::TestAppContext,
 ) {

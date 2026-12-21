@@ -42,11 +42,12 @@ Published sources and the Apache-2.0 license retained.
   until it is measured again. The reach and scrollbar are the sum of every item's real height a
   few frames after the list opens, and no frame lays out more than its view and one view of items
   ahead (the host's List node, when the view sent every row).
-- **Nowrap text is one line.** The published `TextLayout::layout` read `WhiteSpace::Nowrap` only as
-  "no soft wrap", so a hard `\n` still split the text into lines and a `truncate()` box given
-  multi-line text drew every line. Under nowrap it now lays the text out with each `\n` and `\r`
-  as a space, as CSS collapses them; the text keeps its byte length, so runs, indices and
-  selection ranges keep their offsets.
+- **Truncated nowrap text is one line.** Two styles say two things. `WhiteSpace::Nowrap` alone says
+  "no soft wrap": the text keeps its hard line breaks, as the published crate has it, which is how a
+  code block draws its lines in a box that scrolls sideways. `Nowrap` with a `text_overflow`
+  (`truncate()`) says "one line, cut at the end". The published `TextLayout::layout` still split
+  such text at each `\n` and drew every line; it now lays it out with each `\n` and `\r` as a
+  space. The text keeps its byte length, so runs, indices and selection ranges keep their offsets.
 - **Picture resolution.** `Window::max_image_side` exposes the sprite atlas's tile limit so a picture clipped by a viewport can ask for its actual display resolution without exceeding a device texture.
 - **Paint through a transformation.** `Window::with_element_transform` (paint phase) draws what its
   closure paints through a `TransformationMatrix`, composed with any already in effect; the host

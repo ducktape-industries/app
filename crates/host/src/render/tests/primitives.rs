@@ -660,7 +660,7 @@ fn a_snap_to_the_end_lands_at_the_end_of_the_rows_laid_out_after_it(
 }
 
 #[gpui_kit::test]
-fn text_under_a_nowrap_parent_draws_its_line_breaks_on_one_line(cx: &mut gpui_kit::TestAppContext) {
+fn truncated_text_draws_its_line_breaks_on_one_line(cx: &mut gpui_kit::TestAppContext) {
     cx.update(gpui_kit::init);
     let text = |key: &str, content: &str| {
         wire::Node::Text(view_wire::TextNode {
@@ -670,9 +670,9 @@ fn text_under_a_nowrap_parent_draws_its_line_breaks_on_one_line(cx: &mut gpui_ki
             transform: None,
         })
     };
-    let parent = |nowrap: bool, child: wire::Node| {
+    let parent = |truncated: bool, child: wire::Node| {
         let mut element = div().w(px(300.)).text_size(px(14.));
-        element = if nowrap {
+        element = if truncated {
             element.truncate()
         } else {
             element.whitespace_normal()
@@ -702,7 +702,7 @@ fn text_under_a_nowrap_parent_draws_its_line_breaks_on_one_line(cx: &mut gpui_ki
         assert_eq!(
             bounds("folded").size.height,
             bounds("reference").size.height,
-            "nowrap text draws its line breaks on one line"
+            "truncated text draws its line breaks on one line"
         );
         assert!(
             bounds("wrapping").size.height > bounds("reference").size.height,

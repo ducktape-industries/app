@@ -609,10 +609,10 @@ impl IntoElement for StyledText {
     }
 }
 
-fn nowrap_text_on_one_line(text: SharedString, white_space: &WhiteSpace) -> SharedString {
+fn truncated_nowrap_text_on_one_line(text: SharedString, style: &TextStyle) -> SharedString {
     let holds_a_line_break = text.contains(['\n', '\r']);
-    match (white_space, holds_a_line_break) {
-        (WhiteSpace::Nowrap, true) => text.replace(['\n', '\r'], " ").into(),
+    match (&style.white_space, &style.text_overflow, holds_a_line_break) {
+        (WhiteSpace::Nowrap, Some(_), true) => text.replace(['\n', '\r'], " ").into(),
         _ => text,
     }
 }
@@ -647,7 +647,7 @@ impl TextLayout {
         _: &mut App,
     ) -> LayoutId {
         let text_style = window.text_style();
-        let text = nowrap_text_on_one_line(text, &text_style.white_space);
+        let text = truncated_nowrap_text_on_one_line(text, &text_style);
         let font_size = text_style.font_size.to_pixels(window.rem_size());
         let line_height = window.pixel_snap(
             text_style
