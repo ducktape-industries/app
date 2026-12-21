@@ -1,7 +1,7 @@
 //! Invites to the network: a grant signed by the key of the validator node this
 //! device runs, read from the node's workspace. The Account view's Invites pane mints them.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use abi::carrier::valset::{Grant, INVITE_NAMESPACE, Invite};
 use commonware_codec::DecodeExt as _;
@@ -16,7 +16,20 @@ use super::{RpcClient, refused, signed_query};
 const NODE_KEY: &str = "identity.key";
 const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 
-pub(crate) fn node_key(workspace: &Path) -> Result<Option<ed25519::PrivateKey>, String> {
+pub(crate) fn node_keys() -> Result<Vec<ed25519::PrivateKey>, String> {
+    keys_of(&super::local_node::workspaces()?)
+}
+
+fn keys_of(workspaces: &[PathBuf]) -> Result<Vec<ed25519::PrivateKey>, String> {
+    let keys = workspaces.iter().map(|workspace| node_key(workspace));
+    Ok(keys
+        .collect::<Result<Vec<_>, _>>()?
+        .into_iter()
+        .flatten()
+        .collect())
+}
+
+fn node_key(workspace: &Path) -> Result<Option<ed25519::PrivateKey>, String> {
     let path = workspace.join(NODE_KEY);
     let text = match std::fs::read_to_string(&path) {
         Ok(text) => text,
@@ -31,14 +44,14 @@ pub(crate) fn node_key(workspace: &Path) -> Result<Option<ed25519::PrivateKey>, 
 
 pub(crate) async fn mint(
     client: &RpcClient,
-    key: Option<ed25519::PrivateKey>,
+    keys: Vec<ed25519::PrivateKey>,
     ttl_days: u64,
     now_ms: u64,
 ) -> Result<String, view_wire::Error> {
     let status = client.status().await.map_err(refused)?;
     let runs_this_node =
         |key: &ed25519::PrivateKey| key.public_key().as_ref() == status.identity.as_slice();
-    let Some(key) = key.filter(runs_this_node) else {
+    let Some(key) = keys.into_iter().find(runs_this_node) else {
         return Err(view_wire::Error::new(
             refusal::INVITE_UNSUPPORTED,
             "Only the machine running this node can mint its invites.",
@@ -119,6 +132,30 @@ mod tests {
         assert!(node_key(workspace.path()).is_err());
     }
 
+    #[test]
+    fn the_keys_are_those_of_the_node_workspaces_under_the_home_not_the_homes_own() {
+        use commonware_cryptography::Signer as _;
+        let home = tempfile::tempdir().unwrap();
+        let write_seed = |dir: std::path::PathBuf, seed: u8| {
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join(NODE_KEY), hex_encode(&[seed; 32])).unwrap();
+        };
+        write_seed(home.path().to_path_buf(), 1);
+        write_seed(home.path().join("local"), 2);
+        write_seed(home.path().join("nodes").join("0000abcd"), 3);
+        std::fs::create_dir_all(home.path().join("nodes").join("0000beef")).unwrap();
+        let workspaces = super::super::local_node::workspaces_in(home.path()).unwrap();
+        let keys: Vec<_> = keys_of(&workspaces)
+            .unwrap()
+            .iter()
+            .map(|key| key.public_key())
+            .collect();
+        assert_eq!(
+            keys,
+            vec![seeded_key(2).public_key(), seeded_key(3).public_key()]
+        );
+    }
+
     fn local_node_serving_routes(routes: Vec<(&'static str, Vec<u8>)>) -> RpcClient {
         use std::io::{BufRead as _, Write as _};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -189,7 +226,9 @@ mod tests {
         let identity = key.public_key().as_ref().to_vec();
         let held = validator_node(&identity, vec![vec![1; 32], identity.clone()]);
         let now = 1_000_000;
-        let hex = mint(&held, Some(key.clone()), 7, now).await.unwrap();
+        let hex = mint(&held, vec![seeded_key(8), key.clone()], 7, now)
+            .await
+            .unwrap();
         let invite: Invite = abi::decode(&noded_client::hex::hex_decode(&hex).unwrap()).unwrap();
         assert_eq!(invite.issuer, identity);
         assert_eq!(invite.grant.network, b"test-network");
@@ -199,7 +238,7 @@ mod tests {
             key.public_key()
                 .verify(INVITE_NAMESPACE, &invite.grant.preimage(), &signature)
         );
-        let again = mint(&held, Some(key), 7, now).await.unwrap();
+        let again = mint(&held, vec![key], 7, now).await.unwrap();
         let again: Invite = abi::decode(&noded_client::hex::hex_decode(&again).unwrap()).unwrap();
         assert_ne!(again.grant.nonce, invite.grant.nonce);
     }
@@ -210,8 +249,8 @@ mod tests {
         let key = seeded_key(7);
         let identity = key.public_key().as_ref().to_vec();
         let held = validator_node(&identity, vec![identity.clone()]);
-        for key in [None, Some(seeded_key(8))] {
-            let refusal = mint(&held, key, 7, 0).await.unwrap_err();
+        for keys in [vec![], vec![seeded_key(8)]] {
+            let refusal = mint(&held, keys, 7, 0).await.unwrap_err();
             assert_eq!(refusal.code, refusal::INVITE_UNSUPPORTED);
             assert_eq!(
                 refusal.message,
@@ -219,7 +258,7 @@ mod tests {
             );
         }
         let resident = validator_node(&identity, vec![vec![1; 32]]);
-        let refusal = mint(&resident, Some(key), 7, 0).await.unwrap_err();
+        let refusal = mint(&resident, vec![key], 7, 0).await.unwrap_err();
         assert_eq!(refusal.code, refusal::INVITE_UNSUPPORTED);
         assert_eq!(
             refusal.message,

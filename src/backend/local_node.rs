@@ -365,7 +365,7 @@ pub(super) fn workspaces() -> Result<Vec<PathBuf>, String> {
     workspaces_in(&ducktape_home::root()?)
 }
 
-fn workspaces_in(ducktape_home: &Path) -> Result<Vec<PathBuf>, String> {
+pub(super) fn workspaces_in(ducktape_home: &Path) -> Result<Vec<PathBuf>, String> {
     let local = local_workspace(ducktape_home);
     let local_is_there = local.is_dir();
     let made = made_workspaces(ducktape_home)?;

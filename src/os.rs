@@ -288,19 +288,20 @@ impl OsServices for DesktopOs {
         None
     }
 
-    /// With the key of the validator node this machine runs, read from
-    /// the node's workspace; a node that is not this one refuses inside
-    /// `mint`.
+    /// With the key of the node workspace this machine keeps whose node is
+    /// the connected one; none such refuses inside `mint`.
     fn mint_invite(&self, ask: MintInvite) -> Option<Answered> {
         let client = ask.client.clone();
         Some(Box::pin(async move {
             let host_fault = |error: String| {
                 view_wire::Error::new(view_wire::methods::refusal::HOST_FAULT, error)
             };
-            let workspace = ducktape_home::root().map_err(host_fault)?;
-            let key = crate::backend::invite::node_key(&workspace).map_err(host_fault)?;
+            let keys = rt::task::blocking(crate::backend::invite::node_keys)
+                .await
+                .map_err(|_| host_fault("reading the node workspaces did not finish".to_owned()))?
+                .map_err(host_fault)?;
             let invite =
-                crate::backend::invite::mint(&client, key, ask.ttl_days, ask.now_ms).await?;
+                crate::backend::invite::mint(&client, keys, ask.ttl_days, ask.now_ms).await?;
             Ok(view_wire::methods::encode(&view_wire::methods::Invite {
                 invite,
                 notes: Vec::new(),
