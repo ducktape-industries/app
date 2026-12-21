@@ -231,10 +231,9 @@ pub enum SetupAsk {
     Keyed(Vec<u8>) = 8,
     Signed(Signed) = 9,
     Restart = 10,
-    Begin(abi::founding::Details) = 11,
-    AddModel(abi::founding::ModelAccount) = 12,
     OpenDesk = 13,
     WatchAt { level: u32, watching: Watching } = 14,
+    Name(abi::founding::Named) = 15,
 }
 
 /// What the setup channel answers.

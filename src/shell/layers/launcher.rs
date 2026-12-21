@@ -29,7 +29,6 @@ use super::super::spin::{self, Spin};
 use super::super::{WindowKey, theme};
 use super::fields::NativeInput;
 use ducktape_host::session::{Part, Stage, Step, Waiting};
-use gpui_kit::component::select::{SelectEvent, SelectState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -38,7 +37,6 @@ mod connect;
 mod founding;
 mod key;
 mod layout;
-mod models;
 mod recovery;
 mod walk;
 
@@ -326,9 +324,7 @@ struct LauncherScreen {
 
 fn figure(screen: Screen) -> Figure {
     match screen {
-        Screen::Connect | Screen::Founding | Screen::Models | Screen::Layout | Screen::Desk => {
-            Figure::Roll
-        }
+        Screen::Connect | Screen::Founding | Screen::Layout | Screen::Desk => Figure::Roll,
         Screen::Unlock { .. } => Figure::Ring,
         Screen::Phrase { .. } | Screen::Recover => Figure::Card,
         Screen::Account { .. } => Figure::Pair,
@@ -345,12 +341,9 @@ pub(in crate::shell) struct Fields {
     pub(in crate::shell) setup_code: NativeInput,
     network_name: NativeInput,
     founder_name: NativeInput,
-    team_model: Entity<SelectState<models::Menu>>,
     pub(in crate::shell) answer: NativeInput,
-    pub(in crate::shell) model_name: NativeInput,
-    pub(in crate::shell) model_search: NativeInput,
-    pub(in crate::shell) model_key: NativeInput,
-    pub(in crate::shell) model_pasted: NativeInput,
+    pub(in crate::shell) secret: NativeInput,
+    pub(in crate::shell) pasted: NativeInput,
 }
 
 pub(in crate::shell) struct LauncherLayer {
@@ -368,10 +361,8 @@ pub(in crate::shell) struct LauncherLayer {
     shown: Screen,
     layout: crate::backend::Layout,
     layout_stop: FocusHandle,
-    others: std::collections::BTreeSet<String>,
-    team_others: Option<bool>,
     asked: Option<u64>,
-    _subscriptions: [Subscription; 5],
+    _subscriptions: [Subscription; 4],
 }
 
 impl LauncherLayer {
@@ -434,13 +425,6 @@ impl LauncherLayer {
             cx.notify();
         };
         let unentered = |_: &mut Self, _: &mut Context<Self>| {};
-        let (items, team_others) = models::choices(
-            &founding.read(cx).get().logins,
-            false,
-            None,
-            ducktape_host::locale::Tongue::of(cx),
-        );
-        let team_model = cx.new(|cx| SelectState::new(items, None, window, cx).searchable(true));
         let confirm = |this: &mut Self, cx: &mut Context<Self>| {
             let submit = this.confirm_details();
             submit(cx);
@@ -509,46 +493,13 @@ impl LauncherLayer {
             ),
             network_name: NativeInput::new("", false, founding_typed, confirm, window, cx),
             founder_name: NativeInput::new("", false, founding_typed, confirm, window, cx),
-            team_model,
             answer: NativeInput::new("", false, founding_typed, unentered, window, cx),
-            model_name: NativeInput::new("", false, founding_typed, unentered, window, cx),
-            model_search: NativeInput::new(
-                t.says("Search providers", "제공자 검색"),
-                false,
-                founding_typed,
-                unentered,
-                window,
-                cx,
-            ),
-            model_key: NativeInput::new("", true, founding_typed, unentered, window, cx),
-            model_pasted: NativeInput::new(
-                ducktape_host::locale::Tongue::of(cx).says(
-                    "code#state, or the whole address",
-                    "code#state 또는 주소 전체",
-                ),
-                false,
-                founding_typed,
-                unentered,
-                window,
-                cx,
-            ),
+            secret: NativeInput::new("", true, founding_typed, unentered, window, cx),
+            pasted: NativeInput::new("", false, founding_typed, unentered, window, cx),
         };
         let endpoint = session.read(cx).get().endpoint.clone();
         fields.endpoint.set(endpoint.clone(), window, cx);
         let subscriptions = [
-            cx.subscribe_in(
-                &fields.team_model,
-                window,
-                |this, _, _: &SelectEvent<models::Menu>, window, cx| {
-                    if this.team_others == Some(false) {
-                        this.refresh_models(false, window, cx);
-                    }
-                    this.founding
-                        .entity()
-                        .update(cx, |founding, cx| founding.clear_error(cx));
-                    cx.notify();
-                },
-            ),
             cx.observe_in(&screen, window, |this, _, window, cx| {
                 this.screen_moved(window, cx)
             }),
@@ -575,8 +526,6 @@ impl LauncherLayer {
             shown,
             layout: Default::default(),
             layout_stop: cx.focus_handle().tab_stop(true),
-            others: Default::default(),
-            team_others,
             asked: None,
             _subscriptions: subscriptions,
         }
@@ -656,8 +605,8 @@ impl LauncherLayer {
             &fields.password,
             &fields.restore,
             &fields.setup_code,
-            &fields.model_key,
-            &fields.model_pasted,
+            &fields.secret,
+            &fields.pasted,
         ]
         .into_iter()
         .chain(&fields.words)
@@ -677,22 +626,6 @@ impl LauncherLayer {
         }
     }
 
-    fn refresh_models(&mut self, expanded: bool, window: &mut Window, cx: &mut Context<Self>) {
-        let logins = &self.founding.read(cx).get().logins;
-        let selected = self.fields.team_model.read(cx).selected_value();
-        let (items, toggle) = models::choices(
-            logins,
-            expanded,
-            selected,
-            ducktape_host::locale::Tongue::of(cx),
-        );
-        self.team_others = toggle;
-        self.fields
-            .team_model
-            .update(cx, |select, cx| select.set_items(items, window, cx));
-        cx.notify();
-    }
-
     fn founding_moved(
         &mut self,
         founding: &Entity<Founding>,
@@ -710,6 +643,8 @@ impl LauncherLayer {
             let new_question = self.asked != Some(seen);
             if new_question {
                 self.asked = Some(seen);
+                self.fields.secret.wipe(window, cx);
+                self.fields.pasted.wipe(window, cx);
                 let default = match waiting {
                     Waiting::Input(input) => match input.kind {
                         ducktape_host::session::InputKind::Text { default } => Some(default),
@@ -722,31 +657,13 @@ impl LauncherLayer {
                 }
             }
         }
-        let state = founding.read(cx).get();
-        let sheet_closed = state.adding.is_none();
-        let choosing = matches!(state.stage, Stage::Details)
-            || matches!(state.stage.waiting(), Some(Waiting::Details { .. }));
-        let fresh = matches!(state.stage, Stage::Closed | Stage::Where | Stage::Address)
-            && state.logins.is_empty();
-        let sync = fresh || (choosing && sheet_closed);
+        let fresh = matches!(
+            founding.read(cx).get().stage,
+            Stage::Closed | Stage::Where | Stage::Address
+        );
         if fresh {
             self.fields.network_name.wipe(window, cx);
             self.fields.founder_name.wipe(window, cx);
-        }
-        if sync {
-            self.refresh_models(self.team_others == Some(true), window, cx);
-        }
-        if sheet_closed {
-            let fields = &self.fields;
-            let sheet = [
-                &fields.model_search,
-                &fields.model_name,
-                &fields.model_key,
-                &fields.model_pasted,
-            ];
-            for field in sheet {
-                field.wipe(window, cx);
-            }
         }
     }
 
@@ -889,7 +806,6 @@ impl Render for LauncherLayer {
             Screen::Recover => self.recover(window, cx),
             Screen::Account { .. } => self.account_step(window, cx),
             Screen::Founding => self.founding_screen(window, cx),
-            Screen::Models => self.models(window, cx),
             Screen::Layout => self.layout_step(window, cx),
             Screen::Desk => return div(),
         };

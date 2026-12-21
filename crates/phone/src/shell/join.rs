@@ -61,11 +61,9 @@ pub fn step(screen: Screen) -> Option<Step> {
         Screen::Phrase { .. } => Some(Step::Phrase),
         #[cfg(not(feature = "recovery"))]
         Screen::Phrase { .. } | Screen::Recover => Some(Step::Node),
-        Screen::Connect
-        | Screen::Unlock { .. }
-        | Screen::Founding
-        | Screen::Models
-        | Screen::Layout => Some(Step::Node),
+        Screen::Connect | Screen::Unlock { .. } | Screen::Founding | Screen::Layout => {
+            Some(Step::Node)
+        }
     }
 }
 

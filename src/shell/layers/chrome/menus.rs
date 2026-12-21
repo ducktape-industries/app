@@ -4,7 +4,7 @@
 
 use super::Chrome;
 use crate::a11y::Control as _;
-use crate::shell::entities::{Account, Founding, Overlay, Popover, Session};
+use crate::shell::entities::{Account, Overlay, Popover, Session};
 use crate::shell::ink::{Ink, mono, sans, words};
 use crate::shell::status_bar::pulse;
 use ducktape_host::session::{Link, NetworkAction, SWITCHER_TAIL, Standing, Surface, networks_of};
@@ -155,15 +155,6 @@ impl Chrome {
                             ink,
                         )
                     }))
-                    .child({
-                        let founding = self.founding.clone();
-                        self.menu_row(
-                            "node-models",
-                            t.says("Models on this node…", "이 노드의 모델…"),
-                            move |cx| founding.update(cx, Founding::open_models),
-                            ink,
-                        )
-                    })
                     .children(self.other_nodes(ink, cx)),
             );
         self.popover(Popover::Node, 340., body, ink, window, cx)

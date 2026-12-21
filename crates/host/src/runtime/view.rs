@@ -230,6 +230,9 @@ pub(super) struct View {
     pub floats: bool,
     /// What the view asked the app to do this redraw.
     pub intents: Vec<Intent>,
+    /// The loopback ports its `link.catch` calls hold, one catch each, ended with the view.
+    #[cfg(feature = "catch")]
+    pub catches: Vec<crate::browser::Catching>,
     /// The kernel's answers to this view's node calls, on their way in.
     pub replies: Arc<kernel::Replies>,
     pub(in crate::runtime) joints: kernel::Joints,

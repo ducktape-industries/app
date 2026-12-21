@@ -1,7 +1,7 @@
-//! What the app does for what a founding waits on: nothing while the node works, a question for
-//! the person, the founder's one press for its key, or a frame signed for the founder it consented to.
+//! What the app does for what a founding waits on: the names it begins with, nothing while the node
+//! works, a question for the person, the founder's one press for its key, or a frame signed for it.
 
-use abi::founding::{Input, InputKind};
+use abi::founding::{Input, Named};
 use noded_client::Signer;
 use noded_client::wire::{Body, FRAME_NAMESPACE, Setup, Signed, Waiting, Watching};
 
@@ -41,13 +41,10 @@ pub enum Next<'a> {
     Done,
     /// The founding stopped; the sentence says why.
     Failed(&'a str),
-    Begin {
-        node: &'a [u8],
-    },
-    Stopped {
-        why: &'a str,
-        node: &'a [u8],
-    },
+    /// The founding begins once the network and the founder are named.
+    Begin,
+    /// The founding stopped at a step the person can retry; the sentence says why.
+    Stopped(&'a str),
 }
 
 pub fn next<'a>(waiting: &'a Waiting, consent: Option<&Consent>) -> Next<'a> {
@@ -61,8 +58,8 @@ pub fn next<'a>(waiting: &'a Waiting, consent: Option<&Consent>) -> Next<'a> {
         Waiting::Sign { body } => signable(body, consent),
         Waiting::Done => Next::Done,
         Waiting::Failed(why) => Next::Failed(why),
-        Waiting::Details { level, node } => begin(*level, node),
-        Waiting::Stopped { why, node } => Next::Stopped { why, node },
+        Waiting::Details { level, .. } => begin(*level),
+        Waiting::Stopped { why, .. } => Next::Stopped(why),
     }
 }
 
@@ -81,18 +78,33 @@ impl<'a> Next<'a> {
             (Self::Confirm { network, founded }, Press::Found(name)) if name == network => {
                 Self::Key { network, founded }
             }
-            (Self::Failed(_) | Self::Stopped { .. }, Press::Retry) => Self::Restart,
-            (Self::Stopped { .. }, Press::OpenDesk) => Self::OpenDesk,
+            (Self::Failed(_) | Self::Stopped(_), Press::Retry) => Self::Restart,
+            (Self::Stopped(_), Press::OpenDesk) => Self::OpenDesk,
             (next, _) => next,
         }
     }
 }
 
-fn begin(level: u32, node: &[u8]) -> Next<'_> {
+fn begin(level: u32) -> Next<'static> {
     if level != abi::founding::LEVEL {
         return Next::Refuse("Update the app or node: their founding levels differ.".into());
     }
-    Next::Begin { node }
+    Next::Begin
+}
+
+pub fn named(network: &str, name: &str) -> Result<Named, &'static str> {
+    let (network, name) = (network.trim(), name.trim());
+    if network.is_empty() {
+        return Err("Name the network first.");
+    }
+    if name.is_empty() {
+        return Err("Enter your name first.");
+    }
+    Ok(Named {
+        level: abi::founding::NAMED_LEVEL,
+        network: network.to_owned(),
+        name: name.to_owned(),
+    })
 }
 
 fn signable<'a>(shown: &'a [u8], consent: Option<&Consent>) -> Next<'a> {
@@ -149,17 +161,6 @@ pub fn over(consent: Option<&Consent>) -> Result<&Consent, &'static str> {
     consent.ok_or(FOUNDED_ALREADY)
 }
 
-pub fn sealing_for(waiting: &Waiting) -> Option<&[u8]> {
-    match waiting {
-        Waiting::Details { node, .. } | Waiting::Stopped { node, .. } => Some(node),
-        Waiting::Input(Input {
-            kind: InputKind::ModelAccount { node },
-            ..
-        }) => Some(node.as_slice()),
-        _ => None,
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -167,31 +168,22 @@ mod tests {
     use noded_client::wire::Tip;
 
     #[test]
-    fn the_bundle_and_a_replacement_are_sealed_for_the_halo_not_the_validator() {
-        let recipient = vec![7; 32];
+    fn a_founding_at_this_level_begins_and_a_stop_is_retried_or_left_for_the_desk() {
         let waiting = Waiting::Details {
             level: abi::founding::LEVEL,
-            node: recipient.clone(),
+            node: vec![7; 32],
         };
-        assert_eq!(next(&waiting, None), Next::Begin { node: &recipient });
-        assert_eq!(sealing_for(&waiting), Some(recipient.as_slice()));
+        assert_eq!(next(&waiting, None), Next::Begin);
         let older = Waiting::Details {
             level: abi::founding::LEVEL - 1,
-            node: recipient.clone(),
+            node: vec![7; 32],
         };
         assert!(matches!(next(&older, None), Next::Refuse(_)));
         let stopped = Waiting::Stopped {
             why: "no account".into(),
-            node: recipient.clone(),
+            node: vec![7; 32],
         };
-        assert_eq!(
-            next(&stopped, None),
-            Next::Stopped {
-                why: "no account",
-                node: &recipient
-            }
-        );
-        assert_eq!(sealing_for(&stopped), Some(recipient.as_slice()));
+        assert_eq!(next(&stopped, None), Next::Stopped("no account"));
         assert_eq!(next(&stopped, None).press(Press::Retry), Next::Restart);
         assert_eq!(next(&stopped, None).press(Press::OpenDesk), Next::OpenDesk);
         let failed = Waiting::Failed("before genesis".into());
@@ -316,13 +308,14 @@ mod tests {
     }
 
     #[test]
-    fn a_model_account_is_sealed_to_the_node_key_its_question_names() {
-        let asked = Waiting::Input(abi::founding::Input {
-            title: "Model account".to_owned(),
-            caption: String::new(),
-            kind: InputKind::ModelAccount { node: vec![3; 32] },
-        });
-        assert_eq!(sealing_for(&asked), Some(&[3u8; 32][..]));
-        assert_eq!(sealing_for(&Waiting::Working), None);
+    fn a_founding_is_named_by_both_names_trimmed_at_the_named_level() {
+        let named = named("  pond ", " Ada ").unwrap();
+        assert_eq!(named.level, abi::founding::NAMED_LEVEL);
+        assert_eq!(
+            (named.network.as_str(), named.name.as_str()),
+            ("pond", "Ada")
+        );
+        assert_eq!(super::named(" ", "Ada"), Err("Name the network first."));
+        assert_eq!(super::named("pond", ""), Err("Enter your name first."));
     }
 }

@@ -699,6 +699,8 @@ impl View {
             keeps_above: _,
             floats: _,
             intents: _,
+            #[cfg(feature = "catch")]
+                catches: _,
             replies: _,
             joints: _,
             carried: _,
@@ -1110,6 +1112,8 @@ impl View {
             keeps_above: false,
             floats: crate::contract::os().facts().floats,
             intents: Vec::new(),
+            #[cfg(feature = "catch")]
+            catches: Vec::new(),
             replies: Arc::default(),
             joints: Default::default(),
             carried: Default::default(),

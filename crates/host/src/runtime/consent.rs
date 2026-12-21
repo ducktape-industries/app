@@ -40,7 +40,6 @@ pub use sheet::{counts, sheet};
 pub const ACCOUNT: &str = "Confirm a change to your account";
 pub const NETWORK: &str = "Confirm a change to the network";
 pub const CONNECT: &str = "Allow a connection from this device";
-pub const SIGN_IN: &str = "Confirm where your sign-in goes";
 pub const OUTSIDE: &str = "Allow a session outside the app";
 
 /// What the dialog says for one op: its title ([`ACCOUNT`] or
@@ -136,17 +135,6 @@ impl Words {
         let at = self.card.facts.len().min(1);
         let rows = std::iter::once(Fact::new("Operation", operation, false)).chain(fields);
         self.card.facts.splice(at..at, rows);
-    }
-
-    pub fn held_by(&mut self, owner: Option<u64>) {
-        let owner = owner.map_or_else(
-            || "unclaimed".to_owned(),
-            |owner| format!("account {owner}"),
-        );
-        self.said = self
-            .said
-            .replacen("Its owner", &format!("Its owner ({owner})"), 1);
-        self.card.facts.push(Fact::new("Node owner", owner, false));
     }
 
     pub fn removing(&mut self, keys: &[identity::Key], signer: &[u8]) {
@@ -797,33 +785,6 @@ pub fn allowing(
         },
         removal: None,
     }))
-}
-
-pub fn sealing(program: &str, node: &[u8], opened_by: &str) -> Words {
-    const PROGRAM: &str = "Program ";
-    let hex = abi::hex(node);
-    let short = design::short_hex(&hex);
-    Words {
-        title: SIGN_IN,
-        said: format!(
-            "{PROGRAM}{program} asks to send your model sign-in, sealed for {opened_by}, to node {short}. Its owner can then serve agents with this account. Approve only if you chose this node."
-        ),
-        id: Some(PROGRAM.len()..PROGRAM.len() + program.len()),
-        shown: Some(hex.clone()),
-        described: false,
-        card: Card {
-            title: ask_title("Send", &format!("your sign-in to node {short}")),
-            facts: vec![
-                Fact::new("Program", program, true),
-                Fact::new("Opened by", opened_by, true),
-                Fact::new("Node", hex, true),
-            ],
-            warning: "The node's owner can serve agents with this account. Approve only if you chose this node.".to_owned(),
-            verb: "Send",
-            danger: false,
-        },
-        removal: None,
-    }
 }
 
 /// The role programs the person let one view write while it is open (`op.allow`).
@@ -1617,48 +1578,6 @@ mod tests {
         assert_ne!(id, next);
         assert!(!answer(next, false));
         drop(told);
-    }
-}
-
-#[cfg(test)]
-mod sealing_tests {
-    use super::*;
-
-    #[test]
-    fn a_sign_in_sealed_for_a_node_names_the_program_the_opener_the_node_and_its_owner() {
-        let node = [0xc3; 32];
-        let hex = abi::hex(&node);
-        let mut words = sealing("harness", &node, "pond/model");
-        words.held_by(Some(148));
-        assert_eq!(words.title, SIGN_IN);
-        assert_eq!(&words.said[words.id.clone().unwrap()], "harness");
-        assert!(
-            words.said.contains("Its owner (account 148) can"),
-            "{words:?}"
-        );
-        assert!(words.said.contains("sealed for pond/model"), "{words:?}");
-        assert_eq!(words.shown.as_deref(), Some(hex.as_str()));
-        let facts: Vec<(&str, &str)> = words
-            .card
-            .facts
-            .iter()
-            .map(|fact| (fact.label.as_str(), fact.value.as_str()))
-            .collect();
-        assert_eq!(
-            facts,
-            [
-                ("Program", "harness"),
-                ("Opened by", "pond/model"),
-                ("Node", hex.as_str()),
-                ("Node owner", "account 148")
-            ]
-        );
-        let mut unclaimed = sealing("harness", &node, "pond/model");
-        unclaimed.held_by(None);
-        assert!(
-            unclaimed.said.contains("Its owner (unclaimed)"),
-            "{unclaimed:?}"
-        );
     }
 }
 

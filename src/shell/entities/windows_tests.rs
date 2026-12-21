@@ -3252,18 +3252,16 @@ fn a_programs_root_opens_beside_its_open_item_rather_than_jumping_to_it(cx: &mut
 }
 
 #[gpui_kit::test]
-fn settings_opens_in_a_window_of_its_own_over_the_models_screen_the_desk_opened(
+fn settings_opens_in_a_window_of_its_own_over_a_launcher_screen_the_desk_opened(
     cx: &mut TestAppContext,
 ) {
     let (app, key) = console(cx);
     app.screen
         .update(cx, |screen, cx| screen.set(super::Screen::Desk, cx));
     cx.run_until_parked();
-    let founding = app.net.founding.clone();
-    founding.update(cx, |founding, cx| founding.open_models(cx));
+    app.screen
+        .update(cx, |screen, cx| screen.set(super::Screen::Founding, cx));
     cx.run_until_parked();
-    let screen = app.screen.read_with(cx, |screen, _| *screen.get());
-    assert_eq!(screen, super::Screen::Models);
     app.windows
         .update(cx, |windows, cx| windows.open_settings(None, cx));
     cx.run_until_parked();
@@ -3276,7 +3274,7 @@ fn settings_opens_in_a_window_of_its_own_over_the_models_screen_the_desk_opened(
     assert_eq!(
         shown,
         Some((None, Some(Overlay::Settings(Default::default())))),
-        "Settings was drawn over the models screen, not in a window of its own"
+        "Settings was drawn over the founding screen, not in a window of its own"
     );
 }
 

@@ -72,6 +72,10 @@ call = ["av", "ducktape-av/call", "dep:ducktape-voice-call"]
 # turns on: the live lane over the page's websocket alone, and the devices,
 # sounds and calls the page's media (`crates/av`'s `web`)
 browser = []
+# `link.catch`: a page opened in the person's browser and its one request back to a loopback port
+# on this computer caught (`src/browser.rs`, `rt::net`). The desktop turns it on; a phone or a
+# browser page has no loopback the person's browser comes back to
+catch = []
 # a passkey makes or joins an account (`backend/passkey.rs`), keyscheme reading its answer and
 # checking the frame it signs: the desktop and the web shell, which offer passkeys. Off by
 # default, so the host stays key-blind (tools/dep-gate.sh row 1)
@@ -87,7 +91,7 @@ recovery = ["dep:keystore", "dep:commonware-cryptography", "dep:commonware-codec
 # the test helpers the desktop shell's tests reach (`*_for_test`,
 # `test_style`, ...): on for every test build, never for a shipped one;
 # `wat` turns the test views' text into the wasm a runner takes
-test-support = ["ui", "door", "gpui-kit/test-support", "wasmtime", "dep:wat", "dep:libc", "ducktape-a11y-platform?/test-support"]
+test-support = ["ui", "door", "catch", "gpui-kit/test-support", "wasmtime", "dep:wat", "dep:libc", "ducktape-a11y-platform?/test-support"]
 
 [dependencies]
 # without gpui-kit's `multithreaded`, which a browser build cannot take on stable; the app and
@@ -252,7 +256,6 @@ tokio-tungstenite.workspace = true
 access.workspace = true
 blobs.workspace = true
 
-# a browser login's way back to this computer (`backend/founding.rs` `came_back`)
 # the MLS member (mls-member, through mls-keys) draws on getrandom 0.4, the browser's crypto in a page
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 getrandom = { version = "0.4", features = ["wasm_js"] }

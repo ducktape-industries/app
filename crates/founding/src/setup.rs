@@ -1,7 +1,7 @@
 //! The setup channel a node answers under its setup code while it founds a network: the founding's
 //! state, watched, and what the founder says to what it waits on.
 
-use abi::founding::{Details, ModelAccount, Reply};
+use abi::founding::{Named, Reply};
 use node_seal::SetupCode;
 use noded_client::wire::{Setup, SetupAnswer, SetupAsk, Signed, Watching};
 use noded_client::{Client, Error};
@@ -20,8 +20,8 @@ pub enum Said {
     Signed(Signed),
     /// Found again from where it stopped.
     Restart,
-    Begin(Details),
-    AddModel(ModelAccount),
+    /// The network's name and the founder's, as the founding begins.
+    Name(Named),
     OpenDesk,
 }
 
@@ -53,8 +53,7 @@ pub async fn tell(client: &Client, code: &SetupCode, said: Said) -> Result<Heard
         Said::Keyed(key) => SetupAsk::Keyed(key),
         Said::Signed(signed) => SetupAsk::Signed(signed),
         Said::Restart => SetupAsk::Restart,
-        Said::Begin(details) => SetupAsk::Begin(details),
-        Said::AddModel(account) => SetupAsk::AddModel(account),
+        Said::Name(named) => SetupAsk::Name(named),
         Said::OpenDesk => SetupAsk::OpenDesk,
     };
     set_up(client, code, &ask).await

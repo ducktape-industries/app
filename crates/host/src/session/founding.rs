@@ -1,33 +1,25 @@
-//! Founding a network from this app, drawn from the founding its node runs and shows, and the model
-//! accounts a node holds: where the node runs, its install, the setup channel watched, and each thing
-//! the founding waits on answered.
+//! Founding a network from this app, drawn from the founding its node runs and shows: where the node
+//! runs, its install, the setup channel watched, and each thing the founding waits on answered.
 
-use std::future::Future;
 use std::sync::Arc;
 
 use super::{
     Account, Identified, Link, Screen, Session, SessionState, Slice, on_runtime, spawn_on_runtime,
 };
-use crate::backend::founding::{Seat, founder_key, held_founder_key};
+use crate::backend::founding::{founder_key, held_founder_key};
 use crate::backend::rpc_client;
 use crate::contract::{Fetched, Started};
-use abi::founding::Reply;
 pub use abi::founding::{Choice, Input, InputKind};
+use abi::founding::{Named, Reply};
 use ducktape_founding::opening::{Arrival, Lookup, Opening};
-use ducktape_founding::sign_in::preflight::{self, Outcome, Preparation};
-pub use ducktape_founding::sign_in::preflight::{LoginId, LoginRow, TeamModel};
-use ducktape_founding::sign_in::{self, Keyed};
-use ducktape_founding::{self as founding, Consent, ModelAccount, Next, Said};
-pub use ducktape_founding::{PROVIDERS, Provider, Way, provider_named};
+use ducktape_founding::{self as founding, Consent, Next, Said};
 use gpui_kit::{Context, Entity, EventEmitter, Subscription, Task};
 use node_seal::SetupCode;
 use noded_client::Signer;
 pub use noded_client::wire::Waiting;
 use noded_client::wire::Watching;
 use serde::{Deserialize, Serialize};
-use view_wire::methods::ModelPlan;
 
-pub const HARNESS: &str = "harness";
 const RECORD: &str = "ducktape founding";
 const INSTALL: [(&str, &str); 3] = [
     ("A folder for the node", "One of its own, for this network"),
@@ -60,11 +52,6 @@ pub struct FoundingState {
     pub place: NodeAt,
     pub busy: bool,
     pub error: String,
-    pub accounts: Vec<ModelAccount>,
-    pub adding: Option<Adding>,
-    pub login: Option<Login>,
-    pub models: Vec<Offered>,
-    pub logins: Vec<LoginRow>,
     pub network: String,
     pub asking: bool,
     pub node: Option<std::path::PathBuf>,
@@ -78,50 +65,6 @@ pub enum NodeAt {
     Here,
     /// Another computer's node, reached by the address and code it printed.
     Elsewhere,
-}
-
-/// A model a provider lists.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Offered {
-    pub provider: String,
-    pub id: String,
-    pub name: String,
-}
-
-/// A browser sign-in begun: its id, the page to sign in at, and the account it makes.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Login {
-    pub id: String,
-    pub url: String,
-    pub provider: String,
-    pub name: String,
-}
-
-/// Where the add-account sheet stands.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Adding {
-    /// The providers, to pick one.
-    Providers,
-    /// One provider's ways, the picked one's form open beneath them.
-    Ways {
-        provider: &'static Provider,
-        way: Option<Way>,
-    },
-}
-
-pub fn providers_matching(typed: &str) -> Vec<&'static Provider> {
-    matching(&PROVIDERS, typed)
-}
-
-fn matching<'a>(providers: &'a [Provider], typed: &str) -> Vec<&'a Provider> {
-    let typed = typed.trim().to_lowercase();
-    let holds = |provider: &&Provider| {
-        let named = [provider.name, provider.company];
-        named
-            .iter()
-            .any(|word| word.to_lowercase().contains(&typed))
-    };
-    providers.iter().filter(holds).collect()
 }
 
 /// What this device keeps of a founding until it is done, so a founding left is taken up again.
@@ -158,7 +101,7 @@ pub struct Founding {
     code: Option<SetupCode>,
     founder: Option<Founder>,
     opening: Option<Opening>,
-    preparation: Preparation,
+    named: Option<Named>,
     remote: Option<(String, String)>,
     reach: super::Reach,
     write_record: fn(Option<Record>) -> rt::Fut<'static, Result<(), String>>,
@@ -166,8 +109,7 @@ pub struct Founding {
     watching: Option<Task<()>>,
     call: Option<Task<()>>,
     fetching: Option<Task<()>>,
-    catching: Option<Task<()>>,
-    listing: Option<Task<()>>,
+    catching: Option<(crate::browser::Catching, Task<()>)>,
     finding: Option<Task<()>>,
     _account: Subscription,
     _session: Subscription,
@@ -194,7 +136,7 @@ impl Founding {
             code: None,
             founder: None,
             opening: None,
-            preparation: Preparation::Empty,
+            named: None,
             remote: None,
             reach,
             write_record: |record| Box::pin(keep(record)),
@@ -203,7 +145,6 @@ impl Founding {
             call: None,
             fetching: None,
             catching: None,
-            listing: None,
             finding: None,
             _account: observing,
             _session: hearing,
@@ -299,7 +240,6 @@ impl Founding {
             Course::TryAgain => self.try_again(cx),
             Course::RetryStep | Course::StartOver => self.restart(cx),
             Course::Remove | Course::Forget => self.remove_node(course, cx),
-            Course::AddModel => self.add_account(cx),
             Course::OpenDesk => self.open_desk(cx),
         }
     }
@@ -314,18 +254,8 @@ impl Founding {
         self.fetching = None;
         self.catching = None;
         self.finding = None;
-        self.edit(
-            |state| {
-                state.login = None;
-                state.adding = None;
-            },
-            cx,
-        );
         match &self.state.stage {
-            Stage::Installing(_) => {
-                self.preparation.edit();
-                self.stage(Stage::Details, cx);
-            }
+            Stage::Installing(_) => self.stage(Stage::Details, cx),
             Stage::Details | Stage::Address => self.begin_again(cx),
             Stage::Closed | Stage::Where | Stage::Attached(_) | Stage::Opening(_) => self.leave(cx),
         }
@@ -368,7 +298,7 @@ impl Founding {
             return self.fail(error, cx);
         }
         self.record = None;
-        self.preparation = Preparation::Empty;
+        self.named = None;
         self.code = None;
         self.founder = None;
         self.remote = None;
@@ -400,7 +330,7 @@ impl Founding {
 
     fn leave(&mut self, cx: &mut Context<Self>) {
         self.catching = None;
-        self.preparation = Preparation::Empty;
+        self.named = None;
         self.remote = None;
         self.founder = None;
         self.opening = None;
@@ -434,13 +364,7 @@ impl Founding {
         self.stage(Stage::Details, cx);
     }
 
-    pub fn confirm(
-        &mut self,
-        network: String,
-        name: String,
-        model: TeamModel,
-        cx: &mut Context<Self>,
-    ) {
+    pub fn confirm(&mut self, network: String, name: String, cx: &mut Context<Self>) {
         if self.state.busy {
             return;
         }
@@ -451,15 +375,13 @@ impl Founding {
         if !accepts {
             return;
         }
-        if let Err(error) = self.preparation.confirm(&network, &name, model) {
-            return self.fail(error, cx);
-        }
-        self.edit(
-            |state| {
-                state.network = network.trim().into();
-            },
-            cx,
-        );
+        let named = match founding::named(&network, &name) {
+            Ok(named) => named,
+            Err(error) => return self.fail(error, cx),
+        };
+        let network = named.network.clone();
+        self.named = Some(named);
+        self.edit(|state| state.network = network, cx);
         if attached {
             self.act(cx);
             return;
@@ -783,6 +705,19 @@ impl Founding {
         if !attached.accept(setup) {
             return self.follow(cx);
         }
+        let opens = matches!(
+            &attached.heard,
+            Some(Heard {
+                waiting: Waiting::Input(Input {
+                    kind: InputKind::Open { .. },
+                    ..
+                }),
+                ..
+            })
+        );
+        if !opens {
+            self.catching = None;
+        }
         self.state.error.clear();
         cx.notify();
         self.act(cx);
@@ -830,15 +765,17 @@ impl Founding {
             return;
         };
         let consent = self.founder.as_ref().map(|founder| &founder.consent);
-        match founding::next(&heard.waiting, consent).press(self.preparation.press()) {
-            Next::Begin { node } => match self.preparation.begin(node) {
-                Ok(Some(said)) => self.tell(said, cx),
-                Ok(None) => self.follow(cx),
-                Err(why) => self.fail(why, cx),
+        let press = match &self.named {
+            Some(named) => founding::Press::Found(&named.network),
+            None => founding::Press::None,
+        };
+        match founding::next(&heard.waiting, consent).press(press) {
+            Next::Begin => match self.named.clone() {
+                Some(named) => self.tell(Said::Name(named), cx),
+                None => self.follow(cx),
             },
             Next::Key { .. } => {
-                self.preparation = Preparation::Empty;
-                self.edit(|state| state.logins.clear(), cx);
+                self.named = None;
                 self.found(cx);
             }
             Next::Restart => self.tell(Said::Restart, cx),
@@ -853,7 +790,7 @@ impl Founding {
             | Next::Ask(_)
             | Next::Confirm { .. }
             | Next::Failed(_)
-            | Next::Stopped { .. } => self.follow(cx),
+            | Next::Stopped(_) => self.follow(cx),
         }
     }
 
@@ -924,6 +861,36 @@ impl Founding {
             },
             cx,
         );
+    }
+
+    pub fn open_page(&mut self, cx: &mut Context<Self>) {
+        let Some(Waiting::Input(Input {
+            kind: InputKind::Open { url, back },
+            ..
+        })) = self.waiting()
+        else {
+            return;
+        };
+        let url = url.clone();
+        let caught = match self.catching {
+            Some(_) => None,
+            None => crate::browser::catch(back).ok(),
+        };
+        crate::contract::open_web_page(&url, cx);
+        let Some((catching, returned)) = caught else {
+            return;
+        };
+        let landed = spawn_on_runtime(cx, returned, |this, returned, cx| {
+            this.catching = None;
+            match returned {
+                Ok(address) => {
+                    cx.activate(true);
+                    this.tell(Said::Reply(Reply::Text(address)), cx);
+                }
+                Err(error) => this.fail(error, cx),
+            }
+        });
+        self.catching = Some((catching, landed));
     }
 
     pub fn answer_chosen(&mut self, cx: &mut Context<Self>) {
@@ -1225,375 +1192,6 @@ impl Founding {
             Arrival::Waiting => self.opening_reason(None, cx),
         }
     }
-
-    fn sealing_for(&self) -> Option<(Vec<u8>, String)> {
-        let Stage::Attached(attached) = &self.state.stage else {
-            return None;
-        };
-        let heard = attached.heard.as_ref()?;
-        let node = founding::sealing_for(&heard.waiting)?;
-        Some((node.to_vec(), attached.endpoint.clone()))
-    }
-
-    pub fn remove_login(&mut self, login: &LoginId, cx: &mut Context<Self>) {
-        if let Some(rows) = self.preparation.remove(login) {
-            self.edit(|state| state.logins = rows, cx);
-        }
-    }
-
-    pub fn add_account(&mut self, cx: &mut Context<Self>) {
-        self.adding_at(Some(Adding::Providers), cx);
-    }
-
-    pub fn pick_provider(&mut self, provider: &'static Provider, cx: &mut Context<Self>) {
-        let ways = Adding::Ways {
-            provider,
-            way: None,
-        };
-        let opened = self.adding_at(Some(ways), cx);
-        if !opened {
-            return;
-        }
-        if let [only] = provider.ways {
-            self.pick_way(*only, cx);
-        }
-    }
-
-    pub fn pick_way(&mut self, way: Way, cx: &mut Context<Self>) {
-        let Some(Adding::Ways { provider, .. }) = self.state.adding else {
-            return;
-        };
-        let picked = Adding::Ways {
-            provider,
-            way: Some(way),
-        };
-        let opened = self.adding_at(Some(picked), cx);
-        if !opened {
-            return;
-        }
-        if let Way::Plan(plan) = way {
-            self.begin_login(provider, plan, cx);
-        }
-    }
-
-    pub fn back_to_providers(&mut self, cx: &mut Context<Self>) {
-        self.adding_at(Some(Adding::Providers), cx);
-    }
-
-    pub fn cancel_adding(&mut self, cx: &mut Context<Self>) {
-        self.adding_at(None, cx);
-    }
-
-    pub fn changing(&self) -> bool {
-        self.call.is_some()
-    }
-
-    fn adding_at(&mut self, adding: Option<Adding>, cx: &mut Context<Self>) -> bool {
-        if self.changing() {
-            return false;
-        }
-        self.catching = None;
-        self.edit(
-            |state| {
-                state.adding = adding;
-                state.login = None;
-                state.error.clear();
-            },
-            cx,
-        );
-        true
-    }
-
-    fn begin_login(
-        &mut self,
-        provider: &'static Provider,
-        plan: ModelPlan,
-        cx: &mut Context<Self>,
-    ) {
-        let name = free_name(provider, &self.state);
-        let account = format!("{name} · {}", provider.name);
-        let begun = match sign_in::begin(plan) {
-            Ok(begun) => begun,
-            Err(failed) => return self.fail(founding::said(failed), cx),
-        };
-        cx.open_url(&begun.url);
-        let login = Login {
-            id: begun.login,
-            url: begun.url.clone(),
-            provider: provider.id.to_owned(),
-            name,
-        };
-        self.edit(
-            |state| {
-                state.busy = false;
-                state.error.clear();
-                state.login = Some(login);
-            },
-            cx,
-        );
-        let url = begun.url;
-        let back = async move { founding::came_back(&url, &account).await };
-        self.catching = Some(spawn_on_runtime(cx, back, |this, pasted, cx| {
-            this.catching = None;
-            if let Some(pasted) = pasted {
-                cx.activate(true);
-                this.finish_login(pasted, cx);
-            }
-        }));
-    }
-
-    pub fn finish_login(&mut self, pasted: String, cx: &mut Context<Self>) {
-        let Some(login) = self.state.login.clone() else {
-            return;
-        };
-        let pasted = pasted.trim().to_owned();
-        if pasted.is_empty() {
-            return self.fail("Paste the code, or the address the browser ended on.", cx);
-        }
-        let Login {
-            id, provider, name, ..
-        } = login;
-        if self.preflighting() {
-            let login = LoginId {
-                provider,
-                name: name.clone(),
-            };
-            let checking = async move { preflight::finish(&id, &pasted, name).await };
-            return self.check(login, checking, cx);
-        }
-        let Some(owner) = self.owner(cx) else {
-            return self.fail("Your account is not made yet.", cx);
-        };
-        let (client, network) = self.reached(cx);
-        let to = (provider, name);
-        let job = async move {
-            let seat = Seat::new(client, &network)?;
-            founding::signed_in(&seat.node(), owner, &id, &pasted, to).await
-        };
-        self.changed(job, cx);
-    }
-
-    pub fn add_key(&mut self, name: String, key: String, cx: &mut Context<Self>) {
-        let Some(Adding::Ways {
-            provider,
-            way: Some(Way::Key(wire)),
-        }) = self.state.adding
-        else {
-            return;
-        };
-        let name = name.trim().to_owned();
-        if name.is_empty() {
-            return self.fail("Name the model first.", cx);
-        }
-        let key = key.trim().to_owned();
-        if key.is_empty() {
-            return self.fail("Paste the API key.", cx);
-        }
-        let keyed = Keyed {
-            wire,
-            base: wire.base().to_owned(),
-            key,
-        };
-        if self.preflighting() {
-            let login = LoginId {
-                provider: provider.id.to_owned(),
-                name: name.clone(),
-            };
-            return self.check(login, preflight::key(keyed, name), cx);
-        }
-        let Some(owner) = self.owner(cx) else {
-            return self.fail("Your account is not made yet.", cx);
-        };
-        let (client, network) = self.reached(cx);
-        let to = (provider.id.to_owned(), name);
-        let job = async move {
-            let seat = Seat::new(client, &network)?;
-            founding::keyed(&seat.node(), owner, keyed, to).await
-        };
-        self.changed(job, cx);
-    }
-
-    fn preflighting(&self) -> bool {
-        matches!(self.state.stage, Stage::Details | Stage::Attached(_))
-    }
-
-    fn check(
-        &mut self,
-        login: LoginId,
-        checking: impl Future<Output = Result<Outcome, String>> + 'static,
-        cx: &mut Context<Self>,
-    ) {
-        if self.call.is_some() {
-            return;
-        }
-        self.catching = None;
-        let target = self.waiting().cloned();
-        self.begin(cx);
-        self.call = Some(spawn_on_runtime(cx, checking, move |this, result, cx| {
-            this.call = None;
-            this.edit(
-                |state| {
-                    state.busy = false;
-                    state.login = None;
-                    state.adding = None;
-                },
-                cx,
-            );
-            if this.waiting() != target.as_ref() {
-                return;
-            }
-            match target {
-                None | Some(Waiting::Details { .. }) => {
-                    match this.preparation.checked(login, result) {
-                        Ok(rows) => {
-                            this.edit(|state| state.logins = rows, cx);
-                        }
-                        Err(why) => this.fail(why, cx),
-                    }
-                }
-                Some(waiting) => {
-                    let checked = match result.and_then(Outcome::ready) {
-                        Ok(checked) => checked,
-                        Err(why) => return this.fail(why, cx),
-                    };
-                    let Some((node, _)) = this.sealing_for() else {
-                        return;
-                    };
-                    let account = match checked.seal(&node) {
-                        Ok(account) => account,
-                        Err(why) => return this.fail(why, cx),
-                    };
-                    let said = match waiting {
-                        Waiting::Stopped { .. } => Said::AddModel(account),
-                        _ => Said::Reply(Reply::ModelAccount(account)),
-                    };
-                    this.tell(said, cx);
-                }
-            }
-        }));
-    }
-
-    pub fn remove(&mut self, provider: String, name: String, cx: &mut Context<Self>) {
-        let (client, network) = self.reached(cx);
-        let job = async move {
-            let seat = Seat::new(client, &network)?;
-            founding::remove_model(&seat.node(), &provider, &name).await
-        };
-        self.changed(job, cx);
-    }
-
-    pub fn open_models(&mut self, cx: &mut Context<Self>) {
-        self.edit(
-            |state| {
-                state.login = None;
-                state.adding = None;
-                state.error.clear();
-            },
-            cx,
-        );
-        self.show(Screen::Models, cx);
-        self.list_models(cx);
-    }
-
-    pub fn leave_models(&mut self, cx: &mut Context<Self>) {
-        self.call = None;
-        self.listing = None;
-        self.catching = None;
-        self.edit(
-            |state| {
-                state.busy = false;
-                state.asking = false;
-                state.login = None;
-                state.adding = None;
-                state.error.clear();
-            },
-            cx,
-        );
-        self.account.update(cx, |account, cx| account.show_desk(cx));
-    }
-
-    fn list_models(&mut self, cx: &mut Context<Self>) {
-        let (client, network) = self.reached(cx);
-        self.edit(|state| state.asking = true, cx);
-        self.listing = Some(cx.spawn(async move |this, cx| {
-            let listing = async {
-                use futures::StreamExt as _;
-                let seat = Seat::new(client.clone(), &network)?;
-                let unheard = |error: noded_client::Error| error.to_string();
-                let model_wrote = client.changed_keys(model::PROGRAM).await.map_err(unheard)?;
-                let model_wrote = model_wrote.map(|wrote| wrote.map(drop).map_err(unheard));
-                let seen = |accounts: Vec<ModelAccount>| {
-                    let shown = |state: &mut FoundingState| {
-                        state.busy = false;
-                        state.accounts = accounts;
-                    };
-                    let _ = this.update(cx, |this, cx| this.edit(shown, cx));
-                };
-                let pool = founding::ready_providers(&seat.node(), model_wrote, seen).await?;
-                harness_lists(&client, &network, pool).await
-            };
-            let listed = on_runtime(listing).await;
-            let _ = this.update(cx, |this, cx| this.listed(listed, cx));
-        }));
-    }
-
-    fn listed(&mut self, listed: Result<Vec<Offered>, String>, cx: &mut Context<Self>) {
-        self.listing = None;
-        self.edit(|state| state.asking = false, cx);
-        match listed {
-            Ok(models) => self.edit(
-                |state| {
-                    state.busy = false;
-                    state.models = models;
-                },
-                cx,
-            ),
-            Err(error) => {
-                self.fail(error, cx);
-                false
-            }
-        };
-    }
-
-    fn reached(&self, cx: &Context<Self>) -> (noded_client::Client, crate::backend::NetworkSeat) {
-        let account = self.account.read(cx);
-        (account.client(), account.seat().clone())
-    }
-
-    fn owner(&self, cx: &Context<Self>) -> Option<u64> {
-        match self.account.read(cx).get().account {
-            Some(Some((number, _))) => Some(number),
-            _ => None,
-        }
-    }
-
-    fn changed(
-        &mut self,
-        job: impl Future<Output = Result<(), String>> + 'static,
-        cx: &mut Context<Self>,
-    ) {
-        self.begin(cx);
-        self.call = Some(spawn_on_runtime(cx, job, Self::change_done));
-    }
-
-    fn change_done(&mut self, done: Result<(), String>, cx: &mut Context<Self>) {
-        self.call = None;
-        self.catching = None;
-        let added = done.is_ok();
-        self.edit(
-            |state| {
-                state.login = None;
-                if added {
-                    state.adding = None;
-                }
-            },
-            cx,
-        );
-        match done {
-            Ok(()) => self.list_models(cx),
-            Err(error) => self.fail(error, cx),
-        }
-    }
 }
 
 fn chain_of(record: &Record) -> Option<ducktape_teardown::Chain> {
@@ -1664,84 +1262,6 @@ async fn keep(record: Option<Record>) -> Result<(), String> {
     .await;
     let kept = kept.map_err(|_| "keeping the founding on this device did not finish".to_owned())?;
     kept.map_err(|refused| refused.sentence())
-}
-
-async fn harness_lists(
-    client: &crate::backend::RpcClient,
-    network: &crate::backend::NetworkSeat,
-    pool: Vec<(String, u64)>,
-) -> Result<Vec<Offered>, String> {
-    use futures::StreamExt as _;
-    let providers: Vec<String> = pool.into_iter().map(|(provider, _)| provider).collect();
-    let unheard = |error: noded_client::Error| error.to_string();
-    let mut wrote = client.changed_keys(HARNESS).await.map_err(unheard)?;
-    let (_, mut offered) = offered_by(client, network, &providers, true).await?;
-    loop {
-        let unlisted = offered.is_empty();
-        let listing = !providers.is_empty();
-        if !(unlisted & listing) {
-            return Ok(offered);
-        }
-        let Some(change) = wrote.next().await else {
-            return Err(
-                "The node stopped telling harness's writes before any model was listed.".to_owned(),
-            );
-        };
-        change.map_err(unheard)?;
-        offered = offered_by(client, network, &providers, false).await?.1;
-    }
-}
-
-async fn offered_by(
-    client: &crate::backend::RpcClient,
-    network: &crate::backend::NetworkSeat,
-    providers: &[String],
-    ask: bool,
-) -> Result<(u64, Vec<Offered>), String> {
-    let seat = Seat::new(client.clone(), network)?;
-    let (mut offered, mut failed, mut at) = (Vec::new(), None, 0);
-    for provider in providers {
-        let listed = match ask {
-            true => founding::models(&seat.node(), provider).await,
-            false => founding::listed(&seat.node(), provider).await,
-        };
-        let listed = match listed {
-            Ok((height, listed)) => {
-                at = at.max(height);
-                listed
-            }
-            Err(error) => {
-                failed.get_or_insert(error);
-                continue;
-            }
-        };
-        let each = listed.into_iter().map(|(id, name)| Offered {
-            provider: provider.clone(),
-            id,
-            name,
-        });
-        offered.extend(each);
-    }
-    match (offered.is_empty(), failed) {
-        (true, Some(error)) => Err(error),
-        _ => Ok((at, offered)),
-    }
-}
-
-fn free_name(provider: &Provider, state: &FoundingState) -> String {
-    let base = provider.name.to_lowercase();
-    let held = |name: &str| {
-        let saved = state.accounts.iter().any(|account| account.name == name);
-        saved || state.logins.iter().any(|row| row.login.name == name)
-    };
-    let numbered = |nth: usize| match nth {
-        1 => base.clone(),
-        nth => format!("{base}-{nth}"),
-    };
-    (1..)
-        .map(numbered)
-        .find(|name| !held(name))
-        .unwrap_or_else(|| base.clone())
 }
 
 fn unreached(session: &SessionState) -> Option<String> {

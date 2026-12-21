@@ -10,14 +10,12 @@ pub mod artifact;
 mod catalog;
 mod lane;
 mod link;
-mod model_seal;
 mod processing;
 mod storage;
 mod traffic;
 pub(super) use catalog::{catalog, catalog_put};
 pub(super) use lane::{lane_call, own_lane};
 pub(super) use link::link_read;
-pub(super) use model_seal::model_seal;
 pub(super) use processing::slow_blocks;
 pub(super) use storage::storage;
 pub(super) use traffic::traffic;
@@ -147,7 +145,6 @@ pub(super) fn spawn_consented(
         instance: view.instance,
         words,
         call: Some(call),
-        sealing: None,
     };
     let write = submit(view.program);
     spawn_method(
@@ -159,53 +156,6 @@ pub(super) fn spawn_consented(
         Some(asking),
         Some(Follow::Write),
     );
-}
-
-pub(super) fn spawn_model_seal(view: &mut View, id: u64, payload: &[u8]) {
-    let (to, asks_consent) = match methods::OpModelSeal::decode_request(payload) {
-        Ok(methods::ModelSealAsk::Begin { .. }) => {
-            return spawn_asked(view, id, payload, model_seal, "host_call.op.model_seal");
-        }
-        Ok(methods::ModelSealAsk::Finish { to, .. }) => (to, true),
-        Ok(methods::ModelSealAsk::Key { to, .. }) => (to, false),
-        Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error.to_string()),
-    };
-    if let Err(why) = runs_on_the_network(view, &to.program) {
-        return view.refuse(id, refusal::MALFORMED_REQUEST, why);
-    }
-    if !asks_consent {
-        return spawn_asked(view, id, payload, model_seal, "host_call.op.model_seal");
-    }
-    if !may_ask(view, id) {
-        return;
-    }
-    let asking = Asking {
-        waiting: consent::waiting(),
-        program: view.program,
-        instance: view.instance,
-        words: consent::sealing(view.program, &to.node, &to.program),
-        call: None,
-        sealing: Some(to.node),
-    };
-    spawn_method(
-        view,
-        id,
-        payload,
-        |node, ask, _| model_seal(node, ask),
-        "host_call.op.model_seal",
-        Some(asking),
-        None,
-    );
-}
-
-fn runs_on_the_network(view: &View, program: &str) -> Result<(), String> {
-    let runs = matches!(view.connection.on.roster().code(program), Some((_, false)));
-    match runs {
-        true => Ok(()),
-        false => Err(format!(
-            "\"{program}\" is no program this network runs, so no node opens an account sealed for it"
-        )),
-    }
 }
 
 pub(super) fn allow(view: &mut View, id: u64, payload: &[u8], own: Option<u64>) {
@@ -235,7 +185,6 @@ pub(super) fn allow(view: &mut View, id: u64, payload: &[u8], own: Option<u64>) 
         instance: view.instance,
         words,
         call: None,
-        sealing: None,
     };
     let allowed = view.allowed.clone();
     let given = move |_: Node, _: Vec<u8>, _: Claim| -> Answered {
@@ -278,7 +227,6 @@ struct Asking {
     instance: u64,
     words: consent::Words,
     call: Option<methods::Call>,
-    sealing: Option<Vec<u8>>,
 }
 
 impl Asking {
@@ -294,16 +242,12 @@ impl Asking {
             instance,
             mut words,
             call,
-            sealing,
         } = self;
         if let Some(removal) = words.removal.clone()
             && let Some(call) = &call
         {
             let keys = held_keys(node, &call.target, removal.account).await;
             words.removing(&keys, &node.signer().public_key());
-        }
-        if let Some(key) = sealing {
-            words.held_by(halo_owner(node, &key).await?);
         }
         if words.described
             && let Some(call) = call
@@ -326,32 +270,6 @@ impl Asking {
             Some(true) => Ok(()),
             _ => Err(refused("the person did not confirm")),
         }
-    }
-}
-
-async fn halo_owner(node: &Node, key: &[u8]) -> Result<Option<u64>, wire::Error> {
-    let asked = abi::encode(&halo_contract::Query::Node { key: key.to_vec() });
-    let answer = node
-        .client
-        .role_query(
-            noded::Layer::Confirmed,
-            &*node.signer(),
-            node.network.as_bytes(),
-            abi::role::HALO,
-            asked,
-        )
-        .await
-        .map_err(|asked| wire::Error::new(refusal::RPC_CLIENT, asked.to_string()))?;
-    match abi::decode::<halo_contract::Reply>(&answer) {
-        Ok(halo_contract::Reply::Node(Some(listed))) => Ok(listed.owner),
-        Ok(halo_contract::Reply::Node(None)) => Err(wire::Error::new(
-            refusal::MALFORMED_REQUEST,
-            "no halo node has the key this sign-in would be sealed for",
-        )),
-        _ => Err(wire::Error::new(
-            refusal::NODE_FAILED,
-            "halo did not answer its Node query with a node",
-        )),
     }
 }
 

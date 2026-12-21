@@ -346,11 +346,11 @@ fn a_method_is_reached_only_through_its_declared_capability() {
             );
             continue;
         }
-        if NOT_HOSTED_YET.contains(kind) {
+        if unhosted(kind) {
             assert_eq!(
                 refused_with(&[family], kind).as_deref(),
                 Some(refusal::UNKNOWN_REQUEST),
-                "{kind} is not hosted yet"
+                "{kind} is not hosted"
             );
             continue;
         }
@@ -686,6 +686,35 @@ fn link_request(id: u64, link: &str) -> wire::Request {
         kind: "link.open".into(),
         payload: methods::encode(&link.to_owned()),
     }
+}
+
+fn catch_request(id: u64, url: &str, back: &str) -> wire::Request {
+    wire::Request {
+        id,
+        kind: "link.catch".into(),
+        payload: methods::encode(&methods::CatchAsk {
+            url: url.into(),
+            back: back.into(),
+        }),
+    }
+}
+
+#[cfg(feature = "catch")]
+#[test]
+fn link_catch_opens_an_https_page_back_to_a_loopback_port_and_only_at_a_press() {
+    let mut view = view();
+    let back = "http://127.0.0.1:1455/auth/callback";
+    view.activation = Some(Instant::now());
+    view.answer(catch_request(1, "http://example.com/a", back), &None);
+    let malformed = Some(refusal::MALFORMED_REQUEST);
+    assert_eq!(refusal_code(&mut view).as_deref(), malformed);
+    let elsewhere = "http://example.com:1455/auth/callback";
+    view.answer(catch_request(2, "https://example.com/a", elsewhere), &None);
+    assert_eq!(refusal_code(&mut view).as_deref(), malformed);
+    view.activation = None;
+    view.answer(catch_request(3, "https://example.com/a", back), &None);
+    assert_eq!(refusal_code(&mut view).as_deref(), Some("needs_gesture"));
+    assert!(view.intents.is_empty(), "a page opened with no press");
 }
 
 fn clipboard_read(view: &mut View, id: u64) -> Option<String> {
@@ -1610,7 +1639,10 @@ fn the_routed_kinds_are_exactly_the_methods() {
     }
     let all: std::collections::BTreeSet<String> =
         methods::ALL.iter().map(|kind| (*kind).to_owned()).collect();
-    let unserved: Vec<_> = all.difference(&served).collect();
+    let unserved: Vec<_> = all
+        .difference(&served)
+        .filter(|kind| !unhosted(kind))
+        .collect();
     let unknown: Vec<_> = served.difference(&all).collect();
     assert!(
         unserved.is_empty() && unknown.is_empty(),
@@ -2182,73 +2214,6 @@ fn no_namespace_a_persons_key_signs_under_is_prefix_related_to_view_sign() {
             String::from_utf8_lossy(namespace)
         );
     }
-}
-
-fn list_on_the_roster(view: &View, program: &str) {
-    view.connection
-        .on
-        .roster()
-        .list_for_test(crate::backend::views::Program {
-            name: program.into(),
-            code: abi::BlobId::Sha256([0; 32]),
-            bare: false,
-        });
-}
-
-fn model_seal_ask(id: u64, ask: &methods::ModelSealAsk) -> wire::Request {
-    wire::Request {
-        id,
-        kind: "op.model_seal".into(),
-        payload: methods::encode(ask),
-    }
-}
-
-#[test]
-fn a_seal_for_a_program_the_network_does_not_run_is_refused_before_any_consent() {
-    let to = |program: &str| methods::ModelTo {
-        provider: "anthropic".into(),
-        name: "claude-15-1".into(),
-        node: vec![0xc3; 32],
-        program: program.into(),
-    };
-    let mut view = view();
-    list_on_the_roster(&view, "pond/model");
-    let unrun = methods::ModelSealAsk::Finish {
-        login: "login".into(),
-        pasted: "code".into(),
-        to: to("pond/elsewhere"),
-    };
-    view.answer(model_seal_ask(1, &unrun), &None);
-    let malformed = Some(refusal::MALFORMED_REQUEST);
-    assert_eq!(refusal_code(&mut view).as_deref(), malformed);
-    let unnamed = methods::ModelSealAsk::Key {
-        key: "sk-ant".into(),
-        to: to(""),
-    };
-    view.answer(model_seal_ask(2, &unnamed), &None);
-    assert_eq!(refusal_code(&mut view).as_deref(), malformed);
-}
-
-#[test]
-fn a_sign_in_is_sealed_for_a_node_only_after_a_press() {
-    let finish = |id| wire::Request {
-        id,
-        kind: "op.model_seal".into(),
-        payload: methods::encode(&methods::ModelSealAsk::Finish {
-            login: "login".into(),
-            pasted: "code".into(),
-            to: methods::ModelTo {
-                provider: "anthropic".into(),
-                name: "claude-15-1".into(),
-                node: vec![0xc3; 32],
-                program: "pond/model".into(),
-            },
-        }),
-    };
-    let mut view = view();
-    list_on_the_roster(&view, "pond/model");
-    view.answer(finish(1), &None);
-    assert_eq!(refusal_code(&mut view).as_deref(), Some("needs_gesture"));
 }
 
 fn ask_subscription(view: &mut View, id: u64, kind: &str, props: &Option<Vec<u8>>) {

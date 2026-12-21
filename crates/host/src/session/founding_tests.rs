@@ -519,23 +519,41 @@ fn a_done_founding_opens_its_network_and_the_founders_account_leads_to_the_desk(
 }
 
 #[gpui_kit::test]
-fn a_model_account_the_founding_asks_for_is_sealed_to_the_node_it_names(cx: &mut TestAppContext) {
+fn a_page_the_founding_opens_is_caught_back_only_while_the_node_still_asks_for_it(
+    cx: &mut TestAppContext,
+) {
     let at = Attaching::new(cx);
-    let asked = Waiting::Input(Input {
-        title: "Model account".to_owned(),
-        caption: String::new(),
-        kind: InputKind::ModelAccount { node: vec![3; 32] },
-    });
-    at.hear(5, asked, cx);
-    let sealing = at
+    let page = |back: &str| {
+        Waiting::Input(Input {
+            title: "Sign in".to_owned(),
+            caption: String::new(),
+            kind: InputKind::Open {
+                url: "https://example.com/authorize".to_owned(),
+                back: back.to_owned(),
+            },
+        })
+    };
+    let catching = |cx: &mut TestAppContext| {
+        at.founding
+            .update(cx, |founding, cx| founding.open_page(cx));
+        at.founding
+            .read_with(cx, |founding, _| founding.catching.is_some())
+    };
+    at.hear(5, page(""), cx);
+    assert!(
+        !catching(cx),
+        "a page that comes back to no loopback is pasted"
+    );
+    at.hear(6, page("http://127.0.0.1:1455/auth/callback"), cx);
+    assert!(catching(cx));
+    at.hear(7, Waiting::Working, cx);
+    let caught = at
         .founding
-        .read_with(cx, |founding, _| founding.sealing_for());
-    assert_eq!(sealing, Some((vec![3; 32], at.node.clone())));
-    at.hear(6, Waiting::Working, cx);
-    let sealing = at
-        .founding
-        .read_with(cx, |founding, _| founding.sealing_for());
-    assert_eq!(sealing, None);
+        .read_with(cx, |founding, _| founding.catching.is_some());
+    assert!(
+        !caught,
+        "the founding moved on, so the page's return is no longer caught"
+    );
 }
 
 #[gpui_kit::test]
@@ -613,22 +631,14 @@ fn a_founding_this_device_cannot_keep_says_why_and_is_not_watched(cx: &mut TestA
 }
 
 #[gpui_kit::test]
-fn choosing_a_computer_does_not_install_or_attach_before_a_checked_login(cx: &mut TestAppContext) {
+fn choosing_a_computer_does_not_install_or_attach_before_both_names(cx: &mut TestAppContext) {
     let at = Attaching::new(cx);
     at.founding.update(cx, |this, cx| {
         this.stage(Stage::Where, cx);
         this.place(cx);
         assert_eq!(this.state.stage, Stage::Details);
-        let login = super::LoginId {
-            provider: "anthropic".into(),
-            name: "home".into(),
-        };
-        let model = super::TeamModel {
-            login,
-            id: "one".into(),
-        };
-        this.confirm("pond".into(), "Ada".into(), model, cx);
-        assert!(!this.state.error.is_empty());
+        this.confirm("pond".into(), " ".into(), cx);
+        assert_eq!(this.state.error, "Enter your name first.");
         assert!(this.call.is_none());
         assert!(this.state.node.is_none());
         this.elsewhere(
@@ -647,18 +657,7 @@ fn automatic_key_consent_is_only_for_the_network_the_person_confirmed(cx: &mut T
     let at = Attaching::new(cx);
     at.founding.update(cx, |this, _| {
         this.record = Some(record(&at.node));
-        this.preparation = super::Preparation::Confirmed {
-            network: at.network.clone(),
-            name: "Ada".into(),
-            logins: Default::default(),
-            selected: super::TeamModel {
-                login: super::LoginId {
-                    provider: "anthropic".into(),
-                    name: "home".into(),
-                },
-                id: "one".into(),
-            },
-        };
+        this.named = ducktape_founding::named(&at.network, "Ada").ok();
     });
     at.hear(
         1,

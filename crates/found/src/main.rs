@@ -5,19 +5,17 @@ use std::io::{IsTerminal as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use abi::founding::{Details, InputKind, Progress, Reply};
-use ducktape_founding::sign_in::preflight::{self, Checked};
-use ducktape_founding::sign_in::{self, Keyed};
-use ducktape_founding::{self as founding, Consent, Heard, PROVIDERS, Said, Way};
+use abi::founding::{InputKind, Progress};
+use ducktape_founding::{self as founding, Consent, Heard, Said};
 use node_seal::SetupCode;
 use noded_client::Client;
 use noded_client::wire::{Setup, Watching};
 
 use ducktape_found::consent::{self, Kept};
-use ducktape_found::decide::{self, Answer, At, Given, Making, ModelGiven, Purpose, Shown, Step};
-use ducktape_found::pending::{self, Begun};
+use ducktape_found::decide::{self, Answer, At, Given, Shown, Step};
 
 const WAITS_ON_AN_ANSWER: u8 = 3;
+const CLOSE_TAB: &str = "<!doctype html><meta charset=\"utf-8\"><title>ducktape</title><p>Back in ducktape. You can close this tab.</p>";
 
 /// The founding procedure a node runs, answered as the app answers it.
 #[derive(clap::Parser)]
@@ -46,38 +44,23 @@ struct Args {
     answer: Option<String>,
     #[arg(
         long,
+        conflicts_with = "answer",
+        help = "the environment variable holding the text a question asks for, such as an API key"
+    )]
+    answer_env: Option<String>,
+    #[arg(
+        long,
         value_delimiter = ',',
         help = "the ids a question offers, comma-separated"
     )]
     choose: Vec<String>,
-    #[arg(long, help = "the model account's provider: anthropic or openai")]
-    model: Option<String>,
-    #[arg(long, help = "the model account's name [default: the provider's]")]
-    name: Option<String>,
     #[arg(
         long,
-        help = "the environment variable holding the model account's API key"
-    )]
-    key_env: Option<String>,
-    #[arg(
-        long,
-        help = "make the model account by signing in to the provider's plan"
-    )]
-    plan: bool,
-    #[arg(
-        long,
-        help = "the code a plan's sign-in came back with, or the address it ended on"
-    )]
-    paste: Option<String>,
-    #[arg(
-        long,
-        help = "the founder's consent: make its key for the network of this name"
+        help = "the network's name, and the founder's consent to make its key for it"
     )]
     found: Option<String>,
     #[arg(long, help = "the founder's account name")]
     user: Option<String>,
-    #[arg(long, help = "the team's model id from the provider's catalog")]
-    use_model: Option<String>,
     #[arg(
         long,
         requires = "at",
@@ -106,21 +89,15 @@ struct Run {
     terminal: bool,
 }
 
-/// A model account made, or a plan's sign-in begun at this page.
-enum Made {
-    Account(Checked),
-    Begun { url: String, account: String },
-}
-
-/// What finished a terminal sign-in first: the browser coming back, or the person's typed line.
+/// What finished a terminal page first: the browser coming back, or the person's typed line.
 enum Pasted {
-    CameBack(String),
+    CameBack(std::io::Result<String>),
     Typed(Result<Result<String, String>, rt::task::Lost>),
 }
 
 /// What a step came to: the node's next state, an answer or consent to go on with, or the end.
 enum Then {
-    Beginning(Details),
+    Named { network: String, user: String },
     Opening,
     Heard(Heard),
     Answered(At, Answer),
@@ -198,22 +175,7 @@ async fn found(args: Args) -> Result<Ended, String> {
             }
             Step::Reply(reply) => Then::Heard(run.tell(Said::Reply(reply)).await?),
             Step::OpenDesk => Then::Opening,
-            Step::Model {
-                given,
-                node,
-                purpose,
-            } => match run.model(at, given).await? {
-                Made::Account(account) => run.checked(account, &args, node, purpose).await?,
-                Made::Begun { url, account } => run.signing_in(at, &url, &account, purpose).await?,
-            },
-            Step::Paste {
-                code,
-                node,
-                purpose,
-            } => {
-                let account = run.pasted(at, code).await?;
-                run.checked(account, &args, node, purpose).await?
-            }
+            Step::Name(named) => Then::Heard(run.tell(Said::Name(named)).await?),
             Step::Key { network, founded } => {
                 let password = opened(&mut password, run.terminal)?;
                 let kept = consent::made(&run.workspace, &run.node, network, founded, password)?;
@@ -229,7 +191,7 @@ async fn found(args: Args) -> Result<Ended, String> {
             }
             Step::Restart => Then::Restarting,
             Step::Show(waits) => match run.terminal {
-                true => asked(&waits, at)?,
+                true => asked(&waits, at).await?,
                 false => {
                     run.print_waiting(&waits, at);
                     Then::Ended(Ended::WaitsOnAnAnswer)
@@ -245,10 +207,10 @@ async fn found(args: Args) -> Result<Ended, String> {
             Step::Stop(why) => Then::Ended(Ended::Stopped(why)),
         };
         heard = match then {
-            Then::Beginning(details) => {
-                given.found = Some(details.network.clone());
-                given.answer = None;
-                run.tell(Said::Begin(details)).await?
+            Then::Named { network, user } => {
+                given.found = Some(network);
+                given.user = Some(user);
+                Heard::State(setup)
             }
             Then::Opening => {
                 given.open_desk = None;
@@ -277,154 +239,17 @@ impl Run {
         founding::tell(&self.client, &self.code, said).await
     }
 
-    async fn model(&self, at: At, given: &ModelGiven) -> Result<Made, String> {
-        let provider = founding::provider_named(&given.provider)
-            .ok_or_else(|| format!("No provider is named {}.", given.provider))?;
-        match &given.making {
-            Making::Key(key) => {
-                let wire = provider
-                    .wire()
-                    .ok_or_else(|| format!("{} takes no API key.", provider.name))?;
-                let keyed = Keyed {
-                    wire,
-                    base: wire.base().to_owned(),
-                    key: key.clone(),
-                };
-                let checked = preflight::key(keyed, given.name.clone()).await?;
-                checked.ready().map(Made::Account)
-            }
-            Making::Plan => {
-                let plan = provider
-                    .plan()
-                    .ok_or_else(|| format!("{} has no plan to sign in to.", provider.name))?;
-                let (url, pending) = sign_in::start(plan).map_err(founding::said)?;
-                let begun = Begun {
-                    at,
-                    provider: provider.id.to_owned(),
-                    name: given.name.clone(),
-                    pending,
-                };
-                pending::keep(&self.workspace, &begun)?;
-                let account = format!("{} · {}", given.name, provider.name);
-                Ok(Made::Begun { url, account })
-            }
-        }
-    }
-
-    async fn signing_in(
-        &self,
-        at: At,
-        url: &str,
-        account: &str,
-        purpose: Purpose,
-    ) -> Result<Then, String> {
-        println!("Sign in at: {url}");
-        if !self.terminal {
-            let details = match purpose {
-                Purpose::Begin => " --found <network> --user <your-name> --use-model <model-id>",
-                _ => "",
-            };
-            println!(
-                "Then give the code the page shows, or the address the browser ended on:\n  {} --at {at} --paste '<code>'{details}",
-                self.again
-            );
-            return Ok(Then::Ended(Ended::WaitsOnAnAnswer));
-        }
-        println!("Then paste the code the page shows, or the address the browser ended on.");
-        let back = founding::came_back(url, account);
-        let typed = rt::task::blocking(read_line);
-        tokio::pin!(back, typed);
-        let first = tokio::select! {
-            Some(code) = &mut back => Pasted::CameBack(code),
-            entered = &mut typed => Pasted::Typed(entered),
-        };
-        let pasted = match first {
-            Pasted::CameBack(code) => {
-                println!("Signed in. Press Enter to go on.");
-                joined((&mut typed).await)?;
-                code
-            }
-            Pasted::Typed(entered) => joined(entered)?,
-        };
-        Ok(Then::Answered(at, Answer::Paste(pasted)))
-    }
-
-    async fn pasted(&self, at: At, code: &str) -> Result<Checked, String> {
-        let begun = pending::begun(&self.workspace)?.ok_or_else(|| {
-            "No sign-in was begun here: answer with --model <provider> --plan first.".to_owned()
-        })?;
-        if begun.at != at {
-            return Err(format!(
-                "That sign-in was begun for the question at {}, not this one at {at}: begin it again with --plan.",
-                begun.at
-            ));
-        }
-        pending::forget(&self.workspace)?;
-        preflight::login(begun.pending, code, begun.name)
-            .await?
-            .ready()
-    }
-
-    async fn checked(
-        &self,
-        account: Checked,
-        args: &Args,
-        node: &[u8],
-        purpose: Purpose,
-    ) -> Result<Then, String> {
-        let said = match purpose {
-            Purpose::Answer => Said::Reply(Reply::ModelAccount(account.seal(node)?)),
-            Purpose::Replace => Said::AddModel(account.seal(node)?),
-            Purpose::Begin => {
-                for offered in account.models() {
-                    println!("  {}", offered.id);
-                }
-                let field = |value: &Option<String>, flag: &str, label: &str| {
-                    let answer = match value {
-                        Some(value) => value.clone(),
-                        None if self.terminal => prompt(&format!("{label}: "))?,
-                        None => {
-                            return Err(format!(
-                                "Give --{flag} with the login to found the network."
-                            ));
-                        }
-                    };
-                    let answer = answer.trim();
-                    match answer.is_empty() {
-                        true => Err(format!("{label} is empty.")),
-                        false => Ok(answer.to_owned()),
-                    }
-                };
-                let model = field(&args.use_model, "use-model", "Team model id")?;
-                let selected = account.select(&model)?;
-                let name = field(&args.user, "user", "Your name")?;
-                let network = field(&args.found, "found", "Network name")?;
-                if args.found.is_none() {
-                    let yes = prompt(&format!(
-                        "Found {network} as {name} using {model} with the key kept in this wallet? [y/N] "
-                    ))?;
-                    if !yes.eq_ignore_ascii_case("y") {
-                        return Ok(Then::Ended(Ended::Stopped("Not founded.".into())));
-                    }
-                }
-                return Ok(Then::Beginning(selected.details(network, name, node)?));
-            }
-        };
-        Ok(Then::Heard(self.tell(said).await?))
-    }
-
     fn print_waiting(&self, waits: &Shown<'_>, at: At) {
         let again = &self.again;
         match waits {
             Shown::Details => {
-                print_providers();
                 println!(
-                    "Use DUCKTAPE_PASSWORD for the founder's wallet.\n  {again} --at {at} --found <network> --user <your-name> --use-model <model-id> --model <provider> (--plan | --key-env <VARIABLE>)"
+                    "Name the network and yourself, with DUCKTAPE_PASSWORD set to the founder's wallet's password:\n  {again} --found <network> --user <your-name>"
                 );
             }
             Shown::Stopped(why) => {
                 println!(
-                    "The founding stopped: {why}\n  {again} --restart\n  {again} --at {at} --model <provider> [--name <new-name>] (--plan | --key-env <VARIABLE>)\n  {again} --at {at} --open-desk"
+                    "The founding stopped: {why}\n  {again} --restart\n  {again} --at {at} --open-desk"
                 );
             }
             Shown::Input(input) => {
@@ -447,12 +272,23 @@ impl Run {
                         let more = if *many { "[,<id>...]" } else { "" };
                         println!("Answer with:\n  {again} --at {at} --choose <id>{more}");
                     }
-                    InputKind::ModelAccount { .. } => {
-                        print_providers();
+                    InputKind::Open { url, back } => {
+                        println!("  Open: {url}");
+                        if !back.is_empty() {
+                            println!(
+                                "  The page comes back to {back}; run this in a terminal on the browser's computer to catch it."
+                            );
+                        }
                         println!(
-                            "Answer with:\n  {again} --at {at} --model <provider> [--name <name>] --key-env <VARIABLE>\n  or {again} --at {at} --model <provider> [--name <name>] --plan"
+                            "Answer with the address the browser ended on, or the code the page shows:\n  {again} --at {at} --answer '<address or code>'"
                         );
                     }
+                    InputKind::Secret => {
+                        println!(
+                            "Answer with the environment variable holding it:\n  {again} --at {at} --answer-env <VARIABLE>"
+                        );
+                    }
+                    InputKind::ModelAccount { .. } => println!("{}", decide::OLDER_NODE),
                 }
             }
             Shown::Key { network, .. } => {
@@ -472,14 +308,25 @@ impl Run {
     }
 }
 
-fn asked(waits: &Shown<'_>, at: At) -> Result<Then, String> {
+async fn asked(waits: &Shown<'_>, at: At) -> Result<Then, String> {
     match waits {
-        Shown::Details => Ok(Then::Answered(at, Answer::Model(model_typed()?))),
+        Shown::Details => {
+            let network = prompt("Network name: ")?;
+            let user = prompt("Your name: ")?;
+            let yes = prompt(&format!(
+                "Found {network} as {user}, with its founder's key kept in this machine's wallet? [y/N] "
+            ))?;
+            match yes.eq_ignore_ascii_case("y") {
+                true => Ok(Then::Named { network, user }),
+                false => Ok(Then::Ended(Ended::Stopped("Not founded.".to_owned()))),
+            }
+        }
         Shown::Stopped(why) => {
             println!("The founding stopped: {why}");
-            match prompt("Try again, add a model account, or open the desk without the greeting? [retry/add/open/leave] ")?.as_str() {
+            match prompt("Try again, or open the desk without the greeting? [retry/open/leave] ")?
+                .as_str()
+            {
                 "retry" => Ok(Then::Restarting),
-                "add" => Ok(Then::Answered(at, Answer::Model(model_typed()?))),
                 "open" => Ok(Then::Opening),
                 _ => Ok(Then::Ended(Ended::Stopped((*why).to_owned()))),
             }
@@ -515,7 +362,11 @@ fn asked(waits: &Shown<'_>, at: At) -> Result<Then, String> {
                     };
                     Answer::Chosen(chosen)
                 }
-                InputKind::ModelAccount { .. } => Answer::Model(model_typed()?),
+                InputKind::Open { url, back } => Answer::Text(returned(url, back).await?),
+                InputKind::Secret => Answer::Text(
+                    rpassword::prompt_password("answer: ").map_err(|error| error.to_string())?,
+                ),
+                InputKind::ModelAccount { .. } => return Err(decide::OLDER_NODE.to_owned()),
             };
             Ok(Then::Answered(at, answer))
         }
@@ -552,48 +403,34 @@ fn numbered(typed: &str, choices: &[abi::founding::Choice]) -> Result<Vec<String
         .collect()
 }
 
-fn model_typed() -> Result<ModelGiven, String> {
-    print_providers();
-    let typed = prompt("provider: ")?;
-    let provider =
-        founding::provider_named(&typed).ok_or_else(|| format!("No provider is named {typed}."))?;
-    let named = prompt(&format!("name [{}]: ", provider.name.to_lowercase()))?;
-    let name = match named.is_empty() {
-        true => provider.name.to_lowercase(),
-        false => named,
-    };
-    let way = prompt("plan sign-in or API key? [plan/key] ")?;
-    let making = match way.as_str() {
-        "plan" => Making::Plan,
-        "key" => {
-            Making::Key(rpassword::prompt_password("API key: ").map_err(|error| error.to_string())?)
-        }
-        other => return Err(format!("{other} is neither plan nor key.")),
-    };
-    Ok(ModelGiven {
-        provider: provider.id.to_owned(),
-        name,
-        making,
-    })
-}
-
-fn print_providers() {
-    for provider in &PROVIDERS {
-        let ways: Vec<&str> = provider
-            .ways
-            .iter()
-            .map(|way| match way {
-                Way::Plan(_) => "plan sign-in",
-                Way::Key(_) => "API key",
-            })
-            .collect();
+async fn returned(url: &str, back: &str) -> Result<String, String> {
+    let loopback = rt::net::Loopback::parse(back);
+    let bound = loopback.as_ref().map(rt::net::Loopback::bind);
+    if let Some(Err(error)) = &bound {
         println!(
-            "  {}  {} by {} ({})",
-            provider.id,
-            provider.name,
-            provider.company,
-            ways.join(", ")
+            "This computer did not let ducktape-found listen at {back} ({error}): paste instead."
         );
+    }
+    println!("Open this page: {url}");
+    println!("Then paste the address the browser ended on, or the code the page shows.");
+    let typed = rt::task::blocking(read_line);
+    let (Some(loopback), Some(Ok(listener))) = (loopback, bound) else {
+        return joined(typed.await);
+    };
+    let back = loopback.returned(listener, CLOSE_TAB);
+    tokio::pin!(back, typed);
+    let first = tokio::select! {
+        came = &mut back => Pasted::CameBack(came),
+        entered = &mut typed => Pasted::Typed(entered),
+    };
+    match first {
+        Pasted::CameBack(came) => {
+            let address = came.map_err(|error| error.to_string())?;
+            println!("The page came back. Press Enter to go on.");
+            joined((&mut typed).await)?;
+            Ok(address)
+        }
+        Pasted::Typed(entered) => joined(entered),
     }
 }
 
@@ -640,6 +477,7 @@ fn given(args: &Args) -> Result<Given, String> {
     Ok(Given {
         answer,
         found: args.found.clone(),
+        user: args.user.clone(),
         restart: args.restart,
         open_desk: at.filter(|_| args.open_desk),
     })
@@ -649,35 +487,15 @@ fn answer_of(args: &Args) -> Result<Option<Answer>, String> {
     if let Some(text) = &args.answer {
         return Ok(Some(Answer::Text(text.clone())));
     }
+    if let Some(variable) = &args.answer_env {
+        let text =
+            std::env::var(variable).map_err(|_| format!("The environment holds no {variable}."))?;
+        return Ok(Some(Answer::Text(text)));
+    }
     if !args.choose.is_empty() {
         return Ok(Some(Answer::Chosen(args.choose.clone())));
     }
-    if let Some(code) = &args.paste {
-        return Ok(Some(Answer::Paste(code.clone())));
-    }
-    let Some(provider) = &args.model else {
-        return Ok(None);
-    };
-    let named = founding::provider_named(provider)
-        .ok_or_else(|| format!("No provider is named {provider}: anthropic or openai."))?;
-    let making = match (&args.key_env, args.plan) {
-        (Some(variable), _) => Making::Key(
-            std::env::var(variable).map_err(|_| format!("The environment holds no {variable}."))?,
-        ),
-        (None, true) => Making::Plan,
-        (None, false) => {
-            return Err("A model account is made with --key-env <VARIABLE> or --plan.".to_owned());
-        }
-    };
-    let name = args
-        .name
-        .clone()
-        .unwrap_or_else(|| named.name.to_lowercase());
-    Ok(Some(Answer::Model(ModelGiven {
-        provider: named.id.to_owned(),
-        name,
-        making,
-    })))
+    Ok(None)
 }
 
 fn again(args: &Args) -> String {

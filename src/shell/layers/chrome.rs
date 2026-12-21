@@ -22,8 +22,8 @@
 //! 2026-09-28).
 
 use super::super::entities::{
-    Account, Bar, ChromeDrawn, Derived, DotSlot, Entities, Founding, Notifications, Observed,
-    Overlay, Overlays, Popover, Prefs, Session, SidebarSlot, Slice, WindowEntities, Windows,
+    Account, Bar, ChromeDrawn, Derived, DotSlot, Entities, Notifications, Observed, Overlay,
+    Overlays, Popover, Prefs, Session, SidebarSlot, Slice, WindowEntities, Windows,
 };
 use super::super::ink::{Ink, mono, sans};
 use super::super::{
@@ -117,7 +117,6 @@ pub(in crate::shell) struct Chrome {
     drawn: Observed<Derived<ChromeDrawn>>,
     session: Entity<Session>,
     account: Entity<Account>,
-    founding: Entity<Founding>,
     notifications: Entity<Notifications>,
     overlays: Entity<Overlays>,
     prefs: Entity<Slice<Prefs>>,
@@ -152,7 +151,6 @@ impl Chrome {
             app.notifications.clone(),
             app.prefs.clone(),
         );
-        let founding = app.net.founding.clone();
         let (stop, menu) = (cx.focus_handle().tab_stop(true), cx.focus_handle());
         let subscriptions = [
             cx.on_blur(&stop, window, |this, _, cx| {
@@ -178,7 +176,6 @@ impl Chrome {
             sidebar: own.sidebar.clone(),
             session,
             account,
-            founding,
             notifications,
             overlays: own.overlays.clone(),
             prefs,

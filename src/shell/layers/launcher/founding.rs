@@ -1,19 +1,15 @@
 //! The founding screens, drawn from the founding's stage: where the node runs, its install, the
-//! founding the node shows with what it waits on, the network opening, and from the desk the models
-//! screen alone.
+//! founding the node shows with what it waits on, and the network opening.
 
-use super::super::super::entities::{Adding, Founding, FoundingState, NodeAt, Provider, Way};
+use super::super::super::entities::{Founding, NodeAt};
 use super::super::super::ink::{self, *};
 use super::super::super::theme;
 use super::super::fields::{NativeInput, TextField};
-use super::{Back, Footer, LauncherLayer, LauncherScreen, models, part_list, walk};
-use crate::a11y::Control as _;
+use super::{Back, Footer, LauncherLayer, LauncherScreen, part_list, walk};
 use ducktape_host::locale::Tongue;
 use ducktape_host::session::{
-    Attached, Course, Founded, Input, InputKind, PROVIDERS, Stage, Step, Waiting, courses,
-    provider_named, providers_matching,
+    Attached, Course, Founded, Input, InputKind, Stage, Step, Waiting, courses,
 };
-use gpui_kit::component::{Disableable as _, checkbox::Checkbox, select::Select};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -110,398 +106,6 @@ impl LauncherLayer {
         (!error.is_empty()).then(|| alert("founding-error", error.clone(), ink))
     }
 
-    fn account_rows(
-        &self,
-        state: &FoundingState,
-        provider: &str,
-        ink: &Ink,
-        t: Tongue,
-    ) -> Vec<AnyElement> {
-        let danger = ink.danger;
-        let theirs = state.accounts.iter();
-        let theirs = theirs.filter(|account| account.provider == provider);
-        let rows = theirs.map(|account| {
-            let (provider, name) = (account.provider.clone(), account.name.clone());
-            let remove = self.on_founding(move |founding, cx| {
-                founding.remove(provider.clone(), name.clone(), cx)
-            });
-            div()
-                .id(SharedString::from(format!("model/{}", account.name)))
-                .flex()
-                .items_baseline()
-                .gap(px(16.))
-                .py(px(12.))
-                .border_b_1()
-                .border_color(ink.line)
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .gap(px(2.))
-                        .child(sans(500, 15.).truncate().child(account.name.clone()))
-                        .child(
-                            sans(400, 13.)
-                                .truncate()
-                                .text_color(ink.muted)
-                                .child(format!(
-                                    "{} · {} · {} · {}",
-                                    account.provider, account.kind, account.base, account.state
-                                )),
-                        ),
-                )
-                .child(div().text_color(danger).child(ink::link_running(
-                    "model-remove",
-                    t.says("Remove", "제거"),
-                    remove,
-                    true,
-                    ink,
-                )))
-                .into_any_element()
-        });
-        rows.collect()
-    }
-
-    fn way_form(
-        &self,
-        way: Way,
-        state: &FoundingState,
-        window: &mut Window,
-        cx: &App,
-        ink: &Ink,
-    ) -> Vec<AnyElement> {
-        let t = ducktape_host::locale::Tongue::of(cx);
-        let fields = &self.fields;
-        let busy = Press::busy(state.busy);
-        let mut add = Vec::new();
-        if let Way::Plan(_) = way {
-            if state.login.is_none() {
-                return add;
-            }
-            let pasted = Typed {
-                key: "model-pasted",
-                label: t.says("If the browser doesn't come back", "브라우저가 돌아오지 않으면"),
-                mono: true,
-                caption: Some(
-                    t.says("Paste the code the sign-in page shows, or the whole address the browser ended on. It goes to the node sealed.", "로그인 페이지에 보이는 코드나, 브라우저가 마지막에 머문 주소 전체를 붙여 넣으세요. 노드에 봉인되어 전달됩니다."),
-                ),
-            };
-            add.push(self.typed_field(&fields.model_pasted, pasted, window, cx, ink));
-            let finish = self.with_typed([&fields.model_pasted], |founding, [pasted], cx| {
-                founding.finish_login(pasted, cx)
-            });
-            add.push(ink::button(
-                "model-finish",
-                t.says("Finish", "마치기"),
-                Kind::Primary,
-                finish,
-                busy,
-                ink,
-            ));
-            return add;
-        }
-        let named = Typed {
-            key: "model-name",
-            label: t.says("Name", "이름"),
-            mono: false,
-            caption: None,
-        };
-        add.push(self.typed_field(&fields.model_name, named, window, cx, ink));
-        let key = Typed {
-            key: "model-key",
-            label: t.says("API key", "API 키"),
-            mono: true,
-            caption: Some(t.says(
-                "It goes to the node sealed; this device keeps only the name.",
-                "노드에 봉인되어 전달되고, 이 기기에는 이름만 남습니다.",
-            )),
-        };
-        add.push(self.typed_field(&fields.model_key, key, window, cx, ink));
-        let added = self.with_typed(
-            [&fields.model_name, &fields.model_key],
-            |founding, [name, key], cx| founding.add_key(name, key, cx),
-        );
-        let add_account = ink::button(
-            "model-add",
-            t.says("Add account", "계정 추가"),
-            Kind::Primary,
-            added,
-            busy,
-            ink,
-        );
-        add.push(
-            div()
-                .flex()
-                .justify_end()
-                .child(add_account)
-                .into_any_element(),
-        );
-        add
-    }
-
-    fn adding_sheet(
-        &self,
-        adding: Adding,
-        state: &FoundingState,
-        window: &mut Window,
-        cx: &App,
-        ink: &Ink,
-    ) -> AnyElement {
-        let t = ducktape_host::locale::Tongue::of(cx);
-        let press = self.sheet_press(cx);
-        let cancel = ink::link_pressed(
-            "models-sheet-cancel",
-            t.says("Cancel", "취소"),
-            self.on_founding(Founding::cancel_adding),
-            true,
-            press,
-            ink,
-        );
-        let (title, body) = match adding {
-            Adding::Providers => (
-                sans(500, 18.)
-                    .child(words(
-                        "models-sheet-title",
-                        t.says("Add an account", "계정 추가"),
-                    ))
-                    .into_any_element(),
-                self.provider_rows(window, cx, ink),
-            ),
-            Adding::Ways { provider, way } => (
-                ink::link_pressed(
-                    "models-sheet-back",
-                    format!("‹ {}", provider.name),
-                    self.on_founding(Founding::back_to_providers),
-                    false,
-                    press,
-                    ink,
-                ),
-                self.ways(provider, way, state, window, cx, ink),
-            ),
-        };
-        let card = div()
-            .id("models-sheet")
-            .control(Role::Dialog, t.says("Add an account", "계정 추가"))
-            .occlude()
-            .w_full()
-            .max_w(px(560.))
-            .max_h_full()
-            .flex()
-            .flex_col()
-            .gap(px(16.))
-            .p(px(24.))
-            .border_1()
-            .border_color(ink.line)
-            .bg(ink.bg)
-            .text_color(ink.ink)
-            .child(
-                div()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(16.))
-                    .child(title)
-                    .child(cancel),
-            )
-            .children(body)
-            .children(self.founding_error(cx, ink));
-        div()
-            .id("models-sheet-backdrop")
-            .absolute()
-            .top_0()
-            .left_0()
-            .right_0()
-            .bottom_0()
-            .occlude()
-            .bg(ink.bg.opacity(0.6))
-            .flex()
-            .items_center()
-            .justify_center()
-            .p(px(24.))
-            .child(crate::a11y::modal(card))
-            .into_any_element()
-    }
-
-    fn sheet_press(&self, cx: &App) -> Press {
-        Press::busy(self.founding.read(cx).changing())
-    }
-
-    fn provider_rows(&self, window: &mut Window, cx: &App, ink: &Ink) -> Vec<AnyElement> {
-        let t = ducktape_host::locale::Tongue::of(cx);
-        let press = self.sheet_press(cx);
-        let search = &self.fields.model_search;
-        let typed = search.state.read(cx).value().to_string();
-        let input = search.input(
-            "model-search",
-            TextField {
-                label: t.says("Search providers", "제공자 검색").into(),
-                private: false,
-                error: None,
-                size: 15.,
-            },
-            cx,
-        );
-        let focused = search.focused(window, cx);
-        let boxed = field_box(input, focused, ink.field, 44., ink).into_any_element();
-        let row = |provider: &'static Provider| {
-            let pick = self.on_founding(move |founding, cx| founding.pick_provider(provider, cx));
-            let ways = provider.ways.iter().map(|way| way_named(*way, t));
-            let caption = std::iter::once(provider.company).chain(ways);
-            let shown = SheetRow {
-                id: SharedString::from(format!("provider/{}", provider.id)),
-                lead: Some(provider.name),
-                title: provider.name.into(),
-                caption: caption.collect::<Vec<_>>().join(" · "),
-                picked: false,
-                press,
-            };
-            sheet_row(shown, pick, ink)
-        };
-        let rows: Vec<AnyElement> = providers_matching(&typed).into_iter().map(row).collect();
-        let listed = match rows.is_empty() {
-            true => vec![
-                note(
-                    "models-sheet-none",
-                    t.says(
-                        format!("No provider is called \"{}\".", typed.trim()),
-                        format!("\"{}\"(이)라는 제공자가 없습니다.", typed.trim()),
-                    ),
-                    ink.muted,
-                )
-                .into_any_element(),
-            ],
-            false => rows,
-        };
-        let list = div()
-            .id("models-sheet-list")
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .flex()
-            .flex_col()
-            .children(listed);
-        vec![boxed, list.into_any_element()]
-    }
-
-    fn ways(
-        &self,
-        provider: &'static Provider,
-        picked: Option<Way>,
-        state: &FoundingState,
-        window: &mut Window,
-        cx: &App,
-        ink: &Ink,
-    ) -> Vec<AnyElement> {
-        let press = self.sheet_press(cx);
-        let t = Tongue::of(cx);
-        let company = note("models-sheet-company", provider.company, ink.muted);
-        let mut shown = vec![company.into_any_element()];
-        let choosing = provider.ways.len() > 1;
-        if choosing {
-            let asked = t.says(
-                format!("How will this network reach {}?", provider.name),
-                format!("이 네트워크가 {}에 어떻게 닿을까요?", provider.name),
-            );
-            let asked = sans(500, 15.).child(words("models-sheet-ask", asked));
-            shown.push(asked.into_any_element());
-            let rows = provider.ways.iter().map(|&way| {
-                let (title, caption) = way_words(provider, way, t);
-                let pick = self.on_founding(move |founding, cx| founding.pick_way(way, cx));
-                let shown = SheetRow {
-                    id: SharedString::from(format!("way/{}", way_short(way))),
-                    lead: None,
-                    title: title.into(),
-                    caption,
-                    picked: picked == Some(way),
-                    press,
-                };
-                sheet_row(shown, pick, ink)
-            });
-            shown.push(div().flex().flex_col().children(rows).into_any_element());
-        }
-        if let Some(way) = picked {
-            shown.extend(self.way_form(way, state, window, cx, ink));
-        }
-        shown
-    }
-
-    fn providers(&self, state: &FoundingState, cx: &Context<Self>, ink: &Ink) -> Vec<AnyElement> {
-        let t = ducktape_host::locale::Tongue::of(cx);
-        let mut providers: Vec<&str> = Vec::new();
-        let named = state
-            .accounts
-            .iter()
-            .map(|account| account.provider.as_str());
-        let listed = state.models.iter().map(|model| model.provider.as_str());
-        for provider in named.chain(listed) {
-            if !providers.contains(&provider) {
-                providers.push(provider);
-            }
-        }
-        if providers.is_empty() {
-            let none = match state.asking {
-                true => t.says(
-                    "Asking the providers you signed in to for their models.",
-                    "로그인한 제공자들에게 모델을 묻는 중입니다.",
-                ),
-                false => t.says(
-                    "No account yet. Each subscription you sign in to brings its models.",
-                    "아직 계정이 없습니다. 로그인하는 구독마다 그 모델을 가져옵니다.",
-                ),
-            };
-            return vec![lead("models-none", none, ink).into_any_element()];
-        }
-        let this = cx.weak_entity();
-        let group = |provider: &str| {
-            let label = provider_named(provider);
-            let label = label.map_or(provider.to_owned(), |known| known.name.to_owned());
-            let (first, rest) = models::on_node(&state.models, provider);
-            let others = self.others.contains(provider);
-            let count = rest.len();
-            let shown = first.into_iter().chain(rest.into_iter().filter(|_| others));
-            let models = shown.map(|model| {
-                let id = SharedString::from(format!("model/{provider}/{}", model.id));
-                mono(400, 13.).id(id).child(model.label)
-            });
-            let this = this.clone();
-            let expanding = provider.to_owned();
-            let flip = move |cx: &mut App| {
-                let _ = this.update(cx, |this, cx| {
-                    if !this.others.remove(&expanding) {
-                        this.others.insert(expanding.clone());
-                    }
-                    cx.notify();
-                });
-            };
-            let toggle = (count != 0).then(|| {
-                let text = match others {
-                    true => t.says("Newest only", "최신만").to_owned(),
-                    false => t.says(format!("Others ({count})"), format!("다른 모델 ({count})")),
-                };
-                ink::link_running("models-others", text, flip, true, ink)
-            });
-            div()
-                .id(SharedString::from(format!("models-provider/{provider}")))
-                .flex()
-                .flex_col()
-                .gap(px(8.))
-                .child(tag("models-provider", label, ink))
-                .children(self.account_rows(state, provider, ink, t))
-                .child(
-                    div()
-                        .flex()
-                        .flex_wrap()
-                        .items_center()
-                        .gap(px(8.))
-                        .children(models)
-                        .children(toggle),
-                )
-                .into_any_element()
-        };
-        providers.into_iter().map(group).collect()
-    }
-
     pub(super) fn founding_screen(&self, window: &mut Window, cx: &Context<Self>) -> AnyElement {
         let stage = self.founding.read(cx).get().stage.clone();
         match stage {
@@ -547,11 +151,6 @@ impl LauncherLayer {
                     t.says("Try again", "다시 시도"),
                     Kind::Primary,
                 ),
-                Course::AddModel => (
-                    "founding-add-model",
-                    t.says("Add a model account…", "모델 계정 추가…"),
-                    Kind::Secondary,
-                ),
                 Course::OpenDesk => (
                     "founding-open-desk",
                     t.says("Open the desk", "데스크 열기"),
@@ -579,7 +178,7 @@ impl LauncherLayer {
             let button = ink::button(id, label, kind, act, pressed, ink);
             match course {
                 Course::Remove | Course::Forget => footer.links.push(button),
-                Course::AddModel | Course::OpenDesk => footer.actions.insert(0, button),
+                Course::OpenDesk => footer.actions.insert(0, button),
                 _ => footer.actions.push(button),
             }
         }
@@ -698,23 +297,17 @@ impl LauncherLayer {
     }
 
     pub(super) fn confirm_details(&self) -> impl Fn(&mut App) + 'static {
-        let model = self.fields.team_model.clone();
         let network = self.fields.network_name.state.clone();
         let user = self.fields.founder_name.state.clone();
         let founding = self.founding.entity().clone();
         move |cx| {
-            let Some(model) = model.read(cx).selected_value().cloned() else {
-                return;
-            };
             let network = network.read(cx).value().to_string();
             let user = user.read(cx).value().to_string();
             let empty = network.trim().is_empty() || user.trim().is_empty();
             if empty {
                 return;
             }
-            founding.update(cx, |founding, cx| {
-                founding.confirm(network, user, model, cx)
-            });
+            founding.update(cx, |founding, cx| founding.confirm(network, user, cx));
         }
     }
 
@@ -748,102 +341,11 @@ impl LauncherLayer {
             .gap_4()
             .child(div().flex_1().min_w_0().child(network))
             .child(div().flex_1().min_w_0().child(user));
-        let ready = state.logins.iter().any(|row| !row.models.is_empty());
-        let accounts = state.logins.iter().enumerate().map(|(index, row)| {
-            let login = &row.login;
-            let removed = login.clone();
-            let remove = self.on_founding(move |founding, cx| founding.remove_login(&removed, cx));
-            let provider = provider_named(&login.provider)
-                .map_or(login.provider.as_str(), |provider| provider.name);
-            let color = if row.models.is_empty() {
-                ink.danger
-            } else {
-                ink.muted
-            };
-            div()
-                .flex()
-                .flex_wrap()
-                .items_center()
-                .gap_2()
-                .justify_between()
-                .child(sans(500, 14.).child(format!("{} · {provider}", login.name)))
-                .child(note(
-                    ("founding-account-status", index),
-                    row.status.clone(),
-                    color,
-                ))
-                .child(ink::button(
-                    ("founding-remove-login", index),
-                    t.says("Remove", "제거"),
-                    Kind::Small,
-                    remove,
-                    state.busy,
-                    &ink,
-                ))
-        });
-        let add = ink::button(
-            "founding-add-account",
-            t.says("Add a model account…", "모델 계정 추가…"),
-            Kind::Secondary,
-            self.on_founding(Founding::add_account),
-            Press::busy(state.busy),
-            &ink,
-        );
-        let account = div()
-            .flex()
-            .flex_col()
-            .gap_2()
-            .child(sans(500, 14.).child(t.says("Model accounts", "모델 계정")))
-            .children(accounts)
-            .child(div().flex().child(add));
-        let picker = Select::new(&fields.team_model)
-            .id("founding-team-model")
-            .accessibility_label(t.says("Team model", "팀 모델"))
-            .placeholder(if ready {
-                t.says("Choose a model", "모델 선택")
-            } else {
-                t.says("No account can answer", "응답할 수 있는 계정이 없습니다")
-            })
-            .disabled(!ready || state.busy);
-        let toggle = self.team_others.map(|expanded| {
-            Checkbox::new("founding-show-other-models")
-                .label(t.says("Show other models", "다른 모델 보기"))
-                .checked(expanded)
-                .disabled(state.busy)
-                .on_change(cx.listener(|this, checked, window, cx| {
-                    this.refresh_models(*checked, window, cx);
-                }))
-        });
-        let model = field(
-            "founding-model-label",
-            t.says("Team model", "팀 모델"),
-            div()
-                .flex()
-                .flex_col()
-                .gap_2()
-                .children(toggle)
-                .child(picker)
-                .into_any_element(),
-            None,
-            &ink,
-        );
-        let selected = fields
-            .team_model
-            .read(cx)
-            .selected_value()
-            .filter(|selected| state.logins.iter().any(|row| row.offers(selected)));
         let network_missing = fields.network_name.state.read(cx).value().trim().is_empty();
         let name_missing = fields.founder_name.state.read(cx).value().trim().is_empty();
         let missing = match () {
             _ if network_missing => Some(t.says("Name your network.", "네트워크 이름을 정하세요.")),
             _ if name_missing => Some(t.says("Enter your name.", "이름을 입력하세요.")),
-            _ if !ready => Some(t.says(
-                "Add an account that can answer now.",
-                "지금 응답할 수 있는 계정을 추가하세요.",
-            )),
-            _ if selected.is_none() => {
-                Some(t.says("Choose a model for your team.", "팀이 쓸 모델을 고르세요."))
-            }
             _ => None,
         };
         let press = if state.busy {
@@ -860,23 +362,10 @@ impl LauncherLayer {
             &ink,
         );
         let mut footer = self.footer(vec![found], cx, &ink);
-        footer.nudge = match missing {
-            Some(reason) => Some(reason.into()),
-            None => Some(
-                t.says(
-                    "All usable accounts will be added. Remove any you don’t want billed.",
-                    "쓸 수 있는 계정이 모두 추가됩니다. 요금이 나가지 않게 할 계정은 제거하세요.",
-                )
-                .into(),
-            ),
-        };
-        let mut body = vec![
-            names.into_any_element(),
-            account.into_any_element(),
-            model.into_any_element(),
-        ];
+        footer.nudge = missing.map(Into::into);
+        let mut body = vec![names.into_any_element()];
         body.extend(self.founding_error(cx, &ink));
-        let screen = self.frame(
+        self.frame(
             LauncherScreen {
                 id: "founding-details",
                 caption: t.says("A node of your own.", "나만의 노드.").into(),
@@ -889,8 +378,7 @@ impl LauncherLayer {
             },
             window,
             cx,
-        );
-        self.with_account_sheet(screen, state, window, cx, &ink)
+        )
     }
 
     fn installing(&self, steps: &[Step], window: &mut Window, cx: &App) -> AnyElement {
@@ -1030,13 +518,7 @@ impl LauncherLayer {
             }
             Waiting::Details { .. } => (
                 t.says("Handing over your answers", "답을 넘기는 중").into(),
-                Some(
-                    t.says(
-                        "Your model account is sealed for this node.",
-                        "모델 계정이 이 노드용으로 봉인됐습니다.",
-                    )
-                    .into(),
-                ),
+                None,
                 Vec::new(),
                 Vec::new(),
             ),
@@ -1083,7 +565,7 @@ impl LauncherLayer {
         body.extend((attached.refused.clone()).map(|why| alert("founding-refused", why, &ink)));
         body.extend(self.founding_error(cx, &ink));
         let label = t.says("Network", "네트워크").to_owned();
-        let screen = self.frame(
+        self.frame(
             LauncherScreen {
                 id: "founding",
                 caption: t.says("A node of your own.", "나만의 노드.").into(),
@@ -1096,29 +578,7 @@ impl LauncherLayer {
             },
             window,
             cx,
-        );
-        self.with_account_sheet(screen, state, window, cx, &ink)
-    }
-
-    fn with_account_sheet(
-        &self,
-        screen: AnyElement,
-        state: &FoundingState,
-        window: &mut Window,
-        cx: &App,
-        ink: &Ink,
-    ) -> AnyElement {
-        let Some(adding) = state.adding else {
-            return screen;
-        };
-        let sheet = self.adding_sheet(adding, state, window, cx, ink);
-        div()
-            .id("founding-adding")
-            .relative()
-            .size_full()
-            .child(screen)
-            .child(sheet)
-            .into_any_element()
+        )
     }
 
     fn question(
@@ -1188,26 +648,70 @@ impl LauncherLayer {
                 );
                 (vec![options.into_any_element()], Some(next))
             }
+            InputKind::Open { back, .. } => {
+                let open = ink::button(
+                    "founding-open-page",
+                    t.says("Open the page", "페이지 열기"),
+                    Kind::Secondary,
+                    self.on_founding(Founding::open_page),
+                    Press::busy(busy),
+                    ink,
+                );
+                let label = match back.is_empty() {
+                    true => t.says("Code from the page", "페이지의 코드"),
+                    false => t.says(
+                        "Or paste the address the page ended on",
+                        "또는 페이지가 끝난 주소 붙여넣기",
+                    ),
+                };
+                let typed = Typed {
+                    key: "founding-pasted",
+                    label,
+                    mono: true,
+                    caption: None,
+                };
+                let pasted = self.typed_field(&self.fields.pasted, typed, window, cx, ink);
+                let next = self.with_typed([&self.fields.pasted], |founding, [text], cx| {
+                    founding.answer_text(text, cx)
+                });
+                let next = ink::button(
+                    "founding-next",
+                    t.says("Next", "다음"),
+                    Kind::Primary,
+                    next,
+                    Press::busy(busy),
+                    ink,
+                );
+                let open = div().flex().child(open).into_any_element();
+                (vec![open, pasted], Some(next))
+            }
+            InputKind::Secret => {
+                let typed = Typed {
+                    key: "founding-secret",
+                    label: t.says("Answer", "답"),
+                    mono: true,
+                    caption: None,
+                };
+                let secret = self.typed_field(&self.fields.secret, typed, window, cx, ink);
+                let next = self.with_typed([&self.fields.secret], |founding, [text], cx| {
+                    founding.answer_text(text, cx)
+                });
+                let next = ink::button(
+                    "founding-next",
+                    t.says("Next", "다음"),
+                    Kind::Primary,
+                    next,
+                    Press::busy(busy),
+                    ink,
+                );
+                (vec![secret], Some(next))
+            }
             InputKind::ModelAccount { .. } => {
-                let add = div()
-                    .flex()
-                    .flex_wrap()
-                    .items_center()
-                    .gap(px(16.))
-                    .child(ink::button(
-                        "founding-add-account",
-                        t.says("+ Add a model account", "+ 모델 계정 추가"),
-                        Kind::Primary,
-                        self.on_founding(Founding::add_account),
-                        Press::busy(busy),
-                        ink,
-                    ))
-                    .child(note(
-                        "founding-offered",
-                        offered_caption(&PROVIDERS, t),
-                        ink.muted,
-                    ));
-                (vec![add.into_any_element()], None)
+                let older = t.says(
+                    "This node asks for a model account the way older apps answered. Update the node, then start again.",
+                    "이 노드는 예전 앱 방식으로 모델 계정을 묻습니다. 노드를 업데이트한 뒤 다시 시작하세요.",
+                );
+                (vec![alert("founding-older-node", older.into(), ink)], None)
             }
         }
     }
@@ -1248,88 +752,6 @@ impl LauncherLayer {
             window,
             cx,
         )
-    }
-
-    pub(super) fn models(&self, window: &mut Window, cx: &Context<Self>) -> AnyElement {
-        let t = ducktape_host::locale::Tongue::of(cx);
-        let ink = self.ink(cx);
-        let founding = self.founding.read(cx);
-        let state = founding.get();
-        let add = div()
-            .flex()
-            .flex_wrap()
-            .items_center()
-            .gap(px(16.))
-            .child(ink::button(
-                "models-add",
-                t.says("+ Add an account", "+ 계정 추가"),
-                Kind::Secondary,
-                self.on_founding(Founding::add_account),
-                Press::busy(state.busy),
-                &ink,
-            ))
-            .child(note(
-                "models-offered",
-                offered_caption(&PROVIDERS, t),
-                ink.muted,
-            ));
-        let done = ink::button(
-            "models-done",
-            t.says("Done", "완료"),
-            Kind::Secondary,
-            self.on_founding(Founding::leave_models),
-            false,
-            &ink,
-        );
-        let sheet_closed = state.adding.is_none();
-        let error = sheet_closed
-            .then(|| self.founding_error(cx, &ink))
-            .flatten();
-        let body = self
-            .providers(state, cx, &ink)
-            .into_iter()
-            .chain(std::iter::once(add.into_any_element()))
-            .chain(error)
-            .collect();
-        let screen = self.frame(
-            LauncherScreen {
-                id: "models",
-                caption: t
-                    .says(
-                        "The models this network reaches, and the sign-ins it reaches them with.",
-                        "이 네트워크가 쓰는 모델과, 그 모델에 닿는 로그인입니다.",
-                    )
-                    .into(),
-                now: None,
-                footer: Footer {
-                    actions: vec![done],
-                    ..Footer::default()
-                },
-                label: t.says("Models", "모델").into(),
-                headline: t.says("Models", "모델").into(),
-                lead: Some(
-                    t.says(
-                        "Each subscription this network signs in with, and the models it brings.",
-                        "이 네트워크가 로그인하는 구독마다, 그 구독이 가져오는 모델입니다.",
-                    )
-                    .into(),
-                ),
-                body,
-            },
-            window,
-            cx,
-        );
-        let Some(adding) = state.adding else {
-            return screen;
-        };
-        let sheet = self.adding_sheet(adding, state, window, cx, &ink);
-        div()
-            .id("models-adding")
-            .relative()
-            .size_full()
-            .child(screen)
-            .child(sheet)
-            .into_any_element()
     }
 }
 
@@ -1382,234 +804,60 @@ fn option(
         .into_any_element()
 }
 
-fn way_short(way: Way) -> &'static str {
-    match way {
-        Way::Plan(_) => "Plan sign-in",
-        Way::Key(_) => "API key",
-    }
-}
-
-fn way_named(way: Way, t: Tongue) -> &'static str {
-    match way {
-        Way::Plan(_) => t.says("Plan sign-in", "요금제 로그인"),
-        Way::Key(_) => t.says("API key", "API 키"),
-    }
-}
-
-fn way_words(provider: &Provider, way: Way, t: Tongue) -> (String, String) {
-    match way {
-        Way::Plan(view_wire::methods::ModelPlan::GoogleAiUltra) => (
-            t.says("Sign in with Google AI Ultra", "Google AI Ultra로 로그인").to_owned(),
-            t.says(
-                "Opens Google's sign-in in your browser. Requests on this plan follow Google's Unpaid Services terms (ai.google.dev/gemini-api/terms): Google may log and review prompts and responses.",
-                "브라우저에서 Google 로그인을 엽니다. 이 요금제의 요청은 Google의 Unpaid Services 약관(ai.google.dev/gemini-api/terms)을 따르며, Google이 프롬프트와 응답을 기록하고 검토할 수 있습니다.",
-            )
-            .to_owned(),
-        ),
-        Way::Plan(_) => (
-            t.says(
-                format!("Sign in with a {} plan", provider.name),
-                format!("{} 요금제로 로그인", provider.name),
-            ),
-            t.says(
-                format!("Opens {}'s sign-in in your browser.", provider.name),
-                format!("브라우저에서 {} 로그인을 엽니다.", provider.name),
-            ),
-        ),
-        Way::Key(_) => (
-            t.says("API key", "API 키").to_owned(),
-            t.says(
-                format!("A key you make in your {} account.", provider.company),
-                format!("{} 계정에서 만든 키입니다.", provider.company),
-            ),
-        ),
-    }
-}
-
-fn offered_caption(providers: &[Provider], t: Tongue) -> String {
-    let mut ways: Vec<&str> = Vec::new();
-    for way in providers.iter().flat_map(|provider| provider.ways) {
-        let named = match way {
-            Way::Plan(_) => t.says("a plan sign-in", "요금제 로그인"),
-            Way::Key(_) => t.says("an API key", "API 키"),
-        };
-        if !ways.contains(&named) {
-            ways.push(named);
-        }
-    }
-    let counted = match (providers.len(), t) {
-        (1, Tongue::English) => "1 provider".to_owned(),
-        (count, Tongue::English) => format!("{count} providers"),
-        (count, Tongue::Korean) => format!("제공자 {count}곳"),
-    };
-    let or = t.says(" or ", " 또는 ");
-    let either = match ways.split_last() {
-        Some((last, [])) => (*last).to_owned(),
-        Some((last, rest)) => format!("{}{or}{last}", rest.join(", ")),
-        None => String::new(),
-    };
-    format!("{counted}: {either}")
-}
-
-/// One row of the add-account sheet: a provider or one of its ways.
-struct SheetRow {
-    id: SharedString,
-    lead: Option<&'static str>,
-    title: SharedString,
-    caption: String,
-    picked: bool,
-    press: Press,
-}
-
-fn sheet_row(shown: SheetRow, pick: impl Fn(&mut App) + 'static, ink: &Ink) -> AnyElement {
-    let SheetRow {
-        id,
-        lead,
-        title,
-        caption,
-        picked,
-        press,
-    } = shown;
-    let disabled = press != Press::Ready;
-    let initial = lead.and_then(|name| name.chars().next()).map(|letter| {
-        div()
-            .size(px(32.))
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .justify_center()
-            .bg(ink.surface)
-            .child(sans(500, 14.).child(letter.to_string()))
-    });
-    let hover = ink.surface;
-    let row = div()
-        .id(id)
-        .control(Role::Button, title.clone())
-        .flex()
-        .items_center()
-        .gap(px(14.))
-        .px(px(14.))
-        .py(px(10.))
-        .when(picked, |row| row.bg(ink.surface))
-        .when(press == Press::Off, |row| row.opacity(0.3))
-        .when(!disabled, move |row| {
-            row.cursor_pointer()
-                .hover(move |style| style.bg(hover))
-                .on_click(move |_, _, cx| pick(cx))
-        })
-        .children(initial)
-        .child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .flex()
-                .flex_col()
-                .gap(px(2.))
-                .child(sans(500, 15.).truncate().child(title))
-                .child(
-                    sans(400, 13.)
-                        .truncate()
-                        .text_color(ink.muted)
-                        .child(caption),
-                ),
-        )
-        .child(match press {
-            Press::Busy => spinner("busy", ink.muted),
-            _ => sans(400, 15.)
-                .text_color(ink.muted)
-                .child("›")
-                .into_any_element(),
-        });
-    crate::a11y::Patch {
-        busy: matches!(press, Press::Busy),
-        disabled,
-        ..Default::default()
-    }
-    .on(crate::a11y::keyboard(row, ink.ring(false)))
-    .into_any_element()
-}
-
 #[cfg(test)]
 mod tests {
-    #[test]
-    fn the_add_buttons_caption_counts_the_providers_and_names_each_way_once() {
-        use super::{PROVIDERS, Provider, Way, offered_caption};
-        let plans = Provider {
-            id: "plans",
-            name: "Plans",
-            company: "Plans",
-            ways: &[Way::Plan(view_wire::methods::ModelPlan::Claude)],
-        };
-        let one = offered_caption(
-            std::slice::from_ref(&plans),
-            ducktape_host::locale::Tongue::English,
-        );
-        assert_eq!(one, "1 provider: a plan sign-in");
-        let both = offered_caption(&PROVIDERS[..1], ducktape_host::locale::Tongue::English);
-        assert_eq!(both, "1 provider: a plan sign-in or an API key");
-        let every = format!(
-            "{} providers: a plan sign-in or an API key",
-            PROVIDERS.len()
-        );
-        assert_eq!(
-            offered_caption(&PROVIDERS, ducktape_host::locale::Tongue::English),
-            every
-        );
-    }
-
     #[gpui_kit::test]
-    fn a_model_can_be_added_before_a_node_is_installed(cx: &mut gpui_kit::TestAppContext) {
+    fn a_page_to_open_offers_its_button_and_a_paste_field_and_a_secret_is_typed_masked(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
         use crate::shell::entities::Screen;
         use crate::shell::layers::tests::{Seed, drawn, named, open_console, press};
+        use ducktape_host::session::{FoundingState, Heard};
         let seed = Seed {
             screen: Screen::Founding,
             ..Seed::boot()
         };
         let (app, _, _, mut native) = open_console(seed, cx);
-        press("Continue", &mut native);
-        let details = drawn(&mut native);
-        assert!(named(&details, "Found"));
-        press("Add a model account…", &mut native);
-        assert!(named(&drawn(&mut native), "Claude"));
-        app.net.founding.read_with(&native, |founding, _| {
-            let state = founding.get();
-            assert_eq!(state.stage, super::Stage::Details);
-            assert!(state.node.is_none());
-        });
-    }
-
-    #[gpui_kit::test]
-    fn one_button_opens_the_providers_and_a_provider_shows_its_ways_then_the_keys_form(
-        cx: &mut gpui_kit::TestAppContext,
-    ) {
-        use crate::shell::entities::Screen;
-        use crate::shell::layers::tests::{Seed, drawn, named, open_console, press};
-        let seed = Seed {
-            screen: Screen::Models,
-            ..Seed::boot()
+        let asking = |kind: super::InputKind, seen| {
+            let heard = Heard {
+                founding: 1,
+                seen,
+                progress: Vec::new(),
+                waiting: super::Waiting::Input(super::Input {
+                    title: "A model account".into(),
+                    caption: String::new(),
+                    kind,
+                }),
+            };
+            FoundingState {
+                stage: super::Stage::Attached(super::Attached {
+                    endpoint: "http://127.0.0.1:8545".into(),
+                    network: Some("pond".into()),
+                    heard: Some(heard),
+                    chosen: Vec::new(),
+                    stopped: None,
+                    refused: None,
+                }),
+                ..FoundingState::default()
+            }
         };
-        let (app, _, _, mut native) = open_console(seed, cx);
-        let models = drawn(&mut native);
-        assert!(named(&models, "+ Add an account"), "{models:?}");
-        press("+ Add an account", &mut native);
-        let providers = drawn(&mut native);
-        for provider in &super::PROVIDERS {
-            assert!(named(&providers, provider.name), "{providers:?}");
-        }
-        press("Claude", &mut native);
-        let ways = drawn(&mut native);
-        assert!(named(&ways, "Sign in with a Claude plan"), "{ways:?}");
-        assert!(named(&ways, "API key"), "{ways:?}");
-        assert!(!named(&ways, "Add account"), "a form opened before its way");
-        press("API key", &mut native);
-        let form = drawn(&mut native);
-        assert!(named(&form, "Add account"), "{form:?}");
-        press("‹ Claude", &mut native);
-        let back = drawn(&mut native);
-        assert!(named(&back, "ChatGPT"), "{back:?}");
-        press("Cancel", &mut native);
-        let closed =
-            (app.net.founding).read_with(&native, |founding, _| founding.get().adding.is_none());
-        assert!(closed, "Cancel left the sheet open");
+        let page = super::InputKind::Open {
+            url: "https://example.com/authorize".into(),
+            back: String::new(),
+        };
+        let founding = app.net.founding.clone();
+        founding.update(&mut native, |founding, cx| {
+            founding.seed(asking(page, 1), cx)
+        });
+        let shown = drawn(&mut native);
+        assert!(named(&shown, "Open the page"), "{shown:?}");
+        assert!(named(&shown, "Code from the page"), "{shown:?}");
+        let secret = asking(super::InputKind::Secret, 2);
+        founding.update(&mut native, |founding, cx| founding.seed(secret, cx));
+        let shown = drawn(&mut native);
+        assert!(named(&shown, "Answer"), "{shown:?}");
+        press("Next", &mut native);
+        let refused = founding.read_with(&native, |founding, _| founding.get().error.clone());
+        assert_eq!(refused, "Write an answer first.");
     }
 }

@@ -37,10 +37,10 @@ pub(crate) use dot::{DotDrawn, DotSlot, DotSources};
 #[cfg(test)]
 pub(crate) use ducktape_host::session::AccountStep;
 pub(crate) use ducktape_host::session::{
-    Account, AccountEvent, Adding, Chain, Common, Derived, Founding, FoundingState, Known, Net,
-    NodeAt, Notifications, Observed, Phase, Prefs, Progress, Provider, Rail, Reads, Screen, Seats,
-    Session, SessionEvent, SessionState, Shared, Slice, Teardown, TeardownRow, TeardownState,
-    TeardownStep, Toast, Way, permission, spawn_on_runtime,
+    Account, AccountEvent, Chain, Common, Derived, Founding, Known, Net, NodeAt, Notifications,
+    Observed, Phase, Prefs, Progress, Rail, Reads, Screen, Seats, Session, SessionEvent,
+    SessionState, Shared, Slice, Teardown, TeardownRow, TeardownState, TeardownStep, Toast,
+    permission, spawn_on_runtime,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use ducktape_host::session::{AccountState, KnownState, Secret};

@@ -21,7 +21,6 @@ rt = { package = "ducktape-rt", path = "../rt" }
 serde.workspace = true
 serde_json.workspace = true
 tokio = { version = "1", features = ["macros"] }
-view-wire.workspace = true
 
 [dev-dependencies]
 tempfile.workspace = true

@@ -22,8 +22,7 @@ pub(super) fn asks_details(state: &FoundingState) -> bool {
     };
     let asked = matches!(state.stage.waiting(), Some(Waiting::Details { .. }));
     let available = attached.stopped.is_none() && attached.refused.is_none();
-    let choosing = !state.busy || state.adding.is_some();
-    asked && available && choosing
+    asked && available && !state.busy
 }
 
 pub(super) fn shown(state: &FoundingState) -> Option<Walk<'_>> {

@@ -16,8 +16,6 @@ pub enum Screen {
     Recover,
     /// A new network founded from this app: each of its screens drawn from the founding's stage.
     Founding,
-    /// The model accounts on the node in hand.
-    Models,
     Account {
         step: AccountStep,
     },

@@ -3,10 +3,12 @@
 
 use std::fmt;
 
-use abi::founding::{Input, InputKind, Reply};
-use ducktape_founding::{Consent, Next, Press, next};
+use abi::founding::{Input, InputKind, Named, Reply};
+use ducktape_founding::{Consent, Next, Press, named, next};
 use noded_client::wire::Waiting;
 use serde::{Deserialize, Serialize};
+
+pub const OLDER_NODE: &str = "This node asks for a model account the way older versions did. Update the node, then start again.";
 
 /// The state an answer was made for: the founding the node counts in and how many states it has had.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -31,23 +33,6 @@ impl fmt::Display for At {
     }
 }
 
-/// How a model account is made: with an API key, or by signing in to a plan in the browser.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Making {
-    /// The API key the account calls with.
-    Key(String),
-    /// A plan's browser sign-in, finished by a later answer with its code.
-    Plan,
-}
-
-/// A model account to make for the node the founding names.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct ModelGiven {
-    pub provider: String,
-    pub name: String,
-    pub making: Making,
-}
-
 /// An answer to what the founding asks.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Answer {
@@ -55,26 +40,17 @@ pub enum Answer {
     Text(String),
     /// The ids chosen.
     Chosen(Vec<String>),
-    /// A model account to make.
-    Model(ModelGiven),
-    /// The code a begun sign-in came back with.
-    Paste(String),
 }
 
-/// What this run was given: an answer to one state, the founder's consent to a network, a restart.
+/// What this run was given: an answer to one state, the network and founder's names (the network's
+/// also the founder's consent to it), a restart, or the desk opened at a stop.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Given {
     pub answer: Option<(At, Answer)>,
     pub found: Option<String>,
+    pub user: Option<String>,
     pub restart: bool,
     pub open_desk: Option<At>,
-}
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Purpose {
-    Begin,
-    Replace,
-    Answer,
 }
 
 /// What the person is shown when the founding waits on them.
@@ -101,18 +77,8 @@ pub enum Step<'a> {
     Watch,
     /// Tell the node this answer.
     Reply(Reply),
-    /// Make this model account, sealed to the node key the question names.
-    Model {
-        given: &'a ModelGiven,
-        purpose: Purpose,
-        node: &'a [u8],
-    },
-    /// Finish the begun sign-in with this code, sealed to the node key the question names.
-    Paste {
-        code: &'a str,
-        node: &'a [u8],
-        purpose: Purpose,
-    },
+    /// Begin the founding with these names.
+    Name(Named),
     /// Make the founder's key for this network and founding time.
     Key {
         network: &'a str,
@@ -146,15 +112,21 @@ pub fn step<'a>(waiting: &'a Waiting, at: At, held: &'a [Consent], given: &'a Gi
         _ => Press::None,
     };
     match next.press(press) {
-        Next::Begin { node } => {
-            login(at, given, node, Purpose::Begin).unwrap_or(Step::Show(Shown::Details))
-        }
-        Next::Stopped { node, why } => {
-            login(at, given, node, Purpose::Replace).unwrap_or(Step::Show(Shown::Stopped(why)))
-        }
+        Next::Begin => match (given.found.as_deref(), given.user.as_deref()) {
+            (Some(network), Some(user)) => match named(network, user) {
+                Ok(named) => Step::Name(named),
+                Err(why) => Step::Stop(why.to_owned()),
+            },
+            _ => Step::Show(Shown::Details),
+        },
+        Next::Stopped(why) => Step::Show(Shown::Stopped(why)),
         Next::OpenDesk => Step::OpenDesk,
         Next::Restart => Step::Restart,
         Next::Wait => Step::Watch,
+        Next::Ask(Input {
+            kind: InputKind::ModelAccount { .. },
+            ..
+        }) => Step::Stop(OLDER_NODE.to_owned()),
         Next::Ask(input) => answered(input, at, given).unwrap_or(Step::Show(Shown::Input(input))),
         Next::Confirm { network, founded } => Step::Show(Shown::Key { network, founded }),
         Next::Key { network, founded } => Step::Key { network, founded },
@@ -182,35 +154,19 @@ fn consented<'a>(waiting: &'a Waiting, held: &'a [Consent]) -> (Next<'a>, Option
     (refused, None)
 }
 
-fn login<'a>(at: At, given: &'a Given, node: &'a [u8], purpose: Purpose) -> Option<Step<'a>> {
-    match &given.answer {
-        Some((for_at, Answer::Model(given))) if *for_at == at => Some(Step::Model {
-            given,
-            node,
-            purpose,
-        }),
-        Some((for_at, Answer::Paste(code))) if *for_at == at => Some(Step::Paste {
-            code,
-            node,
-            purpose,
-        }),
-        _ => None,
-    }
-}
-
 fn answered<'a>(input: &'a Input, at: At, given: &'a Given) -> Option<Step<'a>> {
     let (answered_at, answer) = given.answer.as_ref()?;
     if *answered_at != at {
         return None;
     }
     match (&input.kind, answer) {
-        (InputKind::Text { .. }, Answer::Text(text)) => {
-            Some(Step::Reply(Reply::Text(text.clone())))
-        }
+        (
+            InputKind::Text { .. } | InputKind::Open { .. } | InputKind::Secret,
+            Answer::Text(text),
+        ) => Some(Step::Reply(Reply::Text(text.clone()))),
         (InputKind::Choose { .. }, Answer::Chosen(ids)) => {
             Some(Step::Reply(Reply::Chosen(ids.clone())))
         }
-        (InputKind::ModelAccount { node }, _) => login(at, given, node, Purpose::Answer),
         _ => None,
     }
 }
@@ -235,11 +191,11 @@ mod tests {
         })
     }
 
-    fn model_account() -> Waiting {
+    fn asked(kind: InputKind) -> Waiting {
         Waiting::Input(Input {
-            title: "Model account".to_owned(),
+            title: "A model account".to_owned(),
             caption: String::new(),
-            kind: InputKind::ModelAccount { node: vec![4; 32] },
+            kind,
         })
     }
 
@@ -310,33 +266,63 @@ mod tests {
     }
 
     #[test]
-    fn a_model_account_is_made_or_finished_for_the_node_the_question_names() {
-        let asked = model_account();
-        let model = ModelGiven {
-            provider: "anthropic".to_owned(),
-            name: "claude".to_owned(),
-            making: Making::Plan,
+    fn a_page_and_a_secret_are_answered_as_text_for_their_own_state_only() {
+        let back = "http://127.0.0.1:1455/auth/callback?code=7&state=s";
+        let page = asked(InputKind::Open {
+            url: "https://example.com/authorize".to_owned(),
+            back: "http://127.0.0.1:1455/auth/callback".to_owned(),
+        });
+        let returned = answering(AT, Answer::Text(back.to_owned()));
+        let replied = Step::Reply(Reply::Text(back.to_owned()));
+        assert_eq!(step(&page, AT, &[], &returned), replied);
+        let secret = asked(InputKind::Secret);
+        let keyed = answering(AT, Answer::Text("sk-ant".to_owned()));
+        let replied = Step::Reply(Reply::Text("sk-ant".to_owned()));
+        assert_eq!(step(&secret, AT, &[], &keyed), replied);
+        let later = At { seen: 4, ..AT };
+        let shown = step(&secret, later, &[], &keyed);
+        assert!(matches!(shown, Step::Show(Shown::Input(_))));
+        let chosen = answering(AT, Answer::Chosen(vec!["claude".to_owned()]));
+        assert!(matches!(
+            step(&page, AT, &[], &chosen),
+            Step::Show(Shown::Input(_))
+        ));
+    }
+
+    #[test]
+    fn a_node_asking_for_a_model_account_the_old_way_stops_the_run() {
+        let old = asked(InputKind::ModelAccount { node: vec![4; 32] });
+        let given = Given::default();
+        let stopped = step(&old, AT, &[], &given);
+        assert_eq!(stopped, Step::Stop(OLDER_NODE.to_owned()));
+    }
+
+    #[test]
+    fn a_founding_begins_once_both_names_are_given() {
+        let start = Waiting::Details {
+            level: abi::founding::LEVEL,
+            node: vec![1; 32],
         };
-        let given = answering(AT, Answer::Model(model.clone()));
-        let made = step(&asked, AT, &[], &given);
+        let naming = |network: Option<&str>, user: Option<&str>| Given {
+            found: network.map(str::to_owned),
+            user: user.map(str::to_owned),
+            ..Given::default()
+        };
+        let both = naming(Some(" pond "), Some("Ada"));
+        let named = step(&start, AT, &[], &both);
+        let Step::Name(named) = named else {
+            panic!("not named: {named:?}")
+        };
         assert_eq!(
-            made,
-            Step::Model {
-                given: &model,
-                purpose: Purpose::Answer,
-                node: &[4; 32]
-            }
+            (named.network.as_str(), named.name.as_str()),
+            ("pond", "Ada")
         );
-        let pasted = answering(AT, Answer::Paste("c0de".to_owned()));
-        let finished = step(&asked, AT, &[], &pasted);
-        assert_eq!(
-            finished,
-            Step::Paste {
-                code: "c0de",
-                purpose: Purpose::Answer,
-                node: &[4; 32]
-            }
-        );
+        let shown = Step::Show(Shown::Details);
+        assert_eq!(step(&start, AT, &[], &naming(Some("pond"), None)), shown);
+        assert_eq!(step(&start, AT, &[], &naming(None, Some("Ada"))), shown);
+        let unnamed = naming(Some("pond"), Some(" "));
+        let blank = step(&start, AT, &[], &unnamed);
+        assert_eq!(blank, Step::Stop("Enter your name first.".to_owned()));
     }
 
     #[test]
@@ -399,7 +385,7 @@ mod tests {
     }
 
     #[test]
-    fn a_login_is_for_one_state_and_only_a_recoverable_stop_can_open_the_desk() {
+    fn only_a_recoverable_stop_at_the_state_named_can_open_the_desk() {
         let start = Waiting::Details {
             level: abi::founding::LEVEL,
             node: vec![1; 32],
@@ -408,26 +394,7 @@ mod tests {
             why: "full".into(),
             node: vec![1; 32],
         };
-        let paste = answering(AT, Answer::Paste("code".into()));
-        assert!(matches!(
-            step(&start, AT, &[], &paste),
-            Step::Paste {
-                purpose: Purpose::Begin,
-                ..
-            }
-        ));
         let later = At { seen: 5, ..AT };
-        assert_eq!(
-            step(&stopped, later, &[], &paste),
-            Step::Show(Shown::Stopped("full"))
-        );
-        assert!(matches!(
-            step(&stopped, AT, &[], &paste),
-            Step::Paste {
-                purpose: Purpose::Replace,
-                ..
-            }
-        ));
         let open = Given {
             open_desk: Some(later),
             ..Given::default()

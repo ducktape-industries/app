@@ -9,7 +9,6 @@ pub enum Course {
     TryAgain,
     RetryStep,
     StartOver,
-    AddModel,
     OpenDesk,
     Forget,
     Remove,
@@ -100,9 +99,7 @@ impl Stage {
                 match self.waiting() {
                     _ if lost => actions.push(TryAgain),
                     Some(Waiting::Failed(_)) => actions.push(StartOver),
-                    Some(Waiting::Stopped { .. }) => {
-                        actions.extend([RetryStep, AddModel, OpenDesk])
-                    }
+                    Some(Waiting::Stopped { .. }) => actions.extend([RetryStep, OpenDesk]),
                     _ => {}
                 }
             }
@@ -128,7 +125,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_remote_stop_offers_a_new_account_and_desk_but_never_uninstall() {
+    fn a_remote_stop_offers_a_retry_and_the_desk_but_never_uninstall() {
         let stage = Stage::Attached(Attached {
             endpoint: "https://other".into(),
             network: Some("pond".into()),
@@ -148,7 +145,7 @@ mod tests {
         use Course::*;
         assert_eq!(
             stage.courses(false, false),
-            [RetryStep, AddModel, OpenDesk, Back, Forget]
+            [RetryStep, OpenDesk, Back, Forget]
         );
         assert_eq!(stage.courses(true, true), [TryAgain, Back, Remove]);
     }

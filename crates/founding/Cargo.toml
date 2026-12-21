@@ -3,33 +3,15 @@ name = "ducktape-founding"
 edition.workspace = true
 version.workspace = true
 publish = false
-description = "The app's side of founding a ducktape network: the setup channel, what the app answers, and model accounts"
+description = "The app's side of founding a ducktape network: the setup channel and what the app answers"
 
 [dependencies]
 abi.workspace = true
-base64.workspace = true
-chrono = { version = "0.4", default-features = false, features = ["std"] }
-delivery.workspace = true
-futures.workspace = true
-halo-contract.workspace = true
 identity.workspace = true
-model.workspace = true
-model-wire.workspace = true
 node-seal.workspace = true
 noded-client = { path = "../noded-client" }
-rand.workspace = true
 rt = { package = "ducktape-rt", path = "../rt" }
-serde.workspace = true
 serde_json.workspace = true
-sha2.workspace = true
-url = "2"
-view-wire.workspace = true
-
-[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-tokio = { version = "1", features = ["io-util", "net"] }
-design = { workspace = true }
 
 [dev-dependencies]
-commonware-codec.workspace = true
-commonware-cryptography.workspace = true
 noded-client = { path = "../noded-client", features = ["commonware"] }

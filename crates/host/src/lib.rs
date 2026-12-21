@@ -48,6 +48,7 @@ pub mod a11y;
 #[cfg(feature = "door")]
 pub mod ax;
 pub mod backend;
+pub mod browser;
 pub mod code;
 pub mod contract;
 pub mod files;

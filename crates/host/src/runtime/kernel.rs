@@ -27,12 +27,18 @@ pub(super) type Answer = Result<Vec<u8>, wire::Error>;
 // unknown (`return false`) where they are.
 const NOT_HOSTED_YET: [&str; 1] = [methods::NotifyNeeds::KIND];
 
+fn unhosted(kind: &str) -> bool {
+    NOT_HOSTED_YET.contains(&kind) || methods::RETIRED.contains(&kind)
+}
+
 fn seated_account(props: &Option<Vec<u8>>) -> Option<u64> {
     props
         .as_deref()
         .and_then(|props| wire::methods::decode::<wire::methods::Session>(props).ok())
         .and_then(|session| session.account)
 }
+
+const CATCHES: bool = cfg!(feature = "catch");
 
 fn hosted(floats: bool, fanned: bool, slotted: bool) -> Vec<String> {
     let floating = ["host.float", "host.unfloat", "host.placement"];
@@ -67,8 +73,9 @@ fn hosted(floats: bool, fanned: bool, slotted: bool) -> Vec<String> {
             cfg!(all(feature = "call", not(feature = "browser"))) || !rooms.contains(kind)
         })
         .filter(|kind| super::store::SHARED_ACROSS_INSTANCES || !device_shared.contains(kind))
-        .filter(|kind| !NOT_HOSTED_YET.contains(*kind))
+        .filter(|kind| !unhosted(kind))
         .filter(|kind| slotted || !kind.starts_with("slot."))
+        .filter(|kind| CATCHES || **kind != methods::LinkCatch::KIND)
         .map(|kind| (*kind).to_owned())
         .collect()
 }
@@ -514,7 +521,6 @@ pub(super) fn answer(
             node::catalog_put,
             "host_call.op.catalog_put",
         ),
-        (Capability::Op, "model_seal") => node::spawn_model_seal(view, id, payload),
         (Capability::Blob, "get") => spawn_asked(view, id, payload, blob_get, "host_call.blob.get"),
         (Capability::Link, "read") => {
             spawn_asked(view, id, payload, link_read, "host_call.link.read")
@@ -547,6 +553,8 @@ pub(super) fn answer(
             Intent::OpenPaneInFront,
         ),
         (Capability::Link, "press") => press_link(view, id, payload),
+        #[cfg(feature = "catch")]
+        (Capability::Link, "catch") => catch_link(view, id, payload),
         (Capability::Link, "open_from") => open_link_from(view, id, payload),
         (Capability::Link, "shows") => link_shows(view, id, payload),
         (Capability::Link, "window") => open_link(
@@ -910,6 +918,47 @@ fn open_link_from(view: &mut View, id: u64, payload: &[u8]) {
     };
     view.intents.push(intent);
     view.reply(id, Ok(Vec::new()));
+}
+
+#[cfg(feature = "catch")]
+fn catch_link(view: &mut View, id: u64, payload: &[u8]) {
+    let kind = methods::LinkCatch::KIND;
+    let ask = match methods::LinkCatch::decode_request(payload) {
+        Ok(ask) => ask,
+        Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
+    };
+    if !ask.url.starts_with("https://") {
+        let refused = format!("`{kind}` opens an https:// page");
+        return view.refuse(id, refusal::MALFORMED_REQUEST, refused);
+    }
+    if !view.take_activation() {
+        let refused = format!("`{kind}` needs a press or key");
+        return view.refuse(id, refusal::NEEDS_GESTURE, refused);
+    }
+    let (catching, caught) = match crate::browser::catch(&ask.back) {
+        Ok(caught) => caught,
+        Err(crate::browser::Refused::NotLoopback) => {
+            let refused =
+                format!("`{kind}` catches http://127.0.0.1:<port> or http://localhost:<port>");
+            return view.refuse(id, refusal::MALFORMED_REQUEST, refused);
+        }
+        Err(crate::browser::Refused::Held(error)) => {
+            return view.refuse(id, refusal::HOST_FAULT, error);
+        }
+        Err(crate::browser::Refused::Unavailable) => {
+            let refused = format!("`{kind}` is not served by this host");
+            return view.refuse(id, refusal::UNKNOWN_REQUEST, refused);
+        }
+    };
+    let port = catching.port();
+    view.catches.retain(|held| held.port() != port);
+    view.catches.push(catching);
+    view.intents.push(Intent::OpenLink(ask.url));
+    node::spawn_reply(view, id, async move {
+        let returned = caught.await;
+        let returned = returned.map_err(|error| wire::Error::new(refusal::HOST_FAULT, error))?;
+        Ok(methods::LinkCatch::encode_reply(&returned))
+    });
 }
 
 fn press_link(view: &mut View, id: u64, payload: &[u8]) {
