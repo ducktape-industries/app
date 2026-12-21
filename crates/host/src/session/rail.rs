@@ -104,10 +104,10 @@ impl Rail {
         opening(parsed, lists, opener, chain, named)
     }
 
-    fn named(&self) -> Named {
+    fn named(&self) -> Named<'_> {
         Named {
             conversations: self.roster.current(conversations::PROGRAM),
-            files: self.roster.current(files::PROGRAM),
+            serves_files: Box::new(|program| self.roster.serves_files(program)),
         }
     }
 
@@ -220,9 +220,9 @@ struct Read {
     manifests: bool,
 }
 
-struct Named {
+struct Named<'r> {
     conversations: String,
-    files: String,
+    serves_files: Box<dyn Fn(&str) -> bool + 'r>,
 }
 
 fn waits_for_views(parsed: &Link, chain: &str, read: Read, named: &Named) -> bool {
@@ -233,7 +233,7 @@ fn waits_for_views(parsed: &Link, chain: &str, read: Read, named: &Named) -> boo
         _ if !read.rows => true,
         Link::Chain(link) if link.chain.to_string() == chain => {
             let a_manifest_picks_its_view =
-                link.program == named.conversations || link.program == named.files;
+                link.program == named.conversations || (named.serves_files)(&link.program);
             a_manifest_picks_its_view && !read.manifests
         }
         Link::Chain(_) | Link::View { .. } | Link::Web(_) | Link::Unknown => false,
@@ -288,7 +288,7 @@ fn opening(
         notice,
     };
     if let Link::Chain(file) = &parsed
-        && file.program == named.files
+        && (named.serves_files)(&file.program)
         && file.chain.to_string() == chain
         && crate::runtime::valid_route(&file.tail.join("/"))
     {
@@ -327,10 +327,10 @@ mod tests {
     use super::*;
     use gpui_kit::{AppContext as _, TestAppContext};
 
-    fn named() -> Named {
+    fn named() -> Named<'static> {
         Named {
             conversations: conversations::PROGRAM.to_owned(),
-            files: files::PROGRAM.to_owned(),
+            serves_files: Box::new(|program| program == files::PROGRAM),
         }
     }
 
@@ -539,7 +539,7 @@ mod tests {
         assert!(!waits(&to(here, "chat"), here, rows_only));
         let renamed = Named {
             conversations: conversations::PROGRAM.to_owned(),
-            files: "renamed-files".to_owned(),
+            serves_files: Box::new(|program| program == "renamed-files"),
         };
         let renamed_files = to(here, "renamed-files");
         assert!(waits_for_views(&renamed_files, here, rows_only, &renamed));
@@ -656,7 +656,11 @@ mod tests {
         const CANVAS: &str = "renamed-files-canvas";
         const RENAMED: &str = "ducktape-industries/files";
         let here = "renamed-files-test#0a1b2c3d";
-        let roster = Roster::listing(&[CANVAS, RENAMED]);
+        let roster = Roster::listing(&[CANVAS]);
+        roster.declares_for_test(
+            RENAMED,
+            &crate::runtime::artifact::files_declared_for_test(),
+        );
         roster.renamed(vec![("files".to_owned(), RENAMED.to_owned())]);
         let network = crate::runtime::Network::new();
         network.bind_for_test(here);

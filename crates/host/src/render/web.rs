@@ -732,24 +732,4 @@ mod tests {
         );
         assert_eq!(key(&path, &wire::Node::Space), None);
     }
-
-    #[test]
-    fn an_artifact_is_a_file_or_a_blob_of_a_network() {
-        use crate::runtime::artifact::serves;
-        assert!(serves(PLAN));
-        assert!(serves(&format!("{PLAN}?v=2")));
-        assert!(serves(&format!(
-            "duck://duckpond-725bcad1/blobs/{}",
-            "ab".repeat(32)
-        )));
-        for address in [
-            "duck://duckpond-725bcad1/chat/general",
-            "duck://duckpond-725bcad1/@ducktape-industries/files",
-            "duck://duckpond-725bcad1/blobs/ab",
-            "duck://chat",
-            "https://example.com/plan.html",
-        ] {
-            assert!(!serves(address), "{address}");
-        }
-    }
 }

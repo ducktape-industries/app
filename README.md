@@ -134,7 +134,12 @@ page in place; iOS opens the existing full-screen sheet. Ordinary web nodes
 remain inline. An artifact is a page from `duck://`: a file, a blob, or a file inside a
 zip a file holds, read where it lies (`duck://<chain>/files/<path>/site.zip/index.html`,
 and a link ending in a folder, `site.zip/`, reads that folder's `index.html`), so a
-site exported as a zip runs as posted. Where an artifact's own page answers
+site exported as a zip runs as posted. No program name is built in: a file is read
+through the program the link names, which serves files when its code's
+`ducktape.schema` section declares, at the same tags and in the same shapes, the
+queries the host asks (`Stat`, `List`) and the replies it reads (`Stat`, `Listing`),
+judged once per code as the roster is read (`runtime::artifact::reads_files`); a blob
+is read through the program the network binds to its blobs role. Where an artifact's own page answers
 anything but 200 (its file removed, a zip with no such member), the room keeps
 its launcher card in place, and the page comes back when its file does.
 

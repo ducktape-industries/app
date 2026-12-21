@@ -535,6 +535,7 @@ async fn component(
             .await?
             .map(|(blob, _)| blob)),
         Component::Notifier => notifier_of(client, code).await,
+        Component::Schema => Ok(None),
     }
 }
 

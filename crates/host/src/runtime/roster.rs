@@ -567,6 +567,7 @@ struct Bound {
     asked_of: Option<u64>,
     roles: Option<abi::Roles>,
     renames: Vec<(String, String)>,
+    serves_files: std::collections::HashMap<abi::BlobId, bool>,
     due: Due,
     read: bool,
 }
@@ -754,6 +755,39 @@ impl Roster {
             Some((code, bare)) => ProgramListing::Code(code, bare),
             None => ProgramListing::Absent,
         }
+    }
+
+    pub fn serves_files(&self, program: &str) -> bool {
+        let Some((code, bare)) = self.code(program) else {
+            return false;
+        };
+        !bare && self.bound().serves_files.get(&code) == Some(&true)
+    }
+
+    fn unjudged(&self, programs: &[crate::backend::views::Program]) -> Vec<(abi::BlobId, bool)> {
+        let bound = self.bound();
+        let mut codes: Vec<(abi::BlobId, bool)> = Vec::new();
+        for program in programs.iter().filter(|program| !program.bare) {
+            let judged = bound.serves_files.contains_key(&program.code);
+            let asked = codes.iter().any(|(code, _)| *code == program.code);
+            if !judged && !asked {
+                codes.push((program.code, false));
+            }
+        }
+        codes
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn declares_for_test(&self, program: &str, section: &[u8]) {
+        use sha2::Digest as _;
+        let code = abi::BlobId::Sha256(sha2::Sha256::digest(section).into());
+        self.list_for_test(crate::backend::views::Program {
+            name: program.into(),
+            code,
+            bare: false,
+        });
+        let serves = crate::runtime::artifact::reads_files(section);
+        self.bound().serves_files.insert(code, serves);
     }
 
     /// Whether it lists `program`: a link to anything else names nothing.
@@ -1071,6 +1105,30 @@ fn spawn_roster_read(
     spawned.is_ok()
 }
 
+async fn judge_files(
+    roster: &Roster,
+    components: &crate::backend::views::Components,
+    programs: &[crate::backend::views::Program],
+) {
+    let codes = roster.unjudged(programs);
+    let mut judged = Vec::new();
+    components
+        .read(
+            &codes,
+            crate::backend::views::Component::Schema,
+            |_| {},
+            |(code, _), read| match read {
+                Ok(Some((section, _))) => {
+                    judged.push((code, crate::runtime::artifact::reads_files(&section)))
+                }
+                Ok(None) => judged.push((code, false)),
+                Err(_) => {}
+            },
+        )
+        .await;
+    roster.bound().serves_files.extend(judged);
+}
+
 pub(super) async fn read_roster(
     asked_of: Connection,
     roster: &Roster,
@@ -1103,6 +1161,9 @@ pub(super) async fn read_roster(
             roster.bound().due = Due::Unknown;
             return None;
         }
+    }
+    if let Some(components) = &asked_of.components {
+        judge_files(roster, components, &programs).await;
     }
     let scheduled =
         crate::backend::views::next_scheduled(client, &asked_of.network, &*asked_of.signer()).await;

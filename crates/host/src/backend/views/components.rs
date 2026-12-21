@@ -61,6 +61,7 @@ impl Components {
 pub enum Component {
     View,
     Notifier,
+    Schema,
 }
 
 impl Component {
@@ -68,13 +69,14 @@ impl Component {
         match self {
             Self::View => VIEW_SECTION,
             Self::Notifier => NOTIFY_SECTION,
+            Self::Schema => program::schema::SECTION,
         }
     }
 
     fn of(self, blob: Blob, bare: bool) -> Option<Blob> {
         match (self, bare) {
             (Self::View, true) => Some(blob),
-            (Self::Notifier, true) => None,
+            (Self::Notifier | Self::Schema, true) => None,
             _ => blob.part(|body| super::section(body, self.name())),
         }
     }
@@ -148,8 +150,8 @@ impl Components {
                 done((code, bare), read);
                 continue;
             }
-            let bare_notifier = kind == Component::Notifier && bare;
-            if bare_notifier {
+            let bare_entry_holds_none = bare && kind != Component::View;
+            if bare_entry_holds_none {
                 done((code, bare), Ok(None));
                 continue;
             }

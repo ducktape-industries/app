@@ -19,6 +19,12 @@ impl Drop for Following {
     }
 }
 
+struct Located {
+    chain: ducklink::ChainId,
+    program: String,
+    source: Source,
+}
+
 #[derive(Debug, PartialEq, Eq)]
 enum Source {
     File(String),
@@ -68,7 +74,12 @@ fn showing(key: ShownKey) -> Showing {
 }
 
 pub fn hold(address: &str) -> Option<Showing> {
-    let (chain, Source::Member { zip_path, .. }) = source(address)? else {
+    let Located {
+        chain,
+        source: Source::Member { zip_path, .. },
+        ..
+    } = source(address)?
+    else {
         return None;
     };
     Some(showing((chain.to_string(), zip_path)))
@@ -86,11 +97,20 @@ fn keep(key: &ShownKey, file: abi::BlobId, archive: &Archive) {
     }
 }
 
-fn source(address: &str) -> Option<(ducklink::ChainId, Source)> {
+fn source(address: &str) -> Option<Located> {
+    let address = address.split(['?', '#']).next().unwrap_or_default();
+    let chain = ducklink::Link::parse(address.trim_end_matches('/'))
+        .ok()?
+        .chain;
+    located(address, &roster_on(&chain))
+}
+
+fn located(address: &str, roster: &crate::runtime::Roster) -> Option<Located> {
     let address = address.split(['?', '#']).next().unwrap_or_default();
     let folder = address.strip_suffix('/');
     let link = ducklink::Link::parse(folder.unwrap_or(address)).ok()?;
-    let read = reads_as(&roster_on(&link.chain), &link.program);
+    let program = roster.current(&link.program);
+    let read = reads_as(roster, &program);
     let source = match (read, link.tail.as_slice()) {
         (Some(ArtifactKind::File), tail) if !tail.is_empty() => in_files(tail, folder.is_some())?,
         (Some(ArtifactKind::Blob), [hex]) if folder.is_none() => {
@@ -99,7 +119,11 @@ fn source(address: &str) -> Option<(ducklink::ChainId, Source)> {
         }
         _ => return None,
     };
-    Some((link.chain, source))
+    Some(Located {
+        chain: link.chain,
+        program,
+        source,
+    })
 }
 
 fn in_files(tail: &[String], folder: bool) -> Option<Source> {
@@ -145,13 +169,55 @@ fn reads_as(roster: &crate::runtime::Roster, program: &str) -> Option<ArtifactKi
         .roles()
         .and_then(|roles| roles.bound(abi::role::BLOBS).ok().cloned())
         .unwrap_or_else(|| "blobs".to_owned());
-    let files = program == roster.current(files::PROGRAM);
+    let files = roster.serves_files(&program);
     let blobs = program == roster.current(&blobs);
     match (files, blobs) {
         (true, _) => Some(ArtifactKind::File),
         (_, true) => Some(ArtifactKind::Blob),
         _ => None,
     }
+}
+
+const FILES_ASKED: &[&str] = &["Stat", "List"];
+
+const FILES_ANSWERED: &[&str] = &["Stat", "Listing"];
+
+pub fn reads_files(section: &[u8]) -> bool {
+    use program::schema::diff::{Change, Direction, agrees};
+    let Ok(declared) = abi::decode::<borsh::schema::BorshSchemaContainer>(section) else {
+        return false;
+    };
+    let Some(roots) = program::schema::roots(&declared) else {
+        return false;
+    };
+    let asked = borsh::schema::BorshSchemaContainer::for_type::<files::Query>();
+    let answered = borsh::schema::BorshSchemaContainer::for_type::<files::Reply>();
+    let sent = agrees(
+        &asked,
+        asked.declaration(),
+        &declared,
+        roots.query,
+        FILES_ASKED,
+        Direction::Sends,
+    );
+    let read = agrees(
+        &answered,
+        answered.declaration(),
+        &declared,
+        roots.reply,
+        FILES_ANSWERED,
+        Direction::Reads,
+    );
+    sent.iter()
+        .chain(&read)
+        .all(|difference| difference.change != Change::Breaking)
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn files_declared_for_test() -> Vec<u8> {
+    abi::encode(&borsh::schema::BorshSchemaContainer::for_type::<
+        program::schema::Interface<u8, files::Query, files::Reply, ()>,
+    >())
 }
 
 pub fn serves(address: &str) -> bool {
@@ -214,13 +280,17 @@ fn on_network(chain: &ducklink::ChainId) -> Result<Node, Read> {
     }
 }
 
-async fn ask(node: &Node, query: files::Query) -> Result<files::Reply, view_wire::Error> {
+async fn ask(
+    node: &Node,
+    program: &str,
+    query: files::Query,
+) -> Result<files::Reply, view_wire::Error> {
     let answer = crate::backend::signed_query(
         &node.client,
         crate::backend::Layer::Confirmed,
         &*node.signer(),
         &node.network,
-        &node.roster().current(files::PROGRAM),
+        program,
         abi::encode(&query),
     )
     .await?;
@@ -462,15 +532,20 @@ fn member_of(mut archive: Archive, zip_path: &str, member: &str, most: u64) -> R
 }
 
 pub async fn read(address: String) -> Read {
-    let Some((chain, source)) = source(&address) else {
+    let Some(Located {
+        chain,
+        program,
+        source,
+    }) = source(&address)
+    else {
         return said(404, format!("{address} names no file or blob"));
     };
     let node = match on_network(&chain) {
         Ok(node) => node,
         Err(read) => return read,
     };
-    let node = &node;
-    let asking = move |query: files::Query| ask(node, query);
+    let (node, program) = (&node, program.as_str());
+    let asking = move |query: files::Query| ask(node, program, query);
     let blobs = move |ids: Vec<abi::BlobId>| kept(node, ids);
     match source {
         Source::File(path) => file_read(&asking, &blobs, &path).await,
@@ -523,15 +598,20 @@ fn sliced(read: Read, offset: u64, limit: u64) -> Ranged {
 }
 
 pub async fn range(address: String, offset: u64, limit: u64) -> Ranged {
-    let Some((chain, Source::File(path))) = source(&address) else {
+    let Some(Located {
+        chain,
+        program,
+        source: Source::File(path),
+    }) = source(&address)
+    else {
         return sliced(read(address).await, offset, limit);
     };
     let node = match on_network(&chain) {
         Ok(node) => node,
         Err(read) => return sliced(read, 0, u64::MAX),
     };
-    let node = &node;
-    let asking = move |query: files::Query| ask(node, query);
+    let (node, program) = (&node, program.as_str());
+    let asking = move |query: files::Query| ask(node, program, query);
     let blobs = move |ids: Vec<abi::BlobId>| kept(node, ids);
     ranged(&asking, &blobs, &path, offset, limit).await
 }
@@ -583,7 +663,9 @@ pub async fn list(folder: String, after: Option<Vec<u8>>) -> Result<Listed, Stri
     let Ok(link) = ducklink::Link::parse(&folder) else {
         return Err(format!("{folder} is not a ducktape link"));
     };
-    let in_files = reads_as(&roster_on(&link.chain), &link.program) == Some(ArtifactKind::File);
+    let roster = roster_on(&link.chain);
+    let program = roster.current(&link.program);
+    let in_files = reads_as(&roster, &program) == Some(ArtifactKind::File);
     if !in_files {
         return Err(format!("{folder} names no folder of files"));
     }
@@ -594,7 +676,7 @@ pub async fn list(folder: String, after: Option<Vec<u8>>) -> Result<Listed, Stri
         at: None,
         page: files::PageRequest { after, limit: None },
     };
-    match ask(&node, query).await {
+    match ask(&node, &program, query).await {
         Ok(files::Reply::Listing { entries, .. }) => Ok(Listed {
             entries: entries
                 .items
@@ -625,7 +707,7 @@ fn entry_in(folder: &ducklink::Link, entry: files::EntryInfo) -> Option<Entry> {
 }
 
 pub fn folder(address: &str) -> Option<String> {
-    let (chain, source) = source(address)?;
+    let Located { chain, source, .. } = source(address)?;
     let path = match source {
         Source::File(path) => path,
         Source::Member { zip_path, .. } => zip_path,
@@ -652,12 +734,12 @@ pub fn spawn_list(
     rt::task::spawn(async move { answer(list(folder, after).await) });
 }
 
-async fn file_at(node: &Node, path: &str) -> Option<abi::BlobId> {
+async fn file_at(node: &Node, program: &str, path: &str) -> Option<abi::BlobId> {
     let query = files::Query::Stat {
         path: path.to_owned(),
         at: None,
     };
-    match ask(node, query).await {
+    match ask(node, program, query).await {
         Ok(files::Reply::Stat {
             entry: Some(entry), ..
         }) => match entry.node {
@@ -669,7 +751,11 @@ async fn file_at(node: &Node, path: &str) -> Option<abi::BlobId> {
 }
 
 pub fn follow(address: &str) -> Option<(Following, mpsc::UnboundedReceiver<()>)> {
-    let (chain, source) = source(address)?;
+    let Located {
+        chain,
+        program,
+        source,
+    } = source(address)?;
     let path = match source {
         Source::File(path) => path,
         Source::Member { zip_path, .. } => zip_path,
@@ -678,10 +764,10 @@ pub fn follow(address: &str) -> Option<(Following, mpsc::UnboundedReceiver<()>)>
     let node = on_network(&chain).ok()?;
     let (changed, heard) = mpsc::unbounded();
     let joined = node.clone();
-    let files = node.roster().current(files::PROGRAM);
+    let feed = program.clone();
     let join = move || {
         Box::pin(futures::stream::unfold(
-            changes_feed(&joined.client, &files),
+            changes_feed(&joined.client, &feed),
             |(feed, slot)| async move {
                 let _ = slot.take().await;
                 Some(((), (feed, slot)))
@@ -689,8 +775,8 @@ pub fn follow(address: &str) -> Option<(Following, mpsc::UnboundedReceiver<()>)>
         ))
     };
     let stat = move || {
-        let (node, path) = (node.clone(), path.clone());
-        async move { file_at(&node, &path).await }
+        let (node, program, path) = (node.clone(), program.clone(), path.clone());
+        async move { file_at(&node, &program, &path).await }
     };
     let task = rt::task::spawn(watched(super::super::in_front(), join, stat, changed));
     Some((Following(task), heard))
@@ -1090,7 +1176,7 @@ mod zip_tests {
             (on("shared/plan.html/"), None),
         ] {
             assert_eq!(
-                source(&address).map(|(_, source)| source),
+                located(&address, &files_tests::duckpond()).map(|located| located.source),
                 read,
                 "{address}"
             );
@@ -1211,28 +1297,148 @@ mod reads_tests {
         let refused = sliced(said(404, "gone".into()), 0, u64::MAX);
         assert_eq!((refused.status, refused.body), (404, b"gone".to_vec()));
     }
+}
+
+#[cfg(test)]
+mod files_tests {
+    use super::*;
+    use borsh::schema::BorshSchemaContainer;
+
+    const DACHSHUND_FILES: &[u8] = include_bytes!("artifact/dachshund-files-c97a3069.schema");
+
+    #[allow(dead_code)]
+    #[derive(borsh::BorshSchema)]
+    enum Rooms {
+        Channel {
+            id: String,
+        },
+        Stat {
+            path: String,
+            at: Option<abi::BlobId>,
+        },
+        Members {
+            id: String,
+        },
+    }
+
+    #[allow(dead_code)]
+    #[derive(borsh::BorshSchema)]
+    enum Answers {
+        Channel { name: String },
+        Stat { entry: Option<String> },
+    }
+
+    fn declared<Q: borsh::BorshSchema, R: borsh::BorshSchema>() -> Vec<u8> {
+        abi::encode(&BorshSchemaContainer::for_type::<
+            program::schema::Interface<u8, Q, R, ()>,
+        >())
+    }
+
+    fn files() -> Vec<u8> {
+        files_declared_for_test()
+    }
+
+    pub(super) fn duckpond() -> crate::runtime::Roster {
+        let roster = crate::runtime::Roster::default();
+        roster.renamed(vec![
+            ("files".into(), "ducktape-industries/files".into()),
+            ("chat".into(), "ducktape-industries/chat".into()),
+        ]);
+        roster.declares_for_test("ducktape-industries/files", &files());
+        roster.declares_for_test("ducktape-industries/chat", &declared::<Rooms, Answers>());
+        roster.declares_for_test("blobs", b"no schema");
+        roster.bind(Some(abi::Roles::from_iter([(abi::role::BLOBS, "blobs")])));
+        roster
+    }
+
+    fn dachshund() -> crate::runtime::Roster {
+        let roster = crate::runtime::Roster::default();
+        roster.declares_for_test("files", DACHSHUND_FILES);
+        roster.declares_for_test("chat", &declared::<Rooms, Answers>());
+        roster.declares_for_test("blobs", b"no schema");
+        roster.bind(Some(abi::Roles::from_iter([(abi::role::BLOBS, "blobs")])));
+        roster
+    }
+
+    fn file(program: &str, path: &str) -> Option<(String, Source)> {
+        Some((program.to_owned(), Source::File(path.to_owned())))
+    }
+
+    fn read(address: &str, roster: &crate::runtime::Roster) -> Option<(String, Source)> {
+        located(address, roster).map(|located| (located.program, located.source))
+    }
 
     #[test]
-    fn a_link_written_before_a_rename_reads_as_it_did() {
-        let roster = crate::runtime::Roster::default();
-        assert_eq!(reads_as(&roster, files::PROGRAM), Some(ArtifactKind::File));
-        assert_eq!(reads_as(&roster, "blobs"), Some(ArtifactKind::Blob));
-        roster.renamed(vec![
-            (files::PROGRAM.into(), "owner/files".into()),
-            ("blobs".into(), "owner/blobs".into()),
-        ]);
-        roster.bind(Some(abi::Roles::from_iter([(
-            abi::role::BLOBS,
-            "owner/blobs",
-        )])));
-        for (program, kind) in [
-            (files::PROGRAM, Some(ArtifactKind::File)),
-            ("owner/files", Some(ArtifactKind::File)),
-            ("blobs", Some(ArtifactKind::Blob)),
-            ("owner/blobs", Some(ArtifactKind::Blob)),
-            ("chat", None),
+    fn a_program_serves_files_when_its_code_declares_what_a_file_link_asks_and_reads() {
+        assert!(reads_files(&files()));
+        assert!(reads_files(DACHSHUND_FILES));
+        assert!(!reads_files(&declared::<Rooms, Answers>()));
+        assert!(!reads_files(&declared::<files::Query, Answers>()));
+        assert!(!reads_files(&declared::<Rooms, files::Reply>()));
+        assert!(!reads_files(b"no schema"));
+    }
+
+    #[test]
+    fn a_network_whose_files_was_never_renamed_reads_its_file_links_through_files() {
+        let roster = dachshund();
+        let xmas = "duck://dachshund-032f9a94/files/shared/dash-xmas/live/index.html";
+        assert_eq!(
+            read(xmas, &roster),
+            file("files", "/shared/dash-xmas/live/index.html")
+        );
+        assert_eq!(
+            read("duck://dachshund-032f9a94/chat/general/7", &roster),
+            None
+        );
+        let blob = format!("duck://dachshund-032f9a94/blobs/{}", "ab".repeat(32));
+        assert!(matches!(read(&blob, &roster), Some((_, Source::Blob(_)))));
+        let named = "duck://dachshund-032f9a94/@ducktape-industries/files/shared/plan.html";
+        assert_eq!(read(named, &roster), None);
+    }
+
+    #[test]
+    fn a_network_that_renamed_files_reads_links_written_before_and_after_the_rename() {
+        let roster = duckpond();
+        for address in [
+            "duck://duckpond-725bcad1/files/shared/plan.html",
+            "duck://duckpond-725bcad1/@ducktape-industries/files/shared/plan.html",
+            "duck://duckpond-725bcad1/@ducktape-industries/files/shared/plan.html?v=2",
         ] {
-            assert_eq!(reads_as(&roster, program), kind, "{program}");
+            assert_eq!(
+                read(address, &roster),
+                file("ducktape-industries/files", "/shared/plan.html"),
+                "{address}"
+            );
         }
+        let blob = format!("duck://duckpond-725bcad1/blobs/{}", "ab".repeat(32));
+        assert!(matches!(read(&blob, &roster), Some((_, Source::Blob(_)))));
+        for address in [
+            "duck://duckpond-725bcad1/chat/general",
+            "duck://duckpond-725bcad1/@ducktape-industries/chat/general",
+            "duck://duckpond-725bcad1/@ducktape-industries/files",
+            "duck://duckpond-725bcad1/blobs/ab",
+            "duck://chat",
+            "https://example.com/plan.html",
+        ] {
+            assert_eq!(read(address, &roster), None, "{address}");
+        }
+    }
+
+    #[test]
+    fn a_program_named_files_whose_code_declares_no_files_reads_no_file_links() {
+        let roster = crate::runtime::Roster::default();
+        roster.declares_for_test("files", &declared::<Rooms, Answers>());
+        assert_eq!(
+            read("duck://dachshund-032f9a94/files/shared/plan.html", &roster),
+            None
+        );
+        let unlisted = crate::runtime::Roster::default();
+        assert_eq!(
+            read(
+                "duck://dachshund-032f9a94/files/shared/plan.html",
+                &unlisted
+            ),
+            None
+        );
     }
 }
