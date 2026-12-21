@@ -85,8 +85,16 @@ fn rail(
                 .items_baseline()
                 .gap(px(10.))
                 .pl(px(25.))
-                .child(progress_mark(step.progress, 12., color))
-                .child(sans(400, 13.).text_color(color).child(step.title.clone()))
+                .child(
+                    progress_mark(step.progress, 12., color)
+                        .debug_selector(move || format!("flow/{nth}/{row}/mark")),
+                )
+                .child(
+                    sans(400, 13.)
+                        .debug_selector(move || format!("flow/{nth}/{row}/label"))
+                        .text_color(color)
+                        .child(step.title.clone()),
+                )
         });
         let now = now.clone().filter(|_| here && steps.is_empty());
         div()
@@ -143,8 +151,16 @@ fn part_list(parts: &[Part], ink: &Ink) -> Option<AnyElement> {
             .flex()
             .items_baseline()
             .gap(px(10.))
-            .child(progress_mark(part.progress, 12., color))
-            .child(sans(400, 14.).text_color(color).child(part.title.clone()))
+            .child(
+                progress_mark(part.progress, 12., color)
+                    .debug_selector(move || format!("part/{nth}/mark")),
+            )
+            .child(
+                sans(400, 14.)
+                    .debug_selector(move || format!("part/{nth}/label"))
+                    .text_color(color)
+                    .child(part.title.clone()),
+            )
     });
     let list = div()
         .id("parts")
@@ -188,14 +204,10 @@ fn progress(
         .into_any_element()
 }
 
-fn progress_mark(progress: Progress, size: f32, color: Hsla) -> AnyElement {
-    match walk::mark(progress) {
-        Some(glyph) => sans(500, size)
-            .text_color(color)
-            .child(glyph)
-            .into_any_element(),
-        None => in_progress("mark", color),
-    }
+fn progress_mark(progress: Progress, size: f32, color: Hsla) -> Div {
+    sans(500, size)
+        .text_color(color)
+        .child(progress_glyph(walk::mark(progress), "mark", color))
 }
 
 fn step_rows<'a>(steps: &'a [Step], ink: &'a Ink) -> impl Iterator<Item = AnyElement> + 'a {
@@ -213,13 +225,20 @@ fn step_rows<'a>(steps: &'a [Step], ink: &'a Ink) -> impl Iterator<Item = AnyEle
             .py(px(12.))
             .border_b_1()
             .border_color(ink.line)
-            .child(progress_mark(step.progress, 15., color))
+            .child(
+                progress_mark(step.progress, 15., color)
+                    .debug_selector(move || format!("step/{nth}/mark")),
+            )
             .child(
                 div()
                     .flex()
                     .flex_col()
                     .gap(px(2.))
-                    .child(sans(500, 15.).child(step.title.clone()))
+                    .child(
+                        sans(500, 15.)
+                            .debug_selector(move || format!("step/{nth}/label"))
+                            .child(step.title.clone()),
+                    )
                     .child(
                         sans(400, 13.)
                             .text_color(ink.muted)
@@ -894,4 +913,98 @@ fn closing(children: impl IntoIterator<Item = AnyElement>, ink: &Ink) -> Div {
         .border_t_1()
         .border_color(ink.line)
         .children(children)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Ink, Part, Progress, part_list, rail, row, step_rows, walk};
+    use gpui_kit::{
+        Context, IntoElement, ParentElement as _, Pixels, Render, Styled as _, TestAppContext,
+        VisualTestContext, Window, div, px, size,
+    };
+
+    struct Marks;
+
+    impl Render for Marks {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let ink = Ink::of(design::Look::default(), false);
+            let steps = [
+                row("Your key", "Kept on this device", Progress::Done),
+                row("The network", "Its first block", Progress::Running),
+            ];
+            let parts = [
+                Part {
+                    title: "Your agents".into(),
+                    progress: Progress::Done,
+                },
+                Part {
+                    title: "Creating the network".into(),
+                    progress: Progress::Running,
+                },
+            ];
+            let walked = walk::Walk {
+                at: 0,
+                steps: &steps,
+                network: Some("franklin"),
+            };
+            let english = ducktape_host::locale::Tongue::English;
+            div()
+                .flex()
+                .flex_col()
+                .child(rail(&walked, None, &ink, english))
+                .children(part_list(&parts, &ink))
+                .children(step_rows(&steps, &ink))
+        }
+    }
+
+    fn against_its_label(
+        native: &mut VisualTestContext,
+        mark: &'static str,
+        label: &'static str,
+    ) -> (Pixels, Pixels, Pixels) {
+        let mark = native
+            .debug_bounds(mark)
+            .unwrap_or_else(|| panic!("{mark} is not drawn"));
+        let label = native
+            .debug_bounds(label)
+            .unwrap_or_else(|| panic!("{label} is not drawn"));
+        (
+            label.left(),
+            mark.top() - label.top(),
+            mark.bottom() - label.bottom(),
+        )
+    }
+
+    #[gpui_kit::test]
+    fn the_running_mark_takes_the_done_glyphs_place_beside_its_label(cx: &mut TestAppContext) {
+        cx.update(gpui_kit::init);
+        let window = cx.open_window(size(px(600.), px(900.)), |_, _| Marks);
+        let mut native = VisualTestContext::from_window(window.into(), cx);
+        native.update(|window, cx| window.simulate_next_frame(cx));
+        native.run_until_parked();
+        let rows = [
+            (
+                "the walk",
+                ["flow/0/0/mark", "flow/0/0/label"],
+                ["flow/0/1/mark", "flow/0/1/label"],
+            ),
+            (
+                "a step's parts",
+                ["part/0/mark", "part/0/label"],
+                ["part/1/mark", "part/1/label"],
+            ),
+            (
+                "a screen's steps",
+                ["step/0/mark", "step/0/label"],
+                ["step/1/mark", "step/1/label"],
+            ),
+        ];
+        for (place, [done_mark, done_label], [running_mark, running_label]) in rows {
+            assert_eq!(
+                against_its_label(&mut native, running_mark, running_label),
+                against_its_label(&mut native, done_mark, done_label),
+                "in {place}, the running mark stands where the done glyph does and its label starts where the done one does"
+            );
+        }
+    }
 }

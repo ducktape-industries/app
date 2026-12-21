@@ -479,6 +479,10 @@ pub(super) fn link_pressed(
 const DOTS: u32 = 3;
 const STEP: std::time::Duration = std::time::Duration::from_millis(400);
 const UNLIT: f32 = 0.5;
+const DOT: f32 = 4.;
+const BETWEEN_DOTS: f32 = 3.;
+const IN_PROGRESS_WIDTH: f32 = DOTS as f32 * DOT + (DOTS - 1) as f32 * BETWEEN_DOTS;
+const ONE_LINE_OF_THE_TYPE_AROUND: &str = "\u{200B}";
 
 /// The in-progress mark, the views' own: three dots in `lit`, each lit for
 /// its step and dimming over the two after, on gpui's stepped animation, so
@@ -489,15 +493,35 @@ pub(super) fn in_progress(id: impl Into<ElementId>, lit: Hsla) -> AnyElement {
         .flex()
         .flex_none()
         .items_center()
-        .gap(px(3.))
+        .gap(px(BETWEEN_DOTS))
         .children((0..DOTS).map(move |place| {
-            div().size(px(4.)).rounded_full().bg(lit).with_animation(
+            div().size(px(DOT)).rounded_full().bg(lit).with_animation(
                 ("dot", place as usize),
                 Animation::new(STEP * DOTS).repeat_synced().with_steps(DOTS),
                 move |dot, delta| dot.bg(lit.opacity(lit_share(place, delta))),
             )
         }))
         .into_any_element()
+}
+
+pub(super) fn progress_glyph(
+    glyph: Option<&'static str>,
+    id: impl Into<ElementId>,
+    lit: Hsla,
+) -> AnyElement {
+    let place = div()
+        .w(px(IN_PROGRESS_WIDTH))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center();
+    match glyph {
+        Some(glyph) => place.child(glyph),
+        None => place
+            .child(ONE_LINE_OF_THE_TYPE_AROUND)
+            .child(in_progress(id, lit)),
+    }
+    .into_any_element()
 }
 
 fn lit_share(place: u32, delta: f32) -> f32 {
