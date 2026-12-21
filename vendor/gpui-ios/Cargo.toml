@@ -112,6 +112,7 @@ version = "0.3.2"
 features = [
     "NSText",
     "UIApplication",
+    "UIColor",
     "UIEvent",
     "UIGeometry",
     "UIInteraction",

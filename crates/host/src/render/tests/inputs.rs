@@ -1938,3 +1938,150 @@ fn a_canvas_of_curves_is_painted_as_paths_and_only_push_or_a_dash_offset_is_rast
         wire::CanvasCommand::Pop
     ]));
 }
+
+const HANGUL: [(bool, &str); 13] = [
+    (false, "ㅇ"),
+    (true, "아"),
+    (true, "안"),
+    (false, "ㄴ"),
+    (true, "녀"),
+    (true, "녕"),
+    (false, " "),
+    (false, "ㅎ"),
+    (true, "하"),
+    (false, "ㅅ"),
+    (true, "세"),
+    (false, "ㅇ"),
+    (true, "요"),
+];
+
+macro_rules! contract {
+    ($contract:expr, |$keys:ident| $body:expr) => {
+        match $contract {
+            crate::render::inputs::Contract::Line($keys) => $body,
+            crate::render::inputs::Contract::Area($keys) => $body,
+        }
+    };
+}
+
+struct Caret {
+    laid: Bounds<Pixels>,
+    painted: bool,
+}
+
+fn caret_drawn(
+    tree: &Entity<ViewTree>,
+    window: &mut gpui_kit::Window,
+    cx: &mut gpui_kit::App,
+) -> Caret {
+    crate::render::draw_frame(window, cx);
+    let field = tree.read(cx).fields.values().next().expect("a field");
+    let geometry = match &field.engine {
+        crate::render::inputs::Engine::Line(state) => state.read(cx).prepaint_caret_geometry(),
+        crate::render::inputs::Engine::Area(state) => state.read(cx).prepaint_caret_geometry(),
+    }
+    .expect("the field laid out its caret");
+    let mut laid = geometry.cursor_bounds();
+    laid.origin.y += geometry.scroll_offset().y;
+    let scale = window.scale_factor();
+    let painted = window.painted_quads().iter().any(|quad| {
+        let x = quad.bounds.origin.x.0 / scale;
+        let y = quad.bounds.origin.y.0 / scale;
+        let width = quad.bounds.size.width.0 / scale;
+        (x - f32::from(laid.origin.x)).abs() <= 1.
+            && (y - f32::from(laid.origin.y)).abs() <= 1.
+            && width <= 3.
+    });
+    Caret { laid, painted }
+}
+
+#[gpui_kit::test]
+fn under_ios_the_field_draws_its_caret_where_it_lays_out_the_text(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    use crate::contract::testing::{os_edits_touched_text_for_test, touch_first_for_test};
+    use gpui_kit::EntityInputHandler as _;
+    os_edits_touched_text_for_test(true);
+    touch_first_for_test(true);
+    let composer = area("c", Some("Message"), "", sized_style(Some(fill()), None));
+    for (field, id) in [(input("Name", false, false), "i"), (composer, "c")] {
+        let root = sized("root", field, Some(fill()), Some(fill()));
+        let path = [named_id("root"), named_id(id)];
+        let (tree, mut native) = mounted(root, cx);
+        native.update(|window, _| window.activate_window());
+        native.run_until_parked();
+        focus(&tree, &mut native, &path);
+        native.run_until_parked();
+        let contract = native.update(|_, cx| {
+            tree.read(cx)
+                .fields
+                .values()
+                .next()
+                .expect("a field")
+                .contract
+                .clone()
+        });
+        let mut syllable = native.update(|window, cx| {
+            let end = contract!(&contract, |keys| keys.update(cx, |keys, cx| {
+                keys.selected_text_range(false, window, cx)
+                    .expect("a caret")
+                    .range
+                    .end
+            }));
+            end..end
+        });
+        for (step, (composes, jamo)) in HANGUL.iter().cycle().take(HANGUL.len() * 8).enumerate() {
+            if *composes {
+                native.update(|window, cx| {
+                    contract!(&contract, |keys| keys.update(cx, |keys, cx| {
+                        keys.set_selected_text_range(syllable.clone(), window, cx)
+                    }));
+                    window.dispatch_keystroke(Keystroke::parse("backspace").unwrap(), cx);
+                });
+            }
+            native.update(|window, cx| {
+                contract!(&contract, |keys| keys.update(cx, |keys, cx| {
+                    keys.replace_text_in_range(None, jamo, window, cx)
+                }));
+            });
+            let start = if *composes {
+                syllable.start
+            } else {
+                syllable.end
+            };
+            syllable = start..start + jamo.encode_utf16().count();
+            let (asked, keyed) = native.update(|window, cx| {
+                let caret = caret_drawn(&tree, window, cx);
+                let asked = contract!(&contract, |keys| keys.update(cx, |keys, cx| {
+                    let end = keys
+                        .selected_text_range(false, window, cx)
+                        .expect("a caret")
+                        .range
+                        .end;
+                    keys.bounds_for_range(end..end, Bounds::default(), window, cx)
+                }))
+                .expect("UIKit reads a caret");
+                (asked, caret)
+            });
+            native.run_until_parked();
+            let settled = native.update(|window, cx| caret_drawn(&tree, window, cx));
+            let shown = text_at(&tree, &mut native, &path);
+            let middle = keyed.laid.center().y;
+            assert!(
+                keyed.painted && settled.painted,
+                "{id} step {step} after {shown:?}: the field draws no caret at {:?} (keyed) or {:?} (settled)",
+                keyed.laid,
+                settled.laid
+            );
+            assert!(
+                within_half_a_pixel(asked.origin.x, keyed.laid.origin.x)
+                    && asked.top() <= middle
+                    && middle <= asked.bottom(),
+                "{id} step {step} after {shown:?}: UIKit reads {asked:?} where the field lays out {:?}",
+                keyed.laid
+            );
+        }
+    }
+    touch_first_for_test(false);
+    os_edits_touched_text_for_test(false);
+}

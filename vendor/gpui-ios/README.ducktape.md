@@ -35,8 +35,12 @@ The phone builds its `Application` on it
   is a hidden 1x1 view that only takes keys. The view spans the Metal view, clear, and takes a touch
   only inside the focused field (`pointInside:withEvent:` against the field's box the app tells
   with `ios::set_text_frame`; gpui's `element_bounds` is the host's zero-size contract canvas); every other touch, and every touch UIKit does not recognise, goes on to the Metal
-  view. It carries an editable `UITextInteraction`, so the caret, selection, handles, loupe, edit
-  menu and the keyboard's floating cursor are UIKit's. `canPerformAction:withSender:` answers
+  view. It carries an editable `UITextInteraction`, so the selection, handles, loupe, edit menu and
+  the keyboard's floating cursor are UIKit's. The caret is the field's own: gpui-base draws it in the
+  frame that lays out the text, and `insertionPointColor` answers clear (iOS 17 and later) so UIKit's
+  is not drawn over it. UIKit held its caret at the place it last asked for, and nothing tells it
+  when the text moves later (the input delegate's notices restart the Korean keyboard), so its caret
+  trailed the text whenever the field grew, moved or redrew after it asked. `canPerformAction:withSender:` answers
   `cut:`, `copy:`, `paste:`, `select:` and `selectAll:` as a native field does (no cut or copy of a
   secret, paste while the pasteboard holds text); `select:` and `selectAll:` set the selection here,
   and `cut:`, `copy:` and `paste:` reach the app through `ios::on_edit` as an `EditItem`, applied as
@@ -44,7 +48,7 @@ The phone builds its `Application` on it
   text, and UIKit making it so (a tap in the field after the keyboard was put away) asks for the
   keyboard again. UIKit's text geometry is answered in a plain subview that `textInputView` returns,
   whose frame is the box the focused field's text is drawn in, scroll included, as the app tells it
-  with `ios::set_text_frame` on every frame the field is focused, so the caret, handles and loupe
+  with `ios::set_text_frame` on every frame the field is focused, so the handles and loupe
   ride along when the field moves or its text scrolls. Every geometry answer (caret, first rect,
   selection rects, closest position) first draws the frame GPUI wants, if one is pending
   (`IosWindowState::draw_pending_frame`), so UIKit reads the text as the next frame shows it and

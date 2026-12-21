@@ -729,10 +729,10 @@ pub struct OsFacts {
     /// Touch is the primary pointer: targets, long presses, no hover.
     pub touch_first: bool,
     /// The OS's own text interaction owns touch editing in the focused
-    /// field: its caret, selection, handles, loupe and edit menu (iOS's
-    /// `UITextInteraction`). Where it does not, the input engine draws them
-    /// and a touch-first OS shows its edit menu through
-    /// `OsServices::edit_menu`.
+    /// field: its selection, handles, loupe and edit menu (iOS's
+    /// `UITextInteraction`); the input engine still draws the caret with the
+    /// text. Where it does not, the input engine draws them all and a
+    /// touch-first OS shows its edit menu through `OsServices::edit_menu`.
     pub os_edits_touched_text: bool,
     /// What this device's key is labelled on the account it joins
     /// (`identity::DeviceKey.label`): "Desktop", "iPhone", ...

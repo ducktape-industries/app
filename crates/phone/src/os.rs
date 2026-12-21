@@ -42,7 +42,8 @@ pub mod ios {
     }
 
     /// Tells gpui_ios where the focused field sits, which its text view takes
-    /// touches over, and where its text is drawn, which UIKit draws the caret in.
+    /// touches over, and where its text is drawn, which UIKit lays its handles
+    /// and loupe over.
     pub fn text_frame(frame: ducktape_host::contract::TextFrame) {
         ducktape_gpui_ios::ios::set_text_frame(ducktape_gpui_ios::TextFrame {
             field: frame.field,

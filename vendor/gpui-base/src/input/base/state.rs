@@ -4000,7 +4000,7 @@ impl<M: InputModeKind> InputBaseState<M> {
 
     /// Returns the true to let InputElement to render cursor, when Input is focused and current BlinkCursor is visible.
     pub(crate) fn show_cursor(&self, window: &Window, cx: &App) -> bool {
-        !self.touch_by_os
+        (!self.touch_by_os || self.active_selection().is_empty())
             && (self.focus_handle.is_focused(window) || M::is_context_menu_open(self, cx))
             && !self.disabled
             && self.blink_cursor.read(cx).visible()
@@ -5240,8 +5240,9 @@ impl<M: InputModeKind> InputBaseState<M> {
     }
 
     /// Leaves touch editing to the OS's own text interaction: a long press
-    /// only focuses the input and places the caret, and no caret, selection
-    /// or handle is drawn here.
+    /// only focuses the input and places the caret, and no selection or
+    /// handle is drawn here. The caret still is while nothing is selected,
+    /// laid out with the text in the same frame, so it never trails it.
     pub fn leave_touch_editing_to_os(&mut self, os_edits: bool) {
         self.touch_by_os = os_edits;
     }

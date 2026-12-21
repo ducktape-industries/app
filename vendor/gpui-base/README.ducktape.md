@@ -117,6 +117,18 @@ That walk's `LineLayout::index_for_position` and `InputLine::index_for_x` are go
 `a_point_on_any_row_of_a_textarea_answers_the_caret_drawn_there` and
 `a_point_on_a_one_line_field_answers_the_caret_drawn_there` (`src/input/base/state.rs`).
 
+An eighth change, "input: the caret is drawn here under the OS's touch editing"
+(`src/input/base/state.rs`): `leave_touch_editing_to_os` no longer turns the caret off. Under it
+the field draws its caret while nothing is selected, as it does on the desktop, and still draws no
+selection or handle. UIKit kept its caret at the place it last asked for, and nothing tells it when
+the text moves later: the keyboard's own edits are not told to the input delegate, because the
+Korean keyboard restarts composing on those notices. So the caret UIKit drew stayed behind whenever
+the text moved after it asked (the field growing a row, moving with the keyboard, redrawing). A
+caret laid out in the frame that lays out the text cannot trail it; ducktape's gpui_ios makes
+UIKit's own caret clear (`insertionPointColor`). Test: ducktape's host
+`under_ios_the_field_draws_its_caret_where_it_lays_out_the_text`
+(`crates/host/src/render/tests/inputs.rs`).
+
 Besides the source files these changes name and this README, `diff -rq` against the archive lists
 `examples/ios-input/` (four files): the on-target probe, gpui-base's `Input` (or, with
 `PROBE_TEXTAREA` set, its multi-line `Textarea`) under gpui_ios on the simulator, which the

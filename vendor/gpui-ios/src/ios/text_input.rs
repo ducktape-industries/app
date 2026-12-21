@@ -333,6 +333,10 @@ define_class!(
         fn inline_prediction_type(&self) -> UITextInlinePredictionType {
             UITextInlinePredictionType::No
         }
+        #[unsafe(method_id(insertionPointColor))]
+        fn insertion_point_color(&self) -> Retained<UIColor> {
+            UIColor::clearColor()
+        }
         #[unsafe(method(smartQuotesType))]
         fn smart_quotes_type(&self) -> UITextSmartQuotesType {
             if self.ivars().keyboard.get().secure { UITextSmartQuotesType::No } else { UITextSmartQuotesType::Yes }
@@ -1157,6 +1161,8 @@ pub(super) mod tests {
         assert!(!view.isSecureTextEntry());
         assert_eq!(view.autocorrectionType(), UITextAutocorrectionType::Yes);
         assert_eq!(view.inlinePredictionType(), UITextInlinePredictionType::No);
+        let caret: Retained<UIColor> = unsafe { msg_send![&*view, insertionPointColor] };
+        assert_eq!(caret, UIColor::clearColor());
         assert_eq!(view.smartQuotesType(), UITextSmartQuotesType::Yes);
         assert_eq!(view.smartDashesType(), UITextSmartDashesType::Yes);
         assert_eq!(
