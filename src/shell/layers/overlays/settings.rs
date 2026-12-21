@@ -1073,7 +1073,7 @@ impl OverlayLayer {
                                         .child(words("Status/value", said)),
                                 )
                                 .when(waits, |line| {
-                                    line.child(ink::in_progress("updates/waiting", ink.muted))
+                                    line.child(ink::spinner("updates/waiting", ink.muted))
                                 }),
                         )
                         .when_some(bar, |column, (fraction, said)| {
@@ -1189,7 +1189,7 @@ impl OverlayLayer {
                         .flex()
                         .items_center()
                         .gap(px(6.))
-                        .child(ink::in_progress("updates/checking", ink.ink)),
+                        .child(ink::spinner("updates/checking", ink.ink)),
                     ink.ink,
                 )),
             false => crate::a11y::keyboard(

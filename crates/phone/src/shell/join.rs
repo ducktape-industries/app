@@ -11,7 +11,7 @@ use ducktape_host::session::{AccountStep, Screen, SessionState, Shared};
 use ducktape_host::text_input::TextInput;
 use gpui_kit::base::input::InputMode;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
-use gpui_kit::component::{Sizable as _, spinner::Spinner};
+use gpui_kit::component::{Icon, Sizable as _, spinner::Spinner};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
     AnyElement, App, AppContext as _, Autocapitalize, ClipboardItem, Context, Div, Entity,
@@ -898,7 +898,7 @@ impl Join {
                         .flex()
                         .items_center()
                         .gap(px(look::gap::SM))
-                        .child(Spinner::new().color(palette.muted()).with_size(px(16.)))
+                        .child(loading_circle().color(palette.muted()).with_size(px(16.)))
                         .child(
                             look::text(look::SECONDARY, FontWeight::NORMAL, palette.muted()).child(
                                 format!(
@@ -1109,7 +1109,7 @@ pub(super) fn button(
         .gap(px(look::gap::SM));
     let glyph = if height < look::CONTROL { 16. } else { 18. };
     if busy {
-        drawn = drawn.child(Spinner::new().color(tone).with_size(px(glyph)));
+        drawn = drawn.child(loading_circle().color(tone).with_size(px(glyph)));
     } else if let Some(icon) = icon {
         drawn = drawn.child(svg().path(icon).size(px(glyph)).text_color(tone));
     }
@@ -1156,6 +1156,10 @@ pub(super) fn keyboard(window: &mut Window, want: Option<Keyboard>) {
         None => SoftKeyboard::Hide,
     };
     ducktape_host::contract::os().soft_keyboard(window, want);
+}
+
+fn loading_circle() -> Spinner {
+    Spinner::new().icon(Icon::empty().path("icons/loader-circle.svg"))
 }
 
 #[cfg(test)]

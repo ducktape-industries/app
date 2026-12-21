@@ -215,7 +215,7 @@ pub(super) enum Kind {
 
 /// `<button>`: `height 44px; padding 0 18px; border 1.5px solid ink;
 /// font 500 15px`, filled for [`Kind::Primary`]. Off, it reads at 0.3;
-/// busy, the in-progress mark moves beside its words ([`Press`]). Pressed,
+/// busy, the loading circle turns beside its words ([`Press`]). Pressed,
 /// it runs `run`.
 pub(super) fn button(
     id: impl Into<ElementId>,
@@ -358,7 +358,7 @@ fn drawn(
         })
         .child(text)
         .when(press == Press::Busy, |button| {
-            button.gap(px(8.)).child(in_progress("busy", fg))
+            button.gap(px(8.)).child(spinner("busy", fg))
         });
     crate::a11y::Patch {
         busy: matches!(press, Press::Busy),
@@ -430,7 +430,7 @@ pub(super) fn link_running(
 }
 
 /// [`link_running`] that is off or busy as [`Press`] says: off, it reads at
-/// 0.3; busy, the in-progress mark moves after its words.
+/// 0.3; busy, the loading circle turns after its words.
 pub(super) fn link_pressed(
     id: &'static str,
     text: impl Into<SharedString>,
@@ -465,7 +465,7 @@ pub(super) fn link_pressed(
             link.flex()
                 .items_center()
                 .gap(px(6.))
-                .child(in_progress("busy", color))
+                .child(spinner("busy", color))
         });
     crate::a11y::Patch {
         busy: matches!(press, Press::Busy),
@@ -476,31 +476,32 @@ pub(super) fn link_pressed(
     .into_any_element()
 }
 
-const DOTS: u32 = 3;
-const STEP: std::time::Duration = std::time::Duration::from_millis(400);
-const UNLIT: f32 = 0.5;
-const DOT: f32 = 4.;
-const BETWEEN_DOTS: f32 = 3.;
-const IN_PROGRESS_WIDTH: f32 = DOTS as f32 * DOT + (DOTS - 1) as f32 * BETWEEN_DOTS;
+const LOADING_CIRCLE: &str = "icons/loader-circle.svg";
+const SPINNER: f32 = 16.;
+const TURN_MS: u64 = 800;
+const TURN_STEPS: u32 = (TURN_MS * super::figure::FPS / 1000) as u32;
 const ONE_LINE_OF_THE_TYPE_AROUND: &str = "\u{200B}";
 
-/// The in-progress mark, the views' own: three dots in `lit`, each lit for
-/// its step and dimming over the two after, on gpui's stepped animation, so
-/// its view wakes once a step and nothing of the shell follows time.
-pub(super) fn in_progress(id: impl Into<ElementId>, lit: Hsla) -> AnyElement {
+pub(super) fn spinner(id: impl Into<ElementId>, lit: Hsla) -> AnyElement {
     div()
         .id(id)
-        .flex()
         .flex_none()
-        .items_center()
-        .gap(px(BETWEEN_DOTS))
-        .children((0..DOTS).map(move |place| {
-            div().size(px(DOT)).rounded_full().bg(lit).with_animation(
-                ("dot", place as usize),
-                Animation::new(STEP * DOTS).repeat_synced().with_steps(DOTS),
-                move |dot, delta| dot.bg(lit.opacity(lit_share(place, delta))),
-            )
-        }))
+        .size(px(SPINNER))
+        .child(
+            svg()
+                .path(LOADING_CIRCLE)
+                .size(px(SPINNER))
+                .text_color(lit)
+                .with_animation(
+                    "turn",
+                    Animation::new(std::time::Duration::from_millis(TURN_MS))
+                        .repeat_synced()
+                        .with_steps(TURN_STEPS),
+                    |circle, delta| {
+                        circle.with_transformation(Transformation::rotate(percentage(delta)))
+                    },
+                ),
+        )
         .into_any_element()
 }
 
@@ -510,7 +511,7 @@ pub(super) fn progress_glyph(
     lit: Hsla,
 ) -> AnyElement {
     let place = div()
-        .w(px(IN_PROGRESS_WIDTH))
+        .w(px(SPINNER))
         .flex_none()
         .flex()
         .items_center()
@@ -519,15 +520,9 @@ pub(super) fn progress_glyph(
         Some(glyph) => place.child(glyph),
         None => place
             .child(ONE_LINE_OF_THE_TYPE_AROUND)
-            .child(in_progress(id, lit)),
+            .child(spinner(id, lit)),
     }
     .into_any_element()
-}
-
-fn lit_share(place: u32, delta: f32) -> f32 {
-    let step = ((delta * DOTS as f32) as u32).min(DOTS - 1);
-    let since = (step + DOTS - place) % DOTS;
-    1. - (1. - UNLIT) * since as f32 / DOTS as f32
 }
 
 /// `<input>`'s box around a bare field: `height 44px; padding 0 12px;
@@ -815,19 +810,6 @@ mod tests {
             // a click moves the mouse: the focus stays, the ring goes
             native.simulate_click(point(px(5.), px(5.)), Modifiers::default());
             assert_eq!(shown(&mut native), vec![bare.clone(), bare]);
-        }
-    }
-
-    #[test]
-    fn the_mark_lights_one_dot_a_step_and_dims_the_two_behind_it() {
-        use super::{DOTS, UNLIT, lit_share};
-        for step in 0..DOTS {
-            let delta = (step as f32 + 0.5) / DOTS as f32;
-            let shares: Vec<f32> = (0..DOTS).map(|place| lit_share(place, delta)).collect();
-            assert_eq!(shares[step as usize], 1., "the step's own dot is lit");
-            assert_eq!(shares.iter().filter(|share| **share == 1.).count(), 1);
-            let behind = |by: u32| shares[((step + DOTS - by) % DOTS) as usize];
-            assert!(behind(1) < 1. && behind(2) < behind(1) && behind(2) > UNLIT);
         }
     }
 

@@ -1514,7 +1514,7 @@ fn sheet_row(shown: SheetRow, pick: impl Fn(&mut App) + 'static, ink: &Ink) -> A
                 ),
         )
         .child(match press {
-            Press::Busy => in_progress("busy", ink.muted),
+            Press::Busy => spinner("busy", ink.muted),
             _ => sans(400, 15.)
                 .text_color(ink.muted)
                 .child("›")

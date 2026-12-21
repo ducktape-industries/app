@@ -414,7 +414,7 @@ fn key_opening(
                 .items_center()
                 .gap(px(8.))
                 .child(t.says("Opening this device's key", "이 기기의 키를 여는 중"))
-                .child(ink::in_progress("key-opening/mark", ink.muted)),
+                .child(ink::spinner("key-opening/mark", ink.muted)),
         )
         .child("If the system shows no prompt, Unlock asks again.")
         .child(ink::button(

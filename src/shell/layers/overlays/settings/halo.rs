@@ -96,7 +96,7 @@ fn running(halo: &Entity<Halo>, state: &HaloState, network: &str, ink: &Ink, t: 
                     .items_center()
                     .gap(px(6.))
                     .child(sans(500, 14.).text_color(color).child(title))
-                    .children(waits.then(|| ink::in_progress("settings/halo/waiting", color))),
+                    .children(waits.then(|| ink::spinner("settings/halo/waiting", color))),
             )
             .children(detail.map(|detail| sans(400, 13.).text_color(muted).child(detail)))
     };

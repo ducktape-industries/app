@@ -8,7 +8,7 @@ mod explorer_tests;
 
 use super::super::WindowKey;
 use super::super::entities::{Derived, Desk, Entities, Net, Observed, Windows};
-use super::super::ink::{Ink, in_progress, mono, sans};
+use super::super::ink::{Ink, mono, sans, spinner};
 use super::fields::{NativeInput, TextField};
 use crate::a11y::Control as _;
 use ducktape_host::runtime::artifact;
@@ -200,7 +200,7 @@ impl ArtifactPane {
                 return line(depth)
                     .text_color(ink.muted)
                     .child(t.says("Reading", "읽는 중"))
-                    .child(in_progress("reading", ink.muted))
+                    .child(spinner("reading", ink.muted))
                     .into_any_element();
             }
             Row::Failed {
@@ -474,7 +474,7 @@ impl ArtifactPane {
                         .gap(px(6.))
                         .child(mono(400, 12.).text_color(color).child(text))
                         .when(read.is_none(), |line| {
-                            line.child(in_progress("artifact-code-reading", ink.muted))
+                            line.child(spinner("artifact-code-reading", ink.muted))
                         }),
                 )
                 .into_any_element(),
