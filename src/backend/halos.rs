@@ -1,26 +1,27 @@
-//! This computer's halo of each network the app is in: the `halo` of the ducktape release this build
-//! names, fetched and checked as a founding's node is, run once per workspace `halos/<network>-<founded>`
-//! under the ducktape home in a process group of its own, each step told to everyone hearing it.
+//! This computer's halo of each network the app is in, run inside the app through halo-node's one
+//! entrance on a thread of its own, on the workspace `halos/<network>-<founded>` under the ducktape
+//! home; each step told to everyone hearing it, and each line halo-node logs told to every hearer.
 use std::collections::BTreeMap;
-use std::ffi::OsString;
-use std::io::{BufRead as _, BufReader};
+use std::io;
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, ExitStatus, Stdio};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Condvar, Mutex, MutexGuard};
 
-use ducktape_host::contract::{Fetched, HaloAsked, HaloEnd, HaloStop, HaloTold, Halos};
+use ducktape_host::contract::{HaloAsked, HaloEnd, HaloStop, HaloTold, Halos};
 use futures::channel::mpsc::UnboundedSender;
+use futures::channel::oneshot;
+use halo_node::process::{self, Bootstrap, Ended, RunBy};
+use node_home::{Holder, Settings, Workspace};
+use tracing_subscriber::Layer;
+use tracing_subscriber::fmt::MakeWriter;
 
 const HALOS: &str = "halos";
-const BINARY: &str = "halo";
-const KEY: &str = "key ";
-const SERVING: &str = "http ";
-const ENDPOINT_LOST: i32 = 75;
+const RELEASED_BINARY: &str = "halo";
+const HALO_NODE: &str = "halo_node";
 
-pub(crate) struct Processes {
+pub(crate) struct Runs {
     folders: Mutex<BTreeMap<PathBuf, Folder>>,
     gone: Condvar,
-    binary: Mutex<Binary>,
 }
 
 #[derive(Default)]
@@ -31,7 +32,7 @@ struct Folder {
 
 #[derive(Default)]
 struct Running {
-    group: Option<libc::pid_t>,
+    stop: Option<oneshot::Sender<()>>,
     ended: Option<HaloEnd>,
     newest: Option<HaloTold>,
 }
@@ -42,25 +43,13 @@ enum Heard {
     Fresh,
 }
 
-enum Binary {
-    Unplaced,
-    Placing(Vec<Placing>),
-    Placed(PathBuf),
-}
-
-struct Placing {
-    asked: HaloAsked,
-    folder: PathBuf,
-}
-
-pub(crate) static PROCESSES: Processes = Processes {
+pub(crate) static RUNS: Runs = Runs {
     folders: Mutex::new(BTreeMap::new()),
     gone: Condvar::new(),
-    binary: Mutex::new(Binary::Unplaced),
 };
 
 pub(crate) fn here() -> Option<&'static dyn Halos> {
-    super::local_node::halo_release().map(|_| &PROCESSES as &dyn Halos)
+    Some(&RUNS)
 }
 
 pub(crate) fn folder_of(network: &str, founded: u64) -> Result<PathBuf, String> {
@@ -68,44 +57,33 @@ pub(crate) fn folder_of(network: &str, founded: u64) -> Result<PathBuf, String> 
     Ok(home.join(HALOS).join(format!("{network}-{founded}")))
 }
 
-fn binary() -> Result<PathBuf, String> {
-    let home = ducktape_home::root().map_err(said)?;
-    Ok(home.join(HALOS).join(BINARY))
+pub(crate) fn said_lines() -> Box<dyn Layer<tracing_subscriber::Registry> + Send + Sync> {
+    let halo_node = tracing_subscriber::filter::filter_fn(|meta| of_halo_node(meta.module_path()));
+    let lines = tracing_subscriber::fmt::layer()
+        .with_ansi(false)
+        .with_writer(Lines(&RUNS))
+        .with_filter(halo_node);
+    Box::new(lines)
 }
 
-impl Halos for Processes {
+impl Halos for Runs {
     fn start(&self, asked: HaloAsked, told: UnboundedSender<HaloTold>) {
         let folder = match folder_of(&asked.network, asked.founded) {
             Ok(folder) => folder,
             Err(said) => return tell_end(&told, unstarted(said)),
         };
-        let Some((release, platform)) = super::local_node::halo_release() else {
-            let said = "This build names no ducktape release to run a halo from.".to_owned();
-            return tell_end(&told, unstarted(said));
-        };
-        if self.hear(&folder, told) == Heard::Running {
+        let (stop, stopped) = oneshot::channel();
+        if self.hear(&folder, told, stop) == Heard::Running {
             return;
         }
-        let placing = Placing { asked, folder };
-        let mut binary = self.binary();
-        let placed = match &mut *binary {
-            Binary::Placed(path) => Some(path.clone()),
-            Binary::Placing(waiters) => {
-                waiters.push(placing);
-                return;
-            }
-            Binary::Unplaced => None,
+        let running = {
+            let folder = folder.clone();
+            std::thread::Builder::new()
+                .name(format!("halo {}", asked.network))
+                .spawn(move || RUNS.ran(&asked, folder, stopped))
         };
-        match placed {
-            Some(path) => {
-                drop(binary);
-                self.fetched(placing, Ok(path));
-            }
-            None => {
-                *binary = Binary::Placing(vec![placing]);
-                drop(binary);
-                place(release, platform);
-            }
+        if let Err(error) = running {
+            self.finished(&folder, |_| unstarted(said(error)));
         }
     }
 
@@ -122,7 +100,7 @@ impl Halos for Processes {
     }
 }
 
-impl Processes {
+impl Runs {
     pub(crate) fn stopped(&self, folder: &Path) {
         let mut folders = self.folders();
         self.ended(&mut folders, folder, HaloEnd::Asked);
@@ -140,13 +118,12 @@ impl Processes {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    fn binary(&self) -> MutexGuard<'_, Binary> {
-        self.binary
-            .lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-    }
-
-    fn hear(&self, folder: &Path, told: UnboundedSender<HaloTold>) -> Heard {
+    fn hear(
+        &self,
+        folder: &Path,
+        told: UnboundedSender<HaloTold>,
+        stop: oneshot::Sender<()>,
+    ) -> Heard {
         let mut folders = self.folders();
         let heard = folders.entry(folder.to_owned()).or_default();
         heard
@@ -160,7 +137,10 @@ impl Processes {
                 Heard::Running
             }
             None => {
-                heard.run = Some(Running::default());
+                heard.run = Some(Running {
+                    stop: Some(stop),
+                    ..Running::default()
+                });
                 Heard::Fresh
             }
         };
@@ -200,27 +180,12 @@ impl Processes {
             .retain(|it| it.unbounded_send(told.clone()).is_ok());
     }
 
-    fn fetching(&self, percent: u8) {
-        let placing: Vec<PathBuf> = match &*self.binary() {
-            Binary::Placing(waiters) => waiters.iter().map(|it| it.folder.clone()).collect(),
-            Binary::Unplaced | Binary::Placed(_) => Vec::new(),
-        };
-        for folder in placing {
-            self.tell(&folder, HaloTold::Fetching(percent));
-        }
-    }
-
-    fn placed(&self, placed: Result<PathBuf, String>) {
-        let next = match &placed {
-            Ok(path) => Binary::Placed(path.clone()),
-            Err(_) => Binary::Unplaced,
-        };
-        let waiters = match std::mem::replace(&mut *self.binary(), next) {
-            Binary::Placing(waiters) => waiters,
-            Binary::Unplaced | Binary::Placed(_) => Vec::new(),
-        };
-        for placing in waiters {
-            self.fetched(placing, placed.clone());
+    fn said(&self, line: String) {
+        let told = HaloTold::Said(line);
+        for heard in self.folders().values_mut() {
+            heard
+                .hearing
+                .retain(|it| it.unbounded_send(told.clone()).is_ok());
         }
     }
 
@@ -229,8 +194,8 @@ impl Processes {
             return;
         };
         running.ended.get_or_insert(end);
-        if let Some(group) = running.group {
-            unsafe { libc::kill(-group, libc::SIGTERM) };
+        if let Some(stop) = running.stop.take() {
+            let _ = stop.send(());
         }
     }
 
@@ -249,119 +214,84 @@ impl Processes {
         self.gone.notify_all();
     }
 
-    fn fetched(&self, placing: Placing, placed: Result<PathBuf, String>) {
-        let Placing { asked, folder } = placing;
-        let asked_to_end = (self.folders().get(&folder))
-            .and_then(|it| it.run.as_ref())
-            .is_some_and(|it| it.ended.is_some());
-        let binary = match (placed, asked_to_end) {
-            (_, true) => return self.finished(&folder, |ended| ended.unwrap_or(HaloEnd::Asked)),
-            (Err(why), false) => return self.finished(&folder, |_| unstarted(why)),
-            (Ok(binary), false) => binary,
+    fn ran(&'static self, asked: &HaloAsked, folder: PathBuf, stopped: oneshot::Receiver<()>) {
+        retire_released_binary(&folder);
+        let run = AssertUnwindSafe(|| self.served(asked, &folder, stopped));
+        let end = match catch_unwind(run) {
+            Ok(end) => end,
+            Err(panic) => HaloEnd::Stopped(HaloStop::Crashed(panicked(panic.as_ref()))),
         };
-        let name = format!("halo {}", asked.network);
-        let watching = {
-            let folder = folder.clone();
-            std::thread::Builder::new()
-                .name(name)
-                .spawn(move || PROCESSES.watched(&asked, &binary, folder))
-        };
-        if let Err(error) = watching {
-            self.finished(&folder, |_| unstarted(said(error)));
-        }
+        self.finished(&folder, |ended| ended.unwrap_or(end));
     }
 
-    fn watched(&'static self, asked: &HaloAsked, binary: &Path, folder: PathBuf) {
-        let argv = argv(asked, &folder, binary, std::process::id());
-        self.ran(&argv, folder);
-    }
-
-    fn ran(&'static self, argv: &[OsString], folder: PathBuf) {
-        let mut child = match spawned(argv) {
-            Ok(child) => child,
-            Err(why) => return self.finished(&folder, |_| unstarted(why)),
+    fn served(
+        &'static self,
+        asked: &HaloAsked,
+        folder: &Path,
+        stopped: oneshot::Receiver<()>,
+    ) -> HaloEnd {
+        let workspace = Workspace::at(folder);
+        let hold = match workspace.hold(Holder::Run) {
+            Ok(hold) => hold,
+            Err(error) => return unstarted(said(error)),
         };
-        let group = libc::pid_t::try_from(child.id()).ok();
-        let asked_to_end = match self
-            .folders()
-            .get_mut(&folder)
-            .and_then(|it| it.run.as_mut())
-        {
-            Some(running) => {
-                running.group = group;
-                running.ended.is_some()
-            }
-            None => true,
+        let flags = Settings {
+            http: Some(([127, 0, 0, 1], 0).into()),
+            halo: Some(([0, 0, 0, 0], 0).into()),
+            ..Settings::default()
         };
-        if let (true, Some(group)) = (asked_to_end, group) {
-            unsafe { libc::kill(-group, libc::SIGTERM) };
-        }
-        let stdout = child.stdout.take();
+        let bootstrap = Bootstrap {
+            owner: Some(asked.owner),
+            join: Some(asked.join.clone()),
+            ..Bootstrap::default()
+        };
         let serving = {
-            let folder = folder.clone();
-            std::thread::spawn(move || {
-                let Some(stdout) = stdout else {
-                    return;
-                };
-                let mut key = None;
-                for line in BufReader::new(stdout).lines().map_while(Result::ok) {
-                    if let Some(said) = line.strip_prefix(KEY) {
-                        key = Some(said.to_owned());
-                    }
-                    let Some(http) = line.strip_prefix(SERVING) else {
-                        continue;
-                    };
-                    if let Some(key) = key.clone() {
-                        let http = http.to_owned();
-                        self.tell(&folder, HaloTold::Serving { key, http });
-                    }
-                }
-            })
+            let folder = folder.to_owned();
+            Box::new(move |key, http| self.tell(&folder, HaloTold::Serving { key, http }))
         };
-        let last = last_line(&mut child);
-        let _ = serving.join();
-        let status = child.wait().map_err(said);
-        self.finished(&folder, |ended| end_of(ended, status, last));
+        let by = RunBy::Host {
+            stop: stopped,
+            serving,
+        };
+        let ran = process::run(
+            &workspace, None, &flags, &bootstrap, None, None, None, by, &hold,
+        );
+        end_of(ran)
     }
 }
 
-fn place(release: &'static str, platform: &'static str) {
-    let fetching: Fetched = Arc::new(|percent| PROCESSES.fetching(percent));
-    rt::task::spawn(async move {
-        let placed = match binary() {
-            Ok(binary) => {
-                let fetched =
-                    super::local_node::halo_placed(release, platform, &binary, &fetching).await;
-                fetched.map(|()| binary)
-            }
-            Err(said) => Err(said),
-        };
-        PROCESSES.placed(placed);
-    });
+fn of_halo_node(module: Option<&str>) -> bool {
+    module.and_then(|path| path.split("::").next()) == Some(HALO_NODE)
 }
 
-fn spawned(argv: &[OsString]) -> Result<Child, String> {
-    let (program, args) = argv.split_first().ok_or("no command")?;
-    let mut command = Command::new(program);
-    command
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    dies_with_this_process(&mut command);
-    command.spawn().map_err(said)
-}
-
-fn last_line(child: &mut Child) -> Option<String> {
-    let stderr = child.stderr.take()?;
-    let mut last = None;
-    for line in BufReader::new(stderr).lines().map_while(Result::ok) {
-        let said = line.trim();
-        if !said.is_empty() {
-            last = Some(said.to_owned());
+fn retire_released_binary(folder: &Path) {
+    let Some(halos) = folder.parent() else {
+        return;
+    };
+    let released = halos.join(RELEASED_BINARY);
+    match std::fs::remove_file(&released) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        Err(error) => {
+            tracing::warn!(target: "ducktape::app", %error, path = %released.display(), "the released halo binary stays");
         }
     }
-    last
+}
+
+fn end_of(ran: Result<(), Ended>) -> HaloEnd {
+    match ran {
+        Ok(()) => HaloEnd::Stopped(HaloStop::Ended),
+        Err(Ended::EndpointLost) => HaloEnd::EndpointLost,
+        Err(Ended::Failed(said)) => HaloEnd::Stopped(HaloStop::Failed(said)),
+    }
+}
+
+fn panicked(panic: &(dyn std::any::Any + Send)) -> String {
+    match (panic.downcast_ref::<&str>(), panic.downcast_ref::<String>()) {
+        (Some(said), _) => (*said).to_owned(),
+        (None, Some(said)) => said.clone(),
+        (None, None) => "a panic without a message".to_owned(),
+    }
 }
 
 fn unstarted(why: String) -> HaloEnd {
@@ -372,93 +302,47 @@ fn tell_end(told: &UnboundedSender<HaloTold>, end: HaloEnd) {
     let _ = told.unbounded_send(HaloTold::Ended(end));
 }
 
-fn argv(asked: &HaloAsked, folder: &Path, binary: &Path, parent: u32) -> Vec<OsString> {
-    let halo: Vec<OsString> = vec![
-        binary.into(),
-        "--workspace".into(),
-        folder.into(),
-        "--join".into(),
-        asked.join.clone().into(),
-        "--owner".into(),
-        asked.owner.to_string().into(),
-        "--http".into(),
-        "127.0.0.1:0".into(),
-        "--halo".into(),
-        "0.0.0.0:0".into(),
-    ];
-    match cfg!(target_os = "macos") {
-        true => {
-            let keep: Vec<OsString> = vec![
-                binary.into(),
-                "keep".into(),
-                "--parent".into(),
-                parent.to_string().into(),
-                "--".into(),
-            ];
-            keep.into_iter().chain(halo).collect()
-        }
-        false => halo,
-    }
-}
-
-#[cfg(target_os = "linux")]
-fn dies_with_this_process(command: &mut Command) {
-    use std::os::unix::process::CommandExt as _;
-    command.process_group(0);
-    unsafe {
-        command.pre_exec(
-            || match libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM) {
-                0 => Ok(()),
-                _ => Err(std::io::Error::last_os_error()),
-            },
-        );
-    }
-}
-
-#[cfg(not(target_os = "linux"))]
-fn dies_with_this_process(command: &mut Command) {
-    use std::os::unix::process::CommandExt as _;
-    command.process_group(0);
-}
-
-fn end_of(
-    ended: Option<HaloEnd>,
-    status: Result<ExitStatus, String>,
-    last: Option<String>,
-) -> HaloEnd {
-    if let Some(ended) = ended {
-        return ended;
-    }
-    let status = match status {
-        Ok(status) => status,
-        Err(said) => return HaloEnd::Stopped(HaloStop::Exited(said)),
-    };
-    match status.code() == Some(ENDPOINT_LOST) {
-        true => HaloEnd::EndpointLost,
-        false => {
-            let last = last.unwrap_or_else(|| format!("The halo ended: {status}."));
-            HaloEnd::Stopped(HaloStop::Exited(last))
-        }
-    }
-}
-
 fn said(error: impl std::fmt::Display) -> String {
     error.to_string()
+}
+
+struct Lines(&'static Runs);
+
+struct Line(&'static Runs, Vec<u8>);
+
+impl<'a> MakeWriter<'a> for Lines {
+    type Writer = Line;
+
+    fn make_writer(&'a self) -> Line {
+        Line(self.0, Vec::new())
+    }
+}
+
+impl io::Write for Line {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.1.extend_from_slice(bytes);
+        Ok(bytes.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+impl Drop for Line {
+    fn drop(&mut self) {
+        let line = String::from_utf8_lossy(&self.1);
+        let line = line.trim_end();
+        if !line.is_empty() {
+            self.0.said(line.to_owned());
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use futures::channel::mpsc::{UnboundedReceiver, unbounded};
-    use std::os::unix::process::ExitStatusExt as _;
-
-    fn exited(code: i32) -> Result<ExitStatus, String> {
-        Ok(ExitStatus::from_raw(code << 8))
-    }
-
-    fn exit_said(said: &str) -> HaloEnd {
-        HaloEnd::Stopped(HaloStop::Exited(said.to_owned()))
-    }
 
     fn told_so_far(hearing: &mut UnboundedReceiver<HaloTold>) -> Vec<HaloTold> {
         let mut told = Vec::new();
@@ -469,7 +353,7 @@ mod tests {
     }
 
     fn ended(folder: &Path) -> Option<HaloEnd> {
-        let folders = PROCESSES.folders();
+        let folders = RUNS.folders();
         let running = folders.get(folder).and_then(|it| it.run.as_ref());
         running.and_then(|it| it.ended.clone())
     }
@@ -481,151 +365,112 @@ mod tests {
         }
     }
 
-    #[test]
-    fn only_the_endpoint_lost_code_ends_as_lost_and_an_asked_end_is_asked_whatever_its_code() {
-        assert_eq!(
-            end_of(None, exited(ENDPOINT_LOST), None),
-            HaloEnd::EndpointLost
-        );
-        let said = Some("halo: no owner".to_owned());
-        assert_eq!(
-            end_of(None, exited(1), said.clone()),
-            exit_said("halo: no owner")
-        );
-        let asked = end_of(Some(HaloEnd::Asked), exited(ENDPOINT_LOST), said);
-        assert_eq!(asked, HaloEnd::Asked);
-        let killed = Ok(ExitStatus::from_raw(libc::SIGTERM));
-        assert!(matches!(
-            end_of(None, killed, None),
-            HaloEnd::Stopped(HaloStop::Exited(_))
-        ));
-        let unwaited = end_of(None, Err("no child".to_owned()), None);
-        assert_eq!(unwaited, exit_said("no child"));
+    fn unstopped() -> oneshot::Sender<()> {
+        oneshot::channel().0
     }
 
-    fn heard(folder: &str, script: &str) -> Vec<HaloTold> {
-        let folder = std::env::temp_dir().join(folder);
+    #[test]
+    fn only_a_lost_endpoint_ends_as_lost_and_a_run_that_returns_unasked_ended_by_itself() {
+        assert_eq!(end_of(Err(Ended::EndpointLost)), HaloEnd::EndpointLost);
+        let failed = end_of(Err(Ended::Failed("no owner".to_owned())));
+        assert_eq!(
+            failed,
+            HaloEnd::Stopped(HaloStop::Failed("no owner".to_owned()))
+        );
+        assert_eq!(end_of(Ok(())), HaloEnd::Stopped(HaloStop::Ended));
+    }
+
+    #[test]
+    fn a_panic_is_told_by_its_message() {
+        let said: Box<dyn std::any::Any + Send> = Box::new("the run's folder vanished");
+        assert_eq!(panicked(said.as_ref()), "the run's folder vanished");
+        let formatted: Box<dyn std::any::Any + Send> = Box::new(format!("at {}", 412));
+        assert_eq!(panicked(formatted.as_ref()), "at 412");
+        let unsaid: Box<dyn std::any::Any + Send> = Box::new(7_u8);
+        assert_eq!(panicked(unsaid.as_ref()), "a panic without a message");
+    }
+
+    #[test]
+    fn an_asked_end_stops_the_run_and_is_told_over_the_end_the_run_returns() {
+        let folder = std::env::temp_dir().join("halo-asked-to-stop");
         let (told, mut hearing) = unbounded();
-        assert_eq!(PROCESSES.hear(&folder, told), Heard::Fresh);
-        let argv: Vec<OsString> = vec!["sh".into(), "-c".into(), script.into()];
-        PROCESSES.ran(&argv, folder.clone());
-        let ran = PROCESSES.folders().get(&folder).map(|it| it.run.is_some());
-        assert_eq!(ran, Some(false));
-        told_so_far(&mut hearing)
-    }
-
-    #[test]
-    fn one_placement_answers_every_start_waiting_on_it() {
-        let mut hearing = Vec::new();
-        let mut waiters = Vec::new();
-        for network in ["placing-a", "placing-b"] {
-            let folder = std::env::temp_dir().join(network);
-            let (told, heard) = unbounded();
-            assert_eq!(PROCESSES.hear(&folder, told), Heard::Fresh);
-            let asked = HaloAsked {
-                network: network.to_owned(),
-                founded: 1,
-                join: String::new(),
-                owner: 21,
-            };
-            waiters.push(Placing { asked, folder });
-            hearing.push(heard);
-        }
-        *PROCESSES.binary() = Binary::Placing(waiters);
-        PROCESSES.fetching(30);
-        PROCESSES.placed(Err("offline".to_owned()));
-        assert!(matches!(*PROCESSES.binary(), Binary::Unplaced));
-        let offline = HaloTold::Ended(unstarted("offline".to_owned()));
-        for mut heard in hearing {
-            let heard = told_so_far(&mut heard);
-            assert_eq!(heard, vec![HaloTold::Fetching(30), offline.clone()]);
-        }
+        let (stop, mut stopped) = oneshot::channel();
+        assert_eq!(RUNS.hear(&folder, told, stop), Heard::Fresh);
+        assert_eq!(stopped.try_recv(), Ok(None));
+        let unlisted = HaloEnd::Stopped(HaloStop::Unlisted("503: not listed".to_owned()));
+        RUNS.ended(&mut RUNS.folders(), &folder, unlisted.clone());
+        assert_eq!(stopped.try_recv(), Ok(Some(())));
+        RUNS.finished(&folder, |ended| ended.unwrap_or(end_of(Ok(()))));
+        assert_eq!(told_so_far(&mut hearing), vec![HaloTold::Ended(unlisted)]);
+        let run = RUNS.folders().get(&folder).map(|it| it.run.is_some());
+        assert_eq!(run, Some(false));
     }
 
     #[test]
     fn one_halo_per_folder_heard_by_every_start_until_stopped_or_left_by_its_last_hearer() {
         let folder = std::env::temp_dir().join("halo-heard-twice");
         let (first, mut first_heard) = unbounded();
-        assert_eq!(PROCESSES.hear(&folder, first.clone()), Heard::Fresh);
-        PROCESSES.tell(&folder, serving());
+        assert_eq!(RUNS.hear(&folder, first.clone(), unstopped()), Heard::Fresh);
+        RUNS.tell(&folder, serving());
         let (second, mut second_heard) = unbounded();
-        assert_eq!(PROCESSES.hear(&folder, second.clone()), Heard::Running);
+        assert_eq!(
+            RUNS.hear(&folder, second.clone(), unstopped()),
+            Heard::Running
+        );
         assert_eq!(told_so_far(&mut first_heard), vec![serving()]);
         assert_eq!(told_so_far(&mut second_heard), vec![serving()]);
-        PROCESSES.left(&folder, &first);
+        RUNS.left(&folder, &first);
         assert_eq!(ended(&folder), None);
-        PROCESSES.left(&folder, &second);
+        RUNS.left(&folder, &second);
         assert_eq!(ended(&folder), Some(HaloEnd::Asked));
-        PROCESSES.finished(&folder, |ended| ended.unwrap_or(HaloEnd::Asked));
-        assert!(!PROCESSES.folders().contains_key(&folder));
+        RUNS.finished(&folder, |ended| ended.unwrap_or(HaloEnd::Asked));
+        assert!(!RUNS.folders().contains_key(&folder));
 
         let unlisted = HaloEnd::Stopped(HaloStop::Unlisted("503: not listed".to_owned()));
-        assert_eq!(PROCESSES.hear(&folder, first.clone()), Heard::Fresh);
-        assert_eq!(PROCESSES.hear(&folder, second.clone()), Heard::Running);
-        PROCESSES.ended(&mut PROCESSES.folders(), &folder, unlisted.clone());
-        PROCESSES.ended(&mut PROCESSES.folders(), &folder, HaloEnd::Asked);
-        PROCESSES.finished(&folder, |ended| ended.unwrap_or(HaloEnd::Asked));
+        assert_eq!(RUNS.hear(&folder, first.clone(), unstopped()), Heard::Fresh);
+        assert_eq!(
+            RUNS.hear(&folder, second.clone(), unstopped()),
+            Heard::Running
+        );
+        RUNS.ended(&mut RUNS.folders(), &folder, unlisted.clone());
+        RUNS.ended(&mut RUNS.folders(), &folder, HaloEnd::Asked);
+        RUNS.finished(&folder, |ended| ended.unwrap_or(HaloEnd::Asked));
         let told = vec![HaloTold::Ended(unlisted)];
         assert_eq!(told_so_far(&mut first_heard), told);
         assert_eq!(told_so_far(&mut second_heard), told);
-        assert_eq!(PROCESSES.hear(&folder, first), Heard::Fresh);
+        assert_eq!(RUNS.hear(&folder, first, unstopped()), Heard::Fresh);
     }
 
     #[test]
-    fn a_halo_is_heard_from_its_key_and_address_to_the_end_its_exit_code_names() {
-        let lost = "echo key 0c6f; echo http http://127.0.0.1:1; echo 'halo: lost' >&2; exit 75";
-        let ended = HaloTold::Ended(HaloEnd::EndpointLost);
-        assert_eq!(heard("halo-lost", lost), vec![serving(), ended]);
-        let failed = "echo 'halo: no owner' >&2; exit 1";
-        let ended = HaloTold::Ended(exit_said("halo: no owner"));
-        assert_eq!(heard("halo-failed", failed), vec![ended]);
-        let keyless = "echo http http://127.0.0.1:1; exit 1";
-        let unsaid = heard("halo-keyless", keyless);
-        assert!(matches!(
-            unsaid.as_slice(),
-            [HaloTold::Ended(HaloEnd::Stopped(HaloStop::Exited(_)))]
-        ));
+    fn only_halo_nodes_own_modules_are_its_lines() {
+        assert!(of_halo_node(Some("halo_node")));
+        assert!(of_halo_node(Some("halo_node::placed::compute")));
+        assert!(!of_halo_node(Some("halo_node_bin")));
+        assert!(!of_halo_node(Some("ducktape_app::backend::halos")));
+        assert!(!of_halo_node(None));
     }
 
     #[test]
-    fn the_halo_runs_the_release_binary_on_its_own_workspace_joined_through_the_apps_node() {
-        let asked = HaloAsked {
-            network: "duckpond".to_owned(),
-            founded: 7,
-            join: "https://node.example".to_owned(),
-            owner: 21,
-        };
-        let folder = PathBuf::from("/home/p/.ducktape/halos/duckpond-7");
-        let binary = PathBuf::from("/home/p/.ducktape/halos/halo");
-        let argv = argv(&asked, &folder, &binary, 99);
-        let words: Vec<String> = argv
-            .iter()
-            .map(|it| it.to_string_lossy().into_owned())
-            .collect();
-        let halo = [
-            "/home/p/.ducktape/halos/halo",
-            "--workspace",
-            "/home/p/.ducktape/halos/duckpond-7",
-            "--join",
-            "https://node.example",
-            "--owner",
-            "21",
-            "--http",
-            "127.0.0.1:0",
-            "--halo",
-            "0.0.0.0:0",
-        ];
-        let kept = [
-            "/home/p/.ducktape/halos/halo",
-            "keep",
-            "--parent",
-            "99",
-            "--",
-        ];
-        let expected: Vec<&str> = match cfg!(target_os = "macos") {
-            true => kept.iter().chain(halo.iter()).copied().collect(),
-            false => halo.to_vec(),
-        };
-        assert_eq!(words, expected);
+    fn a_line_written_reaches_every_hearer_once_whole_and_an_empty_one_none() {
+        use std::io::Write as _;
+        let runs: &'static Runs = Box::leak(Box::new(Runs {
+            folders: Mutex::new(BTreeMap::new()),
+            gone: Condvar::new(),
+        }));
+        let folder = std::env::temp_dir().join("halo-said");
+        let (told, mut hearing) = unbounded();
+        assert_eq!(runs.hear(&folder, told, unstopped()), Heard::Fresh);
+        let mut line = Lines(runs).make_writer();
+        line.write_all(b"2026-12-21T09:14:02Z  INFO halo_node::process: ")
+            .unwrap();
+        line.write_all(b"listed at block 88213\n").unwrap();
+        assert_eq!(told_so_far(&mut hearing), vec![]);
+        drop(line);
+        drop(Lines(runs).make_writer());
+        let said = "2026-12-21T09:14:02Z  INFO halo_node::process: listed at block 88213";
+        assert_eq!(
+            told_so_far(&mut hearing),
+            vec![HaloTold::Said(said.to_owned())]
+        );
     }
 }

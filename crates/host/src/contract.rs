@@ -223,7 +223,8 @@ pub trait Videos: Send + Sync {
     ) -> gpui_kit::Entity<ducktape_av::Movie>;
 }
 
-/// This computer's halos, one per network: each a process of its own with a node key of its own.
+/// This computer's halos, one per network: each run inside the app on a thread of its own, with a
+/// node key and a workspace of its own.
 pub trait Halos: Send + Sync {
     /// Has `told` hear the halo `asked` names, each step of it and its end last: the one that
     /// runs, its newest step told first, else one started for it.
@@ -247,11 +248,9 @@ pub struct HaloAsked {
     pub owner: u64,
 }
 
-/// One step of a halo's process.
+/// One step of a halo's run.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HaloTold {
-    /// The release's halo is being fetched: this many percent of it so far.
-    Fetching(u8),
     /// It serves its own HTTP at `http`, under the node key `key` (hex).
     Serving {
         /// The node key, hex.
@@ -259,11 +258,14 @@ pub enum HaloTold {
         /// Its HTTP address.
         http: String,
     },
-    /// Its process ended.
+    /// A line a halo wrote to the app's log, told to every halo's hearers: the lines of several
+    /// networks' halos interleave.
+    Said(String),
+    /// Its run ended.
     Ended(HaloEnd),
 }
 
-/// How a halo's process ended.
+/// How a halo's run ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HaloEnd {
     /// The host asked it to.
@@ -277,10 +279,15 @@ pub enum HaloEnd {
 /// Why a halo stopped.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HaloStop {
-    /// The release's halo could not be fetched, placed or started here: what went wrong.
+    /// Its run could not begin here (no workspace, no thread, its workspace held elsewhere): what
+    /// went wrong. A join its network refused is the halo's own `Failed`.
     Unstarted(String),
-    /// It ended on its own: the last line it said.
-    Exited(String),
+    /// It stopped on an error: the halo's own sentence.
+    Failed(String),
+    /// It panicked: the panic's message.
+    Crashed(String),
+    /// It ended unasked and without an error.
+    Ended,
     /// Its network did not list it, so the host ended it: the node's answer.
     Unlisted(String),
 }

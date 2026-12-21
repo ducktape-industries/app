@@ -1,6 +1,6 @@
 //! The ducktape release this build names, on this computer: its node, checked, placed and started
 //! apart from the app in a workspace of each network founded here (`nodes/<id>` under the ducktape
-//! home, `local` one founded before), watched and stopped; and its `halo`, which `halos` runs.
+//! home, `local` one founded before), watched and stopped.
 use std::path::{Path, PathBuf};
 
 use borsh::BorshDeserialize;
@@ -9,7 +9,6 @@ use sha2::Digest as _;
 
 const STOPPED: &str = "stopped-in-app";
 const NODES: &str = "binaries";
-const HALOS: &str = "halo";
 const LOCAL: &str = "local";
 const WORKSPACES: &str = "nodes";
 pub(super) const DESCRIPTOR: &str = "network";
@@ -132,27 +131,6 @@ async fn current(
     let named = fetched(&client, release).await?;
     let (url, sha256) = published(&named, release, NODES, platform)?;
     fetched_beside(&client, (&url, &sha256), &installed_at(home), fetching).await
-}
-
-pub(crate) fn halo_release() -> Option<(&'static str, &'static str)> {
-    RELEASED
-        .as_ref()
-        .map(|released| (released.release, released.platform))
-}
-
-pub(crate) async fn halo_placed(
-    release: &str,
-    platform: &str,
-    path: &Path,
-    fetching: &Fetched,
-) -> Result<(), String> {
-    let client = reqwest::Client::new();
-    let named = fetched(&client, release).await?;
-    let (url, sha256) = published(&named, release, HALOS, platform)?;
-    match fetched_beside(&client, (&url, &sha256), path, fetching).await? {
-        Release::Placed => Ok(()),
-        Release::Fetched => put_in_place(path).await,
-    }
 }
 
 async fn retired_halo(home: &Path, workspace: &Path) -> Result<(), String> {

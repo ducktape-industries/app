@@ -455,7 +455,7 @@ pub(crate) fn install_log(caches: Option<&Path>, stderr: bool) {
             Ok(file) => (file, None),
             Err(error) => (None, Some(error)),
         };
-        app_log::install(file, stderr);
+        app_log::install(file, stderr, None);
         if let Some(error) = unbegun {
             tracing::error!(target: "ducktape::phone", %error, "the app's log could not be begun");
         }

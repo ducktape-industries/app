@@ -35,7 +35,7 @@ pub use founding::{
     InputKind, Login, LoginId, LoginRow, NodeAt, Offered, PROVIDERS, Part, Progress, Provider,
     Stage, Step, TeamModel, Waiting, Way, courses, provider_named, providers_matching,
 };
-pub use halo::{Halo, HaloState, Hosted, Ruled, Run as HaloRun, Slot, Switch};
+pub use halo::{Halo, HaloState, Hosted, Ruled, Run as HaloRun, SAID_LINES, Slot, Switch};
 pub use known::{Known, KnownState};
 pub use local_nodes::{
     LocalNodes, LocalNodesShown, NodeRun, Why as StopWhy, removed as node_removed,

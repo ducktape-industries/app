@@ -132,7 +132,7 @@ fn removed(what: What) -> Result<Ended, String> {
             });
         }
         What::Halo(path) => {
-            super::halos::PROCESSES.stopped(&path);
+            super::halos::RUNS.stopped(&path);
             path
         }
         What::Workspace(path) | What::Keys(path) => path,

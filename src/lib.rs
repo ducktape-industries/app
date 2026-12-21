@@ -195,15 +195,20 @@ fn raise_open_file_limit() {
 }
 
 /// The app's sink is `app.log` in its platform state directory, plus a
-/// panic hook that lands in it. `RUST_LOG` ADDS to `info`. The GUI has a
-/// home by now (`install_os` refused without one); the restart waiter, which
-/// has no OS services, logs nowhere when it has none.
+/// panic hook that lands in it, and on macOS and Linux the halos' lines told
+/// to Settings. `RUST_LOG` ADDS to `info`. The GUI has a home by now
+/// (`install_os` refused without one); the restart waiter, which has no OS
+/// services, logs nowhere when it has none.
 #[cfg(not(target_arch = "wasm32"))]
 fn install_log() {
     let log = backend::app_log_files()
         .ok()
         .and_then(|files| files.resume().ok());
-    ducktape_host::backend::app_log::install(log, false);
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
+    let shell = Some(backend::halos::said_lines());
+    #[cfg(not(any(target_os = "macos", target_os = "linux")))]
+    let shell = None;
+    ducktape_host::backend::app_log::install(log, false, shell);
 }
 
 pub(crate) fn version() -> String {

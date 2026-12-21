@@ -1,6 +1,7 @@
 //! The app's log, one format on every shell: tracing's lines at `info` and what `RUST_LOG` adds,
 //! without colour, and a panic's place and backtrace among them as `app_panic`, kept in `app.log`
-//! and `app.previous.log`, each turned over before a line would take it past `BYTES_PER_FILE`.
+//! and `app.previous.log`, each turned over before a line would take it past `BYTES_PER_FILE`;
+//! a shell's own layer, such as the desktop's halo lines, hears the same lines.
 
 use same_file::Handle;
 use std::fs::{File, OpenOptions};
@@ -8,7 +9,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use tracing_subscriber::layer::SubscriberExt as _;
 use tracing_subscriber::util::SubscriberInitExt as _;
-use tracing_subscriber::{EnvFilter, Layer};
+use tracing_subscriber::{EnvFilter, Layer, Registry};
 
 const BYTES_PER_FILE: u64 = 64 * 1024 * 1024;
 
@@ -134,7 +135,11 @@ impl io::Write for Log {
     }
 }
 
-pub fn install(log: Option<Log>, stderr: bool) {
+pub fn install(
+    log: Option<Log>,
+    stderr: bool,
+    shell: Option<Box<dyn Layer<Registry> + Send + Sync>>,
+) {
     let to_stderr = stderr.then(|| {
         tracing_subscriber::fmt::layer()
             .with_ansi(false)
@@ -142,6 +147,7 @@ pub fn install(log: Option<Log>, stderr: bool) {
             .with_filter(filter())
     });
     let _ = tracing_subscriber::registry()
+        .with(shell.map(|shell| shell.with_filter(filter())))
         .with(log.map(file_layer))
         .with(to_stderr)
         .try_init();

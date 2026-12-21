@@ -1,12 +1,14 @@
 //! Settings › Networks' section for this computer's halo of the current network: the one local
-//! switch, its state and node key, and what its owner rules for it, each switch the owner's op.
+//! switch, its state, the halos' newest log lines and the app's log, its node key, and what its
+//! owner rules for it, each switch the owner's op.
 use super::networks::eyebrow;
 use super::setting;
-use crate::shell::ink::{self, Ink, sans};
+use crate::shell::ink::{self, Ink, mono, sans, words};
 use ducktape_host::contract::HaloStop;
 use ducktape_host::locale::Tongue;
-use ducktape_host::session::{Halo, HaloRun, HaloState, Hosted, Ruled, Switch};
+use ducktape_host::session::{Halo, HaloRun, HaloState, Hosted, Ruled, SAID_LINES, Switch};
 use gpui_kit::*;
+use std::collections::VecDeque;
 
 pub(super) fn section(
     halo: &Entity<Halo>,
@@ -38,6 +40,7 @@ pub(super) fn section(
     ];
     if on {
         rows.push(running(halo, state, network, ink, t));
+        rows.push(log_row(&state.said, ink, t));
         rows.extend(state.key.as_deref().map(|key| key_row(key, ink, t)));
         rows.extend(state.refused.as_deref().map(|why| {
             ink::note(
@@ -79,10 +82,7 @@ fn sent(
 
 fn running(halo: &Entity<Halo>, state: &HaloState, network: &str, ink: &Ink, t: Tongue) -> Div {
     let muted = ink.muted;
-    let waits = matches!(
-        state.run,
-        HaloRun::Off | HaloRun::Starting | HaloRun::Fetching(_)
-    );
+    let waits = matches!(state.run, HaloRun::Off | HaloRun::Starting);
     let said = |title: String, color: Hsla, detail: Option<String>| {
         div()
             .flex()
@@ -110,14 +110,6 @@ fn running(halo: &Entity<Halo>, state: &HaloState, network: &str, ink: &Ink, t: 
     match &state.run {
         HaloRun::Off | HaloRun::Starting => row.child(said(
             t.says("Starting", "시작하는 중").to_owned(),
-            ink.ink,
-            None,
-        )),
-        HaloRun::Fetching(percent) => row.child(said(
-            t.says(
-                format!("Getting the halo {percent}%"),
-                format!("halo 받는 중 {percent}%"),
-            ),
             ink.ink,
             None,
         )),
@@ -151,10 +143,23 @@ fn stopped(stop: &HaloStop, network: &str, t: Tongue) -> (String, String) {
             t.says("Couldn't start", "시작하지 못했습니다").to_owned(),
             why.clone(),
         ),
-        HaloStop::Exited(said) => (
-            t.says("Stopped unexpectedly", "예기치 않게 멈췄습니다")
+        HaloStop::Failed(said) => (
+            t.says("Stopped on an error", "오류로 멈췄습니다")
                 .to_owned(),
             said.clone(),
+        ),
+        HaloStop::Crashed(said) => (
+            t.says("The halo crashed", "halo가 비정상 종료했습니다")
+                .to_owned(),
+            said.clone(),
+        ),
+        HaloStop::Ended => (
+            t.says("Stopped by itself", "스스로 멈췄습니다").to_owned(),
+            t.says(
+                "It ended without being asked to and without an error. Start runs it again.",
+                "요청도 오류도 없이 끝났습니다. 시작을 누르면 다시 돕니다.",
+            )
+            .to_owned(),
         ),
         HaloStop::Unlisted(why) => (
             t.says(
@@ -164,6 +169,98 @@ fn stopped(stop: &HaloStop, network: &str, t: Tongue) -> (String, String) {
             why.clone(),
         ),
     }
+}
+
+#[cfg(target_os = "macos")]
+const SHOW_LOG: (&str, &str) = ("Show in Finder", "Finder에서 보기");
+#[cfg(not(target_os = "macos"))]
+const SHOW_LOG: (&str, &str) = ("Show in folder", "폴더에서 보기");
+
+fn log_row(said: &VecDeque<String>, ink: &Ink, t: Tongue) -> Div {
+    #[cfg(not(target_arch = "wasm32"))]
+    let log = crate::backend::app_log_path().ok();
+    #[cfg(target_arch = "wasm32")]
+    let log: Option<std::path::PathBuf> = None;
+    let shown = log.as_ref().map(|path| path.display().to_string());
+    let mut buttons = vec![
+        ink::copy_button(
+            "settings/halo/lines-copy",
+            t.says("Copy lines", "줄 복사"),
+            said.iter().cloned().collect::<Vec<_>>().join("\n"),
+            ink,
+        )
+        .into_any_element(),
+    ];
+    if let Some(path) = log {
+        let opened = path.clone();
+        buttons.push(ink::button_named(
+            "settings/halo/log-open",
+            t.says("Open log", "로그 열기"),
+            t.says("Open the app's log", "앱 로그 열기"),
+            ink::Kind::Small,
+            move |cx| cx.open_with_system(&opened),
+            ink,
+        ));
+        let show = t.says(SHOW_LOG.0, SHOW_LOG.1);
+        buttons.push(ink::button_named(
+            "settings/halo/log-show",
+            show,
+            show,
+            ink::Kind::Small,
+            move |cx| cx.reveal_path(&path),
+            ink,
+        ));
+    }
+    let head = div()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .child(
+            sans(500, 14.)
+                .flex_1()
+                .child(t.says("Halo log", "halo 로그")),
+        )
+        .children(buttons);
+    let hint = match shown {
+        Some(log) => t.says(
+            format!("The halo runs inside this app and writes into its log, {log}. Its newest {SAID_LINES} lines:"),
+            format!("halo는 이 앱 안에서 돌며 앱 로그 {log}에 씁니다. 가장 최근 {SAID_LINES}줄:"),
+        ),
+        None => t.says(
+            format!("The halo's newest {SAID_LINES} lines:"),
+            format!("halo의 가장 최근 {SAID_LINES}줄:"),
+        ),
+    };
+    let lines = match said.is_empty() {
+        true => ink::note(
+            "settings/halo/no-lines",
+            t.says("No lines yet", "아직 줄이 없습니다"),
+            ink.muted,
+        ),
+        false => div()
+            .flex()
+            .flex_col()
+            .p(px(12.))
+            .rounded(px(6.))
+            .border_1()
+            .border_color(ink.line)
+            .bg(ink.surface)
+            .children(said.iter().enumerate().map(|(n, line)| {
+                mono(400, 12.)
+                    .text_color(ink.ink)
+                    .child(words(("settings/halo/line", n), line.clone()))
+            })),
+    };
+    div()
+        .flex()
+        .flex_col()
+        .gap(px(8.))
+        .py(px(12.))
+        .border_b_1()
+        .border_color(ink.line)
+        .child(head)
+        .child(ink::note("settings/halo/log-hint", hint, ink.muted))
+        .child(lines)
 }
 
 fn key_row(key: &str, ink: &Ink, t: Tongue) -> Div {

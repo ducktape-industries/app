@@ -1,5 +1,8 @@
-//! This computer's halo on one network: the process the shell runs for it, as its steps tell it,
-//! and what its owner rules for it on chain, read back after each switch the owner's op sends.
+//! This computer's halo on one network: the run the shell keeps for it, as its steps tell it, with
+//! the newest lines halos wrote to the app's log, and what its owner rules for it on chain, read
+//! back after each switch the owner's op sends.
+
+use std::collections::VecDeque;
 
 use futures::StreamExt as _;
 use futures::channel::mpsc;
@@ -14,13 +17,13 @@ use crate::contract::{HaloAsked, HaloEnd, HaloStop, HaloTold};
 const HALO: &str = "halo";
 const SHELL: &str = "shell";
 const PAGE: u64 = 100;
+pub const SAID_LINES: usize = 20;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Run {
     #[default]
     Off,
     Starting,
-    Fetching(u8),
     Listed,
     Stopped(HaloStop),
 }
@@ -75,6 +78,7 @@ pub struct HaloState {
     pub ruled: Option<Result<Ruled, String>>,
     pub sending: bool,
     pub refused: Option<String>,
+    pub said: VecDeque<String>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -90,8 +94,11 @@ pub enum Next {
 impl HaloState {
     pub fn told(&mut self, told: HaloTold, on: bool) -> Next {
         match told {
-            HaloTold::Fetching(percent) => {
-                self.run = Run::Fetching(percent);
+            HaloTold::Said(line) => {
+                if self.said.len() == SAID_LINES {
+                    self.said.pop_front();
+                }
+                self.said.push_back(line);
                 Next::Nothing
             }
             HaloTold::Serving { key, http } => {
@@ -296,7 +303,7 @@ impl Halo {
             Run::Stopped(_) => {
                 self.edit(|state| state.run = Run::Off, cx);
             }
-            Run::Starting | Run::Fetching(_) | Run::Listed => {
+            Run::Starting | Run::Listed => {
                 if let Some(asked) = &self.asked {
                     halos.stop(asked, HaloEnd::Asked);
                 }
@@ -531,6 +538,7 @@ mod tests {
             ruled: Some(Ok(ruled)),
             sending: false,
             refused: None,
+            said: VecDeque::new(),
         }
     }
 
@@ -545,9 +553,6 @@ mod tests {
     fn a_lost_endpoint_relaunches_and_every_other_end_stops_or_turns_off() {
         let mut state = HaloState::default();
         state.started();
-        assert_eq!(state.told(HaloTold::Fetching(40), true), Next::Nothing);
-        assert_eq!(state.run, Run::Fetching(40));
-        assert_eq!(state.listed(), Next::Nothing);
         let listen = Next::Listen("http://127.0.0.1:4000".to_owned());
         assert_eq!(state.told(serving(), true), listen);
         assert_eq!(state.run, Run::Starting);
@@ -560,16 +565,37 @@ mod tests {
             Next::Relaunch
         );
         assert_eq!(state.run, Run::Starting);
-        let exited = HaloStop::Exited("halo: no owner".to_owned());
-        let failed = HaloTold::Ended(HaloEnd::Stopped(exited.clone()));
-        assert_eq!(state.told(failed, true), Next::Nothing);
-        assert_eq!(state.run, Run::Stopped(exited));
+        let failed = HaloStop::Failed("no owner".to_owned());
+        let told = HaloTold::Ended(HaloEnd::Stopped(failed.clone()));
+        assert_eq!(state.told(told, true), Next::Nothing);
+        assert_eq!(state.run, Run::Stopped(failed));
         assert_eq!(state.listed(), Next::Nothing);
         let asked = HaloTold::Ended(HaloEnd::Asked);
         assert_eq!(state.told(asked.clone(), false), Next::Nothing);
         assert_eq!(state.run, Run::Off);
         assert_eq!(state.told(asked, true), Next::Start);
         assert_eq!(state.run, Run::Off);
+    }
+
+    #[test]
+    fn the_newest_lines_said_are_kept_through_a_stop_and_the_oldest_go_past_the_bound() {
+        let mut state = HaloState::default();
+        state.started();
+        for n in 0..SAID_LINES + 2 {
+            assert_eq!(
+                state.told(HaloTold::Said(format!("line {n}")), true),
+                Next::Nothing
+            );
+        }
+        assert_eq!(state.run, Run::Starting);
+        let stop = HaloTold::Ended(HaloEnd::Stopped(HaloStop::Crashed("boom".to_owned())));
+        assert_eq!(state.told(stop, true), Next::Nothing);
+        assert_eq!(state.said.len(), SAID_LINES);
+        assert_eq!(state.said.front().map(String::as_str), Some("line 2"));
+        let newest = format!("line {}", SAID_LINES + 1);
+        assert_eq!(state.said.back(), Some(&newest));
+        state.started();
+        assert_eq!(state.said.len(), SAID_LINES);
     }
 
     #[test]
@@ -595,7 +621,7 @@ mod tests {
         assert!(state.starts(true, true));
         assert!(!state.starts(false, true));
         assert!(!state.starts(true, false));
-        state.run = Run::Stopped(HaloStop::Exited("gone".to_owned()));
+        state.run = Run::Stopped(HaloStop::Ended);
         assert!(!state.starts(true, true));
         state.run = Run::Listed;
         assert!(!state.starts(true, true));
