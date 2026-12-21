@@ -40,7 +40,7 @@ pub static PROVIDERS: [Provider; 3] = [
         id: "google",
         name: "Gemini",
         company: "Google",
-        ways: &[Way::Key(Wire::Google)],
+        ways: &[Way::Key(Wire::Google), Way::Plan(ModelPlan::GoogleAiUltra)],
     },
 ];
 
@@ -77,7 +77,7 @@ mod tests {
         assert_eq!(chatgpt.plan(), Some(ModelPlan::ChatGpt));
         assert_eq!(chatgpt.wire(), Some(Wire::OpenAi));
         let gemini = provider_named("google").unwrap();
-        assert_eq!(gemini.plan(), None);
+        assert_eq!(gemini.plan(), Some(ModelPlan::GoogleAiUltra));
         assert_eq!(gemini.wire(), Some(Wire::Google));
         assert_eq!(provider_named("Claude"), None);
     }

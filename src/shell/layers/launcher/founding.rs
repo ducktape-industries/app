@@ -1398,6 +1398,14 @@ fn way_named(way: Way, t: Tongue) -> &'static str {
 
 fn way_words(provider: &Provider, way: Way, t: Tongue) -> (String, String) {
     match way {
+        Way::Plan(view_wire::methods::ModelPlan::GoogleAiUltra) => (
+            t.says("Sign in with Google AI Ultra", "Google AI Ultra로 로그인").to_owned(),
+            t.says(
+                "Opens Google's sign-in in your browser. Requests on this plan follow Google's Unpaid Services terms (ai.google.dev/gemini-api/terms): Google may log and review prompts and responses.",
+                "브라우저에서 Google 로그인을 엽니다. 이 요금제의 요청은 Google의 Unpaid Services 약관(ai.google.dev/gemini-api/terms)을 따르며, Google이 프롬프트와 응답을 기록하고 검토할 수 있습니다.",
+            )
+            .to_owned(),
+        ),
         Way::Plan(_) => (
             t.says(
                 format!("Sign in with a {} plan", provider.name),

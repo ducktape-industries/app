@@ -84,8 +84,22 @@ impl Net {
     }
 
     pub(crate) async fn post_text(&self, url: &str, kind: &str, text: String) -> Result<Answer> {
+        self.post_text_with(url, kind, text, &[]).await
+    }
+
+    pub(crate) async fn post_text_with(
+        &self,
+        url: &str,
+        kind: &str,
+        text: String,
+        headers: &[(String, String)],
+    ) -> Result<Answer> {
         self.sent(url, |client, url| {
-            client.post(url).header("content-type", kind).body(text)
+            let mut request = client.post(url).header("content-type", kind);
+            for (name, value) in headers {
+                request = request.header(name.as_str(), value.as_str());
+            }
+            request.body(text)
         })
         .await
     }

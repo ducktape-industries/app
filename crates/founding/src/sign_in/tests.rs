@@ -51,7 +51,7 @@ fn a_begun_sign_in_asks_for_the_challenge_of_the_verifier_it_keeps() {
 
 #[test]
 fn a_claude_sign_in_comes_back_on_the_page_that_shows_its_code() {
-    let asked_for = authorize(&CLAUDE, "ch4l", "st8").unwrap();
+    let asked_for = authorize(&CLAUDE, "ch4l", "st8", "n0").unwrap();
     let url = url::Url::parse(&asked_for).unwrap();
     let pairs: Vec<(String, String)> = url.query_pairs().into_owned().collect();
     let asked = |name: &str| {
@@ -63,6 +63,7 @@ fn a_claude_sign_in_comes_back_on_the_page_that_shows_its_code() {
     assert_eq!(asked("code"), Some("true"));
     assert_eq!(asked("code_challenge"), Some("ch4l"));
     assert_eq!(asked("state"), Some("st8"));
+    assert_eq!(asked("nonce"), None);
     let shown = format!("{page}?code=c0de&state=st8");
     assert_eq!(
         pasted_parts(&shown),
@@ -207,4 +208,107 @@ fn a_key_is_sealed_for_the_node_it_names() {
     );
     let other = delivery::open_as_node(&[8; delivery::KEY], &made.sealed);
     assert!(other.is_err(), "another node's key opens it");
+}
+
+#[test]
+fn a_google_ai_ultra_sign_in_asks_its_quota_and_a_nonce_and_makes_its_proof_key() {
+    let (url, pending) = start(ModelPlan::GoogleAiUltra).unwrap();
+    let url = url::Url::parse(&url).unwrap();
+    let pairs: Vec<(String, String)> = url.query_pairs().into_owned().collect();
+    let asked = |name: &str| {
+        let found = pairs.iter().find(|(key, _)| key == name);
+        found.map(|(_, value)| value.clone())
+    };
+    assert_eq!(asked("nonce"), Some(pending.nonce.clone()));
+    let scope = asked("scope").unwrap_or_default();
+    let quota = scope.split(' ').any(|scope| scope == GOOGLE_AI_ULTRA_QUOTA);
+    assert!(quota, "{scope}");
+    let redirect = asked("redirect_uri");
+    assert_eq!(redirect.as_deref(), Some(GOOGLE_AI_ULTRA.redirect_uri));
+    assert!(pending.proof_key.is_some());
+    let (_, unbound) = start(ModelPlan::Claude).unwrap();
+    assert_eq!(unbound.proof_key, None);
+}
+
+#[test]
+fn a_code_is_traded_with_a_proof_named_by_its_hash_for_the_token_address() {
+    let key = dpop::Key::from_secret(&[7u8; 32]).unwrap();
+    let proof = proof_of(&GOOGLE_AI_ULTRA, &key, "c0de").unwrap();
+    let claims = proof.split('.').nth(1).unwrap();
+    let claims: serde_json::Value =
+        serde_json::from_slice(&URL_SAFE_NO_PAD.decode(claims).unwrap()).unwrap();
+    assert_eq!(claims["jti"], dpop::id_of("c0de"));
+    assert_eq!(claims["htu"], GOOGLE_AI_ULTRA.token_url);
+    assert_eq!(claims["htm"], "POST");
+    assert_eq!(claims.get("nonce"), None);
+}
+
+fn answer(scope: &str, id_token: String, token_type: &str) -> Tokens {
+    Tokens {
+        access_token: "a".to_owned(),
+        refresh_token: Some("r".to_owned()),
+        expires_in: Some(3599),
+        id_token: Some(id_token),
+        scope: Some(scope.to_owned()),
+        token_type: Some(token_type.to_owned()),
+    }
+}
+
+#[test]
+fn a_token_answer_is_taken_only_with_its_quota_bearer_access_and_this_sign_ins_id_token() {
+    let facts = &GOOGLE_AI_ULTRA;
+    let now = 1_800_000_000_000;
+    let id = |issuer: &str, nonce: &str| {
+        token(serde_json::json!({
+            "iss": issuer,
+            "aud": facts.client_id,
+            "nonce": nonce,
+            "exp": 1_800_000_600u64,
+        }))
+    };
+    let google = "https://accounts.google.com";
+    let scope = format!("openid email {GOOGLE_AI_ULTRA_QUOTA}");
+    let taken = answer(&scope, id(google, "n1"), "Bearer");
+    assert_eq!(checked(facts, &taken, "n1", now), Ok(()));
+    let another_sign_in = answer(&scope, id(google, "n2"), "Bearer");
+    assert!(checked(facts, &another_sign_in, "n1", now).is_err());
+    let another_issuer = answer(&scope, id("https://example.com", "n1"), "Bearer");
+    assert!(checked(facts, &another_issuer, "n1", now).is_err());
+    let no_quota = answer("openid email", id(google, "n1"), "Bearer");
+    assert!(checked(facts, &no_quota, "n1", now).is_err());
+    let bound = answer(&scope, id(google, "n1"), "DPoP");
+    assert!(checked(facts, &bound, "n1", now).is_err());
+    assert!(checked(facts, &taken, "n1", 1_800_000_600_000).is_err());
+    let plain = Tokens {
+        id_token: None,
+        scope: None,
+        token_type: None,
+        ..answer("", String::new(), "")
+    };
+    assert_eq!(checked(&CHATGPT, &plain, "", now), Ok(()));
+}
+
+#[test]
+fn a_bound_grant_carries_its_client_secret_and_proof_key_as_the_model_halo_reads_them() {
+    let key = dpop::Key::from_secret(&[7u8; 32]).unwrap();
+    let grant = |client_secret: Option<String>, proof: Option<Proof>| Grant {
+        header: GRANT_HEADER.to_owned(),
+        prefix: GRANT_PREFIX.to_owned(),
+        access: "a".to_owned(),
+        expires_at: 1,
+        refresh: "r".to_owned(),
+        token_url: GOOGLE_AI_ULTRA.token_url.to_owned(),
+        client_id: "c".to_owned(),
+        scopes: Vec::new(),
+        form: true,
+        client_secret,
+        proof: proof.map(Box::new),
+    };
+    let bound = grant(Some("s".to_owned()), Some(Proof { key: key.clone() }));
+    let json = serde_json::to_value(&bound).unwrap();
+    assert_eq!(json["client_secret"], "s");
+    assert_eq!(json["proof"], serde_json::json!({ "key": key }));
+    let unbound = serde_json::to_value(grant(None, None)).unwrap();
+    assert_eq!(unbound.get("client_secret"), None);
+    assert_eq!(unbound.get("proof"), None);
 }

@@ -40,6 +40,7 @@ pub async fn exchange(
     url: &str,
     form: bool,
     fields: &[(String, String)],
+    headers: &[(String, String)],
 ) -> Result<(u16, Vec<u8>), String> {
     let (kind, body) = match form {
         true => {
@@ -59,7 +60,7 @@ pub async fn exchange(
     };
     let answer = client
         .0
-        .post_text(url, kind, body)
+        .post_text_with(url, kind, body, headers)
         .await
         .map_err(|error| format!("{url} could not be reached: {error}"))?;
     let status = answer.status();

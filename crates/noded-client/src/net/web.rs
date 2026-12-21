@@ -38,14 +38,20 @@ impl Net {
     }
 
     pub(crate) async fn post_text(&self, url: &str, kind: &str, text: String) -> Result<Answer> {
-        self.send(
-            url,
-            "POST",
-            Some(JsValue::from_str(&text)),
-            &[("content-type".into(), kind.into())],
-            false,
-        )
-        .await
+        self.post_text_with(url, kind, text, &[]).await
+    }
+
+    pub(crate) async fn post_text_with(
+        &self,
+        url: &str,
+        kind: &str,
+        text: String,
+        headers: &[(String, String)],
+    ) -> Result<Answer> {
+        let mut sent = vec![("content-type".to_owned(), kind.to_owned())];
+        sent.extend_from_slice(headers);
+        let body = Some(JsValue::from_str(&text));
+        self.send(url, "POST", body, &sent, false).await
     }
 
     pub(crate) async fn post_stream(

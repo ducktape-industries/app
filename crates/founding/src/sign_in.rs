@@ -7,6 +7,7 @@ use std::sync::{Mutex, PoisonError};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use model_wire::dpop;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 use view_wire::methods::{ModelPlan, ModelTo};
@@ -69,10 +70,14 @@ struct Login {
     authorize_url: &'static str,
     token_url: &'static str,
     client_id: &'static str,
+    client_secret: Option<&'static str>,
     scopes: &'static [&'static str],
     redirect_uri: &'static str,
     form: bool,
     params: &'static [(&'static str, &'static str)],
+    bound: bool,
+    issuers: &'static [&'static str],
+    granted: Option<&'static str>,
 }
 
 const CLAUDE: Login = Login {
@@ -82,10 +87,14 @@ const CLAUDE: Login = Login {
     authorize_url: "https://claude.ai/oauth/authorize",
     token_url: "https://platform.claude.com/v1/oauth/token",
     client_id: "9d1c250a-e61b-44d9-88ed-5944d1962f5e",
+    client_secret: None,
     scopes: &["user:profile", "user:inference"],
     redirect_uri: "https://platform.claude.com/oauth/code/callback",
     form: false,
     params: &[("code", "true")],
+    bound: false,
+    issuers: &[],
+    granted: None,
 };
 
 const CHATGPT: Login = Login {
@@ -98,6 +107,7 @@ const CHATGPT: Login = Login {
     authorize_url: "https://auth.openai.com/oauth/authorize",
     token_url: "https://auth.openai.com/oauth/token",
     client_id: "app_EMoamEEZ73f0CkXaXp7hrann",
+    client_secret: None,
     scopes: &["openid", "profile", "email", "offline_access"],
     redirect_uri: "http://localhost:1455/auth/callback",
     form: true,
@@ -106,6 +116,29 @@ const CHATGPT: Login = Login {
         ("codex_cli_simplified_flow", "true"),
         ("originator", "codex_cli_rs"),
     ],
+    bound: false,
+    issuers: &[],
+    granted: None,
+};
+
+const GOOGLE_AI_ULTRA_QUOTA: &str =
+    "https://www.googleapis.com/auth/generative-language.peruserquota";
+
+const GOOGLE_AI_ULTRA: Login = Login {
+    base: model_wire::google::BASE,
+    headers: &[],
+    claims: &[],
+    authorize_url: "https://accounts.google.com/o/oauth2/v2/auth",
+    token_url: "https://oauth2.googleapis.com/token",
+    client_id: "1023131902207-qip7ip8p3hl0hi4cptjkv2dkigkt03om.apps.googleusercontent.com",
+    client_secret: Some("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"),
+    scopes: &["openid", "email", "profile", GOOGLE_AI_ULTRA_QUOTA],
+    redirect_uri: "http://127.0.0.1:1457/oauth2callback",
+    form: true,
+    params: &[],
+    bound: true,
+    issuers: &["https://accounts.google.com", "accounts.google.com"],
+    granted: Some(GOOGLE_AI_ULTRA_QUOTA),
 };
 
 struct Waiting {
@@ -113,13 +146,17 @@ struct Waiting {
     pending: Pending,
 }
 
-/// A plan's browser sign-in begun and not yet finished: its plan, and the PKCE verifier and state
-/// its code is traded with.
+/// A plan's browser sign-in begun and not yet finished: its plan, the PKCE verifier and state its
+/// code is traded with, the nonce its ID token must name, and the key a bound grant proves with.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Pending {
     plan: ModelPlan,
     verifier: String,
     state: String,
+    #[serde(default)]
+    nonce: String,
+    #[serde(default)]
+    proof_key: Option<dpop::Key>,
 }
 
 #[derive(Serialize)]
@@ -150,6 +187,15 @@ struct Grant {
     client_id: String,
     scopes: Vec<String>,
     form: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    client_secret: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    proof: Option<Box<Proof>>,
+}
+
+#[derive(Serialize)]
+struct Proof {
+    key: dpop::Key,
 }
 
 #[derive(Deserialize)]
@@ -161,12 +207,17 @@ struct Tokens {
     expires_in: Option<u64>,
     #[serde(default)]
     id_token: Option<String>,
+    #[serde(default)]
+    scope: Option<String>,
+    #[serde(default)]
+    token_type: Option<String>,
 }
 
 fn login(plan: ModelPlan) -> &'static Login {
     match plan {
         ModelPlan::Claude => &CLAUDE,
         ModelPlan::ChatGpt => &CHATGPT,
+        ModelPlan::GoogleAiUltra => &GOOGLE_AI_ULTRA,
     }
 }
 
@@ -227,7 +278,7 @@ fn waiting() -> std::sync::MutexGuard<'static, Vec<Waiting>> {
     WAITING.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-fn authorize(facts: &Login, challenge: &str, state: &str) -> Result<String, Failed> {
+fn authorize(facts: &Login, challenge: &str, state: &str, nonce: &str) -> Result<String, Failed> {
     let mut url = url::Url::parse(facts.authorize_url)
         .map_err(|error| Failed::Asked(format!("the authorize URL: {error}")))?;
     {
@@ -238,6 +289,10 @@ fn authorize(facts: &Login, challenge: &str, state: &str) -> Result<String, Fail
         query.append_pair("code_challenge", challenge);
         query.append_pair("code_challenge_method", "S256");
         query.append_pair("state", state);
+        let identified = !facts.issuers.is_empty();
+        if identified {
+            query.append_pair("nonce", nonce);
+        }
         let scoped = !facts.scopes.is_empty();
         if scoped {
             query.append_pair("scope", &facts.scopes.join(" "));
@@ -250,12 +305,24 @@ fn authorize(facts: &Login, challenge: &str, state: &str) -> Result<String, Fail
 }
 
 pub fn start(plan: ModelPlan) -> Result<(String, Pending), Failed> {
+    let facts = login(plan);
+    let proof_key = match facts.bound {
+        true => Some(dpop::Key::from_secret(&rand::random()).map_err(Failed::Asked)?),
+        false => None,
+    };
     let pending = Pending {
         plan,
         verifier: random(),
         state: random(),
+        nonce: random(),
+        proof_key,
     };
-    let url = authorize(login(plan), &challenge(&pending.verifier), &pending.state)?;
+    let url = authorize(
+        facts,
+        &challenge(&pending.verifier),
+        &pending.state,
+        &pending.nonce,
+    )?;
     Ok((url, pending))
 }
 
@@ -314,16 +381,62 @@ async fn tokens(
     client: &noded_client::oauth::Provider,
     facts: &Login,
     fields: &[(String, String)],
+    headers: &[(String, String)],
 ) -> Result<Tokens, Failed> {
-    let (status, body) = noded_client::oauth::exchange(client, facts.token_url, facts.form, fields)
-        .await
-        .map_err(Failed::Unreached)?;
+    let exchanged =
+        noded_client::oauth::exchange(client, facts.token_url, facts.form, fields, headers).await;
+    let (status, body) = exchanged.map_err(Failed::Unreached)?;
     if status != 200 {
         let words: String = String::from_utf8_lossy(&body).chars().take(300).collect();
         let said = format!("{} answered {status}: {words}", facts.token_url);
         return Err(Failed::Asked(said));
     }
     serde_json::from_slice(&body).map_err(|error| Failed::Asked(error.to_string()))
+}
+
+fn proof_of(facts: &Login, key: &dpop::Key, code: &str) -> Result<String, Failed> {
+    let at_seconds = now_ms()? / 1000;
+    let id = dpop::id_of(code);
+    dpop::proof(key, facts.token_url, &id, at_seconds, None).map_err(Failed::Asked)
+}
+
+fn checked(facts: &Login, tokens: &Tokens, nonce: &str, now_ms: u64) -> Result<(), Failed> {
+    if dpop::binds_access(tokens.token_type.as_deref()) {
+        return Err(Failed::Asked(format!(
+            "{} bound the access token to the proof key (token_type DPoP), which this sign-in does not send",
+            facts.token_url
+        )));
+    }
+    if let Some(wanted) = facts.granted {
+        let scopes = tokens.scope.as_deref().unwrap_or_default();
+        let granted = scopes.split(' ').any(|scope| scope == wanted);
+        if !granted {
+            return Err(Failed::Asked(format!(
+                "the sign-in did not grant {wanted}: sign in again and allow it"
+            )));
+        }
+    }
+    let identified = !facts.issuers.is_empty();
+    if !identified {
+        return Ok(());
+    }
+    let token = tokens
+        .id_token
+        .as_deref()
+        .ok_or_else(|| Failed::Asked("the provider sent no ID token".to_owned()))?;
+    let said = |pointer: &str| claim(token, pointer);
+    let issued_here = said("/iss").is_some_and(|issuer| facts.issuers.contains(&issuer.as_str()));
+    let for_this_app = said("/aud").as_deref() == Some(facts.client_id);
+    let for_this_sign_in = said("/nonce").as_deref() == Some(nonce);
+    let expires_s = said("/exp").and_then(|exp| exp.parse::<u64>().ok());
+    let unexpired = expires_s.unwrap_or_default().saturating_mul(1000) > now_ms;
+    let held = [issued_here, for_this_app, for_this_sign_in, unexpired];
+    match held.iter().all(|check| *check) {
+        true => Ok(()),
+        false => Err(Failed::Asked(
+            "the provider's ID token is not this sign-in's".to_owned(),
+        )),
+    }
 }
 
 fn take(login: &str) -> Result<Pending, Failed> {
@@ -373,7 +486,11 @@ async fn grant(
             "the pasted code belongs to another sign-in".to_owned(),
         ));
     }
-    let fields = vec![
+    let proven = match &pending.proof_key {
+        Some(key) => vec![(dpop::HEADER.to_owned(), proof_of(facts, key, &code)?)],
+        None => Vec::new(),
+    };
+    let mut fields = vec![
         ("grant_type".to_owned(), "authorization_code".to_owned()),
         ("code".to_owned(), code),
         ("redirect_uri".to_owned(), facts.redirect_uri.to_owned()),
@@ -381,7 +498,11 @@ async fn grant(
         ("code_verifier".to_owned(), pending.verifier),
         ("state".to_owned(), pending.state),
     ];
-    let tokens = tokens(client, facts, &fields).await?;
+    if let Some(secret) = facts.client_secret {
+        fields.push(("client_secret".to_owned(), secret.to_owned()));
+    }
+    let tokens = tokens(client, facts, &fields, &proven).await?;
+    checked(facts, &tokens, &pending.nonce, now_ms()?)?;
     let refresh = tokens
         .refresh_token
         .clone()
@@ -411,6 +532,8 @@ async fn grant(
         client_id: facts.client_id.to_owned(),
         scopes: Vec::new(),
         form: facts.form,
+        client_secret: facts.client_secret.map(str::to_owned),
+        proof: pending.proof_key.map(|key| Box::new(Proof { key })),
     };
     Ok(Account {
         name,

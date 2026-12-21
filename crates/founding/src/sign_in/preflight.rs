@@ -4,7 +4,7 @@ use std::collections::BTreeMap;
 
 use abi::founding::{Details, LEVEL};
 use model::usage::{Source, full_until, windows_of};
-use model_wire::{Offered, anthropic, codex, google};
+use model_wire::{Offered, anthropic, codex, google, interactions};
 use noded_client::oauth::Provider;
 use view_wire::methods::ModelPlan;
 
@@ -278,9 +278,11 @@ pub async fn finish(id: &str, pasted: &str, name: String) -> Result<Outcome, Str
 }
 
 pub async fn login(pending: Pending, pasted: &str, name: String) -> Result<Outcome, String> {
-    let (wire, source) = match pending.plan {
+    let plan = pending.plan;
+    let (wire, source) = match plan {
         ModelPlan::Claude => (Wire::Anthropic, Source::ClaudeLogin),
         ModelPlan::ChatGpt => (Wire::OpenAi, Source::ChatGptLogin),
+        ModelPlan::GoogleAiUltra => (Wire::Google, Source::GoogleLogin),
     };
     let client = Provider::default();
     let account = grant(&client, pending, pasted, wire.service().into(), name)
@@ -294,7 +296,17 @@ pub async fn login(pending: Pending, pasted: &str, name: String) -> Result<Outco
         let until = (reset != u64::MAX).then_some(reset);
         return Ok(Outcome::Limited { until });
     }
-    offered(&client, wire, account, model::Kind::Grant, windows).await
+    match plan {
+        ModelPlan::GoogleAiUltra => Ok(Outcome::Ready(Checked {
+            account: Box::new(account),
+            kind: model::Kind::Grant,
+            models: interactions::offered(),
+            windows,
+        })),
+        ModelPlan::Claude | ModelPlan::ChatGpt => {
+            offered(&client, wire, account, model::Kind::Grant, windows).await
+        }
+    }
 }
 
 pub async fn key(keyed: Keyed, name: String) -> Result<Outcome, String> {
