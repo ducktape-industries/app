@@ -260,6 +260,44 @@ pub(super) fn button_named(
     )
 }
 
+pub(super) fn radio_mark(picked: bool) -> &'static str {
+    match picked {
+        true => "icons/circle-dot.svg",
+        false => "icons/circle.svg",
+    }
+}
+
+pub(super) fn radio_button(
+    id: impl Into<ElementId>,
+    text: impl Into<SharedString>,
+    picked: bool,
+    pick: impl Fn(&mut App) + 'static,
+    ink: &Ink,
+) -> AnyElement {
+    let text = text.into();
+    let button = sans(500, 15.)
+        .id(id)
+        .control(Role::RadioButton, text.clone())
+        .aria_toggled(picked.into())
+        .h(px(tall(44.)))
+        .px(px(18.))
+        .flex()
+        .flex_shrink_0()
+        .items_center()
+        .gap(px(10.))
+        .border(px(1.5))
+        .border_color(ink.ink)
+        .text_color(ink.ink)
+        .cursor_pointer()
+        .on_click(move |_, _, cx| {
+            cx.stop_propagation();
+            pick(cx)
+        })
+        .child(icon(radio_mark(picked), ink.ink))
+        .child(text);
+    crate::a11y::keyboard(button, ink.ring(false)).into_any_element()
+}
+
 struct Copied(Option<(SharedString, SharedString)>);
 
 impl Global for Copied {}
@@ -505,24 +543,23 @@ pub(super) fn spinner(id: impl Into<ElementId>, lit: Hsla) -> AnyElement {
         .into_any_element()
 }
 
-pub(super) fn progress_glyph(
-    glyph: Option<&'static str>,
-    id: impl Into<ElementId>,
-    lit: Hsla,
-) -> AnyElement {
-    let place = div()
+pub(super) fn icon(path: &'static str, lit: Hsla) -> Svg {
+    svg()
+        .path(path)
+        .flex_none()
+        .size(px(SPINNER))
+        .text_color(lit)
+}
+
+pub(super) fn on_the_line(mark: impl IntoElement) -> Div {
+    div()
         .w(px(SPINNER))
         .flex_none()
         .flex()
         .items_center()
-        .justify_center();
-    match glyph {
-        Some(glyph) => place.child(glyph),
-        None => place
-            .child(ONE_LINE_OF_THE_TYPE_AROUND)
-            .child(spinner(id, lit)),
-    }
-    .into_any_element()
+        .justify_center()
+        .child(ONE_LINE_OF_THE_TYPE_AROUND)
+        .child(mark)
 }
 
 /// `<input>`'s box around a bare field: `height 44px; padding 0 12px;

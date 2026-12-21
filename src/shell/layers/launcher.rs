@@ -59,9 +59,9 @@ fn rail(
     let phases = walk::phases(t).into_iter().enumerate().map(|(nth, phase)| {
         let here = nth == walked.at;
         let (mark, color, weight) = match nth.cmp(&walked.at) {
-            std::cmp::Ordering::Less => ("✓", ink.ink, 400),
-            std::cmp::Ordering::Equal => ("●", ink.ink, 600),
-            std::cmp::Ordering::Greater => ("○", ink.muted, 400),
+            std::cmp::Ordering::Less => (icon("icons/circle-check.svg", ink.ok), ink.ink, 400),
+            std::cmp::Ordering::Equal => (icon("icons/circle-dot.svg", ink.ink), ink.ink, 600),
+            std::cmp::Ordering::Greater => (icon("icons/circle.svg", ink.faint), ink.muted, 400),
         };
         let name = match walked.network.filter(|_| here) {
             Some(network) => format!("{phase} · {network}"),
@@ -72,23 +72,19 @@ fn rail(
             false => &[],
         };
         let rows = steps.iter().enumerate().map(|(row, step)| {
-            let color = match step.progress {
-                Progress::Waiting => ink.muted,
-                Progress::Failed => ink.danger,
-                Progress::Done | Progress::Running => ink.ink,
-            };
+            let (color, weight) = named(step.progress, ink);
             div()
                 .id(SharedString::from(format!("flow/{nth}/{row}")))
                 .flex()
                 .items_baseline()
                 .gap(px(10.))
-                .pl(px(25.))
+                .pl(px(28.))
                 .child(
-                    progress_mark(step.progress, 12., color)
+                    progress_mark(step.progress, 13., ink)
                         .debug_selector(move || format!("flow/{nth}/{row}/mark")),
                 )
                 .child(
-                    sans(400, 13.)
+                    sans(weight, 13.)
                         .debug_selector(move || format!("flow/{nth}/{row}/label"))
                         .text_color(color)
                         .child(step.title.clone()),
@@ -105,10 +101,10 @@ fn rail(
                     .flex()
                     .items_baseline()
                     .gap(px(12.))
-                    .child(sans(500, 13.).text_color(color).child(mark))
+                    .child(sans(weight, 15.).child(on_the_line(mark)))
                     .child(sans(weight, 15.).text_color(color).child(name)),
             )
-            .children(now.map(|now| sans(400, 13.).pl(px(25.)).text_color(ink.muted).child(now)))
+            .children(now.map(|now| sans(400, 13.).pl(px(28.)).text_color(ink.muted).child(now)))
             .children(rows)
     });
     div()
@@ -139,22 +135,18 @@ fn part_list(parts: &[Part], ink: &Ink) -> Option<AnyElement> {
         return None;
     }
     let rows = parts.iter().enumerate().map(|(nth, part)| {
-        let color = match part.progress {
-            Progress::Waiting => ink.muted,
-            Progress::Failed => ink.danger,
-            Progress::Done | Progress::Running => ink.ink,
-        };
+        let (color, weight) = named(part.progress, ink);
         div()
             .id(SharedString::from(format!("part/{nth}")))
             .flex()
             .items_baseline()
             .gap(px(10.))
             .child(
-                progress_mark(part.progress, 12., color)
+                progress_mark(part.progress, 14., ink)
                     .debug_selector(move || format!("part/{nth}/mark")),
             )
             .child(
-                sans(400, 14.)
+                sans(weight, 14.)
                     .debug_selector(move || format!("part/{nth}/label"))
                     .text_color(color)
                     .child(part.title.clone()),
@@ -202,19 +194,30 @@ fn progress(
         .into_any_element()
 }
 
-fn progress_mark(progress: Progress, size: f32, color: Hsla) -> Div {
-    sans(500, size)
-        .text_color(color)
-        .child(progress_glyph(walk::mark(progress), "mark", color))
+fn named(progress: Progress, ink: &Ink) -> (Hsla, u16) {
+    match progress {
+        Progress::Waiting => (ink.muted, 400),
+        Progress::Done => (ink.ink, 400),
+        Progress::Running | Progress::Failed => (ink.ink, 500),
+    }
+}
+
+fn progress_mark(progress: Progress, size: f32, ink: &Ink) -> Div {
+    let lit = match progress {
+        Progress::Done => ink.ok,
+        Progress::Running => ink.ink,
+        Progress::Waiting => ink.faint,
+        Progress::Failed => ink.danger,
+    };
+    sans(400, size).child(match walk::mark(progress) {
+        Some(glyph) => on_the_line(icon(glyph, lit)),
+        None => on_the_line(spinner("mark", lit)),
+    })
 }
 
 fn step_rows<'a>(steps: &'a [Step], ink: &'a Ink) -> impl Iterator<Item = AnyElement> + 'a {
     steps.iter().enumerate().map(move |(nth, step)| {
-        let color = match step.progress {
-            Progress::Waiting => ink.muted,
-            Progress::Failed => ink.danger,
-            Progress::Done | Progress::Running => ink.ink,
-        };
+        let (color, weight) = named(step.progress, ink);
         div()
             .id(SharedString::from(format!("step/{nth}")))
             .flex()
@@ -224,7 +227,7 @@ fn step_rows<'a>(steps: &'a [Step], ink: &'a Ink) -> impl Iterator<Item = AnyEle
             .border_b_1()
             .border_color(ink.line)
             .child(
-                progress_mark(step.progress, 15., color)
+                progress_mark(step.progress, 15., ink)
                     .debug_selector(move || format!("step/{nth}/mark")),
             )
             .child(
@@ -233,8 +236,9 @@ fn step_rows<'a>(steps: &'a [Step], ink: &'a Ink) -> impl Iterator<Item = AnyEle
                     .flex_col()
                     .gap(px(2.))
                     .child(
-                        sans(500, 15.)
+                        sans(weight, 15.)
                             .debug_selector(move || format!("step/{nth}/label"))
+                            .text_color(color)
                             .child(step.title.clone()),
                     )
                     .child(

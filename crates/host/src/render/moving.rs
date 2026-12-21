@@ -6,7 +6,8 @@ use super::*;
 use gpui_kit::{
     AbsoluteLength, Animation, AnimationExt as _, AnyElement, App, Bounds, DefiniteLength,
     ElementId, Fill, GlobalElementId, Hsla, InspectorElementId, IntoElement, LayoutId, Length,
-    Pixels, Point, Refineable as _, Rgba, StyleRefinement, Styled, Window, canvas, div, point, px,
+    Pixels, Point, Refineable as _, Rgba, StyleRefinement, Styled, Window, canvas, div,
+    ease_in_out, point, px,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -30,9 +31,30 @@ const UNTURNED: [f32; 2] = [1., 0.];
 const SETTLED_DECAY: f32 = 7.;
 const BISECTIONS: u32 = 24;
 
+pub(super) type Shown = Rc<Cell<f32>>;
+
+struct Arrival {
+    last: u64,
+    shown: Shown,
+}
+
+pub(super) fn fades_in<E: Styled + IntoElement + 'static>(picture: E, shown: Shown) -> AnyElement {
+    let fade = Animation::new(crate::motion::FADE.duration).with_easing(ease_in_out);
+    picture
+        .with_animation(host_id("arrival"), fade, move |picture, now| {
+            shown.set(match now < shown.get() {
+                true => 1.,
+                false => now,
+            });
+            picture.opacity(shown.get())
+        })
+        .into_any_element()
+}
+
 #[derive(Default)]
 pub(super) struct Moving {
     seen: HashMap<(AuthoredPath, ElementId), Seen>,
+    arrivals: HashMap<(AuthoredPath, u64), Arrival>,
     places: Places,
     ghosts: Vec<Ghost>,
     pane: Rc<Cell<Option<Point<Pixels>>>>,
@@ -112,9 +134,31 @@ impl Moving {
     pub(super) fn begin(&mut self) {
         let walk = self.walk;
         self.seen.retain(|_, seen| seen.last == walk);
+        self.arrivals
+            .retain(|_, arrival| arrival.last == walk && arrival.shown.get() < 1.);
         self.ghosts.retain(|ghost| !ghost.done.get());
         self.drawn_before = walk > 0;
         self.walk += 1;
+    }
+
+    pub(super) fn picture_waits(&mut self, at: &AuthoredPath, hash: u64) {
+        let arrival = Arrival {
+            last: self.walk,
+            shown: Shown::default(),
+        };
+        self.arrivals.insert((at.clone(), hash), arrival);
+    }
+
+    pub(super) fn picture_arrives(&mut self, at: &AuthoredPath, hash: u64) -> Option<Shown> {
+        let arrival = self.arrivals.get_mut(&(at.clone(), hash))?;
+        arrival.last = self.walk;
+        Some(arrival.shown.clone())
+    }
+
+    #[cfg(test)]
+    pub(super) fn arriving(&self) -> Vec<f32> {
+        let arrivals = self.arrivals.values();
+        arrivals.map(|arrival| arrival.shown.get()).collect()
     }
 
     pub(super) fn pane_mark(&self) -> impl IntoElement + use<> {

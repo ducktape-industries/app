@@ -83,10 +83,10 @@ pub(super) fn done(steps: &[Step]) -> usize {
 
 pub(super) fn mark(progress: Progress) -> Option<&'static str> {
     match progress {
-        Progress::Done => Some("✓"),
+        Progress::Done => Some("icons/circle-check.svg"),
         Progress::Running => None,
-        Progress::Waiting => Some("○"),
-        Progress::Failed => Some("×"),
+        Progress::Waiting => Some("icons/circle.svg"),
+        Progress::Failed => Some("icons/circle-x.svg"),
     }
 }
 

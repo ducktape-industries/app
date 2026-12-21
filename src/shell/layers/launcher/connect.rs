@@ -133,12 +133,9 @@ impl LauncherLayer {
                 )
                 .cursor_pointer()
                 .flex_shrink_0()
-                .child(
-                    sans(400, 16.)
-                        .text_color(ink.muted)
-                        .hover(move |style| style.text_color(danger))
-                        .child("×"),
-                )
+                .child(sans(400, 15.).child(on_the_line(
+                    icon("icons/x.svg", ink.muted).hover(move |style| style.text_color(danger)),
+                )))
                 .on_click(move |_, _, cx| {
                     forget_session.update(cx, |session, cx| session.forget(&forget_target, cx))
                 });

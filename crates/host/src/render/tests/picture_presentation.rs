@@ -438,3 +438,101 @@ fn a_picture_whose_blobs_do_not_read_draws_its_fallback_and_is_not_asked_again(
     );
     assert!(!drew(&mut native, "loading"));
 }
+
+struct Pane {
+    tree: Entity<ViewTree>,
+    covered: bool,
+}
+
+impl Render for Pane {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        let tree = (!self.covered).then(|| self.tree.clone());
+        div().size_full().children(tree)
+    }
+}
+
+struct Fading {
+    pane: Entity<Pane>,
+    native: gpui_kit::VisualTestContext,
+}
+
+impl Fading {
+    fn begun(cx: &mut gpui_kit::TestAppContext) -> Self {
+        cx.update(gpui_kit::init);
+        let (reader, _) = reading(Ok(png(40, 20)));
+        let window = cx.open_window(size(px(80.), px(40.)), |_, cx| Pane {
+            tree: cx.new(|_| ViewTree::new(blob_picture(6)).with_reader(reader)),
+            covered: false,
+        });
+        let pane = window.root(cx).unwrap();
+        let native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        let mut fading = Self { pane, native };
+        fading.draws();
+        fading.native.run_until_parked();
+        fading.draws();
+        fading
+    }
+
+    fn draws(&mut self) {
+        self.native.update(crate::render::refresh_and_draw);
+    }
+
+    fn passes(&mut self, millis: u64) {
+        let time = std::time::Duration::from_millis(millis);
+        self.native.executor().advance_clock(time);
+        self.draws();
+    }
+
+    fn covers(&mut self, covered: bool) {
+        let pane = self.pane.clone();
+        self.native.update(|_, cx| {
+            pane.update(cx, |pane, cx| {
+                pane.covered = covered;
+                cx.notify();
+            })
+        });
+        self.draws();
+    }
+
+    fn arriving(&mut self) -> Vec<f32> {
+        let pane = self.pane.clone();
+        self.native
+            .update(|_, cx| pane.read(cx).tree.read(cx).motions.arriving())
+    }
+}
+
+#[gpui_kit::test]
+fn a_picture_fades_in_once_where_its_placeholder_was_drawn(cx: &mut gpui_kit::TestAppContext) {
+    let mut fading = Fading::begun(cx);
+    assert_eq!(fading.arriving(), [0.], "it takes the placeholder's place");
+    fading.passes(100);
+    let [partly] = fading.arriving()[..] else {
+        panic!("one picture arriving");
+    };
+    assert!(0. < partly && partly < 1., "halfway at {partly}");
+    fading.passes(300);
+    fading.draws();
+    assert!(fading.arriving().is_empty(), "the fade ended");
+    fading.covers(true);
+    fading.covers(false);
+    assert!(fading.arriving().is_empty(), "back whole, with no fade");
+}
+
+#[gpui_kit::test]
+fn a_picture_whose_pane_is_covered_as_it_fades_is_whole_when_the_pane_is_back(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let mut fading = Fading::begun(cx);
+    fading.passes(100);
+    assert!(fading.arriving().iter().all(|shown| *shown < 1.));
+    fading.covers(true);
+    assert_eq!(fading.arriving().len(), 1, "covered as it fades");
+    fading.covers(false);
+    let shown = fading.arriving();
+    assert!(
+        shown.iter().all(|shown| *shown == 1.),
+        "it does not start again: {shown:?}"
+    );
+    fading.draws();
+    assert!(fading.arriving().is_empty());
+}

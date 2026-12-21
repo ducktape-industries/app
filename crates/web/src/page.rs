@@ -441,12 +441,19 @@ fn downloads_bar(rows: &[crate::downloads::Download], cx: &mut Context<Page>) ->
                         .role(Role::Button)
                         .aria_label("Dismiss")
                         .cursor_pointer()
+                        .flex()
+                        .items_center()
                         .px_1()
                         .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                             this.shared.downloads.borrow_mut().dismiss(dismissed);
                             cx.notify();
                         }))
-                        .child("×"),
+                        .child(
+                            svg()
+                                .path("icons/x.svg")
+                                .size(px(14.))
+                                .text_color(rgb(0x555555)),
+                        ),
                 )
             })
     });

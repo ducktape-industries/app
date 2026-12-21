@@ -196,18 +196,14 @@ impl LauncherLayer {
             let card =
                 |place: NodeAt, id: &'static str, title: &'static str, words: &'static str| {
                     let pick = self.on_founding(move |founding, cx| founding.pick_place(place, cx));
-                    let label = if state.place == place {
-                        format!("◉ {title}")
-                    } else {
-                        format!("○ {title}")
-                    };
+                    let picked = state.place == place;
                     div()
                         .flex_1()
                         .min_w_0()
                         .flex()
                         .flex_col()
                         .gap_2()
-                        .child(ink::button(id, label, Kind::Secondary, pick, false, &ink))
+                        .child(ink::radio_button(id, title, picked, pick, &ink))
                         .child(sans(400, 13.).text_color(ink.muted).child(words))
                 };
             body.push(
@@ -769,10 +765,9 @@ fn option(
         false => ink.line,
     };
     let mark = match (many, picked) {
-        (true, true) => "☑",
-        (true, false) => "☐",
-        (false, true) => "◉",
-        (false, false) => "○",
+        (true, true) => "icons/square-check.svg",
+        (true, false) => "icons/square.svg",
+        (false, picked) => radio_mark(picked),
     };
     let words = (!caption.is_empty()).then(|| {
         sans(400, 12.)
@@ -791,7 +786,7 @@ fn option(
         .border_color(border)
         .cursor_pointer()
         .on_click(move |_, _, cx| pick(cx))
-        .child(sans(500, 14.).child(mark))
+        .child(sans(500, 14.).child(on_the_line(icon(mark, ink.ink))))
         .child(
             div()
                 .min_w_0()

@@ -109,7 +109,12 @@ impl gpui_kit::RenderOnce for Mark {
     }
 }
 
-fn with_raster(mut element: Div, image: Arc<RenderImage>, style: &wire::ImageStyle) -> Div {
+fn with_raster(
+    mut element: Div,
+    image: Arc<RenderImage>,
+    style: &wire::ImageStyle,
+    arrives: Option<super::moving::Shown>,
+) -> Div {
     let picture = img(image)
         .size_full()
         .grayscale(style.grayscale)
@@ -121,7 +126,11 @@ fn with_raster(mut element: Div, image: Arc<RenderImage>, style: &wire::ImageSty
         false => picture,
     };
     picture.style().corner_radii = element.style().corner_radii.clone();
-    element.child(picture.id(host_id("raster")))
+    let picture = picture.id(host_id("raster"));
+    match arrives {
+        Some(shown) => element.child(super::moving::fades_in(picture, shown)),
+        None => element.child(picture),
+    }
 }
 
 fn side_given(side: Option<gpui_kit::Length>) -> bool {
@@ -272,10 +281,14 @@ impl ViewTree {
                 let fit = raster_fit(element.style(), image_style.object_fit, window);
                 match self.raster(*hash, data, fit, cx) {
                     Shown::Drawn(image) => {
-                        element = with_raster(element, image, image_style);
+                        let arrives = self.motions.picture_arrives(&self.authored_path, *hash);
+                        element = with_raster(element, image, image_style, arrives);
                         None
                     }
                     Shown::Pending | Shown::Undecoded => {
+                        if *loading {
+                            self.motions.picture_waits(&self.authored_path, *hash);
+                        }
                         Self::image_state(*loading, *fallback, state_children, false)
                     }
                     Shown::Failed => Self::image_state(*loading, *fallback, state_children, true),
