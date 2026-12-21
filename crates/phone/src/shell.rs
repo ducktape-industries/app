@@ -314,6 +314,7 @@ fn hear_moves(shared: &Shared, cx: &mut App) {
 }
 
 fn move_to(origin: String, cx: &mut App) {
+    leave(cx);
     let phone = cx.global::<Phone>();
     let common = phone.shared.common.clone();
     let (stack, window) = (phone.stack.clone(), phone.window.clone());
@@ -329,7 +330,7 @@ fn move_to(origin: String, cx: &mut App) {
     if let Some((handle, root)) = window.and_then(|(handle, root)| Some((handle, root.upgrade()?)))
     {
         let moved = handle.update(cx, |_, window, cx| {
-            root.update(cx, |root, cx| *root = Root::new(shared, stack, window, cx));
+            root.update(cx, |root, cx| root.move_over(shared, window, cx));
         });
         if let Err(error) = moved {
             tracing::warn!(target: "ducktape::phone", %error, "the window did not take up the network it moved to");
@@ -1677,6 +1678,13 @@ impl Root {
         let here = &self.shared.session.read(cx).get().connected_rpc;
         self.switching.take_if(|(_, _, node)| node != here);
         cx.notify();
+    }
+
+    fn move_over(&mut self, shared: Shared, window: &mut Window, cx: &mut Context<Self>) {
+        let switching = self.switching.take();
+        self.left_network(cx);
+        *self = Root::new(shared, self.stack.clone(), window, cx);
+        self.switching = switching;
     }
 
     /// The network listed its programs, or one's code moved on: Home's
@@ -4616,7 +4624,16 @@ mod tests {
         let held = shared
             .session
             .read_with(cx, |session, _| session.network().clone());
-        cx.update(|_, cx| super::hear_moves(&shared, cx));
+        let kept = tempfile::tempdir().expect("a folder");
+        cx.update(|_, cx| {
+            super::keep_stack(
+                &shared,
+                &stack,
+                Keeper::at(kept.path().join("phone.json")),
+                cx,
+            );
+            super::hear_moves(&shared, cx);
+        });
         shared.session.update(cx, |session, cx| {
             session.connect_through(FAR.into(), answering("far"), cx)
         });
@@ -4628,6 +4645,143 @@ mod tests {
         });
         assert_eq!(top(&stack, cx), None, "an old link opened");
         assert_eq!(alert(cx), None);
+    }
+
+    #[gpui_kit::test]
+    fn a_tap_that_moves_to_another_chain_opens_its_link_there_over_none_of_the_old_screens(
+        cx: &mut TestAppContext,
+    ) {
+        use ducktape_host::backend::RecentEndpoint;
+        use ducktape_host::session::SessionState;
+        const THERE: &str = "http://127.0.0.1:2";
+        const FAR: &str = "http://127.0.0.1:4";
+        const THERES: &str = "phone-move-there-chat";
+        let kept = tempfile::tempdir().expect("a folder");
+        cx.executor().allow_parking();
+        cx.update(gpui_kit::init);
+        let shared = cx.update(|cx| Shared::for_test(Default::default(), Default::default(), cx));
+        let stack = cx.new(|_| Stack::default());
+        cx.update(|cx| {
+            let registrar = crate::push::Registrar::start(shared.clone(), cx);
+            keep_stack(
+                &shared,
+                &stack,
+                Keeper::at(kept.path().join("phone.json")),
+                cx,
+            );
+            hear_moves(&shared, cx);
+            cx.set_global(Phone {
+                shared: shared.clone(),
+                stack: stack.clone(),
+                window: None,
+                waiting: Vec::new(),
+                notices: Vec::new(),
+                registrar,
+            })
+        });
+        let (root, cx) =
+            cx.add_window_view(|window, cx| Root::new(shared.clone(), stack.clone(), window, cx));
+        cx.update(|window, cx| {
+            window.activate_window();
+            cx.global_mut::<Phone>().window = Some((window.window_handle(), root.downgrade()));
+        });
+        shared.screen.update(cx, |screen, cx| {
+            screen.set(Screen::Desk, cx);
+        });
+        cx.run_until_parked();
+        let chain_of = |network| {
+            ducklink::ChainId::of(network, &[0; 32])
+                .unwrap()
+                .to_string()
+        };
+        let (there, far) = (chain_of("testkit"), chain_of("far"));
+        let before = SessionState {
+            connected: true,
+            connected_rpc: THERE.into(),
+            network: "testkit".into(),
+            chain: there,
+            ..SessionState::default()
+        };
+        shared.session.update(cx, |session, cx| {
+            session.seed(before, cx);
+            cx.emit(SessionEvent::Connected);
+        });
+        cx.run_until_parked();
+        shared.rail.update(cx, |rail, cx| {
+            rail.read_off(Roster::listing(&[THERES, PROGRAM]), cx)
+        });
+        cx.run_until_parked();
+        root.update(cx, |root, cx| root.open(THERES, cx));
+        cx.run_until_parked();
+        assert_eq!(top(&stack, cx), Some(THERES));
+
+        let registrar = cx.update(|_, cx| cx.global::<Phone>().registrar.clone());
+        let far_node = RecentEndpoint {
+            url: FAR.into(),
+            network: "far".into(),
+            ..RecentEndpoint::default()
+        };
+        (shared.known).update(cx, |known, cx| known.note(far_node, cx));
+        registrar.update(cx, |this, _| this.heard(FAR, &far));
+        let to_far = ducklink::mint(&far, PROGRAM, &["room"]).unwrap();
+        root.update(cx, |root, cx| root.take_link(to_far, cx));
+        assert!(
+            root.read_with(cx, |root, _| root.switching.is_some()),
+            "the tap did not switch"
+        );
+
+        let held = shared
+            .session
+            .read_with(cx, |session, _| session.network().clone());
+        shared.session.update(cx, |_, cx| {
+            cx.emit(SessionEvent::OtherChain {
+                origin: FAR.into(),
+                chain: far.clone(),
+            })
+        });
+        cx.run_until_parked();
+        let moved = cx.update(|_, cx| cx.global::<Phone>().shared.clone());
+        let moved_network = moved
+            .session
+            .read_with(cx, |session, _| session.network().clone());
+        assert!(
+            !std::sync::Arc::ptr_eq(&moved_network, &held),
+            "the phone did not move to far's network"
+        );
+        assert_eq!(top(&stack, cx), None, "testkit's screen came over to far");
+        assert_eq!(
+            stack.read_with(cx, |stack, _| stack.instance(THERES)),
+            None,
+            "testkit's program stayed open on far"
+        );
+
+        assert!(
+            root.read_with(cx, |root, _| root.switching.is_some()),
+            "the move dropped the tapped link"
+        );
+        let landed = SessionState {
+            connected: true,
+            connected_rpc: FAR.into(),
+            network: "far".into(),
+            chain: far,
+            ..SessionState::default()
+        };
+        moved.session.update(cx, |session, cx| {
+            session.seed(landed, cx);
+            cx.emit(SessionEvent::Connected);
+        });
+        cx.run_until_parked();
+        assert_eq!(top(&stack, cx), None, "the link opened before far listed");
+        ducktape_host::runtime::seat_for_test(&moved.net.network, PROGRAM, 320);
+        moved.rail.update(cx, |rail, cx| {
+            rail.read_off(Roster::listing(&[PROGRAM]), cx)
+        });
+        cx.run_until_parked();
+        assert_eq!(
+            top(&stack, cx),
+            Some(PROGRAM),
+            "the tapped link did not open on far"
+        );
     }
 
     /// The window over a phone on a network with an account (the stack, not
