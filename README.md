@@ -487,8 +487,9 @@ CI is `.forge/workflows/lint.toml` and `gates.toml`, run once in `main`'s merge 
 squash commit a change lands, never on a push to `main`; `lint.toml` also runs on each change opened or
 given a new head: format, clippy (`-D warnings`, native, the host features and
 the wasm crates) and the unit tests of every library and binary, `cargo test --locked --workspace --lib --bins`,
-then the view-wire scenario replay on its own (`every_view_wire_scenario` with
-`-- --ignored`): it reads the kernel's slot feeds, which are one per process.
+then the view-wire scenario replay on its own (the same command with `every_view_wire_scenario
+-- --ignored`, so it runs from the binaries just built): it reads the kernel's slot feeds, which are
+one per process.
 A unit test the pods sandbox cannot run (it allows no UDP and no unix
 socket) is `#[ignore]`d with that reason, and
 `.forge/workflows/integration.toml` runs those with `-- --ignored` on the
