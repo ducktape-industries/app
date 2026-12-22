@@ -46,7 +46,9 @@ that was built, which its `linux` job writes in `plan.json`; no node is asked fo
   (`--installer`, signed into the channel file's `installers`), signing each one's url under the mirror: `--sequence`, `--display` and `--published-at`
   (the commit's time, so every publish of one commit asks for the same tag, and the signer
   refuses a second record for it) come from `plan.json`, and `--record
-  /shared/releases/app/` writes the release record. The archives stay in the check's work folder
+  /shared/releases/app/` writes the release record. In files each archive goes to
+  `/shared/releases/app/<channel>/Ducktape-<platform>.tar.gz`, over that channel's last one, so files
+  holds one copy per channel and platform, and R2 every release. The archives stay in the check's work folder
   beside `out`, which `publish.json` names, so the signer commits them into files and pushes the
   tag `release/<channel>/<sequence>` without putting them twice. `upload-order` is what
   `publish-release` printed: each archive's name, then the DMG's, in the order R2 takes them, the

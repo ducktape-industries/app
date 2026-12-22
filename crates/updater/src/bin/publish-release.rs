@@ -307,7 +307,8 @@ fn record(
         .map(|(platform, _)| {
             let sha = manifest.artifacts[platform].sha256;
             let name = layout::archive_name(&sha, platform);
-            serde_json::json!({"path": format!("{root}/{sha}/{name}"), "from": format!("{out}/{name}")})
+            let path = format!("{root}/{}/Ducktape-{platform}.tar.gz", args.channel.name());
+            serde_json::json!({"path": path, "from": format!("{out}/{name}")})
         })
         .collect();
     let tag = serde_json::json!({
@@ -533,10 +534,16 @@ mod tests {
         let asked_for: serde_json::Value =
             serde_json::from_slice(&std::fs::read(out.join("publish.json")).unwrap()).unwrap();
         let wanted = serde_json::json!({
-            "files": [{"path": format!("/shared/releases/app/{sha}/{name}"), "from": format!("out/{name}")}],
+            "files": [{
+                "path": format!("/shared/releases/app/development/Ducktape-{}.tar.gz", Platform::HOST.key()),
+                "from": format!("out/{name}"),
+            }],
             "tag": {"name": "release/development/7", "message": text, "time": 7},
         });
-        assert_eq!(asked_for, wanted);
+        assert_eq!(
+            asked_for, wanted,
+            "the path names no release, so a channel's next archive takes the last one's place"
+        );
         let stranger = Handed {
             inputs: Vec::new(),
             ..handed
