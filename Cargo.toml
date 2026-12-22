@@ -14,6 +14,7 @@
 name = "ducktape-app"
 edition.workspace = true
 version.workspace = true
+license.workspace = true
 publish = false
 description = "A local-first consensus workspace for people and agents"
 authors = ["Ducktape contributors"]
@@ -39,6 +40,7 @@ exclude = ["vendor/gpui-kit", "vendor/gpui-pre", "vendor/gpui-web", "vendor/gpui
 [workspace.package]
 edition = "2024"
 version = "0.1.0"
+license = "Apache-2.0"
 
 [workspace.dependencies]
 

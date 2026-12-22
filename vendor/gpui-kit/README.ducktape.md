@@ -1,6 +1,7 @@
 # gpui-kit: a `multithreaded` feature
 
-One change, in `Cargo.toml` only. `Cargo.toml.orig` is left as published.
+One change, in `Cargo.toml` only. `Cargo.toml.orig` is left as published. The published crate leaves its
+license file out, so `LICENSE-APACHE` is upstream's, from the commit `.cargo_vcs_info.json` names.
 
 Published gpui-kit takes `gpui-pre-platform` and `gpui-pre-web` with their default features.
 That default is `multithreaded`, which pulls `wasm_thread` into a wasm build through

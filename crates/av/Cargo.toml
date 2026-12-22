@@ -39,6 +39,7 @@
 name = "ducktape-av"
 edition.workspace = true
 version.workspace = true
+license.workspace = true
 publish = false
 
 [features]

@@ -2,6 +2,7 @@
 name = "ducktape-updater"
 edition.workspace = true
 version.workspace = true
+license.workspace = true
 publish = false
 
 # The desktop app's self-update, as a pure library: the update state machine

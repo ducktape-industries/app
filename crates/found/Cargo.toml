@@ -5,6 +5,7 @@
 name = "ducktape-found"
 edition.workspace = true
 version.workspace = true
+license.workspace = true
 publish = false
 
 [dependencies]

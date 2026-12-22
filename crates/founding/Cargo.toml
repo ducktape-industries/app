@@ -2,6 +2,7 @@
 name = "ducktape-founding"
 edition.workspace = true
 version.workspace = true
+license.workspace = true
 publish = false
 description = "The app's side of founding a ducktape network: the setup channel and what the app answers"
 

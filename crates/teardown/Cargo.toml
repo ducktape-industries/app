@@ -2,6 +2,7 @@
 name = "ducktape-teardown"
 edition.workspace = true
 version.workspace = true
+license.workspace = true
 publish = false
 description = "Ending a ducktape network as stateless steps the app calls in order"
 

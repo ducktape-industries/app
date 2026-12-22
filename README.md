@@ -494,7 +494,7 @@ artifact pieces then show links and HTTPS opens in the system browser.
 
 CI is `.forge/workflows/lint.toml` and `gates.toml`, run once in `main`'s merge line on the
 squash commit a change lands, never on a push to `main`; `lint.toml` also runs on each change opened or
-given a new head: format, clippy (`-D warnings`, native, the host features and
+given a new head: the license every crate states, format, clippy (`-D warnings`, native, the host features and
 the wasm crates) and the unit tests of every library and binary, `cargo test --locked --workspace --lib --bins`,
 then the view-wire scenario replay on its own (the same command with `every_view_wire_scenario
 -- --ignored`, so it runs from the binaries just built): it reads the kernel's slot feeds, which are
@@ -573,3 +573,9 @@ and are not a consistent snapshot across pages. Rates need two observations
 from the same node lifetime. Payload bytes are not physical interface bytes;
 blob transfers overlap Halo traffic. Peer connection paths and signed heights
 are separate observations, and unknown paths differ from no observed path.
+
+## License
+
+[Apache-2.0](LICENSE). What others made keeps its own license, beside it: each crate under `vendor/`, the
+typefaces in `assets/fonts`, libopus in `crates/av/opus` and the Gradle wrapper in `phone/android`. Cisco's
+OpenH264 is fetched by the app, not held here, under `src/backend/openh264-license.txt`.
