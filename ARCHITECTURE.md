@@ -61,9 +61,12 @@ programs and then moves the pin here.
   every key into the seats goes through `runtime::current_id`, which maps
   the programs role's renames to the id it runs under now, and what its view
   kept under the former id, its secrets included (`secrets::carry`), moves
-  to the new one on first use. Today the host still links program crates and runs
-  features of theirs; every program crate in `crates/host/Cargo.toml` is a
-  breach of this rule still to remove.
+  to the new one on first use. The host links no program, only the contract
+  crates that hold a program's ops, queries and replies. Through those it
+  still calls particular programs by name and runs features of theirs, such as
+  asking an agent (`backend/quickchat.rs`), Spotlight's search
+  (`backend/search.rs`) and notices (`runtime/notify.rs`); each is a breach of
+  this rule still to remove.
 - **No payload.** `program.query` and `op.submit` carry `Call{target, body}`:
   the app signs and forwards `body` and returns the program's bytes as they
   are. `op.bulk` carries several such steps, signs them as one `$bulk` frame

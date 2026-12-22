@@ -11,7 +11,8 @@ use noded_client::hex::{hex_decode, hex_encode};
 use noded_client::identity;
 use noded_client::wire::{Frame, Layer, Status, salt};
 use noded_client::{Asked, Client, Signer};
-use push::devices::{Address, Contact, Enrollment, Registration, Token};
+use push::devices::{Contact, Enrollment, Registration};
+use push::{Address, Token};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 

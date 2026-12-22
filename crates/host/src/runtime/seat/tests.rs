@@ -937,7 +937,8 @@ fn programs_env(height: u64, origin: ::program::Origin) -> ::program::Env {
 
 fn programs_swapping(program: &str, at: u64) -> (::program::MockHost, abi::BlobId, abi::BlobId) {
     use ::program::{HashKind, MockHost, Origin, Program as _, Sibling};
-    use ::programs::{CODE_KIND, Change, Entry, Genesis, Op, Programs, Scheduled};
+    use ::programs::{CODE_KIND, Change, Entry, Genesis, Op, Scheduled};
+    use programs_program::Programs;
     let store = MockHost::default();
     let entry = |code| Entry {
         program: program.into(),
@@ -1018,7 +1019,7 @@ fn serve_programs(stream: &mut std::net::TcpStream, programs: &::program::MockHo
     let frame: noded_client::wire::Frame = abi::decode(&frame).unwrap();
     let asked = abi::decode(&frame.body.payload).unwrap();
     let env = programs_env(tip + 1, ::program::Origin::Signed(frame.body.signer));
-    let reply = ::programs::Programs::query(&programs.query(env), asked).unwrap();
+    let reply = programs_program::Programs::query(&programs.query(env), asked).unwrap();
     respond(stream, "200 OK", &abi::encode(&abi::encode(&reply)));
 }
 

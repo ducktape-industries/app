@@ -110,7 +110,6 @@ design.workspace = true
 describe.workspace = true
 sha2.workspace = true
 identity.workspace = true
-halo-contract.workspace = true
 # feature `passkey` only: a passkey's answer read and checked, and the frame it signs
 # (`backend/passkey.rs`)
 keyscheme = { workspace = true, optional = true }
@@ -137,7 +136,6 @@ model.workspace = true
 crosspond-contract.workspace = true
 egress-contract.workspace = true
 sessions-contract.workspace = true
-valset-contract.workspace = true
 rand.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -239,8 +237,7 @@ rcgen = { version = "0.14", default-features = false, features = ["crypto", "rin
 keyscheme = { workspace = true, features = ["testkit"] }
 # the passkey tests' keys and signatures
 p256 = "0.13"
-# the consent card's words for a validators' vote
-valset.workspace = true
+programs-program.workspace = true
 # the tests' keys: commonware's ed25519, through noded-client's impl
 commonware-cryptography.workspace = true
 commonware-codec.workspace = true

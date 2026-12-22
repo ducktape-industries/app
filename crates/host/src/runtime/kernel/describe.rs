@@ -85,7 +85,7 @@ async fn module(node: &Node, code: abi::BlobId) -> Result<Module, wire::Error> {
                 Err(_) => return Err(None),
             };
             Ok(rt::task::blocking(move || {
-                let section = blob.part(::describe::section)?;
+                let section = blob.part(|code| ::describe::section(code, ::describe::SECTION))?;
                 let code = section.code();
                 let hash: [u8; 32] = sha2::Sha256::digest(code.bytes).into();
                 let file = code.file.map(|(path, at)| (path.to_owned(), at));

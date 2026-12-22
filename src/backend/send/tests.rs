@@ -490,7 +490,7 @@ fn leb128(mut value: usize) -> Vec<u8> {
 }
 
 pub(crate) fn identity_code() -> Vec<u8> {
-    let schema = abi::encode(&::program::schema::interface::<identity::Identity>());
+    let schema = abi::encode(&::program::schema::interface::<identity_program::Identity>());
     let name = SECTION.as_bytes();
     let mut section = leb128(name.len());
     section.extend_from_slice(name);

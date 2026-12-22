@@ -7,9 +7,10 @@
 //! validators, identity) from a view whose own program is not: an account
 //! with a grant may change that view's code (no vote reviews it), and the
 //! card says what the op does in the target program's own words
-//! (`program.describe`). Two ops ask no card: a view's own device entry (identity's
-//! `PublishDeviceEntry`, `RetireDeviceEntry` naming the requesting view's program; any
-//! other program's entry is carded), and `op.put`: the host builds
+//! (`program.describe`). Two kinds of op ask no card. One is identity's ops on a
+//! program's device entries, device group, shared secret and recovery seals, where
+//! the program they name is the requesting view's own; naming any other program
+//! they are carded. The other is `op.put`: the host builds
 //! that blobs-role `Put` itself (`kernel::node::put`) from the bytes the
 //! view hands it, so the view never writes the op and no card asks. The
 //! app is a blind host, but it already names
@@ -455,6 +456,9 @@ pub fn needed(
             | identity::Op::ShareSecret {
                 program: ref entry, ..
             }
+            | identity::Op::SealToRecoveryKey {
+                program: ref entry, ..
+            }
             | identity::Op::RetireDeviceEntry { program: ref entry }
                 if entry == program =>
             {
@@ -565,6 +569,8 @@ pub fn needed(
             | identity::Op::PublishDeviceKeyPackages { .. }
             | identity::Op::SetAccountMlsKey { .. }
             | identity::Op::ShareSecret { .. }
+            | identity::Op::SealToRecoveryKey { .. }
+            | identity::Op::PublishRecoveryKey { .. }
             | identity::Op::NodeAccount { .. }
             | identity::Op::Invite { .. }
             | identity::Op::WithdrawInvite { .. }
@@ -1323,6 +1329,13 @@ mod tests {
                 epoch: 2,
                 sealed: vec![10],
             },
+            identity::Op::SealToRecoveryKey {
+                key: vec![11],
+                program: "chat".into(),
+                generation: 1,
+                epoch: 2,
+                sealed: vec![12],
+            },
         ]
         .map(|op| abi::encode(&op));
         for body in [publish, retire].into_iter().chain(group) {
@@ -1331,22 +1344,6 @@ mod tests {
             let other = needed("other", Some(&roles), identity::PROGRAM, &body, Some(7));
             assert!(other.is_some());
         }
-    }
-
-    #[test]
-    fn a_role_vote_reads_in_its_programs_words() {
-        let open = halo_contract::Op::Open {
-            name: "ducktape/live".into(),
-            cap: halo_contract::Class::Client,
-        };
-        let vote = valset::Op::Vote(valset::Motion::Role {
-            role: abi::role::HALO.into(),
-            op: abi::encode(&open),
-        });
-        assert_eq!(
-            shown(Some(&valset::describe(&vote)), 0),
-            "Vote · Open lane · ducktape/live\ncap Client"
-        );
     }
 
     #[test]

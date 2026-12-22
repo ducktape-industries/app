@@ -444,7 +444,7 @@ fn change(view: &mut View, id: u64, payload: &[u8]) {
             let object = &change.source.object;
             let reaction = conversations::attributed::REACTION;
             let reacted = change.reason == attribution::Reason::Defined(reaction.into());
-            let tag = format!("{}/{}", object.kind, object.id);
+            let tag = format!("{}/{}", object.kind(), object.id());
             let stale = || Error::new(refusal::STALE_CONNECTION, STALE);
             let posted = match change.kind {
                 attribution::Kind::Added | attribution::Kind::TransferredIn { .. } => {
@@ -508,7 +508,7 @@ async fn named(reads: &Reads, chain: &str, source: &attribution::Source) -> Resu
     let unread = || Error::new(refusal::NODE_FAILED, UNREAD);
     let program = source.program.to_string();
     let object = &source.object;
-    let resource = conversations::Resource::new(&program, &object.kind, &object.id);
+    let resource = conversations::Resource::new(&program, object.kind(), object.id());
     let asked = abi::encode(&conversations::Query::Label { resource });
     let answered = reads.read(conversations::PROGRAM, asked).await?;
     let label = match abi::decode::<conversations::Reply>(&answered) {
@@ -519,7 +519,7 @@ async fn named(reads: &Reads, chain: &str, source: &attribution::Source) -> Resu
     let path: Vec<&str> = label.path.iter().map(String::as_str).collect();
     let link = ducklink::mint(chain, &program, &path).ok_or_else(not_named)?;
     let a_message =
-        program == conversations::PROGRAM && object.kind == conversations::attributed::MESSAGE;
+        program == conversations::PROGRAM && object.kind() == conversations::attributed::MESSAGE;
     if !a_message {
         let thread = None;
         return Ok(Named {
@@ -529,7 +529,7 @@ async fn named(reads: &Reads, chain: &str, source: &attribution::Source) -> Resu
         });
     }
     let (at, _) = conversations::link::of(&path).ok_or_else(not_named)?;
-    let message_id = object.id.clone();
+    let message_id = object.id().to_owned();
     let asked = abi::encode(&conversations::Query::MessageById { message_id });
     let answered = reads.read(conversations::PROGRAM, asked).await?;
     let thread = match abi::decode::<conversations::Reply>(&answered) {
