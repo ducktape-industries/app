@@ -1,21 +1,11 @@
 # The development release: each push to main (each change that lands) builds that commit, Linux in a pod and macOS as a compute run on the Mac release slot (mac-release), the signer Developer ID signs the Mac app and publishes the release record as tag release/development/<sequence>, then mirrors it to R2 as app/development.json.
-# A new push replaces the entire previous development run, including started builds; publish and mirror wait on the contract job as release-stable.toml's do, and ops/signer/README.md has the signer's half.
+# A new push replaces the entire previous development run, including started builds; like release-stable.toml's, no job asks a running network anything, and ops/signer/README.md has the signer's half.
 name = "release-development"
 
 [on]
 push = ["main"]
 trigger = false
 supersede = "latest"
-
-[[jobs]]
-id = "contract"
-runs-on = ["pods"]
-needs = ["linux", "macos-sign"]
-image = "rust-1.96.1"
-steps = ["git config --global --add safe.directory '*'", "bash -o pipefail -c 'python3 ops/contract-gate.py \"$NODE\" | tee \"$OUT/contract.txt\"'"]
-
-[jobs.env]
-NODE = "https://duckpond.ducktape.industries"
 
 [[jobs]]
 id = "linux"
@@ -55,7 +45,7 @@ DUCKTAPE_CHANNEL = "development"
 id = "publish"
 runs-on = ["sign:dev.ducktape.app"]
 runners = [63]
-needs = ["contract", "linux", "macos-sign", "setup-wire"]
+needs = ["linux", "macos-sign", "setup-wire"]
 steps = ["release-manifest"]
 
 [jobs.env]
@@ -65,7 +55,7 @@ CHANNEL = "development"
 id = "mirror"
 runs-on = ["sign:dev.ducktape.app"]
 runners = [63]
-needs = ["contract", "linux", "macos-sign", "publish"]
+needs = ["linux", "macos-sign", "publish"]
 steps = ["r2-mirror"]
 
 [jobs.env]

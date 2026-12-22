@@ -126,12 +126,7 @@ second dispatch:
    reaches a required-reason API that `ios/PrivacyInfo.xcprivacy` does not declare. The only job that runs the
    commit's code; it holds no key. Stable's `publish` and `mirror` do not need it: a failed archive
    holds back TestFlight alone, and the desktop release goes out.
-2. **contract** (release-stable's, on pods): keeps the commit's committer time, the release record's sequence, and runs
-   `ops/contract-gate.py` on the commit, which says `live` while duckpond's
-   `/v1/status` answers the contract its `NODE_CONTRACT` speaks and `held` while duckpond is on an older one. An upload
-   is the release to the testers, so no phone is offered an app on another contract: a `held` build is put in the R2
-   mirror with the record a roll onto its contract waits on, and the `switch` workflow uploads it once duckpond answers it.
-3. **testflight** (the signer, account 63, `sign:dev.ducktape.app`, after `mirror`): its `testflight` tool (`ops/signer/README.md`) runs
+2. **testflight** (the signer, account 63, `sign:dev.ducktape.app`, after `mirror`): its `testflight` tool (`ops/signer/README.md`) runs
    nothing of the built commit. It takes the archive the `archive` job kept, as the signer hands it over. `xcodebuild -exportArchive` signs the archive with a cloud-managed distribution
    certificate through the App Store Connect API key (`-allowProvisioningUpdates`) and uploads it, and the signer tags
    the commit `testflight/<build>` on forge. App Store Connect processes the build (minutes) and offers it to the

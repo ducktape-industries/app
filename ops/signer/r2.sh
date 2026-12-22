@@ -1,6 +1,6 @@
 # Sourced by the signer's tools that write the R2 mirror dl.ducktape.industries serves: `r2_open` reads its credentials from the keychain (README.md) and `r2 <aws words>` runs aws on the bucket;
 # `record CLIENT N FIELDS` writes contract/<N>/<client>.json, the record core's `ducktape roll` waits on before it stamps contract N (core crates/noded/src/published.rs), naming the client, N, the built commit and FIELDS (a JSON object), after <client>.json.sig, the release key's signature over its bytes (sign-record);
-# `hold CLIENT N FIELDS FILE...` puts each file at contract/<N>/<client>/<name>, then the record naming each by url, sha256 and size.
+# `spoken PLAN` prints N, the contract the built commit speaks, as its linux job's plan.json names it.
 publisher=https://dl.ducktape.industries
 r2_keychain=()
 if [[ -n "${SIGNER_KEYCHAIN:-}" ]]; then r2_keychain=("$SIGNER_KEYCHAIN"); fi
@@ -37,22 +37,6 @@ PY
   r2 s3 cp "$written.sig" "s3://$bucket/contract/$2/$1.json.sig" --cache-control "public, max-age=60" --content-type text/plain
   r2 s3 cp "$written" "s3://$bucket/contract/$2/$1.json" --cache-control "public, max-age=60" --content-type application/json
 }
-hold() {
-  local client=$1 contract=$2 fields=$3 file
-  shift 3
-  fields=$(python3 - "$publisher/contract/$contract/$client" "$fields" "$@" <<'PY'
-import hashlib, json, sys
-from pathlib import Path
-base, fields, *files = sys.argv[1:]
-held = {}
-for path in map(Path, files):
-    data = path.read_bytes()
-    held[path.name] = {"url": f"{base}/{path.name}", "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}
-print(json.dumps({**json.loads(fields), "files": held}))
-PY
-)
-  for file in "$@"; do
-    r2 s3 cp "$file" "s3://$bucket/contract/$contract/$client/$(basename "$file")" --cache-control "public, max-age=60"
-  done
-  record "$client" "$contract" "$fields"
+spoken() {
+  python3 -c 'import json, sys; print(int(json.load(open(sys.argv[1]))["contract"]))' "$1"
 }

@@ -30,8 +30,7 @@ pub use phase::{
     SwapState, Swapping, Take, UpdateBanner,
 };
 pub use record::{
-    Input, RECORD, RecordRefusal, RecordedArtifact, ReleaseRecord, Source, VerifiedRecord,
-    verify_record,
+    Input, RECORD, RecordRefusal, RecordedArtifact, ReleaseRecord, Source, verify_record,
 };
 pub use release::{PublicKey, RELEASE_KEY, RELEASE_NS, Signature};
 pub use sha::Sha;

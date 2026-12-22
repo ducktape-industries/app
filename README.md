@@ -228,7 +228,7 @@ newest Linux archive of each channel.
 ## What the app does
 
 - **Connect.** A node URL. `/v1/status` answers the network the node serves
-  and the contract it speaks; the app refuses a contract it does not know.
+  and the contract it speaks; the app reads a node on any contract.
 - **Roster → views.** The programs role supplies the roster and `Sections`
   metadata. By default the app trusts the selected node and requests only
   `ducktape.view` (which carries a program's notifier beside its view) and,

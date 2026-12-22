@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # The words of a stable release's announcement, `announce.py <notes.json> <channel file> <room> <publish.json>`: the release the signed channel file names (its sequence and display) and the notes ops/release-notes.py wrote since the release offered before it, as one post with each note and its deploy details in that post's thread, asked of the signer as publish.json posts (core ops/README.md § Signing on a Mac).
-# A release with no notes asks for nothing. Each post's id names the release's sequence, so a rerun or the switch of a held release posts nothing twice.
+# A release with no notes asks for nothing. Each post's id names the release's sequence, so a rerun posts nothing twice.
 import json
 import sys
 from pathlib import Path

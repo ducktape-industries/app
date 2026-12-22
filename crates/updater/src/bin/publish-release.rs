@@ -522,11 +522,8 @@ mod tests {
             pinned: key,
             successor: None,
         };
-        let verified = verify_record(&record, "development", &keys).unwrap();
-        assert_eq!(
-            verified.record.artifacts[&Platform::HOST.key()].blob,
-            input.blob
-        );
+        verify_record(&record, "development", &keys).unwrap();
+        assert_eq!(record.artifacts[&Platform::HOST.key()].blob, input.blob);
         assert_eq!((record.source.check, record.inputs), (1756, vec![input]));
         assert_eq!(
             record.channel_file,

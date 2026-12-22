@@ -90,7 +90,8 @@ programs and then moves the pin here.
   `NODE_CONTRACT` in `crates/noded-client/src/wire.rs` names the contract
   this build was made against and gates nothing: the messages every client
   reads keep their layout, and a new shape is a new route or a capability
-  the node advertises.
+  the node advertises. So one release serves every network, and no release
+  job asks a node before it publishes (`ops/signer/signer-tools-test.py`).
 
 ## The entity graph
 

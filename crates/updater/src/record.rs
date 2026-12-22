@@ -66,17 +66,11 @@ impl fmt::Display for RecordRefusal {
 
 impl std::error::Error for RecordRefusal {}
 
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct VerifiedRecord {
-    pub verified: VerifiedManifest,
-    pub record: ReleaseRecord,
-}
-
 pub fn verify_record(
     record: &ReleaseRecord,
     channel: &str,
     keys: &TrustedKeys,
-) -> Result<VerifiedRecord, RecordRefusal> {
+) -> Result<VerifiedManifest, RecordRefusal> {
     if record.record != RECORD {
         return Err(RecordRefusal::RecordUnsupported);
     }
@@ -100,45 +94,7 @@ pub fn verify_record(
     if !located {
         return Err(RecordRefusal::BlobMismatch);
     }
-    Ok(VerifiedRecord {
-        verified,
-        record: record.clone(),
-    })
-}
-
-impl VerifiedRecord {
-    pub fn artifact_bytes<'a>(
-        &self,
-        platform: &str,
-        framed: &'a [u8],
-    ) -> Result<&'a [u8], RecordRefusal> {
-        let signed = self
-            .verified
-            .manifest
-            .artifacts
-            .get(platform)
-            .ok_or(RecordRefusal::Manifest(Refusal::NoArtifactForPlatform))?;
-        let recorded = self
-            .record
-            .artifacts
-            .get(platform)
-            .ok_or(RecordRefusal::ArtifactMismatch)?;
-        let digest = blob_digest(&recorded.blob).ok_or(RecordRefusal::BlobMismatch)?;
-        if Sha::digest(framed) != digest {
-            return Err(RecordRefusal::BlobMismatch);
-        }
-        let header_end = framed
-            .iter()
-            .position(|byte| *byte == 0)
-            .ok_or(RecordRefusal::BlobMismatch)?;
-        let body = &framed[header_end + 1..];
-        let is_signed_artifact =
-            body.len() as u64 == signed.size && Sha::digest(body) == signed.sha256;
-        if !is_signed_artifact {
-            return Err(RecordRefusal::BlobMismatch);
-        }
-        Ok(body)
-    }
+    Ok(verified)
 }
 
 fn blob_digest(blob: &str) -> Option<Sha> {
@@ -188,17 +144,12 @@ mod tests {
     }
 
     #[test]
-    fn a_record_verifies_and_its_blob_yields_the_signed_bytes() {
+    fn a_record_verifies_as_the_manifest_it_carries() {
         let (record, keys) = record_of(b"archive");
         let json = serde_json::to_string(&record).unwrap();
         let back: ReleaseRecord = serde_json::from_str(&json).unwrap();
         let verified = verify_record(&back, CHANNEL, &keys).unwrap();
-        assert_eq!(verified.verified.manifest.sequence, 17);
-        let bytes = framed(b"archive");
-        assert_eq!(
-            verified.artifact_bytes(PLATFORM, &bytes).unwrap(),
-            b"archive"
-        );
+        assert_eq!(verified.manifest.sequence, 17);
     }
 
     #[test]
@@ -238,39 +189,6 @@ mod tests {
             edit(&mut edited);
             assert_eq!(verify_record(&edited, CHANNEL, &keys).unwrap_err(), refusal);
         }
-    }
-
-    #[test]
-    fn a_blob_that_is_not_the_signed_artifact_is_refused() {
-        let (record, keys) = record_of(b"archive");
-        let verified = verify_record(&record, CHANNEL, &keys).unwrap();
-        let wrong = framed(b"evil");
-        assert_eq!(
-            verified.artifact_bytes(PLATFORM, &wrong).unwrap_err(),
-            RecordRefusal::BlobMismatch,
-            "bytes that are not the blob its id names"
-        );
-        let mut elsewhere = record.clone();
-        elsewhere.artifacts.get_mut(PLATFORM).unwrap().blob = blob_of(b"evil");
-        let verified = verify_record(&elsewhere, CHANNEL, &keys).unwrap();
-        assert_eq!(
-            verified.artifact_bytes(PLATFORM, &wrong).unwrap_err(),
-            RecordRefusal::BlobMismatch,
-            "a whole blob that is not the signed artifact"
-        );
-        let mut unframed = record.clone();
-        unframed.artifacts.get_mut(PLATFORM).unwrap().blob =
-            format!("sha256:{}", Sha::digest(b"archive"));
-        let verified = verify_record(&unframed, CHANNEL, &keys).unwrap();
-        assert_eq!(
-            verified.artifact_bytes(PLATFORM, b"archive").unwrap_err(),
-            RecordRefusal::BlobMismatch,
-            "a blob with no frame"
-        );
-        assert_eq!(
-            verified.artifact_bytes("macos-aarch64", b"").unwrap_err(),
-            RecordRefusal::Manifest(Refusal::NoArtifactForPlatform)
-        );
     }
 
     #[test]

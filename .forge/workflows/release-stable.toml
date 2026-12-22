@@ -1,7 +1,7 @@
-# The stable release: a Dispatch of "stable" at main's commit builds it once (Linux in a pod; macOS and the phone's unsigned App Store archive as compute runs on the Mac release slot, mac-release), the signer Developer ID signs the Mac app and publishes the release record as tag release/stable/<sequence>, then mirrors it to R2; that release is stable. The desktop release does not wait on the phone archive: a failed archive skips only `testflight`, whose signer tool takes the archive job's kept archive once the release is mirrored, building nothing, signs it through the App Store Connect key, uploads it and tags the commit testflight/<build>; a `held` contract puts the archive in the mirror for switch.toml to upload at the roll.
-# notes (ops/release-notes.py) gathers the `Release note:` lines merged since the stable release the mirror offers now (env OFFERED), so mirror waits on it, and the signer's announce posts them under the release publish signed in the room its env ROOM names once mirror has offered it (held, at the switch instead).
+# The stable release: a Dispatch of "stable" at main's commit builds it once (Linux in a pod; macOS and the phone's unsigned App Store archive as compute runs on the Mac release slot, mac-release), the signer Developer ID signs the Mac app and publishes the release record as tag release/stable/<sequence>, then mirrors it to R2; that release is stable. The desktop release does not wait on the phone archive: a failed archive skips only `testflight`, whose signer tool takes the archive job's kept archive once the release is mirrored, building nothing, signs it through the App Store Connect key, uploads it and tags the commit testflight/<build>.
+# notes (ops/release-notes.py) gathers the `Release note:` lines merged since the stable release the mirror offers now (env OFFERED), so mirror waits on it, and the signer's announce posts them under the release publish signed in the room its env ROOM names once mirror has offered it.
 # A stable dispatch replaces the whole previous stable run, or reuses a live or passed run at identical inputs; ops/signer/README.md has the signer's half.
-# publish and mirror wait on the contract job, run once linux and macos-sign are done (ops/contract-gate.py): `live`, while duckpond's /v1/status answers this commit's NODE_CONTRACT, offers the release; `held`, while duckpond is on an older one, mirrors it under app/contract/<N>/ for switch.toml to offer at the roll.
+# No job asks a running network anything: a release serves every network, and the node's `/v1` wire only grows (ARCHITECTURE.md, Host and node), so it goes out whatever any node runs or whether it answers.
 name = "release-stable"
 
 [on]
@@ -14,16 +14,6 @@ id = "upstream"
 runs-on = ["pods"]
 image = "rust-1.96.1"
 steps = ["git config --global --add safe.directory '*'", "bash -o pipefail -c 'tools/upstream-check | tee \"$OUT/upstream.txt\"'"]
-
-[[jobs]]
-id = "contract"
-runs-on = ["pods"]
-needs = ["linux", "macos-sign"]
-image = "rust-1.96.1"
-steps = ["git config --global --add safe.directory '*'", "bash -c 'git log -1 --format=%ct > \"$OUT/sequence\"'", "bash -o pipefail -c 'python3 ops/contract-gate.py \"$NODE\" | tee \"$OUT/contract.txt\"'"]
-
-[jobs.env]
-NODE = "https://duckpond.ducktape.industries"
 
 [[jobs]]
 id = "linux"
@@ -69,7 +59,7 @@ DUCKTAPE_CHANNEL = "stable"
 id = "publish"
 runs-on = ["sign:dev.ducktape.app"]
 runners = [63]
-needs = ["contract", "linux", "macos-sign", "setup-wire"]
+needs = ["linux", "macos-sign", "setup-wire"]
 steps = ["release-manifest"]
 
 [jobs.env]
@@ -79,7 +69,7 @@ CHANNEL = "stable"
 id = "mirror"
 runs-on = ["sign:dev.ducktape.app"]
 runners = [63]
-needs = ["contract", "linux", "macos-sign", "publish", "notes"]
+needs = ["linux", "macos-sign", "publish", "notes"]
 steps = ["r2-mirror"]
 
 [jobs.env]
@@ -98,7 +88,7 @@ OFFERED = "https://dl.ducktape.industries/app/stable.json"
 id = "announce"
 runs-on = ["sign:dev.ducktape.app"]
 runners = [63]
-needs = ["contract", "publish", "mirror", "notes"]
+needs = ["publish", "mirror", "notes"]
 steps = ["announce"]
 
 [jobs.env]
@@ -109,5 +99,5 @@ ROOM = "release"
 id = "testflight"
 runs-on = ["sign:dev.ducktape.app"]
 runners = [63]
-needs = ["archive", "contract", "mirror"]
+needs = ["archive", "linux", "mirror"]
 steps = ["testflight"]
