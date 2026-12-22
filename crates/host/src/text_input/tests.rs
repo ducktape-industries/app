@@ -1,4 +1,8 @@
 use super::*;
+use crate::contract::EditAction;
+use crate::contract::testing::{
+    edit_picked_for_test, os_edits_touched_text_for_test, touch_first_for_test,
+};
 use gpui_kit::base::input::{InputMode, Textarea, TextareaMode, TextareaState};
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::{ParentElement as _, Render, TestAppContext, VisualTestContext, div};
@@ -303,4 +307,33 @@ fn a_focused_field_tells_where_it_sits_and_where_its_text_scrolled(cx: &mut Test
         text.origin.x < field.origin.x,
         "the caret at the end scrolled the text: {text:?} in {field:?}"
     );
+}
+
+fn pick(action: EditAction, native: &mut VisualTestContext) {
+    native.cx.update(|cx| edit_picked_for_test(action, cx));
+    native.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn the_oss_edit_menu_lands_in_the_focused_field_with_no_view_around_it(cx: &mut TestAppContext) {
+    touch_first_for_test(true);
+    os_edits_touched_text_for_test(true);
+    let (state, _keys, mut native) = line("typed before", cx);
+    let value =
+        |native: &VisualTestContext| state.read_with(native, |state, _| state.value().to_string());
+    let copied = ClipboardItem::new_string("ducktape-access:abc\n".to_owned());
+    native.cx.write_to_clipboard(copied);
+    pick(EditAction::SelectAll, &mut native);
+    pick(EditAction::Paste, &mut native);
+    assert_eq!(value(&native), "ducktape-access:abc");
+    pick(EditAction::SelectAll, &mut native);
+    pick(EditAction::Cut, &mut native);
+    assert_eq!(value(&native), "");
+    let cut = native.cx.read_from_clipboard().and_then(|item| item.text());
+    assert_eq!(cut.as_deref(), Some("ducktape-access:abc"));
+    native.update(|window, cx| window.blur(cx));
+    pick(EditAction::Paste, &mut native);
+    assert_eq!(value(&native), "", "a pick reached a field out of focus");
+    os_edits_touched_text_for_test(false);
+    touch_first_for_test(false);
 }

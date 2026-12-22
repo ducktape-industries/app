@@ -175,13 +175,18 @@ impl Join {
 
     fn go(&mut self, cx: &mut Context<Self>) {
         let typed = self.node.read(cx).value().trim().to_owned();
-        if self.switching(cx) {
-            return self.switch_to(&typed, Session::switch_named, cx);
+        let session = self.shared.session.clone();
+        session.update(cx, |session, cx| session.set_endpoint(typed, cx));
+        if !self.switching(cx) {
+            return session.update(cx, |session, cx| session.submit(cx));
         }
-        self.shared.session.update(cx, |session, cx| {
-            session.set_endpoint(typed, cx);
-            session.submit(cx);
-        });
+        match session.update(cx, |session, cx| session.typed(cx)) {
+            Some(typed) => self.switch(|session, cx| session.switch_typed(typed, cx), cx),
+            None => {
+                self.refused = Some(session.read(cx).get().endpoint_error.clone());
+                cx.notify();
+            }
+        }
     }
 
     fn switching(&self, cx: &Context<Self>) -> bool {
@@ -211,20 +216,14 @@ impl Join {
         cx.notify();
     }
 
-    fn switch_to(
+    fn switch(
         &mut self,
-        text: &str,
-        switch: fn(&mut Session, String, &mut Context<Session>) -> bool,
+        switched: impl FnOnce(&mut Session, &mut Context<Session>) -> bool,
         cx: &mut Context<Self>,
     ) {
-        let Some(origin) = noded_client::endpoint::endpoint_origin(text.trim()) else {
-            self.refused = Some(noded_client::endpoint::ENDPOINT_REFUSAL.to_owned());
-            return cx.notify();
-        };
         self.refused = None;
         let session = self.shared.session.clone();
-        let moves = session.update(cx, |session, cx| switch(session, origin, cx));
-        if !moves {
+        if !session.update(cx, switched) {
             cx.emit(Stayed);
         }
         cx.notify();
@@ -606,10 +605,10 @@ impl Join {
                     ),
             )
             .on_click(cx.listener(move |this, _, _, cx| {
-                if this.switching(cx) {
-                    return this.switch_to(&url, Session::switch, cx);
-                }
                 let url = url.clone();
+                if this.switching(cx) {
+                    return this.switch(|session, cx| session.switch(url, cx), cx);
+                }
                 this.shared
                     .session
                     .update(cx, |session, cx| session.connect(url, cx));
@@ -1243,6 +1242,45 @@ pub(super) mod tests {
             ducktape_host::contract::testing::keyboards_asked_for_test(),
             [SoftKeyboard::Show(url_keyboard())]
         );
+    }
+
+    pub(in crate::shell) fn paste_over(
+        field: &Entity<InputState>,
+        text: &str,
+        cx: &mut VisualTestContext,
+    ) -> String {
+        use ducktape_host::contract::EditAction;
+        use ducktape_host::contract::testing::edit_picked_for_test;
+        cx.write_to_clipboard(ClipboardItem::new_string(text.to_owned()));
+        for action in [EditAction::SelectAll, EditAction::Paste] {
+            cx.cx.update(|cx| edit_picked_for_test(action, cx));
+            cx.run_until_parked();
+        }
+        field.read_with(cx, |field, _| field.value().to_string())
+    }
+
+    #[gpui_kit::test]
+    fn the_oss_paste_lands_in_the_address_and_in_the_name_of_the_first_join(
+        cx: &mut TestAppContext,
+    ) {
+        use ducktape_host::contract::testing::{
+            os_edits_touched_text_for_test, touch_first_for_test,
+        };
+        touch_first_for_test(true);
+        os_edits_touched_text_for_test(true);
+        let (join, _, cx) = on_the_account_step(cx);
+        let (node, name) = join.read_with(cx, |join, _| (join.node.clone(), join.name.clone()));
+        press(cx, "join/name");
+        assert_eq!(paste_over(&name, "Ada", cx), "Ada");
+        join.update(cx, |join, cx| join.back(cx));
+        cx.run_until_parked();
+        press(cx, "join/node");
+        assert_eq!(
+            paste_over(&node, "ducktape-access:abc", cx),
+            "ducktape-access:abc"
+        );
+        os_edits_touched_text_for_test(false);
+        touch_first_for_test(false);
     }
 
     #[gpui_kit::test]

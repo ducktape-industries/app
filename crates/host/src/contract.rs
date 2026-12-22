@@ -941,7 +941,7 @@ pub enum Signal {
     /// showed ([`OsServices::edit_menu`]), which the host applies to that
     /// field, or one of the OS's own text interaction
     /// (`OsFacts::os_edits_touched_text`), which it applies to the focused
-    /// field.
+    /// field, a view's or the shell's own.
     Edit(EditAction),
 }
 
@@ -1392,6 +1392,12 @@ pub mod testing {
     #[cfg(feature = "ui")]
     thread_local! {
         static TEXT_FRAMES: std::cell::RefCell<Vec<TextFrame>> = const { std::cell::RefCell::new(Vec::new()) };
+    }
+
+    /// The person picks `action` in the OS's own edit menu, as a shell's [`Signal::Edit`] says it.
+    #[cfg(feature = "ui")]
+    pub fn edit_picked_for_test(action: EditAction, cx: &mut gpui_kit::App) {
+        crate::render::edit(action, cx)
     }
 
     /// The text frames this test thread's focused fields told the OS since the last read.

@@ -1436,13 +1436,13 @@ impl Session {
         true
     }
 
-    /// As `switch`, to the address a person named (`Reach::named`): while the node in hand does not
+    /// As `switch`, to what a person typed ([`Session::typed`]): while the node in hand does not
     /// answer there, another one may.
-    pub fn switch_named(&mut self, origin: String, cx: &mut Context<Self>) -> bool {
+    pub fn switch_typed(&mut self, typed: Typed, cx: &mut Context<Self>) -> bool {
+        let (origin, source) = typed.asked(&self.reach);
         if self.state.answers_at(&origin) {
             return false;
         }
-        let source = self.reach.named(&origin);
         self.connect_through(origin, source, cx);
         true
     }

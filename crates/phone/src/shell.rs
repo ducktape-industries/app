@@ -4279,6 +4279,57 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn the_oss_paste_lands_in_every_field_the_phone_draws_over_a_network(cx: &mut TestAppContext) {
+        use ducktape_host::contract::testing::{
+            os_edits_touched_text_for_test, touch_first_for_test,
+        };
+        use join::tests::paste_over;
+        touch_first_for_test(true);
+        os_edits_touched_text_for_test(true);
+        let (root, _, cx) = phone(cx);
+        run_out(cx);
+        let (search, node, code) = root.read_with(cx, |root, cx| {
+            let node = root.join.read(cx).node.clone();
+            (root.search.clone(), node, root.code.clone())
+        });
+        cx.update(|window, cx| root.update(cx, |root, cx| root.filter(true, window, cx)));
+        run_out(cx);
+        assert_eq!(paste_over(&search, "pages", cx), "pages", "Home's filter");
+        show_switch(&root, cx);
+        let access = "ducktape-access:abc";
+        assert_eq!(paste_over(&node, access, cx), access, "Switch network");
+        root.update(cx, |root, cx| root.back(cx));
+        run_out(cx);
+        show_approve(&root, cx);
+        cx.update(|window, cx| code.update(cx, |code, cx| code.focus(window, cx)));
+        run_out(cx);
+        assert_eq!(paste_over(&code, "ABCD", cx), "ABCD", "Add a device");
+        os_edits_touched_text_for_test(false);
+        touch_first_for_test(false);
+    }
+
+    #[gpui_kit::test]
+    fn what_switch_network_is_given_is_read_by_the_session_as_the_first_join_is(
+        cx: &mut TestAppContext,
+    ) {
+        let (root, _, cx) = phone(cx);
+        show_switch(&root, cx);
+        let (shared, join) = root.read_with(cx, |root, _| (root.shared.clone(), root.join.clone()));
+        cx.update(|window, cx| {
+            join.read(cx).node.clone().update(cx, |node, cx| {
+                node.set_value("ducktape-access:abc", window, cx)
+            })
+        });
+        click("join/connect", cx);
+        let read = shared
+            .session
+            .read_with(cx, |session, _| session.get().endpoint_error.clone());
+        assert!(!read.is_empty(), "the session was never asked");
+        let refused = join.read_with(cx, |join, _| join.refused.clone());
+        assert_eq!(refused, Some(read));
+    }
+
+    #[gpui_kit::test]
     fn a_views_link_window_opens_as_its_link_open_does(cx: &mut TestAppContext) {
         const LINKED: &str = "phone-link-window-target";
         let (root, stack, cx) = phone(cx);

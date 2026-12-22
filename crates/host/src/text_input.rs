@@ -1,14 +1,38 @@
-//! A field's half of the UIKit text contract, drawn after the kit's field so its handler is the one the window keeps:
-//! length, editable range, selection writes, a rectangle per line and the keyboard hints are answered here,
-//! the rest by the field's state, and a software Return on a one-line field is its Enter.
+//! A field's half of the OS's text contract, a view's field or a shell's own, drawn after the kit's so the window keeps
+//! this handler: the edit surface UIKit asks for is answered here, the rest by the field's state; Return on one line is
+//! its Enter; and the focused field, told to the OS each frame, is the one a pick in the OS's edit menu lands in.
 
-use gpui_kit::base::input::{InputBaseState, InputEvent, InputModeKind};
+use crate::contract::EditAction;
+use gpui_kit::base::input::{self, InputBaseState, InputEvent, InputModeKind};
 use gpui_kit::{
-    App, AppContext as _, Bounds, ClipboardItem, Context, ElementInputHandler, Entity,
-    EntityInputHandler, Focusable as _, IntoElement, Pixels, Point, SharedString, Styled as _,
-    Subscription, TextInputConfiguration, UTF16Selection, Window, canvas, px, size,
+    AnyWindowHandle, App, AppContext as _, Bounds, ClipboardItem, Context, ElementInputHandler,
+    Entity, EntityInputHandler, Focusable as _, IntoElement, Pixels, Point, SharedString,
+    Styled as _, Subscription, TextInputConfiguration, UTF16Selection, WeakFocusHandle, Window,
+    canvas, px, size,
 };
+use std::cell::RefCell;
 use std::ops::Range;
+
+thread_local! {
+    static TOLD: RefCell<Option<(AnyWindowHandle, WeakFocusHandle)>> = const { RefCell::new(None) };
+}
+
+pub(crate) fn picked_by_the_os(action: EditAction, cx: &mut App) {
+    let Some((window, field)) = TOLD.with_borrow(|told| told.clone()) else {
+        return;
+    };
+    let _ = window.update(cx, |_, window, cx| {
+        let Some(field) = field.upgrade().filter(|field| field.is_focused(window)) else {
+            return;
+        };
+        match action {
+            EditAction::Cut => field.dispatch_action(&input::Cut, window, cx),
+            EditAction::Copy => field.dispatch_action(&input::Copy, window, cx),
+            EditAction::Paste => field.dispatch_action(&input::Paste, window, cx),
+            EditAction::SelectAll => field.dispatch_action(&input::SelectAll, window, cx),
+        }
+    });
+}
 
 pub struct TextInput<M: InputModeKind> {
     state: Entity<InputBaseState<M>>,
@@ -25,6 +49,8 @@ impl<M: InputModeKind> TextInput<M> {
         cx: &mut App,
     ) -> Entity<Self> {
         let state = state.clone();
+        let os_edits = crate::contract::os().facts().os_edits_touched_text;
+        state.update(cx, |state, _| state.leave_touch_editing_to_os(os_edits));
         cx.new(|cx| {
             let this = cx.entity().downgrade();
             let focus = state.read(cx).focus_handle(cx);
@@ -69,9 +95,10 @@ impl<M: InputModeKind> TextInput<M> {
 
     fn tell(&mut self, window: &Window, cx: &App) {
         let state = self.state.read(cx);
+        let focus = state.focus_handle(cx);
+        TOLD.set(Some((window.window_handle(), focus.downgrade())));
         let now = (state.value(), state.selected_range());
         if let Some((text, selection)) = &self.told {
-            let focus = state.focus_handle(cx);
             if *text != now.0 {
                 window.notify_text_input_changed(&focus);
             }

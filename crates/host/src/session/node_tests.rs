@@ -59,7 +59,7 @@ fn the_address_in_hand_is_asked_again_only_while_its_node_does_not_answer(cx: &m
     let session = &shared.session;
     session.update(cx, |session, cx| {
         session.seed(on_node(), cx);
-        assert!(!session.switch_named(ORIGIN.into(), cx));
+        assert!(!session.switch_typed(Typed::Address(ORIGIN.into()), cx));
         assert!(!session.get().connecting);
         let away = SessionState {
             link: Link::Reconnecting,
@@ -67,8 +67,43 @@ fn the_address_in_hand_is_asked_again_only_while_its_node_does_not_answer(cx: &m
         };
         session.seed(away, cx);
         assert!(!session.switch(ORIGIN.into(), cx));
-        assert!(session.switch_named(ORIGIN.into(), cx));
+        assert!(session.switch_typed(Typed::Address(ORIGIN.into()), cx));
         assert!(session.get().connecting);
+    });
+}
+
+#[cfg(feature = "reach")]
+#[gpui_kit::test]
+fn access_info_switches_to_the_node_it_names_and_the_one_in_hand_stays_until_it_answers(
+    cx: &mut TestAppContext,
+) {
+    use commonware_cryptography::{Signer as _, ed25519::PrivateKey};
+    use node_seal::reach::{Access, Coordinator, Pass};
+    let key = PrivateKey::from_seed(1);
+    let access = Access {
+        node: key.public_key().as_ref().try_into().unwrap(),
+        chain: "home".into(),
+        coordinators: vec![Coordinator {
+            key: [7; 32],
+            at: "coordinator.example:4433".into(),
+        }],
+        sequence: 1,
+    };
+    let pass = Pass {
+        signed: access.sign(&key),
+        invite: Some([5; 32]),
+    };
+    let shared =
+        cx.update(|cx| super::Shared::for_test(Default::default(), Default::default(), cx));
+    shared.session.update(cx, |session, cx| {
+        session.seed(on_node(), cx);
+        session.set_endpoint(pass.write(), cx);
+        let typed = session.typed(cx).expect("access info was refused");
+        assert!(session.switch_typed(typed, cx));
+        let out = session.get();
+        assert!(out.connecting);
+        assert!(out.reaching.ends_with(".invalid"), "{}", out.reaching);
+        assert_eq!(out.connected_rpc, ORIGIN);
     });
 }
 

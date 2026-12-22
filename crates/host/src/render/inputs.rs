@@ -199,14 +199,12 @@ impl ViewTree {
             let configuration =
                 super::gpui_of::text_input(&options.text_input.configuration(*secure));
             let wraps = lines_wrap(&style);
-            let os_edits = crate::contract::os().facts().os_edits_touched_text;
             let engine = match multiline {
                 false => Engine::Line(cx.new(|cx| {
                     let mut state = InputState::new(window, cx)
                         .placeholder(placeholder.clone())
                         .masked(*secure);
                     state.hold_keys(true);
-                    state.leave_touch_editing_to_os(os_edits);
                     state
                 })),
                 true => Engine::Area(cx.new(|cx| {
@@ -218,7 +216,6 @@ impl ViewTree {
                         .context_menu(false);
                     state.set_editor_paddings(Edges::all(px(0.)));
                     state.hold_keys(true);
-                    state.leave_touch_editing_to_os(os_edits);
                     state
                 })),
             };
@@ -1506,46 +1503,25 @@ fn placed(
 pub(super) mod edit_menu;
 
 mod keyboard {
-    use super::edit_menu::Held;
     use super::*;
     use crate::contract::SoftKeyboard;
-    use gpui_kit::{AnyWindowHandle, EntityId};
-    use std::cell::RefCell;
+    use gpui_kit::EntityId;
+    use std::cell::Cell;
 
     thread_local! {
-        static UP_FOR: RefCell<Option<Keys>> = const { RefCell::new(None) };
-    }
-
-    struct Keys {
-        window: AnyWindowHandle,
-        field: Held,
-    }
-
-    fn shown(keys: Keys) {
-        UP_FOR.set(Some(keys));
+        static UP_FOR: Cell<Option<EntityId>> = const { Cell::new(None) };
     }
 
     fn taken_from(field: EntityId) -> bool {
-        let holds = |keys: &Option<Keys>| keys.as_ref().map(|keys| keys.field.entity_id());
-        let still = UP_FOR.with_borrow(holds) == Some(field);
+        let still = UP_FOR.get() == Some(field);
         if still {
             UP_FOR.set(None);
         }
         still
     }
 
-    pub(super) fn holder() -> Option<(AnyWindowHandle, Engine)> {
-        UP_FOR.with_borrow(|keys| {
-            let keys = keys.as_ref()?;
-            Some((keys.window, keys.field.upgrade()?))
-        })
-    }
-
     pub(super) fn raise(field: &Field, window: &Window) {
-        shown(Keys {
-            window: window.window_handle(),
-            field: Held::of(&field.engine),
-        });
+        UP_FOR.set(Some(engine!(&field.engine, |state| state.entity_id())));
         crate::contract::os().soft_keyboard(window, SoftKeyboard::Show(field.keyboard()));
     }
 
@@ -1580,25 +1556,13 @@ mod keyboard {
         fn the_keyboard_goes_down_only_for_the_field_it_is_up_for(
             cx: &mut gpui_kit::TestAppContext,
         ) {
-            cx.update(gpui_kit::init);
-            let native = cx.add_empty_window();
-            native.update(|window, cx| {
-                let a = Engine::Line(cx.new(|cx| InputState::new(window, cx)));
-                let b = Engine::Line(cx.new(|cx| InputState::new(window, cx)));
-                let keys = |engine: &Engine| Keys {
-                    window: window.window_handle(),
-                    field: Held::of(engine),
-                };
-                let id = |engine: &Engine| engine!(engine, |state| state.entity_id());
-                shown(keys(&a));
-                assert!(taken_from(id(&a)), "a field let the keys go");
-                assert!(!taken_from(id(&a)), "and the keyboard is no one's");
-                shown(keys(&a));
-                shown(keys(&b));
-                assert!(!taken_from(id(&a)), "the keys moved to b");
-                assert!(holder().is_some(), "b holds the keys");
-                assert!(taken_from(id(&b)));
-            });
+            let [a, b] = [cx.new(|_| ()), cx.new(|_| ())].map(|field| field.entity_id());
+            UP_FOR.set(Some(a));
+            assert!(taken_from(a), "a field let the keys go");
+            assert!(!taken_from(a), "and the keyboard is no one's");
+            UP_FOR.set(Some(b));
+            assert!(!taken_from(a), "the keys moved to b");
+            assert!(taken_from(b));
         }
     }
 }

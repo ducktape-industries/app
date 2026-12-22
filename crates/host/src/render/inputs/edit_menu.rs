@@ -1,6 +1,6 @@
 //! Edit actions the OS hands a text field. Where the input engine owns touch editing (Android), the
 //! host shuts the kit's drawn menu, shows the OS's own over the selection, draws a growing field's
-//! handles and applies a pick there; where the OS owns it (iOS), a pick goes to the focused field.
+//! handles and applies a pick there; where the OS owns it (iOS), a pick is `text_input`'s to place.
 
 use super::*;
 use crate::contract::{EditAction, EditMenu};
@@ -23,30 +23,23 @@ struct Shown {
     wanted: Weak<Cell<bool>>,
 }
 
-pub(super) enum Held {
+enum Held {
     Line(WeakEntity<InputState>),
     Area(WeakEntity<TextareaState>),
 }
 
 impl Held {
-    pub(super) fn of(engine: &Engine) -> Self {
+    fn of(engine: &Engine) -> Self {
         match engine {
             Engine::Line(state) => Held::Line(state.downgrade()),
             Engine::Area(state) => Held::Area(state.downgrade()),
         }
     }
 
-    pub(super) fn upgrade(&self) -> Option<Engine> {
+    fn upgrade(&self) -> Option<Engine> {
         match self {
             Held::Line(state) => state.upgrade().map(Engine::Line),
             Held::Area(state) => state.upgrade().map(Engine::Area),
-        }
-    }
-
-    pub(super) fn entity_id(&self) -> EntityId {
-        match self {
-            Held::Line(state) => state.entity_id(),
-            Held::Area(state) => state.entity_id(),
         }
     }
 }
@@ -289,7 +282,7 @@ pub(super) fn left(field: EntityId, cx: &mut App) {
 
 pub(crate) fn picked(action: EditAction, cx: &mut App) {
     if !engine_edits_touched_text() {
-        picked_for_the_keys(action, cx);
+        crate::text_input::picked_by_the_os(action, cx);
         return;
     }
     let Some(shown) = SHOWN.take() else {
@@ -300,15 +293,6 @@ pub(crate) fn picked(action: EditAction, cx: &mut App) {
     };
     let _ = shown.window.update(cx, |_, window, cx| {
         apply(action, &engine, &shown.wanted, window, cx)
-    });
-}
-
-fn picked_for_the_keys(action: EditAction, cx: &mut App) {
-    let Some((window, engine)) = super::keyboard::holder() else {
-        return;
-    };
-    let _ = window.update(cx, |_, window, cx| {
-        apply(action, &engine, &Weak::new(), window, cx)
     });
 }
 
