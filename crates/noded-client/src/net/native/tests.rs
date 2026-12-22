@@ -4,6 +4,8 @@
 use super::*;
 use futures::SinkExt as _;
 
+mod coded;
+
 const IDLE: Duration = Duration::from_secs(2);
 
 fn reading_within(base: &str, connect: Duration, idle: Duration) -> crate::Client {

@@ -46,6 +46,9 @@ tracing.workspace = true
 commonware-cryptography = { workspace = true, optional = true }
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
+# an answer's content coding is undone here, whether it came by its address or a way: reqwest undoes only its own
+async-compression = { version = "0.4", features = ["brotli", "tokio"] }
+tokio-util = { version = "0.7", features = ["io"] }
 # `stream`: a blob upload streams its bytes, never held whole
 reqwest = { workspace = true, features = ["stream"] }
 tokio-tungstenite.workspace = true

@@ -58,9 +58,10 @@ intended root/reply and login/access outcomes.
 
 ## The app's log
 
-`ducktape::perf` `blob_download` records count HTTP response-body bytes actually received by each
-single-blob, batched whole-blob or range stream, including framing and partial/cancelled responses. Sum
-`bytes_received` for a cold join; disk-cache hits produce no download record. Whole-blob streams can
+`ducktape::perf` `blob_download` records count the answer's own bytes each single-blob, batched
+whole-blob or range stream read, including framing and partial/cancelled responses, after the content
+coding they travelled in is undone: a node that compresses put fewer on the line. Sum `bytes_received`
+for what a cold join reads; disk-cache hits produce no download record. Whole-blob streams can
 also carry images: these are not uniquely component-identified counts. Other RPC
 bodies, HTTP headers and TLS overhead are outside this decoder metric.
 

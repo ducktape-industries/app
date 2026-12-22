@@ -1,15 +1,18 @@
 //! The node's transport in a process: reqwest, with no redirect followed (a redirect would carry a
 //! signed frame on to another host, so it is the answer), and tokio-tungstenite for its sockets, over
 //! its address or the way the shell opens for its base in this process (`crate::ways`, hyper's client).
+//! Every answer is asked for in brotli and read as the bytes it was before, whichever of them brought it.
 
 use crate::ways::{Carried, Held, Opener, Route};
 use crate::{Error, Result, refusal};
-use bytes::Bytes;
+use async_compression::tokio::bufread::BrotliDecoder;
+use bytes::{Bytes, BytesMut};
 use futures::channel::mpsc;
-use futures::{Stream, StreamExt as _};
+use futures::{Stream, StreamExt as _, TryStreamExt as _};
 use hyper_util::client::legacy::Client as WayClient;
 use hyper_util::client::legacy::connect::{Connected, Connection};
 use hyper_util::rt::{TokioExecutor, TokioIo};
+use reqwest::header::{ACCEPT_ENCODING, CONTENT_ENCODING};
 use std::io;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
@@ -21,6 +24,10 @@ use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
 use tokio_tungstenite::tungstenite::http::Uri;
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::{Error as WsError, Message};
+use tokio_util::io::{ReaderStream, StreamReader};
+
+const CODING: &str = "br";
+const HTTP2_DEFAULT_FRAME: usize = 1 << 14;
 
 #[derive(Clone)]
 pub(crate) struct Net {
@@ -134,12 +141,10 @@ impl Net {
         request: impl FnOnce(&reqwest::Client, &str) -> reqwest::RequestBuilder,
     ) -> Result<Answer> {
         let way = self.over(url).await?;
+        let asked = |url: &str| request(&self.address, url).header(ACCEPT_ENCODING, CODING);
         let sent = match &way {
-            Some(way) => way.send(request(&self.address, &plain_scheme(url))).await,
-            None => request(&self.address, url)
-                .send()
-                .await
-                .map_err(Error::from),
+            Some(way) => way.send(asked(&plain_scheme(url))).await,
+            None => asked(url).send().await.map_err(Error::from),
         };
         match sent {
             Ok(answer) => Ok(Answer(answer)),
@@ -426,16 +431,37 @@ impl Answer {
     }
 
     pub(crate) async fn bytes(self) -> Result<Bytes> {
-        Ok(self.0.bytes().await?)
+        let mut pieces = self.pieces();
+        let mut whole = BytesMut::new();
+        while let Some(piece) = pieces.next().await {
+            whole.extend_from_slice(&piece?);
+        }
+        Ok(whole.freeze())
     }
 
     pub(crate) fn pieces(self) -> rt::BoxStream<'static, Result<Bytes>> {
-        Box::pin(
-            self.0
-                .bytes_stream()
-                .map(|piece| piece.map_err(Error::from)),
-        )
+        let coding = self.0.headers().get(CONTENT_ENCODING).cloned();
+        let pieces = self.0.bytes_stream();
+        match coding {
+            None => Box::pin(pieces.map_err(Error::from)),
+            Some(coding) if coding == CODING => Box::pin(decoded(pieces)),
+            Some(coding) => {
+                let sentence = format!("the answer came in {coding:?}, a coding nobody asked for");
+                let unread = Err(Error::Transport(sentence));
+                Box::pin(futures::stream::once(std::future::ready(unread)))
+            }
+        }
     }
+}
+
+fn decoded(
+    pieces: impl Stream<Item = reqwest::Result<Bytes>> + Send + 'static,
+) -> impl Stream<Item = Result<Bytes>> + Send {
+    let coded = StreamReader::new(pieces.map_err(io::Error::other));
+    let mut decoder = BrotliDecoder::new(coded);
+    decoder.multiple_members(true);
+    ReaderStream::with_capacity(decoder, HTTP2_DEFAULT_FRAME)
+        .map_err(|error| Error::Transport(with_causes(&error)))
 }
 
 fn plain(headers: &reqwest::header::HeaderMap) -> bool {
