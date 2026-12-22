@@ -161,7 +161,7 @@ impl Chrome {
                 let drawn = Drawn {
                     net: self.net.clone(),
                     ink: *ink,
-                    marks: marks(&drawn.bar.rows, cx.asset_source().as_ref()),
+                    marks: marks(&drawn.bar.rows),
                     now,
                     midnight: local_midnight(now),
                     stays: self.alone(cx),
@@ -419,12 +419,9 @@ fn row(ix: usize, drawn: &Drawn, cx: &App) -> AnyElement {
         .into_any_element()
 }
 
-fn marks(
-    rows: &[crate::runtime::RailRow],
-    assets: &dyn AssetSource,
-) -> Vec<(&'static str, SharedString)> {
+fn marks(rows: &[crate::runtime::RailRow]) -> Vec<(&'static str, SharedString)> {
     rows.iter()
-        .filter_map(|row| Some((row.program, super::folded_icon(row, assets)?)))
+        .filter_map(|row| Some((row.program, super::folded_icon(row)?)))
         .collect()
 }
 
@@ -460,7 +457,7 @@ mod tests {
             row("forge", "icons/hammer.svg"),
             row("unread-manifest", ""),
         ];
-        let marks = super::marks(&rows, &gpui_kit::assets::AllAssets);
+        let marks = super::marks(&rows);
         for (program, icon) in [
             ("ducktape-industries/pages", "icons/file-text.svg"),
             ("ducktape-industries/task", "icons/list-checks.svg"),

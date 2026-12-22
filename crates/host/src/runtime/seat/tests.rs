@@ -257,7 +257,7 @@ fn a_roster_read_reads_every_program_before_it_prepares_any() {
     for seat in [&view, &none, &held] {
         wait_for_seat(seat, |seat| !seat.slot.loading());
     }
-    assert!(matches!(&lock(&view).slot, Slot::Compiled(code) if code.name == "Alpha"));
+    assert!(matches!(&lock(&view).slot, Slot::Compiled(code) if code.listing.name == "Alpha"));
     assert!(matches!(lock(&none).slot, Slot::Empty));
     assert!(matches!(lock(&held).slot, Slot::Failed(..)));
 }
@@ -336,7 +336,7 @@ fn a_read_that_panics_lands_failed_and_the_batch_flips() {
         matches!(&lock(&panics).slot, Slot::Failed(failure, _) if failure.to_string().contains("stopped reading")),
         "the panic not its failure"
     );
-    assert!(matches!(&lock(&beside).slot, Slot::Compiled(code) if code.name == "Beside"));
+    assert!(matches!(&lock(&beside).slot, Slot::Compiled(code) if code.listing.name == "Beside"));
 }
 
 /// Claim: a roster read that finds a program moved to new code over a view
@@ -450,7 +450,7 @@ fn landed(seat: &Mounted) -> String {
         Slot::Read => "read".into(),
         Slot::Listed(_) => "listed".into(),
         Slot::Compiling(_) => "compiling".into(),
-        Slot::Compiled(code) => format!("compiled {}", code.name),
+        Slot::Compiled(code) => format!("compiled {}", code.listing.name),
         Slot::Ready(_) => "ready".into(),
         Slot::Empty => "empty".into(),
         Slot::Failed(failure, _) => format!("failed: {failure}"),
@@ -1419,7 +1419,7 @@ fn an_unopened_program_runs_no_init() {
     assert!(
         matches!(
             &lock(&seat).slot,
-            Slot::Compiled(view) if view.name == "Lazy" && view.icon.is_empty() && view.min_width == 320
+            Slot::Compiled(view) if view.listing.name == "Lazy" && view.listing.icon.is_empty() && view.listing.min_width == 320
         ),
         "the unopened view did not land compiled and unstarted"
     );
@@ -1675,6 +1675,33 @@ fn a_program_is_streamed_into_the_cache_and_kept_only_whole() {
     }
 }
 
+#[test]
+fn a_started_view_is_listed_by_every_line_of_its_manifest() {
+    let bytes = crate::runtime::view::declaring_for_test(&[
+        ("name", "Whole"),
+        ("description", "Says every line."),
+        ("capabilities", "clock,"),
+        ("icon", "icons/hammer.svg"),
+        ("tint", "orange"),
+        ("width", "1180"),
+        ("hosts", "wss://example.com,"),
+        ("group", "Monitor"),
+        ("height", "780"),
+        ("order", "3"),
+        ("doorless", "1"),
+    ]);
+    let read = crate::runtime::manifest_of(&bytes);
+    let default = crate::runtime::Listing::default();
+    assert!(read.doorless);
+    assert_ne!((&read.group, &read.order), (&default.group, &default.order));
+    assert_ne!(
+        (&read.hosts, &read.height),
+        (&default.hosts, &default.height)
+    );
+    let started = View::started_for_test(&Network::new(), "listed-whole", &bytes);
+    assert_eq!(Slot::Ready(Box::new(started)).listing(), Some(&read));
+}
+
 /// A pane that claims a seat compiled out of the blob the roster lists
 /// starts that code once the loader holds it again, with nothing fetched
 /// or compiled again. Here the node is gone and the blob is off the disk
@@ -1722,7 +1749,7 @@ fn a_claimed_seat_starts_the_code_it_compiled() {
     queue(claim(7));
     start_parked(&seat, "quick-view");
     assert!(
-        matches!(&lock(&seat).slot, Slot::Ready(view) if view.name == "Quick" && view.instance == 7),
+        matches!(&lock(&seat).slot, Slot::Ready(view) if view.listing.name == "Quick" && view.instance == 7),
         "the loader did not start the compiled view"
     );
 }
@@ -1765,7 +1792,8 @@ fn a_pane_opens_its_compiled_view_through_the_loader() {
     lock(&network.seats).insert((PROGRAM, 0), seat);
     let opened = mounted(&network, PROGRAM, 7101);
     start_parked(&opened, PROGRAM);
-    let started = matches!(&lock(&opened).slot, Slot::Ready(view) if view.name == "At once");
+    let started =
+        matches!(&lock(&opened).slot, Slot::Ready(view) if view.listing.name == "At once");
     lock(&network.seats).remove(&(PROGRAM, 7101));
     network
         .roster
@@ -1811,7 +1839,7 @@ fn a_seat_let_go_steps_back_to_its_code_and_stays_listed() {
     let stepped = back.as_ref().map(|seat| {
         let locked = lock(seat);
         (
-            matches!(&locked.slot, Slot::Compiled(code) if code.name == "Let go"),
+            matches!(&locked.slot, Slot::Compiled(code) if code.listing.name == "Let go"),
             locked.instance,
         )
     });

@@ -762,6 +762,13 @@ pub fn open(
                 None => div()
                     .size(px(look::ICON_HIT))
                     .flex_none()
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(
+                        look::text(look::BODY, FontWeight::MEDIUM, palette.foreground())
+                            .child(initial(&name)),
+                    )
                     .into_any_element(),
             })
             .child(
@@ -1336,6 +1343,20 @@ mod tests {
             .map(|row| row.program)
             .collect();
         assert_eq!(shown, ["chat"]);
+    }
+
+    #[test]
+    fn a_doorless_view_stays_off_home_once_the_phone_started_it() {
+        use ducktape_host::runtime::{Network, Roster, seat_started_for_test};
+        let network = Network::new();
+        let (doorless, chat) = ("home-started-doorless", "home-started-chat");
+        seat_started_for_test(&network, doorless, &[("name", "Rooms"), ("doorless", "1")]);
+        seat_started_for_test(&network, chat, &[("name", "Chat")]);
+        let shown: Vec<String> = listed(&network.rail(&Roster::listing(&[doorless, chat])))
+            .into_iter()
+            .map(|row| row.label)
+            .collect();
+        assert_eq!(shown, ["Chat"]);
     }
 
     #[test]

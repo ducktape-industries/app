@@ -109,7 +109,7 @@ impl Mounted {
             code: failed_on.and(asked_for),
         });
         let Slot::Ready(view) = &self.slot else {
-            let known = self.slot.listing();
+            let known = self.slot.listing().cloned().map(Box::new);
             self.slot = Slot::Failed(failure, known);
             return;
         };
@@ -178,7 +178,7 @@ impl Mounted {
         self.to_start = None;
         self.wake.send_replace(());
         let Some((code, shown, asked_of)) = restart else {
-            let known = self.slot.listing();
+            let known = self.slot.listing().cloned().map(Box::new);
             let why = "the seated key changed, and this view has no code to start again";
             self.slot = Slot::Failed(Failure::Refused(why.into()), known);
             return true;
@@ -244,7 +244,7 @@ mod rekey_tests {
         let Slot::Compiled(listed) = &locked.slot else {
             panic!("the seat kept no listing");
         };
-        assert_eq!(listed.name, "Telegram");
+        assert_eq!(listed.listing.name, "Telegram");
         assert!(listed.held.is_none());
         assert!(
             module.upgrade().is_none(),
@@ -327,19 +327,7 @@ pub(super) struct ViewCode {
     pub(super) components: Option<Arc<crate::backend::views::Components>>,
     pub(super) hash: [u8; 32],
     pub(super) held: Option<Arc<dyn std::any::Any + Send + Sync>>,
-    pub(super) name: String,
-    pub(super) icon: String,
-    pub(super) tint: Tint,
-    pub(super) group: Option<String>,
-    pub(super) order: Option<u32>,
-    pub(super) doorless: bool,
-    pub(super) description: String,
-    pub(super) min_width: u32,
-    pub(super) width: Option<u32>,
-    pub(super) height: Option<u32>,
-    pub(super) capabilities: Vec<Capability>,
-    pub(super) hosts: Vec<String>,
-    pub(super) wire: String,
+    pub(super) listing: Listing,
     pub(super) from_file: Option<PathBuf>,
 }
 
@@ -352,19 +340,13 @@ impl ViewCode {
             components: None,
             hash: [0; 32],
             held: Some(Arc::new(())),
-            name: name.into(),
-            icon: icon.into(),
-            tint: Tint::None,
-            group: None,
-            order: None,
-            doorless: false,
-            description: String::new(),
-            min_width,
-            width: None,
-            height: None,
-            capabilities: Vec::new(),
-            hosts: Vec::new(),
-            wire: view_wire::WIRE_LEVEL.to_string(),
+            listing: Listing {
+                name: name.into(),
+                icon: icon.into(),
+                min_width,
+                wire: view_wire::WIRE_LEVEL.to_string(),
+                ..Default::default()
+            },
             from_file: None,
         })
     }
@@ -413,40 +395,12 @@ impl Slot {
         )
     }
 
-    pub(super) fn listing(&self) -> Option<Box<Listing>> {
+    pub(super) fn listing(&self) -> Option<&Listing> {
         match self {
-            Slot::Listed(listing) | Slot::Compiling(listing) => Some(listing.clone()),
-            Slot::Compiled(code) => Some(Box::new(Listing {
-                name: code.name.clone(),
-                icon: code.icon.clone(),
-                tint: code.tint,
-                group: code.group.clone(),
-                order: code.order,
-                doorless: code.doorless,
-                description: code.description.clone(),
-                min_width: code.min_width,
-                width: code.width,
-                height: code.height,
-                capabilities: code.capabilities.clone(),
-                hosts: code.hosts.clone(),
-                wire: code.wire.clone(),
-            })),
-            Slot::Ready(view) => Some(Box::new(Listing {
-                name: view.name.clone(),
-                icon: view.icon.clone(),
-                tint: view.tint,
-                group: view.group.clone(),
-                order: view.order,
-                doorless: view.doorless,
-                description: view.description.clone(),
-                min_width: view.min_width,
-                width: view.width,
-                height: view.height,
-                capabilities: view.capabilities.clone(),
-                hosts: Vec::new(),
-                wire: view.wire.clone(),
-            })),
-            Slot::Failed(_, known) => known.clone(),
+            Slot::Listed(listing) | Slot::Compiling(listing) => Some(listing),
+            Slot::Compiled(code) => Some(&code.listing),
+            Slot::Ready(view) => Some(&view.listing),
+            Slot::Failed(_, known) => known.as_deref(),
             Slot::Loading | Slot::Fetching { .. } | Slot::Read | Slot::Empty => None,
         }
     }

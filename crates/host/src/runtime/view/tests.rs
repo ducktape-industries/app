@@ -419,8 +419,11 @@ fn a_ticked_view_survives_a_swap_with_its_state() {
     let path = std::env::var("DUCKTAPE_VIEW_PROBE").expect("DUCKTAPE_VIEW_PROBE");
     let bytes = std::fs::read(path).expect("probe bytes");
     let mut old = View::from_bytes(&own_network(), "probe", &bytes, "probe").expect("loads");
-    assert_eq!(old.name, "Exported");
-    assert_eq!(old.min_width, 480, "the probe declares none: the default");
+    assert_eq!(old.listing.name, "Exported");
+    assert_eq!(
+        old.listing.min_width, 480,
+        "the probe declares none: the default"
+    );
     old.tick();
     old.ticks += 1;
     assert_eq!(old.fault, None);
@@ -496,7 +499,7 @@ fn a_view_says_its_min_width_once_it_is_drawn() {
         "its manifest's"
     );
     let mut view = wat_view("unreachable", "unreachable", None);
-    view.min_width = 680;
+    view.listing.min_width = 680;
     seat.lock().unwrap().slot = Slot::Ready(Box::new(view));
     assert_eq!(network.min_width("min-width-seat"), Some(680.));
     lock(&network.seats).remove(&("min-width-seat", 7));
@@ -523,7 +526,10 @@ fn a_view_on_another_wire_runs_and_its_failure_names_the_node_and_both_wires() {
     .unwrap();
     let mut view = View::from_bytes(&own_network(), "foreign", &bytes, "foreign")
         .expect("loaded all the same");
-    assert_eq!((view.name.as_str(), view.wire.as_str()), ("Foreign", "0"));
+    assert_eq!(
+        (view.listing.name.as_str(), view.listing.wire.as_str()),
+        ("Foreign", "0")
+    );
     // a tree whose second child is a node kind this app does not know
     let space = wire::encode(&wire::Node::Space)[0];
     let mut frame = wire::encode(&crate::render::sent(wire::Frame {
@@ -564,7 +570,7 @@ fn a_view_on_another_wire_runs_and_its_failure_names_the_node_and_both_wires() {
             wire::WIRE_LEVEL
         )
     );
-    view.wire = wire::WIRE_LEVEL.to_string();
+    view.listing.wire = wire::WIRE_LEVEL.to_string();
     assert!(
         matches!(view.failure(fault.clone()), Failure::Trapped(stopped) if stopped.reason == fault)
     );
@@ -596,7 +602,7 @@ fn growing_past_memory(in_init: bool) -> View {
         .expect("prepared");
     let mut view = View::instantiate(&own_network(), "past-memory", runner, code, "past-memory")
         .expect("instantiated");
-    view.wire = "0".into();
+    view.listing.wire = "0".into();
     view
 }
 
@@ -911,7 +917,7 @@ fn counting_seat(program: &'static str) -> ([u8; 32], Arc<()>, Load) {
         program,
     )
     .unwrap();
-    old.capabilities = vec![Capability::Clock];
+    old.listing.capabilities = vec![Capability::Clock];
     old.init(program).unwrap();
     old.redraw(&None);
     assert_eq!((old.ticks, count(&old), old.clocks.len()), (1, 101, 1));
@@ -1161,7 +1167,7 @@ fn a_piece_from_a_view_without_its_capability_ends_the_view() {
     ];
     for (own, piece) in &pieces {
         let mut declaring = scripted_view();
-        declaring.capabilities = vec![*own];
+        declaring.listing.capabilities = vec![*own];
         draw(&mut declaring, vec![piece.clone()]);
 
         let others: Vec<Capability> = pieces
@@ -1170,7 +1176,7 @@ fn a_piece_from_a_view_without_its_capability_ends_the_view() {
             .filter(|capability| capability != own)
             .collect();
         let mut view = scripted_view();
-        view.capabilities = others;
+        view.listing.capabilities = others;
         answer(
             &mut view,
             &crate::render::sent(wire::Frame {

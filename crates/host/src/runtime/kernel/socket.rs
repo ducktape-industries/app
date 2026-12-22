@@ -51,7 +51,7 @@ pub(super) fn open(view: &mut View, id: u64, payload: &[u8]) {
         Ok(ask) => ask,
         Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
     };
-    if let Err(refused) = listed(&ask.url, &view.hosts) {
+    if let Err(refused) = listed(&ask.url, &view.listing.hosts) {
         return view.reply(id, Err(refused));
     }
     if view.connection.chain.is_empty() {
@@ -67,7 +67,7 @@ pub(super) fn open(view: &mut View, id: u64, payload: &[u8]) {
     };
     let asking = Asking {
         kept: approvals(&view.connection.chain, view.program),
-        hosts: view.hosts.clone(),
+        hosts: view.listing.hosts.clone(),
         pressed: view.take_activation(),
         waiting: consent::waiting(),
         program: view.program,

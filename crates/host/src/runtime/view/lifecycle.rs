@@ -300,10 +300,10 @@ impl View {
     ) -> Result<Self, Failure> {
         let instantiated = Instant::now();
         let mut fresh = Self::seated(
-            program,
-            instance,
+            SeatId(program, instance),
             &view.runner,
             view.hash,
+            view.listing.clone(),
             shown,
             connection.clone(),
             None,
@@ -314,18 +314,6 @@ impl View {
         let key = fresh.perf_key();
         crate::perf::record(key, "instantiate", timing.instantiate.as_micros() as u64);
         crate::perf::record(key, "fuel.instantiate", fresh.fuel_used());
-        fresh.name = view.name.clone();
-        fresh.icon = view.icon.clone();
-        fresh.tint = view.tint;
-        fresh.group = view.group.clone();
-        fresh.order = view.order;
-        fresh.description = view.description.clone();
-        fresh.capabilities = view.capabilities.clone();
-        fresh.hosts = view.hosts.clone();
-        fresh.min_width = view.min_width;
-        fresh.width = view.width;
-        fresh.height = view.height;
-        fresh.wire = view.wire.clone();
         fresh.code = Some(Box::new(view.clone()));
         fresh.deployed(view.hash);
         Ok(fresh)
@@ -633,19 +621,7 @@ impl View {
         let Self {
             program,
             instance,
-            name,
-            icon,
-            tint,
-            group,
-            order,
-            doorless,
-            description,
-            capabilities,
-            hosts,
-            min_width,
-            width,
-            height,
-            wire,
+            listing,
             code,
             hash,
             connection,
@@ -730,32 +706,15 @@ impl View {
         } = self;
         let (program, instance, runner) = (*program, *instance, runner.clone());
         let (code_hash, connection) = (running.code_hash(), connection.clone());
-        let (name, icon, tint, description) =
-            (name.clone(), icon.clone(), *tint, description.clone());
-        let (group, order) = (group.clone(), *order);
-        let doorless = *doorless;
-        let (capabilities, hosts) = (capabilities.clone(), hosts.clone());
-        let (min_width, width, height, wire) = (*min_width, *width, *height, wire.clone());
-        let (code, hash, notifier, recipient) = (code.clone(), *hash, *notifier, recipient.clone());
+        let (listing, code, hash) = (listing.clone(), code.clone(), *hash);
+        let (notifier, recipient) = (*notifier, recipient.clone());
         let fanout = fanout.as_ref().map(|seat| seat.fanout());
         async move {
+            let seat = SeatId(program, instance);
             let mut sibling = Self::seated(
-                program, instance, &runner, code_hash, shown, connection, notifier,
+                seat, &runner, code_hash, listing, shown, connection, notifier,
             )
             .await?;
-            sibling.name = name;
-            sibling.icon = icon;
-            sibling.tint = tint;
-            sibling.group = group;
-            sibling.order = order;
-            sibling.doorless = doorless;
-            sibling.description = description;
-            sibling.capabilities = capabilities;
-            sibling.hosts = hosts;
-            sibling.min_width = min_width;
-            sibling.width = width;
-            sibling.height = height;
-            sibling.wire = wire;
             sibling.code = code;
             sibling.hash = hash;
             sibling.recipient = recipient;
@@ -783,7 +742,7 @@ impl View {
     /// another wire than this app's says so beside the reason.
     pub fn failure(&self, reason: String) -> Failure {
         let vm_dump = self.debug_dump();
-        match foreign_wire(&self.wire).filter(|_| !self.past_memory) {
+        match foreign_wire(&self.listing.wire).filter(|_| !self.past_memory) {
             Some(wire) => Failure::Wire(super::super::seat::Stopped {
                 reason: format!("{reason} ({wire})"),
                 vm_dump,
@@ -933,22 +892,26 @@ impl View {
             .ok_or("the runner did not prepare at once")?
             .map_err(|failure| failure.to_string())?;
         let mut view = Self::instantiate(network, program, runner, code, shown)?;
-        let listing = list_view(program, &view.connection.chain, bytes);
-        view.name = listing.name;
-        view.icon = listing.icon;
-        view.tint = listing.tint;
-        view.group = listing.group;
-        view.order = listing.order;
-        view.doorless = listing.doorless;
-        view.description = listing.description;
-        view.capabilities = listing.capabilities;
-        view.hosts = listing.hosts;
-        view.min_width = listing.min_width;
-        view.width = listing.width;
-        view.height = listing.height;
-        view.wire = listing.wire;
+        view.listing = list_view(program, &view.connection.chain, bytes);
         view.init(shown)?;
         Ok(view)
+    }
+
+    /// The view of `bytes` prepared, then seated from that code, as a load leaves it to the seat's
+    /// thread ([`Self::seated_from`]).
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn started_for_test(network: &Network, program: &'static str, bytes: &[u8]) -> Self {
+        let connection = lock(&network.connection).clone();
+        let started = async {
+            let runner = crate::contract::runner();
+            let (hash, prepared) = Self::prepare(&**runner, Code::of(bytes), program).await?;
+            let code = view_code(runner, None, (hash, prepared.hold), bytes);
+            let mut timing = LoadTiming::default();
+            Self::seated_from(program, 0, &code, program, &connection, &mut timing).await
+        };
+        futures::FutureExt::now_or_never(started)
+            .expect("the test's runner answers at once")
+            .unwrap_or_else(|failure| panic!("{program}: {failure}"))
     }
 
     /// The view's code checked (its manifest read; a wire other than this
@@ -1011,8 +974,13 @@ impl View {
         shown: &str,
     ) -> Result<Self, String> {
         let connection = lock(&network.connection).clone();
+        let listing = Listing {
+            wire: wire::WIRE_LEVEL.to_string(),
+            ..Default::default()
+        };
+        let seat = SeatId(program, 0);
         now(Self::seated(
-            program, 0, runner, code, shown, connection, None,
+            seat, runner, code, listing, shown, connection, None,
         ))
     }
 
@@ -1020,10 +988,10 @@ impl View {
     /// bound, nothing run yet: a fresh view is `init`ed, a replacement
     /// `restore`d. Its answers land on a channel of its own.
     pub async fn seated(
-        program: &'static str,
-        instance: u64,
+        SeatId(program, instance): SeatId,
         runner: &Arc<dyn ViewRunner>,
         code: [u8; 32],
+        listing: Listing,
         shown: &str,
         connection: Connection,
         notifier: Option<crate::contract::Entries>,
@@ -1049,20 +1017,7 @@ impl View {
             held: Default::default(),
             program,
             instance,
-            name: String::new(),
-            icon: String::new(),
-            tint: Tint::None,
-            group: None,
-            order: None,
-            doorless: false,
-            description: String::new(),
-            capabilities: Vec::new(),
-            hosts: Vec::new(),
-            min_width: 0,
-            width: None,
-            height: None,
-            // the manifest's, once `load` reads it
-            wire: wire::WIRE_LEVEL.to_string(),
+            listing,
             code: None,
             undeclared_logged: Vec::new(),
             unknown_logged: Vec::new(),
@@ -1281,26 +1236,13 @@ fn view_code(
     (hash, hold): ([u8; 32], Arc<dyn std::any::Any + Send + Sync>),
     bytes: &[u8],
 ) -> ViewCode {
-    let listing = manifest_of(bytes);
     ViewCode {
         runner: runner.clone(),
         blob,
         components: None,
         hash,
         held: Some(hold),
-        name: listing.name,
-        icon: listing.icon,
-        tint: listing.tint,
-        group: listing.group,
-        order: listing.order,
-        doorless: listing.doorless,
-        description: listing.description,
-        min_width: listing.min_width,
-        width: listing.width,
-        height: listing.height,
-        capabilities: listing.capabilities,
-        hosts: listing.hosts,
-        wire: listing.wire,
+        listing: manifest_of(bytes),
         from_file: None,
     }
 }

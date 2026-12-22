@@ -315,8 +315,8 @@ impl Network {
             .iter()
             .filter(|((name, _), _)| *name == program)
             .find_map(|(_, seat)| match &lock(seat).slot {
-                Slot::Ready(view) => Some(view.min_width as f32),
-                Slot::Compiled(view) => Some(view.min_width as f32),
+                Slot::Ready(view) => Some(view.listing.min_width as f32),
+                Slot::Compiled(view) => Some(view.listing.min_width as f32),
                 _ => None,
             })
     }
@@ -335,12 +335,10 @@ impl Network {
             .iter()
             .filter(|((name, _), _)| *name == program)
             .find_map(|(_, seat)| match &lock(seat).slot {
-                Slot::Ready(view) => Some((view.width, view.height)),
-                Slot::Compiled(view) => Some((view.width, view.height)),
-                Slot::Listed(listing) | Slot::Compiling(listing) => {
-                    Some((listing.width, listing.height))
-                }
-                _ => None,
+                Slot::Failed(..) => None,
+                read => read
+                    .listing()
+                    .map(|listing| (listing.width, listing.height)),
             });
         let (width, height) = said.unwrap_or_default();
         (
@@ -867,7 +865,8 @@ pub struct RailRow {
     pub program: &'static str,
     pub label: String,
     /// The icon its view's manifest declares (`icons/hammer.svg`); empty
-    /// until the manifest is read, and for a view that declares none.
+    /// until the manifest is read, and for a view that declares none (on the
+    /// session's rail, also for one the app does not bundle).
     pub icon: String,
     /// The tint its view's manifest declares: the colour of its tile on a
     /// phone's Home (the desktop rail draws none). `Tint::None` until the
@@ -941,63 +940,10 @@ impl Prep {
     }
 }
 
-/// What a slot knows of its view's manifest: the words and the look the rail lists it by.
-struct Manifest<'a> {
-    name: &'a str,
-    icon: &'a str,
-    tint: Tint,
-    group: Option<&'a str>,
-    order: Option<u32>,
-    doorless: bool,
-    description: &'a str,
-}
-
-impl<'a> Manifest<'a> {
-    fn of(slot: &'a Slot) -> Option<Self> {
-        let manifest = match slot {
-            Slot::Ready(view) => Manifest {
-                name: &view.name,
-                icon: &view.icon,
-                tint: view.tint,
-                group: view.group.as_deref(),
-                order: view.order,
-                doorless: view.doorless,
-                description: &view.description,
-            },
-            Slot::Compiled(code) => Manifest {
-                name: &code.name,
-                icon: &code.icon,
-                tint: code.tint,
-                group: code.group.as_deref(),
-                order: code.order,
-                doorless: code.doorless,
-                description: &code.description,
-            },
-            Slot::Listed(listing) | Slot::Compiling(listing) | Slot::Failed(_, Some(listing)) => {
-                Manifest {
-                    name: &listing.name,
-                    icon: &listing.icon,
-                    tint: listing.tint,
-                    group: listing.group.as_deref(),
-                    order: listing.order,
-                    doorless: listing.doorless,
-                    description: &listing.description,
-                }
-            }
-            Slot::Loading
-            | Slot::Fetching { .. }
-            | Slot::Read
-            | Slot::Empty
-            | Slot::Failed(_, None) => return None,
-        };
-        Some(manifest)
-    }
-}
-
 fn readiness(slot: &Slot) -> u8 {
     match slot {
-        Slot::Ready(view) if !view.name.is_empty() => 0,
-        Slot::Compiled(view) if !view.name.is_empty() => 1,
+        Slot::Ready(view) if !view.listing.name.is_empty() => 0,
+        Slot::Compiled(view) if !view.listing.name.is_empty() => 1,
         Slot::Ready(_) | Slot::Compiled(_) => 2,
         Slot::Empty => 3,
         Slot::Failed(..) => 4,
@@ -1037,8 +983,8 @@ impl Roster {
                     .min_by_key(|((_, instance), seat)| (readiness(&lock(seat).slot), *instance))
                     .map(|(_, seat)| lock(seat));
                 let slot = seat.as_ref().map(|seat| &seat.slot);
-                let manifest = slot.and_then(Manifest::of);
-                let ships = match (slot, &manifest) {
+                let listing = slot.and_then(Slot::listing);
+                let ships = match (slot, listing) {
                     (_, Some(_)) => Ships::View,
                     (Some(Slot::Empty), None) => Ships::Nothing,
                     _ => Ships::Unknown,
@@ -1048,25 +994,22 @@ impl Roster {
                     Some(Slot::Failed(..)) => Some("Failed"),
                     _ => Some("Loading"),
                 };
-                let label = (manifest.as_ref())
-                    .map(|manifest| manifest.name)
+                let label = listing
+                    .map(|listing| listing.name.as_str())
                     .filter(|name| !name.is_empty())
                     .unwrap_or_else(|| named(program))
                     .to_owned();
                 let prep = seat.as_ref().map_or(Prep::Reading, |seat| seat.prep());
-                let (icon, tint, description) =
-                    manifest.as_ref().map_or_else(Default::default, |manifest| {
-                        let description = manifest.description.to_owned();
-                        (manifest.icon.to_owned(), manifest.tint, description)
-                    });
+                let (icon, tint, description) = listing.map_or_else(Default::default, |listing| {
+                    let description = listing.description.clone();
+                    (listing.icon.clone(), listing.tint, description)
+                });
                 let group = match Some(program) == account {
                     true => Some(SETTINGS_GROUP.to_owned()),
-                    false => {
-                        (manifest.as_ref()).and_then(|manifest| manifest.group.map(str::to_owned))
-                    }
+                    false => listing.and_then(|listing| listing.group.clone()),
                 };
-                let order = manifest.as_ref().and_then(|manifest| manifest.order);
-                let doorless = manifest.as_ref().is_some_and(|manifest| manifest.doorless);
+                let order = listing.and_then(|listing| listing.order);
+                let doorless = listing.is_some_and(|listing| listing.doorless);
                 let door = match (doorless, group.as_deref() == Some(SETTINGS_GROUP)) {
                     (true, _) => Door::LinksOnly,
                     (false, true) => Door::Settings,

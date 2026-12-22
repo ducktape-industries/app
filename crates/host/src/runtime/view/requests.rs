@@ -55,7 +55,7 @@ impl View {
             self.pending
                 .retain(|event| !matches!(event, wire::Event::Theme { .. }));
             self.pending
-                .push(theme_event(dark, look, super::level(&self.wire)));
+                .push(theme_event(dark, look, super::level(&self.listing.wire)));
         }
     }
 
@@ -259,7 +259,7 @@ impl View {
             return;
         };
         let asks_methods = kind == <wire::methods::HostMethods as wire::methods::Method>::KIND;
-        if !self.capabilities.contains(&capability) && !asks_methods {
+        if !self.listing.capabilities.contains(&capability) && !asks_methods {
             let name = capability.as_str();
             if !self.undeclared_logged.contains(&capability) {
                 self.undeclared_logged.push(capability);
@@ -460,7 +460,7 @@ impl View {
     /// and [`Self::tick_landed`] takes it.
     pub fn begin_tick(&mut self) {
         let key = self.perf_key();
-        let level = super::level(&self.wire);
+        let level = super::level(&self.listing.wire);
         let mut events = std::mem::take(&mut self.pending);
         events.retain(|event| event.level() <= level);
         #[cfg(any(test, feature = "test-support"))]
@@ -504,14 +504,16 @@ impl View {
                 false => shape(frame, &mut self.styles),
             }
         });
-        let outcome = outcome.and_then(|shaped| match shaped.0.undeclared(&self.capabilities) {
-            Some(capability) => {
-                let name = capability.as_str();
-                Err(format!(
-                    "the view places a {name} piece, and its manifest does not declare `{name}`"
-                ))
+        let outcome = outcome.and_then(|shaped| {
+            match shaped.0.undeclared(&self.listing.capabilities) {
+                Some(capability) => {
+                    let name = capability.as_str();
+                    Err(format!(
+                        "the view places a {name} piece, and its manifest does not declare `{name}`"
+                    ))
+                }
+                None => Ok(shaped),
             }
-            None => Ok(shaped),
         });
         match outcome {
             Ok((mut frame, mut reports)) => {

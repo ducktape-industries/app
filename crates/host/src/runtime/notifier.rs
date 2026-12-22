@@ -621,10 +621,10 @@ impl View {
             .await
             .map_err(|failure| failure.to_string())?;
         let mut notifier = Self::seated(
-            program,
-            INSTANCE,
+            crate::contract::SeatId(program, INSTANCE),
             runner,
             code,
+            listing,
             &shown,
             connection.clone(),
             Some(entries),
@@ -632,10 +632,6 @@ impl View {
         .await?;
         // nothing snapshots a notifier: no replay is kept for it
         notifier.kept = None;
-        notifier.name = listing.name;
-        notifier.capabilities = listing.capabilities;
-        notifier.hosts = listing.hosts;
-        notifier.wire = listing.wire;
         notifier.inited(&shown).await?;
         Ok(notifier)
     }

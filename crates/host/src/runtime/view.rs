@@ -105,33 +105,7 @@ pub(super) struct View {
     /// 0 for a preloaded seat no tab has claimed): with `program`, the key
     /// this instance's perf samples land under.
     pub instance: u64,
-    /// The manifest's name: what a registered view's tab is called.
-    pub name: String,
-    /// The manifest's icon: what the view's tab draws on a folded menu bar;
-    /// empty when the view declares none.
-    pub icon: String,
-    /// The manifest's tint: the colour of the program's tile where a phone
-    /// lists it; `Tint::None` when the view declares none.
-    pub tint: Tint,
-    pub group: Option<String>,
-    pub order: Option<u32>,
-    pub doorless: bool,
-    /// The manifest's description: what Home's tile and product page say.
-    pub description: String,
-    /// The capabilities the manifest declares: a method whose capability is
-    /// not among them is refused before it is routed.
-    pub capabilities: Vec<Capability>,
-    /// The manifest's `MIN_WINDOW_WIDTH`: the narrowest the view is laid
-    /// out, and so the narrowest a window holding it is sized.
-    pub min_width: u32,
-    /// The manifest's `WINDOW_WIDTH`: the width a desk window holding the
-    /// view opens at; none for the desk's own share.
-    pub width: Option<u32>,
-    pub height: Option<u32>,
-    /// The manifest's `wire_id`: the wire the view was built against. A
-    /// view built against another than this app's runs all the same, and
-    /// whatever then fails says so ([`View::failure`]).
-    pub wire: String,
+    pub listing: Listing,
     /// The code this instance was seated from (`seated_from`), kept so a
     /// seat its pane let go steps back to it (`seat::let_go`) rather than
     /// loading again; none for an instance seated another way.
@@ -244,7 +218,6 @@ pub(super) struct View {
     #[cfg(feature = "call")]
     pub voice_calls: kernel::voice::Calls,
     pub allowed: super::consent::Allowed,
-    pub hosts: Vec<String>,
     /// Pending host requests and subscriptions, each owned by this view
     /// the kernel opened for it: retired with the cancel, and with the view.
     pub tasks: Vec<(u64, kernel::NodeTask)>,
@@ -297,7 +270,7 @@ impl View {
         let hash = noded_client::hex::hex_encode(&self.running.code_hash());
         format!(
             "View SHA256: {hash}\nView wire: {}\nCompleted ticks: {}\n{}",
-            self.wire,
+            self.listing.wire,
             self.ticks,
             self.running.debug_dump(),
         )
@@ -567,6 +540,40 @@ impl Drop for View {
             kernel::screen::shown(&self.connection.chain, self.program, self.instance, None);
         }
     }
+}
+
+/// A view whose manifest says `lines` (a line of [`wire::manifest::LINES`] and its words) at this
+/// app's wire level, and whose exports do nothing.
+#[cfg(any(test, feature = "test-support"))]
+pub fn declaring_for_test(lines: &[(&str, &str)]) -> Vec<u8> {
+    let level = wire::WIRE_LEVEL.to_string();
+    let header = wire::manifest::LINES[0];
+    let known = [
+        (header, header),
+        ("min_width", "480"),
+        ("wire_id", level.as_str()),
+    ];
+    let said = |line: &str| {
+        let mut named = lines.iter().chain(&known).filter(|(name, _)| *name == line);
+        named.next().map_or("", |(_, words)| *words)
+    };
+    let manifest = wire::manifest::LINES.map(said).join("\n");
+    let manifest: String = manifest
+        .bytes()
+        .map(|byte| format!("\\{byte:02x}"))
+        .collect();
+    wat::parse_str(format!(
+        r#"(module
+            (@custom "{}" "{manifest}")
+            (memory (export "memory") 1)
+            (func (export "alloc") (param i32) (result i32) i32.const 64)
+            (func (export "init"))
+            (func (export "tick") (param i32 i32) (result i64) unreachable)
+            (func (export "snapshot") (result i64) unreachable)
+            (func (export "restore") (param i32 i32) (result i64) unreachable))"#,
+        wire::manifest::MANIFEST_SECTION
+    ))
+    .expect("the test's view parses")
 }
 
 /// `code` (WAT or wasm) prepared on the installed runner, at the default

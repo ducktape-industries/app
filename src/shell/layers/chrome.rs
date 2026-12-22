@@ -1076,9 +1076,7 @@ impl Chrome {
                     badge,
                     ducktape_host::locale::Tongue::of(cx),
                 );
-                let icon = narrow
-                    .then(|| folded_icon(row, cx.asset_source().as_ref()))
-                    .flatten();
+                let icon = narrow.then(|| folded_icon(row)).flatten();
                 let shown: AnyElement = match (narrow, icon) {
                     (false, _) => shown.into_any_element(),
                     (true, Some(icon)) => gpui_kit::component::Icon::empty()
@@ -1400,9 +1398,8 @@ fn shelf<'a>(rows: &[&'a crate::runtime::RailRow]) -> Vec<Tab<'a>> {
     shelf
 }
 
-fn folded_icon(row: &crate::runtime::RailRow, assets: &dyn AssetSource) -> Option<SharedString> {
-    let bundled = !row.icon.is_empty() && matches!(assets.load(&row.icon), Ok(Some(_)));
-    bundled.then(|| row.icon.clone().into())
+fn folded_icon(row: &crate::runtime::RailRow) -> Option<SharedString> {
+    (!row.icon.is_empty()).then(|| row.icon.clone().into())
 }
 
 pub(in crate::shell) fn tab_label(row: &crate::runtime::RailRow) -> String {
@@ -1468,7 +1465,7 @@ mod tests {
     }
 
     #[test]
-    fn a_folded_tab_is_the_icon_its_view_declares_or_its_initial() {
+    fn a_folded_tab_is_the_icon_its_row_names_or_its_initial() {
         let drawn = |icon: &str| {
             let row = RailRow {
                 program: "folded-tab",
@@ -1482,19 +1479,10 @@ mod tests {
                 prep: crate::runtime::Prep::Settled,
                 door: crate::runtime::Door::Rail,
             };
-            super::folded_icon(&row, &gpui_kit::assets::AllAssets)
+            super::folded_icon(&row)
         };
-        for icon in [
-            "icons/messages-square.svg",
-            "icons/hammer.svg",
-            "icons/users.svg",
-            "icons/circle-user.svg",
-            "icons/server.svg",
-            "icons/compass.svg",
-        ] {
-            assert_eq!(drawn(icon), Some(icon.into()), "declared and bundled");
-        }
-        assert_eq!(drawn(""), None, "none declared");
-        assert_eq!(drawn("icons/no-such-icon.svg"), None, "not bundled");
+        let hammer = "icons/hammer.svg";
+        assert_eq!(drawn(hammer), Some(hammer.into()));
+        assert_eq!(drawn(""), None);
     }
 }

@@ -222,7 +222,7 @@ fn post(view: &mut View, center: &CenterHandle, id: u64, payload: &[u8], posted:
     };
     let posting = Posting::of(view);
     let settings = settings_of(view);
-    let parts = (view.program, view.name.as_str());
+    let parts = (view.program, view.listing.name.as_str());
     let Some((posted, raised)) = deliver(&posting, center, &settings, parts, post, about) else {
         return view.refuse(id, refusal::STALE_CONNECTION, STALE);
     };
@@ -435,7 +435,7 @@ fn change(view: &mut View, id: u64, payload: &[u8]) {
     let posting = Posting::of(view);
     let center = view.center().clone();
     let settings = settings_of(view);
-    let name = view.name.clone();
+    let name = view.listing.name.clone();
     let redraw = redraw_of(view);
     let stage = "host_call.notify.change";
     spawn_reads(view, id, stage, move |reads| {

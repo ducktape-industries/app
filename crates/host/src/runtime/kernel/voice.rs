@@ -136,7 +136,7 @@ pub(super) fn begin(
             pending: None,
         },
     );
-    let mut path = CallPath::of(&view.wire);
+    let mut path = CallPath::of(&view.listing.wire);
     let (mut ends, watch) = room.map(super::voice_room::Hearing::split).unzip();
     let heard = queued.clone();
     spawn_host_subscription(view, id, move |mut items| async move {

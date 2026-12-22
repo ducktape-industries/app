@@ -35,7 +35,7 @@ pub(in crate::runtime) fn view() -> View {
         "request test",
     )
     .unwrap();
-    view.capabilities = Capability::ALL.to_vec();
+    view.listing.capabilities = Capability::ALL.to_vec();
     // on screen, of an app always in front: its node subscriptions follow
     // at once, whatever another test does to the app's own
     view.on_screen.send_replace(true);
@@ -203,7 +203,7 @@ fn serve(mut stream: std::net::TcpStream, routes: &[(&'static str, Mode)]) {
 fn refused_with(declared: &[Capability], kind: &str) -> Option<String> {
     let mut view = view();
     view.program = "acl-programs";
-    view.capabilities = declared.to_vec();
+    view.listing.capabilities = declared.to_vec();
     let payload = methods::encode(&methods::Call {
         target: "programs".into(),
         body: Vec::new(),
@@ -326,7 +326,7 @@ fn a_method_is_reached_only_through_its_declared_capability() {
             );
             let mut view = view();
             view.program = "acl-programs";
-            view.capabilities = vec![family];
+            view.listing.capabilities = vec![family];
             let chain = view.connection.chain.clone();
             slot::seat(&chain, view.program, view.instance, 1);
             let request = wire::Request {
@@ -376,7 +376,7 @@ fn a_method_is_reached_only_through_its_declared_capability() {
 fn every_view_asks_what_this_host_answers() {
     for floats in [true, false] {
         let mut view = view();
-        view.capabilities = Vec::new();
+        view.listing.capabilities = Vec::new();
         view.floats = floats;
         let asked = wire::Request {
             id: 1,
@@ -414,7 +414,7 @@ fn every_view_asks_what_this_host_answers() {
 #[test]
 fn a_view_is_sent_only_the_events_its_wire_level_reads() {
     let mut view = view();
-    view.wire = "cd5911c62028048f".into();
+    view.listing.wire = "cd5911c62028048f".into();
     view.pending = vec![
         wire::Event::Unknown {
             what: "Event: later".into(),
@@ -533,7 +533,7 @@ fn invite_create_is_a_role_views_own() {
     let _roles = acl_roles(&network);
     // a manifest name is the view's own word: the roster's program decides
     let mut named = view();
-    named.name = "acl-programs".into();
+    named.listing.name = "acl-programs".into();
     assert!(answer(
         &mut named,
         Capability::Invite,
@@ -1743,7 +1743,7 @@ fn an_identity_key_op_waits_for_the_person_and_cancel_refuses_it() {
     };
     let mut view = view();
     // the card names the program, never the manifest's own word for itself
-    view.name = "Chat".into();
+    view.listing.name = "Chat".into();
     let seat = crate::backend::KeySeats::default().of("test-network#1", "test-network");
     // no press behind it: refused before anything is asked, even locked
     view.answer(request(1), &None);
@@ -1871,7 +1871,7 @@ fn a_views_op_to_a_role_waits_for_the_targets_own_words() {
     let mut view = view();
     // a manifest name that reads as a role's: the card asks all the same,
     // naming the roster's program
-    view.name = "acl-valset".into();
+    view.listing.name = "acl-valset".into();
     let (told, heads) = std::sync::mpsc::channel();
     let node = fake_node(vec![(noded_client::wire::route::HEADS, Mode::Told(told))]);
     view.connection = {
@@ -2473,7 +2473,7 @@ fn a_network_mark_comes_from_the_role_on_the_calling_connection() {
         ));
         refusal_code(view)
     };
-    view.name = "network-art".into();
+    view.listing.name = "network-art".into();
     network
         .roster
         .bind(Some(abi::Roles::from_iter([("profile", "network-art")])));

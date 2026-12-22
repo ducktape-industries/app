@@ -273,8 +273,9 @@ fn the_strip_title_follows_the_rail(cx: &mut TestAppContext) {
 
 /// A folded tab whose view declares an icon the app has no file for is its
 /// name's initial, as the tab of a view that declares none: a test's app
-/// bundles no file, so neither tab is an icon's 16px box. (The tab that
-/// draws its icon is `chrome::tests`': no test's app has a file to draw.)
+/// bundles no file, so the rail lists both with no icon and neither tab is
+/// an icon's 16px box. (The tab that draws its icon is `chrome::tests`': no
+/// test's app has a file to draw.)
 #[gpui_kit::test]
 fn a_folded_tab_with_no_icon_to_draw_is_its_initial(cx: &mut TestAppContext) {
     const DECLARED: &str = "chrome-fold-declared";

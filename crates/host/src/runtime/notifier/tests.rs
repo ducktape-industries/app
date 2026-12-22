@@ -489,7 +489,7 @@ fn a_notifier_in_its_views_module_is_judged_by_its_own_manifest() {
         &connection,
     ));
     let started = started.expect("starts");
-    assert_eq!(started.name, "Quiet");
+    assert_eq!(started.listing.name, "Quiet");
     assert_eq!(started.notifier, Some(Entries::Notifier));
 }
 

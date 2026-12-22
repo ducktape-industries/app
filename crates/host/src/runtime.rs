@@ -461,36 +461,13 @@ fn list_view(program: &'static str, chain: &str, bytes: &[u8]) -> Listing {
 /// read it: the phone's product page (wasm-mobile SPEC §7.2). `None` while
 /// its bytes are coming, when it failed, or ships no view.
 pub fn listing(network: &Network, program: &str) -> Option<Listing> {
-    // a drawn view and its compiled code carry the manifest's facts under
-    // the same names
-    macro_rules! listing_of {
-        ($held:expr) => {
-            Listing {
-                name: $held.name.clone(),
-                icon: $held.icon.clone(),
-                tint: $held.tint,
-                group: $held.group.clone(),
-                order: $held.order,
-                doorless: $held.doorless,
-                description: $held.description.clone(),
-                min_width: $held.min_width,
-                width: $held.width,
-                height: $held.height,
-                capabilities: $held.capabilities.clone(),
-                hosts: $held.hosts.clone(),
-                wire: $held.wire.clone(),
-            }
-        };
-    }
     let registry = lock(&network.seats);
     registry
         .iter()
         .filter(|((name, _), _)| *name == program)
         .find_map(|(_, seat)| match &lock(seat).slot {
-            Slot::Ready(view) => Some(listing_of!(view)),
-            Slot::Compiled(code) => Some(listing_of!(code)),
-            Slot::Listed(listing) | Slot::Compiling(listing) => Some((**listing).clone()),
-            _ => None,
+            Slot::Failed(..) => None,
+            read => read.listing().cloned(),
         })
 }
 
@@ -643,6 +620,14 @@ pub fn seat_sized_for_test(
     height: Option<u32>,
 ) {
     network.sized_for_test(program, width, height);
+}
+
+/// `program`'s seat holding a view started from its code, whose manifest says `lines`: what a host
+/// that seats every view ahead (`Preload::Seat`, the phone) lists.
+#[cfg(any(test, feature = "test-support"))]
+pub fn seat_started_for_test(network: &Network, program: &'static str, lines: &[(&str, &str)]) {
+    let started = View::started_for_test(network, program, &view::declaring_for_test(lines));
+    seat_slot_for_test(network, program, Slot::Ready(Box::new(started)));
 }
 
 /// `program`'s seat holding the network's word that it ships no view.
@@ -940,7 +925,7 @@ pub fn name_for_test(network: &Network, program: &str, name: &str) {
         if *seated == program
             && let Slot::Ready(view) = &mut lock(seat).slot
         {
-            view.name = name.into();
+            view.listing.name = name.into();
         }
     }
 }
@@ -953,7 +938,7 @@ pub fn width_for_test(network: &Network, program: &str, width: u32) {
         if *seated == program
             && let Slot::Ready(view) = &mut lock(seat).slot
         {
-            view.width = Some(width);
+            view.listing.width = Some(width);
         }
     }
 }
@@ -966,7 +951,7 @@ pub fn declare_for_test(network: &Network, program: &str, capabilities: &[Capabi
         if *name == program
             && let Slot::Ready(view) = &mut lock(seat).slot
         {
-            view.capabilities = capabilities.to_vec();
+            view.listing.capabilities = capabilities.to_vec();
         }
     }
 }
@@ -1056,7 +1041,7 @@ pub fn seat_code_on_for_test(
 ) {
     let ready = || {
         let mut view = View::instantiate(network, program, runner, code, program).unwrap();
-        view.min_width = min_width;
+        view.listing.min_width = min_width;
         Slot::Ready(Box::new(view))
     };
     let mut registry = network.seats.lock().unwrap();

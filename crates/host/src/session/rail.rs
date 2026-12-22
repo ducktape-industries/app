@@ -8,7 +8,7 @@ use super::{Session, SessionEvent};
 use crate::runtime::{Link, Network, RailRow, Roster};
 use futures::StreamExt as _;
 use futures::channel::mpsc::UnboundedReceiver;
-use gpui_kit::{App, Context, Entity, Subscription, Task, WeakEntity};
+use gpui_kit::{App, AssetSource, Context, Entity, Subscription, Task, WeakEntity};
 use std::collections::BTreeMap;
 use std::sync::Arc;
 use view_wire::manifest;
@@ -21,6 +21,17 @@ pub struct Rail {
     session: WeakEntity<Session>,
     _drain: Task<()>,
     _session: Subscription,
+}
+
+fn rows(network: &Network, roster: &Roster, assets: &dyn AssetSource) -> Vec<RailRow> {
+    let mut rows = network.rail(roster);
+    for row in &mut rows {
+        let bundled = !row.icon.is_empty() && matches!(assets.load(&row.icon), Ok(Some(_)));
+        if !bundled {
+            row.icon.clear();
+        }
+    }
+    rows
 }
 
 impl Rail {
@@ -50,7 +61,7 @@ impl Rail {
             }
         });
         Self {
-            rows: network.rail(&roster),
+            rows: rows(&network, &roster, cx.asset_source().as_ref()),
             badges: BTreeMap::new(),
             roster,
             network,
@@ -156,7 +167,7 @@ impl Rail {
 
     /// The rows read off the roster again; notifies only when they moved.
     pub fn refresh(&mut self, cx: &mut Context<Self>) -> bool {
-        let rows = self.network.rail(&self.roster);
+        let rows = rows(&self.network, &self.roster, cx.asset_source().as_ref());
         if rows == self.rows {
             return false;
         }
@@ -694,6 +705,23 @@ mod tests {
             super::opening(Link::Web(sign_in.into()), lists, |_: &str| None, &named()),
             Opening::Browser(sign_in.into())
         );
+    }
+
+    #[test]
+    fn a_view_naming_an_icon_the_app_does_not_bundle_is_listed_with_none() {
+        let network = crate::runtime::Network::new();
+        let icons = [
+            ("rail-bundled", "icons/circle-check.svg"),
+            ("rail-unbundled", "icons/check-circle.svg"),
+            ("rail-iconless", ""),
+        ];
+        for (program, icon) in icons {
+            crate::runtime::seat_compiled_for_test(&network, program, program, icon);
+        }
+        let roster = Roster::listing(&icons.map(|(program, _)| program));
+        let listed = super::rows(&network, &roster, &gpui_kit::assets::AllAssets);
+        let icons: Vec<&str> = listed.iter().map(|row| row.icon.as_str()).collect();
+        assert_eq!(icons, ["icons/circle-check.svg", "", ""]);
     }
 
     #[gpui_kit::test]

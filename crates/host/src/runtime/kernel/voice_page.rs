@@ -50,7 +50,7 @@ pub(super) fn open(view: &mut View, id: u64, payload: &[u8]) {
     }
     let (asks, asked) = mpsc::unbounded();
     view.voice_calls.0.insert(ask.call, asks);
-    let mut path = CallPath::of(&view.wire);
+    let mut path = CallPath::of(&view.listing.wire);
     spawn_host_subscription(view, id, move |mut items| async move {
         let started = ducktape_voice_call::start(ask.channel, ask.input, ask.output);
         let (call, told) = match started {

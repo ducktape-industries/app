@@ -1286,7 +1286,7 @@ impl Seat {
         match (sits_in_a_frame, self.placed.float_min) {
             (true, _) => 0.,
             (false, Some(float_min)) => float_min,
-            (false, None) => view.min_width as f32,
+            (false, None) => view.listing.min_width as f32,
         }
     }
 

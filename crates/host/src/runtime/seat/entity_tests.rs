@@ -1100,7 +1100,7 @@ fn a_clipboard_answer_reaches_the_view(cx: &mut TestAppContext) {
         let Slot::Ready(view) = &mut registry[&(PROGRAM, 0)].lock().unwrap().slot else {
             panic!("seated")
         };
-        view.capabilities.push(Capability::Clipboard);
+        view.listing.capabilities.push(Capability::Clipboard);
         // the read is asked on the first redraw, under a fresh activation
         view.activation = Some(std::time::Instant::now());
     }
