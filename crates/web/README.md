@@ -30,9 +30,19 @@ takes back, forward, reload, stop, find, zoom and print. Nothing here knows of v
     page to the end of the process, and serves the app's own events and gpui's queue too.
     `tests/live.rs` runs its pages there: inside AppKit's loop, woken through gpui's queue and
     ended as gpui's quit ends the app.
-- Every CEF callback runs on gpui's thread, in that work. Callbacks only write into a page's
-  `page::Shared` and `tell`; one gpui task then hands each page its frame, its state and its
-  browser, outside CEF.
+- A page's callbacks run on gpui's thread, CEF's UI thread, in that work: they leave what they
+  heard in its `page::Shared` and `tell`, and one gpui task then hands each page its frame, its
+  state and its browser, outside CEF. Callbacks that belong to no page come on other threads of
+  CEF's: an artifact's requests at its fence (`Gate`, `Fence`), the answers to `duck://`
+  addresses (`scheme.rs`) and the launch of the GPU helper. Those hold no page, and the launch
+  posts a task to CEF's UI thread, which is where the pages are reached.
+- CEF settles how a page hands over its frames as the page is shown: as shared textures (an
+  IOSurface, a dmabuf) where gpui's renderer takes them and Chromium has a GPU, as pixels
+  otherwise. Chromium draws in a GPU helper process and starts another when one ends, after three
+  deaths close together with less of the GPU and at last with none. A page shown before that goes on
+  asking the last helper for textures, each ask ends it, and three such deaths end the process
+  Chromium runs in, the app (`GPU process isn't usable`). So as a helper starts, each page on
+  screen is hidden and shown again (`gpu_helper_started`) and CEF settles it anew.
 - GPUI gives a page keyboard focus on a press or keyboard traversal. CEF can focus its widget
   only while the page holds the keys. Loading a page does not give it the keys, and a Tab
   leaving the page moves focus only if the person has not moved it elsewhere.

@@ -341,6 +341,14 @@ pub(crate) fn ready() {
 }
 
 #[cfg(feature = "cef")]
+pub(crate) fn gpu_helper_started() {
+    let pages = ENGINE.with_borrow(|engine| engine.pages.clone());
+    for (_, shared) in &pages {
+        shared.show_again();
+    }
+}
+
+#[cfg(feature = "cef")]
 fn running() -> bool {
     ENGINE.with_borrow(|engine| matches!(engine.status, Status::Running))
 }

@@ -15,6 +15,22 @@ fn chromium_processes_keep_gpu_available() {
 }
 
 #[test]
+fn only_the_gpu_helper_starting_is_heard_as_one() {
+    let _ = cef::api_hash(cef::sys::CEF_API_VERSION_LAST, 0);
+    let starts = |process: Option<&str>| {
+        let line = command_line_create().expect("a Chromium command line");
+        if let Some(process) = process {
+            line.append_switch_with_value(Some(&"type".into()), Some(&process.into()));
+        }
+        starts_the_gpu_helper(&line)
+    };
+    assert!(starts(Some("gpu-process")));
+    for other in [None, Some("renderer"), Some("utility"), Some("zygote")] {
+        assert!(!starts(other), "{other:?}");
+    }
+}
+
+#[test]
 fn chromium_runs_on_x11_where_a_display_exists() {
     let _ = cef::api_hash(cef::sys::CEF_API_VERSION_LAST, 0);
     let platform: CefString = "ozone-platform".into();

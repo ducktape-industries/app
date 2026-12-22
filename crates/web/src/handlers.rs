@@ -274,6 +274,28 @@ wrap_browser_process_handler! {
         fn on_context_initialized(&self) {
             crate::ready();
         }
+
+        fn on_before_child_process_launch(&self, command_line: Option<&mut CommandLine>) {
+            let gpu_helper = command_line.is_some_and(|line| starts_the_gpu_helper(line));
+            if gpu_helper {
+                post_task(ThreadId::UI, Some(&mut GpuHelperStarted::new()));
+            }
+        }
+    }
+}
+
+fn starts_the_gpu_helper(line: &CommandLine) -> bool {
+    let process = CefString::from(&line.switch_value(Some(&"type".into())));
+    process.to_string() == "gpu-process"
+}
+
+wrap_task! {
+    struct GpuHelperStarted;
+
+    impl Task {
+        fn execute(&self) {
+            crate::gpu_helper_started();
+        }
     }
 }
 

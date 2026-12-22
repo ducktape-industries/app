@@ -313,6 +313,14 @@ impl Shared {
         self.browser.borrow().as_ref()?.host()
     }
 
+    pub(crate) fn show_again(&self) {
+        let on_screen = !self.hidden.get() && !self.closing.get();
+        if let (true, Some(host)) = (on_screen, self.host()) {
+            crate::handlers::hide(&host, true);
+            crate::handlers::hide(&host, false);
+        }
+    }
+
     pub(crate) fn started(&self) -> bool {
         self.made.get()
     }
