@@ -1,6 +1,6 @@
 //! Notifiers against a fake node: what a roster read starts, keeps,
 //! replaces and stops, and what one posts with no pane of its program open.
-use super::super::seat::tests::{FakeNode, blob_id};
+use super::super::seat::tests::{FakeNode, blob_id, packed};
 use super::*;
 use wire::methods::Notification;
 
@@ -30,6 +30,37 @@ fn notifier_asking(name: &str, capabilities: &str, requests: Vec<wire::Request>)
 /// its first turn posts `post`.
 pub(super) fn view_carrying_notifier_posting(name: &str, post: &Notification) -> Vec<u8> {
     module_asking(name, "notify,", vec![posting(post)], Entries::Notifier)
+}
+
+#[test]
+fn a_view_is_read_for_a_notifier_only_where_its_lifted_manifest_names_one() {
+    const QUIET: &str = "notifier-tests-quiet";
+    const NOTIFIES: &str = "notifier-tests-notifies";
+    let named = [(
+        wire::manifest::NOTIFIER_MANIFEST_SECTION,
+        b"notices".as_slice(),
+    )];
+    let (quiet, notifies) = (
+        packed(QUIET, "Quiet", &[]),
+        packed(NOTIFIES, "Notifies", &named),
+    );
+    let codes = [quiet.entry.code, notifies.entry.code];
+    let node = FakeNode::new(
+        vec![quiet.entry, notifies.entry],
+        Vec::new(),
+        vec![quiet.code, notifies.code],
+    )
+    .by_section();
+    let network = node.network.clone();
+    let read =
+        super::super::roster::read_roster(node.asked_of.clone(), &network.roster, &network.seats);
+    handle().block_on(read).unwrap();
+    for code in &codes {
+        let found = handle().block_on(carried(code, false, &node.asked_of));
+        assert!(found.unwrap().is_none());
+    }
+    assert!(!node.lengths_read_of(&codes[0]).contains(&quiet.view));
+    assert!(node.lengths_read_of(&codes[1]).contains(&notifies.view));
 }
 
 /// The notifier `name`, entered by `entries`: a module of its own

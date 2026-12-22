@@ -60,7 +60,7 @@ pub use networks::{
     keyring_of, load_verification, move_network, networks, networks_in, note_endpoint,
     note_signed_in, recent_endpoints, recent_of, save_halo_on, save_verification, without_networks,
 };
-pub(crate) use networks::{moves as network_moves, save_notices};
+pub(crate) use networks::{load_opened, moves as network_moves, save_notices, save_opened};
 #[cfg(feature = "ui")]
 pub(crate) use networks::{note_picture, verified_in};
 pub use noded_client::Client as RpcClient;

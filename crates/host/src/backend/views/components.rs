@@ -4,6 +4,7 @@ use crate::backend::blobs::{self, Blob, Fetch};
 use abi::BlobId;
 use programs::{PageRequest, Query, Reply, SectionLayout};
 use std::{collections::BTreeMap, path::PathBuf, sync::Mutex};
+use view_wire::manifest::{MANIFEST_SECTION, NOTIFIER_MANIFEST_SECTION};
 
 pub struct Components {
     client: RpcClient,
@@ -62,6 +63,12 @@ pub enum Component {
     View,
     Notifier,
     Schema,
+    Face,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Lifted {
+    pub notifies: bool,
 }
 
 impl Component {
@@ -70,13 +77,14 @@ impl Component {
             Self::View => VIEW_SECTION,
             Self::Notifier => NOTIFY_SECTION,
             Self::Schema => program::schema::SECTION,
+            Self::Face => MANIFEST_SECTION,
         }
     }
 
     fn of(self, blob: Blob, bare: bool) -> Option<Blob> {
         match (self, bare) {
             (Self::View, true) => Some(blob),
-            (Self::Notifier | Self::Schema, true) => None,
+            (Self::Notifier | Self::Schema | Self::Face, true) => None,
             _ => blob.part(|body| super::section(body, self.name())),
         }
     }
@@ -85,6 +93,20 @@ impl Component {
 pub type Read = Result<Option<(Blob, &'static str)>, Fetch>;
 
 impl Components {
+    pub fn lifted(&self, code: &BlobId) -> Option<Lifted> {
+        let layouts = self
+            .layouts
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let SectionLayout::Module(sections) = layouts.get(code)? else {
+            return None;
+        };
+        let named = |name| sections.iter().any(|section| section.name == name);
+        named(MANIFEST_SECTION).then(|| Lifted {
+            notifies: named(NOTIFIER_MANIFEST_SECTION),
+        })
+    }
+
     pub async fn prefetch(&self, codes: &[(BlobId, bool)], kind: Component) {
         self.read(
             codes,

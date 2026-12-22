@@ -1273,12 +1273,6 @@ fn now<T>(call: impl std::future::Future<Output = Result<T, String>>) -> Result<
         .unwrap_or_else(|| Err("the runner did not answer at once".into()))
 }
 
-/// Whether a seat no pane holds stops at its compiled code (the
-/// desktop's `Preload::Compile`) rather than being seated and inited.
-fn preload_compiles() -> bool {
-    crate::contract::os().limits().preload == crate::contract::Preload::Compile
-}
-
 /// What a call answered that is not its answer, as the sentence it fails
 /// with: a fault's words, or the answer it got.
 fn unexpected(landed: Landed) -> String {

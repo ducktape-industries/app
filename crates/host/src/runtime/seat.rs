@@ -142,6 +142,7 @@ impl Mounted {
                 None => return false,
             },
             Slot::Compiled(code) => code.let_go(),
+            Slot::Faced(_) => {}
             _ => return false,
         }
         self.instance = 0;
@@ -312,6 +313,7 @@ pub(super) enum Slot {
     Loading,
     Fetching { received: u64, total: Option<u64> },
     Read,
+    Faced(Box<Listing>),
     Listed(Box<Listing>),
     Compiling(Box<Listing>),
     Compiled(Box<ViewCode>),
@@ -397,7 +399,9 @@ impl Slot {
 
     pub(super) fn listing(&self) -> Option<&Listing> {
         match self {
-            Slot::Listed(listing) | Slot::Compiling(listing) => Some(listing),
+            Slot::Faced(listing) | Slot::Listed(listing) | Slot::Compiling(listing) => {
+                Some(listing)
+            }
             Slot::Compiled(code) => Some(&code.listing),
             Slot::Ready(view) => Some(&view.listing),
             Slot::Failed(_, known) => known.as_deref(),
@@ -519,6 +523,9 @@ pub(super) fn mounted(
     instance: u64,
 ) -> Arc<Mutex<Mounted>> {
     let program = current_id(network, program);
+    if instance != 0 {
+        network.opens(program);
+    }
     let mut registry = lock(&network.seats);
     let seat = registry.remove(&(program, 0)).unwrap_or_else(Mounted::seat);
     registry.insert((program, instance), seat.clone());
@@ -534,14 +541,14 @@ pub(super) fn mounted(
     let overridden = view_override(program).is_some();
     let roster_answered = listing.read() || overridden;
     let asked = snapshot.client.is_some() && listing.read() || overridden;
-    let compiled = matches!(locked.slot, Slot::Compiled(_));
+    let ready_to_load = matches!(locked.slot, Slot::Compiled(_) | Slot::Faced(_));
     let components = snapshot.components.clone();
     let reading = !first
         && matches!(
             locked.slot,
             Slot::Loading | Slot::Fetching { .. } | Slot::Read
         );
-    let load = (first && asked || roster_answered && (compiled || reading)).then(|| {
+    let load = (first && asked || roster_answered && (ready_to_load || reading)).then(|| {
         locked.rev = snapshot.rev;
         Load {
             program,
@@ -710,6 +717,7 @@ fn first_claimed_else_one_for_no_pane(
 
 enum Read {
     View(Box<Listing>),
+    Face(Box<Listing>),
     None,
     Failed(Failure),
     Loader,
@@ -737,6 +745,10 @@ pub(super) fn read_ahead(mut loads: Vec<Load>) {
                             prepare.push(load);
                         }
                         Read::Loader => prepare.push(load),
+                        Read::Face(listing) => load.land(move |_, landed| {
+                            *landed = timing;
+                            Ok(Loaded::Faced(listing))
+                        }),
                         Read::None => load.land(move |_, landed| {
                             *landed = timing;
                             Ok(Loaded::Empty)
@@ -795,7 +807,7 @@ type ViewBytes =
 
 async fn read_every(loads: Vec<Load>, mut each: impl FnMut(Load, Read, LoadTiming)) {
     use crate::backend::blobs::kept_bytes_each;
-    use crate::backend::views::{view_in, view_of};
+    use crate::backend::views::{Component, view_in, view_of};
     let mut asked = Vec::new();
     for load in loads {
         let mut timing = LoadTiming::default();
@@ -826,28 +838,32 @@ async fn read_every(loads: Vec<Load>, mut each: impl FnMut(Load, Read, LoadTimin
         .first()
         .and_then(|entry| entry.0.asked_of.components.clone())
     {
-        let codes = asked
-            .iter()
-            .map(|entry| (entry.2, entry.3))
+        let faces = asked
+            .extract_if(.., |entry| {
+                listed_by_its_face(&entry.0, &components, &entry.2)
+            })
             .collect::<Vec<_>>();
-        components
-            .read(
-                &codes,
-                crate::backend::views::Component::View,
-                &fetching,
-                |(code, bare), view| {
+        for (kind, mut asked) in [(Component::Face, faces), (Component::View, asked)] {
+            let codes = asked
+                .iter()
+                .map(|entry| (entry.2, entry.3))
+                .collect::<Vec<_>>();
+            components
+                .read(&codes, kind, &fetching, |(code, bare), read| {
                     let theirs = asked
                         .extract_if(.., |entry| entry.2 == code && entry.3 == bare)
                         .collect::<Vec<_>>();
                     for (load, mut timing, ..) in theirs {
-                        let done = caught(&load, &mut timing, |load, timing| {
-                            read_listing(load, timing, view.clone())
+                        let read = read.clone();
+                        let done = caught(&load, &mut timing, |load, timing| match kind {
+                            Component::Face => read_face(load, timing, read),
+                            _ => read_listing(load, timing, read),
                         });
                         each(load, done.unwrap_or_else(Read::Failed), timing);
                     }
-                },
-            )
-            .await;
+                })
+                .await;
+        }
         return;
     }
     let mut codes = Vec::new();
@@ -884,6 +900,18 @@ async fn read_every(loads: Vec<Load>, mut each: impl FnMut(Load, Read, LoadTimin
         let failure = Failure::Refused("the node's answer left this program's code out".into());
         each(load, Read::Failed(failure), timing);
     }
+}
+
+fn listed_by_its_face(
+    load: &Load,
+    components: &crate::backend::views::Components,
+    code: &abi::BlobId,
+) -> bool {
+    let network = load.asked_of.on.get();
+    let opened = network.is_none_or(|network| network.opened_here(load.program));
+    let a_pane_holds_it = lock(&load.seat).instance != 0;
+    let lifted = components.lifted(code).is_some();
+    preload_compiles() && lifted && !opened && !a_pane_holds_it
 }
 
 fn caught<T>(
@@ -965,6 +993,26 @@ fn read_listing(load: &Load, timing: &mut LoadTiming, bytes: ViewBytes) -> Read 
             timing.outcome = "Failed";
             Read::Failed(failure)
         }
+    }
+}
+
+fn read_face(load: &Load, timing: &mut LoadTiming, bytes: ViewBytes) -> Read {
+    match bytes {
+        Ok(Some((text, from))) => {
+            let hash = load.code.map(|(code, _)| code_digest(&code));
+            log_source(load.program, hash.as_ref(), "Faced", load.generation, "");
+            timing.fetch = timing
+                .started
+                .map_or_else(Duration::default, |started| started.elapsed());
+            (timing.blob, timing.hash, timing.outcome) = (from, hash, "Faced");
+            let text = std::str::from_utf8(&text).unwrap_or_default();
+            Read::Face(Box::new(list_face(
+                load.program,
+                &load.asked_of.chain,
+                text,
+            )))
+        }
+        other => read_listing(load, timing, other),
     }
 }
 
@@ -1136,6 +1184,11 @@ fn install(
         Loaded::Compiled(view) => {
             let listed = if *instance == 0 { view.unheld() } else { view };
             *slot = Slot::Compiled(listed);
+            return true;
+        }
+        Loaded::Faced(listing) => {
+            *slot = Slot::Faced(listing);
+            *outdated = None;
             return true;
         }
         Loaded::Seat { code, shown } => {
@@ -1476,6 +1529,7 @@ pub(super) enum Loaded {
     Unchanged,
     Swap { code: Box<ViewCode>, shown: String },
     Empty,
+    Faced(Box<Listing>),
     Compiled(Box<ViewCode>),
     Seat { code: Box<ViewCode>, shown: String },
 }

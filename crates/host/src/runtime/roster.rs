@@ -118,6 +118,7 @@ pub struct Network {
     guest: Mutex<Option<Guest>>,
     reads: RosterReads,
     checked: std::sync::atomic::AtomicU64,
+    opened: Mutex<std::collections::BTreeSet<String>>,
     pub(super) props: tokio::sync::watch::Sender<Option<Vec<u8>>>,
     pub(super) key: tokio::sync::watch::Sender<Option<Vec<u8>>>,
     pub(super) said: Mutex<Option<super::notifier::Said>>,
@@ -153,6 +154,7 @@ impl Network {
             guest: Mutex::new(None),
             reads: RosterReads::default(),
             checked: Default::default(),
+            opened: Mutex::default(),
             props: tokio::sync::watch::channel(None).0,
             key: tokio::sync::watch::channel(None).0,
             said: Mutex::new(None),
@@ -240,6 +242,7 @@ impl Network {
                 reached: chain.to_owned(),
             });
         }
+        self.recall_opened(chain);
         super::notify::center().lock().hold(chain);
         self.stop_notifiers();
         let snapshot = self.take(client, seat);
@@ -267,6 +270,29 @@ impl Network {
         if self.reads.asked() {
             self.read_roster_again();
         }
+    }
+
+    fn recall_opened(&self, chain: &str) {
+        let kept = crate::backend::load_opened(chain);
+        let mut opened = lock(&self.opened);
+        let unkept: Vec<String> = opened.difference(&kept).cloned().collect();
+        opened.extend(kept);
+        drop(opened);
+        if !unkept.is_empty() {
+            crate::backend::save_opened(chain, unkept);
+        }
+    }
+
+    pub(super) fn opens(&self, program: &str) {
+        let first = lock(&self.opened).insert(program.to_owned());
+        let chain = self.chain().filter(|_| first);
+        if let Some(chain) = chain {
+            crate::backend::save_opened(chain, [program.to_owned()]);
+        }
+    }
+
+    pub(super) fn opened_here(&self, program: &str) -> bool {
+        (lock(&self.opened).iter()).any(|opened| self.roster.current(opened) == program)
     }
 
     fn read_roster_again(self: &Arc<Self>) {
@@ -317,6 +343,7 @@ impl Network {
             .find_map(|(_, seat)| match &lock(seat).slot {
                 Slot::Ready(view) => Some(view.listing.min_width as f32),
                 Slot::Compiled(view) => Some(view.listing.min_width as f32),
+                Slot::Faced(listing) => Some(listing.min_width as f32),
                 _ => None,
             })
     }
@@ -945,7 +972,8 @@ fn readiness(slot: &Slot) -> u8 {
     match slot {
         Slot::Ready(view) if !view.listing.name.is_empty() => 0,
         Slot::Compiled(view) if !view.listing.name.is_empty() => 1,
-        Slot::Ready(_) | Slot::Compiled(_) => 2,
+        Slot::Faced(listing) if !listing.name.is_empty() => 1,
+        Slot::Ready(_) | Slot::Compiled(_) | Slot::Faced(_) => 2,
         Slot::Empty => 3,
         Slot::Failed(..) => 4,
         Slot::Loading
@@ -991,7 +1019,7 @@ impl Roster {
                     _ => Ships::Unknown,
                 };
                 let note = match slot {
-                    Some(Slot::Ready(_) | Slot::Compiled(_) | Slot::Empty) => None,
+                    Some(Slot::Ready(_) | Slot::Compiled(_) | Slot::Faced(_) | Slot::Empty) => None,
                     Some(Slot::Failed(..)) => Some("Failed"),
                     _ => Some("Loading"),
                 };
@@ -1958,6 +1986,37 @@ mod network_tests {
         assert_eq!(on_b.current().chain, "b#1");
         drop(b);
         assert!(on_b.stale(), "a network let go stales its work");
+    }
+
+    #[test]
+    fn what_a_device_opened_is_kept_by_chain_and_follows_a_rename() {
+        let [here, there] = [[1; 32], [2; 32]].map(|genesis| {
+            let node = crate::backend::RecentEndpoint {
+                url: format!("http://opened-{}", genesis[0]),
+                network: "opened".into(),
+                genesis: Some(genesis),
+                ..Default::default()
+            };
+            assert!(crate::backend::note_endpoint(node, None));
+            crate::runtime::chain_named("opened", &genesis)
+        });
+        let first = Network::new();
+        first.opens("opened-tests-early");
+        assert!(crate::backend::load_opened(&here).is_empty());
+        first.bind_for_test(&here);
+        first.recall_opened(&here);
+        first.opens("opened-tests-later");
+        let (again, elsewhere) = (Network::new(), Network::new());
+        again.recall_opened(&here);
+        elsewhere.recall_opened(&there);
+        for program in ["opened-tests-early", "opened-tests-later"] {
+            assert!(again.opened_here(program), "{program} was forgotten");
+            assert!(!elsewhere.opened_here(program));
+        }
+        assert!(!again.opened_here("opened-tests-never"));
+        let renames = vec![("opened-tests-early".into(), "opened-tests-moved".into())];
+        again.roster.renamed(renames);
+        assert!(again.opened_here("opened-tests-moved"));
     }
 
     #[test]

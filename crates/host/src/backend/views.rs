@@ -12,13 +12,18 @@
 //! in code packed before that, in a module of its own, the custom section
 //! [`NOTIFY_SECTION`] of the same blob (`runtime::notifier` reads both).
 //!
+//! The packer lifts the view's manifests beside it in that blob
+//! ([`Lifted`]): a program never opened on this device is listed from its
+//! manifest alone, and its view's code is read once a pane claims it, or
+//! for the notifier inside it.
+//!
 //! Nothing here knows a program by name: the roster's order (programs by
 //! name, then view-only entries by name, as the programs role answers them) is the
 //! rail's order where the views' manifests name no `order` or `group`
 //! (`Roster::rail`), the manifest inside the view names the tab.
 
 mod components;
-pub use components::{Component, Components};
+pub use components::{Component, Components, Lifted};
 
 use abi::BlobId;
 

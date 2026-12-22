@@ -420,7 +420,16 @@ pub struct Listing {
 /// `bytes`' manifest as the host reads it; empty and 0 for one whose
 /// manifest cannot be read (`prepare` refuses those before a seat).
 fn manifest_of(bytes: &[u8]) -> Listing {
-    view_wire::manifest::read_manifest(bytes)
+    manifest_text(bytes).map(said_by).unwrap_or_default()
+}
+
+fn manifest_text(bytes: &[u8]) -> Option<&str> {
+    let text = crate::backend::views::section(bytes, view_wire::manifest::MANIFEST_SECTION)?;
+    std::str::from_utf8(text).ok()
+}
+
+fn said_by(text: &str) -> Listing {
+    view_wire::manifest::Manifest::parse(text)
         .map(|manifest| Listing {
             name: manifest.name,
             icon: manifest.icon,
@@ -428,34 +437,43 @@ fn manifest_of(bytes: &[u8]) -> Listing {
             description: manifest.description,
             min_width: manifest.min_width,
             width: manifest.width,
-            height: view_wire::manifest::read_height(bytes),
+            height: view_wire::manifest::height(text),
             capabilities: manifest.capabilities,
-            hosts: view_wire::manifest::read_hosts(bytes),
-            group: view_wire::manifest::read_group(bytes),
-            order: view_wire::manifest::read_order(bytes),
-            doorless: view_wire::manifest::read_doorless(bytes),
+            hosts: view_wire::manifest::hosts(text),
+            group: view_wire::manifest::group(text),
+            order: view_wire::manifest::order(text),
+            doorless: view_wire::manifest::doorless(text),
             wire: manifest.wire_id,
         })
         .unwrap_or_default()
 }
 
 fn list_view(program: &'static str, chain: &str, bytes: &[u8]) -> Listing {
-    let listing = manifest_of(bytes);
+    list_face(program, chain, manifest_text(bytes).unwrap_or_default())
+}
+
+fn list_face(program: &'static str, chain: &str, text: &str) -> Listing {
+    use view_wire::manifest;
+    let listing = said_by(text);
     opens::seen(
         chain,
         program,
-        view_wire::manifest::read_opens(bytes),
-        view_wire::manifest::read_stills(bytes),
+        manifest::opens(text),
+        manifest::stills(text),
     );
     opens::takes(
         chain,
         program,
-        view_wire::manifest::read_takes(bytes),
+        manifest::takes(text),
         view::level(&listing.wire),
     );
-    create::seen(chain, program, view_wire::manifest::read_creates(bytes));
-    act::seen(chain, program, view_wire::manifest::read_acts(bytes));
+    create::seen(chain, program, manifest::creates(text));
+    act::seen(chain, program, manifest::acts(text));
     listing
+}
+
+fn preload_compiles() -> bool {
+    crate::contract::os().limits().preload == crate::contract::Preload::Compile
 }
 
 /// What `program`'s manifest says, once one of its seats on `network` has

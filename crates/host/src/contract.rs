@@ -857,7 +857,8 @@ pub struct Limits {
 /// What a roster read does for a program nobody opened.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Preload {
-    /// Compile every roster program, instantiate none (the desktop).
+    /// Compile every roster program opened on this device, instantiate none,
+    /// and list the others from their manifests (the desktop).
     Compile,
     /// Seat every roster program at connect, `in_front = false`.
     Seat,

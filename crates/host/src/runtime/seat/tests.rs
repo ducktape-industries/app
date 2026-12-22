@@ -448,6 +448,7 @@ fn landed(seat: &Mounted) -> String {
         Slot::Loading => "loading".into(),
         Slot::Fetching { received, total } => format!("fetching {received} of {total:?}"),
         Slot::Read => "read".into(),
+        Slot::Faced(listing) => format!("faced {}", listing.name),
         Slot::Listed(_) => "listed".into(),
         Slot::Compiling(_) => "compiling".into(),
         Slot::Compiled(code) => format!("compiled {}", code.listing.name),
@@ -581,6 +582,24 @@ impl FakeNode {
     pub(in crate::runtime) fn held(&self) -> (usize, usize) {
         let held = self.held.lock().unwrap();
         (held.now, held.most)
+    }
+
+    pub(in crate::runtime) fn by_section(mut self) -> Self {
+        let client = self.asked_of.client.clone().unwrap();
+        let components =
+            crate::backend::views::Components::new(client, &self.asked_of.chain, false);
+        self.asked_of.components = Some(Arc::new(components));
+        lock(&self.network.connection).components = self.asked_of.components.clone();
+        self
+    }
+
+    pub(in crate::runtime) fn lengths_read_of(&self, code: &abi::BlobId) -> Vec<u64> {
+        let held = self.held.lock().unwrap();
+        let ranges = held.ranges_asked.iter();
+        ranges
+            .filter(|(asked, ..)| asked == code)
+            .map(|(_, _, len)| *len)
+            .collect()
     }
 
     pub(in crate::runtime) fn wait_for_held(&self, done: impl Fn(usize) -> bool) {
@@ -1396,6 +1415,114 @@ fn view_declaring(name: &str, icon: &str, tint: Tint, init: &str) -> Vec<u8> {
         wire::manifest::MANIFEST_SECTION
     ))
     .unwrap()
+}
+
+pub(in crate::runtime) struct Packed {
+    pub(in crate::runtime) entry: ::programs::Entry,
+    pub(in crate::runtime) code: Vec<u8>,
+    pub(in crate::runtime) view: u64,
+    pub(in crate::runtime) face: u64,
+}
+
+pub(in crate::runtime) fn packed(program: &str, name: &str, beside: &[(&str, &[u8])]) -> Packed {
+    use crate::backend::views::{VIEW_SECTION, section};
+    let name = format!("{name} {}", std::process::id());
+    let view = view_declaring(&name, "", Tint::None, "");
+    let face = section(&view, wire::manifest::MANIFEST_SECTION).unwrap();
+    let mut code = b"\0asm\x01\0\0\0".to_vec();
+    let lifted = [
+        (VIEW_SECTION, view.as_slice()),
+        (wire::manifest::MANIFEST_SECTION, face),
+    ];
+    for (name, data) in lifted.iter().chain(beside) {
+        code.push(0);
+        code.extend(leb(1 + name.len() + data.len()));
+        code.extend(leb(name.len()));
+        code.extend_from_slice(name.as_bytes());
+        code.extend_from_slice(data);
+    }
+    Packed {
+        entry: ::programs::Entry {
+            program: program.into(),
+            code: blob_id(&code),
+            params: Vec::new(),
+        },
+        view: view.len() as u64,
+        face: face.len() as u64,
+        code,
+    }
+}
+
+fn leb(mut n: usize) -> Vec<u8> {
+    let mut bytes = Vec::new();
+    while n > 0x7f {
+        bytes.push((n & 0x7f) as u8 | 0x80);
+        n >>= 7;
+    }
+    bytes.push(n as u8);
+    bytes
+}
+
+#[test]
+fn a_program_never_opened_here_costs_its_face_and_an_opened_one_its_code_ahead() {
+    const NEVER: &str = "seat-tests-never-opened";
+    const ONCE: &str = "seat-tests-opened-once";
+    let (never, once) = (packed(NEVER, "Never", &[]), packed(ONCE, "Once", &[]));
+    let (never_code, once_code) = (never.entry.code, once.entry.code);
+    let node = FakeNode::new(
+        vec![never.entry, once.entry],
+        Vec::new(),
+        vec![never.code, once.code],
+    )
+    .by_section();
+    let network = node.network.clone();
+    network.opens(ONCE);
+    let read = || {
+        let asked_of = lock(&network.connection).clone();
+        handle().block_on(read_roster(asked_of, &network.roster, &network.seats));
+    };
+    read();
+    let seat = |program| lock(&network.seats)[&(program, 0)].clone();
+    for seat in [seat(NEVER), seat(ONCE)] {
+        wait_for_seat(&seat, |seat| !seat.slot.loading());
+    }
+    let shown = landed(&lock(&seat(NEVER)));
+    assert!(shown.starts_with("faced Never"), "{shown}");
+    let shown = landed(&lock(&seat(ONCE)));
+    assert!(shown.starts_with("compiled Once"), "{shown}");
+    assert_eq!(node.lengths_read_of(&never_code), [never.face]);
+    assert_eq!(node.lengths_read_of(&once_code), [once.view]);
+    let rail = network.rail(&network.roster);
+    let row = rail.iter().find(|row| row.program == NEVER).unwrap();
+    assert!(row.label.starts_with("Never"), "{}", row.label);
+    assert_eq!((row.note, row.ships), (None, Ships::View));
+    assert_eq!(row.prep, Prep::Settled);
+    let pane = mounted(&network, NEVER, 7601);
+    wait_for_seat(&pane, |seat| !matches!(seat.slot, Slot::Faced(_)));
+    let shown = landed(&lock(&pane));
+    assert!(shown.starts_with("compiled Never"), "{shown}");
+    assert_eq!(
+        node.lengths_read_of(&never_code),
+        [never.face, never.view],
+        "the pane that opened it did not read its code"
+    );
+    assert!(network.opened_here(NEVER), "opening it was not kept");
+}
+
+#[test]
+fn a_pane_left_before_its_code_came_leaves_its_seat_listed() {
+    let seat = Mounted::seat();
+    let mut locked = lock(&seat);
+    locked.instance = 7;
+    locked.slot = Slot::Faced(Box::new(Listing {
+        name: "Left".into(),
+        ..Default::default()
+    }));
+    let loading = locked.start();
+    assert!(locked.step_back());
+    assert_eq!(landed(&locked), "faced Left");
+    assert_eq!(locked.instance, 0);
+    assert_ne!(locked.generation, loading, "its load still lands");
 }
 
 /// A program no pane has opened is compiled for the rail and never

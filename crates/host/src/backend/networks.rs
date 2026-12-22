@@ -31,6 +31,8 @@ pub struct NetworkRecord {
     pub halo_off: bool,
     /// The person's word on each program's notices.
     pub notices: BTreeMap<String, String>,
+    /// The programs a pane of this device ever opened there.
+    pub opened: BTreeSet<String>,
     pub nodes: Vec<NodeRecord>,
 }
 
@@ -407,6 +409,20 @@ pub(crate) fn save_notices(
 ) -> bool {
     on_chain(chain, |record| {
         change(&mut record.notices);
+        true
+    })
+}
+
+pub(crate) fn load_opened(chain: &str) -> BTreeSet<String> {
+    (networks().into_iter())
+        .find(|record| record.is_chain(chain))
+        .map(|record| record.opened)
+        .unwrap_or_default()
+}
+
+pub(crate) fn save_opened(chain: &str, programs: impl IntoIterator<Item = String>) -> bool {
+    on_chain(chain, |record| {
+        record.opened.extend(programs);
         true
     })
 }

@@ -393,6 +393,7 @@ fn start(
             let codes = programs
                 .iter()
                 .filter(|(_, _, _, stopped)| !*stopped.borrow())
+                .filter(|(_, code, ..)| view_may_notify(components, code))
                 .map(|(_, code, bare, _)| (*code, *bare))
                 .collect::<Vec<_>>();
             components
@@ -486,7 +487,12 @@ async fn carried(
     asked_of: &Connection,
 ) -> Result<Option<(crate::backend::blobs::Blob, Entries)>, crate::backend::blobs::Fetch> {
     use crate::backend::views::{Component, section};
-    let view = component(code, bare, Component::View, asked_of).await?;
+    let components = asked_of.components.as_ref();
+    let in_its_view = components.is_none_or(|components| view_may_notify(components, code));
+    let view = match in_its_view {
+        true => component(code, bare, Component::View, asked_of).await?,
+        false => None,
+    };
     let in_view = |view: &crate::backend::blobs::Blob| {
         section(view, view_wire::manifest::NOTIFIER_MANIFEST_SECTION).is_some()
     };
@@ -518,8 +524,12 @@ async fn component(
             .await?
             .map(|(blob, _)| blob)),
         Component::Notifier => notifier_of(client, code).await,
-        Component::Schema => Ok(None),
+        Component::Schema | Component::Face => Ok(None),
     }
+}
+
+fn view_may_notify(components: &crate::backend::views::Components, code: &abi::BlobId) -> bool {
+    components.lifted(code).is_none_or(|lifted| lifted.notifies)
 }
 
 /// What a notifier's manifest says, and the capabilities it names that this

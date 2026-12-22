@@ -239,6 +239,13 @@ newest Linux archive of each channel.
   isolated by chain and node. Successful section bytes remain usable and
   shared in memory when that cache cannot keep them. Compiled views are
   keyed by actual view bytes.
+  On the desktop a program no pane here ever opened is listed from its
+  `ducktape.view.manifest` section alone, a few hundred bytes, and its view is
+  read once a pane opens it; one opened before (`opened` in that network's
+  record in `prefs.json`) gets its new code ahead. Two kinds are read whole either way:
+  a view with its program's notifier beside it, since notices come whether or
+  not it was opened, and code packed before its manifest was lifted out. The
+  phone starts every view as it connects, so it reads them all.
   Phone join and Account, and desktop Settings → Networks, offer **Verify
   everything**. It is saved per chain and node, off for a new node. When on,
   full framed blobs are hash-checked before sections are extracted; raw
