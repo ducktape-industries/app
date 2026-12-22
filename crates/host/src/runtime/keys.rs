@@ -76,6 +76,7 @@ struct Disk {
     file: File,
     chain: String,
     signer: String,
+    device: Vec<String>,
     program: &'static str,
     was: Vec<String>,
     account: u64,
@@ -116,7 +117,7 @@ impl Store for Disk {
     async fn secret(&self, name: &str) -> Result<[u8; 32], wire::Error> {
         let owner = self.owner();
         let named = owner.named(name);
-        let was = owner.named_before(name, &self.was);
+        let was = owner.named_before(name, &self.device, &self.was);
         crate::secrets::carry(&named, &was).map_err(super::secret::refused)?;
         let kept = crate::secrets::read(&named).map_err(super::secret::refused)?;
         if let Some(kept) = kept {
@@ -198,6 +199,7 @@ fn located(view: &View, props: &Option<Vec<u8>>, asked: &str) -> Result<Disk, wi
     Ok(Disk {
         file,
         chain: view.connection.chain.clone(),
+        device: store::carried_keys(view, &session.signer),
         signer: session.signer,
         program,
         was: view.connection.on.roster().renamed_from(program),

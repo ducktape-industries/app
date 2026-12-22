@@ -477,7 +477,7 @@ pub(super) fn file_of(
     }))
 }
 
-fn carried_keys(view: &View, signer: &str) -> Vec<String> {
+pub(super) fn carried_keys(view: &View, signer: &str) -> Vec<String> {
     match view.recipient {
         Some(_) => vec![signer.to_owned()],
         None => {

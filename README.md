@@ -280,7 +280,8 @@ newest Linux archive of each channel.
   `crates/host/src/runtime/kernel/voice_room.rs`), and
   `store.secret_get`/`store.secret_set` (a view's secrets in the OS key
   store, one item each under its network, key, program and name, never in
-  its store file: `crates/host/src/runtime/secret.rs` over each shell's
+  its store file, and carried along when this device changes its signing key
+  or the program its name: `crates/host/src/runtime/secret.rs` over each shell's
   `contract::Secrets`; the desktop's Secret Service or keychain item, or a
   file only this user reads with `DUCKTAPE_DEVICE_KEY_STORE=file`; the
   iPhone's Keychain item, this device only; on Android a file sealed by the

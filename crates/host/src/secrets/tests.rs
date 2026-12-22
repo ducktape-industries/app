@@ -49,7 +49,7 @@ fn a_secret_is_kept_read_back_and_removed_through_the_shells_store() {
 #[test]
 fn a_secret_kept_under_a_programs_former_id_moves_to_the_id_it_runs_under_now() {
     let now = owner("dev#01", "aa01", "owner/carried");
-    let was = now.named_before("seal/device", &["carried".to_owned()]);
+    let was = now.named_before("seal/device", &["aa01".to_owned()], &["carried".to_owned()]);
     assert_eq!(
         was,
         [owner("dev#01", "aa01", "carried").named("seal/device")]
@@ -63,5 +63,26 @@ fn a_secret_kept_under_a_programs_former_id_moves_to_the_id_it_runs_under_now() 
     carry(&named, &was).unwrap();
     assert_eq!(read(&named).unwrap(), Some(b"device".to_vec()));
     keep(&was[0], None).unwrap();
+    keep(&named, None).unwrap();
+}
+
+#[test]
+fn a_secret_kept_under_this_devices_earlier_signing_key_moves_to_the_key_it_signs_with_now() {
+    let now = owner("dev#01", "bb02", "owner/moved");
+    let device = ["aa01".to_owned(), "bb02".to_owned()];
+    let was = now.named_before("seal/device", &device, &["moved".to_owned()]);
+    assert_eq!(
+        was,
+        [
+            owner("dev#01", "bb02", "moved").named("seal/device"),
+            owner("dev#01", "aa01", "owner/moved").named("seal/device"),
+            owner("dev#01", "aa01", "moved").named("seal/device"),
+        ]
+    );
+    let named = now.named("seal/device");
+    keep(&was[1], Some(b"device")).unwrap();
+    carry(&named, &was).unwrap();
+    assert_eq!(read(&named).unwrap(), Some(b"device".to_vec()));
+    assert_eq!(read(&was[1]).unwrap(), None);
     keep(&named, None).unwrap();
 }

@@ -94,8 +94,10 @@ fn name_of(
         signer: &signer,
         program: view.program,
     };
+    let device = super::store::carried_keys(view, &signer);
     let renamed = connection.on.roster().renamed_from(view.program);
-    Ok((owner.named(key), owner.named_before(key, &renamed)))
+    let was = owner.named_before(key, &device, &renamed);
+    Ok((owner.named(key), was))
 }
 
 fn ask(view: &mut View, id: u64, name: String, was: Vec<String>, request: Request) {

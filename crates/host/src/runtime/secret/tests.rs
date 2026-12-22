@@ -88,6 +88,24 @@ fn a_secret_needs_a_seated_key() {
 }
 
 #[test]
+fn a_view_reads_its_secret_on_after_the_device_moved_its_signing_key() {
+    let (mut view, _network) = connected();
+    let seat = crate::backend::test_seat("dev");
+    seat.seat_device_keys(vec!["aa01".into(), "bb02".into()]);
+    view.connection.seat = Some(seat);
+    let kept = name("dev#01", "aa01", view.program, "seal/device");
+    crate::secrets::keep(&kept, Some(b"device")).unwrap();
+    let (named, was) = name_of(&view, &seated("bb02"), "seal/device").unwrap();
+    assert_eq!(named, name("dev#01", "bb02", view.program, "seal/device"));
+    let request = Request::Get("seal/device".into());
+    let read = super::kept(&named, &was, &request).unwrap();
+    assert_eq!(read, methods::encode(&Some(b"device".to_vec())));
+    let (_, stranger) = name_of(&view, &seated("cc03"), "seal/device").unwrap();
+    assert_eq!(stranger, Vec::<String>::new());
+    crate::secrets::keep(&named, None).unwrap();
+}
+
+#[test]
 fn a_store_refusal_reads_as_its_wire_refusal() {
     let no_store = KeyRefusal::NoStore("This device has no key store.".into());
     assert_eq!(refused(no_store).code, refusal::NO_SECRET_STORE);

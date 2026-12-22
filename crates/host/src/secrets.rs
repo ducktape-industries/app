@@ -1,6 +1,6 @@
-//! This device's secrets: one store at the top of the host for every account (a network and the key seated
-//! there), kept through the shell's `contract::Secrets`, each named under the program whose view keeps it
-//! and carried to the id that program runs under now from the ids it was renamed from (`carry`).
+//! This device's secrets: one store at the top of the host, kept through the shell's `contract::Secrets`, each
+//! named under its network, the key seated there and the program whose view keeps it, and carried (`carry`) to
+//! that name from the ones this device's other signing key and the program's former ids gave it.
 
 use crate::contract::{KeyRefusal, Secrets};
 
@@ -26,14 +26,21 @@ impl Owner<'_> {
         )
     }
 
-    pub fn named_before(&self, key: &str, renamed: &[String]) -> Vec<String> {
-        let mut owner = *self;
+    pub fn named_before(&self, key: &str, signers: &[String], renamed: &[String]) -> Vec<String> {
+        let others = signers.iter().map(String::as_str);
+        let others = others.filter(|signer| *signer != self.signer);
         let mut named = Vec::new();
-        for program in renamed {
-            owner.program = program.as_str();
-            named.push(owner.named(key));
+        for signer in std::iter::once(self.signer).chain(others) {
+            for program in std::iter::once(self.program).chain(renamed.iter().map(String::as_str)) {
+                let owner = Owner {
+                    chain: self.chain,
+                    signer,
+                    program,
+                };
+                named.push(owner.named(key));
+            }
         }
-        named
+        named.split_off(1)
     }
 }
 

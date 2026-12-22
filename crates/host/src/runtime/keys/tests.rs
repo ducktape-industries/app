@@ -66,6 +66,7 @@ fn an_ended_turn_frees_its_holder() {
         file: store::scratch_file("chat"),
         chain: "dev#01".into(),
         signer: "aa".into(),
+        device: Vec::new(),
         program: "chat",
         account: 1,
         was: Vec::new(),
