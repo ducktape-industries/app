@@ -47,8 +47,8 @@
 //! watch and the seat turns at once (`seat/entity.rs`), one tick per draw,
 //! so an object that arrives wakes its view at once.
 use std::sync::Arc;
-use std::time::Duration;
 
+use super::super::roster::Reached;
 use super::node::{Follow, Items, connected, spawn_subscription};
 use super::*;
 use crate::backend::live::{
@@ -591,8 +591,6 @@ pub(super) fn reopen(view: &mut View, id: u64, follows: LiveFollow) {
     }
 }
 
-const HOLD: Duration = Duration::from_secs(2);
-const REOPEN: Duration = Duration::from_millis(100);
 const CONSUMED_BACKLOG: usize = 64;
 
 /// The live session a piece the host runs for a view reaches
@@ -608,13 +606,12 @@ const CONSUMED_BACKLOG: usize = 64;
 pub struct HostLive {
     program: &'static str,
     on: super::super::roster::On,
-    fixed: Option<(Arc<dyn Session>, String)>,
+    fixed: Option<(Arc<dyn Session>, String, watch::Receiver<Reached>)>,
 }
 
 /// What a host-run track hears: the piece's `MediaState.track`
 /// ([`TrackState`]); `Ended` is the node's refusal or the ending, and the
-/// track opens again by itself (on the node's announce of it, or after
-/// [`HOLD`]).
+/// track opens again by itself, once what ended it may read otherwise ([`again`]).
 pub type TrackHeard = wire::TrackState;
 
 /// A track the host publishes for a piece: objects go in, what the node
@@ -629,6 +626,12 @@ impl HostPublication {
     #[cfg_attr(not(feature = "call"), allow(dead_code))]
     pub(crate) fn push(&self, object: Object) -> Pushed {
         self.outbox.push(object)
+    }
+
+    /// Where the track's objects go, for an encoder that hands them in itself.
+    #[cfg_attr(not(feature = "call"), allow(dead_code))]
+    pub(crate) fn objects(&self) -> Arc<Outbox> {
+        self.outbox.clone()
     }
 
     /// The next thing heard of the track, if any came.
@@ -699,22 +702,35 @@ impl HostLive {
     }
 
     #[cfg(test)]
-    pub(crate) fn on(session: Arc<dyn Session>, chain: &str, program: &'static str) -> Self {
+    fn on(
+        session: Arc<dyn Session>,
+        chain: &str,
+        program: &'static str,
+        reached: watch::Receiver<Reached>,
+    ) -> Self {
         Self {
             program,
             on: super::super::roster::On::none(),
-            fixed: Some((session, chain.to_owned())),
+            fixed: Some((session, chain.to_owned(), reached)),
         }
     }
 
     fn current(&self) -> Option<(Arc<dyn Session>, String)> {
-        if let Some(fixed) = &self.fixed {
-            return Some(fixed.clone());
+        if let Some((session, chain, _)) = &self.fixed {
+            return Some((session.clone(), chain.clone()));
         }
         let network = self.on.get()?;
         let connection = network.connection.lock().expect("views rpc");
         let session = connection.live.clone()?;
         Some((session, connection.chain.clone()))
+    }
+
+    /// What the network reaches as it moves; none once the network is gone.
+    fn reached(&self) -> Option<watch::Receiver<Reached>> {
+        match &self.fixed {
+            Some((_, _, reached)) => Some(reached.clone()),
+            None => Some(self.on.get()?.reached.subscribe()),
+        }
     }
 
     /// Publishes `track` in `mode` at `priority` for as long as the
@@ -746,11 +762,17 @@ impl HostLive {
         let ended = |code: &str| TrackHeard::Ended {
             code: code.to_owned(),
         };
+        let Some(mut reached) = self.reached() else {
+            return drop(tell.send(ended(refusal::NOT_CONNECTED)));
+        };
         loop {
+            let at = *reached.borrow_and_update();
             let Some((session, chain)) = self.current() else {
                 let _ = tell.send(ended(refusal::NOT_CONNECTED));
-                rt::time::sleep(HOLD).await;
-                continue;
+                match reconnected(&mut reached, at).await {
+                    true => continue,
+                    false => return,
+                }
             };
             let stamped = match stamp(&chain, self.program, &track) {
                 Ok(stamped) => stamped,
@@ -762,39 +784,35 @@ impl HostLive {
                 priority,
                 objects: objects.clone(),
             };
-            let mut request = match session.open(open).await {
-                Ok(request) => request,
+            let mut released = session.released();
+            let refusal = match session.open(open).await {
+                Ok(mut request) => loop {
+                    let item = match request.heard.recv().await {
+                        None => break session_went(),
+                        Some(Heard::Closed(refusal)) => break refusal,
+                        Some(Heard::Published) => TrackHeard::Up { subscribers: 0 },
+                        Some(Heard::Subscribers(count)) => TrackHeard::Up { subscribers: count },
+                        Some(Heard::Waiting) => TrackHeard::Waiting,
+                        Some(
+                            Heard::Dropped(_) | Heard::Subscribed { .. } | Heard::Announce { .. },
+                        ) => continue,
+                    };
+                    if tell.send(item).is_err() {
+                        return;
+                    }
+                },
                 Err(refusal) if refusal.code == refusal::DUPLICATE_TRACK => {
-                    rt::time::sleep(REOPEN).await;
-                    continue;
+                    match freed(&mut released, &mut reached, at).await {
+                        true => continue,
+                        false => return,
+                    }
                 }
-                Err(refusal) => {
-                    let _ = tell.send(ended(&refusal.code));
-                    rt::time::sleep(HOLD).await;
-                    continue;
-                }
+                Err(refusal) => refusal,
             };
-            let mut closed = false;
-            while let Some(heard) = request.heard.recv().await {
-                let item = match heard {
-                    Heard::Published => TrackHeard::Up { subscribers: 0 },
-                    Heard::Subscribers(count) => TrackHeard::Up { subscribers: count },
-                    Heard::Waiting => TrackHeard::Waiting,
-                    Heard::Closed(refusal) => {
-                        closed = true;
-                        let _ = tell.send(ended(&refusal.code));
-                        rt::time::sleep(HOLD).await;
-                        break;
-                    }
-                    Heard::Dropped(_) | Heard::Subscribed { .. } | Heard::Announce { .. } => {
-                        continue;
-                    }
-                };
-                if tell.send(item).is_err() {
-                    return;
-                }
+            if tell.send(ended(&refusal.code)).is_err() {
+                return;
             }
-            if !closed && tell.send(ended(refusal::NOT_CONNECTED)).is_err() {
+            if !again(&mut reached, at, &refusal.code).await {
                 return;
             }
         }
@@ -833,13 +851,19 @@ impl HostLive {
             })
         };
         let tell = |heard: TrackHeard| Subscribed::Heard(heard);
+        let Some(mut reached) = self.reached() else {
+            return drop(give.send(ended(refusal::NOT_CONNECTED)).await);
+        };
         loop {
+            let at = *reached.borrow_and_update();
             let Some((session, chain)) = self.current() else {
                 if give.send(ended(refusal::NOT_CONNECTED)).await.is_err() {
                     return;
                 }
-                rt::time::sleep(HOLD).await;
-                continue;
+                match reconnected(&mut reached, at).await {
+                    true => continue,
+                    false => return,
+                }
             };
             let stamped = match stamp(&chain, self.program, &track) {
                 Ok(stamped) => stamped,
@@ -862,7 +886,7 @@ impl HostLive {
                                 Some(Heard::Waiting) => tell(TrackHeard::Waiting),
                                 Some(Heard::Closed(refusal)) => break Some(refusal),
                                 Some(_) => continue,
-                                None => break Some(wire::Error::new(refusal::NOT_CONNECTED, "the session went")),
+                                None => break Some(session_went()),
                             },
                             Some(data) = request.data.recv() => Subscribed::Data(data),
                             data = request.latest.take() => Subscribed::Data(data),
@@ -880,12 +904,15 @@ impl HostLive {
             if give.send(ended(&refusal.code)).await.is_err() {
                 return;
             }
-            match refusal.code.as_str() {
+            let up_again = match refusal.code.as_str() {
                 refusal::PUBLISHER_GONE | refusal::TRACK_ENDED | refusal::UNKNOWN_TRACK => {
-                    announced(&session, &stamped).await;
+                    announced(&session, &stamped).await
                 }
-                refusal::NOT_CONNECTED => {}
-                _ => rt::time::sleep(HOLD).await,
+                _ => false,
+            };
+            let goes_on = up_again || again(&mut reached, at, &refusal.code).await;
+            if !goes_on {
+                return;
             }
         }
     }
@@ -932,27 +959,34 @@ impl HostLive {
 
     async fn watching(self, room: String, tell: mpsc::UnboundedSender<LiveAnnounce>) {
         let mut up: Vec<LiveAnnounce> = Vec::new();
+        let Some(mut reached) = self.reached() else {
+            return;
+        };
         loop {
+            let at = *reached.borrow_and_update();
+            let mut ended = None;
             if let Some((session, chain)) = self.current() {
                 let Ok(namespace) = stamp_room(&chain, self.program, &room) else {
                     return;
                 };
-                if let Ok(mut request) = session.open(Ask::Watch { namespace }).await {
-                    while let Some(heard) = request.heard.recv().await {
-                        let announce = match heard {
-                            Heard::Announce {
+                ended = Some(match session.open(Ask::Watch { namespace }).await {
+                    Err(refusal) => refusal,
+                    Ok(mut request) => loop {
+                        let announce = match request.heard.recv().await {
+                            None => break session_went(),
+                            Some(Heard::Closed(refusal)) => break refusal,
+                            Some(Heard::Announce {
                                 track,
                                 by,
                                 mode,
                                 up,
-                            } => LiveAnnounce {
+                            }) => LiveAnnounce {
                                 name: track.name,
                                 by,
                                 mode: live_mode(mode),
                                 up,
                             },
-                            Heard::Closed(_) => break,
-                            _ => continue,
+                            Some(_) => continue,
                         };
                         up.retain(|held| held.name != announce.name);
                         if announce.up {
@@ -961,8 +995,8 @@ impl HostLive {
                         if tell.send(announce).is_err() {
                             return;
                         }
-                    }
-                }
+                    },
+                });
             }
             for mut down in up.drain(..) {
                 down.up = false;
@@ -970,20 +1004,59 @@ impl HostLive {
                     return;
                 }
             }
-            if tell.is_closed() {
+            let goes_on = match ended {
+                Some(refusal) => again(&mut reached, at, &refusal.code).await,
+                None => reconnected(&mut reached, at).await,
+            };
+            if !goes_on {
                 return;
             }
-            rt::time::sleep(HOLD).await;
         }
     }
 }
 
-async fn announced(session: &Arc<dyn Session>, track: &Track) {
+fn session_went() -> wire::Error {
+    wire::Error::new(refusal::NOT_CONNECTED, "the session went")
+}
+
+/// Resolves once a request that ended with `code`, asked when the network was `at`, may be
+/// answered otherwise; `false` where it never will be. A session that went is dialed again at
+/// once; a node of another wire waits for another connection; a grant, a track another account
+/// holds and a node that did not answer read otherwise from a new block on.
+async fn again(reached: &mut watch::Receiver<Reached>, at: Reached, code: &str) -> bool {
+    match code {
+        refusal::NOT_CONNECTED => true,
+        refusal::MALFORMED_REQUEST | refusal::TOO_LARGE => false,
+        refusal::NODE_FAILED => reconnected(reached, at).await,
+        _ => reached.changed().await.is_ok(),
+    }
+}
+
+/// Resolves once a track this app holds elsewhere may be asked for again: one ended here, or the
+/// network is on another connection than `at`'s; `false` once it is gone.
+async fn freed(
+    released: &mut watch::Receiver<()>,
+    reached: &mut watch::Receiver<Reached>,
+    at: Reached,
+) -> bool {
+    tokio::select! {
+        Ok(()) = released.changed() => true,
+        there = reconnected(reached, at) => there,
+    }
+}
+
+/// Resolves once the network is on another connection than `at`'s; `false` once it is gone.
+async fn reconnected(reached: &mut watch::Receiver<Reached>, at: Reached) -> bool {
+    reached.wait_for(|now| now.rev != at.rev).await.is_ok()
+}
+
+/// Resolves once the node says `track` is up, `false` where its room's list ended first.
+async fn announced(session: &Arc<dyn Session>, track: &Track) -> bool {
     let open = Ask::Watch {
         namespace: track.namespace.clone(),
     };
     let Ok(mut request) = session.open(open).await else {
-        return rt::time::sleep(HOLD).await;
+        return false;
     };
     while let Some(heard) = request.heard.recv().await {
         match heard {
@@ -991,12 +1064,12 @@ async fn announced(session: &Arc<dyn Session>, track: &Track) {
                 track: announced,
                 up: true,
                 ..
-            } if announced.name == track.name => return,
-            Heard::Closed(_) => break,
+            } if announced.name == track.name => return true,
+            Heard::Closed(_) => return false,
             _ => {}
         }
     }
-    rt::time::sleep(HOLD).await;
+    false
 }
 
 #[cfg(test)]

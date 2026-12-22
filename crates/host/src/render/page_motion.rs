@@ -6,7 +6,7 @@
 //! over the old (deeper: a push) or the old off the new (shallower: a pop),
 //! by the phone's own motion (`motion::stack`), while the old page is drawn
 //! from the frame that had it, in a tree of its own that nothing hears and
-//! that opens no device (its camera, microphone and web pieces empty). A
+//! that opens nothing (`placed.rs`: its device, call, video and web pieces empty). A
 //! page at the same depth (a tab, a page put in place of another) is not
 //! moved. Under a pointer only the pages a view marks itself move (the
 //! sidebar's levels: `design::page` marks none there), by the pointer's motion.
@@ -126,27 +126,9 @@ impl ViewTree {
                 leaving = Some(node.clone());
             }
         });
-        let Some(mut root) = leaving else {
+        let Some(root) = leaving else {
             return;
         };
-        // a copy drawn and never heard opens no device: a camera, a
-        // microphone or a web page it opened would stay open, unseen, as
-        // long as the page is kept. Each keeps its place, empty.
-        root.for_each_mut(&mut |node| {
-            if let wire::Node::Camera { id, style, .. }
-            | wire::Node::Microphone { id, style, .. }
-            | wire::Node::Web { id, style, .. }
-            | wire::Node::Screen { id, style, .. }
-            | wire::Node::Artifact { id, style, .. } = node
-            {
-                *node = wire::Node::Container(view_wire::ContainerNode {
-                    id: Some(id.clone()),
-                    style: *style,
-                    interactivity: None,
-                    children: Vec::new(),
-                });
-            }
-        });
         // the old tree is rooted at the page: its paths start at the page's
         // own id
         let under = from.len().saturating_sub(1);
@@ -171,6 +153,7 @@ impl ViewTree {
         let (pictures, reader, body) = (self.pictures.clone(), self.reader.clone(), self.body);
         let leaving = cx.new(|_| {
             let mut tree = ViewTree::new(tree);
+            tree.placed = Default::default();
             tree.pictures = pictures;
             tree.reader = reader;
             tree.scrolls = scrolls;

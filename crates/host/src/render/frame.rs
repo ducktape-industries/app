@@ -102,9 +102,11 @@ impl ViewTree {
         let mut sensors = std::collections::HashSet::new();
         let mut tooltip_routes = std::collections::HashSet::new();
         let mut page = None;
+        let mut placed = super::placed::Placed::default();
         walk_authored_paths(&root, None, &mut Vec::new(), &mut |node, path| {
             tooltip_routes.extend(tooltip_route(node));
             super::page_motion::first(&mut page, node, path);
+            placed.found(node, path);
             let named_container = match node {
                 wire::Node::Container(view_wire::ContainerNode {
                     id: Some(_), style, ..
@@ -241,10 +243,11 @@ impl ViewTree {
             open
         });
         self.sensors.retain(|key, _| sensors.contains(key));
-        self.webs.retain(&root);
-        self.media.retain(&root);
-        self.videos.retain(&root);
-        self.calls.retain(&root);
+        self.webs.retain(&placed);
+        self.media.retain(&placed);
+        self.videos.retain(&placed);
+        self.calls.retain(&placed);
+        self.placed = placed;
         self.sync_lists(&root);
         self.motions
             .arrived(&self.root, &root, &self.styles, self.text_scale);

@@ -3,7 +3,7 @@
 //! one go. A backend (backend.rs, in a browser web.rs) fills them.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, PoisonError, mpsc};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use futures_channel::mpsc as wake;
 
@@ -69,13 +69,27 @@ pub enum Status {
     Failed(String),
 }
 
+/// What is wrong with a speaker that is where `status` says, in a line; empty while nothing is.
+pub fn speaker_problem(status: &Status) -> String {
+    match status {
+        Status::Starting | Status::Live => String::new(),
+        Status::Denied => "The system refused the speaker.".into(),
+        Status::Busy => "Another app is using the speaker.".into(),
+        Status::NoDevice => "No speaker found.".into(),
+        Status::Gone(why) if why.is_empty() => "The speaker is gone.".into(),
+        Status::Gone(why) | Status::Failed(why) => why.clone(),
+    }
+}
+
 /// A microphone piece's recording.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Playback {
     #[default]
     Idle,
     Recording,
     Playing,
+    /// Its speaker did not play the recording or the monitor: why, in a line.
+    Failed(String),
 }
 
 /// One camera picture: BGRA rows, top to bottom, mirrored if asked.
@@ -120,6 +134,7 @@ pub struct CameraFeed {
     pub wanted: AtomicBool,
     /// Set when the piece is gone: the thread releases the camera.
     pub stop: AtomicBool,
+    on_stop: Mutex<Option<Box<dyn FnOnce() + Send>>>,
     /// A second reader of the pictures (a call's encoder): the newest
     /// picture, as it was shown (mirrored if asked), not yet taken; set
     /// only while `tapped`, which keeps the thread converting when the
@@ -158,6 +173,7 @@ impl CameraFeed {
     pub fn set_status(&self, status: Status) {
         self.status.lock().expect("feed status").0 = status;
         self.piece_wake.tell();
+        self.encoder_wake.tell();
     }
 
     pub fn set_device(&self, name: String) {
@@ -210,12 +226,12 @@ pub struct Sound {
 #[derive(Default)]
 struct Heard {
     pending: Vec<f32>,
-    reader: Option<mpsc::SyncSender<Vec<f32>>>,
+    reader: Option<wake::Sender<Vec<f32>>>,
 }
 
 impl Sound {
-    pub fn hear(&self) -> mpsc::Receiver<Vec<f32>> {
-        let (reader, heard) = mpsc::sync_channel(SOUND_QUEUE);
+    pub fn hear(&self) -> wake::Receiver<Vec<f32>> {
+        let (reader, heard) = wake::channel(SOUND_QUEUE);
         let mut held = self.held.lock().expect("feed sound");
         held.pending.clear();
         held.reader = Some(reader);
@@ -229,17 +245,16 @@ impl Sound {
     pub(crate) fn push(&self, samples: &[f32]) {
         let mut held = self.held.lock().expect("feed sound");
         let Heard { pending, reader } = &mut *held;
-        let Some(tell) = reader.as_ref() else {
+        let Some(tell) = reader.as_mut() else {
             return;
         };
         pending.extend_from_slice(samples);
         let mut gone = false;
         while pending.len() >= SOUND_FRAME && !gone {
             let frame = pending.drain(..SOUND_FRAME).collect();
-            gone = matches!(
-                tell.try_send(frame),
-                Err(mpsc::TrySendError::Disconnected(_))
-            );
+            gone = tell
+                .try_send(frame)
+                .is_err_and(|refused| refused.is_disconnected());
         }
         if gone {
             pending.clear();
@@ -251,10 +266,10 @@ impl Sound {
 /// What a microphone's thread leaves for its piece, and what it asks.
 #[derive(Default)]
 pub struct MicFeed {
-    pub status: Mutex<(Status, String)>,
+    status: Mutex<(Status, String)>,
     /// The level, 0 to 1 (-60 to 0 dBFS), as `f32` bits.
-    pub level: AtomicU32,
-    pub playback: Mutex<Playback>,
+    level: AtomicU32,
+    playback: Mutex<Playback>,
     pub(crate) monitor: AtomicBool,
     pub(crate) silenced: AtomicBool,
     #[cfg_attr(target_family = "wasm", allow(dead_code))]
@@ -262,11 +277,13 @@ pub struct MicFeed {
     /// The speaker a recording and the monitor play on (an id this crate
     /// listed; `None`: the default), read each time one starts: another
     /// moves them without the microphone closing.
-    pub output: Mutex<Option<String>>,
+    output: Mutex<Option<String>>,
     /// What the piece asked last, not yet done.
-    pub ask: Mutex<Option<Ask>>,
+    ask: Mutex<Option<Ask>>,
     pub stop: AtomicBool,
-    woken: Wake,
+    owner_wake: Wake,
+    asked_wake: Wake,
+    piece_wake: Wake,
 }
 
 /// What a microphone piece asks of its thread.
@@ -283,6 +300,71 @@ impl MicFeed {
         f32::from_bits(self.level.load(Ordering::Relaxed))
     }
 
+    pub fn set_level(&self, level: f32) {
+        self.level.store(level.to_bits(), Ordering::Relaxed);
+        self.piece_wake.tell();
+    }
+
+    pub fn status(&self) -> (Status, String) {
+        self.status.lock().expect("feed status").clone()
+    }
+
+    pub fn set_status(&self, status: Status, device: String) {
+        let quiet = status != Status::Live;
+        *self.status.lock().expect("feed status") = (status, device);
+        if quiet {
+            self.level.store(0f32.to_bits(), Ordering::Relaxed);
+        }
+        self.piece_wake.tell();
+        self.asked_wake.tell();
+    }
+
+    pub(crate) fn playback(&self) -> Playback {
+        self.playback.lock().expect("feed playback").clone()
+    }
+
+    pub(crate) fn set_playback(&self, playback: Playback) {
+        *self.playback.lock().expect("feed playback") = playback;
+        self.piece_wake.tell();
+    }
+
+    pub(crate) fn output(&self) -> Option<String> {
+        self.output.lock().expect("feed output").clone()
+    }
+
+    pub(crate) fn set_output(&self, output: Option<String>) {
+        *self.output.lock().expect("feed output") = output;
+        self.asked_wake.tell();
+    }
+
+    pub(crate) fn ask(&self, ask: Ask) {
+        *self.ask.lock().expect("feed ask") = Some(ask);
+        self.asked_wake.tell();
+    }
+
+    pub(crate) fn take_ask(&self) -> Option<Ask> {
+        self.ask.lock().expect("feed ask").take()
+    }
+
+    #[cfg(feature = "test-support")]
+    pub(crate) fn asked(&self) -> Option<Ask> {
+        *self.ask.lock().expect("feed ask")
+    }
+
+    pub(crate) fn listen_as_piece(&self) -> wake::Receiver<()> {
+        self.piece_wake.listen()
+    }
+
+    #[cfg_attr(target_family = "wasm", allow(dead_code))]
+    pub(crate) fn listen_for_asks(&self) -> wake::Receiver<()> {
+        self.asked_wake.listen()
+    }
+
+    #[cfg_attr(target_family = "wasm", allow(dead_code))]
+    pub(crate) fn wake_asked(&self) {
+        self.asked_wake.tell();
+    }
+
     /// The piece's monitor, on or off, asked as often as it likes: on
     /// plays what the microphone hears straight back, unless it was
     /// turned off under the piece ([`MicFeed::silence`]), which holds
@@ -292,6 +374,7 @@ impl MicFeed {
             self.silenced.store(false, Ordering::Relaxed);
         }
         self.monitor.store(on, Ordering::Relaxed);
+        self.asked_wake.tell();
     }
 
     /// Whether the monitor plays: asked on, and not turned off since.
@@ -305,15 +388,30 @@ impl MicFeed {
         self.silenced.load(Ordering::Relaxed)
     }
 
-    #[cfg_attr(target_family = "wasm", allow(dead_code))]
     pub(crate) fn silence(&self) {
         self.silenced.store(true, Ordering::Relaxed);
+        self.piece_wake.tell();
+        self.asked_wake.tell();
+    }
+
+    /// A monitor begins: why the last sound did not play is over.
+    pub(crate) fn monitor_began(&self) {
+        let failed = matches!(self.playback(), Playback::Failed(_));
+        if failed {
+            self.set_playback(Playback::Idle);
+        }
+    }
+
+    /// The monitor's speaker did not play it: held off until the piece asks it off.
+    pub(crate) fn monitor_failed(&self, why: String) {
+        self.set_playback(Playback::Failed(why));
+        self.silence();
     }
 
     #[cfg_attr(target_family = "wasm", allow(dead_code))]
     pub(crate) fn end(&self, why: Status) {
         self.ended.lock().expect("feed ended").get_or_insert(why);
-        self.woken.tell();
+        self.owner_wake.tell();
     }
 
     #[cfg(test)]
@@ -333,12 +431,12 @@ impl MicFeed {
 
     #[cfg(not(target_family = "wasm"))]
     pub(crate) fn wake(&self) {
-        self.woken.tell();
+        self.owner_wake.tell();
     }
 
     #[cfg(not(target_family = "wasm"))]
     pub(crate) fn listen_as_owner(&self) -> wake::Receiver<()> {
-        self.woken.listen()
+        self.owner_wake.listen()
     }
 }
 
@@ -374,7 +472,27 @@ impl Drop for Lease {
 impl CameraFeed {
     pub(crate) fn stopping(self: &Arc<Self>) -> Arc<Lease> {
         let feed = self.clone();
-        Lease::new(move || feed.stop.store(true, Ordering::Relaxed))
+        Lease::new(move || {
+            feed.stop.store(true, Ordering::Relaxed);
+            let stopped = feed.on_stop.lock().expect("feed stop").take();
+            if let Some(stopped) = stopped {
+                stopped();
+            }
+        })
+    }
+
+    #[cfg_attr(
+        not(any(target_os = "macos", target_os = "ios", target_family = "wasm", test)),
+        allow(dead_code)
+    )]
+    pub(crate) fn once_stopped(&self, told: impl FnOnce() + Send + 'static) {
+        *self.on_stop.lock().expect("feed stop") = Some(Box::new(told));
+        if self.stop.load(Ordering::Relaxed) {
+            let stopped = self.on_stop.lock().expect("feed stop").take();
+            if let Some(stopped) = stopped {
+                stopped();
+            }
+        }
     }
 }
 
@@ -385,7 +503,12 @@ impl MicFeed {
     )]
     pub(crate) fn stopping(self: &Arc<Self>) -> Arc<Lease> {
         let feed = self.clone();
-        Lease::new(move || feed.stop.store(true, Ordering::Relaxed))
+        Lease::new(move || feed.let_go())
+    }
+
+    pub(crate) fn let_go(&self) {
+        self.stop.store(true, Ordering::Relaxed);
+        self.asked_wake.tell();
     }
 }
 
@@ -421,19 +544,60 @@ pub(crate) fn chime(rate: u32) -> Vec<f32> {
 }
 
 #[cfg(test)]
-mod sound_tests {
-    use super::{SOUND_FRAME, Sound};
+mod tests {
+    use super::{CameraFeed, MicFeed, Playback, SOUND_FRAME, Sound};
+    use futures_lite::StreamExt as _;
+    use futures_lite::future::{block_on, poll_once};
+    use std::sync::{Arc, mpsc};
+
+    #[test]
+    fn a_camera_let_go_is_told_at_once_also_while_it_still_opens() {
+        let feed = Arc::new(CameraFeed::default());
+        let (tell, told) = mpsc::channel();
+        let again = tell.clone();
+        let lease = feed.stopping();
+        feed.once_stopped(move || {
+            let _ = tell.send("open");
+        });
+        assert!(told.try_recv().is_err());
+        drop(lease);
+        assert_eq!(told.try_recv(), Ok("open"));
+        feed.once_stopped(move || {
+            let _ = again.send("opened after");
+        });
+        assert_eq!(told.try_recv(), Ok("opened after"));
+    }
+
+    #[test]
+    fn a_monitor_that_failed_stops_and_its_failure_ends_as_one_begins_again() {
+        let feed = MicFeed::default();
+        feed.ask_monitor(true);
+        feed.monitor_began();
+        assert_eq!(feed.playback(), Playback::Idle);
+        feed.monitor_failed("No speaker found.".into());
+        assert_eq!(
+            feed.playback(),
+            Playback::Failed("No speaker found.".into())
+        );
+        assert!(!feed.monitoring() && feed.monitor_stopped());
+        feed.monitor_began();
+        assert_eq!(feed.playback(), Playback::Idle);
+        feed.set_playback(Playback::Playing);
+        feed.monitor_began();
+        assert_eq!(feed.playback(), Playback::Playing, "a recording plays on");
+    }
 
     #[test]
     fn sound_reaches_its_reader_a_whole_frame_at_a_time() {
         let sound = Sound::default();
         sound.push(&[1.0; SOUND_FRAME]);
-        let heard = sound.hear();
+        let mut heard = sound.hear();
+        let mut next = || block_on(poll_once(heard.next())).flatten();
         sound.push(&[0.5; SOUND_FRAME + 10]);
-        assert_eq!(heard.try_recv().map(|frame| frame.len()), Ok(SOUND_FRAME));
-        assert!(heard.try_recv().is_err(), "a part frame waits");
+        assert_eq!(next().map(|frame| frame.len()), Some(SOUND_FRAME));
+        assert!(next().is_none(), "a part frame waits");
         sound.push(&[0.25; SOUND_FRAME - 10]);
-        let frame = heard.try_recv().expect("the rest makes a frame");
+        let frame = next().expect("the rest makes a frame");
         assert_eq!((frame[0], frame[SOUND_FRAME - 1]), (0.5, 0.25));
     }
 

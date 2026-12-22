@@ -360,6 +360,12 @@ pub(crate) trait Session: Send + Sync {
     /// Opens `ask` on the node, dialing a session first if none is open.
     fn open(&self, ask: Ask) -> rt::Fut<'static, Result<Request, Error>>;
 
+    /// Told each time a publication of the app's ends: a track refused `duplicate_track` because
+    /// another piece or window publishes it may be free now.
+    fn released(&self) -> tokio::sync::watch::Receiver<()> {
+        tokio::sync::watch::channel(()).1
+    }
+
     /// The app quits: the open session closes in a way the node hears at
     /// once. Runs on the app's tokio runtime.
     fn quit(&self) -> rt::Fut<'static, ()> {

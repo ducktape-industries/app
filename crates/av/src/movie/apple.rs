@@ -209,10 +209,11 @@ impl Player {
 
     fn playing(&self) -> Result<Playing, String> {
         #[cfg(target_os = "ios")]
-        let _sound = crate::ios::activate(None).map_err(|status| match status {
-            crate::Status::Failed(why) => why,
-            _ => "The phone's sound is taken by something else.".to_owned(),
-        })?;
+        let _sound = crate::ios::activate(crate::backend::Holds::Speaker(Arc::new(|_| {})))
+            .map_err(|status| match status {
+                crate::Status::Failed(why) => why,
+                _ => "The phone's sound is taken by something else.".to_owned(),
+            })?;
         let unplayed = || "The system can't play this video.".to_owned();
         let asset = &*self.asset;
         // SAFETY: AVFoundation's documented constructors and setters, each on an object made here

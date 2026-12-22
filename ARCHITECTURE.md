@@ -236,7 +236,9 @@ only as gpui animation, which moves no state. orthory made one exception
 itself needs is allowed, such as a toast taken down after its time, the wait
 before a live connection tries again, the periodic check for an app update,
 and a view's own clock through `clock.ticks`. Each belongs to the entity
-whose value it moves and ends with it.
+whose value it moves and ends with it. A live feed, a call's track and a
+device that were lost are opened again on an event: another connection, a new
+block, a track announced or let go, a device that came or went.
 
 Nothing else may be decided by elapsed time. A busy mark, a snapshot, a
 retry, a debounce or a threshold changes on the event that causes it, never

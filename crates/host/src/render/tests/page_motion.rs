@@ -77,17 +77,21 @@ fn later(tree: &Entity<ViewTree>, native: &mut gpui_kit::VisualTestContext, by: 
     native.update(crate::render::draw_frame);
 }
 
-fn left(native: &mut gpui_kit::VisualTestContext, key: &str) -> f32 {
+fn bounds(
+    native: &mut gpui_kit::VisualTestContext,
+    key: &str,
+) -> gpui_kit::Bounds<gpui_kit::Pixels> {
     native.update(|window, _| {
-        f32::from(
-            window
-                .find(crate::render::gpui_of::element_id(
-                    &named_id(key).to_gpui().unwrap(),
-                ))
-                .bounds()
-                .left(),
-        )
+        window
+            .find(crate::render::gpui_of::element_id(
+                &named_id(key).to_gpui().unwrap(),
+            ))
+            .bounds()
     })
+}
+
+fn left(native: &mut gpui_kit::VisualTestContext, key: &str) -> f32 {
+    f32::from(bounds(native, key).left())
 }
 
 fn drawn(native: &mut gpui_kit::VisualTestContext, key: &str) -> bool {
@@ -587,29 +591,40 @@ fn the_page_kept_under_opens_no_device(cx: &mut gpui_kit::TestAppContext) {
         publish: None,
         muted: false,
     };
-    let (tree, mut native) = open(cx, page_of("call", 0, vec![camera, microphone]));
+    let voice = wire::Node::Remote {
+        id: named_id("voice"),
+        style,
+        track: view_wire::methods::LiveTrack {
+            room: "lobby".into(),
+            name: "voice/7".into(),
+        },
+        media: wire::RemoteMedia::Audio { output: None },
+        on_state: None,
+    };
+    let box_below = div().w(px(40.)).h(px(40.)).style().clone();
+    let below = container_with_style("below", box_below, []);
+    let pieces = vec![camera, microphone, voice, below];
+    let (tree, mut native) = open(cx, page_of("call", 0, pieces));
+    let above_below = |native: &mut gpui_kit::VisualTestContext| {
+        bounds(native, "below").top() - bounds(native, "call").top()
+    };
+    let above = above_below(&mut native);
+    assert_eq!(above, px(120.), "each piece takes its place");
     show(&tree, &mut native, page("room", 1));
     let kept = tree
         .read_with(&native, |tree, _| tree.leaving_page())
         .expect("the push moves");
-    let devices = kept.read_with(&native, |kept, _| {
-        let mut root = kept.root.clone();
-        let mut devices = 0;
-        root.for_each_mut(&mut |node| {
-            devices += matches!(
-                node,
-                wire::Node::Camera { .. } | wire::Node::Microphone { .. } | wire::Node::Web { .. }
-            ) as usize
-        });
-        devices
-    });
-    assert_eq!(devices, 0, "the copy holds a device");
     later(&tree, &mut native, crate::motion::idiom().push.duration);
     assert!(drag(&tree, &mut native, 0.5), "the page did not follow");
-    assert!(
-        drawn(&mut native, "camera") && drawn(&mut native, "mic"),
+    assert_eq!(
+        above_below(&mut native),
+        above,
         "the copy lost the pieces' places"
     );
+    let opened = kept.read_with(&native, |kept, _| {
+        kept.calls.opened() + kept.videos.opened()
+    });
+    assert_eq!(opened, 0, "the copy opened a track");
     #[cfg(feature = "av")]
     {
         let (cameras, meters) = kept.read_with(&native, |kept, _| kept.media_for_test());

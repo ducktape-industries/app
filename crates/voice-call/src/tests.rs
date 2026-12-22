@@ -1,10 +1,25 @@
-// voice-call against a str0m peer: an offer's shape, the answer's route, a negotiation in memory,
-// and a whole call over UDP on this machine through `start`'s thread.
-use str0m::change::SdpOffer;
+// voice-call against a str0m peer: an offer's shape, the answer's candidates, which paths connect
+// over a network in memory, and a whole call over UDP on this machine through `start`'s thread.
+use std::collections::VecDeque;
+use std::net::SocketAddr;
 
+use str0m::Candidate;
+use str0m::change::SdpOffer;
+use str0m::net::{Protocol, TcpType};
+use tokio::net::UdpSocket;
+
+use super::paths::Remote;
 use super::*;
 
-const ANSWER: &str = "v=0\r\na=candidate:1 1 TCP 2130706431 203.0.113.9 443 typ host tcptype passive\r\na=candidate:2 1 UDP 2130706431 203.0.113.9 3478 typ host\r\n";
+const DATAGRAM_BYTES: usize = 2000;
+const ANSWER: &str = "v=0\r\n\
+    a=candidate:1 1 UDP 2130706431 192.0.2.7 3478 typ host\r\n\
+    a=candidate:2 1 udp 2130706431 2001:db8::9 3478 typ host\r\n\
+    a=candidate:3 1 TCP 1671430143 203.0.113.9 443 typ host tcptype passive\r\n\
+    a=candidate:4 1 TCP 1671430143 203.0.113.9 9 typ host tcptype active\r\n\
+    a=candidate:5 1 UDP 2130706431 voice.local 3478 typ host\r\n\
+    m=application 9 UDP/DTLS/SCTP webrtc-datachannel\r\n\
+    a=candidate:1 1 UDP 2130706431 192.0.2.7 3478 typ host\r\n";
 const PACKET: [u8; 3] = [0xfc, 0xff, 0xfe];
 
 fn peer() -> Rtc {
@@ -23,12 +38,117 @@ fn opus(writer: &str0m::media::Writer<'_>) -> Pt {
 }
 
 #[test]
-fn the_first_udp_candidate_of_an_answer_is_the_route_it_takes() {
+fn every_candidate_of_an_answer_that_takes_a_call_is_called_once() {
     assert_eq!(
-        remote_udp(ANSWER),
-        Some("203.0.113.9:3478".parse().unwrap())
+        paths::remotes(ANSWER),
+        [
+            Remote::Udp(at("192.0.2.7:3478")),
+            Remote::Udp(at("[2001:db8::9]:3478")),
+            Remote::Tcp(at("203.0.113.9:443")),
+        ]
     );
-    assert_eq!(remote_udp("v=0\r\n"), None);
+    assert_eq!(paths::remotes("v=0\r\n"), []);
+}
+
+fn answered_by(theirs: &mut Rtc, offer: &str) -> String {
+    let offer = SdpOffer::from_sdp_string(offer).unwrap();
+    theirs
+        .sdp_api()
+        .accept_offer(offer)
+        .unwrap()
+        .to_sdp_string()
+}
+
+fn at(at: &str) -> SocketAddr {
+    at.parse().unwrap()
+}
+
+/// Whether a call from `ours` to a peer at `theirs` opens its channel before it would give up, the
+/// network in memory carrying nothing to or from `dead`, its clock moving only to the next moment
+/// either side waits for.
+fn connects(ours: Candidate, theirs: &[Candidate], dead: &[SocketAddr]) -> bool {
+    let Offered {
+        mut rtc,
+        channel,
+        sdp,
+        pending,
+        ..
+    } = offered("oai-events".into()).unwrap();
+    let mut peer = peer();
+    for candidate in theirs {
+        peer.add_local_candidate(candidate.clone());
+    }
+    let answer = SdpAnswer::from_sdp_string(&answered_by(&mut peer, &sdp)).unwrap();
+    rtc.sdp_api().accept_answer(pending, answer).unwrap();
+    rtc.add_local_candidate(ours);
+    let mut sides = [rtc, peer];
+    let mut carried = VecDeque::new();
+    let mut now = Instant::now();
+    let gives_up = now + CONSENT;
+    while now < gives_up {
+        let mut next = gives_up;
+        for (side, rtc) in sides.iter_mut().enumerate() {
+            loop {
+                match rtc.poll_output().unwrap() {
+                    Output::Timeout(at) => {
+                        next = next.min(at);
+                        break;
+                    }
+                    Output::Transmit(out) => carried.push_back((1 - side, out)),
+                    Output::Event(Event::ChannelOpen(opened, _)) if opened == channel => {
+                        if side == 0 {
+                            return true;
+                        }
+                    }
+                    Output::Event(_) => {}
+                }
+            }
+        }
+        let Some((to, out)) = carried.pop_front() else {
+            now = next.max(now + Duration::from_millis(1));
+            for rtc in &mut sides {
+                rtc.handle_input(Input::Timeout(now)).unwrap();
+            }
+            continue;
+        };
+        let lost = [out.source, out.destination]
+            .iter()
+            .any(|end| dead.contains(end));
+        if lost {
+            continue;
+        }
+        let receive = Receive {
+            proto: out.proto,
+            source: out.source,
+            destination: out.destination,
+            contents: (&*out.contents).try_into().unwrap(),
+        };
+        sides[to]
+            .handle_input(Input::Receive(now, receive))
+            .unwrap();
+    }
+    false
+}
+
+#[test]
+fn a_call_whose_peer_takes_only_tcp_connects_over_it() {
+    let theirs = Candidate::builder()
+        .tcp()
+        .host(at("192.0.2.7:443"))
+        .tcptype(TcpType::Passive)
+        .build()
+        .unwrap();
+    let ours = paths::dialed(at("192.0.2.1:5000")).unwrap();
+    assert!(connects(ours, &[theirs], &[]));
+}
+
+#[test]
+fn a_call_whose_first_candidate_is_dead_connects_on_the_next() {
+    let udp = |at| Candidate::host(at, "udp").unwrap();
+    let ours = udp(at("192.0.2.1:5000"));
+    let (dead, alive) = (at("192.0.2.7:3478"), at("192.0.2.8:3478"));
+    assert!(connects(ours.clone(), &[udp(dead), udp(alive)], &[dead]));
+    assert!(!connects(ours, &[udp(dead)], &[dead]));
 }
 
 #[test]
@@ -40,7 +160,7 @@ fn an_offer_names_opus_audio_and_the_data_channel() {
 }
 
 #[test]
-fn an_answer_with_no_udp_candidate_or_a_second_answer_is_malformed() {
+fn an_answer_with_no_candidate_is_malformed() {
     let runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
@@ -54,7 +174,7 @@ fn an_answer_with_no_udp_candidate_or_a_second_answer_is_malformed() {
         .unwrap()
         .to_sdp_string();
     let refused = runtime.block_on(call.answer(answer)).unwrap_err();
-    assert!(matches!(refused, Refused::Malformed(why) if why.contains("no UDP candidate")));
+    assert!(matches!(refused, Refused::Malformed(why) if why.contains("no candidate")));
     let early = runtime.block_on(call.send("{}".into())).unwrap_err();
     assert!(matches!(early, Refused::Malformed(why) if why.contains("not connected")));
 }
@@ -137,7 +257,6 @@ async fn a_call_answered_by_a_peer_on_this_machine_carries_text_and_audio_both_w
                 }
                 Heard::Event(text) => app_heard.push(text),
                 Heard::Reconnecting => panic!("the call lost its path on this machine"),
-                Heard::Microphone(problem) => panic!("the call's microphone: {problem}"),
                 Heard::Closed(reason) => panic!("the call closed: {reason}"),
             },
             received = socket.recv_from(&mut buffer) => {

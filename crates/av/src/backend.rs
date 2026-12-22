@@ -8,7 +8,6 @@
 //! two: the feeds, [`Device`], [`Status`] and the four functions are the
 //! whole surface (each OS lists its own microphones and speakers:
 //! `platform::audio_devices`).
-use std::collections::VecDeque;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -18,6 +17,15 @@ use cpal::traits::{DeviceTrait as _, StreamTrait as _};
 pub use crate::feed::*;
 use crate::owner::{Owner, Sink};
 use crate::platform;
+use crate::speaker::{self, Queued, Told};
+
+/// What holds the system's audio while a stream of it is open.
+pub(crate) enum Holds<'a> {
+    #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+    Microphone(&'a Arc<MicFeed>, Option<&'a str>),
+    #[cfg_attr(not(target_os = "ios"), allow(dead_code))]
+    Speaker(Arc<dyn Fn(Status) + Send + Sync>),
+}
 
 pub(crate) struct Moved {
     pub(crate) heard: Option<Device>,
@@ -28,24 +36,19 @@ pub(crate) fn moved(feed: &MicFeed, named: Option<&str>, moved: Moved) {
     if moved.to_loudspeaker && feed.monitoring() {
         feed.silence();
     }
-    let mut status = feed.status.lock().expect("feed status");
+    let (status, _) = feed.status();
     match (named, moved.heard) {
         (Some(named), heard) if heard.as_ref().is_none_or(|heard| heard.id != named) => {
-            if matches!(status.0, Status::Starting | Status::Live) {
+            if matches!(status, Status::Starting | Status::Live) {
                 feed.end(Status::Gone(
                     "The microphone you picked is no longer in use.".into(),
                 ));
             }
         }
-        (None, Some(heard)) => status.1 = heard.name,
+        (None, Some(heard)) => feed.set_status(status, heard.name),
         _ => {}
     }
-    drop(status);
     feed.wake();
-}
-
-fn set(status: &Mutex<(Status, String)>, to: Status) {
-    status.lock().expect("feed status").0 = to;
 }
 
 static CAMERAS: Owner<CameraFeed> = Owner::new("av-camera", serve_camera);
@@ -65,47 +68,59 @@ impl Sink for CameraFeed {
 
 struct Metered {
     feed: Arc<MicFeed>,
-    recording: Recording,
-    heard: Queue,
+    recording: Mutex<Option<Recording>>,
+    monitor: Mutex<Option<Arc<Queued>>>,
     rate: AtomicU32,
+}
+
+struct Recording {
+    seconds: u8,
+    samples: Vec<f32>,
 }
 
 impl Metered {
     fn new(feed: Arc<MicFeed>) -> Self {
         Self {
             feed,
-            recording: Recording::default(),
-            heard: Queue::default(),
+            recording: Mutex::default(),
+            monitor: Mutex::default(),
             rate: AtomicU32::new(0),
         }
+    }
+
+    fn take_recorded(&self, rate: u32) -> Option<Vec<f32>> {
+        let whole = |recording: &mut Recording| {
+            recording.samples.len() >= recorded(rate, recording.seconds)
+        };
+        let mut recording = self.recording.lock().expect("recording");
+        recording.take_if(whole).map(|recording| recording.samples)
     }
 }
 
 impl Sink for Metered {
     fn told(&self, status: &Status, device: &str) {
-        if *status != Status::Live {
-            self.feed.level.store(0f32.to_bits(), Ordering::Relaxed);
-        }
-        *self.feed.status.lock().expect("feed status") = (status.clone(), device.into());
+        self.feed.set_status(status.clone(), device.into());
     }
 }
 
 impl Hears for Metered {
     fn heard(&self, mono: &[f32], rate: u32) {
-        self.rate.store(rate, Ordering::Relaxed);
+        let first = self.rate.swap(rate, Ordering::Relaxed) == 0;
         let power = mono.iter().map(|s| s * s).sum::<f32>() / mono.len().max(1) as f32;
         let db = 10.0 * power.max(1e-10).log10();
-        let level = ((db + 60.0) / 60.0).clamp(0.0, 1.0);
-        self.feed.level.store(level.to_bits(), Ordering::Relaxed);
-        if let Some((samples, wanted)) = &mut *self.recording.lock().expect("recording") {
-            let room = wanted.saturating_sub(samples.len());
-            samples.extend(mono.iter().take(room));
+        self.feed.set_level(((db + 60.0) / 60.0).clamp(0.0, 1.0));
+        let mut whole = false;
+        if let Some(recording) = &mut *self.recording.lock().expect("recording") {
+            let wanted = recorded(rate, recording.seconds);
+            let room = wanted.saturating_sub(recording.samples.len());
+            recording.samples.extend(mono.iter().take(room));
+            whole = recording.samples.len() >= wanted;
         }
-        if self.feed.monitoring() {
-            let mut heard = self.heard.lock().expect("heard");
-            heard.extend(mono);
-            let over = heard.len().saturating_sub(rate as usize / 5);
-            heard.drain(..over);
+        if let Some(monitor) = &*self.monitor.lock().expect("monitor") {
+            monitor.push_newest(mono);
+        }
+        if first || whole {
+            self.feed.wake_asked();
         }
     }
 
@@ -145,11 +160,6 @@ pub(crate) fn lease_camera(device: Option<String>, feed: Arc<CameraFeed>) -> Arc
 
 fn serve_camera(owner: &'static Owner<CameraFeed>, device: &Option<String>) -> Option<Status> {
     let to = Cameras(device);
-    #[cfg(feature = "call")]
-    if crate::fake::on() {
-        owner.set_device(device, "Fake camera".into());
-        return stream(crate::fake::Bars::new(), &to);
-    }
     let mut listed = cameras().unwrap_or_default().into_iter();
     let found = match device {
         Some(id) => listed.find(|camera| &camera.device.id == id),
@@ -196,6 +206,7 @@ pub(crate) fn start_screen(feed: Arc<CameraFeed>) {
     use crate::sck::open;
     #[cfg(target_os = "linux")]
     use crate::x11::open;
+    let unstarted = feed.clone();
     let spawned = std::thread::Builder::new()
         .name("av-screen".into())
         .spawn(move || {
@@ -206,7 +217,7 @@ pub(crate) fn start_screen(feed: Arc<CameraFeed>) {
             shared(open(&feed), &feed)
         });
     if let Err(error) = spawned {
-        tracing_error("screen thread", &error);
+        unstarted.set_status(Status::Failed(error.to_string()));
     }
 }
 
@@ -324,32 +335,34 @@ pub(crate) fn lease_microphone(device: Option<String>, feed: Arc<MicFeed>) -> Ar
     let lease = MICROPHONES.lease(device, metered.clone());
     let spawned = std::thread::Builder::new()
         .name("av-meter".into())
-        .spawn(move || meter(&metered));
+        .spawn(move || meter(&metered, speaker::lease));
     if let Err(error) = spawned {
-        tracing_error("meter thread", &error);
+        feed.set_playback(Playback::Failed(error.to_string()));
     }
     Lease::new(move || {
         lease.end();
-        feed.stop.store(true, Ordering::Relaxed);
+        feed.let_go();
     })
 }
 
-type Recording = Arc<Mutex<Option<(Vec<f32>, usize)>>>;
-
-type Queue = Arc<Mutex<VecDeque<f32>>>;
-
-pub(crate) fn audio_fault(error: &cpal::Error, open: bool) -> Status {
+pub(crate) fn refused(error: &cpal::Error) -> Status {
     match error.kind() {
         cpal::ErrorKind::DeviceBusy => Status::Busy,
         cpal::ErrorKind::PermissionDenied => Status::Denied,
-        cpal::ErrorKind::DeviceNotAvailable if open => {
-            Status::Gone("The microphone was disconnected.".into())
-        }
-        cpal::ErrorKind::StreamInvalidated if open => {
-            Status::Gone("The system stopped the microphone.".into())
-        }
         cpal::ErrorKind::DeviceNotAvailable => Status::NoDevice,
         _ => Status::Failed(error.to_string().chars().take(200).collect()),
+    }
+}
+
+fn ended(error: &cpal::Error, device: &str) -> Status {
+    match error.kind() {
+        cpal::ErrorKind::DeviceNotAvailable => {
+            Status::Gone(format!("The {device} was disconnected."))
+        }
+        cpal::ErrorKind::StreamInvalidated => {
+            Status::Gone(format!("The system stopped the {device}."))
+        }
+        _ => refused(error),
     }
 }
 
@@ -363,7 +376,11 @@ pub(crate) enum StreamEvent {
     Ended(Status),
 }
 
-pub(crate) fn stream_event(error: &cpal::Error, routed_in_place: bool) -> StreamEvent {
+pub(crate) fn stream_event(
+    error: &cpal::Error,
+    routed_in_place: bool,
+    device: &str,
+) -> StreamEvent {
     match error.kind() {
         cpal::ErrorKind::DeviceChanged | cpal::ErrorKind::StreamInvalidated if routed_in_place => {
             StreamEvent::Kept
@@ -371,16 +388,12 @@ pub(crate) fn stream_event(error: &cpal::Error, routed_in_place: bool) -> Stream
         cpal::ErrorKind::DeviceChanged => StreamEvent::Moved,
         cpal::ErrorKind::DeviceNotAvailable
         | cpal::ErrorKind::BackendError
-        | cpal::ErrorKind::StreamInvalidated => StreamEvent::Ended(audio_fault(error, true)),
+        | cpal::ErrorKind::StreamInvalidated => StreamEvent::Ended(ended(error, device)),
         _ => StreamEvent::Kept,
     }
 }
 
 fn serve_microphone(owner: &'static Owner<dyn Hears>, device: &Option<String>) -> Option<Status> {
-    #[cfg(feature = "call")]
-    if crate::fake::on() {
-        return crate::fake::microphone(owner, device);
-    }
     let route = owner.sinks(device).first()?.route();
     let host = cpal::default_host();
     let prepared = match platform::prepare(device.as_deref()) {
@@ -397,21 +410,21 @@ fn serve_microphone(owner: &'static Owner<dyn Hears>, device: &Option<String>) -
     if !owner.wants(device) {
         return None;
     }
-    let session = match platform::activate(Some((&route, device.as_deref()))) {
+    let session = match platform::activate(Holds::Microphone(&route, device.as_deref())) {
         Ok(session) => session,
         Err(status) => return Some(status),
     };
     let name = platform::input_name(&input);
     let config = match input.default_input_config() {
         Ok(config) => config,
-        Err(error) => return Some(audio_fault(&error, false)),
+        Err(error) => return Some(refused(&error)),
     };
     let stream = match capture(owner, &input, device.as_deref(), &config, route.clone()) {
         Ok(stream) => stream,
-        Err(error) => return Some(audio_fault(&error, false)),
+        Err(error) => return Some(refused(&error)),
     };
     if let Err(error) = stream.play() {
-        return Some(audio_fault(&error, false));
+        return Some(refused(&error));
     }
     held(owner, device, &route, (stream, session, prepared), name)
 }
@@ -426,14 +439,15 @@ fn held(
     let mut woken = route.listen_as_owner();
     let wake = route.clone();
     owner.on_change(device, move || wake.wake());
-    route.status.lock().expect("feed status").1 = named.clone();
+    let (status, _) = route.status();
+    route.set_status(status, named.clone());
     owner.set_device(device, named.clone());
     owner.set_status(device, Status::Live);
     while owner.wants(device) && !route.has_ended() {
         if futures_lite::future::block_on(futures_lite::StreamExt::next(&mut woken)).is_none() {
             break;
         }
-        let now = route.status.lock().expect("feed status").1.clone();
+        let (_, now) = route.status();
         if now != named {
             named = now;
             owner.set_device(device, named.clone());
@@ -443,90 +457,101 @@ fn held(
     route.take_ended()
 }
 
-fn meter(metered: &Metered) {
-    let feed = &*metered.feed;
-    let (recording, heard) = (&metered.recording, &metered.heard);
-    let host = cpal::default_host();
-    let going = || {
-        matches!(
-            feed.status.lock().expect("feed status").0,
-            Status::Starting | Status::Live
-        )
-    };
-    let mut playing: Option<(cpal::Stream, Queue)> = None;
-    let mut monitoring: Option<(cpal::Stream, Option<String>)> = None;
-    let output = || feed.output.lock().expect("feed output").clone();
-    let playback = |to: Playback| *feed.playback.lock().expect("feed playback") = to;
-    let play = |on: Option<&str>, queue: Queue, rate: u32| {
-        let device = platform::find(&host, on, false).ok_or(Status::Failed("no speaker".into()))?;
-        speaker(&device, rate, queue)
-    };
-    while !feed.stop.load(Ordering::Relaxed) && going() {
-        std::thread::sleep(Duration::from_millis(10));
-        let rate = metered.rate.load(Ordering::Relaxed);
-        if rate == 0 {
-            continue;
-        }
-        let asked = feed.ask.lock().expect("feed ask").take();
-        if let Some(ask) = asked {
-            playing = None;
-            *recording.lock().expect("recording") = match ask {
-                Ask::Record(seconds) => Some((Vec::new(), recorded(rate, seconds))),
-                Ask::Stop => None,
-            };
-            playback(match ask {
-                Ask::Record(_) => Playback::Recording,
-                Ask::Stop => Playback::Idle,
-            });
-        }
-        let recorded = {
-            let mut recording = recording.lock().expect("recording");
-            match &*recording {
-                Some((samples, wanted)) if samples.len() >= *wanted => {
-                    recording.take().map(|(samples, _)| samples)
-                }
-                _ => None,
-            }
-        };
-        if let Some(samples) = recorded {
-            let queue = Queue::new(Mutex::new(VecDeque::from(samples)));
-            match play(output().as_deref(), queue.clone(), rate) {
-                Ok(stream) => {
-                    playing = Some((stream, queue));
-                    playback(Playback::Playing);
-                }
-                Err(status) => {
-                    set(&feed.status, status);
-                    playback(Playback::Idle);
-                }
-            }
-        }
-        if playing
-            .as_ref()
-            .is_some_and(|(_, queue)| queue.lock().expect("playback").is_empty())
-        {
-            std::thread::sleep(Duration::from_millis(100));
-            playing = None;
-            playback(Playback::Idle);
-        }
-        let monitor = feed.monitoring().then(output);
-        if monitoring.as_ref().map(|(_, on)| on) != monitor.as_ref() {
-            monitoring = None;
-        }
-        if let Some(on) = monitor
-            && monitoring.is_none()
-        {
-            heard.lock().expect("heard").clear();
-            match play(on.as_deref(), heard.clone(), rate) {
-                Ok(stream) => monitoring = Some((stream, on)),
-                Err(status) => {
-                    set(&feed.status, status);
-                    feed.silence();
-                }
-            }
+/// A recording's playback or the monitor on its speaker.
+struct Sounding {
+    output: Option<String>,
+    heard: Arc<Mutex<Option<Told>>>,
+    _lease: Arc<Lease>,
+}
+
+impl Sounding {
+    fn on(
+        output: Option<String>,
+        feed: &Arc<MicFeed>,
+        leases: Leases,
+        queued: impl FnOnce(Box<dyn Fn(Told) + Send + Sync>) -> Arc<Queued>,
+    ) -> Self {
+        let heard: Arc<Mutex<Option<Told>>> = Arc::default();
+        let (left, woken) = (heard.clone(), feed.clone());
+        let queued = queued(Box::new(move |told| {
+            *left.lock().expect("sounding") = Some(told);
+            woken.wake_asked();
+        }));
+        Self {
+            _lease: leases(output.clone(), queued),
+            output,
+            heard,
         }
     }
-    drop((playing, monitoring));
+
+    fn over(&self) -> Option<Playback> {
+        match self.heard.lock().expect("sounding").take()? {
+            Told::Low => None,
+            Told::Played | Told::Stopped => Some(Playback::Idle),
+            Told::Ended(status) => Some(Playback::Failed(speaker_problem(&status))),
+        }
+    }
+}
+
+type Leases = fn(Option<String>, Arc<dyn speaker::Plays>) -> Arc<Lease>;
+
+const MONITOR_BEHIND: u32 = 5;
+
+fn meter(metered: &Metered, leases: Leases) {
+    let feed = &metered.feed;
+    let mut woken = feed.listen_for_asks();
+    let mut playing: Option<Sounding> = None;
+    let mut monitoring: Option<Sounding> = None;
+    loop {
+        let going = matches!(feed.status().0, Status::Starting | Status::Live);
+        if feed.stop.load(Ordering::Relaxed) || !going {
+            break;
+        }
+        let rate = metered.rate.load(Ordering::Relaxed);
+        if rate > 0 {
+            if let Some(ask) = feed.take_ask() {
+                playing = None;
+                let (recording, playback) = match ask {
+                    Ask::Record(seconds) => {
+                        let samples = Vec::new();
+                        (Some(Recording { seconds, samples }), Playback::Recording)
+                    }
+                    Ask::Stop => (None, Playback::Idle),
+                };
+                *metered.recording.lock().expect("recording") = recording;
+                feed.set_playback(playback);
+            }
+            if let Some(samples) = metered.take_recorded(rate) {
+                let queued = |tell| Queued::whole(rate, samples, tell);
+                playing = Some(Sounding::on(feed.output(), feed, leases, queued));
+                feed.set_playback(Playback::Playing);
+            }
+            if let Some(over) = playing.as_ref().and_then(Sounding::over) {
+                playing = None;
+                feed.set_playback(over);
+            }
+            let failed = monitoring.as_ref().and_then(Sounding::over);
+            if let Some(Playback::Failed(why)) = failed {
+                feed.monitor_failed(why);
+            }
+            let wanted = feed.monitoring().then(|| feed.output());
+            if monitoring.as_ref().map(|on| &on.output) != wanted.as_ref() {
+                *metered.monitor.lock().expect("monitor") = None;
+                monitoring = wanted.map(|output| {
+                    feed.monitor_began();
+                    Sounding::on(output, feed, leases, |tell| {
+                        let queued = Queued::new(rate, (rate / MONITOR_BEHIND) as usize, tell);
+                        *metered.monitor.lock().expect("monitor") = Some(queued.clone());
+                        queued
+                    })
+                });
+            }
+        }
+        if futures_lite::future::block_on(futures_lite::StreamExt::next(&mut woken)).is_none() {
+            break;
+        }
+    }
+    *metered.monitor.lock().expect("monitor") = None;
 }
 
 pub(crate) fn with_twenty_millisecond_buffer(
@@ -557,7 +582,11 @@ fn capture(
         }
     };
     let named = named.map(str::to_owned);
-    let on_error = move |error: cpal::Error| match stream_event(&error, platform::ROUTED_IN_PLACE) {
+    let on_error = move |error: cpal::Error| match stream_event(
+        &error,
+        platform::ROUTED_IN_PLACE,
+        "microphone",
+    ) {
         StreamEvent::Kept => {}
         StreamEvent::Moved => {
             let to = Moved {
@@ -598,175 +627,6 @@ fn capture(
     }
 }
 
-/// [`crate::play_chime`]: the chime on its own speaker stream, waited
-/// out. Bounded: a speaker that takes no samples for 2 s past the chime's
-/// length is an error, not a wait forever.
-pub fn play_chime(output: Option<&str>) -> Result<(), String> {
-    play_made(output, |rate| (chime(rate), rate))
-}
-
-pub fn play_sound(output: Option<&str>, samples: Vec<f32>, rate: u32) -> Result<(), String> {
-    play_made(output, move |_| (samples, rate))
-}
-
-fn speaker_refused(status: Status) -> String {
-    match status {
-        Status::Failed(why) => why,
-        Status::Denied => "the system refused the speaker".into(),
-        Status::Busy => "another app is using the speaker".into(),
-        _ => "the speaker is gone".into(),
-    }
-}
-
-/// [`crate::play_sound_file`]: `next` decoded into the speaker's queue
-/// while it holds less than a second at `rate`, so a long file holds a
-/// second of samples, not all of them. A speaker that takes no sample for
-/// 2 s is an error, as the chime's is.
-pub fn play_streamed(
-    output: Option<&str>,
-    rate: u32,
-    mut next: impl FnMut() -> Result<Option<Vec<f32>>, String>,
-    stopped: &std::sync::atomic::AtomicBool,
-) -> Result<(), String> {
-    let host = cpal::default_host();
-    let found = platform::find(&host, output, false).ok_or("no such speaker")?;
-    let _session = platform::activate(None).map_err(speaker_refused)?;
-    let ahead = rate.max(1) as usize;
-    let queue = Queue::new(Mutex::new(VecDeque::with_capacity(ahead)));
-    let mut decoded_all = false;
-    let mut fill = |decoded_all: &mut bool| -> Result<(usize, bool), String> {
-        let mut pulled = false;
-        loop {
-            let held = queue.lock().expect("sound").len();
-            let full = held >= ahead;
-            if *decoded_all || full {
-                return Ok((held, pulled));
-            }
-            match next()? {
-                Some(samples) => {
-                    pulled = true;
-                    queue.lock().expect("sound").extend(samples);
-                }
-                None => *decoded_all = true,
-            }
-        }
-    };
-    let (mut held, _) = fill(&mut decoded_all)?;
-    let stream = speaker(&found, rate, queue.clone()).map_err(speaker_refused)?;
-    let mut moved_at = std::time::Instant::now();
-    loop {
-        if stopped.load(std::sync::atomic::Ordering::Relaxed) {
-            queue.lock().expect("sound").clear();
-            break;
-        }
-        let left = queue.lock().expect("sound").len();
-        let played_out = decoded_all && left == 0;
-        if played_out {
-            break;
-        }
-        let taken = left < held;
-        if taken {
-            moved_at = std::time::Instant::now();
-        } else if moved_at.elapsed() > Duration::from_secs(2) {
-            return Err("the speaker did not play".into());
-        }
-        let (filled, pulled) = fill(&mut decoded_all)?;
-        held = filled;
-        if pulled {
-            moved_at = std::time::Instant::now();
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    std::thread::sleep(Duration::from_millis(100));
-    drop(stream);
-    Ok(())
-}
-
-fn play_made(
-    output: Option<&str>,
-    made: impl FnOnce(u32) -> (Vec<f32>, u32),
-) -> Result<(), String> {
-    let said = speaker_refused;
-    let host = cpal::default_host();
-    let found = platform::find(&host, output, false).ok_or("no such speaker")?;
-    let _session = platform::activate(None).map_err(said)?;
-    let (samples, rate) = made(
-        found
-            .default_output_config()
-            .map_err(|error| error.to_string())?
-            .sample_rate(),
-    );
-    let length = Duration::from_secs_f32(samples.len() as f32 / rate.max(1) as f32);
-    let queue = Queue::new(Mutex::new(VecDeque::from(samples)));
-    let stream = speaker(&found, rate, queue.clone()).map_err(said)?;
-    let deadline = std::time::Instant::now() + length + Duration::from_secs(2);
-    while !queue.lock().expect("chime").is_empty() {
-        if std::time::Instant::now() > deadline {
-            return Err("the speaker did not play".into());
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    std::thread::sleep(Duration::from_millis(100));
-    drop(stream);
-    Ok(())
-}
-
-fn speaker(speaker: &cpal::Device, rate: u32, queue: Queue) -> Result<cpal::Stream, Status> {
-    let config = speaker
-        .default_output_config()
-        .map_err(|error| audio_fault(&error, false))?;
-    let channels = usize::from(config.channels()).max(1);
-    let nearest_sample_rate_step = f64::from(rate) / f64::from(config.sample_rate());
-    let mut due = 0.0f64;
-    let mut sample = 0.0f32;
-    let primed_at = rate as usize * 6 / 100;
-    let mut primed = false;
-    let mut next = move || {
-        let mut queue = queue.lock().expect("speaker queue");
-        primed = primed && !queue.is_empty() || queue.len() >= primed_at;
-        if !primed {
-            return 0.0;
-        }
-        due += nearest_sample_rate_step;
-        while due >= 1.0 {
-            due -= 1.0;
-            sample = queue.pop_front().unwrap_or(0.0);
-        }
-        sample
-    };
-    macro_rules! typed {
-        ($t:ty) => {
-            speaker.build_output_stream::<$t, _, _>(
-                with_twenty_millisecond_buffer(&config),
-                move |data: &mut [$t], _| {
-                    for frame in data.chunks_mut(channels) {
-                        let value = <$t as cpal::FromSample<f32>>::from_sample_(next());
-                        frame.fill(value);
-                    }
-                },
-                |_| {},
-                None,
-            )
-        };
-    }
-    let stream = match config.sample_format() {
-        cpal::SampleFormat::F32 => typed!(f32),
-        cpal::SampleFormat::I16 => typed!(i16),
-        cpal::SampleFormat::I32 => typed!(i32),
-        cpal::SampleFormat::U16 => typed!(u16),
-        other => {
-            return Err(Status::Failed(format!("the speaker takes {other}")));
-        }
-    }
-    .map_err(|error| audio_fault(&error, false))?;
-    stream.play().map_err(|error| audio_fault(&error, false))?;
-    Ok(stream)
-}
-
-fn tracing_error(what: &str, error: &dyn std::fmt::Display) {
-    tracing::error!(target: "ducktape::av", %error, "{what} did not start");
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -781,21 +641,25 @@ mod tests {
         ];
         for kind in rerouted {
             assert!(matches!(
-                stream_event(&error(kind), true),
+                stream_event(&error(kind), true, "speaker"),
                 StreamEvent::Kept
             ));
         }
         assert!(matches!(
-            stream_event(&error(cpal::ErrorKind::StreamInvalidated), false),
+            stream_event(&error(cpal::ErrorKind::StreamInvalidated), false, "speaker"),
             StreamEvent::Ended(Status::Gone(_))
         ));
         assert!(matches!(
-            stream_event(&error(cpal::ErrorKind::DeviceChanged), false),
+            stream_event(&error(cpal::ErrorKind::DeviceChanged), false, "speaker"),
             StreamEvent::Moved
         ));
         for routed_in_place in [true, false] {
             assert!(matches!(
-                stream_event(&error(cpal::ErrorKind::DeviceNotAvailable), routed_in_place),
+                stream_event(
+                    &error(cpal::ErrorKind::DeviceNotAvailable),
+                    routed_in_place,
+                    "speaker"
+                ),
                 StreamEvent::Ended(Status::Gone(_))
             ));
         }
@@ -805,7 +669,7 @@ mod tests {
     fn a_moved_microphone_is_told_and_its_monitor_stops_on_the_loudspeaker() {
         let live = || {
             let feed = MicFeed::default();
-            feed.status.lock().unwrap().0 = Status::Live;
+            feed.set_status(Status::Live, String::new());
             feed
         };
         let to = |id: &str, name: &str, to_loudspeaker| Moved {
@@ -818,7 +682,7 @@ mod tests {
         };
         let feed = live();
         moved(&feed, Some("headset"), to("headset", "Headset", false));
-        assert_eq!(feed.status.lock().unwrap().0, Status::Live);
+        assert_eq!(feed.status().0, Status::Live);
         moved(&feed, Some("headset"), to("built-in", "Built-in", false));
         assert!(matches!(feed.ended(), Some(Status::Gone(why)) if !why.is_empty()));
         let feed = live();
@@ -830,14 +694,11 @@ mod tests {
         assert!(matches!(feed.ended(), Some(Status::Gone(_))));
         let feed = live();
         moved(&feed, None, to("headset", "Headset", false));
-        assert_eq!(
-            *feed.status.lock().unwrap(),
-            (Status::Live, "Headset".into())
-        );
+        assert_eq!(feed.status(), (Status::Live, "Headset".into()));
         feed.ask_monitor(true);
         moved(&feed, None, to("built-in", "Built-in", true));
         assert!(!feed.monitoring() && feed.monitor_stopped());
-        assert_eq!(feed.status.lock().unwrap().1, "Built-in");
+        assert_eq!(feed.status().1, "Built-in");
         feed.ask_monitor(true);
         assert!(!feed.monitoring(), "asked on again, it stays off");
         feed.ask_monitor(false);
@@ -872,9 +733,9 @@ mod tests {
             assert!(platform::find(&host, Some(name), true).is_none(), "{name}");
             assert!(platform::find(&host, Some(name), false).is_none(), "{name}");
             let feed = Arc::new(MicFeed::default());
-            *feed.output.lock().unwrap() = Some(name.clone());
+            feed.set_output(Some(name.clone()));
             let lease = lease_microphone(Some(name.clone()), feed.clone());
-            until(name, || feed.status.lock().unwrap().0 == Status::NoDevice);
+            until(name, || feed.status().0 == Status::NoDevice);
             drop(lease);
         }
         assert!(!written.exists(), "a plugin wrote {path}");
@@ -1016,7 +877,7 @@ mod tests {
 
     #[test]
     fn a_microphone_ended_under_its_lease_is_told_once_closed() {
-        let status = |feed: &MicFeed| feed.status.lock().unwrap().0.clone();
+        let status = |feed: &MicFeed| feed.status().0.clone();
         let told = |end: &dyn Fn(&MicFeed)| {
             CLOSED.store(false, Ordering::SeqCst);
             let feed = Arc::new(MicFeed::default());

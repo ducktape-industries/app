@@ -1,0 +1,697 @@
+//! The call pieces a tree places: each a device or a live track of its own, run by `system`, whose
+//! news comes back here in order and is told to the view at once. Voice of every piece goes through
+//! the app's one voice I/O (`ducktape_av::voice`).
+use futures::channel::{mpsc, oneshot};
+use futures::{FutureExt as _, Stream, StreamExt as _};
+use gpui_kit::{EntityId, Task};
+
+use ducktape_av::choice::Named;
+use ducktape_av::voice::{self, Captured, Played};
+use ducktape_av::{MicFeed, SOUND_FRAME, Status};
+use view_wire::methods::LiveTrack;
+
+use super::super::placed::{Opens, Placed};
+use super::super::*;
+use super::system::{self, VoiceOut};
+use crate::backend::live::media::{
+    AUDIO_GROUP, Ladder, PictureKind, VIDEO_PRIORITY, VOICE_PRIORITY,
+};
+use crate::backend::live::{Data, Mode, Start};
+use crate::runtime::{
+    HostLive, HostPublication, HostSubscription, Subscribed, TrackHeard, wire_line,
+};
+
+pub(super) const VOICE_BITRATE: u32 = 32_000;
+const LESS_PICTURE: &str = "sending less picture";
+const NO_NETWORK: &str = "This window is on no network, so it plays no one.";
+
+/// What a running piece says of itself.
+pub(super) enum News {
+    Track(TrackHeard),
+    /// the track of a shared screen's sound
+    Sound(TrackHeard),
+    Status(Status),
+    Detail(String),
+    /// this build cannot send or play it: why, in a line
+    Unsupported(String),
+    Speaker(voice::Speaker),
+    Speaking(bool),
+}
+
+/// What a running piece tells its news by.
+#[derive(Clone)]
+pub(super) struct Teller {
+    piece: u64,
+    tell: mpsc::UnboundedSender<(u64, News)>,
+}
+
+impl Teller {
+    pub(super) fn say(&self, news: News) {
+        let _ = self.tell.unbounded_send((self.piece, news));
+    }
+
+    pub(super) fn say_ladder(&self, ladder: &Ladder) {
+        self.say(News::Detail(match ladder.lowered() {
+            true => LESS_PICTURE.into(),
+            false => String::new(),
+        }));
+    }
+}
+
+#[derive(Clone, Default, PartialEq)]
+struct Standing {
+    status: Status,
+    track: wire::TrackState,
+    sound: wire::TrackState,
+    detail: String,
+    unsupported: Option<String>,
+    speaker: voice::Speaker,
+    speaking: bool,
+}
+
+impl Standing {
+    fn heard(&mut self, news: News) {
+        match news {
+            News::Track(track) => {
+                match &track {
+                    TrackHeard::Ended { code } => self.status = Status::Gone(code.clone()),
+                    _ if matches!(self.status, Status::Gone(_)) => self.status = Status::Starting,
+                    _ => {}
+                }
+                self.track = track;
+            }
+            News::Sound(sound) => self.sound = sound,
+            News::Status(status) => self.status = status,
+            News::Detail(detail) => self.detail = detail,
+            News::Unsupported(why) => self.unsupported = Some(why),
+            News::Speaker(speaker) => self.speaker = speaker,
+            News::Speaking(speaking) => self.speaking = speaking,
+        }
+    }
+
+    fn adorn(&self, state: &mut wire::MediaState) {
+        state.audio = self.sound.clone();
+        state.track = self.track.clone();
+        if !self.detail.is_empty() {
+            state.detail = self.detail.clone();
+        }
+        if let Some(why) = &self.unsupported {
+            state.status = wire::MediaStatus::Unsupported;
+            state.detail = why.clone();
+        }
+    }
+
+    fn played(&self) -> wire::MediaState {
+        let status = self.status.clone();
+        let device = ducktape_av::State {
+            status,
+            ..Default::default()
+        };
+        let mut state = av::told(&device, ducktape_av::Kind::Camera);
+        self.adorn(&mut state);
+        state.speaker_problem = wire_line(&self.speaker.problem());
+        let sounds = state.status == wire::MediaStatus::Live && self.speaker.status == Status::Live;
+        state.speaking = self.speaking && sounds;
+        state
+    }
+}
+
+/// Ends what it runs when dropped.
+type Running = oneshot::Sender<()>;
+
+#[derive(Default)]
+pub(in crate::render) struct Calls {
+    publishers: HashMap<AuthoredPath, Publisher>,
+    remotes: HashMap<AuthoredPath, Remote>,
+    named: Named,
+    tell: Option<mpsc::UnboundedSender<(u64, News)>>,
+    pieces: u64,
+    _told: Option<Task<()>>,
+}
+
+struct Publisher {
+    piece: u64,
+    track: LiveTrack,
+    entity: EntityId,
+    standing: Standing,
+    voice: Option<Sending>,
+    sound: Option<(LiveTrack, Running)>,
+    _running: Running,
+}
+
+/// A publishing microphone: its hold on the voice I/O, and what its task is asked.
+struct Sending {
+    io: voice::Held,
+    muted: bool,
+    ask: mpsc::UnboundedSender<Mic>,
+}
+
+struct Remote {
+    piece: u64,
+    track: LiveTrack,
+    plays: Plays,
+    standing: Standing,
+    told: Option<wire::MediaState>,
+    on_state: Option<u32>,
+    stopper: Option<rt::task::Stopper>,
+}
+
+impl Drop for Remote {
+    fn drop(&mut self) {
+        if let Some(stopper) = self.stopper.take() {
+            stopper.abort();
+        }
+    }
+}
+
+enum Plays {
+    Video(Entity<ducktape_av::Camera>),
+    Audio(voice::Held),
+    Nothing,
+}
+
+enum Mic {
+    Frame(Box<[f32; SOUND_FRAME]>, f32),
+    Status(Status, String),
+    Muted(bool),
+}
+
+impl Calls {
+    pub(in crate::render) fn retain(&mut self, placed: &Placed) {
+        self.publishers
+            .retain(|path, _| placed.has(path, &Opens::Device));
+        self.remotes
+            .retain(|path, _| placed.has(path, &Opens::Remote));
+        self.forget_the_devices_of_a_call_over();
+    }
+
+    pub(in crate::render) fn release(&mut self) {
+        self.publishers.clear();
+        self.remotes.clear();
+        self.forget_the_devices_of_a_call_over();
+    }
+
+    #[cfg(test)]
+    pub(in crate::render) fn opened(&self) -> usize {
+        self.publishers.len() + self.remotes.len()
+    }
+
+    pub(in crate::render) fn adorn(&self, path: &AuthoredPath, state: &mut wire::MediaState) {
+        if let Some(publisher) = self.publishers.get(path) {
+            publisher.standing.adorn(state);
+        }
+    }
+
+    fn forget_the_devices_of_a_call_over(&mut self) {
+        let speaks = self.publishers.values().any(|held| held.voice.is_some());
+        let hears = (self.remotes.values()).any(|held| matches!(held.plays, Plays::Audio(_)));
+        let call_over = !speaks && !hears;
+        if call_over {
+            self.named = Named::default();
+        }
+    }
+
+    fn unpublish(&mut self, path: &AuthoredPath) {
+        if self.publishers.remove(path).is_some() {
+            self.forget_the_devices_of_a_call_over();
+        }
+    }
+
+    fn teller(&mut self, cx: &mut Context<ViewTree>) -> Teller {
+        self.pieces += 1;
+        let tell = self.tell.get_or_insert_with(|| {
+            let (tell, mut told) = mpsc::unbounded();
+            self._told = Some(cx.spawn(async move |tree, cx| {
+                while let Some((piece, news)) = told.next().await {
+                    let heard = tree.update(cx, |tree, cx| tree.call_told(piece, news, cx));
+                    if heard.is_err() {
+                        break;
+                    }
+                }
+            }));
+            tell
+        });
+        Teller {
+            piece: self.pieces,
+            tell: tell.clone(),
+        }
+    }
+
+    pub(in crate::render) fn camera(
+        &mut self,
+        path: &AuthoredPath,
+        publish: Option<&LiveTrack>,
+        camera: &Entity<ducktape_av::Camera>,
+        live: Option<&HostLive>,
+        kind: PictureKind,
+        cx: &mut Context<ViewTree>,
+    ) {
+        let Some((track, live)) = publish.zip(live) else {
+            return self.unpublish(path);
+        };
+        let entity = camera.entity_id();
+        if self
+            .publishers
+            .get(path)
+            .is_some_and(|held| held.is(track, entity))
+        {
+            return;
+        }
+        self.unpublish(path);
+        let teller = self.teller(cx);
+        let (running, ended) = oneshot::channel();
+        let pictures = system::Pictures {
+            feed: camera.read(cx).feed().clone(),
+            publication: live.publish(track, Mode::Stream, VIDEO_PRIORITY),
+            teller: teller.clone(),
+            kind,
+        };
+        let name = track.name.to_string();
+        system::run("call-camera", &teller, move || pictures.sent(name, ended));
+        let publisher = Publisher::new(teller.piece, track, entity, None, running);
+        self.publishers.insert(path.clone(), publisher);
+    }
+
+    pub(in crate::render) fn sound(
+        &mut self,
+        path: &AuthoredPath,
+        audio: Option<&LiveTrack>,
+        screen: &Entity<ducktape_av::Camera>,
+        live: Option<&HostLive>,
+        cx: &mut Context<ViewTree>,
+    ) {
+        let Some(publisher) = self.publishers.get_mut(path) else {
+            return;
+        };
+        if publisher.sound.as_ref().map(|(track, _)| track) == audio {
+            return;
+        }
+        publisher.sound = None;
+        publisher.standing.sound = Default::default();
+        let piece = publisher.piece;
+        let Some((audio, live)) = audio.zip(live) else {
+            return;
+        };
+        let teller = Teller {
+            piece,
+            ..self.teller(cx)
+        };
+        let (running, ended) = oneshot::channel();
+        let heard = screen.read(cx).feed().sound.hear();
+        let publication = live.publish(audio, Mode::Datagram, VOICE_PRIORITY);
+        let says = teller.clone();
+        system::run("call-sound", &teller, move || {
+            sound_sent(heard, publication, says, ended)
+        });
+        if let Some(publisher) = self.publishers.get_mut(path) {
+            publisher.sound = Some((audio.clone(), running));
+        }
+    }
+
+    pub(in crate::render) fn microphone(
+        &mut self,
+        path: &AuthoredPath,
+        node: &wire::Node,
+        meter: &Entity<ducktape_av::Meter>,
+        live: Option<&HostLive>,
+        cx: &mut Context<ViewTree>,
+    ) {
+        let wire::Node::Microphone {
+            device,
+            output,
+            publish,
+            muted,
+            ..
+        } = node
+        else {
+            unreachable!()
+        };
+        let Some((track, live)) = publish.as_ref().zip(live) else {
+            return self.unpublish(path);
+        };
+        let entity = meter.entity_id();
+        let speaks_here = self
+            .publishers
+            .get_mut(path)
+            .filter(|held| held.voice.is_some());
+        let pick = match speaks_here {
+            Some(held) => {
+                let pick = self.named.moved(device, output);
+                if let (true, Some(voice)) = (held.is(track, entity), &mut held.voice) {
+                    voice.io.pick(pick);
+                    voice.mute(*muted);
+                    return;
+                }
+                pick
+            }
+            None => self.named.opened(device, output),
+        };
+        let io = voice::hold(pick);
+        let teller = self.teller(cx);
+        let (running, ended) = oneshot::channel();
+        let (ask, asked) = mpsc::unbounded();
+        let microphone = Microphone {
+            io: io.clone(),
+            feed: meter.read(cx).feed().clone(),
+            publication: live.publish(track, Mode::Datagram, VOICE_PRIORITY),
+            teller: teller.clone(),
+            muted: *muted,
+            tell: ask.clone(),
+        };
+        system::run("call-microphone", &teller, move || {
+            microphone.sent(asked, ended)
+        });
+        let sending = Sending {
+            io,
+            muted: *muted,
+            ask,
+        };
+        let publisher = Publisher::new(teller.piece, track, entity, Some(sending), running);
+        self.publishers.insert(path.clone(), publisher);
+    }
+}
+
+impl Publisher {
+    fn new(
+        piece: u64,
+        track: &LiveTrack,
+        entity: EntityId,
+        voice: Option<Sending>,
+        running: Running,
+    ) -> Self {
+        Self {
+            piece,
+            track: track.clone(),
+            entity,
+            standing: Standing::default(),
+            voice,
+            sound: None,
+            _running: running,
+        }
+    }
+
+    fn is(&self, track: &LiveTrack, entity: EntityId) -> bool {
+        self.track == *track && self.entity == entity
+    }
+}
+
+impl Sending {
+    fn mute(&mut self, muted: bool) {
+        if self.muted != muted {
+            self.muted = muted;
+            let _ = self.ask.unbounded_send(Mic::Muted(muted));
+        }
+    }
+}
+
+impl ViewTree {
+    pub(in crate::render) fn remote_piece(
+        &mut self,
+        node: &wire::Node,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<ducktape_av::Camera>> {
+        let wire::Node::Remote {
+            track,
+            media,
+            on_state,
+            ..
+        } = node
+        else {
+            unreachable!()
+        };
+        if !self.places(node) {
+            return None;
+        }
+        let path = self.authored_path.clone();
+        let on_a_network = self.live.is_some();
+        let again = self.calls.remotes.get(&path).is_none_or(|held| {
+            let serves = match (&held.plays, media) {
+                (Plays::Video(_), wire::RemoteMedia::Video { .. })
+                | (Plays::Audio(_), wire::RemoteMedia::Audio { .. }) => true,
+                (Plays::Nothing, _) => !on_a_network,
+                _ => false,
+            };
+            held.track != *track || !serves
+        });
+        if again {
+            let remote = self.opened_remote(track, media, cx);
+            self.calls.remotes.insert(path.clone(), remote);
+        }
+        let remote = self.calls.remotes.get_mut(&path).expect("made above");
+        remote.on_state = *on_state;
+        match (&remote.plays, media) {
+            (Plays::Video(camera), wire::RemoteMedia::Video { object_fit }) => {
+                let camera = camera.clone();
+                let fit = pictures::primitive_object_fit(*object_fit);
+                camera.update(cx, |camera, cx| camera.set_fit(fit, cx));
+                Some(camera)
+            }
+            (Plays::Audio(io), wire::RemoteMedia::Audio { output }) => {
+                io.pick(self.calls.named.moved_output(output));
+                None
+            }
+            _ => None,
+        }
+    }
+
+    fn opened_remote(
+        &mut self,
+        track: &LiveTrack,
+        media: &wire::RemoteMedia,
+        cx: &mut Context<Self>,
+    ) -> Remote {
+        let teller = self.calls.teller(cx);
+        let mut remote = Remote {
+            piece: teller.piece,
+            track: track.clone(),
+            plays: Plays::Nothing,
+            standing: Standing::default(),
+            told: None,
+            on_state: None,
+            stopper: None,
+        };
+        teller.say(News::Status(Status::Starting));
+        let Some(live) = &self.live else {
+            teller.say(News::Status(Status::Failed(NO_NETWORK.into())));
+            return remote;
+        };
+        let says = teller.clone();
+        match media {
+            wire::RemoteMedia::Video { object_fit } => {
+                let subscription = live.subscribe(track, Start::Latest);
+                remote.stopper = Some(subscription.stopper());
+                let fit = pictures::primitive_object_fit(*object_fit);
+                let mut feed = None;
+                let camera = cx.new(|cx| {
+                    let (camera, fed) = ducktape_av::Camera::remote(fit, cx);
+                    feed = Some(fed);
+                    camera
+                });
+                let feed = feed.expect("made above");
+                remote.plays = Plays::Video(camera);
+                let name = track.name.to_string();
+                system::run("call-video", &teller, move || {
+                    system::pictures_played(subscription, feed, says, name)
+                });
+            }
+            wire::RemoteMedia::Audio { output } => {
+                let io = voice::hold(self.calls.named.opened_output(output));
+                let heard = teller.clone();
+                let voice = io.voice(move |played| {
+                    heard.say(match played {
+                        Played::Speaking(speaking) => News::Speaking(speaking),
+                        Played::Speaker(speaker) => News::Speaker(speaker),
+                        Played::Undecoded(why) => News::Unsupported(no_voice_played(&why)),
+                    });
+                });
+                remote.plays = Plays::Audio(io);
+                match voice {
+                    Ok(voice) => {
+                        let subscription = live.subscribe(track, Start::Next);
+                        remote.stopper = Some(subscription.stopper());
+                        system::run("call-audio", &teller, move || {
+                            voice_played(subscription, voice, says)
+                        });
+                    }
+                    Err(why) => teller.say(News::Unsupported(no_voice_played(&why))),
+                }
+            }
+        }
+        remote
+    }
+
+    fn call_told(&mut self, piece: u64, news: News, cx: &mut Context<Self>) {
+        let publisher = self
+            .calls
+            .publishers
+            .iter_mut()
+            .find(|(_, held)| held.piece == piece);
+        if let Some((path, publisher)) = publisher {
+            let before = publisher.standing.clone();
+            publisher.standing.heard(news);
+            if publisher.standing == before {
+                return;
+            }
+            if let Some((handler, mut state)) = self.media.last_told(path) {
+                publisher.standing.adorn(&mut state);
+                cx.emit(wire::Event::Media { handler, state });
+            }
+            return;
+        }
+        let mut remotes = self.calls.remotes.values_mut();
+        let Some(remote) = remotes.find(|held| held.piece == piece) else {
+            return;
+        };
+        remote.standing.heard(news);
+        let state = remote.standing.played();
+        if remote.told.as_ref() == Some(&state) {
+            return;
+        }
+        remote.told = Some(state.clone());
+        if let Some(handler) = remote.on_state {
+            cx.emit(wire::Event::Media { handler, state });
+        }
+    }
+}
+
+fn no_voice_played(why: &str) -> String {
+    format!("no voice played: {why}")
+}
+
+/// What woke a task that publishes.
+pub(super) enum Woke<T> {
+    /// The node said something of the track.
+    Heard(TrackHeard),
+    Asked(T),
+    /// The piece let the publication go, or what it sends ended.
+    Ended,
+}
+
+pub(super) async fn woke<T>(
+    ended: &mut oneshot::Receiver<()>,
+    publication: &mut HostPublication,
+    asked: &mut (impl Stream<Item = T> + Unpin),
+) -> Woke<T> {
+    let heard = publication.next_heard().fuse();
+    let mut asked = asked.next().fuse();
+    futures::pin_mut!(heard);
+    futures::select_biased! {
+        _ = &mut *ended => Woke::Ended,
+        heard = heard => heard.map_or(Woke::Ended, Woke::Heard),
+        asked = asked => asked.map_or(Woke::Ended, Woke::Asked),
+    }
+}
+
+fn voice_out(publication: &HostPublication, teller: &Teller, sends: &str) -> Option<VoiceOut> {
+    VoiceOut::new(publication.objects(), teller, sends)
+        .map_err(|why| teller.say(News::Unsupported(format!("no {sends} sent: {why}"))))
+        .ok()
+}
+
+struct Microphone {
+    io: voice::Held,
+    feed: std::sync::Arc<MicFeed>,
+    publication: HostPublication,
+    teller: Teller,
+    muted: bool,
+    tell: mpsc::UnboundedSender<Mic>,
+}
+
+impl Microphone {
+    fn captures(&self) -> voice::Capture {
+        let tell = self.tell.clone();
+        self.io.capture(move |heard| {
+            let _ = tell.unbounded_send(match heard {
+                Captured::Frame(frame, level) => Mic::Frame(Box::new(*frame), level),
+                Captured::Status(status, name) => Mic::Status(status, name),
+            });
+        })
+    }
+
+    async fn sent(
+        mut self,
+        mut asked: mpsc::UnboundedReceiver<Mic>,
+        mut ended: oneshot::Receiver<()>,
+    ) {
+        let mut out = voice_out(&self.publication, &self.teller, "voice");
+        let mut capture = (!self.muted).then(|| self.captures());
+        let mut up = false;
+        loop {
+            match woke(&mut ended, &mut self.publication, &mut asked).await {
+                Woke::Ended => break,
+                Woke::Heard(heard) => {
+                    up = matches!(heard, TrackHeard::Up { .. });
+                    self.teller.say(News::Track(heard));
+                }
+                Woke::Asked(Mic::Muted(true)) => {
+                    capture = None;
+                    self.feed.set_level(0.);
+                }
+                Woke::Asked(Mic::Muted(false)) => {
+                    capture.get_or_insert_with(|| self.captures());
+                }
+                Woke::Asked(_) if capture.is_none() => {}
+                Woke::Asked(Mic::Status(status, name)) => self.feed.set_status(status, name),
+                Woke::Asked(Mic::Frame(frame, level)) => {
+                    self.feed.set_level(level);
+                    if let (true, Some(out)) = (up, &mut out) {
+                        out.send(&frame);
+                    }
+                }
+            }
+        }
+    }
+}
+
+async fn sound_sent(
+    mut heard: mpsc::Receiver<Vec<f32>>,
+    mut publication: HostPublication,
+    teller: Teller,
+    mut ended: oneshot::Receiver<()>,
+) {
+    let mut out = voice_out(&publication, &teller, "sound");
+    let mut up = false;
+    loop {
+        match woke(&mut ended, &mut publication, &mut heard).await {
+            Woke::Ended => break,
+            Woke::Heard(heard) => {
+                up = matches!(heard, TrackHeard::Up { .. });
+                teller.say(News::Sound(heard));
+            }
+            Woke::Asked(frame) => {
+                let whole = <&[f32; SOUND_FRAME]>::try_from(frame.as_slice());
+                if let (true, Some(out), Ok(frame)) = (up, &mut out, whole) {
+                    out.send(frame);
+                }
+            }
+        }
+    }
+}
+
+async fn voice_played(mut subscription: HostSubscription, voice: voice::Voice, teller: Teller) {
+    let mut live = false;
+    while let Some(item) = subscription.recv().await {
+        match item {
+            Subscribed::Heard(heard) => {
+                live &= !matches!(heard, TrackHeard::Ended { .. });
+                teller.say(News::Track(heard));
+            }
+            Subscribed::Data(Data::Object {
+                group,
+                object,
+                body,
+            }) => {
+                voice.push(group * u64::from(AUDIO_GROUP) + u64::from(object), body);
+                if !live {
+                    live = true;
+                    teller.say(News::Status(Status::Live));
+                }
+            }
+            Subscribed::Data(Data::GroupEnd { .. }) => {}
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "tests.rs"]
+mod tests;

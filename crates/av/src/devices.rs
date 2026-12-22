@@ -5,7 +5,7 @@
 //! instead (`ios`).
 use cpal::traits::{DeviceTrait as _, HostTrait as _};
 
-use crate::backend::{AudioDevice, Device, MicFeed, Status, nameable};
+use crate::backend::{AudioDevice, Device, Holds, Status, nameable};
 
 pub(crate) const ROUTED_IN_PLACE: bool = false;
 
@@ -71,7 +71,10 @@ pub(crate) fn prepare(device: Option<&str>) -> Result<Prepared, Status> {
     if let Some(id) = device.filter(|id| id.starts_with(crate::pulse::CARD)) {
         let switched = crate::pulse::Pulse::connect()
             .and_then(|mut pulse| crate::pulse::switch(&mut pulse, id))
-            .map_err(Status::Failed)?;
+            .map_err(|error| match error == crate::pulse::HEADSET_GONE {
+                true => Status::NoDevice,
+                false => Status::Failed(error),
+            })?;
         return Ok(Prepared {
             device: Some(format!("pulseaudio:{}", switched.source)),
             back: switched.back,
@@ -207,9 +210,7 @@ pub(crate) struct Active;
 #[cfg(feature = "call")]
 pub(crate) fn call(_on: bool) {}
 
-pub(crate) fn activate(
-    _microphone: Option<(&std::sync::Arc<MicFeed>, Option<&str>)>,
-) -> Result<Active, Status> {
+pub(crate) fn activate(_: Holds) -> Result<Active, Status> {
     Ok(Active)
 }
 

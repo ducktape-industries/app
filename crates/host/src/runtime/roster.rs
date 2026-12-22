@@ -105,6 +105,14 @@ pub struct OtherChain {
     pub reached: String,
 }
 
+/// What a network last reached: its connection, by number, and the newest block that one told. A
+/// refusal the chain or a dead path gave can read otherwise only once one of the two moves.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(super) struct Reached {
+    pub(super) rev: u64,
+    pub(super) head: u64,
+}
+
 /// One network the app holds: bound to its chain at its first connect and
 /// to no other after, with its node connection, roster, seats, the session
 /// its views get, the notifiers running on it, and the writes it holds until
@@ -121,6 +129,7 @@ pub struct Network {
     opened: Mutex<std::collections::BTreeSet<String>>,
     pub(super) props: tokio::sync::watch::Sender<Option<Vec<u8>>>,
     pub(super) key: tokio::sync::watch::Sender<Option<Vec<u8>>>,
+    pub(super) reached: tokio::sync::watch::Sender<Reached>,
     pub(super) said: Mutex<Option<super::notifier::Said>>,
     pub(super) notifiers: super::notifier::Notifiers,
     pub(super) carried: Mutex<Vec<Arc<super::notifier::Notifiers>>>,
@@ -157,6 +166,7 @@ impl Network {
             opened: Mutex::default(),
             props: tokio::sync::watch::channel(None).0,
             key: tokio::sync::watch::channel(None).0,
+            reached: Default::default(),
             said: Mutex::new(None),
             notifiers: Default::default(),
             carried: Mutex::default(),
@@ -192,6 +202,8 @@ impl Network {
             chain,
             crate::backend::load_verification(chain, client.endpoint()),
         )));
+        self.reached
+            .send_modify(|reached| reached.rev = connection.rev);
         connection.clone()
     }
 
@@ -259,6 +271,8 @@ impl Network {
         let mut connection = lock(&self.connection);
         if connection.client.is_some() {
             *connection = Connection::none(connection.rev + 1, connection.on.clone());
+            self.reached
+                .send_modify(|reached| reached.rev = connection.rev);
             drop(connection);
             self.stop_notifiers();
         }
@@ -316,6 +330,7 @@ impl Network {
     }
 
     pub fn head_reached(self: &Arc<Self>, height: u64) {
+        self.reached.send_modify(|reached| reached.head = height);
         if self.roster.due(height) {
             self.deployments_checked();
         }

@@ -46,6 +46,15 @@ object Native {
     /** The OS asked the app to give memory back (`onTrimMemory`). */
     @JvmStatic external fun memoryWarning()
 
+    /** A microphone or a speaker came or went ([Devices]). */
+    @JvmStatic external fun devicesChanged()
+
+    /** One of the app's recordings began, ended or was silenced ([Devices]). */
+    @JvmStatic external fun recordingsChanged()
+
+    /** The display changed, its rotation included ([Devices]). */
+    @JvmStatic external fun displayTurned()
+
     /** The person or the system ended a huddle's screen share ([Screen]). */
     @JvmStatic external fun screenStopped()
 

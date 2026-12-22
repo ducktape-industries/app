@@ -8,6 +8,7 @@ use std::io::BufReader;
 use std::os::unix::net::UnixStream;
 
 pub(crate) const CARD: &str = "pulseaudio-card:";
+pub(crate) const HEADSET_GONE: &str = "the headset went away";
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Card {
@@ -76,7 +77,7 @@ pub(crate) fn switch(server: &mut impl Server, id: &str) -> Result<Switched, Str
         .cards()?
         .into_iter()
         .find(|card| card.bluetooth && card.name == name)
-        .ok_or("the headset is gone")?;
+        .ok_or(HEADSET_GONE)?;
     if let Some(source) = source_of(&card, &server.sources()?) {
         return Ok(Switched { source, back: None });
     }
@@ -91,7 +92,7 @@ pub(crate) fn switch(server: &mut impl Server, id: &str) -> Result<Switched, Str
     let found = loop {
         match server.cards() {
             Ok(cards) if !cards.iter().any(|listed| listed.index == card.index) => {
-                break Err("the headset went away".to_owned());
+                break Err(HEADSET_GONE.to_owned());
             }
             Ok(_) => {}
             Err(error) => break Err(error),
@@ -118,7 +119,7 @@ pub(crate) fn switch(server: &mut impl Server, id: &str) -> Result<Switched, Str
 
 pub(crate) struct Pulse {
     commands: BufReader<UnixStream>,
-    events: Option<BufReader<UnixStream>>,
+    events: Option<Events>,
     version: u16,
     seq: u32,
 }
@@ -228,14 +229,7 @@ impl Server for Pulse {
 
     fn set_profile(&mut self, card: &str, profile: &str) -> Result<(), String> {
         if self.events.is_none() {
-            let (mut events, version) = connected()?;
-            let subscribe = protocol::Command::Subscribe(
-                protocol::SubscriptionMask::SOURCE | protocol::SubscriptionMask::CARD,
-            );
-            protocol::write_command_message(events.get_mut(), 2, &subscribe, version)
-                .map_err(|error| error.to_string())?;
-            protocol::read_ack_message(&mut events).map_err(|error| error.to_string())?;
-            self.events = Some(events);
+            self.events = Some(Events::subscribed()?);
         }
         let named = |text: &str| CString::new(text).map_err(|error| error.to_string());
         let set = protocol::Command::SetCardProfile(protocol::SetCardProfileParams {
@@ -256,18 +250,73 @@ impl Server for Pulse {
         use protocol::SubscriptionEventType as Type;
         let events = self.events.as_mut().ok_or("not listening")?;
         loop {
-            let (_, event) = protocol::read_command_message(events, self.version)
-                .map_err(|error| error.to_string())?;
-            if let protocol::Command::SubscribeEvent(event) = event
-                && matches!(
-                    (event.event_facility, event.event_type),
+            let moves = matches!(
+                events.next()?,
+                Some(
                     (Facility::Source, Type::New | Type::Removed) | (Facility::Card, Type::Removed)
                 )
-            {
+            );
+            if moves {
                 return Ok(());
             }
         }
     }
+}
+
+/// A connection told of the server's cards, speakers and microphones.
+pub(crate) struct Events {
+    socket: BufReader<UnixStream>,
+    version: u16,
+}
+
+type Event = (
+    protocol::SubscriptionEventFacility,
+    protocol::SubscriptionEventType,
+);
+
+impl Events {
+    pub(crate) fn subscribed() -> Result<Self, String> {
+        let (mut socket, version) = connected()?;
+        let every = protocol::SubscriptionMask::SINK
+            | protocol::SubscriptionMask::SOURCE
+            | protocol::SubscriptionMask::CARD;
+        let subscribe = protocol::Command::Subscribe(every);
+        protocol::write_command_message(socket.get_mut(), 2, &subscribe, version)
+            .map_err(|error| error.to_string())?;
+        protocol::read_ack_message(&mut socket).map_err(|error| error.to_string())?;
+        Ok(Self { socket, version })
+    }
+
+    pub(crate) fn has_more(&self) -> bool {
+        !self.socket.buffer().is_empty()
+    }
+
+    fn next(&mut self) -> Result<Option<Event>, String> {
+        let (_, event) = protocol::read_command_message(&mut self.socket, self.version)
+            .map_err(|error| error.to_string())?;
+        Ok(match event {
+            protocol::Command::SubscribeEvent(event) => {
+                Some((event.event_facility, event.event_type))
+            }
+            _ => None,
+        })
+    }
+
+    pub(crate) fn came_or_went(&mut self) -> Result<bool, String> {
+        use protocol::SubscriptionEventType as Type;
+        let event = self.next()?;
+        Ok(matches!(event, Some((_, Type::New | Type::Removed))))
+    }
+}
+
+impl std::os::fd::AsRawFd for Events {
+    fn as_raw_fd(&self) -> std::os::fd::RawFd {
+        self.socket.get_ref().as_raw_fd()
+    }
+}
+
+pub(crate) fn socket_directory() -> Option<std::path::PathBuf> {
+    Some(pulseaudio::socket_path_from_env()?.parent()?.to_owned())
 }
 
 #[cfg(test)]

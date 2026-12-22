@@ -2,7 +2,7 @@
 //! whole screen in its own process and sends its pictures as BGRA rows to a loopback port this side listens on only
 //! while a share waits, after the share's token; [`Broadcaster`] hands both to it and shows the system's picker.
 #![cfg_attr(not(target_os = "ios"), allow(dead_code))]
-use std::io::{ErrorKind, Read};
+use std::io::Read;
 use std::net::{Shutdown, TcpListener, TcpStream};
 use std::sync::atomic::Ordering;
 use std::sync::{Arc, OnceLock, mpsc};
@@ -39,25 +39,12 @@ pub(crate) fn open(feed: &Arc<CameraFeed>) -> Result<Screen, Status> {
     let broadcaster = BROADCASTER.get().ok_or(Status::NoDevice)?;
     let listener = TcpListener::bind(("127.0.0.1", 0)).map_err(failed)?;
     let port = listener.local_addr().map_err(failed)?.port();
-    listener.set_nonblocking(true).map_err(failed)?;
+    feed.once_stopped(move || {
+        let _ = TcpStream::connect(("127.0.0.1", port));
+    });
     let token = (broadcaster.pick)(port)
         .ok_or_else(|| Status::Failed("the screen share could not be offered".into()))?;
-    let stream = loop {
-        if feed.stop.load(Ordering::Relaxed) {
-            return Err(Status::Gone(String::new()));
-        }
-        match listener.accept() {
-            Ok((stream, _)) => {
-                if let Some(stream) = admitted(stream, &token) {
-                    break stream;
-                }
-            }
-            Err(error) if error.kind() == ErrorKind::WouldBlock => {
-                std::thread::sleep(CAMERA_STOP_POLL_INTERVAL);
-            }
-            Err(error) => return Err(failed(error)),
-        }
-    };
+    let stream = first_admitted(&listener, &token, feed)?;
     drop(listener);
     let reader = stream.try_clone().map_err(failed)?;
     let (tell, pictures) = mpsc::channel();
@@ -72,8 +59,23 @@ pub(crate) fn open(feed: &Arc<CameraFeed>) -> Result<Screen, Status> {
     })
 }
 
+fn first_admitted(
+    listener: &TcpListener,
+    token: &[u8; TOKEN],
+    feed: &CameraFeed,
+) -> Result<TcpStream, Status> {
+    loop {
+        let (stream, _) = listener.accept().map_err(failed)?;
+        if feed.stop.load(Ordering::Relaxed) {
+            return Err(Status::Gone(String::new()));
+        }
+        if let Some(stream) = admitted(stream, token) {
+            return Ok(stream);
+        }
+    }
+}
+
 fn admitted(mut stream: TcpStream, token: &[u8; TOKEN]) -> Option<TcpStream> {
-    stream.set_nonblocking(false).ok()?;
     stream
         .set_read_timeout(Some(CAMERA_STOP_POLL_INTERVAL))
         .ok()?;
@@ -145,8 +147,9 @@ mod tests {
     use std::io::Write as _;
     use std::net::{TcpListener, TcpStream};
 
-    use super::{TOKEN, admitted, next_picture};
-    use crate::feed::Status;
+    use super::{TOKEN, admitted, first_admitted, next_picture};
+    use crate::feed::{CameraFeed, Status};
+    use std::sync::Arc;
 
     #[test]
     fn a_picture_reads_as_its_header_says() {
@@ -187,6 +190,20 @@ mod tests {
             next_picture(&mut empty.as_slice()),
             Err(Status::Failed(_))
         ));
+    }
+
+    #[test]
+    fn a_share_let_go_ends_its_wait_for_the_broadcast() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let at = listener.local_addr().unwrap();
+        let feed = Arc::new(CameraFeed::default());
+        feed.once_stopped(move || _ = TcpStream::connect(at));
+        let lease = feed.stopping();
+        let waits = feed.clone();
+        let waiting =
+            std::thread::spawn(move || first_admitted(&listener, &[7; TOKEN], &waits).map(|_| ()));
+        lease.end();
+        assert_eq!(waiting.join().unwrap(), Err(Status::Gone(String::new())));
     }
 
     #[test]

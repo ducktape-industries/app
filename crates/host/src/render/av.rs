@@ -6,7 +6,7 @@
 //! per node, kept by the node's authored path from the frame that first
 //! has it to the frame that no longer does (its device released then, at
 //! once), and made again when its kind or device changes; a view opens a
-//! device once, and at most `MAX_PIECES` of a kind. Without it each
+//! device once, where it places the piece (`placed.rs`). Without it each
 //! piece says the build has none, and the methods are unknown requests
 //! (the kernel has no arm for them).
 //! - the tree: [`ViewTree::camera`] and [`ViewTree::microphone`] draw a
@@ -167,8 +167,7 @@ pub async fn sound(
     name: String,
     chunks: futures::channel::mpsc::Receiver<Vec<u8>>,
 ) -> Result<Vec<u8>, wire::Error> {
-    let stopped = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let _stops_the_sound_when_dropped = StopsWhenDropped(stopped.clone());
+    let (_stops_the_sound_when_dropped, stopping) = ducktape_av::stopping();
     blocking(move || {
         let fault = |error| wire::Error::new(refusal::HOST_FAULT, error);
         let read = ChunksRead {
@@ -176,7 +175,7 @@ pub async fn sound(
             held: std::io::Cursor::new(Vec::new()),
         };
         let sound = ducktape_av::Sound::open(&name, read).map_err(fault)?;
-        ducktape_av::play_sound_file(None, sound, &stopped)
+        ducktape_av::play_sound_file(None, sound, stopping)
             .map(|()| Vec::new())
             .map_err(fault)
     })
@@ -212,16 +211,6 @@ impl std::io::Read for ChunksRead {
 }
 
 #[cfg(all(feature = "av", not(feature = "browser")))]
-struct StopsWhenDropped(std::sync::Arc<std::sync::atomic::AtomicBool>);
-
-#[cfg(all(feature = "av", not(feature = "browser")))]
-impl Drop for StopsWhenDropped {
-    fn drop(&mut self) {
-        self.0.store(true, std::sync::atomic::Ordering::Relaxed);
-    }
-}
-
-#[cfg(all(feature = "av", not(feature = "browser")))]
 async fn blocking(
     answer: impl FnOnce() -> Result<Vec<u8>, wire::Error> + Send + 'static,
 ) -> Result<Vec<u8>, wire::Error> {
@@ -246,9 +235,6 @@ pub(super) struct Media {
     #[cfg(feature = "av")]
     pressed: bool,
 }
-
-#[cfg(feature = "av")]
-const MAX_PIECES: usize = 4;
 
 #[cfg(feature = "av")]
 struct Piece {
@@ -285,23 +271,11 @@ impl Opened {
 }
 
 impl Media {
-    pub(super) fn retain(&mut self, root: &wire::Node) {
+    pub(super) fn retain(&mut self, placed: &placed::Placed) {
         #[cfg(feature = "av")]
-        if !self.pieces.is_empty() {
-            let mut kept = std::collections::HashSet::new();
-            commands::walk_authored_paths(root, None, &mut Vec::new(), &mut |node, path| {
-                if matches!(
-                    node,
-                    wire::Node::Camera { .. }
-                        | wire::Node::Microphone { .. }
-                        | wire::Node::Screen { .. }
-                ) {
-                    kept.insert(path.clone());
-                }
-            });
-            self.pieces.retain(|path, _| kept.contains(path));
-        }
-        let _ = root;
+        self.pieces
+            .retain(|path, _| placed.has(path, &placed::Opens::Device));
+        let _ = placed;
     }
 
     pub(super) fn release(&mut self) {
@@ -322,16 +296,12 @@ impl Media {
         kind: ducktape_av::Kind,
         device: &Option<String>,
     ) -> Option<&'static str> {
-        let open: Vec<&Piece> = self
-            .pieces
-            .iter()
-            .filter(|(at, piece)| {
-                *at != path
-                    && piece.opened.kind() == kind
-                    && !matches!(piece.opened, Opened::Refused(_))
-            })
-            .map(|(_, piece)| piece)
-            .collect();
+        let open_elsewhere = self.pieces.iter().any(|(at, piece)| {
+            at != path
+                && piece.opened.kind() == kind
+                && piece.device == *device
+                && !matches!(piece.opened, Opened::Refused(_))
+        });
         let open_here = self
             .pieces
             .get(path)
@@ -339,10 +309,8 @@ impl Media {
         let screen_not_asked_for = kind == ducktape_av::Kind::Screen && !self.pressed && !open_here;
         if screen_not_asked_for {
             Some("A screen is shared only when you press to share it.")
-        } else if open.iter().any(|piece| piece.device == *device) {
+        } else if open_elsewhere {
             Some("This view has this device open in another piece.")
-        } else if open.len() >= MAX_PIECES {
-            Some("This view has as many of these open as it may.")
         } else {
             None
         }
@@ -376,6 +344,9 @@ impl ViewTree {
             .refine_style(&self.style(*style))
             .id(native_id(id))
             .overflow_hidden();
+        if !self.places(node) {
+            return element.into_any_element();
+        }
         #[cfg(feature = "av")]
         let element = element.children(self.camera_piece(node, cx));
         #[cfg(not(feature = "av"))]
@@ -394,6 +365,9 @@ impl ViewTree {
             .refine_style(&self.style(*style))
             .id(native_id(id))
             .overflow_hidden();
+        if !self.places(node) {
+            return element.into_any_element();
+        }
         #[cfg(feature = "av")]
         let element = element.children(self.screen_piece(node, cx));
         #[cfg(not(feature = "av"))]
@@ -418,6 +392,9 @@ impl ViewTree {
             .refine_style(&style)
             .id(native_id(id))
             .overflow_hidden();
+        if !self.places(node) {
+            return element.into_any_element();
+        }
         #[cfg(feature = "av")]
         let element = {
             let color = style.text.color.unwrap_or(window.text_style().color);
@@ -697,6 +674,7 @@ impl ViewTree {
 
 #[cfg(feature = "av")]
 pub(super) fn told(state: &ducktape_av::State, kind: ducktape_av::Kind) -> wire::MediaState {
+    use crate::runtime::wire_line;
     use ducktape_av::{Playback, Status};
     let mut opens_settings = false;
     let (status, detail) = match &state.status {
@@ -717,16 +695,16 @@ pub(super) fn told(state: &ducktape_av::State, kind: ducktape_av::Kind) -> wire:
         },
         Status::Failed(why) => (wire::MediaStatus::Failed, why.clone()),
     };
-    let mut detail: String = detail.chars().filter(crate::runtime::plain).collect();
-    while detail.len() > 200 {
-        detail.pop();
-    }
-    let detail = detail.trim().to_owned();
+    let detail = wire_line(&detail);
+    let speaker_problem = match &state.playback {
+        Playback::Failed(why) => wire_line(why),
+        Playback::Idle | Playback::Recording | Playback::Playing => String::new(),
+    };
     wire::MediaState {
         status,
         device: crate::runtime::shown_title(&state.device),
-        playback: match state.playback {
-            Playback::Idle => wire::Playback::Idle,
+        playback: match &state.playback {
+            Playback::Idle | Playback::Failed(_) => wire::Playback::Idle,
             Playback::Recording => wire::Playback::Recording,
             Playback::Playing => wire::Playback::Playing,
         },
@@ -736,6 +714,7 @@ pub(super) fn told(state: &ducktape_av::State, kind: ducktape_av::Kind) -> wire:
         monitor_stopped: state.monitor_stopped,
         track: Default::default(),
         audio: Default::default(),
+        speaker_problem,
     }
 }
 
@@ -936,7 +915,7 @@ mod tests {
 
     #[cfg(feature = "av")]
     #[gpui_kit::test]
-    fn a_view_opens_a_device_once_and_a_few_of_a_kind(cx: &mut gpui_kit::TestAppContext) {
+    fn a_view_opens_a_device_once_and_every_device_it_places(cx: &mut gpui_kit::TestAppContext) {
         let twice = vec![
             camera_on("one", Some("no-such"), Some(1)),
             camera_on("two", Some("no-such"), Some(2)),
@@ -964,7 +943,7 @@ mod tests {
             .map(|nth| camera_on(&format!("c{nth}"), Some(&format!("no-such-{nth}")), None))
             .collect();
         next(&tree, five, false, &mut native);
-        assert_eq!(media(&tree, &native).0.len(), MAX_PIECES);
+        assert_eq!(media(&tree, &native).0.len(), 5);
     }
 
     #[cfg(feature = "av")]
@@ -1051,5 +1030,14 @@ mod tests {
         );
         assert_eq!(gone.status, wire::MediaStatus::Gone);
         assert_eq!(gone.detail, "A call took the microphone.");
+        let unheard = told(
+            &ducktape_av::State {
+                playback: ducktape_av::Playback::Failed("The speaker went away.".into()),
+                ..Default::default()
+            },
+            ducktape_av::Kind::Microphone,
+        );
+        assert_eq!(unheard.playback, wire::Playback::Idle);
+        assert_eq!(unheard.speaker_problem, "The speaker went away.");
     }
 }

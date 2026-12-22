@@ -1,160 +1,143 @@
-//! Shared call voice I/O: selected devices, echo cancellation and mixed playback.
-//! The microphone is leased from its owner while any capture lives, the speaker opens while any
-//! voice lives; a changed selection closes the old one.
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
+//! The app's one voice I/O, which every call shares: the microphone, echo-cancelled, to every
+//! capture, and every remote voice mixed on one speaker. One thread owns its two devices, their
+//! choice and its life, and moves only by what it is told.
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak, mpsc};
-use std::time::{Duration, Instant};
-
-use cpal::traits::{DeviceTrait as _, StreamTrait as _};
 
 use crate::backend::{self, Hears, MicFeed, Status};
+use crate::changes;
+use crate::choice::Pick;
 use crate::codec::{FRAME, SAMPLE_RATE};
 use crate::feed::Lease;
+use crate::meter::{Moment, Speaking};
 use crate::mixer::{self, Mixer, Source};
 use crate::owner::Sink;
 use crate::platform;
+pub use crate::route::{Captured, Played, Speaker};
+use crate::route::{Choice, Devices, Happened, Opening, Route};
+use crate::speaker::{self, Plays, Resample};
 
 const BLOCK: usize = 480;
-const CAPTURE_BACKLOG: usize = 8;
-const TICK: Duration = Duration::from_millis(10);
 const DELAY_MS: i32 = 60;
-const RETRY: Duration = Duration::from_secs(2);
 
-#[derive(Default)]
-struct Retry {
-    until: Option<Instant>,
-    denied: bool,
+type HearsCapture = Arc<dyn Fn(Captured<'_>) + Send + Sync>;
+type HearsVoice = Arc<dyn Fn(Played) + Send + Sync>;
+
+/// A hold on the app's voice I/O.
+pub type Held = Arc<Io>;
+
+struct Microphone {
+    status: (Status, String),
+    captures: Vec<(u64, HearsCapture)>,
 }
 
-impl Retry {
-    fn may(&self, now: Instant) -> bool {
-        !self.denied && self.until.is_none_or(|until| now >= until)
-    }
-
-    fn failed(&mut self, now: Instant, status: &Status) {
-        match status {
-            Status::Denied => self.denied = true,
-            _ => self.until = Some(now + RETRY),
-        }
-    }
-
-    fn reset(&mut self) {
-        *self = Self::default();
-    }
+struct Output {
+    speaker: Speaker,
+    voices: Vec<(u64, HearsVoice)>,
 }
 
 /// The app's voice I/O while anything holds it.
 pub struct Io {
-    status: Mutex<(Status, String)>,
-    speaker: Mutex<Status>,
-    feed: Arc<MicFeed>,
+    microphone: Mutex<Microphone>,
+    output: Mutex<Output>,
+    choice: Mutex<Choice>,
     apm: Mutex<sonora::AudioProcessing>,
     mixer: Mixer,
-    captures: Mutex<Vec<mpsc::SyncSender<[f32; FRAME]>>>,
-    capturing: AtomicUsize,
-    level: AtomicU32,
-    delay_ms: i32,
-    stop: AtomicBool,
+    next: AtomicU64,
+    tell: mpsc::Sender<Happened>,
 }
 
-#[derive(Clone)]
-struct Devices {
-    input: Option<String>,
-    output: Option<String>,
-    output_asked: u64,
+struct Life {
+    io: Weak<Io>,
+    running: bool,
+    next: Option<mpsc::Receiver<Happened>>,
+    told: Option<fn(bool)>,
 }
 
-static IO: Mutex<Weak<Io>> = Mutex::new(Weak::new());
-
-static DEVICES: Mutex<Devices> = Mutex::new(Devices {
-    input: None,
-    output: None,
-    output_asked: 0,
+static LIFE: Mutex<Life> = Mutex::new(Life {
+    io: Weak::new(),
+    running: false,
+    next: None,
+    told: None,
 });
 
-type Routed = Box<dyn FnOnce(Result<(), Status>) + Send>;
-
-static ROUTED: Mutex<Vec<(u64, Routed)>> = Mutex::new(Vec::new());
-
-static LIFE: std::sync::OnceLock<fn(bool)> = std::sync::OnceLock::new();
-
-/// Sets what is told the voice I/O's life ([`LIFE`]); the first set stands.
+/// Sets what is told the voice I/O began and ended; the first set stands.
 pub fn on_life(told: fn(bool)) {
-    if LIFE.set(told).is_err() {
-        tracing::warn!(target: "ducktape::av", "the voice I/O's life is already followed");
+    lock(&LIFE).told.get_or_insert(told);
+}
+
+/// The app's voice I/O, begun with the system's own devices where nothing holds it, and `pick`
+/// chosen on it.
+pub fn hold(pick: Pick) -> Arc<Io> {
+    let mut life = lock(&LIFE);
+    if let Some(io) = life.io.upgrade() {
+        io.pick(pick);
+        return io;
     }
+    let (tell, happened) = mpsc::channel();
+    let io = Io::new(tell);
+    lock(&io.choice).take(pick);
+    life.io = Arc::downgrade(&io);
+    if life.running {
+        life.next = Some(happened);
+        return io;
+    }
+    let held = life.io.clone();
+    let spawned = std::thread::Builder::new()
+        .name("av-voice".into())
+        .spawn(move || run(held, happened));
+    match spawned {
+        Ok(_) => {
+            life.running = true;
+            if let Some(told) = life.told {
+                told(true);
+            }
+        }
+        Err(error) => {
+            let failed = Status::Failed(error.to_string());
+            io.set_microphone(failed.clone(), String::new());
+            io.set_speaker(Speaker {
+                status: failed,
+                instead: false,
+            });
+        }
+    }
+    io
 }
 
-pub fn select_devices(input: Option<String>, output: Option<String>) {
-    let mut devices = lock(&DEVICES);
-    devices.input = input;
-    devices.output = output;
-}
-
-pub fn select_output(output: Option<String>) {
-    lock(&DEVICES).output = output;
-}
-
+/// Moves every voice to `output`, told once it plays there or why it does not.
 pub fn route_output(
     output: Option<String>,
     told: impl FnOnce(Result<(), Status>) + Send + 'static,
 ) {
-    if crate::fake::on() {
+    let io = lock(&LIFE).io.upgrade();
+    let Some(io) = io else {
         return told(Ok(()));
-    }
-    let mut devices = lock(&DEVICES);
-    devices.output = output;
-    devices.output_asked += 1;
-    lock(&ROUTED).push((devices.output_asked, Box::new(told)));
+    };
+    lock(&io.choice).output = output;
+    let _ = io.tell.send(Happened::Routed(Box::new(told)));
 }
 
-fn tell_routed(applied: u64, routed: &Result<(), Status>) {
-    let waiting = std::mem::take(&mut *lock(&ROUTED));
-    let (due, later): (Vec<_>, Vec<_>) = waiting
-        .into_iter()
-        .partition(|(asked, _)| *asked <= applied);
-    lock(&ROUTED).extend(later);
-    for (_, told) in due {
-        told(routed.clone());
+fn run(mut io: Weak<Io>, mut happened: mpsc::Receiver<Happened>) {
+    loop {
+        platform::call(true);
+        serve(SYSTEM, &io, &happened);
+        let mut life = lock(&LIFE);
+        match life.next.take() {
+            Some(next) => {
+                io = life.io.clone();
+                happened = next;
+            }
+            None => {
+                platform::call(false);
+                life.running = false;
+                if let Some(told) = life.told {
+                    told(false);
+                }
+                return;
+            }
+        }
     }
-}
-
-pub fn hold() -> Arc<Io> {
-    let mut held = lock(&IO);
-    if let Some(io) = held.upgrade() {
-        return io;
-    }
-    let delay_ms = std::env::var("DUCKTAPE_AEC_DELAY_MS")
-        .ok()
-        .and_then(|ms| ms.parse().ok())
-        .unwrap_or(DELAY_MS);
-    let io = Arc::new(Io {
-        status: Mutex::new((Status::Starting, String::new())),
-        speaker: Mutex::new(Status::Starting),
-        feed: Arc::new(MicFeed::default()),
-        apm: Mutex::new(apm()),
-        mixer: Mixer::default(),
-        captures: Mutex::new(Vec::new()),
-        capturing: AtomicUsize::new(0),
-        level: AtomicU32::new(0),
-        delay_ms,
-        stop: AtomicBool::new(false),
-    });
-    *held = Arc::downgrade(&io);
-    let weak = held.clone();
-    let spawned = std::thread::Builder::new()
-        .name("av-voice".into())
-        .spawn(move || match crate::fake::on() {
-            true => crate::fake::run_voice(weak),
-            false => run(weak),
-        });
-    if let Err(error) = spawned {
-        tracing::error!(target: "ducktape::av", %error, "voice thread did not start");
-    }
-    if let Some(told) = LIFE.get() {
-        told(true);
-    }
-    io
 }
 
 fn apm() -> sonora::AudioProcessing {
@@ -172,20 +155,234 @@ fn apm() -> sonora::AudioProcessing {
         .build()
 }
 
+impl Io {
+    fn new(tell: mpsc::Sender<Happened>) -> Arc<Self> {
+        Arc::new(Self {
+            microphone: Mutex::new(Microphone {
+                status: Default::default(),
+                captures: Vec::new(),
+            }),
+            output: Mutex::new(Output {
+                speaker: Speaker::default(),
+                voices: Vec::new(),
+            }),
+            choice: Mutex::default(),
+            apm: Mutex::new(apm()),
+            mixer: Mixer::default(),
+            next: AtomicU64::new(0),
+            tell,
+        })
+    }
+
+    /// The person's pick of the app's microphone or speaker, for every call.
+    pub fn pick(&self, pick: Pick) {
+        if pick != Pick::default() {
+            lock(&self.choice).take(pick);
+            let _ = self.tell.send(Happened::Wanted);
+        }
+    }
+
+    /// The microphone, open while any capture lives: `heard` is told where it is and what it
+    /// hears, on its own thread.
+    pub fn capture(
+        self: &Arc<Self>,
+        heard: impl Fn(Captured<'_>) + Send + Sync + 'static,
+    ) -> Capture {
+        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        let mut microphone = lock(&self.microphone);
+        let (status, name) = microphone.status.clone();
+        heard(Captured::Status(status, name));
+        microphone.captures.push((id, Arc::new(heard)));
+        drop(microphone);
+        let _ = self.tell.send(Happened::Wanted);
+        Capture {
+            id,
+            io: self.clone(),
+        }
+    }
+
+    /// One more remote voice on the speaker, which plays while any lives: `heard` is told where
+    /// the speaker is and whether the person speaks. `Err` when this build decodes none.
+    pub fn voice(
+        self: &Arc<Self>,
+        heard: impl Fn(Played) + Send + Sync + 'static,
+    ) -> Result<Voice, String> {
+        let heard: HearsVoice = Arc::new(heard);
+        let (speaking, speaks) = (Mutex::new(Speaking::default()), heard.clone());
+        let source = self.mixer.source(move |level| {
+            if let Some(now) = lock(&speaking).changed(level, Moment::now()) {
+                speaks(Played::Speaking(now));
+            }
+        })?;
+        let id = self.next.fetch_add(1, Ordering::Relaxed);
+        let mut output = lock(&self.output);
+        heard(Played::Speaker(output.speaker.clone()));
+        output.voices.push((id, heard));
+        drop(output);
+        let _ = self.tell.send(Happened::Wanted);
+        Ok(Voice {
+            source,
+            id,
+            io: self.clone(),
+        })
+    }
+
+    fn heard(&self, frame: [f32; FRAME]) {
+        let level = mixer::level(&frame);
+        let captures: Vec<HearsCapture> = lock(&self.microphone)
+            .captures
+            .iter()
+            .map(|(_, heard)| heard.clone())
+            .collect();
+        for heard in captures {
+            heard(Captured::Frame(&frame, level));
+        }
+    }
+
+    fn set_microphone(&self, status: Status, name: String) {
+        let mut microphone = lock(&self.microphone);
+        microphone.status = (status.clone(), name.clone());
+        for (_, heard) in &microphone.captures {
+            heard(Captured::Status(status.clone(), name.clone()));
+        }
+    }
+
+    fn set_speaker(&self, speaker: Speaker) {
+        let mut output = lock(&self.output);
+        if output.speaker == speaker {
+            return;
+        }
+        output.speaker = speaker.clone();
+        for (_, heard) in &output.voices {
+            heard(Played::Speaker(speaker.clone()));
+        }
+    }
+}
+
 impl Drop for Io {
     fn drop(&mut self) {
-        self.stop.store(true, Ordering::Relaxed);
-        let held = lock(&IO);
-        if held.strong_count() == 0
-            && let Some(told) = LIFE.get()
-        {
-            told(false);
+        let _ = self.tell.send(Happened::Wanted);
+    }
+}
+
+/// A hold on the microphone, from [`Io::capture`].
+pub struct Capture {
+    id: u64,
+    io: Arc<Io>,
+}
+
+impl Drop for Capture {
+    fn drop(&mut self) {
+        lock(&self.io.microphone)
+            .captures
+            .retain(|(id, _)| *id != self.id);
+        let _ = self.io.tell.send(Happened::Wanted);
+    }
+}
+
+/// A remote voice on the speaker, from [`Io::voice`].
+pub struct Voice {
+    source: Source,
+    id: u64,
+    io: Arc<Io>,
+}
+
+impl Voice {
+    /// `packet` numbered `seq` by its sender.
+    pub fn push(&self, seq: u64, packet: Vec<u8>) {
+        self.source.push(seq, packet);
+    }
+}
+
+impl Drop for Voice {
+    fn drop(&mut self) {
+        lock(&self.io.output)
+            .voices
+            .retain(|(id, _)| *id != self.id);
+        let _ = self.io.tell.send(Happened::Wanted);
+    }
+}
+
+#[derive(Clone, Copy)]
+struct System {
+    microphone: fn(Option<String>, Arc<dyn Hears>) -> Arc<Lease>,
+    speaker: fn(Option<String>, Arc<dyn Plays>) -> Arc<Lease>,
+    lists_speaker: fn(&str) -> bool,
+}
+
+const SYSTEM: System = System {
+    microphone: backend::lease_microphone_to,
+    speaker: speaker::lease,
+    lists_speaker: |id| platform::find(&cpal::default_host(), Some(id), false).is_some(),
+};
+
+struct Served<'a> {
+    io: &'a Arc<Io>,
+    system: System,
+}
+
+impl Devices for Served<'_> {
+    type Lease = Arc<Lease>;
+
+    fn choice(&self) -> Choice {
+        lock(&self.io.choice).clone()
+    }
+
+    fn captures(&self) -> bool {
+        !lock(&self.io.microphone).captures.is_empty()
+    }
+
+    fn plays(&self) -> bool {
+        !lock(&self.io.output).voices.is_empty()
+    }
+
+    fn microphone(&self, device: Option<String>, opening: Opening) -> Arc<Lease> {
+        (self.system.microphone)(device, Heard::new(self.io, opening))
+    }
+
+    fn speaker(&self, device: Option<String>, opening: Opening) -> Arc<Lease> {
+        (self.system.speaker)(device, Playing::new(self.io, opening))
+    }
+
+    fn lists_speaker(&self, id: &str) -> bool {
+        (self.system.lists_speaker)(id)
+    }
+
+    fn tell_microphone(&self, status: Status, name: String) {
+        self.io.set_microphone(status, name);
+    }
+
+    fn tell_speaker(&self, speaker: Speaker) {
+        self.io.set_speaker(speaker);
+    }
+}
+
+fn serve(system: System, held: &Weak<Io>, happened: &mpsc::Receiver<Happened>) {
+    let Some(tell) = held.upgrade().map(|io| io.tell.clone()) else {
+        return;
+    };
+    let _listening = changes::listen(move || {
+        let _ = tell.send(Happened::DevicesChanged);
+    });
+    let mut route = Route::default();
+    let mut news = Happened::Wanted;
+    while let Some(io) = held.upgrade() {
+        let on = Served { io: &io, system };
+        route.heard(&on, news);
+        route.settle(&on);
+        drop(io);
+        match happened.recv() {
+            Ok(next) => news = next,
+            Err(_) => return,
         }
     }
 }
 
 struct Heard {
     io: Weak<Io>,
+    opening: Opening,
+    tell: mpsc::Sender<Happened>,
+    feed: Arc<MicFeed>,
     taken: Mutex<Taken>,
 }
 
@@ -197,9 +394,12 @@ struct Taken {
 }
 
 impl Heard {
-    fn new(io: &Arc<Io>) -> Arc<Self> {
+    fn new(io: &Arc<Io>, opening: Opening) -> Arc<Self> {
         Arc::new(Self {
             io: Arc::downgrade(io),
+            opening,
+            tell: io.tell.clone(),
+            feed: Arc::default(),
             taken: Mutex::new(Taken {
                 due: 0.,
                 block: Vec::with_capacity(BLOCK),
@@ -212,17 +412,16 @@ impl Heard {
 
 impl Sink for Heard {
     fn told(&self, status: &Status, device: &str) {
-        let Some(io) = self.io.upgrade() else { return };
-        io.set_status(status.clone(), device);
-        if !matches!(status, Status::Starting | Status::Live) {
-            io.feed.end(status.clone());
-        }
+        self.feed.set_status(status.clone(), device.into());
+        let told = Happened::Microphone(self.opening.number, status.clone(), device.into());
+        let _ = self.tell.send(told);
     }
 }
 
 impl Hears for Heard {
     fn heard(&self, mono: &[f32], rate: u32) {
         let Some(io) = self.io.upgrade() else { return };
+        self.opening.sounded.store(true, Ordering::Relaxed);
         let step = f64::from(SAMPLE_RATE) / f64::from(rate.max(1));
         let mut taken = lock(&self.taken);
         let Taken {
@@ -242,7 +441,7 @@ impl Hears for Heard {
             }
             {
                 let mut apm = lock(&io.apm);
-                let _ = apm.set_stream_delay_ms(io.delay_ms);
+                let _ = apm.set_stream_delay_ms(DELAY_MS);
                 if apm
                     .process_capture_f32(&[&block[..BLOCK]], &mut [&mut processed[..]])
                     .is_err()
@@ -262,279 +461,72 @@ impl Hears for Heard {
     }
 
     fn route(&self) -> Arc<MicFeed> {
-        self.io
-            .upgrade()
-            .map(|io| io.feed.clone())
-            .unwrap_or_default()
+        self.feed.clone()
     }
 }
 
-impl Io {
-    /// The microphone's status and name.
-    pub fn status(&self) -> (Status, String) {
-        lock(&self.status).clone()
-    }
+struct Playing {
+    io: Weak<Io>,
+    opening: Opening,
+    tell: mpsc::Sender<Happened>,
+    line: Mutex<Line>,
+}
 
-    /// The microphone's level now, 0 to 1 (-60 to 0 dBFS), after
-    /// processing.
-    pub fn level(&self) -> f32 {
-        f32::from_bits(self.level.load(Ordering::Relaxed))
-    }
+struct Line {
+    resample: Resample,
+    frame: [f32; FRAME],
+    at: usize,
+}
 
-    /// The speaker's status.
-    pub fn speaker(&self) -> Status {
-        lock(&self.speaker).clone()
-    }
-
-    /// What the microphone hears, echo-cancelled, in 20 ms frames: the
-    /// microphone opens while any capture lives.
-    pub fn capture(self: &Arc<Self>) -> Capture {
-        let (give, frames) = mpsc::sync_channel(CAPTURE_BACKLOG);
-        lock(&self.captures).push(give);
-        self.capturing.fetch_add(1, Ordering::Relaxed);
-        Capture {
-            frames,
-            io: self.clone(),
-        }
-    }
-
-    /// One more remote voice on the speaker, which plays while any lives;
-    /// `Err` when this build decodes none.
-    pub fn voice(self: &Arc<Self>) -> Result<Voice, String> {
-        Ok(Voice {
-            source: self.mixer.source()?,
-            _io: self.clone(),
+impl Playing {
+    fn new(io: &Arc<Io>, opening: Opening) -> Arc<Self> {
+        Arc::new(Self {
+            io: Arc::downgrade(io),
+            opening,
+            tell: io.tell.clone(),
+            line: Mutex::new(Line {
+                resample: Resample::default(),
+                frame: [0.; FRAME],
+                at: FRAME,
+            }),
         })
     }
+}
 
-    pub(crate) fn heard(&self, frame: [f32; FRAME]) {
-        self.level
-            .store(mixer::level(&frame).to_bits(), Ordering::Relaxed);
-        lock(&self.captures).retain(|give| {
-            !matches!(
-                give.try_send(frame),
-                Err(mpsc::TrySendError::Disconnected(_))
-            )
-        });
-    }
-
-    pub(crate) fn capturing(&self) -> bool {
-        self.capturing.load(Ordering::Relaxed) > 0
-    }
-
-    pub(crate) fn mixer(&self) -> &Mixer {
-        &self.mixer
-    }
-
-    pub(crate) fn stopped(&self) -> bool {
-        self.stop.load(Ordering::Relaxed)
-    }
-
-    pub(crate) fn set_status(&self, status: Status, name: impl Into<String>) {
-        *lock(&self.status) = (status, name.into());
-    }
-
-    fn set_speaker(&self, status: Status) {
-        *lock(&self.speaker) = status;
+impl Sink for Playing {
+    fn told(&self, status: &Status, _: &str) {
+        let _ = self
+            .tell
+            .send(Happened::Speaker(self.opening.number, status.clone()));
     }
 }
 
-/// A publishing microphone piece's hold on the microphone: its frames.
-pub struct Capture {
-    frames: mpsc::Receiver<[f32; FRAME]>,
-    io: Arc<Io>,
-}
-
-impl Capture {
-    /// The next frame, waited for at most `wait`.
-    pub fn recv_timeout(&self, wait: Duration) -> Option<[f32; FRAME]> {
-        self.frames.recv_timeout(wait).ok()
-    }
-}
-
-impl Drop for Capture {
-    fn drop(&mut self) {
-        self.io.capturing.fetch_sub(1, Ordering::Relaxed);
-    }
-}
-
-/// A remote audio piece's voice on the speaker.
-pub struct Voice {
-    source: Source,
-    _io: Arc<Io>,
-}
-
-impl Voice {
-    /// `packet` numbered `seq` by its sender.
-    pub fn push(&self, seq: u64, packet: Vec<u8>) {
-        self.source.push(seq, packet);
-    }
-
-    /// The voice's level now, 0 to 1.
-    pub fn level(&self) -> f32 {
-        self.source.level()
-    }
-}
-
-fn run(io: Weak<Io>) {
-    let host = cpal::default_host();
-    let mut input: Option<Arc<Lease>> = None;
-    let mut output: Option<(cpal::Stream, platform::Active)> = None;
-    let (mut retry_in, mut retry_out) = (Retry::default(), Retry::default());
-    let (mut input_device, mut output_device) = (None, None);
-    let mut output_applied = 0;
-    platform::call(true);
-    loop {
-        let Some(io) = io.upgrade() else { break };
-        if io.stopped() {
-            break;
-        }
-        let devices = lock(&DEVICES).clone();
-        if select_device(&mut input, &mut input_device, &devices.input) {
-            retry_in.reset();
-        }
-        if select_device(&mut output, &mut output_device, &devices.output) {
-            retry_out.reset();
-        }
-        if devices.output_asked != output_applied {
-            output = None;
-            output_applied = devices.output_asked;
-            retry_out.reset();
-        }
-        let now = Instant::now();
-        if input.is_some()
-            && let Some(why) = io.feed.take_ended()
-        {
-            input = None;
-            retry_in.failed(now, &why);
-            io.set_status(why, String::new());
-        }
-        match (io.capturing(), input.is_some()) {
-            (true, false) if retry_in.may(now) => {
-                input = Some(backend::lease_microphone_to(
-                    devices.input.clone(),
-                    Heard::new(&io),
-                ));
-            }
-            (false, true) => {
-                input = None;
-                io.set_status(Status::Starting, String::new());
-            }
-            (false, false) => retry_in.reset(),
-            _ => {}
-        }
-        match (io.mixer.any(), output.is_some()) {
-            (true, false) if retry_out.may(now) => {
-                match open_output(&host, &io, devices.output.as_deref()) {
-                    Ok(opened) => {
-                        output = Some(opened);
-                        io.set_speaker(Status::Live);
-                        tell_routed(output_applied, &Ok(()));
-                    }
-                    Err(status) => {
-                        retry_out.failed(now, &status);
-                        tell_routed(output_applied, &Err(status.clone()));
-                        io.set_speaker(status);
+impl Plays for Playing {
+    fn play(&self, mono: &mut [f32], rate: u32) {
+        let Some(io) = self.io.upgrade() else { return };
+        self.opening.sounded.store(true, Ordering::Relaxed);
+        let mut held = lock(&self.line);
+        let Line {
+            resample,
+            frame,
+            at,
+        } = &mut *held;
+        for out in mono {
+            *out = resample.next(SAMPLE_RATE, rate, || {
+                if *at >= FRAME {
+                    *at = 0;
+                    io.mixer.pull(frame);
+                    let mut echoed = [0f32; BLOCK];
+                    let mut apm = lock(&io.apm);
+                    for block in frame.chunks(BLOCK) {
+                        let _ = apm.process_render_f32(&[block], &mut [&mut echoed[..]]);
                     }
                 }
-            }
-            (false, true) => {
-                output = None;
-                io.set_speaker(Status::Starting);
-            }
-            (false, false) => retry_out.reset(),
-            _ => {}
-        }
-        drop(io);
-        std::thread::sleep(TICK);
-    }
-    drop((input, output));
-    lock(&ROUTED).clear();
-    platform::call(false);
-}
-
-fn select_device<T>(
-    stream: &mut Option<T>,
-    selected: &mut Option<String>,
-    requested: &Option<String>,
-) -> bool {
-    if selected == requested {
-        return false;
-    }
-    *stream = None;
-    selected.clone_from(requested);
-    true
-}
-
-fn open_output(
-    host: &cpal::Host,
-    io: &Arc<Io>,
-    selected: Option<&str>,
-) -> Result<(cpal::Stream, platform::Active), Status> {
-    let device = platform::find(host, selected, false).ok_or(Status::NoDevice)?;
-    let session = platform::activate(None)?;
-    let config = device
-        .default_output_config()
-        .map_err(|error| backend::audio_fault(&error, false))?;
-    let channels = usize::from(config.channels()).max(1);
-    let nearest_sample_rate_step = f64::from(SAMPLE_RATE) / f64::from(config.sample_rate());
-    let mut due = 0f64;
-    let mut frame = [0f32; FRAME];
-    let mut at = FRAME;
-    let mut sample = 0f32;
-    let mut scratch = [0f32; BLOCK];
-    let weak = Arc::downgrade(io);
-    let mut next = move || {
-        due += nearest_sample_rate_step;
-        while due >= 1. {
-            due -= 1.;
-            if at >= FRAME {
-                at = 0;
-                match weak.upgrade() {
-                    Some(io) => {
-                        io.mixer.pull(&mut frame);
-                        let mut apm = lock(&io.apm);
-                        for block in frame.chunks(BLOCK) {
-                            let _ = apm.process_render_f32(&[block], &mut [&mut scratch[..]]);
-                        }
-                    }
-                    None => frame.fill(0.),
-                }
-            }
-            sample = frame[at];
-            at += 1;
-        }
-        sample
-    };
-    macro_rules! typed {
-        ($t:ty) => {
-            device.build_output_stream::<$t, _, _>(
-                backend::with_twenty_millisecond_buffer(&config),
-                move |data: &mut [$t], _| {
-                    for chunk in data.chunks_mut(channels) {
-                        let value = <$t as cpal::FromSample<f32>>::from_sample_(next());
-                        chunk.fill(value);
-                    }
-                },
-                |_| {},
-                None,
-            )
-        };
-    }
-    let stream = match config.sample_format() {
-        cpal::SampleFormat::F32 => typed!(f32),
-        cpal::SampleFormat::I16 => typed!(i16),
-        cpal::SampleFormat::I32 => typed!(i32),
-        cpal::SampleFormat::U16 => typed!(u16),
-        other => {
-            return Err(Status::Failed(format!("the speaker takes {other}")));
+                *at += 1;
+                frame[*at - 1]
+            });
         }
     }
-    .map_err(|error| backend::audio_fault(&error, false))?;
-    stream
-        .play()
-        .map_err(|error| backend::audio_fault(&error, false))?;
-    Ok((stream, session))
 }
 
 pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -543,111 +535,178 @@ pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
-pub(crate) fn frame_due(started: Instant, n: u64) -> Instant {
-    started + Duration::from_millis(20 * n)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::choice::Named;
+    use crate::owner::Owner;
+    use std::sync::OnceLock;
 
-    #[test]
-    fn a_failed_device_is_asked_again_after_the_retry_a_denied_one_after_a_reset() {
-        let now = Instant::now();
-        let mut retry = Retry::default();
-        assert!(retry.may(now));
-        retry.failed(now, &Status::Busy);
-        assert!(!retry.may(now + RETRY / 2));
-        assert!(retry.may(now + RETRY));
-        retry.failed(now, &Status::Denied);
-        assert!(!retry.may(now + RETRY * 10));
-        retry.reset();
-        assert!(retry.may(now));
+    enum Told {
+        Leases,
+        Lost,
     }
 
-    #[test]
-    fn a_changed_device_closes_its_old_stream_before_replacement() {
-        struct Stream(Arc<Mutex<Vec<&'static str>>>);
-        impl Drop for Stream {
-            fn drop(&mut self) {
-                lock(&self.0).push("closed");
+    type Plugged = (&'static str, Option<mpsc::Sender<Told>>);
+
+    /// Speakers a test plugs in and pulls out, each telling when it opens.
+    struct Speakers {
+        plugged: Mutex<Vec<Plugged>>,
+        opened: Mutex<Option<mpsc::Sender<String>>>,
+    }
+
+    static SPEAKERS: Speakers = Speakers {
+        plugged: Mutex::new(Vec::new()),
+        opened: Mutex::new(None),
+    };
+    static OWNER: Owner<dyn Plays> = Owner::new("test-speaker", serve_speaker);
+
+    const FAKE: System = System {
+        microphone: |_, _| Lease::new(|| {}),
+        speaker: |device, sink| OWNER.lease(device, sink),
+        lists_speaker: |id| lock(&SPEAKERS.plugged).iter().any(|(name, _)| *name == id),
+    };
+
+    impl Speakers {
+        fn plug(&self, name: &'static str) {
+            lock(&self.plugged).push((name, None));
+        }
+
+        fn unplug(&self, name: &str) {
+            let mut plugged = lock(&self.plugged);
+            let at = plugged.iter().position(|(held, _)| *held == name);
+            if let (_, Some(tell)) = plugged.remove(at.expect("plugged")) {
+                let _ = tell.send(Told::Lost);
             }
         }
-        let events = Arc::new(Mutex::new(Vec::new()));
-        let mut stream = Some(Stream(events.clone()));
-        let mut selected = Some("first".into());
-        assert!(!select_device(
-            &mut stream,
-            &mut selected,
-            &Some("first".into())
-        ));
-        assert!(stream.is_some());
-        assert!(lock(&events).is_empty());
-        assert!(select_device(
-            &mut stream,
-            &mut selected,
-            &Some("second".into())
-        ));
-        assert!(stream.is_none());
-        assert_eq!(*lock(&events), ["closed"]);
-        stream = Some(Stream(events.clone()));
-        assert!(select_device(&mut stream, &mut selected, &None));
-        assert!(stream.is_none());
-        assert_eq!(*lock(&events), ["closed", "closed"]);
-        assert_eq!(selected, None);
+    }
+
+    fn serve_speaker(owner: &'static Owner<dyn Plays>, device: &Option<String>) -> Option<Status> {
+        let name = device.clone().unwrap_or("default".into());
+        let (tell, told) = mpsc::channel();
+        {
+            let mut plugged = lock(&SPEAKERS.plugged);
+            let Some((_, held)) = plugged.iter_mut().find(|(held, _)| *held == name) else {
+                return Some(Status::NoDevice);
+            };
+            *held = Some(tell.clone());
+        }
+        owner.on_change(device, move || {
+            let _ = tell.send(Told::Leases);
+        });
+        for sink in owner.sinks(device) {
+            sink.play(&mut [0.; 8], SAMPLE_RATE);
+        }
+        owner.set_status(device, Status::Live);
+        if let Some(opened) = &*lock(&SPEAKERS.opened) {
+            let _ = opened.send(name);
+        }
+        while owner.wants(device) {
+            if let Ok(Told::Lost) = told.recv() {
+                return Some(Status::Gone("The speaker was disconnected.".into()));
+            }
+        }
+        None
+    }
+
+    fn served() -> Arc<Io> {
+        let (tell, happened) = mpsc::channel();
+        let io = Io::new(tell);
+        let held = Arc::downgrade(&io);
+        std::thread::spawn(move || serve(FAKE, &held, &happened));
+        io
     }
 
     #[test]
-    fn a_routed_output_tells_each_ask_it_covers_once_and_keeps_the_later_ones() {
-        let (told, heard) = mpsc::channel();
-        let first = told.clone();
-        lock(&ROUTED).push((
-            1,
-            Box::new(move |routed| {
-                let _ = first.send((1, routed));
-            }),
-        ));
-        lock(&ROUTED).push((
-            2,
-            Box::new(move |routed| {
-                let _ = told.send((2, routed));
-            }),
-        ));
-        tell_routed(1, &Ok(()));
-        assert_eq!(heard.try_recv(), Ok((1, Ok(()))));
-        assert!(heard.try_recv().is_err());
-        tell_routed(2, &Err(Status::NoDevice));
-        assert_eq!(heard.try_recv(), Ok((2, Err(Status::NoDevice))));
-        assert!(lock(&ROUTED).is_empty());
+    fn a_lost_speaker_is_told_and_the_voices_go_on_until_the_picked_one_is_back() {
+        let (opened, opens) = mpsc::channel();
+        *lock(&SPEAKERS.opened) = Some(opened);
+        SPEAKERS.plug("default");
+        SPEAKERS.plug("headset");
+        let io = served();
+        io.pick(Pick {
+            input: None,
+            output: Some(Some("headset".into())),
+        });
+        let (tell, told) = mpsc::channel();
+        let voice = io.voice(move |played| {
+            let _ = tell.send(played);
+        });
+        let picked = |status| {
+            Ok(Played::Speaker(Speaker {
+                status,
+                instead: false,
+            }))
+        };
+        let instead = |status| {
+            Ok(Played::Speaker(Speaker {
+                status,
+                instead: true,
+            }))
+        };
+        assert_eq!(told.recv(), picked(Status::Starting));
+        assert_eq!(opens.recv().unwrap(), "headset");
+        assert_eq!(told.recv(), picked(Status::Live));
+        SPEAKERS.unplug("headset");
+        assert_eq!(told.recv(), instead(Status::Starting), "its loss is told");
+        assert_eq!(opens.recv().unwrap(), "default", "and the voices go on");
+        assert_eq!(told.recv(), instead(Status::Live));
+        SPEAKERS.plug("headset");
+        changes::devices_changed();
+        assert_eq!(opens.recv().unwrap(), "headset", "the picked one is back");
+        assert_eq!(told.recv(), picked(Status::Live));
+        SPEAKERS.unplug("default");
+        SPEAKERS.unplug("headset");
+        assert_eq!(told.recv(), instead(Status::Starting));
+        assert_eq!(told.recv(), instead(Status::NoDevice), "none is left");
+        SPEAKERS.plug("default");
+        changes::devices_changed();
+        assert_eq!(opens.recv().unwrap(), "default", "one that comes is taken");
+        assert_eq!(told.recv(), instead(Status::Live));
+        let (routed, moved) = mpsc::channel();
+        lock(&io.choice).output = Some("missing".into());
+        let _ = io.tell.send(Happened::Routed(Box::new(move |result| {
+            let _ = routed.send(result);
+        })));
+        assert_eq!(moved.recv(), Ok(Err(Status::NoDevice)), "a pick not there");
+        assert_eq!(opens.recv().unwrap(), "default");
+        drop(voice);
     }
 
     #[test]
-    fn voice_io_honors_new_device_choices_until_its_last_hold() {
-        static TOLD: Mutex<Option<mpsc::Sender<bool>>> = Mutex::new(None);
+    fn a_call_that_names_no_device_leaves_the_ones_the_first_call_picked() {
+        static TOLD: OnceLock<Mutex<mpsc::Sender<bool>>> = OnceLock::new();
         fn told(alive: bool) {
-            if let Some(sender) = lock(&TOLD).as_ref() {
-                let _ = sender.send(alive);
+            if let Some(tell) = TOLD.get() {
+                let _ = lock(tell).send(alive);
             }
         }
-        let (sender, receiver) = mpsc::channel();
-        *lock(&TOLD) = Some(sender);
+        let (tell, lives) = mpsc::channel();
+        TOLD.set(Mutex::new(tell)).expect("once");
         on_life(told);
-        select_devices(Some("first-input".into()), Some("first-output".into()));
-        let first = hold();
-        select_devices(Some("second-input".into()), Some("second-output".into()));
-        let second = hold();
-        assert!(Arc::ptr_eq(&first, &second));
-        assert!(receiver.recv().unwrap());
-        assert_eq!(lock(&DEVICES).input.as_deref(), Some("second-input"));
-        assert_eq!(lock(&DEVICES).output.as_deref(), Some("second-output"));
-        select_output(Some("playback-output".into()));
-        assert_eq!(lock(&DEVICES).input.as_deref(), Some("second-input"));
-        assert_eq!(lock(&DEVICES).output.as_deref(), Some("playback-output"));
-        select_devices(None, None);
-        assert!(lock(&DEVICES).input.is_none());
-        drop(first);
-        assert_eq!(receiver.try_recv(), Err(mpsc::TryRecvError::Empty));
-        drop(second);
-        assert!(!receiver.recv().unwrap());
+        let headset = Some("headset".to_owned());
+        let picked = || Choice {
+            input: headset.clone(),
+            output: headset.clone(),
+        };
+        let huddle = hold(Named::default().opened(&headset, &headset));
+        assert!(lives.recv().unwrap());
+        let call = hold(Named::default().opened(&None, &None));
+        assert!(Arc::ptr_eq(&huddle, &call), "every call shares the one");
+        assert_eq!(*lock(&huddle.choice), picked());
+        drop(huddle);
+        assert_eq!(*lock(&call.choice), picked());
+        drop(call);
+        assert!(!lives.recv().unwrap(), "told once its last hold went");
+        let next = hold(Pick::default());
+        assert_eq!(*lock(&next.choice), Choice::default(), "it begins anew");
+        drop(next);
+        let taken_while_that_one_ends = hold(Pick::default());
+        let (tell, routed) = mpsc::channel();
+        route_output(None, move |result| {
+            let _ = tell.send(result);
+        });
+        assert_eq!(routed.recv(), Ok(Ok(())), "and it is served");
+        drop(taken_while_that_one_ends);
     }
 }

@@ -1,13 +1,15 @@
 //! The browser's backend: microphones, cameras and speakers through the page (`web/media.js`),
-//! each piece's device driven by what the page hands it (a 20 ms frame, a camera's frame) and
-//! filling the feeds the native backend fills; with `call`, the page's codecs (`web/call.rs`).
+//! each piece's device a task of the page that fills the feeds the native backend fills and ends
+//! with its lease; with `call`, the page's codecs (`web/call.rs`) and voice I/O (`web/voice.rs`).
 
 use std::cell::RefCell;
+#[cfg(feature = "call")]
 use std::collections::HashMap;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
 
+use futures_lite::StreamExt as _;
 use js_sys::{Array, Float32Array, Promise, Uint8Array};
 use wasm_bindgen::JsCast as _;
 use wasm_bindgen::prelude::*;
@@ -17,13 +19,14 @@ pub use crate::feed::*;
 
 #[cfg(feature = "call")]
 pub mod call;
+#[cfg(feature = "call")]
+pub mod voice;
 
 const RATE: u32 = 48_000;
 
 #[wasm_bindgen(module = "/src/web/media.js")]
 extern "C" {
     fn devices() -> Promise;
-    fn speaker(id: Option<String>) -> Promise;
     fn refusal(error: &JsValue) -> String;
 
     type Mic;
@@ -35,14 +38,17 @@ extern "C" {
     ) -> Promise;
     #[wasm_bindgen(method, getter)]
     fn label(this: &Mic) -> String;
-    #[wasm_bindgen(method)]
-    fn monitor(this: &Mic, on: bool);
+    #[cfg(feature = "call")]
+    #[wasm_bindgen(method, getter)]
+    fn track(this: &Mic) -> JsValue;
     #[wasm_bindgen(method)]
     fn close(this: &Mic);
 
     type Sounding;
-    #[wasm_bindgen(constructor, catch)]
-    fn new(samples: &Float32Array, rate: u32) -> Result<Sounding, JsValue>;
+    #[wasm_bindgen(static_method_of = Sounding)]
+    fn play(samples: &Float32Array, rate: u32, output: Option<String>) -> Promise;
+    #[wasm_bindgen(static_method_of = Sounding)]
+    fn monitor(mic: &Mic, output: Option<String>) -> Promise;
     #[wasm_bindgen(method)]
     fn done(this: &Sounding) -> Promise;
     #[wasm_bindgen(method)]
@@ -88,16 +94,12 @@ fn said(error: &JsValue) -> String {
     refusal(error)
 }
 
-fn set(status: &std::sync::Mutex<(Status, String)>, to: Status) {
-    status.lock().expect("feed status").0 = to;
-}
-
-pub fn level(mean_square: f32) -> f32 {
+pub(crate) fn level(mean_square: f32) -> f32 {
     let decibels = 10. * mean_square.max(1e-12).log10();
     ((decibels + 60.) / 60.).clamp(0., 1.)
 }
 
-fn heard_level(frame: &[f32]) -> f32 {
+pub(crate) fn heard_level(frame: &[f32]) -> f32 {
     let sum: f32 = frame.iter().map(|sample| sample * sample).sum();
     level(sum / frame.len().max(1) as f32)
 }
@@ -196,17 +198,26 @@ pub async fn audio_devices() -> Result<(Vec<AudioDevice>, Vec<AudioDevice>), Str
     ))
 }
 
-async fn sound(output: Option<String>, samples: &[f32], rate: u32) -> Result<Sounding, String> {
-    JsFuture::from(speaker(output))
-        .await
-        .map_err(|error| said(&error))?;
-    Sounding::new(&Float32Array::from(samples), rate).map_err(|error| said(&error))
+struct Sounds(Sounding);
+
+impl Sounds {
+    async fn begun(asked: Promise) -> Result<Self, String> {
+        let begun = JsFuture::from(asked).await;
+        begun
+            .map(|sounding| Self(sounding.unchecked_into()))
+            .map_err(|error| said(&error))
+    }
+
+    fn ended(&self) -> impl Future<Output = Result<(), String>> + 'static {
+        let done = JsFuture::from(self.0.done());
+        async move { done.await.map(drop).map_err(|error| said(&error)) }
+    }
 }
 
-pub fn select_output(output: Option<String>) {
-    spawn_local(async move {
-        let _ = JsFuture::from(speaker(output)).await;
-    });
+impl Drop for Sounds {
+    fn drop(&mut self) {
+        self.0.stop();
+    }
 }
 
 pub async fn play_sound(
@@ -214,11 +225,9 @@ pub async fn play_sound(
     samples: Vec<f32>,
     rate: u32,
 ) -> Result<(), String> {
-    let sounding = sound(output, &samples, rate).await?;
-    JsFuture::from(sounding.done())
-        .await
-        .map(|_| ())
-        .map_err(|error| said(&error))
+    let samples = Float32Array::from(&samples[..]);
+    let sounds = Sounds::begun(Sounding::play(&samples, rate, output)).await?;
+    sounds.ended().await
 }
 
 pub async fn play_chime(output: Option<String>) -> Result<(), String> {
@@ -241,14 +250,14 @@ pub fn settings_page(_: crate::Kind) -> Option<&'static str> {
     None
 }
 
-pub struct MicStream {
+pub(crate) struct MicStream {
     mic: Mic,
     _frame: Closure<dyn FnMut(Float32Array)>,
     _ended: Closure<dyn FnMut()>,
 }
 
 impl MicStream {
-    pub async fn open(
+    pub(crate) async fn open(
         device: Option<String>,
         mut frame: impl FnMut(&[f32]) + 'static,
         ended: impl FnMut() + 'static,
@@ -268,8 +277,9 @@ impl MicStream {
         Ok((stream, name))
     }
 
-    fn monitor(&self, on: bool) {
-        self.mic.monitor(on);
+    #[cfg(feature = "call")]
+    fn track(&self) -> JsValue {
+        self.mic.track()
     }
 }
 
@@ -279,127 +289,148 @@ impl Drop for MicStream {
     }
 }
 
-fn let_go<T: 'static>(held: T) {
-    spawn_local(async move { drop(held) });
-}
-
-#[derive(Default)]
-struct Meter {
-    stream: Option<MicStream>,
-    monitoring: bool,
-    output: Option<Option<String>>,
-    recording: Option<(Vec<f32>, usize)>,
-    playing: Option<Sounding>,
-    round: u64,
-}
-
-pub(crate) fn lease_microphone(
-    device: Option<String>,
-    feed: Arc<MicFeed>,
-) -> Arc<crate::feed::Lease> {
+pub(crate) fn lease_microphone(device: Option<String>, feed: Arc<MicFeed>) -> Arc<Lease> {
     let lease = feed.stopping();
-    start_microphone(device, feed);
+    let mut asked = feed.listen_for_asks();
+    spawn_local(async move {
+        let recording: Rc<RefCell<Option<Recording>>> = Rc::default();
+        let (fills, heard, gone) = (recording.clone(), feed.clone(), feed.clone());
+        let opened = MicStream::open(
+            device,
+            move |frame| {
+                heard.set_level(heard_level(frame));
+                let mut recording = fills.borrow_mut();
+                let whole = recording.as_mut().is_some_and(|held| held.fill(frame));
+                if whole {
+                    heard.wake_asked();
+                }
+            },
+            move || gone.set_status(Status::Gone(String::new()), String::new()),
+        );
+        let stream = match opened.await {
+            Ok((stream, name)) => {
+                feed.set_status(Status::Live, name);
+                stream
+            }
+            Err(status) => return feed.set_status(status, String::new()),
+        };
+        let mut meter = Meter {
+            stream,
+            recording,
+            playing: None,
+            monitor: None,
+        };
+        while !feed.stop.load(Ordering::Relaxed) {
+            meter.follow(&feed).await;
+            if asked.next().await.is_none() {
+                break;
+            }
+        }
+    });
     lease
 }
 
-pub(crate) fn start_microphone(device: Option<String>, feed: Arc<MicFeed>) {
-    let meter = Rc::new(RefCell::new(Meter::default()));
-    spawn_local(async move {
-        let (heard, fed, gone) = (meter.clone(), feed.clone(), feed.clone());
-        let opened = MicStream::open(
-            device,
-            move |frame| hear(&heard, &fed, frame),
-            move || set(&gone.status, Status::Gone(String::new())),
-        )
-        .await;
-        match opened {
-            Ok((stream, name)) => {
-                *feed.status.lock().expect("feed status") = (Status::Live, name);
-                match feed.stop.load(Ordering::Relaxed) {
-                    true => drop(stream),
-                    false => meter.borrow_mut().stream = Some(stream),
-                }
-            }
-            Err(status) => set(&feed.status, status),
-        }
-    });
+struct Recording {
+    samples: Vec<f32>,
+    wanted: usize,
 }
 
-fn playback(feed: &MicFeed, to: Playback) {
-    *feed.playback.lock().expect("feed playback") = to;
-}
-
-fn hear(meter: &Rc<RefCell<Meter>>, feed: &Arc<MicFeed>, frame: &[f32]) {
-    let mut held = meter.borrow_mut();
-    if feed.stop.load(Ordering::Relaxed) {
-        if let Some(stream) = held.stream.take() {
-            let_go(stream);
-        }
-        if let Some(playing) = held.playing.take() {
-            playing.stop();
-        }
-        return;
+impl Recording {
+    fn fill(&mut self, frame: &[f32]) -> bool {
+        let room = self.wanted.saturating_sub(self.samples.len());
+        self.samples.extend(frame.iter().take(room));
+        self.samples.len() >= self.wanted
     }
-    feed.level
-        .store(heard_level(frame).to_bits(), Ordering::Relaxed);
-    let output = feed.output.lock().expect("feed output").clone();
-    if held.output.as_ref() != Some(&output) {
-        held.output = Some(output.clone());
+}
+
+struct Plays {
+    _sounds: Sounds,
+    ended: Rc<RefCell<Option<Result<(), String>>>>,
+}
+
+impl Plays {
+    async fn begun(asked: Promise, feed: &Arc<MicFeed>) -> Result<Self, String> {
+        let sounds = Sounds::begun(asked).await?;
+        let ended: Rc<RefCell<Option<_>>> = Rc::default();
+        let (tell, feed, done) = (ended.clone(), feed.clone(), sounds.ended());
         spawn_local(async move {
-            let _ = JsFuture::from(speaker(output)).await;
+            *tell.borrow_mut() = Some(done.await);
+            feed.wake_asked();
         });
+        Ok(Self {
+            _sounds: sounds,
+            ended,
+        })
     }
-    let monitor = feed.monitoring();
-    if monitor != held.monitoring {
-        held.monitoring = monitor;
-        if let Some(stream) = &held.stream {
-            stream.monitor(monitor);
-        }
+
+    fn ended(&self) -> Option<Result<(), String>> {
+        self.ended.borrow_mut().take()
     }
-    match feed.ask.lock().expect("feed ask").take() {
-        Some(Ask::Record(seconds)) => {
-            if let Some(playing) = held.playing.take() {
-                playing.stop();
+}
+
+struct Meter {
+    stream: MicStream,
+    recording: Rc<RefCell<Option<Recording>>>,
+    playing: Option<Plays>,
+    monitor: Option<(Option<String>, Plays)>,
+}
+
+impl Meter {
+    async fn follow(&mut self, feed: &Arc<MicFeed>) {
+        match feed.take_ask() {
+            Some(Ask::Record(seconds)) => {
+                self.playing = None;
+                *self.recording.borrow_mut() = Some(Recording {
+                    samples: Vec::new(),
+                    wanted: recorded(RATE, seconds),
+                });
+                feed.set_playback(Playback::Recording);
             }
-            let wanted = recorded(RATE, seconds);
-            held.recording = Some((Vec::with_capacity(wanted), wanted));
-            playback(feed, Playback::Recording);
-        }
-        Some(Ask::Stop) => {
-            held.recording = None;
-            if let Some(playing) = held.playing.take() {
-                playing.stop();
+            Some(Ask::Stop) => {
+                self.playing = None;
+                *self.recording.borrow_mut() = None;
+                feed.set_playback(Playback::Idle);
             }
-            playback(feed, Playback::Idle);
+            None => {}
         }
-        None => {}
-    }
-    let Some((samples, wanted)) = held.recording.as_mut() else {
-        return;
-    };
-    samples.extend_from_slice(frame);
-    if samples.len() < *wanted {
-        return;
-    }
-    let mut samples = std::mem::take(samples);
-    samples.truncate(*wanted);
-    held.recording = None;
-    let Ok(sounding) = Sounding::new(&Float32Array::from(&samples[..]), RATE) else {
-        playback(feed, Playback::Idle);
-        return;
-    };
-    held.round += 1;
-    let (round, done) = (held.round, sounding.done());
-    held.playing = Some(sounding);
-    playback(feed, Playback::Playing);
-    let (meter, feed) = (meter.clone(), feed.clone());
-    spawn_local(async move {
-        let _ = JsFuture::from(done).await;
-        let mut held = meter.borrow_mut();
-        if held.round == round && held.playing.take().is_some() {
-            playback(&feed, Playback::Idle);
+        let whole = |held: &mut Recording| held.samples.len() >= held.wanted;
+        let recorded = self.recording.borrow_mut().take_if(whole);
+        if let Some(Recording { samples, .. }) = recorded {
+            let samples = Float32Array::from(&samples[..]);
+            let asked = Sounding::play(&samples, RATE, feed.output());
+            match Plays::begun(asked, feed).await {
+                Ok(playing) => {
+                    self.playing = Some(playing);
+                    feed.set_playback(Playback::Playing);
+                }
+                Err(why) => feed.set_playback(Playback::Failed(why)),
+            }
         }
-    });
+        if let Some(ended) = self.playing.as_ref().and_then(Plays::ended) {
+            self.playing = None;
+            feed.set_playback(ended.map_or_else(Playback::Failed, |()| Playback::Idle));
+        }
+        self.follow_monitor(feed).await;
+    }
+
+    async fn follow_monitor(&mut self, feed: &Arc<MicFeed>) {
+        let ended = self.monitor.as_ref().and_then(|(_, plays)| plays.ended());
+        if let Some(Err(why)) = ended {
+            feed.monitor_failed(why);
+        }
+        let wanted = feed.monitoring().then(|| feed.output());
+        if self.monitor.as_ref().map(|(output, _)| output) == wanted.as_ref() {
+            return;
+        }
+        self.monitor = None;
+        let Some(output) = wanted else { return };
+        feed.monitor_began();
+        let asked = Sounding::monitor(&self.stream.mic, output.clone());
+        match Plays::begun(asked, feed).await {
+            Ok(plays) => self.monitor = Some((output, plays)),
+            Err(why) => feed.monitor_failed(why),
+        }
+    }
 }
 
 struct CamStream {
@@ -415,10 +446,12 @@ impl Drop for CamStream {
     }
 }
 
+#[cfg(feature = "call")]
 thread_local! {
     static CAMERAS: RefCell<HashMap<usize, Cam>> = RefCell::new(HashMap::new());
 }
 
+#[cfg(feature = "call")]
 fn key(feed: &Arc<CameraFeed>) -> usize {
     Arc::as_ptr(feed) as usize
 }
@@ -428,19 +461,12 @@ fn camera_of(feed: &Arc<CameraFeed>) -> Option<Cam> {
     CAMERAS.with_borrow(|cameras| cameras.get(&key(feed)).cloned())
 }
 
-pub(crate) fn lease_camera(
-    device: Option<String>,
-    feed: Arc<CameraFeed>,
-) -> Arc<crate::feed::Lease> {
+pub(crate) fn lease_camera(device: Option<String>, feed: Arc<CameraFeed>) -> Arc<Lease> {
     let lease = feed.stopping();
-    start_camera(device, feed);
-    lease
-}
-
-pub(crate) fn start_camera(device: Option<String>, feed: Arc<CameraFeed>) {
     start_cam(feed, move |frame, ended, _| {
         Cam::open_camera(device, frame, ended)
     });
+    lease
 }
 
 pub(crate) fn start_screen(feed: Arc<CameraFeed>) {
@@ -459,10 +485,18 @@ fn start_cam(
     ) -> Promise
     + 'static,
 ) {
-    let slot: Rc<RefCell<Option<CamStream>>> = Rc::new(RefCell::new(None));
+    let (tell, let_go) = futures_channel::oneshot::channel();
+    feed.once_stopped(move || {
+        let _ = tell.send(());
+    });
     spawn_local(async move {
-        let (shown, fed, gone) = (slot.clone(), feed.clone(), feed.clone());
-        let frame = Closure::new(move || show(&shown, &fed));
+        let shown: Rc<RefCell<Option<Cam>>> = Rc::default();
+        let (drawn, fed, gone) = (shown.clone(), feed.clone(), feed.clone());
+        let frame = Closure::new(move || {
+            if let Some(cam) = &*drawn.borrow() {
+                show(cam, &fed);
+            }
+        });
         let ended = Closure::new(move || gone.set_status(Status::Gone(String::new())));
         let heard = feed.clone();
         let sound = Closure::new(move |samples: Float32Array| heard.sound.push(&samples.to_vec()));
@@ -471,48 +505,36 @@ fn start_cam(
             Err(error) => return feed.set_status(refused(&error)),
         };
         let cam: Cam = opened.unchecked_into();
-        feed.set_device(cam.label());
-        feed.set_status(Status::Live);
-        CAMERAS.with_borrow_mut(|cameras| cameras.insert(key(&feed), cam.clone()));
         let stream = CamStream {
-            cam,
+            cam: cam.clone(),
             _frame: frame,
             _ended: ended,
             _sound: sound,
         };
-        match feed.stop.load(Ordering::Relaxed) {
-            true => stopped(&feed, stream),
-            false => *slot.borrow_mut() = Some(stream),
-        }
+        #[cfg(feature = "call")]
+        CAMERAS.with_borrow_mut(|cameras| cameras.insert(key(&feed), cam.clone()));
+        feed.set_device(cam.label());
+        feed.set_status(Status::Live);
+        *shown.borrow_mut() = Some(cam);
+        let _ = let_go.await;
+        #[cfg(feature = "call")]
+        CAMERAS.with_borrow_mut(|cameras| cameras.remove(&key(&feed)));
+        drop(stream);
     });
 }
 
-fn stopped(feed: &Arc<CameraFeed>, stream: CamStream) {
-    CAMERAS.with_borrow_mut(|cameras| cameras.remove(&key(feed)));
-    let_go(stream);
-}
-
-fn show(slot: &Rc<RefCell<Option<CamStream>>>, feed: &Arc<CameraFeed>) {
-    if feed.stop.load(Ordering::Relaxed) {
-        if let Some(stream) = slot.borrow_mut().take() {
-            stopped(feed, stream);
-        }
-        return;
-    }
+fn show(cam: &Cam, feed: &CameraFeed) {
     let tapped = feed.tapped.load(Ordering::Relaxed);
-    if !feed.wanted.load(Ordering::Relaxed) && !tapped {
+    let wanted = feed.wanted.load(Ordering::Relaxed) || tapped;
+    if !wanted {
         return;
     }
-    let held = slot.borrow();
-    let Some(stream) = held.as_ref() else {
-        return;
-    };
-    let rgba = stream.cam.read().to_vec();
+    let rgba = cam.read().to_vec();
     if rgba.is_empty() {
         return;
     }
     let mirror = feed.mirror.load(Ordering::Relaxed);
-    let shown = picture(rgba, stream.cam.width(), stream.cam.height(), mirror);
+    let shown = picture(rgba, cam.width(), cam.height(), mirror);
     if tapped {
         feed.leave_tap(shown.clone());
     }

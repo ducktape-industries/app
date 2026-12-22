@@ -1,32 +1,28 @@
 # Every clock in this repository's own code and why it is one: how many lines, the file, the reason.
 # tools/clock-gate.sh reads this and fails when a clock comes or goes. The rule and what it allows: ARCHITECTURE.md, Time.
-3 crates/av/src/android.rs Calls and capture: devices are asked instead of heard. Still to remove, with the owner each device gets.
-1 crates/av/src/apple.rs Calls and capture: devices are asked instead of heard. Still to remove, with the owner each device gets.
-10 crates/av/src/backend.rs Calls and capture: devices are asked instead of heard. Still to remove, with the owner each device gets.
-4 crates/av/src/broadcast.rs Calls and capture: devices are asked instead of heard. Still to remove, with the owner each device gets.
-5 crates/av/src/fake.rs Calls and capture: devices are asked instead of heard. Still to remove, with the owner each device gets.
-2 crates/av/src/meter.rs Calls and capture: devices are asked instead of heard. Still to remove, with the owner each device gets.
-2 crates/av/src/projection.rs Calls and capture: devices are asked instead of heard. Still to remove, with the owner each device gets.
-2 crates/av/src/sck.rs Calls and capture: devices are asked instead of heard. Still to remove, with the owner each device gets.
-3 crates/av/src/voice.rs Calls and capture: devices are asked instead of heard. Still to remove, with the owner each device gets.
-2 crates/av/src/wayland.rs Calls and capture: devices are asked instead of heard. Still to remove, with the owner each device gets.
-3 crates/av/src/web/media.js Calls and capture: devices are asked instead of heard. Still to remove, with the owner each device gets.
-2 crates/av/src/x11.rs Calls and capture: devices are asked instead of heard. Still to remove, with the owner each device gets.
+1 crates/av/src/android.rs Capture: a camera or a screen that stops sending tells nobody, so the wait for its next picture ends and the silence is counted (`crates/av/src/backend.rs`).
+1 crates/av/src/apple.rs Capture: a camera or a screen that stops sending tells nobody, so the wait for its next picture ends and the silence is counted (`crates/av/src/backend.rs`).
+2 crates/av/src/backend.rs Capture: the silence after which a camera is gone, and how long its first picture may take, which no system reports.
+3 crates/av/src/broadcast.rs Capture: a camera or a screen that stops sending tells nobody, so the wait for its next picture ends and the silence is counted (`crates/av/src/backend.rs`); and how long whoever connects to the broadcast's port may take to say its token.
+1 crates/av/src/meter.rs Screen: someone speaks once their voice has been loud for a moment and stops once it has been quiet for one, which is what the mark shows.
+2 crates/av/src/projection.rs Capture: a camera or a screen that stops sending tells nobody, so the wait for its next picture ends and the silence is counted (`crates/av/src/backend.rs`); and pictures are taken no faster than the screen is shared at.
+1 crates/av/src/sck.rs Capture: a camera or a screen that stops sending tells nobody, so the wait for its next picture ends and the silence is counted (`crates/av/src/backend.rs`).
+2 crates/av/src/wayland.rs Capture: a camera or a screen that stops sending tells nobody, so the wait for its next picture ends and the silence is counted (`crates/av/src/backend.rs`); and pictures are taken no faster than the screen is shared at.
+3 crates/av/src/web/media.js Connection: sound is placed on the browser's own audio clock, pictures leave no faster than the line's rung allows, and a key frame goes at least every so often, so whoever lost a packet sees again.
+2 crates/av/src/x11.rs Capture: X11 does not say when a picture changed, so the screen is read at the rate it is shared at.
 3 crates/host-jsc/sim-gate.sh The simulator gate asks simctl, which tells nothing, whether the app is up, and gives up on a simulator that never says.
 2 crates/host/src/ax.rs The accessibility door's caller says in its request how long it waits (`deadline_ms`).
 1 crates/host/src/ax/http.rs Connection: the wait when the process is out of descriptors, which nothing tells the end of.
 1 crates/host/src/backend/join.rs Connection: the relay holds a join code five minutes, and says so on its page.
 9 crates/host/src/backend/live/client.rs Connection: the live session's handshakes, keep-alive and idle limits, the node's own word when to dial again (`GoAway`), and the close a quitting app sends first.
-1 crates/host/src/backend/live/media.rs Calls and capture: devices are asked instead of heard. Still to remove, with the owner each device gets.
+1 crates/host/src/backend/live/media.rs Connection: a call's picture goes back up a rung once the line has stayed clean for a while, which nothing tells.
 1 crates/host/src/motion.rs Screen: whether a motion has ended.
 2 crates/host/src/perf.rs Memory is sampled, and what was counted is written out, while the performance counters are switched on.
-6 crates/host/src/render/call.rs Calls and capture: devices are asked instead of heard. Still to remove, with the owner each device gets.
-2 crates/host/src/render/call/web.rs Calls and capture: devices are asked instead of heard. Still to remove, with the owner each device gets.
+2 crates/host/src/render/call/native.rs Calls: whether a key frame is due goes by the age of the last one. Still to remove, with the call renderers' rebuild.
+1 crates/host/src/render/call/web.rs Calls: whether a key frame is due goes by the age of the last one. Still to remove, with the call renderers' rebuild.
 1 crates/host/src/render/moving.rs Screen: how far a picture's fade-in has come, which gpui's animation tells.
 1 crates/host/src/runtime/kernel.rs A view's own clock, asked for through `clock.ticks`: whether its next tick is due.
-9 crates/host/src/runtime/kernel/live.rs Connection: the wait before a lost live feed is opened again.
-1 crates/host/src/runtime/kernel/voice.rs Calls and capture: devices are asked instead of heard. Still to remove, with the owner each device gets.
-1 crates/host/src/runtime/kernel/voice_room.rs Calls and capture: devices are asked instead of heard. Still to remove, with the owner each device gets.
+1 crates/host/src/runtime/kernel/voice_room.rs Connection: sound of a lent room leaves in packets of 20 ms at the pace it is spoken.
 2 crates/host/src/runtime/notifier.rs A notifier's own clock, asked for through `clock.ticks`.
 1 crates/host/src/runtime/notify.rs A ringing call's banner comes down at the time its notice names (`until`).
 1 crates/host/src/runtime/notify/attend.rs Notifications are paused until the time the person chose.

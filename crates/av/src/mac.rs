@@ -12,21 +12,24 @@ use objc2_av_foundation::{
 use objc2_foundation::NSString;
 
 use objc2_core_audio::{
-    AudioObjectGetPropertyData, AudioObjectID, AudioObjectPropertyAddress,
-    AudioObjectPropertyScope, AudioObjectPropertySelector, kAudioDevicePropertyDataSource,
+    AudioObjectAddPropertyListener, AudioObjectGetPropertyData, AudioObjectID,
+    AudioObjectPropertyAddress, AudioObjectPropertyListenerProc, AudioObjectPropertyScope,
+    AudioObjectPropertySelector, AudioObjectRemovePropertyListener, kAudioDevicePropertyDataSource,
     kAudioDevicePropertyTransportType, kAudioDeviceTransportTypeBluetooth,
     kAudioDeviceTransportTypeBluetoothLE, kAudioDeviceTransportTypeBuiltIn,
     kAudioDeviceTransportTypeDisplayPort, kAudioDeviceTransportTypeHDMI,
-    kAudioHardwarePropertyTranslateUIDToDevice, kAudioObjectPropertyElementMain,
-    kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyScopeInput,
-    kAudioObjectPropertyScopeOutput, kAudioObjectSystemObject, kAudioObjectUnknown,
+    kAudioHardwarePropertyDefaultInputDevice, kAudioHardwarePropertyDefaultOutputDevice,
+    kAudioHardwarePropertyDevices, kAudioHardwarePropertyTranslateUIDToDevice,
+    kAudioObjectPropertyElementMain, kAudioObjectPropertyScopeGlobal,
+    kAudioObjectPropertyScopeInput, kAudioObjectPropertyScopeOutput, kAudioObjectSystemObject,
+    kAudioObjectUnknown,
 };
 
 use crate::backend::{AudioKind, CameraDevice, Device, Facing};
 
 pub(crate) use crate::apple::{camera_allowed, microphone_allowed, open};
 #[cfg(feature = "call")]
-pub(crate) use crate::devices::{Active, call};
+pub(crate) use crate::devices::call;
 pub(crate) use crate::devices::{
     ROUTED_IN_PLACE, activate, audio_devices, find, heard, input_name, prepare,
 };
@@ -56,6 +59,71 @@ pub(crate) fn audio_kind(device: &Device, input: bool) -> AudioKind {
         property(object, kAudioDevicePropertyDataSource, scope, None),
         input,
     )
+}
+
+const COMES_AND_GOES: [AudioObjectPropertySelector; 3] = [
+    kAudioHardwarePropertyDevices,
+    kAudioHardwarePropertyDefaultInputDevice,
+    kAudioHardwarePropertyDefaultOutputDevice,
+];
+
+const LISTENER: AudioObjectPropertyListenerProc = Some(changed);
+
+unsafe extern "C-unwind" fn changed(
+    _: AudioObjectID,
+    _: u32,
+    _: NonNull<AudioObjectPropertyAddress>,
+    _: *mut std::ffi::c_void,
+) -> i32 {
+    crate::changes::devices_changed();
+    0
+}
+
+/// Core Audio's word of its devices and its defaults, until dropped.
+pub(crate) struct Watch;
+
+pub(crate) fn watch_devices() -> Watch {
+    for selector in COMES_AND_GOES {
+        let system = kAudioObjectSystemObject as AudioObjectID;
+        // SAFETY: a system property's documented listener, which reads nothing it is handed
+        let status = unsafe {
+            AudioObjectAddPropertyListener(
+                system,
+                NonNull::from(&of_the_system(selector)),
+                LISTENER,
+                std::ptr::null_mut(),
+            )
+        };
+        if status != 0 {
+            tracing::warn!(target: "ducktape::av", status, "devices coming and going are not heard");
+        }
+    }
+    Watch
+}
+
+impl Drop for Watch {
+    fn drop(&mut self) {
+        for selector in COMES_AND_GOES {
+            let system = kAudioObjectSystemObject as AudioObjectID;
+            // SAFETY: undoes the listener `watch_devices` added
+            unsafe {
+                AudioObjectRemovePropertyListener(
+                    system,
+                    NonNull::from(&of_the_system(selector)),
+                    LISTENER,
+                    std::ptr::null_mut(),
+                )
+            };
+        }
+    }
+}
+
+fn of_the_system(selector: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
+    AudioObjectPropertyAddress {
+        mSelector: selector,
+        mScope: kAudioObjectPropertyScopeGlobal,
+        mElement: kAudioObjectPropertyElementMain,
+    }
 }
 
 fn kind_of(transport: Option<u32>, source: Option<u32>, input: bool) -> AudioKind {

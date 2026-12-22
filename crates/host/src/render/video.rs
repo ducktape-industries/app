@@ -20,16 +20,20 @@ struct Playing {
 }
 
 impl Videos {
-    pub(super) fn retain(&mut self, root: &wire::Node) {
-        let mut kept = std::collections::HashSet::new();
-        commands::walk_authored_paths(root, None, &mut Vec::new(), &mut |node, path| {
-            if matches!(node, wire::Node::Video { .. }) {
-                kept.insert(path.clone());
-            }
-        });
+    pub(super) fn retain(&mut self, placed: &placed::Placed) {
+        let kept = |path: &AuthoredPath| placed.has(path, &placed::Opens::Video);
         #[cfg(feature = "av")]
-        self.pieces.retain(|path, _| kept.contains(path));
-        self.unplayed.retain(|path| kept.contains(path));
+        self.pieces.retain(|path, _| kept(path));
+        self.unplayed.retain(kept);
+    }
+
+    #[cfg(test)]
+    pub(super) fn opened(&self) -> usize {
+        #[cfg(feature = "av")]
+        let playing = self.pieces.len();
+        #[cfg(not(feature = "av"))]
+        let playing = 0;
+        playing + self.unplayed.len()
     }
 
     pub(super) fn release(&mut self) {
@@ -48,6 +52,9 @@ impl ViewTree {
             .refine_style(&self.style(*style))
             .id(native_id(id))
             .overflow_hidden();
+        if !self.places(node) {
+            return element.into_any_element();
+        }
         #[cfg(feature = "av")]
         let element = element.children(self.movie(node, cx));
         #[cfg(not(feature = "av"))]

@@ -1,9 +1,6 @@
-//! Every remote voice summed for the one speaker: a [`Source`] per
-//! person (their packets through [`crate::jitter`] and the decoder), and
-//! [`Mixer::pull`] the frame the speaker plays, each voice's level left
-//! for its piece ("speaking"). The voice I/O ([`crate::voice`]) pulls it
-//! from its playback callback, once per 20 ms.
-use std::sync::atomic::{AtomicU32, Ordering};
+//! Every remote voice summed for the one speaker: a [`Source`] per person (their packets through
+//! [`crate::jitter`] and the decoder), and [`Mixer::pull`] the frame the speaker plays, each
+//! voice's level told to its piece.
 use std::sync::{Arc, Mutex, Weak};
 
 use crate::codec::{AudioDecoder, FRAME};
@@ -18,42 +15,37 @@ pub struct Mixer {
 struct Shared {
     jitter: Mutex<Jitter>,
     decoder: Mutex<AudioDecoder>,
-    level: AtomicU32,
+    heard: Box<dyn Fn(f32) + Send + Sync>,
 }
 
 /// One remote voice, mixed from the first [`Source::push`] until dropped.
 pub struct Source(Arc<Shared>);
 
 impl Mixer {
-    /// One more voice; `Err` when this build decodes none.
-    pub fn source(&self) -> Result<Source, String> {
+    pub fn source(&self, heard: impl Fn(f32) + Send + Sync + 'static) -> Result<Source, String> {
         let shared = Arc::new(Shared {
             jitter: Mutex::new(Jitter::default()),
             decoder: Mutex::new(AudioDecoder::new()?),
-            level: AtomicU32::new(0),
+            heard: Box::new(heard),
         });
         lock(&self.sources).push(Arc::downgrade(&shared));
         Ok(Source(shared))
-    }
-
-    /// Whether any voice is here to play.
-    pub fn any(&self) -> bool {
-        let mut sources = lock(&self.sources);
-        sources.retain(|source| source.strong_count() > 0);
-        !sources.is_empty()
     }
 
     /// One frame of every voice summed into `out`, soft-clipped; a voice
     /// with nothing to play adds silence. How many voices were mixed.
     pub fn pull(&self, out: &mut [f32; FRAME]) -> usize {
         out.fill(0.);
-        let sources = lock(&self.sources);
+        let mut held = lock(&self.sources);
+        held.retain(|source| source.strong_count() > 0);
+        let sources: Vec<_> = held.iter().filter_map(Weak::upgrade).collect();
+        drop(held);
         let mut mixed = 0;
-        for source in sources.iter().filter_map(Weak::upgrade) {
+        for source in sources {
             let popped = lock(&source.jitter).pop();
             let frame = match popped {
                 Pop::Empty => {
-                    source.level.store(0f32.to_bits(), Ordering::Relaxed);
+                    (source.heard)(0.);
                     continue;
                 }
                 Pop::Packet(packet) => lock(&source.decoder).decode(&packet),
@@ -62,9 +54,7 @@ impl Mixer {
             let Ok(frame) = frame else {
                 continue;
             };
-            source
-                .level
-                .store(level(&frame).to_bits(), Ordering::Relaxed);
+            (source.heard)(level(&frame));
             mix(out, &frame);
             mixed += 1;
         }
@@ -76,11 +66,6 @@ impl Source {
     /// `packet` numbered `seq` by its sender.
     pub fn push(&self, seq: u64, packet: Vec<u8>) {
         lock(&self.0.jitter).push(seq, packet);
-    }
-
-    /// The voice's level now, 0 to 1 (-60 to 0 dBFS).
-    pub fn level(&self) -> f32 {
-        f32::from_bits(self.0.level.load(Ordering::Relaxed))
     }
 }
 

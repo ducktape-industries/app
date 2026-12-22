@@ -55,16 +55,7 @@ impl Pages {
 }
 
 #[cfg(feature = "web")]
-type Key = (AuthoredPath, Option<String>);
-
-#[cfg(feature = "web")]
-fn key(path: &AuthoredPath, node: &wire::Node) -> Option<Key> {
-    match node {
-        wire::Node::Web { .. } => Some((path.clone(), None)),
-        wire::Node::Artifact { link, .. } => Some((path.clone(), Some(link.clone()))),
-        _ => None,
-    }
-}
+type Key = (AuthoredPath, placed::Opens);
 
 /// One web piece's page, the commands of its last revision applied, and
 /// the route its state goes to.
@@ -85,19 +76,12 @@ struct Piece {
 }
 
 impl Pages {
-    /// Keeps the pages whose piece `root` still has; the others close.
-    pub(super) fn retain(&mut self, root: &wire::Node) {
+    /// Keeps the pages of the pieces still placed; the others close.
+    pub(super) fn retain(&mut self, placed: &placed::Placed) {
         #[cfg(feature = "web")]
-        {
-            if !self.pages.is_empty() {
-                let mut kept = std::collections::HashSet::new();
-                commands::walk_authored_paths(root, None, &mut Vec::new(), &mut |node, path| {
-                    kept.extend(key(path, node));
-                });
-                self.pages.retain(|key, _| kept.contains(key));
-            }
-        }
-        let _ = root;
+        self.pages
+            .retain(|(path, opens), _| placed.has(path, opens));
+        let _ = placed;
     }
 }
 
@@ -123,6 +107,9 @@ impl ViewTree {
         else {
             unreachable!()
         };
+        if !self.places(node) {
+            return self.unplaced(id, *style);
+        }
         #[cfg(feature = "web")]
         {
             let piece = self.page(node, url, *on_state, false, window, cx);
@@ -197,6 +184,9 @@ impl ViewTree {
         else {
             unreachable!()
         };
+        if !self.places(node) {
+            return self.unplaced(id, *style);
+        }
         let content = div()
             .refine_style(&self.style(*style))
             .flex()
@@ -246,7 +236,8 @@ impl ViewTree {
     ) -> &mut Piece {
         follow_the_app(cx);
         let zoom = f64::from(self.text_scale.unwrap_or(1.));
-        let key = key(&self.authored_path, node).expect("a web piece");
+        let opens = placed::opens(node).expect("a web piece");
+        let key = (self.authored_path.clone(), opens);
         if !self.webs.pages.contains_key(&key) {
             let path = self.authored_path.clone();
             let profile = self.webs.profile();
@@ -705,7 +696,6 @@ mod tests {
     #[cfg(feature = "web")]
     #[test]
     fn an_artifact_keeps_its_page_while_its_link_holds_and_a_web_piece_while_its_node_does() {
-        let path = AuthoredPath::default();
         let artifact = |link: &str| wire::Node::Artifact {
             id: wire::ElementIdWire::Name("plan".into()),
             link: link.into(),
@@ -724,12 +714,18 @@ mod tests {
             on_open: None,
         };
         let other = "duck://duckpond-725bcad1/@ducktape-industries/files/shared/other.html";
-        assert_eq!(key(&path, &artifact(PLAN)), key(&path, &artifact(PLAN)));
-        assert_ne!(key(&path, &artifact(PLAN)), key(&path, &artifact(other)));
         assert_eq!(
-            key(&path, &web("https://example.com")),
-            key(&path, &web("https://example.org"))
+            placed::opens(&artifact(PLAN)),
+            placed::opens(&artifact(PLAN))
         );
-        assert_eq!(key(&path, &wire::Node::Space), None);
+        assert_ne!(
+            placed::opens(&artifact(PLAN)),
+            placed::opens(&artifact(other))
+        );
+        assert_eq!(
+            placed::opens(&web("https://example.com")),
+            placed::opens(&web("https://example.org"))
+        );
+        assert_eq!(placed::opens(&wire::Node::Space), None);
     }
 }

@@ -61,6 +61,7 @@ pub use measure::measure_text;
 mod page_motion;
 mod picture_resources;
 mod pictures;
+mod placed;
 pub mod pointer;
 mod rerenders;
 mod send_trace;
@@ -365,6 +366,8 @@ pub struct ViewTree {
     /// A rich text with links: its Tab stop and the link its arrows picked.
     links: HashMap<AuthoredPath, text::links::Links>,
     sensors: HashMap<AuthoredPath, SensorState>,
+    /// The pieces of `root` that open something (`placed.rs`); none in a copy.
+    placed: placed::Placed,
     /// The web pieces' pages (`web.rs`).
     webs: web::Pages,
     /// The camera and microphone pieces' devices (`av.rs`).
@@ -512,6 +515,7 @@ impl ViewTree {
         let Tree { root, styles } = tree.into();
         let page = page_motion::shown(&root);
         let places = boundary::places(&root);
+        let placed = placed::Placed::of(&root);
         let mut tree = Self {
             activation: Default::default(),
             held: Default::default(),
@@ -556,6 +560,7 @@ impl ViewTree {
             long_pressed: None,
             tip_source: None,
             sensors: HashMap::new(),
+            placed,
             webs: Default::default(),
             media: Default::default(),
             videos: Default::default(),

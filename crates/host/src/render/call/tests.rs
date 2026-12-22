@@ -1,0 +1,124 @@
+//! A call's pieces at their own edge: what a tree opens for each one, and what each one says.
+use ducktape_av::choice::Pick;
+use gpui_kit::px;
+
+use super::*;
+
+const SPEAKER: &str = "no-such-speaker";
+
+fn voice(id: String, output: Option<&str>) -> wire::Node {
+    wire::Node::Remote {
+        id: wire::ElementIdWire::Name(id.clone().into()),
+        style: crate::render::plain_style(),
+        track: LiveTrack {
+            room: "lobby".into(),
+            name: id,
+        },
+        media: wire::RemoteMedia::Audio {
+            output: output.map(Into::into),
+        },
+        on_state: Some(1),
+    }
+}
+
+fn holder(children: Vec<wire::Node>) -> wire::Node {
+    wire::Node::Container(view_wire::ContainerNode {
+        id: Some(wire::ElementIdWire::Name("call".into())),
+        style: crate::render::plain_style(),
+        interactivity: Default::default(),
+        children,
+    })
+}
+
+fn drawn(
+    children: Vec<wire::Node>,
+    cx: &mut gpui_kit::TestAppContext,
+) -> (Entity<ViewTree>, gpui_kit::VisualTestContext) {
+    cx.executor().allow_parking();
+    cx.update(gpui_kit::init);
+    let window = cx.open_window(gpui_kit::size(px(400.), px(300.)), |_, _| {
+        ViewTree::new(holder(children)).with_live(HostLive::silent())
+    });
+    let tree = window.root(cx).unwrap();
+    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    native.update(|window, cx| window.draw(cx).clear(cx));
+    native.run_until_parked();
+    (tree, native)
+}
+
+#[gpui_kit::test]
+fn the_seventeenth_voice_of_a_call_plays_as_the_first_does(cx: &mut gpui_kit::TestAppContext) {
+    let everyone = (0..17).map(|nth| voice(format!("voice/{nth}"), None));
+    let (tree, native) = drawn(everyone.collect(), cx);
+    let playing = tree.read_with(&native, |tree, _| {
+        let remotes = tree.calls.remotes.values();
+        remotes
+            .filter(|held| matches!(held.plays, Plays::Audio(_)) && held.stopper.is_some())
+            .filter(|held| held.standing.unsupported.is_none())
+            .count()
+    });
+    assert_eq!(playing, 17);
+}
+
+#[gpui_kit::test]
+fn the_speaker_a_call_picked_ends_with_it(cx: &mut gpui_kit::TestAppContext) {
+    let speaks = vec![voice("voice/1".into(), Some(SPEAKER))];
+    let (tree, native) = drawn(speaks, cx);
+    native.cx.update(|cx| {
+        tree.update(cx, |tree, cx| {
+            tree.replace(holder(Vec::new()), &[], cx);
+            assert!(tree.calls.remotes.is_empty());
+            assert_eq!(
+                tree.calls.named.moved_output(&None),
+                Pick::default(),
+                "the next call opens on the last one's"
+            );
+        })
+    });
+}
+
+fn heard_live() -> Standing {
+    let mut standing = Standing::default();
+    standing.heard(News::Track(TrackHeard::Up { subscribers: 0 }));
+    standing.heard(News::Status(Status::Live));
+    standing.heard(News::Speaker(voice::Speaker {
+        status: Status::Live,
+        instead: false,
+    }));
+    standing
+}
+
+#[test]
+fn what_is_wrong_with_the_speaker_is_said_while_it_holds_and_never_as_the_voices_own() {
+    let mut standing = heard_live();
+    standing.heard(News::Speaking(true));
+    assert!(standing.played().speaking);
+    let speaker = |status, instead| News::Speaker(voice::Speaker { status, instead });
+    standing.heard(speaker(Status::Starting, true));
+    let told = standing.played();
+    assert!(!told.speaker_problem.is_empty(), "from the first moment");
+    assert!(!told.speaking, "nothing sounds yet");
+    standing.heard(speaker(Status::Live, true));
+    let elsewhere = standing.played();
+    assert_eq!(elsewhere.speaker_problem, told.speaker_problem);
+    assert!(elsewhere.speaking);
+    standing.heard(speaker(Status::NoDevice, true));
+    let told = standing.played();
+    assert_eq!(told.speaker_problem, "No speaker found.");
+    assert_eq!(told.status, wire::MediaStatus::Live, "the voice arrives");
+    assert_eq!(told.detail, "");
+    standing.heard(speaker(Status::Live, false));
+    assert_eq!(standing.played().speaker_problem, "");
+}
+
+#[test]
+fn a_voice_whose_track_came_back_is_no_longer_gone_before_it_is_heard() {
+    let mut standing = heard_live();
+    let code = "publisher_gone".into();
+    standing.heard(News::Track(TrackHeard::Ended { code }));
+    assert_eq!(standing.played().status, wire::MediaStatus::Gone);
+    standing.heard(News::Track(TrackHeard::Up { subscribers: 0 }));
+    let told = standing.played();
+    assert_eq!(told.status, wire::MediaStatus::Starting);
+    assert_eq!(told.detail, "");
+}

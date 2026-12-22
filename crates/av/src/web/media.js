@@ -2,7 +2,7 @@
 
 const RATE = 48000;
 const FRAME = 960;
-const TAP = `registerProcessor("ducktape-tap", class extends AudioWorkletProcessor {
+const WORKLETS = `registerProcessor("ducktape-tap", class extends AudioWorkletProcessor {
   constructor() { super(); this.frame = new Float32Array(${FRAME}); this.at = 0; }
   process(inputs) {
     const input = inputs[0] && inputs[0][0];
@@ -17,27 +17,58 @@ const TAP = `registerProcessor("ducktape-tap", class extends AudioWorkletProcess
     }
     return true;
   }
+});
+registerProcessor("ducktape-level", class extends AudioWorkletProcessor {
+  constructor() { super(); this.sum = 0; this.at = 0; }
+  process(inputs) {
+    const input = inputs[0] && inputs[0][0];
+    if (input) for (let i = 0; i < input.length; i++) this.sum += input[i] * input[i];
+    this.at += input ? input.length : 128;
+    if (this.at >= ${FRAME}) {
+      this.port.postMessage(this.sum / this.at);
+      this.sum = 0;
+      this.at = 0;
+    }
+    return true;
+  }
 });`;
 
-let shared;
-let tapped;
+const worklets = new WeakMap();
+let taps;
+let sounds;
 
 function said(error) {
   return String((error && error.message) || error || "the codec failed");
 }
 
-function audio() {
-  if (!shared) shared = new AudioContext({ sampleRate: RATE, latencyHint: "interactive" });
-  if (shared.state === "suspended") shared.resume();
-  return shared;
+function fresh() {
+  return new AudioContext({ sampleRate: RATE, latencyHint: "interactive" });
 }
 
-function tap(context) {
-  if (!tapped) {
-    const url = URL.createObjectURL(new Blob([TAP], { type: "text/javascript" }));
-    tapped = context.audioWorklet.addModule(url);
+function awake(context) {
+  if (context.state === "suspended") context.resume();
+  return context;
+}
+
+function worklet(context) {
+  if (!worklets.has(context)) {
+    const url = URL.createObjectURL(new Blob([WORKLETS], { type: "text/javascript" }));
+    worklets.set(context, context.audioWorklet.addModule(url));
   }
-  return tapped;
+  return worklets.get(context);
+}
+
+async function tapped(stream, frame) {
+  taps = awake(taps || fresh());
+  await worklet(taps);
+  const source = taps.createMediaStreamSource(stream);
+  const node = new AudioWorkletNode(taps, "ducktape-tap", { numberOfOutputs: 0 });
+  node.port.onmessage = (event) => frame(event.data);
+  source.connect(node);
+  return () => {
+    node.port.onmessage = null;
+    source.disconnect();
+  };
 }
 
 export async function devices() {
@@ -45,9 +76,15 @@ export async function devices() {
   return listed.map((device) => [device.kind, device.deviceId, device.label]);
 }
 
-export async function speaker(id) {
-  const context = audio();
-  if (context.setSinkId) await context.setSinkId(id || "");
+export class Watch {
+  constructor(changed) {
+    this.changed = () => changed();
+    if (navigator.mediaDevices) navigator.mediaDevices.addEventListener("devicechange", this.changed);
+  }
+
+  close() {
+    if (navigator.mediaDevices) navigator.mediaDevices.removeEventListener("devicechange", this.changed);
+  }
 }
 
 export function refusal(error) {
@@ -69,54 +106,85 @@ export class Mic {
         autoGainControl: true,
       },
     });
-    const context = audio();
-    await tap(context);
-    const source = context.createMediaStreamSource(stream);
-    const node = new AudioWorkletNode(context, "ducktape-tap", { numberOfOutputs: 0 });
-    node.port.onmessage = (event) => frame(event.data);
-    source.connect(node);
     const track = stream.getAudioTracks()[0];
     track.onended = () => ended();
-    return new Mic(stream, source, node, track.label);
-  }
-
-  constructor(stream, source, node, label) {
-    this.stream = stream;
-    this.source = source;
-    this.node = node;
-    this.label = label;
-    this.loop = null;
-  }
-
-  monitor(on) {
-    if (on && !this.loop) {
-      this.loop = audio().createGain();
-      this.source.connect(this.loop);
-      this.loop.connect(audio().destination);
-    } else if (!on && this.loop) {
-      this.loop.disconnect();
-      this.loop = null;
+    try {
+      return new Mic(stream, await tapped(stream, frame), track);
+    } catch (error) {
+      track.stop();
+      throw error;
     }
   }
 
+  constructor(stream, untap, track) {
+    this.stream = stream;
+    this.untap = untap;
+    this.track = track;
+    this.label = track.label;
+  }
+
   close() {
-    this.monitor(false);
-    this.node.port.onmessage = null;
-    this.source.disconnect();
-    this.stream.getTracks().forEach((track) => track.stop());
+    this.untap();
+    this.track.onended = null;
+    this.track.stop();
   }
 }
 
 export class Sounding {
-  constructor(samples, rate) {
-    const context = audio();
-    const buffer = context.createBuffer(1, Math.max(samples.length, 1), rate);
+  static async play(samples, rate, output) {
+    const sounding = await Sounding.on(output);
+    const buffer = sounding.context.createBuffer(1, Math.max(samples.length, 1), rate);
     buffer.copyToChannel(samples, 0);
-    this.node = context.createBufferSource();
-    this.node.buffer = buffer;
-    this.node.connect(context.destination);
-    this.ended = new Promise((done) => (this.node.onended = () => done()));
-    this.node.start();
+    const node = sounding.context.createBufferSource();
+    node.buffer = buffer;
+    node.onended = () => sounding.stop();
+    sounding.from(node);
+    node.start();
+    return sounding;
+  }
+
+  static async monitor(mic, output) {
+    const sounding = await Sounding.on(output);
+    sounding.from(sounding.context.createMediaStreamSource(mic.stream));
+    return sounding;
+  }
+
+  static async on(output) {
+    if (!output || !("setSinkId" in AudioContext.prototype)) {
+      sounds = awake(sounds || fresh());
+      return new Sounding(sounds, null);
+    }
+    const context = awake(fresh());
+    try {
+      await context.setSinkId(output);
+    } catch (error) {
+      context.close();
+      throw error;
+    }
+    return new Sounding(context, output);
+  }
+
+  constructor(context, output) {
+    this.context = context;
+    this.output = output;
+    this.ended = new Promise((done, lost) => {
+      this.done_ = done;
+      this.lost = lost;
+    });
+    this.ended.catch(() => {});
+    this.watch = output && new Watch(() => this.look());
+  }
+
+  from(node) {
+    this.node = node;
+    node.connect(this.context.destination);
+  }
+
+  async look() {
+    const listed = await navigator.mediaDevices.enumerateDevices();
+    if (listed.some((device) => device.kind === "audiooutput" && device.deviceId === this.output)) return;
+    this.lost(new Error("The speaker was disconnected."));
+    this.stop();
   }
 
   done() {
@@ -124,9 +192,67 @@ export class Sounding {
   }
 
   stop() {
-    try {
-      this.node.stop();
-    } catch (_) {}
+    if (!this.node) return;
+    this.node.disconnect();
+    this.node = null;
+    if (this.watch) {
+      this.watch.close();
+      this.context.close();
+    }
+    this.done_();
+  }
+}
+
+export class CallSpeaker {
+  constructor() {
+    this.context = fresh();
+  }
+
+  async route(output) {
+    awake(this.context);
+    if (this.context.setSinkId) await this.context.setSinkId(output || "");
+  }
+
+  close() {
+    this.context.close();
+  }
+}
+
+export class Heard {
+  constructor(speaker, level) {
+    this.context = awake(speaker.context);
+    this.out = this.context.createGain();
+    this.out.connect(this.context.destination);
+    this.open = true;
+    worklet(this.context).then(() => {
+      if (!this.open) return;
+      this.levels = new AudioWorkletNode(this.context, "ducktape-level", { numberOfOutputs: 0 });
+      this.levels.port.onmessage = (event) => level(event.data);
+      this.out.connect(this.levels);
+    });
+  }
+
+  play(stream) {
+    this.unplay();
+    this.element = new Audio();
+    this.element.muted = true;
+    this.element.srcObject = stream;
+    this.source = this.context.createMediaStreamSource(stream);
+    this.source.connect(this.out);
+  }
+
+  unplay() {
+    if (!this.source) return;
+    this.source.disconnect();
+    this.element.srcObject = null;
+    this.source = null;
+  }
+
+  close() {
+    this.open = false;
+    this.unplay();
+    this.out.disconnect();
+    if (this.levels) this.levels.port.onmessage = null;
   }
 }
 
@@ -154,14 +280,7 @@ export class Cam {
     const cam = await Cam.playing(stream, frame, ended);
     cam.fit = true;
     const heard = stream.getAudioTracks()[0];
-    if (heard) {
-      const context = audio();
-      await tap(context);
-      cam.sound = context.createMediaStreamSource(new MediaStream([heard]));
-      cam.tap = new AudioWorkletNode(context, "ducktape-tap", { numberOfOutputs: 0 });
-      cam.tap.port.onmessage = (event) => sound(event.data);
-      cam.sound.connect(cam.tap);
-    }
+    if (heard) cam.untap = await tapped(new MediaStream([heard]), sound);
     return cam;
   }
 
@@ -186,8 +305,7 @@ export class Cam {
     this.encoders = new Set();
     this.fit = false;
     this.open = true;
-    this.sound = null;
-    this.tap = null;
+    this.untap = () => {};
     const next = () => {
       if (!this.open) return;
       this.encoders.forEach((encoder) => encoder.offer(this.video));
@@ -211,10 +329,7 @@ export class Cam {
 
   close() {
     this.open = false;
-    if (this.tap) {
-      this.tap.port.onmessage = null;
-      this.sound.disconnect();
-    }
+    this.untap();
     this.encoders.forEach((encoder) => encoder.close());
     this.stream.getTracks().forEach((track) => track.stop());
     this.video.srcObject = null;
@@ -232,7 +347,7 @@ function readOut(canvas, paint, image, width, height) {
 }
 
 export class VoiceSend {
-  constructor(bitrate, packet) {
+  constructor(bitrate, packet, failed) {
     this.at = 0;
     this.encoder = new AudioEncoder({
       output: (chunk) => {
@@ -240,7 +355,7 @@ export class VoiceSend {
         chunk.copyTo(data);
         packet(data);
       },
-      error: (error) => (this.failed = said(error)),
+      error: (error) => failed(said(error)),
     });
     this.encoder.configure({
       codec: "opus",
@@ -249,10 +364,6 @@ export class VoiceSend {
       bitrate,
       opus: { frameDuration: (FRAME * 1e6) / RATE, useinbandfec: true },
     });
-  }
-
-  failure() {
-    return this.failed || null;
   }
 
   encode(frame) {
@@ -277,38 +388,31 @@ export class VoiceSend {
 }
 
 export class VoiceRecv {
-  constructor(depth, most) {
-    const context = audio();
+  constructor(heard, depth, most, failed) {
+    this.context = heard.context;
+    this.out = heard.out;
     this.lead = (depth * FRAME) / RATE;
     this.most = (most * FRAME) / RATE;
     this.at = 0;
     this.stamp = 0;
-    this.rms = 0;
-    this.out = context.createGain();
-    this.out.connect(context.destination);
     this.decoder = new AudioDecoder({
       output: (data) => this.play(data),
-      error: (error) => (this.failed = said(error)),
+      error: (error) => failed(said(error)),
     });
     this.decoder.configure({ codec: "opus", sampleRate: RATE, numberOfChannels: 1 });
   }
 
   push(packet) {
-    if (this.decoder.state !== "configured") return false;
+    if (this.decoder.state !== "configured") return;
     this.decoder.decode(new EncodedAudioChunk({ type: "key", timestamp: this.stamp, data: packet }));
     this.stamp += (FRAME * 1e6) / RATE;
-    return true;
   }
 
   play(data) {
-    const context = audio();
+    const context = awake(this.context);
     const samples = new Float32Array(data.numberOfFrames);
     data.copyTo(samples, { planeIndex: 0, format: "f32-planar" });
     data.close();
-    let sum = 0;
-    for (let i = 0; i < samples.length; i++) sum += samples[i] * samples[i];
-    this.rms = Math.sqrt(sum / Math.max(samples.length, 1));
-    this.fresh = true;
     const buffer = context.createBuffer(1, samples.length, RATE);
     buffer.copyToChannel(samples, 0);
     const node = context.createBufferSource();
@@ -320,26 +424,15 @@ export class VoiceRecv {
     this.at += buffer.duration;
   }
 
-  heard() {
-    const rms = this.fresh ? this.rms : 0;
-    this.fresh = false;
-    return rms;
-  }
-
-  failure() {
-    return this.failed || null;
-  }
-
   close() {
     if (this.decoder.state !== "closed") this.decoder.close();
-    this.out.disconnect();
   }
 }
 
 const AVC = "avc1.42E01F";
 
 export class VideoSend {
-  constructor(cam, gop, chunk) {
+  constructor(cam, gop, chunk, failed) {
     this.cam = cam;
     this.gop = gop;
     this.last = -Infinity;
@@ -352,7 +445,7 @@ export class VideoSend {
         encoded.copyTo(data);
         chunk(data, encoded.type === "key", Math.floor(encoded.timestamp / 1000));
       },
-      error: (error) => (this.failed = said(error)),
+      error: (error) => failed(said(error)),
     });
     this.rung = null;
     this.sending = false;
@@ -361,10 +454,6 @@ export class VideoSend {
 
   send(on) {
     this.sending = on;
-  }
-
-  failure() {
-    return this.failed || null;
   }
 
   key() {
@@ -432,7 +521,8 @@ export class VideoSend {
 }
 
 export class VideoRecv {
-  constructor(picture) {
+  constructor(picture, failed) {
+    this.fail = failed;
     this.canvas = new OffscreenCanvas(1, 1);
     this.paint = this.canvas.getContext("2d", { willReadFrequently: true });
     this.frame = null;
@@ -453,18 +543,14 @@ export class VideoRecv {
       },
       error: (error) => {
         if (this.shown) this.start();
-        else this.failed = said(error);
+        else this.fail(said(error));
       },
     });
     this.decoder.configure({ codec: AVC, optimizeForLatency: true });
   }
 
-  failure() {
-    return this.failed || null;
-  }
-
   push(data, key, ms) {
-    if (this.failed || this.decoder.state !== "configured") return;
+    if (this.decoder.state !== "configured") return;
     if (!key && !this.keyed) return;
     this.keyed = true;
     const type = key ? "key" : "delta";

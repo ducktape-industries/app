@@ -65,6 +65,7 @@ struct Inner {
     /// wait before a dial, the node's own. A refused dial is the request's
     /// answer, and a lost session is dialed again by the next request.
     not_before: Mutex<Option<Instant>>,
+    released: watch::Sender<()>,
 }
 
 impl Client {
@@ -83,6 +84,7 @@ impl Client {
             carried_to,
             conn: tokio::sync::Mutex::new(None),
             not_before: Mutex::new(None),
+            released: Default::default(),
         }))
     }
 
@@ -105,6 +107,10 @@ impl Session for Client {
     fn open(&self, ask: Ask) -> rt::Fut<'static, Result<Request, Error>> {
         let client = self.clone();
         Box::pin(async move { client.conn().await?.open(ask) })
+    }
+
+    fn released(&self) -> watch::Receiver<()> {
+        self.0.released.subscribe()
     }
 
     /// Over QUIC the close is a CONNECTION_CLOSE the endpoint sends after
@@ -639,9 +645,16 @@ impl Conn {
         tracing::info!(target: "ducktape::app", event = "live_session", reason = why.as_str(), "a live session closed");
         *lock(&self.table) = Table::default();
         self.aliased.notify_waiters();
+        self.released();
         #[cfg(not(feature = "browser"))]
         if let Path::Quic(connection) = &self.path {
             connection.close(0u32.into(), why.as_str().as_bytes());
+        }
+    }
+
+    fn released(&self) {
+        if let Some(client) = self.client.upgrade() {
+            client.released.send_replace(());
         }
     }
 
@@ -788,11 +801,32 @@ impl Conn {
             (request, entry.kind)
         };
         let control = match gone {
-            (request, Kind::Publish { .. }) => Control::Unpublish { request },
+            (request, Kind::Publish { .. }) => {
+                self.released();
+                Control::Unpublish { request }
+            }
             (request, Kind::Subscribe { .. }) => Control::Unsubscribe { request },
             (request, Kind::Watch { .. }) => Control::Unwatch { request },
         };
         let _ = self.control.send(control);
+    }
+
+    /// Request `id` ends with `word`: its entry goes, and its reader hears it.
+    fn end(&self, table: &mut Table, id: RequestId, word: &'static str) {
+        let Some(entry) = table.requests.remove(&id) else {
+            return;
+        };
+        if let Some(alias) = entry.kind.alias() {
+            table.aliases.remove(&alias);
+            table.gone.insert(alias);
+        }
+        let what = match entry.kind {
+            Kind::Publish { .. } => "the node ended this track",
+            Kind::Subscribe { .. } => "the node ended this subscription",
+            Kind::Watch { .. } => "the node ended this list",
+        };
+        entry.tell(Heard::Closed(Error::new(word, what)));
+        self.released();
     }
 
     /// One control message from the node.
@@ -886,7 +920,7 @@ impl Conn {
                     End::PublisherGone => refusal::PUBLISHER_GONE,
                     End::GrantRevoked => refusal::NOT_GRANTED,
                 };
-                end(&mut table, request, word);
+                self.end(&mut table, request, word);
             }
             Control::Waiting { request, .. } => {
                 if let Some(entry) = table.requests.get_mut(&request) {
@@ -912,7 +946,7 @@ impl Conn {
                 );
                 match dropped {
                     true => table.requests[&request].tell(Heard::Dropped(code)),
-                    false => end(&mut table, request, code.as_str()),
+                    false => self.end(&mut table, request, code.as_str()),
                 }
             }
             Control::GoAway { in_ms } => {
@@ -984,24 +1018,6 @@ impl Conn {
                 reader.latest.put(data.clone());
             }
         }
-    }
-}
-
-/// Request `id` ends with `word`: its entry goes, and its reader hears it.
-fn end(table: &mut Table, id: RequestId, word: &'static str) {
-    if let Some(entry) = table.requests.remove(&id) {
-        if let Some(alias) = entry.kind.alias() {
-            table.aliases.remove(&alias);
-        }
-        if let Some(alias) = entry.kind.alias() {
-            table.gone.insert(alias);
-        }
-        let what = match entry.kind {
-            Kind::Publish { .. } => "the node ended this track",
-            Kind::Subscribe { .. } => "the node ended this subscription",
-            Kind::Watch { .. } => "the node ended this list",
-        };
-        entry.tell(Heard::Closed(Error::new(word, what)));
     }
 }
 

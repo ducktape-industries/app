@@ -20,16 +20,16 @@
 //! light off), then frees the rest.
 //!
 //! Each microphone and speaker stream opens on the device picked (AAudio's
-//! own routing) and ends with it. While a microphone is open ([`activate`])
-//! a watcher looks every half second at what Android tells an app only
-//! when asked: whether it silenced the recording (a call, the app off the
-//! screen), which ends the microphone, and whether the monitor's sound
-//! fell onto the loudspeaker, which turns the monitor off.
+//! own routing) and ends with it. The app says when Android's callbacks
+//! told it that a device came or went ([`crate::devices_changed`]), that
+//! its recordings changed ([`recordings_changed`]: one Android silenced
+//! ends its microphone) or that the display turned ([`display_turned`]).
 use std::ffi::{CStr, CString, c_int, c_void};
 use std::ptr;
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::mpsc;
-use std::sync::{Arc, OnceLock};
-use std::time::{Duration, Instant};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
+use std::time::Duration;
 
 use cpal::traits::{DeviceTrait as _, HostTrait as _};
 use jni::objects::{JObject, JString, JValue};
@@ -40,7 +40,7 @@ use crate::android_rules::{
     Plane, facing_of, names, plays_loud, recognizable, size, upright, yuv420_to_bgra,
 };
 use crate::backend::{
-    AudioDevice, CameraDevice, Device, Facing, Got, MicFeed, Picture, Source, Status,
+    AudioDevice, CameraDevice, Device, Facing, Got, Holds, MicFeed, Picture, Source, Status,
 };
 
 #[link(name = "camera2ndk")]
@@ -216,7 +216,15 @@ pub(crate) fn heard() -> Option<Device> {
         .find(|device| device.default)
 }
 
-pub(crate) struct Active(Option<(mpsc::Sender<()>, std::thread::JoinHandle<()>)>);
+/// A microphone whose monitor is turned off once its sound falls onto the loudspeaker.
+pub(crate) struct Active(#[allow(dead_code)] Option<crate::changes::Listening>);
+
+/// The app itself says what Android tells it.
+pub(crate) struct Watch;
+
+pub(crate) fn watch_devices() -> Watch {
+    Watch
+}
 
 pub(crate) struct Prepared;
 
@@ -230,54 +238,64 @@ pub(crate) fn prepare(_device: Option<&str>) -> Result<Prepared, Status> {
     Ok(Prepared)
 }
 
-pub(crate) fn activate(
-    microphone: Option<(&Arc<MicFeed>, Option<&str>)>,
-) -> Result<Active, Status> {
-    Ok(Active(microphone.map(|(feed, _)| watch(feed.clone()))))
+pub(crate) fn activate(holds: Holds) -> Result<Active, Status> {
+    let Holds::Microphone(feed, _) = holds else {
+        return Ok(Active(None));
+    };
+    recorded_by(feed);
+    Ok(Active(Some(turned_off_when_it_falls(feed.clone()))))
 }
 
-impl Drop for Active {
-    fn drop(&mut self) {
-        if let Some((stop, watcher)) = self.0.take() {
-            drop(stop);
-            let _ = watcher.join();
+fn speakers() -> Vec<AudioDevice> {
+    let listed = listed(&cpal::default_host(), false).unwrap_or_default();
+    listed.into_iter().map(|(row, _)| row).collect()
+}
+
+fn turned_off_when_it_falls(feed: Arc<MicFeed>) -> crate::changes::Listening {
+    let before = Mutex::new(speakers());
+    crate::changes::listen(move || {
+        let now = speakers();
+        let mut before = before.lock().unwrap_or_else(PoisonError::into_inner);
+        let output = feed.output();
+        let fell = plays_loud(output.as_deref(), &now) && !plays_loud(output.as_deref(), &before);
+        if fell && feed.monitoring() {
+            feed.silence();
         }
+        *before = now;
+    })
+}
+
+static RECORDED: Mutex<Vec<Weak<MicFeed>>> = Mutex::new(Vec::new());
+static TAKEN_BY_ANOTHER: AtomicBool = AtomicBool::new(false);
+
+fn recorded_by(feed: &Arc<MicFeed>) {
+    let mut recorded = RECORDED.lock().unwrap_or_else(PoisonError::into_inner);
+    recorded.retain(|feed| feed.strong_count() > 0);
+    recorded.push(Arc::downgrade(feed));
+}
+
+pub fn recordings_changed() {
+    let Recordings { all, silenced } = recordings();
+    if silenced {
+        TAKEN_BY_ANOTHER.store(all > 1, Ordering::Relaxed);
+        let recorded = RECORDED.lock().unwrap_or_else(PoisonError::into_inner);
+        for feed in recorded.iter().filter_map(Weak::upgrade) {
+            feed.end(Status::Gone(crate::MICROPHONE_TAKEN.into()));
+        }
+    } else if all == 0 && TAKEN_BY_ANOTHER.swap(false, Ordering::Relaxed) {
+        crate::changes::devices_changed();
     }
 }
 
-const MICROPHONE_ROUTE_POLL_INTERVAL: Duration = Duration::from_millis(500);
-
-fn watch(feed: Arc<MicFeed>) -> (mpsc::Sender<()>, std::thread::JoinHandle<()>) {
-    let (stop, stopped) = mpsc::channel::<()>();
-    let watcher = std::thread::spawn(move || {
-        let mut loud = None;
-        while stopped.recv_timeout(MICROPHONE_ROUTE_POLL_INTERVAL)
-            == Err(mpsc::RecvTimeoutError::Timeout)
-        {
-            if silenced() {
-                return feed.end(Status::Gone(crate::MICROPHONE_TAKEN.into()));
-            }
-            if !feed.monitoring() {
-                loud = None;
-                continue;
-            }
-            let output = feed.output.lock().expect("feed output").clone();
-            let now = listed(&cpal::default_host(), false).is_ok_and(|listed| {
-                let outputs: Vec<_> = listed.into_iter().map(|(row, _)| row).collect();
-                plays_loud(output.as_deref(), &outputs)
-            });
-            if now && loud == Some(false) {
-                feed.silence();
-            }
-            loud = Some(now);
-        }
-    });
-    (stop, watcher)
+#[derive(Default)]
+struct Recordings {
+    all: i32,
+    silenced: bool,
 }
 
-fn silenced() -> bool {
+fn recordings() -> Recordings {
     if cached_sdk_version().is_none_or(|sdk| sdk < 29) {
-        return false;
+        return Recordings::default();
     }
     with_attached_jni_env_and_app_context(|env, app| {
         let audio = audio_manager(env, app)?;
@@ -289,10 +307,11 @@ fn silenced() -> bool {
                 &[],
             )?
             .l()?;
-        let count = env
+        let all = env
             .call_method(&active, jni::jni_str!("size"), jni::jni_sig!("()I"), &[])?
             .i()?;
-        for at in 0..count {
+        let mut silenced = false;
+        for at in 0..all {
             let recording = env
                 .call_method(
                     &active,
@@ -301,7 +320,7 @@ fn silenced() -> bool {
                     &[JValue::Int(at)],
                 )?
                 .l()?;
-            let silenced = env
+            silenced |= env
                 .call_method(
                     &recording,
                     jni::jni_str!("isClientSilenced"),
@@ -309,13 +328,10 @@ fn silenced() -> bool {
                     &[],
                 )?
                 .z()?;
-            if silenced {
-                return Ok(true);
-            }
         }
-        Ok(false)
+        Ok(Recordings { all, silenced })
     })
-    .unwrap_or(false)
+    .unwrap_or_default()
 }
 
 fn cached_sdk_version() -> Option<i32> {
@@ -519,11 +535,11 @@ pub(crate) struct Camera {
     events: mpsc::Receiver<Result<(), Status>>,
     front: bool,
     sensor: u32,
-    display: (u32, Instant),
     _manager: Manager,
 }
 
 pub(crate) fn open(id: &str) -> Result<Camera, Status> {
+    display_turned();
     let manager = Manager::new().map_err(Status::Failed)?;
     let id = CString::new(id).map_err(|_| Status::NoDevice)?;
     let characteristics = manager.characteristics(&id).ok_or(Status::NoDevice)?;
@@ -553,7 +569,6 @@ pub(crate) fn open(id: &str) -> Result<Camera, Status> {
         events,
         front: characteristics.facing == Facing::Front,
         sensor: characteristics.sensor,
-        display: (display_rotation_degrees(), Instant::now()),
         _manager: manager,
     };
     let window = camera
@@ -638,10 +653,7 @@ impl Source for Camera {
         if !wanted {
             return Ok(Got::Frame);
         }
-        if self.display.1.elapsed() > Duration::from_secs(1) {
-            self.display = (display_rotation_degrees(), Instant::now());
-        }
-        let turn = upright(self.sensor, self.display.0, self.front);
+        let turn = upright(self.sensor, DISPLAY.load(Ordering::Relaxed), self.front);
         Ok(picture(&image, turn, mirror).map_or(Got::Frame, Got::Picture))
     }
 }
@@ -674,6 +686,12 @@ impl Drop for Camera {
             drop(Box::from_raw(self.tell));
         }
     }
+}
+
+static DISPLAY: AtomicU32 = AtomicU32::new(0);
+
+pub fn display_turned() {
+    DISPLAY.store(display_rotation_degrees(), Ordering::Relaxed);
 }
 
 fn display_rotation_degrees() -> u32 {

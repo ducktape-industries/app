@@ -48,46 +48,46 @@ license = "Apache-2.0"
 abi = { git = "duck://duckpond-725bcad1/@ducktape-industries/forge/core", rev = "df323bac3b02c0a1331b076182fea90f4531b17f", package = "abi" }
 # the account key: core's pure ML-DSA-65 (FIPS 204), signer included; it builds wherever noded-client does, Android too
 mldsa = { git = "duck://duckpond-725bcad1/@ducktape-industries/forge/core", rev = "df323bac3b02c0a1331b076182fea90f4531b17f", package = "mldsa", features = ["signer"] }
-view-wire = { git = "duck://duckpond-725bcad1/forge/programs", rev = "d933edb13018aabd989d9a89c3f5942a9d2efb26", package = "view-wire" }
+view-wire = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b8dfcc7c1c3b58be3d9eed68eb7f6df64379ee80", package = "view-wire" }
 # `program::is_name`: the one spelling of a program id
-program = { git = "duck://duckpond-725bcad1/forge/programs", rev = "d933edb13018aabd989d9a89c3f5942a9d2efb26", package = "program" }
-ducklink = { git = "duck://duckpond-725bcad1/forge/programs", rev = "d933edb13018aabd989d9a89c3f5942a9d2efb26", package = "ducklink" }
-design = { git = "duck://duckpond-725bcad1/forge/programs", rev = "d933edb13018aabd989d9a89c3f5942a9d2efb26", package = "design" }
+program = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b8dfcc7c1c3b58be3d9eed68eb7f6df64379ee80", package = "program" }
+ducklink = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b8dfcc7c1c3b58be3d9eed68eb7f6df64379ee80", package = "ducklink" }
+design = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b8dfcc7c1c3b58be3d9eed68eb7f6df64379ee80", package = "design" }
 # `program.describe`: the runner a program's untrusted describe module goes through
-describe = { git = "duck://duckpond-725bcad1/forge/programs", rev = "d933edb13018aabd989d9a89c3f5942a9d2efb26", package = "describe" }
-borsh-json = { git = "duck://duckpond-725bcad1/forge/programs", rev = "d933edb13018aabd989d9a89c3f5942a9d2efb26", package = "borsh-json" }
+describe = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b8dfcc7c1c3b58be3d9eed68eb7f6df64379ee80", package = "describe" }
+borsh-json = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b8dfcc7c1c3b58be3d9eed68eb7f6df64379ee80", package = "borsh-json" }
 # the identity program's own types: the app's passkey lane and `crates/noded-client`'s flows
-identity = { git = "duck://duckpond-725bcad1/forge/programs", rev = "d933edb13018aabd989d9a89c3f5942a9d2efb26", package = "identity-contract" }
+identity = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b8dfcc7c1c3b58be3d9eed68eb7f6df64379ee80", package = "identity-contract" }
 # the identity program itself, whose code section a test reads
-identity-program = { git = "duck://duckpond-725bcad1/forge/programs", rev = "d933edb13018aabd989d9a89c3f5942a9d2efb26", package = "identity" }
-valset = { git = "duck://duckpond-725bcad1/forge/programs", rev = "d933edb13018aabd989d9a89c3f5942a9d2efb26", package = "valset-contract" }
-programs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "d933edb13018aabd989d9a89c3f5942a9d2efb26", package = "programs-contract" }
+identity-program = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b8dfcc7c1c3b58be3d9eed68eb7f6df64379ee80", package = "identity" }
+valset = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b8dfcc7c1c3b58be3d9eed68eb7f6df64379ee80", package = "valset-contract" }
+programs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b8dfcc7c1c3b58be3d9eed68eb7f6df64379ee80", package = "programs-contract" }
 # the programs program itself, which answers a test's roster queries
-programs-program = { git = "duck://duckpond-725bcad1/forge/programs", rev = "d933edb13018aabd989d9a89c3f5942a9d2efb26", package = "programs" }
-chat = { git = "duck://duckpond-725bcad1/forge/programs", rev = "d933edb13018aabd989d9a89c3f5942a9d2efb26", package = "chat-contract" }
-conversations = { git = "duck://duckpond-725bcad1/forge/programs", rev = "d933edb13018aabd989d9a89c3f5942a9d2efb26", package = "conversations-contract" }
-quickchat = { git = "duck://duckpond-725bcad1/forge/programs", rev = "d933edb13018aabd989d9a89c3f5942a9d2efb26", package = "quickchat-contract" }
+programs-program = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b8dfcc7c1c3b58be3d9eed68eb7f6df64379ee80", package = "programs" }
+chat = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b8dfcc7c1c3b58be3d9eed68eb7f6df64379ee80", package = "chat-contract" }
+conversations = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b8dfcc7c1c3b58be3d9eed68eb7f6df64379ee80", package = "conversations-contract" }
+quickchat = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b8dfcc7c1c3b58be3d9eed68eb7f6df64379ee80", package = "quickchat-contract" }
 # Spotlight's search of page bodies (`backend/search.rs`): pages' Search and its hits
-pages = { git = "duck://duckpond-725bcad1/forge/programs", rev = "d933edb13018aabd989d9a89c3f5942a9d2efb26", package = "pages-contract" }
+pages = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b8dfcc7c1c3b58be3d9eed68eb7f6df64379ee80", package = "pages-contract" }
 # the link_previews contract conversations labels the messages found in (`backend/search.rs`)
-store = { git = "duck://duckpond-725bcad1/forge/programs", rev = "d933edb13018aabd989d9a89c3f5942a9d2efb26", package = "store" }
-attribution = { git = "duck://duckpond-725bcad1/forge/programs", rev = "d933edb13018aabd989d9a89c3f5942a9d2efb26", package = "notifications-contract" }
+store = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b8dfcc7c1c3b58be3d9eed68eb7f6df64379ee80", package = "store" }
+attribution = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b8dfcc7c1c3b58be3d9eed68eb7f6df64379ee80", package = "notifications-contract" }
 # the one rule a notice is worded by, as every reader words it: the Wake extension's (`crates/wake`)
-notice-words = { git = "duck://duckpond-725bcad1/forge/programs", rev = "d933edb13018aabd989d9a89c3f5942a9d2efb26", package = "notice-words" }
+notice-words = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b8dfcc7c1c3b58be3d9eed68eb7f6df64379ee80", package = "notice-words" }
 # the notifications record's ops and queries: the Wake extension reads a notice, the phone says how far it received
-notifications-contract = { git = "duck://duckpond-725bcad1/forge/programs", rev = "d933edb13018aabd989d9a89c3f5942a9d2efb26", package = "notifications-contract" }
-model = { git = "duck://duckpond-725bcad1/forge/programs", rev = "d933edb13018aabd989d9a89c3f5942a9d2efb26", package = "halo-extension-model-contract" }
-model-wire = { git = "duck://duckpond-725bcad1/forge/programs", rev = "d933edb13018aabd989d9a89c3f5942a9d2efb26" }
-crosspond-contract = { git = "duck://duckpond-725bcad1/forge/programs", rev = "d933edb13018aabd989d9a89c3f5942a9d2efb26", package = "crosspond-contract" }
-egress-contract = { git = "duck://duckpond-725bcad1/forge/programs", rev = "d933edb13018aabd989d9a89c3f5942a9d2efb26", package = "egress-contract" }
-sessions-contract = { git = "duck://duckpond-725bcad1/forge/programs", rev = "d933edb13018aabd989d9a89c3f5942a9d2efb26", package = "sessions-contract" }
-files = { git = "duck://duckpond-725bcad1/forge/programs", rev = "d933edb13018aabd989d9a89c3f5942a9d2efb26", package = "files-contract" }
-harness = { git = "duck://duckpond-725bcad1/forge/programs", rev = "d933edb13018aabd989d9a89c3f5942a9d2efb26", package = "harness-contract" }
-access = { git = "duck://duckpond-725bcad1/forge/programs", rev = "d933edb13018aabd989d9a89c3f5942a9d2efb26", package = "access-contract" }
-blobs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "d933edb13018aabd989d9a89c3f5942a9d2efb26", package = "blobs-contract" }
-mls-keys = { git = "duck://duckpond-725bcad1/forge/programs", rev = "d933edb13018aabd989d9a89c3f5942a9d2efb26", package = "mls-keys" }
-mls-view = { git = "duck://duckpond-725bcad1/forge/programs", rev = "d933edb13018aabd989d9a89c3f5942a9d2efb26", package = "mls-view" }
-push = { git = "duck://duckpond-725bcad1/forge/programs", rev = "d933edb13018aabd989d9a89c3f5942a9d2efb26", package = "push-contract" }
+notifications-contract = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b8dfcc7c1c3b58be3d9eed68eb7f6df64379ee80", package = "notifications-contract" }
+model = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b8dfcc7c1c3b58be3d9eed68eb7f6df64379ee80", package = "halo-extension-model-contract" }
+model-wire = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b8dfcc7c1c3b58be3d9eed68eb7f6df64379ee80" }
+crosspond-contract = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b8dfcc7c1c3b58be3d9eed68eb7f6df64379ee80", package = "crosspond-contract" }
+egress-contract = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b8dfcc7c1c3b58be3d9eed68eb7f6df64379ee80", package = "egress-contract" }
+sessions-contract = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b8dfcc7c1c3b58be3d9eed68eb7f6df64379ee80", package = "sessions-contract" }
+files = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b8dfcc7c1c3b58be3d9eed68eb7f6df64379ee80", package = "files-contract" }
+harness = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b8dfcc7c1c3b58be3d9eed68eb7f6df64379ee80", package = "harness-contract" }
+access = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b8dfcc7c1c3b58be3d9eed68eb7f6df64379ee80", package = "access-contract" }
+blobs = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b8dfcc7c1c3b58be3d9eed68eb7f6df64379ee80", package = "blobs-contract" }
+mls-keys = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b8dfcc7c1c3b58be3d9eed68eb7f6df64379ee80", package = "mls-keys" }
+mls-view = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b8dfcc7c1c3b58be3d9eed68eb7f6df64379ee80", package = "mls-view" }
+push = { git = "duck://duckpond-725bcad1/forge/programs", rev = "b8dfcc7c1c3b58be3d9eed68eb7f6df64379ee80", package = "push-contract" }
 
 # --- node-side: ducktape-industries/ducktape at the rev the programs rev above pins ---
 ducktape-home = { git = "duck://duckpond-725bcad1/@ducktape-industries/forge/core", rev = "df323bac3b02c0a1331b076182fea90f4531b17f", package = "ducktape-home" }

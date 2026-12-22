@@ -2,11 +2,12 @@
 //! another program opens here; the call hears the room's voices mixed, speaks on the lent track and
 //! the speaker, and tells who is here and who speaks. Either end ending ends the other.
 use std::collections::{BTreeMap, HashMap};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
 use std::sync::mpsc::{self as sync_mpsc, TryRecvError};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use std::time::{Duration, Instant};
 
+use ducktape_av::choice::Pick;
 use ducktape_av::codec::{AudioEncoder, FRAME};
 use ducktape_av::mixer::{Mixer, Source};
 use ducktape_av::{Speaking, voice};
@@ -224,7 +225,7 @@ pub(super) fn join(view: &mut View, id: u64, payload: &[u8]) {
         Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
     };
     let (chain, program) = (view.connection.chain.clone(), view.program);
-    let hears = move || {
+    let hears = move |_: &sync_mpsc::Sender<Mic>| {
         let key = super::live::stamp_room(&chain, &ask.program, &ask.room)?;
         claim(&key, program, &ask.room).map(joined)
     };
@@ -243,7 +244,7 @@ fn joined(claimed: Claimed) -> Hears {
     let publication = live.publish(&track, Mode::Datagram, VOICE_PRIORITY);
     let mixing = room.clone();
     let speaks: Speaks =
-        Box::new(move |call, speaker, changes, told| speak(mixing, call, speaker, changes, told));
+        Box::new(move |call, changes, told| speak(&mixing, &call, &changes, &told));
     let lent = Lent {
         publication,
         numbering: AudioNumbering::default(),
@@ -261,6 +262,7 @@ fn joined(claimed: Claimed) -> Hears {
         room,
     };
     Hears {
+        io: voice::hold(Pick::default()),
         speaks,
         lent: Some(lent),
         room: Some(Hearing { ends, watch }),
@@ -324,7 +326,21 @@ impl Drop for Ends {
     }
 }
 
-type Voices = BTreeMap<String, (u64, Arc<Source>)>;
+/// How loud a voice last was, 0 to 1.
+#[derive(Default)]
+struct Loudness(AtomicU32);
+
+impl Loudness {
+    fn set(&self, level: f32) {
+        self.0.store(level.to_bits(), Ordering::Relaxed);
+    }
+
+    fn now(&self) -> f32 {
+        f32::from_bits(self.0.load(Ordering::Relaxed))
+    }
+}
+
+type Voices = BTreeMap<String, (u64, Arc<Loudness>)>;
 
 #[derive(Clone, Default)]
 struct Room {
@@ -366,19 +382,20 @@ impl Watch {
             if reading.contains_key(&announce.name) {
                 continue;
             }
-            let Ok(source) = self.room.mixer.source() else {
+            let loudness = Arc::new(Loudness::default());
+            let heard = loudness.clone();
+            let Ok(source) = self.room.mixer.source(move |level| heard.set(level)) else {
                 continue;
             };
-            let source = Arc::new(source);
             let track = LiveTrack {
                 room: self.track.room.clone(),
                 name: announce.name.clone(),
             };
             reading.insert(
                 announce.name.clone(),
-                Reading::of(&self.live, &track, source.clone()),
+                Reading::of(&self.live, &track, source),
             );
-            lock(&self.room.voices).insert(announce.name, (announce.by, source));
+            lock(&self.room.voices).insert(announce.name, (announce.by, loudness));
         }
     }
 }
@@ -390,7 +407,7 @@ fn heard(hears: &[String], lent: &str, name: &str) -> bool {
 struct Reading(rt::task::Task);
 
 impl Reading {
-    fn of(live: &HostLive, track: &LiveTrack, source: Arc<Source>) -> Self {
+    fn of(live: &HostLive, track: &LiveTrack, source: Source) -> Self {
         let mut subscription = live.subscribe(track, Start::Next);
         Self(rt::task::spawn(async move {
             while let Some(item) = subscription.recv().await {
@@ -414,16 +431,11 @@ impl Drop for Reading {
 }
 
 fn speak(
-    room: Room,
-    call: Call,
-    speaker: Arc<OnceLock<voice::Voice>>,
-    changes: sync_mpsc::Receiver<Mic>,
-    told: mpsc::UnboundedSender<VoiceItem>,
+    room: &Room,
+    call: &Call,
+    changes: &sync_mpsc::Receiver<Mic>,
+    told: &mpsc::UnboundedSender<VoiceItem>,
 ) {
-    let io = voice::hold();
-    if let Ok(voice) = io.voice() {
-        let _ = speaker.set(voice);
-    }
     let mut encoder = AudioEncoder::new(VOICE_BITRATE).ok();
     let (mut connected, mut muted) = (false, false);
     let mut people = People::default();
@@ -434,6 +446,7 @@ fn speak(
             match changes.try_recv() {
                 Ok(Mic::Connected) => connected = true,
                 Ok(Mic::Muted(now)) => muted = now,
+                Ok(Mic::Frame(_) | Mic::Microphone(_)) => {}
                 Ok(Mic::Ended) | Err(TryRecvError::Disconnected) => return,
                 Err(TryRecvError::Empty) => break,
             }
@@ -441,7 +454,7 @@ fn speak(
         room.mixer.pull(&mut frame);
         let levels: Vec<(u64, f32)> = lock(&room.voices)
             .values()
-            .map(|(by, source)| (*by, source.level()))
+            .map(|(by, loudness)| (*by, loudness.now()))
             .collect();
         let sent_ms = call.packets_spoken() * PACKET.as_millis() as u64;
         if let Some(said) = people.heard(levels, sent_ms, Instant::now())

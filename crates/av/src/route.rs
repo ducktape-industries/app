@@ -1,0 +1,453 @@
+//! Which microphone and speaker the app's voice I/O is on, and what it does when one is lost,
+//! refused, picked or back: decided here once for every system, moved only by what it is told and
+//! acting through [`Devices`].
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use crate::choice::Pick;
+use crate::feed::{Status, speaker_problem};
+
+const INSTEAD: &str = "On the system's speaker: the one you picked isn't there.";
+
+/// What a capture hears of the microphone.
+pub enum Captured<'a> {
+    /// 20 ms, echo-cancelled, and its level, 0 to 1 (-60 to 0 dBFS).
+    Frame(&'a [f32; crate::feed::SOUND_FRAME], f32),
+    /// Where the microphone is, and its name.
+    Status(Status, String),
+}
+
+/// The speaker every voice plays on.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Speaker {
+    pub status: Status,
+    /// it is the system's own, for the one picked is not there
+    pub instead: bool,
+}
+
+impl Speaker {
+    /// What is wrong with it, in a line, for as long as it holds; empty while nothing is.
+    pub fn problem(&self) -> String {
+        match &self.status {
+            Status::Starting | Status::Live if self.instead => INSTEAD.into(),
+            status => speaker_problem(status),
+        }
+    }
+}
+
+/// What a voice hears of its playing.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Played {
+    /// Whether the person speaks.
+    Speaking(bool),
+    Speaker(Speaker),
+    /// This build can no longer decode it: why, in a line.
+    Undecoded(String),
+}
+
+pub(crate) type Routed = Box<dyn FnOnce(Result<(), Status>) + Send>;
+
+pub(crate) enum Happened {
+    /// A capture, a voice or a pick came or went.
+    Wanted,
+    Routed(Routed),
+    DevicesChanged,
+    Microphone(u64, Status, String),
+    Speaker(u64, Status),
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Choice {
+    pub(crate) input: Option<String>,
+    pub(crate) output: Option<String>,
+}
+
+impl Choice {
+    pub(crate) fn take(&mut self, pick: Pick) {
+        if let Some(input) = pick.input {
+            self.input = input;
+        }
+        if let Some(output) = pick.output {
+            self.output = output;
+        }
+    }
+}
+
+/// One opening of a device: the number its news carries and whether any sound went through it.
+#[derive(Clone)]
+pub(crate) struct Opening {
+    pub(crate) number: u64,
+    pub(crate) sounded: Arc<AtomicBool>,
+}
+
+/// The voice I/O a [`Route`] serves, and the devices it opens for it.
+pub(crate) trait Devices {
+    /// Closes its device when dropped.
+    type Lease;
+    fn choice(&self) -> Choice;
+    fn captures(&self) -> bool;
+    fn plays(&self) -> bool;
+    fn microphone(&self, device: Option<String>, opening: Opening) -> Self::Lease;
+    fn speaker(&self, device: Option<String>, opening: Opening) -> Self::Lease;
+    fn lists_speaker(&self, id: &str) -> bool;
+    fn tell_microphone(&self, status: Status, name: String);
+    fn tell_speaker(&self, speaker: Speaker);
+}
+
+struct Slot<L> {
+    opened: Option<(Opening, L)>,
+    waits: bool,
+    denied: bool,
+}
+
+impl<L> Default for Slot<L> {
+    fn default() -> Self {
+        Self {
+            opened: None,
+            waits: false,
+            denied: false,
+        }
+    }
+}
+
+impl<L> Slot<L> {
+    fn asks_again(&mut self) {
+        self.waits = false;
+        self.denied = false;
+    }
+
+    fn close(&mut self) {
+        self.opened = None;
+        self.asks_again();
+    }
+
+    fn is(&self, number: u64) -> bool {
+        self.opened
+            .as_ref()
+            .is_some_and(|(opening, _)| opening.number == number)
+    }
+
+    fn ended(&mut self, status: &Status) {
+        let sounded = self
+            .opened
+            .take()
+            .is_some_and(|(opening, _)| opening.sounded.load(Ordering::Relaxed));
+        self.denied = *status == Status::Denied;
+        self.waits = !sounded;
+    }
+
+    fn devices_changed(&mut self) {
+        self.waits = self.denied;
+    }
+}
+
+pub(crate) struct Route<L> {
+    choice: Choice,
+    microphone: Slot<L>,
+    speaker: Slot<L>,
+    on_the_default: bool,
+    routed: Vec<Routed>,
+    number: u64,
+}
+
+impl<L> Default for Route<L> {
+    fn default() -> Self {
+        Self {
+            choice: Choice::default(),
+            microphone: Slot::default(),
+            speaker: Slot::default(),
+            on_the_default: false,
+            routed: Vec::new(),
+            number: 0,
+        }
+    }
+}
+
+impl<L> Route<L> {
+    pub(crate) fn heard(&mut self, on: &impl Devices<Lease = L>, news: Happened) {
+        match news {
+            Happened::Wanted => {}
+            Happened::Routed(told) => {
+                self.speaker.close();
+                self.on_the_default = false;
+                self.routed.push(told);
+            }
+            Happened::DevicesChanged => {
+                self.microphone.devices_changed();
+                self.speaker.devices_changed();
+                let picked = self.choice.output.as_deref();
+                let picked_is_back =
+                    self.on_the_default && picked.is_some_and(|id| on.lists_speaker(id));
+                if picked_is_back {
+                    self.speaker.close();
+                    self.on_the_default = false;
+                }
+            }
+            Happened::Microphone(number, status, name) if self.microphone.is(number) => {
+                if ended(&status) {
+                    self.microphone.ended(&status);
+                }
+                on.tell_microphone(status, name);
+            }
+            Happened::Speaker(number, status) if self.speaker.is(number) => {
+                match &status {
+                    Status::Starting => {}
+                    Status::Live => self.tell_routed(Ok(())),
+                    why => self.tell_routed(Err(why.clone())),
+                }
+                let mut told = status;
+                if ended(&told) {
+                    self.speaker.ended(&told);
+                    if self.falls_to_the_default(&told) {
+                        told = Status::Starting;
+                    }
+                }
+                on.tell_speaker(Speaker {
+                    status: told,
+                    instead: self.on_the_default,
+                });
+            }
+            Happened::Microphone(..) | Happened::Speaker(..) => {}
+        }
+    }
+
+    fn falls_to_the_default(&mut self, status: &Status) -> bool {
+        let is_not_there = matches!(status, Status::Gone(_) | Status::NoDevice);
+        let was_picked = self.choice.output.is_some() && !self.on_the_default;
+        let falls = is_not_there && was_picked;
+        if falls {
+            self.on_the_default = true;
+            self.speaker.waits = false;
+        }
+        falls
+    }
+
+    fn tell_routed(&mut self, routed: Result<(), Status>) {
+        for told in self.routed.drain(..) {
+            told(routed.clone());
+        }
+    }
+
+    /// Opens and closes what `on` now wants.
+    pub(crate) fn settle(&mut self, on: &impl Devices<Lease = L>) {
+        let choice = on.choice();
+        if choice.input != self.choice.input {
+            self.microphone.close();
+        }
+        if choice.output != self.choice.output {
+            self.speaker.close();
+            self.on_the_default = false;
+        }
+        self.choice = choice;
+        match (on.captures(), self.microphone.opened.is_some()) {
+            (true, false) if !self.microphone.waits => {
+                let opening = self.opening();
+                let lease = on.microphone(self.choice.input.clone(), opening.clone());
+                self.microphone.opened = Some((opening, lease));
+            }
+            (false, true) => {
+                self.microphone.close();
+                on.tell_microphone(Status::Starting, String::new());
+            }
+            (false, false) => self.microphone.asks_again(),
+            _ => {}
+        }
+        match (on.plays(), self.speaker.opened.is_some()) {
+            (true, false) if !self.speaker.waits => {
+                let device = self.choice.output.clone().filter(|_| !self.on_the_default);
+                let opening = self.opening();
+                let lease = on.speaker(device, opening.clone());
+                self.speaker.opened = Some((opening, lease));
+            }
+            (false, true) => {
+                self.speaker.close();
+                self.on_the_default = false;
+                on.tell_speaker(Speaker::default());
+            }
+            (false, false) => self.speaker.asks_again(),
+            _ => {}
+        }
+        if !on.plays() {
+            self.tell_routed(Ok(()));
+        }
+    }
+
+    fn opening(&mut self) -> Opening {
+        self.number += 1;
+        Opening {
+            number: self.number,
+            sounded: Arc::default(),
+        }
+    }
+}
+
+fn ended(status: &Status) -> bool {
+    !matches!(status, Status::Starting | Status::Live)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::RefCell;
+
+    #[derive(Default)]
+    struct Fake {
+        choice: Choice,
+        listed: Vec<&'static str>,
+        microphones: RefCell<Vec<Opening>>,
+        speakers: RefCell<Vec<Opening>>,
+        said: RefCell<Vec<String>>,
+    }
+
+    impl Fake {
+        fn say(&self, what: String) {
+            self.said.borrow_mut().push(what);
+        }
+
+        fn said(&self) -> Vec<String> {
+            self.said.take()
+        }
+    }
+
+    fn last(opened: &RefCell<Vec<Opening>>, sounded: bool) -> u64 {
+        let opened = opened.borrow();
+        let last = opened.last().expect("one was opened");
+        last.sounded.store(sounded, Ordering::Relaxed);
+        last.number
+    }
+
+    impl Devices for Fake {
+        type Lease = ();
+
+        fn choice(&self) -> Choice {
+            self.choice.clone()
+        }
+
+        fn captures(&self) -> bool {
+            true
+        }
+
+        fn plays(&self) -> bool {
+            true
+        }
+
+        fn microphone(&self, device: Option<String>, opening: Opening) {
+            self.say(format!("opens microphone {device:?}"));
+            self.microphones.borrow_mut().push(opening);
+        }
+
+        fn speaker(&self, device: Option<String>, opening: Opening) {
+            self.say(format!("opens speaker {device:?}"));
+            self.speakers.borrow_mut().push(opening);
+        }
+
+        fn lists_speaker(&self, id: &str) -> bool {
+            self.listed.contains(&id)
+        }
+
+        fn tell_microphone(&self, status: Status, _: String) {
+            self.say(format!("microphone {status:?}"));
+        }
+
+        fn tell_speaker(&self, speaker: Speaker) {
+            self.say(format!(
+                "speaker {:?}: {}",
+                speaker.status,
+                speaker.problem()
+            ));
+        }
+    }
+
+    fn told(route: &mut Route<()>, on: &Fake, news: Happened) -> Vec<String> {
+        route.heard(on, news);
+        route.settle(on);
+        on.said()
+    }
+
+    #[test]
+    fn a_lost_microphone_is_told_and_no_other_one_is_ever_taken_for_it() {
+        let on = Fake {
+            choice: Choice {
+                input: Some("headset".into()),
+                output: None,
+            },
+            ..Default::default()
+        };
+        let mut route = Route::default();
+        route.settle(&on);
+        on.said();
+        let gone = Status::Gone(String::new());
+        let lost = Happened::Microphone(last(&on.microphones, true), gone, String::new());
+        assert_eq!(
+            told(&mut route, &on, lost),
+            [
+                "microphone Gone(\"\")",
+                "opens microphone Some(\"headset\")"
+            ],
+            "one that had sounded is asked for again at once"
+        );
+        let number = last(&on.microphones, false);
+        let missing = Happened::Microphone(number, Status::NoDevice, String::new());
+        assert_eq!(told(&mut route, &on, missing), ["microphone NoDevice"]);
+        assert!(told(&mut route, &on, Happened::Wanted).is_empty());
+        assert_eq!(
+            told(&mut route, &on, Happened::DevicesChanged),
+            ["opens microphone Some(\"headset\")"]
+        );
+    }
+
+    #[test]
+    fn a_picked_speaker_that_goes_is_said_from_the_first_moment_until_it_is_back() {
+        let mut on = Fake {
+            choice: Choice {
+                input: None,
+                output: Some("headset".into()),
+            },
+            ..Default::default()
+        };
+        let mut route = Route::default();
+        route.settle(&on);
+        on.said();
+        let live = |on: &Fake| Happened::Speaker(last(&on.speakers, true), Status::Live);
+        let news = live(&on);
+        assert_eq!(told(&mut route, &on, news), ["speaker Live: "]);
+        let gone = Status::Gone("The speaker was disconnected.".into());
+        let news = Happened::Speaker(last(&on.speakers, true), gone);
+        assert_eq!(
+            told(&mut route, &on, news),
+            [
+                format!("speaker Starting: {INSTEAD}"),
+                "opens speaker None".into()
+            ]
+        );
+        let news = live(&on);
+        assert_eq!(
+            told(&mut route, &on, news),
+            [format!("speaker Live: {INSTEAD}")]
+        );
+        on.listed = vec!["headset"];
+        assert_eq!(
+            told(&mut route, &on, Happened::DevicesChanged),
+            ["opens speaker Some(\"headset\")"]
+        );
+        let news = live(&on);
+        assert_eq!(told(&mut route, &on, news), ["speaker Live: "]);
+    }
+
+    #[test]
+    fn a_refused_microphone_waits_for_the_person_and_not_for_a_device() {
+        let mut on = Fake::default();
+        let mut route = Route::default();
+        route.settle(&on);
+        on.said();
+        let number = last(&on.microphones, false);
+        let refused = Happened::Microphone(number, Status::Denied, String::new());
+        assert_eq!(told(&mut route, &on, refused), ["microphone Denied"]);
+        assert!(told(&mut route, &on, Happened::DevicesChanged).is_empty());
+        on.choice.input = Some("other".into());
+        assert_eq!(
+            told(&mut route, &on, Happened::Wanted),
+            ["opens microphone Some(\"other\")"]
+        );
+    }
+}

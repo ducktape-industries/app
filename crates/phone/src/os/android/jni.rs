@@ -21,6 +21,8 @@
 //! - `ime(session, kind, text, start, end)`: the Activity's `InputConnection`
 //!   (gm's `GpuiInputActivity` contract, gm `android/host.rs` `ime_event`).
 //! - `memoryWarning()`: `onTrimMemory` at a level that is memory pressure.
+//! - `devicesChanged()`, `recordingsChanged()`, `displayTurned()`: Android's
+//!   callbacks to `Devices.kt`, on its own thread, for `ducktape_av`.
 //! - `screenStopped()`: the person or the system ended a huddle's screen share.
 //! - `link(url)`: a `duck://` or `ducktape://` intent's data.
 //! - `pushToken(kind, token)`: this device's push token (`fcm`), for the
@@ -338,6 +340,33 @@ pub extern "system" fn Java_industries_ducktape_mobile_Native_screenStopped(
     _: JClass<'_>,
 ) {
     ducktape_av::screen_stopped();
+}
+
+/// `Native.devicesChanged`.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_industries_ducktape_mobile_Native_devicesChanged(
+    _: EnvUnowned<'_>,
+    _: JClass<'_>,
+) {
+    ducktape_av::devices_changed();
+}
+
+/// `Native.recordingsChanged`.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_industries_ducktape_mobile_Native_recordingsChanged(
+    _: EnvUnowned<'_>,
+    _: JClass<'_>,
+) {
+    ducktape_av::recordings_changed();
+}
+
+/// `Native.displayTurned`.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_industries_ducktape_mobile_Native_displayTurned(
+    _: EnvUnowned<'_>,
+    _: JClass<'_>,
+) {
+    ducktape_av::display_turned();
 }
 
 /// `Native.memoryWarning`: the OS asked the app to give memory back.

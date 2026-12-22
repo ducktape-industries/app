@@ -54,7 +54,9 @@ use objc2_foundation::{
     NSArray, NSError, NSNotification, NSNotificationCenter, NSNotificationName, NSNumber, NSString,
 };
 
-use crate::backend::{AudioDevice, AudioKind, CameraDevice, Device, Facing, MicFeed, Status};
+use crate::backend::{
+    AudioDevice, AudioKind, CameraDevice, Device, Facing, Holds, MicFeed, Status,
+};
 
 pub(crate) use crate::apple::{camera_allowed, microphone_allowed, open};
 
@@ -178,17 +180,17 @@ fn number(notification: &NSNotification, key: &NSString) -> Option<isize> {
     Some(value.downcast::<NSNumber>().ok()?.integerValue())
 }
 
-struct Holds {
+struct Held {
     all: usize,
     microphones: usize,
 }
 
-static ACTIVE: Mutex<Holds> = Mutex::new(Holds {
+static ACTIVE: Mutex<Held> = Mutex::new(Held {
     all: 0,
     microphones: 0,
 });
 
-fn records(holds: &Holds, microphone: bool) -> bool {
+fn records(holds: &Held, microphone: bool) -> bool {
     microphone || holds.microphones > 0
 }
 
@@ -681,7 +683,73 @@ fn fell(notification: &NSNotification) -> bool {
 
 pub(crate) struct Active {
     microphone: bool,
-    observers: Vec<Retained<ProtocolObject<dyn NSObjectProtocol>>>,
+    _observers: Observers,
+}
+
+#[derive(Default)]
+struct Observers(Vec<Retained<ProtocolObject<dyn NSObjectProtocol>>>);
+
+// SAFETY: an observer is only handed back to the notification center, which takes it on any thread
+unsafe impl Send for Observers {}
+
+impl Observers {
+    fn hear(
+        &mut self,
+        name: Option<&'static NSNotificationName>,
+        heard: impl Fn(&NSNotification) + 'static,
+    ) {
+        let Some(name) = name else { return };
+        let block = RcBlock::new(move |notification: NonNull<NSNotification>| {
+            // SAFETY: the notification the center lends for this call
+            heard(unsafe { notification.as_ref() });
+        });
+        // SAFETY: an observer block on the posting thread, removed as this drops
+        self.0.push(unsafe {
+            NSNotificationCenter::defaultCenter().addObserverForName_object_queue_usingBlock(
+                Some(name),
+                None,
+                None,
+                &block,
+            )
+        });
+    }
+}
+
+impl Drop for Observers {
+    fn drop(&mut self) {
+        let center = NSNotificationCenter::defaultCenter();
+        for observer in &self.0 {
+            // SAFETY: an observer these added
+            unsafe { center.removeObserver(observer.as_ref()) };
+        }
+    }
+}
+
+/// The session's routes coming and going, and the audio given back, until dropped.
+pub(crate) struct Watch(#[allow(dead_code)] Observers);
+
+pub(crate) fn watch_devices() -> Watch {
+    let mut observers = Observers::default();
+    // SAFETY: AVFAudio constants
+    let (routed, interrupted, reset) = unsafe {
+        (
+            AVAudioSessionRouteChangeNotification,
+            AVAudioSessionInterruptionNotification,
+            AVAudioSessionMediaServicesWereResetNotification,
+        )
+    };
+    observers.hear(routed, |notification| {
+        if came_or_went(notification) {
+            crate::changes::devices_changed();
+        }
+    });
+    observers.hear(interrupted, |notification| {
+        if interruption(notification) == Some(AVAudioSessionInterruptionType::Ended) {
+            crate::changes::devices_changed();
+        }
+    });
+    observers.hear(reset, |_| crate::changes::devices_changed());
+    Watch(observers)
 }
 
 pub(crate) struct Prepared;
@@ -696,35 +764,30 @@ pub(crate) fn prepare(_device: Option<&str>) -> Result<Prepared, Status> {
     Ok(Prepared)
 }
 
-pub(crate) fn activate(
-    microphone: Option<(&Arc<MicFeed>, Option<&str>)>,
-) -> Result<Active, Status> {
+pub(crate) fn activate(holding: Holds) -> Result<Active, Status> {
+    let microphone = matches!(holding, Holds::Microphone(..));
     {
         let mut holds = ACTIVE.lock().expect("audio session");
-        let session = configured(records(&holds, microphone.is_some())).map_err(Status::Failed)?;
+        let session = configured(records(&holds, microphone)).map_err(Status::Failed)?;
         if holds.all == 0 {
             // SAFETY: the session's documented activation, off the main
             // thread (it can block)
             unsafe { session.setActive_error(true) }.map_err(|error| refused(&error))?;
         }
         holds.all += 1;
-        holds.microphones += usize::from(microphone.is_some());
+        holds.microphones += usize::from(microphone);
     }
     Ok(Active {
-        microphone: microphone.is_some(),
-        observers: microphone
-            .map(|(feed, named)| watch(feed, named))
-            .unwrap_or_default(),
+        microphone,
+        _observers: match holding {
+            Holds::Microphone(feed, named) => watch(feed, named),
+            Holds::Speaker(ends) => ended(move |why| ends(Status::Gone(why.into())), SPEAKER_TAKEN),
+        },
     })
 }
 
 impl Drop for Active {
     fn drop(&mut self) {
-        let center = NSNotificationCenter::defaultCenter();
-        for observer in &self.observers {
-            // SAFETY: an observer this hold added
-            unsafe { center.removeObserver(observer.as_ref()) };
-        }
         let mut holds = ACTIVE.lock().expect("audio session");
         holds.all -= 1;
         holds.microphones -= usize::from(self.microphone);
@@ -744,66 +807,55 @@ impl Drop for Active {
     }
 }
 
-fn watch(
-    feed: &Arc<MicFeed>,
-    named: Option<&str>,
-) -> Vec<Retained<ProtocolObject<dyn NSObjectProtocol>>> {
-    let center = NSNotificationCenter::defaultCenter();
-    let observe = |name: Option<&'static NSNotificationName>,
-                   why: fn(&NSNotification) -> Option<&'static str>| {
-        let feed = feed.clone();
-        let gone = RcBlock::new(move |notification: NonNull<NSNotification>| {
-            // SAFETY: the notification the center lends for this call
-            if let Some(why) = why(unsafe { notification.as_ref() }) {
-                feed.end(Status::Gone(why.into()));
-            }
-        });
-        // SAFETY: an observer block on the posting thread; removed when
-        // the hold drops
-        name.map(|name| unsafe {
-            center.addObserverForName_object_queue_usingBlock(Some(name), None, None, &gone)
-        })
-    };
+const SPEAKER_TAKEN: &str = "A call or another app took the sound.";
+
+fn ended(ends: impl Fn(&'static str) + 'static, taken: &'static str) -> Observers {
+    let ends = std::rc::Rc::new(ends);
+    let mut observers = Observers::default();
     // SAFETY: AVFAudio constants
-    let (interruption, lost, reset) = unsafe {
+    let (interrupted, lost, reset) = unsafe {
         (
             AVAudioSessionInterruptionNotification,
             AVAudioSessionMediaServicesWereLostNotification,
             AVAudioSessionMediaServicesWereResetNotification,
         )
     };
-    let routed = {
-        let (feed, named) = (feed.clone(), named.map(str::to_owned));
-        RcBlock::new(move |notification: NonNull<NSNotification>| {
-            let moved = crate::backend::Moved {
-                heard: heard(),
-                // SAFETY: the notification the center lends for this call
-                to_loudspeaker: fell(unsafe { notification.as_ref() }),
-            };
-            crate::backend::moved(&feed, named.as_deref(), moved);
-        })
-    };
-    // SAFETY: an AVFAudio constant; an observer block on the posting
-    // thread, removed when the hold drops
-    let route = unsafe { AVAudioSessionRouteChangeNotification }.map(|name| unsafe {
-        center.addObserverForName_object_queue_usingBlock(Some(name), None, None, &routed)
+    let took = ends.clone();
+    observers.hear(interrupted, move |notification| {
+        if interruption(notification) == Some(AVAudioSessionInterruptionType::Began) {
+            took(taken);
+        }
     });
-    [
-        observe(interruption, interruption_began),
-        observe(lost, |_| Some("The phone's audio stopped.")),
-        observe(reset, |_| Some("The phone's audio stopped.")),
-        route,
-    ]
-    .into_iter()
-    .flatten()
-    .collect()
+    for stopped in [lost, reset] {
+        let ends = ends.clone();
+        observers.hear(stopped, move |_| ends("The phone's audio stopped."));
+    }
+    observers
 }
 
-fn interruption_began(notification: &NSNotification) -> Option<&'static str> {
+fn watch(feed: &Arc<MicFeed>, named: Option<&str>) -> Observers {
+    let told = feed.clone();
+    let mut observers = ended(
+        move |why| told.end(Status::Gone(why.into())),
+        crate::MICROPHONE_TAKEN,
+    );
+    let (feed, named) = (feed.clone(), named.map(str::to_owned));
+    // SAFETY: an AVFAudio constant
+    let routed = unsafe { AVAudioSessionRouteChangeNotification };
+    observers.hear(routed, move |notification| {
+        let moved = crate::backend::Moved {
+            heard: heard(),
+            to_loudspeaker: fell(notification),
+        };
+        crate::backend::moved(&feed, named.as_deref(), moved);
+    });
+    observers
+}
+
+fn interruption(notification: &NSNotification) -> Option<AVAudioSessionInterruptionType> {
     // SAFETY: an AVFAudio constant
     let kind = unsafe { AVAudioSessionInterruptionTypeKey }?;
-    let began = number(notification, kind)? as usize == AVAudioSessionInterruptionType::Began.0;
-    began.then_some(crate::MICROPHONE_TAKEN)
+    number(notification, kind).map(|kind| AVAudioSessionInterruptionType(kind as usize))
 }
 
 fn refused(error: &NSError) -> Status {
@@ -896,8 +948,9 @@ mod tests {
         };
         let began = AVAudioSessionInterruptionType::Began.0 as isize;
         let ended = AVAudioSessionInterruptionType::Ended.0 as isize;
-        assert!(interruption_began(&told(audio, kind, began)).is_some());
-        assert_eq!(interruption_began(&told(audio, kind, ended)), None);
+        let read = |value| interruption(&told(audio, kind, value));
+        assert_eq!(read(began), Some(AVAudioSessionInterruptionType::Began));
+        assert_eq!(read(ended), Some(AVAudioSessionInterruptionType::Ended));
         let taken = AVCaptureSessionInterruptionReason::VideoDeviceInUseByAnotherClient.0;
         assert_eq!(interrupted(&told(camera, reason, taken)), Status::Busy);
         let away = AVCaptureSessionInterruptionReason::VideoDeviceNotAvailableInBackground.0;
@@ -912,7 +965,7 @@ mod tests {
     #[test]
     fn only_a_microphone_makes_the_session_record() {
         let _one = ONE_SESSION.lock().unwrap();
-        let holds = |all, microphones| Holds { all, microphones };
+        let holds = |all, microphones| Held { all, microphones };
         assert!(!records(&holds(0, 0), false));
         assert!(!records(&holds(1, 0), false));
         assert!(records(&holds(0, 0), true));
@@ -1014,7 +1067,7 @@ mod tests {
     fn a_route_change_is_told_to_the_microphone() {
         let _one = ONE_SESSION.lock().unwrap();
         let feed = Arc::new(MicFeed::default());
-        feed.status.lock().unwrap().0 = Status::Live;
+        feed.set_status(Status::Live, String::new());
         feed.ask_monitor(true);
         let observers = watch(&feed, Some("no-such-microphone"));
         // SAFETY: AVFAudio constants; an empty route, played on nothing
@@ -1041,11 +1094,36 @@ mod tests {
         NSNotificationCenter::defaultCenter().postNotification(&told);
         assert!(!feed.monitoring());
         assert!(matches!(feed.ended(), Some(Status::Gone(_))));
-        let center = NSNotificationCenter::defaultCenter();
-        for observer in &observers {
-            // SAFETY: an observer this test added
-            unsafe { center.removeObserver(observer.as_ref()) };
-        }
+        drop(observers);
+    }
+
+    #[test]
+    fn a_speaker_an_interruption_takes_is_told_gone_and_its_end_is_a_change() {
+        let _one = ONE_SESSION.lock().unwrap();
+        let (tell, told_gone) = std::sync::mpsc::channel();
+        let _speaker = ended(move |why| _ = tell.send(why), SPEAKER_TAKEN);
+        let (changed, changes) = std::sync::mpsc::channel();
+        let _listening = crate::changes::listen(move || _ = changed.send(()));
+        // SAFETY: AVFAudio constants
+        let (name, kind) = unsafe {
+            (
+                AVAudioSessionInterruptionNotification.unwrap(),
+                AVAudioSessionInterruptionTypeKey.unwrap(),
+            )
+        };
+        let post = |of: AVAudioSessionInterruptionType| {
+            NSNotificationCenter::defaultCenter().postNotification(&told(
+                name,
+                kind,
+                of.0 as isize,
+            ));
+        };
+        post(AVAudioSessionInterruptionType::Began);
+        assert_eq!(told_gone.try_recv(), Ok(SPEAKER_TAKEN));
+        assert!(changes.try_recv().is_err());
+        post(AVAudioSessionInterruptionType::Ended);
+        assert!(told_gone.try_recv().is_err());
+        assert!(changes.try_recv().is_ok());
     }
 
     #[test]

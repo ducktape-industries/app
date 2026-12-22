@@ -849,6 +849,17 @@ pub fn shown_title(title: &str) -> String {
     title.trim().to_owned()
 }
 
+/// The host's own words as the wire carries them: one line of [`plain`]
+/// chars, at most 200 bytes.
+#[cfg(feature = "av")]
+pub fn wire_line(words: &str) -> String {
+    let mut line = shown_title(words);
+    while line.len() > 200 {
+        line.pop();
+    }
+    line.trim_end().to_owned()
+}
+
 /// Whether the host shows a char of a view's text as it is, on one line: no
 /// control character, no bidi embedding, override or isolate (each
 /// reorders what follows it), no line or paragraph separator. Direction

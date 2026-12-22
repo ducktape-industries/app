@@ -1,22 +1,57 @@
 use super::*;
 use crate::backend::live::{Code, Ends, Out, Request};
 use crate::runtime::kernel::tests::view;
+use futures::FutureExt as _;
 use std::sync::mpsc as std_mpsc;
 use wire::methods::{LiveItem, LiveSend, LiveSubscribe};
 
-struct Fake(
-    Mutex<std_mpsc::Sender<(Ask, Ends)>>,
-    Mutex<Vec<wire::Error>>,
-);
+struct Fake {
+    opened: Mutex<std_mpsc::Sender<(Ask, Ends)>>,
+    refusing: Mutex<Vec<wire::Error>>,
+    released: watch::Sender<()>,
+}
+
+impl Fake {
+    fn new(opened: std_mpsc::Sender<(Ask, Ends)>, refusing: Vec<wire::Error>) -> Self {
+        Self {
+            opened: Mutex::new(opened),
+            refusing: Mutex::new(refusing),
+            released: Default::default(),
+        }
+    }
+}
 
 impl Session for Fake {
     fn open(&self, ask: Ask) -> futures::future::BoxFuture<'static, Result<Request, wire::Error>> {
-        if let Some(refused) = self.1.lock().unwrap().pop() {
+        if let Some(refused) = self.refusing.lock().unwrap().pop() {
             return Box::pin(async move { Err(refused) });
         }
         let (request, ends) = crate::backend::live::request(|| {});
-        self.0.lock().unwrap().send((ask, ends)).unwrap();
+        self.opened.lock().unwrap().send((ask, ends)).unwrap();
         Box::pin(async move { Ok(request) })
+    }
+
+    fn released(&self) -> watch::Receiver<()> {
+        self.released.subscribe()
+    }
+}
+
+#[cfg(feature = "call")]
+struct Silent;
+
+#[cfg(feature = "call")]
+impl Session for Silent {
+    fn open(&self, _: Ask) -> futures::future::BoxFuture<'static, Result<Request, wire::Error>> {
+        Box::pin(std::future::pending())
+    }
+}
+
+#[cfg(feature = "call")]
+impl HostLive {
+    /// On a network whose node never answers.
+    pub(crate) fn silent() -> Self {
+        let (_, reached) = watch::channel(Reached::default());
+        Self::on(Arc::new(Silent), "net#1", "huddle", reached)
     }
 }
 
@@ -44,7 +79,7 @@ fn fake_connection(
         chain: "net#1".into(),
         seat: None,
         rev,
-        live: Some(Arc::new(Fake(Mutex::new(opened), Mutex::new(refusing)))),
+        live: Some(Arc::new(Fake::new(opened, refusing))),
         on: current.on.clone(),
     }
 }
@@ -602,63 +637,180 @@ fn a_room_or_a_name_outside_the_rule_is_malformed() {
     }
 }
 
-fn host_live() -> (HostLive, std_mpsc::Receiver<(Ask, Ends)>) {
-    host_live_refusing(Vec::new())
+struct Host {
+    live: HostLive,
+    opens: std_mpsc::Receiver<(Ask, Ends)>,
+    session: Arc<Fake>,
+    reached: watch::Sender<Reached>,
 }
 
-fn host_live_refusing(refusing: Vec<wire::Error>) -> (HostLive, std_mpsc::Receiver<(Ask, Ends)>) {
-    let (opened, opens) = std_mpsc::channel();
-    let session: Arc<dyn Session> = Arc::new(Fake(Mutex::new(opened), Mutex::new(refusing)));
-    (HostLive::on(session, "net#1", "huddle"), opens)
+impl Host {
+    fn refusing(refusing: Vec<wire::Error>) -> Self {
+        let (opened, opens) = std_mpsc::channel();
+        let session = Arc::new(Fake::new(opened, refusing));
+        let (reached, watched) = watch::channel(Reached::default());
+        Self {
+            live: HostLive::on(session.clone(), "net#1", "huddle", watched),
+            opens,
+            session,
+            reached,
+        }
+    }
+
+    fn a_block(&self) {
+        self.reached.send_modify(a_block);
+    }
+
+    fn another_connection(&self) {
+        self.reached.send_modify(another_connection);
+    }
+}
+
+fn host_live() -> Host {
+    Host::refusing(Vec::new())
+}
+
+fn ended(code: &str) -> TrackHeard {
+    TrackHeard::Ended { code: code.into() }
+}
+
+fn heard_next(publication: &mut HostPublication) -> TrackHeard {
+    handle()
+        .block_on(publication.next_heard())
+        .expect("the publication is held")
+}
+
+fn a_block(reached: &mut Reached) {
+    reached.head += 1;
+}
+
+fn another_connection(reached: &mut Reached) {
+    reached.rev += 1;
 }
 
 #[test]
-fn a_duplicate_track_refusal_is_asked_again_soon_and_not_told() {
-    let (live, opens) = host_live_refusing(vec![wire::Error::new(
+fn a_refused_ask_goes_on_only_with_what_can_answer_it_otherwise() {
+    let at = Reached::default();
+    let goes_on = |code: &str, then: fn(&mut Reached)| {
+        let (tell, mut reached) = watch::channel(at);
+        let before = again(&mut reached, at, code).now_or_never();
+        tell.send_modify(then);
+        (before, again(&mut reached, at, code).now_or_never())
+    };
+    let at_once = (Some(true), Some(true));
+    let never = (Some(false), Some(false));
+    let then = (None, Some(true));
+    let not_then = (None, None);
+    assert_eq!(goes_on(refusal::NOT_CONNECTED, a_block), at_once);
+    for code in [refusal::MALFORMED_REQUEST, refusal::TOO_LARGE] {
+        assert_eq!(goes_on(code, another_connection), never, "{code}");
+    }
+    assert_eq!(goes_on(refusal::NODE_FAILED, a_block), not_then);
+    assert_eq!(goes_on(refusal::NODE_FAILED, another_connection), then);
+    assert_eq!(goes_on(refusal::LIVE_UNAVAILABLE, a_block), then);
+    assert_eq!(goes_on(refusal::LIVE_UNAVAILABLE, another_connection), then);
+}
+
+#[test]
+fn a_track_held_elsewhere_here_waits_for_that_one_or_another_connection_and_no_block() {
+    let at = Reached::default();
+    let (release, mut released) = watch::channel(());
+    let (tell, mut reached) = watch::channel(at);
+    let mut free = || freed(&mut released, &mut reached, at).now_or_never();
+    assert_eq!(free(), None);
+    tell.send_modify(a_block);
+    assert_eq!(free(), None);
+    release.send_replace(());
+    assert_eq!(free(), Some(true));
+    tell.send_modify(another_connection);
+    assert_eq!(free(), Some(true));
+    drop(tell);
+    let gone = Reached { rev: 1, ..at };
+    let freed = freed(&mut released, &mut reached, gone).now_or_never();
+    assert_eq!(freed, Some(false), "the network is gone");
+}
+
+#[test]
+fn a_track_another_window_publishes_is_asked_for_again_as_that_one_ends_and_not_told() {
+    let host = Host::refusing(vec![wire::Error::new(
         refusal::DUPLICATE_TRACK,
         "still held",
     )]);
-    let mut publication = live.publish(&track("mic/7"), Mode::Datagram, 64);
-    let (asked, ends) = opens
-        .recv_timeout(REOPEN * 5)
-        .expect("published again within a moment");
+    let mut publication = host.live.publish(&track("mic/7"), Mode::Datagram, 64);
+    while host.session.released.receiver_count() == 0 {
+        std::thread::yield_now();
+    }
+    host.session.released.send_replace(());
+    let (asked, ends) = opened(&host.opens);
     assert!(matches!(asked, Ask::Publish { .. }));
     ends.heard.send(Heard::Published).unwrap();
     assert_eq!(
-        heard_soon(&mut publication),
+        heard_next(&mut publication),
         TrackHeard::Up { subscribers: 0 },
         "the refusal was not told as an ending"
     );
 }
 
 #[test]
+fn a_node_that_did_not_answer_is_asked_again_once_a_block_says_it_does() {
+    let host = Host::refusing(vec![wire::Error::new(refusal::LIVE_UNAVAILABLE, "no path")]);
+    let mut publication = host.live.publish(&track("mic/7"), Mode::Datagram, 64);
+    assert_eq!(
+        heard_next(&mut publication),
+        ended(refusal::LIVE_UNAVAILABLE)
+    );
+    host.a_block();
+    let (asked, _ends) = opened(&host.opens);
+    assert!(matches!(asked, Ask::Publish { .. }));
+}
+
+#[test]
+fn a_node_of_another_wire_is_asked_again_on_another_connection() {
+    let host = Host::refusing(vec![wire::Error::new(refusal::NODE_FAILED, "another wire")]);
+    let mut publication = host.live.publish(&track("mic/7"), Mode::Datagram, 64);
+    assert_eq!(heard_next(&mut publication), ended(refusal::NODE_FAILED));
+    host.another_connection();
+    let (asked, _ends) = opened(&host.opens);
+    assert!(matches!(asked, Ask::Publish { .. }));
+}
+
+#[test]
+fn a_malformed_track_ends_its_publication() {
+    let host = Host::refusing(vec![wire::Error::new(refusal::MALFORMED_REQUEST, "bad")]);
+    let mut publication = host.live.publish(&track("mic/7"), Mode::Datagram, 64);
+    assert_eq!(
+        heard_next(&mut publication),
+        ended(refusal::MALFORMED_REQUEST)
+    );
+    assert_eq!(handle().block_on(publication.next_heard()), None);
+}
+
+#[test]
 fn a_publication_losing_its_session_is_told_and_opened_again() {
-    let (live, opens) = host_live();
+    let Host { live, opens, .. } = &host_live();
     let mut publication = live.publish(&track("cam/7"), Mode::Stream, 128);
-    let (_, ends) = opened(&opens);
+    let (_, ends) = opened(opens);
     ends.heard.send(Heard::Published).unwrap();
     assert_eq!(
-        heard_soon(&mut publication),
+        heard_next(&mut publication),
         TrackHeard::Up { subscribers: 0 }
     );
     drop(ends);
     assert_eq!(
-        heard_soon(&mut publication),
+        heard_next(&mut publication),
         TrackHeard::Ended {
             code: refusal::NOT_CONNECTED.into()
         }
     );
-    let (again, _ends) = opens
-        .recv_timeout(std::time::Duration::from_secs(3))
-        .expect("published again");
+    let (again, _ends) = opened(opens);
     assert!(matches!(again, Ask::Publish { .. }));
 }
 
 #[test]
 fn a_subscription_losing_its_session_is_told_and_opened_again() {
-    let (live, opens) = host_live();
+    let Host { live, opens, .. } = &host_live();
     let mut subscription = live.subscribe(&track("cam/7"), Start::Latest);
-    let (_, ends) = opened(&opens);
+    let (_, ends) = opened(opens);
     drop(ends);
     assert_eq!(
         handle().block_on(subscription.recv()),
@@ -666,17 +818,15 @@ fn a_subscription_losing_its_session_is_told_and_opened_again() {
             code: refusal::NOT_CONNECTED.into()
         }))
     );
-    let (again, _ends) = opens
-        .recv_timeout(std::time::Duration::from_secs(1))
-        .expect("subscribed again at once");
+    let (again, _ends) = opened(opens);
     assert!(matches!(again, Ask::Subscribe { .. }));
 }
 
 #[test]
 fn a_host_subscription_queues_a_datagram_burst() {
-    let (live, opens) = host_live();
+    let Host { live, opens, .. } = &host_live();
     let mut subscription = live.subscribe(&track("mic/7"), Start::Next);
-    let (_, ends) = opened(&opens);
+    let (_, ends) = opened(opens);
     ends.heard
         .send(Heard::Subscribed {
             by: 9,
@@ -706,9 +856,9 @@ fn a_host_subscription_queues_a_datagram_burst() {
 
 #[test]
 fn a_host_watch_tells_a_rooms_tracks_and_takes_them_down_when_the_session_goes() {
-    let (live, opens) = host_live();
+    let Host { live, opens, .. } = &host_live();
     let mut tracks = live.tracks("lobby");
-    let (asked, ends) = opened(&opens);
+    let (asked, ends) = opened(opens);
     assert_eq!(
         asked,
         Ask::Watch {
@@ -735,26 +885,16 @@ fn a_host_watch_tells_a_rooms_tracks_and_takes_them_down_when_the_session_goes()
     assert_eq!(handle().block_on(tracks.recv()), Some(announce(true)));
     drop(ends);
     assert_eq!(handle().block_on(tracks.recv()), Some(announce(false)));
-    let (again, _ends) = opens.recv_timeout(HOLD * 3).expect("watched again");
+    let (again, _ends) = opened(opens);
     assert_eq!(again, asked);
-}
-
-fn heard_soon(publication: &mut HostPublication) -> TrackHeard {
-    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
-    loop {
-        if let Some(heard) = publication.heard() {
-            return heard;
-        }
-        assert!(std::time::Instant::now() < deadline, "nothing heard");
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    }
 }
 
 #[test]
 fn a_host_publication_is_stamped_fed_and_published_again_after_a_refusal() {
-    let (live, opens) = host_live();
+    let host = host_live();
+    let Host { live, opens, .. } = &host;
     let mut publication = live.publish(&track("cam/7"), Mode::Stream, 128);
-    let (asked, ends) = opened(&opens);
+    let (asked, ends) = opened(opens);
     let Ask::Publish {
         track: stamped,
         mode,
@@ -779,15 +919,15 @@ fn a_host_publication_is_stamped_fed_and_published_again_after_a_refusal() {
     };
     assert_eq!(out.body, vec![1, 2, 3]);
     ends.heard.send(Heard::Waiting).unwrap();
-    assert_eq!(heard_soon(&mut publication), TrackHeard::Waiting);
+    assert_eq!(heard_next(&mut publication), TrackHeard::Waiting);
     ends.heard.send(Heard::Published).unwrap();
     assert_eq!(
-        heard_soon(&mut publication),
+        heard_next(&mut publication),
         TrackHeard::Up { subscribers: 0 }
     );
     ends.heard.send(Heard::Subscribers(3)).unwrap();
     assert_eq!(
-        heard_soon(&mut publication),
+        heard_next(&mut publication),
         TrackHeard::Up { subscribers: 3 }
     );
     ends.heard
@@ -797,14 +937,13 @@ fn a_host_publication_is_stamped_fed_and_published_again_after_a_refusal() {
         )))
         .unwrap();
     assert_eq!(
-        heard_soon(&mut publication),
+        heard_next(&mut publication),
         TrackHeard::Ended {
             code: refusal::NOT_GRANTED.into()
         }
     );
-    let (again, _ends) = opens
-        .recv_timeout(HOLD + std::time::Duration::from_secs(3))
-        .expect("published again");
+    host.a_block();
+    let (again, _ends) = opened(opens);
     assert!(matches!(again, Ask::Publish { objects: same, .. } if Arc::ptr_eq(&same, &objects)));
     drop(publication);
     assert!(
@@ -815,9 +954,9 @@ fn a_host_publication_is_stamped_fed_and_published_again_after_a_refusal() {
 
 #[test]
 fn a_host_subscription_streams_items_and_subscribes_again_on_the_announce() {
-    let (live, opens) = host_live();
+    let Host { live, opens, .. } = &host_live();
     let mut subscription = live.subscribe(&track("cam/7"), Start::Latest);
-    let (asked, ends) = opened(&opens);
+    let (asked, ends) = opened(opens);
     let Ask::Subscribe {
         track: stamped,
         from,
@@ -860,7 +999,7 @@ fn a_host_subscription_streams_items_and_subscribes_again_on_the_announce() {
             code: refusal::UNKNOWN_TRACK.into()
         }))
     );
-    let (watch, watch_ends) = opened(&opens);
+    let (watch, watch_ends) = opened(opens);
     assert!(matches!(watch, Ask::Watch { namespace } if namespace == "net#1/huddle/lobby"));
     watch_ends
         .heard
@@ -871,7 +1010,7 @@ fn a_host_subscription_streams_items_and_subscribes_again_on_the_announce() {
             up: true,
         })
         .unwrap();
-    let (again, _ends) = opened(&opens);
+    let (again, _ends) = opened(opens);
     assert!(matches!(again, Ask::Subscribe { .. }));
     drop(subscription);
 }

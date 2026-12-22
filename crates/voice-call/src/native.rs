@@ -1,6 +1,5 @@
 //! The native call: str0m on a thread of its own, the caller bringing the sound: the packets it
 //! speaks, and a sink for the packets the peer sends.
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -9,14 +8,15 @@ use str0m::change::{SdpAnswer, SdpPendingOffer};
 use str0m::channel::ChannelId;
 use str0m::format::Codec;
 use str0m::media::{Direction, Frequency, MediaKind, MediaTime, Mid, Pt};
-use str0m::net::{Protocol, Receive};
-use str0m::{Candidate, Event, IceConnectionState, Input, Output, Rtc, RtcConfig};
-use tokio::net::UdpSocket;
+use str0m::net::Receive;
+use str0m::{Event, IceConnectionState, Input, Output, Rtc, RtcConfig};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::{Heard, Refused};
+use paths::Paths;
 
-const DATAGRAM_BYTES: usize = 2000;
+mod paths;
+
 const CONSENT: Duration = Duration::from_secs(30);
 
 pub const PACKET_SAMPLES: u64 = 960;
@@ -146,9 +146,7 @@ struct Engine {
     mid: Mid,
     channel: ChannelId,
     pending: Option<SdpPendingOffer>,
-    socket: Option<(UdpSocket, SocketAddr)>,
-    remote: Option<SocketAddr>,
-    candidate: Option<Candidate>,
+    paths: Paths,
     lost_at: Option<Instant>,
     stale: bool,
     opus: Option<Pt>,
@@ -173,9 +171,7 @@ impl Engine {
             mid: offered.mid,
             channel: offered.channel,
             pending: Some(offered.pending),
-            socket: None,
-            remote: None,
-            candidate: None,
+            paths: Paths::none(),
             lost_at: None,
             stale: false,
             opus: None,
@@ -219,9 +215,8 @@ impl Engine {
     }
 
     async fn talk(mut self, mut commands: mpsc::UnboundedReceiver<Command>) -> String {
-        let mut buffer = vec![0; DATAGRAM_BYTES];
         loop {
-            let deadline = match self.drain().await {
+            let deadline = match self.drain() {
                 Ok(deadline) => deadline,
                 Err(reason) => return reason,
             };
@@ -229,13 +224,13 @@ impl Engine {
                 return self.gone();
             }
             if std::mem::take(&mut self.stale) {
-                self.repath().await;
+                self.paths.again(&mut self.rtc).await;
             }
             let deadline = self
                 .lost_at
                 .map_or(deadline, |lost| deadline.min(lost + CONSENT));
             let leaving = self.leaving;
-            let datagram = tokio::select! {
+            let packet = tokio::select! {
                 () = self.tell.closed(), if !leaving => match self.leave(&mut commands) {
                     Some(reason) => return reason,
                     None => continue,
@@ -253,26 +248,26 @@ impl Engine {
                         None => continue,
                     },
                 },
-                heard = received(&self.socket, &mut buffer) => match heard {
-                    Ok(datagram) => Some(datagram),
-                    Err(error) => return error.to_string(),
+                Some(told) = self.paths.told() => match self.paths.take(told, &mut self.rtc) {
+                    Some(packet) => Some(packet),
+                    None => continue,
                 },
                 () = tokio::time::sleep_until(tokio::time::Instant::from_std(deadline)) => None,
             };
-            let handled = match (datagram, &self.socket) {
-                (Some((length, source)), Some((_, local))) => match buffer[..length].try_into() {
+            let handled = match &packet {
+                Some(packet) => match packet.contents.as_slice().try_into() {
                     Ok(contents) => self.rtc.handle_input(Input::Receive(
                         Instant::now(),
                         Receive {
-                            proto: Protocol::Udp,
-                            source,
-                            destination: *local,
+                            proto: packet.proto,
+                            source: packet.source,
+                            destination: packet.destination,
                             contents,
                         },
                     )),
                     Err(_) => continue,
                 },
-                _ => self.rtc.handle_input(Input::Timeout(Instant::now())),
+                None => self.rtc.handle_input(Input::Timeout(Instant::now())),
             };
             if let Err(error) = handled {
                 return error.to_string();
@@ -280,15 +275,11 @@ impl Engine {
         }
     }
 
-    async fn drain(&mut self) -> Result<Instant, String> {
+    fn drain(&mut self) -> Result<Instant, String> {
         loop {
             match self.rtc.poll_output().map_err(|error| error.to_string())? {
                 Output::Timeout(at) => return Ok(at),
-                Output::Transmit(out) => {
-                    if let Some((socket, _)) = &self.socket {
-                        let _ = socket.send_to(&out.contents, out.destination).await;
-                    }
-                }
+                Output::Transmit(out) => self.paths.send(out),
                 Output::Event(event) => self.heard(event)?,
             }
         }
@@ -346,28 +337,6 @@ impl Engine {
         }
     }
 
-    async fn repath(&mut self) {
-        let (remote, here, old) = match (self.remote, &self.socket, &self.candidate) {
-            (Some(remote), Some((_, local)), Some(old)) => (remote, local.ip(), old.clone()),
-            _ => return,
-        };
-        let route = route_to(remote).unwrap_or(here);
-        let rebound = match route == here {
-            true => None,
-            false => rebound(route).await,
-        };
-        let candidate = match rebound {
-            Some((socket, bound, candidate)) => {
-                self.socket = Some((socket, bound));
-                candidate
-            }
-            None => old.clone(),
-        };
-        self.rtc.direct_api().invalidate_candidate(&old);
-        self.rtc.add_local_candidate(candidate.clone());
-        self.candidate = Some(candidate);
-    }
-
     async fn obey(&mut self, command: Command) {
         match command {
             Command::Answer(sdp, reply) => {
@@ -386,25 +355,24 @@ impl Engine {
             return Err(malformed("the call has its answer already"));
         }
         let answer = SdpAnswer::from_sdp_string(sdp).map_err(malformed)?;
-        let remote =
-            remote_udp(sdp).ok_or_else(|| malformed("the answer offers no UDP candidate"))?;
-        let socket = UdpSocket::bind(SocketAddr::new(route_to(remote)?, 0))
-            .await
-            .map_err(fault)?;
-        let local = socket.local_addr().map_err(fault)?;
-        let candidate = Candidate::host(local, "udp").map_err(fault)?;
+        let remotes = paths::remotes(sdp);
+        if remotes.is_empty() {
+            return Err(malformed(
+                "the answer offers no candidate this call can reach",
+            ));
+        }
+        self.paths.open(remotes).await?;
         let Some(pending) = self.pending.take() else {
             return Err(malformed("the call has its answer already"));
         };
-        self.rtc.add_local_candidate(candidate.clone());
-        self.candidate = Some(candidate);
-        self.remote = Some(remote);
+        for candidate in self.paths.candidates() {
+            self.rtc.add_local_candidate(candidate.clone());
+        }
         if let Err(error) = self.rtc.sdp_api().accept_answer(pending, answer) {
             let why = error.to_string();
             self.failed = Some(format!("the answer was refused: {why}"));
             return Err(malformed(why));
         }
-        self.socket = Some((socket, local));
         Ok(())
     }
 
@@ -451,45 +419,6 @@ fn malformed(error: impl std::fmt::Display) -> Refused {
 
 fn fault(error: impl std::fmt::Display) -> Refused {
     Refused::Fault(error.to_string())
-}
-
-async fn received(
-    socket: &Option<(UdpSocket, SocketAddr)>,
-    buffer: &mut [u8],
-) -> std::io::Result<(usize, SocketAddr)> {
-    let Some((socket, _)) = socket else {
-        return std::future::pending().await;
-    };
-    socket.recv_from(buffer).await
-}
-
-fn remote_udp(sdp: &str) -> Option<SocketAddr> {
-    sdp.lines()
-        .filter_map(|line| line.trim().strip_prefix("a=candidate:"))
-        .find_map(|candidate| {
-            let fields: Vec<&str> = candidate.split_whitespace().collect();
-            let udp = fields.get(2)?.eq_ignore_ascii_case("udp");
-            let ip: IpAddr = fields.get(4)?.parse().ok()?;
-            let port: u16 = fields.get(5)?.parse().ok()?;
-            udp.then_some(SocketAddr::new(ip, port))
-        })
-}
-
-async fn rebound(ip: IpAddr) -> Option<(UdpSocket, SocketAddr, Candidate)> {
-    let socket = UdpSocket::bind(SocketAddr::new(ip, 0)).await.ok()?;
-    let bound = socket.local_addr().ok()?;
-    let candidate = Candidate::host(bound, "udp").ok()?;
-    Some((socket, bound, candidate))
-}
-
-fn route_to(remote: SocketAddr) -> Result<IpAddr, Refused> {
-    let any: IpAddr = match remote {
-        SocketAddr::V4(_) => Ipv4Addr::UNSPECIFIED.into(),
-        SocketAddr::V6(_) => Ipv6Addr::UNSPECIFIED.into(),
-    };
-    let probe = std::net::UdpSocket::bind(SocketAddr::new(any, 0)).map_err(fault)?;
-    probe.connect(remote).map_err(fault)?;
-    Ok(probe.local_addr().map_err(fault)?.ip())
 }
 
 #[cfg(test)]

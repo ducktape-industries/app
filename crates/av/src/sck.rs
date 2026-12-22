@@ -3,7 +3,6 @@
 //! second at its size in points, and when asked the Mac's sound, none of ours; Gone when it stops.
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::RecvTimeoutError;
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::Duration;
 
@@ -21,7 +20,7 @@ use objc2_screen_capture_kit::{
     SCStreamOutputType, SCWindow,
 };
 
-use crate::backend::{CAMERA_STOP_POLL_INTERVAL, Got, Source, Status};
+use crate::backend::{Got, Source, Status};
 use crate::feed::CameraFeed;
 use crate::screen::SCREEN_FPS;
 
@@ -103,7 +102,12 @@ impl Output {
     }
 }
 
-type Picked = Result<Retained<SCContentFilter>, Status>;
+type Picked = Result<Filter, Status>;
+
+struct Filter(Retained<SCContentFilter>);
+
+// SAFETY: a filter the picker made, only retained, released and read, handed to one thread
+unsafe impl Send for Filter {}
 
 struct Picks {
     first: Mutex<Option<mpsc::Sender<Picked>>>,
@@ -161,7 +165,7 @@ define_class!(
             _: Option<&SCStream>,
         ) {
             let picks = self.ivars();
-            if !picks.answer(Ok(filter.retain())) {
+            if !picks.answer(Ok(Filter(filter.retain()))) {
                 picks.repicked(filter);
             }
         }
@@ -241,11 +245,15 @@ fn configure(width: usize, height: usize, hears: bool) -> Retained<SCStreamConfi
     }
 }
 
-fn pick(stop: &AtomicBool) -> Result<(Picking, Option<Retained<SCContentFilter>>), Status> {
+fn pick(feed: &CameraFeed) -> Result<(Picking, Option<Retained<SCContentFilter>>), Status> {
     if AnyClass::get(c"SCContentSharingPicker").is_none() {
         return Ok((Picking(None), None));
     }
     let (tell, picks) = mpsc::channel();
+    let stopped = tell.clone();
+    feed.once_stopped(move || {
+        let _ = stopped.send(Err(Status::Gone(String::new())));
+    });
     let observer = Picker::new(Picks {
         first: Mutex::new(Some(tell)),
         stream: Mutex::new(None),
@@ -262,18 +270,9 @@ fn pick(stop: &AtomicBool) -> Result<(Picking, Option<Retained<SCContentFilter>>
             picker.present();
         }
     });
-    let picked = loop {
-        if stop.load(Ordering::Relaxed) {
-            break Err(Status::Gone(String::new()));
-        }
-        match picks.recv_timeout(CAMERA_STOP_POLL_INTERVAL) {
-            Ok(picked) => break picked,
-            Err(RecvTimeoutError::Timeout) => {}
-            Err(RecvTimeoutError::Disconnected) => break Err(Status::Gone(String::new())),
-        }
-    };
+    let picked = picks.recv().unwrap_or(Err(Status::Gone(String::new())));
     let picking = Picking(Some(observer));
-    Ok((picking, Some(picked?)))
+    Ok((picking, Some(picked?.0)))
 }
 
 fn heard(feed: &CameraFeed, buffer: &CMSampleBuffer) {
@@ -342,7 +341,7 @@ pub(crate) fn open(feed: &Arc<CameraFeed>) -> Result<Screen, Status> {
     if AnyClass::get(c"SCStream").is_none() {
         return Err(Status::NoDevice);
     }
-    let (picking, picked) = pick(&feed.stop)?;
+    let (picking, picked) = pick(feed)?;
     let (filter, width, height) = match picked {
         Some(filter) => {
             // SAFETY: the picked filter's size in points, read only

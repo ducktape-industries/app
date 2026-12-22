@@ -6,9 +6,9 @@ use std::sync::Arc;
 use gpui_kit::*;
 
 #[cfg(not(target_family = "wasm"))]
-use std::time::Instant;
+pub(crate) use std::time::Instant as Moment;
 #[cfg(target_family = "wasm")]
-use web_time::Instant;
+pub(crate) use web_time::Instant as Moment;
 
 use crate::backend::{self, Ask, MicFeed};
 use crate::feed::Lease;
@@ -22,7 +22,7 @@ pub struct Meter {
     shown: f32,
     speaking: Speaking,
     told: crate::State,
-    _poll: Task<()>,
+    _heard: Task<()>,
 }
 
 impl EventEmitter<crate::State> for Meter {}
@@ -39,9 +39,10 @@ impl Meter {
         cx: &mut Context<Self>,
     ) -> Self {
         let feed = Arc::new(MicFeed::default());
-        *feed.output.lock().expect("feed output") = output;
+        feed.set_output(output);
+        let woken = feed.listen_as_piece();
         let lease = backend::lease_microphone(device, feed.clone());
-        Self::on(feed, lease, color, cx)
+        Self::on(feed, woken, lease, color, cx)
     }
 
     /// A meter over a feed the caller fills (a call's voice I/O: its
@@ -50,7 +51,8 @@ impl Meter {
     #[cfg(feature = "call")]
     pub fn fed(color: Hsla, cx: &mut Context<Self>) -> (Self, Arc<MicFeed>) {
         let feed = Arc::new(MicFeed::default());
-        let meter = Self::on(feed.clone(), feed.stopping(), color, cx);
+        let woken = feed.listen_as_piece();
+        let meter = Self::on(feed.clone(), woken, feed.stopping(), color, cx);
         (meter, feed)
     }
 
@@ -60,11 +62,19 @@ impl Meter {
         &self.feed
     }
 
-    fn on(feed: Arc<MicFeed>, lease: Arc<Lease>, color: Hsla, cx: &mut Context<Self>) -> Self {
-        let _poll = cx.spawn(async move |this, cx| {
+    fn on(
+        feed: Arc<MicFeed>,
+        mut woken: futures_channel::mpsc::Receiver<()>,
+        lease: Arc<Lease>,
+        color: Hsla,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        let _heard = cx.spawn(async move |this, cx| {
             loop {
-                cx.background_executor().timer(crate::POLL).await;
-                if this.update(cx, |this, cx| this.poll(cx)).is_err() {
+                if this.update(cx, |this, cx| this.heard(cx)).is_err() {
+                    break;
+                }
+                if futures_lite::StreamExt::next(&mut woken).await.is_none() {
                     break;
                 }
             }
@@ -76,7 +86,7 @@ impl Meter {
             shown: 0.,
             speaking: Speaking::default(),
             told: crate::State::default(),
-            _poll,
+            _heard,
         }
     }
 
@@ -105,24 +115,24 @@ impl Meter {
     /// [`crate::audio_devices`] listed; `None`: the default): the
     /// microphone stays open, a monitor moves over.
     pub fn set_output(&self, output: Option<String>) {
-        *self.feed.output.lock().expect("feed output") = output;
+        self.feed.set_output(output);
     }
 
     /// Records `seconds` (one to [`backend::MAX_RECORD_SECONDS`]), then
     /// plays the recording back; replaces one under way.
     pub fn record(&self, seconds: u8) {
-        *self.feed.ask.lock().expect("feed ask") = Some(Ask::Record(seconds));
+        self.feed.ask(Ask::Record(seconds));
     }
 
     /// Ends a recording or its playback.
     pub fn stop(&self) {
-        *self.feed.ask.lock().expect("feed ask") = Some(Ask::Stop);
+        self.feed.ask(Ask::Stop);
     }
 
     /// What this piece asked its microphone last, not yet taken up.
     #[cfg(feature = "test-support")]
     pub fn asked(&self) -> Option<Ask> {
-        *self.feed.ask.lock().expect("feed ask")
+        self.feed.asked()
     }
 
     /// What lets this microphone go at once when dropped
@@ -142,29 +152,32 @@ impl Meter {
         &self.told
     }
 
-    fn poll(&mut self, cx: &mut Context<Self>) {
-        let (status, device) = self.feed.status.lock().expect("feed status").clone();
-        let playback = *self.feed.playback.lock().expect("feed playback");
-        let level = self.feed.level();
-        let speaking = match status {
-            crate::Status::Live => self.speaking.heard(level, Instant::now()),
-            _ => {
-                self.speaking = Speaking::default();
-                false
-            }
+    fn heard(&mut self, cx: &mut Context<Self>) {
+        let (status, device) = self.feed.status();
+        let live = status == crate::Status::Live;
+        let level = match live {
+            true => self.feed.level(),
+            false => 0.,
         };
+        match live {
+            true => _ = self.speaking.changed(level, Moment::now()),
+            false => self.speaking = Speaking::default(),
+        }
         let state = crate::State {
             status,
             device,
-            playback,
-            speaking,
+            playback: self.feed.playback(),
+            speaking: self.speaking.on,
             monitor_stopped: self.feed.monitor_stopped(),
         };
         if state != self.told {
             self.told = state.clone();
             cx.emit(state);
         }
-        let next = level.max(self.shown * 0.85);
+        let next = match live {
+            true => level.max(self.shown * 0.85),
+            false => 0.,
+        };
         if (next - self.shown).abs() > 0.004 {
             self.shown = next;
             cx.notify();
@@ -179,7 +192,7 @@ impl Meter {
 #[derive(Default)]
 pub struct Speaking {
     on: bool,
-    crossed: Option<Instant>,
+    crossed: Option<Moment>,
 }
 
 const SPEAKING_LEVEL: f32 = 20. / 60.;
@@ -187,8 +200,14 @@ const SPEAKING_ON: std::time::Duration = std::time::Duration::from_millis(150);
 const SPEAKING_OFF: std::time::Duration = std::time::Duration::from_millis(600);
 
 impl Speaking {
-    /// Whether the person speaks, given `level` (0 to 1) heard at `now`.
-    pub fn heard(&mut self, level: f32, now: Instant) -> bool {
+    pub(crate) fn changed(&mut self, level: f32, now: Moment) -> Option<bool> {
+        let before = self.on;
+        let now = self.heard(level, now);
+        (now != before).then_some(now)
+    }
+
+    /// Whether the voice speaks, now at `level`.
+    pub fn heard(&mut self, level: f32, now: Moment) -> bool {
         let loud = level >= SPEAKING_LEVEL;
         if loud == self.on {
             self.crossed = None;

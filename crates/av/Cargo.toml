@@ -57,8 +57,7 @@ capture = [
 # a call: the codecs over the pictures and samples the capture side gives
 # (`codec`: Opus and each OS's H.264), the voice I/O with echo cancellation
 # (`voice`, sonora's AEC3, noise suppression and AGC2, pure Rust on every
-# OS), the remote voices mixed (`mixer`, `jitter`), and the fake devices a
-# proof runs on (`fake`, `DUCKTAPE_AV_FAKE=1`)
+# OS) and the remote voices mixed (`mixer`, `jitter`)
 call = [
     "capture", "dep:sonora", "dep:cc",
     "dep:openh264", "dep:openh264-sys2",

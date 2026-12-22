@@ -53,16 +53,14 @@ pub use kernel::{Heights, Writes, heights, writes};
 pub use notifier::{Carried, Fanout, Recipient, Said, notify_fanned, notify_unfanned};
 // the web view cleans a page's title as a window's (render/web.rs), the
 // av pieces a device's name (render/av.rs)
-#[cfg(any(feature = "web", feature = "av"))]
-pub use kernel::shown_title;
-// a device's state line, kept whole up to the wire's 200 bytes
-// (render/av.rs)
 pub use kernel::act;
 pub use kernel::acts;
 pub use kernel::create;
-#[cfg(feature = "av")]
-pub use kernel::plain;
+#[cfg(any(feature = "web", feature = "av"))]
+pub use kernel::shown_title;
 pub use kernel::slot;
+#[cfg(feature = "av")]
+pub use kernel::wire_line;
 pub use roster::{Door, Link, Prep, RailRow, Ships, key_props, props, valid_route};
 pub use roster::{
     Guest, Network, OpenNetwork, OtherChain, Roster, chain_named, chain_of, changes_channel, named,

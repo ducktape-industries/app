@@ -2,13 +2,26 @@
 
 This crate owns capture and playback devices. The host maps wire camera and microphone pieces to Camera and Meter; it does not open OS streams itself. The Cargo.toml header describes supported backends and build features.
 
+## One owner a device
+
+`Owner` (`src/owner.rs`) opens a device once while anything leases it, and tells each lease where the device is and how it ended. There is one for the cameras, one for the microphones (`src/backend.rs`) and one for the speakers (`src/speaker.rs`), which plays the sum of what its leases give it: a recording played back, a monitor, a chime and a sound all go through it. Nothing else opens a device, and what the window draws opens none: the host leases one for a piece its tree places, never for a copy of the tree (`crates/host/src/render/placed.rs`).
+
+A stream that ends is told to every lease as `Status::Gone` with why. A device that comes or goes is an event of the system's (`src/changes.rs`): Core Audio's and AVFoundation's on Apple, PulseAudio's or `/dev/snd` and `/dev/video*` on Linux, `devicechange` in a browser, and on Android what the app hands `devices_changed`, `recordings_changed` and `display_turned` from its callbacks (`Devices.kt`). Nothing asks again on a clock. The clocks that stay are the camera's: no system says that a camera stopped delivering, so one silent for 1.5 s, or 5 s before its first picture, is gone (`CAMERA_FRAME_SILENCE_TIMEOUT`, `CAMERA_FIRST_FRAME_TIMEOUT`).
+
 ## Call voice I/O
 
-The call feature shares one voice I/O pair so mixed remote playback is available to echo cancellation. `voice::select_devices` records the publishing microphone and speaker selection. `voice::select_output` changes only playback selection; receiving audio must not reset the selected microphone. `voice::hold()` acquires that shared I/O without changing its selected devices.
+Every call shares one voice I/O (`voice::hold`), so echo cancellation hears all that plays. It lives while anything holds it, begins on the system's own devices, and has one choice of microphone and speaker. Only a device a view had not named yet changes that choice (`choice::Named` turns what a view names into a `Pick`): a call or a voice that opens naming no device, or the one it named before, leaves the devices of the call already up. `voice::route_output` moves the speaker and tells once sound plays there.
 
-The host records new publisher, unmute and changed-output selections while processing current media pieces. Ordinary redraws do not reapply an older piece’s selection. Background publisher startup cannot overwrite a newer selection. The device worker observes one selection snapshot, closes a changed stream and its release guards, then opens the replacement. A changed selection resets that device's existing retry state, including a previously denied device.
+A capture keeps the microphone open and a voice the speaker; muting drops the capture and leaves the voices playing. There is no limit on how many voices play.
 
-Capture holders keep the microphone open; playback consumers keep the speaker open. Muting drops capture without ending remote playback. The last holder releases the I/O. Selection alone neither opens a device nor keeps a device alive. Device-open failures continue through the existing status feeds.
+What happens to a lost, refused or returned device is decided in `src/route.rs`, for every system and the browser alike, and only on events: a device change, a pick, a capture or a voice where there was none.
+
+- A stream that ended after it had sounded is opened again at once, one time.
+- A picked speaker that is gone leaves the voices going on on the system's own, and they move back once it is listed again. Each voice is told so from the first moment and for as long as it holds (`Played::Speaker`, whose `Speaker::problem` is the one wording of what is wrong with a call's speaker).
+- A microphone that is gone is told to each capture (`Captured::Status`) and no other is taken for it: which microphone hears a person is the person's choice. It opens again once it is listed.
+- A refused microphone waits for the person: a pick, or a new capture.
+
+In a browser the page's own peer connection sends the shared microphone's track (`Io::track`), which its sender never stops, and plays through `Io::voice_of`.
 
 ## Call send pressure
 

@@ -69,6 +69,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         DeviceKeyStore.sealedDir = File(noBackupFilesDir, "device-keys")
         check(DeviceKeyStore.started)
         Native.create(this, host, filesDir.path, cacheDir.path)
+        Devices.listen(applicationContext)
         edgeToEdge()
         surface = SurfaceView(this)
         surface.holder.addCallback(this)
