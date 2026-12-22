@@ -11,7 +11,7 @@ import Security
 /// With no Secure Enclave (the simulator: see `enclave`) the seed itself is the Keychain item, this device only.
 ///
 /// A key lives as long as the app's container, as Android's does: Keychain items outlive the app, the keyring marks
-/// that name a key's network (the app's Documents) do not. See `claim`.
+/// that name a key's network (the app's Documents) do not. `phone/README.md`, Device keys, has the rule `claim` keeps.
 enum DeviceKeyStore {
   /// The Enclave key that seals every seed: Android's seal alias.
   private static let sealTag = Data("ducktape:device-key-seal".utf8)
@@ -22,8 +22,9 @@ enum DeviceKeyStore {
   private static let ecies = SecKeyAlgorithm.eciesEncryptionCofactorVariableIVX963SHA256AESGCM
   /// One ask at a time: a first ask makes the key, and a second must not make another.
   private static let lock = NSLock()
-  /// The app container's mark (UserDefaults, which the container holds): this container's keys are the ones there.
   private static let containerMark = "industries.ducktape.mobile.device-key.container"
+  private static let containerMarkFile = "Library/Application Support/\(containerMark)"
+  private static let preferencesFile = "Library/Preferences/industries.ducktape.mobile.plist"
   /// `claim` ran in this process.
   private static var claimed = false
 
@@ -115,14 +116,9 @@ enum DeviceKeyStore {
   /// The Keychain service of this device's keys: sealed ones where there is an Enclave, bare seeds where not.
   private static var service: String { enclave ? sealedService : seedService }
 
-  /// Once a process, before any key is read: a container without the mark is a new install (or a restore without
-  /// this device's Keychain), so the keys an earlier install left in the Keychain, and their seal key, are not this
-  /// container's: they go, then the mark is written (in that order, so a stop between the two only deletes again).
-  /// Only this store's items and the wakes `WakeStore` keeps go (the seal key by `sealKey`'s own query); nothing else in
-  /// the app keeps anything in the Keychain.
   private static func claim() throws {
     if claimed { return }
-    if !UserDefaults.standard.bool(forKey: containerMark) {
+    if try !containerIsMarked() {
       for name in [sealedService, seedService, secretService] {
         try delete([kSecClass as String: kSecClassGenericPassword, kSecAttrService as String: name])
       }
@@ -133,9 +129,42 @@ enum DeviceKeyStore {
         kSecAttrApplicationTag as String: sealTag,
         kSecAttrTokenID as String: kSecAttrTokenIDSecureEnclave,
       ])
-      UserDefaults.standard.set(true, forKey: containerMark)
+      try markContainer()
     }
     claimed = true
+  }
+
+  private static func containerIsMarked() throws -> Bool {
+    if try bytesInContainer(containerMarkFile) != nil { return true }
+    guard try earlierBuildMarkedPreferences() else { return false }
+    try? markContainer()
+    return true
+  }
+
+  private static func earlierBuildMarkedPreferences() throws -> Bool {
+    if UserDefaults.standard.bool(forKey: containerMark) { return true }
+    guard let bytes = try bytesInContainer(preferencesFile) else { return false }
+    guard let preferences = try PropertyListSerialization.propertyList(from: bytes, format: nil) as? [String: Any]
+    else { throw KeyError("This app's preferences do not read as preferences.") }
+    return preferences[containerMark] as? Bool ?? false
+  }
+
+  private static func markContainer() throws {
+    let file = inContainer(containerMarkFile)
+    try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+    try Data().write(to: file)
+  }
+
+  private static func bytesInContainer(_ path: String) throws -> Data? {
+    do {
+      return try Data(contentsOf: inContainer(path))
+    } catch CocoaError.fileReadNoSuchFile {
+      return nil
+    }
+  }
+
+  private static func inContainer(_ path: String) -> URL {
+    URL(fileURLWithPath: NSHomeDirectory()).appendingPathComponent(path)
   }
 
   private static func delete(_ query: [String: Any]) throws {

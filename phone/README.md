@@ -13,7 +13,28 @@ scrolling to its own controls.
 ## The checks a change gets
 
 - **Kotlin:** run `make -C phone android-check` (`compileDebugKotlin` alone, no Rust and no NDK) directly in an ordinary build Pod for changes to `android/`, with its JDK, SDK and Gradle home supplied by the build environment.
-- **Swift:** `make -C phone ios-check` type-checks `App.swift`, `Artifact.swift`, `InlinePages.swift` and `DeviceKeyStore.swift` against `Phone.h`, with `swiftc -typecheck` (seconds; no Rust, XcodeGen or simulator). Nothing runs it on each change or push. It doesn't link, so an `@_cdecl` or `Phone.h` name Rust lacks shows only at `ios-sim` or the TestFlight archive.
+- **Swift:** `make -C phone ios-check` type-checks `App.swift`, `Artifact.swift`, `InlinePages.swift`, `DeviceKeyStore.swift` and `WakeStore.swift` against `Phone.h`, with `swiftc -typecheck` (seconds; no Rust, XcodeGen or simulator). Nothing runs it on each change or push. It doesn't link, so an `@_cdecl` or `Phone.h` name Rust lacks shows only at `ios-sim` or the TestFlight archive.
+
+- **The iOS key store:** `make -C phone ios-store-test` runs `ios/DeviceKeyStore.swift` against a Keychain, defaults and a container its test (`ios/DeviceKeyStoreTest/main.swift`) plays, on a Mac in seconds. The TestFlight archive runs it first, so no build goes out over a store that fails it.
+- **The Android key store:** `make -C phone android-store-test TINK=<the tink-android jar>` runs the Kotlin `DeviceKeyStore` against a Keystore its test (`android/DeviceKeyStoreTest`) plays, on Linux with `java` and `kotlinc` on `PATH`; no Android SDK. Nothing runs it by itself: run it for a change to that file.
+
+## Device keys
+
+`DeviceKeyStore` (`ios/DeviceKeyStore.swift`, and the Kotlin one beside `android/`'s launcher) keeps this device's keys. They are
+kept for this device only, so a key deleted or written over is gone.
+
+**An answer that could not be read is never taken for "there is none".** Only an answer that says there is none lets
+the store make a key or delete one; anything else refuses that one ask, changes nothing, and the next ask reads again.
+
+- **iOS:** the Keychain outlives the app, so a mark in the container says whose keys the Keychain holds: a file,
+  `Library/Application Support/industries.ducktape.mobile.device-key.container`. No file is a new install, and what an
+  earlier install left is deleted before the mark is written. A file iOS will not open, as before the first unlock
+  after a restart, refuses the ask. Builds before the file kept the mark in `UserDefaults`, which answers `false` for
+  both, and for good in a process started before that unlock: `true` there still counts, and `false` is settled by
+  reading the preferences file itself.
+- **Android:** Keystore's `getCertificate` and `containsAlias` answer none for any failure, and generating under an alias replaces its
+  key, so a key is made only once `getKey` says there is none. Before Android 12 `getKey` can say so wrongly too, so the
+  key that seals the seeds and the views' secrets is made only while nothing is sealed.
 
 ## HTTPS links
 
@@ -97,7 +118,8 @@ second dispatch:
 
 1. **archive** (release-stable's, a halo compute run on the Mac release slot, `mac-release`): `ops/testflight-archive.sh` takes the commit's committer time
    (`git show -s --format=%ct`) as the build number, as the desktop release's sequence. One commit is always one
-   number, a later `main` commit a higher one, all far above the Expo builds' 2 and 3. It runs `tools/dep-gate.sh`,
+   number, a later `main` commit a higher one, all far above the Expo builds' 2 and 3. It runs `tools/dep-gate.sh`
+   and the iOS key store's test (`make -C phone ios-store-test`),
    sources `ops/neutral-paths.sh` (the build machine's paths compile as neutral ones, and the archived binary is
    checked to hold none of them), then `make -C phone ios-archive BUILD=<build>`, which builds the phone's library for `aarch64-apple-ios` (its AX door
    opens only while Debug mode is on) and archives the app unsigned; the app must link WebKit, and `ios/privacy-scan.sh` fails the run if the binary

@@ -5,8 +5,10 @@
 #   make android            the APK, x86_64 (the emulator); ANDROID_ABI=arm64-v8a for a phone
 #   make android-run        installs it and starts it (adb's one device)
 #   make android-check      the Kotlin compile alone (compileDebugKotlin, no Rust, no NDK); GRADLE_FLAGS=--offline as the gate runs it
+#   make android-store-test the Kotlin device key store run against a Keystore its test plays (on Linux; java and kotlinc on PATH, TINK=<the tink-android jar>)
 #   make ios-sim            the simulator app (on a Mac)
 #   make ios-check          the Swift type-checked alone against Phone.h: the app and its extensions (on a Mac; no Rust, no XcodeGen, no simulator)
+#   make ios-store-test     the device key store run against a Keychain its test plays (on a Mac; no Rust, no XcodeGen, no simulator)
 #   make ios-archive        the App Store archive, ad-hoc signed with its entitlements (on a Mac); BUILD=<n> is its CFBundleVersion
 #
 # FEATURES names more of the crate's cargo features; none by default. The AX
@@ -42,7 +44,7 @@ BUILD ?= 1
 
 IOS_SIM_PLATFORM = $$(xcrun --sdk iphonesimulator --show-sdk-platform-path)
 
-.PHONY: android android-run android-check ios-sim ios-check ios-archive
+.PHONY: android android-run android-check android-store-test ios-sim ios-check ios-store-test ios-archive
 
 android:
 	cd $(ROOT) && cargo ndk -t $(ANDROID_ABI) -P 26 rustc -p ducktape-phone --lib --profile phone $(CARGO_FEATURES) --crate-type cdylib
@@ -57,6 +59,16 @@ android:
 
 android-check:
 	cd $(ROOT)/phone/android && ./gradlew --quiet $(GRADLE_FLAGS) :app:compileDebugKotlin
+
+ANDROID_STORE_TEST := $(ANDROID_OUT)/store-test
+android-store-test:
+	mkdir -p $(ANDROID_STORE_TEST)
+	echo 'void Java_industries_ducktape_devicekey_DeviceKeyStore_attach(void *env, void *store) {}' \
+		| cc -shared -fPIC -o $(ANDROID_STORE_TEST)/libducktape_phone.so -x c -
+	cd $(ROOT)/phone/android && kotlinc -include-runtime -classpath $(TINK) -d $(ANDROID_STORE_TEST)/test.jar \
+		app/src/main/java/industries/ducktape/devicekey/DeviceKeyStore.kt DeviceKeyStoreTest
+	java -Djava.library.path=$(ANDROID_STORE_TEST) -Djava.io.tmpdir=$(ANDROID_STORE_TEST) -classpath $(ANDROID_STORE_TEST)/test.jar:$(TINK) \
+		industries.ducktape.devicekey.test.MainKt
 
 android-run: android
 	adb install -r $(APK)
@@ -82,13 +94,23 @@ ios-sim:
 		-configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath build/derived -jobs 4 -quiet build
 	@echo $(IOS_APP)
 
+IOS_CHECK := xcrun --sdk iphonesimulator swiftc -typecheck -swift-version 5 -target arm64-apple-ios15.0-simulator \
+	-module-cache-path $(IOS_OUT)/modules
+
 ios-check:
-	cd $(ROOT)/phone/ios && xcrun --sdk iphonesimulator swiftc -typecheck -swift-version 5 -target arm64-apple-ios15.0-simulator \
-		-import-objc-header Phone.h App.swift Artifact.swift InlinePages.swift DeviceKeyStore.swift
-	cd $(ROOT)/phone/ios && xcrun --sdk iphonesimulator swiftc -typecheck -swift-version 5 -target arm64-apple-ios15.0-simulator \
+	mkdir -p $(IOS_OUT)
+	cd $(ROOT)/phone/ios && $(IOS_CHECK) \
+		-import-objc-header Phone.h App.swift Artifact.swift InlinePages.swift DeviceKeyStore.swift WakeStore.swift
+	cd $(ROOT)/phone/ios && $(IOS_CHECK) \
 		-parse-as-library AskContent/*.swift
-	cd $(ROOT)/phone/ios && xcrun --sdk iphonesimulator swiftc -typecheck -swift-version 5 -target arm64-apple-ios15.0-simulator \
+	cd $(ROOT)/phone/ios && $(IOS_CHECK) \
 		-import-objc-header Wake/Wake.h -parse-as-library Wake/*.swift WakeStore.swift
+
+ios-store-test:
+	mkdir -p $(IOS_OUT)
+	cd $(ROOT)/phone/ios && xcrun --sdk macosx swiftc -swift-version 5 -module-cache-path $(IOS_OUT)/modules -o $(IOS_OUT)/device-key-store-test \
+		DeviceKeyStore.swift WakeStore.swift DeviceKeyStoreTest/main.swift
+	$(IOS_OUT)/device-key-store-test
 
 # What ships to TestFlight (.forge/workflows/testflight.toml): the phone's
 # library on its default features, whatever FEATURES says, archived without a

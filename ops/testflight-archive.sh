@@ -15,6 +15,7 @@ if (( build > $(date +%s) + 600 )); then
 fi
 tools/dep-gate.sh
 source "$repo/ops/neutral-paths.sh"
+make -C phone ios-store-test
 make -C phone ios-archive BUILD="$build"
 app=phone/ios/build/Ducktape.xcarchive/Products/Applications/Ducktape.app
 otool -L "$app/Ducktape" | grep '/WebKit.framework/' > /dev/null \

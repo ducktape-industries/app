@@ -9,6 +9,8 @@ import android.security.keystore.KeyProperties
 import com.google.crypto.tink.subtle.Ed25519Sign
 import java.io.File
 import java.io.FileOutputStream
+import java.nio.file.Files
+import java.nio.file.NoSuchFileException
 import java.security.GeneralSecurityException
 import java.security.KeyFactory
 import java.security.KeyPairGenerator
@@ -57,8 +59,9 @@ object DeviceKeyStore {
   @Synchronized
   fun publicKey(alias: String): ByteArray {
     unseal(alias)?.let { seed -> return seed.wiped { Ed25519Sign.KeyPair.newKeyPairFromSeed(it).publicKey } }
-    keystore.getCertificate(alias)?.let { return lastBytes(it.publicKey.encoded) }
-    return make(alias)
+    if (keystore.getKey(alias, null) == null) return make(alias)
+    val certificate = checkNotNull(keystore.getCertificate(alias)) { "Keystore did not answer the public key under $alias" }
+    return lastBytes(certificate.publicKey.encoded)
   }
 
   /** PureEdDSA over [message] (the caller has already applied the namespace). 64 bytes. */
@@ -73,7 +76,8 @@ object DeviceKeyStore {
     }
   }
 
-  @JvmStatic fun exists(alias: String): Boolean = keystore.containsAlias(alias) || sealed(alias).exists()
+  @JvmStatic
+  fun exists(alias: String): Boolean = bytesOf(sealed(alias)) != null || keystore.getKey(alias, null) != null
 
   /**
    * Where the key under [alias] is kept, never a byte of it: `sealed` (a software seed that a Keystore key seals)
@@ -83,7 +87,7 @@ object DeviceKeyStore {
   @JvmStatic
   @Synchronized
   fun storage(alias: String): Map<String, Any> {
-    val sealed = sealed(alias).exists()
+    val sealed = bytesOf(sealed(alias)) != null
     val info = if (sealed) {
       val key = keystore.getKey(SEAL_ALIAS, null) as? SecretKey ?: error("no seal key")
       SecretKeyFactory.getInstance(key.algorithm, "AndroidKeyStore").getKeySpec(key, KeyInfo::class.java) as KeyInfo
@@ -98,12 +102,10 @@ object DeviceKeyStore {
   @JvmStatic
   @Synchronized
   fun secretGet(name: String): ByteArray? {
-    val file = secretFile(name)
-    if (!file.exists()) return null
-    val bytes = file.readBytes()
+    val bytes = bytesOf(secretFile(name)) ?: return null
     try {
       val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-      cipher.init(Cipher.DECRYPT_MODE, sealKey(), GCMParameterSpec(128, bytes, 0, 12))
+      cipher.init(Cipher.DECRYPT_MODE, keyThatSealed(), GCMParameterSpec(128, bytes, 0, 12))
       cipher.updateAAD(name.toByteArray(Charsets.UTF_8))
       return cipher.doFinal(bytes, 12, bytes.size - 12)
     } catch (refused: GeneralSecurityException) {
@@ -116,7 +118,7 @@ object DeviceKeyStore {
   fun secretSet(name: String, value: ByteArray) {
     val sealed = try {
       val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply {
-        init(Cipher.ENCRYPT_MODE, sealKey())
+        init(Cipher.ENCRYPT_MODE, keyToSealWith())
         updateAAD(name.toByteArray(Charsets.UTF_8))
       }
       cipher.iv + cipher.doFinal(value)
@@ -133,10 +135,13 @@ object DeviceKeyStore {
     check(!file.exists() || file.delete()) { "could not remove the secret" }
   }
 
+  private fun folder(): File = checkNotNull(sealedDir) { "the device key store has no folder yet" }
+
+  private fun secretFolder(): File = File(folder(), "view-secrets")
+
   private fun secretFile(name: String): File {
-    val dir = checkNotNull(sealedDir) { "the device key store has no folder yet" }
     val digest = MessageDigest.getInstance("SHA-256").digest(name.toByteArray(Charsets.UTF_8))
-    return File(File(dir, "view-secrets"), digest.joinToString("") { "%02x".format(it) })
+    return File(secretFolder(), digest.joinToString("") { "%02x".format(it) })
   }
 
   private fun level(info: KeyInfo): String {
@@ -181,7 +186,7 @@ object DeviceKeyStore {
   private fun keepNewSeed(alias: String): ByteArray {
     val seed = ByteArray(32).also { SecureRandom().nextBytes(it) }
     val cipher = Cipher.getInstance("AES/GCM/NoPadding").apply {
-      init(Cipher.ENCRYPT_MODE, sealKey())
+      init(Cipher.ENCRYPT_MODE, keyToSealWith())
       updateAAD(alias.toByteArray(Charsets.UTF_8))
     }
     keep(sealed(alias), cipher.iv + cipher.doFinal(seed), "the device key")
@@ -210,11 +215,9 @@ object DeviceKeyStore {
 
   /** The seed sealed under [alias], or null when that key is Keystore's (or not made yet). */
   private fun unseal(alias: String): ByteArray? {
-    val file = sealed(alias)
-    if (!file.exists()) return null
-    val bytes = file.readBytes()
+    val bytes = bytesOf(sealed(alias)) ?: return null
     val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-    cipher.init(Cipher.DECRYPT_MODE, sealKey(), GCMParameterSpec(128, bytes, 0, 12))
+    cipher.init(Cipher.DECRYPT_MODE, keyThatSealed(), GCMParameterSpec(128, bytes, 0, 12))
     cipher.updateAAD(alias.toByteArray(Charsets.UTF_8))
     return cipher.doFinal(bytes, 12, bytes.size - 12)
   }
@@ -227,13 +230,35 @@ object DeviceKeyStore {
       fill(0)
     }
 
-  private fun sealed(alias: String): File {
-    val dir = checkNotNull(sealedDir) { "the device key store has no folder yet" }
-    return File(dir, alias.replace(':', '_') + ".sealed")
+  private fun sealed(alias: String): File = File(folder(), alias.replace(':', '_') + ".sealed")
+
+  private fun bytesOf(file: File): ByteArray? =
+    try {
+      Files.readAllBytes(file.toPath())
+    } catch (none: NoSuchFileException) {
+      null
+    }
+
+  private fun namesIn(dir: File): List<String> =
+    try {
+      Files.newDirectoryStream(dir.toPath()).use { files -> files.map { it.fileName.toString() } }
+    } catch (none: NoSuchFileException) {
+      emptyList()
+    }
+
+  private fun anythingIsSealed(): Boolean {
+    val seedIsSealed = namesIn(folder()).any { it.endsWith(".sealed") }
+    val secretIsSealed = namesIn(secretFolder()).any { !it.endsWith(".tmp") }
+    return seedIsSealed || secretIsSealed
   }
 
-  private fun sealKey(): SecretKey {
-    (keystore.getKey(SEAL_ALIAS, null) as? SecretKey)?.let { return it }
+  private fun sealKey(): SecretKey? = keystore.getKey(SEAL_ALIAS, null) as? SecretKey
+
+  private fun keyThatSealed(): SecretKey = checkNotNull(sealKey()) { "Keystore did not answer the key that seals this device's keys" }
+
+  private fun keyToSealWith(): SecretKey {
+    if (anythingIsSealed()) return keyThatSealed()
+    sealKey()?.let { return it }
     val spec = KeyGenParameterSpec.Builder(SEAL_ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
       .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
       .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
