@@ -493,7 +493,7 @@ pub(crate) fn picked(pick: Pick, tray: &Entity<Tray>, windows: &Entity<Windows>,
                 .notifications
                 .update(cx, |notifications, cx| notifications.open(id, cx));
             if let Some(entry) = entry {
-                windows.update(cx, |windows, cx| windows.open_notice(&entry, cx));
+                windows.update(cx, |windows, cx| windows.open_notice(&net, &entry, cx));
             }
         }
         Pick::Pause(pausing) => {

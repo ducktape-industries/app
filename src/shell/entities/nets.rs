@@ -1,12 +1,13 @@
-//! Every network this app process holds, one `Net` for each by its chain, whatever the windows
-//! show: the launch's, each one the device keeps (connected whether shown or not, its key opened
-//! once a window shows it), and each a window asks for, let go once none shows it and none is kept.
-//! It owns the networks open on screen (`OpenNetworks`): what its windows show, never what it holds.
+//! Every network this app process holds, one `Net` for each by its chain: the launch's, each one the
+//! device keeps, and each a window asks for, let go once none shows it and none is kept. Which one is
+//! in front and which ones show are `Windows`' to say, read there as it moves and never kept here.
 use super::open_networks::OpenNetworks;
-use super::{Common, Net, Slice, Teardown};
+use super::{Common, Net, Slice, Teardown, Windows};
 use crate::backend::NodeStatus;
 use ducktape_host::session::{StatusSource, Visit};
-use gpui_kit::{App, AppContext as _, Context, Entity, EntityId, EventEmitter, Subscription};
+use gpui_kit::{
+    App, AppContext as _, Context, Entity, EntityId, EventEmitter, Subscription, WeakEntity,
+};
 use std::collections::BTreeMap;
 
 /// What moved among the Nets held.
@@ -34,8 +35,7 @@ struct Held {
 pub(crate) struct Nets {
     common: Common,
     held: Vec<Held>,
-    console: Net,
-    shown: Vec<Net>,
+    windows: Option<(WeakEntity<Windows>, Subscription)>,
     open: OpenNetworks,
     copies: BTreeMap<String, Option<std::path::PathBuf>>,
     slice: Entity<Slice<Vec<Net>>>,
@@ -62,8 +62,7 @@ impl Nets {
         let mut this = Self {
             common,
             held: Vec::new(),
-            console: launch.clone(),
-            shown: Vec::new(),
+            windows: None,
             open: OpenNetworks::load(cx),
             copies: BTreeMap::new(),
             slice: cx.new(|_| Slice::new(Vec::new())),
@@ -73,8 +72,20 @@ impl Nets {
         this
     }
 
-    pub(crate) fn console(&self) -> Net {
-        self.console.clone()
+    pub(super) fn follow(&mut self, windows: &Entity<Windows>, cx: &mut Context<Self>) {
+        let heard = cx.observe(windows, |this, _, cx| {
+            this.drop_unheld(cx);
+            this.keep_open(cx);
+        });
+        self.windows = Some((windows.downgrade(), heard));
+    }
+
+    fn shown(&self, cx: &App) -> Vec<Net> {
+        let windows = self
+            .windows
+            .as_ref()
+            .and_then(|(windows, _)| windows.upgrade());
+        windows.map_or_else(Vec::new, |windows| windows.read(cx).shown_nets())
     }
 
     pub(crate) fn held(&self) -> Vec<Net> {
@@ -126,36 +137,14 @@ impl Nets {
         self.open.quit();
     }
 
-    pub(crate) fn front(&mut self, net: &Net, cx: &mut Context<Self>) {
-        self.console = net.clone();
-        if let Some(chain) = self.chain_of_net(net, cx) {
-            self.open.front(&chain, cx);
-        }
-    }
-
     fn chain_of_net(&self, net: &Net, cx: &App) -> Option<String> {
         let held = self.held.iter().find(|held| held.net == *net);
         let asked = held.and_then(|held| held.asked_for.clone().or_else(|| held.kept_for.clone()));
         asked.or_else(|| chain_bound_to(net, cx))
     }
 
-    pub(crate) fn show(&mut self, net: &Net, cx: &mut Context<Self>) {
-        net.account.update(cx, |account, cx| account.ask_key(cx));
-        if !self.shown.contains(net) {
-            self.shown.push(net.clone());
-        }
-        self.keep_open(cx);
-    }
-
-    pub(crate) fn hold(&mut self, shown: Vec<Net>, cx: &mut Context<Self>) {
-        self.shown = shown;
-        self.drop_unheld(cx);
-        self.keep_open(cx);
-    }
-
     pub(crate) fn make(&mut self, asked_for: Option<String>, cx: &mut Context<Self>) -> Net {
         let net = Net::new(&self.common, crate::runtime::Network::new(), cx);
-        self.shown.push(net.clone());
         self.hold_net(net.clone(), asked_for, None, cx);
         net
     }
@@ -195,25 +184,23 @@ impl Nets {
 
     pub(crate) fn start(
         &mut self,
+        launch: &Net,
         node: Option<String>,
-        front: Option<String>,
+        chain: Option<String>,
         cx: &mut Context<Self>,
     ) {
-        let console = self.console.clone();
-        let held = self.held.iter_mut().find(|held| held.net == console);
-        if let Some(held) = held.filter(|_| front.is_some()) {
-            held.asked_for = front;
+        let held = self.held.iter_mut().find(|held| held.net == *launch);
+        if let Some(held) = held.filter(|_| chain.is_some()) {
+            held.asked_for = chain;
         }
         if let Some(node) = node {
-            self.console
-                .session
-                .update(cx, |session, cx| session.connect(node, cx));
+            (launch.session).update(cx, |session, cx| session.connect(node, cx));
         }
-        self.sync_recent(cx);
+        self.sync_recent(launch, cx);
     }
 
-    pub(crate) fn sync_recent(&mut self, cx: &mut Context<Self>) {
-        if self.console.session.read(cx).get().connecting {
+    pub(crate) fn sync_recent(&mut self, front: &Net, cx: &mut Context<Self>) {
+        if front.session.read(cx).get().connecting {
             return;
         }
         for (chain, node) in self.kept_networks(cx) {
@@ -226,7 +213,13 @@ impl Nets {
 
     fn known_moved(&mut self, cx: &mut Context<Self>) {
         self.drop_unheld(cx);
-        self.sync_recent(cx);
+        self.sync_shown(cx);
+    }
+
+    fn sync_shown(&mut self, cx: &mut Context<Self>) {
+        if let Some(front) = self.shown(cx).first() {
+            self.sync_recent(front, cx);
+        }
     }
 
     fn kept_networks(&self, cx: &App) -> BTreeMap<String, String> {
@@ -258,7 +251,7 @@ impl Nets {
             cx.observe(&net.session, move |this, _, cx| {
                 this.reopen_moved(id, cx);
                 this.keep_open(cx);
-                this.sync_recent(cx);
+                this.sync_shown(cx);
             }),
             cx.observe(&net.teardown, move |this, teardown, cx| {
                 this.teardown_moved(id, &teardown, cx)
@@ -274,7 +267,7 @@ impl Nets {
         cx.emit(NetsEvent::Held(net));
     }
 
-    fn held_of(&self, id: EntityId) -> Option<Net> {
+    pub(super) fn held_of(&self, id: EntityId) -> Option<Net> {
         (self.held.iter())
             .map(|held| &held.net)
             .find(|net| net.session.entity_id() == id)
@@ -288,7 +281,11 @@ impl Nets {
     }
 
     fn drop_unheld(&mut self, cx: &mut Context<Self>) {
-        let gone = self.unheld(cx);
+        let shown = self.shown(cx);
+        if shown.is_empty() {
+            return;
+        }
+        let gone = self.unheld(&shown, cx);
         if gone.is_empty() {
             return;
         }
@@ -301,7 +298,7 @@ impl Nets {
         }
     }
 
-    fn unheld(&mut self, cx: &App) -> Vec<Net> {
+    fn unheld(&mut self, on_screen: &[Net], cx: &App) -> Vec<Net> {
         let kept = self.kept_networks(cx);
         let (mut held, mut gone, mut claimed) = (Vec::new(), Vec::new(), Vec::new());
         for one in std::mem::take(&mut self.held) {
@@ -309,7 +306,7 @@ impl Nets {
             let kept_for = chain
                 .filter(|chain| kept.contains_key(chain))
                 .filter(|chain| !claimed.contains(chain));
-            let shown = (one.net == self.console) | self.shown.contains(&one.net);
+            let shown = on_screen.contains(&one.net);
             match (kept_for, shown) {
                 (Some(chain), _) => {
                     claimed.push(chain);
@@ -332,20 +329,18 @@ impl Nets {
             return;
         }
         let chain = state.chain.clone();
-        if !self.open.reached(&chain) {
+        if !self.open.waits(&chain) {
             return;
-        }
-        if !self.shown.contains(&net) {
-            self.shown.push(net.clone());
         }
         cx.emit(NetsEvent::Reopened(net, chain));
     }
 
     fn keep_open(&mut self, cx: &mut Context<Self>) {
         let mut shown_chains = Vec::new();
-        let shown: Vec<Net> = std::iter::once(self.console.clone())
-            .chain(self.shown.iter().cloned())
-            .collect();
+        let shown = self.shown(cx);
+        let Some(front) = shown.first().cloned() else {
+            return;
+        };
         for net in shown {
             let guest = net.account.read(cx).is_guest();
             let Some(chain) = chain_bound_to(&net, cx).filter(|_| !guest) else {
@@ -355,10 +350,13 @@ impl Nets {
             let node = Some(state.connected_rpc.clone()).filter(|_| state.connected);
             let node = node.filter(|node| !node.is_empty());
             if let Some(node) = node {
-                let in_front = net == self.console;
+                let in_front = net == front;
                 self.open.opened(&chain, node, in_front, cx);
             }
             shown_chains.push(chain);
+        }
+        if let Some(chain) = self.chain_of_net(&front, cx) {
+            self.open.front(&chain, cx);
         }
         self.open.close_all_but(&shown_chains, cx);
     }
@@ -379,7 +377,8 @@ impl Nets {
         teardown.update(cx, |teardown, cx| teardown.close(cx));
         net.session
             .update(cx, |session, cx| session.forget(&url, cx));
-        if net != self.console {
+        let in_front = self.shown(cx).first() == Some(&net);
+        if !in_front {
             net.session.update(cx, |session, cx| session.disconnect(cx));
         }
         cx.emit(NetsEvent::TornDown(net));

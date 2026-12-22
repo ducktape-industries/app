@@ -1732,7 +1732,7 @@ mod tests {
     ) {
         let (app, console, _, mut native) = crate::shell::panes_tests::console(cx);
         let layer = app.windows.read_with(&native, |windows, cx| {
-            let root = windows.views()[&console].upgrade().expect("its root");
+            let root = windows.root(console, cx);
             root.read(cx).overlay_layer.clone().expect("its dialogs")
         });
         let typed = |text: &str, native: &mut VisualTestContext| {
@@ -1770,7 +1770,7 @@ mod tests {
     ) {
         let (app, console, _, mut native) = crate::shell::panes_tests::console(cx);
         let layer = app.windows.read_with(&native, |windows, cx| {
-            let root = windows.views()[&console].upgrade().expect("its root");
+            let root = windows.root(console, cx);
             root.read(cx).overlay_layer.clone().expect("its dialogs")
         });
         let typed = |text: &str, native: &mut VisualTestContext| {

@@ -14,7 +14,7 @@ const UNREACHABLE_NODE: &str = "";
 const AB: &str = "abababababababababababababababababababababababababababababababab";
 const CD: &str = "cdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcdcd";
 
-fn key(head: u8) -> std::sync::Arc<dyn noded_client::Signer> {
+pub(super) fn key(head: u8) -> std::sync::Arc<dyn noded_client::Signer> {
     std::sync::Arc::new(ducktape_host::contract::testing::FakeKey([head; 32]))
 }
 

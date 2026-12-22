@@ -1,5 +1,5 @@
-//! Artifact pages in a browser: an iframe of the loader (`www/artifact`) at the artifact origin the page's boot node pairs
-//! with it (`/v1/artifact`), over its pane (`ArtifactFrames`) or full screen on a touch screen (`Artifacts`); the page
+//! Artifact pages in a browser: an iframe of the loader (`www/artifact`) at the artifact origin that the node of the
+//! artifact's own network pairs with it (`/v1/artifact`), over its pane (`ArtifactFrames`) or full screen on a touch screen (`Artifacts`); the page
 //! answers its every read from the node, and a page the node does not pair shows why in the frame.
 
 use ducktape_host::contract::{ArtifactFrame, ArtifactFrames, Artifacts};
@@ -48,8 +48,8 @@ fn paired(page: &str, announced: Option<Artifact>) -> Result<String, String> {
     }
 }
 
-async fn pairing() -> Result<String, String> {
-    let node = crate::node::booted_on().ok_or_else(|| NOT_ANNOUNCED.to_owned())?;
+async fn pairing(node: Option<String>) -> Result<String, String> {
+    let node = node.ok_or_else(|| NOT_ANNOUNCED.to_owned())?;
     let announced = noded_client::Client::new(node)
         .artifact()
         .await
@@ -115,8 +115,9 @@ impl Frame {
         });
         frame.set_onload(Some(loaded.as_ref().unchecked_ref()));
         let pointed = frame.clone();
+        let node = crate::node::of_link(address, &ducktape_host::backend::recent_endpoints());
         wasm_bindgen_futures::spawn_local(async move {
-            match pairing().await {
+            match pairing(node).await {
                 Ok(paired) => {
                     pointed.set_src(&format!("{paired}/"));
                     *origin.borrow_mut() = Some(paired);

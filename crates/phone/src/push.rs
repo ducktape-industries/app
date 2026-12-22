@@ -291,21 +291,17 @@ impl Registrar {
         registrar
     }
 
-    /// The listed node on `chain` where a tapped notice of another
-    /// network's switches to: one that answered this run first, then one
-    /// not tried yet, then one that missed; the most recent first among
-    /// each.
-    pub fn node_of(&self, chain: &str, cx: &App) -> Option<String> {
-        (self.shared.known.read(cx).get().recent_endpoints.iter())
-            .map(|node| &node.url)
-            .filter(|url| self.nodes.get(*url).is_some_and(|known| known == chain))
-            .min_by_key(|url| (!self.reached.contains_key(*url), self.missed.contains(*url)))
-            .cloned()
+    pub(crate) fn likeliest_to_answer(&self, chain: &str, nodes: Vec<String>) -> Option<String> {
+        nodes.into_iter().min_by_key(|url| {
+            let answered = (self.reached.get(url)).is_some_and(|network| network.chain == chain);
+            (!answered, self.missed.contains(url))
+        })
     }
 
     #[cfg(test)]
-    pub(crate) fn heard(&mut self, url: &str, chain: &str) {
-        self.nodes.insert(url.into(), chain.into());
+    pub(crate) fn missed_for_test(&mut self, url: &str) {
+        self.busy = Some(Task::ready(()));
+        self.missed.insert(url.into());
     }
 
     fn sync(&mut self, cx: &mut Context<Self>) {
@@ -1385,38 +1381,6 @@ mod tests {
             load().kept.is_empty(),
             "the prefs still hold a left enrollment"
         );
-    }
-
-    #[gpui_kit::test]
-    fn a_tap_switches_to_a_node_that_answered(cx: &mut gpui_kit::TestAppContext) {
-        use ducktape_host::backend::RecentEndpoint;
-        use ducktape_host::session::KnownState;
-        let (shared, registrar) = registrar(cx);
-        let [b1, b2, b3] = [
-            "http://127.0.0.1:1",
-            "http://127.0.0.1:2",
-            "http://127.0.0.1:3",
-        ];
-        let listed = KnownState {
-            recent_endpoints: [b1, b2, b3]
-                .map(|url| RecentEndpoint {
-                    url: url.into(),
-                    network: "away".into(),
-                    ..Default::default()
-                })
-                .into(),
-            ..KnownState::default()
-        };
-        shared.known.update(cx, |known, cx| known.seed(listed, cx));
-        let away = "away#0b0b0b0b";
-        registrar.update(cx, |this, cx| {
-            this.nodes = [b1, b2, b3].map(|url| (url.into(), away.into())).into();
-            this.reached = BTreeMap::from([(b3.into(), on(away, Some(4), "b3"))]);
-            this.missed = BTreeSet::from([b1.into()]);
-            assert_eq!(this.node_of(away, cx).as_deref(), Some(b3));
-            this.reached.clear();
-            assert_eq!(this.node_of(away, cx).as_deref(), Some(b2));
-        });
     }
 
     #[gpui_kit::test]

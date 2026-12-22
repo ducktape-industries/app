@@ -152,6 +152,7 @@ flowchart LR
   subgraph Desktop
     Nets --> Net
     Nets --> Common
+    Nets --> Windows
     Windows --> Nets
     Windows --> Net
     Windows --> Common
@@ -166,11 +167,30 @@ flowchart LR
 
 On the desktop `Nets` is the one owner of every `Net`, one per chain, for
 the app process's lifetime: it makes, connects and drops them. `Windows`
-never does; it asks `Nets` for a `Net`, hears each one held, says which its
-windows show, and keeps for each OS window its `WindowEntities`: the `Net`
-it shows, its `Desk`, its `Overlays` and the entities derived from them for
-drawing. A view's seat is reached through
-`Seats`, which `DeskSeats` tells which panes the desks hold.
+never does; it asks `Nets` for a `Net`, hears each one held, and keeps for
+each OS window its `WindowEntities`: the `Net` it shows, its `Desk`, its
+`Overlays` and the entities derived from them for drawing. A window's root
+draws from those and rebuilds itself when they are made anew for another
+`Net`. A view's seat is reached through `Seats`, which `DeskSeats` tells
+which panes the desks hold.
+
+Several networks are open at once, so nothing pressed in a window is ever
+asked of the network in front. Each press carries its own network (`on`): a
+view's link comes through that network's `Seats`, the chrome, the bell, an
+artifact and the tray hold the `Net` they draw. The one in front stands in
+only where no window was pressed: Spotlight, the command line, a launch's
+links. Which network is in front, which ones show, and which one is being
+tried for a window are `Windows`' (`src/shell/entities/consoles.rs`) and are
+read there: `Nets` keeps no copy. A network is signed in when its `Screen`
+says so, and a console keeps only the shape its own window was last given.
+A visit owns the link it was started for, and both end together.
+
+Whose network a link names is read by one function on the desktop and the
+phone, `Rail::opening`, before anything about this network's programs: a
+link of another chain is `Elsewhere` whatever is listed here. A reach ends
+in one named outcome, `Connected`, `NotReached` or `Elsewhere` (which carries
+what the node answered, so it is asked once); a `Toast` is only words, and
+nothing is decided on one.
 
 Two facts decide which networks the desktop holds, each with one owner. The
 networks the device keeps (Recent: each network it joined, until the person

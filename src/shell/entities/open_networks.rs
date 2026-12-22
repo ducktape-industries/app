@@ -72,8 +72,8 @@ impl OpenNetworks {
             .collect()
     }
 
-    pub(crate) fn reached(&mut self, chain: &str) -> bool {
-        self.waiting.remove(chain)
+    pub(crate) fn waits(&self, chain: &str) -> bool {
+        self.waiting.contains(chain)
     }
 
     pub(crate) fn chain_of_node(&self, node: &str) -> Option<String> {
@@ -96,6 +96,7 @@ impl OpenNetworks {
         if self.quitting {
             return;
         }
+        self.waiting.remove(chain);
         let fronted = self.kept.of(chain).map_or(0, |opened| opened.fronted);
         self.kept.keep(chain, Opened { node, fronted }, cx);
         if in_front {
@@ -245,8 +246,12 @@ mod tests {
             ["duckpond", "other"],
             "one still waiting to connect was closed"
         );
-        assert!(second.reached("other"));
-        cx.update(|cx| second.close_all_but(&[], cx));
+        assert!(second.waits("other"));
+        cx.update(|cx| {
+            second.opened("other", "https://other.example".into(), false, cx);
+            second.close_all_but(&[], cx);
+        });
+        assert!(!second.waits("other"), "one a window showed still waits");
         assert_eq!(
             second.in_front_order(),
             ["duckpond"],

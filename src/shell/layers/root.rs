@@ -16,7 +16,7 @@
 //! it (`panes.rs`, `pane_hold.rs`), and the switch timer.
 
 use super::super::entities::{
-    Account, Derived, Desk, Entities, Observed, Overlay, Overlays, RootDrawn,
+    Account, Derived, Desk, Entities, Observed, Overlay, Overlays, Raised, RootDrawn,
 };
 use super::super::{WindowKey, WindowKind, ink, layout, theme};
 use super::{
@@ -63,7 +63,7 @@ pub(in crate::shell) struct WindowRoot {
     switching: Option<crate::perf::Timer>,
     pub(in crate::shell) focus: FocusHandle,
     held: crate::a11y::HeldKeys,
-    _subscriptions: [Subscription; 2],
+    _subscriptions: [Subscription; 4],
 }
 
 impl WindowRoot {
@@ -128,6 +128,15 @@ impl WindowRoot {
                 }
             }),
             cx.on_focus_lost(window, |this, window, cx| this.focus_lost(window, cx)),
+            cx.observe_in(&app.windows, window, |this, _, window, cx| {
+                this.follow_its_window(window, cx)
+            }),
+            cx.subscribe(&app.windows, move |this, _, raised: &Raised, cx| {
+                if raised.0 == key {
+                    this.start_switch();
+                    cx.notify();
+                }
+            }),
         ];
         Self {
             key,
@@ -168,13 +177,15 @@ impl WindowRoot {
         );
     }
 
-    pub(in crate::shell) fn over(
-        &mut self,
-        app: Entities,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) {
-        *self = Self::new(app, self.key, self.kind, window, cx);
+    fn follow_its_window(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let own = self.app.windows.read(cx).own(self.key);
+        let Some(net) = own
+            .filter(|own| own.desk != self.desk)
+            .map(|own| own.net.clone())
+        else {
+            return;
+        };
+        *self = Self::new(self.app.on(&net), self.key, self.kind, window, cx);
         cx.notify();
     }
 

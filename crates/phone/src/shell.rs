@@ -53,10 +53,11 @@ use ducktape_host::history::Arrival;
 use ducktape_host::kept::Keeper;
 use ducktape_host::motion::{self, Shown, Slide, Tween};
 use ducktape_host::render::ViewTree;
-use ducktape_host::runtime::notify::{Entry, Opened as Banner, Permission};
+use ducktape_host::runtime::notify::{self, Entry, Opened as Banner, Permission};
 use ducktape_host::runtime::{Back, Placed, consent};
 use ducktape_host::session::{
-    AccountEvent, AccountState, Opening, Place, Seats, SeatsEvent, Session, SessionEvent, Shared,
+    AccountEvent, AccountState, Elsewhere, Opening, Place, Seats, SeatsEvent, Session,
+    SessionEvent, Shared,
 };
 use ducktape_host::text_input::TextInput;
 use futures::StreamExt as _;
@@ -293,9 +294,9 @@ fn hear_stack(shared: &Shared, stack: &Entity<Stack>, cx: &mut App) {
     cx.subscribe(
         &shared.session,
         move |session, event: &SessionEvent, cx| match event {
-            SessionEvent::Connected => take_up(&session, &taking, cx),
+            SessionEvent::Connected { .. } => take_up(&session, &taking, cx),
             SessionEvent::LeftNetwork => leave(cx),
-            SessionEvent::Toast(_) | SessionEvent::OtherChain { .. } => {}
+            SessionEvent::Toast(_) | SessionEvent::NotReached(_) => {}
         },
     )
     .detach();
@@ -304,16 +305,14 @@ fn hear_stack(shared: &Shared, stack: &Entity<Stack>, cx: &mut App) {
 /// The phone holds one network: a node of another chain answering moves it
 /// to a network of that chain, and what held the one before takes it up.
 fn hear_moves(shared: &Shared, cx: &mut App) {
-    cx.subscribe(&shared.session, |_, event: &SessionEvent, cx| {
-        if let SessionEvent::OtherChain { origin, .. } = event {
-            let origin = origin.clone();
-            cx.defer(move |cx| move_to(origin, cx));
-        }
+    cx.subscribe(&shared.session, |_, there: &Elsewhere, cx| {
+        let there = there.clone();
+        cx.defer(move |cx| move_to(there, cx));
     })
     .detach();
 }
 
-fn move_to(origin: String, cx: &mut App) {
+fn move_to(there: Elsewhere, cx: &mut App) {
     leave(cx);
     let phone = cx.global::<Phone>();
     let common = phone.shared.common.clone();
@@ -336,8 +335,10 @@ fn move_to(origin: String, cx: &mut App) {
             tracing::warn!(target: "ducktape::phone", %error, "the window did not take up the network it moved to");
         }
     }
-    net.session
-        .update(cx, |session, cx| session.connect(origin, cx));
+    net.session.update(cx, |session, cx| match there.answered {
+        Some((source, status)) => session.connect_answered_by(there.origin, source, status, cx),
+        None => session.connect(there.origin, cx),
+    });
 }
 
 fn leave(cx: &mut App) {
@@ -819,15 +820,9 @@ impl Root {
                 &shared.session,
                 |root, _, event: &SessionEvent, cx| match event {
                     SessionEvent::LeftNetwork => root.left_network(cx),
-                    // a switch landed (another chain left the network first);
-                    // only the host's `connect_answered` sends it today, a
-                    // new sender would close Switch network too
-                    SessionEvent::Connected => root.switched(cx),
-                    // only the host's `connect_failed` sends it (a reach
-                    // failed while on a network): taken as the switch's
-                    SessionEvent::Toast(said) => root.switch_failed(said.clone(), cx),
-                    // the phone moves to that chain's network (`hear_moves`)
-                    SessionEvent::OtherChain { .. } => {}
+                    SessionEvent::Connected { origin } => root.switched(origin, cx),
+                    SessionEvent::NotReached(said) => root.switch_failed(said.clone(), cx),
+                    SessionEvent::Toast(_) => {}
                 },
             ),
             cx.subscribe_in(&search, window, |_, _, event: &InputEvent, _, cx| {
@@ -862,7 +857,8 @@ impl Root {
         let appearance = shared.prefs.read(cx).get().appearance;
         sync_appearance(appearance, window, cx);
         let join = cx.new(|cx| join::Join::new(shared.clone(), window, cx));
-        subscriptions.push(cx.subscribe(&join, |root, _, _: &join::Stayed, cx| root.switched(cx)));
+        subscriptions
+            .push(cx.subscribe(&join, |root, _, _: &join::Stayed, cx| root.close_switch(cx)));
         let notices = cx.new(|cx| home::Notices::following(&shared.notifications, cx));
         let drawn = drawn::Drawn::new(&shared, cx);
         let mut root = Self {
@@ -1069,38 +1065,36 @@ impl Root {
     /// programs; a node that answered for another chain says whose link it
     /// is, as before. Another node landed (a switch of the reader's own
     /// took over): the link is let go, unsaid.
-    fn switched(&mut self, cx: &mut Context<Self>) {
-        if self.sheet == Some(Sheet::Switch) {
-            self.close_sheet(cx);
-        }
+    fn switched(&mut self, origin: &str, cx: &mut Context<Self>) {
+        self.close_switch(cx);
         let Some((chain, link, node)) = self.switching.take() else {
             return;
         };
-        let session = self.shared.session.read(cx).get();
-        if session.connected_rpc != node {
+        if node != origin {
             return;
         }
-        match session.chain == chain.to_string() {
+        match self.shared.session.read(cx).get().chain == chain.to_string() {
             true => self.take_link(link, cx),
             false => self.said_elsewhere(&chain.label, cx),
         }
     }
 
-    /// The switch did not land: while Switch network is up its words go
-    /// under the field (Expo 75), not over the screen in the notice the
-    /// host put up. A link that waited on it is dropped; the notice says
-    /// why.
+    fn close_switch(&mut self, cx: &mut Context<Self>) {
+        if self.sheet == Some(Sheet::Switch) {
+            self.close_sheet(cx);
+        }
+    }
+
     fn switch_failed(&mut self, said: String, cx: &mut Context<Self>) {
         self.switching = None;
-        if self.sheet != Some(Sheet::Switch) {
+        if self.sheet == Some(Sheet::Switch) {
+            self.join
+                .update(cx, |join, cx| join.switch_failed(said, cx));
             return;
         }
-        self.join
-            .update(cx, |join, cx| join.switch_failed(said, cx));
-        // deferred: the notice is down after the host's `Toast` put it up,
-        // whichever of the two heard the session first
-        let toast = self.shared.toast.clone();
-        cx.defer(move |cx| toast.update(cx, |toast, cx| toast.dismiss(cx)));
+        if self.shared.session.read(cx).get().connected {
+            self.notice(said, cx);
+        }
     }
 
     /// What the stack shows now: the shell's page on top (a program's page
@@ -1725,17 +1719,12 @@ impl Root {
             return;
         };
         withdraw_shown([&entry]);
-        if entry.host() {
-            if entry.tag.starts_with("update") {
-                ducktape_host::contract::os().take_update();
-            }
-            return;
+        let chain = self.shared.session.read(cx).get().chain.clone();
+        match notify::row_opens(chain, entry) {
+            Some(Banner::Updates) => _ = ducktape_host::contract::os().take_update(),
+            Some(Banner::Link { link, .. }) => self.take_link(link, cx),
+            None => {}
         }
-        let link = match entry.link.is_empty() {
-            true => format!("duck://{}", entry.program),
-            false => entry.link,
-        };
-        self.take_link(link, cx);
     }
 
     /// "Mark all read" in the Notifications tab: every row read, and the
@@ -1768,24 +1757,13 @@ impl Root {
     fn open_link_as(&mut self, link: &str, new_seat: bool, cx: &mut Context<Self>) {
         let chain = self.shared.session.read(cx).get().chain.clone();
         let rail = self.shared.rail.read(cx);
-        let opening = match rail.rows().is_empty() {
-            true => Opening::Waiting,
-            false => rail.opening(link, &chain, cx),
+        let nothing_listed = rail.rows().is_empty();
+        let opening = match rail.opening(link, &chain, cx) {
+            Opening::Elsewhere { .. } if chain.is_empty() => Opening::Waiting,
+            elsewhere @ Opening::Elsewhere { .. } => elsewhere,
+            _ if nothing_listed => Opening::Waiting,
+            here => here,
         };
-        let elsewhere = match opening {
-            Opening::Waiting => None,
-            _ => self.elsewhere(link, &chain, cx),
-        };
-        if let Some((other, node)) = elsewhere {
-            self.switch_network(node.clone(), cx);
-            // no switch under way (that node is the one in hand: what the
-            // registrar heard of it is stale): said as a link of a network
-            // not listed is
-            if self.shared.session.read(cx).get().reaching == node {
-                self.switching = Some((other, link.to_owned(), node));
-                return;
-            }
-        }
         match opening {
             Opening::Seat {
                 program,
@@ -1816,7 +1794,7 @@ impl Root {
                     self.notice(said, cx);
                 }
             }
-            Opening::Elsewhere { chain, .. } => self.said_elsewhere(&chain.label, cx),
+            Opening::Elsewhere { chain, .. } => self.go_elsewhere(chain, link, cx),
             Opening::Browser(url) => ducktape_host::contract::open_web_page(&url, cx),
             Opening::Nothing(said) => self.notice(said, cx),
             Opening::Waiting => self
@@ -1825,21 +1803,19 @@ impl Root {
         }
     }
 
-    /// The chain `link` names when it is a chain link of another chain
-    /// than `here`, and the listed node on that chain to switch to
-    /// (`push::Registrar::node_of`).
-    fn elsewhere(&self, link: &str, here: &str, cx: &App) -> Option<(ducklink::ChainId, String)> {
-        let ducktape_host::runtime::Link::Chain(parsed) =
-            self.shared.rail.read(cx).parse_link(link)
-        else {
-            return None;
+    fn go_elsewhere(&mut self, chain: ducklink::ChainId, link: &str, cx: &mut Context<Self>) {
+        let there = chain.to_string();
+        let kept = &self.shared.known.read(cx).get().recent_endpoints;
+        let nodes = ducktape_host::session::nodes_of_chain(kept, &there);
+        let registrar = cx.global::<Phone>().registrar.read(cx);
+        let Some(node) = registrar.likeliest_to_answer(&there, nodes) else {
+            return self.said_elsewhere(&chain.label, cx);
         };
-        if parsed.chain.to_string() == here {
-            return None;
+        self.switch_network(node.clone(), cx);
+        match self.shared.session.read(cx).get().reaching == node {
+            true => self.switching = Some((chain, link.to_owned(), node)),
+            false => self.said_elsewhere(&chain.label, cx),
         }
-        let registrar = &cx.try_global::<Phone>()?.registrar;
-        let node = registrar.read(cx).node_of(&parsed.chain.to_string(), cx)?;
-        Some((parsed.chain, node))
     }
 
     /// Another network's link, with no listed node on its chain: Expo's
@@ -4361,11 +4337,6 @@ mod tests {
         );
     }
 
-    /// A tapped notice of another network in the list switches to that
-    /// network and opens there once it lists its programs, at a cold start
-    /// too (the link held until the network first reached lists its own).
-    /// One whose network is not in the list says whose it is, as before,
-    /// and reaches nothing.
     #[gpui_kit::test]
     fn another_listed_networks_link_switches_to_it_and_opens_there(cx: &mut TestAppContext) {
         use ducktape_host::backend::RecentEndpoint;
@@ -4380,6 +4351,7 @@ mod tests {
         let node = |url: &str, network: &str| RecentEndpoint {
             url: url.into(),
             network: network.into(),
+            genesis: Some([0; 32]),
             ..RecentEndpoint::default()
         };
         let on = |url: &str, network: &str, chain: &str| SessionState {
@@ -4393,27 +4365,21 @@ mod tests {
             recent_endpoints: recent,
             ..Default::default()
         };
-        // there is testkit as `status` answers it; the phone was on it
-        // before, and is on home now
         let there = ducklink::ChainId::of("testkit", &[0; 32])
             .unwrap()
             .to_string();
-        let before = on(THERE, "testkit", &there);
-        let known = listed(vec![node(THERE, "testkit")]);
-        shared.known.update(cx, |it, cx| it.seed(known, cx));
-        shared
-            .session
-            .update(cx, |session, cx| session.seed(before, cx));
-        cx.run_until_parked();
         let known = listed(vec![node(HERE, "home"), node(THERE, "testkit")]);
         shared.known.update(cx, |it, cx| it.seed(known, cx));
-        let now = on(HERE, "home", "home#0a0a0a0a");
+        let starting = SessionState {
+            connecting: true,
+            reaching: HERE.into(),
+            ..SessionState::default()
+        };
         shared
             .session
-            .update(cx, |session, cx| session.seed(now, cx));
+            .update(cx, |session, cx| session.seed(starting, cx));
         cx.run_until_parked();
 
-        // the tap launched the app: held until home lists its programs
         let link = ducklink::mint(&there, PROGRAM, &["room"]).unwrap();
         root.update(cx, |root, cx| root.take_link(link.clone(), cx));
         cx.run_until_parked();
@@ -4422,7 +4388,11 @@ mod tests {
                 .session
                 .read_with(cx, |session, _| session.get().reaching.clone())
         };
-        assert_eq!(reaching(cx), "", "a switch before home listed its programs");
+        assert_eq!(reaching(cx), HERE, "a switch before home was known");
+        let now = on(HERE, "home", "home#0a0a0a0a");
+        shared
+            .session
+            .update(cx, |session, cx| session.seed(now, cx));
         ducktape_host::runtime::seat_for_test(&shared.net.network, PROGRAM, 320);
         shared.rail.update(cx, |rail, cx| {
             rail.read_off(Roster::listing(&[PROGRAM]), cx)
@@ -4480,12 +4450,6 @@ mod tests {
         );
     }
 
-    /// A tapped notice's switch that does not land leaves nothing behind.
-    /// One whose node is the one in hand (what the registrar heard of it
-    /// is stale) starts no switch and says whose link it is at once; one a
-    /// switch of the reader's own took over raises no "Another network"
-    /// when that one lands; one a disconnect dropped opens no old link: the
-    /// next network, another chain's, is a network of its own.
     #[gpui_kit::test]
     fn a_tapped_switch_that_does_not_land_leaves_nothing_behind(cx: &mut TestAppContext) {
         use ducktape_host::backend::{NodeStatus, RecentEndpoint};
@@ -4498,16 +4462,11 @@ mod tests {
         const FAR: &str = "http://127.0.0.1:4";
         let (root, stack, cx) = phone(cx);
         let shared = root.read_with(cx, |root, _| root.shared.clone());
-        let registrar = cx.update(|_, cx| cx.global::<Phone>().registrar.clone());
         let node = |url: &str, network: &str| RecentEndpoint {
             url: url.into(),
             network: network.into(),
+            genesis: Some([0; 32]),
             ..RecentEndpoint::default()
-        };
-        let chain_of = |network| {
-            ducklink::ChainId::of(network, &[0; 32])
-                .unwrap()
-                .to_string()
         };
         let (there, far) = (chain_of("testkit"), chain_of("far"));
         let answering = |network: &'static str| {
@@ -4568,8 +4527,14 @@ mod tests {
         list(cx);
         let to_there = ducklink::mint(&there, PROGRAM, &["room"]).unwrap();
 
-        // the registrar heard the node in hand serve `there`: no switch
-        registrar.update(cx, |this, _| this.heard(HERE, &there));
+        let kept = |nodes: Vec<RecentEndpoint>, cx: &mut VisualTestContext| {
+            let known = ducktape_host::session::KnownState {
+                recent_endpoints: nodes,
+                ..Default::default()
+            };
+            shared.known.update(cx, |it, cx| it.seed(known, cx));
+        };
+        kept(vec![node(HERE, "testkit")], cx);
         tap(&to_there, cx);
         assert!(!switching(cx), "a switch the session never started waits");
         assert_eq!(
@@ -4578,7 +4543,7 @@ mod tests {
             "the tap was not said"
         );
         root.update(cx, |root, _| root.alert = None);
-        registrar.update(cx, |this, _| this.heard(HERE, "home#0a0a0a0a"));
+        kept(vec![node(HERE, "home"), node(THERE, "testkit")], cx);
 
         // a switch that lands opens the link there (the one in hand after)
         tap(&to_there, cx);
@@ -4597,7 +4562,6 @@ mod tests {
         // far listed too; the tap's switch to it taken over by the
         // reader's own, to another node of the chain in hand
         (shared.known).update(cx, |known, cx| known.note(node(FAR, "far"), cx));
-        registrar.update(cx, |this, _| this.heard(FAR, &far));
         let to_far = ducklink::mint(&far, PROGRAM, &[]).unwrap();
         tap(&to_far, cx);
         assert!(switching(cx), "the tap did not switch");
@@ -4692,11 +4656,6 @@ mod tests {
             screen.set(Screen::Desk, cx);
         });
         cx.run_until_parked();
-        let chain_of = |network| {
-            ducklink::ChainId::of(network, &[0; 32])
-                .unwrap()
-                .to_string()
-        };
         let (there, far) = (chain_of("testkit"), chain_of("far"));
         let before = SessionState {
             connected: true,
@@ -4707,7 +4666,9 @@ mod tests {
         };
         shared.session.update(cx, |session, cx| {
             session.seed(before, cx);
-            cx.emit(SessionEvent::Connected);
+            cx.emit(SessionEvent::Connected {
+                origin: THERE.into(),
+            });
         });
         cx.run_until_parked();
         shared.rail.update(cx, |rail, cx| {
@@ -4718,14 +4679,13 @@ mod tests {
         cx.run_until_parked();
         assert_eq!(top(&stack, cx), Some(THERES));
 
-        let registrar = cx.update(|_, cx| cx.global::<Phone>().registrar.clone());
         let far_node = RecentEndpoint {
             url: FAR.into(),
             network: "far".into(),
+            genesis: Some([0; 32]),
             ..RecentEndpoint::default()
         };
         (shared.known).update(cx, |known, cx| known.note(far_node, cx));
-        registrar.update(cx, |this, _| this.heard(FAR, &far));
         let to_far = ducklink::mint(&far, PROGRAM, &["room"]).unwrap();
         root.update(cx, |root, cx| root.take_link(to_far, cx));
         assert!(
@@ -4737,9 +4697,10 @@ mod tests {
             .session
             .read_with(cx, |session, _| session.network().clone());
         shared.session.update(cx, |_, cx| {
-            cx.emit(SessionEvent::OtherChain {
+            cx.emit(Elsewhere {
                 origin: FAR.into(),
                 chain: far.clone(),
+                answered: None,
             })
         });
         cx.run_until_parked();
@@ -4758,10 +4719,6 @@ mod tests {
             "testkit's program stayed open on far"
         );
 
-        assert!(
-            root.read_with(cx, |root, _| root.switching.is_some()),
-            "the move dropped the tapped link"
-        );
         let landed = SessionState {
             connected: true,
             connected_rpc: FAR.into(),
@@ -4771,7 +4728,7 @@ mod tests {
         };
         moved.session.update(cx, |session, cx| {
             session.seed(landed, cx);
-            cx.emit(SessionEvent::Connected);
+            cx.emit(SessionEvent::Connected { origin: FAR.into() });
         });
         cx.run_until_parked();
         assert_eq!(top(&stack, cx), None, "the link opened before far listed");
@@ -4785,6 +4742,170 @@ mod tests {
             Some(PROGRAM),
             "the tapped link did not open on far"
         );
+    }
+
+    #[gpui_kit::test]
+    fn a_link_to_a_network_whose_last_node_was_missed_tries_its_other_node(
+        cx: &mut TestAppContext,
+    ) {
+        use ducktape_host::backend::RecentEndpoint;
+        use ducktape_host::session::KnownState;
+        const DOWN: &str = "http://127.0.0.1:4";
+        const OTHER: &str = "http://127.0.0.1:5";
+        let kept = tempfile::tempdir().expect("a folder");
+        let (root, shared, _) = on_testkit(kept.path(), "http://127.0.0.1:2", DOWN, cx);
+        let far = |url: &str| RecentEndpoint {
+            url: url.into(),
+            network: "far".into(),
+            genesis: Some([0; 32]),
+            ..RecentEndpoint::default()
+        };
+        let known = KnownState {
+            recent_endpoints: vec![far(DOWN), far(OTHER)],
+            ..KnownState::default()
+        };
+        shared.known.update(cx, |it, cx| it.seed(known, cx));
+        let registrar = cx.update(|cx| cx.global::<Phone>().registrar.clone());
+        registrar.update(cx, |registrar, _| registrar.missed_for_test(DOWN));
+        let link = ducklink::mint(&chain_of("far"), PROGRAM, &["room"]).unwrap();
+        root.update(cx, |root, cx| root.take_link(link, cx));
+        let reaching = (shared.session).read_with(cx, |session, _| session.get().reaching.clone());
+        assert_eq!(reaching, OTHER);
+    }
+
+    fn on_testkit(
+        kept: &std::path::Path,
+        here: &str,
+        far: &str,
+        cx: &mut TestAppContext,
+    ) -> (Entity<Root>, Shared, gpui_kit::AnyWindowHandle) {
+        use ducktape_host::backend::RecentEndpoint;
+        use ducktape_host::session::{KnownState, SessionState};
+        cx.executor().allow_parking();
+        cx.update(gpui_kit::init);
+        let shared = cx.update(|cx| Shared::for_test(Default::default(), Default::default(), cx));
+        let stack = cx.new(|_| Stack::default());
+        cx.update(|cx| {
+            let registrar = crate::push::Registrar::start(shared.clone(), cx);
+            keep_stack(&shared, &stack, Keeper::at(kept.join("phone.json")), cx);
+            hear_moves(&shared, cx);
+            cx.set_global(Phone {
+                shared: shared.clone(),
+                stack: stack.clone(),
+                window: None,
+                waiting: Vec::new(),
+                notices: Vec::new(),
+                registrar,
+            })
+        });
+        let (root, window) = {
+            let (root, cx) = cx
+                .add_window_view(|window, cx| Root::new(shared.clone(), stack.clone(), window, cx));
+            let window = cx.update(|window, cx| {
+                window.activate_window();
+                cx.global_mut::<Phone>().window = Some((window.window_handle(), root.downgrade()));
+                window.window_handle()
+            });
+            (root, window)
+        };
+        let testkit = chain_of("testkit");
+        shared.net.network.bind_for_test(&testkit);
+        let known = KnownState {
+            recent_endpoints: vec![RecentEndpoint {
+                url: far.into(),
+                network: "far".into(),
+                genesis: Some([0; 32]),
+                ..RecentEndpoint::default()
+            }],
+            ..KnownState::default()
+        };
+        shared.known.update(cx, |it, cx| it.seed(known, cx));
+        let state = SessionState {
+            connected: true,
+            connected_rpc: here.into(),
+            network: "testkit".into(),
+            chain: testkit,
+            ..SessionState::default()
+        };
+        (shared.session).update(cx, |session, cx| session.seed(state, cx));
+        shared.screen.update(cx, |screen, cx| {
+            screen.set(Screen::Desk, cx);
+        });
+        shared.rail.update(cx, |rail, cx| {
+            rail.read_off(Roster::listing(&[PROGRAM]), cx)
+        });
+        cx.run_until_parked();
+        (root, shared, window)
+    }
+
+    fn chain_of(network: &str) -> String {
+        let chain = ducklink::ChainId::of(network, &[0; 32]);
+        chain.expect("a chain id").to_string()
+    }
+
+    #[gpui_kit::test]
+    fn a_link_to_a_kept_network_switches_there_whatever_programs_this_one_lists(
+        cx: &mut TestAppContext,
+    ) {
+        const FAR: &str = "http://127.0.0.1:4";
+        let kept = tempfile::tempdir().expect("a folder");
+        let (root, _, _) = on_testkit(kept.path(), "http://127.0.0.1:2", FAR, cx);
+        let link = ducklink::mint(&chain_of("far"), "phone-only-on-far", &["room"]).unwrap();
+        root.update(cx, |root, cx| root.take_link(link, cx));
+        cx.run_until_parked();
+        let (alert, switching) =
+            root.read_with(cx, |root, _| (root.alert.clone(), root.switching.is_some()));
+        assert_eq!(alert, None, "far's link was read by testkit's program list");
+        assert!(switching, "the link to far did not switch");
+    }
+
+    #[gpui_kit::test]
+    fn words_of_something_else_leave_a_link_waiting_for_its_switch(cx: &mut TestAppContext) {
+        const FAR: &str = "http://127.0.0.1:4";
+        let kept = tempfile::tempdir().expect("a folder");
+        let (root, shared, _) = on_testkit(kept.path(), "http://127.0.0.1:2", FAR, cx);
+        let link = ducklink::mint(&chain_of("far"), PROGRAM, &["room"]).unwrap();
+        root.update(cx, |root, cx| root.take_link(link, cx));
+        cx.run_until_parked();
+        assert!(root.read_with(cx, |root, _| root.switching.is_some()));
+        shared.session.update(cx, |_, cx| {
+            cx.emit(SessionEvent::Toast(
+                "Could not save verification setting: disk full".into(),
+            ))
+        });
+        cx.run_until_parked();
+        assert!(
+            root.read_with(cx, |root, _| root.switching.is_some()),
+            "a setting that did not save dropped the tapped link"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn a_switch_to_another_chain_asks_its_node_once_and_moves_with_the_answer(
+        cx: &mut TestAppContext,
+    ) {
+        use ducktape_host::backend::NodeStatus;
+        use ducktape_host::session::tests::{source, status};
+        const TYPED: &str = "http://127.0.0.1:5";
+        let kept = tempfile::tempdir().expect("a folder");
+        let (_, shared, _) =
+            on_testkit(kept.path(), "http://127.0.0.1:2", "http://127.0.0.1:4", cx);
+        let (answers, asked) = source(|_| {
+            Ok(NodeStatus {
+                network: "far".into(),
+                ..status(1)
+            })
+        });
+        shared.session.update(cx, |session, cx| {
+            session.connect_through(TYPED.into(), answers, cx)
+        });
+        cx.run_until_parked();
+        let moved = cx.update(|cx| cx.global::<Phone>().shared.clone());
+        let (chain, connected) =
+            (moved.session).read_with(cx, |it, _| (it.get().chain.clone(), it.get().connected));
+        assert_eq!(chain, chain_of("far"), "the phone moved without the answer");
+        assert!(connected, "the phone asks far's node again");
+        assert_eq!(asked.get(), 1);
     }
 
     /// The window over a phone on a network with an account (the stack, not
@@ -5800,7 +5921,14 @@ mod tests {
         Shared,
         &'a mut VisualTestContext,
     ) {
-        kept_phone_after(path, chain, &[SessionEvent::Connected], cx)
+        kept_phone_after(
+            path,
+            chain,
+            &[SessionEvent::Connected {
+                origin: String::new(),
+            }],
+            cx,
+        )
     }
 
     fn kept_phone_after<'a>(
@@ -5980,7 +6108,9 @@ mod tests {
                 ..Default::default()
             };
             session.seed(state, cx);
-            cx.emit(SessionEvent::Connected);
+            cx.emit(SessionEvent::Connected {
+                origin: String::new(),
+            });
         });
         cx.run_until_parked();
     }
@@ -6049,7 +6179,12 @@ mod tests {
         root.update(cx, |root, cx| root.open(FILES, cx));
         run_out(cx);
 
-        let cold = [SessionEvent::LeftNetwork, SessionEvent::Connected];
+        let cold = [
+            SessionEvent::LeftNetwork,
+            SessionEvent::Connected {
+                origin: String::new(),
+            },
+        ];
         let (_, stack, _, cx) = kept_phone_after(&path, KEPT, &cold, cx_b);
         assert_eq!(
             top(&stack, cx),

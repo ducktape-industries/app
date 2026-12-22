@@ -157,11 +157,10 @@ fn spotlight_lists_each_networks_view_by_its_name_and_a_pick_runs_on_its_own_net
         net.rail.update(cx, |rail, cx| rail.read_off(roster, cx));
     }
     cx.run_until_parked();
-    let (view, handle) = two.app.windows.read_with(cx, |windows, _| {
-        let view = windows.views()[&two.console].clone();
-        (view, windows.handles()[&two.console])
+    let (root, handle) = two.app.windows.read_with(cx, |windows, cx| {
+        let root = windows.root(two.console, cx);
+        (root, windows.handles()[&two.console])
     });
-    let root = view.upgrade().expect("the console's root");
     let mut native = VisualTestContext::from_window(handle, cx);
     let overlays = native.update(|_, cx| root.read(cx).overlays());
     overlays.update(&mut native, |overlays, cx| {
@@ -235,12 +234,11 @@ fn a_typed_app_comes_first_on_the_network_of_the_window_spotlight_opens_over(
     (two.app.windows).update(cx, |windows, cx| windows.show_spotlight(cx));
     cx.run_until_parked();
     let spotlight = WindowKind::Dialog(super::Overlay::Spotlight);
-    let (view, handle) = two.app.windows.read_with(cx, |windows, _| {
+    let (root, handle) = two.app.windows.read_with(cx, |windows, cx| {
         let open = (windows.by_window().iter()).find(|(_, own)| own.kind == spotlight);
         let key = *open.expect("a Spotlight window").0;
-        (windows.views()[&key].clone(), windows.handles()[&key])
+        (windows.root(key, cx), windows.handles()[&key])
     });
-    let root = view.upgrade().expect("its root");
     let mut native = VisualTestContext::from_window(handle, cx);
     native.update(|window, cx| {
         ducktape_host::render::draw_frame(window, cx);
@@ -262,11 +260,10 @@ fn a_typed_app_comes_first_on_the_network_of_the_window_spotlight_opens_over(
 #[gpui_kit::test]
 fn a_spotlight_switch_to_a_held_network_moves_the_console_in_place(cx: &mut TestAppContext) {
     let two = two("nets-switch-held", cx);
-    let (view, handle) = two.app.windows.read_with(cx, |windows, _| {
-        let view = windows.views()[&two.console].clone();
-        (view, windows.handles()[&two.console])
+    let (root, handle) = two.app.windows.read_with(cx, |windows, cx| {
+        let root = windows.root(two.console, cx);
+        (root, windows.handles()[&two.console])
     });
-    let root = view.upgrade().expect("the console's root");
     let mut native = VisualTestContext::from_window(handle, cx);
     let switch = ducktape_host::session::NetworkAction::Switch(A.into());
     let picked = super::Picked {
@@ -855,8 +852,6 @@ fn a_network_the_device_forgets_lets_its_net_go(cx: &mut TestAppContext) {
 fn nets_keep_a_network_the_device_keeps_whatever_the_windows_show(cx: &mut TestAppContext) {
     let (app, console, a) = on_a("nets-kept", cx);
     let b = to_b(&app, console, cx);
-    app.nets.update(cx, |nets, cx| nets.hold(Vec::new(), cx));
-    cx.run_until_parked();
     let held = app.nets.read_with(cx, |nets, _| nets.held());
     assert!(held.contains(&a), "A's Net went with the windows");
     assert!(held.contains(&b), "the console's Net was let go");
@@ -977,4 +972,491 @@ fn picking_a_network_with_its_own_console_from_the_added_console_closes_it(
         held,
         "the Net the added console stood on is still held"
     );
+}
+
+const LINKED: &str = "nets-linked-view";
+
+fn list(net: &Net, programs: &[&str], cx: &mut TestAppContext) {
+    let roster = crate::runtime::Roster::listing(programs);
+    (net.rail).update(cx, |rail, cx| rail.read_off(roster, cx));
+    cx.run_until_parked();
+}
+
+fn showing(app: &Entities, program: &str, cx: &TestAppContext) -> Vec<(WindowKey, Net, u64)> {
+    (app.windows).read_with(cx, |windows, cx| {
+        let shown = windows.by_window().iter().flat_map(|(key, own)| {
+            let panes = own.desk.read(cx).get().panes.iter();
+            let on = panes.filter(|pane| pane.program == program);
+            on.map(|pane| (*key, own.net.clone(), pane.instance))
+                .collect::<Vec<_>>()
+        });
+        shown.collect()
+    })
+}
+
+fn size_of(
+    app: &Entities,
+    key: WindowKey,
+    cx: &mut TestAppContext,
+) -> gpui_kit::Size<gpui_kit::Pixels> {
+    let handle = (app.windows).read_with(cx, |windows, _| windows.handles()[&key]);
+    cx.update(|cx| handle.update(cx, |_, window, _| window.bounds().size))
+        .expect("an open window")
+}
+
+fn pressed(two: &Two, event: ducktape_host::session::SeatsEvent, cx: &mut TestAppContext) {
+    (two.a.seats).update(cx, |_, cx| cx.emit(event));
+    cx.run_until_parked();
+}
+
+const ASKER: &str = "nets-link-asker";
+
+fn opens_on_its_own_network(
+    press: fn(u64, String) -> ducktape_host::session::SeatsEvent,
+    cx: &mut TestAppContext,
+) {
+    let two = two(ASKER, cx);
+    list(&two.a, &[ASKER, LINKED], cx);
+    list(&two.b, &[ASKER, LINKED], cx);
+    let link = format!("duck://{LINKED}/room/7");
+    pressed(&two, press(two.instance, link), cx);
+    let shown = showing(&two.app, LINKED, cx);
+    let [(_, on, instance)] = &shown[..] else {
+        panic!("it opened in {} windows", shown.len());
+    };
+    assert!(*on == two.a, "it opened on the network in front");
+    assert_eq!(
+        crate::runtime::take_route(&two.a.network, LINKED, *instance).as_deref(),
+        Some("room/7"),
+        "A's view was not handed the route"
+    );
+    assert!(
+        net_of(&two.app, two.console, cx) == two.b,
+        "B's window left B"
+    );
+}
+
+#[gpui_kit::test]
+fn a_short_link_pressed_in_a_window_of_a_network_behind_opens_on_that_network(
+    cx: &mut TestAppContext,
+) {
+    use ducktape_host::session::SeatsEvent;
+    opens_on_its_own_network(|asker, link| SeatsEvent::OpenLink(ASKER, asker, link), cx);
+}
+
+#[gpui_kit::test]
+fn a_link_with_its_origin_pressed_behind_opens_on_that_network(cx: &mut TestAppContext) {
+    use ducktape_host::session::SeatsEvent;
+    let press = |asker, link| SeatsEvent::OpenLinkFrom(ASKER, asker, link, 3);
+    opens_on_its_own_network(press, cx);
+}
+
+#[gpui_kit::test]
+fn a_link_opened_in_a_window_from_behind_opens_on_that_network(cx: &mut TestAppContext) {
+    use ducktape_host::session::SeatsEvent;
+    opens_on_its_own_network(|asker, link| SeatsEvent::OpenWindow(ASKER, asker, link), cx);
+}
+
+#[gpui_kit::test]
+fn a_link_opened_in_a_pane_from_behind_opens_on_that_network(cx: &mut TestAppContext) {
+    use ducktape_host::session::SeatsEvent;
+    let press = |asker, link| SeatsEvent::OpenPane(ASKER, asker, link, true);
+    opens_on_its_own_network(press, cx);
+}
+
+#[gpui_kit::test]
+fn a_link_only_the_asking_network_lists_opens_there(cx: &mut TestAppContext) {
+    use ducktape_host::session::SeatsEvent;
+    const ASKER: &str = "nets-link-lone-asker";
+    let two = two(ASKER, cx);
+    list(&two.a, &[ASKER, LINKED], cx);
+    list(&two.b, &[ASKER], cx);
+    let link = format!("duck://{LINKED}/room/7");
+    pressed(&two, SeatsEvent::OpenLink(ASKER, two.instance, link), cx);
+    let on_a = (showing(&two.app, LINKED, cx).iter()).any(|(_, on, _)| *on == two.a);
+    assert!(on_a, "the link opened nothing");
+    let said = (two.app.toast).read_with(cx, |toast, _| toast.get().clone());
+    assert_eq!(said, "", "the link was refused by the network in front");
+}
+
+#[gpui_kit::test]
+fn a_network_that_finishes_signing_in_behind_comes_forward_as_a_desk(cx: &mut TestAppContext) {
+    use crate::shell::layers::LAUNCHER_SIZE;
+    let launcher = size(px(LAUNCHER_SIZE.0), px(LAUNCHER_SIZE.1));
+    let two = two("nets-signed-behind", cx);
+    let added = added(&two, cx);
+    let fresh = net_of(&two.app, added, cx);
+    (two.app.windows).update(cx, |windows, cx| windows.open_apart(B.into(), cx));
+    cx.run_until_parked();
+    assert_eq!(size_of(&two.app, added, cx), launcher);
+    let desk = size_of(&two.app, two.console, cx);
+
+    (fresh.screen).update(cx, |screen, cx| _ = screen.set(Screen::Desk, cx));
+    cx.run_until_parked();
+    let front = (two.app.windows).read_with(cx, |windows, _| windows.console());
+    assert_eq!(front, Some(two.console), "it took the front by itself");
+    assert_ne!(
+        size_of(&two.app, added, cx),
+        launcher,
+        "its window draws the desk at the launcher's size"
+    );
+    let handle = (two.app.windows).read_with(cx, |windows, _| windows.handles()[&added]);
+    cx.update(|cx| handle.update(cx, |_, window, _| window.activate_window()))
+        .expect("its window");
+    cx.run_until_parked();
+    let front = (two.app.windows).read_with(cx, |windows, _| windows.console());
+    assert_eq!(front, Some(added), "a click did not bring it forward");
+    assert_ne!(size_of(&two.app, added, cx), launcher);
+
+    (two.b.screen).update(cx, |screen, cx| _ = screen.set(Screen::Connect, cx));
+    cx.run_until_parked();
+    assert_eq!(
+        size_of(&two.app, two.console, cx),
+        launcher,
+        "a network locked behind keeps its desk's size, {desk:?}"
+    );
+}
+
+#[gpui_kit::test]
+fn a_network_that_finishes_signing_in_stays_in_front_in_separate_windows(cx: &mut TestAppContext) {
+    let two = two("nets-signed-headless", cx);
+    two.app.prefs.update(cx, |prefs, cx| {
+        prefs.set_layout(crate::backend::Layout::Headless, cx)
+    });
+    cx.run_until_parked();
+    let added = added(&two, cx);
+    let fresh = net_of(&two.app, added, cx);
+    (fresh.screen).update(cx, |screen, cx| _ = screen.set(Screen::Desk, cx));
+    cx.run_until_parked();
+    let home = (two.app.windows).read_with(cx, |windows, _| windows.home().clone());
+    assert!(home == fresh, "the network signed in gave the front away");
+    let held = (two.app.nets).read_with(cx, |nets, _| nets.held().contains(&fresh));
+    assert!(held, "the network signed in was let go");
+}
+
+#[gpui_kit::test]
+fn a_device_is_added_on_the_network_of_the_window_that_asks(cx: &mut TestAppContext) {
+    use super::Overlay;
+    use ducktape_host::session::SeatsEvent;
+    use view_wire::methods::Place;
+    const ASKER: &str = "nets-device-asker";
+    let two = two(ASKER, cx);
+    pressed(
+        &two,
+        SeatsEvent::Show(ASKER, two.instance, Place::AddDevice),
+        cx,
+    );
+    let asked: Vec<Net> = (two.app.windows).read_with(cx, |windows, cx| {
+        let open = windows.by_window().values();
+        open.filter(|own| *own.overlays.read(cx).get() == Some(Overlay::Approve))
+            .map(|own| own.net.clone())
+            .collect()
+    });
+    assert!(
+        matches!(&asked[..], [net] if *net == two.a),
+        "Add a device opened on the network in front"
+    );
+}
+
+fn visiting(two: &Two, link: &str, cx: &mut TestAppContext) -> Net {
+    const C: &str = "http://127.0.0.1:6";
+    (two.b.screen).update(cx, |screen, cx| _ = screen.set(Screen::Desk, cx));
+    let guest = two.b.account.read_with(cx, |account, _| {
+        let key = super::account_tests::key(0xcd);
+        account.seat().answer_open(Ok(Some(key)));
+        crate::runtime::Guest {
+            home: account.client(),
+            home_seat: account.seat().clone(),
+            to: Default::default(),
+            link: 1,
+            peer: 1,
+            account: 20,
+        }
+    });
+    let before = (two.app.nets).read_with(cx, |nets, _| nets.held());
+    two.app.windows.update(cx, |windows, cx| {
+        windows.enter_as_guest(
+            guest,
+            &windows.home().clone(),
+            C.into(),
+            "ada".into(),
+            link.into(),
+            cx,
+        )
+    });
+    cx.run_until_parked();
+    let held = (two.app.nets).read_with(cx, |nets, _| nets.held());
+    (held.into_iter().find(|net| !before.contains(net))).expect("the visit's Net")
+}
+
+fn unread_on_b(two: &Two, cx: &mut TestAppContext) {
+    (two.b.screen).update(cx, |screen, cx| _ = screen.set(Screen::Desk, cx));
+    cx.run_until_parked();
+    let on_its_desk = two
+        .b
+        .screen
+        .read_with(cx, |screen, _| *screen.get() == Screen::Desk);
+    let connected = (two.b.session).read_with(cx, |session, _| {
+        let state = session.get();
+        state.connected && !state.connecting
+    });
+    let home = (two.app.windows).read_with(cx, |windows, _| windows.home().clone());
+    assert!(
+        on_its_desk && connected && home == two.b,
+        "B is not in front, signed in"
+    );
+    (two.b.rail).update(cx, |rail, cx| rail.set_badge(LINKED, 1, cx));
+    cx.run_until_parked();
+}
+
+fn link_to_c() -> String {
+    let there = crate::runtime::chain_of(&node("nets-c", 1));
+    ducklink::mint(&there, LINKED, &["room"]).expect("a link")
+}
+
+#[gpui_kit::test]
+fn a_visit_that_fails_ends_with_its_link(cx: &mut TestAppContext) {
+    let two = two("nets-visit-fails", cx);
+    list(&two.b, &[LINKED], cx);
+    let held = nets_held(&two.app, cx);
+    let visit = visiting(&two, &link_to_c(), cx);
+    let down = source(|_| Err(noded_client::Error::Transport("down".into()))).0;
+    (visit.session).update(cx, |session, cx| {
+        session.connect_through("http://127.0.0.1:6".into(), down, cx)
+    });
+    cx.run_until_parked();
+    let toast = two.app.toast.clone();
+    let said = toast.read_with(cx, |toast, _| toast.get().clone());
+    assert!(!said.is_empty(), "the visit failed without a word");
+    assert_eq!(
+        nets_held(&two.app, cx),
+        held,
+        "the visit's Net is still held"
+    );
+    toast.update(cx, |toast, cx| toast.dismiss(cx));
+    unread_on_b(&two, cx);
+    assert_eq!(
+        toast.read_with(cx, |toast, _| toast.get().clone()),
+        "",
+        "an unread message took the visit's link up again"
+    );
+    assert!(showing(&two.app, LINKED, cx).is_empty());
+}
+
+#[gpui_kit::test]
+fn a_visit_opens_its_link_where_it_lands_and_an_unread_message_meanwhile_starts_no_other(
+    cx: &mut TestAppContext,
+) {
+    let two = two("nets-visit-lands", cx);
+    list(&two.b, &[LINKED], cx);
+    let visit = visiting(&two, &link_to_c(), cx);
+    let held = nets_held(&two.app, cx);
+    unread_on_b(&two, cx);
+    assert_eq!(nets_held(&two.app, cx), held, "a second visit started");
+    assert!(showing(&two.app, LINKED, cx).is_empty(), "it opened on B");
+    let on_c = source(|_| Ok(node("nets-c", 1))).0;
+    (visit.session).update(cx, |session, cx| {
+        session.connect_through("http://127.0.0.1:6".into(), on_c, cx)
+    });
+    cx.run_until_parked();
+    (visit.screen).update(cx, |screen, cx| _ = screen.set(Screen::Desk, cx));
+    list(&visit, &[LINKED], cx);
+    let shown = showing(&two.app, LINKED, cx);
+    let landed = matches!(&shown[..], [(_, on, _)] if *on == visit);
+    assert!(
+        landed,
+        "the visit's link did not open on the network visited"
+    );
+}
+
+#[gpui_kit::test]
+fn picking_another_network_ends_the_visit_under_way(cx: &mut TestAppContext) {
+    let two = two("nets-visit-left", cx);
+    let visit = visiting(&two, &link_to_c(), cx);
+    let silent: ducktape_host::session::StatusSource =
+        std::rc::Rc::new(|| Box::pin(futures::future::pending()));
+    (two.app.windows).update(cx, |windows, cx| {
+        windows.switch_through("http://127.0.0.1:7".into(), silent, cx)
+    });
+    cx.run_until_parked();
+    let held = (two.app.nets).read_with(cx, |nets, _| nets.held().contains(&visit));
+    assert!(!held, "the visit's Net is still held as shown");
+}
+
+fn drawn(app: &Entities, key: WindowKey, cx: &mut TestAppContext) {
+    let handle = (app.windows).read_with(cx, |windows, _| windows.handles()[&key]);
+    let mut native = VisualTestContext::from_window(handle, cx);
+    native.update(|window, cx| {
+        ducktape_host::render::draw_frame(window, cx);
+        window.simulate_next_frame(cx);
+    });
+    native.run_until_parked();
+    let measured = desk_of(app, key, cx).read_with(cx, |desk, _| desk.get().desk.is_some());
+    assert!(measured, "its desk was not drawn");
+}
+
+fn separate_windows(two: &Two, cx: &mut TestAppContext) {
+    (two.app.prefs).update(cx, |prefs, cx| {
+        prefs.set_layout(crate::backend::Layout::Headless, cx)
+    });
+    cx.run_until_parked();
+}
+
+fn in_a_console_of_its_own(two: &Two, node: &str, cx: &mut TestAppContext) -> WindowKey {
+    (two.app.windows).update(cx, |windows, cx| windows.open_apart(node.into(), cx));
+    cx.run_until_parked();
+    (two.app.windows)
+        .read_with(cx, |windows, _| windows.console())
+        .expect("its console")
+}
+
+fn sign_in_done(net: &Net, cx: &mut TestAppContext) {
+    (net.screen).update(cx, |screen, cx| _ = screen.set(Screen::Desk, cx));
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn a_desk_first_drawn_behind_opens_nothing_the_network_in_front_showed(cx: &mut TestAppContext) {
+    let two = two("nets-seeded-behind", cx);
+    sign_in_done(&two.b, cx);
+    let added = added(&two, cx);
+    let fresh = net_of(&two.app, added, cx);
+    in_a_console_of_its_own(&two, B, cx);
+    list(&two.b, &[LINKED], cx);
+    (two.app.windows).update(cx, |windows, cx| {
+        windows.open_view(&two.b, LINKED, None, cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(super::tests::active(&two.app, cx), Some(LINKED));
+    sign_in_done(&fresh, cx);
+    drawn(&two.app, added, cx);
+    assert!(
+        super::tests::programs(&two.app, added, cx).is_empty(),
+        "it opened what the network in front showed"
+    );
+}
+
+#[gpui_kit::test]
+fn in_separate_windows_a_network_signed_in_behind_leaves_no_desk_window(cx: &mut TestAppContext) {
+    let two = two("nets-settled-behind", cx);
+    sign_in_done(&two.b, cx);
+    separate_windows(&two, cx);
+    let added = added(&two, cx);
+    let fresh = net_of(&two.app, added, cx);
+    (two.app.windows).update(cx, |windows, cx| windows.open_apart(B.into(), cx));
+    cx.run_until_parked();
+    assert!(keys(&two.app, cx).contains(&added), "its launcher went");
+    sign_in_done(&fresh, cx);
+    assert!(
+        !keys(&two.app, cx).contains(&added),
+        "an empty desk window stayed"
+    );
+    let home = (two.app.windows).read_with(cx, |windows, _| windows.home().clone());
+    assert!(home == two.b, "it took the front by itself");
+    let held = (two.app.nets).read_with(cx, |nets, _| nets.held().contains(&fresh));
+    assert!(held, "the network signed in was let go");
+}
+
+#[gpui_kit::test]
+fn separate_windows_leave_no_networks_desk_window(cx: &mut TestAppContext) {
+    let two = two("nets-settled-each", cx);
+    sign_in_done(&two.b, cx);
+    let on_a = in_a_console_of_its_own(&two, A, cx);
+    in_a_console_of_its_own(&two, B, cx);
+    separate_windows(&two, cx);
+    let left = keys(&two.app, cx);
+    assert!(!left.contains(&two.console), "the front desk window stayed");
+    assert!(!left.contains(&on_a), "the desk window behind stayed");
+}
+
+#[gpui_kit::test]
+fn a_device_is_added_from_a_separate_window_while_another_network_signs_in(
+    cx: &mut TestAppContext,
+) {
+    use super::Overlay;
+    use ducktape_host::session::SeatsEvent;
+    use view_wire::methods::Place;
+    const ASKER: &str = "nets-device-apart";
+    let two = two(ASKER, cx);
+    separate_windows(&two, cx);
+    pressed(
+        &two,
+        SeatsEvent::Show(ASKER, two.instance, Place::AddDevice),
+        cx,
+    );
+    let asked = (two.app.windows).read_with(cx, |windows, cx| {
+        (windows.by_window().values())
+            .any(|own| own.net == two.a && *own.overlays.read(cx).get() == Some(Overlay::Approve))
+    });
+    assert!(asked, "Add a device opened nothing");
+}
+
+#[gpui_kit::test]
+fn a_pop_out_goes_back_into_its_own_networks_console_behind(cx: &mut TestAppContext) {
+    const VIEW: &str = "nets-popped-behind";
+    let two = two(VIEW, cx);
+    let on_a = in_a_console_of_its_own(&two, A, cx);
+    in_a_console_of_its_own(&two, B, cx);
+    (two.app.windows).update(cx, |windows, cx| windows.pop_in(two.popped, cx));
+    cx.run_until_parked();
+    assert_eq!(holder(&two.app, two.instance, cx), on_a);
+}
+
+#[gpui_kit::test]
+fn a_sidebar_row_pressed_behind_opens_in_its_own_console(cx: &mut TestAppContext) {
+    use ducktape_host::session::SeatsEvent;
+    const SIDEBAR: &str = "nets-sidebar-behind";
+    let two = two("nets-sidebar-behind-seed", cx);
+    two.app.prefs.update(cx, |prefs, cx| {
+        prefs.set_layout(crate::backend::Layout::Sidebar, cx)
+    });
+    bind_the_sidebar(&two.a, SIDEBAR, cx);
+    let on_a = in_a_console_of_its_own(&two, A, cx);
+    list(&two.a, &[SIDEBAR], cx);
+    in_a_console_of_its_own(&two, B, cx);
+    let hosted = (two.app.windows).read_with(cx, |windows, cx| {
+        let slot = windows.own(on_a).expect("A's console").sidebar.read(cx);
+        slot.hosted().expect("A's sidebar").instance
+    });
+    let link = format!("duck://{SIDEBAR}/room/7");
+    pressed(&two, SeatsEvent::OpenLink(SIDEBAR, hosted, link), cx);
+    let shown = showing(&two.app, SIDEBAR, cx);
+    let [(key, _, instance)] = &shown[..] else {
+        panic!("it opened in {} windows", shown.len());
+    };
+    assert_eq!(*key, on_a, "it opened in another console");
+    assert_eq!(
+        crate::runtime::take_route(&two.a.network, SIDEBAR, *instance).as_deref(),
+        Some("room/7"),
+        "its pane was not handed the route"
+    );
+}
+
+#[gpui_kit::test]
+fn a_guest_signs_in_on_the_network_it_visits_from(cx: &mut TestAppContext) {
+    use ducktape_host::session::SeatsEvent;
+    use view_wire::methods::Place;
+    let two = two("nets-guest-signs-in", cx);
+    let visit = visiting(&two, &link_to_c(), cx);
+    let on_c = source(|_| Ok(node("nets-c", 1))).0;
+    (visit.session).update(cx, |session, cx| {
+        session.connect_through("http://127.0.0.1:6".into(), on_c, cx)
+    });
+    cx.run_until_parked();
+    let home = |cx: &mut TestAppContext| {
+        (two.app.windows).read_with(cx, |windows, _| windows.home().clone())
+    };
+    assert!(home(cx) == visit, "the visit did not land in the window");
+    (two.b.account).update(cx, |account, cx| account.lock(cx));
+    (visit.account).update(cx, |account, cx| account.seat_moved(cx));
+    cx.run_until_parked();
+    (visit.seats).update(cx, |_, cx| {
+        cx.emit(SeatsEvent::Show(LINKED, 0, Place::Account))
+    });
+    cx.run_until_parked();
+    assert!(home(cx) == two.b, "the visit's own network was asked");
+    let asked = (two.b.screen).read_with(cx, |screen, _| {
+        matches!(screen.get(), Screen::Unlock { .. })
+    });
+    assert!(asked, "the home network does not ask for its key");
 }

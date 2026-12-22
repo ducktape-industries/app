@@ -211,7 +211,6 @@ fn launch(
     let node = node.or_else(|| {
         crate::node::reached_before(&links, &ducktape_host::backend::recent_endpoints())
     });
-    crate::node::boot_on(node.clone());
     let boot = Boot {
         os,
         runner: Arc::new(ducktape_host_web::WebRunner::new()),

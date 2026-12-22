@@ -142,14 +142,22 @@ pub enum SessionEvent {
     /// The network in hand was left (disconnected, or another chain taken
     /// up): every desk's panes, the badges and the active program go.
     LeftNetwork,
-    /// A failure said over the network in hand (a switch that did not land).
+    /// Words said over the network in hand; no outcome of a reach.
     Toast(String),
-    /// A node answered: the console comes forward.
-    Connected,
-    /// The node at `origin` answered for `chain`, another chain than this
-    /// session's network is bound to: nothing moved here, and the shell
-    /// takes it to that chain's network.
-    OtherChain { origin: String, chain: String },
+    /// The node at `origin` answered: the console comes forward.
+    Connected { origin: String },
+    /// The node being reached was not, and why: nothing moved.
+    NotReached(String),
+}
+
+/// The node at `origin` serves `chain`, another chain than this session's network is bound to:
+/// nothing moved here, and the shell takes it to that chain's network. `answered` is what the
+/// node said, or none where the chain is known from the last time it was reached.
+#[derive(Clone)]
+pub struct Elsewhere {
+    pub origin: String,
+    pub chain: String,
+    pub answered: Option<(StatusSource, backend::NodeStatus)>,
 }
 
 pub struct Identified {
@@ -255,6 +263,7 @@ pub struct Session {
 
 impl EventEmitter<SessionEvent> for Session {}
 impl EventEmitter<Identified> for Session {}
+impl EventEmitter<Elsewhere> for Session {}
 
 fn timed() -> Option<crate::perf::Timer> {
     crate::perf::time(crate::perf::Key::Shell, "reducer.connect")
@@ -332,13 +341,14 @@ impl Session {
         client: &backend::RpcClient,
         seat: &backend::NetworkSeat,
         cx: &mut Context<Self>,
-    ) {
+    ) -> bool {
         if self.hands_runtime {
             if let Err(other) = self.network.connected(client, seat) {
                 let origin = client.endpoint().to_owned();
-                let chain = other.reached;
-                cx.emit(SessionEvent::OtherChain { origin, chain });
-                return;
+                let said = format!("it is a node of {}, not of {}", other.reached, other.bound);
+                self.disconnect(cx);
+                self.connect_failed(origin, said, cx);
+                return false;
             }
             self.client = Some(client.clone());
             self.armed = None;
@@ -353,6 +363,35 @@ impl Session {
                 self.follow_roles(&roles, cx);
             }
         }
+        true
+    }
+
+    fn elsewhere(
+        &mut self,
+        origin: &str,
+        chain: &str,
+        answered: Option<(StatusSource, backend::NodeStatus)>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.network.chain().is_none_or(|bound| bound == chain) {
+            return false;
+        }
+        self.edit(
+            |state| {
+                state.connecting = false;
+                state.reaching.clear();
+                if state.connected {
+                    state.endpoint = state.connected_rpc.clone();
+                }
+            },
+            cx,
+        );
+        cx.emit(Elsewhere {
+            origin: origin.to_owned(),
+            chain: chain.to_owned(),
+            answered,
+        });
+        true
     }
 
     fn follow_roles(&mut self, roles: &abi::Roles, cx: &mut Context<Self>) {
@@ -807,6 +846,10 @@ impl Session {
         let Some(genesis) = saved.genesis else {
             return;
         };
+        let chain = crate::runtime::chain_named(&saved.network, &genesis);
+        if self.elsewhere(origin, &chain, None, cx) {
+            return;
+        }
         let remotes = &crate::contract::os().dirs().remotes;
         let Ok(keyring) = noded_client::keyring::bind(
             crate::contract::os().disk(),
@@ -817,7 +860,6 @@ impl Session {
             return;
         };
         let other_chain = keyring.other_chain;
-        let chain = crate::runtime::chain_named(&saved.network, &genesis);
         let network = saved.network.clone();
         let seat = self.keys.of(&chain, &network);
         let client = seat.client(origin.to_owned());
@@ -840,8 +882,12 @@ impl Session {
             },
             cx,
         );
-        self.hand_runtime(&client, &seat, cx);
-        cx.emit(SessionEvent::Connected);
+        if !self.hand_runtime(&client, &seat, cx) {
+            return;
+        }
+        cx.emit(SessionEvent::Connected {
+            origin: origin.to_owned(),
+        });
         self.account.update(cx, |account, cx| {
             account.open_device_key(cx);
             if saved.signed_in {
@@ -932,6 +978,11 @@ impl Session {
         if presumed {
             self.disconnect(cx);
         }
+        let chain = crate::runtime::chain_of(&status);
+        let answered = Some((source.clone(), status.clone()));
+        if self.elsewhere(&origin, &chain, answered, cx) {
+            return;
+        }
         let remotes = &crate::contract::os().dirs().remotes;
         let keyring = match noded_client::keyring::bind(
             crate::contract::os().disk(),
@@ -943,12 +994,6 @@ impl Session {
             Err(error) => return self.connect_failed(origin, error, cx),
         };
         let other_chain = keyring.other_chain;
-        let chain = crate::runtime::chain_of(&status);
-        let elsewhere = self.network.chain().is_some_and(|bound| bound != chain);
-        if elsewhere {
-            cx.emit(SessionEvent::OtherChain { origin, chain });
-            return;
-        }
         let network = status.network.clone();
         let seat = self.keys.of(&chain, &network);
         let client = seat.client(origin.clone());
@@ -990,8 +1035,10 @@ impl Session {
         if left {
             self.left_network(cx);
         }
-        self.hand_runtime(&client, &seat, cx);
-        cx.emit(SessionEvent::Connected);
+        if !self.hand_runtime(&client, &seat, cx) {
+            return;
+        }
+        cx.emit(SessionEvent::Connected { origin });
         let lands_on_its_desk = signed_in && left;
         self.account.update(cx, |account, cx| {
             account.open_device_key(cx);
@@ -1025,12 +1072,15 @@ impl Session {
 
     fn connect_failed(&mut self, origin: String, error: String, cx: &mut Context<Self>) {
         let error = backend::connect_error(&self.who(&origin, cx), error);
-        if self.state.connected {
-            self.edit(|state| state.endpoint = state.connected_rpc.clone(), cx);
-            cx.emit(SessionEvent::Toast(error));
-            return;
-        }
-        self.edit(|state| state.error = error, cx);
+        let said = error.clone();
+        self.edit(
+            |state| match state.connected {
+                true => state.endpoint = state.connected_rpc.clone(),
+                false => state.error = error,
+            },
+            cx,
+        );
+        cx.emit(SessionEvent::NotReached(said));
     }
 
     /// The poll's answer: a status, or none.

@@ -32,25 +32,36 @@ pub fn follow(inbound: Inbound) {
     subscribe_as_allowed();
 }
 
-pub fn withdraw(group: &str) {
+pub fn withdraw(chain: &str, group: &str) {
     let Some(workers) = workers() else {
         return;
     };
-    let group = group.to_owned();
+    let (chain, group) = (chain.to_owned(), group.to_owned());
     wasm_bindgen_futures::spawn_local(async move {
-        if let Err(error) = withdrawn(&workers, &group).await {
+        if let Err(error) = withdrawn(&workers, &chain, &group).await {
             web_sys::console::error_2(&"a pushed notice stays up".into(), &error);
         }
     });
 }
 
-async fn withdrawn(workers: &ServiceWorkerContainer, group: &str) -> Result<(), JsValue> {
+fn of_network(tag: &str, chain: &str) -> bool {
+    tag.strip_prefix(chain)
+        .is_some_and(|rest| rest.starts_with('/'))
+}
+
+async fn withdrawn(
+    workers: &ServiceWorkerContainer,
+    chain: &str,
+    group: &str,
+) -> Result<(), JsValue> {
     let ready: ServiceWorkerRegistration = JsFuture::from(workers.ready()?).await?.unchecked_into();
     let shown = JsFuture::from(ready.get_notifications()?).await?;
     for standing in js_sys::Array::from(&shown).iter() {
         let standing: web_sys::Notification = standing.unchecked_into();
         let of = js_sys::Reflect::get(&standing.data(), &"group".into())?;
-        if of.as_string().as_deref() == Some(group) {
+        let in_group = of.as_string().as_deref() == Some(group);
+        let of_its_network = standing.tag().is_some_and(|tag| of_network(&tag, chain));
+        if in_group & of_its_network {
             standing.close();
         }
     }
@@ -156,4 +167,16 @@ fn an_apple_tab() -> Option<&'static str> {
         .flatten()
         .is_some_and(|query| query.matches());
     (!installed).then_some(device)
+}
+
+#[cfg(test)]
+mod tests {
+    use wasm_bindgen_test::wasm_bindgen_test;
+
+    #[wasm_bindgen_test]
+    fn a_pushed_notice_is_taken_down_on_its_own_network_alone() {
+        assert!(super::of_network("garage#0a1b2c3d/7", "garage#0a1b2c3d"));
+        assert!(!super::of_network("studio#0a1b2c3d/7", "garage#0a1b2c3d"));
+        assert!(!super::of_network("garage#0a1b2c3d4/7", "garage#0a1b2c3d"));
+    }
 }

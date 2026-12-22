@@ -157,8 +157,9 @@ impl ArtifactPane {
                 None
             }
             Press::Other(link) => {
-                self.windows
-                    .update(cx, |windows, cx| windows.open_link(link, None, cx));
+                if let Some(net) = &self.net {
+                    (self.windows).update(cx, |windows, cx| windows.open_link(net, link, None, cx));
+                }
                 None
             }
             Press::Folder(folder) => self.explorer.toggle(folder),
@@ -496,11 +497,13 @@ impl ArtifactPane {
                     cx,
                 )
             });
-            let windows = self.windows.clone();
+            let (windows, net) = (self.windows.clone(), net.clone());
             let left = cx.subscribe(
                 &page,
                 move |_, _, opened: &ducktape_host::render::web::Opened, cx| {
-                    windows.update(cx, |windows, cx| windows.open_link(&opened.0, None, cx));
+                    windows.update(cx, |windows, cx| {
+                        windows.open_link(&net, &opened.0, None, cx)
+                    });
                 },
             );
             self.page = Some((link.to_owned(), page, left));

@@ -143,13 +143,14 @@ impl Chrome {
                     }))
                     .child(copy)
                     .children(self.role_view(abi::role::VALIDATORS, cx).map(|view| {
+                        let net = self.net.clone();
                         self.menu_row(
                             "node-view",
                             t.says("This node…", "이 노드…"),
                             self.closing(
                                 Overlay::Menu(Popover::Node),
                                 self.on_windows(move |windows, cx| {
-                                    windows.open_view(view, Some("here"), cx)
+                                    windows.open_view(&net, view, Some("here"), cx)
                                 }),
                             ),
                             ink,
@@ -210,9 +211,10 @@ impl Chrome {
             .is_some_and(|states| states.account.recovery_to_move);
         let account_view = self.role_view(abi::role::PROGRAMS, cx);
         let opens = |program: &'static str, route: Option<&'static str>| {
+            let net = self.net.clone();
             self.closing(
                 menu,
-                self.on_windows(move |windows, cx| windows.open_view(program, route, cx)),
+                self.on_windows(move |windows, cx| windows.open_view(&net, program, route, cx)),
             )
         };
         let mut rows = div().flex().flex_col().children(account_view.map(|view| {

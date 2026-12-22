@@ -106,7 +106,7 @@ impl Banners for WebBanners {
     }
 
     fn withdraw(&self, chain: &str, tag: &str) {
-        crate::push::withdraw(tag);
+        crate::push::withdraw(chain, tag);
         STANDING.with(|standing| {
             standing.borrow_mut().retain(|_, kept| {
                 let withdrawn = kept.chain == chain && kept.tag == tag;

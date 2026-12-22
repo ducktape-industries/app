@@ -9,6 +9,7 @@
 pub(crate) mod actions;
 mod arrangement;
 mod chrome_drawn;
+mod consoles;
 mod desk;
 mod dot;
 mod front;
@@ -66,7 +67,7 @@ pub(crate) use spotlight::{
     SpotlightState, label as spotlight_label, listed,
 };
 pub(crate) use toast_drawn::{ToastDrawn, ToastSources};
-pub(crate) use windows::{Posted, Windows, open_banner, posted};
+pub(crate) use windows::{Posted, Raised, Windows, open_banner, posted};
 #[cfg(test)]
 mod account_tests;
 #[cfg(test)]
@@ -100,7 +101,8 @@ impl std::ops::Deref for Entities {
 impl Entities {
     pub(crate) fn new(shared: Shared, cx: &mut App) -> Self {
         let nets = cx.new(|cx| Nets::new(shared.common.clone(), shared.net.clone(), cx));
-        let windows = cx.new(|cx| Windows::new(shared.common.clone(), nets.clone(), cx));
+        let windows =
+            cx.new(|cx| Windows::new(shared.common.clone(), &shared.net, nets.clone(), cx));
         let desk_seats = cx.new(|cx| DeskSeats::new(&windows, &nets, cx));
         windows.update(cx, |windows, _| windows.followed_by(desk_seats));
         let slot_feed = cx.new(|cx| SlotFeed::new(&windows, &nets, &shared.prefs, cx));
@@ -111,6 +113,13 @@ impl Entities {
             shared,
             nets,
             windows,
+        }
+    }
+
+    pub(crate) fn on(&self, net: &Net) -> Self {
+        Self {
+            shared: Shared::of(&self.shared.common, net),
+            ..self.clone()
         }
     }
 

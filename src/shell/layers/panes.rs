@@ -345,15 +345,15 @@ impl PaneLayer {
     fn shown(
         desk: &Entity<Desk>,
         windows: &Entity<Windows>,
-        console: bool,
+        console: Option<WindowKey>,
         size: (f32, f32),
         cx: &mut App,
     ) {
         desk.update(cx, |desk, cx| desk.resize(size, cx));
-        if !console || desk.read(cx).get().initialized {
+        let Some(console) = console.filter(|_| !desk.read(cx).get().initialized) else {
             return;
-        }
-        if let Some(program) = windows.read(cx).active() {
+        };
+        if let Some(program) = windows.read(cx).last_shown_in(console) {
             desk.update(cx, |desk, cx| desk.seed(program, cx));
         }
     }
@@ -373,12 +373,12 @@ impl Render for PaneLayer {
         let this = cx.entity();
         let (measure, desk, windows) = (this.clone(), self.desk.clone(), self.app.windows.clone());
         let console = self.kind == WindowKind::Console;
+        let seeded = console.then_some(self.key);
         let canvas = canvas(
             move |bounds, window, cx| {
                 if let Some(size) = measure.read(cx).measured(bounds, cx) {
-                    window.on_next_frame(move |_, cx| {
-                        Self::shown(&desk, &windows, console, size, cx)
-                    });
+                    window
+                        .on_next_frame(move |_, cx| Self::shown(&desk, &windows, seeded, size, cx));
                 }
             },
             move |bounds, _, window, _| {

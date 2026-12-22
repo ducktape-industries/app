@@ -4,7 +4,9 @@
 use super::Chrome;
 use crate::a11y::Control as _;
 use crate::clock::{compact_notification_age, local_midnight};
-use crate::shell::entities::{Notifications, Overlay, Overlays, Popover, SettingsPage, Windows};
+use crate::shell::entities::{
+    Net, Notifications, Overlay, Overlays, Popover, SettingsPage, Windows,
+};
 use crate::shell::ink::{Ink, mono, sans, tall};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -16,6 +18,7 @@ pub(super) struct BellRows {
 }
 
 struct Drawn {
+    net: Net,
     ink: Ink,
     marks: Vec<(&'static str, SharedString)>,
     now: i64,
@@ -156,6 +159,7 @@ impl Chrome {
             .into_any_element(),
             _ => {
                 let drawn = Drawn {
+                    net: self.net.clone(),
                     ink: *ink,
                     marks: marks(&drawn.bar.rows, cx.asset_source().as_ref()),
                     now,
@@ -244,7 +248,8 @@ fn row(ix: usize, drawn: &Drawn, cx: &App) -> AnyElement {
     let (ink, now, stays) = (drawn.ink, drawn.now, drawn.stays);
     let today = entry.at >= drawn.midnight;
     let opens = above.is_none_or(|above| (above >= drawn.midnight) != today);
-    let (windows, notifications, overlays) = (
+    let (net, windows, notifications, overlays) = (
+        drawn.net.clone(),
         drawn.windows.clone(),
         drawn.notifications.clone(),
         drawn.overlays.clone(),
@@ -311,7 +316,7 @@ fn row(ix: usize, drawn: &Drawn, cx: &App) -> AnyElement {
                 let entry =
                     notifications.update(cx, |notifications, cx| notifications.open(id, cx));
                 if let Some(entry) = entry {
-                    windows.update(cx, |windows, cx| windows.open_notice(&entry, cx));
+                    windows.update(cx, |windows, cx| windows.open_notice(&net, &entry, cx));
                 }
             })
             .child(

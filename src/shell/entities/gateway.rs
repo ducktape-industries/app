@@ -100,10 +100,13 @@ const TAKES_NONE: &str = "this action takes no values";
 fn answered(app: &Entities, verb: AppVerb, cx: &mut App) -> AppAnswer {
     match verb {
         AppVerb::Open { link, opens } => {
-            app.windows.update(cx, |windows, cx| match opens {
-                Opens::Desk => windows.open_link(&link, None, cx),
-                Opens::Window => windows.open_link_window(&link, None, cx),
-                Opens::Pane => windows.open_link_pane(&link, None, true, cx),
+            app.windows.update(cx, |windows, cx| {
+                let front = windows.home().clone();
+                match opens {
+                    Opens::Desk => windows.open_link(&front, &link, None, cx),
+                    Opens::Window => windows.open_link_window(&front, &link, None, cx),
+                    Opens::Pane => windows.open_link_pane(&front, &link, None, true, cx),
+                }
             });
             let front = app.windows.read(cx).front();
             AppAnswer::Opened {

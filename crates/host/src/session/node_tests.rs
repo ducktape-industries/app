@@ -342,7 +342,7 @@ fn a_switch_that_does_not_land_keeps_the_network_in_hand(cx: &mut TestAppContext
         "a failed switch was said under the field"
     );
     assert!(
-        matches!(&heard.borrow()[..], [SessionEvent::Toast(said)] if said.contains("127.0.0.1:2.")),
+        matches!(&heard.borrow()[..], [SessionEvent::NotReached(said)] if said.contains("127.0.0.1:2.")),
         "{:?}",
         heard.borrow()
     );

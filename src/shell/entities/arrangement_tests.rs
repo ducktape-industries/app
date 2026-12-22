@@ -533,7 +533,9 @@ fn reached(app: &Entities, chain: &str, cx: &mut TestAppContext) {
     };
     app.session.update(cx, |session, cx| {
         session.seed(state, cx);
-        cx.emit(SessionEvent::Connected);
+        cx.emit(SessionEvent::Connected {
+            origin: String::new(),
+        });
     });
     cx.run_until_parked();
 }

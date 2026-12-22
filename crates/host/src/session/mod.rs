@@ -41,11 +41,11 @@ pub use local_nodes::{
 };
 pub use networks::{
     KnownNetwork, NetworkAction, SWITCHER_TAIL, Surface, chain_of_node, known_networks,
-    networks_of, node_of_chain,
+    networks_of, node_of_chain, nodes_of_chain,
 };
 pub use node::{
-    AccessSource, HeadsSource, Identified, Link, Nodes, Reach, Session, SessionEvent, SessionState,
-    StatusSource, Typed,
+    AccessSource, Elsewhere, HeadsSource, Identified, Link, Nodes, Reach, Session, SessionEvent,
+    SessionState, StatusSource, Typed,
 };
 pub use notifications::{Notifications, permission};
 pub use prefs::{

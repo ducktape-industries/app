@@ -1,21 +1,8 @@
 //! Which node the page reaches: its own origin when its link carries a setup code (`#setup=`) or answers `/v1/status`,
 //! as a node serving its web app does, else the node this browser reached for the opened link's network, or with no link
-//! the last it reached; held as the node the page booted on.
+//! the last it reached.
 
 use ducktape_host::backend::RecentEndpoint;
-use std::cell::RefCell;
-
-thread_local! {
-    static BOOTED_ON: RefCell<Option<String>> = const { RefCell::new(None) };
-}
-
-pub fn boot_on(node: Option<String>) {
-    BOOTED_ON.with_borrow_mut(|booted| *booted = node);
-}
-
-pub fn booted_on() -> Option<String> {
-    BOOTED_ON.with_borrow(Clone::clone)
-}
 
 pub fn page() -> web_sys::Window {
     web_sys::window().expect("the shell runs in a page")
@@ -50,6 +37,10 @@ pub fn reached_before(links: &[String], recent: &[RecentEndpoint]) -> Option<Str
     if link.starts_with(ducktape_app::ADDRESS_SCHEME) {
         return last_reached();
     }
+    of_link(link, recent)
+}
+
+pub fn of_link(link: &str, recent: &[RecentEndpoint]) -> Option<String> {
     let chain = ducklink::Link::parse(link).ok()?.chain;
     ducktape_host::session::node_of_chain(recent, &chain.to_string())
 }
@@ -109,6 +100,20 @@ mod tests {
         assert_eq!(
             reached_before(&address, &recent).as_deref(),
             Some("https://last.example")
+        );
+    }
+
+    #[wasm_bindgen_test]
+    fn an_artifact_is_served_by_a_node_of_its_own_network() {
+        let recent = [
+            reached("https://studio.example", "studio", [1; 32]),
+            reached("https://garage.example", "garage", [2; 32]),
+        ];
+        let garage = ducklink::ChainId::of("garage", &[2; 32]).expect("a chain");
+        let artifact = format!("duck://{garage}/files/shared/chart.html");
+        assert_eq!(
+            super::of_link(&artifact, &recent).as_deref(),
+            Some("https://garage.example")
         );
     }
 }

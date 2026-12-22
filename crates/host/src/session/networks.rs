@@ -119,10 +119,15 @@ pub fn networks_of(known: &KnownState, state: &SessionState) -> Vec<KnownNetwork
 
 /// The node a path that wants one node of `chain` reaches: that network's most recent.
 pub fn node_of_chain(recent: &[RecentEndpoint], chain: &str) -> Option<String> {
-    known_networks(recent)
-        .into_iter()
-        .find(|network| network.chain().as_deref() == Some(chain))
-        .map(|network| network.node().to_owned())
+    nodes_of_chain(recent, chain).into_iter().next()
+}
+
+pub fn nodes_of_chain(recent: &[RecentEndpoint], chain: &str) -> Vec<String> {
+    let network = (known_networks(recent).into_iter())
+        .find(|network| network.chain().as_deref() == Some(chain));
+    network.map_or_else(Vec::new, |network| {
+        network.nodes.into_iter().map(|node| node.url).collect()
+    })
 }
 
 /// The chain id of the network `url` is a node of, whichever of its nodes reported the genesis.

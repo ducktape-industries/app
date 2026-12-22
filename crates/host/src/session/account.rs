@@ -546,6 +546,10 @@ impl Account {
         self.guest.is_some()
     }
 
+    pub fn visits_from(&self) -> Option<&backend::NetworkSeat> {
+        self.guest.as_ref().map(|visit| &visit.home_seat)
+    }
+
     pub fn key(&self) -> Option<backend::KeySeat> {
         match &self.guest {
             Some(visit) if self.state.guest_signs_with_home_key => {

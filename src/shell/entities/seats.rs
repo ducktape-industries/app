@@ -192,6 +192,9 @@ impl DeskSeats {
         let Some(windows) = self.windows.upgrade() else {
             return;
         };
+        let Some(on) = windows.read(cx).net_asking(seats, cx) else {
+            return;
+        };
         match event {
             SeatsEvent::Title(instance, title) => {
                 if let Some(desk) = holding(&windows, *instance, cx) {
@@ -264,12 +267,12 @@ impl DeskSeats {
             }
             SeatsEvent::OpenLink(program, instance, link) => {
                 windows.update(cx, |windows, cx| {
-                    windows.open_link(link, Some((program, *instance)), cx)
+                    windows.open_link(&on, link, Some((program, *instance)), cx)
                 });
             }
             SeatsEvent::OpenLinkFrom(program, instance, link, origin) => {
                 windows.update(cx, |windows, cx| {
-                    windows.open_link_from(link, Some((program, *instance)), *origin, cx)
+                    windows.open_link_from(&on, link, Some((program, *instance)), *origin, cx)
                 });
             }
             SeatsEvent::Act(asker, ask, program, item, link) => {
@@ -283,23 +286,25 @@ impl DeskSeats {
             }
             SeatsEvent::OpenWindow(program, instance, link) => {
                 windows.update(cx, |windows, cx| {
-                    windows.open_link_window(link, Some((program, *instance)), cx)
+                    windows.open_link_window(&on, link, Some((program, *instance)), cx)
                 });
             }
             SeatsEvent::OpenPane(program, instance, link, in_front) => {
                 windows.update(cx, |windows, cx| {
-                    windows.open_link_pane(link, Some((program, *instance)), *in_front, cx)
+                    windows.open_link_pane(&on, link, Some((program, *instance)), *in_front, cx)
                 });
             }
             SeatsEvent::OpenArtifact(_, instance, link) => {
                 let beside = holding(&windows, *instance, cx);
-                windows.update(cx, |windows, cx| windows.open_artifact(beside, link, cx));
+                windows.update(cx, |windows, cx| {
+                    windows.open_artifact(&on, beside, link, cx)
+                });
             }
             SeatsEvent::Show(_, _, view_wire::methods::Place::Account) => {
-                windows.update(cx, |windows, cx| windows.show_account_asked_by(seats, cx));
+                windows.update(cx, |windows, cx| windows.show_account_of(&on, cx));
             }
             SeatsEvent::Show(_, _, view_wire::methods::Place::AddDevice) => {
-                windows.update(cx, |windows, cx| windows.show_add_device(cx));
+                windows.update(cx, |windows, cx| windows.show_add_device(&on, cx));
             }
             SeatsEvent::Show(
                 _,

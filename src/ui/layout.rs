@@ -257,10 +257,12 @@ impl Layout {
     }
 
     pub(crate) fn shown(&self) -> Option<&'static str> {
-        self.panes
-            .get(self.focused)
-            .filter(|pane| pane.is_view())
-            .map(|pane| pane.program)
+        let focused = self.panes.get(self.focused).filter(|pane| pane.is_view());
+        let front = || {
+            let views = self.panes.iter().filter(|pane| pane.is_view());
+            views.max_by_key(|pane| pane.z)
+        };
+        focused.or_else(front).map(|pane| pane.program)
     }
 
     pub(crate) fn clear(&mut self) {

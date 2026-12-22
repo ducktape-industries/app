@@ -143,9 +143,10 @@ pub(crate) fn run(app: &Entities, picked: Picked, cx: &mut App) {
             .prefs
             .update(cx, |prefs, cx| prefs.set_appearance(mode, cx)),
         (Spot::Help, _) => windows.update(cx, |windows, cx| windows.help_asked(cx)),
-        (Spot::Link(link), _) => {
-            windows.update(cx, |windows, cx| windows.open_link(&link, None, cx))
-        }
+        (Spot::Link(link), net) => windows.update(cx, |windows, cx| {
+            let on = net.unwrap_or_else(|| windows.home().clone());
+            windows.open_link(&on, &link, None, cx)
+        }),
         (Spot::Act(spot), _) => act_said(app, spot, cx),
         #[cfg(not(target_arch = "wasm32"))]
         (Spot::Notifications, _) => {

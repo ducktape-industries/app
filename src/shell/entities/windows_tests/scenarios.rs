@@ -226,7 +226,12 @@ impl Host<'_> {
         }
         let before: Vec<WindowKey> = self.windows.values().copied().collect();
         self.app.windows.update(&mut self.native, |windows, cx| {
-            windows.open_link_window(&format!("duck://{program}"), None, cx)
+            windows.open_link_window(
+                &windows.home().clone(),
+                &format!("duck://{program}"),
+                None,
+                cx,
+            )
         });
         turn(&self.app, &mut self.native);
         let key = self.app.windows.read_with(&self.native, |windows, _| {

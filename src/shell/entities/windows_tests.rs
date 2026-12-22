@@ -217,8 +217,9 @@ fn a_link_opens_the_seat_and_a_bad_one_toasts(cx: &mut TestAppContext) {
     listed(&app, &["link-test-here", "link-test-away"], cx);
     let toast = |cx: &TestAppContext| app.toast.read_with(cx, |toast, _| toast.get().clone());
     let open = |link: &str, cx: &mut TestAppContext| {
-        app.windows
-            .update(cx, |windows, cx| windows.open_link(link, None, cx))
+        app.windows.update(cx, |windows, cx| {
+            windows.open_link(&windows.home().clone(), link, None, cx)
+        })
     };
     open("duck://testkit-0a1b2c3d/link-test-here/tx/00ff", cx);
     assert_eq!(active(&app, cx), Some("link-test-here"));
@@ -270,7 +271,12 @@ fn an_https_link_opens_in_the_system_browser_once_the_desk_is_up(cx: &mut TestAp
     cx.run_until_parked();
     assert_eq!(cx.opened_url().as_deref(), Some("https://example.com/held"));
     app.windows.update(cx, |windows, cx| {
-        windows.open_link("https://example.com/a?b=1", None, cx)
+        windows.open_link(
+            &windows.home().clone(),
+            "https://example.com/a?b=1",
+            None,
+            cx,
+        )
     });
     assert_eq!(
         cx.opened_url().as_deref(),
@@ -328,8 +334,9 @@ fn an_update_notices_row_reaches_the_bell_and_opens_updates(cx: &mut TestAppCont
             .next()
             .unwrap()
     });
-    app.windows
-        .update(cx, |windows, cx| windows.open_notice(&row, cx));
+    app.windows.update(cx, |windows, cx| {
+        windows.open_notice(&windows.home().clone(), &row, cx)
+    });
     cx.run_until_parked();
     assert_eq!(
         settings_shown(&app, cx),
@@ -353,7 +360,12 @@ fn an_outside_link_reaches_only_the_window_it_brings_forward(cx: &mut TestAppCon
     });
     let open = |cx: &mut TestAppContext| {
         app.windows.update(cx, |windows, cx| {
-            windows.open_link(&format!("duck://{PROGRAM}/room/9"), None, cx)
+            windows.open_link(
+                &windows.home().clone(),
+                &format!("duck://{PROGRAM}/room/9"),
+                None,
+                cx,
+            )
         })
     };
     open(cx);
@@ -409,8 +421,9 @@ fn a_link_window_opens_a_window_of_its_own_and_the_same_link_raises_it(cx: &mut 
     let (app, console) = console(cx);
     listed(&app, &[PROGRAM], cx);
     let open = |link: &str, cx: &mut TestAppContext| {
-        app.windows
-            .update(cx, |windows, cx| windows.open_link_window(link, None, cx));
+        app.windows.update(cx, |windows, cx| {
+            windows.open_link_window(&windows.home().clone(), link, None, cx)
+        });
         cx.run_until_parked();
     };
     let keys = |cx: &TestAppContext| {
@@ -566,11 +579,21 @@ fn a_views_link_pane_opens_beside_it_behind_or_in_front(cx: &mut TestAppContext)
 #[gpui_kit::test]
 fn a_repeated_link_notice_does_not_restart_the_toast(cx: &mut TestAppContext) {
     let (app, _) = console(cx);
+    app.session.update(cx, |session, cx| {
+        let mut state = SessionState::booted(&ducktape_host::session::KnownState::load());
+        state.chain = "testkit#0a1b2c3d".into();
+        session.seed(state, cx);
+    });
     listed(&app, &["notice-test"], cx);
     let toast = |cx: &TestAppContext| app.toast.read_with(cx, |toast, _| toast.get().clone());
     let open = |cx: &mut TestAppContext| {
         app.windows.update(cx, |windows, cx| {
-            windows.open_link("duck://testkit-0a1b2c3d/notice-test-nowhere/x", None, cx)
+            windows.open_link(
+                &windows.home().clone(),
+                "duck://testkit-0a1b2c3d/notice-test-nowhere/x",
+                None,
+                cx,
+            )
         })
     };
     open(cx);
@@ -602,7 +625,7 @@ fn spotlight_and_links_both_land_in_the_desk_and_leaving_clears_it(cx: &mut Test
         .update(cx, |rail, cx| rail.set_badge("pane-link", 2, cx));
     app.windows.update(cx, |windows, cx| {
         windows.select_view("forge", &windows.home().clone(), cx);
-        windows.open_link("duck://pane-link/x", None, cx);
+        windows.open_link(&windows.home().clone(), "duck://pane-link/x", None, cx);
     });
     assert_eq!(programs(&app, key, cx), ["chat", "forge", "pane-link"]);
     assert_eq!(active(&app, cx), Some("pane-link"));
@@ -624,7 +647,7 @@ fn spotlight_and_links_both_land_in_the_desk_and_leaving_clears_it(cx: &mut Test
         "the left network's programs are still listed"
     );
     app.windows.update(cx, |windows, cx| {
-        windows.open_link("duck://pane-link/x", None, cx)
+        windows.open_link(&windows.home().clone(), "duck://pane-link/x", None, cx)
     });
     assert_eq!(
         active(&app, cx),
@@ -696,8 +719,11 @@ fn a_node_answering_reopens_a_closed_console(cx: &mut TestAppContext) {
         .unwrap();
     cx.run_until_parked();
     assert_eq!(window_count(&app, cx), 0, "the console never closed");
-    app.session
-        .update(cx, |_, cx| cx.emit(SessionEvent::Connected));
+    app.session.update(cx, |_, cx| {
+        cx.emit(SessionEvent::Connected {
+            origin: String::new(),
+        })
+    });
     cx.run_until_parked();
     assert_eq!(
         window_count(&app, cx),
@@ -1873,15 +1899,11 @@ fn headless_spotlight_is_a_window_of_its_own_that_goes_once_closed(cx: &mut Test
         overlays.read_with(cx, |it, _| *it.get()),
         Some(Overlay::Spotlight)
     );
-    let (view, handle) = app.windows.read_with(cx, |windows, _| {
-        (
-            windows.views()[&spotlight].clone(),
-            windows.handles()[&spotlight],
-        )
+    let (root, handle) = app.windows.read_with(cx, |windows, cx| {
+        (windows.root(spotlight, cx), windows.handles()[&spotlight])
     });
     let focused = cx
         .update_window(handle, |_, window, cx| {
-            let root = view.upgrade().expect("its root");
             let layer = root.read(cx).overlay_layer.clone().expect("its dialogs");
             layer.read(cx).field_focused(window, cx)
         })
@@ -1938,11 +1960,10 @@ fn headless_spotlight_lists_a_held_program_once_and_is_as_tall_as_its_rows(
             .expect("a Spotlight window")
     };
     let rows = |key: WindowKey, cx: &mut TestAppContext| {
-        let (view, handle) = app.windows.read_with(cx, |windows, _| {
-            (windows.views()[&key].clone(), windows.handles()[&key])
+        let (root, handle) = app.windows.read_with(cx, |windows, cx| {
+            (windows.root(key, cx), windows.handles()[&key])
         });
         cx.update_window(handle, |_, _, cx| {
-            let root = view.upgrade().expect("its root");
             let layer = root.read(cx).overlay_layer.clone().expect("its dialogs");
             layer.read(cx).rows(cx)
         })
@@ -2128,7 +2149,7 @@ fn account_settings_open_as_a_pane_on_the_console_desk(cx: &mut TestAppContext) 
         .update(cx, |screen, cx| screen.set(super::Screen::Desk, cx));
     cx.run_until_parked();
     app.windows.update(cx, |windows, cx| {
-        windows.open_view(PROGRAM, Some("account"), cx)
+        windows.open_view(&windows.home().clone(), PROGRAM, Some("account"), cx)
     });
     cx.run_until_parked();
     let desk = desk_of(&app, console, cx);
@@ -2173,8 +2194,9 @@ fn headless_opens_a_views_link_pane_in_a_window_of_its_own(cx: &mut TestAppConte
                 .collect()
         })
     };
-    app.windows
-        .update(cx, |windows, cx| windows.open_link(&link, None, cx));
+    app.windows.update(cx, |windows, cx| {
+        windows.open_link(&windows.home().clone(), &link, None, cx)
+    });
     cx.run_until_parked();
     let first = windows_of(cx);
     let [panes] = first.as_slice() else {
@@ -2183,7 +2205,13 @@ fn headless_opens_a_views_link_pane_in_a_window_of_its_own(cx: &mut TestAppConte
     let asking = panes[0];
     for in_front in [true, false] {
         app.windows.update(cx, |windows, cx| {
-            windows.open_link_pane(&link, Some((PROGRAM, asking)), in_front, cx)
+            windows.open_link_pane(
+                &windows.home().clone(),
+                &link,
+                Some((PROGRAM, asking)),
+                in_front,
+                cx,
+            )
         });
         cx.run_until_parked();
     }
@@ -2322,8 +2350,9 @@ fn headless_opens_each_dialog_in_a_window_of_its_own_and_never_the_console(
         "Settings forgot the page it was left on"
     );
     assert_eq!(shown(cx), [Some(Overlay::Menu(Popover::Account))]);
-    app.windows
-        .update(cx, |windows, cx| windows.show_add_device(cx));
+    app.windows.update(cx, |windows, cx| {
+        windows.show_add_device(&windows.home().clone(), cx)
+    });
     cx.run_until_parked();
     assert!(shown(cx).contains(&Some(Overlay::Approve)));
     app.account
@@ -2426,7 +2455,12 @@ fn an_outside_link_to_an_item_a_pane_shows_brings_that_pane_forward(cx: &mut Tes
         desk.focus(at_random.expect("random's pane"), cx)
     });
     app.windows.update(cx, |windows, cx| {
-        windows.open_link(&format!("duck://{PROGRAM}/general"), None, cx)
+        windows.open_link(
+            &windows.home().clone(),
+            &format!("duck://{PROGRAM}/general"),
+            None,
+            cx,
+        )
     });
     let layout = desk.read_with(cx, |desk, _| desk.get().clone());
     assert_eq!(layout.panes[layout.focused].instance, general);
@@ -2467,7 +2501,12 @@ fn a_link_to_a_place_in_an_item_a_pane_shows_opens_there_once_its_view_names_the
     });
     crate::runtime::follow_items_for_test(&app.net.network, PROGRAM, random);
     app.windows.update(cx, |windows, cx| {
-        windows.open_link(&format!("duck://{PROGRAM}/general/4"), None, cx)
+        windows.open_link(
+            &windows.home().clone(),
+            &format!("duck://{PROGRAM}/general/4"),
+            None,
+            cx,
+        )
     });
     let asks = crate::runtime::item_asks_for_test(&app.net.network, PROGRAM, random);
     let [(ask, route)] = asks.as_slice() else {
@@ -2517,7 +2556,12 @@ fn a_link_to_an_item_raises_no_pane_of_another_network(cx: &mut TestAppContext) 
     });
     let old = old.expect("the other network's window stays");
     app.windows.update(cx, |windows, cx| {
-        windows.open_link(&format!("duck://{PROGRAM}/general"), None, cx)
+        windows.open_link(
+            &windows.home().clone(),
+            &format!("duck://{PROGRAM}/general"),
+            None,
+            cx,
+        )
     });
     cx.run_until_parked();
     assert_eq!(crate::runtime::take_route(&old, PROGRAM, there), None);
@@ -2834,7 +2878,12 @@ fn a_close_from_the_sidebar_closes_its_item_in_every_window_of_the_network(
     app.rail
         .update(&mut native, |rail, cx| rail.read_off(roster, cx));
     app.windows.update(&mut native, |windows, cx| {
-        windows.open_link_window(&format!("duck://{PROGRAM}/{ROUTE}"), None, cx)
+        windows.open_link_window(
+            &windows.home().clone(),
+            &format!("duck://{PROGRAM}/{ROUTE}"),
+            None,
+            cx,
+        )
     });
     turn(&app, &mut native);
     let second = popped(&app, console, &native);
@@ -2961,7 +3010,12 @@ fn a_link_to_a_place_in_the_item_a_covered_pane_shows_raises_that_pane(cx: &mut 
     assert!(covered, "the pages pane fills the desk over the chat pane");
     for (from, place) in [("sidebar", "room/1/2"), (PAGES, "room/1/3")] {
         app.windows.update(&mut native, |windows, cx| {
-            windows.open_link(&format!("duck://{CHAT}/{place}"), Some((from, 1)), cx)
+            windows.open_link(
+                &windows.home().clone(),
+                &format!("duck://{CHAT}/{place}"),
+                Some((from, 1)),
+                cx,
+            )
         });
         turn(&app, &mut native);
         let asks = item_asks_for_test(&app.net.network, CHAT, chat);
@@ -3010,6 +3064,7 @@ fn each_sidebar_row_opens_its_own_pane_and_raises_it_again(cx: &mut TestAppConte
                 .instance;
             app.windows.update(cx, |windows, cx| {
                 windows.open_link(
+                    &windows.home().clone(),
                     &format!("duck://{CHAT}/{room}"),
                     Some(("sidebar", slotted)),
                     cx,
@@ -3074,7 +3129,12 @@ fn each_sidebar_row_opens_its_own_pane_and_raises_it_again(cx: &mut TestAppConte
                 .expect("a seated sidebar")
                 .instance;
             app.windows.update(cx, |windows, cx| {
-                windows.open_link(&format!("duck://{CHAT}"), Some(("sidebar", slotted)), cx)
+                windows.open_link(
+                    &windows.home().clone(),
+                    &format!("duck://{CHAT}"),
+                    Some(("sidebar", slotted)),
+                    cx,
+                )
             });
         });
         turn(&app, &mut native);
@@ -3462,7 +3522,7 @@ fn a_link_a_view_asks_for_never_opens_one_of_the_apps_own_windows(cx: &mut TestA
         "ducktape:account",
     ] {
         app.windows.update(cx, |windows, cx| {
-            windows.open_link(address, Some(("chat", 1)), cx)
+            windows.open_link(&windows.home().clone(), address, Some(("chat", 1)), cx)
         });
         cx.run_until_parked();
     }

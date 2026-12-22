@@ -76,7 +76,7 @@ impl Notifications {
     /// and no view has posted to say so.
     pub fn follow(&self, session: &Entity<Session>, cx: &mut Context<Self>) {
         cx.subscribe(session, |this, _, event: &SessionEvent, cx| {
-            if let SessionEvent::Connected | SessionEvent::LeftNetwork = event {
+            if let SessionEvent::Connected { .. } | SessionEvent::LeftNetwork = event {
                 this.refresh(cx);
             }
         })
@@ -290,8 +290,11 @@ mod tests {
                 .read_with(cx, |notifications, _| notifications.unread())
         };
         assert_eq!(unread(cx), 0);
-        app.session
-            .update(cx, |_, cx| cx.emit(SessionEvent::Connected));
+        app.session.update(cx, |_, cx| {
+            cx.emit(SessionEvent::Connected {
+                origin: String::new(),
+            })
+        });
         assert_eq!(
             unread(cx),
             1,

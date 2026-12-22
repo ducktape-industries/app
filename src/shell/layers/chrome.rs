@@ -22,7 +22,7 @@
 //! 2026-09-28).
 
 use super::super::entities::{
-    Account, Bar, ChromeDrawn, Derived, DotSlot, Entities, Notifications, Observed, Overlay,
+    Account, Bar, ChromeDrawn, Derived, DotSlot, Entities, Net, Notifications, Observed, Overlay,
     Overlays, Popover, Prefs, Session, SidebarSlot, Slice, WindowEntities, Windows,
 };
 use super::super::ink::{Ink, mono, sans};
@@ -115,6 +115,7 @@ pub(in crate::shell) struct Chrome {
     sidebar: Entity<SidebarSlot>,
     window: WeakEntity<WindowRoot>,
     drawn: Observed<Derived<ChromeDrawn>>,
+    net: Net,
     session: Entity<Session>,
     account: Entity<Account>,
     notifications: Entity<Notifications>,
@@ -174,6 +175,7 @@ impl Chrome {
             drawn: Observed::new(&own.chrome, cx),
             kind: own.kind,
             sidebar: own.sidebar.clone(),
+            net: own.net.clone(),
             session,
             account,
             notifications,

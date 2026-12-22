@@ -91,13 +91,8 @@ fn open_with(
             desk.set(layout, cx);
         });
     }
-    let (handle, view) = app.windows.read_with(cx, |windows, _| {
-        (
-            windows.handles()[&key],
-            windows.views()[&key]
-                .upgrade()
-                .expect("the console's root lives"),
-        )
+    let (handle, view) = (app.windows).read_with(cx, |windows, cx| {
+        (windows.handles()[&key], windows.root(key, cx))
     });
     cx.update_window(handle, |_, window, cx| {
         window.simulate_next_frame(cx);
@@ -383,10 +378,8 @@ pub(in crate::shell) fn pop_out(
         })
         .expect("the pane pops out");
     native.run_until_parked();
-    app.windows.read_with(native, |windows, _| {
-        let view = windows.views()[&key]
-            .upgrade()
-            .expect("the pop-out's root lives");
+    app.windows.read_with(native, |windows, cx| {
+        let view = windows.root(key, cx);
         (key, windows.handles()[&key], view)
     })
 }
@@ -396,7 +389,7 @@ pub(in crate::shell) fn popped(
     console: WindowKey,
     native: &mut VisualTestContext,
 ) -> (WindowKey, AnyWindowHandle, Entity<WindowRoot>) {
-    app.windows.read_with(native, |windows, _| {
+    app.windows.read_with(native, |windows, cx| {
         let (&key, handle) = windows
             .handles()
             .iter()
@@ -407,9 +400,7 @@ pub(in crate::shell) fn popped(
                         .is_some_and(|own| matches!(own.kind, WindowKind::View { .. }))
             })
             .expect("a window of its own opened");
-        let view = windows.views()[&key]
-            .upgrade()
-            .expect("the pop-out's root lives");
+        let view = windows.root(key, cx);
         (key, *handle, view)
     })
 }
