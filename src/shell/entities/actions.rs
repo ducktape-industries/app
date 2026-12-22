@@ -8,7 +8,7 @@ use crate::runtime::acts::Ran;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn rows(app: &Entities, query: &str, cx: &App) -> Vec<super::SpotRow> {
     let keeps_above = crate::shell::windows::can_keep_above(cx);
-    let offered = ducktape_host::session::read_once(
+    let (offered, chain_in_front) = ducktape_host::session::read_once(
         |reads| {
             let windows = reads.read(&app.windows);
             let console = windows.console().and_then(|key| windows.own(key));
@@ -17,14 +17,16 @@ pub(crate) fn rows(app: &Entities, query: &str, cx: &App) -> Vec<super::SpotRow>
             let known = reads.read(&app.common.known).get();
             let prefs = reads.read(&app.prefs).get();
             let held = reads.read(&app.nets).held();
-            let networks = super::overlay_drawn::spot_networks(windows, &held, known, prefs, reads);
+            let nets = super::overlay_drawn::spot_networks(windows, &held, known, prefs, reads);
             let t = ducktape_host::locale::Tongue::read(reads);
-            super::overlay_drawn::offered_on(&networks, windows, prefs, keeps_above, framed, t)
+            let offered =
+                super::overlay_drawn::offered_on(&nets, windows, prefs, keeps_above, framed, t);
+            (offered, windows.chain_in_front(reads))
         },
         cx,
     );
     let recent = &app.prefs.read(cx).get().spotlight_recent;
-    super::spotlight::found_for(query, offered, recent)
+    super::spotlight::found_for(query, offered, recent, &chain_in_front)
 }
 
 #[cfg(not(target_arch = "wasm32"))]

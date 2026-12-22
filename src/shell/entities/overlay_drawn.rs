@@ -1,7 +1,6 @@
-//! What one window's overlay layer draws, derived at the top: the dialog open over its desk
-//! (Spotlight, Settings, Add a device, a consent card), and while one is open the states it reads,
-//! and Spotlight's rows, best fit first, or in Ask the networks its chip sends to. With none open
-//! it holds only whether the console asks about opening at login.
+//! What one window's overlay layer draws, derived at the top: the dialog open over its desk, the
+//! states it reads, and Spotlight's rows as `spotlight.rs` orders them, or the networks Ask sends
+//! to. With none open it holds only whether the console asks about opening at login.
 use super::spotlight::{AskDrawn, AskNetwork, Mode, SpotlightState, row_networks};
 use super::{
     Account, Chain, Desk, Known, Net, Notifications, Overlay, Overlays, Prefs, Rail, Reached,
@@ -178,7 +177,8 @@ impl OverlaySources {
         let networks = spot_networks(windows, held, known, prefs, reads);
         let t = ducktape_host::locale::Tongue::read(reads);
         let offered = offered_on(&networks, windows, prefs, self.keeps_above, framed, t);
-        let mut rows = spotlight.found(offered, &prefs.spotlight_recent);
+        let chain_in_front = windows.chain_in_front(reads);
+        let mut rows = spotlight.found(offered, &prefs.spotlight_recent, &chain_in_front);
         let bodies = spotlight.bodies(&row_networks(&networks), &rows);
         rows.extend(bodies);
         Some(rows)

@@ -373,7 +373,8 @@ fails at once.
 - App verbs: `POST /v1/open {link, as}` (`as` is `desk`, the
   default, `window` or `pane`), `GET /v1/windows`, `POST /v1/windows/focus
   {window}`, `POST /v1/windows/close {window}`, `GET /v1/actions?query=`
-  (Spotlight's one list across the networks this device knows, each row with
+  (Spotlight's one list across the networks this device knows, in its order: a
+  query puts the matching apps of the network in front first; each row with
   its `network` as Spotlight names it, null for a row of the whole app such
   as Settings, its fixed `key`, and the `inputs` it asks, each `{name, about}`),
   `POST /v1/actions/run {network, key, values}` (`network` is required, null

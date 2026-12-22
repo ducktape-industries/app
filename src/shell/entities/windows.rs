@@ -110,6 +110,7 @@ pub(crate) struct Windows {
     console: Option<WindowKey>,
     /// The OS window in front, when it is one of ours.
     front: Option<WindowKey>,
+    last_window_in_front: Option<WindowKey>,
     spotlight: Entity<Spotlight>,
     spotlight_hands_back_to: Option<windows::FrontApp>,
     #[cfg(test)]
@@ -274,6 +275,7 @@ impl Windows {
             by_window: BTreeMap::new(),
             console: None,
             front: None,
+            last_window_in_front: None,
             spotlight: cx.new(|_| Spotlight::default()),
             spotlight_hands_back_to: None,
             #[cfg(test)]
@@ -866,6 +868,12 @@ impl Windows {
         self.front
     }
 
+    pub(crate) fn chain_in_front(&self, reads: &super::Reads) -> String {
+        let in_front = (self.last_window_in_front).and_then(|key| self.by_window.get(&key));
+        let net = in_front.map_or(&self.home, |own| &own.net);
+        reads.read(&net.session).get().chain.clone()
+    }
+
     pub(crate) fn presented(&self, key: WindowKey) -> bool {
         !self.hidden.contains(&key)
     }
@@ -1418,6 +1426,10 @@ impl Windows {
             true => Some(key),
             false => self.front.filter(|front| *front != key),
         };
+        let comes_forward = active && !self.is_spotlight(key);
+        if comes_forward {
+            self.last_window_in_front = Some(key);
+        }
         if front != self.front {
             self.front = front;
             self.popped_moved(cx);

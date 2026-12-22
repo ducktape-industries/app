@@ -206,6 +206,60 @@ fn spotlight_lists_each_networks_view_by_its_name_and_a_pick_runs_on_its_own_net
 }
 
 #[gpui_kit::test]
+fn a_typed_app_comes_first_on_the_network_of_the_window_spotlight_opens_over(
+    cx: &mut TestAppContext,
+) {
+    use crate::backend::Layout;
+    const VIEW: &str = "nets-in-front-view";
+    let two = two("nets-in-front-seed", cx);
+    for net in [&two.a, &two.b] {
+        crate::runtime::seat_compiled_for_test(&net.network, VIEW, "Shared view", "");
+        let roster = crate::runtime::Roster::listing(&[VIEW]);
+        net.rail.update(cx, |rail, cx| rail.read_off(roster, cx));
+    }
+    let (on_a, on_b) = (chain_of(&two.a, cx), chain_of(&two.b, cx));
+    let first_over = |front: WindowKey, cx: &mut TestAppContext| {
+        (two.app.windows).update(cx, |windows, cx| windows.raise(front, cx));
+        cx.run_until_parked();
+        let rows = cx.update(|cx| super::actions::rows(&two.app, "shared", cx));
+        rows[0].chain().map(str::to_owned)
+    };
+    assert_eq!(first_over(two.popped, cx), Some(on_a.clone()));
+    assert_eq!(first_over(two.console, cx), Some(on_b));
+
+    (two.b.screen).update(cx, |screen, cx| _ = screen.set(Screen::Desk, cx));
+    (two.app.prefs).update(cx, |prefs, cx| prefs.set_layout(Layout::Headless, cx));
+    cx.run_until_parked();
+    (two.app.windows).update(cx, |windows, cx| windows.raise(two.popped, cx));
+    cx.run_until_parked();
+    (two.app.windows).update(cx, |windows, cx| windows.show_spotlight(cx));
+    cx.run_until_parked();
+    let spotlight = WindowKind::Dialog(super::Overlay::Spotlight);
+    let (view, handle) = two.app.windows.read_with(cx, |windows, _| {
+        let open = (windows.by_window().iter()).find(|(_, own)| own.kind == spotlight);
+        let key = *open.expect("a Spotlight window").0;
+        (windows.views()[&key].clone(), windows.handles()[&key])
+    });
+    let root = view.upgrade().expect("its root");
+    let mut native = VisualTestContext::from_window(handle, cx);
+    native.update(|window, cx| {
+        ducktape_host::render::draw_frame(window, cx);
+    });
+    native.simulate_input("shared");
+    native.run_until_parked();
+    let first = native.update(|_, cx| {
+        let layer = root.read(cx).overlay_layer.clone().expect("its dialogs");
+        layer.read(cx).rows(cx)[0].chain().map(str::to_owned)
+    });
+    assert_eq!(
+        first,
+        Some(on_a),
+        "Spotlight's own window is on B, the one it opened over on A"
+    );
+    on_the_menu_bar(&two, cx);
+}
+
+#[gpui_kit::test]
 fn a_spotlight_switch_to_a_held_network_moves_the_console_in_place(cx: &mut TestAppContext) {
     let two = two("nets-switch-held", cx);
     let (view, handle) = two.app.windows.read_with(cx, |windows, _| {

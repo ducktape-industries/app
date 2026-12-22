@@ -1,7 +1,6 @@
-//! ⌘K, one for the whole app: the typed text and the picked row, the rows of every network the app
-//! keeps connected, and the ones the text finds, best fit first. The field owns what is typed and
-//! writes it here; only the overlay layer reads it, so a keystroke draws Spotlight and nothing else.
-//! In Ask the same text goes to an agent as a new quickchat; here is where that ask stands.
+//! ⌘K, one for the whole app: what is typed, the picked row, and the rows of every connected
+//! network the text finds, the apps of the network in front before the rest, then best fit first;
+//! in Ask, where the typed text sent to an agent as a new quickchat stands.
 use super::overlays::ActSpot;
 use super::{Picked, RowNetwork, Slice, Spot, SpotRow};
 use crate::backend::SpotlightRecent;
@@ -457,8 +456,13 @@ impl SpotlightState {
         }
     }
 
-    pub(crate) fn found(&self, listed: Vec<SpotRow>, recent: &SpotlightRecent) -> Vec<SpotRow> {
-        found_for(&self.query, listed, recent)
+    pub(crate) fn found(
+        &self,
+        listed: Vec<SpotRow>,
+        recent: &SpotlightRecent,
+        chain_in_front: &str,
+    ) -> Vec<SpotRow> {
+        found_for(&self.query, listed, recent, chain_in_front)
     }
 
     pub(crate) fn picked(&self, rows: &[SpotRow]) -> Option<Picked> {
@@ -702,11 +706,12 @@ pub(crate) fn found_for(
     query: &str,
     listed: Vec<SpotRow>,
     recent: &SpotlightRecent,
+    chain_in_front: &str,
 ) -> Vec<SpotRow> {
     let query = query.trim().to_lowercase();
     match query.is_empty() {
         true => recent_first(listed, recent),
-        false => ranked(listed, &query, recent),
+        false => ranked(listed, &query, recent, chain_in_front),
     }
 }
 
@@ -734,7 +739,14 @@ fn recent_first(mut listed: Vec<SpotRow>, recent: &SpotlightRecent) -> Vec<SpotR
     rows
 }
 
-fn ranked(listed: Vec<SpotRow>, query: &str, recent: &SpotlightRecent) -> Vec<SpotRow> {
+fn ranked(
+    listed: Vec<SpotRow>,
+    query: &str,
+    recent: &SpotlightRecent,
+    chain_in_front: &str,
+) -> Vec<SpotRow> {
+    let app_in_front =
+        |row: &SpotRow| matches!(row.spot, Spot::Open(_)) & (row.chain() == Some(chain_in_front));
     let standing = |row: &SpotRow| {
         recent
             .standing(row.chain(), &row.spot.key())
@@ -748,8 +760,13 @@ fn ranked(listed: Vec<SpotRow>, query: &str, recent: &SpotlightRecent) -> Vec<Sp
             Some((fit, count, at, row))
         })
         .collect();
-    fitted.sort_by_key(|(fit, count, at, _)| {
-        (std::cmp::Reverse(*fit), std::cmp::Reverse(*count), *at)
+    fitted.sort_by_key(|(fit, count, at, row)| {
+        (
+            std::cmp::Reverse(app_in_front(row)),
+            std::cmp::Reverse(*fit),
+            std::cmp::Reverse(*count),
+            *at,
+        )
     });
     fitted.into_iter().map(|(.., row)| row).collect()
 }
@@ -796,6 +813,8 @@ mod tests {
     use super::*;
     use crate::backend::RecentRow;
     use crate::runtime::Prep;
+
+    const NO_NETWORK: &str = "";
 
     fn row(title: &str, meta: &str, spot: Spot) -> SpotRow {
         SpotRow {
@@ -1045,7 +1064,7 @@ mod tests {
             row("Ducktape settings", "theme, networks", link("d")),
             row("Settings › Model accounts", "", link("e")),
         ];
-        let found = typed(" Set ").found(listed, &SpotlightRecent::default());
+        let found = typed(" Set ").found(listed, &SpotlightRecent::default(), NO_NETWORK);
         assert_eq!(
             titles(&found),
             [
@@ -1065,7 +1084,7 @@ mod tests {
             row("Help", "", link("b")),
             row("Settings for Ducktape", "", link("c")),
         ];
-        let found = typed("dk set").found(listed, &SpotlightRecent::default());
+        let found = typed("dk set").found(listed, &SpotlightRecent::default(), NO_NETWORK);
         assert_eq!(titles(&found), ["Ducktape settings"]);
     }
 
@@ -1078,28 +1097,57 @@ mod tests {
             row("Open chat", "", chat.clone()),
         ];
         let recent = ran(&[(None, &board, 1), (None, &chat, 3), (None, &pages, 1)]);
-        let found = typed("open").found(listed, &recent);
+        let found = typed("open").found(listed, &recent, NO_NETWORK);
         assert_eq!(titles(&found), ["Open chat", "Open board", "Open pages"]);
     }
 
     #[test]
-    fn the_same_view_on_two_networks_keeps_its_own_standing_and_ties_keep_the_network_order() {
+    fn with_no_network_in_front_a_view_on_two_keeps_its_own_standing_and_ties_the_network_order() {
         let chat = Spot::Open("chat");
         let listed = vec![
             on("duckpond", row("Chat", "", chat.clone())),
             on("acme", row("Chat", "", chat.clone())),
         ];
-        let unrun = typed("chat").found(listed.clone(), &SpotlightRecent::default());
+        let unrun = typed("chat").found(listed.clone(), &SpotlightRecent::default(), NO_NETWORK);
         assert_eq!(
             named(&unrun),
             [("Chat", Some("duckpond")), ("Chat", Some("acme"))]
         );
         let recent = ran(&[(Some("acme-chain"), &chat, 2)]);
-        let found = typed("chat").found(listed, &recent);
+        let found = typed("chat").found(listed, &recent, NO_NETWORK);
         assert_eq!(
             named(&found),
             [("Chat", Some("acme")), ("Chat", Some("duckpond"))]
         );
+    }
+
+    #[test]
+    fn a_typed_app_of_the_network_in_front_comes_first_however_often_anothers_ran() {
+        let chat = Spot::Open("chat");
+        let listed = vec![
+            on("duckpond", row("Chat", "", chat.clone())),
+            on("acme", row("Chat", "", chat.clone())),
+        ];
+        let recent = ran(&[(Some("duckpond-chain"), &chat, 10)]);
+        let found = typed("chat").found(listed, &recent, "acme-chain");
+        assert_eq!(
+            named(&found),
+            [("Chat", Some("acme")), ("Chat", Some("duckpond"))]
+        );
+    }
+
+    #[test]
+    fn a_weaker_match_in_an_app_of_the_network_in_front_stands_above_every_other_row() {
+        let listed = vec![
+            on("duckpond", row("Pages", "", Spot::Open("pages"))),
+            on("acme", row("Pages plan", "", link("plan"))),
+            on("acme", row("My pages", "", Spot::Open("my-pages"))),
+        ];
+        let none_ran = SpotlightRecent::default();
+        let found = typed("pages").found(listed.clone(), &none_ran, "acme-chain");
+        assert_eq!(titles(&found), ["My pages", "Pages", "Pages plan"]);
+        let untyped = typed("").found(listed, &none_ran, "acme-chain");
+        assert_eq!(titles(&untyped), ["Pages", "Pages plan", "My pages"]);
     }
 
     #[test]
@@ -1116,7 +1164,7 @@ mod tests {
             (Some("acme-chain"), &gone, 4),
             (Some("acme-chain"), &chat, 2),
         ]);
-        let found = typed("").found(listed.clone(), &recent);
+        let found = typed("").found(listed.clone(), &recent, NO_NETWORK);
         assert_eq!(
             named(&found),
             [
@@ -1129,7 +1177,7 @@ mod tests {
         );
         let sections: Vec<_> = found.iter().map(|row| row.section).collect();
         assert_eq!(sections, [Some(RECENT), Some(RECENT), Some(ALL), Some(ALL)]);
-        let first_time = typed("").found(listed, &SpotlightRecent::default());
+        let first_time = typed("").found(listed, &SpotlightRecent::default(), NO_NETWORK);
         assert_eq!(titles(&first_time), ["Chat", "Chat", "Board", "Lock"]);
         assert!(first_time.iter().all(|row| row.section.is_none()));
     }
@@ -1143,7 +1191,7 @@ mod tests {
         let ran_rows: Vec<_> = (spots.iter())
             .map(|spot| (Some("duckpond-chain"), spot, 1))
             .collect();
-        let found = typed("").found(listed, &ran(&ran_rows));
+        let found = typed("").found(listed, &ran(&ran_rows), NO_NETWORK);
         let recent = found.iter().filter(|row| row.section == Some(RECENT));
         assert_eq!(recent.count(), RECENT_SHOWN);
     }
