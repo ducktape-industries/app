@@ -48,7 +48,7 @@ design.workspace = true
 tracing.workspace = true
 # the namespaced message a frame proof signs (`union_unique`), as the Expo
 # core's key does (mobile `crates/mobile-core/src/key.rs`)
-commonware-utils = "2026.9.0"
+commonware-utils = "2026.11.0"
 # the throwaway reader key (`OsServices::reader`): Ed25519 from the TLS
 # stack's own crate, already in the graph
 ring = "0.17"

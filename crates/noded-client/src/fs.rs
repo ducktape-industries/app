@@ -59,7 +59,7 @@ impl Disk for Native {
             .write(true)
             .open(path)?;
         lock(&file)?;
-        Ok(Some(Box::new(file)))
+        Ok(Some(Box::new(Held(file))))
     }
 }
 
@@ -73,6 +73,26 @@ fn lock(file: &std::fs::File) -> std::io::Result<()> {
 #[cfg(not(unix))]
 fn lock(file: &std::fs::File) -> std::io::Result<()> {
     file.lock()
+}
+
+#[cfg(unix)]
+fn unlock(file: &std::fs::File) -> std::io::Result<()> {
+    use rustix::fs::{FlockOperation, flock};
+    rustix::io::retry_on_intr(|| flock(file, FlockOperation::Unlock))?;
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn unlock(file: &std::fs::File) -> std::io::Result<()> {
+    file.unlock()
+}
+
+struct Held(std::fs::File);
+
+impl Drop for Held {
+    fn drop(&mut self) {
+        let _ = unlock(&self.0);
+    }
 }
 
 fn folder_of(path: &Path) -> std::io::Result<()> {
@@ -141,6 +161,19 @@ mod tests {
         );
         drop(held);
         other.try_lock().expect("a dropped hold lets the path go");
+    }
+
+    #[test]
+    fn a_dropped_hold_lets_the_path_go_though_a_forked_process_still_has_its_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("kept.turn");
+        let file = std::fs::File::create(&path).unwrap();
+        lock(&file).unwrap();
+        let forked = file.try_clone().unwrap();
+        drop(Held(file));
+        let other = std::fs::File::open(&path).unwrap();
+        other.try_lock().expect("a dropped hold lets the path go");
+        drop(forked);
     }
 
     #[test]

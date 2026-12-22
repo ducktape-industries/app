@@ -742,11 +742,11 @@ impl Headless {
 }
 
 fn process_query_signing_key() -> commonware_cryptography::ed25519::PrivateKey {
-    use commonware_codec::DecodeExt as _;
+    use commonware_codec::{Copying, DecodeExt as _};
     use rand::RngCore as _;
     let mut seed = [0u8; 32];
     rand::rngs::OsRng.fill_bytes(&mut seed);
-    commonware_cryptography::ed25519::PrivateKey::decode(seed.as_slice())
+    commonware_cryptography::ed25519::PrivateKey::decode(Copying(seed.as_slice()))
         .expect("32 random bytes decode")
 }
 

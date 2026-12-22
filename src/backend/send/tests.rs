@@ -1,7 +1,7 @@
 use super::*;
 use crate::backend::RecentEndpoint;
 use borsh_json::SECTION;
-use commonware_codec::DecodeExt as _;
+use commonware_codec::{Copying, DecodeExt as _};
 use commonware_cryptography::{Signer as _, Verifier as _, ed25519};
 use ducktape_host::session::KnownState;
 use noded_client::wire::{
@@ -428,7 +428,7 @@ fn a_send_signs_one_frame_with_the_bound_key_and_reads_its_block() {
     assert_eq!(frame.body.anchor, TIP);
     assert_eq!(frame.body.target, "identity");
     assert_eq!(frame.body.payload, call);
-    let proof = ed25519::Signature::decode(frame.proof.as_slice()).unwrap();
+    let proof = ed25519::Signature::decode(Copying(frame.proof.as_slice())).unwrap();
     assert!(
         key.public_key()
             .verify(FRAME_NAMESPACE, &frame.body.preimage(), &proof)

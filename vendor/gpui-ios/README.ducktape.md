@@ -114,8 +114,7 @@ compile it empty. From the app's root on a Mac: `IPHONEOS_DEPLOYMENT_TARGET=15.0
 ducktape-gpui-ios --target aarch64-apple-ios-sim` with a simulator booted and
 `CARGO_TARGET_AARCH64_APPLE_IOS_SIM_RUNNER="xcrun simctl spawn booted"`, since cargo would otherwise
 run the simulator binary on macOS, where dyld refuses it ("DYLD_ROOT_PATH not set for simulator
-program"). `backtrace` 0.3.76 needs
-libc <= 0.2.189 on iOS, which the app's lock holds.
+program").
 
 ## On a bump
 

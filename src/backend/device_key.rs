@@ -33,7 +33,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use commonware_codec::{DecodeExt as _, Encode as _};
+use commonware_codec::{Copying, DecodeExt as _, Encode as _};
 use commonware_cryptography::{Signer as _, ed25519};
 use ducktape_host::contract::{KeyKind, KeyLevel, NetworkKeys};
 use zeroize::Zeroizing;
@@ -466,7 +466,8 @@ fn file(keyring: &str, kind: KeyKind) -> Result<PathBuf, String> {
 }
 
 fn decode(seed: &[u8]) -> Result<ed25519::PrivateKey, String> {
-    ed25519::PrivateKey::decode(seed).map_err(|_| "this device's key is damaged".to_string())
+    ed25519::PrivateKey::decode(Copying(seed))
+        .map_err(|_| "this device's key is damaged".to_string())
 }
 
 fn open(

@@ -1,4 +1,4 @@
-use commonware_codec::DecodeExt as _;
+use commonware_codec::{Copying, DecodeExt as _};
 use commonware_cryptography::Signer as _;
 use commonware_cryptography::ed25519::PrivateKey;
 use node_seal::reach::{Access, Coordinator};
@@ -39,8 +39,8 @@ fn held(records: &[NetworkRecord]) -> Pass {
 
 #[test]
 fn a_nodes_access_is_replaced_only_by_its_own_higher_sequence() {
-    let node = PrivateKey::decode([1; 32].as_slice()).unwrap();
-    let other = PrivateKey::decode([2; 32].as_slice()).unwrap();
+    let node = PrivateKey::decode(Copying(&[1; 32])).unwrap();
+    let other = PrivateKey::decode(Copying(&[2; 32])).unwrap();
     let mut known = known();
     assert!(noted(&mut known, URL, pass(&node, 2, None)));
     assert!(!noted(&mut known, URL, pass(&node, 1, None)));
@@ -52,7 +52,7 @@ fn a_nodes_access_is_replaced_only_by_its_own_higher_sequence() {
 
 #[test]
 fn an_invite_joins_what_is_held() {
-    let node = PrivateKey::decode([1; 32].as_slice()).unwrap();
+    let node = PrivateKey::decode(Copying(&[1; 32])).unwrap();
     let mut known = known();
     assert!(noted(&mut known, URL, pass(&node, 2, None)));
     assert!(noted(&mut known, URL, pass(&node, 1, Some([5; 32]))));
@@ -61,8 +61,8 @@ fn an_invite_joins_what_is_held() {
 
 #[test]
 fn another_node_at_a_url_drops_the_access_held_there_and_its_own_node_keeps_it() {
-    let node = PrivateKey::decode([1; 32].as_slice()).unwrap();
-    let other = PrivateKey::decode([2; 32].as_slice()).unwrap();
+    let node = PrivateKey::decode(Copying(&[1; 32])).unwrap();
+    let other = PrivateKey::decode(Copying(&[2; 32])).unwrap();
     let mut known = known();
     assert!(!another_dropped(
         &mut known,

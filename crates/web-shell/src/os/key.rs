@@ -329,7 +329,7 @@ impl noded_client::Signer for MovedKey {
 
 #[cfg(test)]
 mod tests {
-    use commonware_codec::DecodeExt as _;
+    use commonware_codec::{Copying, DecodeExt as _};
     use wasm_bindgen_test::wasm_bindgen_test;
 
     #[wasm_bindgen_test]
@@ -360,11 +360,13 @@ mod tests {
             .sign(b"ducktape", b"query")
             .await
             .expect("it signs");
-        let public =
-            commonware_cryptography::ed25519::PublicKey::decode(made.public_key().as_slice())
-                .expect("a public key");
-        let signature = commonware_cryptography::ed25519::Signature::decode(signature.as_slice())
-            .expect("a signature");
+        let public = commonware_cryptography::ed25519::PublicKey::decode(Copying(
+            made.public_key().as_slice(),
+        ))
+        .expect("a public key");
+        let signature =
+            commonware_cryptography::ed25519::Signature::decode(Copying(signature.as_slice()))
+                .expect("a signature");
         assert!(commonware_cryptography::Verifier::verify(
             &public,
             b"ducktape",

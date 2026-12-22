@@ -2,7 +2,7 @@
 //! key and, from before, an ed25519 one; made from a device on the account, typed on a new device to consent to its
 //! key, or typed once on a moved device to move the account's words to their ML-DSA-65 key.
 
-use commonware_codec::DecodeExt as _;
+use commonware_codec::{Copying, DecodeExt as _};
 use commonware_cryptography::ed25519;
 use identity::{CONSENT_NAMESPACE, Consent, Key, Op, Query, Reply};
 use noded_client::Signer;
@@ -36,7 +36,7 @@ fn words_of_phrase(phrase: &str) -> Result<Words, String> {
         .as_slice()
         .try_into()
         .map_err(|_| "Those words make no key.".to_string())?;
-    let classical = ed25519::PrivateKey::decode(seed.as_slice())
+    let classical = ed25519::PrivateKey::decode(Copying(seed.as_slice()))
         .map_err(|_| "Those words make no key.".to_string())?;
     Ok(Words {
         moved: mldsa::SigningKey::from_seed(seed),

@@ -53,7 +53,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
-use commonware_codec::DecodeExt as _;
+use commonware_codec::{Copying, DecodeExt as _};
 use commonware_cryptography::Verifier as _;
 use commonware_cryptography::ed25519;
 use ducktape_host::push::{
@@ -297,7 +297,7 @@ pub fn reader_key(seed: &str) -> Result<ed25519::PrivateKey, Refused> {
     let seed: [u8; 32] = hex(seed)?
         .try_into()
         .map_err(|_| bad("a reader key's seed is 32 bytes"))?;
-    ed25519::PrivateKey::decode(seed.as_slice())
+    ed25519::PrivateKey::decode(Copying(seed.as_slice()))
         .map_err(|_| bad("the reader key is not an Ed25519 key"))
 }
 
@@ -376,9 +376,9 @@ pub fn signed_by(
     let (key, sig) = (hex(key)?, hex(sig)?);
     let signed = match scheme {
         KeyScheme::Ed25519 => {
-            let public = ed25519::PublicKey::decode(key.as_slice())
+            let public = ed25519::PublicKey::decode(Copying(key.as_slice()))
                 .map_err(|_| bad("the key is not an Ed25519 public key"))?;
-            let signature = ed25519::Signature::decode(sig.as_slice())
+            let signature = ed25519::Signature::decode(Copying(sig.as_slice()))
                 .map_err(|_| bad("the signature does not decode"))?;
             public.verify(namespace, preimage, &signature)
         }
@@ -837,7 +837,7 @@ mod tests {
     }
 
     fn key() -> ed25519::PrivateKey {
-        ed25519::PrivateKey::decode([7u8; 32].as_slice()).unwrap()
+        ed25519::PrivateKey::decode(Copying(&[7u8; 32])).unwrap()
     }
 
     pub(crate) fn signed(
@@ -880,7 +880,7 @@ mod tests {
             ..good.clone()
         };
         assert!(checked(&tampered, NOW).unwrap_err().1.contains("signature"));
-        let other = ed25519::PrivateKey::decode([8u8; 32].as_slice()).unwrap();
+        let other = ed25519::PrivateKey::decode(Copying(&[8u8; 32])).unwrap();
         let forged = Registration {
             key: good.key.clone(),
             ..signed(voip(), &other, NOW)

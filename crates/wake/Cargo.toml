@@ -14,7 +14,7 @@ borsh.workspace = true
 noded-client = { path = "../noded-client" }
 rt = { package = "ducktape-rt", path = "../rt" }
 ring = "0.17"
-commonware-utils = "2026.9.0"
+commonware-utils = "2026.11.0"
 conversations.workspace = true
 identity.workspace = true
 notifications-contract.workspace = true

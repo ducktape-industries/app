@@ -1760,7 +1760,10 @@ fn an_identity_key_op_waits_for_the_person_and_cancel_refuses_it() {
     );
     assert!(consent::front().is_none());
     // seated and connected: the ask waits, nothing reaches the node
-    let key = commonware_cryptography::ed25519::PrivateKey::decode([7u8; 32].as_slice()).unwrap();
+    let key = commonware_cryptography::ed25519::PrivateKey::decode(commonware_codec::Copying(
+        [7u8; 32].as_slice(),
+    ))
+    .unwrap();
     handle().block_on(seat.seat_key(std::sync::Arc::new(key)));
     // an approved write's outbox asks this view's own connection for heads
     let (told, heads) = std::sync::mpsc::channel();
@@ -1865,7 +1868,10 @@ fn a_views_op_to_a_role_waits_for_the_targets_own_words() {
     list_program(&network, "acl-valset", 0xa1, false, Some(HI));
     // listed, its code carrying no describe module
     list_program(&network, "acl-programs", 0xa2, false, None);
-    let key = commonware_cryptography::ed25519::PrivateKey::decode([7u8; 32].as_slice()).unwrap();
+    let key = commonware_cryptography::ed25519::PrivateKey::decode(commonware_codec::Copying(
+        [7u8; 32].as_slice(),
+    ))
+    .unwrap();
     let seat = crate::backend::KeySeats::default().of("test-network#1", "test-network");
     handle().block_on(seat.seat_key(std::sync::Arc::new(key)));
     let mut view = view();
@@ -2169,7 +2175,10 @@ fn key_sign_signs_the_views_own_statement_under_view_sign_only_at_a_press_with_a
         Some(refusal::SESSION_LOCKED)
     );
     let seed = [9u8; 32];
-    let key = commonware_cryptography::ed25519::PrivateKey::decode(seed.as_slice()).unwrap();
+    let key = commonware_cryptography::ed25519::PrivateKey::decode(commonware_codec::Copying(
+        seed.as_slice(),
+    ))
+    .unwrap();
     handle().block_on(seat.seat_key(std::sync::Arc::new(key)));
     view.answer(request(3), &None);
     assert_eq!(
@@ -2187,7 +2196,10 @@ fn key_sign_signs_the_views_own_statement_under_view_sign_only_at_a_press_with_a
         other => panic!("{other:?}"),
     };
     let statement = ::program::view_sign::statement("request-test", "seal-device/v1", &[1, 2, 3]);
-    let key = commonware_cryptography::ed25519::PrivateKey::decode(seed.as_slice()).unwrap();
+    let key = commonware_cryptography::ed25519::PrivateKey::decode(commonware_codec::Copying(
+        seed.as_slice(),
+    ))
+    .unwrap();
     let want = handle()
         .block_on(noded_client::Signer::sign(
             &key,

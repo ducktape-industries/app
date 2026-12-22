@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use abi::carrier::valset::{Grant, INVITE_NAMESPACE, Invite};
-use commonware_codec::DecodeExt as _;
+use commonware_codec::{Copying, DecodeExt as _};
 use commonware_cryptography::{Signer as _, ed25519};
 use view_wire::methods::refusal;
 
@@ -37,7 +37,7 @@ fn node_key(workspace: &Path) -> Result<Option<ed25519::PrivateKey>, String> {
         Err(error) => return Err(format!("{}: {error}", path.display())),
     };
     let seed = hex_decode(text.trim()).map_err(|error| format!("{}: {error}", path.display()))?;
-    let key = ed25519::PrivateKey::decode(seed.as_slice())
+    let key = ed25519::PrivateKey::decode(Copying(seed.as_slice()))
         .map_err(|error| format!("{}: {error}", path.display()))?;
     Ok(Some(key))
 }
@@ -126,7 +126,7 @@ mod tests {
         )
         .unwrap();
         let key = node_key(workspace.path()).unwrap().unwrap();
-        let expected = ed25519::PrivateKey::decode(seed.as_slice()).unwrap();
+        let expected = ed25519::PrivateKey::decode(Copying(seed.as_slice())).unwrap();
         assert_eq!(key.public_key(), expected.public_key());
         std::fs::write(workspace.path().join(NODE_KEY), "not hex").unwrap();
         assert!(node_key(workspace.path()).is_err());
@@ -190,7 +190,7 @@ mod tests {
 
     fn seeded_key(seed: u8) -> commonware_cryptography::ed25519::PrivateKey {
         use commonware_codec::DecodeExt as _;
-        commonware_cryptography::ed25519::PrivateKey::decode([seed; 32].as_slice()).unwrap()
+        commonware_cryptography::ed25519::PrivateKey::decode(Copying(&[seed; 32])).unwrap()
     }
 
     fn validator_node(identity: &[u8], validators: Vec<Vec<u8>>) -> RpcClient {
@@ -233,7 +233,7 @@ mod tests {
         assert_eq!(invite.issuer, identity);
         assert_eq!(invite.grant.network, b"test-network");
         assert_eq!(invite.grant.expires, now + 7 * 24 * 60 * 60 * 1000);
-        let signature = ed25519::Signature::decode(invite.signature.as_slice()).unwrap();
+        let signature = ed25519::Signature::decode(Copying(invite.signature.as_slice())).unwrap();
         assert!(
             key.public_key()
                 .verify(INVITE_NAMESPACE, &invite.grant.preimage(), &signature)

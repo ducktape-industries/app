@@ -8,7 +8,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-use commonware_codec::DecodeExt as _;
+use commonware_codec::{Copying, DecodeExt as _};
 use commonware_cryptography::Signer as _;
 use commonware_cryptography::ed25519::{PrivateKey, PublicKey};
 use commonware_runtime::{Runner as _, Supervisor as _, tokio as runtime};
@@ -145,7 +145,7 @@ fn made(path: &Path) -> io::Result<PrivateKey> {
 }
 
 fn read(path: &Path, seed: &[u8]) -> io::Result<PrivateKey> {
-    PrivateKey::decode(seed).map_err(|_| {
+    PrivateKey::decode(Copying(seed)).map_err(|_| {
         let said = format!("{} holds no halo key", path.display());
         io::Error::new(io::ErrorKind::InvalidData, said)
     })
@@ -206,7 +206,7 @@ fn reached(
         mut held,
         ..
     } = bound;
-    let key = PublicKey::decode(node.access.node.as_slice())
+    let key = PublicKey::decode(Copying(node.access.node.as_slice()))
         .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "access info names no node key"))?;
     let udp = std::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
     let config = halo::Config {
@@ -240,7 +240,7 @@ fn seats(coordinators: &[Coordinator]) -> Vec<Seat> {
         .iter()
         .filter_map(|coordinator| {
             Some(Seat {
-                key: PublicKey::decode(coordinator.key.as_slice()).ok()?,
+                key: PublicKey::decode(Copying(coordinator.key.as_slice())).ok()?,
                 halo: Some(coordinator.at.clone()),
                 https: None,
                 validator: false,
