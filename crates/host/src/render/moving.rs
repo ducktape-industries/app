@@ -6,8 +6,8 @@ use super::*;
 use gpui_kit::{
     AbsoluteLength, Animation, AnimationExt as _, AnyElement, App, Bounds, DefiniteLength,
     ElementId, Fill, GlobalElementId, Hsla, InspectorElementId, IntoElement, LayoutId, Length,
-    Pixels, Point, Refineable as _, Rgba, StyleRefinement, Styled, Window, canvas, div,
-    ease_in_out, point, px,
+    PaintMotion, PaintPose, Pixels, PlayedExt as _, Point, Refineable as _, Rgba, ScaledPixels,
+    StyleRefinement, Styled, Window, canvas, div, ease_in_out, point, px,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -125,9 +125,19 @@ struct Swing {
     turn_to: [f32; 2],
 }
 
-enum Plays {
-    Once(Option<Rc<Cell<bool>>>),
-    Repeat { alternate: bool },
+/// A repeat, which stands for as long as what it tells of: gpui's scene plays it, so the pane
+/// it stands in never renders for it. What it plays and what rests is `view-wire`'s contract
+/// (its README, level 88): opacity, a solid colour the node itself sets, wherever the node and
+/// what it holds paint that colour, translate, scale, turn, and an inset in fractions of a side
+/// in fractions. The node is painted at the higher of its two opacities, which the pose scales.
+struct Painted {
+    opacity: [f32; 2],
+    colors: Vec<(Hsla, Hsla)>,
+    by: [f32; 2],
+    by_own: [f32; 2],
+    turn: [f32; 2],
+    timing: wire::Timing,
+    alternate: bool,
 }
 
 impl Moving {
@@ -312,6 +322,13 @@ impl ViewTree {
             layout: motion.layout.is_some(),
             places: self.motions.places.clone(),
         });
+        let painted = motion.repeat.as_ref().map(|repeat| {
+            let to = self.posed(look, &repeat.pose);
+            Painted::of(look, &to, repeat)
+        });
+        if let Some(Some(painted)) = &painted {
+            element.style().opacity = Some(painted.peak());
+        }
         let shifted = Shifted {
             child: Some(element),
             drawn: None,
@@ -322,19 +339,13 @@ impl ViewTree {
             ends: None,
         };
         let id = ElementId::Integer(motion_key(&path, native_id));
-        if let Some(repeat) = &motion.repeat {
-            let swing = Swing {
-                from: look.clone(),
-                to: Arc::new(self.posed(look, &repeat.pose)),
-                by_from: [0.; 2],
-                by_to: repeat.pose.translate.unwrap_or_default(),
-                turn_from: UNTURNED,
-                turn_to: turn_of(&repeat.pose),
+        if let Some(painted) = painted {
+            return match painted {
+                Some(painted) => shifted
+                    .played(move |bounds, window| painted.motion(bounds, window.scale_factor()))
+                    .into_any_element(),
+                None => shifted.into_any_element(),
             };
-            let plays = Plays::Repeat {
-                alternate: repeat.alternate,
-            };
-            return swing.play(shifted, id, &repeat.timing, plays, 0);
         }
         let entering = motion.enter.as_ref().map(|leg| Play {
             from: Arc::new(self.posed(look, &leg.pose)),
@@ -368,13 +379,7 @@ impl ViewTree {
                 turn_from: play.turn,
                 turn_to: UNTURNED,
             }
-            .play(
-                shifted,
-                id,
-                &play.timing,
-                Plays::Once(None),
-                seen.generation,
-            ),
+            .play(shifted, id, &play.timing, None, seen.generation),
             None => Swing {
                 from: look.clone(),
                 to: look.clone(),
@@ -383,7 +388,7 @@ impl ViewTree {
                 turn_from: UNTURNED,
                 turn_to: UNTURNED,
             }
-            .play(shifted, id, &STILL, Plays::Once(None), seen.generation),
+            .play(shifted, id, &STILL, None, seen.generation),
         };
         self.motions.seen.insert(key, seen);
         element
@@ -436,9 +441,9 @@ impl ViewTree {
                 turn_from: UNTURNED,
                 turn_to: ghost.turn,
             };
-            let plays = Plays::Once(Some(ghost.done.clone()));
+            let ends = Some(ghost.done.clone());
             let id = ElementId::Integer(ghost.id);
-            drawn.push(swing.play(shifted, id, &ghost.timing, plays, 0));
+            drawn.push(swing.play(shifted, id, &ghost.timing, ends, 0));
         }
         self.motions.ghosts = ghosts;
         drawn
@@ -490,29 +495,139 @@ impl ViewTree {
     }
 }
 
+impl Painted {
+    fn of(from: &StyleRefinement, to: &StyleRefinement, repeat: &wire::Leg) -> Option<Self> {
+        let mut laid = to.clone();
+        laid.opacity = from.opacity;
+        laid.background = from.background.clone();
+        laid.border_color = from.border_color;
+        laid.text.color = from.text.color;
+        let by_own = [
+            of_own(&from.inset.left, &to.inset.left, &from.size.width)?,
+            of_own(&from.inset.top, &to.inset.top, &from.size.height)?,
+        ];
+        laid.inset.left = from.inset.left;
+        laid.inset.top = from.inset.top;
+        if laid != *from {
+            return None;
+        }
+        let solid = |fill: &Option<Fill>| match fill {
+            Some(Fill::Color(background)) => background.as_solid(),
+            None => None,
+        };
+        let own = [
+            (solid(&from.background), solid(&to.background)),
+            (from.border_color, to.border_color),
+            (from.text.color, to.text.color),
+        ];
+        let changes = [
+            from.background != to.background,
+            from.border_color != to.border_color,
+            from.text.color != to.text.color,
+        ];
+        let colors = own
+            .into_iter()
+            .zip(changes)
+            .filter(|(_, changes)| *changes)
+            .map(|((from, to), _)| Some((from.filter(|from| from.a > 0.)?, to?)))
+            .collect::<Option<Vec<_>>>()?;
+        let alike = |a: Hsla, b: Hsla| (a.h, a.s, a.l) == (b.h, b.s, b.l);
+        let one_end = |(starts, ends): &(Hsla, Hsla)| {
+            own.iter()
+                .filter_map(|(from, to)| from.zip(*to))
+                .all(|(from, to)| !alike(from, *starts) || (from, to) == (*starts, *ends))
+        };
+        if !colors.iter().all(one_end) {
+            return None;
+        }
+        let opacity = [from.opacity.unwrap_or(1.), to.opacity.unwrap_or(1.)];
+        opacity.iter().any(|opacity| *opacity > 0.).then(|| Self {
+            opacity,
+            colors,
+            by: repeat.pose.translate.unwrap_or_default(),
+            by_own,
+            turn: turn_of(&repeat.pose),
+            timing: repeat.timing.clone(),
+            alternate: repeat.alternate,
+        })
+    }
+
+    fn peak(&self) -> f32 {
+        self.opacity[0].max(self.opacity[1])
+    }
+
+    fn motion(self, bounds: Bounds<Pixels>, scale_factor: f32) -> PaintMotion {
+        let by = [
+            self.by[0] + self.by_own[0] * f32::from(bounds.size.width),
+            self.by[1] + self.by_own[1] * f32::from(bounds.size.height),
+        ]
+        .map(|by| by * scale_factor);
+        let within = self.within(bounds.scale(scale_factor), by);
+        let centre = bounds.center().scale(scale_factor);
+        let ease = easing(&self.timing.curve);
+        let millis = |millis: u32| Duration::from_millis(u64::from(millis));
+        PaintMotion {
+            period: millis(self.timing.duration_ms.max(1)),
+            delay: millis(self.timing.delay_ms),
+            within,
+            pose: Rc::new(move |t| {
+                let t = match self.alternate {
+                    true => ease(1. - (2. * t - 1.).abs()),
+                    false => ease(t),
+                };
+                let by = by.map(|by| by * t);
+                let turn = [
+                    mix(UNTURNED[0], self.turn[0], t),
+                    mix(UNTURNED[1], self.turn[1], t),
+                ];
+                let colors = self.colors.iter().filter_map(|(from, to)| {
+                    colour(&Some(*from), &Some(*to), t).map(|shown| (*from, shown))
+                });
+                PaintPose {
+                    opacity: mix(self.opacity[0], self.opacity[1], t) / self.peak(),
+                    colors: colors.collect(),
+                    ..PaintPose::about(centre, by, turn[0], turn[1])
+                }
+            }),
+        }
+    }
+
+    fn within(&self, at: Bounds<ScaledPixels>, by: [f32; 2]) -> Bounds<ScaledPixels> {
+        let reach = reach(&self.timing.curve);
+        let grown = reach
+            .map(|t| mix(UNTURNED[0], self.turn[0], t).abs())
+            .into_iter()
+            .fold(1., f32::max);
+        let size = match self.turn[1] == UNTURNED[1] {
+            true => at.size.map(|side| ScaledPixels(side.0 * grown)),
+            false => {
+                let across = at.size.width.0.hypot(at.size.height.0) * grown;
+                gpui_kit::size(ScaledPixels(across), ScaledPixels(across))
+            }
+        };
+        let [first, last] = reach.map(|t| {
+            let by = by.map(|by| ScaledPixels(by * t));
+            Bounds::centered_at(at.center() + point(by[0], by[1]), size)
+        });
+        first.union(&last)
+    }
+}
+
 impl Swing {
     fn play<E: IntoElement + Styled + 'static>(
         self,
         mut shifted: Shifted<E>,
         id: ElementId,
         timing: &wire::Timing,
-        plays: Plays,
+        ends: Option<Rc<Cell<bool>>>,
         restart: u64,
     ) -> AnyElement {
         let ease = easing(&timing.curve);
         let length = Duration::from_millis(u64::from(timing.duration_ms.max(1)));
-        let (animation, alternate, ends) = match plays {
-            Plays::Repeat { alternate } => (Animation::new(length).repeat(), alternate, None),
-            Plays::Once(ends) => (Animation::new(length), false, ends),
-        };
-        let animation = animation.with_easing(move |t| match alternate {
-            true => ease(1. - (2. * t - 1.).abs()),
-            false => ease(t),
-        });
-        let animation = match (timing.curve.steps.filter(|steps| *steps > 0), alternate) {
-            (Some(steps), true) => animation.with_steps(steps.saturating_mul(2)),
-            (Some(steps), false) => animation.with_steps(steps),
-            (None, _) => animation,
+        let animation = Animation::new(length).with_easing(move |t| ease(t));
+        let animation = match timing.curve.steps.filter(|steps| *steps > 0) {
+            Some(steps) => animation.with_steps(steps),
+            None => animation,
         };
         let legs = match timing.delay_ms {
             0 => vec![animation],
@@ -649,17 +764,9 @@ impl<E: IntoElement + 'static> Element for Shifted<E> {
             drawn.paint(window, cx);
             return;
         }
-        let [scale, turns] = self.turn;
         let centre = (bounds.center() + self.at).scale(window.scale_factor());
-        let back = point(
-            gpui_kit::ScaledPixels(-centre.x.0),
-            gpui_kit::ScaledPixels(-centre.y.0),
-        );
-        let transformation = gpui_kit::TransformationMatrix::unit()
-            .translate(centre)
-            .rotate(gpui_kit::radians(turns * std::f32::consts::TAU))
-            .scale(gpui_kit::size(scale, scale))
-            .translate(back);
+        let transformation =
+            PaintPose::about(centre, [0.; 2], self.turn[0], self.turn[1]).transformation;
         window.with_element_transform(transformation, |window| drawn.paint(window, cx));
     }
 }
@@ -694,6 +801,26 @@ fn easing(curve: &wire::Curve) -> Rc<dyn Fn(f32) -> f32> {
         return Rc::new(move |t| bezier(points, t));
     }
     Rc::new(|t| t)
+}
+
+fn of_own(from: &Option<Length>, to: &Option<Length>, side: &Option<Length>) -> Option<f32> {
+    let fraction = |length: &Option<Length>| match length {
+        Some(Length::Definite(DefiniteLength::Fraction(share))) => Some(*share),
+        _ => None,
+    };
+    if from == to {
+        return Some(0.);
+    }
+    let side = fraction(side).filter(|side| *side > 0.)?;
+    Some((fraction(to)? - fraction(from)?) / side)
+}
+
+fn reach(curve: &wire::Curve) -> [f32; 2] {
+    match (curve.steps, curve.spring_damping, curve.bezier) {
+        (Some(1..), _, _) | (_, None, None) => [0., 1.],
+        (_, Some(_), _) => [0., 2.],
+        (_, None, Some([_, y1, _, y2])) => [y1.min(y2).min(0.), y1.max(y2).max(1.)],
+    }
 }
 
 fn spring(damping: f32, t: f32) -> f32 {

@@ -1359,6 +1359,12 @@ impl App {
         self.reduce_motion
     }
 
+    pub(crate) fn motion_clock(&self) -> std::time::Duration {
+        self.background_executor
+            .now()
+            .duration_since(self.synced_animation_epoch)
+    }
+
     /// Sets whether non-essential animations (e.g. loading spinners) should be
     /// rendered in a static state instead of animating.
     pub fn set_reduce_motion(&mut self, reduce_motion: bool) {

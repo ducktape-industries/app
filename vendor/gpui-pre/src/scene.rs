@@ -6,13 +6,16 @@ use serde::{Deserialize, Serialize};
 
 use crate::{
     AtlasTextureId, AtlasTile, Background, Bounds, ContentMask, Corners, Edges, Hsla, Pixels,
-    Point, Radians, ScaledPixels, Size, bounds_tree::BoundsTree, point,
+    Point, Radians, ScaledPixels, Size, bounds_tree::BoundsTree, point, radians, size,
 };
+use smallvec::SmallVec;
 use std::{
     fmt::Debug,
     iter::Peekable,
     ops::{Add, Range, Sub},
+    rc::Rc,
     slice,
+    time::Duration,
 };
 
 #[allow(non_camel_case_types, unused)]
@@ -50,6 +53,112 @@ pub struct Scene {
     pub subpixel_sprites: Vec<SubpixelSprite>,
     pub polychrome_sprites: Vec<PolychromeSprite>,
     pub surfaces: Vec<PaintSurface>,
+    clock: Duration,
+    motions: Vec<Playing>,
+    motion_stack: Vec<usize>,
+    moving: Vec<Moving>,
+}
+
+/// Where a [`PaintMotion`] has what is painted under it, at one moment.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PaintPose {
+    /// Applied over where it was painted, in scaled pixels about the window's origin.
+    pub transformation: TransformationMatrix,
+    /// Multiplies what it was painted with.
+    pub opacity: f32,
+    /// What it paints in the first of each pair is shown in the second.
+    pub colors: SmallVec<[(Hsla, Hsla); 1]>,
+}
+
+impl PaintPose {
+    /// Moved by `by`, and scaled and turned (in full turns) about `centre`.
+    pub fn about(centre: Point<ScaledPixels>, [x, y]: [f32; 2], scale: f32, turns: f32) -> Self {
+        let back = point(ScaledPixels(-centre.x.0), ScaledPixels(-centre.y.0));
+        Self {
+            transformation: TransformationMatrix::unit()
+                .translate(centre + point(ScaledPixels(x), ScaledPixels(y)))
+                .rotate(radians(turns * std::f32::consts::TAU))
+                .scale(size(scale, scale))
+                .translate(back),
+            opacity: 1.,
+            colors: SmallVec::new(),
+        }
+    }
+
+    fn shown(&self, painted: Hsla) -> Hsla {
+        let same = |(from, _): &&(Hsla, Hsla)| {
+            (from.h, from.s, from.l) == (painted.h, painted.s, painted.l) && from.a > 0.
+        };
+        let shown = match self.colors.iter().find(same) {
+            Some((from, to)) => Hsla {
+                a: to.a * painted.a / from.a,
+                ..*to
+            },
+            None => painted,
+        };
+        shown.opacity(self.opacity)
+    }
+
+    fn shown_background(&self, painted: Background) -> Background {
+        match painted.as_solid() {
+            Some(solid) => self.shown(solid).into(),
+            None => painted.opacity(self.opacity),
+        }
+    }
+}
+
+/// A looping movement of what is painted under it ([`crate::Window::with_motion`]): the scene
+/// plays it on its own, so no view renders and nothing is laid out as it goes.
+#[derive(Clone)]
+pub struct PaintMotion {
+    /// How long one round takes.
+    pub period: Duration,
+    /// How far into the round the shared clock's start is held back.
+    pub delay: Duration,
+    /// Where it stands, from 0 to 1 through the round.
+    pub pose: Rc<dyn Fn(f32) -> PaintPose>,
+    /// A box holding everything it paints, wherever it stands.
+    pub within: Bounds<ScaledPixels>,
+}
+
+impl PaintMotion {
+    fn at(&self, clock: Duration) -> PaintPose {
+        let period = self.period.as_nanos().max(1);
+        let into = (clock.as_nanos() + period - self.delay.as_nanos() % period) % period;
+        (self.pose)((into as f64 / period as f64) as f32)
+    }
+}
+
+/// A [`PaintMotion`] as a scene plays it.
+#[derive(Clone)]
+pub(crate) struct SceneMotion {
+    pub(crate) motion: PaintMotion,
+    /// The transformation it was painted through.
+    pub(crate) through: TransformationMatrix,
+    /// The clip it moves behind.
+    pub(crate) clip: ContentMask<ScaledPixels>,
+}
+
+impl SceneMotion {
+    fn at(&self, clock: Duration) -> PaintPose {
+        let mut pose = self.motion.at(clock);
+        pose.transformation = self
+            .through
+            .compose(pose.transformation)
+            .compose(self.through.inverse());
+        pose
+    }
+}
+
+struct Playing {
+    motion: SceneMotion,
+    pose: PaintPose,
+}
+
+struct Moving {
+    painted: Primitive,
+    motions: SmallVec<[usize; 1]>,
+    at: usize,
 }
 
 #[expect(missing_docs)]
@@ -66,6 +175,77 @@ impl Scene {
         self.subpixel_sprites.clear();
         self.polychrome_sprites.clear();
         self.surfaces.clear();
+        self.motions.clear();
+        self.motion_stack.clear();
+        self.moving.clear();
+    }
+
+    pub(crate) fn set_clock(&mut self, clock: Duration) {
+        self.clock = clock;
+    }
+
+    pub(crate) fn has_motion(&self) -> bool {
+        !self.moving.is_empty()
+    }
+
+    pub(crate) fn push_motion(&mut self, motion: SceneMotion) {
+        self.motion_stack.push(self.motions.len());
+        self.motions.push(Playing {
+            pose: motion.at(self.clock),
+            motion: motion.clone(),
+        });
+        self.paint_operations
+            .push(PaintOperation::StartMotion(motion));
+    }
+
+    pub(crate) fn pop_motion(&mut self) {
+        self.motion_stack.pop();
+        self.paint_operations.push(PaintOperation::EndMotion);
+    }
+
+    /// Moves what a motion holds to where it stands at `clock`; false when nothing moved.
+    pub(crate) fn advance(&mut self, clock: Duration) -> bool {
+        self.clock = clock;
+        let mut moved = SmallVec::<[bool; 8]>::new();
+        for playing in &mut self.motions {
+            let pose = playing.motion.at(clock);
+            moved.push(pose != playing.pose);
+            playing.pose = pose;
+        }
+        let mut shows = false;
+        for moving in &self.moving {
+            if !moving.motions.iter().any(|motion| moved[*motion]) {
+                continue;
+            }
+            shows = true;
+            let at = moving.at;
+            match posed(&moving.painted, &moving.motions, &self.motions) {
+                Primitive::Shadow(shadow) => self.shadows[at] = shadow,
+                Primitive::Quad(quad) => self.quads[at] = quad,
+                Primitive::Path(path) => self.paths[at] = path,
+                Primitive::Underline(underline) => self.underlines[at] = underline,
+                Primitive::MonochromeSprite(sprite) => self.monochrome_sprites[at] = sprite,
+                Primitive::SubpixelSprite(sprite) => self.subpixel_sprites[at] = sprite,
+                Primitive::PolychromeSprite(sprite) => self.polychrome_sprites[at] = sprite,
+                Primitive::Surface(_) => {}
+            }
+        }
+        shows
+    }
+
+    fn painted_within(&self, primitive: &Primitive) -> Bounds<ScaledPixels> {
+        let Some(outermost) = self.motion_stack.first() else {
+            return primitive
+                .painted_bounds()
+                .intersect(&primitive.content_mask().bounds);
+        };
+        self.motion_stack
+            .iter()
+            .map(|motion| self.motions[*motion].motion.motion.within)
+            .fold(primitive.painted_bounds(), |within, inner| {
+                within.union(&inner)
+            })
+            .intersect(&self.motions[*outermost].motion.clip.bounds)
     }
 
     pub fn len(&self) -> usize {
@@ -86,9 +266,7 @@ impl Scene {
 
     pub fn insert_primitive(&mut self, primitive: impl Into<Primitive>) {
         let mut primitive = primitive.into();
-        let clipped_bounds = primitive
-            .painted_bounds()
-            .intersect(&primitive.content_mask().bounds);
+        let clipped_bounds = self.painted_within(&primitive);
 
         if clipped_bounds.is_empty() {
             return;
@@ -99,40 +277,30 @@ impl Scene {
             .last()
             .copied()
             .unwrap_or_else(|| self.primitive_bounds.insert(clipped_bounds));
-        match &mut primitive {
-            Primitive::Shadow(shadow) => {
-                shadow.order = order;
-                self.shadows.push(*shadow);
-            }
-            Primitive::Quad(quad) => {
-                quad.order = order;
-                self.quads.push(*quad);
-            }
-            Primitive::Path(path) => {
-                path.order = order;
-                path.id = PathId(self.paths.len());
-                self.paths.push(path.clone());
-            }
-            Primitive::Underline(underline) => {
-                underline.order = order;
-                self.underlines.push(*underline);
-            }
-            Primitive::MonochromeSprite(sprite) => {
-                sprite.order = order;
-                self.monochrome_sprites.push(*sprite);
-            }
-            Primitive::SubpixelSprite(sprite) => {
-                sprite.order = order;
-                self.subpixel_sprites.push(*sprite);
-            }
-            Primitive::PolychromeSprite(sprite) => {
-                sprite.order = order;
-                self.polychrome_sprites.push(*sprite);
-            }
-            Primitive::Surface(surface) => {
-                surface.order = order;
-                self.surfaces.push(surface.clone());
-            }
+        *primitive.order_mut() = order;
+        if let Primitive::Path(path) = &mut primitive {
+            path.id = PathId(self.paths.len());
+        }
+        let shown = match self.motion_stack.is_empty() {
+            true => primitive.clone(),
+            false => posed(&primitive, &self.motion_stack, &self.motions),
+        };
+        let at = match shown {
+            Primitive::Shadow(shadow) => pushed(&mut self.shadows, shadow),
+            Primitive::Quad(quad) => pushed(&mut self.quads, quad),
+            Primitive::Path(path) => pushed(&mut self.paths, path),
+            Primitive::Underline(underline) => pushed(&mut self.underlines, underline),
+            Primitive::MonochromeSprite(sprite) => pushed(&mut self.monochrome_sprites, sprite),
+            Primitive::SubpixelSprite(sprite) => pushed(&mut self.subpixel_sprites, sprite),
+            Primitive::PolychromeSprite(sprite) => pushed(&mut self.polychrome_sprites, sprite),
+            Primitive::Surface(surface) => pushed(&mut self.surfaces, surface),
+        };
+        if !self.motion_stack.is_empty() {
+            self.moving.push(Moving {
+                painted: primitive.clone(),
+                motions: SmallVec::from_slice(&self.motion_stack),
+                at,
+            });
         }
         self.paint_operations
             .push(PaintOperation::Primitive(primitive));
@@ -144,22 +312,43 @@ impl Scene {
                 PaintOperation::Primitive(primitive) => self.insert_primitive(primitive.clone()),
                 PaintOperation::StartLayer(bounds) => self.push_layer(*bounds),
                 PaintOperation::EndLayer => self.pop_layer(),
+                PaintOperation::StartMotion(motion) => self.push_motion(motion.clone()),
+                PaintOperation::EndMotion => self.pop_motion(),
             }
         }
     }
 
     pub fn finish(&mut self) {
-        self.shadows.sort_by_key(|shadow| shadow.order);
-        self.quads.sort_by_key(|quad| quad.order);
-        self.paths.sort_by_key(|path| path.order);
-        self.underlines.sort_by_key(|underline| underline.order);
-        self.monochrome_sprites
-            .sort_by_key(|sprite| (sprite.order, sprite.tile.texture_id.index));
-        self.subpixel_sprites
-            .sort_by_key(|sprite| (sprite.order, sprite.tile.texture_id.index));
-        self.polychrome_sprites
-            .sort_by_key(|sprite| (sprite.order, sprite.tile.texture_id.index));
-        self.surfaces.sort_by_key(|surface| surface.order);
+        let mut moving: [SmallVec<[&mut usize; 8]>; PRIMITIVE_KINDS] = Default::default();
+        for held in &mut self.moving {
+            moving[held.painted.kind() as usize].push(&mut held.at);
+        }
+        let [
+            shadows,
+            quads,
+            paths,
+            underlines,
+            monochrome,
+            subpixel,
+            polychrome,
+            surfaces,
+        ] = moving;
+        sort_following(&mut self.shadows, shadows, |shadow| shadow.order);
+        sort_following(&mut self.quads, quads, |quad| quad.order);
+        sort_following(&mut self.paths, paths, |path| path.order);
+        sort_following(&mut self.underlines, underlines, |underline| {
+            underline.order
+        });
+        sort_following(&mut self.monochrome_sprites, monochrome, |sprite| {
+            (sprite.order, sprite.tile.texture_id.index)
+        });
+        sort_following(&mut self.subpixel_sprites, subpixel, |sprite| {
+            (sprite.order, sprite.tile.texture_id.index)
+        });
+        sort_following(&mut self.polychrome_sprites, polychrome, |sprite| {
+            (sprite.order, sprite.tile.texture_id.index)
+        });
+        sort_following(&mut self.surfaces, surfaces, |surface| surface.order);
     }
 
     #[cfg_attr(
@@ -191,6 +380,47 @@ impl Scene {
     }
 }
 
+fn pushed<T>(held: &mut Vec<T>, primitive: T) -> usize {
+    held.push(primitive);
+    held.len() - 1
+}
+
+/// Sorts `held` by `key`, in place order where equal, and moves each index of `followed` with
+/// the primitive it names.
+fn sort_following<T, K: Ord>(
+    held: &mut [T],
+    followed: SmallVec<[&mut usize; 8]>,
+    key: impl Fn(&T) -> K,
+) {
+    if !followed.is_empty() {
+        let mut order: Vec<usize> = (0..held.len()).collect();
+        order.sort_by_key(|at| key(&held[*at]));
+        let mut landed = vec![0; held.len()];
+        for (to, from) in order.into_iter().enumerate() {
+            landed[from] = to;
+        }
+        for at in followed {
+            *at = landed[*at];
+        }
+    }
+    held.sort_by_key(key);
+}
+
+fn posed(painted: &Primitive, motions: &[usize], playing: &[Playing]) -> Primitive {
+    motions.iter().rev().fold(painted.clone(), |primitive, at| {
+        let Playing { motion, pose } = &playing[*at];
+        let mask = pose
+            .transformation
+            .bounds_of(primitive.content_mask().bounds);
+        let mask = ContentMask {
+            bounds: mask.intersect(&motion.clip.bounds),
+        };
+        primitive.posed(pose, mask)
+    })
+}
+
+const PRIMITIVE_KINDS: usize = PrimitiveKind::Surface as usize + 1;
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Default)]
 #[cfg_attr(
     all(
@@ -215,6 +445,8 @@ pub(crate) enum PaintOperation {
     Primitive(Primitive),
     StartLayer(Bounds<ScaledPixels>),
     EndLayer,
+    StartMotion(SceneMotion),
+    EndMotion,
 }
 
 #[derive(Clone)]
@@ -255,6 +487,82 @@ impl Primitive {
             Primitive::SubpixelSprite(sprite) => &sprite.content_mask,
             Primitive::PolychromeSprite(sprite) => &sprite.content_mask,
             Primitive::Surface(surface) => &surface.content_mask,
+        }
+    }
+
+    fn kind(&self) -> PrimitiveKind {
+        match self {
+            Primitive::Shadow(_) => PrimitiveKind::Shadow,
+            Primitive::Quad(_) => PrimitiveKind::Quad,
+            Primitive::Path(_) => PrimitiveKind::Path,
+            Primitive::Underline(_) => PrimitiveKind::Underline,
+            Primitive::MonochromeSprite(_) => PrimitiveKind::MonochromeSprite,
+            Primitive::SubpixelSprite(_) => PrimitiveKind::SubpixelSprite,
+            Primitive::PolychromeSprite(_) => PrimitiveKind::PolychromeSprite,
+            Primitive::Surface(_) => PrimitiveKind::Surface,
+        }
+    }
+
+    fn order_mut(&mut self) -> &mut DrawOrder {
+        match self {
+            Primitive::Shadow(shadow) => &mut shadow.order,
+            Primitive::Quad(quad) => &mut quad.order,
+            Primitive::Path(path) => &mut path.order,
+            Primitive::Underline(underline) => &mut underline.order,
+            Primitive::MonochromeSprite(sprite) => &mut sprite.order,
+            Primitive::SubpixelSprite(sprite) => &mut sprite.order,
+            Primitive::PolychromeSprite(sprite) => &mut sprite.order,
+            Primitive::Surface(surface) => &mut surface.order,
+        }
+    }
+
+    /// The primitive as `pose` has it, clipped to `content_mask`; a surface stays where it is.
+    fn posed(self, pose: &PaintPose, content_mask: ContentMask<ScaledPixels>) -> Self {
+        let over = pose.transformation;
+        match self {
+            Primitive::Shadow(shadow) => Primitive::Shadow(Shadow {
+                transformation: over.compose(shadow.transformation),
+                color: pose.shown(shadow.color),
+                content_mask,
+                ..shadow
+            }),
+            Primitive::Quad(quad) => Primitive::Quad(Quad {
+                transformation: over.compose(quad.transformation),
+                background: pose.shown_background(quad.background),
+                border_color: pose.shown(quad.border_color),
+                content_mask,
+                ..quad
+            }),
+            Primitive::Path(path) => {
+                let mut path = path.transformed(over, content_mask);
+                path.color = pose.shown_background(path.color);
+                Primitive::Path(path)
+            }
+            Primitive::Underline(underline) => Primitive::Underline(Underline {
+                transformation: over.compose(underline.transformation),
+                color: pose.shown(underline.color),
+                content_mask,
+                ..underline
+            }),
+            Primitive::MonochromeSprite(sprite) => Primitive::MonochromeSprite(MonochromeSprite {
+                transformation: over.compose(sprite.transformation),
+                color: pose.shown(sprite.color),
+                content_mask,
+                ..sprite
+            }),
+            Primitive::SubpixelSprite(sprite) => Primitive::SubpixelSprite(SubpixelSprite {
+                transformation: over.compose(sprite.transformation),
+                color: pose.shown(sprite.color),
+                content_mask,
+                ..sprite
+            }),
+            Primitive::PolychromeSprite(sprite) => Primitive::PolychromeSprite(PolychromeSprite {
+                transformation: over.compose(sprite.transformation),
+                opacity: sprite.opacity * pose.opacity,
+                content_mask,
+                ..sprite
+            }),
+            Primitive::Surface(surface) => Primitive::Surface(surface),
         }
     }
 

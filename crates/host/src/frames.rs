@@ -2,8 +2,7 @@
 //! animation asks for the next frame of its rate's grid, and a window takes
 //! frames only while something asks.
 
-use gpui_kit::{App, EntityId, Global, Window, WindowId};
-use rt::time::Instant;
+use gpui_kit::{App, Global, Window, WindowId};
 use std::collections::HashMap;
 use std::time::Duration;
 
@@ -17,12 +16,8 @@ impl Global for Clocks {}
 #[derive(Default)]
 struct Clock {
     frames: u64,
-    waiting: Vec<(u64, Option<EntityId>, Due)>,
+    waiting: Vec<(u64, Due)>,
 }
-
-struct Epoch(Instant);
-
-impl Global for Epoch {}
 
 pub fn stride(refresh: Option<Duration>, fps: u32) -> u64 {
     let Some(refresh) = refresh.filter(|refresh| !refresh.is_zero()) else {
@@ -32,48 +27,20 @@ pub fn stride(refresh: Option<Duration>, fps: u32) -> u64 {
     (period / refresh.as_secs_f64()).round().max(1.) as u64
 }
 
-pub fn notify(fps: u32, window: &Window, cx: &mut App) {
-    let view = window.current_view();
-    wait(
-        fps,
-        Some(view),
-        window,
-        cx,
-        Box::new(move |_, cx| cx.notify(view)),
-    );
-}
-
 pub fn then(
     fps: u32,
     window: &Window,
     cx: &mut App,
     due: impl FnOnce(&mut Window, &mut App) + 'static,
 ) {
-    wait(fps, None, window, cx, Box::new(due));
-}
-
-pub fn phase(period: Duration, cx: &mut App) -> f32 {
-    let now = cx.background_executor().now();
-    if !cx.has_global::<Epoch>() {
-        cx.set_global(Epoch(now));
-    }
-    let since = now.duration_since(cx.global::<Epoch>().0).as_nanos();
-    let period = period.as_nanos().max(1);
-    (since % period) as f32 / period as f32
-}
-
-fn wait(fps: u32, key: Option<EntityId>, window: &Window, cx: &mut App, due: Due) {
     let stride = stride(window.refresh_interval(cx), fps);
     let id = window.window_handle().window_id();
     let clocks = &mut cx.default_global::<Clocks>().0;
     let idle = !clocks.contains_key(&id);
     let clock = clocks.entry(id).or_default();
-    if key.is_some() && clock.waiting.iter().any(|(_, waiting, _)| *waiting == key) {
-        return;
-    }
     clock
         .waiting
-        .push(((clock.frames / stride + 1) * stride, key, due));
+        .push(((clock.frames / stride + 1) * stride, Box::new(due)));
     if idle {
         window.on_next_frame(move |window, cx| frame(id, window, cx));
     }
@@ -88,7 +55,7 @@ fn frame(id: WindowId, window: &mut Window, cx: &mut App) {
     let now = clock.frames;
     let (due, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut clock.waiting)
         .into_iter()
-        .partition(|(at, _, _)| *at <= now);
+        .partition(|(at, _)| *at <= now);
     match waiting.is_empty() {
         true => {
             clocks.remove(&id);
@@ -98,7 +65,7 @@ fn frame(id: WindowId, window: &mut Window, cx: &mut App) {
             window.on_next_frame(move |window, cx| frame(id, window, cx));
         }
     }
-    for (_, _, due) in due {
+    for (_, due) in due {
         due(window, cx);
     }
 }

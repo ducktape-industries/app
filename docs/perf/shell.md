@@ -36,7 +36,7 @@ beside it, under the same window:
 | `renders.strip.<n>` | the `Strip` of pane `n`: its title bar and permission bar |
 | `renders.overlays` | `OverlayLayer`: the dialog open over the panes |
 | `renders.toast` | `ToastView`: the footer |
-| `renders.dot` | `StatusDot`: the node's breath over the bar's well |
+| `renders.dot` | `StatusDot`: the node's dot over the bar's well |
 | `renders.empty` | `EmptyPane`: an empty window's finder |
 | `renders.help` | `HelpPane` |
 | `renders.memory` | the Memory pane |
@@ -48,14 +48,14 @@ A gpui view skips its render only when it is cached itself, clean, and no
 cached view around it is rendering again; a cached view that renders again
 renders every cached view inside it again (`gpui/src/view.rs`). So the
 window's root is thin and uncached, and the caches are its layers': an
-uncached parent lets the cached views inside it hit. A pulse of the dot
+uncached parent lets the cached views inside it hit. A change of the dot
 draws the dot, the root and the uncached pane layer and pane views, and no
-cached layer. A pane's strip and its body are cached views of their own,
+cached layer; its breath draws nothing. A pane's strip and its body are cached views of their own,
 so a seat's tree draws again only when its seat moves, and a strip only
 when what it shows does. A view's own cache is in
 [view-draw.md](view-draw.md).
 
-`a_pulse_re_renders_the_dot_and_not_the_chrome`,
+`a_breathing_dot_renders_nothing`,
 `a_pane_wake_leaves_the_chrome_alone` and `a_toast_re_renders_its_layer_only`
 (`src/shell/layers/root_tests.rs`) and
 `a_pane_wake_re_renders_its_tree_and_not_the_siblings`
@@ -99,24 +99,33 @@ value it moves, and a layer draws only for the entities it observes:
 - A roster read or a load that moved the rail's rows wakes `Rail` on
   `runtime::changes_channel`, and a seat wakes on its own `wake`.
 
-Animations wake on the host's frame clock (`ducktape_host::frames`), kept
-only while an animation asks for it, so animations at one rate share their
-frames. They are the status dot's pulse while the node reconnects or is
-away (`status_bar::pulse`, `src/shell/status_bar.rs`), and the Spin figure on an empty
-pane (`Spin::run`, `src/shell/spin.rs`, at `figure::FPS`). With motion
-reduced, by the system or the Motion switch, neither the pulse nor the
-figure draws. `motion::Tween::frame` (`crates/host/src/motion.rs`) asks
+A mark that repeats for as long as it stands (the loading circle,
+`motion::loading_circle`; the status dot's breath while the node reconnects or is
+away, `status_bar::pulse`; the phone's ring round a program being prepared)
+is painted under a motion the window's scene plays (`PlayedExt::played`,
+`Window::with_motion`, `vendor/gpui-pre/README.ducktape.md`): each display
+frame moves that mark's primitives and presents, and no layer renders. A
+new mark that repeats is played the same way, never by a notify a frame:
+`clippy.toml` refuses gpui's own repeating animation and the kit's marks
+built on it.
+Only the Spin figure on an empty pane draws its frames (`Spin::run`,
+`src/shell/spin.rs`, at `figure::FPS`), on the host's frame clock
+(`ducktape_host::frames`), kept only while an animation asks for it. With
+motion reduced by the system neither the marks nor the figure move; the
+Animations switch holds the dot and the figure. `motion::Tween::frame` (`crates/host/src/motion.rs`) asks
 for the next frame from the render that draws a motion while it runs and
 never after: a phone's, and under a pointer the levels a view marks as
 pages itself (the sidebar's).
 
-These tests hold it, all on counters: `an_idle_window_takes_no_frames`,
+These tests hold it, all on counters: `a_breathing_dot_renders_nothing`,
+`an_idle_window_takes_no_frames`,
 `a_window_in_front_takes_no_frames_while_its_node_answers` and
 `a_still_chain_draws_no_frame` (`src/shell/layers/root_tests.rs`);
 `a_block_draws_nothing` (`src/shell/layers/chrome_tests.rs`);
 `a_moved_height_notifies_the_chain_and_not_the_session` and
 `heard_moves_without_a_notify` (`crates/host/src/session/node_tests.rs`);
-`a_still_desk_draws_no_frame` and `the_breath_and_the_figure_share_frames`
+`a_still_desk_draws_no_frame` and
+`the_window_draws_for_the_figure_and_not_the_breath`
 (`src/shell/panes_tests.rs`); `a_still_figure_asks_for_no_frames`
 (`src/shell/spin.rs`); `the_stack_moves_while_it_changes_and_never_after`
 and `the_overlays_come_and_go_and_then_stay_still`

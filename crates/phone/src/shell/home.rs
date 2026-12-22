@@ -18,14 +18,15 @@ use ducktape_host::session::{Link, Notifications, Seats};
 use gpui_kit::component::RoleOverride;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::{
-    AnyElement, App, Context, Div, Entity, FontWeight, InteractiveElement as _, IntoElement,
-    ListAlignment, ListOffset, ListSizingBehavior, ListState, ParentElement as _, Pixels, Role,
-    SharedString, Stateful, StatefulInteractiveElement as _, Styled as _, Subscription, div, list,
-    px, relative, svg,
+    AnyElement, Context, Div, Entity, FontWeight, InteractiveElement as _, IntoElement,
+    ListAlignment, ListOffset, ListSizingBehavior, ListState, PaintMotion, PaintPose,
+    ParentElement as _, Pixels, PlayedExt as _, Role, SharedString, Stateful,
+    StatefulInteractiveElement as _, Styled as _, Subscription, div, list, px, relative, svg,
 };
 use rt::time::Instant;
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
+use std::rc::Rc;
 use std::time::Duration;
 
 /// The label over Home's grid of every program: the store's shape, never
@@ -318,27 +319,50 @@ fn preparing(rows: &[RailRow], program: &str) -> bool {
         .any(|row| row.program == program && row.prep != Prep::Settled)
 }
 
-fn ring(
-    id: String,
-    moving: bool,
-    palette: Palette,
-    window: &gpui_kit::Window,
-    cx: &mut App,
-) -> AnyElement {
+fn ring(id: String, palette: Palette) -> AnyElement {
     let side = 60. + 2. * RING;
     let run = format!("{id}/run");
-    let piece = move |[left, top, width, height]: [f32; 4]| {
+    let edge = move |edge: u8| {
         let run = run.clone();
-        div()
+        let [left, top, width, height] = match edge {
+            0 => [0., 0., side, RING],
+            1 => [side - RING, 0., RING, side],
+            2 => [0., side - RING, side, RING],
+            _ => [0., 0., RING, side],
+        };
+        let part = div()
             .debug_selector(move || run)
+            .size_full()
+            .bg(palette.foreground())
+            .played(move |at, window| {
+                let scale = window.scale_factor();
+                let within = at.scale(scale);
+                PaintMotion {
+                    period: RING_LAP,
+                    delay: Duration::ZERO,
+                    within,
+                    pose: Rc::new(move |lap| {
+                        let by = along(edge, lap, side) * scale;
+                        let by = match edge {
+                            0 => [by, 0.],
+                            1 => [0., by],
+                            2 => [-by, 0.],
+                            _ => [0., -by],
+                        };
+                        PaintPose::about(within.center(), by, 1., 0.)
+                    }),
+                }
+            });
+        div()
             .absolute()
             .left(px(left))
             .top(px(top))
             .w(px(width))
             .h(px(height))
-            .bg(palette.foreground())
+            .overflow_hidden()
+            .child(part)
     };
-    let frame = div()
+    div()
         .debug_selector(move || id)
         .absolute()
         .top(px(-RING))
@@ -350,37 +374,22 @@ fn ring(
                 .inset_0()
                 .border(px(RING))
                 .border_color(palette.border()),
-        );
-    let at = match moving {
-        false => 0.,
-        true => {
-            ducktape_host::frames::notify(30, window, cx);
-            ducktape_host::frames::phase(RING_LAP, cx)
-        }
-    };
-    frame
-        .children(segment(at, side).map(piece))
+        )
+        .children((0..4).map(edge))
         .into_any_element()
 }
 
 const RING: f32 = 2.;
 const RING_LAP: Duration = Duration::from_millis(1500);
 
-fn segment(at: f32, side: f32) -> impl Iterator<Item = [f32; 4]> {
+// how far along `edge`, clockwise from the top's, the part one side long has its tail
+fn along(edge: u8, lap: f32, side: f32) -> f32 {
     let round = 4. * side;
-    let head = at.rem_euclid(1.) * round;
-    (0..4u8).flat_map(move |edge| {
-        let start = f32::from(edge) * side;
-        [head, head - round].into_iter().filter_map(move |from| {
-            let (a, b) = ((from - start).max(0.), (from + side - start).min(side));
-            (b > a).then_some(match edge {
-                0 => [a, 0., b - a, RING],
-                1 => [side - RING, a, RING, b - a],
-                2 => [side - b, side - RING, b - a, RING],
-                _ => [0., side - b, RING, b - a],
-            })
-        })
-    })
+    let tail = ((lap * 4. - f32::from(edge)) * side).rem_euclid(round);
+    match tail > round - side {
+        true => tail - round,
+        false => tail,
+    }
 }
 
 fn sections<'a>(
@@ -399,7 +408,6 @@ pub(super) fn tile(
     section: &'static str,
     news: bool,
     palette: Palette,
-    window: &gpui_kit::Window,
     cx: &mut Context<Root>,
 ) -> Stateful<Div> {
     let program = row.program;
@@ -413,7 +421,7 @@ pub(super) fn tile(
     }
     if row.prep == Prep::Working {
         let id = format!("{section}/{at}/ring");
-        face = face.child(ring(id, !cx.reduce_motion(), palette, window, cx));
+        face = face.child(ring(id, palette));
     }
     let mut face = face.relative();
     if news {
@@ -507,7 +515,7 @@ pub fn home(
                     }
                     None => {
                         let news = badges.get(row.program).is_some_and(|count| *count > 0);
-                        tiles.push(tile(row, section, news, palette, window, cx));
+                        tiles.push(tile(row, section, news, palette, cx));
                     }
                 }
             }
@@ -1485,22 +1493,16 @@ mod tests {
     #[test]
     fn the_rings_part_is_one_side_long_and_cut_at_a_corner() {
         let side = 64.;
-        let length = |at| -> f32 { segment(at, side).map(|[_, _, w, h]| w.max(h)).sum() };
-        for at in [0., 0.1, 0.25, 0.4, 0.8, 0.95] {
-            assert!((length(at) - side).abs() < 1e-3, "{at}: {}", length(at));
+        let shown = |lap: f32| {
+            [0, 1, 2, 3].map(|edge| (side - super::along(edge, lap, side).abs()).max(0.))
+        };
+        for lap in [0., 0.1, 0.25, 0.4, 0.8, 0.95] {
+            let length: f32 = shown(lap).iter().sum();
+            assert!((length - side).abs() < 1e-3, "{lap}: {length}");
         }
-        assert_eq!(
-            segment(0., side).collect::<Vec<_>>(),
-            [[0., 0., side, RING]]
-        );
-        assert_eq!(
-            segment(0.125, side).collect::<Vec<_>>(),
-            [[32., 0., 32., RING], [side - RING, 0., RING, 32.]]
-        );
-        assert_eq!(
-            segment(0.875, side).collect::<Vec<_>>(),
-            [[0., 0., 32., RING], [0., 0., RING, 32.]]
-        );
+        assert_eq!(shown(0.), [side, 0., 0., 0.]);
+        assert_eq!(shown(0.125), [32., 32., 0., 0.]);
+        assert_eq!(shown(0.875), [32., 0., 0., 32.]);
     }
 
     #[test]

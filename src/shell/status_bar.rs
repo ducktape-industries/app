@@ -27,14 +27,25 @@ pub(super) fn pulse(
     match breath.filter(|_| breathes) {
         None => well.child(dot.size(px(8.)).bg(color)).into_any_element(),
         Some((soft, period, big)) => {
-            ducktape_host::frames::notify(30, window, cx);
-            let at = ducktape_host::frames::phase(std::time::Duration::from_millis(period), cx);
-            let delta = bounce(ease_in_out)(at);
-            well.child(
-                dot.size(px(5. + (big - 5.) * delta))
-                    .bg(color.blend(soft.opacity(delta))),
-            )
-            .into_any_element()
+            let breath = move |at: Bounds<Pixels>, window: &Window| {
+                let within = at.scale(window.scale_factor());
+                PaintMotion {
+                    period: std::time::Duration::from_millis(period),
+                    delay: std::time::Duration::ZERO,
+                    within,
+                    pose: std::rc::Rc::new(move |round| {
+                        let delta = bounce(ease_in_out)(round);
+                        let side = 5. + (big - 5.) * delta;
+                        let shown = color.blend(soft.opacity(delta));
+                        PaintPose {
+                            colors: [(color, shown)].into_iter().collect(),
+                            ..PaintPose::about(within.center(), [0.; 2], side / big, 0.)
+                        }
+                    }),
+                }
+            };
+            well.child(dot.size(px(big)).bg(color).played(breath))
+                .into_any_element()
         }
     }
 }

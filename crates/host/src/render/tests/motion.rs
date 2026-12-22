@@ -1,7 +1,7 @@
 //! A node's declared motion, read off gpui's scene: a changed look starts from the look it had and
 //! lands on the new one once gpui's clock passes its time, Reduce Motion draws it at once, a node that
 //! leaves is drawn going out, a box entering turned lands unturned, a press eases into its look, and
-//! a stepped repeat wakes its view once each step is due, never on every frame.
+//! a repeat plays in the scene without its pane waking, whatever it changes.
 use super::*;
 
 fn red() -> gpui_kit::Hsla {
@@ -10,6 +10,10 @@ fn red() -> gpui_kit::Hsla {
 
 fn blue() -> gpui_kit::Hsla {
     gpui_kit::rgb(0x0000ff).into()
+}
+
+fn green() -> gpui_kit::Hsla {
+    gpui_kit::rgb(0x00ff00).into()
 }
 
 fn moves() -> wire::Motion {
@@ -78,68 +82,336 @@ fn the_frame_a_look_changes_on_starts_from_the_look_it_had(cx: &mut gpui_kit::Te
     assert!(painted(&mut native, red()), "the change starts from red");
 }
 
-fn pulsing() -> wire::Node {
-    let timing = wire::Timing {
-        duration_ms: 300,
-        delay_ms: 0,
-        curve: wire::Curve {
-            steps: Some(3),
-            ..Default::default()
-        },
-    };
+fn posed(style: gpui_kit::StyleRefinement) -> wire::Pose {
+    wire::Pose {
+        style: Some(crate::render::test_style(style)),
+        ..Default::default()
+    }
+}
+
+fn stepped() -> wire::Curve {
+    wire::Curve {
+        steps: Some(3),
+        ..Default::default()
+    }
+}
+
+fn mark(pose: wire::Pose, curve: wire::Curve) -> wire::Node {
+    let look = div()
+        .absolute()
+        .left(gpui_kit::relative(0.))
+        .w(gpui_kit::relative(0.25))
+        .h(px(40.))
+        .bg(red())
+        .text_color(green())
+        .style()
+        .clone();
     wire::Node::Container(view_wire::ContainerNode {
-        id: Some(named_id("pulse")),
-        style: crate::render::test_style(div().w(px(40.)).h(px(40.)).bg(red()).style().clone()),
+        id: Some(named_id("mark")),
+        style: crate::render::test_style(look),
         interactivity: Some(Box::new(wire::Interactivity {
             motion: Some(Box::new(wire::Motion {
                 repeat: Some(wire::Leg {
-                    pose: wire::Pose {
-                        scale: Some(2.),
-                        ..Default::default()
+                    pose,
+                    timing: wire::Timing {
+                        duration_ms: 300,
+                        delay_ms: 0,
+                        curve,
                     },
-                    timing,
                     alternate: false,
                 }),
                 ..Default::default()
             })),
             ..Default::default()
         })),
-        children: Vec::new(),
+        children: vec![text("said", "working")],
     })
 }
 
-#[gpui_kit::test]
-fn a_stepped_repeat_wakes_its_view_only_when_its_next_step_is_due(
-    cx: &mut gpui_kit::TestAppContext,
-) {
-    cx.update(gpui_kit::init);
-    let window = cx.open_window(size(px(300.), px(200.)), |_, _| {
-        ViewTree::new(container("root", [pulsing()]))
+/// One second of a 120 Hz display: how often the pane was woken, and in how many frames
+/// something on it moved.
+fn a_second(
+    tree: &gpui_kit::Entity<ViewTree>,
+    native: &mut gpui_kit::VisualTestContext,
+) -> (usize, usize) {
+    native.update(|window, cx| {
+        window.simulate_next_frame(cx);
+        window.draw(cx).clear(cx);
     });
-    let tree = window.root(cx).unwrap();
-    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
-    native.update(crate::render::refresh_and_draw);
     native.run_until_parked();
     let woken = std::rc::Rc::new(std::cell::Cell::new(0));
     let counted = woken.clone();
     native
-        .update(|_, cx| cx.observe(&tree, move |_, _| counted.set(counted.get() + 1)))
+        .update(|_, cx| cx.observe(tree, move |_, _| counted.set(counted.get() + 1)))
         .detach();
-    let asked = native.update(|window, cx| {
-        window.draw(cx).clear(cx);
-        window.simulate_next_frame(cx)
+    let mut moved = 0;
+    for _ in 0..120 {
+        native
+            .executor()
+            .advance_clock(std::time::Duration::from_micros(8334));
+        native.run_until_parked();
+        native.update(|window, cx| {
+            window.simulate_next_frame(cx);
+            moved += usize::from(window.simulate_motion(cx));
+        });
+    }
+    native.run_until_parked();
+    (woken.get(), moved)
+}
+
+#[gpui_kit::test]
+fn a_repeating_motion_plays_without_its_pane_waking(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(gpui_kit::init);
+    let poses = [
+        (
+            "turns",
+            wire::Pose {
+                rotate_turns: Some(1.),
+                ..Default::default()
+            },
+        ),
+        (
+            "grows",
+            wire::Pose {
+                scale: Some(2.),
+                ..Default::default()
+            },
+        ),
+        (
+            "slides",
+            wire::Pose {
+                translate: Some([10., 0.]),
+                ..Default::default()
+            },
+        ),
+        ("pulses", posed(div().opacity(0.5).style().clone())),
+        ("breathes", posed(div().text_color(blue()).style().clone())),
+        ("dims", posed(div().bg(blue()).style().clone())),
+        (
+            "runs across",
+            posed(div().left(gpui_kit::relative(1.)).style().clone()),
+        ),
+    ];
+    for (name, pose) in poses {
+        for curve in [wire::Curve::default(), stepped()] {
+            let steps = curve.steps;
+            let node = mark(pose.clone(), curve);
+            let window = cx.open_window(size(px(300.), px(200.)), |_, _| {
+                ViewTree::new(container("root", [node]))
+            });
+            let tree = window.root(cx).unwrap();
+            let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+            native.update(crate::render::refresh_and_draw);
+            let (woken, moved) = a_second(&tree, &mut native);
+            assert_eq!(woken, 0, "{name} {steps:?}: the pane woke");
+            match steps {
+                None => assert_eq!(moved, 120, "{name}: every frame moves it"),
+                Some(_) => assert!((9..=11).contains(&moved), "{name}: {moved} steps in 1 s"),
+            }
+        }
+    }
+}
+
+#[gpui_kit::test]
+fn a_repeat_that_would_lay_its_pane_out_again_rests(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(gpui_kit::init);
+    let grows = posed(div().h(px(80.)).style().clone());
+    let window = cx.open_window(size(px(300.), px(200.)), |_, _| {
+        ViewTree::new(container("root", [mark(grows, wire::Curve::default())]))
     });
-    assert_eq!(asked, 0, "drawing a stepped repeat asks for no next frame");
-    native.run_until_parked();
-    assert_eq!(woken.get(), 0, "nothing wakes the view inside a step");
-    native
-        .executor()
-        .advance_clock(std::time::Duration::from_millis(100));
-    native.run_until_parked();
-    assert!(
-        woken.get() >= 1,
-        "the view is woken once the next step is due"
-    );
+    let tree = window.root(cx).unwrap();
+    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    native.update(crate::render::refresh_and_draw);
+    assert_eq!(a_second(&tree, &mut native), (0, 0));
+}
+
+fn grounds(native: &mut gpui_kit::VisualTestContext) -> Vec<gpui_kit::Hsla> {
+    native.update(|window, _| {
+        window
+            .painted_quads()
+            .into_iter()
+            .filter_map(|quad| quad.background.as_solid())
+            .collect()
+    })
+}
+
+fn repeating(own: gpui_kit::StyleRefinement, pose: gpui_kit::StyleRefinement) -> wire::Node {
+    let wire::Node::Container(mut node) = mark(posed(pose), wire::Curve::default()) else {
+        unreachable!("a mark is a container");
+    };
+    node.style = crate::render::test_style(own);
+    wire::Node::Container(node)
+}
+
+#[gpui_kit::test]
+fn a_repeat_from_an_opacity_of_nothing_is_seen(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(gpui_kit::init);
+    let hidden = div()
+        .w(px(40.))
+        .h(px(40.))
+        .bg(red())
+        .opacity(0.)
+        .style()
+        .clone();
+    let node = repeating(hidden, div().opacity(1.).style().clone());
+    let window = cx.open_window(size(px(300.), px(200.)), |_, _| {
+        ViewTree::new(container("root", [node]))
+    });
+    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    native.update(crate::render::refresh_and_draw);
+    let mut seen = Vec::new();
+    for _ in 0..6 {
+        native
+            .executor()
+            .advance_clock(std::time::Duration::from_millis(50));
+        native.update(|window, cx| window.simulate_motion(cx));
+        seen.extend(grounds(&mut native).into_iter().map(|ground| ground.a));
+    }
+    assert!(seen.iter().any(|a| *a > 0.6), "it comes in: {seen:?}");
+    assert!(seen.iter().any(|a| *a < 0.4), "and starts over: {seen:?}");
+}
+
+#[gpui_kit::test]
+fn two_own_colours_that_start_alike_and_end_apart_rest(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(gpui_kit::init);
+    let own = div()
+        .w(px(40.))
+        .h(px(40.))
+        .bg(red())
+        .border_1()
+        .border_color(red())
+        .style()
+        .clone();
+    let one = div().bg(blue()).style().clone();
+    let both = div().bg(blue()).border_color(blue()).style().clone();
+    for (pose, plays) in [(one, false), (both, true)] {
+        let node = repeating(own.clone(), pose);
+        let window = cx.open_window(size(px(300.), px(200.)), |_, _| {
+            ViewTree::new(container("root", [node]))
+        });
+        let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        native.update(crate::render::refresh_and_draw);
+        native
+            .executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+        let moved = native.update(|window, cx| window.simulate_motion(cx));
+        assert_eq!(moved, plays);
+    }
+}
+
+#[gpui_kit::test]
+fn a_repeat_outside_what_its_pane_shows_plays_nothing(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(gpui_kit::init);
+    let turns = wire::Pose {
+        rotate_turns: Some(1.),
+        ..Default::default()
+    };
+    let below = wire::Node::Container(view_wire::ContainerNode {
+        id: Some(named_id("below")),
+        style: crate::render::test_style(div().absolute().top(px(400.)).w(px(80.)).style().clone()),
+        interactivity: None,
+        children: vec![mark(turns, wire::Curve::default())],
+    });
+    let window = cx.open_window(size(px(300.), px(200.)), |_, _| {
+        ViewTree::new(container("root", [below]))
+    });
+    let tree = window.root(cx).unwrap();
+    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    native.update(crate::render::refresh_and_draw);
+    assert_eq!(a_second(&tree, &mut native), (0, 0));
+}
+
+struct Beside {
+    tree: gpui_kit::Entity<ViewTree>,
+    count: usize,
+}
+
+impl gpui_kit::Render for Beside {
+    fn render(
+        &mut self,
+        _: &mut gpui_kit::Window,
+        _: &mut gpui_kit::Context<Self>,
+    ) -> impl gpui_kit::IntoElement {
+        self.count += 1;
+        let pane = gpui_kit::AnyView::from(self.tree.clone());
+        let filled = div().size_full().style().clone();
+        div()
+            .size_full()
+            .child(div().size(px(self.count as f32)).bg(blue()))
+            .child(pane.cached(filled))
+    }
+}
+
+#[gpui_kit::test]
+fn a_repeat_plays_on_in_a_pane_the_window_reuses(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(gpui_kit::init);
+    let slides = wire::Pose {
+        translate: Some([30., 0.]),
+        ..Default::default()
+    };
+    let window = cx.open_window(size(px(300.), px(200.)), |_, cx| Beside {
+        tree: cx.new(|_| {
+            ViewTree::new(container(
+                "root",
+                [card(blue()), mark(slides, wire::Curve::default())],
+            ))
+        }),
+        count: 0,
+    });
+    let beside = window.root(cx).unwrap();
+    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    native.update(crate::render::refresh_and_draw);
+    let tree = beside.read_with(&native, |beside, _| beside.tree.clone());
+    let along = |native: &mut gpui_kit::VisualTestContext| -> f32 {
+        let quads = native.update(|window, _| window.painted_quads());
+        let (moving, still): (Vec<_>, Vec<_>) = quads
+            .into_iter()
+            .partition(|quad| near(quad.background.as_solid(), red()));
+        assert_eq!(moving.len(), 1, "one mark is painted");
+        assert!(
+            still
+                .iter()
+                .all(|quad| quad.transformation == Default::default()),
+            "nothing beside the mark moves"
+        );
+        moving[0].transformation.translation[0]
+    };
+    for _ in 0..3 {
+        native
+            .executor()
+            .advance_clock(std::time::Duration::from_millis(150));
+        native.update(|_, cx| beside.update(cx, |_, cx| cx.notify()));
+        native.run_until_parked();
+        native.update(|window, cx| window.draw(cx).clear(cx));
+        let drawn = along(&mut native);
+        native
+            .executor()
+            .advance_clock(std::time::Duration::from_millis(75));
+        native.update(|window, cx| assert!(window.simulate_motion(cx)));
+        assert_ne!(
+            along(&mut native),
+            drawn,
+            "it plays on from the reused paint"
+        );
+    }
+    assert_eq!(a_second(&tree, &mut native), (0, 120));
+}
+
+#[gpui_kit::test]
+fn a_repeat_rests_under_reduce_motion(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(gpui_kit::init);
+    cx.update(|cx| cx.set_reduce_motion(true));
+    let turns = wire::Pose {
+        rotate_turns: Some(1.),
+        ..Default::default()
+    };
+    let window = cx.open_window(size(px(300.), px(200.)), |_, _| {
+        ViewTree::new(container("root", [mark(turns, wire::Curve::default())]))
+    });
+    let tree = window.root(cx).unwrap();
+    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    native.update(crate::render::refresh_and_draw);
+    assert_eq!(a_second(&tree, &mut native), (0, 0));
 }
 
 fn later(native: &mut gpui_kit::VisualTestContext) {

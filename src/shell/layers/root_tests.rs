@@ -13,7 +13,7 @@ use crate::shell::panes_tests::{console, draw, ids, settle, window_count};
 use gpui_kit::{TestAppContext, VisualTestContext};
 
 #[gpui_kit::test]
-fn a_pulse_re_renders_the_dot_and_not_the_chrome(cx: &mut TestAppContext) {
+fn a_breathing_dot_renders_nothing(cx: &mut TestAppContext) {
     let _on = crate::perf::on_for_test();
     let (app, key, _, mut native) = console(cx);
     native.update(|_, cx| cx.set_reduce_motion(false));
@@ -24,34 +24,15 @@ fn a_pulse_re_renders_the_dot_and_not_the_chrome(cx: &mut TestAppContext) {
     for _ in 0..4 {
         frame(&mut native);
     }
-    let count = |native: &mut VisualTestContext, stage: &str| {
-        native.run_until_parked();
-        window_count(key, stage)
-    };
-    let (chrome, dot, root) = (
-        count(&mut native, "renders.chrome"),
-        count(&mut native, "renders.dot"),
-        count(&mut native, "renders"),
-    );
-    assert!(chrome > 0 && dot > 0, "the bar and the dot drew");
-    for _ in 0..10 {
+    native.run_until_parked();
+    assert!(window_count(key, "renders.dot") > 0, "the dot drew");
+    let drawn = render_counts(key);
+    for _ in 0..30 {
         ducktape_host::frames::deliver(&mut native, std::time::Duration::from_secs(1) / 30);
+        let breathed = native.update(|window, cx| window.simulate_motion(cx));
+        assert!(breathed, "the dot held still");
     }
-    let pulsed = count(&mut native, "renders.dot") - dot;
-    assert_eq!(
-        pulsed, 10,
-        "the dot pulsed {pulsed} times in ten pulses' frames"
-    );
-    assert_eq!(
-        count(&mut native, "renders") - root,
-        pulsed,
-        "the root drew other than once per pulse"
-    );
-    assert_eq!(
-        count(&mut native, "renders.chrome"),
-        chrome,
-        "a pulse drew the bar"
-    );
+    assert_eq!(render_counts(key), drawn, "a breath rendered");
 }
 
 fn render_counts(key: crate::runtime::WindowKey) -> Vec<(String, u64)> {
@@ -1546,10 +1527,12 @@ fn a_window_in_front_takes_no_frames_while_its_node_answers(cx: &mut TestAppCont
         "a window in front drew while its node answered"
     );
     reconnecting(&app, &mut native);
-    let dot = window_count(key, "renders.dot");
-    ducktape_host::frames::deliver(&mut native, std::time::Duration::from_secs(1));
+    frame(&mut native);
+    native
+        .executor()
+        .advance_clock(std::time::Duration::from_millis(500));
     assert!(
-        window_count(key, "renders.dot") >= dot + 29,
+        native.update(|window, cx| window.simulate_motion(cx)),
         "reconnecting, the dot held still"
     );
 }

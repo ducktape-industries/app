@@ -1,0 +1,12 @@
+# A mark that repeats for as long as it stands plays in the window's scene (`PlayedExt::played`),
+# never by drawing its view again at the display's rate: docs/perf/shell.md. `allow-invalid`: some
+# crates of the workspace have no gpui to find these in.
+disallowed-methods = [
+    { path = "gpui::Animation::repeat", allow-invalid = true, reason = "it draws the view again on every display frame; play the mark in the scene with PlayedExt::played (docs/perf/shell.md)" },
+    { path = "gpui::Animation::repeat_synced", allow-invalid = true, reason = "it draws the view again on every display frame; play the mark in the scene with PlayedExt::played (docs/perf/shell.md)" },
+]
+disallowed-types = [
+    { path = "gpui_component::spinner::Spinner", allow-invalid = true, reason = "it draws the view again on every display frame; use ducktape_host::motion::loading_circle (docs/perf/shell.md)" },
+    { path = "gpui_component::skeleton::Skeleton", allow-invalid = true, reason = "it draws the view again on every display frame; play the mark in the scene with PlayedExt::played (docs/perf/shell.md)" },
+    { path = "gpui_component::shimmer::ShimmerText", allow-invalid = true, reason = "it draws the view again on every display frame; play the mark in the scene with PlayedExt::played (docs/perf/shell.md)" },
+]

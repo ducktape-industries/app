@@ -12,17 +12,18 @@ use crate::{
     EntityId, EventEmitter, FileDropEvent, FontId, Global, GlobalElementId, GlyphId, GpuSpecs,
     Hsla, InputHandler, InputPreference, IsZero, KeyBinding, KeyContext, KeyDownEvent, KeyEvent,
     Keystroke, KeystrokeEvent, LayoutId, LineLayoutIndex, Modifiers, ModifiersChangedEvent,
-    MonochromeSprite, MouseButton, MouseEvent, MouseMoveEvent, MouseUpEvent, Path, Pixels,
-    PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow, Point,
-    PolychromeSprite, Priority, PromptButton, PromptLevel, Quad, Render, RenderGlyphParams,
+    MonochromeSprite, MouseButton, MouseEvent, MouseMoveEvent, MouseUpEvent, PaintMotion, Path,
+    Pixels, PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow,
+    Point, PolychromeSprite, Priority, PromptButton, PromptLevel, Quad, Render, RenderGlyphParams,
     RenderImage, RenderImageParams, RenderSvgParams, Replay, ResizeEdge, SMOOTH_SVG_SCALE_FACTOR,
-    SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y, ScaledPixels, Scene, Shadow, SharedString, Size,
-    StrikethroughStyle, Style, SubpixelSprite, SubscriberSet, Subscription, SystemWindowTab,
-    SystemWindowTabController, TabStopMap, TaffyLayoutEngine, Task, TextInputConfiguration,
-    TextInputStateChange, TextRenderingMode, TextStyle, TextStyleRefinement, ThermalState,
-    TransformationMatrix, Underline, UnderlineStyle, WindowAppearance, WindowBackgroundAppearance,
-    WindowBounds, WindowControls, WindowDecorations, WindowInsets, WindowOptions, WindowParams,
-    WindowTextSystem, WindowVisibility, point, prelude::*, px, rems, size, transparent_black,
+    SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y, ScaledPixels, Scene, SceneMotion, Shadow,
+    SharedString, Size, StrikethroughStyle, Style, SubpixelSprite, SubscriberSet, Subscription,
+    SystemWindowTab, SystemWindowTabController, TabStopMap, TaffyLayoutEngine, Task,
+    TextInputConfiguration, TextInputStateChange, TextRenderingMode, TextStyle,
+    TextStyleRefinement, ThermalState, TransformationMatrix, Underline, UnderlineStyle,
+    WindowAppearance, WindowBackgroundAppearance, WindowBounds, WindowControls, WindowDecorations,
+    WindowInsets, WindowOptions, WindowParams, WindowTextSystem, WindowVisibility, point,
+    prelude::*, px, rems, size, transparent_black,
 };
 
 use crate::gestures::{GestureTuning, RecognizedTouchGesture, TouchGestureRecognizer};
@@ -1282,6 +1283,7 @@ pub struct Window {
         SubscriberSet<(), Box<dyn FnMut(WindowVisibility, &mut Window, &mut App) -> bool>>,
     hovered: Rc<Cell<bool>>,
     pub(crate) needs_present: Rc<Cell<bool>>,
+    pub(crate) has_motion: Rc<Cell<bool>>,
     /// Tracks recent input event timestamps to determine if input is arriving at a high rate.
     /// Used to selectively enable VRR optimization only when input rate exceeds 60fps.
     pub(crate) input_rate_tracker: Rc<RefCell<InputRateTracker>>,
@@ -1663,6 +1665,7 @@ impl Window {
         profiler::journal::record_window_visibility(handle.window_id(), visibility);
         let hovered = Rc::new(Cell::new(platform_window.is_hovered()));
         let needs_present = Rc::new(Cell::new(false));
+        let has_motion = Rc::new(Cell::new(false));
         let next_frame_callbacks: Rc<RefCell<Vec<FrameCallback>>> = Default::default();
         let input_rate_tracker = Rc::new(RefCell::new(InputRateTracker::default()));
         let last_frame_time = Rc::new(Cell::new(None));
@@ -1776,6 +1779,7 @@ impl Window {
             let invalidator = invalidator.clone();
             let active = active.clone();
             let needs_present = needs_present.clone();
+            let has_motion = has_motion.clone();
             let next_frame_callbacks = next_frame_callbacks.clone();
             let input_rate_tracker = input_rate_tracker.clone();
             let mut deferred_force_render = false;
@@ -1829,7 +1833,8 @@ impl Window {
                 // - Inactive window (not focused): cap to ~30fps to save energy
                 let min_frame_interval = if request_frame_options.require_presentation
                     || (!request_frame_options.force_render
-                        && next_frame_callbacks.borrow().is_empty())
+                        && next_frame_callbacks.borrow().is_empty()
+                        && !has_motion.get())
                 {
                     None
                 } else if !active.get() && !input_rate_tracker.borrow_mut().is_high_rate() {
@@ -1915,9 +1920,14 @@ impl Window {
                             })
                             .log_err();
                     })
-                } else if needs_present {
+                } else if needs_present || has_motion.get() {
                     handle
-                        .update(&mut cx, |_, window, _| window.present())
+                        .update(&mut cx, |_, window, cx| {
+                            let moved = window.advance_motion(cx);
+                            if needs_present || moved {
+                                window.present();
+                            }
+                        })
                         .log_err();
                 }
 
@@ -1925,6 +1935,7 @@ impl Window {
                     .update(&mut cx, |_, window, _| {
                         if window.invalidator.is_dirty()
                             || !window.next_frame_callbacks.borrow().is_empty()
+                            || window.has_motion.get()
                         {
                             window.platform_window.schedule_frame();
                         }
@@ -1936,7 +1947,10 @@ impl Window {
                 // after this frame (the window was re-invalidated mid-draw, or
                 // animations scheduled next-frame callbacks), re-arm the frame
                 // source explicitly.
-                if invalidator.is_dirty() || !next_frame_callbacks.borrow().is_empty() {
+                if invalidator.is_dirty()
+                    || !next_frame_callbacks.borrow().is_empty()
+                    || has_motion.get()
+                {
                     invalidator.wake_platform();
                 }
                 #[cfg(feature = "profiler")]
@@ -2187,6 +2201,7 @@ impl Window {
             visibility_observers: SubscriberSet::new(),
             hovered,
             needs_present,
+            has_motion,
             input_rate_tracker,
             #[cfg(feature = "profiler")]
             window_profiler: profiler::WindowProfiler::new(handle.window_id())?,
@@ -3486,6 +3501,7 @@ impl Window {
             }
         }
         if !cx.mode.skip_drawing() {
+            self.next_frame.scene.set_clock(cx.motion_clock());
             self.draw_roots(cx);
             #[cfg(feature = "profiler")]
             {
@@ -3589,6 +3605,7 @@ impl Window {
             self.refresh();
         }
         self.needs_present.set(true);
+        self.has_motion.set(self.rendered_frame.scene.has_motion());
 
         #[cfg(feature = "profiler")]
         {
@@ -3625,6 +3642,17 @@ impl Window {
             self.mark_view_dirty(entity);
         }
         self.invalidator.replace_views(views);
+    }
+
+    /// Moves what [`Self::with_motion`] painted in the last frame to where it stands now, with
+    /// nothing rendered, laid out or painted again; false when nothing moved.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn simulate_motion(&mut self, cx: &App) -> bool {
+        self.advance_motion(cx)
+    }
+
+    fn advance_motion(&mut self, cx: &App) -> bool {
+        self.rendered_frame.scene.advance(cx.motion_clock())
     }
 
     #[profiling::function]
@@ -4262,6 +4290,43 @@ impl Window {
         let result = f(self);
         self.content_mask_stack.pop();
         self.element_transform_stack.pop();
+        result
+    }
+
+    /// Paints what `f` paints under `motion`, which the window plays from then on: at each of
+    /// the display's frames the primitives already in the scene are moved and presented, and no
+    /// view renders. Every motion shares one clock. Layout and hit testing stay where the
+    /// element rests, and Reduce Motion holds it at the start of its round. This method should
+    /// only be called during the paint phase of element drawing.
+    pub fn with_motion<R>(
+        &mut self,
+        motion: PaintMotion,
+        cx: &mut App,
+        f: impl FnOnce(&mut Self, &mut App) -> R,
+    ) -> R {
+        self.invalidator.debug_assert_paint();
+        if cx.reduce_motion() {
+            let rest = (motion.pose)(0.);
+            return self.with_element_opacity(Some(rest.opacity), |window| {
+                window.with_element_transform(rest.transformation, |window| f(window, cx))
+            });
+        }
+        let through = self.element_transformation();
+        let motion = SceneMotion {
+            motion: PaintMotion {
+                within: through.bounds_of(motion.within),
+                ..motion
+            },
+            through,
+            clip: self.snapped_content_mask(),
+        };
+        let unclipped = Bounds::centered_at(Point::default(), size(px(1e6), px(1e6)));
+        self.next_frame.scene.push_motion(motion);
+        self.content_mask_stack
+            .push(ContentMask { bounds: unclipped });
+        let result = f(self, cx);
+        self.content_mask_stack.pop();
+        self.next_frame.scene.pop_motion();
         result
     }
 

@@ -39,9 +39,15 @@
 //! ([`Tween::frame`]): a still window draws nothing (docs/perf/shell.md).
 //! [`follow`] runs what comes and goes over the screen (a sheet, an alert,
 //! a toast) from the state that says whether it is up.
+//!
+//! What moves for as long as something lasts plays in the scene and draws no
+//! view again: [`loading_circle`] is the shell's and the phone's one.
 
 #[cfg(feature = "ui")]
-use gpui_kit::{App, Window};
+use gpui_kit::{
+    App, Bounds, Hsla, IntoElement, PaintMotion, PaintPose, Pixels, PlayedExt as _, ScaledPixels,
+    Styled as _, Window, size, svg,
+};
 use rt::time::Instant;
 use std::time::Duration;
 
@@ -583,6 +589,33 @@ pub fn follow<T: Clone>(
         slides: shown.tween.motion.slides,
         leaving: shown.leaving,
     })
+}
+
+#[cfg(feature = "ui")]
+const LOADING_CIRCLE: &str = "icons/loader-circle.svg";
+#[cfg(feature = "ui")]
+const TURN: Duration = Duration::from_millis(800);
+
+#[cfg(feature = "ui")]
+pub fn loading_circle(side: Pixels, lit: Hsla) -> impl IntoElement {
+    svg()
+        .path(LOADING_CIRCLE)
+        .flex_none()
+        .size(side)
+        .text_color(lit)
+        .played(|bounds, window| turning(bounds.scale(window.scale_factor())))
+}
+
+#[cfg(feature = "ui")]
+fn turning(at: Bounds<ScaledPixels>) -> PaintMotion {
+    let centre = at.center();
+    let across = ScaledPixels(at.size.width.0.hypot(at.size.height.0));
+    PaintMotion {
+        period: TURN,
+        delay: Duration::ZERO,
+        within: Bounds::centered_at(centre, size(across, across)),
+        pose: std::rc::Rc::new(move |round| PaintPose::about(centre, [0.; 2], 1., round)),
+    }
 }
 
 #[cfg(test)]

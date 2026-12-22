@@ -6,8 +6,9 @@
 //! desk the console draws its launcher screen (`LauncherLayer`, uncached)
 //! and the footer.
 //! Every cached layer under it hits while nothing it observes moved (P6):
-//! a pulse of the dot draws the dot, this root and the uncached pane layer
-//! and pane views under it, and no cached layer redraws.
+//! a change of the dot draws the dot, this root and the uncached pane layer
+//! and pane views under it, and no cached layer redraws; its breath draws
+//! nothing.
 //!
 //! The root holds what is the window's own and not a layer's: its focus
 //! (the keys' fallback), the key context the keymap reads, the actions a

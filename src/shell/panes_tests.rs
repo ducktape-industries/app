@@ -1833,12 +1833,11 @@ fn an_empty_pane_stops_its_figure_when_motion_goes_off_without_a_frame_loop(
     );
 }
 
-/// The bar's breath and the bare desk's figure, both 30 frames a second
-/// and started apart (the figure 10 ms after the breath, between two of
-/// its frames), wake on one grid: over a second the window draws at 30
-/// instants, not at each one's own 30.
+/// The bar's breath plays in the scene and the bare desk's figure draws 30
+/// frames a second: over a second the window draws at the figure's 30
+/// instants and never for the breath.
 #[gpui_kit::test]
-fn the_breath_and_the_figure_share_frames(cx: &mut TestAppContext) {
+fn the_window_draws_for_the_figure_and_not_the_breath(cx: &mut TestAppContext) {
     let _on = crate::perf::on_for_test();
     let (app, key, view, mut native) = console(cx);
     native.update(|_, cx| cx.set_reduce_motion(false));
@@ -1849,15 +1848,9 @@ fn the_breath_and_the_figure_share_frames(cx: &mut TestAppContext) {
     for _ in 0..4 {
         frame(&mut native);
     }
-    native
-        .executor()
-        .advance_clock(std::time::Duration::from_millis(10));
     pane(&view, PaneMessage::Close(0), &mut native);
     assert_eq!(panes(&mut native, &view).0, 0, "the desk is bare");
-    let (dot, empty) = (
-        window_count(key, "renders.dot"),
-        window_count(key, "renders.empty"),
-    );
+    let empty = window_count(key, "renders.empty");
     let interval = native
         .update(|window, cx| window.refresh_interval(cx))
         .unwrap();
@@ -1869,13 +1862,12 @@ fn the_breath_and_the_figure_share_frames(cx: &mut TestAppContext) {
         drawn = now;
     }
     assert!(
-        window_count(key, "renders.dot") >= dot + 29
-            && window_count(key, "renders.empty") >= empty + 29,
-        "the breath and the figure both moved"
+        window_count(key, "renders.empty") >= empty + 29,
+        "the figure moved"
     );
     assert!(
         (29..=31).contains(&instants),
-        "the window drew at {instants} instants in a second"
+        "the figure draws at 30 instants a second and the breath at none: {instants}"
     );
 }
 
@@ -1939,15 +1931,18 @@ fn a_desk_behind_another_window_draws_no_frame(cx: &mut TestAppContext) {
     );
     native.update(|window, _| window.activate_window());
     run(&mut native, 200);
-    let (dot, empty) = (
-        window_count(key, "renders.dot"),
-        window_count(key, "renders.empty"),
-    );
+    let empty = window_count(key, "renders.empty");
     run(&mut native, 1000);
     assert!(
-        window_count(key, "renders.dot") >= dot + 29
-            && window_count(key, "renders.empty") >= empty + 29,
-        "in front again, the breath and the figure held still"
+        window_count(key, "renders.empty") >= empty + 29,
+        "in front again, the figure held still"
+    );
+    native
+        .executor()
+        .advance_clock(std::time::Duration::from_millis(500));
+    assert!(
+        native.update(|window, cx| window.simulate_motion(cx)),
+        "in front again, the breath held still"
     );
 }
 

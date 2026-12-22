@@ -67,7 +67,6 @@ pub fn page(
     members: &[RailRow],
     badges: &BTreeMap<&'static str, i64>,
     palette: Palette,
-    window: &gpui_kit::Window,
     cx: &mut Context<Root>,
 ) -> Div {
     let back = cx.listener(|root, _, _, cx| root.pop_page(cx));
@@ -82,7 +81,7 @@ pub fn page(
         .iter()
         .map(|row| {
             let news = badges.get(row.program).is_some_and(|count| *count > 0);
-            home::tile(row, "group", news, palette, window, cx)
+            home::tile(row, "group", news, palette, cx)
         })
         .collect();
     div().flex().flex_col().child(header).child(

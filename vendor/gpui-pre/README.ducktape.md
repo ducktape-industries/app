@@ -78,3 +78,17 @@ Published sources and the Apache-2.0 license retained.
   unchanged. The position into a leg is kept in whole nanoseconds and the crossing is booked in
   integers, so the wake lands on the step itself rather than where f32 rounding puts it; the delta
   the easing reads is taken from that position in f64.
+- **A repeating motion plays in the scene.** The published crate has one way to move an element
+  for as long as it stands: `AnimationElement`, which notifies its view on every frame, so a
+  loading circle re-rendered and laid out the whole pane it stood in at the display's refresh
+  rate. `Window::with_motion` (paint phase; `PlayedExt::played` for an element) records what its
+  closure paints as a `PaintMotion` of the frame's `Scene`: a period, a delay, a pose at each
+  point of the round (`PaintPose`: a transformation, an opacity, one solid colour shown for
+  another wherever it is painted inside) and the box it stays within. At each display frame with nothing else to draw,
+  `Scene::advance` moves those primitives where they lie and the window presents: no render, no
+  layout, no paint, and no present when nothing moved (a stepped pose between two steps). A
+  cached view's replayed paint keeps its motions, every motion shares the app's animation clock
+  (so one that appears joins the round under way, and its delay is where in the round it stands),
+  what lies outside its clip plays nothing, the frame limits of an inactive or hot machine hold,
+  and Reduce Motion draws the start of the round. Layout and hit testing stay at rest, and a
+  surface does not move. `Window::simulate_motion` is a display frame in a test.

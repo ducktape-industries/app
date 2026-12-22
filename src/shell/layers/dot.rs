@@ -1,6 +1,6 @@
-//! The node's status dot over the bar: an uncached view of its own, 12×12 absolute at `DotSlot`
-//! where the bar's node button laid its empty well out, so a breath draws itself and the
-//! window's root, never the bar. `status_bar::pulse` says when it breathes.
+//! The node's status dot over the bar: a view of its own, 12×12 absolute at `DotSlot` where the
+//! bar's node button laid its empty well out, so a change of link never draws the bar. Its breath
+//! plays in the scene and draws nothing. `status_bar::pulse` says when it breathes.
 
 use super::super::WindowKey;
 use super::super::entities::{Derived, DotDrawn, Observed, WindowEntities};

@@ -544,10 +544,7 @@ pub(super) fn link_pressed(
     .into_any_element()
 }
 
-const LOADING_CIRCLE: &str = "icons/loader-circle.svg";
 const SPINNER: f32 = 16.;
-const TURN_MS: u64 = 800;
-const TURN_STEPS: u32 = (TURN_MS * super::figure::FPS / 1000) as u32;
 const ONE_LINE_OF_THE_TYPE_AROUND: &str = "\u{200B}";
 
 pub(super) fn spinner(id: impl Into<ElementId>, lit: Hsla) -> AnyElement {
@@ -555,21 +552,7 @@ pub(super) fn spinner(id: impl Into<ElementId>, lit: Hsla) -> AnyElement {
         .id(id)
         .flex_none()
         .size(px(SPINNER))
-        .child(
-            svg()
-                .path(LOADING_CIRCLE)
-                .size(px(SPINNER))
-                .text_color(lit)
-                .with_animation(
-                    "turn",
-                    Animation::new(std::time::Duration::from_millis(TURN_MS))
-                        .repeat_synced()
-                        .with_steps(TURN_STEPS),
-                    |circle, delta| {
-                        circle.with_transformation(Transformation::rotate(percentage(delta)))
-                    },
-                ),
-        )
+        .child(ducktape_host::motion::loading_circle(px(SPINNER), lit))
         .into_any_element()
 }
 

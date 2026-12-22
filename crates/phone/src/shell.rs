@@ -2384,7 +2384,7 @@ impl Root {
                     .filter(|row| row.group.as_deref() == Some(group))
                     .collect();
                 let badges = self.drawn.badges(cx).clone();
-                let page = group::page(group, &members, &badges, palette, window, cx);
+                let page = group::page(group, &members, &badges, palette, cx);
                 let body = safe().flex().flex_col().pb(edges.bottom).child(page);
                 (layer.child(body), edges.bottom + px(look::gap::LG))
             }
@@ -4046,7 +4046,6 @@ mod tests {
             "not the one compiling ringed"
         );
         const RING: &str = "home/phone-prep-alpha/ring";
-        const RUN: &str = "home/phone-prep-alpha/ring/run";
         let tile = cx.debug_bounds("home/phone-prep-alpha").expect("the tile");
         let ring = cx.debug_bounds(RING).expect("the ring");
         assert_eq!(
@@ -4057,11 +4056,15 @@ mod tests {
         assert!(tile.contains(&ring.center()));
         // the clock on: the ring's part has moved round, and moves again
         let step = |cx: &mut VisualTestContext| {
-            let before = cx.debug_bounds(RUN).expect("the ring's running part");
-            ducktape_host::frames::deliver(cx, std::time::Duration::from_millis(200));
-            before != cx.debug_bounds(RUN).expect("the ring's running part")
+            cx.executor()
+                .advance_clock(std::time::Duration::from_millis(200));
+            cx.update(|window, cx| window.simulate_motion(cx))
         };
+        let renders = root.read_with(cx, |root, _| root.renders);
         assert!(step(cx) && step(cx), "the ring stood still");
+        assert_eq!(frames(cx), 0, "the ring asked for a frame");
+        let redrawn = root.read_with(cx, |root, _| root.renders) - renders;
+        assert_eq!(redrawn, 0, "Home redrew for the ring");
         cx.update(|_, cx| cx.set_reduce_motion(true));
         cx.update(|window, _| window.refresh());
         run_out(cx);
