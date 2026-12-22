@@ -3340,8 +3340,9 @@ impl Windows {
     }
 
     pub(crate) fn connect_typed(&mut self, typed: &Entity<Session>, cx: &mut Context<Self>) {
-        if let Some(node) = typed.update(cx, |session, cx| session.typed_origin(cx)) {
-            self.switch(node, cx);
+        if let Some(typed) = typed.update(cx, |session, cx| session.typed(cx)) {
+            let (node, source) = typed.asked(&self.common.reach);
+            self.switch_by(node, source, cx);
         }
     }
 
@@ -3352,7 +3353,8 @@ impl Windows {
         source: StatusSource,
         cx: &mut Context<Self>,
     ) {
-        if let Some(node) = typed.update(cx, |session, cx| session.typed_origin(cx)) {
+        if let Some(typed) = typed.update(cx, |session, cx| session.typed(cx)) {
+            let (node, _) = typed.asked(&self.common.reach);
             self.switch_by(node, source, cx);
         }
     }
@@ -3408,11 +3410,7 @@ impl Windows {
             return self.reach_new(chain, node, source, answered, cx);
         };
         self.switch_console_to(&net, cx);
-        let here = {
-            let state = net.session.read(cx).get();
-            let answering = matches!(state.link, ducktape_host::session::Link::Connected);
-            node == state.connected_rpc && !state.connecting && answering
-        };
+        let here = net.session.read(cx).get().answers_at(&node);
         if !here {
             Nets::connect_at(&net, node, source, answered, cx);
         }

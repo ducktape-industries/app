@@ -497,6 +497,12 @@ impl BorshDeserialize for Status {
     }
 }
 
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn node_answering(mut status: &[u8]) -> Option<Vec<u8>> {
+    let head = StatusHead::deserialize(&mut status).ok()?;
+    Some(head.identity)
+}
+
 /// The artifact origin a node's settings name and the page origins its loader takes messages from.
 #[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
 pub struct Artifact {

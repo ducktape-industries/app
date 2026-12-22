@@ -2,9 +2,8 @@
 //! the node's chain, asking the node's coordinators to introduce it until the link holds, and a way the
 //! client opens in this process, each stream of which crosses to the node on the `ducktape/halo` lane.
 use std::collections::HashMap;
-use std::io::{self, Write as _};
+use std::io;
 use std::net::Ipv4Addr;
-use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -21,6 +20,7 @@ use tokio::io::{AsyncRead, AsyncWrite, DuplexStream};
 use tokio::sync::{mpsc, oneshot, watch};
 
 const KEY: &str = "halo.key";
+const KEY_BYTES: usize = 32;
 
 const PIPED_BYTES: usize = 8 * 1024;
 
@@ -99,7 +99,7 @@ impl Reach {
         let named = self.named.fetch_add(1, Ordering::Relaxed) + 1;
         let (opens, opened) = mpsc::unbounded_channel();
         let opener: Arc<dyn ways::Opener> = Arc::new(Ways(opens));
-        ways::hold(&node.base, opener.clone());
+        ways::hold(&node.base, opener.clone(), node.access.node);
         let held = Held {
             base: node.base.clone(),
             opener,
@@ -121,31 +121,34 @@ impl Reach {
     }
 
     pub fn release(&self, base: &str) {
+        ways::let_go(base);
         let _ = self.asked.send(Asked::Release(base.to_owned()));
     }
 }
 
 fn identity(path: &Path) -> io::Result<PrivateKey> {
     match std::fs::read(path) {
-        Ok(seed) => PrivateKey::decode(seed.as_slice()).map_err(|_| {
-            let said = format!("{} holds no halo key", path.display());
-            io::Error::new(io::ErrorKind::InvalidData, said)
-        }),
-        Err(error) if error.kind() == io::ErrorKind::NotFound => {
-            if let Some(folder) = path.parent() {
-                std::fs::create_dir_all(folder)?;
-            }
-            let seed: [u8; 32] = rand::random();
-            let mut file = std::fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .mode(0o600)
-                .open(path)?;
-            file.write_all(&seed)?;
-            identity(path)
-        }
+        Ok(seed) if seed.len() < KEY_BYTES => made(path),
+        Ok(seed) => read(path, &seed),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => made(path),
         Err(error) => Err(error),
     }
+}
+
+fn made(path: &Path) -> io::Result<PrivateKey> {
+    if let Some(folder) = path.parent() {
+        std::fs::create_dir_all(folder)?;
+    }
+    let seed: [u8; KEY_BYTES] = rand::random();
+    noded_client::fs::atomic_write(path, &seed, true)?;
+    read(path, &seed)
+}
+
+fn read(path: &Path, seed: &[u8]) -> io::Result<PrivateKey> {
+    PrivateKey::decode(seed).map_err(|_| {
+        let said = format!("{} holds no halo key", path.display());
+        io::Error::new(io::ErrorKind::InvalidData, said)
+    })
 }
 
 struct Held {

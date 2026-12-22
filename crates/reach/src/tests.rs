@@ -16,6 +16,18 @@ fn the_halo_key_is_made_once_and_read_back_after() {
     assert_eq!(mode & 0o777, 0o600);
 }
 
+#[test]
+fn a_halo_key_cut_off_as_it_was_written_is_made_again() {
+    let folder = tempfile::tempdir().unwrap();
+    let path = folder.path().join(KEY);
+    for cut_off in [&[][..], &[7; KEY_BYTES - 1]] {
+        std::fs::write(&path, cut_off).unwrap();
+        let made = identity(&path).unwrap();
+        assert_eq!(std::fs::read(&path).unwrap().len(), KEY_BYTES);
+        assert_eq!(identity(&path).unwrap().public_key(), made.public_key());
+    }
+}
+
 #[tokio::test]
 async fn a_connection_crosses_to_the_opened_stream_both_ways() {
     let (local, mut asker) = tokio::io::duplex(64);

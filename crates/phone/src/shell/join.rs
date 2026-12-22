@@ -7,7 +7,7 @@ use super::{about, account};
 use ducktape_host::a11y::Control as _;
 use ducktape_host::backend::join::JOIN_WAIT;
 use ducktape_host::contract::{Keyboard, SoftKeyboard};
-use ducktape_host::session::{AccountStep, Screen, SessionState, Shared};
+use ducktape_host::session::{AccountStep, Screen, Session, SessionState, Shared};
 use ducktape_host::text_input::TextInput;
 use gpui_kit::base::input::InputMode;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -175,7 +175,7 @@ impl Join {
     fn go(&mut self, cx: &mut Context<Self>) {
         let typed = self.node.read(cx).value().trim().to_owned();
         if self.switching(cx) {
-            return self.switch_to(&typed, cx);
+            return self.switch_to(&typed, Session::switch_named, cx);
         }
         self.shared.session.update(cx, |session, cx| {
             session.set_endpoint(typed, cx);
@@ -209,19 +209,21 @@ impl Join {
         cx.notify();
     }
 
-    fn switch_to(&mut self, text: &str, cx: &mut Context<Self>) {
+    fn switch_to(
+        &mut self,
+        text: &str,
+        switch: fn(&mut Session, String, &mut Context<Session>) -> bool,
+        cx: &mut Context<Self>,
+    ) {
         let Some(origin) = noded_client::endpoint::endpoint_origin(text.trim()) else {
             self.refused = Some(noded_client::endpoint::ENDPOINT_REFUSAL.to_owned());
             return cx.notify();
         };
         self.refused = None;
-        let session = self.shared.session.read(cx).get();
-        if origin == session.connected_rpc && !session.connecting {
+        let session = self.shared.session.clone();
+        let moves = session.update(cx, |session, cx| switch(session, origin, cx));
+        if !moves {
             cx.emit(Stayed);
-        } else {
-            self.shared
-                .session
-                .update(cx, |session, cx| session.switch(origin, cx));
         }
         cx.notify();
     }
@@ -603,7 +605,7 @@ impl Join {
             )
             .on_click(cx.listener(move |this, _, _, cx| {
                 if this.switching(cx) {
-                    return this.switch_to(&url, cx);
+                    return this.switch_to(&url, Session::switch, cx);
                 }
                 let url = url.clone();
                 this.shared

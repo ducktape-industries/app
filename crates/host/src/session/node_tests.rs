@@ -7,8 +7,10 @@
 //! machine's, not a unit test's. The sessions here are seeded on a node
 //! already reached (`Session::seed_connected`); the take-up itself is
 //! `Account::take_up`'s row in account_tests.rs and the kit's.
-use super::tests::{Heads, heads, notifies, session, session_of, source, status};
-use super::{AccountStep, KnownState, Link, Screen, Session, SessionEvent, SessionState};
+use super::tests::{Heads, heads, notifies, session, session_of, source, status, still};
+use super::{
+    AccountStep, KnownState, Link, Reach, Screen, Session, SessionEvent, SessionState, Typed,
+};
 use crate::backend::NodeStatus;
 use gpui_kit::{Entity, Subscription, TestAppContext};
 use std::cell::{Cell, RefCell};
@@ -17,6 +19,58 @@ use std::rc::Rc;
 const ORIGIN: &str = "http://127.0.0.1:1";
 
 const OTHER: &str = "http://127.0.0.1:2";
+
+fn away_with_another_node_at_the_address() -> (Reach, Rc<Cell<usize>>, Rc<Cell<usize>>) {
+    let away = |_| Err(noded_client::Error::Unreachable("the node is away".into()));
+    let (followed, asked) = source(away);
+    let (at_the_address, answered) = source(|_| Ok(testnet(7)));
+    let reach = Reach {
+        status: Rc::new(move |_| followed.clone()),
+        address: Rc::new(move |_| at_the_address.clone()),
+        ..still()
+    };
+    (reach, asked, answered)
+}
+
+#[tokio::test]
+async fn a_typed_address_takes_whoever_answers_there_only_as_it_is_first_asked() {
+    let (reach, asked, answered) = away_with_another_node_at_the_address();
+    let (_, typed) = Typed::Address(ORIGIN.into()).asked(&reach);
+    assert_eq!(typed().await.unwrap().height, 7);
+    let later = typed().await;
+    assert!(matches!(later, Err(noded_client::Error::Unreachable(_))));
+    assert_eq!((asked.get(), answered.get()), (2, 1));
+}
+
+#[tokio::test]
+async fn access_info_never_takes_another_node_at_its_address() {
+    let (reach, asked, answered) = away_with_another_node_at_the_address();
+    let (origin, typed) = Typed::Node(ORIGIN.into()).asked(&reach);
+    assert_eq!(origin, ORIGIN);
+    let missed = typed().await;
+    assert!(matches!(missed, Err(noded_client::Error::Unreachable(_))));
+    assert_eq!((asked.get(), answered.get()), (1, 0));
+}
+
+#[gpui_kit::test]
+fn the_address_in_hand_is_asked_again_only_while_its_node_does_not_answer(cx: &mut TestAppContext) {
+    let shared =
+        cx.update(|cx| super::Shared::for_test(Default::default(), Default::default(), cx));
+    let session = &shared.session;
+    session.update(cx, |session, cx| {
+        session.seed(on_node(), cx);
+        assert!(!session.switch_named(ORIGIN.into(), cx));
+        assert!(!session.get().connecting);
+        let away = SessionState {
+            link: Link::Reconnecting,
+            ..on_node()
+        };
+        session.seed(away, cx);
+        assert!(!session.switch(ORIGIN.into(), cx));
+        assert!(session.switch_named(ORIGIN.into(), cx));
+        assert!(session.get().connecting);
+    });
+}
 
 fn testnet(height: u64) -> NodeStatus {
     NodeStatus {

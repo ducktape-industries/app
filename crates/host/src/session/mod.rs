@@ -45,7 +45,7 @@ pub use networks::{
 };
 pub use node::{
     AccessSource, HeadsSource, Identified, Link, Nodes, Reach, Session, SessionEvent, SessionState,
-    StatusSource,
+    StatusSource, Typed,
 };
 pub use notifications::{Notifications, permission};
 pub use prefs::{
@@ -350,6 +350,7 @@ pub mod tests {
         };
         Reach {
             status: std::rc::Rc::new(status),
+            address: std::rc::Rc::new(status),
             heads: std::rc::Rc::new(|_: &str| quiet()),
             access: std::rc::Rc::new(access),
         }

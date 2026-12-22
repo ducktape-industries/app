@@ -146,6 +146,26 @@ pub fn spend_invite(url: &str) {
     });
 }
 
+/// Drops the access info held for the node at `url` where it is not `node`'s. True when it did.
+pub fn drop_another(url: &str, node: &[u8]) -> bool {
+    let mut dropped = false;
+    edit_prefs(|prefs| dropped = another_dropped(prefs, url, node));
+    dropped
+}
+
+fn another_dropped(prefs: &mut serde_json::Value, url: &str, node: &[u8]) -> bool {
+    let another = held_in(prefs)
+        .iter()
+        .any(|held| held.url == url && held.pass.signed.access.node != node);
+    if !another {
+        return false;
+    }
+    if let Some(held) = prefs[KEPT].as_object_mut() {
+        held.remove(url);
+    }
+    true
+}
+
 /// Drops the access info of every URL `known` does not name.
 pub(super) fn keep_only(prefs: &mut serde_json::Value, known: &[String]) {
     if let Some(held) = prefs[KEPT].as_object_mut() {

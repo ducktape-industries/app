@@ -210,9 +210,22 @@ pub struct Client {
 impl Client {
     pub fn new(base: impl Into<String>) -> Client {
         let base = base.into().trim_end_matches('/').to_owned();
+        let http = net::of(None, &base);
+        let reads = net::of(Some((READ_CONNECT, READ_IDLE)), &base);
+        Client::over(base, http, reads)
+    }
+
+    pub fn at(address: impl Into<String>) -> Client {
+        let base = address.into().trim_end_matches('/').to_owned();
+        let http = net::Net::new(None);
+        let reads = net::Net::new(Some((READ_CONNECT, READ_IDLE)));
+        Client::over(base, http, reads)
+    }
+
+    fn over(base: String, http: net::Net, reads: net::Net) -> Client {
         Client {
-            http: net::of(None, &base),
-            reads: net::of(Some((READ_CONNECT, READ_IDLE)), &base),
+            http,
+            reads,
             base,
             newest: Default::default(),
             block_time: Default::default(),

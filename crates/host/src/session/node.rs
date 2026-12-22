@@ -11,6 +11,7 @@ use futures::{FutureExt as _, StreamExt as _};
 use gpui_kit::{Context, Entity, EventEmitter, Task};
 #[cfg(feature = "reach")]
 use node_seal::reach::Pass;
+use std::cell::Cell;
 use std::rc::Rc;
 
 /// The session's compared value.
@@ -104,6 +105,35 @@ impl SessionState {
             ..Self::default()
         }
     }
+
+    /// The node in hand is the one at `origin`, and it answers.
+    pub fn answers_at(&self, origin: &str) -> bool {
+        let answering = matches!(self.link, Link::Connected);
+        origin == self.connected_rpc && !self.connecting && answering
+    }
+}
+
+/// What a person typed to reach a node by: its address, or access info, which names the node itself
+/// and is held at this origin.
+pub enum Typed {
+    Address(String),
+    Node(String),
+}
+
+impl Typed {
+    /// The origin typed, and how its first status is asked.
+    pub fn asked(self, reach: &Reach) -> (String, StatusSource) {
+        match self {
+            Self::Address(origin) => {
+                let source = reach.named(&origin);
+                (origin, source)
+            }
+            Self::Node(origin) => {
+                let source = (reach.status)(&origin);
+                (origin, source)
+            }
+        }
+    }
 }
 
 /// What other entities do for the session (`Windows`, `Rail`, `Toast`).
@@ -144,10 +174,12 @@ pub type HeadsSource =
 pub type AccessSource =
     Rc<dyn Fn(Option<u64>) -> LocalBoxFuture<'static, Result<String, noded_client::Error>>>;
 
-/// How a session reaches a node: the status asks, the heads and the access info of each origin.
+/// How a session reaches a node: the status asks, the heads and the access info of the node this
+/// device follows at each origin, and the status of whatever node answers at an address itself.
 #[derive(Clone)]
 pub struct Reach {
     pub status: Rc<dyn Fn(&str) -> StatusSource>,
+    pub address: Rc<dyn Fn(&str) -> StatusSource>,
     pub heads: Rc<dyn Fn(&str) -> HeadsSource>,
     pub access: Rc<dyn Fn(&str) -> AccessSource>,
 }
@@ -166,9 +198,28 @@ impl Reach {
     pub fn nodes() -> Self {
         Self {
             status: Rc::new(Session::status_source),
+            address: Rc::new(Session::address_source),
             heads: Rc::new(Session::heads_source),
             access: Rc::new(Session::access_source),
         }
+    }
+
+    /// The status of the node a person named by its address: the one this device follows there, or,
+    /// where that one is away as it is first asked, whatever node answers at the address.
+    pub fn named(&self, origin: &str) -> StatusSource {
+        let followed = (self.status)(origin);
+        let address = Cell::new(Some((self.address)(origin)));
+        Rc::new(move || {
+            let followed = followed();
+            let address = address.take();
+            async move {
+                match (followed.await, address) {
+                    (Err(noded_client::Error::Unreachable(_)), Some(address)) => address().await,
+                    (answer, _) => answer,
+                }
+            }
+            .boxed_local()
+        })
     }
 }
 
@@ -389,6 +440,14 @@ impl Session {
         })
     }
 
+    fn address_source(origin: &str) -> StatusSource {
+        let origin = origin.to_owned();
+        Rc::new(move || {
+            let origin = origin.clone();
+            async move { backend::address_client(&origin).status().await }.boxed_local()
+        })
+    }
+
     fn access_source(origin: &str) -> AccessSource {
         let client = backend::rpc_client(origin);
         Rc::new(move |after| {
@@ -570,19 +629,21 @@ impl Session {
     /// Connect, with the address typed: reached when it is an address.
     pub fn submit(&mut self, cx: &mut Context<Self>) {
         let _timed = timed();
-        if let Some(origin) = self.typed_origin(cx) {
-            self.connect(origin, cx);
+        if let Some(typed) = self.typed(cx) {
+            let (origin, source) = typed.asked(&self.reach);
+            self.connect_through(origin, source, cx);
         }
     }
 
     /// The node the typed text names: an address, or access info a person brought, which this
     /// device keeps and reaches the node by from anywhere.
-    pub fn typed_origin(&mut self, cx: &mut Context<Self>) -> Option<String> {
+    pub fn typed(&mut self, cx: &mut Context<Self>) -> Option<Typed> {
         let typed = noded_client::endpoint::endpoint_origin(&self.state.endpoint)
+            .map(Typed::Address)
             .ok_or_else(|| noded_client::endpoint::ENDPOINT_REFUSAL.to_owned())
-            .or_else(|refusal| self.opened_access(refusal, cx));
+            .or_else(|refusal| self.opened_access(refusal, cx).map(Typed::Node));
         match typed {
-            Ok(origin) => Some(origin),
+            Ok(typed) => Some(typed),
             Err(refusal) => {
                 self.edit(
                     |state| {
@@ -856,6 +917,10 @@ impl Session {
             }
             Err(error) => return self.connect_failed(origin, error.to_string(), cx),
         };
+        #[cfg(feature = "reach")]
+        self.known.update(cx, |known, cx| {
+            known.answered(&origin, &status.identity, cx)
+        });
         crate::perf::mark("connected");
         let presumed = std::mem::take(&mut self.confirming);
         if presumed
@@ -1342,12 +1407,24 @@ impl Session {
 
     /// Another node from the switcher: reached first, and only once it
     /// answers does the console leave the network in hand (`connect_failed`
-    /// leaves everything as it was).
-    pub fn switch(&mut self, origin: String, cx: &mut Context<Self>) {
+    /// leaves everything as it was). False when it is the node in hand already.
+    pub fn switch(&mut self, origin: String, cx: &mut Context<Self>) -> bool {
         if origin == self.state.connected_rpc && !self.state.connecting {
-            return;
+            return false;
         }
         self.connect(origin, cx);
+        true
+    }
+
+    /// As `switch`, to the address a person named (`Reach::named`): while the node in hand does not
+    /// answer there, another one may.
+    pub fn switch_named(&mut self, origin: String, cx: &mut Context<Self>) -> bool {
+        if self.state.answers_at(&origin) {
+            return false;
+        }
+        let source = self.reach.named(&origin);
+        self.connect_through(origin, source, cx);
+        true
     }
 
     /// A node taken off the Recent list.

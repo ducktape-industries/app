@@ -1,6 +1,6 @@
 //! The way to a node other than its address: a stream the shell opens to the node for its base in this
-//! process, and which of the two the base takes now, settled by racing one status read. A way is let go
-//! only by the opener that holds it, and takes effect on the base's next request.
+//! process, and which of the two the base takes now, settled by racing one status read, which the address
+//! wins only as the node the way leads to. Each socket races anew as it opens and as it ends.
 use std::collections::HashMap;
 use std::io;
 use std::pin::Pin;
@@ -28,6 +28,7 @@ pub(crate) enum Route {
 #[derive(Clone)]
 pub(crate) struct Held {
     pub(crate) opener: Arc<dyn Opener>,
+    pub(crate) node: [u8; 32],
     route: Arc<Mutex<Route>>,
 }
 
@@ -40,6 +41,10 @@ impl Held {
         *self.route.lock().expect("a route lock is never poisoned") = route;
     }
 
+    pub(crate) fn unsettle(&self) {
+        self.took(Route::Undecided);
+    }
+
     pub(crate) fn same(&self, other: &Held) -> bool {
         Arc::ptr_eq(&self.route, &other.route)
     }
@@ -50,9 +55,10 @@ fn held() -> &'static Mutex<HashMap<String, Held>> {
     HELD.get_or_init(Mutex::default)
 }
 
-pub fn hold(base: &str, opener: Arc<dyn Opener>) {
+pub fn hold(base: &str, opener: Arc<dyn Opener>, node: [u8; 32]) {
     let way = Held {
         opener,
+        node,
         route: Arc::new(Mutex::new(Route::Undecided)),
     };
     held()
@@ -70,6 +76,13 @@ pub fn release(base: &str, opener: &Arc<dyn Opener>) {
     if held_by_this_opener {
         held.remove(base);
     }
+}
+
+pub fn let_go(base: &str) {
+    held()
+        .lock()
+        .expect("the ways lock is never poisoned")
+        .remove(base.trim_end_matches('/'));
 }
 
 pub(crate) fn of(base: &str) -> Option<Held> {

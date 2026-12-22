@@ -6,8 +6,8 @@ use std::sync::Arc;
 use super::{
     Account, Identified, Link, Screen, Session, SessionState, Slice, on_runtime, spawn_on_runtime,
 };
+use crate::backend::address_client;
 use crate::backend::founding::{founder_key, held_founder_key};
-use crate::backend::rpc_client;
 use crate::contract::{Fetched, Started};
 pub use abi::founding::{Choice, Input, InputKind};
 use abi::founding::{Named, Reply};
@@ -628,7 +628,7 @@ impl Founding {
         let (Some(code), Stage::Attached(attached)) = (self.code.clone(), &self.state.stage) else {
             return;
         };
-        let client = rpc_client(&attached.endpoint);
+        let client = address_client(&attached.endpoint);
         let asked = async move { founding::watch(&client, &code, watching).await };
         self.watching = Some(spawn_on_runtime(cx, asked, |this, heard, cx| {
             this.watching = None;
@@ -816,7 +816,7 @@ impl Founding {
         let (Some(code), Stage::Attached(attached)) = (self.code.clone(), &self.state.stage) else {
             return;
         };
-        let client = rpc_client(&attached.endpoint);
+        let client = address_client(&attached.endpoint);
         self.begin(cx);
         self.watching = None;
         let telling = async move { founding::tell(&client, &code, said).await };
@@ -1056,9 +1056,10 @@ impl Founding {
         };
         let origin = opening.endpoint.clone();
         let source = (self.reach.status)(&origin);
+        let founded = (self.reach.address)(&origin);
         self.opening_reason(None, cx);
         self.begin(cx);
-        self.call = Some(spawn_on_runtime(cx, source(), move |this, result, cx| {
+        self.call = Some(spawn_on_runtime(cx, founded(), move |this, result, cx| {
             this.call = None;
             match result {
                 Ok(status) => this.identified(

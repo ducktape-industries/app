@@ -51,3 +51,28 @@ fn an_invite_joins_what_is_held_and_a_forgotten_node_takes_its_access_along() {
     keep_only(&mut prefs, &["https://elsewhere.example".to_owned()]);
     assert!(held_in(&prefs).is_empty());
 }
+
+#[test]
+fn another_node_at_a_url_drops_the_access_held_there_and_its_own_node_keeps_it() {
+    let node = PrivateKey::decode([1; 32].as_slice()).unwrap();
+    let other = PrivateKey::decode([2; 32].as_slice()).unwrap();
+    let mut prefs = serde_json::json!({});
+    assert!(!another_dropped(
+        &mut prefs,
+        URL,
+        node.public_key().as_ref()
+    ));
+    assert!(noted(&mut prefs, URL, pass(&node, 2, None)));
+    assert!(!another_dropped(
+        &mut prefs,
+        URL,
+        node.public_key().as_ref()
+    ));
+    assert_eq!(held(&prefs), pass(&node, 2, None));
+    assert!(another_dropped(
+        &mut prefs,
+        URL,
+        other.public_key().as_ref()
+    ));
+    assert!(held_in(&prefs).is_empty());
+}

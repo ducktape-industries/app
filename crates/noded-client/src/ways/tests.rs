@@ -1,11 +1,14 @@
 use std::io;
 use std::sync::Arc;
 
+use futures::StreamExt as _;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
-use super::{Carried, Opened, Opener, Route, hold, of, release};
-use crate::Client;
+use super::{Carried, Opened, Opener, Route, hold, let_go, of, release};
+use crate::wire::Status;
+use crate::{Client, Error};
 
+const NODE: [u8; 32] = [7; 32];
 const ANSWER: &[u8] = b"HTTP/1.1 200 OK\r\ncontent-length: 3\r\nconnection: close\r\n\r\nway";
 
 struct Answering;
@@ -37,7 +40,7 @@ async fn a_base_the_shell_holds_a_way_for_is_read_over_it_when_its_address_takes
     drop(refused);
     let client = Client::new(base.clone());
     let opener: Arc<dyn Opener> = Arc::new(Answering);
-    hold(&base, opener.clone());
+    hold(&base, opener.clone(), NODE);
     let answer = client
         .http()
         .get(&format!("{base}/v1/status"))
@@ -58,10 +61,153 @@ fn an_older_way_let_go_leaves_the_newer_way_of_its_base() {
     let base = "http://older-way.invalid";
     let older: Arc<dyn Opener> = Arc::new(Unopened);
     let newer: Arc<dyn Opener> = Arc::new(Unopened);
-    hold(base, older.clone());
-    hold(base, newer.clone());
+    hold(base, older.clone(), NODE);
+    hold(base, newer.clone(), NODE);
     release(base, &older);
     assert!(Arc::ptr_eq(&of(base).unwrap().opener, &newer));
     release(base, &newer);
     assert!(of(base).is_none());
+}
+
+fn status_of(node: [u8; 32]) -> Vec<u8> {
+    abi::encode(&Status {
+        network: "n".into(),
+        time: 1,
+        block_time_ms: 2,
+        epoch_length: 3,
+        height: 4,
+        tip: [5; 32],
+        root: abi::Root([6; 32]),
+        epoch: 7,
+        identity: node.to_vec(),
+        contract: crate::wire::NODE_CONTRACT,
+        genesis: [9; 32],
+        roles: abi::Roles::from_iter([(abi::role::IDENTITY, "i")]),
+    })
+}
+
+async fn answered(mut stream: tokio::net::TcpStream, status: &str, body: &[u8]) {
+    let head = format!(
+        "HTTP/1.1 {status}\r\ncontent-length: {}\r\nconnection: close\r\n\r\n",
+        body.len()
+    );
+    let mut asked = [0; 1024];
+    let _ = stream.read(&mut asked).await;
+    let _ = stream.write_all(&[head.as_bytes(), body].concat()).await;
+}
+
+async fn address_answering(status: &'static str, body: Vec<u8>) -> String {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move {
+        loop {
+            let (stream, _) = listener.accept().await.unwrap();
+            answered(stream, status, &body).await;
+        }
+    });
+    base
+}
+
+#[tokio::test]
+async fn an_address_something_else_answers_at_leaves_the_base_to_its_way() {
+    let page = address_answering("404 Not Found", b"<html>".to_vec()).await;
+    let another_node = address_answering("200 OK", status_of([8; 32])).await;
+    for base in [page, another_node] {
+        let opener: Arc<dyn Opener> = Arc::new(Answering);
+        hold(&base, opener.clone(), NODE);
+        let answer = Client::new(base.clone())
+            .http()
+            .get(&format!("{base}/v1/tip"))
+            .await
+            .unwrap();
+        assert_eq!(answer.bytes().await.unwrap().as_ref(), b"way");
+        assert_eq!(of(&base).unwrap().route(), Route::Way);
+        release(&base, &opener);
+    }
+}
+
+#[tokio::test]
+async fn an_address_the_node_answers_at_carries_the_base() {
+    let base = address_answering("200 OK", status_of(NODE)).await;
+    let opener: Arc<dyn Opener> = Arc::new(Unopened);
+    hold(&base, opener.clone(), NODE);
+    let status = Client::new(base.clone()).status().await.unwrap();
+    assert_eq!(status.identity, NODE);
+    assert_eq!(of(&base).unwrap().route(), Route::Address);
+    release(&base, &opener);
+}
+
+#[tokio::test]
+async fn a_node_neither_at_its_address_nor_over_its_way_is_away_not_refusing() {
+    let page = address_answering("404 Not Found", b"<html>".to_vec()).await;
+    let another_node = address_answering("200 OK", status_of([8; 32])).await;
+    for base in [page, another_node] {
+        let opener: Arc<dyn Opener> = Arc::new(Unopened);
+        hold(&base, opener.clone(), NODE);
+        let missed = Client::new(base.clone()).status().await.unwrap_err();
+        assert!(matches!(missed, Error::Unreachable(_)), "{missed:?}");
+        assert!(!missed.refused_by_the_node());
+        assert_eq!(of(&base).unwrap().route(), Route::Undecided);
+        release(&base, &opener);
+    }
+}
+
+#[tokio::test]
+async fn a_client_of_an_address_hears_whatever_answers_there_beside_a_way() {
+    let base = address_answering("200 OK", status_of([8; 32])).await;
+    let opener: Arc<dyn Opener> = Arc::new(Answering);
+    hold(&base, opener, NODE);
+    let status = Client::at(base.clone()).status().await.unwrap();
+    assert_eq!(status.identity, [8; 32]);
+    let_go(&base);
+    let status = Client::new(base.clone()).status().await.unwrap();
+    assert_eq!(status.identity, [8; 32]);
+}
+
+async fn node_with_heads(ends: bool) -> (String, tokio::task::JoinHandle<()>) {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let served = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        answered(stream, "200 OK", &status_of(NODE)).await;
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut heads = tokio_tungstenite::accept_async(stream).await.unwrap();
+        if !ends {
+            while let Some(Ok(_)) = heads.next().await {}
+        }
+    });
+    (base, served)
+}
+
+#[tokio::test]
+async fn a_socket_that_ends_or_is_let_go_leaves_the_route_to_be_settled_again() {
+    for ends in [true, false] {
+        let (base, served) = node_with_heads(ends).await;
+        let opener: Arc<dyn Opener> = Arc::new(Unopened);
+        hold(&base, opener.clone(), NODE);
+        let held = of(&base).unwrap();
+        let client = Client::new(base.clone());
+        let mut heads = client.heads_kept().await.unwrap();
+        assert_eq!(held.route(), Route::Address);
+        if ends {
+            assert!(matches!(heads.next().await, Some(Err(_)) | None));
+            assert_eq!(held.route(), Route::Undecided);
+        }
+        drop(heads);
+        assert_eq!(held.route(), Route::Undecided);
+        release(&base, &opener);
+        served.await.unwrap();
+    }
+}
+
+#[tokio::test]
+async fn a_socket_opened_where_the_address_moved_to_something_else_is_not_refused() {
+    let base = address_answering("404 Not Found", b"<html>".to_vec()).await;
+    let opener: Arc<dyn Opener> = Arc::new(Unopened);
+    hold(&base, opener.clone(), NODE);
+    of(&base).unwrap().took(Route::Address);
+    let missed = Client::new(base.clone()).heads_kept().await.err().unwrap();
+    assert!(matches!(missed, Error::Unreachable(_)), "{missed:?}");
+    assert!(!missed.refused_by_the_node());
+    release(&base, &opener);
 }

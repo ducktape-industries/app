@@ -133,7 +133,7 @@ impl Net {
         url: &str,
         request: impl FnOnce(&reqwest::Client, &str) -> reqwest::RequestBuilder,
     ) -> Result<Answer> {
-        let way = self.over(url).await;
+        let way = self.over(url).await?;
         let sent = match &way {
             Some(way) => way.send(request(&self.address, &plain_scheme(url))).await,
             None => request(&self.address, url)
@@ -160,7 +160,9 @@ impl Net {
         outgoing: impl Stream<Item = Message> + Send + 'static,
     ) -> Result<rt::BoxStream<'static, Result<Vec<u8>>>> {
         let config = Some(unbounded());
-        let opened = match self.over(url).await {
+        self.lost(url);
+        let mut settled = Settled(self.held(url));
+        let opened = match self.over(url).await? {
             Some(way) => {
                 let request = plain_scheme(url)
                     .into_client_request()
@@ -199,25 +201,27 @@ impl Net {
                 }
             }
         };
-        let (sink, read) = opened.inspect_err(|_| self.lost(url))?;
-        Ok(kept(sink, read, outgoing))
+        let (sink, read) = opened?;
+        let mut socket = kept(sink, read, outgoing);
+        Ok(Box::pin(futures::stream::poll_fn(move |cx| {
+            let heard = socket.poll_next_unpin(cx);
+            if matches!(heard, Poll::Ready(None | Some(Err(_)))) {
+                settled.unsettle();
+            }
+            heard
+        })))
     }
 
-    async fn over(&self, url: &str) -> Option<Way> {
-        let base = self
-            .routed
-            .base
-            .as_deref()
-            .filter(|base| under(base, url))?;
-        let way = self.way_of(base)?;
-        match way.held.route() {
-            Route::Way => Some(way),
-            Route::Address => None,
-            Route::Undecided => match raced(&self.address, base, &way).await {
-                Route::Way => Some(way),
-                Route::Address | Route::Undecided => None,
-            },
-        }
+    async fn over(&self, url: &str) -> Result<Option<Way>> {
+        let base = self.routed.base.as_deref().filter(|base| under(base, url));
+        let Some((base, way)) = base.and_then(|base| Some((base, self.way_of(base)?))) else {
+            return Ok(None);
+        };
+        let route = match way.held.route() {
+            Route::Undecided => raced(&self.address, base, &way).await?,
+            settled => settled,
+        };
+        Ok((route == Route::Way).then_some(way))
     }
 
     fn way_of(&self, base: &str) -> Option<Way> {
@@ -242,11 +246,31 @@ impl Net {
         Some(way)
     }
 
-    fn lost(&self, url: &str) {
+    fn held(&self, url: &str) -> Option<Held> {
         let base = self.routed.base.as_deref().filter(|base| under(base, url));
-        if let Some(held) = base.and_then(crate::ways::of) {
-            held.took(Route::Undecided);
+        base.and_then(crate::ways::of)
+    }
+
+    fn lost(&self, url: &str) {
+        if let Some(held) = self.held(url) {
+            held.unsettle();
         }
+    }
+}
+
+struct Settled(Option<Held>);
+
+impl Settled {
+    fn unsettle(&mut self) {
+        if let Some(held) = self.0.take() {
+            held.unsettle();
+        }
+    }
+}
+
+impl Drop for Settled {
+    fn drop(&mut self) {
+        self.unsettle();
     }
 }
 
@@ -281,24 +305,45 @@ fn plain_scheme(url: &str) -> String {
     }
 }
 
-async fn raced(address: &reqwest::Client, base: &str, way: &Way) -> Route {
-    let status = format!("{base}{}", crate::wire::route::STATUS);
-    let by_address = Box::pin(async { address.get(&status).send().await.is_ok() });
-    let by_way = Box::pin(async { way.send(address.get(plain_scheme(&status))).await.is_ok() });
-    let first = match futures::future::select(by_address, by_way).await {
-        futures::future::Either::Left((true, _)) => Route::Address,
-        futures::future::Either::Right((true, _)) => Route::Way,
-        futures::future::Either::Left((false, way)) => match way.await {
-            true => Route::Way,
-            false => Route::Undecided,
-        },
-        futures::future::Either::Right((false, address)) => match address.await {
-            true => Route::Address,
-            false => Route::Undecided,
-        },
+enum AtTheAddress {
+    TheNode,
+    AnythingElse,
+    Nothing,
+}
+
+async fn at_the_address(address: &reqwest::Client, status: &str, node: &[u8]) -> AtTheAddress {
+    let answered = async { address.get(status).send().await?.bytes().await };
+    let Ok(body) = answered.await else {
+        return AtTheAddress::Nothing;
     };
-    way.held.took(first);
-    first
+    match crate::wire::node_answering(&body) {
+        Some(answering) if answering == node => AtTheAddress::TheNode,
+        _ => AtTheAddress::AnythingElse,
+    }
+}
+
+async fn raced(address: &reqwest::Client, base: &str, way: &Way) -> Result<Route> {
+    let status = format!("{base}{}", crate::wire::route::STATUS);
+    let by_address = Box::pin(at_the_address(address, &status, &way.held.node));
+    let by_way = Box::pin(async { way.send(address.get(plain_scheme(&status))).await.is_ok() });
+    let (at_the_address, way_answered) = match futures::future::select(by_address, by_way).await {
+        futures::future::Either::Left((AtTheAddress::TheNode, _)) => (AtTheAddress::TheNode, false),
+        futures::future::Either::Left((other, by_way)) => (other, by_way.await),
+        futures::future::Either::Right((true, _)) => (AtTheAddress::Nothing, true),
+        futures::future::Either::Right((false, by_address)) => (by_address.await, false),
+    };
+    let route = match (at_the_address, way_answered) {
+        (_, true) => Route::Way,
+        (AtTheAddress::TheNode, false) => Route::Address,
+        (AtTheAddress::Nothing, false) => Route::Undecided,
+        (AtTheAddress::AnythingElse, false) => {
+            return Err(Error::Unreachable(format!(
+                "what answers at {base} is not the node, and no other way to the node opened"
+            )));
+        }
+    };
+    way.held.took(route);
+    Ok(route)
 }
 
 const TCP_KEEPALIVE_IDLE_AND_INTERVAL: Duration = Duration::from_secs(45);

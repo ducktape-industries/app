@@ -44,7 +44,8 @@ pub fn dirs() -> &'static crate::contract::Dirs {
 }
 #[cfg(feature = "reach")]
 pub use access::{
-    HeldAccess, device_invite, held_access, note_access, note_proof, open_access, spend_invite,
+    HeldAccess, device_invite, drop_another, held_access, note_access, note_proof, open_access,
+    spend_invite,
 };
 
 /// A device holds no access info to hand out without `reach`.
@@ -95,8 +96,17 @@ pub fn auth_page() -> String {
 /// A client for the node at `base`, timed as `io.rpc_client`.
 pub fn rpc_client(base: impl Into<String>) -> RpcClient {
     let _timed = crate::perf::time(crate::perf::Key::Shell, "io.rpc_client");
+    reading(RpcClient::new(base))
+}
+
+/// Whatever node answers at `address` itself, whichever node this device follows there.
+pub fn address_client(address: impl Into<String>) -> RpcClient {
+    reading(RpcClient::at(address))
+}
+
+fn reading(client: RpcClient) -> RpcClient {
     let reader = |_: &str| crate::contract::os().reader();
-    RpcClient::new(base).reading_as(std::sync::Arc::new(reader))
+    client.reading_as(std::sync::Arc::new(reader))
 }
 
 /// The roles a test node's status names.

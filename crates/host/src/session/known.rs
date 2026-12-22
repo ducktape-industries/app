@@ -67,6 +67,14 @@ impl Known {
         self.reread(cx);
     }
 
+    /// `node` answered at `url`: what is held to reach another node there is let go.
+    #[cfg(feature = "reach")]
+    pub(super) fn answered(&mut self, url: &str, node: &[u8], cx: &mut Context<Self>) {
+        if backend::drop_another(url, node) {
+            self.reread(cx);
+        }
+    }
+
     pub fn move_network(&mut self, node: &str, before: usize, cx: &mut Context<Self>) {
         backend::move_network(node, before);
         self.reread(cx);
