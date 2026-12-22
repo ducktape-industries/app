@@ -448,6 +448,8 @@ The app uses GPUI through crates.io patches and direct path dependencies in `ven
 
 The pins are forge's, so a build fetches them with git-remote-duck on `PATH`. `Cargo.toml`'s `[patch."https://github.com/…"]` table for `ducktape-industries/ducktape` aligns core dependencies arriving through GitHub URLs with that same forge rev, so each crate has one source.
 
+No required check compiles the phone's iOS code, so a change that moves a dependency the phone builds can break it with every check green. Before such a change merges, run `cargo check --locked --target aarch64-apple-ios -p ducktape-phone --lib` on a Mac.
+
 ### Keeping a fork
 
 Keep no copy without a change the app still needs. As soon as the app can use the original, remove the directory and its patch or path override, clean up any workspace exclusion, and update `Cargo.lock`. A fix in a different major is not a fix in the version the renderer can resolve.
