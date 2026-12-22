@@ -217,7 +217,7 @@ impl OverlayLayer {
             section(t.says("Checking", "확인"), [row], ink)
         });
         let halo = (network.current() && ducktape_host::session::Halo::here()).then(|| {
-            let on = states.prefs.halo_on(&states.session.chain);
+            let on = states.known.halo_on(&states.session.chain);
             let name = &states.session.network;
             let windows = self.app.windows.clone();
             let open_log =
@@ -246,6 +246,7 @@ impl OverlayLayer {
         let chain = ducktape_teardown::Chain {
             name: network.name.clone(),
             founded: network.founded,
+            genesis: network.genesis,
         };
         let ending = states.teardown.offered_for(&chain)?;
         let offer = teardown::offered(ending, &network.name, t);

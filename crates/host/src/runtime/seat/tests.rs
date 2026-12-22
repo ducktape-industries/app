@@ -2020,7 +2020,7 @@ fn network_at(address: std::net::SocketAddr, name: &str) -> Arc<crate::runtime::
     let mut connection = lock(&network.connection);
     connection.client = Some(crate::backend::RpcClient::new(format!("http://{address}")));
     connection.network = name.into();
-    connection.chain = format!("{name}#0");
+    connection.chain = crate::runtime::chain_named(name, &[0; 32]);
     drop(connection);
     network
 }

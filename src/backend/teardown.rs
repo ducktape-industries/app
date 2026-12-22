@@ -32,8 +32,13 @@ impl Computer for ThisComputer {
         Box::pin(async move {
             let os = ducktape_host::contract::os();
             let remotes = os.dirs().remotes.clone();
-            let keys =
-                noded_client::keyring::bound(os.disk(), &remotes, &chain.name, chain.founded)?;
+            let keys = noded_client::keyring::bound(
+                os.disk(),
+                &remotes,
+                &chain.name,
+                chain.founded,
+                chain.genesis.as_ref(),
+            )?;
             let halo = super::halos::folder_of(&chain.name, chain.founded)?;
             rt::task::blocking(move || {
                 let mut places = Vec::new();
@@ -76,8 +81,9 @@ impl Computer for ThisComputer {
 fn workspace_of(workspaces: Vec<PathBuf>, chain: &Chain) -> Result<Option<PathBuf>, String> {
     let mut unread = None;
     for path in workspaces {
-        let names_it = match chain_in(&path) {
-            Ok(held) => held.as_ref() == Some(chain),
+        let names_it = match super::local_node::network_in(&path) {
+            Ok(held) => held
+                .is_some_and(|(name, founded)| (name == chain.name) & (founded == chain.founded)),
             Err(error) => {
                 unread.get_or_insert(error);
                 false
@@ -91,11 +97,6 @@ fn workspace_of(workspaces: Vec<PathBuf>, chain: &Chain) -> Result<Option<PathBu
         Some(error) => Err(error),
         None => Ok(None),
     }
-}
-
-fn chain_in(workspace: &Path) -> Result<Option<Chain>, String> {
-    let network = super::local_node::network_in(workspace)?;
-    Ok(network.map(|(name, founded)| Chain { name, founded }))
 }
 
 fn place(what: What) -> Place {
@@ -173,6 +174,7 @@ mod tests {
             let chain = Chain {
                 name: name.to_owned(),
                 founded,
+                genesis: None,
             };
             workspace_of(workspaces.clone(), &chain).unwrap()
         };
@@ -194,6 +196,7 @@ mod tests {
         let chain = Chain {
             name: "ending".to_owned(),
             founded: 1,
+            genesis: None,
         };
         let found = workspace_of(vec![broken.clone(), after.clone()], &chain).unwrap();
         assert_eq!(found, Some(after));

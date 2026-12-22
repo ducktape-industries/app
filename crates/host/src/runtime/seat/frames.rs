@@ -407,7 +407,8 @@ fn opening(
 
 pub(super) fn shows(link: &str, parent: &Parent, cx: &App) -> Option<wire::methods::Shows> {
     let (program, _) = opening(link, false, parent, cx)?;
-    let stills = crate::runtime::opens::draws_stills(program);
+    let chain = parent.network.chain().unwrap_or_default();
+    let stills = crate::runtime::opens::draws_stills(chain, program);
     Some(wire::methods::Shows { stills })
 }
 

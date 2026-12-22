@@ -43,18 +43,23 @@ pub struct Network {
     pub keyring: String,
 }
 
+/// A node to enroll through, and the chain this device knows it by, once it does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Listed {
+    /// Its URL.
+    pub url: String,
+    /// The chain id of its network, once a node of it answered.
+    pub chain: Option<String>,
+}
+
 /// The listed nodes as networks, one per chain (the node in hand ahead of
-/// the rest): what each said ([`reach`]), else only the chain it served when
-/// last heard, else nothing yet. A chain's first node with a known account
-/// stands for it: one only remembered hides no other that answered.
-pub fn networks(
-    listed: &[String],
-    reached: &BTreeMap<String, Network>,
-    nodes: &BTreeMap<String, String>,
-) -> Vec<Network> {
+/// the rest): what each said ([`reach`]), else only the chain this device
+/// knows it by, else nothing yet. A chain's first node with a known account
+/// stands for it: one only listed hides no other that answered.
+pub fn networks(listed: &[Listed], reached: &BTreeMap<String, Network>) -> Vec<Network> {
     let mut networks: Vec<Network> = Vec::new();
-    for url in listed {
-        let network = match (reached.get(url), nodes.get(url)) {
+    for node in listed {
+        let network = match (reached.get(&node.url), &node.chain) {
             (Some(network), _) => network.clone(),
             (None, Some(chain)) => Network {
                 chain: chain.clone(),
@@ -192,20 +197,18 @@ fn stands(
 }
 
 fn unheard(
-    listed: &[String],
+    listed: &[Listed],
     reached: &BTreeMap<String, Network>,
     missed: &BTreeSet<String>,
-    nodes: &BTreeMap<String, String>,
 ) -> Option<String> {
     listed
         .iter()
-        .filter(|url| !reached.contains_key(*url) && !missed.contains(*url))
-        .find(|url| {
-            nodes
-                .get(*url)
+        .filter(|node| !reached.contains_key(&node.url) & !missed.contains(&node.url))
+        .find(|node| {
+            (node.chain.as_ref())
                 .is_none_or(|chain| reached.values().all(|network| &network.chain != chain))
         })
-        .cloned()
+        .map(|node| node.url.clone())
 }
 
 /// Why an enrollment did not settle.
@@ -219,7 +222,7 @@ enum Failed {
 
 type Settled<T> = Result<T, Failed>;
 
-type Inputs = (Vec<String>, Option<u64>, Option<Address>);
+type Inputs = (Vec<Listed>, Option<u64>, Option<Address>);
 
 /// The registrar: watches the session, the account and the tokens, and settles each network's
 /// enrollment with its chain, one at a time, reaching each listed node it has not heard from
@@ -231,7 +234,6 @@ pub struct Registrar {
     settled: BTreeMap<String, Want>,
     stopped: BTreeMap<String, Want>,
     waiting: BTreeMap<String, Want>,
-    nodes: BTreeMap<String, String>,
     reached: BTreeMap<String, Network>,
     missed: BTreeSet<String>,
     inputs: Option<Inputs>,
@@ -264,7 +266,6 @@ impl Registrar {
                 settled: BTreeMap::new(),
                 stopped: BTreeMap::new(),
                 waiting: BTreeMap::new(),
-                nodes: loaded.nodes,
                 reached: BTreeMap::new(),
                 missed: BTreeSet::new(),
                 inputs: None,
@@ -324,13 +325,20 @@ impl Registrar {
             .as_ref()
             .and_then(|found| found.as_ref().map(|(number, _)| *number));
         let known = self.shared.known.read(cx).get().clone();
-        let mut listed: Vec<String> = ducktape_host::session::networks_of(&known, &session)
+        let mut listed: Vec<Listed> = ducktape_host::session::networks_of(&known, &session)
             .iter()
-            .map(|network| network.node_in_use().url.clone())
+            .map(|network| Listed {
+                url: network.node_in_use().url.clone(),
+                chain: network.chain(),
+            })
             .collect();
         if !session.chain.is_empty() {
-            if !listed.contains(&session.connected_rpc) {
-                listed.insert(0, session.connected_rpc.clone());
+            if listed.iter().all(|node| node.url != session.connected_rpc) {
+                let in_hand = Listed {
+                    url: session.connected_rpc.clone(),
+                    chain: Some(session.chain.clone()),
+                };
+                listed.insert(0, in_hand);
             }
             let network = Network {
                 chain: session.chain.clone(),
@@ -347,13 +355,12 @@ impl Registrar {
             self.waiting.clear();
             self.inputs = Some(inputs);
         }
-        self.remember(&listed);
-        let networks = networks(&listed, &self.reached, &self.nodes);
+        let networks = networks(&listed, &self.reached);
         let due = plan(&networks, address.as_ref(), &self.kept, &self.settled);
         if let Some(want) = self.next(due) {
             return self.settle(want, cx);
         }
-        if let Some(url) = unheard(&listed, &self.reached, &self.missed, &self.nodes) {
+        if let Some(url) = unheard(&listed, &self.reached, &self.missed) {
             self.reach(url, cx);
         }
     }
@@ -363,18 +370,6 @@ impl Registrar {
             let held = |by: &BTreeMap<String, Want>| by.get(&want.chain) == Some(want);
             !held(&self.stopped) & !held(&self.waiting)
         })
-    }
-
-    fn remember(&mut self, listed: &[String]) {
-        let mut nodes = self.nodes.clone();
-        for (url, network) in &self.reached {
-            nodes.insert(url.clone(), network.chain.clone());
-        }
-        nodes.retain(|url, _| listed.contains(url));
-        if nodes != self.nodes {
-            self.nodes = nodes;
-            self.save();
-        }
     }
 
     fn settle(&mut self, want: Want, cx: &mut Context<Self>) {
@@ -468,7 +463,6 @@ impl Registrar {
             .collect();
         let kept = serde_json::json!({
             "tokens": self.tokens,
-            "nodes": self.nodes,
             "enrolled": enrolled,
         });
         if !ducktape_host::backend::edit_prefs(|prefs| prefs[PREF] = kept) {
@@ -480,7 +474,6 @@ impl Registrar {
 struct Loaded {
     tokens: BTreeMap<String, String>,
     kept: BTreeMap<String, Kept>,
-    nodes: BTreeMap<String, String>,
 }
 
 fn load() -> Loaded {
@@ -496,7 +489,6 @@ fn load() -> Loaded {
     };
     Loaded {
         tokens: texts("tokens"),
-        nodes: texts("nodes"),
         kept: kept["enrolled"]
             .as_object()
             .into_iter()
@@ -539,11 +531,9 @@ async fn reach(url: String) -> Result<Network, String> {
     let os = ducktape_host::contract::os();
     let client = ducktape_host::backend::rpc_client(url);
     let status = client.status().await.map_err(|error| error.to_string())?;
-    let chain = ducklink::ChainId::of(&status.network, &status.genesis)
-        .map_or_else(|| status.network.clone(), |chain| chain.to_string());
+    let chain = ducktape_host::runtime::chain_of(&status);
     let keyring =
-        noded_client::keyring::bind(os.disk(), &os.dirs().remotes, &status.network, status.time)?
-            .dir;
+        ducktape_host::backend::keyring_of(&status.network, status.time, &status.genesis)?;
     let reader = os.reader();
     let keys = ducktape_host::backend::upgrade::network_keys(&keyring).await?;
     let public = match ducktape_host::backend::upgrade::account_key(
@@ -1022,6 +1012,13 @@ mod tests {
         assert_eq!(address_of(&torn, "production"), None);
     }
 
+    fn listed(url: &str, chain: Option<&str>) -> Listed {
+        Listed {
+            url: url.into(),
+            chain: chain.map(str::to_owned),
+        }
+    }
+
     #[test]
     fn every_listed_network_with_an_account_is_due_until_it_settles() {
         let address = apple("a1", Some("v1"));
@@ -1030,10 +1027,14 @@ mod tests {
             ("http://b".to_owned(), on("away#0b0b0b0b", Some(3), "bb")),
             ("http://b2".to_owned(), on("away#0b0b0b0b", Some(4), "b2")),
         ]);
-        let nodes = BTreeMap::from([("http://c".to_owned(), "far#0c0c0c0c".to_owned())]);
-        let listed =
-            ["http://a", "http://b", "http://b2", "http://c", "http://d"].map(String::from);
-        let networks = networks(&listed, &reached, &nodes);
+        let listed = [
+            listed("http://a", None),
+            listed("http://b", None),
+            listed("http://b2", None),
+            listed("http://c", Some("far#0c0c0c0c")),
+            listed("http://d", None),
+        ];
+        let networks = networks(&listed, &reached);
         assert_eq!(
             networks
                 .iter()
@@ -1105,21 +1106,17 @@ mod tests {
             "an enrollment did not survive a relaunch"
         );
 
-        let nodes = BTreeMap::from([("http://a".to_owned(), "home#0a0a0a0a".to_owned())]);
+        let first = listed("http://a", Some("home#0a0a0a0a"));
         let reached = BTreeMap::from([("http://a".to_owned(), home.clone())]);
-        let after = networks(&["http://a".to_owned()], &reached, &nodes);
+        let after = networks(std::slice::from_ref(&first), &reached);
         let due = plan(&after, Some(&address), &kept, &BTreeMap::new());
         let leaves: Vec<&Want> = due.iter().filter(|want| want.address.is_none()).collect();
         assert_eq!(leaves, [&want("away#0b0b0b0b", None)]);
         let again = plan(&after, Some(&address), &kept, &settled_as(&due));
         assert!(again.is_empty(), "a leave that settled was due again");
 
-        let nodes = BTreeMap::from([
-            ("http://a".to_owned(), "home#0a0a0a0a".to_owned()),
-            ("http://b2".to_owned(), "away#0b0b0b0b".to_owned()),
-        ]);
-        let listed = ["http://a", "http://b2"].map(String::from);
-        let still = networks(&listed, &reached, &nodes);
+        let both = [first, listed("http://b2", Some("away#0b0b0b0b"))];
+        let still = networks(&both, &reached);
         let due = plan(&still, Some(&address), &kept, &BTreeMap::new());
         assert!(
             due.iter().all(|want| want.address.is_some()),
@@ -1175,12 +1172,14 @@ mod tests {
     }
 
     #[test]
-    fn a_remembered_node_hides_no_reached_one_of_its_chain() {
+    fn a_listed_node_hides_no_reached_one_of_its_chain() {
         let reached =
             BTreeMap::from([("http://b2".to_owned(), on("away#0b0b0b0b", Some(4), "b2"))]);
-        let nodes = BTreeMap::from([("http://b1".to_owned(), "away#0b0b0b0b".to_owned())]);
-        let listed = ["http://b1", "http://b2"].map(String::from);
-        let networks = networks(&listed, &reached, &nodes);
+        let listed = [
+            listed("http://b1", Some("away#0b0b0b0b")),
+            listed("http://b2", None),
+        ];
+        let networks = networks(&listed, &reached);
         assert_eq!(networks, [on("away#0b0b0b0b", Some(4), "b2")]);
         let address = apple("a1", None);
         let due = plan(
@@ -1264,19 +1263,20 @@ mod tests {
     #[test]
     fn a_second_node_of_a_reached_chain_is_not_reached() {
         let reached = BTreeMap::from([("http://a".to_owned(), on("away#0b0b0b0b", Some(3), "bb"))]);
-        let nodes = BTreeMap::from([
-            ("http://a2".to_owned(), "away#0b0b0b0b".to_owned()),
-            ("http://c".to_owned(), "far#0c0c0c0c".to_owned()),
-        ]);
-        let listed = ["http://a", "http://a2", "http://c", "http://d"].map(String::from);
+        let listed = [
+            listed("http://a", None),
+            listed("http://a2", Some("away#0b0b0b0b")),
+            listed("http://c", Some("far#0c0c0c0c")),
+            listed("http://d", None),
+        ];
         let none = BTreeSet::new();
         assert_eq!(
-            unheard(&listed, &reached, &none, &nodes).as_deref(),
+            unheard(&listed, &reached, &none).as_deref(),
             Some("http://c")
         );
         let missed = BTreeSet::from(["http://c".to_owned()]);
         assert_eq!(
-            unheard(&listed, &reached, &missed, &nodes).as_deref(),
+            unheard(&listed, &reached, &missed).as_deref(),
             Some("http://d")
         );
     }
@@ -1299,14 +1299,11 @@ mod tests {
             assert_eq!(this.next(vec![refused.clone()]), None);
         });
         shared.known.update(cx, |known, cx| {
-            let moved = KnownState {
-                recent_endpoints: vec![ducktape_host::backend::RecentEndpoint {
-                    url: "http://127.0.0.1:1".into(),
-                    network: "testkit".into(),
-                    ..Default::default()
-                }],
-                ..KnownState::default()
-            };
+            let moved = KnownState::reached(vec![ducktape_host::backend::RecentEndpoint {
+                url: "http://127.0.0.1:1".into(),
+                network: "testkit".into(),
+                ..Default::default()
+            }]);
             known.seed(moved, cx)
         });
         registrar.update(cx, |this, _| {
@@ -1380,14 +1377,11 @@ mod tests {
         use ducktape_host::session::KnownState;
         let (shared, registrar) = registrar(cx);
         let node = "http://127.0.0.1:1".to_owned();
-        let listed = KnownState {
-            recent_endpoints: vec![RecentEndpoint {
-                url: node.clone(),
-                network: "away".into(),
-                ..Default::default()
-            }],
-            ..KnownState::default()
-        };
+        let listed = KnownState::reached(vec![RecentEndpoint {
+            url: node.clone(),
+            network: "away".into(),
+            ..Default::default()
+        }]);
         shared.known.update(cx, |known, cx| known.seed(listed, cx));
         let missed = |cx: &mut gpui_kit::TestAppContext| {
             registrar.update(cx, |this, _| {

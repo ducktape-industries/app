@@ -11,7 +11,7 @@ use noded_client::identity::{account_by_number, account_of_key, admission};
 use noded_client::hex::hex_encode;
 
 use super::identity::landed;
-use super::{NetworkSeat, RpcClient, note_device_key};
+use super::{NetworkSeat, RpcClient};
 use crate::contract::{KeyKind, NetworkKeys};
 
 pub async fn network_keys(keyring: &str) -> Result<NetworkKeys, String> {
@@ -171,8 +171,7 @@ async fn start(
     }
     let pair = [classical.public_key(), moved.public_key()];
     seat.seat_device_keys(pair.iter().map(|key| hex_encode(key)).collect());
-    let shown = seat.seat_key(moved).await;
-    note_device_key(keyring, &shown);
+    seat.seat_key(moved).await;
     Ok(())
 }
 

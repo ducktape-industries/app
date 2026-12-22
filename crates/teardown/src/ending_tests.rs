@@ -7,6 +7,7 @@ fn ending() -> Chain {
     Chain {
         name: "ending".to_owned(),
         founded: 1,
+        genesis: None,
     }
 }
 
@@ -54,6 +55,7 @@ fn before_a_plan_this_computer_tells_a_node_it_runs_from_keys_alone() {
     let other = Chain {
         name: "ending".to_owned(),
         founded: 2,
+        genesis: None,
     };
     let runs_another = Desk::running(&[(other, NODE)]);
     let told = block_on(ending_as_this_computer_tells(&runs_another, &ending()));

@@ -23,6 +23,7 @@ struct Two {
 fn node(network: &str, height: u64) -> crate::backend::NodeStatus {
     crate::backend::NodeStatus {
         network: network.into(),
+        genesis: [*network.as_bytes().last().expect("a name"); 32],
         ..status(height)
     }
 }

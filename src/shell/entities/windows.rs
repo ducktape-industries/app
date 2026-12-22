@@ -787,8 +787,8 @@ impl Windows {
 
     /// `node`'s chain, as Recent knows it or an open network names it.
     fn chain_of_node(&self, node: &str, cx: &App) -> Option<String> {
-        let recent = &self.common.known.read(cx).get().recent_endpoints;
-        ducktape_host::session::chain_of_node(recent, node)
+        let networks = &self.common.known.read(cx).get().networks;
+        ducktape_host::session::chain_of_node(networks, node)
             .or_else(|| self.nets.read(cx).open_chain_of_node(node))
     }
 
@@ -2949,8 +2949,8 @@ impl Windows {
         there: &str,
         cx: &mut Context<Self>,
     ) -> bool {
-        let recent = &self.common.known.read(cx).get().recent_endpoints;
-        let known = ducktape_host::session::known_networks(recent)
+        let networks = &self.common.known.read(cx).get().networks;
+        let known = ducktape_host::session::known_networks(networks)
             .into_iter()
             .find(|network| network.chain().as_deref() == Some(there))
             .and_then(|network| Some((network.node().to_owned(), network.genesis?)));

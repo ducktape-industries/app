@@ -1,6 +1,6 @@
-//! The networks this device knows, one owner for the app: every node reached, most recent first,
-//! and the order the networks stand in on the rail, as prefs.json keeps them. Every write of them
-//! goes through `Known`, and every list of networks reads it; each read reaches the nodes held.
+//! The networks this device knows, one owner for the app: a record per chain (`backend::networks`)
+//! in the order they stand on the rail, as prefs.json keeps them. Every write of them reaches
+//! `Known`, whichever thread made it, and every list of networks reads it.
 
 use crate::backend;
 use crate::runtime::{Network, pictures::NetworkMark};
@@ -10,55 +10,122 @@ use std::sync::{Arc, Weak};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct KnownState {
-    pub recent_endpoints: Vec<backend::RecentEndpoint>,
-    pub network_order: Vec<backend::NetworkPlace>,
+    pub networks: Vec<backend::NetworkRecord>,
+    /// Each network's picture by its genesis, with the network it is read from while one is held.
     pub marks: BTreeMap<[u8; 32], NetworkMark>,
 }
 
 impl KnownState {
     pub fn load() -> Self {
+        let networks = backend::networks();
+        let marks = (networks.iter())
+            .filter_map(|record| {
+                let mark = NetworkMark {
+                    digest: record.picture?,
+                    network: Weak::new(),
+                };
+                Some((record.genesis?, mark))
+            })
+            .collect();
+        Self { networks, marks }
+    }
+
+    /// The nodes this device reached, most recent first.
+    pub fn recent(&self) -> Vec<backend::RecentEndpoint> {
+        backend::recent_of(&self.networks)
+    }
+
+    /// The node at `url`, once this device reached it.
+    pub fn node(&self, url: &str) -> Option<backend::RecentEndpoint> {
+        self.recent().into_iter().find(|node| node.url == url)
+    }
+
+    fn of_chain(&self, chain: &str) -> Option<&backend::NetworkRecord> {
+        (self.networks.iter()).find(|record| record.chain().as_deref() == Some(chain))
+    }
+
+    /// Whether the person has everything the node at `url` answers verified.
+    pub fn verifies(&self, url: &str) -> bool {
+        (self.node(url))
+            .and_then(|node| Some(crate::runtime::chain_named(&node.network, &node.genesis?)))
+            .is_some_and(|chain| backend::verified_in(&self.networks, &chain, url))
+    }
+
+    /// Whether this computer runs `chain`'s halo while it is open: until the person turns it off.
+    pub fn halo_on(&self, chain: &str) -> bool {
+        self.of_chain(chain).is_none_or(|record| !record.halo_off)
+    }
+
+    /// Another network this device knows carries `chain`'s name.
+    pub fn shares_its_name(&self, chain: &str) -> bool {
+        self.of_chain(chain).is_some_and(|record| {
+            (self.networks.iter())
+                .any(|other| other.network == record.network && other.genesis != record.genesis)
+        })
+    }
+
+    /// The networks `nodes` are of, reached in this order from the last to the first.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn reached(nodes: Vec<backend::RecentEndpoint>) -> Self {
         Self {
-            recent_endpoints: backend::recent_endpoints(),
-            network_order: backend::network_order(),
-            marks: backend::network_marks()
-                .into_iter()
-                .map(|(id, digest)| {
-                    (
-                        id,
-                        NetworkMark {
-                            digest,
-                            network: Weak::new(),
-                        },
-                    )
-                })
-                .collect(),
+            networks: backend::records_of(nodes),
+            ..Self::default()
         }
     }
 }
 
 pub struct Known {
     state: KnownState,
+    moves: u64,
 }
 
 impl Known {
-    pub fn load() -> Self {
-        tend_reach();
-        Self {
-            state: KnownState::load(),
-        }
+    pub fn load(cx: &mut Context<Self>) -> Self {
+        let moved = backend::network_moves::watch();
+        cx.spawn(async move |this, cx| {
+            while moved.recv().await.is_ok() {
+                if this.update(cx, |known, cx| known.reread(cx)).is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
+        let moves = backend::network_moves::count();
+        let state = KnownState::load();
+        tend_reach(&state);
+        Self { state, moves }
     }
 
     pub fn get(&self) -> &KnownState {
         &self.state
     }
 
-    pub fn note(&mut self, entry: backend::RecentEndpoint, cx: &mut Context<Self>) {
-        backend::note_endpoint(entry);
+    /// A node answered as one of `entry`'s network. False when what `verify` chose for it was not
+    /// kept.
+    pub fn note(
+        &mut self,
+        entry: backend::RecentEndpoint,
+        verify: Option<bool>,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        let kept = backend::note_endpoint(entry, verify);
         self.reread(cx);
+        kept | verify.is_none()
     }
 
     pub fn note_signed_in(&mut self, url: &str, signed_in: bool, cx: &mut Context<Self>) {
         backend::note_signed_in(url, signed_in);
+        self.reread(cx);
+    }
+
+    pub fn verify(&mut self, chain: &str, url: &str, on: bool, cx: &mut Context<Self>) -> bool {
+        let kept = backend::save_verification(chain, url, on);
+        self.reread(cx);
+        kept
+    }
+
+    pub fn set_halo_on(&mut self, chain: &str, on: bool, cx: &mut Context<Self>) {
+        backend::save_halo_on(chain, on);
         self.reread(cx);
     }
 
@@ -96,7 +163,7 @@ impl Known {
             return;
         }
         if was.map(|mark| mark.digest) != picture {
-            backend::note_mark(&genesis, picture);
+            backend::note_picture(&genesis, picture);
         }
         match next {
             Some(mark) => {
@@ -109,16 +176,18 @@ impl Known {
         cx.notify();
     }
 
+    /// The records as they stand, when they moved since they were read.
     pub fn reread(&mut self, cx: &mut Context<Self>) {
-        tend_reach();
+        let moves = backend::network_moves::count();
+        if moves == self.moves {
+            return;
+        }
+        self.moves = moves;
         let mut next = KnownState::load();
+        tend_reach(&next);
         for (genesis, mark) in &mut next.marks {
-            if let Some(last) = self
-                .state
-                .marks
-                .get(genesis)
-                .filter(|last| last.digest == mark.digest)
-            {
+            let last = self.state.marks.get(genesis);
+            if let Some(last) = last.filter(|last| last.digest == mark.digest) {
                 mark.network = last.network.clone();
             }
         }
@@ -135,7 +204,10 @@ impl Known {
     }
 }
 
-fn tend_reach() {
-    #[cfg(feature = "reach")]
-    backend::reach::tend(&backend::held_access());
+#[cfg(feature = "reach")]
+fn tend_reach(known: &KnownState) {
+    backend::reach::tend(&backend::held_in(&known.networks));
 }
+
+#[cfg(not(feature = "reach"))]
+fn tend_reach(_: &KnownState) {}

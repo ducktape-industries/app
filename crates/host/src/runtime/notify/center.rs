@@ -220,8 +220,8 @@ pub struct Center {
     /// The window in front, the chain it shows, the view focused in it and the item that view shows.
     pub front: Option<(WindowKey, String, &'static str, Option<String>)>,
     /// Views that posted before the person said anything about them.
-    pub asking: BTreeSet<String>,
-    pub(super) not_now: BTreeSet<String>,
+    pub asking: BTreeSet<(String, String)>,
+    pub(super) not_now: BTreeSet<(String, String)>,
     pub paused_until: u64,
     moves: u64,
     rev: u64,
@@ -362,7 +362,7 @@ impl Center {
             || read_at(&self.log_of(chain).places, &post.link, about.thread)
             || self.attending(chain, program, &about.item, &post.link);
         let about = About { read, ..about };
-        let permission = settings.views.get(program).copied().or(settings.unasked);
+        let permission = settings.word(chain, program);
         if permission == Some(Permission::Block) {
             return (Delivery::Blocked, None);
         }
@@ -391,9 +391,7 @@ impl Center {
         let call = kind == NoticeKind::Call;
         match permission {
             None => {
-                if !self.not_now.contains(program) {
-                    self.asking.insert(program.to_owned());
-                }
+                self.ask(chain, program);
                 if !call {
                     return (Delivery::Logged, None);
                 }
@@ -471,7 +469,8 @@ impl Center {
     /// the log moved.
     pub fn carried(&mut self, settings: &Settings, notice: &Notice, at: i64, opened: bool) -> bool {
         let program = notice.program.as_str();
-        let permission = settings.views.get(program).copied().or(settings.unasked);
+        let chain = notice.chain.as_str();
+        let permission = settings.word(chain, program);
         let linked = notice.link.is_empty() || notice.link.starts_with("duck://");
         if program.is_empty() || permission == Some(Permission::Block) || !linked {
             return false;
@@ -483,7 +482,6 @@ impl Center {
         let Some(tag) = tag else {
             return false;
         };
-        let chain = notice.chain.as_str();
         let title = program_title(&notice.title, chain).to_owned();
         let says = |entry: &Entry| worded_as(entry, notice, chain);
         let log = self.log_of(chain);
@@ -857,17 +855,24 @@ impl Center {
         self.device_moved();
     }
 
-    /// Whether `program`'s window shows the permission bar.
+    fn ask(&mut self, chain: &str, program: &str) {
+        let asked = super::settings::asked(chain, program);
+        if !self.not_now.contains(&asked) {
+            self.asking.insert(asked);
+        }
+    }
+
+    /// Whether `program`'s window on `chain` shows the permission bar.
     #[cfg(any(test, feature = "test-support"))]
-    pub fn asking(&self, program: &str) -> bool {
-        self.asking.contains(program)
+    pub fn asking(&self, chain: &str, program: &str) -> bool {
+        (self.asking).contains(&super::settings::asked(chain, program))
     }
 
     /// `program`'s window asks, with nothing logged: the permission bar
     /// drawn without an unread count on the bell.
     #[cfg(any(test, feature = "test-support"))]
-    pub fn ask_for_test(&mut self, program: &str) {
-        self.asking.insert(program.to_owned());
+    pub fn ask_for_test(&mut self, chain: &str, program: &str) {
+        self.ask(chain, program);
     }
 
     /// Notices from `program` on `chain` this past week, folded ones counted.
@@ -892,14 +897,12 @@ impl Center {
         let program = notice.program.as_str();
         let chain = notice.chain.as_str();
         let call = notice.kind == NoticeKind::Call;
-        let permission = settings.views.get(program).copied().or(settings.unasked);
+        let permission = settings.word(chain, program);
         let allowed = match permission {
             Some(Permission::Allow) => true,
             Some(Permission::Block | Permission::Silent) => false,
             None => {
-                if !self.not_now.contains(program) {
-                    self.asking.insert(program.to_owned());
-                }
+                self.ask(chain, program);
                 call
             }
         };

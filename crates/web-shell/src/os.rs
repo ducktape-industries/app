@@ -258,11 +258,11 @@ mod tests {
     use super::*;
     use wasm_bindgen_test::wasm_bindgen_test;
 
-    async fn seated(os: &WebOs, founded: u64) -> Vec<u8> {
-        let keyring = noded_client::keyring::bind(&os.disk, &os.dirs.remotes, "tabs", founded)
+    async fn seated(os: &WebOs, genesis: [u8; 32]) -> Vec<u8> {
+        let keyring = noded_client::keyring::bind(&os.disk, &os.dirs.remotes, "tabs", 1, &genesis)
             .expect("bound");
         let key = os
-            .make_device_key(&keyring.dir, KeyKind::Ed25519)
+            .make_device_key(&keyring, KeyKind::Ed25519)
             .await
             .expect("a key");
         key.expect("made").public_key()
@@ -273,11 +273,11 @@ mod tests {
         crate::idb::open().await.expect("IndexedDB opens");
         let first_tab = WebOs::new(disk::WebDisk::load().await.expect("a mirror"), None);
         let second_tab = WebOs::new(disk::WebDisk::load().await.expect("a mirror"), None);
-        let first = seated(&first_tab, 111).await;
-        let second = seated(&second_tab, 222).await;
+        let first = seated(&first_tab, [1; 32]).await;
+        let second = seated(&second_tab, [2; 32]).await;
         assert_ne!(first, second, "one key crossed two chains");
         assert_eq!(
-            seated(&first_tab, 111).await,
+            seated(&first_tab, [1; 32]).await,
             first,
             "a chain keeps its key"
         );

@@ -11,7 +11,7 @@ use noded_client::wire::Status;
 use serde_json::Value;
 
 use super::convert::{self, Unconverted};
-use super::{RecentEndpoint, RpcClient};
+use super::{NetworkRecord, RpcClient};
 
 pub(crate) const USAGE: &str =
     "usage: ducktape-app send <network> <program> <op as JSON, hex or base64>";
@@ -101,8 +101,8 @@ pub(crate) fn chain_name(network: &str, founded: u64) -> String {
     format!("{network}+{founded}")
 }
 
-pub(crate) fn bound(recent: &[RecentEndpoint]) -> Vec<Bound> {
-    ducktape_host::session::known_networks(recent)
+pub(crate) fn bound(networks: &[NetworkRecord]) -> Vec<Bound> {
+    ducktape_host::session::known_networks(networks)
         .into_iter()
         .map(|network| Bound {
             url: network.node().to_owned(),
@@ -269,7 +269,7 @@ pub(crate) fn cli(args: &[String], install: impl FnOnce()) -> i32 {
         Err(failure) => {
             eprintln!("ducktape-app send: {failure}");
             if failure.names_the_bound() {
-                eprint!("{}", BoundList(bound(&super::recent_endpoints())));
+                eprint!("{}", BoundList(bound(&super::networks())));
             }
             failure.exit_code()
         }
@@ -302,19 +302,14 @@ pub(crate) fn send(ask: &Ask) -> Result<Sent, Failure> {
         .enable_all()
         .build()
         .map_err(Failure::Runtime)?;
-    let target = target(&bound(&super::recent_endpoints()), &ask.network)
+    let target = target(&bound(&super::networks()), &ask.network)
         .ok_or_else(|| Failure::Unbound(ask.network.clone()))?;
     let client = super::rpc_client(target.url.clone());
     let status = runtime.block_on(reach(&client, &target))?;
-    let keyring = noded_client::keyring::bind(
-        ducktape_host::contract::os().disk(),
-        &super::dirs().remotes,
-        &status.network,
-        status.time,
-    )
-    .map_err(Failure::Keyring)?;
+    let keyring = ducktape_host::backend::keyring_of(&status.network, status.time, &status.genesis)
+        .map_err(Failure::Keyring)?;
     let reader = ducktape_host::contract::os().reader();
-    let kept = super::device_key::open_all(&keyring.dir, &super::device_key::Prompt::standing())
+    let kept = super::device_key::open_all(&keyring, &super::device_key::Prompt::standing())
         .map_err(Failure::Key)?;
     let moved = runtime
         .block_on(ducktape_host::backend::upgrade::moved_key(
@@ -326,7 +321,7 @@ pub(crate) fn send(ask: &Ask) -> Result<Sent, Failure> {
         .map_err(Failure::Key)?;
     let key = match moved {
         Some(key) => key,
-        None => open_key(kept.classical, &keyring.dir, &target.url, &status)?,
+        None => open_key(kept.classical, &keyring, &target.url, &status)?,
     };
     runtime.block_on(submit(&client, &status, key, &ask.program, &ask.call))
 }

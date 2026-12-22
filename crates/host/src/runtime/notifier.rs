@@ -286,8 +286,8 @@ impl Notifiers {
     pub(super) fn reconcile(&self, asked_of: &Connection, programs: &[Program]) {
         let settings = self.recipient.as_ref().and_then(|r| r.settings.as_ref());
         let blocked = match settings {
-            Some(settings) => blocked_in(settings),
-            None => blocked(),
+            Some(settings) => settings.blocked(&asked_of.chain),
+            None => Settings::kept().blocked(&asked_of.chain),
         };
         let wanted = wanted(programs, &blocked);
         let mut running = lock(&self.running);
@@ -349,26 +349,12 @@ fn opens_a_socket_on_a_host_with_no_one_at_it(
     opens_a_socket && no_one_at_the_host
 }
 
-/// The programs whose notices the person blocked.
-fn blocked() -> Vec<String> {
-    blocked_in(&Settings::kept())
-}
-
-/// The programs `settings` block.
-fn blocked_in(settings: &Settings) -> Vec<String> {
-    settings
-        .views
-        .iter()
-        .filter(|(_, permission)| **permission == Permission::Block)
-        .map(|(program, _)| program.clone())
-        .collect()
-}
-
-/// The person's word on `program`'s notices: blocked stops its notifier
-/// on every network, anything else starts it on each network that lists
-/// the program, on that network's connection and roster.
-pub(crate) fn permission_moved(program: &str, permission: Permission) {
-    for network in roster::networks() {
+/// The person's word on the notices of `chain`'s `program`: blocked stops
+/// its notifier there, anything else starts it if the network lists the
+/// program, on that network's connection and roster.
+pub(crate) fn permission_moved(chain: &str, program: &str, permission: Permission) {
+    let on_chain = |network: &std::sync::Arc<roster::Network>| network.chain() == Some(chain);
+    for network in roster::networks().into_iter().filter(on_chain) {
         if permission == Permission::Block {
             network.notifiers.stop(program);
             continue;

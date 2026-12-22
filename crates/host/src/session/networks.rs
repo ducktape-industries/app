@@ -1,9 +1,9 @@
-//! The networks this device knows, one row each: the Recent list grouped by network, the node in
-//! hand marked, and what a switcher or the manager offers on each row. Every shell draws these rows
-//! and hands what is picked, as a `NetworkAction`, to its one handler.
+//! The networks this device knows, one row for each record `Known` holds: the node in hand marked,
+//! and what a switcher or the manager offers on each row. Every shell draws these rows and hands
+//! what is picked, as a `NetworkAction`, to its one handler.
 
 use super::{KnownState, SessionState};
-use crate::backend::{NetworkPlace, RecentEndpoint};
+use crate::backend::{NetworkPlace, NetworkRecord, RecentEndpoint};
 
 /// One network this device reached, with its nodes most recent first.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -55,44 +55,30 @@ pub enum Surface {
     Manager,
 }
 
-/// The networks `recent` names, in the order their newest node was reached. Nodes share a row
-/// when they report one name and founding time, unless both reported a genesis and the two differ;
-/// a row shares its name when another row carries it.
-pub fn known_networks(recent: &[RecentEndpoint]) -> Vec<KnownNetwork> {
-    let mut networks: Vec<KnownNetwork> = Vec::new();
-    for node in recent {
-        match networks.iter_mut().find(|network| network.holds(node)) {
-            Some(network) => {
-                network.genesis = network.genesis.or(node.genesis);
-                network.nodes.push(node.clone());
-            }
-            None => networks.push(KnownNetwork {
-                name: node.network.clone(),
-                founded: node.founded,
-                genesis: node.genesis,
-                mark: None,
-                shares_its_name: false,
-                nodes: vec![node.clone()],
-                in_hand: None,
-                verifying: None,
-            }),
-        }
-    }
-    let names: Vec<String> = networks
-        .iter()
-        .map(|network| network.name.clone())
-        .collect();
-    for network in &mut networks {
-        let rows_named_so = names.iter().filter(|name| **name == network.name).count();
-        network.shares_its_name = rows_named_so > 1;
-    }
-    networks
+/// The networks `records` hold, in their order; a row shares its name when another row carries it.
+pub fn known_networks(records: &[NetworkRecord]) -> Vec<KnownNetwork> {
+    (records.iter())
+        .filter(|record| !record.nodes.is_empty())
+        .map(|record| KnownNetwork {
+            name: record.network.clone(),
+            founded: record.founded,
+            genesis: record.genesis,
+            mark: None,
+            shares_its_name: (records.iter())
+                .filter(|other| other.network == record.network)
+                .count()
+                > 1,
+            nodes: record.endpoints(),
+            in_hand: None,
+            verifying: None,
+        })
+        .collect()
 }
 
 /// The networks `known` lists in the order they stand on the rail, the session's node in hand and
 /// its verification marked on its row.
 pub fn networks_of(known: &KnownState, state: &SessionState) -> Vec<KnownNetwork> {
-    let mut networks = known_networks(&known.recent_endpoints);
+    let mut networks = known_networks(&known.networks);
     for network in &mut networks {
         network.mark = network
             .genesis
@@ -107,43 +93,32 @@ pub fn networks_of(known: &KnownState, state: &SessionState) -> Vec<KnownNetwork
             network.verifying = state.connected.then_some(state.verify_everything);
         }
     }
-    let order = &known.network_order;
-    networks.sort_by_key(|network| {
-        let place = network.place();
-        (order.iter())
-            .position(|placed| placed.is(&place))
-            .unwrap_or(order.len())
-    });
     networks
 }
 
 /// The node a path that wants one node of `chain` reaches: that network's most recent.
-pub fn node_of_chain(recent: &[RecentEndpoint], chain: &str) -> Option<String> {
-    nodes_of_chain(recent, chain).into_iter().next()
+pub fn node_of_chain(records: &[NetworkRecord], chain: &str) -> Option<String> {
+    nodes_of_chain(records, chain).into_iter().next()
 }
 
-pub fn nodes_of_chain(recent: &[RecentEndpoint], chain: &str) -> Vec<String> {
-    let network = (known_networks(recent).into_iter())
+pub fn nodes_of_chain(records: &[NetworkRecord], chain: &str) -> Vec<String> {
+    let network = (known_networks(records).into_iter())
         .find(|network| network.chain().as_deref() == Some(chain));
     network.map_or_else(Vec::new, |network| {
         network.nodes.into_iter().map(|node| node.url).collect()
     })
 }
 
-/// The chain id of the network `url` is a node of, whichever of its nodes reported the genesis.
-pub fn chain_of_node(recent: &[RecentEndpoint], url: &str) -> Option<String> {
-    known_networks(recent)
+/// The chain id of the network `url` is a node of.
+pub fn chain_of_node(records: &[NetworkRecord], url: &str) -> Option<String> {
+    known_networks(records)
         .into_iter()
         .find(|network| network.nodes.iter().any(|node| node.url == url))
         .and_then(|network| network.chain())
 }
 
 impl KnownNetwork {
-    fn holds(&self, node: &RecentEndpoint) -> bool {
-        self.place().holds(node)
-    }
-
-    /// Its place on the rail: the name, founding and genesis that tell it apart.
+    /// What tells it apart from another, for a page to remember it by.
     pub fn place(&self) -> NetworkPlace {
         NetworkPlace {
             network: self.name.clone(),
@@ -170,10 +145,14 @@ impl KnownNetwork {
         self.in_hand.is_some()
     }
 
-    /// The chain id `duck://` links name it by, once its genesis is known.
+    /// The chain id it is told apart by, once its genesis is known.
     pub fn chain(&self) -> Option<String> {
-        let genesis = self.genesis?;
-        ducklink::ChainId::of(&self.name, &genesis).map(|chain| chain.to_string())
+        (self.genesis).map(|genesis| crate::runtime::chain_named(&self.name, &genesis))
+    }
+
+    fn links_name_it(&self) -> bool {
+        self.chain()
+            .is_some_and(|chain| chain.parse::<ducklink::ChainId>().is_ok())
     }
 
     /// How a list names it: its name, or which chain it is when another row shares the name.
@@ -193,7 +172,7 @@ impl KnownNetwork {
     /// What its row offers on `surface`. `separable` says the shell opens a network apart.
     pub fn offers(&self, surface: Surface, separable: bool) -> Vec<NetworkAction> {
         let switch = (!self.current()).then(|| NetworkAction::Switch(self.node().to_owned()));
-        let opens_apart = separable && !self.current() && self.chain().is_some();
+        let opens_apart = separable & !self.current() & self.links_name_it();
         let apart = opens_apart.then(|| NetworkAction::Apart(self.node().to_owned()));
         match surface {
             Surface::Switcher => switch.into_iter().collect(),
@@ -250,11 +229,7 @@ mod tests {
     }
 
     fn known(recent: Vec<RecentEndpoint>) -> KnownState {
-        KnownState {
-            recent_endpoints: recent,
-            network_order: Vec::new(),
-            ..KnownState::default()
-        }
+        KnownState::reached(recent)
     }
 
     #[test]
@@ -283,7 +258,7 @@ mod tests {
     fn networks_stand_in_the_rail_order_whichever_node_was_reached_last() {
         let recent = vec![
             node("http://b", "beta", 2, Some(2)),
-            node("http://a", "alpha", 1, None),
+            node("http://a", "alpha", 1, Some(1)),
         ];
         let state = session("http://b");
         let mut known = known(recent);
@@ -296,20 +271,9 @@ mod tests {
         assert_eq!(
             names(&known),
             ["beta", "alpha"],
-            "× with no order kept, the list's"
+            "× a new network stands last"
         );
-        known.network_order = vec![
-            NetworkPlace {
-                network: "alpha".into(),
-                founded: 1,
-                genesis: Some([1; 32]),
-            },
-            NetworkPlace {
-                network: "beta".into(),
-                founded: 2,
-                genesis: None,
-            },
-        ];
+        known.networks.reverse();
         assert_eq!(names(&known), ["alpha", "beta"]);
     }
 
@@ -346,13 +310,13 @@ mod tests {
 
     #[test]
     fn nodes_of_one_network_share_a_row_in_the_order_they_were_reached() {
-        let recent = [
+        let recent = vec![
             node("http://b1", "beta", 2, Some(2)),
-            node("http://a1", "alpha", 1, None),
-            node("http://b2", "beta", 2, None),
+            node("http://a1", "alpha", 1, Some(1)),
+            node("http://b2", "beta", 2, Some(2)),
             node("http://a2", "alpha", 1, Some(1)),
         ];
-        let networks = known_networks(&recent);
+        let networks = known_networks(&known(recent).networks);
         let rows: Vec<(&str, Vec<&str>)> = networks
             .iter()
             .map(|network| {
@@ -372,17 +336,17 @@ mod tests {
     }
 
     #[test]
-    fn one_name_is_two_networks_when_founded_or_genesis_differ() {
-        let recent = [
+    fn one_name_is_two_networks_when_their_genesis_differs() {
+        let known = known(vec![
             node("http://x1", "testkit", 1, Some(1)),
-            node("http://x2", "testkit", 2, Some(1)),
             node("http://x3", "testkit", 1, Some(3)),
             node("http://x4", "testkit", 1, None),
-        ];
-        let networks = known_networks(&recent);
+            node("http://x5", "testkit", 1, Some(1)),
+        ]);
+        let networks = known_networks(&known.networks);
         let nodes: Vec<usize> = networks.iter().map(|network| network.nodes.len()).collect();
         assert_eq!(nodes, [2, 1, 1]);
-        assert_eq!(networks[0].nodes[1].url, "http://x4");
+        assert!(networks.iter().all(|network| network.shares_its_name));
     }
 
     #[test]
@@ -450,13 +414,13 @@ mod tests {
 
     #[test]
     fn a_name_one_row_carries_is_its_label_and_a_shared_name_names_each_chain() {
-        let recent = [
+        let recent = vec![
             node("http://here", "home", 1, Some(1)),
-            node("http://a", "twin", 1, Some(1)),
+            node("http://a", "twin", 1, Some(3)),
             node("http://b", "twin", 2, Some(2)),
             node("http://c", "twin", 3, None),
         ];
-        let networks = known_networks(&recent);
+        let networks = known_networks(&known(recent).networks);
         assert_eq!(networks[0].label(), "home");
         assert_eq!(networks[0].chain_told_apart(), None);
         let first = networks[1].chain().unwrap();
@@ -469,26 +433,20 @@ mod tests {
 
     #[test]
     fn a_chain_is_reached_at_its_networks_most_recent_node() {
-        let recent = [
-            node("http://a2", "alpha", 1, None),
+        let networks = known(vec![
+            node("http://unsaid", "alpha", 1, None),
+            node("http://a2", "alpha", 1, Some(1)),
             node("http://a1", "alpha", 1, Some(1)),
-        ];
-        let chain = known_networks(&recent)[0].chain().unwrap();
-        assert_eq!(node_of_chain(&recent, &chain).as_deref(), Some("http://a2"));
-        assert_eq!(node_of_chain(&recent, "elsewhere"), None);
-    }
-
-    #[test]
-    fn a_node_without_a_genesis_has_the_chain_its_network_reported() {
-        let recent = [
-            node("http://a2", "alpha", 1, None),
-            node("http://a1", "alpha", 1, Some(1)),
-            node("http://b", "beta", 2, None),
-        ];
-        let chain = known_networks(&recent)[0].chain();
-        assert!(chain.is_some());
-        assert_eq!(chain_of_node(&recent, "http://a2"), chain);
-        assert_eq!(chain_of_node(&recent, "http://b"), None);
-        assert_eq!(chain_of_node(&recent, "http://elsewhere"), None);
+        ])
+        .networks;
+        let chain = crate::runtime::chain_named("alpha", &[1; 32]);
+        assert_eq!(
+            node_of_chain(&networks, &chain).as_deref(),
+            Some("http://a2")
+        );
+        assert_eq!(node_of_chain(&networks, "elsewhere"), None);
+        assert_eq!(chain_of_node(&networks, "http://a1"), Some(chain));
+        assert_eq!(chain_of_node(&networks, "http://unsaid"), None);
+        assert_eq!(chain_of_node(&networks, "http://elsewhere"), None);
     }
 }

@@ -97,7 +97,14 @@ impl Common {
         let language = prefs.read(cx).get().language.clone();
         crate::locale::choose(language.as_deref(), cx);
         let toast = cx.new(|_| Toast::new());
-        let known = cx.new(|_| Known::load());
+        let known = cx.new(Known::load);
+        {
+            let prefs = prefs.clone();
+            cx.observe(&known, move |_, cx| {
+                prefs.update(cx, |prefs, cx| prefs.reload_notify(cx))
+            })
+            .detach();
+        }
         let wakes = cx.new(|cx| Wakes::new(changes, cx));
         let local_nodes = {
             let prefs = prefs.clone();
@@ -177,8 +184,8 @@ impl Net {
         };
         let halo = {
             let (session, account) = (session.clone(), account.clone());
-            let prefs = common.prefs.clone();
-            cx.new(|cx| Halo::new(session, account, prefs, cx))
+            let known = common.known.clone();
+            cx.new(|cx| Halo::new(session, account, known, cx))
         };
         let wake = common.wakes.update(cx, |wakes, _| wakes.wake());
         let rail = cx.new(|cx| Rail::new(network.clone(), roster, wake, &session, cx));
@@ -293,7 +300,7 @@ pub mod tests {
         let chain = cx.new(|_| Chain::default());
         let screen = cx.new(|_| Slice::new(Screen::Connect));
         let prefs = cx.new(|_| Slice::new(Prefs::load()));
-        let known = cx.new(|_| Known::load());
+        let known = cx.new(Known::load);
         let account = {
             let (screen, known, keys) = (screen.clone(), known.clone(), keys.clone());
             cx.new(|_| Account::new(screen, prefs, known, keys))

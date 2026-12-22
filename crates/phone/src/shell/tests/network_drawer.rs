@@ -14,10 +14,7 @@ fn seeded(root: &Entity<Root>, cx: &mut VisualTestContext) -> Shared {
         genesis: Some([genesis; 32]),
         ..Default::default()
     };
-    let known = KnownState {
-        recent_endpoints: vec![node(OTHER_NORTH, 1), node(NORTH, 1), node(SOUTH, 2)],
-        ..Default::default()
-    };
+    let known = KnownState::reached(vec![node(OTHER_NORTH, 1), node(NORTH, 1), node(SOUTH, 2)]);
     let connected = SessionState {
         connected: true,
         connected_rpc: NORTH.into(),

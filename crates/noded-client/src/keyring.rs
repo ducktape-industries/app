@@ -1,93 +1,165 @@
-//! Where a network's keys live on a device: a directory under the device's
-//! `remotes` directory, bound to the chain first seen under that name.
+//! Where a network's keys live on a device: a directory under the device's `remotes` directory,
+//! which belongs to the one genesis its `network-genesis` mark names. A name is no identity:
+//! directories from when it was one are claimed once, by the chain founded when theirs was.
 
 use std::path::Path;
 
-const CHAIN_FOUNDING_TIME_FILE: &str = "network-founded";
+use crate::fs::Disk;
 
-/// Where a network's keys live on this device, and whether its NAME was
-/// already here for another chain.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Keyring {
-    /// The directory under `remotes`.
-    pub dir: String,
-    /// Another chain holds this name's directory: this one is a different
-    /// network that happens to share it.
-    pub other_chain: bool,
-}
+const FOUNDED: &str = "network-founded";
+const GENESIS: &str = "network-genesis";
+const LOCK: &str = "keyrings.lock";
+const KEY_FROM_BEFORE_MARKS: &str = "keys/default.key";
+const SALT_BYTES: usize = 4;
 
-/// Binds `network` as the node names it, founded at `founded` (the node's
-/// `Status::time`), to a key directory under `remotes`. A name is not an
-/// identity — two chains can both be called "testkit" — but a name AND its
-/// founding time are: the genesis block is built from exactly those two
-/// (`Block::genesis(name, time)` in core). So the first chain seen under a
-/// name keeps `<remotes>/<name>` (a directory from before this binding is
-/// claimed by whichever chain connects first, and keeps working for it),
-/// and any other chain with that name gets `<remotes>/<name>+<founded>` —
-/// its own keys, never the first chain's.
+/// Binds the network whose genesis block is `genesis` to a key directory under `remotes`, and
+/// answers its name: the one marked with that genesis, else the unclaimed one an earlier build kept
+/// for a network of this name and founding time, else `<name>#<salt>`.
 pub fn bind(
-    disk: &dyn crate::fs::Disk,
+    disk: &dyn Disk,
     remotes: &Path,
     network: &str,
     founded: u64,
-) -> Result<Keyring, String> {
-    let name = dir_name(network)?;
-    let mark = remotes.join(&name).join(CHAIN_FOUNDING_TIME_FILE);
-    let damaged = |error: &dyn std::fmt::Display| {
-        format!(
-            "This device can't tell which network its {network} keys belong to: {} is damaged ({error}). Remove it only if this node is the network those keys were made on.",
-            mark.display()
-        )
+    genesis: &[u8; 32],
+) -> Result<String, String> {
+    let _held = disk
+        .hold(&remotes.join(LOCK))
+        .map_err(|error| format!("{}: {error}", remotes.display()))?;
+    let dir = match bound(disk, remotes, network, founded, Some(genesis))? {
+        Some(dir) => dir,
+        None => own_dir(network, genesis)?,
     };
-    let known = match disk.read(&mark).map_err(|error| damaged(&error))? {
-        Some(bytes) => Some(
-            std::str::from_utf8(&bytes)
-                .map_err(|error| damaged(&error))?
-                .trim()
-                .parse::<u64>()
-                .map_err(|error| damaged(&error))?,
-        ),
-        None => None,
-    };
-    match known {
-        Some(known) if known != founded => Ok(Keyring {
-            dir: format!("{name}+{founded}"),
-            other_chain: true,
-        }),
-        Some(_) => Ok(Keyring {
-            dir: name,
-            other_chain: false,
-        }),
-        None => {
-            let written = disk.write(&mark, founded.to_string().as_bytes(), false);
-            if let Err(error) = written {
-                tracing::warn!(target: "ducktape::app", %error, network, "chain mark not written");
-            }
-            Ok(Keyring {
-                dir: name,
-                other_chain: false,
-            })
+    match owner(disk, remotes, &dir)? {
+        Some(owner) if owner == *genesis => return Ok(dir),
+        Some(_) => {
+            return Err(format!(
+                "another network's keys are in {dir} on this device"
+            ));
         }
+        None => {}
     }
+    let mark = remotes.join(&dir).join(GENESIS);
+    let named = crate::hex::hex_encode(genesis);
+    disk.write(&mark, named.as_bytes(), false)
+        .map_err(|error| format!("{}: {error}", mark.display()))?;
+    Ok(dir)
 }
 
+/// The key directory a network has on this device, none bound: `genesis` is `None` for a founding
+/// whose first block is not made yet.
 pub fn bound(
-    disk: &dyn crate::fs::Disk,
+    disk: &dyn Disk,
+    remotes: &Path,
+    network: &str,
+    founded: u64,
+    genesis: Option<&[u8; 32]>,
+) -> Result<Option<String>, String> {
+    let named_so = dir_name(network)?;
+    let unclaimed = founded_dir(disk, remotes, network, founded)?;
+    let Some(genesis) = genesis else {
+        return Ok(unclaimed);
+    };
+    let own = own_dir(network, genesis)?;
+    for dir in [own, named_so.clone(), format!("{named_so}+{founded}")] {
+        if owner(disk, remotes, &dir)? == Some(*genesis) {
+            return Ok(Some(dir));
+        }
+    }
+    let Some(dir) = unclaimed else {
+        return Ok(None);
+    };
+    let claimed = owner(disk, remotes, &dir)?.is_some();
+    Ok((!claimed).then_some(dir))
+}
+
+/// The key directory of a network being founded here at `founded`, before its genesis exists;
+/// [`bind`] claims it once the network's first status names one.
+pub fn founding(
+    disk: &dyn Disk,
+    remotes: &Path,
+    network: &str,
+    founded: u64,
+) -> Result<String, String> {
+    if let Some(dir) = founded_dir(disk, remotes, network, founded)? {
+        return Ok(dir);
+    }
+    let dir = dir_name(network)?;
+    let mark = remotes.join(&dir).join(FOUNDED);
+    disk.write(&mark, founded.to_string().as_bytes(), false)
+        .map_err(|error| format!("{}: {error}", mark.display()))?;
+    Ok(dir)
+}
+
+/// What a store that keeps keys by network, not by directory, names the network of `dir`:
+/// `<name>+<founded>` for a directory named by an earlier build, `dir` itself for one that names
+/// its chain.
+pub fn chain(disk: &dyn Disk, remotes: &Path, dir: &str) -> Result<String, String> {
+    if dir.contains(['+', '#']) {
+        return Ok(dir.to_owned());
+    }
+    let founded = founding_time(disk, remotes, dir)?
+        .ok_or_else(|| format!("{} is not there", remotes.join(dir).join(FOUNDED).display()))?;
+    Ok(format!("{dir}+{founded}"))
+}
+
+fn founded_dir(
+    disk: &dyn Disk,
     remotes: &Path,
     network: &str,
     founded: u64,
 ) -> Result<Option<String>, String> {
     let name = dir_name(network)?;
-    let mark = remotes.join(&name).join(CHAIN_FOUNDING_TIME_FILE);
-    let unread = |error: &dyn std::fmt::Display| format!("{}: {error}", mark.display());
-    let Some(bytes) = disk.read(&mark).map_err(|error| unread(&error))? else {
+    if let Some(first) = founding_time(disk, remotes, &name)? {
+        return Ok(Some(match first == founded {
+            true => name,
+            false => format!("{name}+{founded}"),
+        }));
+    }
+    let key = remotes.join(&name).join(KEY_FROM_BEFORE_MARKS);
+    let held = disk
+        .read(&key)
+        .map_err(|error| format!("{}: {error}", key.display()))?;
+    Ok(held.map(|_| name))
+}
+
+fn founding_time(disk: &dyn Disk, remotes: &Path, dir: &str) -> Result<Option<u64>, String> {
+    marked(disk, &remotes.join(dir).join(FOUNDED), |text| {
+        text.parse().map_err(|error| format!("{error}"))
+    })
+}
+
+fn owner(disk: &dyn Disk, remotes: &Path, dir: &str) -> Result<Option<[u8; 32]>, String> {
+    marked(disk, &remotes.join(dir).join(GENESIS), |text| {
+        let genesis = crate::hex::hex_decode(text).map_err(|error| error.to_string())?;
+        <[u8; 32]>::try_from(genesis).map_err(|_| "not a genesis".to_owned())
+    })
+}
+
+fn marked<T>(
+    disk: &dyn Disk,
+    mark: &Path,
+    parse: impl FnOnce(&str) -> Result<T, String>,
+) -> Result<Option<T>, String> {
+    let damaged = |error: String| {
+        format!(
+            "This device can't tell which network the keys in this folder belong to: {} is damaged ({error}).",
+            mark.display()
+        )
+    };
+    let Some(bytes) = disk
+        .read(mark)
+        .map_err(|error| damaged(error.to_string()))?
+    else {
         return Ok(None);
     };
-    let first = std::str::from_utf8(&bytes).map_err(|error| unread(&error))?;
-    match first.trim() == founded.to_string() {
-        true => Ok(Some(name)),
-        false => Ok(Some(format!("{name}+{founded}"))),
-    }
+    let text = std::str::from_utf8(&bytes).map_err(|error| damaged(error.to_string()))?;
+    parse(text.trim()).map(Some).map_err(damaged)
+}
+
+fn own_dir(network: &str, genesis: &[u8; 32]) -> Result<String, String> {
+    let name = dir_name(network)?;
+    let salt = crate::hex::hex_encode(&genesis[..SALT_BYTES]);
+    Ok(format!("{name}#{salt}"))
 }
 
 fn dir_name(network: &str) -> Result<String, String> {
@@ -107,124 +179,117 @@ fn dir_name(network: &str) -> Result<String, String> {
     Ok(name)
 }
 
-/// The chain the keyring directory `dir` ([`bind`]'s answer) holds keys for, as `<name>+<founded>`.
-pub fn chain(disk: &dyn crate::fs::Disk, remotes: &Path, dir: &str) -> Result<String, String> {
-    if dir.contains('+') {
-        return Ok(dir.to_owned());
-    }
-    let mark = remotes.join(dir).join(CHAIN_FOUNDING_TIME_FILE);
-    let unread = |error: &dyn std::fmt::Display| format!("{}: {error}", mark.display());
-    let bytes = disk
-        .read(&mark)
-        .map_err(|error| unread(&error))?
-        .ok_or_else(|| format!("{} is not there", mark.display()))?;
-    let founded = std::str::from_utf8(&bytes)
-        .map_err(|error| unread(&error))?
-        .trim()
-        .parse::<u64>()
-        .map_err(|error| unread(&error))?;
-    Ok(format!("{dir}+{founded}"))
-}
-
 #[cfg(all(test, not(target_family = "wasm")))]
 mod tests {
     use super::*;
+    use crate::fs::Native;
 
-    #[test]
-    fn a_chains_directory_reads_as_bound_without_binding_one() {
-        let remotes = tempfile::tempdir().unwrap();
-        let read = |founded| bound(&crate::fs::Native, remotes.path(), "testkit", founded).unwrap();
-        assert_eq!(read(100), None);
-        assert!(!remotes.path().join("testkit").exists());
-        bind(&crate::fs::Native, remotes.path(), "testkit", 100).unwrap();
-        assert_eq!(read(100), Some("testkit".to_owned()));
-        assert_eq!(read(200), Some("testkit+200".to_owned()));
+    const A: [u8; 32] = [1; 32];
+    const B: [u8; 32] = [2; 32];
+
+    fn bind_at(remotes: &tempfile::TempDir, founded: u64, genesis: &[u8; 32]) -> String {
+        bind(&Native, remotes.path(), "home", founded, genesis).unwrap()
+    }
+
+    fn earlier(remotes: &tempfile::TempDir, dir: &str, founded: u64) {
+        let dir = remotes.path().join(dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(dir.join(FOUNDED), founded.to_string()).unwrap();
     }
 
     #[test]
-    fn a_name_binds_to_the_chain_first_seen_under_it() {
+    fn two_networks_of_one_name_and_time_keep_two_directories() {
         let remotes = tempfile::tempdir().unwrap();
-        let first = bind(&crate::fs::Native, remotes.path(), "testkit", 100).unwrap();
-        assert_eq!(first.dir, "testkit");
-        assert!(!first.other_chain);
-        assert_eq!(
-            bind(&crate::fs::Native, remotes.path(), "testkit", 100).unwrap(),
-            first
-        );
-        let other = bind(&crate::fs::Native, remotes.path(), "testkit", 200).unwrap();
-        assert_eq!(other.dir, "testkit+200");
-        assert!(other.other_chain);
-        assert_eq!(
-            bind(&crate::fs::Native, remotes.path(), "testkit", 200).unwrap(),
-            other
-        );
-        assert_eq!(
-            bind(&crate::fs::Native, remotes.path(), "testkit", 100).unwrap(),
-            first
-        );
-        assert!(bind(&crate::fs::Native, remotes.path(), "", 1).is_err());
-        assert!(bind(&crate::fs::Native, remotes.path(), "..", 1).is_err());
+        let (a, b) = (bind_at(&remotes, 100, &A), bind_at(&remotes, 100, &B));
+        assert_eq!((a.as_str(), b.as_str()), ("home#01010101", "home#02020202"));
+        assert_eq!(bind_at(&remotes, 100, &A), a);
+        assert_eq!(bind_at(&remotes, 100, &B), b);
     }
 
     #[test]
-    fn a_keyrings_chain_is_its_name_and_founding_time() {
+    fn an_earlier_directory_goes_to_the_first_chain_of_its_time_and_to_no_other() {
         let remotes = tempfile::tempdir().unwrap();
-        let disk = &crate::fs::Native;
-        let first = bind(disk, remotes.path(), "testkit", 100).unwrap();
-        assert_eq!(
-            chain(disk, remotes.path(), &first.dir).unwrap(),
-            "testkit+100"
-        );
-        let other = bind(disk, remotes.path(), "testkit", 200).unwrap();
-        assert_eq!(
-            chain(disk, remotes.path(), &other.dir).unwrap(),
-            "testkit+200"
-        );
-        assert!(chain(disk, remotes.path(), "unbound").is_err());
+        earlier(&remotes, "home", 100);
+        assert_eq!(bind_at(&remotes, 100, &A), "home");
+        assert_eq!(bind_at(&remotes, 100, &B), "home#02020202");
+        assert_eq!(bind_at(&remotes, 200, &[3; 32]), "home+200");
+        assert_eq!(bind_at(&remotes, 200, &[4; 32]), "home#04040404");
+        assert_eq!(bind_at(&remotes, 100, &A), "home");
+        assert_eq!(bind_at(&remotes, 200, &[3; 32]), "home+200");
     }
 
     #[test]
-    fn a_damaged_chain_mark_is_never_claimed() {
+    fn a_claimed_directory_outlives_the_one_that_told_the_names_apart() {
         let remotes = tempfile::tempdir().unwrap();
-        let mark = remotes
-            .path()
-            .join("testkit")
-            .join(CHAIN_FOUNDING_TIME_FILE);
-        std::fs::create_dir_all(mark.parent().unwrap()).unwrap();
-        for damaged in ["", "10O", "\u{0}\u{0}"] {
-            std::fs::write(&mark, damaged).unwrap();
-            let refused = bind(&crate::fs::Native, remotes.path(), "testkit", 100).unwrap_err();
-            assert!(refused.contains(CHAIN_FOUNDING_TIME_FILE), "{refused}");
-            let left = std::fs::read_to_string(&mark).unwrap();
-            assert_eq!(left, damaged, "the mark was claimed");
+        earlier(&remotes, "home", 100);
+        assert_eq!(bind_at(&remotes, 200, &B), "home+200");
+        std::fs::remove_dir_all(remotes.path().join("home")).unwrap();
+        assert_eq!(bind_at(&remotes, 200, &B), "home+200");
+    }
+
+    #[test]
+    fn a_founding_keeps_the_directory_its_network_is_bound_to_once_it_has_a_genesis() {
+        let remotes = tempfile::tempdir().unwrap();
+        let founded = |time| founding(&Native, remotes.path(), "home", time).unwrap();
+        let held = |time| bound(&Native, remotes.path(), "home", time, None).unwrap();
+        assert_eq!(held(100), None);
+        assert_eq!(founded(100), "home");
+        assert_eq!(founded(200), "home+200");
+        assert_eq!(held(100).as_deref(), Some("home"));
+        assert_eq!(bind_at(&remotes, 100, &A), "home");
+        assert_eq!(bind_at(&remotes, 200, &B), "home+200");
+    }
+
+    #[test]
+    fn a_directory_reads_as_bound_without_binding_one() {
+        let remotes = tempfile::tempdir().unwrap();
+        let read = |genesis| bound(&Native, remotes.path(), "home", 100, Some(genesis)).unwrap();
+        assert_eq!(read(&A), None);
+        assert_eq!(std::fs::read_dir(remotes.path()).unwrap().count(), 0);
+        bind_at(&remotes, 100, &A);
+        assert_eq!(read(&A).as_deref(), Some("home#01010101"));
+        assert_eq!(read(&B), None);
+    }
+
+    #[test]
+    fn a_name_that_names_no_directory_is_refused() {
+        let remotes = tempfile::tempdir().unwrap();
+        for name in ["", ".."] {
+            assert!(bind(&Native, remotes.path(), name, 1, &A).is_err());
         }
-        std::fs::remove_file(&mark).unwrap();
-        std::fs::create_dir(&mark).unwrap();
-        assert!(bind(&crate::fs::Native, remotes.path(), "testkit", 100).is_err());
-        assert!(mark.is_dir());
     }
 
     #[test]
-    fn a_key_directory_from_before_the_binding_goes_to_the_first_chain_that_connects() {
+    fn a_store_kept_by_network_finds_earlier_directories_under_their_old_name() {
         let remotes = tempfile::tempdir().unwrap();
-        let keys = remotes
-            .path()
-            .join("testkit")
-            .join("keys")
-            .join("default.key");
-        std::fs::create_dir_all(keys.parent().unwrap()).unwrap();
-        std::fs::write(&keys, "sealed").unwrap();
-        assert_eq!(
-            bind(&crate::fs::Native, remotes.path(), "testkit", 7)
-                .unwrap()
-                .dir,
-            "testkit"
-        );
-        assert!(keys.exists(), "the old key is left where it was");
-        assert!(
-            bind(&crate::fs::Native, remotes.path(), "testkit", 8)
-                .unwrap()
-                .other_chain
-        );
+        earlier(&remotes, "home", 100);
+        let named = |dir: &str| chain(&Native, remotes.path(), dir).unwrap();
+        assert_eq!(named(&bind_at(&remotes, 100, &A)), "home+100");
+        assert_eq!(named(&bind_at(&remotes, 200, &B)), "home+200");
+        assert_eq!(named(&bind_at(&remotes, 100, &[3; 32])), "home#03030303");
+        assert!(chain(&Native, remotes.path(), "unbound").is_err());
+    }
+
+    #[test]
+    fn a_damaged_mark_is_never_claimed() {
+        let remotes = tempfile::tempdir().unwrap();
+        for (file, damaged) in [(FOUNDED, ""), (FOUNDED, "10O"), (GENESIS, "0101")] {
+            earlier(&remotes, "home", 100);
+            let mark = remotes.path().join("home").join(file);
+            std::fs::write(&mark, damaged).unwrap();
+            let refused = bind(&Native, remotes.path(), "home", 100, &A).unwrap_err();
+            assert!(refused.contains(file), "{refused}");
+            assert_eq!(std::fs::read_to_string(&mark).unwrap(), damaged);
+        }
+    }
+
+    #[test]
+    fn a_key_from_before_the_marks_goes_to_the_first_chain_that_connects() {
+        let remotes = tempfile::tempdir().unwrap();
+        let key = remotes.path().join("home").join(KEY_FROM_BEFORE_MARKS);
+        std::fs::create_dir_all(key.parent().unwrap()).unwrap();
+        std::fs::write(&key, "sealed").unwrap();
+        assert_eq!(bind_at(&remotes, 7, &A), "home");
+        assert_eq!(bind_at(&remotes, 8, &B), "home#02020202");
     }
 }

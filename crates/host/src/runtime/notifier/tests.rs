@@ -175,15 +175,29 @@ fn listed(program: &str, blob: &[u8]) -> Program {
 pub(super) fn rows(program: &str) -> Vec<notify::Entry> {
     notify::center()
         .lock()
-        .entries("fake-network#0")
+        .entries("fake-network#00000000")
         .filter(|entry| entry.program == program)
         .cloned()
         .collect()
 }
 
 pub(super) fn allow(program: &str) {
-    crate::backend::edit_prefs(|prefs| {
-        prefs["notify_views"] = serde_json::json!({ program: "Allow" });
+    say(program, "Allow");
+}
+
+fn say(program: &str, word: &str) {
+    crate::backend::note_endpoint(
+        crate::backend::RecentEndpoint {
+            url: "http://fake".into(),
+            network: "fake-network".into(),
+            genesis: Some([0; 32]),
+            ..Default::default()
+        },
+        None,
+    );
+    crate::backend::save_notices("fake-network#00000000", |words| {
+        words.clear();
+        words.insert(program.to_owned(), word.to_owned());
     });
 }
 
@@ -316,7 +330,7 @@ fn one_notifier_runs_per_program_until_its_code_moves() {
         recipient
             .center
             .lock()
-            .entries("fake-network#0")
+            .entries("fake-network#00000000")
             .cloned()
             .collect::<Vec<_>>()
     };
@@ -375,16 +389,11 @@ fn a_blocked_program_runs_no_notifier() {
     let program = "notifier-tests-blocked";
     let blob = blob_carrying(&notifier_posting("Blocked", "notify,", &mention()));
     let node = FakeNode::new(Vec::new(), Vec::new(), vec![blob.clone()]);
-    crate::backend::edit_prefs(|prefs| {
-        prefs["notify_views"] = serde_json::json!({ program: "Block" });
-    });
-    // the kept settings are this thread's: read again
-    Settings::load();
+    say(program, "Block");
     let notifiers = Notifiers::default();
     notifiers.reconcile(&node.asked_of, &[listed(program, &blob)]);
     assert!(notifiers.running().is_empty());
     allow(program);
-    Settings::load();
     notifiers.reconcile(&node.asked_of, &[listed(program, &blob)]);
     assert_eq!(notifiers.running(), [program]);
 }
@@ -543,7 +552,7 @@ impl crate::contract::Banners for Raised {
 /// `store` and its notices raised on `raised`: what pushd hands
 /// `notify_for`.
 fn recipient(account: u64, store: PathBuf, raised: Arc<Raised>) -> Recipient {
-    let session = super::super::props(true, "fake-network#0", "ab", Some(account), "");
+    let session = super::super::props(true, "fake-network#00000000", "ab", Some(account), "");
     Recipient {
         session: tokio::sync::watch::channel(Some(session)).0,
         store,
@@ -615,7 +624,7 @@ fn each_recipient_has_its_own_notices_and_store() {
         assert!(matches!(intent, Intent::Notified));
         raised.wait_for(1);
         let file = store
-            .join("fake-network_230")
+            .join("fake-network_2300000000")
             .join("accounts")
             .join(store.file_name().unwrap())
             .join(format!("{program}.borsh"));
@@ -713,7 +722,7 @@ fn one_fanned_notifier_tells_each_account_in_its_own_name() {
         assert!(matches!(intent, Intent::Notified));
         raised.wait_for(1);
         let file = store
-            .join("fake-network_230")
+            .join("fake-network_2300000000")
             .join("accounts")
             .join(store.file_name().unwrap())
             .join(format!("{program}.borsh"));
@@ -890,7 +899,7 @@ fn a_new_key_on_the_session_starts_the_notifier_again_under_it() {
         ..Notifiers::default()
     };
     notifiers.reconcile(&node.asked_of, &[listed(program, &blob)]);
-    let network = store.path().join("fake-network_230");
+    let network = store.path().join("fake-network_2300000000");
     let kept = || {
         let file = network
             .join("accounts")
@@ -905,7 +914,7 @@ fn a_new_key_on_the_session_starts_the_notifier_again_under_it() {
     assert!(kept());
     recipient.session.send_replace(Some(super::super::props(
         true,
-        "fake-network#0",
+        "fake-network#00000000",
         "cd",
         Some(2),
         "",

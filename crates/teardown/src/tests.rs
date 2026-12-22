@@ -17,6 +17,7 @@ fn ending() -> Chain {
     Chain {
         name: "ending".to_owned(),
         founded: 1_796_000_000_000,
+        genesis: None,
     }
 }
 
@@ -49,6 +50,7 @@ fn a_network_whose_node_runs_on_another_computer_leaves_the_chain_alone() {
     let other = Chain {
         name: "ending".to_owned(),
         founded: 1,
+        genesis: None,
     };
     let desk = Desk::running(&[(other, NODE)]);
     let planned = block_on(plan(&desk, None, ME, ending())).expect("a plan");
@@ -61,6 +63,7 @@ fn of_two_nodes_here_only_the_one_whose_workspace_names_the_chain_is_stopped_and
     let other = Chain {
         name: "other".to_owned(),
         founded: 2,
+        genesis: None,
     };
     let beside = "/home/person/.ducktape/nodes/5e6f7a8b";
     let desk = Desk::running(&[(other, beside), (ending(), NODE)]);

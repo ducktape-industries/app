@@ -86,6 +86,19 @@ programs and then moves the pin here.
 - **Host and view runner.** `crates/view-runner` is the contract between the
   host and whatever runs a view's code (wasmtime, JavaScriptCore, the page's
   WebAssembly); its README holds the rules every runner keeps.
+- **Device and networks.** A device tells networks apart by genesis, never by
+  name: a name is what a person calls a network, and two may share it. Each
+  network has one record in prefs.json
+  (`crates/host/src/backend/networks.rs`) that holds its nodes and everything
+  this device keeps for it, so a new fact about a network is a field there and
+  goes when the network is forgotten. Records are found by chain id, which is
+  the name and four bytes of the genesis, so a network with a known one's id is
+  refused where it is met (`keyring_of`, the same file). A network's keys live
+  in the one directory marked with its genesis
+  (`crates/noded-client/src/keyring.rs`) and stay when it is forgotten, since
+  they may be the only way into the account. A passkey's handle names the whole
+  genesis (`crates/host/src/backend/passkey.rs`), as no one can rewrite it
+  later.
 - **Host and node.** `crates/noded-client` speaks the node's `/v1` wire.
   `NODE_CONTRACT` in `crates/noded-client/src/wire.rs` names the contract
   this build was made against and gates nothing: the messages every client

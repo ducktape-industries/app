@@ -775,6 +775,7 @@ fn removing_a_founded_node_ends_it_as_teardown_does_with_its_keys() {
     let chain = Chain {
         name: "pond".to_owned(),
         founded: 7,
+        genesis: None,
     };
     let removing = removed_here(&computer, Some("/nodes/a".into()), Some(chain));
     assert_eq!(rt::task::handle().block_on(removing), Ok(()));

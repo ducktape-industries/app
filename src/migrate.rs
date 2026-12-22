@@ -163,11 +163,7 @@ fn apart(path: &Path) -> Vec<Open> {
 
 fn freed(profile: &str, dirs: &[PathBuf]) -> Moved {
     let config = &dirs[0];
-    let recent = read_json(&config.join(PREFS))
-        .map(|prefs| ducktape_host::backend::endpoints_in(&prefs))
-        .unwrap_or_default();
-    let node = recent.first().map(|endpoint| endpoint.url.clone());
-    ducktape_host::backend::add_endpoints(recent);
+    let node = networks_taken(&config.join(PREFS));
     let windows = read_json(&config.join("windows.json"));
     let records = windows.as_ref().and_then(serde_json::Value::as_object);
     let open = (records.into_iter().flatten())
@@ -188,6 +184,24 @@ fn freed(profile: &str, dirs: &[PathBuf]) -> Moved {
         profile: profile.to_owned(),
         open,
     }
+}
+
+fn networks_taken(prefs: &Path) -> Option<String> {
+    let mut kept = read_json(prefs)?;
+    let networks = ducktape_host::backend::networks_in(&kept);
+    let recent = ducktape_host::backend::recent_of(&networks);
+    let node = recent.first().map(|endpoint| endpoint.url.clone());
+    if !ducktape_host::backend::add_networks(networks) {
+        return node;
+    }
+    ducktape_host::backend::without_networks(&mut kept);
+    let written = serde_json::to_vec_pretty(&kept)
+        .map_err(std::io::Error::other)
+        .and_then(|bytes| noded_client::fs::atomic_write(prefs, &bytes, false));
+    if let Err(error) = written {
+        unmoved(prefs, &error);
+    }
+    node
 }
 
 fn move_in(dir: &Path, install: Option<&Path>) {
@@ -468,11 +482,11 @@ mod tests {
         let (ours, theirs) = (at.install.join(PREFS), at.profile.join(PREFS));
         put(
             &ours,
-            r#"{"appearance":"dark","device_keys":{"one":"a"},"endpoints":[{"url":"https://one"}]}"#,
+            r#"{"appearance":"dark","memory":{"one":"a"},"spotlight_recent":["chat"]}"#,
         );
         put(
             &theirs,
-            r#"{"appearance":"light","sidebar_width":320,"open_groups":["dm"],"device_keys":{"two":"b"}}"#,
+            r#"{"appearance":"light","sidebar_width":320,"open_groups":["dm"],"memory":{"two":"b"}}"#,
         );
         move_in(&at.profile, Some(&at.install));
         assert_eq!(
@@ -481,18 +495,34 @@ mod tests {
                 "appearance": "dark",
                 "sidebar_width": 320,
                 "open_groups": ["dm"],
-                "device_keys": {"one": "a", "two": "b"},
-                "endpoints": [{"url": "https://one"}],
+                "memory": {"one": "a", "two": "b"},
+                "spotlight_recent": ["chat"],
             })
         );
         assert_eq!(json(&at.kept.join(PREFS))["appearance"], "light");
 
-        put(
-            &theirs,
-            r#"{"sidebar_width":320,"device_keys":{"one":"a"}}"#,
-        );
+        put(&theirs, r#"{"sidebar_width":320,"memory":{"one":"a"}}"#);
         assert!(fold_in(&theirs, &ours, Fold::Json).unwrap());
         assert!(!theirs.exists(), "prefs wholly in the folder's stayed");
+    }
+
+    #[test]
+    fn a_profiles_networks_join_this_devices_records_and_its_prefs_bring_none_back() {
+        let at = folders();
+        let theirs = at.profile.join(PREFS);
+        let genesis = "01".repeat(32);
+        let kept = serde_json::json!({
+            "appearance": "light",
+            "endpoints": [{ "url": "https://one", "network": "home", "genesis": genesis }],
+            "notify_views": { "chat": "Allow" },
+        });
+        put(&theirs, kept.to_string());
+        assert_eq!(networks_taken(&theirs).as_deref(), Some("https://one"));
+        assert_eq!(json(&theirs), serde_json::json!({ "appearance": "light" }));
+        let networks = crate::backend::networks();
+        assert_eq!(networks.len(), 1);
+        assert_eq!(networks[0].genesis, Some([1; 32]));
+        assert_eq!(networks[0].notices["chat"], "Allow");
     }
 
     #[test]

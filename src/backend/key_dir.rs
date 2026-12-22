@@ -1,7 +1,6 @@
-//! Where a network's keys live on this device: `remotes/<name>` under the
-//! ducktape home (`Dirs::remotes`, bound to the chain first seen under
-//! that name by `Session`); and the password-locked key file from before
-//! keys moved into the OS.
+//! Where a network's keys live on this device: the directory of `remotes/` under the
+//! ducktape home that `noded_client::keyring` bound to its chain; and the password-locked
+//! key file from before keys moved into the OS.
 
 use std::path::PathBuf;
 

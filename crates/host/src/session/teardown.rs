@@ -269,6 +269,7 @@ impl Teardown {
         let in_hand = (!state.network.is_empty()).then(|| teardown::Chain {
             name: state.network.clone(),
             founded: state.founded,
+            genesis: state.genesis,
         });
         let told_for = self.state.here.as_ref().map(|here| &here.chain);
         if told_for == in_hand.as_ref() {
@@ -581,6 +582,7 @@ mod tests {
             ends: ducktape_teardown::Chain {
                 name: "ending".to_owned(),
                 founded: 1,
+                genesis: None,
             },
             chain: OnChain::Read(standing),
             node: Some(Workspace {
@@ -667,6 +669,7 @@ mod tests {
         let chain = ducktape_teardown::Chain {
             name: "ending".to_owned(),
             founded: 1,
+            genesis: None,
         };
         let mut state = TeardownState {
             here: Some(Here {
@@ -688,6 +691,7 @@ mod tests {
         let other = ducktape_teardown::Chain {
             name: "ending".to_owned(),
             founded: 2,
+            genesis: None,
         };
         assert_eq!(state.offered_for(&other), None, "offered on another chain");
         assert_eq!(state.ending(), Ending::Keys);

@@ -1,7 +1,9 @@
 use super::*;
+use crate::backend::RecentEndpoint;
 use borsh_json::SECTION;
 use commonware_codec::DecodeExt as _;
 use commonware_cryptography::{Signer as _, Verifier as _, ed25519};
+use ducktape_host::session::KnownState;
 use noded_client::wire::{
     FRAME_NAMESPACE, Frame, Head, Located, Preconfirm, Receipt, Submit, Submitted, Tip, Tx, TxAsk,
     TxRef, route,
@@ -23,6 +25,7 @@ fn recent(url: &str, network: &str, founded: u64) -> RecentEndpoint {
         url: url.into(),
         network: network.into(),
         founded,
+        genesis: Some([founded as u8; 32]),
         ..Default::default()
     }
 }
@@ -172,6 +175,13 @@ fn node_running(
     }))
 }
 
+fn bound_key(key: &ed25519::PrivateKey) {
+    let node = status("test-network", 1);
+    let keyring =
+        ducktape_host::backend::keyring_of(&node.network, node.time, &node.genesis).unwrap();
+    crate::backend::device_key::save(&keyring, key).unwrap();
+}
+
 fn heard(requests: &mpsc::Receiver<(String, Vec<u8>)>, route: &str) -> Vec<Vec<u8>> {
     requests
         .try_iter()
@@ -247,14 +257,14 @@ fn hex_digits_of_even_length_read_as_hex_though_they_read_as_base64_too() {
 
 #[test]
 fn the_bound_networks_are_one_per_chain_at_the_node_last_used_for_it() {
-    let list = [
+    let list = vec![
         recent("http://new", "duckpond", 30),
         recent("http://other", "testkit", 5),
         recent("http://older", "duckpond", 30),
         recent("http://old", "duckpond", 10),
     ];
     assert_eq!(
-        bound(&list),
+        bound(&KnownState::reached(list).networks),
         [
             Bound {
                 network: "duckpond".into(),
@@ -277,10 +287,13 @@ fn the_bound_networks_are_one_per_chain_at_the_node_last_used_for_it() {
 
 #[test]
 fn a_bare_name_reaches_its_latest_node_and_a_full_name_its_own_chain() {
-    let chains = bound(&[
-        recent("http://new", "duckpond", 30),
-        recent("http://old", "duckpond", 10),
-    ]);
+    let chains = bound(
+        &KnownState::reached(vec![
+            recent("http://new", "duckpond", 30),
+            recent("http://old", "duckpond", 10),
+        ])
+        .networks,
+    );
     assert_eq!(
         target(&chains, "duckpond"),
         Some(Target {
@@ -303,14 +316,14 @@ fn a_bare_name_reaches_its_latest_node_and_a_full_name_its_own_chain() {
 
 #[test]
 fn an_unknown_network_is_refused_with_the_bound_ones_listed() {
-    crate::backend::note_endpoint(recent("http://127.0.0.1:1", "duckpond", 30));
-    crate::backend::note_endpoint(recent("http://127.0.0.1:2", "testkit", 5));
+    crate::backend::note_endpoint(recent("http://127.0.0.1:1", "duckpond", 30), None);
+    crate::backend::note_endpoint(recent("http://127.0.0.1:2", "testkit", 5), None);
     let ask = Ask::parse(&args(&["elsewhere", "identity", "00"])).unwrap();
     let failure = send(&ask).unwrap_err();
     assert!(matches!(&failure, Failure::Unbound(asked) if asked == "elsewhere"));
     assert_eq!(failure.exit_code(), 2);
     assert!(failure.names_the_bound());
-    let listed = BoundList(bound(&crate::backend::recent_endpoints())).to_string();
+    let listed = BoundList(bound(&crate::backend::networks())).to_string();
     for chain in [
         "testkit+5  http://127.0.0.1:2",
         "duckpond+30  http://127.0.0.1:1",
@@ -321,7 +334,7 @@ fn an_unknown_network_is_refused_with_the_bound_ones_listed() {
 
 #[test]
 fn a_node_that_does_not_answer_is_named_with_the_bound_ones() {
-    crate::backend::note_endpoint(recent("http://127.0.0.1:1", "duckpond", 30));
+    crate::backend::note_endpoint(recent("http://127.0.0.1:1", "duckpond", 30), None);
     let ask = Ask::parse(&args(&["duckpond", "identity", "00"])).unwrap();
     let failure = send(&ask).unwrap_err();
     assert!(
@@ -334,14 +347,21 @@ fn a_node_that_does_not_answer_is_named_with_the_bound_ones() {
 #[test]
 fn a_bare_name_whose_node_runs_a_chain_this_device_has_no_key_for_mints_none() {
     let remotes = &crate::backend::dirs().remotes;
-    noded_client::keyring::bind(&noded_client::fs::Native, remotes, "test-network", 1).unwrap();
+    noded_client::keyring::bind(
+        &noded_client::fs::Native,
+        remotes,
+        "test-network",
+        1,
+        &[1; 32],
+    )
+    .unwrap();
     let (url, _) = node_running(
         "test-network",
         2,
         abi::Outcome::Applied { output: Vec::new() },
         None,
     );
-    crate::backend::note_endpoint(recent(&url, "test-network", 1));
+    crate::backend::note_endpoint(recent(&url, "test-network", 1), None);
     let ask = Ask::parse(&args(&["test-network", "identity", "00"])).unwrap();
     let failure = send(&ask).unwrap_err();
     assert!(
@@ -360,7 +380,7 @@ fn a_full_name_whose_node_now_runs_another_chain_is_refused() {
         abi::Outcome::Applied { output: Vec::new() },
         None,
     );
-    crate::backend::note_endpoint(recent(&url, "test-network", 1));
+    crate::backend::note_endpoint(recent(&url, "test-network", 1), None);
     let ask = Ask::parse(&args(&["test-network+1", "identity", "00"])).unwrap();
     let failure = send(&ask).unwrap_err();
     assert!(
@@ -373,7 +393,7 @@ fn a_full_name_whose_node_now_runs_another_chain_is_refused() {
 #[test]
 fn a_send_signs_one_frame_with_the_bound_key_and_reads_its_block() {
     let key = ed25519::PrivateKey::from_seed(41);
-    crate::backend::device_key::save("test-network", &key).unwrap();
+    bound_key(&key);
     let output = vec![4, 2];
     let (url, requests) = node_running(
         "test-network",
@@ -388,7 +408,7 @@ fn a_send_signs_one_frame_with_the_bound_key_and_reads_its_block() {
             },
         ),
     );
-    crate::backend::note_endpoint(recent(&url, "test-network", 1));
+    crate::backend::note_endpoint(recent(&url, "test-network", 1), None);
     let call = vec![0x0b, 0x15, 0, 0, 0, 0, 0, 0, 0];
     let ask = Ask {
         network: "test-network".into(),
@@ -436,11 +456,11 @@ fn a_send_signs_one_frame_with_the_bound_key_and_reads_its_block() {
 #[test]
 fn a_write_the_program_refuses_is_its_refusal_once_a_block_carries_it() {
     let key = ed25519::PrivateKey::from_seed(42);
-    crate::backend::device_key::save("test-network", &key).unwrap();
+    bound_key(&key);
     let refusal = abi::Refusal::new("unauthorized", "this key manages no such account");
     let rejected = abi::Outcome::Rejected(refusal.clone());
     let (url, requests) = node_running("test-network", 1, rejected.clone(), located(9, rejected));
-    crate::backend::note_endpoint(recent(&url, "test-network", 1));
+    crate::backend::note_endpoint(recent(&url, "test-network", 1), None);
     let ask = Ask::parse(&args(&["test-network", "identity", "00"])).unwrap();
     let sent = send(&ask).unwrap();
     assert_eq!(sent.height, Some(9));
@@ -514,9 +534,9 @@ fn node_running_identity(code: Vec<u8>) -> (String, mpsc::Receiver<(String, Vec<
 #[test]
 fn a_json_op_is_encoded_through_the_programs_own_schema_and_sent_as_its_bytes() {
     let key = ed25519::PrivateKey::from_seed(43);
-    crate::backend::device_key::save("test-network", &key).unwrap();
+    bound_key(&key);
     let (url, requests) = node_running_identity(identity_code());
-    crate::backend::note_endpoint(recent(&url, "test-network", 1));
+    crate::backend::note_endpoint(recent(&url, "test-network", 1), None);
     let op = r#"{"set_name": {"account": 12, "name": "chat"}}"#;
     let ask = Ask::parse(&args(&["test-network", "identity", op])).unwrap();
     let sent = send(&ask).unwrap();
@@ -541,9 +561,9 @@ fn a_json_op_is_encoded_through_the_programs_own_schema_and_sent_as_its_bytes() 
 #[test]
 fn a_json_op_for_a_program_the_network_does_not_run_sends_nothing() {
     let key = ed25519::PrivateKey::from_seed(44);
-    crate::backend::device_key::save("test-network", &key).unwrap();
+    bound_key(&key);
     let (url, requests) = node_running_identity(identity_code());
-    crate::backend::note_endpoint(recent(&url, "test-network", 1));
+    crate::backend::note_endpoint(recent(&url, "test-network", 1), None);
     let ask = Ask::parse(&args(&["test-network", "chat", r#"{"post": {}}"#])).unwrap();
     let failure = send(&ask).unwrap_err();
     assert!(

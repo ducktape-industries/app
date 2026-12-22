@@ -56,7 +56,7 @@ fn size_of(window: &Window) -> (f32, f32) {
 pub(crate) struct Kept {
     app: crate::shell::entities::Entities,
     prefs: Option<serde_json::Value>,
-    asking: std::collections::BTreeSet<String>,
+    asking: std::collections::BTreeSet<(String, String)>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -842,7 +842,7 @@ impl OverlayLayer {
                 let program = row.program;
                 let at = crate::runtime::slug(program);
                 let name = super::super::tab_label(&row);
-                let chosen = settings.views.get(program).copied();
+                let chosen = settings.word(self.notifications.read(cx).chain(), program);
                 let week = self.notifications.read(cx).this_week(program, now);
                 let hint = match week {
                     0 => t.says("None yet", "아직 없음").to_owned(),

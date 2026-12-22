@@ -3176,7 +3176,7 @@ fn a_swipe_let_go_during_a_tick_waits_for_the_backs_own_answer(cx: &mut TestAppC
 }
 
 fn session(signer: &str) -> Vec<u8> {
-    crate::runtime::props(true, "fake-network#0", signer, None, "")
+    crate::runtime::props(true, "fake-network#00000000", signer, None, "")
 }
 
 fn holding_a_socket(
@@ -3318,7 +3318,7 @@ fn the_first_unlock_and_the_same_key_restart_nothing(cx: &mut TestAppContext) {
         Arc::ptr_eq(&alive_of(&seat, &native), &old),
         "a first unlock restarted the view"
     );
-    let moved = crate::runtime::props(false, "fake-network#0", "aa", Some(4), "");
+    let moved = crate::runtime::props(false, "fake-network#00000000", "aa", Some(4), "");
     nudge(&seat, &moved, &mut native);
     assert!(
         Arc::ptr_eq(&alive_of(&seat, &native), &old),

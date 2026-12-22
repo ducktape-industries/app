@@ -58,9 +58,21 @@ impl Disk for Native {
             .truncate(false)
             .write(true)
             .open(path)?;
-        file.lock()?;
+        lock(&file)?;
         Ok(Some(Box::new(file)))
     }
+}
+
+#[cfg(unix)]
+fn lock(file: &std::fs::File) -> std::io::Result<()> {
+    use rustix::fs::{FlockOperation, flock};
+    rustix::io::retry_on_intr(|| flock(file, FlockOperation::LockExclusive))?;
+    Ok(())
+}
+
+#[cfg(not(unix))]
+fn lock(file: &std::fs::File) -> std::io::Result<()> {
+    file.lock()
 }
 
 fn folder_of(path: &Path) -> std::io::Result<()> {

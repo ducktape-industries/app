@@ -8,7 +8,7 @@
 //! Spotlight, among those harness says the account may ask ([`quickchat`]); finding typed text in message and page
 //! bodies for Spotlight ([`search`]); a view's
 //! wasm out of its program's blob ([`views`]); prefs.json ([`prefs`]),
-//! the recent-nodes list ([`endpoints`]); the access info each node gave this device
+//! one record per network this device knows ([`networks`]); the access info each node gave this device
 //! (`access`) and the reach from anywhere it feeds (`reach`), both feature `reach`; where the host keeps its files
 //! ([`dirs`], the shell's word). What only the desktop runs (this device's
 //! key in the OS store, the key directory, a passkey's touch through the auth
@@ -19,12 +19,12 @@
 mod access;
 pub mod app_log;
 pub mod blobs;
-mod endpoints;
 pub mod founding;
 pub mod identity;
 pub mod join;
 #[cfg_attr(not(feature = "live-client"), allow(dead_code))]
 pub mod live;
+mod networks;
 pub mod passkey;
 mod prefs;
 pub mod quickchat;
@@ -44,8 +44,8 @@ pub fn dirs() -> &'static crate::contract::Dirs {
 }
 #[cfg(feature = "reach")]
 pub use access::{
-    HeldAccess, device_invite, drop_another, held_access, note_access, note_proof, open_access,
-    spend_invite,
+    HeldAccess, device_invite, drop_another, held_access, held_in, note_access, note_proof,
+    open_access, spend_invite,
 };
 
 /// A device holds no access info to hand out without `reach`.
@@ -53,23 +53,26 @@ pub use access::{
 pub fn device_invite(_: &str) -> Option<(Vec<u8>, String)> {
     None
 }
-pub use endpoints::{
-    NetworkPlace, RecentEndpoint, add_endpoints, endpoints_in, forget_endpoint, move_network,
-    network_order, note_endpoint, note_signed_in, recent_endpoints,
+#[cfg(any(test, feature = "test-support"))]
+pub use networks::records_of;
+pub use networks::{
+    NetworkPlace, NetworkRecord, NodeRecord, RecentEndpoint, add_networks, forget_endpoint,
+    keyring_of, load_verification, move_network, networks, networks_in, note_endpoint,
+    note_signed_in, recent_endpoints, recent_of, save_halo_on, save_verification, without_networks,
 };
+pub(crate) use networks::{moves as network_moves, save_notices};
 #[cfg(feature = "ui")]
-pub(crate) use endpoints::{network_marks, note_mark};
+pub(crate) use networks::{note_picture, verified_in};
 pub use noded_client::Client as RpcClient;
 pub use noded_client::wire::{Layer, Status as NodeStatus};
 #[cfg(any(test, feature = "test-support"))]
 pub use prefs::prefs_reads;
 pub use prefs::{
-    Appearance, Layout, device_key_of, device_view_bytes, edit_prefs, load_appearance, load_debug,
-    load_halos_off, load_launcher_shortcut, load_layout, load_login_asked, load_look, load_motion,
-    load_open_groups, load_sidebar_width, load_text_size, load_verification, load_view_bytes,
-    memory_bounds, note_device_key, read_prefs, save_appearance, save_debug, save_halos_off,
-    save_launcher_shortcut, save_layout, save_login_asked, save_look, save_motion,
-    save_open_groups, save_sidebar_width, save_text_size, save_verification, save_view_bytes,
+    Appearance, Layout, device_view_bytes, edit_prefs, load_appearance, load_debug,
+    load_launcher_shortcut, load_layout, load_login_asked, load_look, load_motion,
+    load_open_groups, load_sidebar_width, load_text_size, load_view_bytes, memory_bounds,
+    read_prefs, save_appearance, save_debug, save_launcher_shortcut, save_layout, save_login_asked,
+    save_look, save_motion, save_open_groups, save_sidebar_width, save_text_size, save_view_bytes,
     seat_views_in, view_bytes,
 };
 pub use prefs::{load_language, save_language};

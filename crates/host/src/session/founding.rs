@@ -1197,7 +1197,11 @@ impl Founding {
 
 fn chain_of(record: &Record) -> Option<ducktape_teardown::Chain> {
     let (name, founded) = record.consent.clone()?;
-    Some(ducktape_teardown::Chain { name, founded })
+    Some(ducktape_teardown::Chain {
+        name,
+        founded,
+        genesis: None,
+    })
 }
 
 impl Record {

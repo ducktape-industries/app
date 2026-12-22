@@ -585,7 +585,7 @@ pub trait Passkeys: Send + Sync {
 
 /// Where the host keeps files. `cache` the OS may purge; `config` and
 /// `data` it keeps; `remotes` holds the keyring directories
-/// (`noded_client::keyring::bind(disk, remotes, network, founded)`); `runtime`
+/// (`noded_client::keyring::bind`, one per genesis); `runtime`
 /// is a directory that EXISTS and that only this user or app can enter:
 /// every `OsServices` impl makes it so before `install` (the desktop:
 /// `$XDG_RUNTIME_DIR/ducktape`, else one it creates mode 0700), because
@@ -600,7 +600,7 @@ pub struct Dirs {
     pub config: PathBuf,
     /// What the app keeps: the notification centre's log, view stores.
     pub data: PathBuf,
-    /// The keyring directories, one per network name. The ONE source: the
+    /// The keyring directories, one per chain. The ONE source: the
     /// desktop's key files resolve under it too.
     pub remotes: PathBuf,
     /// The private directory the AX door's file goes in (see above).

@@ -305,20 +305,20 @@ impl Account {
     /// same network keeps the screen it was on.
     pub fn take_up(
         &mut self,
-        keyring: noded_client::keyring::Keyring,
+        keyring: String,
         client: backend::RpcClient,
         seat: backend::NetworkSeat,
         cx: &mut Context<Self>,
     ) -> bool {
         let _timed = timed();
-        let left = keyring.dir != self.keyring || seat.chain() != self.seat.chain();
+        let left = keyring != self.keyring || seat.chain() != self.seat.chain();
         if left {
             self.leave_network(cx);
         }
         if self.screen(cx) == Screen::Connect {
             self.show(self.entry_screen(), cx);
         }
-        self.keyring = keyring.dir;
+        self.keyring = keyring;
         self.client = client;
         self.seat = seat;
         self.seat.hold_seat(cx.entity_id().as_u64());
@@ -475,9 +475,6 @@ impl Account {
         let _timed = timed();
         self.call = None;
         self.edit(|state| state.busy = false, cx);
-        if !self.keyring.is_empty() {
-            backend::note_device_key(&self.keyring, self.state.signer_key());
-        }
         if self.screen(cx) == Screen::Founding {
             return self.resolve(cx);
         }

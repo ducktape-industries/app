@@ -1,18 +1,17 @@
 //! The person's word on notices: this device's settings in the prefs file
-//! (banners at all, banners in front) and their
-//! per-view [`Permission`], read off disk once and kept, and saved by the
-//! settings and permission-bar screens.
+//! (banners at all, banners in front) and their [`Permission`] for each
+//! view of each network, kept in that network's record; read off disk once
+//! and kept, and saved by the settings and permission-bar screens.
 
 #[cfg(any(test, feature = "test-support"))]
 use std::cell::RefCell;
 use std::collections::BTreeMap;
 
 use super::center::Center;
-use crate::backend::{edit_prefs, read_prefs};
+use crate::backend::{edit_prefs, network_moves, networks_in, read_prefs, save_notices};
 
 pub(super) const NOTIFY_PREF: &str = "desktop_notifications";
 pub(super) const FRONT_PREF: &str = "notify_in_front";
-pub(super) const VIEWS_PREF: &str = "notify_views";
 pub(super) const PAUSE_PREF: &str = "notify_paused_until";
 
 /// The person's word on one view's notices; no word yet is `None`.
@@ -45,7 +44,9 @@ pub struct Settings {
     /// Banners at all. Default on: only an explicit `false` turns it off.
     pub banners: bool,
     pub in_front: bool,
-    pub views: BTreeMap<String, Permission>,
+    /// The words said on each chain's programs, by chain and program: a name
+    /// is no proof of the program it names on another network.
+    pub views: BTreeMap<String, BTreeMap<String, Permission>>,
     /// The word on a program `views` holds none for: `None` logs its
     /// notices, rings its calls and asks the person (the permission bar); a
     /// host with no one to ask answers for them (`crates/pushd`), and so
@@ -55,14 +56,14 @@ pub struct Settings {
 }
 
 #[cfg(not(any(test, feature = "test-support")))]
-static KEPT: std::sync::Mutex<Option<Settings>> = std::sync::Mutex::new(None);
+static KEPT: std::sync::Mutex<Option<(u64, Settings)>> = std::sync::Mutex::new(None);
 
 #[cfg(any(test, feature = "test-support"))]
 thread_local! {
-    static KEPT: RefCell<Option<Settings>> = const { RefCell::new(None) };
+    static KEPT: RefCell<Option<(u64, Settings)>> = const { RefCell::new(None) };
 }
 
-fn kept<R>(change: impl FnOnce(&mut Option<Settings>) -> R) -> R {
+fn kept<R>(change: impl FnOnce(&mut Option<(u64, Settings)>) -> R) -> R {
     #[cfg(not(any(test, feature = "test-support")))]
     return change(&mut KEPT.lock().unwrap_or_else(|poisoned| poisoned.into_inner()));
     #[cfg(any(test, feature = "test-support"))]
@@ -73,23 +74,45 @@ impl Settings {
     /// Off the prefs file, and kept for [`Settings::kept`].
     pub fn load() -> Self {
         let asks = crate::contract::os().facts().os_asks_notices;
+        let moves = network_moves::count();
         let settings = Self::of(&read_prefs().unwrap_or_default(), asks);
-        kept(|kept| *kept = Some(settings.clone()));
+        kept(|kept| *kept = Some((moves, settings.clone())));
         settings
     }
 
-    /// As last read, or off the prefs file the first time: what each post
-    /// is judged by, without a prefs read per post.
+    /// As last read, or off the prefs file the first time and once a
+    /// network's record moved: what each post is judged by, without a prefs
+    /// read per post.
     pub fn kept() -> Self {
-        kept(|kept| kept.clone()).unwrap_or_else(Self::load)
+        let moves = network_moves::count();
+        kept(|kept| kept.clone())
+            .filter(|(read_at, _)| *read_at == moves)
+            .map_or_else(Self::load, |(_, settings)| settings)
+    }
+
+    /// The word on `program`'s notices on `chain`: the person's, else the one
+    /// this device answers with for them.
+    pub fn word(&self, chain: &str, program: &str) -> Option<Permission> {
+        (self.views.get(chain))
+            .and_then(|views| views.get(program).copied())
+            .or(self.unasked)
+    }
+
+    /// The programs of `chain` the person blocked.
+    pub fn blocked(&self, chain: &str) -> Vec<String> {
+        (self.views.get(chain).into_iter().flatten())
+            .filter(|(_, word)| **word == Permission::Block)
+            .map(|(program, _)| program.clone())
+            .collect()
     }
 
     pub(super) fn of(prefs: &serde_json::Value, os_asks: bool) -> Self {
-        let views = prefs[VIEWS_PREF]
-            .as_object()
-            .into_iter()
-            .flatten()
-            .filter_map(|(program, word)| Some((program.clone(), Permission::of(word.as_str()?)?)))
+        let views = (networks_in(prefs).into_iter())
+            .filter_map(|record| {
+                let words = (record.notices.iter())
+                    .filter_map(|(program, word)| Some((program.clone(), Permission::of(word)?)));
+                Some((record.chain()?, words.collect()))
+            })
             .collect();
         Self {
             banners: prefs[NOTIFY_PREF].as_bool().unwrap_or(true),
@@ -126,48 +149,41 @@ pub fn save_in_front(show: bool) {
     edit(|prefs| prefs[FRONT_PREF] = serde_json::json!(if show { "show" } else { "hide" }));
 }
 
-/// The person answered a view: its bar goes, and the word is kept.
-/// A program blocked has no notifier running, and one let through again
-/// has its own started (`runtime::notifier`).
-pub fn set_permission(center: &mut Center, program: &str, permission: Permission) {
-    edit(|prefs| {
-        if !prefs[VIEWS_PREF].is_object() {
-            prefs[VIEWS_PREF] = serde_json::json!({});
-        }
-        prefs[VIEWS_PREF][program] = serde_json::json!(permission.word());
+/// The person answered a view of `chain`: its bar goes, and the word is
+/// kept for that network alone. A program blocked has no notifier running,
+/// and one let through again has its own started (`runtime::notifier`).
+pub fn set_permission(center: &mut Center, chain: &str, program: &str, permission: Permission) {
+    save_notices(chain, |words| {
+        words.insert(program.to_owned(), permission.word().to_owned());
     });
-    center.asking.remove(program);
-    crate::runtime::notifier::permission_moved(program, permission);
+    center.asking.remove(&asked(chain, program));
+    crate::runtime::notifier::permission_moved(chain, program, permission);
 }
 
-pub fn carry_permissions(renames: &[(String, String)]) {
-    let due = carried(&mut read_prefs().unwrap_or_default(), renames);
-    if due {
-        edit(|prefs| {
-            carried(prefs, renames);
-        });
-    }
+/// A program and the chain it runs on, as the centre remembers which of them ask.
+pub(super) fn asked(chain: &str, program: &str) -> (String, String) {
+    (chain.to_owned(), program.to_owned())
 }
 
-pub(super) fn carried(prefs: &mut serde_json::Value, renames: &[(String, String)]) -> bool {
-    let Some(views) = prefs[VIEWS_PREF].as_object_mut() else {
-        return false;
-    };
-    let mut moved = false;
+/// `chain` renamed programs: each new name takes its old one's word there.
+pub fn carry_permissions(chain: &str, renames: &[(String, String)]) {
+    save_notices(chain, |words| carried(words, renames));
+}
+
+pub(super) fn carried(views: &mut BTreeMap<String, String>, renames: &[(String, String)]) {
     for (from, to) in renames.iter().rev() {
         let word = views.get(from).cloned();
         let unsaid = !views.contains_key(to);
         if let Some(word) = word.filter(|_| unsaid) {
             views.insert(to.clone(), word);
-            moved = true;
         }
     }
-    moved
 }
 
 /// "Not now": the bar goes for this run; the view's notices stay logged
 /// silently and its calls still ring, and the bar asks again next launch.
-pub fn not_now(center: &mut Center, program: &str) {
-    center.asking.remove(program);
-    center.not_now.insert(program.to_owned());
+pub fn not_now(center: &mut Center, chain: &str, program: &str) {
+    let asked = asked(chain, program);
+    center.asking.remove(&asked);
+    center.not_now.insert(asked);
 }

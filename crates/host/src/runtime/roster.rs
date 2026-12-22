@@ -538,15 +538,16 @@ pub(super) fn of_chain(chain: &str) -> Option<Arc<Network>> {
         .find(|network| network.chain() == Some(chain))
 }
 
-/// The chain id `duck://` links name of the node answering `status`: its
-/// network and genesis salt; the name alone when the genesis yields none.
+/// The chain the node answering `status` serves, as this device tells it apart.
 pub fn chain_of(status: &crate::backend::NodeStatus) -> String {
     chain_named(&status.network, &status.genesis)
 }
 
+/// The chain id `duck://` links name a network by, its name and genesis salt; spelled the same for
+/// a name no link can carry, which tells it apart here and links nowhere.
 pub fn chain_named(network: &str, genesis: &[u8; 32]) -> String {
-    ducklink::ChainId::of(network, genesis)
-        .map_or_else(|| network.to_owned(), |chain| chain.to_string())
+    let salt = noded_client::hex::hex_encode(&genesis[..4]);
+    format!("{network}#{salt}")
 }
 
 /// A roster as a node last listed it, every program and its code, and
@@ -1196,7 +1197,7 @@ pub(super) async fn read_roster(
         if let Some(renames) = renames {
             let moved = bound.renames != renames;
             if moved {
-                super::notify::carry_permissions(&renames);
+                super::notify::carry_permissions(&asked_of.chain, &renames);
             }
             bound.renames = renames;
         }

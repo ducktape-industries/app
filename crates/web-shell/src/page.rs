@@ -208,9 +208,8 @@ fn launch(
     let os: Arc<dyn OsServices> = Arc::new(crate::os::WebOs::new(disk, secrets));
     ducktape_host::contract::install(os.clone());
     let links = opened_by(&path);
-    let node = node.or_else(|| {
-        crate::node::reached_before(&links, &ducktape_host::backend::recent_endpoints())
-    });
+    let node =
+        node.or_else(|| crate::node::reached_before(&links, &ducktape_host::backend::networks()));
     let boot = Boot {
         os,
         runner: Arc::new(ducktape_host_web::WebRunner::new()),

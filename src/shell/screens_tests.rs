@@ -261,11 +261,12 @@ fn the_key_step_asks_nothing_about_accounts_and_the_account_step_does(cx: &mut T
 #[gpui_kit::test]
 fn recent_endpoint_rows_and_their_forget_buttons_are_tab_reachable(cx: &mut TestAppContext) {
     let mut seed = Seed::boot();
-    seed.known.recent_endpoints = vec![crate::backend::RecentEndpoint {
-        url: "http://127.0.0.1:9000".to_string(),
-        network: "testkit".to_string(),
-        ..Default::default()
-    }];
+    seed.known =
+        ducktape_host::session::KnownState::reached(vec![crate::backend::RecentEndpoint {
+            url: "http://127.0.0.1:9000".to_string(),
+            network: "testkit".to_string(),
+            ..Default::default()
+        }]);
     let (_view, mut native) = open(seed, cx);
     let nodes = native.update(draw);
     native.simulate_click(
@@ -547,8 +548,8 @@ fn the_network_switcher_names_the_network_and_its_menu_marks_the_current_one(
     let switcher = find(&nodes, "Button", "Network: testkit");
     assert_eq!(switcher["id"], "shell:network-switcher");
     find(&nodes, "Menu", "Networks");
-    find(&nodes, "MenuItemRadio", "testkit · 127.0.0.1:1 (current)");
-    find(&nodes, "MenuItemRadio", "testkit · 127.0.0.1:2");
+    find(&nodes, "MenuItemRadio", "testkit#01010101 (current)");
+    find(&nodes, "MenuItemRadio", "testkit#02020202");
     let rows = nodes
         .as_array()
         .unwrap()
@@ -579,8 +580,8 @@ fn the_rail_has_a_tile_per_network_in_place_of_the_switcher(cx: &mut TestAppCont
         "the rail stands in for the switcher"
     );
     find(&nodes, "Toolbar", "Networks");
-    find(&nodes, "Button", "testkit · 127.0.0.1:1, current network");
-    find(&nodes, "Button", "testkit · 127.0.0.1:2");
+    find(&nodes, "Button", "testkit#01010101, current network");
+    find(&nodes, "Button", "testkit#02020202");
     let tiles = (nodes.as_array().unwrap().iter())
         .filter(|node| {
             let id = node["id"].as_str().unwrap_or_default();
@@ -599,26 +600,29 @@ fn two_testkits() -> Seed {
     seed.session.connected = true;
     seed.session.network = "testkit".into();
     seed.session.connected_rpc = "http://127.0.0.1:1".into();
-    seed.known.recent_endpoints = vec![
+    seed.known = ducktape_host::session::KnownState::reached(vec![
         crate::backend::RecentEndpoint {
             url: "http://127.0.0.1:1".into(),
             network: "testkit".into(),
             founded: 1,
+            genesis: Some([1; 32]),
             ..Default::default()
         },
         crate::backend::RecentEndpoint {
             url: "http://127.0.0.1:2".into(),
             network: "testkit".into(),
             founded: 2,
+            genesis: Some([2; 32]),
             ..Default::default()
         },
         crate::backend::RecentEndpoint {
             url: "http://127.0.0.1:3".into(),
             network: "testkit".into(),
             founded: 1,
+            genesis: Some([1; 32]),
             ..Default::default()
         },
-    ];
+    ]);
     seed
 }
 
@@ -637,13 +641,14 @@ fn settings_networks_lists_each_network_and_its_page_offers_each_of_its_nodes(
         url: url.into(),
         network: network.into(),
         founded,
+        genesis: Some([founded as u8; 32]),
         ..Default::default()
     };
-    seed.known.recent_endpoints = vec![
+    seed.known = ducktape_host::session::KnownState::reached(vec![
         node("http://127.0.0.1:1", "testkit", 1),
         node("http://127.0.0.1:2", "away", 2),
         node("http://127.0.0.1:3", "testkit", 1),
-    ];
+    ]);
     let (_view, mut native) = open((seed, Overlay::Settings(SettingsPage::Networks)), cx);
     let offered_again = |nodes: &serde_json::Value| {
         let again = ["Use http://127.0.0.1:1", "Switch to testkit"];
@@ -697,7 +702,11 @@ fn the_notification_centre_lists_rows_under_the_bell(cx: &mut TestAppContext) {
     let silent = Settings {
         banners: true,
         in_front: false,
-        views: [("chat".to_owned(), Permission::Silent)].into(),
+        views: [(
+            String::new(),
+            [("chat".to_owned(), Permission::Silent)].into(),
+        )]
+        .into(),
         unasked: None,
     };
     let now = crate::runtime::notify::wall();
@@ -790,7 +799,11 @@ fn the_unread_badge_has_one_shape_wherever_the_bell_hangs(cx: &mut TestAppContex
     let silent = Settings {
         banners: true,
         in_front: false,
-        views: [("chat".to_owned(), Permission::Silent)].into(),
+        views: [(
+            String::new(),
+            [("chat".to_owned(), Permission::Silent)].into(),
+        )]
+        .into(),
         unasked: None,
     };
     let mut shapes = Vec::new();

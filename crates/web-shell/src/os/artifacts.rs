@@ -115,7 +115,7 @@ impl Frame {
         });
         frame.set_onload(Some(loaded.as_ref().unchecked_ref()));
         let pointed = frame.clone();
-        let node = crate::node::of_link(address, &ducktape_host::backend::recent_endpoints());
+        let node = crate::node::of_link(address, &ducktape_host::backend::networks());
         wasm_bindgen_futures::spawn_local(async move {
             match pairing(node).await {
                 Ok(paired) => {

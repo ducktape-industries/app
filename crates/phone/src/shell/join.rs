@@ -104,9 +104,10 @@ impl Join {
             .known
             .read(cx)
             .get()
-            .recent_endpoints
-            .first()
-            .map(|entry| entry.url.clone());
+            .recent()
+            .into_iter()
+            .next()
+            .map(|entry| entry.url);
         let node = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder("duckpond.ducktape.industries")
@@ -198,9 +199,10 @@ impl Join {
             .known
             .read(cx)
             .get()
-            .recent_endpoints
-            .first()
-            .map(|entry| entry.url.clone())
+            .recent()
+            .into_iter()
+            .next()
+            .map(|entry| entry.url)
             .unwrap_or_default();
         self.node.update(cx, |node, cx| {
             node.set_value(last, window, cx);
@@ -493,7 +495,7 @@ impl Join {
             .track_scroll(&self.scroll)
             .child(top);
         let known = self.shared.known.read(cx).get().clone();
-        if !known.recent_endpoints.is_empty() {
+        if !known.networks.is_empty() {
             body = body.child(
                 div()
                     .min_h(px(40.))
@@ -1315,9 +1317,7 @@ pub(super) mod tests {
         join.update(cx, |join, cx| join.back(cx));
         cx.run_until_parked();
         assert_eq!(screen(cx), Screen::Connect);
-        let recent = shared
-            .known
-            .read_with(cx, |known, _| known.get().recent_endpoints.clone());
+        let recent = shared.known.read_with(cx, |known, _| known.get().recent());
         assert_eq!(recent.first().map(|node| node.url.as_str()), Some(ORIGIN));
 
         press(cx, "join/forget/0");
@@ -1325,7 +1325,7 @@ pub(super) mod tests {
             .session
             .read_with(cx, |session, _| session.get().clone());
         let known = shared.known.read_with(cx, |known, _| known.get().clone());
-        assert!(known.recent_endpoints.is_empty(), "× forgot nothing");
+        assert!(known.networks.is_empty(), "× forgot nothing");
         assert!(
             !after.connecting && !after.connected,
             "× reached the node it forgot"

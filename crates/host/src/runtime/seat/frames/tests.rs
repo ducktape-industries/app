@@ -698,7 +698,7 @@ fn a_view_hears_how_each_link_shows_as_its_frame_would_open_it(cx: &mut TestAppC
     let seat = cx.new(|cx| Seat::on(network.clone(), "frames-shows", instance(), cx));
     seat.update(cx, |seat, _| seat.set_opener(opener()));
     ready(&seat, cx);
-    crate::runtime::opens::seen("frames-shows-still", Vec::new(), true);
+    crate::runtime::opens::seen("", "frames-shows-still", Vec::new(), true);
     let links: Vec<String> = [
         "test:frames-shows-still/frame-1",
         "test:frames-shows-live",
@@ -725,7 +725,7 @@ fn a_view_hears_how_each_link_shows_as_its_frame_would_open_it(cx: &mut TestAppC
         Some(Ok(vec![still, live, None, None])),
         "a link answers as its frame would open it: its view's stills, or none for a card"
     );
-    crate::runtime::opens::seen("frames-shows-still", Vec::new(), false);
+    crate::runtime::opens::seen("", "frames-shows-still", Vec::new(), false);
 }
 
 fn stopping_frame(

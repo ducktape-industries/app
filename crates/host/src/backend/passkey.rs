@@ -235,6 +235,7 @@ pub async fn create_account(
     name: &str,
 ) -> Result<(), String> {
     let network = seat.network();
+    let genesis = genesis_of(client, seat).await?;
     let device = seat.seated_key().await.map_err(|refusal| refusal.message)?;
     let number = match ask(
         client,
@@ -250,7 +251,7 @@ pub async fn create_account(
         _ => create_seated(client, seat, name).await?,
     };
     let passkey = created(Touch::Create {
-        user: user_handle(network, number),
+        user: user_handle(&genesis, number),
         name: format!("{name} · {network}"),
     })
     .await?;
@@ -296,8 +297,9 @@ pub async fn create_account(
 #[cfg(feature = "passkey")]
 pub async fn sign_in(client: &RpcClient, seat: &NetworkSeat) -> Result<(), String> {
     let network = seat.network();
+    let genesis = genesis_of(client, seat).await?;
     let hint = asserted(rand::random(), "1/2").await?;
-    let number = account_of_handle(network, hint.user_handle.as_deref())?;
+    let number = account_of_handle(network, &genesis, hint.user_handle.as_deref())?;
     let account = account_by_number(client, network, number, &*seat.query_signer()).await?;
     let device = seat.seated_key().await.map_err(|refusal| refusal.message)?;
     let scheme = seat.seated_scheme().map_err(|refusal| refusal.message)?;
@@ -365,34 +367,61 @@ fn passkey_frame(body: Body, assertion: &Assertion) -> Option<Frame> {
 }
 
 #[cfg(feature = "passkey")]
-fn user_handle(network: &str, number: u64) -> [u8; 40] {
+async fn genesis_of(client: &RpcClient, seat: &NetworkSeat) -> Result<[u8; 32], String> {
+    let status = client.status().await.map_err(|error| error.to_string())?;
+    super::networks::told_apart(&status.network, &status.genesis)?;
+    match crate::runtime::chain_of(&status) == seat.chain() {
+        true => Ok(status.genesis),
+        false => Err("This node now runs another network. Connect to it again.".into()),
+    }
+}
+
+/// An authenticator holds one passkey per handle, so the handle names the network by its whole
+/// genesis block, which no other network shares.
+#[cfg(feature = "passkey")]
+fn user_handle(genesis: &[u8; 32], number: u64) -> [u8; 40] {
     let mut handle = [0; 40];
-    handle[..32].copy_from_slice(&network_tag(network));
+    handle[..32].copy_from_slice(&chain_tag(genesis));
     handle[32..].copy_from_slice(&number.to_le_bytes());
     handle
 }
 
 #[cfg(feature = "passkey")]
-fn network_tag(network: &str) -> [u8; 32] {
+fn chain_tag(genesis: &[u8; 32]) -> [u8; 32] {
+    tag(b"ducktape:passkey-account:v2\0", genesis)
+}
+
+/// The tag of a passkey made before handles named a genesis; its account's keys still judge it.
+#[cfg(feature = "passkey")]
+fn name_tag(network: &str) -> [u8; 32] {
+    tag(b"ducktape:passkey-account:v1\0", network.as_bytes())
+}
+
+#[cfg(feature = "passkey")]
+fn tag(domain: &[u8], of: &[u8]) -> [u8; 32] {
     let mut hash = Sha256::new();
-    hash.update(b"ducktape:passkey-account:v1\0");
-    hash.update(network.as_bytes());
+    hash.update(domain);
+    hash.update(of);
     hash.finalize().into()
 }
 
 #[cfg(feature = "passkey")]
-fn account_of_handle(network: &str, handle: Option<&[u8]>) -> Result<u64, String> {
+fn account_of_handle(
+    network: &str,
+    genesis: &[u8; 32],
+    handle: Option<&[u8]>,
+) -> Result<u64, String> {
     let handle = handle
         .and_then(|bytes| <&[u8; 40]>::try_from(bytes).ok())
         .ok_or("That passkey wasn't made by Ducktape. Choose a Ducktape passkey.")?;
-    if handle[..32] != network_tag(network) {
+    let (tag, number) = handle.split_at(32);
+    let ours = [chain_tag(genesis), name_tag(network)];
+    if !ours.iter().any(|ours| tag == ours) {
         return Err(format!(
             "That passkey belongs to another network. Choose one for {network}."
         ));
     }
-    Ok(u64::from_le_bytes(
-        handle[32..].try_into().expect("8 bytes"),
-    ))
+    Ok(u64::from_le_bytes(number.try_into().expect("8 bytes")))
 }
 
 #[cfg(all(test, feature = "passkey"))]
@@ -477,10 +506,10 @@ mod tests {
             &sk,
             CONSENT_NAMESPACE,
             &preimage,
-            &user_handle("testkit", 12),
+            &user_handle(&[1; 32], 12),
         );
         assert_eq!(
-            account_of_handle("testkit", assertion.user_handle.as_deref()),
+            account_of_handle("testkit", &[1; 32], assertion.user_handle.as_deref()),
             Ok(12)
         );
         let key = |sk| identity::Key {
@@ -529,11 +558,14 @@ mod tests {
 
     #[test]
     fn a_user_handle_names_its_network_and_account() {
-        let handle = user_handle("testkit", 258);
-        assert_eq!(account_of_handle("testkit", Some(&handle)), Ok(258));
-        assert!(account_of_handle("other", Some(&handle)).is_err());
-        assert!(account_of_handle("testkit", None).is_err());
-        assert!(account_of_handle("testkit", Some(&[1; 39])).is_err());
+        let handle = user_handle(&[1; 32], 258);
+        assert_eq!(
+            account_of_handle("testkit", &[1; 32], Some(&handle)),
+            Ok(258)
+        );
+        assert!(account_of_handle("testkit", &[2; 32], Some(&handle)).is_err());
+        assert!(account_of_handle("testkit", &[1; 32], None).is_err());
+        assert!(account_of_handle("testkit", &[1; 32], Some(&[1; 39])).is_err());
     }
 
     #[test]
@@ -627,5 +659,21 @@ mod tests {
         ));
         assert_eq!(answer, Ok(Answer::Asserted(assertion)));
         assert!(Answer::of_assertion(vec![], vec![], &[0x31], None).is_err());
+    }
+
+    #[test]
+    fn two_networks_of_one_name_make_two_passkeys_for_the_same_account_number() {
+        let (home, other) = ([1; 32], [2; 32]);
+        let handle = user_handle(&home, 1);
+        assert_ne!(handle, user_handle(&other, 1));
+        assert_eq!(account_of_handle("home", &home, Some(&handle)), Ok(1));
+        assert!(account_of_handle("home", &other, Some(&handle)).is_err());
+    }
+
+    #[test]
+    fn a_passkey_made_before_handles_named_a_genesis_still_names_its_account() {
+        let made = [&name_tag("home")[..], &7u64.to_le_bytes()].concat();
+        assert_eq!(account_of_handle("home", &[1; 32], Some(&made)), Ok(7));
+        assert!(account_of_handle("elsewhere", &[1; 32], Some(&made)).is_err());
     }
 }

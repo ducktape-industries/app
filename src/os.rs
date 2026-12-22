@@ -88,7 +88,7 @@ impl DesktopOs {
                 // supplies files in their place, and app.log says so for
                 // each one it supplies
                 views_override: std::env::var_os("DUCKTAPE_VIEWS_DIR").map(Into::into),
-                // the keyring directories, `remotes/<name>` under the
+                // the keyring directories, one per chain in `remotes/` under the
                 // ducktape home: the one source `backend::key_dir` reads too
                 remotes: ducktape_home::root()?.join("remotes"),
                 cache,

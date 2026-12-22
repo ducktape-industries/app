@@ -166,11 +166,8 @@ fn every_onboarding_transition(cx: &mut TestAppContext) {
         });
         (account, screen)
     }
-    fn testkit() -> noded_client::keyring::Keyring {
-        noded_client::keyring::Keyring {
-            dir: "testkit".into(),
-            other_chain: false,
-        }
+    fn testkit() -> String {
+        "testkit".into()
     }
     let table: Vec<(&str, Build, Call, &str)> = vec![
         (
@@ -692,10 +689,6 @@ fn leaving_a_step_drops_its_call_and_frees_the_next_try(cx: &mut TestAppContext)
 fn taking_up_another_chain_resets_the_last_ones_state(cx: &mut TestAppContext) {
     layout_picked();
     let (account, screen) = desk(cx);
-    let keyring = |dir: &str, other_chain| noded_client::keyring::Keyring {
-        dir: dir.into(),
-        other_chain,
-    };
     account.update(cx, |account, cx| {
         account.seed_network(UNREACHABLE_NODE, "testkit", "testkit");
         account.resolved(UNREACHABLE_NODE, AB, Some((7, "ada".into())), cx);
@@ -703,7 +696,7 @@ fn taking_up_another_chain_resets_the_last_ones_state(cx: &mut TestAppContext) {
     let left = account.update(cx, |account, cx| {
         let seat = account.seat().seats().of("testkit", "testkit");
         account.take_up(
-            keyring("testkit", false),
+            "testkit".into(),
             backend::RpcClient::new(UNREACHABLE_NODE),
             seat,
             cx,
@@ -722,7 +715,7 @@ fn taking_up_another_chain_resets_the_last_ones_state(cx: &mut TestAppContext) {
     let left = account.update(cx, |account, cx| {
         let seat = account.seat().seats().of("testkit+200", "testkit");
         account.take_up(
-            keyring("testkit+200", true),
+            "testkit+200".into(),
             backend::RpcClient::new(UNREACHABLE_NODE),
             seat,
             cx,
@@ -891,18 +884,6 @@ fn the_account_place_asked_with_no_key_seated_is_the_key_step(cx: &mut TestAppCo
         .windows
         .update(cx, |windows, cx| windows.show_account(cx));
     assert_eq!(shown(&entities.screen, cx), "Unlock");
-}
-
-#[gpui_kit::test]
-fn unlocked_notes_the_public_half(cx: &mut TestAppContext) {
-    let (account, _) = fresh(cx);
-    account.update(cx, |account, cx| opened(account, 0xcd, cx));
-    assert_eq!(backend::device_key_of(""), None);
-    account.update(cx, |account, _| {
-        account.seed_network(UNREACHABLE_NODE, "testkit", "notes-testkit")
-    });
-    account.update(cx, |account, cx| opened(account, 0xab, cx));
-    assert_eq!(backend::device_key_of("notes-testkit").as_deref(), Some(AB));
 }
 
 #[gpui_kit::test]

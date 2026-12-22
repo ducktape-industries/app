@@ -294,7 +294,8 @@ newest Linux archive of each channel.
   bytes to the program the view names and signs writes with the seated key;
   it never reads a payload.
 - **Sign in.** The key file under `$DUCKTAPE_USER_KEY`, else the network's
-  active wallet under `<ducktape home>/remotes/<network>/`. A write is a frame
+  active wallet under the one directory of `<ducktape home>/remotes/` its
+  chain is marked in (`noded_client::keyring`). A write is a frame
   anchored at the tip `/v1/status` reports and salted with a random number,
   so the node runs it once and only while that block is recent.
 

@@ -286,15 +286,20 @@ mod tests {
         let documents = tempfile::tempdir().unwrap();
         let remotes = crate::os::dirs(documents.path(), documents.path()).remotes;
         assert_eq!(remotes, documents.path().join("remotes"));
-        let first =
-            noded_client::keyring::bind(&noded_client::fs::Native, &remotes, "testkit", 1).unwrap();
-        let again =
-            noded_client::keyring::bind(&noded_client::fs::Native, &remotes, "testkit", 1).unwrap();
-        let other =
-            noded_client::keyring::bind(&noded_client::fs::Native, &remotes, "testkit", 2).unwrap();
-        assert_eq!(alias(&first.dir), "ducktape:device-key:testkit");
-        assert_eq!(alias(&again.dir), alias(&first.dir));
-        assert_eq!(alias(&other.dir), "ducktape:device-key:testkit+2");
+        std::fs::create_dir_all(remotes.join("testkit")).unwrap();
+        std::fs::write(remotes.join("testkit/network-founded"), "1").unwrap();
+        let bind = |founded, genesis| {
+            let disk = &noded_client::fs::Native;
+            noded_client::keyring::bind(disk, &remotes, "testkit", founded, &genesis).unwrap()
+        };
+        let first = bind(1, [1; 32]);
+        assert_eq!(alias(&first), "ducktape:device-key:testkit");
+        assert_eq!(bind(1, [1; 32]), first);
+        assert_eq!(
+            alias(&bind(1, [2; 32])),
+            "ducktape:device-key:testkit#02020202"
+        );
+        assert_eq!(alias(&bind(2, [3; 32])), "ducktape:device-key:testkit+2");
     }
 
     #[test]

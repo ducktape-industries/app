@@ -442,6 +442,7 @@ fn manifest_of(bytes: &[u8]) -> Listing {
 fn list_view(program: &'static str, chain: &str, bytes: &[u8]) -> Listing {
     let listing = manifest_of(bytes);
     opens::seen(
+        chain,
         program,
         view_wire::manifest::read_opens(bytes),
         view_wire::manifest::read_stills(bytes),

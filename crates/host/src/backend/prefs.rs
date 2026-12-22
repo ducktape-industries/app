@@ -1,6 +1,6 @@
 //! `prefs.json` in the config directory. Appearance, motion, the layout and
 //! the memory a view and its pictures may hold are read and written here;
-//! the recent-nodes list (`endpoints`) and the notification prefs
+//! the networks this device knows (`networks`) and the notification prefs
 //! (`runtime::notify`) go through [`read_prefs`] and [`edit_prefs`] too.
 
 fn prefs_path() -> Option<std::path::PathBuf> {
@@ -16,9 +16,10 @@ pub fn read_prefs() -> std::io::Result<serde_json::Value> {
     prefs_path().map_or_else(|| Ok(serde_json::json!({})), |path| read_prefs_at(&path))
 }
 
-/// Reads, changes and writes back `prefs.json`; written only where `change`
-/// moved something. False when nothing landed, as when the file could not be
-/// read.
+/// Reads, changes and writes back `prefs.json` as its one writer at a time,
+/// every thread of this app and another copy of it alike: `change` edits
+/// nothing else through here. Written only where `change` moved something.
+/// False when nothing landed, as when the file could not be read.
 pub fn edit_prefs(change: impl FnOnce(&mut serde_json::Value)) -> bool {
     let _timed = crate::perf::time(crate::perf::Key::Shell, "io.write_prefs");
     prefs_path().is_some_and(|path| edit_prefs_at(&path, change))
@@ -33,6 +34,11 @@ fn read_prefs_at(path: &std::path::Path) -> std::io::Result<serde_json::Value> {
 }
 
 fn edit_prefs_at(path: &std::path::Path, change: impl FnOnce(&mut serde_json::Value)) -> bool {
+    let mut lock = path.as_os_str().to_owned();
+    lock.push(".lock");
+    let Ok(_held) = crate::contract::os().disk().hold(lock.as_ref()) else {
+        return false;
+    };
     let Ok(mut prefs) = read_prefs_at(path) else {
         return false;
     };
@@ -206,19 +212,6 @@ pub fn save_open_groups(groups: &[String]) -> bool {
     edit_prefs(|prefs| prefs["open_groups"] = serde_json::json!(groups))
 }
 
-pub fn load_halos_off() -> Vec<String> {
-    let prefs = read_prefs().unwrap_or_default();
-    let listed = prefs["halos_off"].as_array().cloned().unwrap_or_default();
-    listed
-        .iter()
-        .filter_map(|chain| chain.as_str().map(str::to_owned))
-        .collect()
-}
-
-pub fn save_halos_off(chains: &[String]) -> bool {
-    edit_prefs(|prefs| prefs["halos_off"] = serde_json::json!(chains))
-}
-
 pub fn load_login_asked() -> bool {
     let prefs = read_prefs().unwrap_or_default();
     prefs["login_asked"].as_bool().unwrap_or(false)
@@ -264,21 +257,6 @@ pub fn save_text_size(points: Option<u64>) -> bool {
         }
         Some(points) => prefs["text_size"] = serde_json::json!(points),
     })
-}
-
-/// This device's public key on the network `keyring` names, hex, as last
-/// seated there (`Account::unlocked`): whose notices that network's
-/// notifiers run for while another is in hand (`runtime::follow`), no key
-/// store asked. None before its first seat with this build.
-pub fn device_key_of(keyring: &str) -> Option<String> {
-    let prefs = read_prefs().ok()?;
-    prefs["device_keys"][keyring].as_str().map(str::to_owned)
-}
-
-/// `key` (hex) kept as this device's public key on `keyring`'s network:
-/// [`device_key_of`] from then on.
-pub fn note_device_key(keyring: &str, key: &str) -> bool {
-    edit_prefs(|prefs| prefs["device_keys"][keyring] = serde_json::json!(key))
 }
 
 const DEFAULT_PICTURE_BYTES: u64 = 64 << 20;
@@ -348,30 +326,9 @@ pub fn seat_views_in(bytes: u64) {
     running_view_bytes().store(bytes, std::sync::atomic::Ordering::Relaxed);
 }
 
-pub fn load_verification(chain: &str, node: &str) -> bool {
-    read_prefs().unwrap_or_default()["verification"][chain][node]
-        .as_bool()
-        .unwrap_or(false)
-}
-
-pub fn save_verification(chain: &str, node: &str, verified: bool) -> bool {
-    edit_prefs(|prefs| prefs["verification"][chain][node] = verified.into())
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn verification_defaults_to_trust_and_is_scoped_to_chain_and_node() {
-        assert!(!load_verification("trust-a#one", "https://a"));
-        assert!(save_verification("trust-a#one", "https://a", true));
-        assert!(load_verification("trust-a#one", "https://a"));
-        assert!(!load_verification("trust-a#one", "https://b"));
-        assert!(!load_verification("trust-a#two", "https://a"));
-        assert!(save_verification("trust-a#one", "https://a", false));
-        assert!(!load_verification("trust-a#one", "https://a"));
-    }
 
     #[test]
     fn memory_bounds_read_each_key_and_keep_the_default_for_a_missing_one() {
@@ -527,5 +484,25 @@ mod tests {
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
         assert!(!saved);
         assert_eq!(std::fs::read(&path).unwrap(), kept);
+    }
+
+    #[test]
+    fn overlapping_edits_each_land() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("prefs.json");
+        std::thread::scope(|scope| {
+            for writer in 0..2 {
+                let path = &path;
+                scope.spawn(move || {
+                    for at in 0..200 {
+                        assert!(edit_prefs_at(path, |prefs| {
+                            prefs[format!("{writer}-{at}")] = true.into();
+                        }));
+                    }
+                });
+            }
+        });
+        let kept = read_prefs_at(&path).unwrap();
+        assert_eq!(kept.as_object().unwrap().len(), 400);
     }
 }

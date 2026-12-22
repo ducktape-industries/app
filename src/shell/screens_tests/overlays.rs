@@ -211,7 +211,11 @@ fn a_menu_keeps_the_keys_that_move_inside_it(cx: &mut TestAppContext) {
     let silent = Settings {
         banners: true,
         in_front: false,
-        views: [("chat".to_owned(), Permission::Silent)].into(),
+        views: [(
+            String::new(),
+            [("chat".to_owned(), Permission::Silent)].into(),
+        )]
+        .into(),
         unasked: None,
     };
     center.lock().post(

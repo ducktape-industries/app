@@ -6,7 +6,7 @@ use futures::channel::mpsc;
 use gpui_kit::{Context, Entity, Subscription, Task};
 use serde_json::{Value, json};
 
-use super::{Account, Prefs, Session, Slice, spawn_on_runtime};
+use super::{Account, Known, Session, spawn_on_runtime};
 use crate::backend::RpcClient;
 use crate::backend::founding::Seat;
 use crate::contract::{HaloAsked, HaloEnd, HaloStop, HaloTold};
@@ -180,26 +180,26 @@ pub struct Halo {
     asked: Option<HaloAsked>,
     session: Entity<Session>,
     account: Entity<Account>,
-    prefs: Entity<Slice<Prefs>>,
+    known: Entity<Known>,
     told: mpsc::UnboundedSender<HaloTold>,
     _hearing: Task<()>,
     listen: Option<Task<()>>,
     call: Option<Task<()>>,
     _session: Subscription,
     _account: Subscription,
-    _prefs: Subscription,
+    _known: Subscription,
 }
 
 impl Halo {
     pub fn new(
         session: Entity<Session>,
         account: Entity<Account>,
-        prefs: Entity<Slice<Prefs>>,
+        known: Entity<Known>,
         cx: &mut Context<Self>,
     ) -> Self {
         let on_session = cx.observe(&session, |this, _, cx| this.consider(cx));
         let on_account = cx.observe(&account, |this, _, cx| this.consider(cx));
-        let on_prefs = cx.observe(&prefs, |this, _, cx| this.consider(cx));
+        let on_known = cx.observe(&known, |this, _, cx| this.consider(cx));
         let (told, mut hearing) = mpsc::unbounded();
         let hearing = cx.spawn(async move |this, cx| {
             while let Some(told) = hearing.next().await {
@@ -214,14 +214,14 @@ impl Halo {
             asked: None,
             session,
             account,
-            prefs,
+            known,
             told,
             _hearing: hearing,
             listen: None,
             call: None,
             _session: on_session,
             _account: on_account,
-            _prefs: on_prefs,
+            _known: on_known,
         }
     }
 
@@ -235,13 +235,13 @@ impl Halo {
 
     pub fn on(&self, cx: &Context<Self>) -> bool {
         let chain = &self.session.read(cx).get().chain;
-        self.prefs.read(cx).get().halo_on(chain)
+        self.known.read(cx).get().halo_on(chain)
     }
 
     pub fn set_on(&mut self, on: bool, cx: &mut Context<Self>) {
         let chain = self.session.read(cx).get().chain.clone();
-        self.prefs
-            .update(cx, |prefs, cx| prefs.set_halo_on(&chain, on, cx));
+        self.known
+            .update(cx, |known, cx| known.set_halo_on(&chain, on, cx));
     }
 
     pub fn start_again(&mut self, cx: &mut Context<Self>) {

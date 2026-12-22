@@ -149,7 +149,7 @@ impl LauncherLayer {
                 .child(crate::a11y::keyboard(pick, ink.ink))
                 .child(crate::a11y::keyboard(forget, ink.ink))
         });
-        let recent = (!known.recent_endpoints.is_empty()).then(|| {
+        let recent = (!known.networks.is_empty()).then(|| {
             div()
                 .id("recent")
                 .flex()
@@ -174,7 +174,7 @@ impl LauncherLayer {
             &ink,
         )
         .into_any_element();
-        let caption = match known.recent_endpoints.is_empty() {
+        let caption = match known.networks.is_empty() {
             true => t.says("No network yet.", "아직 네트워크가 없습니다."),
             false => t.says("A node, drawn in characters.", "글자로 그린 노드."),
         };

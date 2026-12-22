@@ -450,13 +450,16 @@ fn the_heads_stop_in_the_background_and_the_status_is_asked_in_front(cx: &mut Te
 }
 
 fn saved(url: &str, signed_in: bool, genesis: [u8; 32]) {
-    crate::backend::note_endpoint(crate::backend::RecentEndpoint {
-        url: url.into(),
-        network: "testkit".into(),
-        genesis: Some(genesis),
-        signed_in,
-        ..Default::default()
-    });
+    crate::backend::note_endpoint(
+        crate::backend::RecentEndpoint {
+            url: url.into(),
+            network: "testkit".into(),
+            genesis: Some(genesis),
+            signed_in,
+            ..Default::default()
+        },
+        None,
+    );
 }
 
 fn on_desk(screen: Screen) -> bool {
@@ -618,6 +621,32 @@ fn a_saved_node_that_answers_another_chain_is_taken_up_afresh(cx: &mut TestAppCo
         !on_desk(screen(&session, cx)),
         "the other chain kept the presumed desk"
     );
+}
+
+#[gpui_kit::test]
+fn a_saved_node_that_answers_another_genesis_of_its_chain_id_is_not_taken_up(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    const SAVED: &str = "http://127.0.0.1:17";
+    saved(SAVED, true, [0; 32]);
+    let known = crate::backend::networks();
+    let session = cx.update(session);
+    let twin = std::array::from_fn(|at| if at < 4 { 0 } else { 9 });
+    let (source, _) = source(move |_| {
+        Ok(NodeStatus {
+            genesis: twin,
+            ..status(7)
+        })
+    });
+    session.update(cx, |session, cx| {
+        session.connect_through(SAVED.into(), source, cx)
+    });
+    cx.run_until_parked();
+    let refused = state(&session, cx);
+    assert!(!refused.connected, "{refused:?}");
+    assert!(refused.error.contains("another network"), "{refused:?}");
+    assert_eq!(crate::backend::networks(), known);
 }
 
 #[gpui_kit::test]

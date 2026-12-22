@@ -5,7 +5,7 @@ use std::sync::atomic::Ordering;
 
 use super::center::{Center, CenterHandle, HOST, Notice, NoticeKind, read_log};
 use super::chain_log::{READ_KEPT_FOR, stored_rows};
-use super::settings::{FRONT_PREF, NOTIFY_PREF, Permission, Settings, VIEWS_PREF};
+use super::settings::{FRONT_PREF, NOTIFY_PREF, Permission, Settings};
 use super::{checked, in_order};
 use crate::runtime::WindowKey;
 use view_wire::methods::{self, Delivery, Notification};
@@ -15,6 +15,7 @@ mod read_parts;
 
 const CHAIN: &str = "";
 const DEV: &str = "dev";
+const POND: &str = "duckpond#725bcad1";
 
 fn post(title: &str, tag: &str) -> Notification {
     Notification {
@@ -26,13 +27,21 @@ fn post(title: &str, tag: &str) -> Notification {
     }
 }
 
+fn asks(center: &Center, program: &str) -> bool {
+    center
+        .asking
+        .contains(&super::settings::asked(CHAIN, program))
+}
+
 fn settings(permission: Option<Permission>) -> Settings {
     Settings {
         banners: true,
         in_front: false,
-        views: permission
-            .map(|permission| ("chat".to_owned(), permission))
-            .into_iter()
+        views: (permission.into_iter())
+            .flat_map(|permission| {
+                let words = std::collections::BTreeMap::from([("chat".to_owned(), permission)]);
+                [CHAIN, DEV, POND].map(|chain| (chain.to_owned(), words.clone()))
+            })
             .collect(),
         unasked: None,
     }
@@ -43,7 +52,7 @@ fn a_views_permission_decides_log_bar_or_banner() {
     let mut center = Center::default();
     let (posted, banner) = center.post(CHAIN, &settings(None), "chat", "Chat", post("a", ""), 0);
     assert_eq!((posted, banner.is_none()), (Delivery::Logged, true));
-    assert!(center.asking.contains("chat") && center.entries(CHAIN).count() == 1);
+    assert!(asks(&center, "chat") && center.entries(CHAIN).count() == 1);
 
     let blocked = settings(Some(Permission::Block));
     let (posted, banner) = center.post(CHAIN, &blocked, "chat", "Chat", post("b", ""), 0);
@@ -76,9 +85,9 @@ fn a_views_permission_decides_log_bar_or_banner() {
     );
 
     center.asking.clear();
-    center.not_now.insert("chat".into());
+    center.not_now.insert(super::settings::asked(CHAIN, "chat"));
     center.post(CHAIN, &settings(None), "chat", "Chat", post("f", ""), 0);
-    assert!(!center.asking.contains("chat"));
+    assert!(!asks(&center, "chat"));
 }
 
 #[test]
@@ -284,12 +293,17 @@ fn prefs_read_back_as_settings() {
     let read = Settings::of(
         &serde_json::json!({
             NOTIFY_PREF: false, FRONT_PREF: "show",
-            VIEWS_PREF: { "chat": "Silent", "forge": "nonsense" },
+            "networks": [{
+                "network": "home", "genesis": "01".repeat(32), "nodes": [{ "url": "http://a" }],
+                "notices": { "chat": "Silent", "forge": "nonsense" },
+            }],
         }),
         false,
     );
     assert_eq!((read.banners, read.in_front), (false, true));
-    assert_eq!(read.views.len(), 1);
+    let here = crate::runtime::chain_named("home", &[1; 32]);
+    assert_eq!(read.word(&here, "chat"), Some(Permission::Silent));
+    assert_eq!(read.word(&here, "forge"), None);
     let hidden = Settings::of(&serde_json::json!({ FRONT_PREF: "hide" }), false);
     assert!(!hidden.in_front);
     let invalid = Settings::of(&serde_json::json!({ FRONT_PREF: null }), false);
@@ -498,7 +512,7 @@ fn quitting_hands_the_log_over_before_it_drains() {
 fn one_views_flood_leaves_the_other_views_rows() {
     let mut center = Center::default();
     let mut answered = settings(Some(Permission::Silent));
-    answered.views.insert("forge".into(), Permission::Allow);
+    (answered.views.entry(CHAIN.into()).or_default()).insert("forge".into(), Permission::Allow);
     for nth in 0..3 {
         center.post(
             CHAIN,
@@ -539,7 +553,7 @@ fn one_views_flood_leaves_the_other_views_rows() {
             700 + nth,
         );
     }
-    assert!(center.asking.contains("spam"), "the bar still asks");
+    assert!(asks(&center, "spam"), "the bar still asks");
     assert_eq!(rows(&center, "spam").len(), 600);
     assert_eq!(rows(&center, "forge").len(), 3);
 }
@@ -549,12 +563,22 @@ fn a_redraws_posts_read_the_prefs_once_and_write_the_log_once() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("dev.jsonl");
     let center = CenterHandle::default();
-    center.lock().open_log("dev", Some(path.clone()));
-    crate::backend::edit_prefs(|prefs| {
-        prefs[VIEWS_PREF] = serde_json::json!({ "request-test": "Silent" });
+    crate::backend::note_endpoint(
+        crate::backend::RecentEndpoint {
+            url: "http://dev".into(),
+            network: "dev".into(),
+            genesis: Some([0xde; 32]),
+            ..Default::default()
+        },
+        None,
+    );
+    let chain = crate::runtime::chain_named("dev", &[0xde; 32]);
+    crate::backend::save_notices(&chain, |words| {
+        words.insert("request-test".into(), "Silent".into());
     });
+    center.lock().open_log(&chain, Some(path.clone()));
     let mut view = crate::runtime::kernel::tests::view();
-    view.connection.chain = "dev".into();
+    view.connection.chain = chain;
     let reads = crate::backend::prefs_reads();
     for id in 0..256 {
         let notice = methods::encode(&post(&id.to_string(), ""));
@@ -645,7 +669,7 @@ fn a_call_rings_allowed_and_every_time_before_the_persons_word() {
         (posted, banner.map(|notice| notice.kind)),
         (Delivery::Banner, Some(NoticeKind::Call))
     );
-    assert!(center.asking.contains("chat"), "the bar asks too");
+    assert!(asks(&center, "chat"), "the bar asks too");
     let (posted, banner) = center.post(CHAIN, &unasked, "chat", "Chat", call("call/1b", 100), 50);
     assert_eq!((posted, banner), (Delivery::Logged, None));
     let (posted, banner) = center.post(CHAIN, &unasked, "chat", "Chat", call("call/2", 200), 101);
@@ -654,11 +678,11 @@ fn a_call_rings_allowed_and_every_time_before_the_persons_word() {
         (Delivery::Banner, Some("chat/call/2".to_owned())),
         "a second call rang unasked"
     );
-    assert!(center.asking.contains("chat"));
-    super::settings::not_now(&mut center, "chat");
+    assert!(asks(&center, "chat"));
+    super::settings::not_now(&mut center, CHAIN, "chat");
     let (posted, _) = center.post(CHAIN, &unasked, "chat", "Chat", call("call/2b", 300), 201);
     assert_eq!(posted, Delivery::Banner);
-    assert!(!center.asking.contains("chat"));
+    assert!(!asks(&center, "chat"));
     let (posted, banner) = center.post(CHAIN, &unasked, "chat", "Chat", post("m", ""), 102);
     assert_eq!((posted, banner), (Delivery::Logged, None));
     let (posted, banner) = center.post(CHAIN, &unasked, "forge", "Forge", call("call/3", 100), 2);
@@ -1199,44 +1223,45 @@ fn a_rows_click_opens_its_link_in_its_chains_window() {
     assert!(gone.is_none(), "a row no log holds");
 }
 
+fn words(said: &[(&str, &str)]) -> std::collections::BTreeMap<String, String> {
+    (said.iter())
+        .map(|(program, word)| ((*program).to_owned(), (*word).to_owned()))
+        .collect()
+}
+
 #[test]
 fn a_renamed_program_takes_its_old_ids_word_unless_it_has_one() {
-    let mut prefs = serde_json::json!({
-        "notify_views": {"chat": "Block", "forge": "Silent", "owner/forge": "Allow"}
-    });
+    let mut said = words(&[
+        ("chat", "Block"),
+        ("forge", "Silent"),
+        ("owner/forge", "Allow"),
+    ]);
     let renames = [
         ("chat".to_owned(), "owner/chat".to_owned()),
         ("forge".to_owned(), "owner/forge".to_owned()),
         ("files".to_owned(), "owner/files".to_owned()),
     ];
-    assert!(super::settings::carried(&mut prefs, &renames));
-    assert_eq!(
-        prefs["notify_views"],
-        serde_json::json!({
-            "chat": "Block",
-            "owner/chat": "Block",
-            "forge": "Silent",
-            "owner/forge": "Allow",
-        })
-    );
-    assert!(!super::settings::carried(&mut prefs, &renames), "once");
-    assert!(!super::settings::carried(
-        &mut serde_json::json!({}),
-        &renames
-    ));
+    let after = words(&[
+        ("chat", "Block"),
+        ("owner/chat", "Block"),
+        ("forge", "Silent"),
+        ("owner/forge", "Allow"),
+    ]);
+    super::settings::carried(&mut said, &renames);
+    assert_eq!(said, after);
+    super::settings::carried(&mut said, &renames);
+    assert_eq!(said, after, "once");
 }
 
 #[test]
 fn a_program_renamed_twice_takes_its_newest_old_ids_word() {
-    let mut prefs = serde_json::json!({
-        "notify_views": {"first": "Allow", "owner/second": "Block"}
-    });
+    let mut said = words(&[("first", "Allow"), ("owner/second", "Block")]);
     let renames = [
         ("first".to_owned(), "owner/third".to_owned()),
         ("owner/second".to_owned(), "owner/third".to_owned()),
     ];
-    assert!(super::settings::carried(&mut prefs, &renames));
-    assert_eq!(prefs["notify_views"]["owner/third"], "Block");
+    super::settings::carried(&mut said, &renames);
+    assert_eq!(said["owner/third"], "Block");
 }
 
 #[test]
@@ -1272,7 +1297,7 @@ fn a_call_row_rings_until_its_until_or_a_decline() {
 fn a_banner_names_its_network_and_its_carried_copy_folds_into_the_programs_row() {
     let allow = settings(Some(Permission::Allow));
     let mut center = Center::default();
-    let chain = "duckpond#725bcad1";
+    let chain = POND;
     center.open_log(chain, None);
     let (posted, banner) = center.post(
         chain,
@@ -1305,7 +1330,7 @@ fn a_banner_names_its_network_and_its_carried_copy_folds_into_the_programs_row()
 fn a_program_titled_as_its_network_still_folds_its_carried_copy() {
     let allow = settings(Some(Permission::Allow));
     let mut center = Center::default();
-    let chain = "duckpond#725bcad1";
+    let chain = POND;
     center.open_log(chain, None);
     let (_, banner) = center.post(chain, &allow, "chat", "Chat", post("duckpond", ""), 100);
     let banner = banner.unwrap();
@@ -2008,4 +2033,40 @@ fn closing_an_item_reads_every_notice_about_it_and_names_the_banners_to_take_dow
         center.read_all_of(CHAIN, "chat", "r1").is_empty(),
         "nothing is left to read"
     );
+}
+
+#[test]
+fn a_word_and_a_rename_on_one_network_are_none_on_another_of_its_name() {
+    let [here, there] = [[1; 32], [2; 32]].map(|genesis| {
+        crate::backend::note_endpoint(
+            crate::backend::RecentEndpoint {
+                url: format!("http://node{}", genesis[0]),
+                network: "home".into(),
+                genesis: Some(genesis),
+                ..Default::default()
+            },
+            None,
+        );
+        crate::runtime::chain_named("home", &genesis)
+    });
+    let mut center = Center::default();
+    let on = |center: &mut Center, chain: &str, program: &'static str| {
+        let now = Settings::kept();
+        center
+            .post(chain, &now, program, "Chat", post("a", ""), 0)
+            .0
+    };
+    assert_eq!(on(&mut center, &here, "chat"), Delivery::Logged);
+    assert_eq!(on(&mut center, &there, "chat"), Delivery::Logged);
+    super::settings::set_permission(&mut center, &here, "chat", Permission::Allow);
+    assert_eq!(center.asking.len(), 1, "the other network's bar went too");
+    assert_eq!(on(&mut center, &here, "chat"), Delivery::Banner);
+    assert_eq!(on(&mut center, &there, "chat"), Delivery::Logged);
+
+    let renames = [("chat".to_owned(), "owner/chat".to_owned())];
+    super::settings::carry_permissions(&there, &renames);
+    assert_eq!(on(&mut center, &here, "owner/chat"), Delivery::Logged);
+    super::settings::carry_permissions(&here, &renames);
+    assert_eq!(on(&mut center, &here, "owner/chat"), Delivery::Banner);
+    assert_eq!(on(&mut center, &there, "owner/chat"), Delivery::Logged);
 }

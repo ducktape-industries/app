@@ -16,11 +16,13 @@ pub use chain::{
 };
 pub use ducktape_founding::{Host, Node};
 
-/// A chain told apart from another of its name by the time it was founded.
+/// A chain told apart from another of its name by its genesis block, which a founding that stopped
+/// before one has none of, and otherwise by the time it was founded.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Chain {
     pub name: String,
     pub founded: u64,
+    pub genesis: Option<[u8; 32]>,
 }
 
 /// How one thing a step touched ended.

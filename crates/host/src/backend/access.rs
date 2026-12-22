@@ -1,13 +1,12 @@
 //! What this device holds to reach each node it knows from anywhere: the node's own signed access info
 //! (`node_seal::reach::Pass`, an invite's secret with it until that is spent) and this device's proof for
-//! the node's halo, kept in prefs.json by the node's URL while the URL is a known node.
+//! the node's halo, kept with the node in its network's record (`networks`).
 
 use node_seal::reach::Pass;
 
-use super::prefs::{edit_prefs, read_prefs};
-use super::{RecentEndpoint, add_endpoints};
-
-const KEPT: &str = "node_access";
+use super::networks::{
+    Access, NetworkRecord, access_of, add_unreached, edit_networks, keep_access, networks,
+};
 
 /// One node's access info as this device holds it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -19,42 +18,44 @@ pub struct HeldAccess {
 
 /// Every node's access info this device holds.
 pub fn held_access() -> Vec<HeldAccess> {
-    held_in(&read_prefs().unwrap_or_default())
+    held_in(&networks())
 }
 
-fn held_in(prefs: &serde_json::Value) -> Vec<HeldAccess> {
-    prefs[KEPT]
-        .as_object()
-        .into_iter()
-        .flatten()
-        .filter_map(|(url, held)| {
-            Some(HeldAccess {
-                url: url.clone(),
-                pass: Pass::read(held["pass"].as_str()?).ok()?,
-                proof: held["proof"]
-                    .as_str()
-                    .and_then(|proof| noded_client::hex::hex_decode(proof).ok()),
-            })
-        })
+/// The access info the nodes of `records` hold.
+pub fn held_in(records: &[NetworkRecord]) -> Vec<HeldAccess> {
+    (records.iter().flat_map(|record| &record.nodes))
+        .filter_map(|node| read(&node.url, node.access.as_ref()?))
         .collect()
 }
 
-/// Takes `fresh` for the node at `url`: whole when none is held, else only the same node key's word,
-/// its access info when its sequence is higher and its invite when it brings one. True when it
-/// changed what is held.
+fn read(url: &str, held: &Access) -> Option<HeldAccess> {
+    Some(HeldAccess {
+        url: url.to_owned(),
+        pass: Pass::read(&held.pass).ok()?,
+        proof: (held.proof.as_ref()).and_then(|proof| noded_client::hex::hex_decode(proof).ok()),
+    })
+}
+
+fn held_at(records: &[NetworkRecord], url: &str) -> Option<HeldAccess> {
+    read(url, access_of(records, url)?)
+}
+
+/// Takes `fresh` for the known node at `url`: whole when none is held, else only the same node key's
+/// word, its access info when its sequence is higher and its invite when it brings one. True when
+/// it changed what is held.
 pub fn note_access(url: &str, fresh: Pass) -> bool {
     let mut changed = false;
-    edit_prefs(|prefs| changed = noted(prefs, url, fresh));
+    edit_networks(|records| changed = noted(records, url, fresh));
     changed
 }
 
-fn noted(prefs: &mut serde_json::Value, url: &str, fresh: Pass) -> bool {
-    let held = held_in(prefs).into_iter().find(|held| held.url == url);
+fn noted(records: &mut [NetworkRecord], url: &str, fresh: Pass) -> bool {
+    let held = held_at(records, url);
     let Some(pass) = kept(held.as_ref().map(|held| &held.pass), fresh) else {
         return false;
     };
     let proof = held.and_then(|held| held.proof);
-    prefs[KEPT][url] = entry(&pass, proof.as_deref());
+    keep_access(records, url, Some(entry(&pass, proof.as_deref())));
     true
 }
 
@@ -87,11 +88,7 @@ pub fn open_access(pass: Pass) -> String {
         .into_iter()
         .find(|held| held.pass.signed.access.node == node);
     let url = held.map_or_else(|| reached_only(&node), |held| held.url);
-    add_endpoints(vec![RecentEndpoint {
-        url: url.clone(),
-        network: pass.signed.access.chain.clone(),
-        ..RecentEndpoint::default()
-    }]);
+    add_unreached(&url, &pass.signed.access.chain);
     note_access(&url, pass);
     url
 }
@@ -104,44 +101,42 @@ fn reached_only(node: &[u8; 32]) -> String {
 
 /// This device's proof for the node at `url`, kept beside its access info.
 pub fn note_proof(url: &str, proof: Vec<u8>) {
-    edit_prefs(|prefs| {
-        let held = held_in(prefs).into_iter().find(|held| held.url == url);
-        if let Some(held) = held {
-            prefs[KEPT][url] = entry(&held.pass, Some(&proof));
+    edit_networks(|records| {
+        if let Some(held) = held_at(records, url) {
+            keep_access(records, url, Some(entry(&held.pass, Some(&proof))));
         }
     });
 }
 
 /// The public key of the invite held for the node at `url`, which identity's invited ops name.
 pub(super) fn invite_key(url: &str) -> Option<Vec<u8>> {
-    let held = held_access().into_iter().find(|held| held.url == url)?;
+    let held = held_at(&networks(), url)?;
     held.pass.invite_key().map(Vec::from)
 }
 
 /// The signature of the invite secret held for the node at `url` over `message` under `namespace`.
 pub(super) fn invite_signs(url: &str, namespace: &[u8], message: &[u8]) -> Option<Vec<u8>> {
-    let held = held_access().into_iter().find(|held| held.url == url)?;
+    let held = held_at(&networks(), url)?;
     held.pass.invite_signs(namespace, message)
 }
 
 /// A fresh device invite to the node at `url`: its secret's public key, and the text that carries
 /// the secret with the node's access info.
 pub fn device_invite(url: &str) -> Option<(Vec<u8>, String)> {
-    let held = held_access().into_iter().find(|held| held.url == url)?;
+    let held = held_at(&networks(), url)?;
     let pass = Pass::inviting(held.pass.signed);
     Some((pass.invite_key()?.to_vec(), pass.write()))
 }
 
 /// The invite the node at `url` was opened with is spent: only its access info stays.
 pub fn spend_invite(url: &str) {
-    edit_prefs(|prefs| {
-        let held = held_in(prefs).into_iter().find(|held| held.url == url);
-        if let Some(held) = held {
+    edit_networks(|records| {
+        if let Some(held) = held_at(records, url) {
             let pass = Pass {
                 invite: None,
                 ..held.pass
             };
-            prefs[KEPT][url] = entry(&pass, held.proof.as_deref());
+            keep_access(records, url, Some(entry(&pass, held.proof.as_deref())));
         }
     });
 }
@@ -149,35 +144,23 @@ pub fn spend_invite(url: &str) {
 /// Drops the access info held for the node at `url` where it is not `node`'s. True when it did.
 pub fn drop_another(url: &str, node: &[u8]) -> bool {
     let mut dropped = false;
-    edit_prefs(|prefs| dropped = another_dropped(prefs, url, node));
+    edit_networks(|records| dropped = another_dropped(records, url, node));
     dropped
 }
 
-fn another_dropped(prefs: &mut serde_json::Value, url: &str, node: &[u8]) -> bool {
-    let another = held_in(prefs)
-        .iter()
-        .any(|held| held.url == url && held.pass.signed.access.node != node);
-    if !another {
-        return false;
+fn another_dropped(records: &mut [NetworkRecord], url: &str, node: &[u8]) -> bool {
+    let another = held_at(records, url).is_some_and(|held| held.pass.signed.access.node != node);
+    if another {
+        keep_access(records, url, None);
     }
-    if let Some(held) = prefs[KEPT].as_object_mut() {
-        held.remove(url);
-    }
-    true
+    another
 }
 
-/// Drops the access info of every URL `known` does not name.
-pub(super) fn keep_only(prefs: &mut serde_json::Value, known: &[String]) {
-    if let Some(held) = prefs[KEPT].as_object_mut() {
-        held.retain(|url, _| known.contains(url));
+fn entry(pass: &Pass, proof: Option<&[u8]>) -> Access {
+    Access {
+        pass: pass.write(),
+        proof: proof.map(noded_client::hex::hex_encode),
     }
-}
-
-fn entry(pass: &Pass, proof: Option<&[u8]>) -> serde_json::Value {
-    serde_json::json!({
-        "pass": pass.write(),
-        "proof": proof.map(noded_client::hex::hex_encode),
-    })
 }
 
 #[cfg(test)]

@@ -32,7 +32,6 @@ pub struct Prefs {
     pub look: design::Look,
     pub view_bytes: Option<u64>,
     pub spotlight_recent: backend::SpotlightRecent,
-    pub halos_off: Vec<String>,
     /// The app asked once whether to open at login, answered either way.
     pub login_asked: bool,
     pub language: Option<String>,
@@ -133,7 +132,6 @@ impl Prefs {
             look: backend::load_look(),
             view_bytes: backend::load_view_bytes(),
             spotlight_recent: backend::load_spotlight_recent(),
-            halos_off: backend::load_halos_off(),
             login_asked: backend::load_login_asked(),
             language: backend::load_language(),
         }
@@ -151,10 +149,6 @@ impl Prefs {
     /// never waits on the choice).
     pub fn layout_or_default(&self) -> Layout {
         self.layout.unwrap_or_default()
-    }
-
-    pub fn halo_on(&self, chain: &str) -> bool {
-        !self.halos_off.iter().any(|off| off == chain)
     }
 }
 
@@ -223,19 +217,6 @@ impl Slice<Prefs> {
         let recent = self.get().spotlight_recent.noted(chain, key);
         backend::save_spotlight_recent(&recent);
         self.edit(|prefs| prefs.spotlight_recent = recent, cx);
-    }
-
-    pub fn set_halo_on(&mut self, chain: &str, on: bool, cx: &mut Context<Self>) {
-        let _timed = timed();
-        let mut off: Vec<String> = (self.get().halos_off.iter())
-            .filter(|it| *it != chain)
-            .cloned()
-            .collect();
-        if !on {
-            off.push(chain.to_owned());
-        }
-        backend::save_halos_off(&off);
-        self.edit(|prefs| prefs.halos_off = off, cx);
     }
 
     pub fn set_login_asked(&mut self, asked: bool, cx: &mut Context<Self>) {

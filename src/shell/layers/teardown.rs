@@ -589,13 +589,13 @@ mod tests {
     ) -> (Entities, &'static TestComputer, VisualTestContext) {
         let computer = computer_for_test(node, vec![keys]);
         let mut seed = Seed::boot();
-        seed.known.recent_endpoints = vec![RecentEndpoint {
+        seed.known = ducktape_host::session::KnownState::reached(vec![RecentEndpoint {
             url: NODE.to_owned(),
             network: "home-net".to_owned(),
             founded: 1,
             genesis: None,
             signed_in: false,
-        }];
+        }]);
         seed.session.connected_rpc = NODE.to_owned();
         seed.session.network = "home-net".to_owned();
         seed.session.founded = 1;

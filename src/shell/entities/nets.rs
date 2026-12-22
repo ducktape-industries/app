@@ -223,8 +223,8 @@ impl Nets {
     }
 
     fn kept_networks(&self, cx: &App) -> BTreeMap<String, String> {
-        let recent = &self.common.known.read(cx).get().recent_endpoints;
-        let known = ducktape_host::session::known_networks(recent)
+        let networks = &self.common.known.read(cx).get().networks;
+        let known = ducktape_host::session::known_networks(networks)
             .into_iter()
             .filter_map(|network| Some((network.chain()?, network.node().to_owned())));
         self.open.waiting().into_iter().chain(known).collect()

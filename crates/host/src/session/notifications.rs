@@ -63,10 +63,14 @@ impl Notifications {
     fn read(&self) -> (usize, usize, BTreeSet<String>, u64) {
         let chain = self.chain();
         let center = self.center.lock();
+        let asking = (center.asking.iter())
+            .filter(|(on, _)| on == chain)
+            .map(|(_, program)| program.clone())
+            .collect();
         (
             center.unread(chain),
             center.row_count(chain),
-            center.asking.clone(),
+            asking,
             center.rev(),
         )
     }
@@ -184,21 +188,21 @@ impl Notifications {
 
     fn permission(&mut self, program: &str, permission: Permission, cx: &mut Context<Self>) {
         let _timed = timed();
-        notify::set_permission(&mut self.center.lock(), program, permission);
+        notify::set_permission(&mut self.center.lock(), self.chain(), program, permission);
         self.refresh(cx);
     }
 
     /// "Not now": the bar goes for this run; the view asks again next launch.
     pub fn not_now(&mut self, program: &str, cx: &mut Context<Self>) {
         let _timed = timed();
-        notify::not_now(&mut self.center.lock(), program);
+        notify::not_now(&mut self.center.lock(), self.chain(), program);
         self.refresh(cx);
     }
 
     /// The views asking, put back as they stood (the door's walk,
     /// `layers::Kept::restore`).
     #[cfg(feature = "door")]
-    pub fn restore_asking(&mut self, asking: BTreeSet<String>, cx: &mut Context<Self>) {
+    pub fn restore_asking(&mut self, asking: BTreeSet<(String, String)>, cx: &mut Context<Self>) {
         self.center.lock().asking = asking;
         self.refresh(cx);
     }

@@ -101,7 +101,7 @@ impl Rail {
         match taken(&parsed, taker, &named) {
             Some(taken) => taken,
             None if waits_for_views(&parsed, read, &named) => Opening::Waiting,
-            None => self.drawn(parsed, &named),
+            None => self.drawn(parsed, chain, &named),
         }
     }
 
@@ -115,12 +115,12 @@ impl Rail {
 
     pub fn framing(&self, link: &str, chain: &str) -> Opening {
         let parsed = self.parse_link(link);
-        elsewhere(&parsed, chain).unwrap_or_else(|| self.drawn(parsed, &self.named()))
+        elsewhere(&parsed, chain).unwrap_or_else(|| self.drawn(parsed, chain, &self.named()))
     }
 
-    fn drawn(&self, parsed: Link, named: &Named) -> Opening {
+    fn drawn(&self, parsed: Link, chain: &str, named: &Named) -> Opening {
         let lists = |program: &str| self.lists(program);
-        let opener = |path: &str| crate::runtime::opens::view_for(path, lists);
+        let opener = |path: &str| crate::runtime::opens::view_for(chain, path, lists);
         opening(parsed, lists, opener, named)
     }
 
@@ -679,7 +679,7 @@ mod tests {
         let (_send, changes) = futures::channel::mpsc::unbounded();
         let session = cx.update(crate::session::tests::session);
         let rail = cx.new(|cx| Rail::new(network, roster, changes, &session, cx));
-        crate::runtime::opens::seen(CANVAS, vec!["grida".into()], false);
+        crate::runtime::opens::seen(here, CANVAS, vec!["grida".into()], false);
         let tail = ["shared", "design", "box.grida", "desktop-light"];
         let canvas = Opening::Seat {
             program: CANVAS,
@@ -694,7 +694,7 @@ mod tests {
             assert_eq!(opened, canvas, "{link}");
             assert_eq!(framed, canvas, "{link}");
         }
-        crate::runtime::opens::seen(CANVAS, Vec::new(), false);
+        crate::runtime::opens::seen(here, CANVAS, Vec::new(), false);
     }
 
     #[test]

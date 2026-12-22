@@ -31,15 +31,16 @@ pub struct SessionState {
     pub join_verify: bool,
     pub network: String,
     pub founded: u64,
+    /// The network's genesis block, once its node answered one.
+    pub genesis: Option<[u8; 32]>,
     /// The chain id `duck://` links carry, `<network>#<salt>`
-    /// ([`ducklink::ChainId`]); the network's name alone when its genesis
-    /// yields none.
+    /// (`runtime::chain_named`).
     pub chain: String,
     /// The node address being typed or tried.
     pub endpoint: String,
     /// The typed address refused before it was tried ([`noded_client::endpoint::ENDPOINT_REFUSAL`]).
     pub endpoint_error: String,
-    /// The network shares its name with another chain met first: its keys
+    /// The network shares its name with another this device knows: its keys
     /// are its own, and the sign-in screen says so.
     pub other_chain: bool,
     /// The last connect attempt's failure, drawn under the address field;
@@ -77,30 +78,15 @@ impl Link {
     }
 }
 
-fn verification_at(recent: &[backend::RecentEndpoint], origin: &str) -> bool {
-    recent
-        .iter()
-        .find(|entry| entry.url == origin)
-        .and_then(|entry| {
-            entry.genesis.map(|genesis| {
-                let chain = crate::runtime::chain_named(&entry.network, &genesis);
-                backend::load_verification(&chain, origin)
-            })
-        })
-        .unwrap_or(false)
-}
-
 impl SessionState {
     /// The state at launch: the last node `known` names in the address
     /// field (or the default node).
     pub fn booted(known: &KnownState) -> Self {
-        let recent = &known.recent_endpoints;
-        let endpoint = recent
-            .first()
+        let endpoint = (known.recent().first())
             .map(|entry| entry.url.clone())
             .unwrap_or_else(|| noded_client::endpoint::DEFAULT_ENDPOINT.to_owned());
         Self {
-            join_verify: verification_at(recent, &endpoint),
+            join_verify: known.verifies(&endpoint),
             endpoint,
             ..Self::default()
         }
@@ -576,7 +562,9 @@ impl Session {
         }
         let chain = self.state.chain.clone();
         let origin = self.state.connected_rpc.clone();
-        if !backend::save_verification(&chain, &origin, verified) {
+        let kept = (self.known.clone())
+            .update(cx, |known, cx| known.verify(&chain, &origin, verified, cx));
+        if !kept {
             cx.emit(SessionEvent::Toast(
                 "Could not save verification setting".into(),
             ));
@@ -602,11 +590,8 @@ impl Session {
         self.hand_runtime(&client, &seat, cx);
     }
 
-    fn prepare_verification(&mut self, chain: &str, origin: &str, cx: &mut Context<Self>) -> bool {
-        let saved = self
-            .attempt_choice
-            .is_none_or(|verified| backend::save_verification(chain, origin, verified));
-        if !saved {
+    fn verifies_as_chosen(&mut self, origin: &str, kept: bool, cx: &mut Context<Self>) -> bool {
+        if !kept {
             self.edit(
                 |state| {
                     state.connecting = false;
@@ -621,7 +606,7 @@ impl Session {
             );
             return false;
         }
-        let verified = backend::load_verification(chain, origin);
+        let verified = self.known.read(cx).get().verifies(origin);
         self.edit(
             |state| {
                 state.verify_everything = verified;
@@ -648,9 +633,7 @@ impl Session {
         };
         let verify = if changed {
             self.join_choice = None;
-            origin.as_ref().is_some_and(|origin| {
-                verification_at(&self.known.read(cx).get().recent_endpoints, origin)
-            })
+            (origin.as_ref()).is_some_and(|origin| self.known.read(cx).get().verifies(origin))
         } else {
             self.state.join_verify
         };
@@ -733,9 +716,7 @@ impl Session {
             tracing::info!(target: "ducktape::perf", since_start_ms = elapsed.as_secs_f64() * 1000.0, "join_start");
         }
         self.aim(&origin, cx);
-        let saved = (self.known.read(cx).get().recent_endpoints.iter())
-            .find(|entry| entry.url == origin)
-            .cloned();
+        let saved = self.known.read(cx).get().node(&origin);
         if !self.state.connected
             && let Some(saved) = saved
         {
@@ -850,22 +831,19 @@ impl Session {
         if self.elsewhere(origin, &chain, None, cx) {
             return;
         }
-        let remotes = &crate::contract::os().dirs().remotes;
-        let Ok(keyring) = noded_client::keyring::bind(
-            crate::contract::os().disk(),
-            remotes,
-            &saved.network,
-            saved.founded,
-        ) else {
+        let Ok(keyring) = backend::keyring_of(&saved.network, saved.founded, &genesis) else {
             return;
         };
-        let other_chain = keyring.other_chain;
         let network = saved.network.clone();
         let seat = self.keys.of(&chain, &network);
         let client = seat.client(origin.to_owned());
-        if !self.prepare_verification(&chain, client.endpoint(), cx) {
+        let kept = self.attempt_choice.is_none_or(|verified| {
+            (self.known.clone()).update(cx, |known, cx| known.verify(&chain, origin, verified, cx))
+        });
+        if !self.verifies_as_chosen(origin, kept, cx) {
             return;
         }
+        let other_chain = self.known.read(cx).get().shares_its_name(&chain);
         let taken = seat.clone();
         self.account.update(cx, |account, cx| {
             account.take_up(keyring, client.clone(), taken, cx)
@@ -875,6 +853,7 @@ impl Session {
                 state.connected_rpc = origin.to_owned();
                 state.network = network.clone();
                 state.founded = saved.founded;
+                state.genesis = saved.genesis;
                 state.chain = chain.clone();
                 state.other_chain = other_chain;
                 state.connected = true;
@@ -927,7 +906,7 @@ impl Session {
             genesis: Some(status.genesis),
             signed_in: false,
         };
-        (self.known.clone()).update(cx, |known, cx| known.note(reached, cx));
+        (self.known.clone()).update(cx, |known, cx| known.note(reached, None, cx));
         self.edit(|state| state.link = Link::Connected, cx);
         self.apply_status(status, cx);
         self.follow_roles(&status.roles, cx);
@@ -969,48 +948,25 @@ impl Session {
         });
         crate::perf::mark("connected");
         let presumed = std::mem::take(&mut self.confirming);
-        if presumed
-            && crate::runtime::chain_of(&status) == self.state.chain
-            && status.network == self.state.network
-        {
-            return self.confirmed(origin, source, &status, cx);
-        }
-        if presumed {
-            self.disconnect(cx);
+        let as_presumed =
+            (Some(status.genesis) == self.state.genesis) & (status.network == self.state.network);
+        match (presumed, as_presumed) {
+            (true, true) => return self.confirmed(origin, source, &status, cx),
+            (true, false) => self.disconnect(cx),
+            (false, _) => {}
         }
         let chain = crate::runtime::chain_of(&status);
         let answered = Some((source.clone(), status.clone()));
         if self.elsewhere(&origin, &chain, answered, cx) {
             return;
         }
-        let remotes = &crate::contract::os().dirs().remotes;
-        let keyring = match noded_client::keyring::bind(
-            crate::contract::os().disk(),
-            remotes,
-            &status.network,
-            status.time,
-        ) {
+        let keyring = match backend::keyring_of(&status.network, status.time, &status.genesis) {
             Ok(keyring) => keyring,
             Err(error) => return self.connect_failed(origin, error, cx),
         };
-        let other_chain = keyring.other_chain;
         let network = status.network.clone();
         let seat = self.keys.of(&chain, &network);
         let client = seat.client(origin.clone());
-        if !self.prepare_verification(&chain, client.endpoint(), cx) {
-            return;
-        }
-        self.attempt_choice = None;
-        let signed_in = (self.known.read(cx).get().recent_endpoints.iter()).any(|known| {
-            known.url == origin
-                && known.network == network
-                && known.genesis == Some(status.genesis)
-                && known.signed_in
-        });
-        let taken = seat.clone();
-        let left = self.account.update(cx, |account, cx| {
-            account.take_up(keyring, client.clone(), taken, cx)
-        });
         let reached = backend::RecentEndpoint {
             url: origin.clone(),
             network: network.clone(),
@@ -1018,12 +974,25 @@ impl Session {
             genesis: Some(status.genesis),
             signed_in: false,
         };
-        (self.known.clone()).update(cx, |known, cx| known.note(reached, cx));
+        let chosen = self.attempt_choice;
+        let kept = (self.known.clone()).update(cx, |known, cx| known.note(reached, chosen, cx));
+        if !self.verifies_as_chosen(&origin, kept, cx) {
+            return;
+        }
+        self.attempt_choice = None;
+        let known = self.known.read(cx).get();
+        let signed_in = known.node(&origin).is_some_and(|node| node.signed_in);
+        let other_chain = known.shares_its_name(&chain);
+        let taken = seat.clone();
+        let left = self.account.update(cx, |account, cx| {
+            account.take_up(keyring, client.clone(), taken, cx)
+        });
         self.edit(
             |state| {
                 state.connected_rpc = origin.clone();
                 state.network = network.clone();
                 state.founded = status.time;
+                state.genesis = Some(status.genesis);
                 state.chain = chain.clone();
                 state.other_chain = other_chain;
                 state.connected = true;
@@ -1062,8 +1031,8 @@ impl Session {
             .strip_prefix("https://")
             .or_else(|| origin.strip_prefix("http://"))
             .unwrap_or(origin);
-        (self.known.read(cx).get().recent_endpoints.iter())
-            .find(|entry| entry.url == origin && !entry.network.is_empty())
+        (self.known.read(cx).get().node(origin))
+            .filter(|entry| !entry.network.is_empty())
             .map_or_else(
                 || host.to_owned(),
                 |entry| format!("{} ({host})", entry.network),
@@ -1425,6 +1394,7 @@ impl Session {
                 state.connected_rpc.clear();
                 state.network.clear();
                 state.founded = 0;
+                state.genesis = None;
                 state.chain.clear();
                 state.other_chain = false;
             },
@@ -1534,7 +1504,7 @@ impl Session {
         chain: String,
         cx: &mut Context<Self>,
     ) {
-        let verified = backend::load_verification(&chain, &origin);
+        let verified = self.known.read(cx).get().verifies(&origin);
         self.edit(
             |state| {
                 state.endpoint = origin.clone();
@@ -1543,6 +1513,7 @@ impl Session {
                 state.connected_rpc = origin.clone();
                 state.network = status.network.clone();
                 state.founded = status.time;
+                state.genesis = Some(status.genesis);
                 state.chain = chain.clone();
                 state.connected = true;
             },
@@ -1585,7 +1556,7 @@ mod verification_tests {
         cx: &mut TestAppContext,
     ) {
         let session = cx.update(super::super::tests::session);
-        let chain = "verification-attempt-test#one";
+        let chain = &crate::runtime::chain_named("verification-attempt-test", &[1; 32]);
         let origin = "http://127.0.0.1:1";
         let other = "http://127.0.0.1:2";
         let (source, _) = super::super::tests::source(|_| {
@@ -1601,7 +1572,16 @@ mod verification_tests {
             session.set_endpoint(other.into(), cx);
             session.set_join_verification(false, cx);
             assert_eq!(session.attempt_choice, Some(true));
-            assert!(session.prepare_verification(chain, origin, cx));
+            let reached = backend::RecentEndpoint {
+                url: origin.into(),
+                network: "verification-attempt-test".into(),
+                genesis: Some([1; 32]),
+                ..Default::default()
+            };
+            let chosen = session.attempt_choice;
+            let kept =
+                (session.known.clone()).update(cx, |known, cx| known.note(reached, chosen, cx));
+            assert!(session.verifies_as_chosen(origin, kept, cx));
             session.connect = None;
             assert!(session.get().verify_everything);
             assert!(!session.get().join_verify);
@@ -1613,7 +1593,7 @@ mod verification_tests {
                     state.reaching.clear();
                     state.connected = true;
                     state.connected_rpc = origin.into();
-                    state.chain = chain.into();
+                    state.chain = chain.to_owned();
                 },
                 cx,
             );
