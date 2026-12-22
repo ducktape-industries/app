@@ -28,7 +28,7 @@ use std::io::{Read, Seek, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Arc, Mutex, Weak};
-use std::time::{Duration, SystemTime};
+use std::time::SystemTime;
 use view_wire as wire;
 use wasmtime::{Caller, Config, Engine, Linker, Memory, Module, OptLevel, Store, TypedFunc};
 
@@ -74,10 +74,6 @@ pub const COMPILE_APART: &str = "--compile-view";
 
 /// What the cache dir keeps ([`Ledger`]).
 const CACHE_BYTES: u64 = 512 << 20;
-
-/// A file in the cache dir that is not code, once it is older than this: a
-/// write a killed process left, or what an older build kept there.
-const STALE: Duration = Duration::from_secs(60 * 60);
 
 /// Compiled code, as long as something holds it, and the `view_bytes` it
 /// was last prepared for.
@@ -224,8 +220,8 @@ fn read_into_memory(engine: &Engine, file: &Path) -> wasmtime::Result<Module> {
 }
 
 /// `compiled` written to `file` whole or not at all: a sibling of its own,
-/// synced, renamed into place. A reader never maps half a file, and a crash
-/// never leaves one for the next launch to run. A write that fails (no
+/// locked while it is written, synced, renamed into place. A reader never maps
+/// half a file, and a crash never leaves one for the next launch to run. A write that fails (no
 /// room, a dir not writable) is logged: the code compiles again next time.
 fn keep(file: &Path, compiled: &[u8]) {
     static WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
@@ -236,6 +232,7 @@ fn keep(file: &Path, compiled: &[u8]) {
         .map_or(Ok(()), std::fs::create_dir_all)
         .and_then(|()| std::fs::File::create(&partial))
         .and_then(|mut kept| {
+            let _ = kept.lock();
             kept.write_all(compiled)?;
             kept.sync_all()
         })
@@ -1288,26 +1285,25 @@ fn compile_into(
     Ok(CodeSource::Cold)
 }
 
+/// Its writer holds it locked ([`keep`]), and a process's locks end with it.
+fn being_written(path: &Path) -> bool {
+    std::fs::File::open(path)
+        .is_ok_and(|file| matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock)))
+}
+
 fn scanned(dir: &Path, ledger: &mut Ledger) -> Vec<PathBuf> {
-    let now = SystemTime::now();
-    let age = |meta: &std::fs::Metadata| {
-        meta.modified()
-            .ok()
-            .and_then(|at| now.duration_since(at).ok())
-            .unwrap_or_default()
-    };
     let (mut code, mut gone) = (Vec::new(), Vec::new());
     for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         let (path, Ok(meta)) = (entry.path(), entry.metadata()) else {
             continue;
         };
         if meta.is_file() && path.extension().is_some_and(|ext| ext == "cwasm") {
-            code.push((age(&meta), meta.len(), path));
-        } else if age(&meta) > STALE {
+            code.push((meta.modified().ok(), meta.len(), path));
+        } else if !being_written(&path) {
             gone.push(path);
         }
     }
-    code.sort_by_key(|(unused, ..)| std::cmp::Reverse(*unused));
+    code.sort_by_key(|(used, ..)| *used);
     for (_, bytes, path) in code {
         gone.extend(ledger.kept(path, bytes));
     }
@@ -1338,6 +1334,7 @@ fn first_line(error: &wasmtime::Error) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
 
     mod seating;
 
@@ -1570,8 +1567,8 @@ mod tests {
     }
 
     /// The upkeep: code mapped least recently goes first until the rest
-    /// fits; a write left past [`STALE`] and what an older build kept go,
-    /// a younger write (live) stays.
+    /// fits; a write nobody holds any more and what an older build kept go,
+    /// a write in hand stays.
     #[test]
     fn upkeep_drops_the_least_used_code_and_stale_leftovers() {
         let dir = tempfile::tempdir().expect("tempdir");
@@ -1587,8 +1584,11 @@ mod tests {
         let at = |name: &str| dir.path().join(name);
         file(&at("old.cwasm"), 10, hours_ago(9));
         file(&at("new.cwasm"), 10, hours_ago(1));
-        file(&at("new.1-0.partial"), 1, hours_ago(9));
-        file(&at("now.1-0.partial"), 1, SystemTime::now());
+        let (left, live) = (at("new.1-0.partial"), at("now.1-0.partial"));
+        file(&left, 1, SystemTime::now());
+        file(&live, 1, hours_ago(9));
+        let writer = std::fs::File::open(&live).expect("the write in hand");
+        writer.lock().expect("held");
         // wasmtime's own cache, as an older build kept it
         let modules = at("modules").join("wasmtime-46.0.3");
         std::fs::create_dir_all(&modules).expect("dirs");
@@ -1599,8 +1599,8 @@ mod tests {
         removed(scanned(dir.path(), &mut Ledger::new(15)));
         assert!(!at("old.cwasm").exists());
         assert!(at("new.cwasm").exists());
-        assert!(!at("new.1-0.partial").exists());
-        assert!(at("now.1-0.partial").exists());
+        assert!(!left.exists());
+        assert!(live.exists());
         assert!(!at("modules").exists());
     }
 

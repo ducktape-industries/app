@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # CEF for a Linux build, `ops/cef-linux.sh <dir>`: the minimal x86_64 distribution Cargo.lock's cef-dll-sys builds against, in <dir>/<version>/cef_linux_x86_64 as download-cef lays it, for CEF_PATH.
-# A cut download resumes, the archive is checked by the index's sha1, and CEF already in place is kept, so cef-dll-sys's build fetches nothing.
+# A cut download goes on from where it was while each try brings more of it, and fails once one brings nothing; the archive is checked by the index's sha1, and CEF already in place is kept, so cef-dll-sys's build fetches nothing.
 set -euo pipefail
 dir=${1:?the folder CEF goes in}
 repo=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd -P)
@@ -9,14 +9,12 @@ version=$(awk '/^name = "cef-dll-sys"$/{ found=1; next } found && /^version = /{
 cef="$dir/$version/cef_linux_x86_64"
 [[ -f "$cef/archive.json" ]] && exit 0
 cdn=${CEF_DOWNLOAD_URL:-https://cef-builds.spotifycdn.com}
+got() { stat -c %s "$1" 2>/dev/null || echo 0; }
 fetch() {
-  local delay
-  for delay in 0 15 30 45; do
-    sleep "$delay"
-    curl -fsSL -C - -o "$2" "$1" && return 0
+  local before
+  while before=$(got "$2"); ! curl -fsSL -C - -o "$2" "$1"; do
+    [[ $(got "$2") -gt $before ]] || { echo "fetching $1 failed" >&2; return 1; }
   done
-  echo "fetching $1 failed" >&2
-  return 1
 }
 mkdir -p "$dir/$version"
 work=$(mktemp -d "$dir/$version/fetch.XXXXXX")

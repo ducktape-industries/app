@@ -1,9 +1,11 @@
 use super::*;
 
+mod kept;
 mod lifecycle;
 mod requests;
 mod subscribers;
 
+use kept::Kept;
 pub(crate) use subscribers::{Subscribers, Topic};
 
 // ---------- the view ----------
@@ -34,35 +36,6 @@ pub(super) enum Restored {
     Carried,
     Refused(String),
     Died(String),
-}
-
-/// What a view whose page died is revived from, as a swap carries a view (SPEC §6.5):
-/// the last snapshot it handed over (`None`: its `init`), when and at which tick it
-/// was taken, and the tick a snapshot was last asked at, so one is asked once a tick.
-#[derive(Clone)]
-pub(super) struct Kept {
-    pub(super) snapshot: Option<Vec<u8>>,
-    pub(super) at: Instant,
-    pub(super) taken_at_tick: u64,
-    pub(super) asked: Option<u64>,
-}
-
-impl Kept {
-    fn new() -> Self {
-        Self {
-            snapshot: None,
-            at: Instant::now(),
-            taken_at_tick: 0,
-            asked: None,
-        }
-    }
-
-    pub(super) fn if_kept() -> Option<Self> {
-        crate::contract::os()
-            .limits()
-            .snapshot_every
-            .map(|_| Self::new())
-    }
 }
 
 /// What a drawn view answered when asked for its state: the state, or the

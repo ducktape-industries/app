@@ -463,6 +463,9 @@ impl View {
         let level = super::level(&self.listing.wire);
         let mut events = std::mem::take(&mut self.pending);
         events.retain(|event| event.level() <= level);
+        if let Some(kept) = &mut self.kept {
+            kept.ticked_on(&events);
+        }
         #[cfg(any(test, feature = "test-support"))]
         self.ticked_with.push(events.clone());
         let bytes = match self.notifier.is_some() {

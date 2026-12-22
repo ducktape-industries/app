@@ -670,12 +670,17 @@ struct Run {
     told: String,
     visual: Option<VisualTestContext>,
     refusal: Option<String>,
+    moves: moves::Moves,
 }
 
 impl Run {
     fn watch(&mut self, page: &Entity<Page>) {
         let leaves = self.leaves.clone();
+        let (drawn, told) = (self.moves.teller(), self.moves.teller());
         self.cx.update(|cx| {
+            cx.observe(page, move |_, _| drawn.tell()).detach();
+            cx.subscribe(page, move |_, _: &PageState, _| told.tell())
+                .detach();
             cx.subscribe(page, move |_, leave: &Leave, _| {
                 println!("live: the app was handed {}", leave.0);
                 leaves.borrow_mut().push(leave.0.clone())
@@ -750,8 +755,8 @@ impl Run {
             if done(self) {
                 return;
             }
+            self.moves.wait(&self.cx);
             self.cx.dispatcher.run_until_parked();
-            self.cx.dispatcher.advance_clock_to_next_timer();
             self.follow();
         }
     }
@@ -1079,6 +1084,150 @@ impl Run {
     }
 }
 
+/// What a waiting case wakes for: the page told something, or a listener heard something.
+#[cfg(not(target_os = "macos"))]
+mod moves {
+    use futures::StreamExt as _;
+    use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender, unbounded};
+
+    pub struct Moves(UnboundedSender<()>, UnboundedReceiver<()>);
+
+    #[derive(Clone)]
+    pub struct Teller(UnboundedSender<()>);
+
+    impl Default for Moves {
+        fn default() -> Self {
+            let (sender, inbox) = unbounded();
+            Self(sender, inbox)
+        }
+    }
+
+    impl Moves {
+        pub fn teller(&self) -> Teller {
+            Teller(self.0.clone())
+        }
+
+        pub fn wait(&mut self, cx: &gpui_kit::TestAppContext) {
+            cx.foreground_executor().block_test(self.1.next());
+        }
+    }
+
+    impl Teller {
+        pub fn tell(&self) {
+            let _ = self.0.unbounded_send(());
+        }
+    }
+
+    pub fn inside(body: impl FnOnce() -> i32 + 'static) -> i32 {
+        body()
+    }
+}
+
+/// On macOS the cases run where the app's pages do: AppKit's loop outermost, CEF's inside it, which
+/// the first page started. A case waits by running the main run loop, is told through the main
+/// dispatch queue, as gpui is, and the run ends as gpui's quit ends the app.
+#[cfg(target_os = "macos")]
+mod moves {
+    use std::cell::RefCell;
+    use std::ffi::c_void;
+    use std::ptr::null_mut;
+    use std::sync::atomic::{AtomicI32, Ordering};
+
+    use dispatch2::DispatchQueue;
+    use objc2::MainThreadMarker;
+    use objc2_app_kit::NSApplication;
+    use objc2_core_foundation::{
+        CFRunLoop, CFRunLoopSource, CFRunLoopSourceContext, kCFRunLoopDefaultMode,
+    };
+
+    type Body = Box<dyn FnOnce() -> i32>;
+
+    thread_local! {
+        static BODY: RefCell<Option<Body>> = const { RefCell::new(None) };
+    }
+
+    static VERDICT: AtomicI32 = AtomicI32::new(1);
+
+    #[derive(Clone)]
+    pub struct Teller;
+
+    pub struct Moves;
+
+    impl Default for Moves {
+        fn default() -> Self {
+            // SAFETY: before CEF is loaded, so it runs after everything CEF leaves for the exit
+            unsafe { libc::atexit(ended) };
+            Self
+        }
+    }
+
+    impl Moves {
+        pub fn teller(&self) -> Teller {
+            Teller
+        }
+
+        pub fn wait(&mut self, _: &gpui_kit::TestAppContext) {
+            CFRunLoop::run_in_mode(unsafe { kCFRunLoopDefaultMode }, f64::MAX, true);
+        }
+    }
+
+    impl Teller {
+        pub fn tell(&self) {
+            // SAFETY: `heard` reads no context
+            unsafe { DispatchQueue::main().exec_async_f(null_mut(), heard) };
+        }
+    }
+
+    pub fn inside(body: impl FnOnce() -> i32 + 'static) -> i32 {
+        BODY.set(Some(Box::new(body)));
+        let mut context = CFRunLoopSourceContext {
+            version: 0,
+            info: null_mut(),
+            retain: None,
+            release: None,
+            copyDescription: None,
+            equal: None,
+            hash: None,
+            schedule: None,
+            cancel: None,
+            perform: Some(enter),
+        };
+        // SAFETY: a version 0 context, copied by the call, whose only callback takes no info; its
+        // order puts it after the engine's own source
+        let source =
+            unsafe { CFRunLoopSource::new(None, 1, &mut context) }.expect("a run loop source");
+        CFRunLoop::main()
+            .expect("the main run loop")
+            .add_source(Some(&source), unsafe { kCFRunLoopDefaultMode });
+        source.signal();
+        app().run();
+        1
+    }
+
+    fn app() -> objc2::rc::Retained<NSApplication> {
+        NSApplication::sharedApplication(MainThreadMarker::new().expect("the main thread"))
+    }
+
+    unsafe extern "C-unwind" fn enter(_: *mut c_void) {
+        if let Some(body) = BODY.take() {
+            VERDICT.store(body(), Ordering::SeqCst);
+            // SAFETY: `quit` reads no context
+            unsafe { DispatchQueue::main().exec_async_f(null_mut(), quit) };
+        }
+    }
+
+    extern "C" fn heard(_: *mut c_void) {}
+
+    extern "C" fn quit(_: *mut c_void) {
+        app().terminate(None);
+    }
+
+    extern "C" fn ended() {
+        // SAFETY: the process is ending, with every other exit handler run
+        unsafe { libc::_exit(VERDICT.load(Ordering::SeqCst)) };
+    }
+}
+
 fn inner() -> i32 {
     let ports: Vec<(String, String)> = std::env::var(PORTS)
         .unwrap_or_default()
@@ -1092,26 +1241,31 @@ fn inner() -> i32 {
     let ready = lines.next().and_then(Result::ok);
     assert_eq!(ready.as_deref(), Some("ready"), "the listeners' first word");
     let heard = Heard::default();
+    let moves = moves::Moves::default();
     std::thread::spawn({
         let heard = heard.clone();
+        let told = moves.teller();
         move || {
             for line in lines.map_while(Result::ok) {
                 heard
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .push(line);
+                told.tell();
             }
         }
     });
     let reads = Heard::default();
     let log = reads.clone();
+    let told = moves.teller();
     ducktape_web::serve(Network {
         read: Box::new(move |address, answer| {
             let served = served(&address, &ports);
             log.lock()
                 .unwrap_or_else(PoisonError::into_inner)
                 .push(address);
-            answer(served)
+            answer(served);
+            told.tell();
         }),
         serves,
     });
@@ -1130,7 +1284,16 @@ fn inner() -> i32 {
         told: String::new(),
         visual: None,
         refusal: None,
+        moves,
     };
+    if cfg!(target_os = "macos") {
+        let (window, _) = run.open(&format!("{SITE}missing.html"));
+        run.close(window.into());
+    }
+    moves::inside(move || every_case(run, &root))
+}
+
+fn every_case(mut run: Run, root: &Path) -> i32 {
     let mut verdicts: Vec<Verdict> = CASES
         .iter()
         .filter(|case| chosen(case.name))
@@ -1161,6 +1324,6 @@ fn inner() -> i32 {
     }
     let all = verdicts.iter().all(Verdict::fenced);
     ducktape_web::shutdown();
-    let _ = std::fs::remove_dir_all(&root);
+    let _ = std::fs::remove_dir_all(root);
     i32::from(!all)
 }

@@ -349,14 +349,14 @@ fn a_one_line_field_blinks_only_while_focused(cx: &mut TestAppContext) {
     assert_eq!(blurred, 0, "blurring stops the blink");
 }
 
-/// A view out of budget (`frame.busy`) is turned again a frame later
-/// (`BUSY_FRAME`), never back to back, and not a third time without a wake.
+/// A view out of budget (`frame.busy`) is turned again after the next frame,
+/// never back to back, and not a third time without a wake.
 #[gpui_kit::test]
 fn a_busy_frame_turns_once_per_frame(cx: &mut TestAppContext) {
     let network = crate::runtime::Network::new();
     const PROGRAM: &str = "busy-frame-test";
     crate::runtime::seat_busy_for_test(&network, PROGRAM, 320, 2);
-    let (seat, _, _native) = open(&network, cx, PROGRAM, false);
+    let (seat, _, mut native) = open(&network, cx, PROGRAM, false);
     assert_eq!(ticks_of(&seat, cx), 1);
     cx.run_until_parked();
     assert_eq!(
@@ -364,17 +364,183 @@ fn a_busy_frame_turns_once_per_frame(cx: &mut TestAppContext) {
         1,
         "a busy view is not turned back to back"
     );
-    cx.executor().advance_clock(Duration::from_millis(16));
-    cx.run_until_parked();
+    next_frame(&mut native);
     assert_eq!(ticks_of(&seat, cx), 2, "one more turn, a frame later");
     cx.run_until_parked();
     assert_eq!(ticks_of(&seat, cx), 2, "and not a third without a wake");
-    cx.executor().advance_clock(Duration::from_millis(16));
-    cx.run_until_parked();
+    next_frame(&mut native);
     assert_eq!(ticks_of(&seat, cx), 3, "the second busy frame's turn");
-    cx.executor().advance_clock(Duration::from_millis(16));
-    cx.run_until_parked();
+    next_frame(&mut native);
     assert_eq!(ticks_of(&seat, cx), 3, "a quiet frame arms nothing");
+}
+
+/// A busy view no window draws has no frame to leave room for: its next
+/// turn follows at once, until it has nothing left.
+#[gpui_kit::test]
+fn a_busy_view_out_of_sight_finishes_without_a_frame(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
+    const PROGRAM: &str = "busy-hidden-test";
+    crate::runtime::seat_busy_for_test(&network, PROGRAM, 320, 2);
+    let (seat, _, mut native) = open(&network, cx, PROGRAM, false);
+    assert_eq!(ticks_of(&seat, &native), 1);
+    native.update(|_, cx| {
+        seat.update(cx, |seat, cx| {
+            let hidden = Placed {
+                hidden: true,
+                ..seat.placed()
+            };
+            seat.set_placed(hidden, cx);
+        });
+    });
+    native.run_until_parked();
+    assert_eq!(ticks_of(&seat, &native), 3, "every turn it asked for");
+}
+
+/// What the person did is kept to revive a view from once it ticked on it;
+/// an answer that lands on its own is not: the view asks for it again.
+#[gpui_kit::test]
+fn a_view_is_kept_after_the_persons_act_and_not_after_an_answer(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
+    use super::first_frame_tests::frames_wat;
+    const PROGRAM: &str = "keep-act";
+    crate::contract::testing::revives_for_test(true);
+    let runner = DeferredRunner::default();
+    let pump = runner.pump.clone();
+    let runner: Arc<dyn ViewRunner> = Arc::new(runner);
+    let code = crate::runtime::view::prepared_on_for_test(&runner, frames_wat(&five_trees()));
+    crate::runtime::seat_code_on_for_test(&runner, &network, PROGRAM, 320, code);
+    let (seat, _, mut native) = open(&network, cx, PROGRAM, false);
+    draw_now(&mut native);
+    subscribe_props(&seat, &native);
+    pump.hold();
+    nudge(&seat, b"a", &mut native);
+    assert_eq!(pump.held_kinds(), ["Frame"]);
+    assert!(pump.release_next());
+    native.run_until_parked();
+    assert_eq!(pump.held(), 0, "an answer alone was kept");
+    draw_now(&mut native);
+    presses(&seat, &mut native);
+    lands_and_is_kept(&pump, &mut native, "a press");
+    crate::contract::testing::revives_for_test(false);
+    pump.at_once();
+    pump.release_all();
+    native.run_until_parked();
+}
+
+/// A pane that hears a Back, a scroll anywhere, and a drag of the handle in its corner.
+fn heard_by_hand() -> wire::Frame {
+    let handle = wire::Node::ResizeHandle {
+        id: wire::ElementIdWire::Name("handle".into()),
+        style: crate::render::test_style(div().style().clone()),
+        interactivity: Default::default(),
+        on_press: None,
+        on_release: None,
+        on_drag: Some(5),
+        cursor: None,
+        content: Box::new(wire::Node::Container(view_wire::ContainerNode {
+            id: None,
+            style: crate::render::test_style(div().w(px(100.)).h(px(100.)).style().clone()),
+            interactivity: Default::default(),
+            children: Vec::new(),
+        })),
+        hold: None,
+    };
+    wire::Frame {
+        root: Some(wire::Node::Container(view_wire::ContainerNode {
+            id: Some(wire::ElementIdWire::Name("pane".into())),
+            style: crate::render::test_style(div().size_full().style().clone()),
+            interactivity: Some(Box::new(wire::Interactivity {
+                on_back: Some(3),
+                on_scroll_wheel: Some(4),
+                ..Default::default()
+            })),
+            children: vec![handle],
+        })),
+        ..Default::default()
+    }
+}
+
+fn kept_by_hand(
+    network: &std::sync::Arc<crate::runtime::Network>,
+    cx: &mut TestAppContext,
+    program: &'static str,
+) -> (Entity<Seat>, VisualTestContext, Pump) {
+    use super::first_frame_tests::frames_wat;
+    crate::contract::testing::revives_for_test(true);
+    let runner = DeferredRunner::default();
+    let pump = runner.pump.clone();
+    let runner: Arc<dyn ViewRunner> = Arc::new(runner);
+    let wat = frames_wat(&[heard_by_hand()]);
+    let code = crate::runtime::view::prepared_on_for_test(&runner, wat);
+    crate::runtime::seat_code_on_for_test(&runner, network, program, 320, code);
+    let (seat, _, mut native) = open(network, cx, program, false);
+    draw_now(&mut native);
+    pump.hold();
+    (seat, native, pump)
+}
+
+/// A drag and a Back are kept as a press is, and one that comes while a snapshot is being
+/// taken is not in it: the next one holds it.
+#[gpui_kit::test]
+fn a_drag_and_a_back_under_a_held_snapshot_are_kept_by_the_next(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
+    let (seat, mut native, pump) = kept_by_hand(&network, cx, "keep-by-hand");
+    let left = gpui_kit::MouseButton::Left;
+    let at = |x: f32| gpui_kit::point(px(x), px(50.));
+    native.simulate_mouse_down(at(20.), left, Default::default());
+    native.simulate_mouse_move(at(40.), Some(left), Default::default());
+    lands_and_is_kept(&pump, &mut native, "a drag");
+    native.simulate_mouse_move(at(60.), Some(left), Default::default());
+    native.simulate_mouse_up(at(60.), left, Default::default());
+    assert_eq!(pump.held_kinds(), ["Snapshot"], "a tick began under it");
+    assert!(pump.release_next());
+    native.run_until_parked();
+    lands_and_is_kept(&pump, &mut native, "the drag's end");
+    let back = native.update(|_, cx| seat.update(cx, |seat, cx| seat.back(cx)));
+    assert_eq!(back, Back::Heard);
+    native.run_until_parked();
+    assert_eq!(pump.held_kinds(), ["Snapshot"], "a tick began under it");
+    assert!(pump.release_next());
+    native.run_until_parked();
+    lands_and_is_kept(&pump, &mut native, "a Back");
+    assert!(pump.release_next());
+    native.run_until_parked();
+    assert_eq!(pump.held(), 0, "nothing was done since, and one was asked");
+    crate::contract::testing::revives_for_test(false);
+}
+
+/// The seat waits on a snapshot it asked for, so a scroll asks none at each step: one, when the
+/// finger lets go.
+#[gpui_kit::test]
+fn a_scroll_is_kept_when_the_finger_lets_go(cx: &mut TestAppContext) {
+    use gpui_kit::{InputEvent as _, TouchPhase};
+    let network = crate::runtime::Network::new();
+    let (_seat, mut native, pump) = kept_by_hand(&network, cx, "keep-scroll");
+    let scrolled = |touch_phase, native: &mut VisualTestContext| {
+        let event = gpui_kit::ScrollEvent {
+            position: gpui_kit::point(px(200.), px(200.)),
+            delta: gpui_kit::ScrollDelta::Pixels(gpui_kit::point(px(0.), px(-5.))),
+            touch_phase,
+            ..Default::default()
+        };
+        native.update(|window, cx| {
+            let _ = window.dispatch_event(event.to_platform_input(), cx);
+        });
+        native.run_until_parked();
+    };
+    for phase in [TouchPhase::Started, TouchPhase::Moved] {
+        scrolled(phase, &mut native);
+        assert_eq!(pump.held_kinds(), ["Frame"]);
+        assert!(pump.release_next());
+        draw_now(&mut native);
+        assert_eq!(pump.held(), 0, "a snapshot was asked mid-scroll");
+    }
+    scrolled(TouchPhase::Ended, &mut native);
+    lands_and_is_kept(&pump, &mut native, "a scroll");
+    crate::contract::testing::revives_for_test(false);
+    pump.at_once();
+    pump.release_all();
+    native.run_until_parked();
 }
 
 #[gpui_kit::test]
@@ -1104,10 +1270,9 @@ fn a_clipboard_answer_reaches_the_view(cx: &mut TestAppContext) {
         // the read is asked on the first redraw, under a fresh activation
         view.activation = Some(std::time::Instant::now());
     }
-    let (seat, _, native) = open(&network, cx, PROGRAM, false);
+    let (seat, _, mut native) = open(&network, cx, PROGRAM, false);
     native.run_until_parked();
-    native.executor().advance_clock(Duration::from_millis(100));
-    native.run_until_parked();
+    next_frame(&mut native);
     assert_eq!(
         ticks_of(&seat, &native),
         2,
@@ -1650,6 +1815,31 @@ fn on_wasmtime(
 }
 
 /// The window draws, and whatever the draw lets go of runs.
+fn next_frame(native: &mut VisualTestContext) {
+    native.update(|window, cx| window.simulate_next_frame(cx));
+    native.run_until_parked();
+}
+
+fn pressed(mounted: &Arc<Mutex<Mounted>>) {
+    match &mut mounted.lock().unwrap().slot {
+        Slot::Ready(view) => view.pending.push(wire::Event::Message(1)),
+        _ => panic!("not seated"),
+    }
+}
+
+fn presses(seat: &Entity<Seat>, native: &mut VisualTestContext) {
+    pressed(&mounted_of(seat, native));
+    native.update(|_, cx| seat.update(cx, |seat, cx| seat.turn(cx)));
+    native.run_until_parked();
+}
+
+fn lands_and_is_kept(pump: &Pump, native: &mut VisualTestContext, act: &str) {
+    assert_eq!(pump.held_kinds(), ["Frame"], "{act} did not tick the view");
+    assert!(pump.release_next());
+    draw_now(native);
+    assert_eq!(pump.held_kinds(), ["Snapshot"], "{act} was not kept");
+}
+
 fn draw_now(native: &mut VisualTestContext) {
     native.update(|window, cx| {
         window.draw(cx).clear(cx);
@@ -2228,7 +2418,7 @@ fn a_death_under_the_swaps_snapshot_fails_only_the_swap(cx: &mut TestAppContext)
     let network = crate::runtime::Network::new();
     use super::first_frame_tests::frames_wat;
     const PROGRAM: &str = "deferred-swap-death";
-    crate::contract::testing::snapshot_every_for_test(Some(Duration::from_secs(3600)));
+    crate::contract::testing::revives_for_test(true);
     let (seat, mut native, mounted, pump, runner, alive) = swappable(&network, cx, PROGRAM);
     let new = crate::runtime::view::prepared_on_for_test(&runner, frames_wat(&[keyed("new")]));
     pump.hold();
@@ -2238,7 +2428,7 @@ fn a_death_under_the_swaps_snapshot_fails_only_the_swap(cx: &mut TestAppContext)
     assert_eq!(pump.die(), 1);
     native.run_until_parked();
     draw_now(&mut native);
-    crate::contract::testing::snapshot_every_for_test(None);
+    crate::contract::testing::revives_for_test(false);
     let locked = mounted.lock().unwrap();
     let Slot::Ready(view) = &locked.slot else {
         panic!("not seated");
@@ -2298,7 +2488,7 @@ fn a_death_under_the_swaps_restore_fails_only_the_swap(cx: &mut TestAppContext) 
     let network = crate::runtime::Network::new();
     use super::first_frame_tests::frames_wat;
     const PROGRAM: &str = "deferred-swap-restore-death";
-    crate::contract::testing::snapshot_every_for_test(Some(Duration::from_secs(3600)));
+    crate::contract::testing::revives_for_test(true);
     let (seat, mut native, mounted, pump, runner, alive) = swappable(&network, cx, PROGRAM);
     let new = crate::runtime::view::prepared_on_for_test(&runner, frames_wat(&[keyed("new")]));
     pump.hold();
@@ -2313,7 +2503,7 @@ fn a_death_under_the_swaps_restore_fails_only_the_swap(cx: &mut TestAppContext) 
     assert_eq!(pump.die(), 1);
     native.run_until_parked();
     draw_now(&mut native);
-    crate::contract::testing::snapshot_every_for_test(None);
+    crate::contract::testing::revives_for_test(false);
     {
         let locked = mounted.lock().unwrap();
         let Slot::Ready(view) = &locked.slot else {
@@ -2342,7 +2532,7 @@ fn an_idle_view_whose_page_died_swaps_at_the_next_read(cx: &mut TestAppContext) 
     let network = crate::runtime::Network::new();
     use super::first_frame_tests::frames_wat;
     const PROGRAM: &str = "deferred-idle-dead-swap";
-    crate::contract::testing::snapshot_every_for_test(Some(Duration::from_secs(3600)));
+    crate::contract::testing::revives_for_test(true);
     let (_seat, mut native, mounted, pump, runner, alive) = swappable(&network, cx, PROGRAM);
     let new = crate::runtime::view::prepared_on_for_test(&runner, frames_wat(&[keyed("new")]));
     pump.hold();
@@ -2361,7 +2551,7 @@ fn an_idle_view_whose_page_died_swaps_at_the_next_read(cx: &mut TestAppContext) 
     pump.release_all();
     native.run_until_parked();
     draw_now(&mut native);
-    crate::contract::testing::snapshot_every_for_test(None);
+    crate::contract::testing::revives_for_test(false);
     let locked = mounted.lock().unwrap();
     let Slot::Ready(fresh) = &locked.slot else {
         panic!("not seated");
@@ -2395,7 +2585,7 @@ fn refusing_frames_wat() -> String {
 fn a_refused_kept_snapshot_is_asked_again_after_a_tick(cx: &mut TestAppContext) {
     let network = crate::runtime::Network::new();
     const PROGRAM: &str = "deferred-keep-refused";
-    crate::contract::testing::snapshot_every_for_test(Some(Duration::from_secs(3600)));
+    crate::contract::testing::revives_for_test(true);
     let runner = DeferredRunner::default();
     let pump = runner.pump.clone();
     let runner: Arc<dyn ViewRunner> = Arc::new(runner);
@@ -2405,9 +2595,10 @@ fn a_refused_kept_snapshot_is_asked_again_after_a_tick(cx: &mut TestAppContext) 
     draw_now(&mut native);
     let mounted = mounted_of(&seat, &native);
     pump.hold();
-    crate::contract::testing::snapshot_every_for_test(Some(Duration::ZERO));
-    native.update(|_, cx| seat.update(cx, |seat, cx| seat.turn(cx)));
-    native.run_until_parked();
+    presses(&seat, &mut native);
+    assert_eq!(pump.held_kinds(), ["Frame"]);
+    assert!(pump.release_next());
+    draw_now(&mut native);
     assert_eq!(pump.held_kinds(), ["SnapshotRefused"]);
     assert!(pump.release_next());
     native.run_until_parked();
@@ -2433,7 +2624,7 @@ fn a_refused_kept_snapshot_is_asked_again_after_a_tick(cx: &mut TestAppContext) 
         ["SnapshotRefused"],
         "asked after the tick"
     );
-    crate::contract::testing::snapshot_every_for_test(None);
+    crate::contract::testing::revives_for_test(false);
     pump.at_once();
     pump.release_all();
     native.run_until_parked();
@@ -2448,7 +2639,7 @@ fn a_death_under_a_kept_snapshot_is_taken_up_where_it_lands(cx: &mut TestAppCont
     let network = crate::runtime::Network::new();
     use super::first_frame_tests::frames_wat;
     const PROGRAM: &str = "deferred-keep-death";
-    crate::contract::testing::snapshot_every_for_test(Some(Duration::from_secs(3600)));
+    crate::contract::testing::revives_for_test(true);
     let runner = DeferredRunner::default();
     let pump = runner.pump.clone();
     let runner: Arc<dyn ViewRunner> = Arc::new(runner);
@@ -2463,11 +2654,8 @@ fn a_death_under_a_kept_snapshot_is_taken_up_where_it_lands(cx: &mut TestAppCont
     }
     let mounted = mounted_of(&seat, &native);
     pump.hold();
-    crate::contract::testing::snapshot_every_for_test(Some(Duration::ZERO));
-    native.update(|_, cx| seat.update(cx, |seat, cx| seat.turn(cx)));
-    native.run_until_parked();
-    assert_eq!(pump.held_kinds(), ["Snapshot"]);
-    crate::contract::testing::snapshot_every_for_test(Some(Duration::from_secs(3600)));
+    presses(&seat, &mut native);
+    lands_and_is_kept(&pump, &mut native, "a press");
     // the revive's calls land at once; anything after it is held, and seen
     assert_eq!(pump.die(), 1);
     native.run_until_parked();
@@ -2492,7 +2680,7 @@ fn a_death_under_a_kept_snapshot_is_taken_up_where_it_lands(cx: &mut TestAppCont
     let Slot::Ready(view) = &locked.slot else {
         panic!("not seated");
     };
-    crate::contract::testing::snapshot_every_for_test(None);
+    crate::contract::testing::revives_for_test(false);
     assert_eq!(view.fault, None);
     assert_eq!(view.ticks, 2);
     assert_eq!(
@@ -2511,7 +2699,7 @@ fn a_death_in_the_background_under_a_kept_snapshot_is_taken_up_in_front(cx: &mut
     let network = crate::runtime::Network::new();
     use super::first_frame_tests::frames_wat;
     const PROGRAM: &str = "deferred-keep-death-background";
-    crate::contract::testing::snapshot_every_for_test(Some(Duration::from_secs(3600)));
+    crate::contract::testing::revives_for_test(true);
     let runner = DeferredRunner::default();
     let pump = runner.pump.clone();
     let runner: Arc<dyn ViewRunner> = Arc::new(runner);
@@ -2526,11 +2714,8 @@ fn a_death_in_the_background_under_a_kept_snapshot_is_taken_up_in_front(cx: &mut
     }
     let mounted = mounted_of(&seat, &native);
     pump.hold();
-    crate::contract::testing::snapshot_every_for_test(Some(Duration::ZERO));
-    native.update(|_, cx| seat.update(cx, |seat, cx| seat.turn(cx)));
-    native.run_until_parked();
-    assert_eq!(pump.held_kinds(), ["Snapshot"]);
-    crate::contract::testing::snapshot_every_for_test(Some(Duration::from_secs(3600)));
+    presses(&seat, &mut native);
+    lands_and_is_kept(&pump, &mut native, "a press");
     native.update(|_, cx| cx.set_global(crate::runtime::Backgrounded(true)));
     native.run_until_parked();
     assert_eq!(pump.die(), 1);
@@ -2570,7 +2755,7 @@ fn a_death_in_the_background_under_a_kept_snapshot_is_taken_up_in_front(cx: &mut
         ["Frame"],
         "the next tick went into the dead page"
     );
-    crate::contract::testing::snapshot_every_for_test(None);
+    crate::contract::testing::revives_for_test(false);
     let locked = mounted.lock().unwrap();
     let Slot::Ready(view) = &locked.slot else {
         panic!("not seated");
@@ -2662,7 +2847,7 @@ fn hide_in_the_background_begins_no_tick(cx: &mut TestAppContext) {
 fn a_death_in_the_background_is_taken_up_in_front(cx: &mut TestAppContext) {
     let network = crate::runtime::Network::new();
     const PROGRAM: &str = "background-death";
-    crate::contract::testing::snapshot_every_for_test(Some(Duration::from_secs(3600)));
+    crate::contract::testing::revives_for_test(true);
     let (seat, _, mut native, pump) = deferred(&network, cx, PROGRAM, &five_trees());
     draw_now(&mut native);
     subscribe_props(&seat, &native);
@@ -2688,7 +2873,7 @@ fn a_death_in_the_background_is_taken_up_in_front(cx: &mut TestAppContext) {
     native.update(|_, cx| cx.set_global(Backgrounded(false)));
     native.run_until_parked();
     draw_now(&mut native);
-    crate::contract::testing::snapshot_every_for_test(None);
+    crate::contract::testing::revives_for_test(false);
     assert!(!in_flight(&seat, &native));
     assert_eq!(
         ticks_of(&seat, &native),
@@ -2802,7 +2987,7 @@ fn a_frame_landing_in_the_background_begins_no_snapshot(cx: &mut TestAppContext)
     let network = crate::runtime::Network::new();
     use super::first_frame_tests::frames_wat;
     const PROGRAM: &str = "background-keep";
-    crate::contract::testing::snapshot_every_for_test(Some(Duration::from_secs(3600)));
+    crate::contract::testing::revives_for_test(true);
     let runner = DeferredRunner::default();
     let pump = runner.pump.clone();
     let runner: Arc<dyn ViewRunner> = Arc::new(runner);
@@ -2811,12 +2996,13 @@ fn a_frame_landing_in_the_background_begins_no_snapshot(cx: &mut TestAppContext)
     let (seat, _, mut native) = open(&network, cx, PROGRAM, false);
     draw_now(&mut native);
     subscribe_props(&seat, &native);
+    let mounted = mounted_of(&seat, &native);
     pump.hold();
+    // one to keep from here on
+    pressed(&mounted);
     nudge(&seat, b"moved", &mut native);
     assert!(in_flight(&seat, &native));
     native.update(|_, cx| cx.set_global(Backgrounded(true)));
-    // due from here on
-    crate::contract::testing::snapshot_every_for_test(Some(Duration::ZERO));
     assert!(pump.release_next());
     native.run_until_parked();
     assert!(!in_flight(&seat, &native));
@@ -2831,7 +3017,7 @@ fn a_frame_landing_in_the_background_begins_no_snapshot(cx: &mut TestAppContext)
     pump.at_once();
     assert_eq!(pump.release_all(), 1);
     native.run_until_parked();
-    crate::contract::testing::snapshot_every_for_test(None);
+    crate::contract::testing::revives_for_test(false);
 }
 
 /// A death `hide`'s last update lands at once, where a snapshot is kept, is
@@ -2841,7 +3027,7 @@ fn a_frame_landing_in_the_background_begins_no_snapshot(cx: &mut TestAppContext)
 fn a_death_under_hide_is_no_fault_of_the_views(cx: &mut TestAppContext) {
     let network = crate::runtime::Network::new();
     const PROGRAM: &str = "hide-death";
-    crate::contract::testing::snapshot_every_for_test(Some(Duration::from_secs(3600)));
+    crate::contract::testing::revives_for_test(true);
     let (seat, _, mut native, pump) = deferred(&network, cx, PROGRAM, &five_trees());
     draw_now(&mut native);
     subscribe_props(&seat, &native);
@@ -2851,7 +3037,7 @@ fn a_death_under_hide_is_no_fault_of_the_views(cx: &mut TestAppContext) {
     pump.dying(true);
     let intents = native.update(|_, cx| seat.update(cx, |seat, cx| seat.hide(cx)));
     pump.dying(false);
-    crate::contract::testing::snapshot_every_for_test(None);
+    crate::contract::testing::revives_for_test(false);
     assert!(intents.is_empty());
     let locked = mounted.lock().unwrap();
     let Slot::Ready(view) = &locked.slot else {
@@ -3141,12 +3327,12 @@ fn the_first_unlock_and_the_same_key_restart_nothing(cx: &mut TestAppContext) {
 }
 
 /// A view is kept to revive from whether or not it is busy (SPEC §6.5): one
-/// that always has work in hand or input unticked is still kept each period.
+/// that always has work in hand or input unticked is still kept after each act.
 #[gpui_kit::test]
 fn a_busy_view_is_still_kept_to_revive_from(cx: &mut TestAppContext) {
     let network = crate::runtime::Network::new();
     const PROGRAM: &str = "keep-busy";
-    crate::contract::testing::snapshot_every_for_test(Some(Duration::from_secs(3600)));
+    crate::contract::testing::revives_for_test(true);
     let (seat, _, mut native, _pump) = deferred(&network, cx, PROGRAM, &five_trees());
     draw_now(&mut native);
     subscribe_props(&seat, &native);
@@ -3157,11 +3343,14 @@ fn a_busy_view_is_still_kept_to_revive_from(cx: &mut TestAppContext) {
     let Slot::Ready(view) = &mut locked.slot else {
         panic!("not seated");
     };
+    view.pending.push(wire::Event::Message(1));
+    view.begin_tick();
+    let landed = view.landed_now().expect("the tick landed at once");
+    view.redraw_landed(landed);
     view.frame.busy = true;
     view.pending.push(wire::Event::Resync);
-    crate::contract::testing::snapshot_every_for_test(Some(Duration::ZERO));
     let due = view.keep_due();
-    crate::contract::testing::snapshot_every_for_test(None);
+    crate::contract::testing::revives_for_test(false);
     assert!(due, "a busy view with input unticked was not kept");
 }
 
@@ -3174,7 +3363,7 @@ fn a_page_revived_from_a_kept_snapshot_hears_the_hosts_facts_first(cx: &mut Test
     let network = crate::runtime::Network::new();
     use super::first_frame_tests::frames_wat;
     const PROGRAM: &str = "deferred-keep-facts";
-    crate::contract::testing::snapshot_every_for_test(Some(Duration::from_secs(3600)));
+    crate::contract::testing::revives_for_test(true);
     crate::contract::testing::touch_first_for_test(true);
     let runner = DeferredRunner::default();
     let pump = runner.pump.clone();
@@ -3186,10 +3375,8 @@ fn a_page_revived_from_a_kept_snapshot_hears_the_hosts_facts_first(cx: &mut Test
     subscribe_props(&seat, &native);
     nudge(&seat, b"a", &mut native);
     draw_now(&mut native);
-    crate::contract::testing::snapshot_every_for_test(Some(Duration::ZERO));
-    native.update(|_, cx| seat.update(cx, |seat, cx| seat.turn(cx)));
-    native.run_until_parked();
-    crate::contract::testing::snapshot_every_for_test(Some(Duration::from_secs(3600)));
+    presses(&seat, &mut native);
+    draw_now(&mut native);
     nudge(&seat, b"b", &mut native);
     draw_now(&mut native);
     pump.ticked();
@@ -3200,7 +3387,7 @@ fn a_page_revived_from_a_kept_snapshot_hears_the_hosts_facts_first(cx: &mut Test
     assert_eq!(pump.die(), 1);
     native.run_until_parked();
     crate::contract::testing::touch_first_for_test(false);
-    crate::contract::testing::snapshot_every_for_test(None);
+    crate::contract::testing::revives_for_test(false);
     let ticked = pump.ticked();
     assert_eq!(
         ticked.len(),

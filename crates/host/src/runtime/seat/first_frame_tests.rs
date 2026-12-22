@@ -10,7 +10,6 @@ use gpui_kit::{
 };
 use std::cell::RefCell;
 use std::rc::Rc;
-use std::time::Duration;
 
 fn instance() -> u64 {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -243,7 +242,7 @@ fn a_swaps_first_tree_is_drawn_themed_laid_out_and_in_local_time(cx: &mut TestAp
     let _on = crate::perf::on_for_test();
     frames_in_order(&network, PROGRAM, 320, &[full(boxed("card"))]);
     let (_seat, drawn, mounted, opened) = open(&network, cx, PROGRAM);
-    let native = opened.native;
+    let mut native = opened.native;
     native.run_until_parked();
     assert_eq!(*drawn.borrow(), vec![(1, 1)], "the old view is up");
     let (alive, old_theme) = {
@@ -308,7 +307,7 @@ fn a_swaps_first_tree_is_drawn_themed_laid_out_and_in_local_time(cx: &mut TestAp
         vec![(1, 1), (1, 2)],
         "the staged tree, drawn once"
     );
-    native.executor().advance_clock(Duration::from_millis(16));
+    native.update(|window, cx| window.simulate_next_frame(cx));
     native.run_until_parked();
     assert_eq!(
         *drawn.borrow(),

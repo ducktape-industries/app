@@ -239,7 +239,7 @@ cef::wrap_context_menu_handler! {
                 rows,
                 answer,
             });
-            self.shared.dirty.set(true);
+            self.shared.tell();
             1
         }
     }

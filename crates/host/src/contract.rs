@@ -843,12 +843,12 @@ pub struct Limits {
     /// What a roster read does for a program nobody opened (SPEC §4.7).
     /// Read by `View::load`.
     pub preload: Preload,
-    /// How often a seated view's state is kept to revive it from (SPEC
-    /// §6.5): a snapshot at the first turn after a tick once the last kept
-    /// one is older than this, so an instance whose page dies is revived from
-    /// it as a swap is. `None` where an instance cannot die without the app
-    /// (the desktop: wasmtime runs in this process); the phone's JSC page: 1 s.
-    pub snapshot_every: Option<std::time::Duration>,
+    /// Whether a seated view's state is kept to revive it from (SPEC §6.5):
+    /// a snapshot once the view ticked on what the person did (`view/kept.rs`
+    /// says which events those are), so an instance whose page dies is
+    /// revived from it as a swap is. False where an instance cannot die without the app (the
+    /// desktop: wasmtime runs in this process); true for the iPhone's JSC page.
+    pub revives: bool,
     /// Whether a pane's view snapshot is kept on disk as the pane leaves, beside its program's
     /// store, for the next instance seated on its route to restore (`runtime::left`).
     pub snapshot_to_disk: bool,
@@ -1283,16 +1283,14 @@ pub mod testing {
     }
 
     thread_local! {
-        /// This test thread's `Limits::snapshot_every`: the desktop's
-        /// `None` unless a test keeps a death replay
-        /// ([`snapshot_every_for_test`]).
-        static SNAPSHOT_EVERY: std::cell::Cell<Option<std::time::Duration>> =
-            const { std::cell::Cell::new(None) };
+        /// This test thread's `Limits::revives`: the desktop's `false`
+        /// unless a test keeps a death replay ([`revives_for_test`]).
+        static REVIVES: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
     }
 
-    /// `Limits::snapshot_every` on this test thread from now on.
-    pub fn snapshot_every_for_test(every: Option<std::time::Duration>) {
-        SNAPSHOT_EVERY.set(every);
+    /// `Limits::revives` on this test thread from now on.
+    pub fn revives_for_test(revives: bool) {
+        REVIVES.set(revives);
     }
 
     thread_local! {
@@ -1680,7 +1678,7 @@ pub mod testing {
                 loaders: std::thread::available_parallelism()
                     .map_or(1, std::num::NonZeroUsize::get),
                 preload: Preload::Compile,
-                snapshot_every: SNAPSHOT_EVERY.get(),
+                revives: REVIVES.get(),
                 snapshot_to_disk: SNAPSHOT_TO_DISK.get(),
             }
         }

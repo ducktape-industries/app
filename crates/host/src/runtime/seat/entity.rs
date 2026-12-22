@@ -31,9 +31,6 @@ use super::standin::{Standin, stage_words};
 use super::*;
 use gpui_kit::{AnyWindowHandle, App, Context, Entity, EventEmitter, Subscription};
 
-/// Frame pacing for a busy view (`frame.busy`): one more turn, a frame later.
-const BUSY_FRAME: Duration = Duration::from_millis(16);
-
 /// The app is in the background (`Signal::Lifecycle`, SPEC §4.3): no seat
 /// turns, so no call into a view is begun; replies and clock items wait in
 /// the views, and every seat turns once the app is in front again. A
@@ -202,7 +199,7 @@ pub struct Seat {
     /// The seat's load wake (`Mounted.wake`): install, a stage shown, a retry.
     _wake: gpui_kit::Task<()>,
     clock: Option<(Instant, gpui_kit::Task<()>)>,
-    busy: Option<gpui_kit::Task<()>>,
+    turns_again: bool,
     animation_frame: super::animation_frame::AnimationFrameClock,
     /// Theme; Session and Account land as props through `Seats`.
     _observers: Vec<Subscription>,
@@ -333,7 +330,7 @@ impl Seat {
             _replies: None,
             _wake: wake,
             clock: None,
-            busy: None,
+            turns_again: false,
             animation_frame: Default::default(),
             _observers: vec![theme, phase],
             frames: Default::default(),
@@ -503,6 +500,7 @@ impl Seat {
         cx: &mut Context<Self>,
     ) {
         if self.window != Some(window) || self.body != body || self.in_front != in_front {
+            self.turns_again &= self.window == Some(window);
             self.window = Some(window);
             self.body = body;
             self.in_front = in_front;
@@ -800,6 +798,7 @@ impl Seat {
             self.placed = placed;
             if placed.hidden {
                 self.holding = false;
+                self.turns_again = false;
             }
             if let Some(tree) = &self.tree {
                 tree.update(cx, |tree, cx| {
@@ -1541,18 +1540,38 @@ impl Seat {
         }
         self.hand_on(intents, &heard, cx);
         self.arm_clock(next_tick, cx);
-        // frame-paced, never back to back: the view ran out of budget and
-        // wants the next tick soon, not now
-        if again && self.busy.is_none() {
-            self.busy = Some(cx.spawn(async move |this, cx| {
-                cx.background_executor().timer(BUSY_FRAME).await;
-                let _ = this.update(cx, |this, cx| {
-                    this.busy = None;
-                    this.turn(cx);
-                });
-            }));
+        if again {
+            self.turn_after_the_frame(cx);
         }
         self.ask_animation_frame(wants_animation_frame, shown, generation, cx);
+    }
+
+    fn turn_after_the_frame(&mut self, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.turns_again, true) {
+            return;
+        }
+        let drawn_in = self.window.filter(|_| self.on_screen(cx));
+        cx.spawn(async move |this, cx| {
+            let after_the_frame = this.clone();
+            let asked = drawn_in.is_some_and(|window| {
+                let asked = window.update(cx, |_, window, _| {
+                    window.on_next_frame(move |_, cx| {
+                        let _ = after_the_frame.update(cx, Self::turned_after_the_frame);
+                    });
+                });
+                asked.is_ok()
+            });
+            if !asked {
+                let _ = this.update(cx, Self::turned_after_the_frame);
+            }
+        })
+        .detach();
+    }
+
+    fn turned_after_the_frame(&mut self, cx: &mut Context<Self>) {
+        if std::mem::take(&mut self.turns_again) {
+            self.turn(cx);
+        }
     }
 
     fn ask_animation_frame(

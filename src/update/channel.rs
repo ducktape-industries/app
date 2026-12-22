@@ -632,8 +632,7 @@ fn raise(tag: &str, title: String, body: &str) {
         tag: format!("{HOST}/{tag}"),
         ..Default::default()
     };
-    let raised = crate::os::post_host(&notice);
-    debug!(target: TARGET, event = "app_update_notice", raised);
+    crate::os::post_host(notice);
 }
 
 pub(super) async fn fetch(

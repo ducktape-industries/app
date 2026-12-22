@@ -220,6 +220,7 @@ fn booted(
             windows.take_move(one, cx);
         }
     });
+    first_present(cx);
     match boot {
         Boot::Console => {
             let named = entities::Session::rpc_named_at_launch();
@@ -228,7 +229,6 @@ fn booted(
         #[cfg(debug_assertions)]
         Boot::Live(live) => super::live::boot(live, &entities, cx),
     }
-    first_present(cx);
     let (door_windows, door_nets) = (windows.downgrade(), entities.nets.downgrade());
     let serve_door = move |calls: crate::ax::Calls, cx: &mut gpui_kit::App| {
         let (door_windows, door_nets) = (door_windows.clone(), door_nets.clone());
@@ -299,7 +299,8 @@ fn booted(
 }
 
 /// With perf on: gpui's first present as the `first_present` mark, read
-/// off the foreground journal once a second until it lands.
+/// off the foreground journal after each frame of the first window until it
+/// lands.
 fn first_present(cx: &mut gpui_kit::App) {
     use std::time::Duration;
     if !crate::perf::on() {
@@ -307,22 +308,35 @@ fn first_present(cx: &mut gpui_kit::App) {
     }
     // only its first-present latch is read; the thresholds are its hang
     // rules, which nothing here reports
-    let mut detector = gpui_kit::hang::HangDetector::new(
+    let detector = gpui_kit::hang::HangDetector::new(
         cx.foreground_journal(),
         Duration::from_millis(100),
         Duration::from_millis(16),
     );
-    cx.spawn(async move |cx: &mut AsyncApp| {
-        loop {
-            cx.background_executor().timer(Duration::from_secs(1)).await;
+    let detector = std::cell::Cell::new(Some(detector));
+    cx.observe_new(move |_: &mut super::layers::WindowRoot, window, _| {
+        if let Some(window) = window
+            && let Some(detector) = detector.take()
+        {
+            read_after_a_frame(detector, window);
+        }
+    })
+    .detach();
+}
+
+fn read_after_a_frame(mut detector: gpui_kit::hang::HangDetector, window: &gpui_kit::Window) {
+    window.on_next_frame(move |window, cx| {
+        let handle = window.window_handle();
+        cx.spawn(async move |cx| {
             detector.poll();
             if let Some(at) = detector.first_present_at() {
                 crate::perf::mark_at("first_present", at);
                 return;
             }
-        }
-    })
-    .detach();
+            let _ = handle.update(cx, |_, window, _| read_after_a_frame(detector, window));
+        })
+        .detach();
+    });
 }
 
 /// The bundled fonts into gpui's text system, then the product theme.

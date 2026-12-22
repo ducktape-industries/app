@@ -9,7 +9,7 @@
 //! licence is. Off, not fetched, or offline: a call goes on by voice.
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use sha2::Digest as _;
 
@@ -55,14 +55,7 @@ pub(crate) fn license_path() -> String {
         .unwrap_or_default()
 }
 
-const FAILED_FETCH_RETRY_DELAY: Duration = Duration::from_secs(60);
-
-#[derive(Default)]
-struct Fetching {
-    failed: Option<(Instant, String)>,
-}
-
-static FETCHING: Mutex<Fetching> = Mutex::new(Fetching { failed: None });
+static FETCHING: Mutex<()> = Mutex::new(());
 
 fn library() -> Result<PathBuf, String> {
     if !enabled() {
@@ -81,7 +74,7 @@ fn library() -> Result<PathBuf, String> {
 }
 
 fn fetched(
-    fetching: &Mutex<Fetching>,
+    fetching: &Mutex<()>,
     dir: &Path,
     name: &str,
     fetch: impl FnOnce() -> Result<Vec<u8>, String>,
@@ -90,16 +83,11 @@ fn fetched(
     if path.exists() {
         return Ok(path);
     }
-    let mut fetching = fetching
+    let _fetching = fetching
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
     if path.exists() {
         return Ok(path);
-    }
-    if let Some((when, error)) = &fetching.failed
-        && when.elapsed() < FAILED_FETCH_RETRY_DELAY
-    {
-        return Err(error.clone());
     }
     let written = fetch().and_then(|library| {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -111,13 +99,11 @@ fn fetched(
     });
     match written {
         Ok(()) => {
-            fetching.failed = None;
             tracing::info!(target: "ducktape::call", path = %path.display(), version = VERSION, "Cisco's OpenH264 fetched");
             Ok(path)
         }
         Err(error) => {
             tracing::warn!(target: "ducktape::call", %error, "Cisco's OpenH264 not fetched");
-            fetching.failed = Some((Instant::now(), error.clone()));
             Err(error)
         }
     }
@@ -131,7 +117,7 @@ fn fetch(url: &str) -> Result<Vec<u8>, String> {
     runtime.block_on(async {
         reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(60))
+            .read_timeout(Duration::from_secs(60))
             .build()
             .map_err(|e| e.to_string())?
             .get(url)
@@ -199,14 +185,13 @@ mod tests {
         let dir =
             std::env::temp_dir().join(format!("ducktape-openh264-test-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
-        let fetching = Mutex::new(Fetching::default());
+        let fetching = Mutex::new(());
         let fetches = AtomicUsize::new(0);
         std::thread::scope(|scope| {
             for _ in 0..4 {
                 scope.spawn(|| {
                     let path = fetched(&fetching, &dir, "lib.so", || {
                         fetches.fetch_add(1, Ordering::SeqCst);
-                        std::thread::sleep(Duration::from_millis(50));
                         Ok(b"library".to_vec())
                     })
                     .unwrap();
@@ -217,7 +202,7 @@ mod tests {
         assert_eq!(fetches.load(Ordering::SeqCst), 1);
         assert!(dir.join("LICENSE.txt").exists());
 
-        let failing = Mutex::new(Fetching::default());
+        let failing = Mutex::new(());
         let tries = AtomicUsize::new(0);
         let attempt = || {
             fetched(&failing, &dir, "missing.so", || {
@@ -227,7 +212,7 @@ mod tests {
         };
         assert_eq!(attempt().unwrap_err(), "offline");
         assert_eq!(attempt().unwrap_err(), "offline");
-        assert_eq!(tries.load(Ordering::SeqCst), 1, "a failure is held back");
+        assert_eq!(tries.load(Ordering::SeqCst), 2, "the next ask tries again");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }

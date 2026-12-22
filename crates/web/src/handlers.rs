@@ -6,7 +6,6 @@ use cef::*;
 use std::os::raw::c_int;
 use std::path::Path;
 use std::rc::Rc;
-use std::sync::atomic::Ordering;
 
 /// CEF's "no range": `CefRange::InvalidRange()`.
 const NO_RANGE: Range = Range {
@@ -29,7 +28,6 @@ pub(crate) fn initialize(sandbox: bool, root: &Path) -> bool {
     let settings = Settings {
         no_sandbox: !sandbox as c_int,
         windowless_rendering_enabled: 1,
-        external_message_pump: 1,
         root_cache_path: root.to_string_lossy().as_ref().into(),
         log_severity: LogSeverity::WARNING,
         // a SIGTERM is the app's: CEF's own handler exits before teardown
@@ -227,7 +225,7 @@ fn redirect(shared: &Shared, url: Option<&CefString>, user_gesture: c_int) {
             shared.redirect_gestured.set(user_gesture != 0);
         }
     }
-    shared.dirty.set(true);
+    shared.tell();
 }
 
 wrap_app! {
@@ -274,11 +272,7 @@ wrap_browser_process_handler! {
 
     impl BrowserProcessHandler {
         fn on_context_initialized(&self) {
-            crate::READY.store(true, Ordering::SeqCst);
-        }
-
-        fn on_schedule_message_pump_work(&self, delay_ms: i64) {
-            crate::schedule(delay_ms);
+            crate::ready();
         }
     }
 }
@@ -296,7 +290,7 @@ wrap_render_handler! {
         fn on_scroll_offset_changed(&self, _browser: Option<&mut Browser>, x: f64, y: f64) {
             let scrolled = self.shared.a11y.tree.borrow_mut().scrolled(x, y);
             if scrolled {
-                self.shared.dirty.set(true);
+                self.shared.tell();
             }
         }
 
@@ -318,7 +312,7 @@ wrap_render_handler! {
             if show == 0 {
                 self.shared.popup_rect.set(None);
             }
-            self.shared.dirty.set(true);
+            self.shared.tell();
         }
 
         fn on_popup_size(&self, _browser: Option<&mut Browser>, rect: Option<&Rect>) {
@@ -343,7 +337,7 @@ wrap_render_handler! {
             // SAFETY: CEF passes a width x height BGRA buffer, valid for this call
             let bytes = unsafe { std::slice::from_raw_parts(buffer, length) };
             frames(&self.shared, type_).painted(bytes, width, height);
-            self.shared.dirty.set(true);
+            self.shared.tell();
         }
 
         fn on_accelerated_paint(
@@ -360,7 +354,7 @@ wrap_render_handler! {
             if !taken {
                 self.shared.paint_on_cpu(browser.as_deref());
             }
-            self.shared.dirty.set(true);
+            self.shared.tell();
         }
     }
 }
@@ -389,13 +383,13 @@ wrap_display_handler! {
                 self.shared.state.borrow_mut().url = url.map(CefString::to_string).unwrap_or_default();
                 self.shared.sent.borrow_mut().take();
                 self.shared.refused.borrow_mut().take();
-                self.shared.dirty.set(true);
+                self.shared.tell();
             }
         }
 
         fn on_title_change(&self, _browser: Option<&mut Browser>, title: Option<&CefString>) {
             self.shared.state.borrow_mut().title = title.map(CefString::to_string).unwrap_or_default();
-            self.shared.dirty.set(true);
+            self.shared.tell();
         }
 
         fn on_favicon_urlchange(
@@ -407,7 +401,7 @@ wrap_display_handler! {
             let Some(url) = first else {
                 self.shared.icon_url.borrow_mut().clear();
                 self.shared.state.borrow_mut().icon_png.clear();
-                self.shared.dirty.set(true);
+                self.shared.tell();
                 return;
             };
             self.shared.icon_url.replace(url.clone());
@@ -419,7 +413,7 @@ wrap_display_handler! {
 
         fn on_fullscreen_mode_change(&self, _browser: Option<&mut Browser>, fullscreen: c_int) {
             self.shared.fullscreen.set(fullscreen != 0);
-            self.shared.dirty.set(true);
+            self.shared.tell();
         }
 
         // off-screen, the page's box shows it: CEF has no window to set
@@ -431,7 +425,7 @@ wrap_display_handler! {
             _custom_cursor_info: Option<&CursorInfo>,
         ) -> c_int {
             self.shared.cursor.set(crate::cursor::style(type_));
-            self.shared.dirty.set(true);
+            self.shared.tell();
             1
         }
     }
@@ -458,7 +452,7 @@ wrap_download_image_callback! {
             }
             let png = image.and_then(|image| png_of(image)).unwrap_or_default();
             self.shared.state.borrow_mut().icon_png = png;
-            self.shared.dirty.set(true);
+            self.shared.tell();
         }
     }
 }
@@ -492,7 +486,7 @@ wrap_find_handler! {
             let matches = u32::try_from(count).unwrap_or_default();
             let active = u32::try_from(active_match_ordinal).unwrap_or_default();
             self.shared.state.borrow_mut().found = Some(crate::Found { matches, active });
-            self.shared.dirty.set(true);
+            self.shared.tell();
         }
     }
 }
@@ -571,7 +565,7 @@ wrap_life_span_handler! {
                 let browser = browser.map(|browser| browser.clone());
                 *self.shared.browser.borrow_mut() = browser.clone();
                 if let Some(browser) = browser {
-                    crate::close_after_cef_work(browser);
+                    crate::close_soon(browser);
                 }
                 return;
             }
@@ -591,7 +585,7 @@ wrap_life_span_handler! {
                     host.set_focus(1);
                 }
             }
-            self.shared.dirty.set(true);
+            self.shared.tell();
         }
 
         fn on_before_close(&self, browser: Option<&mut Browser>) {
@@ -612,7 +606,7 @@ wrap_focus_handler! {
 
         fn on_take_focus(&self, _browser: Option<&mut Browser>, next: c_int) {
             self.shared.take_focus.set(Some(next != 0));
-            self.shared.dirty.set(true);
+            self.shared.tell();
         }
     }
 }
@@ -634,7 +628,7 @@ wrap_load_handler! {
             state.loading = is_loading != 0;
             state.can_go_back = can_go_back != 0;
             state.can_go_forward = can_go_forward != 0;
-            self.shared.dirty.set(true);
+            self.shared.tell();
         }
 
         fn on_load_start(&self, _browser: Option<&mut Browser>, frame: Option<&mut Frame>, _transition_type: TransitionType) {
@@ -651,7 +645,7 @@ wrap_load_handler! {
             crate::zoom::tell(frame, self.shared.app_zoom.get());
             let status = u16::try_from(http_status_code).unwrap_or_default();
             self.shared.state.borrow_mut().loaded = Some(crate::Loaded::Answered(status));
-            self.shared.dirty.set(true);
+            self.shared.tell();
         }
 
         fn on_load_error(
@@ -670,7 +664,7 @@ wrap_load_handler! {
             let failed = main && error_code != Errorcode::ABORTED;
             if failed {
                 self.shared.state.borrow_mut().loaded = Some(crate::Loaded::Failed);
-                self.shared.dirty.set(true);
+                self.shared.tell();
             }
         }
     }
@@ -748,7 +742,7 @@ wrap_request_handler! {
             let mut state = self.shared.state.borrow_mut();
             state.loading = false;
             state.loaded = Some(crate::Loaded::Failed);
-            self.shared.dirty.set(true);
+            self.shared.tell();
         }
 
         // every navigation of the page itself (a link, a script, a
@@ -777,7 +771,7 @@ wrap_request_handler! {
             if leaves {
                 self.shared.unsent(&url);
                 *self.shared.leave.borrow_mut() = Some(url);
-                self.shared.dirty.set(true);
+                self.shared.tell();
                 return 1;
             }
             let loads = !held && self.shared.opens(&url);
@@ -792,7 +786,7 @@ wrap_request_handler! {
             };
             self.shared.unsent(&url);
             *self.shared.refused.borrow_mut() = Some((url, refusal));
-            self.shared.dirty.set(true);
+            self.shared.tell();
             1
         }
 
@@ -846,7 +840,7 @@ wrap_download_handler! {
                 .begin(item.id(), &folder, &suggested);
             let path = path.to_string_lossy().into_owned();
             callback.cont(Some(&path.as_str().into()), 0);
-            self.shared.dirty.set(true);
+            self.shared.tell();
             1
         }
 
@@ -867,7 +861,7 @@ wrap_download_handler! {
                 stopped: item.is_canceled() == 1 || item.is_interrupted() == 1,
             };
             if self.shared.downloads.borrow_mut().update(told) {
-                self.shared.dirty.set(true);
+                self.shared.tell();
             }
         }
     }
@@ -918,7 +912,7 @@ wrap_permission_handler! {
             let kinds = crate::asks::of_media(requested_permissions);
             let callback = crate::asks::Callback::Media(callback.clone(), requested_permissions);
             self.shared.asks.borrow_mut().ask(site, kinds, callback);
-            self.shared.dirty.set(true);
+            self.shared.tell();
             1
         }
 
@@ -937,7 +931,7 @@ wrap_permission_handler! {
             let kinds = crate::asks::of_prompt(requested_permissions);
             let callback = crate::asks::Callback::Prompt(prompt_id, callback.clone());
             self.shared.asks.borrow_mut().ask(site, kinds, callback);
-            self.shared.dirty.set(true);
+            self.shared.tell();
             1
         }
 
@@ -948,7 +942,7 @@ wrap_permission_handler! {
             _result: PermissionRequestResult,
         ) {
             self.shared.asks.borrow_mut().dismissed(prompt_id);
-            self.shared.dirty.set(true);
+            self.shared.tell();
         }
     }
 }
@@ -989,7 +983,7 @@ wrap_client! {
                 return 0;
             };
             self.shared.state.borrow_mut().height = u32::try_from(arguments.int(0)).ok();
-            self.shared.dirty.set(true);
+            self.shared.tell();
             1
         }
 

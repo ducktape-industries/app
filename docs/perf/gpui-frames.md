@@ -18,9 +18,9 @@ the whole histogram.
 
 ## First present
 
-With the counters on, `first_present` (`src/shell/launch.rs`) polls a
-`HangDetector` over the app's foreground journal once a second until it
-latches gpui's first present, and keeps it as the `first_present` startup
+With the counters on, `first_present` (`src/shell/launch.rs`) reads a
+`HangDetector` over the app's foreground journal after each frame of the
+first window until it latches gpui's first present, and keeps it as the `first_present` startup
 mark. Only that latch is read; the detector's hang rules report nothing.
 
 ## Per-frame times: `GET /perf/frames`

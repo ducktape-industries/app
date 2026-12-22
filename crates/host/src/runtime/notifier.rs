@@ -65,9 +65,6 @@ const UNATTENDED: [Capability; 7] = [
     Capability::Artifact,
 ];
 
-/// A busy notifier's next turn, as a busy view's (`seat/entity.rs`).
-const BUSY_TURN: Duration = Duration::from_millis(16);
-
 /// One running notifier: the code it runs, the connection it runs on, and
 /// its stop.
 struct Running {
@@ -699,7 +696,7 @@ async fn drive(
         let due = kernel::next_tick(&notifier.clocks);
         if again {
             if busy {
-                rt::time::sleep(BUSY_TURN).await;
+                tokio::task::yield_now().await;
             }
             continue;
         }

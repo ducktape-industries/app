@@ -16,11 +16,23 @@ takes back, forward, reload, stop, find, zoom and print. Nothing here knows of v
   the bundle's `Frameworks/` beside its helper apps, the app loads it before any CEF call
   (`mac.rs`), and each child enters its seatbelt sandbox first. CEF's signal handlers are off: a
   SIGTERM is the app's to handle.
-- The message loop is CEF's external pump: `on_schedule_message_pump_work` (any CEF thread) sends
-  its delay down a channel; one gpui foreground task runs `do_message_loop_work` on the main
-  thread once that delay falls due and sleeps otherwise, so every CEF callback runs on gpui's
-  thread. Callbacks only write into a page's `page::Shared`; the pump hands the page its frame,
-  its state and its browser after the work returns.
+- The message loop is Chromium's own, never CEF's external pump: `on_schedule_message_pump_work`
+  is not told of a delayed task found while CEF works, nor of work left when its 10 ms slice ends,
+  so a host of that pump must turn it on a clock or a page stalls (CEF's own client turns it 30
+  times a second). `engine/` turns it on what Chromium waits for, so a page at rest
+  turns it only when a timer of Chromium's own is due.
+  - Linux (`engine/linux.rs`): Chromium's pump is a source on glib's default context. One gpui
+    foreground task runs `do_message_loop_work`, which turns that context until it is idle; a
+    thread then waits on the context's descriptors, until the time its next source is due, and
+    wakes the task. Every ask made from another thread shows on one of those descriptors.
+  - macOS (`engine/macos.rs`): Chromium's pump is sources and a timer on the main run loop, which
+    work while CEF's loop is on the stack. `run_message_loop` runs inside AppKit's from the first
+    page to the end of the process, and serves the app's own events and gpui's queue too.
+    `tests/live.rs` runs its pages there: inside AppKit's loop, woken through gpui's queue and
+    ended as gpui's quit ends the app.
+- Every CEF callback runs on gpui's thread, in that work. Callbacks only write into a page's
+  `page::Shared` and `tell`; one gpui task then hands each page its frame, its state and its
+  browser, outside CEF.
 - GPUI gives a page keyboard focus on a press or keyboard traversal. CEF can focus its widget
   only while the page holds the keys. Loading a page does not give it the keys, and a Tab
   leaving the page moves focus only if the person has not moved it elsewhere.
@@ -45,7 +57,8 @@ takes back, forward, reload, stop, find, zoom and print. Nothing here knows of v
   asking for fullscreen (a video's) fills only the area it is drawn in, never the app window, until
   the page leaves it or Escape is pressed: window fullscreen is the app's alone.
 - A `duck://` address is answered by what the app hands `serve` (`scheme.rs`), never by the web.
-- `shutdown` after gpui returns: browsers closed, pumped until each has, then CEF.
+- `shutdown` after gpui returns: browsers closed, CEF turned until each has, then CEF. On macOS
+  AppKit ends the process inside gpui's run, so nothing is left to shut down.
 
 Feature `native` (a phone, which has no CEF) draws the same `Page` with the phone's own web view
 instead (`native.rs`); the phone's views do not find, zoom or print yet. Without either feature

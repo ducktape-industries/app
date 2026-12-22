@@ -217,24 +217,21 @@ what it shows. Views hear the same languages as the view wire's
 The doctrine's rule holds: no state or logic reacts to time, and motion runs
 only as gpui animation, which moves no state. orthory made one exception
 (page 1797461594, blocks 43 and 44): a clock the screen or a connection
-itself needs is allowed. These are a toast taken down after its time
-(`SHOWN_FOR` in `crates/host/src/session/toast.rs`), the wait before a
-live connection tries again, the periodic check for an app update, and a
-view's own clock through `clock.ticks`. Each belongs to the entity whose
-value it moves and ends with it.
+itself needs is allowed, such as a toast taken down after its time, the wait
+before a live connection tries again, the periodic check for an app update,
+and a view's own clock through `clock.ticks`. Each belongs to the entity
+whose value it moves and ends with it.
 
 Nothing else may be decided by elapsed time. A busy mark, a snapshot, a
-retry, a debounce or a threshold changes on the event that causes it,
-never because time passed.
+retry, a debounce or a threshold changes on the event that causes it, never
+because time passed. A loop that belongs to someone else (Chromium's, in
+`crates/web`) is waited on through what it waits on itself, never turned on
+a clock.
 
-The code still breaks this rule in places, each a breach still to remove:
-a window's full-size settle (`FRAME_SETTLES` and `LEAVE_FULL_SIZE` in
-`src/shell/entities/windows.rs`), a call's key-frame freshness (`FRESH` in
-`crates/host/src/render/call.rs`), a seat's busy frame (`BUSY_FRAME` in
-`crates/host/src/runtime/seat/entity.rs`) and a notifier's busy turn
-(`BUSY_TURN` in `crates/host/src/runtime/notifier.rs`), an open menu's
-ages (`src/shell/layers/chrome.rs`), the hang detector's poll
-(`src/shell/launch.rs`) and the AX door's deadlines
-(`crates/host/src/ax.rs`). A grep for `.timer(`, `sleep` and `timeout`
-under `src/` and `crates/host/src/` finds every clock; each one outside
-the exception above is a breach.
+`tools/clocks.txt` holds every clock in this repository's own code, each with
+why it is one, and says of the few that break the rule what is still to come.
+`tools/clock-gate.sh` compares it with the code on every change: a clock that
+came or went fails until the file says so. It reads text, so it sees an age
+only where the comparison holds the clock itself (`now`, `age`, `elapsed`,
+`duration_since`); one kept under another name and compared later is for the
+review to find.

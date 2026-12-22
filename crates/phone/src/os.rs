@@ -978,7 +978,7 @@ impl OsServices for PhoneOs {
         Limits {
             loaders: 1,
             preload: Preload::Seat,
-            snapshot_every: cfg!(target_os = "ios").then_some(std::time::Duration::from_secs(1)),
+            revives: cfg!(target_os = "ios"),
             snapshot_to_disk: true,
         }
     }
@@ -1246,11 +1246,11 @@ pub fn footprint_bytes() -> (Option<u64>, Option<u64>) {
         let Some((info, filled)) = vm_info() else {
             return (None, None);
         };
-        let now = std::mem::offset_of!(task_vm_info, phys_footprint) + size_of::<u64>();
+        let footprint = std::mem::offset_of!(task_vm_info, phys_footprint) + size_of::<u64>();
         let peak =
             std::mem::offset_of!(task_vm_info, ledger_phys_footprint_peak) + size_of::<i64>();
         (
-            (now <= filled).then_some(info.phys_footprint),
+            (footprint <= filled).then_some(info.phys_footprint),
             (peak <= filled)
                 .then(|| u64::try_from(info.ledger_phys_footprint_peak).ok())
                 .flatten(),

@@ -387,25 +387,13 @@ impl View {
     }
 
     pub fn keep_due(&self) -> bool {
-        let Some(kept) = &self.kept else {
-            return false;
-        };
-        let ticked_since_it_was_taken = self.ticks > kept.taken_at_tick;
-        let asked_this_tick = kept.asked == Some(self.ticks);
-        let older_than_its_period = crate::contract::os()
-            .limits()
-            .snapshot_every
-            .is_some_and(|every| kept.at.elapsed() >= every);
-        ticked_since_it_was_taken
-            && !self.ticking
-            && !asked_this_tick
-            && self.fault.is_none()
-            && older_than_its_period
+        let due = self.kept.as_ref().is_some_and(|kept| kept.due(self.ticks));
+        due && !self.ticking && self.fault.is_none()
     }
 
     pub fn begin_keep(&mut self) -> async_channel::Receiver<Landed> {
         if let Some(kept) = &mut self.kept {
-            kept.asked = Some(self.ticks);
+            kept.asked(self.ticks);
         }
         self.begin_state()
     }
@@ -441,13 +429,12 @@ impl View {
     }
 
     pub fn kept_landed(&mut self, landed: Landed) {
-        let ticks = self.ticks;
-        if let Ok(Snapshot::Taken(state)) = self.snapshot_landed(landed)
-            && let Some(kept) = &mut self.kept
-        {
-            kept.snapshot = Some(state);
-            kept.at = Instant::now();
-            kept.taken_at_tick = ticks;
+        let taken = match self.snapshot_landed(landed) {
+            Ok(Snapshot::Taken(state)) => Some(state),
+            Ok(Snapshot::Refused(_)) | Err(_) => None,
+        };
+        if let Some(kept) = &mut self.kept {
+            kept.answered(taken);
         }
     }
 

@@ -26,7 +26,7 @@ pub(crate) struct OpenedWindow {
     size: Option<(i32, i32)>,
 }
 
-/// What a page's CEF callbacks (main thread, inside `do_message_loop_work`)
+/// What a page's CEF callbacks (main thread, inside CEF's work)
 /// leave for the gpui side, and what the gpui side tells them back.
 pub(crate) struct Shared {
     pub(crate) browser: RefCell<Option<cef::Browser>>,
@@ -147,7 +147,7 @@ impl Shared {
             size,
         };
         *self.opened_window.borrow_mut() = Some(window);
-        self.dirty.set(true);
+        self.tell();
         opened
     }
 
@@ -161,6 +161,11 @@ impl Shared {
         if let (true, Some(host)) = (rezoom(&self.zoom, level, again), self.host()) {
             host.set_zoom_level(level);
         }
+    }
+
+    pub(crate) fn tell(&self) {
+        self.dirty.set(true);
+        crate::tell();
     }
 
     pub(crate) fn heard(&self, received: Option<crate::socket::Received>) {
@@ -178,7 +183,7 @@ impl Shared {
             None => Vec::new(),
         };
         self.sockets.borrow_mut().extend(heard);
-        self.dirty.set(true);
+        self.tell();
     }
 
     pub(crate) fn unsent(&self, url: &str) {
@@ -221,6 +226,7 @@ impl Shared {
             return;
         }
         self.closed.set(true);
+        self.tell();
     }
 
     /// Gives the page's browser up for a new one at the address it is at, which paints on the
@@ -267,8 +273,8 @@ impl Shared {
         self.made.set(false);
         let closed = self.bridge.borrow_mut().began();
         self.sockets.borrow_mut().extend(closed);
-        crate::close_after_cef_work(browser);
-        self.dirty.set(true);
+        crate::close_soon(browser);
+        self.tell();
     }
 
     pub(crate) fn opens(&self, url: &str) -> bool {
@@ -311,16 +317,6 @@ impl Shared {
         self.made.get()
     }
 
-    pub(crate) fn wants_turns(&self) -> bool {
-        crate::wants_turns(
-            self.made.get(),
-            self.browser.borrow().is_some(),
-            self.closing.get(),
-            self.closed.get(),
-            self.hidden.get(),
-        )
-    }
-
     /// A browser was made and has not closed.
     pub(crate) fn open(&self) -> bool {
         self.made.get() && !self.closed.get()
@@ -331,9 +327,9 @@ impl Shared {
         self.pending.borrow_mut().take();
         let browser = self.browser.borrow().clone();
         if let Some(browser) = browser {
-            crate::close_after_cef_work(browser);
+            crate::close_soon(browser);
         }
-        crate::schedule(0);
+        crate::tell();
     }
 
     /// Drops the references CEF must not outlive.
@@ -631,7 +627,7 @@ impl Page {
             }
             None => {
                 *self.shared.pending.borrow_mut() = Some(url.to_owned());
-                crate::schedule(0);
+                crate::tell();
             }
         }
         cx.notify();
@@ -706,7 +702,7 @@ impl Page {
         if let Some(host) = self.shared.host() {
             host.stop_finding(1);
         }
-        crate::schedule(0);
+        crate::tell();
     }
 
     pub fn zoom(&self, percent: u16) {
@@ -904,9 +900,9 @@ impl Page {
         }
     }
 
-    /// After a pump: a popup's address opened here, the state emitted if
+    /// After CEF told something: a popup's address opened here, the state emitted if
     /// it moved, a redraw if CEF painted.
-    pub(crate) fn pumped(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn settled(&mut self, cx: &mut Context<Self>) {
         let opened_closed = (self.opened.as_ref()).is_some_and(|opened| opened.shared.closed.get());
         if opened_closed {
             self.opened = None;

@@ -302,10 +302,8 @@ pub(super) fn post(notice: &Notice, click: Option<Click>) -> bool {
             &answered,
         );
     }
-    // still asking the person: the banner goes up when they allow it
-    heard
-        .recv_timeout(std::time::Duration::from_secs(1))
-        .unwrap_or(true)
+    drop(answered);
+    heard.recv().unwrap_or(false)
 }
 
 /// The banner standing under `tag` on `chain`, taken down.

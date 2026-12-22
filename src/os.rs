@@ -21,7 +21,8 @@ use std::sync::{Arc, OnceLock};
 // Each platform module exposes `post(&Notice, click: Option<Click>) -> raised`,
 // `withdraw(chain, tag)` and `withdraw_host()`. All block on OS calls; a view's run
 // only through `notify::in_order` under the view's program, on the blocking
-// pool, and the host's on the thread that posts it. A click on a banner
+// pool, and the host's on a thread of their own, in the order they were asked:
+// macOS holds the first until the person allows notices. A click on a banner
 // goes to the host as `Signal::BannerClick(click, activation)` through `Inbound`.
 #[cfg(target_os = "macos")]
 mod macos;
@@ -112,16 +113,29 @@ pub(crate) fn private_dir(dir: &std::path::Path) -> std::io::Result<()> {
 /// The updater's own notice: up if the device's banners are on, a click
 /// opening Settings › Updates. One stands for the install, whichever of its
 /// processes raised it: a newer one takes its place, and [`withdraw_host`]
-/// takes it down. Blocks on the OS call, so the caller is a thread of its
-/// own. Whether it went up.
-pub(crate) fn post_host(notice: &Notice) -> bool {
-    Settings::load().banners && platform::post(notice, Some(Click::Updates))
+/// takes it down.
+pub(crate) fn post_host(notice: Notice) {
+    in_turn(move || {
+        let raised = Settings::load().banners && platform::post(&notice, Some(Click::Updates));
+        tracing::debug!(target: "ducktape::update", event = "app_update_notice", raised);
+    });
 }
 
-/// The updater's notice down, whichever process raised it. Blocks on the
-/// OS call, as [`post_host`] does.
+/// The updater's notice down, whichever process raised it.
 pub(crate) fn withdraw_host() {
-    platform::withdraw_host()
+    in_turn(platform::withdraw_host);
+}
+
+type HostBanner = Box<dyn FnOnce() + Send>;
+
+fn in_turn(banner: impl FnOnce() + Send + 'static) {
+    static ASKED: OnceLock<std::sync::mpsc::Sender<HostBanner>> = OnceLock::new();
+    let asked = ASKED.get_or_init(|| {
+        let (asked, banners) = std::sync::mpsc::channel::<HostBanner>();
+        std::thread::spawn(move || banners.into_iter().for_each(|banner| banner()));
+        asked
+    });
+    let _ = asked.send(Box::new(banner));
 }
 
 /// A key of this process's own, never kept: what signs a query while no
@@ -278,7 +292,7 @@ impl OsServices for DesktopOs {
             loaders: std::thread::available_parallelism().map_or(1, std::num::NonZeroUsize::get),
             preload: Preload::Compile,
             // wasmtime runs in this process: an instance dies with the app
-            snapshot_every: None,
+            revives: false,
             snapshot_to_disk: true,
         }
     }

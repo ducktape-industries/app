@@ -6,7 +6,6 @@ use base64::Engine as _;
 use ducktape_host::contract::KeyRefusal;
 use ducktape_host::runtime::Backgrounded;
 use ducktape_host::session::{Shared, on_runtime};
-use futures::future::Either;
 use gpui_kit::{App, AppContext as _, Context, Entity, Subscription, Task};
 use noded_client::hex::{hex_decode, hex_encode};
 use noded_client::identity;
@@ -15,9 +14,6 @@ use noded_client::{Asked, Client, Signer};
 use push::devices::{Address, Contact, Enrollment, Registration, Token};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
-use std::time::Duration;
-
-const REACH_WITHIN: Duration = Duration::from_secs(15);
 
 const PREF: &str = "push_registrar";
 
@@ -408,12 +404,7 @@ impl Registrar {
     fn reach(&mut self, url: String, cx: &mut Context<Self>) {
         let work = reach(url.clone());
         self.busy = Some(cx.spawn(async move |this, cx| {
-            let within = cx.background_executor().timer(REACH_WITHIN);
-            let heard = match futures::future::select(std::pin::pin!(on_runtime(work)), within).await
-            {
-                Either::Left((heard, _)) => heard,
-                Either::Right(_) => Err("the node did not answer in time".to_owned()),
-            };
+            let heard = on_runtime(work).await;
             this.update(cx, |this, cx| {
                 this.busy = None;
                 match heard {

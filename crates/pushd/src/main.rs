@@ -821,7 +821,7 @@ impl OsServices for Headless {
         Limits {
             loaders: 1,
             preload: Preload::Headless,
-            snapshot_every: None,
+            revives: false,
             snapshot_to_disk: false,
         }
     }

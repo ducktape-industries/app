@@ -1,7 +1,7 @@
 # ducktape-web — web pages in a gpui window through CEF off-screen rendering.
 #
 # Everything CEF is here and nowhere else: the subprocess entry, startup and
-# shutdown, the message pump, one browser per `Page`, its frames
+# shutdown, the message loop, one browser per `Page`, its frames
 # (`src/frame.rs`), input and IME, and the one rule an address is loaded by. It knows
 # nothing of views or the wire: the app (feature `web`) maps its web piece
 # onto a `Page`. Removing the web view is removing this crate and its
@@ -48,6 +48,7 @@ cef = [
     "dep:objc2-io-surface",
     "dep:objc2-metal",
     "dep:gpui_wgpu",
+    "dep:libc",
     "dep:log",
 ]
 native = ["dep:gpui-kit", "dep:futures", "dep:url"]
@@ -82,12 +83,14 @@ accesskit = { version = "0.24", features = ["serde"], optional = true }
 cef = { version = "=154.5.0", default-features = false, features = ["sandbox"], optional = true }
 
 # Linux: gpui's X11 and Wayland clipboard reads turn glib while they wait
-# (`glib.rs`), through our platform crate's hook
+# (`engine/linux.rs`), through our platform crate's hook
 [target.'cfg(target_os = "linux")'.dependencies]
 gpui_linux = { package = "ducktape-gpui-linux", path = "../../vendor/gpui-linux", default-features = false, optional = true }
 # a page's frames arrive as dmabufs, copied into the renderer's textures (`src/frame/dmabuf.rs`)
 gpui_wgpu = { package = "gpui-pre-wgpu", version = "=0.3.10", optional = true }
 log = { version = "0.4", optional = true }
+# the wait for what glib's context waits for (`src/engine/linux.rs`)
+libc = { workspace = true, optional = true }
 
 # macOS: CEF is a framework loaded at run time, not linked; `build.rs` reads
 # where cef-dll-sys unpacked it (only a direct dependent sees that)
@@ -95,7 +98,7 @@ log = { version = "0.4", optional = true }
 cef-dll-sys = { version = "=154.5.0", default-features = false, optional = true }
 # frames as IOSurface-backed pixel buffers from a CoreVideo pool (`src/frame/surface.rs`), in the
 # versions gpui's renderer draws surfaces with
-objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFDictionary", "CFNumber"], optional = true }
+objc2-core-foundation = { version = "0.3.2", default-features = false, features = ["std", "CFDictionary", "CFNumber", "CFRunLoop"], optional = true }
 objc2-core-video = { version = "0.3.2", default-features = false, features = ["std", "CVBase", "CVBuffer", "CVImageBuffer", "CVPixelBuffer", "CVPixelBufferIOSurface", "CVPixelBufferPool", "CVReturn", "objc2-io-surface"], optional = true }
 objc2-io-surface = { version = "0.3.2", default-features = false, features = ["std", "IOSurfaceRef", "objc2", "objc2-core-foundation"], optional = true }
 # CEF's IOSurface is copied on the GPU into those buffers
@@ -104,6 +107,11 @@ objc2 = { version = "0.6", optional = true }
 objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSApplication", "NSEvent", "NSGraphicsContext", "NSResponder"], optional = true }
 objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSGeometry", "NSString"], optional = true }
 objc2-metal = { version = "0.3.2", default-features = false, features = ["std", "MTLAllocation", "MTLBlitCommandEncoder", "MTLCommandBuffer", "MTLCommandEncoder", "MTLCommandQueue", "MTLDevice", "MTLPixelFormat", "MTLResource", "MTLTexture", "MTLTypes", "objc2-io-surface"], optional = true }
+
+# the live test tells and quits through the main queue, as gpui does
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+dispatch2 = "0.3.1"
+libc.workspace = true
 
 [dev-dependencies]
 # a page's tree built into a test window

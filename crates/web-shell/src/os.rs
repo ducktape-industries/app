@@ -215,7 +215,7 @@ impl OsServices for WebOs {
         Limits {
             loaders: (crate::node::page().navigator().hardware_concurrency() as usize).max(1),
             preload: Preload::Compile,
-            snapshot_every: None,
+            revives: false,
             snapshot_to_disk: false,
         }
     }

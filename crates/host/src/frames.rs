@@ -52,10 +52,10 @@ fn frame(id: WindowId, window: &mut Window, cx: &mut App) {
         return;
     };
     clock.frames += 1;
-    let now = clock.frames;
+    let drawn = clock.frames;
     let (due, waiting): (Vec<_>, Vec<_>) = std::mem::take(&mut clock.waiting)
         .into_iter()
-        .partition(|(at, _)| *at <= now);
+        .partition(|(at, _)| *at <= drawn);
     match waiting.is_empty() {
         true => {
             clocks.remove(&id);

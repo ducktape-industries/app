@@ -657,14 +657,14 @@ mod cef_side {
             fn on_accessibility_tree_change(&self, value: Option<&mut Value>) {
                 let changed = self.shared.a11y.tree.borrow_mut().changed(&json(value));
                 if changed {
-                    self.shared.dirty.set(true);
+                    self.shared.tell();
                 }
             }
 
             fn on_accessibility_location_change(&self, value: Option<&mut Value>) {
                 let moved = self.shared.a11y.tree.borrow_mut().moved(&json(value));
                 if moved {
-                    self.shared.dirty.set(true);
+                    self.shared.tell();
                 }
             }
         }
