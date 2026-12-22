@@ -28,6 +28,9 @@ pub(in crate::shell) fn label(
     if program == layout::SETTINGS {
         return t.says("Settings", "설정").to_owned();
     }
+    if program == layout::HALO_LOG {
+        return t.says("Halo log", "halo 로그").to_owned();
+    }
     rail.iter()
         .find(|row| row.program == program)
         .map_or_else(|| program.to_owned(), |row| row.label.clone())

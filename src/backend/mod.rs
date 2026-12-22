@@ -7,7 +7,8 @@
 //! ([`app_dirs`]: the platform rule behind `Dirs`); with feature `call`,
 //! Cisco's OpenH264 binary fetched onto this machine ([`openh264`]);
 //! `ducktape-app send`, one transaction from the terminal ([`send`]); this computer's halo of
-//! each network the app is in, run inside the app on macOS and Linux ([`halos`]).
+//! each network the app is in, run inside the app on macOS and Linux ([`halos`]), and the log they write
+//! ([`halo_log`]).
 
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod app_dirs;
@@ -17,6 +18,8 @@ pub(crate) mod auth_page;
 pub(crate) mod convert;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod device_key;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(crate) mod halo_log;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 pub(crate) mod halos;
 #[cfg(not(target_arch = "wasm32"))]

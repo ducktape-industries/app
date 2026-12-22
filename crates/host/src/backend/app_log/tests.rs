@@ -2,7 +2,7 @@ use super::*;
 use std::io::Write as _;
 
 fn logged(log: Log, said: &[&str]) {
-    let subscriber = tracing_subscriber::registry().with(file_layer(log));
+    let subscriber = tracing_subscriber::registry().with(file_layer(log, none));
     tracing::subscriber::with_default(subscriber, || {
         for line in said {
             tracing::info!(target: "ducktape::app", "{line}");
@@ -57,7 +57,7 @@ fn a_launch_keeps_the_one_before_it_and_a_copy_holds_both_in_the_logs_format() {
 #[test]
 fn a_long_run_turns_its_log_over_at_the_bound_and_keeps_every_line_whole() {
     let dir = fresh_dir("long-run");
-    let launches = Launches::bounded(&dir, 512);
+    let launches = Launches::bounded(&dir, "app", 512);
     let said: Vec<String> = (0..100).map(|n| format!("line {n:03}")).collect();
     let said: Vec<&str> = said.iter().map(String::as_str).collect();
     logged(launches.resume().unwrap(), &said);
@@ -96,7 +96,7 @@ fn a_long_run_turns_its_log_over_at_the_bound_and_keeps_every_line_whole() {
 fn a_resumed_log_appends_to_what_is_there_and_counts_it_toward_the_bound() {
     let dir = fresh_dir("resumed");
     std::fs::create_dir_all(&dir).unwrap();
-    let launches = Launches::bounded(&dir, 512);
+    let launches = Launches::bounded(&dir, "app", 512);
     let earlier = "a line an earlier launch left\n";
     std::fs::write(dir.join("app.log"), earlier).unwrap();
     logged(launches.resume().unwrap(), &["the resumed launch's line"]);
@@ -125,7 +125,7 @@ fn a_resumed_log_appends_to_what_is_there_and_counts_it_toward_the_bound() {
 #[test]
 fn two_writers_of_one_log_follow_each_others_turnover_and_keep_every_line() {
     let dir = fresh_dir("two-writers");
-    let launches = Launches::bounded(&dir, 512);
+    let launches = Launches::bounded(&dir, "app", 512);
     let mut running = launches.resume().unwrap();
     let mut sending = launches.resume().unwrap();
     for n in 0..200 {
@@ -159,5 +159,23 @@ fn two_writers_of_one_log_follow_each_others_turnover_and_keep_every_line() {
     );
     let every_line_since: Vec<usize> = (oldest_kept..200).collect();
     assert_eq!(kept, every_line_since);
+    std::fs::remove_dir_all(&dir).unwrap();
+}
+
+#[test]
+fn a_line_the_shell_keeps_itself_stays_out_of_the_log() {
+    let dir = fresh_dir("shell-lines");
+    let launches = Launches::in_dir(&dir);
+    let taken: Takes = |line| line.target() == "halo";
+    let log = file_layer(launches.resume().unwrap(), taken);
+    tracing::subscriber::with_default(tracing_subscriber::registry().with(log), || {
+        tracing::info!(target: "halo", "listed");
+        tracing::info!(target: "ducktape::app", "opened");
+    });
+    let held = std::fs::read_to_string(launches.path()).unwrap();
+    assert!(
+        held.contains("opened") && !held.contains("listed"),
+        "{held}"
+    );
     std::fs::remove_dir_all(&dir).unwrap();
 }

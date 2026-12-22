@@ -65,7 +65,9 @@ The trace is in `~/Library/Logs/ducktape/app.log` on macOS and
 `XDG_STATE_HOME` overrides the macOS location too. The log is kept across launches in
 `app.log` and the file before it, `app.previous.log`, each at most 64 MiB: a line that would take
 `app.log` past that moves it to `app.previous.log` and begins a new one, so a capture longer than
-the two files hold loses its oldest lines. Quit and relaunch without the
+the two files hold loses its oldest lines. The lines of this computer's halos are not there but in
+`halo.log` and `halo.previous.log` beside it, kept and turned over the same way, a line of JSON per
+event; Settings › Networks and the halo log's own window read them. Quit and relaunch without the
 capture environment after recording the interaction: this opt-in trace writes
 one line for each identified node painted and can produce a large log.
 

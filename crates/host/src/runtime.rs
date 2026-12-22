@@ -46,7 +46,7 @@ mod view;
 pub(crate) use kernel::live::Subscribed;
 pub use kernel::live::{HostLive, HostPublication, HostSubscription, TrackHeard};
 pub use kernel::{
-    Answered, Sent, artifact, day, local_offset, send_landed, set_debug, set_in_front,
+    Answered, Sent, artifact, civil, day, local_offset, send_landed, set_debug, set_in_front,
 };
 pub use kernel::{Heights, Writes, heights, writes};
 // a host with no screen runs each program's notifier for its accounts (`crates/pushd`)

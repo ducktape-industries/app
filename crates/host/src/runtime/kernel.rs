@@ -1032,7 +1032,12 @@ pub fn day(seconds: u64) -> String {
     const MONTHS: [&str; 12] = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
     ];
-    // days since 1970-01-01 to a civil date (Howard Hinnant's algorithm)
+    let (year, month, day) = civil(seconds);
+    format!("{day} {} {year}", MONTHS[(month - 1) as usize])
+}
+
+/// Unix second `seconds` as its UTC year, month and day (Howard Hinnant's algorithm).
+pub fn civil(seconds: u64) -> (i64, i64, i64) {
     let z = (seconds / 86_400) as i64 + 719_468;
     let era = z.div_euclid(146_097);
     let doe = z - era * 146_097;
@@ -1042,7 +1047,7 @@ pub fn day(seconds: u64) -> String {
     let day = doy - (153 * mp + 2) / 5 + 1;
     let month = if mp < 10 { mp + 3 } else { mp - 9 };
     let year = yoe + era * 400 + i64::from(month <= 2);
-    format!("{day} {} {year}", MONTHS[(month - 1) as usize])
+    (year, month, day)
 }
 
 /// The reader's UTC offset in minutes now, as `Event::Offset` carries it

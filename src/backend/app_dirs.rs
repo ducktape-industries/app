@@ -99,6 +99,11 @@ pub fn app_log_files() -> Result<Launches, String> {
     Ok(Launches::in_dir(&state_dir()?))
 }
 
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+pub(crate) fn halo_log_files() -> Result<Launches, String> {
+    Ok(Launches::of(&state_dir()?, "halo"))
+}
+
 pub fn app_log_path() -> Result<PathBuf, String> {
     Ok(app_log_files()?.path().to_path_buf())
 }

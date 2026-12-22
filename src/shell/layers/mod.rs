@@ -8,6 +8,7 @@ mod chrome_tests;
 mod dot;
 mod empty_pane;
 mod fields;
+mod halo_log_pane;
 mod help_pane;
 mod launcher;
 mod memory_pane;
@@ -31,6 +32,7 @@ pub(super) use dot::StatusDot;
 #[cfg(test)]
 pub(super) use empty_pane::CONTEXT;
 pub(super) use empty_pane::EmptyPane;
+pub(super) use halo_log_pane::HaloLogPane;
 pub(super) use help_pane::HelpPane;
 pub(super) use launcher::{LAUNCHER_SIZE, LauncherLayer};
 pub(super) use memory_pane::MemoryPane;

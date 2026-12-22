@@ -1,19 +1,23 @@
 //! This computer's halo of each network the app is in, run inside the app through halo-node's one
 //! entrance on a thread of its own, on the workspace `halos/<network>-<founded>` under the ducktape
-//! home; each step told to everyone hearing it, and each line halo-node logs told to every hearer.
+//! home; each step told to everyone hearing it, and the lines halo-node writes kept in the halos' own log
+//! (`halo_log`).
 use std::collections::BTreeMap;
 use std::io;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::path::{Path, PathBuf};
-use std::sync::{Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 
-use ducktape_host::contract::{HaloAsked, HaloEnd, HaloStop, HaloTold, Halos};
+use super::halo_log::Kept;
+use ducktape_host::backend::app_log::ShellLines;
+use ducktape_host::contract::{HaloAsked, HaloEnd, HaloLine, HaloLog, HaloStop, HaloTold, Halos};
 use futures::channel::mpsc::UnboundedSender;
 use futures::channel::oneshot;
 use halo_node::process::{self, Bootstrap, Ended, RunBy};
 use node_home::{Holder, Settings, Workspace};
+use tracing::field::{Field, Visit};
 use tracing_subscriber::Layer;
-use tracing_subscriber::fmt::MakeWriter;
+use tracing_subscriber::layer::Context;
 
 const HALOS: &str = "halos";
 const RELEASED_BINARY: &str = "halo";
@@ -57,16 +61,31 @@ pub(crate) fn folder_of(network: &str, founded: u64) -> Result<PathBuf, String> 
     Ok(home.join(HALOS).join(format!("{network}-{founded}")))
 }
 
-pub(crate) fn said_lines() -> Box<dyn Layer<tracing_subscriber::Registry> + Send + Sync> {
-    let halo_node = tracing_subscriber::filter::filter_fn(|meta| of_halo_node(meta.module_path()));
-    let lines = tracing_subscriber::fmt::layer()
-        .with_ansi(false)
-        .with_writer(Lines(&RUNS))
-        .with_filter(halo_node);
-    Box::new(lines)
+static LOG: OnceLock<Result<Arc<Kept>, String>> = OnceLock::new();
+
+/// The lines halo-node writes, kept from now on in the halos' own log; `None` where it can't be
+/// opened, and `app.log` then holds them.
+pub(crate) fn own_lines() -> Option<ShellLines> {
+    let opened = LOG.get_or_init(|| {
+        let files = super::app_dirs::halo_log_files()?;
+        Kept::open(&files).map(Arc::new).map_err(said)
+    });
+    let log = opened.as_ref().ok()?.clone();
+    Some(ShellLines {
+        takes: |line| of_halo_node(line.module_path()),
+        keeps: Box::new(Lines(log)),
+    })
 }
 
 impl Halos for Runs {
+    fn log(&self) -> Result<Arc<dyn HaloLog>, String> {
+        match LOG.get() {
+            Some(Ok(log)) => Ok(log.clone()),
+            Some(Err(why)) => Err(why.clone()),
+            None => Err("this run of the app keeps no log".to_owned()),
+        }
+    }
+
     fn start(&self, asked: HaloAsked, told: UnboundedSender<HaloTold>) {
         let folder = match folder_of(&asked.network, asked.founded) {
             Ok(folder) => folder,
@@ -178,15 +197,6 @@ impl Runs {
         heard
             .hearing
             .retain(|it| it.unbounded_send(told.clone()).is_ok());
-    }
-
-    fn said(&self, line: String) {
-        let told = HaloTold::Said(line);
-        for heard in self.folders().values_mut() {
-            heard
-                .hearing
-                .retain(|it| it.unbounded_send(told.clone()).is_ok());
-        }
     }
 
     fn ended(&self, folders: &mut BTreeMap<PathBuf, Folder>, folder: &Path, end: HaloEnd) {
@@ -306,42 +316,55 @@ fn said(error: impl std::fmt::Display) -> String {
     error.to_string()
 }
 
-struct Lines(&'static Runs);
+struct Lines(Arc<Kept>);
 
-struct Line(&'static Runs, Vec<u8>);
-
-impl<'a> MakeWriter<'a> for Lines {
-    type Writer = Line;
-
-    fn make_writer(&'a self) -> Line {
-        Line(self.0, Vec::new())
-    }
-}
-
-impl io::Write for Line {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        self.1.extend_from_slice(bytes);
-        Ok(bytes.len())
-    }
-
-    fn flush(&mut self) -> io::Result<()> {
-        Ok(())
-    }
-}
-
-impl Drop for Line {
-    fn drop(&mut self) {
-        let line = String::from_utf8_lossy(&self.1);
-        let line = line.trim_end();
-        if !line.is_empty() {
-            self.0.said(line.to_owned());
+impl<S: tracing::Subscriber> Layer<S> for Lines {
+    fn on_event(&self, event: &tracing::Event<'_>, _: Context<'_, S>) {
+        let mut words = Words::default();
+        event.record(&mut words);
+        let kept = self.0.write(HaloLine {
+            at: crate::runtime::notify::wall(),
+            level: *event.metadata().level(),
+            target: event.metadata().target().to_owned(),
+            message: words.message,
+            fields: words.fields,
+        });
+        if let Err(error) = kept {
+            eprintln!("a halo's line was not kept: {error}");
         }
+    }
+}
+
+#[derive(Default)]
+struct Words {
+    message: String,
+    fields: Vec<(String, String)>,
+}
+
+impl Words {
+    fn take(&mut self, field: &Field, value: String) {
+        match field.name() {
+            "message" => self.message = value,
+            name => self.fields.push((name.to_owned(), value)),
+        }
+    }
+}
+
+impl Visit for Words {
+    fn record_str(&mut self, field: &Field, value: &str) {
+        self.take(field, value.to_owned());
+    }
+
+    fn record_debug(&mut self, field: &Field, value: &dyn std::fmt::Debug) {
+        self.take(field, format!("{value:?}"));
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ducktape_host::backend::app_log::Launches;
+    use ducktape_host::contract::HaloLogLine;
     use futures::channel::mpsc::{UnboundedReceiver, unbounded};
 
     fn told_so_far(hearing: &mut UnboundedReceiver<HaloTold>) -> Vec<HaloTold> {
@@ -451,26 +474,42 @@ mod tests {
     }
 
     #[test]
-    fn a_line_written_reaches_every_hearer_once_whole_and_an_empty_one_none() {
-        use std::io::Write as _;
-        let runs: &'static Runs = Box::leak(Box::new(Runs {
-            folders: Mutex::new(BTreeMap::new()),
-            gone: Condvar::new(),
-        }));
-        let folder = std::env::temp_dir().join("halo-said");
-        let (told, mut hearing) = unbounded();
-        assert_eq!(runs.hear(&folder, told, unstopped()), Heard::Fresh);
-        let mut line = Lines(runs).make_writer();
-        line.write_all(b"2026-12-21T09:14:02Z  INFO halo_node::process: ")
-            .unwrap();
-        line.write_all(b"listed at block 88213\n").unwrap();
-        assert_eq!(told_so_far(&mut hearing), vec![]);
-        drop(line);
-        drop(Lines(runs).make_writer());
-        let said = "2026-12-21T09:14:02Z  INFO halo_node::process: listed at block 88213";
+    fn a_line_halo_node_writes_is_kept_once_in_its_parts() {
+        use tracing_subscriber::layer::SubscriberExt as _;
+        let dir = tempfile::tempdir().unwrap();
+        let log = Arc::new(Kept::open(&Launches::of(dir.path(), "halo")).unwrap());
+        let before = crate::runtime::notify::wall();
+        let why = "timed out";
+        let kept = tracing_subscriber::registry().with(Lines(log.clone()));
+        tracing::subscriber::with_default(kept, || {
+            tracing::warn!(
+                target: "halo::light",
+                event = "light_close_unfollowed",
+                epoch = 5167,
+                %why,
+                "the halo's light node could not follow an epoch {}",
+                "close"
+            );
+        });
+        let read = log.after(0).unwrap().lines;
+        let [HaloLogLine { place: 0, line }] = read.as_slice() else {
+            panic!("one line written was kept as {read:?}");
+        };
+        assert!((before..=crate::runtime::notify::wall()).contains(&line.at));
+        let field = |name: &str, value: &str| (name.to_owned(), value.to_owned());
         assert_eq!(
-            told_so_far(&mut hearing),
-            vec![HaloTold::Said(said.to_owned())]
+            *line,
+            HaloLine {
+                at: line.at,
+                level: tracing::Level::WARN,
+                target: "halo::light".to_owned(),
+                message: "the halo's light node could not follow an epoch close".to_owned(),
+                fields: vec![
+                    field("event", "light_close_unfollowed"),
+                    field("epoch", "5167"),
+                    field("why", "timed out"),
+                ],
+            }
         );
     }
 }

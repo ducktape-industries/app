@@ -233,6 +233,51 @@ pub trait Halos: Send + Sync {
     fn stop(&self, asked: &HaloAsked, end: HaloEnd);
     /// `told` hears the halo `asked` names no more; it ends once no one hears it.
     fn leave(&self, asked: &HaloAsked, told: &futures::channel::mpsc::UnboundedSender<HaloTold>);
+    /// The log they all write, or why there is none.
+    fn log(&self) -> Result<std::sync::Arc<dyn HaloLog>, String>;
+}
+
+/// The lines this computer's halos wrote, those of several networks in the order they came, kept
+/// across runs of the app. A line's place in it only grows and stays its own as the oldest lines go,
+/// so a reader holds its place by it.
+pub trait HaloLog: Send + Sync {
+    /// The file the newest lines are in.
+    fn path(&self) -> &std::path::Path;
+    /// One read of the lines that end at `place`, oldest first: nothing, reaching no further than
+    /// `place`, once none before it is kept.
+    fn before(&self, place: u64) -> std::io::Result<HaloLogRead>;
+    /// One read of the lines from `place` on: nothing, reaching no further, at the end.
+    fn after(&self, place: u64) -> std::io::Result<HaloLogRead>;
+    /// Hears where the log ends, each time it grows.
+    fn grows(&self) -> tokio::sync::watch::Receiver<u64>;
+}
+
+/// What one read of a halo log answers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HaloLogRead {
+    /// Its lines, oldest first.
+    pub lines: Vec<HaloLogLine>,
+    /// The place it read to, where the next one goes on from.
+    pub reached: u64,
+}
+
+impl HaloLogRead {
+    /// The read that finds nothing past `place`.
+    pub fn nothing_at(place: u64) -> Self {
+        Self {
+            lines: Vec::new(),
+            reached: place,
+        }
+    }
+}
+
+/// A line of a halo log at its place in it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HaloLogLine {
+    /// Where it begins.
+    pub place: u64,
+    /// The line.
+    pub line: HaloLine,
 }
 
 /// The halo of one network, as the host asks the shell to run it.
@@ -258,11 +303,23 @@ pub enum HaloTold {
         /// Its HTTP address.
         http: String,
     },
-    /// A line a halo wrote to the app's log, told to every halo's hearers: the lines of several
-    /// networks' halos interleave.
-    Said(String),
     /// Its run ended.
     Ended(HaloEnd),
+}
+
+/// A line of a halo's log, in the parts its event was written in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HaloLine {
+    /// The Unix second it was written at.
+    pub at: i64,
+    /// How much it matters.
+    pub level: tracing::Level,
+    /// The part of the halo that wrote it.
+    pub target: String,
+    /// What it says.
+    pub message: String,
+    /// The values written beside it, each under its name, in their order.
+    pub fields: Vec<(String, String)>,
 }
 
 /// How a halo's run ended.

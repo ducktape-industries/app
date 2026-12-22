@@ -219,7 +219,10 @@ impl OverlayLayer {
         let halo = (network.current() && ducktape_host::session::Halo::here()).then(|| {
             let on = states.prefs.halo_on(&states.session.chain);
             let name = &states.session.network;
-            halo::section(&self.net.halo, &states.halo, on, name, ink, t)
+            let windows = self.app.windows.clone();
+            let open_log =
+                move |cx: &mut App| windows.update(cx, |windows, cx| windows.open_halo_log(cx));
+            halo::section(&self.net.halo, &states.halo, on, name, open_log, ink, t)
         });
         let leave = self.leave(network, states, ink, t);
         [div().child(back), head]

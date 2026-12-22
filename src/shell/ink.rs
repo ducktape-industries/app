@@ -30,6 +30,11 @@ pub(super) struct Ink {
     /// the drawing in characters
     pub(super) figure: Hsla,
     pub(super) danger: Hsla,
+    /// the ground of a row that tells an error
+    pub(super) danger_ground: Hsla,
+    pub(super) warning: Hsla,
+    /// the ground of a row that tells a warning
+    pub(super) warning_ground: Hsla,
     pub(super) ok: Hsla,
 }
 
@@ -63,6 +68,9 @@ impl Ink {
             faint: colour(palette.faint),
             figure: toward_page(palette.foreground, FIGURE_SHARE_OF_PAGE),
             danger: colour(palette.danger),
+            danger_ground: colour(palette.danger_soft),
+            warning: colour(palette.warning),
+            warning_ground: colour(palette.warning_soft),
             ok: colour(palette.success),
         }
     }
@@ -306,8 +314,26 @@ impl Global for Copied {}
 pub(super) struct CopyButton {
     id: SharedString,
     label: SharedString,
-    text: SharedString,
+    mark: SharedString,
+    text: Box<dyn Fn(&App) -> String>,
     ink: Ink,
+}
+
+/// A copy button whose text is made as it is pressed; it says Copied until something else is.
+pub(super) fn copy_button_of(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    text: impl Fn(&App) -> String + 'static,
+    ink: &Ink,
+) -> CopyButton {
+    let id = id.into();
+    CopyButton {
+        mark: id.clone(),
+        id,
+        label: label.into(),
+        text: Box::new(text),
+        ink: *ink,
+    }
 }
 
 pub(super) fn copy_button(
@@ -316,10 +342,12 @@ pub(super) fn copy_button(
     text: impl Into<SharedString>,
     ink: &Ink,
 ) -> CopyButton {
+    let text = text.into();
     CopyButton {
         id: id.into(),
         label: label.into(),
-        text: text.into(),
+        mark: text.clone(),
+        text: Box::new(move |_| text.to_string()),
         ink: *ink,
     }
 }
@@ -329,7 +357,7 @@ impl CopyButton {
         let copied = cx
             .try_global::<Copied>()
             .and_then(|copied| copied.0.as_ref());
-        match copied == Some(&(self.id.clone(), self.text.clone())) {
+        match copied == Some(&(self.id.clone(), self.mark.clone())) {
             true => ducktape_host::locale::says(cx, "Copied", "복사됨").into(),
             false => self.label.clone(),
         }
@@ -339,13 +367,15 @@ impl CopyButton {
 impl RenderOnce for CopyButton {
     fn render(self, _: &mut Window, cx: &mut App) -> impl IntoElement {
         let said = self.said(cx);
-        let copied = (self.id.clone(), self.text.clone());
+        let copied = (self.id.clone(), self.mark);
+        let text = self.text;
         button(
             self.id,
             said,
             Kind::Small,
             move |cx| {
-                cx.write_to_clipboard(ClipboardItem::new_string(copied.1.to_string()));
+                let text = text(cx);
+                cx.write_to_clipboard(ClipboardItem::new_string(text));
                 cx.set_global(Copied(Some(copied.clone())));
                 cx.refresh_windows();
             },
@@ -722,6 +752,8 @@ mod tests {
                 ("muted text on a chosen row", ink.muted, ink.surface),
                 ("a filled button's words", ink.bg, ink.ink),
                 ("an error", ink.danger, ink.bg),
+                ("an error row", ink.ink, ink.danger_ground),
+                ("a warning row", ink.ink, ink.warning_ground),
                 ("an unread notification", ink.figure, ink.bg),
                 ("the drawing in characters", ink.figure, ink.surface),
             ]
@@ -747,6 +779,7 @@ mod tests {
                     ink.danger,
                     ink.bg,
                 ),
+                ("a warning row's edge", ink.warning, ink.bg),
             ]
         });
     }

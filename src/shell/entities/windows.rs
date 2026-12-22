@@ -1362,6 +1362,9 @@ impl Windows {
             WindowKind::View {
                 program: layout::MEMORY,
             } => Address::Memory,
+            WindowKind::View {
+                program: layout::HALO_LOG,
+            } => Address::HaloLog,
             WindowKind::View { program } => {
                 let desk = own.desk.read(cx).get();
                 let pane = desk.panes.iter().find(|pane| pane.program == program);
@@ -1639,6 +1642,7 @@ impl Windows {
             }
             Address::Help => self.open_help(cx),
             Address::Memory => self.open_memory(cx),
+            Address::HaloLog => self.open_halo_log(cx),
             Address::Settings(page) => self.open_settings(page, cx),
             Address::Spotlight => self.show_spotlight(cx),
             Address::AddDevice => self.show_add_device(cx),
@@ -2602,6 +2606,13 @@ impl Windows {
                 desk.open(layout::MEMORY, layout::Seat::Any, cx)
             });
         }
+    }
+
+    /// The halo log in a window of its own, the one it already has if any.
+    pub(crate) fn open_halo_log(&mut self, cx: &mut Context<Self>) {
+        let _timed = timed();
+        let net = self.net_showing(layout::HALO_LOG, cx);
+        self.own_window_seat(&net, layout::HALO_LOG, None, false, None, cx);
     }
 
     pub(crate) fn open_artifact(

@@ -1,20 +1,23 @@
 //! Settings › Networks' section for this computer's halo of the current network: the one local
-//! switch, its state, the halos' newest log lines and the app's log, its node key, and what its
-//! owner rules for it, each switch the owner's op.
+//! switch, its state, the halos' log as it is written (`feed.rs`), its node key, and
+//! what its owner rules for it, each switch the owner's op.
 use super::networks::eyebrow;
 use super::setting;
-use crate::shell::ink::{self, Ink, mono, sans, words};
+use crate::shell::halo_log::drawn::show_file;
+use crate::shell::ink::{self, Ink, sans};
 use ducktape_host::contract::HaloStop;
 use ducktape_host::locale::Tongue;
-use ducktape_host::session::{Halo, HaloRun, HaloState, Hosted, Ruled, SAID_LINES, Switch};
+use ducktape_host::session::{Halo, HaloRun, HaloState, Hosted, Ruled, Switch};
 use gpui_kit::*;
-use std::collections::VecDeque;
+
+mod feed;
 
 pub(super) fn section(
     halo: &Entity<Halo>,
     state: &HaloState,
     on: bool,
     network: &str,
+    open_log: impl Fn(&mut App) + 'static,
     ink: &Ink,
     t: Tongue,
 ) -> Div {
@@ -40,7 +43,7 @@ pub(super) fn section(
     ];
     if on {
         rows.push(running(halo, state, network, ink, t));
-        rows.push(log_row(&state.said, ink, t));
+        rows.push(log_row(&state.run, open_log, ink, t));
         rows.extend(state.key.as_deref().map(|key| key_row(key, ink, t)));
         rows.extend(state.refused.as_deref().map(|why| {
             ink::note(
@@ -171,96 +174,57 @@ fn stopped(stop: &HaloStop, network: &str, t: Tongue) -> (String, String) {
     }
 }
 
-#[cfg(target_os = "macos")]
-const SHOW_LOG: (&str, &str) = ("Show in Finder", "Finder에서 보기");
-#[cfg(not(target_os = "macos"))]
-const SHOW_LOG: (&str, &str) = ("Show in folder", "폴더에서 보기");
-
-fn log_row(said: &VecDeque<String>, ink: &Ink, t: Tongue) -> Div {
-    #[cfg(not(target_arch = "wasm32"))]
-    let log = crate::backend::app_log_path().ok();
-    #[cfg(target_arch = "wasm32")]
-    let log: Option<std::path::PathBuf> = None;
-    let shown = log.as_ref().map(|path| path.display().to_string());
-    let mut buttons = vec![
-        ink::copy_button(
-            "settings/halo/lines-copy",
-            t.says("Copy lines", "줄 복사"),
-            said.iter().cloned().collect::<Vec<_>>().join("\n"),
-            ink,
-        )
-        .into_any_element(),
-    ];
-    if let Some(path) = log {
-        let opened = path.clone();
-        buttons.push(ink::button_named(
-            "settings/halo/log-open",
-            t.says("Open log", "로그 열기"),
-            t.says("Open the app's log", "앱 로그 열기"),
-            ink::Kind::Small,
-            move |cx| cx.open_with_system(&opened),
-            ink,
-        ));
-        let show = t.says(SHOW_LOG.0, SHOW_LOG.1);
-        buttons.push(ink::button_named(
-            "settings/halo/log-show",
-            show,
-            show,
-            ink::Kind::Small,
-            move |cx| cx.reveal_path(&path),
-            ink,
-        ));
-    }
-    let head = div()
-        .flex()
-        .items_center()
-        .gap(px(8.))
-        .child(
-            sans(500, 14.)
-                .flex_1()
-                .child(t.says("Halo log", "halo 로그")),
-        )
-        .children(buttons);
-    let hint = match shown {
-        Some(log) => t.says(
-            format!("The halo runs inside this app and writes into its log, {log}. Its newest {SAID_LINES} lines:"),
-            format!("halo는 이 앱 안에서 돌며 앱 로그 {log}에 씁니다. 가장 최근 {SAID_LINES}줄:"),
-        ),
-        None => t.says(
-            format!("The halo's newest {SAID_LINES} lines:"),
-            format!("halo의 가장 최근 {SAID_LINES}줄:"),
-        ),
-    };
-    let lines = match said.is_empty() {
-        true => ink::note(
-            "settings/halo/no-lines",
-            t.says("No lines yet", "아직 줄이 없습니다"),
-            ink.muted,
-        ),
-        false => div()
-            .flex()
-            .flex_col()
-            .p(px(12.))
-            .rounded(px(6.))
-            .border_1()
-            .border_color(ink.line)
-            .bg(ink.surface)
-            .children(said.iter().enumerate().map(|(n, line)| {
-                mono(400, 12.)
-                    .text_color(ink.ink)
-                    .child(words(("settings/halo/line", n), line.clone()))
-            })),
-    };
-    div()
+fn log_row(run: &HaloRun, open_log: impl Fn(&mut App) + 'static, ink: &Ink, t: Tongue) -> Div {
+    let title = t.says("Halo log", "halo 로그");
+    let halos = ducktape_host::contract::os().halos();
+    let log = halos.map_or_else(|| Err(String::new()), |halos| halos.log());
+    let row = div()
         .flex()
         .flex_col()
         .gap(px(8.))
         .py(px(12.))
         .border_b_1()
-        .border_color(ink.line)
-        .child(head)
+        .border_color(ink.line);
+    let log = match log {
+        Ok(log) => log,
+        Err(why) => {
+            return row.child(sans(500, 14.).child(title)).child(ink::note(
+                "settings/halo/no-log",
+                t.says(
+                    format!("The log could not be opened: {why}"),
+                    format!("로그를 열지 못했습니다: {why}"),
+                ),
+                ink.danger,
+            ));
+        }
+    };
+    let path = log.path().display();
+    let hint = t.says(
+        format!("What the halo does, as it happens. Every line is kept in {path}"),
+        format!("halo가 하는 일이 일어나는 대로 이어집니다. 모든 줄은 이 파일에 남습니다: {path}"),
+    );
+    let head = div()
+        .flex()
+        .items_center()
+        .gap(px(8.))
+        .child(sans(500, 14.).flex_1().child(title))
+        .child(ink::button_named(
+            "settings/halo/log-window",
+            t.says("Open in a window", "창으로 열기"),
+            t.says("Open the halo log in a window", "halo 로그를 창으로 열기"),
+            ink::Kind::Small,
+            open_log,
+            ink,
+        ))
+        .child(show_file(&*log, ink, t));
+    row.child(head)
         .child(ink::note("settings/halo/log-hint", hint, ink.muted))
-        .child(lines)
+        .child(feed::Feed {
+            log,
+            run: run.clone(),
+            ink: *ink,
+            t,
+        })
 }
 
 fn key_row(key: &str, ink: &Ink, t: Tongue) -> Div {

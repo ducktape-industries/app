@@ -21,7 +21,7 @@ use super::super::{
     PaneMessage, WindowKey, WindowKind, WindowRoot, chord_label, layout, pane_drag, pane_hold,
     theme,
 };
-use super::{ArtifactPane, EmptyPane, HelpPane, MemoryPane, OverlayLayer};
+use super::{ArtifactPane, EmptyPane, HaloLogPane, HelpPane, MemoryPane, OverlayLayer};
 use crate::a11y::Control as _;
 use crate::a11y::Named as _;
 use crate::runtime::Seat;
@@ -242,6 +242,9 @@ impl PaneLayer {
                             })),
                             None => Body::Missing,
                         }
+                    }
+                    None if program == layout::HALO_LOG => {
+                        Body::HaloLog(cx.new(|cx| HaloLogPane::new(&app, &dark, window, cx)))
                     }
                     None if program == layout::ARTIFACT => Body::Artifact(cx.new(|cx| {
                         ArtifactPane::new(&app, &desk, &slices.showing, &dark, key, instance, cx)
@@ -472,6 +475,7 @@ enum Body {
     Memory(Entity<MemoryPane>),
     Artifact(Entity<super::ArtifactPane>),
     Settings(Entity<OverlayLayer>),
+    HaloLog(Entity<HaloLogPane>),
     /// A view pane whose seat is not there yet: nothing, until `Seats` says.
     Missing,
 }
@@ -504,6 +508,9 @@ impl PaneView {
                 .into_any_element(),
             Body::Memory(memory) => AnyView::from(memory.clone()).into_any_element(),
             Body::Artifact(artifact) => AnyView::from(artifact.clone()).into_any_element(),
+            Body::HaloLog(log) => AnyView::from(log.clone())
+                .cached(StyleRefinement::default().size_full())
+                .into_any_element(),
             Body::Settings(settings) => div()
                 .relative()
                 .size_full()

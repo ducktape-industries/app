@@ -27,6 +27,7 @@ pub(crate) use live::Live;
 pub(crate) mod address;
 pub(crate) mod entities;
 mod figure;
+mod halo_log;
 mod help;
 pub(crate) mod launcher_shortcut;
 pub(crate) use help::chords;

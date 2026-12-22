@@ -17,6 +17,8 @@ pub(crate) enum Address {
     Help,
     /// What the app holds in memory.
     Memory,
+    /// The halo log's window.
+    HaloLog,
     /// Settings, on one of its pages.
     Settings(Option<SettingsPage>),
     /// The launcher.
@@ -72,6 +74,7 @@ impl Address {
             ("settings", Some(page)) => page_named(page).map(|page| Self::Settings(Some(page))),
             ("help", None) => Some(Self::Help),
             ("memory", None) => Some(Self::Memory),
+            ("halo-log", None) => Some(Self::HaloLog),
             ("spotlight", None) => Some(Self::Spotlight),
             ("add-device", None) => Some(Self::AddDevice),
             ("consent", None) => Some(Self::Consent),
@@ -90,6 +93,7 @@ impl fmt::Display for Address {
             Self::Desk(Some(chain)) => write!(formatter, "{ADDRESS_SCHEME}desk/{chain}"),
             Self::Help => write!(formatter, "{ADDRESS_SCHEME}help"),
             Self::Memory => write!(formatter, "{ADDRESS_SCHEME}memory"),
+            Self::HaloLog => write!(formatter, "{ADDRESS_SCHEME}halo-log"),
             Self::Settings(None) => write!(formatter, "{ADDRESS_SCHEME}settings/last"),
             Self::Settings(Some(page)) => {
                 write!(formatter, "{ADDRESS_SCHEME}settings/{}", page_name(*page))
@@ -140,6 +144,7 @@ mod tests {
             Address::Desk(Some("duckpond-725bcad1".into())),
             Address::Help,
             Address::Memory,
+            Address::HaloLog,
             Address::Settings(None),
             Address::Settings(Some(SettingsPage::Appearance)),
             Address::Settings(Some(SettingsPage::Notifications)),
