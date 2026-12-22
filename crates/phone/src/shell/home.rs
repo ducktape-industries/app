@@ -340,6 +340,8 @@ fn ring(id: String, palette: Palette) -> AnyElement {
                 PaintMotion {
                     period: RING_LAP,
                     delay: Duration::ZERO,
+                    steps: None,
+                    essential: false,
                     within,
                     pose: Rc::new(move |lap| {
                         let by = along(edge, lap, side) * scale;

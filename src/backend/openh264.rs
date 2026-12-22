@@ -34,16 +34,6 @@ pub(crate) fn supply() {
     ducktape_av::codec::cisco::supply(library);
 }
 
-pub(crate) fn enabled() -> bool {
-    super::read_prefs().unwrap_or_default()["openh264"]
-        .as_bool()
-        .unwrap_or(true)
-}
-
-pub(crate) fn set_enabled(on: bool) {
-    super::edit_prefs(|prefs| prefs["openh264"] = serde_json::json!(on));
-}
-
 pub(crate) fn license_path() -> String {
     super::data_dir()
         .map(|dir| {
@@ -58,7 +48,7 @@ pub(crate) fn license_path() -> String {
 static FETCHING: Mutex<()> = Mutex::new(());
 
 fn library() -> Result<PathBuf, String> {
-    if !enabled() {
+    if !super::load_openh264() {
         return Err("Cisco's H.264 is turned off in Settings".into());
     }
     let (name, sha256) = BUILD;

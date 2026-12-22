@@ -62,12 +62,12 @@ mod stage;
 mod tests;
 
 pub(crate) use boot::boot;
-#[cfg(test)]
-pub(crate) use channel::rendered_here;
 pub(crate) use channel::{
     RESTART_WAITER, Updates, automate, check_now, choose, on_moved, rendered, restart,
     restart_waiter, update_now, updates,
 };
+#[cfg(test)]
+pub(crate) use channel::{elsewhere_for_test, rendered_here};
 pub(crate) use ducktape_updater::layout::Channel;
 pub(crate) use install::install_cli;
 

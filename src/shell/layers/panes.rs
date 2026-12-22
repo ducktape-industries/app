@@ -7,7 +7,8 @@
 //! and each body are cached views of their own. Neither layer nor pane view
 //! is cached: an uncached parent lets the cached views inside it hit (P6),
 //! so a seat's tree draws again only when its seat moves, and a strip only
-//! when what it shows does.
+//! when what it shows does. A bare desk is its words (`EmptyPane`) and the
+//! figure over their well, each cached on its own.
 //!
 //! Where panes sit, stack and which has the keys is the window's `Desk`
 //! (`ui::layout`); this file draws it and sends `PaneMessage`s through
@@ -104,6 +105,7 @@ pub(in crate::shell) struct PaneLayer {
     dark: Entity<Derived<bool>>,
     pub(in crate::shell) window: WeakEntity<WindowRoot>,
     empty_desk: Entity<EmptyPane>,
+    stage: Option<super::super::spin::FigureStage>,
     views: HashMap<u64, Entity<PaneView>>,
     pub(in crate::shell) pane_keys: HashMap<u64, (FocusHandle, Option<FocusHandle>)>,
     pub(in crate::shell) panes_moved: bool,
@@ -137,6 +139,7 @@ impl PaneLayer {
         } = own;
         let seats = app.seats.clone();
         let empty_desk = cx.new(|cx| EmptyPane::desk(&app, key, kind, root, window, cx));
+        let stage = empty_desk.read(cx).stage();
         let subscriptions = [
             cx.observe_in(&desk, window, |this, _, window, cx| {
                 this.reconcile(window, cx)
@@ -165,6 +168,7 @@ impl PaneLayer {
             dark,
             window: desk_window,
             empty_desk,
+            stage,
             views: HashMap::new(),
             pane_keys: HashMap::new(),
             panes_moved: false,
@@ -397,6 +401,7 @@ impl Render for PaneLayer {
                     AnyView::from(self.empty_desk.clone())
                         .cached(StyleRefinement::default().size_full()),
                 )
+                .children(self.stage.as_ref().map(|stage| stage.figure()))
                 .into_any_element();
         }
         let views = layout
@@ -465,9 +470,10 @@ pub(in crate::shell) fn seat_element(entity: &Entity<Seat>, cx: &App) -> AnyElem
     }
 }
 
-/// What a pane shows: its seat's tree or standin, the app's own Help, or
-/// an empty window's finder, each a cached view of its own; or debug mode's
-/// Memory window, uncached, so it reads on every frame the window draws.
+/// What a pane shows: its seat's tree or standin, the app's own Help, an
+/// artifact, Settings, or an empty window's finder, each a cached view of its
+/// own; or debug mode's Memory window, uncached, so it reads on every frame
+/// the window draws.
 enum Body {
     Seat(Observed<Seat>),
     Empty(Entity<EmptyPane>),
@@ -507,14 +513,18 @@ impl PaneView {
                 .cached(StyleRefinement::default().size_full())
                 .into_any_element(),
             Body::Memory(memory) => AnyView::from(memory.clone()).into_any_element(),
-            Body::Artifact(artifact) => AnyView::from(artifact.clone()).into_any_element(),
+            Body::Artifact(artifact) => AnyView::from(artifact.clone())
+                .cached(StyleRefinement::default().size_full())
+                .into_any_element(),
             Body::HaloLog(log) => AnyView::from(log.clone())
                 .cached(StyleRefinement::default().size_full())
                 .into_any_element(),
             Body::Settings(settings) => div()
                 .relative()
                 .size_full()
-                .child(AnyView::from(settings.clone()))
+                .child(
+                    AnyView::from(settings.clone()).cached(StyleRefinement::default().size_full()),
+                )
                 .into_any_element(),
             Body::Missing => div().size_full().into_any_element(),
         }

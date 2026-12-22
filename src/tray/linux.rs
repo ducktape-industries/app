@@ -1,8 +1,8 @@
 //! The status item on Linux: a StatusNotifierItem (KDE, GNOME with its AppIndicator extension)
 //! served on a thread of its own, whose menu is built from the snapshot's items as plain rows,
-//! counts in brackets; a pick goes out as its id.
+//! counts in brackets; a pick goes out as its id, and so does the menu opening.
 
-use super::{Item, Row, Snapshot};
+use super::{Item, Pick, Row, Snapshot};
 use futures::StreamExt as _;
 use futures::channel::mpsc::{UnboundedSender, unbounded};
 use ksni::TrayMethods as _;
@@ -106,6 +106,10 @@ impl ksni::Tray for Menu {
                 .unwrap_or_default(),
             ..Default::default()
         }
+    }
+
+    fn menu_about_to_show(&mut self) {
+        let _ = self.send.unbounded_send(Pick::Opening.id());
     }
 
     fn menu(&self) -> Vec<MenuItem<Self>> {

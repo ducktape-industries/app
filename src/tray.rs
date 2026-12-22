@@ -1,6 +1,6 @@
-//! The status item (macOS): you and your network, what needs you (a ringing call, the asks
-//! waiting longest), the unread places by their own name, Open, Do Not Disturb and Quit, one line
-//! a row. Elsewhere a no-op that still answers the shell.
+//! The status item: you and your network, what needs you (a ringing call, the asks waiting
+//! longest), the unread places, Open, Do Not Disturb and Quit, one line a row. Built when what it
+//! says moves, and once more as it opens (`Pick::Opening`), which is when its ages are worked out.
 
 use crate::runtime::WindowKey;
 use crate::runtime::notify::Entry;
@@ -65,6 +65,7 @@ impl Pausing {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Pick {
+    Opening,
     Open,
     Quit,
     Switch(String),
@@ -84,6 +85,7 @@ impl Pick {
     #[cfg_attr(not(any(target_os = "macos", test)), allow(dead_code))]
     pub(crate) fn id(&self) -> String {
         match self {
+            Pick::Opening => "opening".into(),
             Pick::Open => "open".into(),
             Pick::Quit => "quit".into(),
             Pick::Switch(url) => format!("switch/{url}"),
@@ -103,6 +105,7 @@ impl Pick {
     pub(crate) fn of(id: &str) -> Option<Self> {
         let (kind, rest) = id.split_once('/').unwrap_or((id, ""));
         match kind {
+            "opening" => Some(Pick::Opening),
             "open" => Some(Pick::Open),
             "quit" => Some(Pick::Quit),
             "add-network" => Some(Pick::AddNetwork),
@@ -471,6 +474,7 @@ pub(crate) fn picked(pick: Pick, tray: &Entity<Tray>, windows: &Entity<Windows>,
     use ducktape_host::session::NetworkAction;
     let net = tray.read(cx).net.clone();
     match pick {
+        Pick::Opening => tray.update(cx, |tray, cx| tray.follow(cx)),
         Pick::Open => windows.update(cx, |windows, cx| windows.raise_console(cx)),
         Pick::Quit => windows.update(cx, |windows, cx| windows.quit(cx)),
         Pick::Switch(url) => windows.update(cx, |windows, cx| {
@@ -513,32 +517,37 @@ pub(crate) fn launcher_shortcut_refused(chord: &str) -> Option<String> {
     })
 }
 
-pub struct Tray {
-    snapshot: Option<Snapshot>,
+#[derive(Default)]
+pub(crate) struct Machine {
     #[cfg(target_os = "macos")]
     native: Option<native::StatusItem>,
     #[cfg(target_os = "linux")]
-    linux: linux::StatusItem,
+    linux: Option<linux::StatusItem>,
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     shortcut: Option<shortcut::Shortcut>,
     #[cfg(target_os = "macos")]
     docked: Option<bool>,
+}
+
+pub struct Tray {
+    snapshot: Option<Snapshot>,
+    #[cfg_attr(not(any(target_os = "macos", target_os = "linux")), allow(dead_code))]
+    machine: Machine,
     net: Net,
     windows: Entity<Windows>,
     prefs: Entity<Slice<Prefs>>,
     known: Entity<Known>,
     named: bool,
-    _follows: [Subscription; 4],
+    _follows: [Subscription; 3],
     _windows: Subscription,
     _prefs: Subscription,
     _known: Subscription,
     _languages: Subscription,
 }
 
-fn follows(net: &Net, cx: &mut Context<Tray>) -> [Subscription; 4] {
+fn follows(net: &Net, cx: &mut Context<Tray>) -> [Subscription; 3] {
     [
         cx.observe(&net.session, |tray: &mut Tray, _, cx| tray.follow(cx)),
-        cx.observe(&net.chain, |tray: &mut Tray, _, cx| tray.follow(cx)),
         cx.observe(&net.account, |tray: &mut Tray, _, cx| tray.follow(cx)),
         cx.observe(&net.notifications, |tray: &mut Tray, _, cx| tray.follow(cx)),
     ]
@@ -556,7 +565,7 @@ pub(crate) fn init(app: &Entities, cx: &mut App) -> (Entity<Tray>, UnboundedRece
         }
     };
     #[cfg(target_os = "linux")]
-    let linux = linux::StatusItem::new(send.clone());
+    let linux = Some(linux::StatusItem::new(send.clone()));
     #[cfg(target_os = "macos")]
     let native = match native::StatusItem::new(send) {
         Ok(tray) => Some(tray),
@@ -567,18 +576,25 @@ pub(crate) fn init(app: &Entities, cx: &mut App) -> (Entity<Tray>, UnboundedRece
     };
     #[cfg(not(target_os = "macos"))]
     drop(send);
-    let net = app.windows.read(cx).home().clone();
-    let tray = cx.new(|cx| {
-        let mut tray = Tray {
+    let machine = Machine {
+        #[cfg(target_os = "macos")]
+        native,
+        #[cfg(target_os = "linux")]
+        linux,
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        shortcut,
+        #[cfg(target_os = "macos")]
+        docked: None,
+    };
+    (cx.new(|cx| Tray::new(app, machine, cx)), receive)
+}
+
+impl Tray {
+    pub(crate) fn new(app: &Entities, machine: Machine, cx: &mut Context<Self>) -> Self {
+        let net = app.windows.read(cx).home().clone();
+        let mut tray = Self {
             snapshot: None,
-            #[cfg(target_os = "macos")]
-            native,
-            #[cfg(target_os = "linux")]
-            linux,
-            #[cfg(any(target_os = "macos", target_os = "linux"))]
-            shortcut,
-            #[cfg(target_os = "macos")]
-            docked: None,
+            machine,
             _follows: follows(&net, cx),
             net,
             windows: app.windows.clone(),
@@ -596,11 +612,8 @@ pub(crate) fn init(app: &Entities, cx: &mut App) -> (Entity<Tray>, UnboundedRece
         };
         tray.follow(cx);
         tray
-    });
-    (tray, receive)
-}
+    }
 
-impl Tray {
     fn console_moved(&mut self, windows: &Entity<Windows>, cx: &mut Context<Self>) {
         let home = windows.read(cx).home().clone();
         if home != self.net {
@@ -611,6 +624,7 @@ impl Tray {
     }
 
     pub(crate) fn follow(&mut self, cx: &mut Context<Self>) {
+        crate::perf::count(crate::perf::Key::Shell, "tray.builds", 1);
         let notifications = self.net.notifications.read(cx);
         let entries = notifications.rows_where(|entry| !entry.read || entry.waiting);
         let paused_until = notifications.center().lock().paused_until;
@@ -641,7 +655,7 @@ impl Tray {
 
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     fn hold_shortcut(&mut self, chord: Option<&str>) {
-        let held = self.shortcut.as_mut().map(|shortcut| shortcut.hold(chord));
+        let held = (self.machine.shortcut.as_mut()).map(|shortcut| shortcut.hold(chord));
         if let Some(Err(error)) = held {
             tracing::warn!(target:"ducktape::app",reason="shortcut_failed",%error,"the Spotlight shortcut was not held");
         }
@@ -653,10 +667,15 @@ impl Tray {
     #[cfg(target_os = "macos")]
     fn dock(&mut self, headless: bool, cx: &App) {
         let shown = !headless || !self.windows.read(cx).by_window().is_empty();
-        if self.docked != Some(shown) {
+        if self.machine.docked != Some(shown) {
             native::dock(shown);
-            self.docked = Some(shown);
+            self.machine.docked = Some(shown);
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn items(&self) -> &[Item] {
+        self.snapshot.as_ref().map_or(&[], |shown| &shown.items)
     }
 
     fn sync(&mut self, next: Snapshot) {
@@ -664,14 +683,16 @@ impl Tray {
             return;
         }
         #[cfg(target_os = "macos")]
-        if let Some(native) = &mut self.native
+        if let Some(native) = &mut self.machine.native
             && let Err(error) = native.sync(self.snapshot.as_ref(), &next)
         {
             tracing::warn!(target:"ducktape::app",reason="tray_update_failed",%error,"native status item update refused");
             return;
         }
         #[cfg(target_os = "linux")]
-        self.linux.sync(&next);
+        if let Some(linux) = &self.machine.linux {
+            linux.sync(&next);
+        }
         self.snapshot = Some(next);
     }
 }

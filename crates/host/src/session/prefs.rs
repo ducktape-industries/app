@@ -35,6 +35,8 @@ pub struct Prefs {
     /// The app asked once whether to open at login, answered either way.
     pub login_asked: bool,
     pub language: Option<String>,
+    /// Video calls on Linux use Cisco's OpenH264 binary; on until turned off.
+    pub openh264: bool,
 }
 
 const MIB: u64 = 1 << 20;
@@ -134,6 +136,7 @@ impl Prefs {
             spotlight_recent: backend::load_spotlight_recent(),
             login_asked: backend::load_login_asked(),
             language: backend::load_language(),
+            openh264: backend::load_openh264(),
         }
     }
 
@@ -175,6 +178,12 @@ impl Slice<Prefs> {
         backend::save_language(language.as_deref());
         crate::locale::choose(language.as_deref(), cx);
         self.edit(|prefs| prefs.language = language, cx);
+    }
+
+    pub fn set_openh264(&mut self, on: bool, cx: &mut Context<Self>) {
+        let _timed = timed();
+        backend::save_openh264(on);
+        self.edit(|prefs| prefs.openh264 = on, cx);
     }
 
     pub fn set_motion(&mut self, on: bool, cx: &mut Context<Self>) {

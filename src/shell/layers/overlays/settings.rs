@@ -6,7 +6,9 @@ use super::super::Inset;
 use super::super::fields::TextField;
 use super::{DIALOG_EDGE, OverlayLayer, dialog_fit, scrim};
 use crate::a11y::Control as _;
-use crate::shell::entities::{Overlay, Overlays, Prefs, SettingsPage, Slice};
+use crate::shell::entities::{
+    DialogShown, DialogStates, Overlay, Overlays, Prefs, SettingsPage, Slice,
+};
 use ducktape_host::locale::Tongue;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{App, Context, Window};
@@ -794,14 +796,18 @@ impl OverlayLayer {
     }
 
     fn notifications_page(&mut self, ink: &Ink, cx: &gpui_kit::App) -> Vec<gpui_kit::Div> {
-        use crate::runtime::notify::{self, Permission};
+        use crate::runtime::notify::Permission;
         use gpui_kit::*;
         let ink = *ink;
-        let Some(states) = self.states(cx) else {
+        let Some(DialogStates {
+            prefs,
+            shown: DialogShown::Notifications(listed),
+        }) = self.states(cx)
+        else {
             return Vec::new();
         };
         let t = Tongue::of(cx);
-        let settings = states.prefs.notify.clone();
+        let settings = prefs.notify;
         let banners = self.switch(
             "notify/banners",
             t.says("Desktop banners", "데스크톱 배너"),
@@ -829,21 +835,12 @@ impl OverlayLayer {
             &ink,
             cx,
         );
-        let now = notify::wall();
-        let listed: Vec<_> = states
-            .rows
-            .iter()
-            .filter(|row| row.ships == crate::runtime::Ships::View)
-            .cloned()
-            .collect();
         let views: Vec<_> = listed
             .into_iter()
-            .map(|row| {
+            .map(|(row, week, chosen)| {
                 let program = row.program;
                 let at = crate::runtime::slug(program);
                 let name = super::super::tab_label(&row);
-                let chosen = settings.word(self.notifications.read(cx).chain(), program);
-                let week = self.notifications.read(cx).this_week(program, now);
                 let hint = match week {
                     0 => t.says("None yet", "아직 없음").to_owned(),
                     week => t.says(format!("{week} this week"), format!("이번 주 {week}개")),
@@ -1095,7 +1092,10 @@ impl OverlayLayer {
                         }),
                 )
         };
-        let shown = match crate::update::updates(t) {
+        let Some(DialogShown::Updates(updates)) = self.states(cx).map(|states| states.shown) else {
+            return rows;
+        };
+        let shown = match *updates {
             Updates::Here(shown) => shown,
             Updates::Off => {
                 rows.push(status(
@@ -1130,10 +1130,7 @@ impl OverlayLayer {
                     Channel::Stable => t.says("Stable", "안정"),
                     Channel::Development => t.says("Development", "개발"),
                 };
-                let pick: Pick = Rc::new(move |cx| {
-                    crate::update::choose(channel);
-                    cx.refresh_windows();
-                });
+                let pick: Pick = Rc::new(move |_| crate::update::choose(channel));
                 (label.into(), shown.channel == channel, pick)
             }),
             ink,
@@ -1144,10 +1141,7 @@ impl OverlayLayer {
             "updates/automatic",
             t.says("Update automatically", "자동 업데이트"),
             on,
-            Rc::new(move |cx| {
-                crate::update::automate(!on);
-                cx.refresh_windows();
-            }),
+            Rc::new(move |_| crate::update::automate(!on)),
             ink,
         );
         let button = |id: &'static str, label: &'static str| {
@@ -1193,10 +1187,8 @@ impl OverlayLayer {
                     ink.ink,
                 )),
             false => crate::a11y::keyboard(
-                button("updates/check", t.says("Check now", "지금 확인")).on_click(|_, _, cx| {
-                    crate::update::check_now();
-                    cx.refresh_windows();
-                }),
+                button("updates/check", t.says("Check now", "지금 확인"))
+                    .on_click(|_, _, _| crate::update::check_now()),
                 ink.ink,
             ),
         };
@@ -1480,7 +1472,11 @@ impl OverlayLayer {
         let (muted, danger) = (ink.muted, ink.danger);
         let t = Tongue::of(cx);
         let sessions = self.app.sessions.clone();
-        let rows = (sessions.read(cx).granted().into_iter())
+        let Some(DialogShown::Sessions(granted)) = self.states(cx).map(|states| states.shown)
+        else {
+            return Vec::new();
+        };
+        let rows = (granted.into_iter())
             .map(|grant| {
                 let (entity, id) = (sessions.clone(), grant.id);
                 div()
@@ -1668,15 +1664,12 @@ impl OverlayLayer {
         #[cfg(all(feature = "call", target_os = "linux"))]
         let rows = {
             use crate::backend::openh264;
-            let on = openh264::enabled();
+            let on = self.states(cx).is_some_and(|states| states.prefs.openh264);
             let switch = self.switch(
                 "about/openh264",
                 t.says("Video calls with H.264", "H.264 영상 통화"),
                 on,
-                Rc::new(move |cx| {
-                    openh264::set_enabled(!on);
-                    cx.refresh_windows();
-                }),
+                self.on_prefs(move |prefs, cx| prefs.set_openh264(!on, cx)),
                 ink,
             );
             rows.push(setting(

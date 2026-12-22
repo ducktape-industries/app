@@ -1802,25 +1802,25 @@ fn an_empty_pane_stops_its_figure_when_motion_goes_off_without_a_frame_loop(
     set_motion(&app, true, &mut native);
     pane(&view, PaneMessage::Close(0), &mut native);
     assert_eq!(panes(&mut native, &view).0, 0, "the desk is bare");
-    let drawn = window_count(key, "renders.empty");
+    let drawn = window_count(key, "renders.figure");
     for _ in 0..10 {
         tick_frame(&mut native);
     }
     assert!(
-        window_count(key, "renders.empty") >= drawn + 10,
+        window_count(key, "renders.figure") >= drawn + 10,
         "with motion on the figure tumbles"
     );
 
     // the frame that shows it still is the one the switch draws
     set_motion(&app, false, &mut native);
-    let drawn = window_count(key, "renders.empty");
+    let drawn = window_count(key, "renders.figure");
     for _ in 0..super::figure::FPS {
         tick_frame(&mut native);
     }
     assert_eq!(
-        window_count(key, "renders.empty"),
+        window_count(key, "renders.figure"),
         drawn,
-        "the still figure drew its pane on"
+        "the still figure drew on"
     );
 
     set_motion(&app, true, &mut native);
@@ -1828,7 +1828,7 @@ fn an_empty_pane_stops_its_figure_when_motion_goes_off_without_a_frame_loop(
         tick_frame(&mut native);
     }
     assert!(
-        window_count(key, "renders.empty") >= drawn + 10,
+        window_count(key, "renders.figure") >= drawn + 10,
         "switched on again, the figure stayed still"
     );
 }
@@ -1850,7 +1850,10 @@ fn the_window_draws_for_the_figure_and_not_the_breath(cx: &mut TestAppContext) {
     }
     pane(&view, PaneMessage::Close(0), &mut native);
     assert_eq!(panes(&mut native, &view).0, 0, "the desk is bare");
-    let empty = window_count(key, "renders.empty");
+    let at_rest = |name: &'static str| window_count(key, name);
+    let cached = ["renders.empty", "renders.chrome", "renders.toast"];
+    let still = cached.map(at_rest);
+    let figure = window_count(key, "renders.figure");
     let interval = native
         .update(|window, cx| window.refresh_interval(cx))
         .unwrap();
@@ -1862,8 +1865,13 @@ fn the_window_draws_for_the_figure_and_not_the_breath(cx: &mut TestAppContext) {
         drawn = now;
     }
     assert!(
-        window_count(key, "renders.empty") >= empty + 29,
+        window_count(key, "renders.figure") >= figure + 29,
         "the figure moved"
+    );
+    assert_eq!(
+        cached.map(at_rest),
+        still,
+        "a frame of the figure drew the desk's words, the bar or the footer"
     );
     assert!(
         (29..=31).contains(&instants),
@@ -1888,7 +1896,7 @@ fn a_still_desk_draws_no_frame(cx: &mut TestAppContext) {
         ducktape_host::frames::deliver(native, std::time::Duration::from_millis(ms));
     };
     run(&mut native, 400);
-    assert!(window_count(key, "renders.empty") > 1, "the figure moved");
+    assert!(window_count(key, "renders.figure") > 1, "the figure moved");
     for (reduce, motion) in [(true, true), (false, false)] {
         native.update(|_, cx| cx.set_reduce_motion(reduce));
         set_motion(&app, motion, &mut native);
@@ -1919,7 +1927,7 @@ fn a_desk_behind_another_window_draws_no_frame(cx: &mut TestAppContext) {
         ducktape_host::frames::deliver(native, std::time::Duration::from_millis(ms));
     };
     run(&mut native, 400);
-    assert!(window_count(key, "renders.empty") > 1, "the figure moved");
+    assert!(window_count(key, "renders.figure") > 1, "the figure moved");
     native.deactivate_window();
     run(&mut native, 200);
     let drawn = window_count(key, "renders");
@@ -1931,10 +1939,10 @@ fn a_desk_behind_another_window_draws_no_frame(cx: &mut TestAppContext) {
     );
     native.update(|window, _| window.activate_window());
     run(&mut native, 200);
-    let empty = window_count(key, "renders.empty");
+    let figure = window_count(key, "renders.figure");
     run(&mut native, 1000);
     assert!(
-        window_count(key, "renders.empty") >= empty + 29,
+        window_count(key, "renders.figure") >= figure + 29,
         "in front again, the figure held still"
     );
     native
@@ -1957,9 +1965,9 @@ fn the_figure_moves_again_when_less_motion_is_no_longer_asked(cx: &mut TestAppCo
     set_motion(&app, true, &mut native);
     pane(&view, PaneMessage::Close(0), &mut native);
     let second = |native: &mut VisualTestContext| {
-        let drawn = window_count(key, "renders.empty");
+        let drawn = window_count(key, "renders.figure");
         ducktape_host::frames::deliver(native, std::time::Duration::from_secs(1));
-        window_count(key, "renders.empty") - drawn
+        window_count(key, "renders.figure") - drawn
     };
     native.update(|_, cx| cx.set_reduce_motion(true));
     second(&mut native);
@@ -1974,6 +1982,34 @@ fn the_figure_moves_again_when_less_motion_is_no_longer_asked(cx: &mut TestAppCo
         moved >= 29,
         "no longer asked, it drew {moved} frames in a second"
     );
+}
+
+#[gpui_kit::test]
+fn a_dialog_over_the_bare_desk_holds_its_figure(cx: &mut TestAppContext) {
+    let _on = crate::perf::on_for_test();
+    let (app, key, view, mut native) = console(cx);
+    native.update(|_, cx| cx.set_reduce_motion(false));
+    native.update(|window, _| window.activate_window());
+    set_motion(&app, true, &mut native);
+    pane(&view, PaneMessage::Close(0), &mut native);
+    let second = |native: &mut VisualTestContext| {
+        let drawn = window_count(key, "renders.figure");
+        ducktape_host::frames::deliver(native, std::time::Duration::from_secs(1));
+        window_count(key, "renders.figure") - drawn
+    };
+    assert!(second(&mut native) >= 29, "the bare desk's figure moves");
+    for (open, moves) in [
+        (Some(Overlay::Approve), false),
+        (Some(Overlay::Menu(Popover::Node)), true),
+        (Some(Overlay::Spotlight), false),
+        (None, true),
+    ] {
+        show(&view, open, &mut native);
+        ducktape_host::frames::deliver(&mut native, std::time::Duration::from_millis(200));
+        let drawn = second(&mut native);
+        assert_eq!(drawn >= 29, moves, "under {open:?} it drew {drawn} times");
+        assert_eq!(drawn == 0, !moves, "under {open:?} it drew {drawn} times");
+    }
 }
 
 /// The bare desk reads the programs off the `Rail`, not the model: a

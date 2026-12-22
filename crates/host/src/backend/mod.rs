@@ -75,7 +75,7 @@ pub use prefs::{
     save_look, save_motion, save_open_groups, save_sidebar_width, save_text_size, save_view_bytes,
     seat_views_in, view_bytes,
 };
-pub use prefs::{load_language, save_language};
+pub use prefs::{load_language, load_openh264, save_language, save_openh264};
 pub use session::{KeySeat, KeySeats, NetworkSeat, Opened, Seated, anchor, signed_query};
 #[cfg(any(test, feature = "test-support"))]
 pub use session::{test_seat, test_seats};

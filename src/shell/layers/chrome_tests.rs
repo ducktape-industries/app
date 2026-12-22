@@ -182,51 +182,83 @@ fn the_dot_slot_is_committed_after_the_frame(cx: &mut TestAppContext) {
     );
 }
 
-/// The ages a menu counts (the node's last block, the bell's notices) tick
-/// on the menu's own second while it is open, and only then: closed, the
-/// second passes and nothing draws.
+/// An open menu draws when a word in it is due to change and not before: the node's last block
+/// each second while it is seconds old, a notice each minute, an empty bell never; and nothing
+/// while the menu is shut or its window is not the one in front.
 #[gpui_kit::test]
-fn a_menus_ages_tick_only_while_it_is_open(cx: &mut TestAppContext) {
+fn an_open_menu_draws_when_its_words_are_due_to_change(cx: &mut TestAppContext) {
     use crate::shell::entities::{Overlay, Popover};
+    use std::time::Duration;
     let _on = crate::perf::on_for_test();
     let (app, key, view, mut native) = console(cx);
     let overlays = native.update(|_, cx| view.read(cx).overlays());
-    let second = |native: &mut VisualTestContext| {
-        native
-            .executor()
-            .advance_clock(std::time::Duration::from_millis(1000));
-        native.run_until_parked();
+    let drawn_over = |seconds: u64, native: &mut VisualTestContext| {
+        let before = window_count(key, "renders.chrome");
+        for _ in 0..seconds {
+            native.executor().advance_clock(Duration::from_secs(1));
+            native.run_until_parked();
+        }
+        window_count(key, "renders.chrome") - before
     };
+    let open = |menu: Popover, native: &mut VisualTestContext| {
+        overlays.update(native, |it, cx| it.open(Overlay::Menu(menu), cx));
+        native.run_until_parked();
+        frame(native);
+    };
+    let shut = |menu: Popover, native: &mut VisualTestContext| {
+        overlays.update(native, |it, cx| it.close(Overlay::Menu(menu), cx));
+        native.run_until_parked();
+        frame(native);
+    };
+    native.update(|window, _| window.activate_window());
     set_motion(&app, false, &mut native);
     polled(&app, status(7), &mut native);
     // the first seconds after a status settle the bar
-    second(&mut native);
-    second(&mut native);
-    for menu in [Popover::Node, Popover::Notifications] {
-        let still = window_count(key, "renders.chrome");
-        second(&mut native);
-        assert_eq!(
-            window_count(key, "renders.chrome"),
-            still,
-            "a second passed with every menu shut and the chrome drew"
-        );
-        overlays.update(&mut native, |it, cx| it.open(Overlay::Menu(menu), cx));
-        native.run_until_parked();
-        let open = window_count(key, "renders.chrome");
-        second(&mut native);
-        assert_eq!(
-            window_count(key, "renders.chrome"),
-            open + 1,
-            "a second passed under {menu:?} and the chrome drew other than once"
-        );
-        overlays.update(&mut native, |it, cx| it.close(Overlay::Menu(menu), cx));
-        native.run_until_parked();
-    }
-    let shut = window_count(key, "renders.chrome");
-    second(&mut native);
+    drawn_over(2, &mut native);
+    assert_eq!(drawn_over(61, &mut native), 0, "every menu is shut");
+
+    open(Popover::Node, &mut native);
+    assert_eq!(drawn_over(3, &mut native), 3, "seconds, each second");
+    native.deactivate_window();
+    native.run_until_parked();
+    frame(&mut native);
     assert_eq!(
-        window_count(key, "renders.chrome"),
-        shut,
+        drawn_over(3, &mut native),
+        0,
+        "the menu ages in a window behind another"
+    );
+    native.update(|window, _| window.activate_window());
+    native.run_until_parked();
+    open(Popover::Node, &mut native);
+    assert_eq!(
+        drawn_over(3, &mut native),
+        3,
+        "in front again, its words stand still"
+    );
+    shut(Popover::Node, &mut native);
+
+    open(Popover::Notifications, &mut native);
+    assert_eq!(
+        drawn_over(61, &mut native),
+        0,
+        "an empty bell has no age to show"
+    );
+    shut(Popover::Notifications, &mut native);
+    let at = crate::runtime::notify::wall();
+    app.notifications.update(&mut native, |it, cx| {
+        it.center().lock().post_host("A notice.", "", "aged", at);
+        let _ = it.refresh(cx);
+    });
+    open(Popover::Notifications, &mut native);
+    assert_eq!(
+        drawn_over(61, &mut native),
+        1,
+        "a notice's age moves once in its first minute"
+    );
+    shut(Popover::Notifications, &mut native);
+    assert_eq!(
+        drawn_over(61, &mut native),
+        0,
         "the menus shut and their clock kept drawing"
     );
 }

@@ -12,6 +12,7 @@ use smallvec::SmallVec;
 use std::{
     fmt::Debug,
     iter::Peekable,
+    num::NonZeroU32,
     ops::{Add, Range, Sub},
     rc::Rc,
     slice,
@@ -115,6 +116,11 @@ pub struct PaintMotion {
     pub period: Duration,
     /// How far into the round the shared clock's start is held back.
     pub delay: Duration,
+    /// Into how many steps the round falls when it only moves from one to the next: `pose` is
+    /// asked at the start of each, and the window sleeps between them.
+    pub steps: Option<NonZeroU32>,
+    /// Played under Reduce Motion too, as a caret is: it says something, and moves nothing.
+    pub essential: bool,
     /// Where it stands, from 0 to 1 through the round.
     pub pose: Rc<dyn Fn(f32) -> PaintPose>,
     /// A box holding everything it paints, wherever it stands.
@@ -122,10 +128,37 @@ pub struct PaintMotion {
 }
 
 impl PaintMotion {
+    fn period(&self) -> u128 {
+        self.period.as_nanos().max(1)
+    }
+
+    fn into_round(&self, clock: Duration) -> u128 {
+        let period = self.period();
+        (clock.as_nanos() + period - self.delay.as_nanos() % period) % period
+    }
+
     fn at(&self, clock: Duration) -> PaintPose {
-        let period = self.period.as_nanos().max(1);
-        let into = (clock.as_nanos() + period - self.delay.as_nanos() % period) % period;
-        (self.pose)((into as f64 / period as f64) as f32)
+        let into = self.into_round(clock);
+        let round = match self.steps {
+            None => into as f64 / self.period() as f64,
+            Some(steps) => {
+                let step = into * u128::from(steps.get()) / self.period();
+                step as f64 / f64::from(steps.get())
+            }
+        };
+        (self.pose)(round as f32)
+    }
+
+    /// How long it stays where it stands at `clock`; no time at all when it moves on every frame.
+    fn rests_for(&self, clock: Duration) -> Duration {
+        let Some(steps) = self.steps else {
+            return Duration::ZERO;
+        };
+        let steps = u128::from(steps.get());
+        let into = self.into_round(clock);
+        let next = into * steps / self.period() + 1;
+        let due = (self.period() * next).div_ceil(steps);
+        Duration::from_nanos((due - into) as u64)
     }
 }
 
@@ -184,8 +217,13 @@ impl Scene {
         self.clock = clock;
     }
 
-    pub(crate) fn has_motion(&self) -> bool {
-        !self.moving.is_empty()
+    /// How long until something it plays moves: no time at all while one moves on every frame,
+    /// and nothing when it plays nothing.
+    pub(crate) fn rests_for(&self) -> Option<Duration> {
+        let playing = self.moving.iter().flat_map(|moving| &moving.motions);
+        playing
+            .map(|motion| self.motions[*motion].motion.motion.rests_for(self.clock))
+            .min()
     }
 
     pub(crate) fn push_motion(&mut self, motion: SceneMotion) {

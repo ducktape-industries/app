@@ -1359,7 +1359,8 @@ impl App {
         self.reduce_motion
     }
 
-    pub(crate) fn motion_clock(&self) -> std::time::Duration {
+    /// The clock every [`Window::with_motion`] plays on; a round that starts now has it as its delay.
+    pub fn motion_clock(&self) -> std::time::Duration {
         self.background_executor
             .now()
             .duration_since(self.synced_animation_epoch)

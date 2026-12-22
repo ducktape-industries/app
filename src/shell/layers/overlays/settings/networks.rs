@@ -4,12 +4,12 @@
 use super::super::OverlayLayer;
 use super::{halo, heading, node, setting};
 use crate::a11y::Control as _;
-use crate::shell::entities::{DialogStates, Overlays, Phase, Session, Windows};
+use crate::shell::entities::{DialogShown, NetworksShown, Overlays, Phase, Session, Windows};
 use crate::shell::ink::{self, Ink, sans, words};
 use crate::shell::layers::teardown;
 use ducktape_host::backend::RecentEndpoint;
 use ducktape_host::locale::Tongue;
-use ducktape_host::session::{KnownNetwork, NetworkAction, Surface, networks_of};
+use ducktape_host::session::{KnownNetwork, NetworkAction, Surface};
 use gpui_kit::*;
 use std::rc::Rc;
 
@@ -35,7 +35,7 @@ impl Acts {
 
 impl OverlayLayer {
     pub(super) fn networks_page(&mut self, ink: &Ink, cx: &App) -> Vec<Div> {
-        let Some(states) = self.states(cx) else {
+        let Some(DialogShown::Networks(states)) = self.states(cx).map(|states| states.shown) else {
             return Vec::new();
         };
         let t = Tongue::of(cx);
@@ -47,24 +47,17 @@ impl OverlayLayer {
             windows: self.app.windows.clone(),
             from: self.session.clone(),
         };
-        let networks = networks_of(&states.known, &states.session);
+        let networks = &states.networks;
         let open = (states.network.as_ref())
             .and_then(|place| networks.iter().find(|network| network.place().is(place)));
         match open {
             Some(network) => self.network_page(network, &states, &acts, ink, cx),
-            None => self.network_list(&networks, &states, &acts, ink, t),
+            None => self.network_list(&states, &acts, ink, t),
         }
     }
 
-    fn network_list(
-        &self,
-        networks: &[KnownNetwork],
-        states: &DialogStates,
-        acts: &Acts,
-        ink: &Ink,
-        t: Tongue,
-    ) -> Vec<Div> {
-        let rows = networks.iter().map(|network| {
+    fn network_list(&self, states: &NetworksShown, acts: &Acts, ink: &Ink, t: Tongue) -> Vec<Div> {
+        let rows = states.networks.iter().map(|network| {
             let key = (network.name.clone(), network.founded);
             let runs_here = states.nodes.of_network.contains_key(&key);
             listed(network, runs_here, &self.overlays, acts, ink, t)
@@ -100,7 +93,7 @@ impl OverlayLayer {
     fn network_page(
         &self,
         network: &KnownNetwork,
-        states: &DialogStates,
+        states: &NetworksShown,
         acts: &Acts,
         ink: &Ink,
         cx: &App,
@@ -165,7 +158,7 @@ impl OverlayLayer {
             .children(buttons);
         let logo = network
             .current()
-            .then(|| self.net.rail.read(cx).mark_provider())
+            .then_some(states.logo)
             .flatten()
             .map(|program| {
                 let net = self.net.clone();
@@ -217,8 +210,7 @@ impl OverlayLayer {
             section(t.says("Checking", "확인"), [row], ink)
         });
         let halo = (network.current() && ducktape_host::session::Halo::here()).then(|| {
-            let on = states.known.halo_on(&states.session.chain);
-            let name = &states.session.network;
+            let (on, name) = (states.halo_on, &states.name);
             let windows = self.app.windows.clone();
             let open_log =
                 move |cx: &mut App| windows.update(cx, |windows, cx| windows.open_halo_log(cx));
@@ -239,7 +231,7 @@ impl OverlayLayer {
     fn leave(
         &self,
         network: &KnownNetwork,
-        states: &DialogStates,
+        states: &NetworksShown,
         ink: &Ink,
         t: Tongue,
     ) -> Option<Div> {

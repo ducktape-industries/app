@@ -986,6 +986,7 @@ impl Windows {
                 program: layout::SETTINGS,
             };
         let chrome = super::ChromeSources {
+            kind,
             session: net.session.clone(),
             chain: net.chain.clone(),
             account: net.account.clone(),
@@ -1002,8 +1003,7 @@ impl Windows {
             seats: net.seats.clone(),
             held_nets: self.nets.read(cx).slice(),
             known: self.common.known.clone(),
-        }
-        .derive(cx);
+        };
         let overlay = super::OverlaySources {
             windows: cx.weak_entity(),
             held_nets: self.nets.read(cx).slice(),
@@ -1022,7 +1022,8 @@ impl Windows {
             nodes: self.common.local_nodes.clone(),
             rail: net.rail.clone(),
             notifications: net.notifications.clone(),
-            chain: net.chain.clone(),
+            #[cfg(not(target_arch = "wasm32"))]
+            sessions: self.sessions(),
             known: self.common.known.clone(),
             keeps_above: crate::shell::windows::can_keep_above(cx),
             key,
@@ -1085,7 +1086,10 @@ impl Windows {
                 })
             },
             sidebar,
-            chrome,
+            networks: chrome.networks(cx),
+            head: chrome.head(cx),
+            frame: chrome.frame(cx),
+            chrome: chrome.derive(cx),
             panes,
             overlay,
             desk,
@@ -3399,7 +3403,7 @@ impl Windows {
                 for net in held {
                     (net.notifications).update(cx, |notifications, cx| notifications.refresh(cx));
                 }
-                cx.refresh_windows()
+                cx.set_global(super::UpdaterMoved)
             }
         }
     }

@@ -256,15 +256,12 @@ fn an_idle_view_renders_no_more_than_it_ticks(cx: &mut TestAppContext) {
     );
 }
 
-/// A one-line field's caret blinks only while the field has the keys. gpui-base
-/// 0.6.4 started the blink on the programmatic `set_value` a mount does and
-/// never stopped it on a field nothing focused, so every view with a field
-/// re-rendered twice a second at rest (the perf-breaches report's §1; upstream
-/// gpui-kit #3138, fixed in 0.7.0 by #3139/#3140). With the window active: an
-/// unfocused field renders its view 0 times over an idle 2 s, a focused one
-/// renders once per caret toggle, and blurring it stops that again.
+/// A view with a field at rest never renders, whether the field has the keys
+/// or not: the caret's blink is the window's to play
+/// (`a_caret_blinks_and_its_view_renders_nothing`), and it stands only while
+/// the field is focused.
 #[gpui_kit::test]
-fn a_one_line_field_blinks_only_while_focused(cx: &mut TestAppContext) {
+fn a_one_line_field_renders_nothing_at_rest_focused_or_not(cx: &mut TestAppContext) {
     let network = crate::runtime::Network::new();
     const PROGRAM: &str = "blink-renders-test";
     let field = wire::Node::Field {
@@ -340,13 +337,11 @@ fn a_one_line_field_blinks_only_while_focused(cx: &mut TestAppContext) {
     frame(&mut native);
     let blurred = idle(&mut native);
 
-    eprintln!("idle 2 s renders: unfocused {unfocused}, focused {focused}, blurred {blurred}");
-    assert_eq!(unfocused, 0, "an unfocused field keeps an idle view still");
-    assert!(
-        focused >= 2,
-        "a focused field's caret toggles: {focused} renders"
+    assert_eq!(
+        (unfocused, focused, blurred),
+        (0, 0, 0),
+        "a field at rest rendered its view"
     );
-    assert_eq!(blurred, 0, "blurring stops the blink");
 }
 
 /// A view out of budget (`frame.busy`) is turned again after the next frame,

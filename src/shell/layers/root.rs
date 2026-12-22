@@ -3,12 +3,12 @@
 //! only; the bar across the top, or the sidebar down the left),
 //! the panes (`PaneLayer`), the dialog open over them (`OverlayLayer`),
 //! the node's breath (`StatusDot`) and the footer (`ToastView`). Before the
-//! desk the console draws its launcher screen (`LauncherLayer`, uncached)
-//! and the footer.
+//! desk the console draws its launcher screen (`LauncherLayer`), the figure
+//! over the well that screen lays out, and the footer.
 //! Every cached layer under it hits while nothing it observes moved (P6):
-//! a change of the dot draws the dot, this root and the uncached pane layer
-//! and pane views under it, and no cached layer redraws; its breath draws
-//! nothing.
+//! a change of the dot draws the dot, this root and the thin uncached views
+//! under it (the chrome, the pane layer, the pane views), and no cached
+//! layer redraws; its breath draws nothing.
 //!
 //! The root holds what is the window's own and not a layer's: its focus
 //! (the keys' fallback), the key context the keymap reads, the actions a
@@ -52,6 +52,7 @@ pub(in crate::shell) struct WindowRoot {
     pub(in crate::shell) overlay_layer: Option<Entity<OverlayLayer>>,
     /// The launcher screens (the console only).
     launcher: Option<Entity<LauncherLayer>>,
+    stage: Option<super::super::spin::FigureStage>,
     toast: Entity<ToastView>,
     /// The node's breath over the bar's well (the console only).
     dot: Option<Entity<StatusDot>>,
@@ -113,6 +114,7 @@ impl WindowRoot {
             cx.new(|cx| OverlayLayer::new(app, key, &own, menu, window, cx))
         });
         let launcher = console.then(|| cx.new(|cx| LauncherLayer::new(&app, key, window, cx)));
+        let stage = (launcher.as_ref()).map(|launcher| launcher.read(cx).stage.clone());
         let dot = (console || view).then(|| cx.new(|cx| StatusDot::new(key, &own, cx)));
         let toast = cx.new(|cx| ToastView::new(&app, key, &own, cx));
         let panes = {
@@ -149,6 +151,7 @@ impl WindowRoot {
             panes,
             overlay_layer,
             launcher,
+            stage,
             toast,
             dot,
             menu,
@@ -312,29 +315,21 @@ impl Render for WindowRoot {
             _ if matches!(self.kind, WindowKind::Dialog(_)) => div()
                 .size_full()
                 .children(
-                    self.chrome
-                        .clone()
-                        .map(|chrome| AnyView::from(chrome).cached(layer())),
+                    (self.chrome.clone()).map(|chrome| div().absolute().inset_0().child(chrome)),
                 )
                 .children(overlays)
                 .child(toast)
                 .into_any_element(),
-            // The launcher (the sign-in and unlock screens) is drawn
-            // uncached, against the spec's cached `size_full` (chief,
-            // 2026-09-30): a cached launcher moves the unlock screen's
-            // pixels by 1 LSB (GPU sprite order within one draw order),
-            // which the look rule forbids, and these screens gain nothing
-            // from the cache. For the same reason its figure follows a new
-            // screen a frame late (`LauncherLayer::render`).
             (true, Some(launcher)) => div()
                 .size_full()
-                .child(launcher.clone())
+                .child(AnyView::from(launcher.clone()).cached(layer()))
+                .children(self.stage.as_ref().map(|stage| stage.figure()))
                 .children(overlays)
                 .child(toast)
                 .into_any_element(),
             _ => {
-                // the chrome: a cached view of its own, its menus hanging
-                // from it; across the top, or down the left beside the desk
+                // the chrome: thin, its parts cached views of their own, its menus
+                // hanging from them; across the top, or down the left beside the desk
                 let side = drawn.layout == crate::backend::Layout::Sidebar;
                 let wide = sidebar_width_of(drawn.sidebar_width, window);
                 let headless = drawn.layout == crate::backend::Layout::Headless;
@@ -345,12 +340,13 @@ impl Render for WindowRoot {
                     .clone()
                     .filter(|_| console_chrome)
                     .map(|chrome| {
-                        let style = StyleRefinement::default().flex_shrink_0();
-                        AnyView::from(chrome).cached(match (side, railed) {
-                            (true, _) => style.w(px(NETWORK_RAIL + wide)).h_full(),
-                            (false, true) => style.absolute().inset_0(),
-                            (false, false) => style.w_full().h(px(BAR)),
-                        })
+                        let room = div().flex_shrink_0();
+                        let room = match (side, railed) {
+                            (true, _) => room.w(px(NETWORK_RAIL + wide)).h_full(),
+                            (false, true) => room.absolute().inset_0(),
+                            (false, false) => room.w_full().h(px(BAR)),
+                        };
+                        room.child(chrome)
                     });
                 let desk = match drawn.waits_on_key {
                     true => key_opening(

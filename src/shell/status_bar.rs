@@ -32,6 +32,8 @@ pub(super) fn pulse(
                 PaintMotion {
                     period: std::time::Duration::from_millis(period),
                     delay: std::time::Duration::ZERO,
+                    steps: None,
+                    essential: false,
                     within,
                     pose: std::rc::Rc::new(move |round| {
                         let delta = bounce(ease_in_out)(round);

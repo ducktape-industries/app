@@ -16,6 +16,18 @@ pub(crate) fn compact_notification_age(at: i64, now: i64) -> String {
     }
 }
 
+/// Seconds from `now` until the words an age is shown in are due to change.
+pub(crate) fn compact_notification_age_stands_for(at: i64, now: i64) -> i64 {
+    let seconds = (now - at).max(0);
+    let today = local_midnight(now);
+    let word = match seconds {
+        ..3_600 => 60 - seconds % 60,
+        _ if at >= today => 3_600 - seconds % 3_600,
+        _ => 86_400 - seconds % 86_400,
+    };
+    word.min(today + 86_400 - now)
+}
+
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn time_of_day(wall: i64) -> String {
     let since = wall - local_midnight(wall);
@@ -48,8 +60,8 @@ fn local_civil(wall: i64) -> (i64, i64, i64) {
 #[cfg(test)]
 mod tests {
     use super::{
-        compact_notification_age, day_and_second, local_day, local_midnight, second_of_day,
-        time_of_day,
+        compact_notification_age, compact_notification_age_stands_for, day_and_second, local_day,
+        local_midnight, second_of_day, time_of_day,
     };
 
     #[test]
@@ -67,5 +79,29 @@ mod tests {
             format!("{} 12:00:00", &local_day(now)[5..])
         );
         assert!(local_day(now).starts_with("2026-09-2"));
+    }
+
+    #[test]
+    fn an_age_stands_until_its_words_are_due_to_change() {
+        let now = local_midnight(1_790_121_600) + 12 * 3_600;
+        for (ago, stands) in [
+            (5, 55),
+            (14 * 60 + 20, 40),
+            (2 * 3_600 + 10, 3_590),
+            (20 * 3_600, 4 * 3_600),
+            (4 * 86_400, 12 * 3_600),
+        ] {
+            let at = now - ago;
+            assert_eq!(
+                compact_notification_age_stands_for(at, now),
+                stands,
+                "{ago}"
+            );
+            assert_eq!(
+                compact_notification_age(at, now),
+                compact_notification_age(at, now + stands - 1),
+                "{ago}: the words changed while they were to stand"
+            );
+        }
     }
 }

@@ -28,6 +28,10 @@ impl Overlay {
         }
     }
 
+    pub(crate) fn covers(self) -> bool {
+        !matches!(self, Self::Network | Self::Menu(_))
+    }
+
     pub(crate) fn alone(self) -> bool {
         !matches!(
             self,

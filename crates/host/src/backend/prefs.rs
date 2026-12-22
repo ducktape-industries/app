@@ -244,6 +244,16 @@ pub fn save_debug(on: bool) -> bool {
     edit_prefs(|prefs| prefs["debug"] = serde_json::json!(on))
 }
 
+pub fn load_openh264() -> bool {
+    read_prefs().unwrap_or_default()["openh264"]
+        .as_bool()
+        .unwrap_or(true)
+}
+
+pub fn save_openh264(on: bool) -> bool {
+    edit_prefs(|prefs| prefs["openh264"] = serde_json::json!(on))
+}
+
 pub fn load_text_size() -> Option<u64> {
     read_prefs().unwrap_or_default()["text_size"].as_u64()
 }

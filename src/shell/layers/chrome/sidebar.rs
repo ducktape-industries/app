@@ -1,67 +1,28 @@
 //! The sidebar (the Sidebar layout): the chrome as a column down the console's left, `SIDEBAR` wide
 //! or as wide as its right edge was dragged, beside the network rail. Top to bottom: the network's
 //! name, Search, the view of its `sidebar` program in its slot, and a footer with the bell, the
-//! node, who and the gear.
+//! node, who and the gear. Every one but the slot is a cached part, so the program's view waking
+//! draws none of them.
 
-use super::{Bar, Chrome, SIDEBAR_FOOTER_HEIGHT, drag_handle, sidebar_fitted, sidebar_width};
+use super::{
+    Bar, Chrome, ChromeFrame, HeadDrawn, NETWORK_RAIL, SIDEBAR_FOOTER_HEIGHT, drag_handle,
+    sidebar_fitted, sidebar_width,
+};
 use crate::a11y::Control as _;
+use crate::runtime::Seat;
 use crate::shell::ink::{Ink, sans};
 use crate::shell::{layout, theme};
 use gpui_kit::*;
 
 impl Chrome {
-    pub(super) fn sidebar(
-        &mut self,
-        bar: Bar,
-        ink: &Ink,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        self.bar_drawn = None;
-        let titlebar = theme::traffic_lights(window);
-        let network = div()
-            .relative()
-            .h(px(super::BAR))
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .pl(px(titlebar.unwrap_or(14.)))
-            .child(
-                sans(500, 13.)
-                    .text_color(ink.ink)
-                    .truncate()
-                    .child(bar.network.clone()),
-            )
-            .child(drag_handle("sidebar-handle", titlebar));
-        let rail = self.network_rail(&bar, ink, cx);
-        let t = ducktape_host::locale::Tongue::of(cx);
-        let search = self
-            .search(false, ink, t)
-            .w_full()
-            .px(px(14.))
-            .justify_between();
-        let line = || div().h(px(1.)).flex_shrink_0().bg(ink.line);
-        let foot = |(button, menu): (Stateful<Div>, Option<AnyElement>)| {
-            Self::footed(button.h_full().px(px(8.)), menu)
+    pub(super) fn sidebar(&mut self, frame: ChromeFrame, cx: &mut Context<Self>) -> AnyElement {
+        let ink = &Ink::of(ducktape_host::theme::chosen(cx), frame.dark);
+        let row = |height| {
+            StyleRefinement::default()
+                .w_full()
+                .h(px(height))
+                .flex_shrink_0()
         };
-        let footer = div()
-            .h(px(SIDEBAR_FOOTER_HEIGHT))
-            .flex_shrink_0()
-            .flex()
-            .items_center()
-            .pl(px(6.))
-            .pr(px(4.))
-            .border_t_1()
-            .border_color(ink.line)
-            .child(foot(self.bell(&bar, ink, window, cx)))
-            .child(foot(self.node(&bar, ink, window, cx)))
-            .child(match self.who(&bar, false, ink, window, cx) {
-                Some((who, menu)) => foot((who.flex_1().min_w_0().overflow_hidden(), menu))
-                    .flex_1()
-                    .min_w_0(),
-                None => div().flex_1().min_w_0(),
-            })
-            .child(self.gear(ink, t).h_full());
         div()
             .id("sidebar")
             .control(Role::MenuBar, "Ducktape")
@@ -72,26 +33,115 @@ impl Chrome {
             .border_r_1()
             .border_color(ink.line)
             .bg(ink.bg)
-            .children(self.menu_backdrop(&bar, window, cx))
-            .child(network)
+            .child(AnyView::from(self.head.clone()).cached(row(super::BAR)))
             .child(
-                div().flex_1().min_h_0().flex().child(rail).child(
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .child(search)
-                        .child(line())
-                        .child(self.slot(cx))
-                        .child(footer),
-                ),
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .child(
+                        AnyView::from(self.networks.clone()).cached(
+                            StyleRefinement::default()
+                                .w(px(NETWORK_RAIL))
+                                .h_full()
+                                .flex_shrink_0(),
+                        ),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .child(AnyView::from(self.find.clone()).cached(row(super::BAR)))
+                            .child(div().h(px(1.)).flex_shrink_0().bg(ink.line))
+                            .child(self.slot(frame.hosted, cx))
+                            .child(
+                                AnyView::from(self.tools.clone())
+                                    .cached(row(SIDEBAR_FOOTER_HEIGHT)),
+                            ),
+                    ),
             )
             .child(self.sidebar_grip(cx))
             .into_any_element()
     }
 
-    fn slot(&mut self, cx: &mut Context<Self>) -> Stateful<Div> {
+    pub(super) fn sidebar_head(
+        &mut self,
+        drawn: HeadDrawn,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let ink = Ink::of(ducktape_host::theme::chosen(cx), drawn.dark);
+        let titlebar = theme::traffic_lights(window);
+        div()
+            .relative()
+            .size_full()
+            .flex()
+            .items_center()
+            .pl(px(titlebar.unwrap_or(14.)))
+            .child(
+                sans(500, 13.)
+                    .text_color(ink.ink)
+                    .truncate()
+                    .child(drawn.network),
+            )
+            .child(drag_handle("sidebar-handle", titlebar))
+            .into_any_element()
+    }
+
+    pub(super) fn sidebar_search(
+        &mut self,
+        dark: bool,
+        _: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let ink = Ink::of(ducktape_host::theme::chosen(cx), dark);
+        self.search(false, &ink, ducktape_host::locale::Tongue::of(cx))
+            .w_full()
+            .px(px(14.))
+            .justify_between()
+            .into_any_element()
+    }
+
+    pub(super) fn sidebar_foot(
+        &mut self,
+        bar: Bar,
+        ink: &Ink,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        self.bar_drawn = None;
+        let t = ducktape_host::locale::Tongue::of(cx);
+        let foot = |(button, menu): (Stateful<Div>, Option<AnyElement>)| {
+            Self::footed(button.h_full().px(px(8.)), menu)
+        };
+        div()
+            .size_full()
+            .flex()
+            .items_center()
+            .pl(px(6.))
+            .pr(px(4.))
+            .border_t_1()
+            .border_color(ink.line)
+            .children(self.menu_backdrop(&bar, window, cx))
+            .child(foot(self.bell(&bar, ink, window, cx)))
+            .child(foot(self.node(&bar, ink, window, cx)))
+            .child(match self.who(&bar, false, ink, window, cx) {
+                Some((who, menu)) => foot((who.flex_1().min_w_0().overflow_hidden(), menu))
+                    .flex_1()
+                    .min_w_0(),
+                None => div().flex_1().min_w_0(),
+            })
+            .child(self.gear(ink, t).h_full())
+            .into_any_element()
+    }
+
+    fn slot(
+        &mut self,
+        hosted: Option<(u64, Option<Entity<Seat>>)>,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
         let column = div()
             .id("sidebar-slot")
             .flex_1()
@@ -99,7 +149,7 @@ impl Chrome {
             .w_full()
             .relative()
             .overflow_hidden();
-        let Some((instance, seat)) = self.drawn.read(cx).get().hosted.clone() else {
+        let Some((instance, seat)) = hosted else {
             return column;
         };
         if let Some(seat) = &seat {

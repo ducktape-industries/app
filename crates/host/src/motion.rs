@@ -613,6 +613,8 @@ fn turning(at: Bounds<ScaledPixels>) -> PaintMotion {
     PaintMotion {
         period: TURN,
         delay: Duration::ZERO,
+        steps: None,
+        essential: false,
         within: Bounds::centered_at(centre, size(across, across)),
         pose: std::rc::Rc::new(move |round| PaintPose::about(centre, [0.; 2], 1., round)),
     }

@@ -3716,11 +3716,15 @@ impl<M: InputModeKind> Element for TextElement<M> {
 
         // Paint blinking cursors (shared blink state for all carets)
         if focused && show_cursor {
+            let blink = self.state.read(cx).blink_cursor.clone();
             for cursor_info in prepaint.cursor_infos_with_scroll() {
-                window.paint_quad(fill(
-                    snap_caret_to_device_pixels(cursor_info.bounds, window.scale_factor()),
-                    editor_style.caret,
-                ));
+                let scale_factor = window.scale_factor();
+                let caret = snap_caret_to_device_pixels(cursor_info.bounds, scale_factor);
+                if let Some(motion) = blink.read(cx).motion(caret.scale(scale_factor)) {
+                    window.with_motion(motion, cx, |window, _| {
+                        window.paint_quad(fill(caret, editor_style.caret));
+                    });
+                }
             }
         }
 

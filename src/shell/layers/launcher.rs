@@ -14,18 +14,20 @@
 //!
 //! `LauncherLayer` is the console's view of it, over the entities it reads
 //! (`Screen`, `Session`, `Account`, `Prefs`). Its fields own what is typed;
-//! its figure is written from its observers and, a frame after a screen
-//! change, from a next-frame callback; never from a draw. What a
+//! its figure, which the root draws over the well laid out here, is written
+//! from its observers and, a frame after a screen change, from a next-frame
+//! callback; never from a draw. What a
 //! screen asks of the app is one call on `Session` or `Account`
 //! (`on_session`, `on_account`), a typed secret going in the call; opening
 //! a network is one call on `Windows` (`on_windows`), its one owner.
 
 use super::super::entities::{
-    Account, Entities, Founding, Known, Observed, Prefs, Progress, Screen, Session, Slice, Windows,
+    Account, Entities, Founding, Known, Observed, Overlay, Overlays, Prefs, Progress, Screen,
+    Session, Slice, Windows,
 };
 use super::super::figure::Figure;
 use super::super::ink::{self, *};
-use super::super::spin::{self, Spin};
+use super::super::spin::{FigureStage, Spin};
 use super::super::{WindowKey, theme};
 use super::fields::NativeInput;
 use ducktape_host::session::{Part, Stage, Step, Waiting};
@@ -359,14 +361,15 @@ pub(in crate::shell) struct LauncherLayer {
     windows: Entity<Windows>,
     prefs: Observed<Slice<Prefs>>,
     known: Observed<Known>,
-    pub(in crate::shell) spin: Entity<Spin>,
+    overlays: Entity<Overlays>,
+    pub(in crate::shell) stage: FigureStage,
     pub(in crate::shell) fields: Fields,
     endpoint: String,
     shown: Screen,
     layout: crate::backend::Layout,
     layout_stop: FocusHandle,
     asked: Option<u64>,
-    _subscriptions: [Subscription; 4],
+    _subscriptions: [Subscription; 5],
 }
 
 impl LauncherLayer {
@@ -385,13 +388,16 @@ impl LauncherLayer {
         );
         let founding = entities.net.founding.clone();
         let shown = *screen.read(cx).get();
+        let own = entities.windows.read(cx).own(key).expect("its window");
+        let overlays = own.overlays.clone();
+        let covered = overlays.read(cx).get().is_some_and(Overlay::covers);
         let spin = {
             let prefs = prefs.read(cx).get();
             let (motion, ink) = (
                 prefs.motion,
                 Ink::of(ducktape_host::theme::chosen(cx), prefs.dark()).figure,
             );
-            cx.new(|cx| Spin::new(figure(shown), motion, ink, cx))
+            cx.new(|cx| Spin::new(figure(shown), motion, ink, cx).in_window(key, covered))
         };
         let typed = |this: &mut Self, _: String, cx: &mut Context<Self>| {
             this.account
@@ -508,6 +514,7 @@ impl LauncherLayer {
                 this.screen_moved(window, cx)
             }),
             cx.observe(&prefs, |this, _, cx| this.draw_figure(cx)),
+            cx.observe(&overlays, |this, _, cx| this.draw_figure(cx)),
             cx.observe_in(&session, window, |this, _, window, cx| {
                 this.session_moved(window, cx)
             }),
@@ -524,7 +531,8 @@ impl LauncherLayer {
             prefs: Observed::new(&prefs, cx),
             known: Observed::new(&entities.known, cx),
             key,
-            spin,
+            overlays,
+            stage: FigureStage::new(spin),
             fields,
             endpoint,
             shown,
@@ -591,8 +599,10 @@ impl LauncherLayer {
             Ink::of(ducktape_host::theme::chosen(cx), prefs.dark()).figure,
         );
         let figure = figure(*self.screen.read(cx).get());
-        self.spin
-            .update(cx, |spin, cx| spin.set(figure, motion, ink, cx));
+        let covered = (self.overlays.read(cx).get()).is_some_and(Overlay::covers);
+        self.stage
+            .spin
+            .update(cx, |spin, cx| spin.set(figure, motion, covered, ink, cx));
     }
 
     fn screen_moved(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -732,7 +742,7 @@ impl LauncherLayer {
                     .items_center()
                     .justify_center()
                     .bg(ink.surface)
-                    .child(spin::drawing(&self.spin)),
+                    .child(self.stage.well()),
             )
             .children(walked)
             .child(tag("caption", caption, &ink));
@@ -801,6 +811,7 @@ impl LauncherLayer {
 impl Render for LauncherLayer {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::perf::count(crate::perf::Key::Window(self.key), "renders.launcher", 1);
+        self.stage.cleared();
         let shown = *self.screen.read(cx).get();
         let screen = match shown {
             Screen::Connect => self.connect(window, cx),
@@ -813,7 +824,7 @@ impl Render for LauncherLayer {
             Screen::Layout => self.layout_step(window, cx),
             Screen::Desk => return div(),
         };
-        if self.spin.read(cx).figure() != figure(shown) {
+        if self.stage.spin.read(cx).figure() != figure(shown) {
             let this = cx.weak_entity();
             window.on_next_frame(move |_, cx| {
                 let _ = this.update(cx, |this, cx| this.draw_figure(cx));

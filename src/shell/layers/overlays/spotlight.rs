@@ -70,10 +70,7 @@ impl OverlayLayer {
         let network = (rows.get(pick))
             .and_then(|row| row.network.as_ref())
             .map(|network| (network.label.clone(), network.connected));
-        let query = self
-            .states(cx)
-            .map(|states| states.spotlight.query.trim().to_owned())
-            .unwrap_or_default();
+        let query = state.query.trim().to_owned();
         let (runner, entities) = (self.overlays.clone(), self.app.clone());
         let alone = self.inset(window, cx).alone;
         let mut list = div()

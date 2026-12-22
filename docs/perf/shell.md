@@ -29,7 +29,10 @@ beside it, under the same window:
 
 | Counter | Layer |
 |---|---|
-| `renders.chrome` | `Chrome`: the bar or the sidebar (the console only) |
+| `renders.chrome` | `Chrome`'s tools: the bar, or the sidebar's foot, with whatever menu is open |
+| `renders.networks` | `Chrome`'s network rail |
+| `renders.head`, `renders.search` | the sidebar's head and its search field |
+| `renders.figure` | `Spin`: the figure on a bare desk or the launcher |
 | `renders.launcher` | `LauncherLayer`: the launcher screen before the desk |
 | `renders.panes` | `PaneLayer` |
 | `renders.pane.<n>` | the `PaneView` of pane `n` |
@@ -48,7 +51,11 @@ A gpui view skips its render only when it is cached itself, clean, and no
 cached view around it is rendering again; a cached view that renders again
 renders every cached view inside it again (`gpui/src/view.rs`). So the
 window's root is thin and uncached, and the caches are its layers': an
-uncached parent lets the cached views inside it hit. A change of the dot
+uncached parent lets the cached views inside it hit. `Chrome` is as thin:
+each of its parts (`src/shell/layers/chrome/part.rs`) is a cached view over
+a slice of its own, and the sidebar's program sits beside them, so its
+wakes draw none of them. An open menu is drawn by the tools, under the
+button it hangs from. A change of the dot
 draws the dot, the root and the uncached pane layer and pane views, and no
 cached layer; its breath draws nothing. A pane's strip and its body are cached views of their own,
 so a seat's tree draws again only when its seat moves, and a strip only
@@ -57,7 +64,8 @@ when what it shows does. A view's own cache is in
 
 `a_breathing_dot_renders_nothing`,
 `a_pane_wake_leaves_the_chrome_alone` and `a_toast_re_renders_its_layer_only`
-(`src/shell/layers/root_tests.rs`) and
+(`src/shell/layers/root_tests.rs`), every test of
+`src/shell/layers/still_tests.rs` and
 `a_pane_wake_re_renders_its_tree_and_not_the_siblings`
 (`src/shell/panes_tests.rs`) hold the rule on the counters.
 
@@ -94,8 +102,13 @@ value it moves, and a layer draws only for the entities it observes:
   timer: each head it hears is written to `Chain` (`Chain::set`).
 - A toast takes itself down on its own timer (`Toast::show`,
   `crates/host/src/session/toast.rs`).
-- An open node or bell menu ages its rows on its own timer, alive only
-  while the menu is open (`Chrome`).
+- An open node or bell menu draws again when the first of its shown ages is
+  due to change (`Chrome::words_stand`), only while its window is the one in
+  front.
+- The status menu is built again when what it says moves and as it opens
+  (`Tray::follow`, counted `tray.builds`), never for a block.
+- What the updater says reaches the page that shows it through the
+  `UpdaterMoved` global, not by drawing every window.
 - A roster read or a load that moved the rail's rows wakes `Rail` on
   `runtime::changes_channel`, and a seat wakes on its own `wake`.
 
@@ -108,9 +121,15 @@ frame moves that mark's primitives and presents, and no layer renders. A
 new mark that repeats is played the same way, never by a notify a frame:
 `clippy.toml` refuses gpui's own repeating animation and the kit's marks
 built on it.
-Only the Spin figure on an empty pane draws its frames (`Spin::run`,
-`src/shell/spin.rs`, at `figure::FPS`), on the host's frame clock
-(`ducktape_host::frames`), kept only while an animation asks for it. With
+The text caret is played too, in two steps (`PaintMotion::steps`): between
+them the scene has nothing to move, so the window sleeps until the next one
+is due and takes no frame.
+Only the Spin figure on a bare desk and the launcher draws its frames
+(`Spin::run`, `src/shell/spin.rs`, at `figure::FPS`), on the host's frame
+clock (`ducktape_host::frames`), kept only while an animation asks for it.
+It is a cached view beside the screen it stands on (`FigureStage`), so a
+frame of it draws the figure and no screen, and it stands still under a
+dialog. With
 motion reduced by the system neither the marks nor the figure move; the
 Animations switch holds the dot and the figure. `motion::Tween::frame` (`crates/host/src/motion.rs`) asks
 for the next frame from the render that draws a motion while it runs and
@@ -121,7 +140,13 @@ These tests hold it, all on counters: `a_breathing_dot_renders_nothing`,
 `an_idle_window_takes_no_frames`,
 `a_window_in_front_takes_no_frames_while_its_node_answers` and
 `a_still_chain_draws_no_frame` (`src/shell/layers/root_tests.rs`);
-`a_block_draws_nothing` (`src/shell/layers/chrome_tests.rs`);
+`a_block_draws_nothing` and
+`an_open_menu_draws_when_its_words_are_due_to_change`
+(`src/shell/layers/chrome_tests.rs`);
+`a_block_builds_no_status_menu_and_opening_it_does`
+(`src/shell/layers/still_tests.rs`);
+`a_caret_blinks_and_its_view_renders_nothing`
+(`crates/host/src/render/tests/inputs.rs`);
 `a_moved_height_notifies_the_chain_and_not_the_session` and
 `heard_moves_without_a_notify` (`crates/host/src/session/node_tests.rs`);
 `a_still_desk_draws_no_frame` and

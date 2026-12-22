@@ -129,6 +129,18 @@ UIKit's own caret clear (`insertionPointColor`). Test: ducktape's host
 `under_ios_the_field_draws_its_caret_where_it_lays_out_the_text`
 (`crates/host/src/render/tests/inputs.rs`).
 
+A ninth change, "input: the window plays the caret's blink" (`src/input/base/blink_cursor.rs`,
+`src/input/base/element.rs`, `src/input/base/state.rs`): the published `BlinkCursor` told its
+input twice a second from a timer, so a window with a caret in it re-rendered and laid out the
+view around the field for as long as it stood there. Now it holds the moment the carets last came
+to rest, and each caret is painted under a stepped `Window::with_motion`: 500ms shown, 500ms
+hidden, 300ms more after a key, as before, and no view is told as it blinks. Reduce Motion does
+not hold it, as before. Test: ducktape's host `a_caret_blinks_and_its_view_renders_nothing`
+(`crates/host/src/render/tests/inputs.rs`). `OtpState::cursor_visible` answers while the field has
+the keys, with no blink: its caret is the caller's own box, and ducktape draws none. Not offered
+upstream: it needs the scene's motions, which only ducktape's
+gpui-pre has.
+
 Besides the source files these changes name and this README, `diff -rq` against the archive lists
 `examples/ios-input/` (four files): the on-target probe, gpui-base's `Input` (or, with
 `PROBE_TEXTAREA` set, its multi-line `Textarea`) under gpui_ios on the simulator, which the

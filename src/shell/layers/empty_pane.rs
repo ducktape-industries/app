@@ -1,15 +1,16 @@
 //! A pane with no program in it, drawn by the app as a view of its own so
 //! its body is cached apart from the window around it. Two places have
-//! one: the desk itself while no window is on it (a figure, and either why
+//! one: the desk itself while no window is on it (a figure, which `PaneLayer`
+//! draws over the well laid out here, and either why
 //! the network has nothing to open or the ways to open something), and an
 //! empty window on the desk (one field that finds a program to open in it).
 
 use super::super::entities::{
-    Derived, Desk, Entities, Observed, Overlays, Prefs, ProgramsDrawn, Slice, StripDrawn,
+    Derived, Desk, Entities, Observed, Overlay, Overlays, Prefs, ProgramsDrawn, Slice, StripDrawn,
 };
 use super::super::figure::Figure;
 use super::super::ink::{self, Ink};
-use super::super::spin::{self, Spin};
+use super::super::spin::{FigureStage, Spin};
 use super::super::{WindowKey, WindowKind, WindowRoot, chord_label};
 use crate::a11y::Control as _;
 use crate::runtime::{RailRow, Ships};
@@ -42,7 +43,7 @@ fn empty_panes_message(rail: &[RailRow], t: ducktape_host::locale::Tongue) -> Op
 
 enum Place {
     Desk {
-        spin: Entity<Spin>,
+        stage: FigureStage,
         root: FocusHandle,
         console: bool,
         bare: bool,
@@ -62,7 +63,7 @@ pub(in crate::shell) struct EmptyPane {
     programs: Observed<Derived<ProgramsDrawn>>,
     pane: Option<Observed<Derived<StripDrawn>>>,
     place: Place,
-    _observing: [Subscription; 2],
+    _observing: [Subscription; 3],
 }
 
 impl EmptyPane {
@@ -74,17 +75,15 @@ impl EmptyPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let (dark, motion, bare) = {
+        let (dark, motion, bare, covered) = {
             let prefs = app.prefs.read(cx).get();
-            let layout = app
-                .windows
-                .read(cx)
-                .own(key)
-                .expect("its window")
-                .desk
-                .read(cx)
-                .get();
-            (prefs.dark(), prefs.motion, layout.panes.is_empty())
+            let own = app.windows.read(cx).own(key).expect("its window");
+            (
+                prefs.dark(),
+                prefs.motion,
+                own.desk.read(cx).get().panes.is_empty(),
+                own.overlays.read(cx).get().is_some_and(Overlay::covers),
+            )
         };
         let spin = cx.new(|cx| {
             Spin::new(
@@ -93,10 +92,11 @@ impl EmptyPane {
                 Ink::of(ducktape_host::theme::chosen(cx), dark).figure,
                 cx,
             )
+            .in_window(key, covered)
         });
         let console = kind == WindowKind::Console;
         let place = Place::Desk {
-            spin,
+            stage: FigureStage::new(spin),
             root,
             console,
             bare,
@@ -158,6 +158,9 @@ impl EmptyPane {
         let observing = [
             cx.observe_in(&desk, window, |this, _, window, cx| this.moved(window, cx)),
             cx.observe_in(&prefs, window, |this, _, window, cx| this.moved(window, cx)),
+            cx.observe_in(&overlays, window, |this, _, window, cx| {
+                this.moved(window, cx)
+            }),
         ];
         Self {
             key,
@@ -171,32 +174,41 @@ impl EmptyPane {
         }
     }
 
+    pub(in crate::shell) fn stage(&self) -> Option<FigureStage> {
+        match &self.place {
+            Place::Desk { stage, .. } => Some(stage.clone()),
+            Place::Window { .. } => None,
+        }
+    }
+
     fn moved(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (dark, motion, now_bare, overlay) = {
+        let (dark, motion, now_bare, open) = {
             let prefs = self.prefs.read(cx).get();
             (
                 prefs.dark(),
                 prefs.motion,
                 self.desk.read(cx).get().panes.is_empty(),
-                self.overlays.read(cx).get().is_some(),
+                *self.overlays.read(cx).get(),
             )
         };
         if let Place::Desk {
-            spin,
+            stage,
             root,
             console,
             bare,
         } = &mut self.place
         {
-            spin.update(cx, |spin, cx| {
+            stage.spin.update(cx, |spin, cx| {
                 spin.set(
                     Figure::Roll,
                     motion,
+                    open.is_some_and(Overlay::covers),
                     Ink::of(ducktape_host::theme::chosen(cx), dark).figure,
                     cx,
                 )
             });
-            if now_bare && !*bare && !(*console && overlay) {
+            let keys_elsewhere = *console && open.is_some();
+            if now_bare && !*bare && !keys_elsewhere {
                 root.focus(window, cx);
             }
             *bare = now_bare;
@@ -240,7 +252,7 @@ impl EmptyPane {
     }
 
     fn desk_body(
-        spin: &Entity<Spin>,
+        stage: &FigureStage,
         rail: &[RailRow],
         ink: &Ink,
         t: ducktape_host::locale::Tongue,
@@ -252,7 +264,7 @@ impl EmptyPane {
             .items_center()
             .justify_center()
             .gap(px(20.))
-            .child(spin::drawing(spin))
+            .child(stage.well())
             .child(match empty_panes_message(rail, t) {
                 Some(message) => ink::mono(400, 12.)
                     .text_color(ink.muted)
@@ -502,9 +514,9 @@ impl Render for EmptyPane {
         crate::perf::count(crate::perf::Key::Window(self.key), "renders.empty", 1);
         let programs = self.programs.read(cx).get().clone();
         let ink = Ink::of(ducktape_host::theme::chosen(cx), programs.dark);
-        if let Place::Desk { spin, .. } = &self.place {
+        if let Place::Desk { stage, .. } = &self.place {
             return Self::desk_body(
-                spin,
+                stage,
                 &programs.rows,
                 &ink,
                 ducktape_host::locale::Tongue::of(cx),

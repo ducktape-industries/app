@@ -5,10 +5,11 @@
 //! the `sidebar` program's view, then the same buttons along its foot); and the menus
 //! hanging from its buttons (`menus.rs`, `bell.rs`). In the Headless layout a
 //! pop-out's header carries the bell, the node's status and the account
-//! (`header`), their menus hanging in that window. A cached view of its
-//! own over the slices it reads: a write that moves none of them leaves it
-//! alone, and a pane's tick never reaches it. It writes one thing,
-//! `DotSlot`: where the node button's 12px well was laid out, read at
+//! (`header`), their menus hanging in that window. `Chrome` itself is thin
+//! and uncached: it lays out its parts (`part.rs`), each a cached view over
+//! a slice of its own, so what moves draws the one part that shows it, and
+//! the sidebar program's view wakes its slot alone. The tools (the bar, or
+//! the sidebar's foot) write one thing, `DotSlot`: where the node button's 12px well was laid out, read at
 //! prepaint and committed after the frame when it moved. What is placed
 //! against the chrome reads where it sits off `chrome_inset`. In both layouts the network rail
 //! (`network_rail.rs`) stands down the window's left edge; Headless keeps the network button.
@@ -16,14 +17,17 @@
 //! Each open menu hangs beside its button (`footed`), deferred and
 //! anchored to the button's corner 4px past the chrome; the backdrop under
 //! it (a click on it closes the menu, and presses stay off the desk) is a
-//! deferred child of the chrome drawn first. A menu's keys: the arrows step
+//! deferred child of the tools drawn first. An open menu's ages are drawn again
+//! when a word of theirs is due to change, while the window is active
+//! (`words_stand`). A menu's keys: the arrows step
 //! its rows; Tab past its ends, or anything else that takes the keys out of
 //! it, closes it and leaves them where they went (`keys_left`; owner,
 //! 2026-09-28).
 
 use super::super::entities::{
-    Account, Bar, ChromeDrawn, Derived, DotSlot, Entities, Net, Notifications, Observed, Overlay,
-    Overlays, Popover, Prefs, Session, SidebarSlot, Slice, WindowEntities, Windows,
+    Account, Bar, ChromeDrawn, ChromeFrame, Derived, DotSlot, Entities, HeadDrawn, MenuStates, Net,
+    NetworksDrawn, Notifications, Observed, Overlay, Overlays, Popover, Prefs, Session,
+    SidebarSlot, Slice, WindowEntities, Windows,
 };
 use super::super::ink::{Ink, mono, sans};
 use super::super::{
@@ -37,7 +41,10 @@ use gpui_kit::*;
 mod bell;
 mod menus;
 mod network_rail;
+mod part;
 mod sidebar;
+
+use part::Part;
 
 pub(in crate::shell) use network_rail::NETWORK_RAIL;
 
@@ -110,11 +117,15 @@ enum Row {
 
 pub(in crate::shell) struct Chrome {
     windows: Entity<Windows>,
-    key: WindowKey,
     kind: crate::shell::WindowKind,
     sidebar: Entity<SidebarSlot>,
     window: WeakEntity<WindowRoot>,
-    drawn: Observed<Derived<ChromeDrawn>>,
+    drawn: Entity<Derived<ChromeDrawn>>,
+    tools: Entity<Part<ChromeDrawn>>,
+    networks: Entity<Part<NetworksDrawn>>,
+    head: Entity<Part<HeadDrawn>>,
+    find: Entity<Part<bool>>,
+    frame: Observed<Derived<ChromeFrame>>,
     net: Net,
     session: Entity<Session>,
     account: Entity<Account>,
@@ -125,7 +136,6 @@ pub(in crate::shell) struct Chrome {
     pub(in crate::shell) menu: FocusHandle,
     stop: FocusHandle,
     rail_cursor: Option<Row>,
-    hovered: Option<&'static str>,
     rail_scroll: ScrollHandle,
     bar_needs: f32,
     bar_made: u64,
@@ -156,7 +166,7 @@ impl Chrome {
         let subscriptions = [
             cx.on_blur(&stop, window, |this, _, cx| {
                 if this.rail_cursor.take().is_some() {
-                    cx.notify();
+                    this.tools_moved(cx);
                 }
             }),
             cx.on_focus_out(&menu, window, |this, _, window, cx| {
@@ -164,15 +174,24 @@ impl Chrome {
             }),
             cx.observe_in(&own.overlays, window, |this, overlays, window, cx| {
                 let open = *overlays.read(cx).get();
-                this.ages_follow(&open, cx);
                 this.bell_follows(&open, window, cx);
             }),
             cx.observe(&notifications, |this, _, cx| this.bell_rows_moved(cx)),
         ];
         let mut this = Self {
-            key,
             window: desk_window,
-            drawn: Observed::new(&own.chrome, cx),
+            drawn: own.chrome.clone(),
+            tools: Part::new(key, &own.chrome, Self::tools, "renders.chrome", cx),
+            networks: Part::new(
+                key,
+                &own.networks,
+                Self::network_rail,
+                "renders.networks",
+                cx,
+            ),
+            head: Part::new(key, &own.head, Self::sidebar_head, "renders.head", cx),
+            find: Part::new(key, &own.dark, Self::sidebar_search, "renders.search", cx),
+            frame: Observed::new(&own.frame, cx),
             kind: own.kind,
             sidebar: own.sidebar.clone(),
             net: own.net.clone(),
@@ -186,7 +205,6 @@ impl Chrome {
             menu,
             stop,
             rail_cursor: None,
-            hovered: None,
             rail_scroll: ScrollHandle::default(),
             bar_needs: 0.,
             bar_made: 0,
@@ -198,7 +216,6 @@ impl Chrome {
             _subscriptions: subscriptions,
         };
         let open = *own.overlays.read(cx).get();
-        this.ages_follow(&open, cx);
         this.bell_follows(&open, window, cx);
         this
     }
@@ -215,28 +232,31 @@ impl Chrome {
             .update(cx, |overlays, cx| overlays.close_by_keys(open, cx));
     }
 
-    fn ages_follow(&mut self, open: &Option<Overlay>, cx: &mut Context<Self>) {
-        let counting = matches!(
-            open,
-            Some(Overlay::Menu(Popover::Node | Popover::Notifications))
-        );
-        match (counting, self.ages.is_some()) {
-            (true, false) => {
-                self.ages = Some(cx.spawn(async move |this, cx| {
-                    loop {
-                        cx.background_executor()
-                            .timer(std::time::Duration::from_secs(1))
-                            .await;
-                        let ticked = this.update(cx, |_, cx| cx.notify());
-                        if ticked.is_err() {
-                            break;
-                        }
-                    }
-                }));
-            }
-            (false, true) => self.ages = None,
-            _ => {}
-        }
+    fn tools_moved(&self, cx: &mut App) {
+        self.tools.update(cx, |_, cx| cx.notify())
+    }
+
+    fn words_stand(
+        &self,
+        menu: Option<&MenuStates>,
+        window: &Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Task<()>> {
+        let menu = menu.filter(|_| window.is_window_active())?;
+        let now = crate::runtime::notify::wall();
+        let stand = match menu {
+            MenuStates::Node(states) => menus::node_words_stand_for(states, now),
+            MenuStates::Notifications { .. } => (self.notifications.read(cx).row_times())
+                .into_iter()
+                .map(|at| crate::clock::compact_notification_age_stands_for(at, now))
+                .min(),
+            _ => None,
+        }?;
+        let stand = std::time::Duration::from_secs(stand.unsigned_abs());
+        Some(cx.spawn(async move |this, cx| {
+            cx.background_executor().timer(stand).await;
+            let _ = this.update(cx, |this, cx| this.tools_moved(cx));
+        }))
     }
 
     fn on_notifications(
@@ -399,17 +419,9 @@ impl Chrome {
             .h((viewport.height - px(inset.top)).max(px(0.)))
             .occlude()
             .on_click(move |_, _, cx| close(cx));
-        let placed = match self.in_a_view(cx) {
-            true => anchored()
-                .position(point(px(inset.left), px(inset.top)))
-                .child(cover)
-                .into_any_element(),
-            false => cover
-                .absolute()
-                .top(px(inset.top))
-                .left(px(inset.left))
-                .into_any_element(),
-        };
+        let placed = anchored()
+            .position(point(px(inset.left), px(inset.top)))
+            .child(cover);
         deferred(placed)
             .with_priority(crate::render::deferred::HOST_BAND + 1)
             .into_any_element()
@@ -934,11 +946,46 @@ impl Chrome {
 }
 
 impl Render for Chrome {
-    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        crate::perf::count(crate::perf::Key::Window(self.key), "renders.chrome", 1);
-        let bar = self.drawn.read(cx).get().bar.clone();
+    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let style = StyleRefinement::default;
+        let tools = AnyView::from(self.tools.clone());
+        if self.in_a_view(cx) {
+            return tools.into_any_element();
+        }
         if self.alone(cx) {
-            let ink = Ink::of(ducktape_host::theme::chosen(cx), bar.dark);
+            return tools.cached(style().size_full()).into_any_element();
+        }
+        let frame = self.frame.read(cx).get().clone();
+        match frame.layout {
+            crate::backend::Layout::Headless => {
+                tools.cached(style().size_full()).into_any_element()
+            }
+            crate::backend::Layout::MenuBar => div()
+                .size_full()
+                .flex()
+                .flex_col()
+                .child(tools.cached(style().w_full().h(px(BAR)).flex_shrink_0()))
+                .child(
+                    AnyView::from(self.networks.clone())
+                        .cached(style().w(px(NETWORK_RAIL)).flex_1().min_h_0()),
+                )
+                .into_any_element(),
+            crate::backend::Layout::Sidebar => self.sidebar(frame, cx),
+        }
+    }
+}
+
+impl Chrome {
+    fn tools(
+        &mut self,
+        drawn: ChromeDrawn,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        self.ages = self.words_stand(drawn.menu.as_ref(), window, cx);
+        let bar = drawn.bar;
+        let ink = Ink::of(ducktape_host::theme::chosen(cx), bar.dark);
+        if self.alone(cx) {
             return match bar.open {
                 Some(Overlay::Menu(Popover::Account)) => self.account_menu(&ink, window, cx),
                 Some(Overlay::Menu(Popover::Notifications)) => match &self.bell_rows {
@@ -949,28 +996,15 @@ impl Render for Chrome {
                 _ => div().into_any_element(),
             };
         }
-        let ink = Ink::of(ducktape_host::theme::chosen(cx), bar.dark);
         if self.in_a_view(cx) {
             return self.header(bar, &ink, window, cx);
         }
         match bar.layout {
-            crate::backend::Layout::Headless => self.bar(bar, &ink, window, cx),
-            crate::backend::Layout::MenuBar => {
-                let rail = self.network_rail(&bar, &ink, cx).flex_1().min_h_0();
-                div()
-                    .size_full()
-                    .flex()
-                    .flex_col()
-                    .child(self.bar(bar, &ink, window, cx))
-                    .child(rail)
-                    .into_any_element()
-            }
-            crate::backend::Layout::Sidebar => self.sidebar(bar, &ink, window, cx),
+            crate::backend::Layout::Sidebar => self.sidebar_foot(bar, &ink, window, cx),
+            _ => self.bar(bar, &ink, window, cx),
         }
     }
-}
 
-impl Chrome {
     fn header(
         &mut self,
         bar: Bar,
@@ -1001,12 +1035,11 @@ impl Chrome {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = ducktape_host::locale::Tongue::of(cx);
-        self.hovered = None;
         let made_of = {
             use std::hash::{Hash as _, Hasher as _};
             let mut hasher = std::collections::hash_map::DefaultHasher::new();
             bar.network.hash(&mut hasher);
-            for row in &bar.rows {
+            for row in &bar.tabs.rows {
                 (
                     row.program,
                     &row.label,
@@ -1039,13 +1072,13 @@ impl Chrome {
         if drawn.is_some() && (remade || drawn != self.bar_drawn) {
             let this = cx.weak_entity();
             window.on_next_frame(move |_, cx| {
-                let _ = this.update(cx, |_, cx| cx.notify());
+                let _ = this.update(cx, |this, cx| this.tools_moved(cx));
             });
         }
         self.bar_drawn = drawn;
 
         let stop = self.stop.clone();
-        let rows: Vec<&crate::runtime::RailRow> = (bar.rows.iter())
+        let rows: Vec<&crate::runtime::RailRow> = (bar.tabs.rows.iter())
             .filter(|row| row.ships != crate::runtime::Ships::Nothing)
             .collect();
         let shelf = shelf(&rows);
@@ -1053,7 +1086,7 @@ impl Chrome {
         let active = self
             .rail_cursor
             .into_iter()
-            .chain(bar.focused.map(Row::Program))
+            .chain(bar.tabs.focused.map(Row::Program))
             .find_map(|at| shelf.iter().position(|tab| tab.holds(at)))
             .unwrap_or_default();
         let tabs: Vec<AnyElement> = shelf
@@ -1068,8 +1101,8 @@ impl Chrome {
                     Tab::Program(row) => *row,
                 };
                 let program = row.program;
-                let selected = bar.focused == Some(program);
-                let badge = bar.badge(program);
+                let selected = bar.tabs.focused == Some(program);
+                let badge = bar.tabs.badge(program);
                 let shown = tab_label(row);
                 let name = accessible_program_name_with_status_and_unread(
                     row,
@@ -1091,7 +1124,7 @@ impl Chrome {
                         .into_any_element(),
                 };
                 let tip = narrow.then(|| SharedString::from(name.clone()));
-                let has_window = bar.listed.iter().any(|it| it.program == program);
+                let has_window = bar.tabs.listed.iter().any(|it| it.program == program);
                 let tab = crate::a11y::roving_item(
                     sans(400, 13.).id(SharedString::from(format!(
                         "rail/{}",
@@ -1177,7 +1210,7 @@ impl Chrome {
                         let row = listed[to];
                         let _ = moved.update(cx, |this, cx| {
                             this.rail_cursor = Some(row);
-                            cx.notify();
+                            this.tools_moved(cx);
                         });
                     },
                 )
@@ -1186,7 +1219,7 @@ impl Chrome {
                 .overflow_x_scroll()
                 .track_scroll(&self.rail_scroll)
                 .children(tabs)
-                .when(bar.rows.is_empty(), |list| {
+                .when(bar.tabs.rows.is_empty(), |list| {
                     list.child(
                         sans(400, 13.).px(px(10.)).text_color(ink.muted).child(
                             t.says("No programs listed yet", "아직 나열된 프로그램이 없습니다"),
@@ -1240,11 +1273,13 @@ impl Chrome {
     ) -> AnyElement {
         let menu = Overlay::Menu(Popover::Group(group));
         let open = bar.open == Some(menu);
-        let badge: i64 = members.iter().map(|row| bar.badge(row.program)).sum();
-        let selected = members.iter().any(|row| bar.focused == Some(row.program));
+        let badge: i64 = members.iter().map(|row| bar.tabs.badge(row.program)).sum();
+        let selected = members
+            .iter()
+            .any(|row| bar.tabs.focused == Some(row.program));
         let has_window = members
             .iter()
-            .any(|row| bar.listed.iter().any(|it| it.program == row.program));
+            .any(|row| (bar.tabs.listed.iter()).any(|it| it.program == row.program));
         let filled = selected || open;
         let name = match badge {
             ..=0 => group.to_owned(),

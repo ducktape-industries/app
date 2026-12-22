@@ -476,8 +476,8 @@ fn the_launcher_is_the_console_root_before_the_desk(cx: &mut TestAppContext) {
     frame(&mut native);
     assert_eq!(
         window_count(key, "renders.launcher"),
-        launcher + 2,
-        "a screen change and its figure drew the launcher other than twice"
+        launcher + 1,
+        "a screen change and its figure drew the launcher other than once"
     );
     let nodes = native.update(draw);
     assert!(
@@ -512,7 +512,7 @@ fn the_figure_follows_the_screen_without_a_render_write(cx: &mut TestAppContext)
     seed.prefs.motion = false;
     let (_, key, view, mut native) = open_console(seed, cx);
     frame(&mut native);
-    let spin = native.update(|_, cx| view.read(cx).launcher().read(cx).spin.clone());
+    let spin = native.update(|_, cx| view.read(cx).launcher().read(cx).stage.spin.clone());
     let drawn = |native: &mut VisualTestContext| native.update(|_, cx| spin.read(cx).drawn());
     assert_eq!(
         drawn(&mut native),
@@ -531,14 +531,43 @@ fn the_figure_follows_the_screen_without_a_render_write(cx: &mut TestAppContext)
     frame(&mut native);
     assert_eq!(
         (drawn(&mut native), window_count(key, "renders.launcher")),
-        (Some(Figure::Ring), launcher + 2),
-        "the frame after it drew other than the key screen's figure, once"
+        (Some(Figure::Ring), launcher + 1),
+        "the frame after it drew other than the key screen's figure alone"
     );
     frame(&mut native);
     assert_eq!(
         window_count(key, "renders.launcher"),
-        launcher + 2,
+        launcher + 1,
         "a third frame followed the screen change"
+    );
+}
+
+#[gpui_kit::test]
+fn a_frame_of_the_launchers_figure_draws_no_launcher(cx: &mut TestAppContext) {
+    let _on = crate::perf::on_for_test();
+    let mut seed = Seed::boot();
+    seed.center = Default::default();
+    seed.roster = Default::default();
+    seed.screen = Screen::Unlock { awaiting: true };
+    let (app, key, _, mut native) = open_console(seed, cx);
+    native.update(|_, cx| cx.set_reduce_motion(false));
+    native.update(|window, _| window.activate_window());
+    set_motion(&app, true, &mut native);
+    frame(&mut native);
+    frame(&mut native);
+    let (launcher, figure) = (
+        window_count(key, "renders.launcher"),
+        window_count(key, "renders.figure"),
+    );
+    ducktape_host::frames::deliver(&mut native, std::time::Duration::from_secs(1));
+    assert!(
+        window_count(key, "renders.figure") >= figure + 29,
+        "the figure held still"
+    );
+    assert_eq!(
+        window_count(key, "renders.launcher"),
+        launcher,
+        "a frame of the figure drew the launcher"
     );
 }
 
@@ -550,7 +579,7 @@ fn a_figure_back_from_the_desk_comes_with_its_screen(cx: &mut TestAppContext) {
     seed.roster = Default::default();
     seed.prefs.motion = false;
     let (_, _, view, mut native) = open_console(seed, cx);
-    let spin = native.update(|_, cx| view.read(cx).launcher().read(cx).spin.clone());
+    let spin = native.update(|_, cx| view.read(cx).launcher().read(cx).stage.spin.clone());
     let drawn = |native: &mut VisualTestContext| native.update(|_, cx| spin.read(cx).drawn());
     for screen in [Screen::Unlock { awaiting: false }, Screen::Desk] {
         set_screen(&view, screen, &mut native);

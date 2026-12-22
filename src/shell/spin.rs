@@ -4,13 +4,19 @@
 //! draws a frame live, painted as one layer of glyphs. With motion off (the
 //! Settings switch), or the system asking for less motion
 //! (`App::reduce_motion`, which the kit reads from the OS), it only turns
-//! by hand.
+//! by hand; under a dialog it stands where it was.
+//! A `FigureStage` is where a screen has it: the screen lays out an empty well,
+//! and whoever draws the screen draws the figure over it as its sibling,
+//! so a frame of the figure draws no screen.
 
 use rt::time::Instant;
+use std::cell::Cell;
+use std::rc::Rc;
 use std::time::Duration;
 
 use gpui_kit::*;
 
+use super::WindowKey;
 use super::figure::{self, Figure, Rotation};
 
 /// A drag's turn, radians a pixel.
@@ -35,6 +41,8 @@ pub(super) struct Spin {
     /// It tumbles on its own: the switch is on and the system does not ask
     /// for less motion. Read at `new`, on every tick and on every `run`.
     moving: bool,
+    covered: bool,
+    window: Option<WindowKey>,
     ink: Hsla,
     /// How it is held now.
     turn: Rotation,
@@ -80,6 +88,8 @@ impl Spin {
             figure,
             switch,
             moving: moving(switch, cx),
+            covered: false,
+            window: None,
             ink,
             turn: figure::start(),
             fling: [0., 0.],
@@ -96,17 +106,40 @@ impl Spin {
         }
     }
 
-    /// What it shows, as its owner has it: the figure, the motion switch
-    /// and the ink. Written from the owner's observers, never from a draw
+    pub(super) fn in_window(mut self, window: WindowKey, covered: bool) -> Self {
+        self.window = Some(window);
+        self.covered = covered;
+        self
+    }
+
+    /// What it shows, as its owner has it: the figure, the motion switch,
+    /// whether a dialog covers it and the ink. Written from the owner's observers, never from a draw
     /// (a write there reaches a cached figure only on its next frame), and
     /// compared: an equal write draws nothing.
-    pub(super) fn set(&mut self, figure: Figure, switch: bool, ink: Hsla, cx: &mut Context<Self>) {
-        let now = moving(switch, cx);
-        if (self.figure, self.switch, self.moving, self.ink) != (figure, switch, now, ink) {
-            self.figure = figure;
-            self.switch = switch;
-            self.moving = now;
-            self.ink = ink;
+    pub(super) fn set(
+        &mut self,
+        figure: Figure,
+        switch: bool,
+        covered: bool,
+        ink: Hsla,
+        cx: &mut Context<Self>,
+    ) {
+        let was = (
+            self.figure,
+            self.switch,
+            self.moving,
+            self.covered,
+            self.ink,
+        );
+        let now = (figure, switch, moving(switch, cx), covered, ink);
+        if was != now {
+            (
+                self.figure,
+                self.switch,
+                self.moving,
+                self.covered,
+                self.ink,
+            ) = now;
             cx.notify();
         }
     }
@@ -132,7 +165,8 @@ impl Spin {
 
     /// Something still moves it: its own tumble, or a fling coasting.
     fn alive(&self) -> bool {
-        self.drag.is_none() && (self.moving || self.fling.iter().any(|v| v.abs() > 0.02))
+        let turning = self.moving || self.fling.iter().any(|v| v.abs() > 0.02);
+        turning && self.drag.is_none() && !self.covered
     }
 
     /// `step` on: its own tumble (faded in after a release) and what is
@@ -316,6 +350,9 @@ fn stamps(cells: &[u8], fitted: Fitted) -> Vec<(Point<Pixels>, usize)> {
 
 impl Render for Spin {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if let Some(window) = self.window {
+            crate::perf::count(crate::perf::Key::Window(window), "renders.figure", 1);
+        }
         self.run(window, cx);
         let glyphs = *self.glyphs.get_or_insert_with(|| Glyphs::shape(window));
         let timed = crate::perf::time(crate::perf::Key::Shell, "figure.frame");
@@ -420,19 +457,56 @@ fn listen(spin: Entity<Spin>, bounds: Bounds<Pixels>, window: &mut Window) {
     });
 }
 
-/// The figure `spin`, as its owner last set it: it redraws alone,
-/// `figure::FPS` times a second while it moves. Drawing it writes nothing.
-pub(super) fn drawing(spin: &Entity<Spin>) -> AnyElement {
-    // cached: the view it sits in redrawing (a caret, a hover) reuses the
-    // last frame instead of stamping it again
-    AnyView::from(spin.clone())
-        .cached(
-            StyleRefinement::default()
-                .size_full()
-                .max_w(px(DRAWN_WIDTH))
-                .max_h(px(DRAWN_HEIGHT)),
+#[derive(Clone)]
+pub(super) struct FigureStage {
+    pub(super) spin: Entity<Spin>,
+    at: Rc<Cell<Option<Bounds<Pixels>>>>,
+}
+
+impl FigureStage {
+    pub(super) fn new(spin: Entity<Spin>) -> Self {
+        Self {
+            spin,
+            at: Rc::default(),
+        }
+    }
+
+    pub(super) fn cleared(&self) {
+        self.at.set(None);
+    }
+
+    pub(super) fn well(&self) -> AnyElement {
+        let at = self.at.clone();
+        canvas(move |bounds, _, _| at.set(Some(bounds)), |_, _, _, _| {})
+            .size_full()
+            .max_w(px(DRAWN_WIDTH))
+            .max_h(px(DRAWN_HEIGHT))
+            .into_any_element()
+    }
+
+    pub(super) fn figure(&self) -> AnyElement {
+        let Self { spin, at } = self.clone();
+        canvas(
+            move |_, window, cx| {
+                let at = at.get()?;
+                let room = StyleRefinement::default()
+                    .w(at.size.width)
+                    .h(at.size.height);
+                let mut figure = AnyView::from(spin).cached(room).into_any_element();
+                let space = at.size.map(AvailableSpace::Definite);
+                figure.prepaint_as_root(at.origin, space, window, cx);
+                Some(figure)
+            },
+            |_, figure: Option<AnyElement>, window, cx| {
+                if let Some(mut figure) = figure {
+                    figure.paint(window, cx);
+                }
+            },
         )
+        .absolute()
+        .size_0()
         .into_any_element()
+    }
 }
 
 #[cfg(test)]

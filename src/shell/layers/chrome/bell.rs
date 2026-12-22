@@ -5,7 +5,7 @@ use super::Chrome;
 use crate::a11y::Control as _;
 use crate::clock::{compact_notification_age, local_midnight};
 use crate::shell::entities::{
-    Net, Notifications, Overlay, Overlays, Popover, SettingsPage, Windows,
+    MenuStates, Net, Notifications, Overlay, Overlays, Popover, SettingsPage, Windows,
 };
 use crate::shell::ink::{Ink, mono, sans, tall};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -91,10 +91,15 @@ impl Chrome {
         let width = WIDTH.min(wide - 16.).max(0.);
         let now = crate::runtime::notify::wall();
         let drawn = self.drawn.read(cx).get();
-        let (unread, count) = (
-            drawn.bar.unread,
-            drawn.menu.as_ref().map_or(0, |states| states.notices),
-        );
+        let Some(MenuStates::Notifications {
+            count,
+            rows: programs,
+            ..
+        }) = &drawn.menu
+        else {
+            return div().into_any_element();
+        };
+        let (unread, count) = (drawn.bar.unread, *count);
         let small_link = |id: &'static str, text: &'static str, run: Box<dyn Fn(&mut App)>| {
             let hover = ink.ink;
             crate::a11y::keyboard(
@@ -161,7 +166,7 @@ impl Chrome {
                 let drawn = Drawn {
                     net: self.net.clone(),
                     ink: *ink,
-                    marks: marks(&drawn.bar.rows),
+                    marks: marks(programs),
                     now,
                     midnight: local_midnight(now),
                     stays: self.alone(cx),

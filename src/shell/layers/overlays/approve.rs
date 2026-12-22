@@ -5,18 +5,17 @@ use super::super::super::ink::{self, *};
 use super::super::fields::TextField;
 use super::{OverlayLayer, scrim};
 use crate::a11y::Control as _;
-use crate::shell::entities::Overlay;
+use crate::shell::entities::{DialogShown, Overlay};
 use gpui_kit::*;
 
 impl OverlayLayer {
     pub(super) fn approve(&self, window: &mut Window, cx: &App) -> AnyElement {
         let t = ducktape_host::locale::Tongue::of(cx);
         let entity = self.account.clone();
-        let Some(states) = self.states(cx) else {
+        let Some(DialogShown::Approve(account)) = self.states(cx).map(|states| states.shown) else {
             return div().into_any_element();
         };
-        let account = &states.account;
-        let ink = Ink::of(ducktape_host::theme::chosen(cx), states.prefs.dark());
+        let ink = Ink::of(ducktape_host::theme::chosen(cx), self.dark(cx));
         let failed = (!account.error.is_empty()).then(|| account.error.clone());
         let error = failed
             .clone()

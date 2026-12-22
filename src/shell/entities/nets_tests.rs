@@ -356,8 +356,8 @@ fn another_networks_notice_opens_its_own_console_and_the_front_one_stays(cx: &mu
 
 fn rail_of(two: &Two, cx: &TestAppContext) -> Vec<(String, bool, usize)> {
     two.app.windows.read_with(cx, |windows, cx| {
-        let chrome = &windows.own(two.console).expect("the console").chrome;
-        (chrome.read(cx).get().bar.networks.iter())
+        let networks = &windows.own(two.console).expect("the console").networks;
+        (networks.read(cx).get().tiles.iter())
             .map(|tile| {
                 let network = &tile.network;
                 (network.name.clone(), network.current(), tile.unread)

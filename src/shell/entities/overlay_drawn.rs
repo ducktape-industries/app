@@ -1,34 +1,56 @@
 //! What one window's overlay layer draws, derived at the top: the dialog open over its desk, the
-//! states it reads, and Spotlight's rows as `spotlight.rs` orders them, or the networks Ask sends
-//! to. With none open it holds only whether the console asks about opening at login.
+//! states that dialog or page of Settings shows and no other's, and Spotlight's rows as
+//! `spotlight.rs` orders them, or Ask's networks. With none open it holds only the login question.
 use super::spotlight::{AskDrawn, AskNetwork, Mode, SpotlightState, row_networks};
 use super::{
-    Account, Chain, Desk, Known, Net, Notifications, Overlay, Overlays, Prefs, Rail, Reached,
-    Screen, Session, Slice, Spot, SpotNetwork, SpotRow, Spotlight, Teardown, Windows, listed,
+    Account, Desk, Known, Net, Notifications, Overlay, Overlays, Prefs, Rail, Reached, Screen,
+    Session, SettingsPage, Slice, Spot, SpotNetwork, SpotRow, Spotlight, Teardown, Windows, listed,
 };
-use crate::runtime::RailRow;
+use crate::runtime::notify::Permission;
+use crate::runtime::{RailRow, Ships};
 use ducktape_host::session::{
-    AccountState, Derived, KnownState, Reads, SessionState, Standing, TeardownState,
+    AccountState, Derived, KnownNetwork, KnownState, Reads, Standing, TeardownState, networks_of,
 };
 use gpui_kit::{App, AppContext as _, Entity, WeakEntity};
-use std::collections::BTreeMap;
 
-/// The states an open dialog reads, held only while one is open.
+/// The updater's word that what it shows moved: set as it says so, followed by whatever reads it.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) struct UpdaterMoved;
+
+#[cfg(not(target_arch = "wasm32"))]
+impl gpui_kit::Global for UpdaterMoved {}
+
+/// What an open dialog draws, held only while one is open.
 #[derive(Clone, PartialEq)]
 pub(crate) struct DialogStates {
-    pub(crate) session: SessionState,
-    pub(crate) known: KnownState,
-    pub(crate) account: AccountState,
     pub(crate) prefs: Prefs,
-    pub(crate) screen: Screen,
+    pub(crate) shown: DialogShown,
+}
+
+/// The states the one dialog open, or the one page of Settings, shows beside the prefs.
+#[derive(Clone, PartialEq)]
+pub(crate) enum DialogShown {
+    Itself,
+    Spotlight(Box<SpotlightState>),
+    Approve(Box<AccountState>),
+    /// Each view, its notices this week, and the person's word on them.
+    Notifications(Vec<(RailRow, u32, Option<Permission>)>),
+    Networks(Box<NetworksShown>),
+    #[cfg(not(target_arch = "wasm32"))]
+    Updates(Box<crate::update::Updates>),
+    #[cfg(not(target_arch = "wasm32"))]
+    Sessions(Vec<super::sessions::SessionRow>),
+}
+
+/// What Settings › Networks shows.
+#[derive(Clone, PartialEq)]
+pub(crate) struct NetworksShown {
+    pub(crate) networks: Vec<KnownNetwork>,
+    pub(crate) name: String,
+    pub(crate) logo: Option<&'static str>,
     pub(crate) teardown: TeardownState,
-    pub(crate) rows: Vec<RailRow>,
-    pub(crate) badges: BTreeMap<&'static str, i64>,
-    pub(crate) notices: (usize, u64, usize),
-    pub(crate) spotlight: SpotlightState,
-    pub(crate) roles: Option<abi::Roles>,
-    pub(crate) account_network: String,
     pub(crate) halo: ducktape_host::session::HaloState,
+    pub(crate) halo_on: bool,
     pub(crate) nodes: ducktape_host::session::LocalNodesShown,
     pub(crate) network: Option<ducktape_host::backend::NetworkPlace>,
 }
@@ -70,7 +92,8 @@ pub(crate) struct OverlaySources {
     pub(crate) nodes: Entity<ducktape_host::session::LocalNodes>,
     pub(crate) rail: Entity<Rail>,
     pub(crate) notifications: Entity<Notifications>,
-    pub(crate) chain: Entity<Chain>,
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(crate) sessions: Entity<super::Sessions>,
     pub(crate) known: Entity<Known>,
     pub(crate) keeps_above: bool,
     pub(crate) key: crate::shell::WindowKey,
@@ -91,51 +114,79 @@ impl OverlaySources {
             sidebar_width: prefs.sidebar_width,
             dark: prefs.dark(),
         });
-        let a_menu = matches!(open, Overlay::Network | Overlay::Menu(_));
-        if a_menu {
+        if !open.covers() {
             return OverlayDrawn {
                 open: Some(open),
                 framing,
                 ..OverlayDrawn::default()
             };
         }
-        let (rail, notifications) = (reads.read(&self.rail), reads.read(&self.notifications));
-        let spotlight = reads.read(&self.spotlight).get().clone();
-        let rows = match (open, spotlight.mode) {
-            (Overlay::Spotlight, Mode::Search) => self.spotlight_rows(&spotlight, prefs, reads),
-            _ => None,
-        };
-        let ask = match (open, spotlight.mode) {
-            (Overlay::Spotlight, Mode::Ask) => self.ask(&spotlight, prefs, reads),
-            _ => None,
+        let shown = self.shown(open, prefs, reads);
+        let (rows, ask) = match &shown {
+            DialogShown::Spotlight(spotlight) => match spotlight.mode {
+                Mode::Search => (self.spotlight_rows(spotlight, prefs, reads), None),
+                Mode::Ask => (None, self.ask(spotlight, prefs, reads)),
+            },
+            _ => (None, None),
         };
         OverlayDrawn {
             open: Some(open),
             framing,
             states: Some(DialogStates {
-                session: reads.read(&self.session).get().clone(),
-                known: reads.read(&self.known).get().clone(),
-                account: reads.read(&self.account).get().clone(),
                 prefs: prefs.clone(),
-                screen: *reads.read(&self.screen).get(),
-                teardown: reads.read(&self.teardown).get().clone(),
-                rows: rail.rows().to_vec(),
-                badges: rail.badges().clone(),
-                notices: (
-                    notifications.unread(),
-                    notifications.entries_rev(),
-                    notifications.row_count(),
-                ),
-                spotlight: spotlight.clone(),
-                roles: (reads.read(&self.chain).node.as_ref()).map(|node| node.roles.clone()),
-                account_network: reads.read(&self.account).network().to_owned(),
-                halo: reads.read(&self.halo).get().clone(),
-                nodes: reads.read(&self.nodes).shown(),
-                network: reads.read(&self.overlays).network().cloned(),
+                shown,
             }),
             spotlight: rows,
             ask,
             login_ask: false,
+        }
+    }
+
+    fn shown(&self, open: Overlay, prefs: &Prefs, reads: &Reads) -> DialogShown {
+        match open {
+            Overlay::Spotlight => {
+                DialogShown::Spotlight(Box::new(reads.read(&self.spotlight).get().clone()))
+            }
+            Overlay::Approve => {
+                DialogShown::Approve(Box::new(reads.read(&self.account).get().clone()))
+            }
+            Overlay::Settings(SettingsPage::Notifications) => {
+                let now = crate::runtime::notify::wall();
+                let notifications = reads.read(&self.notifications);
+                let listed = (reads.read(&self.rail).rows().iter())
+                    .filter(|row| row.ships == Ships::View)
+                    .map(|row| {
+                        let week = notifications.this_week(row.program, now);
+                        let word = prefs.notify.word(notifications.chain(), row.program);
+                        (row.clone(), week, word)
+                    });
+                DialogShown::Notifications(listed.collect())
+            }
+            Overlay::Settings(SettingsPage::Networks) => {
+                let session = reads.read(&self.session).get();
+                let known = reads.read(&self.known).get();
+                DialogShown::Networks(Box::new(NetworksShown {
+                    networks: networks_of(known, session),
+                    name: session.network.clone(),
+                    logo: reads.read(&self.rail).mark_provider(),
+                    teardown: reads.read(&self.teardown).get().clone(),
+                    halo: reads.read(&self.halo).get().clone(),
+                    halo_on: known.halo_on(&session.chain),
+                    nodes: reads.read(&self.nodes).shown(),
+                    network: reads.read(&self.overlays).network().cloned(),
+                }))
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            Overlay::Settings(SettingsPage::Updates) => {
+                reads.global::<UpdaterMoved>();
+                let t = ducktape_host::locale::Tongue::read(reads);
+                DialogShown::Updates(Box::new(crate::update::updates(t)))
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            Overlay::Settings(SettingsPage::Sessions) => {
+                DialogShown::Sessions(reads.read(&self.sessions).granted())
+            }
+            _ => DialogShown::Itself,
         }
     }
 
@@ -187,7 +238,7 @@ impl OverlaySources {
     fn ask(&self, spotlight: &SpotlightState, prefs: &Prefs, reads: &Reads) -> Option<AskDrawn> {
         let windows = reads.read(&self.windows.upgrade()?);
         let home = reads.read(&windows.home().session).get();
-        let known = ducktape_host::session::networks_of(reads.read(&self.known).get(), home);
+        let known = networks_of(reads.read(&self.known).get(), home);
         let mut held: Vec<(String, Net)> = Vec::new();
         for net in reads.read(&self.held_nets).get().iter().cloned() {
             let chain = reads.read(&net.session).get().chain.clone();
@@ -254,8 +305,7 @@ pub(crate) fn spot_networks<'a>(
     reads: &Reads<'a>,
 ) -> Vec<SpotNetwork<'a>> {
     let headless = prefs.layout_or_default() == crate::backend::Layout::Headless;
-    let known =
-        ducktape_host::session::networks_of(known, reads.read(&windows.home().session).get());
+    let known = networks_of(known, reads.read(&windows.home().session).get());
     let mut held: Vec<(String, Net)> = Vec::new();
     for net in nets.iter().cloned() {
         let chain = reads.read(&net.session).get().chain.clone();

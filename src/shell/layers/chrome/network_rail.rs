@@ -2,7 +2,7 @@
 //! order the person keeps, then Add a network… and Manage networks…. A tile switches; its menu switches or
 //! opens the network apart; a tile dropped on another takes that tile's place.
 
-use super::{Bar, Chrome, Hang};
+use super::{Chrome, Hang, NetworksDrawn};
 use crate::a11y::Control as _;
 use crate::shell::entities::{NetworkTile, Overlay, Popover};
 use crate::shell::ink::{Ink, mono, sans};
@@ -65,18 +65,19 @@ fn letter_of(name: &str) -> SharedString {
 
 impl Chrome {
     pub(super) fn network_rail(
-        &self,
-        bar: &Bar,
-        ink: &Ink,
+        &mut self,
+        drawn: NetworksDrawn,
+        _: &mut Window,
         cx: &mut Context<Self>,
-    ) -> Stateful<Div> {
-        let tiles: Vec<AnyElement> = (bar.networks.iter().enumerate())
-            .map(|(at, tile)| self.network_tile(at, tile, bar, ink, cx))
+    ) -> AnyElement {
+        let ink = &Ink::of(ducktape_host::theme::chosen(cx), drawn.dark);
+        let tiles: Vec<AnyElement> = (drawn.tiles.iter().enumerate())
+            .map(|(at, tile)| self.network_tile(at, tile, drawn.open == Some(at), ink, cx))
             .collect();
         let (windows, from, last, outline) = (
             self.windows.clone(),
             self.session.clone(),
-            bar.networks.len(),
+            drawn.tiles.len(),
             ink.ink,
         );
         let end = div()
@@ -112,7 +113,7 @@ impl Chrome {
                 }
             })
             .w(px(NETWORK_RAIL))
-            .flex_shrink_0()
+            .h_full()
             .flex()
             .flex_col()
             .py(px(GAP))
@@ -132,20 +133,20 @@ impl Chrome {
             )
             .child(div().mx(px(GAP)).h(px(1.)).flex_shrink_0().bg(ink.line))
             .children(tail)
+            .into_any_element()
     }
 
     fn network_tile(
         &self,
         at: usize,
         tile: &NetworkTile,
-        bar: &Bar,
+        open: bool,
         ink: &Ink,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let network = &tile.network;
         let current = network.current();
         let menu = Overlay::Menu(Popover::NetworkTile(at));
-        let open = bar.open == Some(menu);
         let label = network.label();
         let node = network.node().to_owned();
         let letter = letter_of(&network.name);

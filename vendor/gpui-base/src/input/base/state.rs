@@ -943,7 +943,7 @@ impl<M: InputModeKind> InputBaseState<M> {
                     }
                 }
             }),
-            // Observe the blink cursor to repaint the view when it changes.
+            // The carets come, go or start over; their blinking tells nobody.
             cx.observe(&blink_cursor, |_, _, cx| cx.notify()),
             // Blink the cursor when the window is active, pause when it's not.
             cx.observe_window_activation(window, |input, window, cx| {
@@ -3998,12 +3998,12 @@ impl<M: InputModeKind> InputBaseState<M> {
         self.clamp_offset_to_visible_forward(offset)
     }
 
-    /// Returns the true to let InputElement to render cursor, when Input is focused and current BlinkCursor is visible.
+    /// Returns the true to let InputElement to render cursor, when Input is focused and its BlinkCursor blinks.
     pub(crate) fn show_cursor(&self, window: &Window, cx: &App) -> bool {
         (!self.touch_by_os || self.active_selection().is_empty())
             && (self.focus_handle.is_focused(window) || M::is_context_menu_open(self, cx))
             && !self.disabled
-            && self.blink_cursor.read(cx).visible()
+            && self.blink_cursor.read(cx).blinks()
             && window.is_window_active()
     }
 
@@ -10290,7 +10290,7 @@ mod tests {
             .advance_clock(std::time::Duration::from_millis(300));
         cx.run_until_parked();
         view.input.read_with(&cx, |state, cx| {
-            assert!(!state.blink_cursor.read(cx).visible());
+            assert!(!state.blink_cursor.read(cx).visible(cx));
         });
         // Copy consumes its shortcut without editing text or moving selections.
         for _ in 0..5 {
@@ -10303,7 +10303,7 @@ mod tests {
                 .advance_clock(std::time::Duration::from_millis(200));
             cx.run_until_parked();
             view.input.read_with(&cx, |state, cx| {
-                assert!(state.blink_cursor.read(cx).visible());
+                assert!(state.blink_cursor.read(cx).visible(cx));
             });
         }
     }
@@ -10323,7 +10323,7 @@ mod tests {
         };
         let visible = |cx: &mut VisualTestContext| {
             view.input
-                .read_with(cx, |state, cx| state.blink_cursor.read(cx).visible())
+                .read_with(cx, |state, cx| state.blink_cursor.read(cx).visible(cx))
         };
 
         // The press itself shows the caret, without waiting for the focus
@@ -10369,7 +10369,7 @@ mod tests {
                 .advance_clock(std::time::Duration::from_millis(500));
             cx.run_until_parked();
             view.input.read_with(&cx, |state, cx| {
-                assert!(!state.blink_cursor.read(cx).visible(), "action {action}");
+                assert!(!state.blink_cursor.read(cx).visible(cx), "action {action}");
             });
 
             cx.update(|window, cx| {
@@ -10382,7 +10382,7 @@ mod tests {
                         4 => state.replace_text_in_range(None, "x", window, cx),
                         _ => state.backspace(&Backspace, window, cx),
                     }
-                    assert!(state.blink_cursor.read(cx).visible(), "action {action}");
+                    assert!(state.blink_cursor.read(cx).visible(cx), "action {action}");
                 });
             });
         }

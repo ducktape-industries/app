@@ -99,6 +99,7 @@ fn row_of<'a>(items: &'a [Item], wanted: &str) -> &'a Row {
 #[test]
 fn every_pick_reads_back_from_its_id() {
     for pick in [
+        Pick::Opening,
         Pick::Open,
         Pick::Quit,
         Pick::Switch("https://node.example/x".into()),

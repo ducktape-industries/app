@@ -118,6 +118,11 @@ impl Notifications {
         center.entries(self.chain()).map(|entry| entry.id).collect()
     }
 
+    pub fn row_times(&self) -> Vec<i64> {
+        let center = self.center.lock();
+        center.entries(self.chain()).map(|entry| entry.at).collect()
+    }
+
     pub fn row_at(&self, ix: usize) -> Option<(Entry, Option<i64>)> {
         let center = self.center.lock();
         let mut rows = center.entries(self.chain()).skip(ix.saturating_sub(1));

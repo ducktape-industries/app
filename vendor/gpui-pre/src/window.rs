@@ -1284,6 +1284,7 @@ pub struct Window {
     hovered: Rc<Cell<bool>>,
     pub(crate) needs_present: Rc<Cell<bool>>,
     pub(crate) has_motion: Rc<Cell<bool>>,
+    motion_step: Option<Task<()>>,
     /// Tracks recent input event timestamps to determine if input is arriving at a high rate.
     /// Used to selectively enable VRR optimization only when input rate exceeds 60fps.
     pub(crate) input_rate_tracker: Rc<RefCell<InputRateTracker>>,
@@ -2202,6 +2203,7 @@ impl Window {
             hovered,
             needs_present,
             has_motion,
+            motion_step: None,
             input_rate_tracker,
             #[cfg(feature = "profiler")]
             window_profiler: profiler::WindowProfiler::new(handle.window_id())?,
@@ -3605,7 +3607,7 @@ impl Window {
             self.refresh();
         }
         self.needs_present.set(true);
-        self.has_motion.set(self.rendered_frame.scene.has_motion());
+        self.settle_motion(cx);
 
         #[cfg(feature = "profiler")]
         {
@@ -3652,7 +3654,28 @@ impl Window {
     }
 
     fn advance_motion(&mut self, cx: &App) -> bool {
-        self.rendered_frame.scene.advance(cx.motion_clock())
+        let moved = self.rendered_frame.scene.advance(cx.motion_clock());
+        self.settle_motion(cx);
+        moved
+    }
+
+    /// Asks for the display's frames while something it plays moves on each of them, and sleeps
+    /// until the next step when everything it plays is stepped.
+    fn settle_motion(&mut self, cx: &App) {
+        let rests = self.rendered_frame.scene.rests_for();
+        self.has_motion.set(rests.is_some_and(|rest| rest.is_zero()));
+        self.motion_step = rests.filter(|rest| !rest.is_zero()).map(|rest| {
+            self.spawn(cx, async move |cx| {
+                cx.background_executor().timer(rest).await;
+                cx.update(|window, _| window.step_motion()).ok();
+            })
+        });
+    }
+
+    fn step_motion(&mut self) {
+        self.has_motion.set(true);
+        self.platform_window.schedule_frame();
+        self.invalidator.wake_platform();
     }
 
     #[profiling::function]
@@ -4296,7 +4319,8 @@ impl Window {
     /// Paints what `f` paints under `motion`, which the window plays from then on: at each of
     /// the display's frames the primitives already in the scene are moved and presented, and no
     /// view renders. Every motion shares one clock. Layout and hit testing stay where the
-    /// element rests, and Reduce Motion holds it at the start of its round. This method should
+    /// element rests, and Reduce Motion holds it at the start of its round unless it is
+    /// essential. A stepped motion has the window sleep between its steps. This method should
     /// only be called during the paint phase of element drawing.
     pub fn with_motion<R>(
         &mut self,
@@ -4305,7 +4329,7 @@ impl Window {
         f: impl FnOnce(&mut Self, &mut App) -> R,
     ) -> R {
         self.invalidator.debug_assert_paint();
-        if cx.reduce_motion() {
+        if cx.reduce_motion() && !motion.essential {
             let rest = (motion.pose)(0.);
             return self.with_element_opacity(Some(rest.opacity), |window| {
                 window.with_element_transform(rest.transformation, |window| f(window, cx))
@@ -8089,7 +8113,8 @@ mod tests {
         Context, DispatchPhase, DragMoveEvent, Empty, ExternalDragPayload, ExternalPaths,
         FileDragPaths, FileDropEvent, FocusHandle, InputEvent as _, InteractiveElement as _,
         IntoElement, KeyDownEvent, Keystroke, LongPressEvent, MouseButton, MouseDownEvent,
-        MouseMoveEvent, ParentElement, Pixels, PlatformInput, Point, Render, RequestFrameOptions,
+        MouseMoveEvent, PaintMotion, PaintPose, ParentElement, Pixels, PlatformInput,
+        PlayedExt as _, Point, Render, RequestFrameOptions,
         ScaledPixels, StatefulInteractiveElement as _, Styled, TestAppContext, TouchDragEvent,
         TouchEvent, TouchId, TouchPhase, Underline, UnderlineStyle, Window, WindowAppearance,
         WindowOptions, canvas, div, hsla, point, px, size,

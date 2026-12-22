@@ -858,7 +858,7 @@ fn the_chrome_follows_focus_and_not_frames(cx: &mut TestAppContext) {
     desk.update(cx, |desk, cx| desk.focus(0, cx));
     assert_eq!(chromes.get(), 1, "the focus moved and the chrome did not");
     assert_eq!(
-        chrome.read_with(cx, |chrome, _| chrome.get().bar.focused),
+        chrome.read_with(cx, |chrome, _| chrome.get().bar.tabs.focused),
         Some("chat")
     );
     assert_eq!(active(&app, cx), Some("chat"));

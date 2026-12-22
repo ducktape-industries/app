@@ -11,6 +11,7 @@ use gpui_kit::{
 };
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
+use std::num::NonZeroU32;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -564,11 +565,18 @@ impl Painted {
         .map(|by| by * scale_factor);
         let within = self.within(bounds.scale(scale_factor), by);
         let centre = bounds.center().scale(scale_factor);
-        let ease = easing(&self.timing.curve);
+        let steps = self.timing.curve.steps.and_then(NonZeroU32::new);
+        let steps = steps.filter(|_| !self.alternate);
+        let ease = match steps {
+            Some(_) => Rc::new(|t| t),
+            None => easing(&self.timing.curve),
+        };
         let millis = |millis: u32| Duration::from_millis(u64::from(millis));
         PaintMotion {
             period: millis(self.timing.duration_ms.max(1)),
             delay: millis(self.timing.delay_ms),
+            steps,
+            essential: false,
             within,
             pose: Rc::new(move |t| {
                 let t = match self.alternate {

@@ -90,5 +90,11 @@ Published sources and the Apache-2.0 license retained.
   cached view's replayed paint keeps its motions, every motion shares the app's animation clock
   (so one that appears joins the round under way, and its delay is where in the round it stands),
   what lies outside its clip plays nothing, the frame limits of an inactive or hot machine hold,
-  and Reduce Motion draws the start of the round. Layout and hit testing stay at rest, and a
-  surface does not move. `Window::simulate_motion` is a display frame in a test.
+  and Reduce Motion draws the start of the round of every motion not marked `essential`. Layout
+  and hit testing stay at rest, and a surface does not move. A motion that only moves from step to
+  step says so (`steps`): while everything a window plays is stepped, the window asks for no frame
+  and keeps one timer for the next step (`Window::settle_motion`), so a blinking caret costs a
+  present a step and no display link in between. `App::motion_clock` is the clock they share, for
+  a round that starts at a moment of its own. `Window::simulate_motion` is a display frame in a
+  test, and `VisualTestContext::simulate_scheduled_frame` one the window asked for. Test:
+  ducktape's host `a_caret_blinks_and_its_view_renders_nothing`.

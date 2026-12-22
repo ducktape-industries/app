@@ -1,16 +1,16 @@
 //! The status item itself, AppKit's own: an NSStatusItem whose menu is built from the snapshot's
 //! items, updated in place while their shape holds and rebuilt when it moves; a pick goes out as
-//! its id.
+//! its id, and so does the menu opening.
 
-use super::{Item, Row, Snapshot};
+use super::{Item, Pick, Row, Snapshot};
 use futures::channel::mpsc::UnboundedSender;
 use objc2::rc::Retained;
-use objc2::runtime::{AnyClass, NSObject};
+use objc2::runtime::{AnyClass, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{ClassType, DeclaredClass, declare_class, msg_send_id, mutability, sel};
 use objc2_app_kit::{
     NSApplication, NSApplicationActivationPolicy, NSBitmapImageRep, NSCellImagePosition,
     NSControlStateValueOff, NSControlStateValueOn, NSDeviceRGBColorSpace, NSImage, NSMenu,
-    NSMenuItem, NSMenuItemBadge, NSStatusBar, NSStatusItem,
+    NSMenuDelegate, NSMenuItem, NSMenuItemBadge, NSStatusBar, NSStatusItem,
 };
 use objc2_foundation::{MainThreadMarker, NSSize, NSString};
 use std::cell::RefCell;
@@ -39,6 +39,15 @@ declare_class!(
         #[method(picked:)]
         fn picked(&self, item: &NSMenuItem) {
             self.send(unsafe { item.tag() });
+        }
+    }
+
+    unsafe impl NSObjectProtocol for Target {}
+
+    unsafe impl NSMenuDelegate for Target {
+        #[method(menuWillOpen:)]
+        fn menu_will_open(&self, _: &NSMenu) {
+            let _ = self.ivars().send.unbounded_send(Pick::Opening.id());
         }
     }
 );
@@ -239,6 +248,7 @@ impl StatusItem {
         let menu = NSMenu::new(mtm);
         let item = unsafe {
             menu.setAutoenablesItems(false);
+            menu.setDelegate(Some(ProtocolObject::from_ref(&*target)));
             NSStatusBar::systemStatusBar().statusItemWithLength(-1.)
         };
         unsafe { item.setMenu(Some(&menu)) };

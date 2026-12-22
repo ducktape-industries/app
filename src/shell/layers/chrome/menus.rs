@@ -4,10 +4,12 @@
 
 use super::Chrome;
 use crate::a11y::Control as _;
-use crate::shell::entities::{Account, Overlay, Popover, Session};
+use crate::shell::entities::{
+    Account, ChromeDrawn, MenuStates, NodeStates, Overlay, Popover, Session,
+};
 use crate::shell::ink::{Ink, mono, sans, words};
 use crate::shell::status_bar::pulse;
-use ducktape_host::session::{Link, NetworkAction, SWITCHER_TAIL, Standing, Surface, networks_of};
+use ducktape_host::session::{KnownNetwork, Link, NetworkAction, SWITCHER_TAIL, Standing, Surface};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -20,13 +22,13 @@ impl Chrome {
     ) -> AnyElement {
         let t = ducktape_host::locale::Tongue::of(cx);
         let drawn = self.drawn.read(cx).get().clone();
-        let Some(states) = drawn.menu else {
+        let Some(MenuStates::Node(states)) = drawn.menu else {
             return div().into_any_element();
         };
-        let breath = pulse(&states.session.link, drawn.bar.motion, ink, window, cx);
-        let (session, chain) = (&states.session, &states.chain);
-        let ok = session.link == Link::Connected;
-        let host = noded_client::endpoint::host_of(&session.connected_rpc).to_owned();
+        let breath = pulse(&states.link, drawn.bar.motion, ink, window, cx);
+        let chain = &states.chain;
+        let ok = states.link == Link::Connected;
+        let host = noded_client::endpoint::host_of(&states.connected_rpc).to_owned();
         let now = crate::runtime::notify::wall();
         let (block_age, heard_age) = (now - chain.block_seen, now - chain.heard);
         let row = |key: &'static str, value: String, code: bool| {
@@ -79,7 +81,7 @@ impl Chrome {
                 _ => None,
             };
         let copy = {
-            let url = session.connected_rpc.clone();
+            let url = states.connected_rpc.clone();
             self.menu_row(
                 "copy-node",
                 t.says("Copy node address", "노드 주소 복사"),
@@ -108,7 +110,7 @@ impl Chrome {
                             .gap(px(2.))
                             .child(sans(500, 15.).child(words(
                                 "sync",
-                                match &session.link {
+                                match &states.link {
                                     Link::Connected => t.says("In sync", "동기화됨"),
                                     Link::Reconnecting => {
                                         t.says("Reconnecting", "다시 연결하는 중")
@@ -119,7 +121,7 @@ impl Chrome {
                             .child(
                                 mono(400, 12.)
                                     .text_color(ink.muted)
-                                    .child(words("node", format!("{} · {host}", session.network))),
+                                    .child(words("node", format!("{} · {host}", states.network))),
                             ),
                     ),
             )
@@ -142,7 +144,7 @@ impl Chrome {
                         )
                     }))
                     .child(copy)
-                    .children(self.role_view(abi::role::VALIDATORS, cx).map(|view| {
+                    .children(states.view.map(|view| {
                         let net = self.net.clone();
                         self.menu_row(
                             "node-view",
@@ -156,18 +158,18 @@ impl Chrome {
                             ink,
                         )
                     }))
-                    .children(self.other_nodes(ink, cx)),
+                    .children(self.other_nodes(&states.networks, ink, t)),
             );
         self.popover(Popover::Node, 340., body, ink, window, cx)
     }
 
-    fn other_nodes(&self, ink: &Ink, cx: &mut Context<Self>) -> Vec<Stateful<Div>> {
-        let t = ducktape_host::locale::Tongue::of(cx);
-        let Some(states) = self.drawn.read(cx).get().menu.clone() else {
-            return Vec::new();
-        };
-        let networks = networks_of(&states.known, &states.session);
-        let Some(current) = networks.into_iter().find(|network| network.current()) else {
+    fn other_nodes(
+        &self,
+        networks: &[KnownNetwork],
+        ink: &Ink,
+        t: ducktape_host::locale::Tongue,
+    ) -> Vec<Stateful<Div>> {
+        let Some(current) = networks.iter().find(|network| network.current()) else {
             return Vec::new();
         };
         current
@@ -193,7 +195,15 @@ impl Chrome {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = ducktape_host::locale::Tongue::of(cx);
-        let bar = self.drawn.read(cx).get().bar.clone();
+        let ChromeDrawn { bar, menu } = self.drawn.read(cx).get().clone();
+        let Some(MenuStates::Account {
+            words_to_move,
+            view: account_view,
+            others,
+        }) = menu
+        else {
+            return div().into_any_element();
+        };
         let Standing::Account(number, name) = bar.standing else {
             return div().into_any_element();
         };
@@ -202,14 +212,6 @@ impl Chrome {
             format!("계정 {number} · {}", bar.network),
         );
         let menu = Overlay::Menu(Popover::Account);
-        let words_to_move = self
-            .drawn
-            .read(cx)
-            .get()
-            .menu
-            .as_ref()
-            .is_some_and(|states| states.account.recovery_to_move);
-        let account_view = self.role_view(abi::role::PROGRAMS, cx);
         let opens = |program: &'static str, route: Option<&'static str>| {
             let net = self.net.clone();
             self.closing(
@@ -225,14 +227,9 @@ impl Chrome {
                 ink,
             )
         }));
-        let account_group = bar.rows.iter().filter(|row| {
-            let ships_a_view = row.ships == crate::runtime::Ships::View;
-            let in_settings = row.door == crate::runtime::Door::Settings;
-            in_settings & ships_a_view & (Some(row.program) != account_view)
-        });
-        for row in account_group {
-            let id = format!("account-view/{}", crate::runtime::slug(row.program));
-            rows = rows.child(self.menu_row(id, row.label.clone(), opens(row.program, None), ink));
+        for (program, label) in others {
+            let id = format!("account-view/{}", crate::runtime::slug(program));
+            rows = rows.child(self.menu_row(id, label, opens(program, None), ink));
         }
         if bar.debug {
             rows = rows.child(self.menu_row(
@@ -323,21 +320,6 @@ impl Chrome {
         self.popover(Popover::Account, 300., body, ink, window, cx)
     }
 
-    fn role_view(&self, role: &str, cx: &App) -> Option<&'static str> {
-        let drawn = self.drawn.read(cx).get();
-        let node = drawn.menu.as_ref()?.chain.node.as_ref()?;
-        let program = crate::runtime::intern(node.roles.bound(role).ok()?);
-        let ships_a_view = |row: &&crate::runtime::RailRow| {
-            row.program == program && row.ships == crate::runtime::Ships::View
-        };
-        drawn
-            .bar
-            .rows
-            .iter()
-            .find(ships_a_view)
-            .map(|row| row.program)
-    }
-
     pub(super) fn network_menu(
         &self,
         narrow: bool,
@@ -345,10 +327,9 @@ impl Chrome {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let t = ducktape_host::locale::Tongue::of(cx);
-        let Some(states) = self.drawn.read(cx).get().menu.clone() else {
+        let Some(MenuStates::Networks(networks)) = self.drawn.read(cx).get().menu.clone() else {
             return div().into_any_element();
         };
-        let session = &states.session;
         let surface = ink.surface;
         let overlays = self.overlays.clone();
         let item = |id: SharedString, role: Role, name: String, run: Box<dyn Fn(&mut App)>| {
@@ -371,7 +352,6 @@ impl Chrome {
                 ink.ink,
             )
         };
-        let networks = networks_of(&states.known, session);
         let rows: Vec<_> = networks
             .iter()
             .map(|network| {
@@ -612,6 +592,25 @@ fn ago(seconds: i64, t: ducktape_host::locale::Tongue) -> String {
     format!("{count}{unit}")
 }
 
+pub(super) fn node_words_stand_for(states: &NodeStates, now: i64) -> Option<i64> {
+    states.chain.node.as_ref()?;
+    let since = match states.link {
+        Link::Connected => states.chain.block_seen,
+        _ => states.chain.heard,
+    };
+    Some(ago_stands_for(now - since))
+}
+
+fn ago_stands_for(seconds: i64) -> i64 {
+    match seconds {
+        ..=0 => 1 - seconds,
+        1..60 => 1,
+        60..3_600 => 60 - seconds % 60,
+        3_600..86_400 => 3_600 - seconds % 3_600,
+        _ => 86_400 - seconds % 86_400,
+    }
+}
+
 fn founding_timestamp_as_day(time: u64) -> String {
     crate::runtime::day(match time > 100_000_000_000 {
         true => time / 1000,
@@ -622,9 +621,21 @@ fn founding_timestamp_as_day(time: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::{
-        ago, comma_grouped_count, epoch_into, founding_timestamp_as_day, last_heard, node_facts,
-        short_hex,
+        ago, ago_stands_for, comma_grouped_count, epoch_into, founding_timestamp_as_day,
+        last_heard, node_facts, short_hex,
     };
+
+    #[test]
+    fn an_age_stands_until_its_words_are_due_to_change() {
+        let said = |age| ago(age, ducktape_host::locale::Tongue::English);
+        for age in [1, 59, 60, 61, 3_599, 3_600, 7_300, 86_400, 200_000] {
+            let stands = ago_stands_for(age);
+            assert_eq!(said(age), said(age + stands - 1), "{age}: too long");
+            assert_ne!(said(age), said(age + stands), "{age}: too short");
+        }
+        assert_eq!(ago_stands_for(0), 1, "just now");
+        assert_eq!(ago_stands_for(-2), 3, "a clock behind the block's");
+    }
 
     #[test]
     fn node_numbers_read_short() {

@@ -1983,16 +1983,74 @@ fn caret_drawn(
     .expect("the field laid out its caret");
     let mut laid = geometry.cursor_bounds();
     laid.origin.y += geometry.scroll_offset().y;
+    let painted = caret_opacity(laid, window).is_some();
+    Caret { laid, painted }
+}
+
+fn caret_opacity(laid: Bounds<Pixels>, window: &gpui_kit::Window) -> Option<f32> {
     let scale = window.scale_factor();
-    let painted = window.painted_quads().iter().any(|quad| {
+    let quads = window.painted_quads();
+    let caret = quads.iter().find(|quad| {
         let x = quad.bounds.origin.x.0 / scale;
         let y = quad.bounds.origin.y.0 / scale;
         let width = quad.bounds.size.width.0 / scale;
         (x - f32::from(laid.origin.x)).abs() <= 1.
             && (y - f32::from(laid.origin.y)).abs() <= 1.
             && width <= 3.
+    })?;
+    caret.background.as_solid().map(|color| color.a)
+}
+
+#[gpui_kit::test]
+fn a_caret_blinks_and_its_view_renders_nothing(cx: &mut gpui_kit::TestAppContext) {
+    use std::time::Duration;
+    const KEY: crate::perf::Key = crate::perf::Key::View {
+        program: "caret-blinks",
+        instance: 1,
+    };
+    cx.update(gpui_kit::init);
+    let _perf = crate::perf::on_for_test();
+    let root = sized(
+        "root",
+        input("Name", false, false),
+        Some(fill()),
+        Some(fill()),
+    );
+    let window = cx.open_window(size(px(400.), px(300.)), |_, _| {
+        ViewTree::new(root).with_perf_key(KEY)
     });
-    Caret { laid, painted }
+    let tree = window.root(cx).unwrap();
+    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    native.update(|window, _| window.activate_window());
+    native.run_until_parked();
+    focus(&tree, &mut native, &[named_id("root"), named_id("i")]);
+    let laid = native.update(|window, cx| caret_drawn(&tree, window, cx).laid);
+    let frames = |native: &gpui_kit::VisualTestContext| {
+        native.run_until_parked();
+        (0..10)
+            .take_while(|_| native.simulate_scheduled_frame())
+            .count()
+    };
+    let shown = |native: &mut gpui_kit::VisualTestContext| {
+        native.update(|window, _| caret_opacity(laid, window).expect("a caret")) > 0.
+    };
+    let renders = || crate::perf::snapshot(true)["views"]["caret-blinks/1"]["renders"].as_u64();
+    assert!(frames(&native) < 10, "a caret keeps the frames coming");
+    assert!(shown(&mut native), "a caret starts hidden");
+    let drawn = renders();
+    assert!(drawn.is_some());
+    for solid in [false, true, false, true] {
+        native.executor().advance_clock(Duration::from_millis(499));
+        assert_eq!(frames(&native), 0, "a frame came between two blinks");
+        native.executor().advance_clock(Duration::from_millis(1));
+        assert!((1..10).contains(&frames(&native)), "a blink took no frame");
+        assert_eq!(shown(&mut native), solid);
+    }
+    assert_eq!(
+        renders(),
+        drawn,
+        "a blink rendered the view around its field"
+    );
 }
 
 #[gpui_kit::test]

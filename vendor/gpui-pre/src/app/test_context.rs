@@ -891,6 +891,11 @@ impl VisualTestContext {
         }
     }
 
+    /// Delivers the display frame this window asked for; false when it asked for none.
+    pub fn simulate_scheduled_frame(&self) -> bool {
+        self.cx.test_window(self.window).simulate_scheduled_frame()
+    }
+
     /// Wait until there are no more pending tasks.
     pub fn run_until_parked(&self) {
         self.cx.background_executor.run_until_parked();

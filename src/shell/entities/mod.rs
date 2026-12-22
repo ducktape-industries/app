@@ -32,7 +32,10 @@ mod spotlight;
 mod toast_drawn;
 mod windows;
 
-pub(crate) use chrome_drawn::{Bar, ChromeDrawn, ChromeSources, NetworkTile};
+pub(crate) use chrome_drawn::{
+    Bar, ChromeDrawn, ChromeFrame, ChromeSources, HeadDrawn, MenuStates, NetworkTile,
+    NetworksDrawn, NodeStates,
+};
 pub(crate) use desk::Desk;
 pub(crate) use dot::{DotDrawn, DotSlot, DotSources};
 #[cfg(test)]
@@ -48,7 +51,11 @@ pub(crate) use ducktape_host::session::{AccountState, KnownState, Secret};
 pub(crate) use front::{Front, Listed, Popped};
 pub(crate) use help_drawn::{HelpDrawn, HelpSources};
 pub(crate) use nets::{Nets, NetsEvent};
-pub(crate) use overlay_drawn::{DialogStates, OverlayDrawn, OverlaySources};
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) use overlay_drawn::UpdaterMoved;
+pub(crate) use overlay_drawn::{
+    DialogShown, DialogStates, NetworksShown, OverlayDrawn, OverlaySources,
+};
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use overlays::act_of_key;
 pub(crate) use overlays::{
@@ -142,6 +149,9 @@ pub(crate) struct WindowEntities {
     pub(crate) dot: Entity<DotSlot>,
     pub(crate) sidebar: Entity<SidebarSlot>,
     pub(crate) chrome: Entity<Derived<ChromeDrawn>>,
+    pub(crate) networks: Entity<Derived<NetworksDrawn>>,
+    pub(crate) head: Entity<Derived<HeadDrawn>>,
+    pub(crate) frame: Entity<Derived<ChromeFrame>>,
     pub(crate) panes: Entity<Panes>,
     pub(crate) overlay: Entity<Derived<OverlayDrawn>>,
     pub(crate) root: Entity<Derived<RootDrawn>>,

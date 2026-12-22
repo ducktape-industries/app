@@ -132,6 +132,11 @@ pub(super) fn elsewhere() {
     ELSEWHERE.store(true, Ordering::SeqCst);
 }
 
+#[cfg(test)]
+pub(crate) fn elsewhere_for_test(elsewhere: bool) {
+    ELSEWHERE.store(elsewhere, Ordering::SeqCst);
+}
+
 pub(super) fn took_over(layout: Layout, phase: Phase) {
     arm(layout, phase);
     ELSEWHERE.store(false, Ordering::SeqCst);
