@@ -1,5 +1,5 @@
 # The development release: each push to main (each change that lands) builds that commit, Linux in a pod and macOS as a compute run on the Mac release slot (mac-release), the signer Developer ID signs the Mac app and publishes the release record as tag release/development/<sequence>, then mirrors it to R2 as app/development.json.
-# A new push replaces the entire previous development run, including started builds; like release-stable.toml's, no job asks a running network anything, and ops/signer/README.md has the signer's half.
+# A new push replaces the entire previous development run, including started builds; like release-stable.toml's, no job asks a node which contract it runs, and ops/signer/README.md has the signer's half.
 name = "release-development"
 
 [on]

@@ -8,9 +8,9 @@ workflows' `macos-sign`, `publish` and `mirror` jobs (`.forge/workflows/release-
 set; what it writes in `out` the signer records as the check's outputs. `publish`
 also needs `setup-wire`, which pipes its check through `tee` under `bash -o pipefail` into
 `setup-wire.txt`: the signer takes a need only with the outputs its builder recorded, so a job that
-kept nothing would refuse `publish`. No job asks a running network anything: a release serves every
-network, and the node's `/v1` wire only grows, so it goes out whatever any node runs or whether it
-answers (`signer-tools-test.py` reads the workflows for it). The three signing jobs name `signer-eddy`
+kept nothing would refuse `publish`. No job asks a node which contract it runs: a release serves every
+network, and the node's `/v1` wire only grows (`signer-tools-test.py` reads the workflows for it). The
+jobs still run on duckpond's forge and fetch `duck://` sources from it. The three signing jobs name `signer-eddy`
 (account 63) as their only runner, so no other account can claim or report them. The fourth tool,
 `testflight.sh`, signs and uploads the phone's TestFlight builds for `release-stable.toml`'s
 `testflight` job (after its `mirror`), which names signer-eddy too: it uploads the phone archive the same run's
@@ -96,7 +96,12 @@ signer's `config.json`, with `cargo`, `python3` (holding dmgbuild: `pip3 install
 ops/signer/dmgbuild-requirements.txt`), `swift`, `aws`, Xcode's tools and bash 5 or later (Homebrew's `bash`, ahead of macOS's
 `/bin/bash` 3.2) on the LaunchAgent's `PATH`. Each tool runs under the first `bash` on that
 `PATH`, as `signer-tools-test.py` runs them, by path, and refuses an older bash; `testflight` exports with `/usr/bin` first, since Xcode's export pairs
-`/usr/bin/rsync` with the first `rsync` on `PATH`. `r2-mirror` takes the channels' branches as `release-manifest` does:
+`/usr/bin/rsync` with the first `rsync` on `PATH`. The
+`git-remote-duck` on that `PATH` is a link to the released `ducktape` (`https://dl.ducktape.industries/ducktape/ducktape-macos-aarch64`),
+since cargo fetches app's `duck://` dependencies with it and an older one may not read the addresses `Cargo.toml` names.
+Moving the checkout ends with `cargo build --locked --release -p ducktape-updater --bins` in it, on the LaunchAgent's `PATH`:
+if that fails, no release can be signed from that commit.
+`r2-mirror` takes the channels' branches as `release-manifest` does:
 
 ```json
 "repos": {"app": {"developer-id": ["main"], "testflight": ["main"],
