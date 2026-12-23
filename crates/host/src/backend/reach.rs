@@ -1,11 +1,13 @@
 //! This device's reach to each node it holds access info for (`ducktape_reach`): one for the app,
 //! its halo key under the app's data, each node reached by its URL with this device's proof while its
-//! access info is held, and how far each has come.
+//! access info is held, and how far each has come. A test's nodes are its own thread's, as its
+//! records are.
 
 use std::collections::HashMap;
-use std::sync::{Mutex, OnceLock};
+use std::sync::{Mutex, MutexGuard, OnceLock};
 
-use ducktape_reach::{Node, Reach, Reaching, Unmet};
+pub use ducktape_reach::Reaching;
+use ducktape_reach::{Node, Reach, Unmet};
 use node_seal::reach::{Pass, Proof, VOUCHED};
 use tokio::sync::watch;
 
@@ -28,10 +30,24 @@ fn reach() -> Option<&'static Reach> {
     started.as_ref()
 }
 
-fn tended() -> std::sync::MutexGuard<'static, HashMap<String, Tended>> {
-    static TENDED: OnceLock<Mutex<HashMap<String, Tended>>> = OnceLock::new();
-    let tended = TENDED.get_or_init(Mutex::default);
-    tended
+type Table = Mutex<HashMap<String, Tended>>;
+
+#[cfg(not(any(test, feature = "test-support")))]
+fn table() -> &'static Table {
+    static TENDED: OnceLock<Table> = OnceLock::new();
+    TENDED.get_or_init(Table::default)
+}
+
+#[cfg(any(test, feature = "test-support"))]
+fn table() -> &'static Table {
+    thread_local! {
+        static TENDED: &'static Table = Box::leak(Box::<Table>::default());
+    }
+    TENDED.with(|tended| *tended)
+}
+
+fn tended() -> MutexGuard<'static, HashMap<String, Tended>> {
+    table()
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
 }
@@ -60,18 +76,42 @@ pub fn tend(held: &[HeldAccess]) {
         if unchanged {
             continue;
         }
-        let invited = || node.pass.invited(&reach.key()).map(|proof| proof.write());
-        let reaching = reach.reach(Node {
-            base: node.url.clone(),
-            access: node.pass.signed.access.clone(),
-            proof: invited().or_else(|| node.proof.clone()),
-        });
         let now = Tended {
             pass: node.pass.clone(),
             proof: node.proof.clone(),
-            reaching,
+            reaching: sought(reach, &node.url, &node.pass, node.proof.as_deref()),
         };
         tended.insert(node.url.clone(), now);
+    }
+}
+
+fn sought(
+    reach: &Reach,
+    url: &str,
+    pass: &Pass,
+    proof: Option<&[u8]>,
+) -> watch::Receiver<Reaching> {
+    let invited = || pass.invited(&reach.key()).map(|proof| proof.write());
+    reach.reach(Node {
+        base: url.to_owned(),
+        access: pass.signed.access.clone(),
+        proof: invited().or_else(|| proof.map(Vec::from)),
+    })
+}
+
+/// Reaches the node at `url` from the start, as each attempt does, unless its link is open: what the
+/// last attempt learned may be of another network, or of a permission not given yet.
+pub fn renew(url: &str) {
+    let mut tended = tended();
+    let Some(was) = tended.get_mut(url) else {
+        return;
+    };
+    let linked = *was.reaching.borrow() == Reaching::Linked;
+    if linked {
+        return;
+    }
+    if let Some(reach) = reach() {
+        was.reaching = sought(reach, url, &was.pass, was.proof.as_deref());
     }
 }
 
@@ -108,11 +148,25 @@ pub fn unreached(reaching: &Reaching) -> String {
                 Unmet::Unlinked => {
                     format!("{at} answered, but this node's key is not linked to it now.")
                 }
-                Unmet::Undialed => {
-                    format!("{at} introduced this device, but no direct link opened.")
+                Unmet::Undialed { inside } => {
+                    let why = shut(*inside);
+                    format!("{at} introduced this device, but no direct link opened. {why}")
                 }
             });
             said.collect::<Vec<_>>().join(" ")
         }
+    }
+}
+
+/// What may keep a direct link shut: this app's own permission where an address `inside` this
+/// device's network was dialed and the system asks for one, else either end's network.
+fn shut(inside: bool) -> String {
+    let facts = crate::contract::os().facts();
+    match facts.local_network_page.filter(|_| inside) {
+        Some(page) => format!("If Local Network is off for Ducktape, turn it on in {page}."),
+        None => format!(
+            "This {}'s network or the node's may not allow one.",
+            facts.device_noun
+        ),
     }
 }

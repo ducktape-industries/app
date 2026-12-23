@@ -401,7 +401,8 @@ impl Windows {
         if tried {
             self.try_nothing(cx);
         }
-        let (origin, chain) = (&there.origin, &there.chain);
+        let origin = self.common.known.read(cx).get().named(&there.origin);
+        let chain = &there.chain;
         self.unreached(
             format!("{origin} is a node of {chain}, not of this network."),
             cx,
@@ -3030,8 +3031,10 @@ impl Windows {
             link: Some(link),
         });
         cx.notify();
-        net.session
-            .update(cx, |session, cx| session.switch(node, cx));
+        net.session.update(cx, |session, cx| {
+            session.switch(node, cx);
+            session.waits_for_its_way(false, cx);
+        });
     }
 
     /// A notification centre row picked: its link opened, else its view's
@@ -3567,6 +3570,9 @@ impl Windows {
             }
         };
         Nets::connect_at(&net, node, source, answered, cx);
+        if self.consoles.is_trying(&net) {
+            (net.session).update(cx, |session, cx| session.waits_for_its_way(false, cx));
+        }
         net
     }
 

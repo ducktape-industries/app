@@ -815,6 +815,9 @@ pub struct OsFacts {
     /// What the person calls this device in a sentence ("this phone's
     /// network"): "phone", "computer".
     pub device_noun: &'static str,
+    /// Where the person lets this app reach their own network, where the
+    /// system asks for that (iOS, macOS): its settings page, by its path.
+    pub local_network_page: Option<&'static str>,
     /// The device has one layout: the desk comes without the layout
     /// question (`Account::show`). A phone.
     pub one_layout: bool,
@@ -1745,6 +1748,7 @@ pub mod testing {
                 os_edits_touched_text: OS_EDITS_TOUCHED_TEXT.get(),
                 device_label: "Test",
                 device_noun: "computer",
+                local_network_page: Some("Settings > Local Network"),
                 one_layout: false,
                 floats: true,
                 motion: MOTION.get(),

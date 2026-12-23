@@ -381,12 +381,18 @@ fn node_row(
         let (id, name, label) = match &action {
             NetworkAction::Switch(url) => (
                 format!("settings/use/{url}"),
-                t.says(format!("Use {url}"), format!("{url} 사용")),
+                t.says(
+                    format!("Use {}", node.named()),
+                    format!("{} 사용", node.named()),
+                ),
                 t.says("Use", "사용"),
             ),
             _ => (
                 format!("settings/forget/{}", node.url),
-                t.says(format!("Forget {}", node.url), format!("{} 잊기", node.url)),
+                t.says(
+                    format!("Forget {}", node.named()),
+                    format!("{} 잊기", node.named()),
+                ),
                 t.says("Forget", "잊기"),
             ),
         };

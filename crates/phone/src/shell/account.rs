@@ -23,7 +23,7 @@ use super::drawn::{AccountDrawn, Heading};
 use super::look::{self, Palette};
 use super::{Root, about, home, join};
 use ducktape_host::a11y::Control as _;
-use ducktape_host::backend::Appearance;
+use ducktape_host::backend::{Appearance, has_address};
 use ducktape_host::contract::{KeyLevel, KeyStorage};
 use ducktape_host::runtime::RailRow;
 use ducktape_host::session::{
@@ -772,10 +772,14 @@ fn managed_networks(
     let mut rows = Vec::new();
     for (at, network) in networks_of(known, session).into_iter().enumerate() {
         let node = network.node_in_use().clone();
-        let said = match (network.current(), founded) {
-            (true, Some(founded)) => format!("{} · founded {}", node.host(), day(founded)),
-            _ => node.host().to_owned(),
-        };
+        let host = has_address(&node.url).then(|| node.host().to_owned());
+        let founded = (founded.filter(|_| network.current()))
+            .map(|founded| format!("founded {}", day(founded)));
+        let said = (host.into_iter().chain(founded))
+            .collect::<Vec<_>>()
+            .join(" · ");
+        let said = (!said.is_empty())
+            .then(|| caption(said, palette).font_family(ducktape_host::fonts::FAMILY_MONO));
         let id = ducktape_host::runtime::intern(&format!("account/network/{at}"));
         let mut head = row_with_lead(
             id,
@@ -786,7 +790,7 @@ fn managed_networks(
                 palette,
             ),
             network.label(),
-            Some(caption(said, palette).font_family(ducktape_host::fonts::FAMILY_MONO)),
+            said,
             palette,
         );
         if network.current() {

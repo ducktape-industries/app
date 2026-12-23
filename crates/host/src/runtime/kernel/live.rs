@@ -198,7 +198,7 @@ fn mode_of(mode: LiveMode) -> Mode {
 
 fn live_mode(mode: Mode) -> LiveMode {
     match mode {
-        Mode::Stream => LiveMode::Stream,
+        Mode::Stream | Mode::Other(_) => LiveMode::Stream,
         Mode::Datagram => LiveMode::Datagram,
     }
 }

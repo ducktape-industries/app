@@ -6,6 +6,7 @@ use super::look::{self, Palette};
 use super::stack::Tab;
 use super::{PAGER, Page, Paging, Root, swipe};
 use ducktape_host::a11y::{self, Control as _};
+use ducktape_host::backend::has_address;
 use ducktape_host::motion::{self, Tween};
 use ducktape_host::session::{KnownNetwork, NetworkAction, SWITCHER_TAIL, networks_of};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -479,10 +480,11 @@ fn network_row(
         true => node.host().to_owned(),
         false => network.name.clone(),
     };
-    let caption = match network.chain_told_apart() {
-        Some(chain) => format!("{chain} · {}", node.host()),
-        None => node.host().to_owned(),
-    };
+    let host = has_address(&node.url).then(|| node.host().to_owned());
+    let caption = (network.chain_told_apart().into_iter())
+        .chain(host)
+        .collect::<Vec<_>>()
+        .join(" · ");
     let id = SharedString::from(format!("networks/{}", node.url));
     let row = window.use_keyed_state(id.clone(), cx, |_, cx| {
         (
@@ -499,10 +501,19 @@ fn network_row(
     let selector = id.to_string();
     let (tile, label) = (format!("{selector}/mark"), format!("{selector}/label"));
     let picked = NetworkAction::Switch(node.url.clone());
-    let (spoken, weight) = match current {
-        true => (format!("{name}, {caption}, current"), FontWeight::SEMIBOLD),
-        false => (format!("{name}, {caption}"), FontWeight::MEDIUM),
+    let weight = match current {
+        true => FontWeight::SEMIBOLD,
+        false => FontWeight::MEDIUM,
     };
+    let spoken = [
+        name.as_str(),
+        &caption,
+        if current { "current" } else { "" },
+    ]
+    .into_iter()
+    .filter(|said| !said.is_empty())
+    .collect::<Vec<_>>()
+    .join(", ");
     let button = div()
         .id(id)
         .control(Role::Button, spoken)
@@ -550,9 +561,12 @@ fn network_row(
                 .pl(px(look::GUTTER))
                 .pr(px(look::gap::SM))
                 .child(look::text(look::BODY, weight, palette.foreground()).child(name))
-                .child(
-                    look::text(look::CAPTION, FontWeight::NORMAL, palette.muted()).child(caption),
-                ),
+                .when(!caption.is_empty(), |words| {
+                    words.child(
+                        look::text(look::CAPTION, FontWeight::NORMAL, palette.muted())
+                            .child(caption),
+                    )
+                }),
         )
         .when(current, |row| {
             row.child(

@@ -15,6 +15,7 @@ impl LauncherLayer {
         let t = ducktape_host::locale::Tongue::of(cx);
         let session = self.session.read(cx).get();
         let known = self.known.read(cx).get();
+        let reaching = known.named(&session.reaching);
         let ink = Ink::of(
             ducktape_host::theme::chosen(cx),
             self.prefs.read(cx).get().dark(),
@@ -43,10 +44,10 @@ impl LauncherLayer {
         let below = match (&note, session.connecting) {
             (Some(note), _) => Some(alert("connect-error", note.clone(), &ink)),
             (None, true) => {
-                let reaching = [row(
+                let steps = [row(
                     t.says(
-                        format!("Reaching {}", session.reaching),
-                        format!("{}에 닿는 중", session.reaching),
+                        format!("Reaching {}", reaching),
+                        format!("{}에 닿는 중", reaching),
                     ),
                     t.says(
                         "Waiting for the node to answer",
@@ -60,11 +61,11 @@ impl LauncherLayer {
                         Role::Status,
                         accesskit::Live::Polite,
                         t.says(
-                            format!("Reaching {}…", session.reaching),
-                            format!("{}에 닿는 중…", session.reaching),
+                            format!("Reaching {}…", reaching),
+                            format!("{}에 닿는 중…", reaching),
                         ),
                     )
-                    .children(step_rows(&reaching, &ink))
+                    .children(step_rows(&steps, &ink))
                     .into_any_element(),
                 )
             }
@@ -127,8 +128,8 @@ impl LauncherLayer {
                 .control(
                     Role::Button,
                     SharedString::from(t.says(
-                        format!("Forget {}", entry.url),
-                        format!("{} 잊기", entry.url),
+                        format!("Forget {}", entry.named()),
+                        format!("{} 잊기", entry.named()),
                     )),
                 )
                 .cursor_pointer()

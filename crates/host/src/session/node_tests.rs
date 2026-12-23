@@ -73,13 +73,10 @@ fn the_address_in_hand_is_asked_again_only_while_its_node_does_not_answer(cx: &m
 }
 
 #[cfg(feature = "reach")]
-#[gpui_kit::test]
-fn access_info_switches_to_the_node_it_names_and_the_one_in_hand_stays_until_it_answers(
-    cx: &mut TestAppContext,
-) {
+fn access_to(seed: u64) -> node_seal::reach::Pass {
     use commonware_cryptography::{Signer as _, ed25519::PrivateKey};
     use node_seal::reach::{Access, Coordinator, Pass};
-    let key = PrivateKey::from_seed(1);
+    let key = PrivateKey::from_seed(seed);
     let access = Access {
         node: key.public_key().as_ref().try_into().unwrap(),
         chain: "home".into(),
@@ -89,22 +86,221 @@ fn access_info_switches_to_the_node_it_names_and_the_one_in_hand_stays_until_it_
         }],
         sequence: 1,
     };
-    let pass = Pass {
+    Pass {
         signed: access.sign(&key),
         invite: Some([5; 32]),
-    };
+    }
+}
+
+#[cfg(feature = "reach")]
+fn pasted(pass: &node_seal::reach::Pass) -> String {
+    pass.write().replacen("ducktape-access:", "🦆", 1)
+}
+
+#[cfg(feature = "reach")]
+#[gpui_kit::test]
+fn access_info_switches_to_the_node_it_names_and_the_one_in_hand_stays_until_it_answers(
+    cx: &mut TestAppContext,
+) {
+    let pass = access_to(1);
     let shared =
         cx.update(|cx| super::Shared::for_test(Default::default(), Default::default(), cx));
     shared.session.update(cx, |session, cx| {
         session.seed(on_node(), cx);
         session.set_endpoint(pass.write(), cx);
+        assert!(session.typed(cx).is_none(), "a node's own answer was taken");
+        session.set_endpoint(pasted(&pass), cx);
         let typed = session.typed(cx).expect("access info was refused");
         assert!(session.switch_typed(typed, cx));
         let out = session.get();
         assert!(out.connecting);
         assert!(out.reaching.ends_with(".invalid"), "{}", out.reaching);
         assert_eq!(out.connected_rpc, ORIGIN);
+        assert_eq!(out.endpoint, pasted(&pass));
     });
+}
+
+#[cfg(feature = "reach")]
+fn unanswered() -> super::StatusSource {
+    let silent = |_| {
+        Err(noded_client::Error::Unreachable(
+            "error sending request for url".into(),
+        ))
+    };
+    source(silent).0
+}
+
+#[cfg(feature = "reach")]
+#[gpui_kit::test]
+fn each_attempt_reaches_the_node_from_the_start(cx: &mut TestAppContext) {
+    use crate::backend::reach::reaching;
+    let session = cx.update(session);
+    let origin = crate::backend::open_access(access_to(2));
+    let attempt = |cx: &mut TestAppContext| {
+        session.update(cx, |session, cx| {
+            session.known().update(cx, |known, cx| known.reread(cx));
+            session.connect_through(origin.clone(), unanswered(), cx)
+        });
+        cx.run_until_parked();
+        reaching(&origin).expect("the node is not reached for")
+    };
+    let first = attempt(cx);
+    let second = attempt(cx);
+    assert!(
+        !second.same_channel(&first),
+        "the second attempt waited on what the first had learned"
+    );
+}
+
+#[cfg(feature = "reach")]
+#[gpui_kit::test]
+fn a_test_that_lets_go_of_its_nodes_leaves_another_tests_reached(cx: &mut TestAppContext) {
+    use crate::backend::reach::{reaching, tend};
+    let session = cx.update(session);
+    let origin = crate::backend::open_access(access_to(3));
+    session.update(cx, |session, cx| {
+        session.known().update(cx, |known, cx| known.reread(cx));
+    });
+    std::thread::spawn(|| tend(&[])).join().unwrap();
+    assert!(reaching(&origin).is_some(), "another test's end let it go");
+}
+
+#[cfg(feature = "reach")]
+const UNADDRESSED: &str = "https://ab.ab.invalid";
+
+#[cfg(feature = "reach")]
+fn said(heard: &RefCell<Vec<SessionEvent>>) -> String {
+    match heard.borrow().last() {
+        Some(SessionEvent::NotReached(said)) => said.clone(),
+        other => panic!("no failure was said: {other:?}"),
+    }
+}
+
+#[cfg(feature = "reach")]
+#[gpui_kit::test]
+fn a_node_with_no_address_not_reached_is_said_as_its_reach_said_and_promised_only_what_goes_on(
+    cx: &mut TestAppContext,
+) {
+    use crate::backend::reach::Reaching;
+    use ducktape_reach::Unmet;
+    let session = cx.update(session);
+    let (heard, _heard) = events(&session, cx);
+    let missed = |waits: bool, reach: &Reaching, cx: &mut TestAppContext| {
+        session.update(cx, |session, cx| {
+            session.connect_through(UNADDRESSED.into(), unanswered(), cx);
+            session.waits_for_its_way(waits, cx);
+            session.reach_moves(reach, cx);
+        });
+        cx.run_until_parked();
+        said(&heard)
+    };
+    let promise = "keeps trying while this screen is open";
+    let waiting = missed(true, &Reaching::Seeking, cx);
+    assert!(waiting.contains(promise), "{waiting}");
+    assert!(!waiting.contains("invalid"), "{waiting}");
+    let passing = missed(false, &Reaching::Seeking, cx);
+    assert!(!passing.contains(promise), "{passing}");
+    let at = "meet.example:9100".to_owned();
+    let shut = |inside: bool| Reaching::Unmet(vec![(at.clone(), Unmet::Undialed { inside })]);
+    let inside = missed(true, &shut(true), cx);
+    assert!(inside.contains("turn it on in Settings"), "{inside}");
+    let outside = missed(true, &shut(false), cx);
+    assert!(outside.contains("may not allow one"), "{outside}");
+    assert!(!outside.contains("Settings"), "{outside}");
+}
+
+#[cfg(feature = "reach")]
+#[gpui_kit::test]
+fn an_attempt_kept_from_the_local_network_goes_on_by_itself_once_its_way_opens(
+    cx: &mut TestAppContext,
+) {
+    use crate::backend::reach::Reaching;
+    use ducktape_reach::Unmet;
+    let session = cx.update(session);
+    let (silent, asked) = source(|_| Err(noded_client::Error::Unreachable("no way opened".into())));
+    let shut = Reaching::Unmet(vec![(
+        "meet.example:9100".into(),
+        Unmet::Undialed { inside: true },
+    )]);
+    session.update(cx, |session, cx| {
+        session.connect_through(UNADDRESSED.into(), silent, cx);
+        session.reach_moves(&Reaching::Seeking, cx);
+    });
+    cx.run_until_parked();
+    session.update(cx, |session, cx| session.reach_moves(&shut, cx));
+    assert!(state(&session, cx).unreached.contains("Local Network"));
+    assert_eq!(asked.get(), 1);
+    session.update(cx, |session, cx| session.reach_moves(&Reaching::Linked, cx));
+    cx.run_until_parked();
+    assert_eq!(
+        asked.get(),
+        2,
+        "the way opened and nothing was asked over it"
+    );
+}
+
+#[cfg(feature = "reach")]
+#[gpui_kit::test]
+fn a_way_that_opens_while_the_request_is_out_is_asked_over_once_and_nothing_is_said_before(
+    cx: &mut TestAppContext,
+) {
+    use crate::backend::reach::Reaching;
+    let session = cx.update(session);
+    let (heard, _heard) = events(&session, cx);
+    let (silent, asked) = source(|_| Err(noded_client::Error::Unreachable("no way opened".into())));
+    session.update(cx, |session, cx| {
+        session.connect_through(UNADDRESSED.into(), silent, cx);
+        session.reach_moves(&Reaching::Linked, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(asked.get(), 2, "the way that opened was lost");
+    let failures = |event: &&SessionEvent| matches!(event, SessionEvent::NotReached(_));
+    let said = heard.borrow().iter().filter(failures).count();
+    assert_eq!(said, 1, "{:?}", heard.borrow());
+}
+
+#[cfg(feature = "reach")]
+#[gpui_kit::test]
+fn an_attempt_ends_whole_once_it_answers_or_its_screen_or_its_text_goes(cx: &mut TestAppContext) {
+    use crate::backend::reach::Reaching;
+    use ducktape_reach::Unmet;
+    let session = cx.update(session);
+    let shut = Reaching::Unmet(vec![("meet.example:9100".into(), Unmet::Unreached)]);
+    let ended = |end: &dyn Fn(&mut Session, &mut gpui_kit::Context<Session>),
+                 cx: &mut TestAppContext| {
+        let (silent, asked) =
+            source(|_| Err(noded_client::Error::Unreachable("no way opened".into())));
+        session.update(cx, |session, cx| {
+            session.connect_through(UNADDRESSED.into(), silent, cx);
+            session.reach_moves(&shut, cx);
+        });
+        cx.run_until_parked();
+        assert!(!state(&session, cx).unreached.is_empty());
+        session.update(cx, |session, cx| {
+            end(session, cx);
+            assert_eq!(session.get().unreached, "");
+            session.reach_moves(&Reaching::Linked, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(asked.get(), 1, "an attempt that ended was taken up");
+    };
+    ended(
+        &|session, cx| session.set_endpoint("elsewhere.example".into(), cx),
+        cx,
+    );
+    ended(&|session, cx| session.waits_for_its_way(false, cx), cx);
+    ended(&|session, cx| session.disconnect(cx), cx);
+    session.update(cx, |session, cx| {
+        session.connect_through(ORIGIN.into(), source(|_| Ok(testnet(7))).0, cx);
+        session.reach_moves(&shut, cx);
+    });
+    cx.run_until_parked();
+    let answered = state(&session, cx);
+    assert!(answered.connected);
+    assert_eq!(
+        answered.unreached, "",
+        "a node that answered was said unreached"
+    );
 }
 
 fn testnet(height: u64) -> NodeStatus {

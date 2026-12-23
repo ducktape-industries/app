@@ -40,6 +40,17 @@ impl KnownState {
         self.recent().into_iter().find(|node| node.url == url)
     }
 
+    /// How a screen names the node at `url`: its address, or its network where it has none.
+    pub fn named(&self, url: &str) -> String {
+        if backend::has_address(url) {
+            return url.to_owned();
+        }
+        (self.node(url))
+            .map(|node| node.network)
+            .filter(|network| !network.is_empty())
+            .unwrap_or_else(|| "the node".to_owned())
+    }
+
     fn of_chain(&self, chain: &str) -> Option<&backend::NetworkRecord> {
         (self.networks.iter()).find(|record| record.chain().as_deref() == Some(chain))
     }

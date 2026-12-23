@@ -278,6 +278,8 @@ impl OsServices for DesktopOs {
             os_edits_touched_text: false,
             device_label: DEVICE_LABEL,
             device_noun: "computer",
+            local_network_page: cfg!(target_os = "macos")
+                .then_some("System Settings \u{2192} Privacy & Security \u{2192} Local Network"),
             one_layout: false,
             floats: true,
             motion: ducktape_host::motion::POINTER,

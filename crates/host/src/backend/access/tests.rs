@@ -51,6 +51,37 @@ fn a_nodes_access_is_replaced_only_by_its_own_higher_sequence() {
 }
 
 #[test]
+fn a_copied_pass_begins_with_the_duck_and_the_one_a_node_answers_is_not_pasted() {
+    let node = PrivateKey::decode(Copying(&[1; 32])).unwrap();
+    let pass = pass(&node, 2, Some([5; 32]));
+    let text = copied(&pass);
+    assert!(
+        text.starts_with(ACCESS_MARK) && !text.contains(':'),
+        "{text}"
+    );
+    assert_eq!(access_pasted(&format!(" {text}\n")), Some(Ok(pass.clone())));
+    assert_eq!(noded_client::endpoint::endpoint_origin(&text), None);
+    let answered = pass.write();
+    assert_eq!(Pass::read(&answered), Ok(pass));
+    assert_eq!(access_pasted(&answered), None);
+}
+
+#[test]
+fn a_node_with_no_address_is_shown_by_its_networks_name() {
+    let node = crate::backend::RecentEndpoint {
+        url: reached_only(&[7; 32]),
+        network: "home".into(),
+        ..Default::default()
+    };
+    assert_eq!((node.host(), node.named()), ("home", "home"));
+    assert_eq!(node.label(), "home");
+    let known = crate::session::KnownState::reached(vec![node.clone()]);
+    assert_eq!(known.named(&node.url), "home");
+    assert_eq!(known.named(&reached_only(&[8; 32])), "the node");
+    assert_eq!(known.named(URL), URL);
+}
+
+#[test]
 fn an_invite_joins_what_is_held() {
     let node = PrivateKey::decode(Copying(&[1; 32])).unwrap();
     let mut known = known();

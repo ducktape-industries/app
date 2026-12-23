@@ -11,6 +11,7 @@ use futures::{FutureExt as _, StreamExt as _};
 use gpui_kit::{Context, Entity, EventEmitter, Task};
 #[cfg(feature = "reach")]
 use node_seal::reach::Pass;
+use noded_client::endpoint::ACCESS_MARK;
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -83,7 +84,7 @@ impl SessionState {
     /// field (or the default node).
     pub fn booted(known: &KnownState) -> Self {
         let endpoint = (known.recent().first())
-            .map(|entry| entry.url.clone())
+            .map(|entry| addressed(&entry.url))
             .unwrap_or_else(|| noded_client::endpoint::DEFAULT_ENDPOINT.to_owned());
         Self {
             join_verify: known.verifies(&endpoint),
@@ -96,6 +97,14 @@ impl SessionState {
     pub fn answers_at(&self, origin: &str) -> bool {
         let answering = matches!(self.link, Link::Connected);
         origin == self.connected_rpc && !self.connecting && answering
+    }
+}
+
+/// `url` as the address field holds it: nothing for a node this device holds no address for.
+fn addressed(url: &str) -> String {
+    match backend::has_address(url) {
+        true => url.to_owned(),
+        false => String::new(),
     }
 }
 
@@ -219,6 +228,41 @@ impl Reach {
     }
 }
 
+/// The attempt to reach a node, from [`Session::connect_through`] or [`Session::identify`] until
+/// [`Session::let_go`], the one place it ends: `SessionState::unreached` is its reach's words. One
+/// that waits outlives a request that got no answer, and asks once more when its way opens.
+struct Tried {
+    origin: String,
+    source: StatusSource,
+    identifies: bool,
+    /// What the address field held once it began.
+    typed: String,
+    waits: bool,
+    way: Way,
+    heard: Option<Task<()>>,
+}
+
+/// The reach's link to the node of an attempt.
+#[derive(Clone, Copy, PartialEq, Eq)]
+#[cfg_attr(
+    not(feature = "reach"),
+    expect(dead_code, reason = "only a reach opens a way")
+)]
+enum Way {
+    Shut,
+    /// Open, and the request had it.
+    Open,
+    /// It opened while the request was out, which may have gone without it.
+    OpenedMeanwhile,
+}
+
+impl Tried {
+    /// Its way opening once its request got no answer asks once more.
+    fn goes_on(&self) -> bool {
+        self.waits && self.heard.is_some()
+    }
+}
+
 pub struct Session {
     state: SessionState,
     known: Entity<Known>,
@@ -235,8 +279,6 @@ pub struct Session {
     access: Option<Task<()>>,
     #[cfg(feature = "reach")]
     vouching: Option<(String, Task<()>)>,
-    #[cfg(feature = "reach")]
-    reach_heard: Option<Task<()>>,
     asking: Option<Task<()>>,
     watched: bool,
     heard: Vec<Task<()>>,
@@ -247,6 +289,7 @@ pub struct Session {
     hands_runtime: bool,
     join_choice: Option<(String, bool)>,
     attempt_choice: Option<bool>,
+    tried: Option<Tried>,
 }
 
 impl EventEmitter<SessionEvent> for Session {}
@@ -284,8 +327,6 @@ impl Session {
             access: None,
             #[cfg(feature = "reach")]
             vouching: None,
-            #[cfg(feature = "reach")]
-            reach_heard: None,
             asking: None,
             watched: false,
             heard: Vec::new(),
@@ -296,6 +337,7 @@ impl Session {
             hands_runtime: true,
             join_choice: None,
             attempt_choice: None,
+            tried: None,
         }
     }
 
@@ -369,7 +411,7 @@ impl Session {
                 state.connecting = false;
                 state.reaching.clear();
                 if state.connected {
-                    state.endpoint = state.connected_rpc.clone();
+                    state.endpoint = addressed(&state.connected_rpc);
                 }
             },
             cx,
@@ -636,6 +678,11 @@ impl Session {
             (Some(next), Some(previous)) => next != previous,
             _ => text != self.state.endpoint,
         };
+        let tried = (self.tried.as_ref())
+            .is_some_and(|tried| tried.typed == text || origin.as_ref() == Some(&tried.origin));
+        if !tried {
+            self.let_go(cx);
+        }
         let verify = if changed {
             self.join_choice = None;
             (origin.as_ref()).is_some_and(|origin| self.known.read(cx).get().verifies(origin))
@@ -686,10 +733,10 @@ impl Session {
 
     #[cfg(feature = "reach")]
     fn opened_access(&mut self, refusal: String, cx: &mut Context<Self>) -> Result<String, String> {
-        let pass = match Pass::read(&self.state.endpoint) {
-            Ok(pass) => pass,
-            Err(node_seal::reach::Unread::Prefix) => return Err(refusal),
-            Err(unread) => return Err(format!("This access info does not open: {unread}.")),
+        let pass = match backend::access_pasted(&self.state.endpoint) {
+            Some(Ok(pass)) => pass,
+            None => return Err(refusal),
+            Some(Err(unread)) => return Err(format!("This access info does not open: {unread}.")),
         };
         let origin = backend::open_access(pass);
         self.known.update(cx, |known, cx| known.reread(cx));
@@ -720,7 +767,7 @@ impl Session {
         if let Some(elapsed) = crate::perf::startup_elapsed() {
             tracing::info!(target: "ducktape::perf", since_start_ms = elapsed.as_secs_f64() * 1000.0, "join_start");
         }
-        self.aim(&origin, cx);
+        self.aim(&origin, &source, false, cx);
         let saved = self.known.read(cx).get().node(&origin);
         if !self.state.connected
             && let Some(saved) = saved
@@ -728,7 +775,7 @@ impl Session {
             self.presume(&origin, saved, cx);
         }
         if !self.state.connecting {
-            return;
+            return self.let_go(cx);
         }
         let work = source();
         self.connect = Some(spawn_on_runtime(cx, work, move |this, answer, cx| {
@@ -737,11 +784,41 @@ impl Session {
     }
 
     pub fn identify(&mut self, origin: String, source: StatusSource, cx: &mut Context<Self>) {
-        self.aim(&origin, cx);
+        self.aim(&origin, &source, true, cx);
         let work = source();
         self.connect = Some(spawn_on_runtime(cx, work, move |this, answer, cx| {
             this.identified(origin, source, answer, cx)
         }));
+    }
+
+    /// The attempt once more, now that its way is open.
+    fn again(&mut self, cx: &mut Context<Self>) {
+        let Some(tried) = self.tried.take() else {
+            return;
+        };
+        match tried.identifies {
+            true => self.identify(tried.origin, tried.source, cx),
+            false => self.connect_through(tried.origin, tried.source, cx),
+        }
+        self.waits_for_its_way(tried.waits, cx);
+    }
+
+    /// Whether the attempt goes on past a request that got no answer. One made with no network in
+    /// hand does; the screen a person made another one on says so while it is up, and that it does
+    /// not as it closes.
+    pub fn waits_for_its_way(&mut self, waits: bool, cx: &mut Context<Self>) {
+        let over = !waits & !self.state.connecting;
+        if over {
+            return self.let_go(cx);
+        }
+        if let Some(tried) = &mut self.tried {
+            tried.waits = waits;
+        }
+    }
+
+    fn let_go(&mut self, cx: &mut Context<Self>) {
+        self.tried = None;
+        self.edit(|state| state.unreached.clear(), cx);
     }
 
     fn identified(
@@ -757,18 +834,21 @@ impl Session {
                 state.connecting = false;
                 state.reaching.clear();
                 if state.connected {
-                    state.endpoint = state.connected_rpc.clone();
+                    state.endpoint = addressed(&state.connected_rpc);
                 }
             },
             cx,
         );
         match answer {
-            Ok(status) => cx.emit(Identified {
-                origin,
-                source,
-                status,
-            }),
-            Err(error) => self.connect_failed(origin, error.to_string(), cx),
+            Ok(status) => {
+                self.let_go(cx);
+                cx.emit(Identified {
+                    origin,
+                    source,
+                    status,
+                })
+            }
+            Err(error) => self.unanswered(origin, error, cx),
         }
     }
 
@@ -779,55 +859,116 @@ impl Session {
         status: backend::NodeStatus,
         cx: &mut Context<Self>,
     ) {
-        self.aim(&origin, cx);
+        self.aim(&origin, &source, false, cx);
         self.connect_answered(origin, source, Ok(status), cx);
     }
 
-    fn aim(&mut self, origin: &str, cx: &mut Context<Self>) {
+    fn aim(
+        &mut self,
+        origin: &str,
+        source: &StatusSource,
+        identifies: bool,
+        cx: &mut Context<Self>,
+    ) {
         self.attempt_choice = self
             .join_choice
             .as_ref()
             .filter(|(node, _)| node == origin)
             .map(|(_, verified)| *verified);
+        self.let_go(cx);
         self.edit(
             |state| {
-                state.endpoint = origin.to_owned();
+                let pasted = state.endpoint.trim_start().starts_with(ACCESS_MARK);
+                if backend::has_address(origin) | !pasted {
+                    state.endpoint = addressed(origin);
+                }
                 state.endpoint_error.clear();
                 state.error.clear();
                 state.connecting = true;
                 state.reaching = origin.to_owned();
-                state.unreached.clear();
             },
             cx,
         );
+        self.tried = Some(Tried {
+            origin: origin.to_owned(),
+            source: source.clone(),
+            identifies,
+            typed: self.state.endpoint.clone(),
+            waits: !self.state.connected,
+            way: Way::Shut,
+            heard: None,
+        });
         cx.emit(SessionEvent::Reaching);
         self.hear_reach(origin, cx);
     }
 
     #[cfg(feature = "reach")]
     fn hear_reach(&mut self, origin: &str, cx: &mut Context<Self>) {
+        backend::reach::renew(origin);
         let Some(mut reaching) = backend::reach::reaching(origin) else {
-            self.reach_heard = None;
             return;
         };
-        self.reach_heard = Some(cx.spawn(async move |this, cx| {
-            loop {
-                let words = backend::reach::unreached(&reaching.borrow_and_update());
-                let told = this.update(cx, |this, cx| {
-                    this.edit(|state| state.unreached = words, cx);
-                });
-                if told.is_err() {
-                    return;
-                }
-                if reaching.changed().await.is_err() {
+        let now = reaching.borrow_and_update().clone();
+        let heard = cx.spawn(async move |this, cx| {
+            while reaching.changed().await.is_ok() {
+                let now = reaching.borrow_and_update().clone();
+                if this
+                    .update(cx, |this, cx| this.reach_moved(&now, cx))
+                    .is_err()
+                {
                     return;
                 }
             }
-        }));
+        });
+        self.edit(
+            |state| state.unreached = backend::reach::unreached(&now),
+            cx,
+        );
+        if let Some(tried) = &mut self.tried {
+            tried.heard = Some(heard);
+            if now == backend::reach::Reaching::Linked {
+                tried.way = Way::Open;
+            }
+        }
     }
 
     #[cfg(not(feature = "reach"))]
     fn hear_reach(&mut self, _: &str, _: &mut Context<Self>) {}
+
+    #[cfg(feature = "reach")]
+    fn reach_moved(&mut self, now: &backend::reach::Reaching, cx: &mut Context<Self>) {
+        let Some(tried) = &mut self.tried else {
+            return;
+        };
+        tried.way = match *now == backend::reach::Reaching::Linked {
+            true => Way::OpenedMeanwhile,
+            false => Way::Shut,
+        };
+        self.edit(|state| state.unreached = backend::reach::unreached(now), cx);
+        if !self.state.connecting {
+            self.take_up(cx);
+        }
+    }
+
+    /// The attempt asked once more where its way opened since it last was, and nothing said; false
+    /// where it did not, or the attempt does not wait.
+    fn take_up(&mut self, cx: &mut Context<Self>) -> bool {
+        let opened = (self.tried.as_ref())
+            .is_some_and(|tried| tried.goes_on() && tried.way == Way::OpenedMeanwhile);
+        if opened {
+            self.again(cx);
+        }
+        opened
+    }
+
+    /// The reach of the attempt out, moved to `now` as the device's own would move it.
+    #[cfg(all(feature = "reach", any(test, feature = "test-support")))]
+    pub fn reach_moves(&mut self, now: &backend::reach::Reaching, cx: &mut Context<Self>) {
+        if let Some(tried) = &mut self.tried {
+            tried.heard = Some(Task::ready(()));
+        }
+        self.reach_moved(now, cx);
+    }
 
     fn presume(&mut self, origin: &str, saved: backend::RecentEndpoint, cx: &mut Context<Self>) {
         let Some(genesis) = saved.genesis else {
@@ -889,6 +1030,7 @@ impl Session {
         error: noded_client::Error,
         cx: &mut Context<Self>,
     ) {
+        self.let_go(cx);
         tracing::debug!(target: "ducktape::app", %error, "status not answered");
         self.edit(|state| state.link = Link::after(&error), cx);
         if self.follow.is_none() {
@@ -946,8 +1088,9 @@ impl Session {
             Err(error) if self.confirming => {
                 return self.unconfirmed(source, error, cx);
             }
-            Err(error) => return self.connect_failed(origin, error.to_string(), cx),
+            Err(error) => return self.unanswered(origin, error, cx),
         };
+        self.let_go(cx);
         #[cfg(feature = "reach")]
         self.known.update(cx, |known, cx| {
             known.answered(&origin, &status.identity, cx)
@@ -996,6 +1139,9 @@ impl Session {
         self.edit(
             |state| {
                 state.connected_rpc = origin.clone();
+                if !backend::has_address(&origin) {
+                    state.endpoint.clear();
+                }
                 state.network = network.clone();
                 state.founded = status.time;
                 state.genesis = Some(status.genesis);
@@ -1032,7 +1178,47 @@ impl Session {
         self.connect_failed(origin, format!("{who}: {sentence}"), cx);
     }
 
+    /// The request of the attempt for the node at `origin` ended with no status: asked once more
+    /// where the way opened meanwhile, else said, and the attempt over unless it waits.
+    fn unanswered(&mut self, origin: String, error: noded_client::Error, cx: &mut Context<Self>) {
+        use noded_client::Error::{Offline, Transport, Unreachable};
+        let silent = matches!(error, Offline(_) | Transport(_) | Unreachable(_));
+        if silent && self.take_up(cx) {
+            return;
+        }
+        let said = match silent & !backend::has_address(&origin) {
+            true => self.missed(&origin, cx),
+            false => error.to_string(),
+        };
+        let goes_on = silent && self.tried.as_ref().is_some_and(Tried::goes_on);
+        if !goes_on {
+            self.let_go(cx);
+        }
+        self.connect_failed(origin, said, cx);
+    }
+
+    /// Why the node at `origin`, which has no address, did not answer: what its reach says, or that
+    /// nothing has while it is still under way.
+    fn missed(&self, origin: &str, cx: &gpui_kit::App) -> String {
+        if !self.state.unreached.is_empty() {
+            return self.state.unreached.clone();
+        }
+        let who = self.who(origin, cx);
+        let goes_on = (self.tried.as_ref())
+            .is_some_and(|tried| tried.goes_on() && tried.way == Way::Shut)
+            .then(|| crate::contract::os().facts().device_noun)
+            .map(|device| format!(" This {device} keeps trying while this screen is open."))
+            .unwrap_or_default();
+        format!(
+            "{who} has not answered yet.{goes_on} An invite that was already used or withdrawn gets \
+             no answer: make a new one on a device that is signed in there."
+        )
+    }
+
     fn who(&self, origin: &str, cx: &gpui_kit::App) -> String {
+        if !backend::has_address(origin) {
+            return self.known.read(cx).get().named(origin);
+        }
         let host = origin
             .strip_prefix("https://")
             .or_else(|| origin.strip_prefix("http://"))
@@ -1050,7 +1236,7 @@ impl Session {
         let said = error.clone();
         self.edit(
             |state| match state.connected {
-                true => state.endpoint = state.connected_rpc.clone(),
+                true => state.endpoint = addressed(&state.connected_rpc),
                 false => state.error = error,
             },
             cx,
@@ -1386,10 +1572,10 @@ impl Session {
         #[cfg(feature = "reach")]
         {
             self.vouching = None;
-            self.reach_heard = None;
         }
         self.asking = None;
         self.source = None;
+        self.let_go(cx);
         self.confirming = false;
         self.edit(
             |state| {

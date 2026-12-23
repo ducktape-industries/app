@@ -4,6 +4,9 @@ pub const DEFAULT_ENDPOINT: &str = "http://127.0.0.1:8844";
 
 pub const ENDPOINT_REFUSAL: &str = "A node address is a host and an optional port (127.0.0.1:8844), with http:// or https:// in front if you like, and nothing else.";
 
+/// What access info begins with where a person copies and pastes it.
+pub const ACCESS_MARK: &str = "🦆";
+
 /// The origin of a node URL, or `None` for anything that is not one. A bare
 /// `host:port`, IP or `localhost` is what a node prints for itself and what
 /// people paste, so no scheme there means `http://`; a bare name with no
@@ -12,6 +15,9 @@ pub const ENDPOINT_REFUSAL: &str = "A node address is a host and an optional por
 /// otherwise parse as a URL whose scheme is `localhost`.
 pub fn endpoint_origin(url: &str) -> Option<String> {
     let url = url.trim();
+    if url.starts_with(ACCESS_MARK) {
+        return None;
+    }
     let url = match url.contains("://") {
         true => url::Url::parse(url).ok()?,
         false => {
@@ -91,6 +97,7 @@ mod tests {
             "host/v1",
             "a:b@host",
             "host?x=1",
+            "🦆aebagbaf",
         ] {
             assert_eq!(endpoint_origin(junk), None, "{junk:?}");
         }

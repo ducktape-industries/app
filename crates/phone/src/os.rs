@@ -496,6 +496,8 @@ impl PhoneOs {
             os_edits_touched_text: cfg!(target_os = "ios"),
             device_label: "Phone",
             device_noun: "phone",
+            local_network_page: cfg!(target_os = "ios")
+                .then_some("Settings \u{2192} Privacy & Security \u{2192} Local Network"),
             one_layout: true,
             floats: false,
             motion: if cfg!(target_os = "android") {

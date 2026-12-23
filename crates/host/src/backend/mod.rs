@@ -44,8 +44,8 @@ pub fn dirs() -> &'static crate::contract::Dirs {
 }
 #[cfg(feature = "reach")]
 pub use access::{
-    HeldAccess, device_invite, drop_another, held_access, held_in, note_access, note_proof,
-    open_access, spend_invite,
+    HeldAccess, access_pasted, device_invite, drop_another, held_access, held_in, note_access,
+    note_proof, open_access, spend_invite,
 };
 
 /// A device holds no access info to hand out without `reach`.
@@ -57,8 +57,9 @@ pub fn device_invite(_: &str) -> Option<(Vec<u8>, String)> {
 pub use networks::records_of;
 pub use networks::{
     NetworkPlace, NetworkRecord, NodeRecord, RecentEndpoint, add_networks, forget_endpoint,
-    keyring_of, load_verification, move_network, networks, networks_in, note_endpoint,
-    note_signed_in, recent_endpoints, recent_of, save_halo_on, save_verification, without_networks,
+    has_address, keyring_of, load_verification, move_network, named, networks, networks_in,
+    note_endpoint, note_signed_in, placed, recent_endpoints, recent_of, save_halo_on,
+    save_verification, without_networks,
 };
 pub(crate) use networks::{load_opened, moves as network_moves, save_notices, save_opened};
 #[cfg(feature = "ui")]

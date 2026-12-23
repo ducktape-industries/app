@@ -657,7 +657,9 @@ impl Entry {
         }
         if let Some((by, mode)) = *opened {
             let replay = match reader.from {
-                Start::Latest => in_flight.as_ref().filter(|in_flight| in_flight.whole),
+                Start::Latest | Start::Other(_) => {
+                    in_flight.as_ref().filter(|in_flight| in_flight.whole)
+                }
                 Start::Next => {
                     reader.after = in_flight.as_ref().map(|in_flight| in_flight.group);
                     None
@@ -668,7 +670,7 @@ impl Entry {
             for data in replay.iter().flat_map(|in_flight| in_flight.replay()) {
                 match mode {
                     Mode::Datagram => ends.latest.put(data),
-                    Mode::Stream => {
+                    Mode::Stream | Mode::Other(_) => {
                         // the data path holds the replay (`request_holding`)
                         let _ = ends.data.try_send(data);
                     }
@@ -986,7 +988,7 @@ impl Conn {
                                 reader.after = latest;
                                 None
                             }
-                            Start::Latest => latest,
+                            Start::Latest | Start::Other(_) => latest,
                         };
                         let _ = reader.heard.send(Heard::Subscribed { by, mode, latest });
                     }
@@ -1027,7 +1029,7 @@ impl Conn {
             }
             Control::Ended { request, reason } => {
                 let word = match reason {
-                    End::TrackEnded => refusal::TRACK_ENDED,
+                    End::TrackEnded | End::Other(_) => refusal::TRACK_ENDED,
                     End::PublisherGone => refusal::PUBLISHER_GONE,
                     End::GrantRevoked => refusal::NOT_GRANTED,
                 };
@@ -1931,7 +1933,9 @@ fn heard_slice(conn: &Conn, header: GroupHeader, objects: Vec<Vec<u8>>, end: End
     };
     let mut next = match end {
         Ending::More => *counted.entry(header.group).or_default(),
-        Ending::Complete | Ending::Cut => counted.remove(&header.group).unwrap_or_default(),
+        Ending::Complete | Ending::Cut | Ending::Other(_) => {
+            counted.remove(&header.group).unwrap_or_default()
+        }
     };
     for body in objects {
         let item = Data::Object {
@@ -1950,7 +1954,7 @@ fn heard_slice(conn: &Conn, header: GroupHeader, objects: Vec<Vec<u8>>, end: End
     let complete = match end {
         Ending::More => return,
         Ending::Complete => true,
-        Ending::Cut => false,
+        Ending::Cut | Ending::Other(_) => false,
     };
     let item = Data::GroupEnd {
         group: header.group,
@@ -2094,6 +2098,7 @@ async fn write(conn: Arc<Conn>, alias: oneshot::Receiver<Alias>, objects: Arc<Ou
                 }
                 open = (!end).then_some((group, None));
             }
+            (_, Mode::Other(_)) => return,
         }
     }
     #[cfg(not(feature = "browser"))]

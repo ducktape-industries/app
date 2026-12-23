@@ -205,10 +205,11 @@ impl Snapshot {
             true => t.says("No network", "네트워크 없음").to_owned(),
             false => session.network.clone(),
         };
+        let reaching = seen.known.named(&session.reaching);
         let trouble = match (session.connecting, session.connected, &session.link) {
             (true, _, _) => Some(t.says(
-                format!("Reaching {}…", session.reaching),
-                format!("{}에 연결하는 중…", session.reaching),
+                format!("Reaching {reaching}…"),
+                format!("{reaching}에 연결하는 중…"),
             )),
             (false, false, _) => Some(t.says("Not connected", "연결 안 됨").to_owned()),
             (false, true, Link::Reconnecting) => {

@@ -1531,7 +1531,8 @@ impl Root {
     /// a drag down, Cancel, a program or a tab's root opened over it, its
     /// approval, the network left), forgets what it found and drops its
     /// call, as the desktop's dialog closing does; what it showed is kept
-    /// to draw it going. A finger on the sheet lets go of it.
+    /// to draw it going. Switch network going, an attempt made on it waits
+    /// no longer. A finger on the sheet lets go of it.
     fn set_sheet(&mut self, sheet: Option<Sheet>, cx: &mut Context<Self>) {
         if self.sheet == sheet {
             return;
@@ -1541,6 +1542,9 @@ impl Root {
             self.shared
                 .account
                 .update(cx, |account, cx| account.approve_closed(cx));
+        }
+        if self.sheet == Some(Sheet::Switch) {
+            (self.shared.session).update(cx, |session, cx| session.waits_for_its_way(false, cx));
         }
         self.sheet = sheet;
         self.sheet_drag = None;
@@ -4416,7 +4420,7 @@ mod tests {
         run_out(cx);
         assert_eq!(paste_over(&search, "pages", cx), "pages", "Home's filter");
         show_switch(&root, cx);
-        let access = "ducktape-access:abc";
+        let access = "🦆abc";
         assert_eq!(paste_over(&node, access, cx), access, "Switch network");
         root.update(cx, |root, cx| root.back(cx));
         run_out(cx);
@@ -4429,6 +4433,58 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn a_way_that_opens_late_is_taken_up_only_while_switch_network_is_up(cx: &mut TestAppContext) {
+        use ducktape_host::backend::reach::Reaching;
+        use ducktape_host::session::SessionState;
+        use ducktape_host::session::tests::source;
+        use join::tests::until;
+        let (root, _, cx) = phone(cx);
+        let shared = root.read_with(cx, |root, _| root.shared.clone());
+        let connected = SessionState {
+            connected: true,
+            connected_rpc: "http://127.0.0.1:1".into(),
+            network: "testkit".into(),
+            ..SessionState::default()
+        };
+        (shared.session).update(cx, |session, cx| session.seed(connected, cx));
+        let silent = || source(|_| Err(noded_client::Error::Unreachable("no way opened".into())));
+        let opened = |cx: &mut VisualTestContext| {
+            (shared.session).update(cx, |session, cx| session.reach_moves(&Reaching::Linked, cx));
+            run_out(cx);
+        };
+        let tried = |waits: bool, cx: &mut VisualTestContext| {
+            let (from, asked) = silent();
+            shared.session.update(cx, |session, cx| {
+                session.connect_through("http://127.0.0.1:9".into(), from, cx);
+                session.reach_moves(&Reaching::Seeking, cx);
+                if waits {
+                    session.waits_for_its_way(true, cx);
+                }
+            });
+            until(cx, |_| asked.get() == 1);
+            run_out(cx);
+            asked
+        };
+        let picked = tried(false, cx);
+        opened(cx);
+        assert_eq!(
+            picked.get(),
+            1,
+            "a pick no screen waits on moved the reader"
+        );
+        show_switch(&root, cx);
+        let asked = tried(true, cx);
+        opened(cx);
+        until(cx, |_| asked.get() == 2);
+        let asked = tried(true, cx);
+        root.update(cx, |root, cx| root.back(cx));
+        run_out(cx);
+        show_switch(&root, cx);
+        opened(cx);
+        assert_eq!(asked.get(), 1, "closing the sheet kept its attempt");
+    }
+
+    #[gpui_kit::test]
     fn what_switch_network_is_given_is_read_by_the_session_as_the_first_join_is(
         cx: &mut TestAppContext,
     ) {
@@ -4436,9 +4492,10 @@ mod tests {
         show_switch(&root, cx);
         let (shared, join) = root.read_with(cx, |root, _| (root.shared.clone(), root.join.clone()));
         cx.update(|window, cx| {
-            join.read(cx).node.clone().update(cx, |node, cx| {
-                node.set_value("ducktape-access:abc", window, cx)
-            })
+            join.read(cx)
+                .node
+                .clone()
+                .update(cx, |node, cx| node.set_value("🦆abc", window, cx))
         });
         click("join/connect", cx);
         let read = shared

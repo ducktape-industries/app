@@ -14,6 +14,31 @@ mod former;
 
 const KEPT: &str = "networks";
 
+/// How the URL of a node this device holds no address for ends: only access info reaches it.
+pub(super) const UNADDRESSED: &str = ".invalid";
+
+/// Whether `url` is an address, which a person may be shown.
+pub fn has_address(url: &str) -> bool {
+    !host_of(url).ends_with(UNADDRESSED)
+}
+
+/// The node of `network` at `url` in one word: its URL, or the network's name where it has no address.
+pub fn named<'a>(network: &'a str, url: &'a str) -> &'a str {
+    match has_address(url) {
+        true => url,
+        false => network,
+    }
+}
+
+/// The node of `network` at `url` as a list names it: the network, and the node's host where it has
+/// one.
+pub fn placed(network: &str, url: &str) -> String {
+    match has_address(url) {
+        true => format!("{network} · {}", host_of(url)),
+        false => network.to_owned(),
+    }
+}
+
 /// One chain this device knows: the facts it keeps for it, each here and nowhere else.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -82,9 +107,15 @@ impl NetworkPlace {
 }
 
 impl RecentEndpoint {
-    /// The node's host and port, the URL without its scheme.
+    /// The node's host and port, the URL without its scheme; its network's name where it has no
+    /// address.
     pub fn host(&self) -> &str {
-        host_of(&self.url)
+        host_of(self.named())
+    }
+
+    /// The node in one word ([`named`]).
+    pub fn named(&self) -> &str {
+        named(&self.network, &self.url)
     }
 
     /// The network's name.
@@ -92,9 +123,9 @@ impl RecentEndpoint {
         self.network.clone()
     }
 
-    /// How a list names this node: its network and host.
+    /// How a list names this node ([`placed`]).
     pub fn label(&self) -> String {
-        format!("{} · {}", self.network, self.host())
+        placed(&self.network, &self.url)
     }
 }
 

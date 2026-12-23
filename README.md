@@ -269,7 +269,8 @@ newest Linux archive of each channel.
   asked as `op.submit` asks it, and the steps that ask share one card), `program.describe`,
   `chain.status`/`block`/`blocks`/`heads`, `invite.create`,
   `invite.device` (with feature `reach`: this node's signed access info carrying a fresh invite
-  secret for one more device, which the view then registers with identity `Invite`),
+  secret for one more device, begun with 🦆 as every access info a person copies and pastes is,
+  which the view then registers with identity `Invite`),
   `blob.get` (a blob's body, kept on disk by its id once read), `blob.manifest`, `blob.section` (one custom section of a blob), each read through the host's blob store, `link.open`, `link.catch` (an `https://` page opened in the system browser at a press, answered with the whole address of the one request it makes back to a loopback port on this computer; the desktop only, host feature `catch`, `crates/host/src/browser.rs`; one catch per port: a newer one refuses the older, and a view's catches end with it), `link.window`, `link.pane` (a new pane beside the view, a window of its own in the headless layout; a phone's goes over it), `link.read` (what a link holds, a range at a time: a `duck://` file or blob off the node its chain names, or an `http(s)` link at a public address, fetched from this machine), `host.widget` (the one MessagePack method: a tree
   command), `live.*` (`publish`/`send`/`subscribe`/`tracks`: a view's live
   tracks through the node's relay, off consensus, on one QUIC or websocket

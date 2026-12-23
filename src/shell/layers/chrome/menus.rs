@@ -28,7 +28,7 @@ impl Chrome {
         let breath = pulse(&states.link, drawn.bar.motion, ink, window, cx);
         let chain = &states.chain;
         let ok = states.link == Link::Connected;
-        let host = noded_client::endpoint::host_of(&states.connected_rpc).to_owned();
+        let placed = crate::backend::placed(&states.network, &states.connected_rpc);
         let now = crate::runtime::notify::wall();
         let (block_age, heard_age) = (now - chain.block_seen, now - chain.heard);
         let row = |key: &'static str, value: String, code: bool| {
@@ -121,7 +121,7 @@ impl Chrome {
                             .child(
                                 mono(400, 12.)
                                     .text_color(ink.muted)
-                                    .child(words("node", format!("{} · {host}", states.network))),
+                                    .child(words("node", placed)),
                             ),
                     ),
             )

@@ -5,6 +5,7 @@
 use super::look::{self, Palette};
 use super::{about, account};
 use ducktape_host::a11y::Control as _;
+use ducktape_host::backend::has_address;
 use ducktape_host::backend::join::JOIN_WAIT;
 use ducktape_host::contract::{Keyboard, SoftKeyboard};
 use ducktape_host::motion::loading_circle;
@@ -109,6 +110,7 @@ impl Join {
             .recent()
             .into_iter()
             .next()
+            .filter(|entry| has_address(&entry.url))
             .map(|entry| entry.url);
         let node = cx.new(|cx| {
             InputState::new(window, cx)
@@ -209,6 +211,7 @@ impl Join {
             .recent()
             .into_iter()
             .next()
+            .filter(|entry| has_address(&entry.url))
             .map(|entry| entry.url)
             .unwrap_or_default();
         self.node.update(cx, |node, cx| {
@@ -225,8 +228,9 @@ impl Join {
     ) {
         self.refused = None;
         let session = self.shared.session.clone();
-        if !session.update(cx, switched) {
-            cx.emit(Stayed);
+        match session.update(cx, switched) {
+            true => session.update(cx, |session, cx| session.waits_for_its_way(true, cx)),
+            false => cx.emit(Stayed),
         }
         cx.notify();
     }
@@ -373,17 +377,20 @@ impl Join {
         let switching = self.switching(cx);
         let unlocking = matches!(self.shared.screen.read(cx).get(), Screen::Unlock { .. });
         let problem = match switching {
-            true => self.refused.clone(),
+            true => Some(session.unreached.clone())
+                .filter(|said| !said.is_empty())
+                .or_else(|| self.refused.clone()),
             false => [&session.endpoint_error, &session.unreached, &session.error]
                 .into_iter()
                 .chain(unlocking.then_some(&account.error))
                 .find(|said| !said.is_empty())
                 .cloned(),
         };
+        let known = self.shared.known.read(cx).get().clone();
         let reaching = if session.connecting {
-            Some(host_of(&session.reaching).to_owned())
+            Some(host_of(&known.named(&session.reaching)).to_owned())
         } else if unlocking && problem.is_none() {
-            Some(host_of(&session.connected_rpc).to_owned())
+            Some(host_of(&known.named(&session.connected_rpc)).to_owned())
         } else {
             None
         };
@@ -502,7 +509,6 @@ impl Join {
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .child(top);
-        let known = self.shared.known.read(cx).get().clone();
         if !known.networks.is_empty() {
             body = body.child(
                 div()
@@ -541,11 +547,11 @@ impl Join {
     ) -> AnyElement {
         let url = node.url.clone();
         let title = if node.network.is_empty() {
-            host_of(&node.url).to_owned()
+            node.host().to_owned()
         } else {
             node.network.clone()
         };
-        let caption = node.url.clone();
+        let caption = has_address(&node.url).then(|| node.url.clone());
         let tail = if node.url == current {
             look::text(look::CAPTION, FontWeight::NORMAL, palette.muted())
                 .child("Current")
@@ -554,7 +560,7 @@ impl Join {
             let forgotten = node.url.clone();
             div()
                 .id(SharedString::from(format!("join/forget/{at}")))
-                .control(Role::Button, format!("Forget {}", node.url))
+                .control(Role::Button, format!("Forget {}", node.named()))
                 .debug_selector(move || format!("join/forget/{at}"))
                 .size(px(look::HIT))
                 .flex_none()
@@ -606,12 +612,12 @@ impl Join {
                             .truncate()
                             .child(title),
                     )
-                    .child(
+                    .children(caption.map(|caption| {
                         look::text(look::CAPTION, FontWeight::NORMAL, palette.muted())
                             .font_family(ducktape_host::fonts::FAMILY_MONO)
                             .truncate()
-                            .child(caption),
-                    ),
+                            .child(caption)
+                    })),
             )
             .on_click(cx.listener(move |this, _, _, cx| {
                 let url = url.clone();
@@ -993,11 +999,11 @@ fn header(session: &SessionState, palette: Palette, cx: &Context<Join>) -> Div {
                     .truncate()
                     .child(session.network.clone()),
             )
-            .child(
+            .children(has_address(&session.connected_rpc).then(|| {
                 look::text(look::CAPTION, FontWeight::NORMAL, palette.muted())
                     .truncate()
-                    .child(host_of(&session.connected_rpc).to_owned()),
-            ),
+                    .child(host_of(&session.connected_rpc).to_owned())
+            })),
     )
 }
 
@@ -1302,10 +1308,7 @@ pub(super) mod tests {
         join.update(cx, |join, cx| join.back(cx));
         cx.run_until_parked();
         press(cx, "join/node");
-        assert_eq!(
-            paste_over(&node, "ducktape-access:abc", cx),
-            "ducktape-access:abc"
-        );
+        assert_eq!(paste_over(&node, "🦆abc", cx), "🦆abc");
         os_edits_touched_text_for_test(false);
         touch_first_for_test(false);
     }

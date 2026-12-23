@@ -327,7 +327,7 @@ pub(crate) fn spot_networks<'a>(
         let state = reads.read(&net.session).get();
         networks.push(SpotNetwork {
             label: state.network.clone(),
-            host: state.connected_rpc.clone(),
+            host: crate::backend::named(&state.network, &state.connected_rpc).to_owned(),
             node: state.connected_rpc.clone(),
             reached: Some(reached(windows, chain, &net, headless, reads)),
         });

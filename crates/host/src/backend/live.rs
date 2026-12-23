@@ -170,7 +170,7 @@ impl Outbox {
                 state.cut = Some(group);
                 Pushed::Cut(group)
             }
-            Mode::Stream => {
+            Mode::Stream | Mode::Other(_) => {
                 state.cut = None;
                 state.out.push_back(Out::Object(object));
                 Pushed::Queued { ahead: queued }

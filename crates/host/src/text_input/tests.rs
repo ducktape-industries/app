@@ -321,16 +321,16 @@ fn the_oss_edit_menu_lands_in_the_focused_field_with_no_view_around_it(cx: &mut 
     let (state, _keys, mut native) = line("typed before", cx);
     let value =
         |native: &VisualTestContext| state.read_with(native, |state, _| state.value().to_string());
-    let copied = ClipboardItem::new_string("ducktape-access:abc\n".to_owned());
+    let copied = ClipboardItem::new_string("🦆abc\n".to_owned());
     native.cx.write_to_clipboard(copied);
     pick(EditAction::SelectAll, &mut native);
     pick(EditAction::Paste, &mut native);
-    assert_eq!(value(&native), "ducktape-access:abc");
+    assert_eq!(value(&native), "🦆abc");
     pick(EditAction::SelectAll, &mut native);
     pick(EditAction::Cut, &mut native);
     assert_eq!(value(&native), "");
     let cut = native.cx.read_from_clipboard().and_then(|item| item.text());
-    assert_eq!(cut.as_deref(), Some("ducktape-access:abc"));
+    assert_eq!(cut.as_deref(), Some("🦆abc"));
     native.update(|window, cx| window.blur(cx));
     pick(EditAction::Paste, &mut native);
     assert_eq!(value(&native), "", "a pick reached a field out of focus");

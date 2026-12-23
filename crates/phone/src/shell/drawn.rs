@@ -132,7 +132,7 @@ fn heading(shared: &Shared, reads: &Reads) -> Heading {
         connected: session.connected,
         connecting: session.connecting,
         link: session.link.clone(),
-        reaching: session.reaching.clone(),
+        reaching: (reads.read(&shared.known).get()).named(&session.reaching),
         error: session.error.clone(),
     }
 }

@@ -805,8 +805,7 @@ impl LauncherLayer {
 
     fn node_caption(&self, cx: &App) -> String {
         let session = self.session.read(cx).get();
-        let host = noded_client::endpoint::host_of(&session.connected_rpc);
-        format!("{} · {host}", session.network)
+        crate::backend::placed(&session.network, &session.connected_rpc)
     }
 }
 

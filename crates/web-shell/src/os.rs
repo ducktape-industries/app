@@ -216,6 +216,7 @@ impl OsServices for WebOs {
             os_edits_touched_text: false,
             device_label: "Browser",
             device_noun: "browser",
+            local_network_page: None,
             one_layout: touch_is_the_primary_pointer(),
             floats: false,
             motion: ducktape_host::motion::IOS,

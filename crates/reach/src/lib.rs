@@ -284,7 +284,7 @@ async fn tended(
 }
 
 async fn accepting(mut opened: mpsc::UnboundedReceiver<Opening>, halo: Arc<Halo>, node: PublicKey) {
-    while let Some(answer) = opened.recv().await {
+    while let Some(mut answer) = opened.recv().await {
         let halo = halo.clone();
         let node = node.clone();
         tokio::spawn(async move {
@@ -296,7 +296,11 @@ async fn accepting(mut opened: mpsc::UnboundedReceiver<Opening>, halo: Arc<Halo>
                     .await
                     .ok()
             };
-            let Some(stream) = stream.await else {
+            let opened = tokio::select! {
+                opened = stream => opened,
+                () = answer.closed() => return,
+            };
+            let Some(stream) = opened else {
                 let said = "no stream to the node opened over halo";
                 let _ = answer.send(Err(io::Error::new(io::ErrorKind::NotConnected, said)));
                 return;

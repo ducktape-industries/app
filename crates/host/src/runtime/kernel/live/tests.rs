@@ -456,22 +456,14 @@ fn a_request_the_node_holds_hears_it_waits_and_goes_on() {
 #[test]
 fn every_code_the_node_says_is_a_word_a_view_knows() {
     let codes = [
-        Code::BadProof,
-        Code::NotGranted,
-        Code::Unknown,
-        Code::Duplicate,
-        Code::TooLarge,
-        Code::Malformed,
+        (Code::BadProof, refusal::BAD_PROOF),
+        (Code::NotGranted, refusal::NOT_GRANTED),
+        (Code::Unknown, refusal::UNKNOWN_TRACK),
+        (Code::Duplicate, refusal::DUPLICATE_TRACK),
+        (Code::TooLarge, refusal::TOO_LARGE),
+        (Code::Malformed, refusal::MALFORMED_REQUEST),
     ];
-    for code in codes {
-        let word = match code {
-            Code::BadProof => refusal::BAD_PROOF,
-            Code::NotGranted => refusal::NOT_GRANTED,
-            Code::Unknown => refusal::UNKNOWN_TRACK,
-            Code::Duplicate => refusal::DUPLICATE_TRACK,
-            Code::TooLarge => refusal::TOO_LARGE,
-            Code::Malformed => refusal::MALFORMED_REQUEST,
-        };
+    for (code, word) in codes {
         assert_eq!(code.as_str(), word);
     }
 }
