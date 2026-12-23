@@ -210,6 +210,13 @@ fn worded_as(entry: &Entry, banner: &Notice, network: &str) -> bool {
     titled && (&entry.body, &entry.link) == (&banner.body, &banner.link)
 }
 
+/// Which chain's rows, and how many times any log had changed: equal, the centre lists the same.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct EntriesRev {
+    chain: String,
+    rev: u64,
+}
+
 /// The notification centre: every held chain's log by chain id, the
 /// device's rows, and what the policy remembers between notices.
 #[derive(Default)]
@@ -266,7 +273,16 @@ pub fn wall() -> i64 {
 impl Center {
     /// `chain`'s log held from now on, read off disk the first time.
     pub fn hold(&mut self, chain: &str) {
-        self.log_of(chain);
+        if !self.holds(chain) {
+            self.bring_in(chain, Log::of(chain));
+        }
+    }
+
+    fn bring_in(&mut self, chain: &str, log: Log) {
+        self.moves += 1;
+        self.chains
+            .insert(chain.to_owned(), log.moved_at(self.moves));
+        self.touch();
     }
 
     /// `chain`'s log handed to the disk and let go: its network left the app.
@@ -282,11 +298,8 @@ impl Center {
     }
 
     fn log_of(&mut self, chain: &str) -> &mut Log {
-        let Center { chains, moves, .. } = self;
-        chains.entry(chain.to_owned()).or_insert_with(|| {
-            *moves += 1;
-            Log::of(chain).moved_at(*moves)
-        })
+        self.hold(chain);
+        self.chains.entry(chain.to_owned()).or_default()
     }
 
     fn rows_of(&self, chain: &str) -> impl DoubleEndedIterator<Item = &Entry> {
@@ -620,11 +633,6 @@ impl Center {
         rows + self.device.iter().filter(|entry| !entry.read).count()
     }
 
-    pub fn row_count(&self, chain: &str) -> usize {
-        let rows = self.chains.get(chain).map_or(0, |log| log.rows.len());
-        rows + self.device.len()
-    }
-
     pub fn unread_items(&self, chain: &str) -> Vec<UnreadItem> {
         (self.chains.get(chain)).map_or_else(Vec::new, |log| log.rows.unread_items())
     }
@@ -646,9 +654,11 @@ impl Center {
         taken
     }
 
-    /// How many times any log changed: equal, it lists what it listed.
-    pub fn rev(&self) -> u64 {
-        self.rev
+    pub fn entries_rev(&self, chain: &str) -> EntriesRev {
+        EntriesRev {
+            chain: chain.to_owned(),
+            rev: self.rev,
+        }
     }
 
     /// A row of `chain`'s, or the device's, picked: read now, and handed
@@ -971,10 +981,7 @@ impl Center {
 
     #[cfg(test)]
     pub(super) fn open_log(&mut self, network: &str, path: Option<PathBuf>) {
-        self.moves += 1;
-        let log = Log::read(path).moved_at(self.moves);
-        self.chains.insert(network.to_owned(), log);
-        self.touch();
+        self.bring_in(network, Log::read(path));
     }
 
     /// The device's own rows off disk, as the host starts:

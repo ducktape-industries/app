@@ -1298,6 +1298,51 @@ fn a_notice_arriving_keeps_the_scrolled_bell_where_it_was(cx: &mut TestAppContex
     );
 }
 
+#[gpui_kit::test]
+fn a_bell_open_through_the_connect_lists_the_rows_it_counts(cx: &mut TestAppContext) {
+    const PROGRAM: &str = "pane-bell-kept-view";
+    const KEPT: &str = "bell-kept#1";
+    let (app, _, view, mut native) = console(cx);
+    let id = native.update(|_, cx| {
+        let settings = app.prefs.read(cx).get().notify.clone();
+        let post = view_wire::methods::Notification {
+            title: "Kept".into(),
+            body: "From the last launch".into(),
+            ..Default::default()
+        };
+        let mut center = app.notifications.read(cx).center().lock();
+        let _ = center.post(KEPT, &settings, PROGRAM, "Bell", post, 0);
+        center.logged(KEPT).unwrap()
+    });
+    app.notifications.update(&mut native, |notifications, cx| {
+        _ = notifications.refresh(cx)
+    });
+    show(
+        &view,
+        Some(Overlay::Menu(Popover::Notifications)),
+        &mut native,
+    );
+    let row = format!("console:notif/{id}");
+    let nodes = native.update(draw);
+    assert!(
+        !ids(&nodes).contains(&row),
+        "listed before its network was known"
+    );
+
+    app.net.network.bind_for_test(KEPT);
+    app.session.update(&mut native, |_, cx| {
+        cx.emit(super::entities::SessionEvent::Connected {
+            origin: String::new(),
+        })
+    });
+    native.run_until_parked();
+    let nodes = native.update(draw);
+    assert!(
+        ids(&nodes).contains(&row),
+        "counted and not listed: {nodes}"
+    );
+}
+
 /// The updater's own row in the bell, a program the roster does not list:
 /// named by its words and where it is from, never blank; clicked, the bell
 /// closes and Settings opens on its Updates page.

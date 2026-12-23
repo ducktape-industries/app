@@ -59,9 +59,9 @@ fn origins_survive_reopening_without_acknowledging_or_masking_notices() {
     let mut center = Center::default();
     center.open_log(DEV, Some(path.clone()));
     let asked = [part(Some(2)), part(None)];
-    let rev = center.rev();
+    let rev = center.entries_rev(DEV);
     assert_eq!(center.read_parts(DEV, &asked), vec![PartRead::default(); 2]);
-    assert_eq!(center.rev(), rev);
+    assert_eq!(center.entries_rev(DEV), rev);
     add(&mut center, 8, Some(2), 100);
     start(&mut center, 10);
     flushed(&mut center, &path);
@@ -94,11 +94,11 @@ fn each_click_finds_the_oldest_remaining_original_and_only_a_read_consumes_it() 
     add(&mut center, 12, Some(3), 102);
     add(&mut center, 11, Some(2), 101);
     add(&mut center, 10, None, 101);
-    let rev = center.rev();
+    let rev = center.entries_rev(DEV);
     assert_eq!(center.oldest_unread(DEV, &item()), Some(link(11)));
     assert_eq!(center.oldest_unread(DEV, &item()), Some(link(11)));
     assert_eq!(center.oldest_unread(CHAIN, &item()), None);
-    assert_eq!(center.rev(), rev);
+    assert_eq!(center.entries_rev(DEV), rev);
     let mut shown = ReadPlace {
         conversation: ROOM.into(),
         read_to: 10,

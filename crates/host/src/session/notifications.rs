@@ -1,9 +1,9 @@
 //! One network's rows of the notification centre as the bar and the panes draw them: the
-//! unread count, the row count, the views asking for permission, and the centre's revision, so
-//! a change that leaves the count alone (clearing read rows) still moves it.
+//! unread count, the views asking for permission, and which rows stand (`EntriesRev`), all of one
+//! read of the centre, so a change that leaves the count alone (clearing read rows) still moves it.
 use super::{Prefs, Session, SessionEvent, Slice};
 use crate::runtime::Network;
-use crate::runtime::notify::{self, CenterHandle, Entry, Permission};
+use crate::runtime::notify::{self, CenterHandle, EntriesRev, Entry, Permission};
 use gpui_kit::{App, Context, Entity};
 use std::collections::BTreeSet;
 use std::sync::Arc;
@@ -28,15 +28,20 @@ pub fn permission(
     prefs.update(cx, |prefs, cx| prefs.reload_notify(cx));
 }
 
+/// What one read of the centre says of a chain.
+#[derive(Default, PartialEq)]
+struct Read {
+    entries_rev: EntriesRev,
+    unread: usize,
+    asking: BTreeSet<String>,
+}
+
 /// `network`'s chain's rows of the centre, read off it by `refresh`: after
 /// each of the centre's methods here, on a view's `Intent::Notified`
 /// (`Seats`), after a banner's click (`Windows`), and as the session
 /// connects (`follow`).
 pub struct Notifications {
-    unread: usize,
-    rows: usize,
-    asking: BTreeSet<String>,
-    entries_rev: u64,
+    last_read: Read,
     center: CenterHandle,
     network: Arc<Network>,
 }
@@ -44,14 +49,11 @@ pub struct Notifications {
 impl Notifications {
     pub fn new(center: CenterHandle, network: Arc<Network>) -> Self {
         let mut this = Self {
-            unread: 0,
-            rows: 0,
-            asking: BTreeSet::new(),
-            entries_rev: 0,
+            last_read: Read::default(),
             center,
             network,
         };
-        (this.unread, this.rows, this.asking, this.entries_rev) = this.read();
+        this.last_read = this.read();
         this
     }
 
@@ -60,19 +62,18 @@ impl Notifications {
         self.network.chain().unwrap_or_default()
     }
 
-    fn read(&self) -> (usize, usize, BTreeSet<String>, u64) {
+    fn read(&self) -> Read {
         let chain = self.chain();
         let center = self.center.lock();
         let asking = (center.asking.iter())
             .filter(|(on, _)| on == chain)
             .map(|(_, program)| program.clone())
             .collect();
-        (
-            center.unread(chain),
-            center.row_count(chain),
+        Read {
+            entries_rev: center.entries_rev(chain),
+            unread: center.unread(chain),
             asking,
-            center.rev(),
-        )
+        }
     }
 
     /// Read again each time the session connects or leaves its network: the
@@ -93,20 +94,16 @@ impl Notifications {
     }
 
     pub fn unread(&self) -> usize {
-        self.unread
+        self.last_read.unread
     }
 
-    pub fn entries_rev(&self) -> u64 {
-        self.entries_rev
+    pub fn entries_rev(&self) -> &EntriesRev {
+        &self.last_read.entries_rev
     }
 
     /// The views waiting for a word on their notices.
     pub fn asking(&self, program: &str) -> bool {
-        self.asking.contains(program)
-    }
-
-    pub fn row_count(&self) -> usize {
-        self.rows
+        self.last_read.asking.contains(program)
     }
 
     pub fn unread_items(&self) -> Vec<notify::UnreadItem> {
@@ -214,13 +211,11 @@ impl Notifications {
 
     /// Read off the centre again; notifies only when something moved.
     pub fn refresh(&mut self, cx: &mut Context<Self>) -> bool {
-        let (unread, rows, asking, entries_rev) = self.read();
-        let was = (self.unread, self.rows, &self.asking, self.entries_rev);
-        if (unread, rows, &asking, entries_rev) == was {
+        let read = self.read();
+        if read == self.last_read {
             return false;
         }
-        (self.unread, self.rows, self.asking, self.entries_rev) =
-            (unread, rows, asking, entries_rev);
+        self.last_read = read;
         cx.notify();
         true
     }
@@ -262,7 +257,7 @@ mod tests {
         center.lock().clear_read("");
         assert!(slice.update(cx, |slice, cx| slice.refresh(cx)));
         assert_eq!(seen.get(), 1, "the bell's list lost a row and said nothing");
-        assert_eq!(slice.read_with(cx, |slice, _| slice.unread), 0);
+        assert_eq!(slice.read_with(cx, |slice, _| slice.unread()), 0);
     }
 
     #[gpui_kit::test]
@@ -274,7 +269,7 @@ mod tests {
         let newest_first: Vec<u64> = center.lock().entries("").map(|entry| entry.id).collect();
         let slice = cx.new(|_| Notifications::new(center.clone(), Network::new()));
         slice.read_with(cx, |slice, _| {
-            assert_eq!(slice.row_count(), 3);
+            assert_eq!(slice.row_ids().len(), 3);
             let read = |ix| slice.row_at(ix).map(|(row, above)| (row.id, above));
             assert_eq!(read(0), Some((newest_first[0], None)));
             assert_eq!(read(2), Some((newest_first[2], Some(0))));
@@ -283,7 +278,7 @@ mod tests {
         center.lock().mark_all_read("");
         center.lock().clear_read("");
         assert!(slice.update(cx, |slice, cx| slice.refresh(cx)));
-        assert_eq!(slice.read_with(cx, |slice, _| slice.row_count()), 0);
+        assert_eq!(slice.read_with(cx, |slice, _| slice.row_ids().len()), 0);
     }
 
     #[gpui_kit::test]

@@ -2455,9 +2455,8 @@ impl Root {
                 home::open(shown, seats, &opened, &self.titles, readout, palette, cx)
             }
             Tab::Notifications => {
-                let unread = self.drawn.unread(cx);
                 let listed = self.notices.read(cx).listed();
-                home::notifications(&shown.heading, unread, listed, palette, cx)
+                home::notifications(&shown.heading, listed, palette, cx)
             }
             Tab::Account => {
                 let storage = self.storage.as_ref().map(|(_, kept)| kept);
@@ -3512,6 +3511,90 @@ mod tests {
         assert!(!dot(cx), "the dot stayed with nothing unread");
         click("notifications/clear-read", cx);
         assert_eq!(read(cx), [] as [bool; 0], "Clear read kept a read row");
+    }
+
+    #[gpui_kit::test]
+    fn each_network_landed_on_lists_the_notices_kept_for_it(cx: &mut TestAppContext) {
+        use ducktape_host::runtime::notify::Settings;
+        use ducktape_host::session::Net;
+        const GARAGE: &str = "garage#1";
+        const ATTIC: &str = "attic#2";
+        let (root, _, cx) = phone(cx);
+        let shared = root.read_with(cx, |root, _| root.shared.clone());
+        let settings = Settings {
+            banners: true,
+            in_front: false,
+            views: Default::default(),
+            unasked: None,
+        };
+        let center = shared
+            .notifications
+            .read_with(cx, |it, _| it.center().clone());
+        let post = |chain: &str| {
+            let post = view_wire::methods::Notification {
+                title: "Kept".into(),
+                body: "said".into(),
+                ..Default::default()
+            };
+            let mut center = center.lock();
+            let _ = center.post(chain, &settings, PROGRAM, "Test", post, 100);
+            center.logged(chain).expect("the row logged")
+        };
+        let in_garage = post(GARAGE);
+        post(ATTIC);
+        center.lock().mark_all_read(ATTIC);
+        center.lock().clear_read(ATTIC);
+        let in_attic = post(ATTIC);
+        assert_ne!(in_garage, in_attic, "the two chains' rows share an id");
+        let unread = |chain: &str| center.lock().unread(chain);
+        assert_eq!((unread(GARAGE), unread(ATTIC)), (1, 1));
+        shared.notifications.update(cx, |it, cx| _ = it.refresh(cx));
+        run_out(cx);
+
+        let listed = |cx: &mut VisualTestContext| {
+            [in_garage, in_attic].map(|id| {
+                cx.debug_bounds(format!("notifications/{id}").leak())
+                    .is_some()
+            })
+        };
+        let open_the_tab = |cx: &mut VisualTestContext| {
+            let tab = cx.debug_bounds("tab/notifications").expect("the tab");
+            cx.simulate_click(tab.center(), gpui_kit::Modifiers::none());
+            run_out(cx);
+        };
+        let land = |shared: &Shared, chain: &str, cx: &mut VisualTestContext| {
+            shared.net.network.bind_for_test(chain);
+            shared.session.update(cx, |_, cx| {
+                cx.emit(SessionEvent::Connected {
+                    origin: String::new(),
+                })
+            });
+            run_out(cx);
+            assert!(
+                cx.debug_bounds("notifications/mark-all").is_some(),
+                "{chain}: its unread notice is not counted"
+            );
+        };
+        open_the_tab(cx);
+        assert_eq!(listed(cx), [false, false], "listed before the connect");
+        land(&shared, GARAGE, cx);
+        assert_eq!(listed(cx), [true, false], "launched on the garage");
+        for (chain, rows) in [(ATTIC, [false, true]), (GARAGE, [true, false])] {
+            let there = cx.update(|window, cx| {
+                let net = Net::new(&shared.common, ducktape_host::runtime::Network::new(), cx);
+                let there = Shared::of(&shared.common, &net);
+                root.update(cx, |root, cx| root.move_over(there.clone(), window, cx));
+                there
+            });
+            there
+                .screen
+                .update(cx, |screen, cx| screen.set(Screen::Desk, cx));
+            run_out(cx);
+            open_the_tab(cx);
+            assert_eq!(listed(cx), [false, false], "listed before {chain} answered");
+            land(&there, chain, cx);
+            assert_eq!(listed(cx), rows, "moved to {chain}");
+        }
     }
 
     #[gpui_kit::test]

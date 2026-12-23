@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::atomic::Ordering;
 
 use super::center::{Center, CenterHandle, HOST, Notice, NoticeKind, read_log};
-use super::chain_log::{READ_KEPT_FOR, stored_rows};
+use super::chain_log::{READ_KEPT_FOR, log_path, stored_rows};
 use super::settings::{FRONT_PREF, NOTIFY_PREF, Permission, Settings};
 use super::{checked, in_order};
 use crate::runtime::WindowKey;
@@ -1016,6 +1016,36 @@ fn the_os_copy_of_a_posted_notice_is_not_logged_twice() {
     };
     assert!(!center.carried(&silent, &more, 300, false));
     assert_eq!(center.entries(CHAIN).count(), 2);
+}
+
+#[test]
+fn a_log_coming_in_and_another_chain_each_move_the_entries_rev() {
+    const KEPT: &str = "kept-rows#1";
+    let _off = crate::perf::off_for_test();
+    let silent = settings(Some(Permission::Silent));
+    let mut last_launch = Center::default();
+    last_launch.post(KEPT, &silent, "chat", "Chat", post("kept", ""), 1);
+    flushed(&mut last_launch, &log_path(KEPT).unwrap());
+
+    let mut center = Center::default();
+    let mut heard = center.heard();
+    let before = center.entries_rev(KEPT);
+    assert_eq!(center.entries(KEPT).count(), 0);
+    center.hold(KEPT);
+    assert_eq!(center.entries(KEPT).count(), 1);
+    let held = center.entries_rev(KEPT);
+    assert_ne!(held, before, "a log came in and the centre said nothing");
+    assert!(heard.has_changed().unwrap(), "nobody following heard it");
+    heard.mark_unchanged();
+    center.hold(KEPT);
+    assert_eq!(center.entries_rev(KEPT), held, "held already, and it moved");
+    assert!(!heard.has_changed().unwrap());
+
+    assert_ne!(
+        center.entries_rev(CHAIN),
+        held,
+        "another chain's rows under the same rev"
+    );
 }
 
 #[test]

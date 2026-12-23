@@ -6,6 +6,7 @@ use super::{
     Account, Chain, Front, Known, Listed, Net, Notifications, Overlay, Overlays, Popover, Popped,
     Prefs, Rail, Seats, Session, SidebarSlot, Slice,
 };
+use crate::runtime::notify::EntriesRev;
 use crate::runtime::{Door, RailRow, Seat, Ships};
 use crate::shell::WindowKind;
 use ducktape_host::session::{
@@ -74,8 +75,7 @@ pub(crate) enum MenuStates {
         others: Vec<(&'static str, String)>,
     },
     Notifications {
-        count: usize,
-        rev: u64,
+        rev: EntriesRev,
         rows: Vec<RailRow>,
     },
     Networks(Vec<KnownNetwork>),
@@ -205,8 +205,7 @@ impl ChromeSources {
             Overlay::Menu(Popover::Notifications) => {
                 let notifications = reads.read(&self.notifications);
                 MenuStates::Notifications {
-                    count: notifications.row_count(),
-                    rev: notifications.entries_rev(),
+                    rev: notifications.entries_rev().clone(),
                     rows: reads.read(&self.rail).rows().to_vec(),
                 }
             }

@@ -4,6 +4,7 @@
 use super::Chrome;
 use crate::a11y::Control as _;
 use crate::clock::{compact_notification_age, local_midnight};
+use crate::runtime::notify::EntriesRev;
 use crate::shell::entities::{
     MenuStates, Net, Notifications, Overlay, Overlays, Popover, SettingsPage, Windows,
 };
@@ -13,7 +14,7 @@ use gpui_kit::*;
 
 pub(super) struct BellRows {
     list: ListState,
-    rev: u64,
+    rev: EntriesRev,
     ids: Vec<u64>,
 }
 
@@ -42,7 +43,7 @@ impl Chrome {
                         ListAlignment::Top,
                         window.viewport_size().height,
                     ),
-                    rev: notifications.entries_rev(),
+                    rev: notifications.entries_rev().clone(),
                     ids,
                 });
             }
@@ -56,10 +57,10 @@ impl Chrome {
             return;
         };
         let notifications = self.notifications.read(cx);
-        if notifications.entries_rev() == rows.rev {
+        if *notifications.entries_rev() == rows.rev {
             return;
         }
-        rows.rev = notifications.entries_rev();
+        rows.rev = notifications.entries_rev().clone();
         let ids = notifications.row_ids();
         if ids == rows.ids {
             rows.list.remeasure();
@@ -91,15 +92,10 @@ impl Chrome {
         let width = WIDTH.min(wide - 16.).max(0.);
         let now = crate::runtime::notify::wall();
         let drawn = self.drawn.read(cx).get();
-        let Some(MenuStates::Notifications {
-            count,
-            rows: programs,
-            ..
-        }) = &drawn.menu
-        else {
+        let Some(MenuStates::Notifications { rows: programs, .. }) = &drawn.menu else {
             return div().into_any_element();
         };
-        let (unread, count) = (drawn.bar.unread, *count);
+        let (unread, count) = (drawn.bar.unread, rows.ids.len());
         let small_link = |id: &'static str, text: &'static str, run: Box<dyn Fn(&mut App)>| {
             let hover = ink.ink;
             crate::a11y::keyboard(

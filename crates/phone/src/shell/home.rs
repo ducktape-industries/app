@@ -12,7 +12,7 @@ use super::drawn::Heading;
 use super::look::{self, Palette};
 use super::stack::{Opened, Tab};
 use ducktape_host::a11y::Control as _;
-use ducktape_host::runtime::notify::{Entry, wall};
+use ducktape_host::runtime::notify::{EntriesRev, Entry, wall};
 use ducktape_host::runtime::{Door, Prep, RailRow, Ships};
 use ducktape_host::session::{Link, Notifications, Seats};
 use gpui_kit::component::RoleOverride;
@@ -854,12 +854,11 @@ pub fn open(
 /// of it.
 pub fn notifications(
     heading: &Heading,
-    unread: usize,
-    listed: (bool, ListState),
+    listed: (usize, bool, ListState),
     palette: Palette,
     cx: &mut Context<Root>,
 ) -> Div {
-    let (caught_up, state) = listed;
+    let (unread, caught_up, state) = listed;
     let on = {
         let network = heading.network.clone();
         match unread {
@@ -937,11 +936,13 @@ enum Listed {
     ClearRead,
 }
 
-/// The Notifications tab's list: the centre's rows as last read, at the log's rev read.
+/// The Notifications tab's list and its unread count: the centre's rows as last read, at the rev
+/// read.
 pub(super) struct Notices {
     pub(super) state: ListState,
-    read_at: Option<u64>,
+    read_at: Option<EntriesRev>,
     entries: Vec<Entry>,
+    unread: usize,
     listed: Vec<Listed>,
     _following: Option<Subscription>,
 }
@@ -952,6 +953,7 @@ impl Default for Notices {
             state: ListState::new(0, ListAlignment::Top, px(0.)),
             read_at: None,
             entries: Vec::new(),
+            unread: 0,
             listed: Vec::new(),
             _following: None,
         }
@@ -970,18 +972,19 @@ impl Notices {
         notices
     }
 
-    pub(super) fn listed(&self) -> (bool, ListState) {
-        (self.entries.is_empty(), self.state.clone())
+    pub(super) fn listed(&self) -> (usize, bool, ListState) {
+        (self.unread, self.entries.is_empty(), self.state.clone())
     }
 
     fn follow(&mut self, notifications: &Notifications) -> bool {
         let rev = notifications.entries_rev();
-        if self.read_at == Some(rev) {
+        if self.read_at.as_ref() == Some(rev) {
             return false;
         }
-        self.read_at = Some(rev);
+        self.read_at = Some(rev.clone());
         let entries = notifications.rows_where(|_| true);
-        let any_read = entries.iter().any(|entry| entry.read);
+        self.unread = entries.iter().filter(|entry| !entry.read).count();
+        let any_read = self.unread < entries.len();
         let listed: Vec<Listed> = entries
             .iter()
             .map(|entry| Listed::Notice(entry.id))
