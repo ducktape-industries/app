@@ -1,6 +1,6 @@
 //! The ducktape nodes the app runs on this computer, each in a workspace of its own (`nodes/<id>` under the ducktape
 //! home, `local` one founded before) and by that workspace's own `bin/ducktape`: the signed release a founding is given,
-//! which moves itself to each core its network votes for. What a workspace holds is read by its `ducktape`, never here.
+//! which moves itself to each core its network votes for and is never replaced here, so an older core answers a newer app.
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
@@ -36,6 +36,30 @@ const PLATFORM: Option<&str> = Some("linux-aarch64");
     )
 )))]
 const PLATFORM: Option<&str> = None;
+
+enum Verb {
+    Founded,
+    Identity,
+    Invite { hours: u64 },
+    Leave,
+    Start,
+    Stop,
+    Watch,
+}
+
+impl Verb {
+    fn line(&self) -> String {
+        match self {
+            Verb::Founded => "founded".to_owned(),
+            Verb::Identity => "identity".to_owned(),
+            Verb::Invite { hours } => format!("invite --hours {hours}"),
+            Verb::Leave => "leave".to_owned(),
+            Verb::Start => "start".to_owned(),
+            Verb::Stop => "stop".to_owned(),
+            Verb::Watch => "watch".to_owned(),
+        }
+    }
+}
 
 /// The folder this build's channel publishes the node release in, and the platform it takes its binary for.
 struct Released {
@@ -102,13 +126,13 @@ impl LocalNode for Released {
 
     fn start(&self, workspace: PathBuf) -> rt::Fut<'static, Result<Started, Phrase>> {
         Box::pin(async move {
-            Started::read(&answered(&workspace, &["start"]).await?).map_err(misprinted)
+            Started::read(&answered(&workspace, Verb::Start).await?).map_err(misprinted)
         })
     }
 
     fn watch(&self, workspace: PathBuf) -> rt::Fut<'static, Result<NodeEnd, Phrase>> {
         Box::pin(async move {
-            NodeEnd::read(&answered(&workspace, &["watch"]).await?).map_err(misprinted)
+            NodeEnd::read(&answered(&workspace, Verb::Watch).await?).map_err(misprinted)
         })
     }
 
@@ -155,7 +179,7 @@ async fn network_of(workspace: &Path) -> Result<Option<(String, u64)>, Phrase> {
     if !has_its_own {
         return Err(ON_THE_SHARED_ONE.into());
     }
-    let printed = answered(workspace, &["founded"]).await?;
+    let printed = answered(workspace, Verb::Founded).await?;
     let founded = Founded::read(&printed).map_err(misprinted)?;
     Ok(founded.network)
 }
@@ -179,7 +203,7 @@ pub(super) fn workspace_of(workspaces: Vec<Held>, network: &(String, u64)) -> Fo
 
 /// The key the node in `workspace` signs with.
 pub(super) async fn key_of(workspace: &Path) -> Result<Vec<u8>, Phrase> {
-    let printed = answered(workspace, &["identity"]).await?;
+    let printed = answered(workspace, Verb::Identity).await?;
     hex_decode(printed.trim()).map_err(|error| failed_at(workspace.display(), error))
 }
 
@@ -201,8 +225,7 @@ pub(super) async fn invite(network: &(String, u64), hours: u64) -> Result<Option
             }));
         }
     };
-    let hours = hours.to_string();
-    let invite = answered(&here, &["invite", "--hours", hours.as_str()]).await?;
+    let invite = answered(&here, Verb::Invite { hours }).await?;
     Ok(Some(invite.trim().to_owned()))
 }
 
@@ -308,7 +331,7 @@ async fn stopped(workspace: &Path) -> Result<(), Phrase> {
     if !exists {
         return Ok(());
     }
-    answered(workspace, &["stop"]).await.map(drop)
+    answered(workspace, Verb::Stop).await.map(drop)
 }
 
 pub(super) async fn taken_off(workspace: PathBuf) -> Result<(), Phrase> {
@@ -316,20 +339,21 @@ pub(super) async fn taken_off(workspace: PathBuf) -> Result<(), Phrase> {
 }
 
 pub(super) async fn left(workspace: PathBuf) -> Result<(), Phrase> {
-    answered(&workspace, &["leave"]).await.map(drop)
+    answered(&workspace, Verb::Leave).await.map(drop)
 }
 
 /// What the workspace's `ducktape` printed for `verb`, once it ended. Its stdin is a pipe held here until then, so a
 /// `watch` ends when this app does.
-async fn answered(workspace: &Path, verb: &[&str]) -> Result<String, Phrase> {
+async fn answered(workspace: &Path, verb: Verb) -> Result<String, Phrase> {
     let home = home()?;
     let binary = binary_of(workspace, &home);
-    let named = format!("{} {}", binary.display(), verb.join(" "));
+    let line = verb.line();
+    let named = format!("{} {line}", binary.display());
     let mut command = Command::new(&binary);
     command
         .arg("--workspace")
         .arg(workspace)
-        .args(verb)
+        .args(line.split(' '))
         .env("HOME", &home)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -554,6 +578,31 @@ mod tests {
 
     fn stamped<'a>(jobs: &'a [toml::Value], id: &str) -> Option<&'a str> {
         job(jobs, id).get("env")?.get("DUCKTAPE_CHANNEL")?.as_str()
+    }
+
+    #[test]
+    fn a_kept_node_is_asked_only_what_the_first_core_that_follows_votes_answers() {
+        let every = [
+            Verb::Founded,
+            Verb::Identity,
+            Verb::Invite { hours: 72 },
+            Verb::Leave,
+            Verb::Start,
+            Verb::Stop,
+            Verb::Watch,
+        ];
+        let answered_by_fa33b9b9 = |verb: &Verb| match verb {
+            Verb::Founded => "founded",
+            Verb::Identity => "identity",
+            Verb::Invite { .. } => "invite --hours 72",
+            Verb::Leave => "leave",
+            Verb::Start => "start",
+            Verb::Stop => "stop",
+            Verb::Watch => "watch",
+        };
+        for verb in every {
+            assert_eq!(verb.line(), answered_by_fa33b9b9(&verb));
+        }
     }
 
     #[test]
