@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use super::bound;
 use crate::locale::{Both, Tongue, Words};
+use crate::runtime::devices::{Device, Grantee};
 
 /// A card in one language.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -18,6 +19,8 @@ pub struct Card {
     /// Whose words the two are, where they are not the app's.
     pub source: Option<Words>,
     pub facts: Vec<Fact>,
+    /// The no beside the verb, where it is more than Cancel.
+    pub refuse: Option<Words>,
     pub verb: Words,
     /// It takes something away, or nobody could tell that it does not.
     pub danger: bool,
@@ -191,6 +194,7 @@ impl Signing {
             body,
             source: Some(source(t, &self.program, &self.target)),
             facts: asked.into_iter().chain([self.signs(t, names)]).collect(),
+            refuse: None,
             verb: approve(t),
             danger: true,
         })
@@ -220,6 +224,7 @@ impl Signing {
             body: meant(t),
             source: None,
             facts,
+            refuse: None,
             verb: approve(t),
             danger,
         }
@@ -444,6 +449,7 @@ impl Removed {
                 asked_by(t, &signing.program),
                 signing.signs(t, names),
             ],
+            refuse: None,
             verb,
             danger: true,
         }
@@ -455,6 +461,42 @@ pub struct Step<'a> {
     pub signing: &'a Signing,
     pub role: Option<RoleAsk>,
     pub read: &'a Read,
+}
+
+/// The camera, the microphone or both, asked for the first time by a view its network sends.
+pub fn devices(view: &Grantee, devices: &BTreeSet<Device>) -> Both<Card> {
+    let (screen, network) = (view.screen(), view.network());
+    Both::each(|t| {
+        let named = names_of(devices, t);
+        Card {
+            head: t.says(
+                format!("Let {screen} use your {named}?"),
+                format!("{screen} 화면이 {named}를 쓰도록 허용할까요?"),
+            ),
+            body: t.says(
+                format!(
+                    "{screen} is a screen {network} sends to this device. Allow it once and it can use the {named} whenever you call or record there. You can remove it in Settings."
+                ),
+                format!(
+                    "{screen}은(는) {network}에서 이 기기로 보낸 화면입니다. 한 번 허용하면 통화하거나 녹음할 때 {named}를 쓸 수 있습니다. 설정에서 취소할 수 있습니다."
+                ),
+            ),
+            source: None,
+            facts: vec![identifier(t.says("Program", "프로그램"), view.program.clone())],
+            refuse: Some(t.says("Don't allow", "허용 안 함")),
+            verb: t.says("Allow", "허용"),
+            danger: false,
+        }
+    })
+}
+
+/// The devices in one phrase, as a sentence names them.
+pub fn names_of(devices: &BTreeSet<Device>, t: Tongue) -> String {
+    let words: Vec<&str> = devices.iter().map(|device| *device.said().of(t)).collect();
+    words.join(match t {
+        Tongue::English => " and ",
+        Tongue::Korean => "와 ",
+    })
 }
 
 /// Every step on one card: what any of them takes away first, then all of them in order.
@@ -515,6 +557,7 @@ fn together(t: Tongue, first: &Signing, steps: &[Step], names: &Names) -> Card {
         body: Words::joined(follows, " "),
         source: (!sources.is_empty()).then(|| Words::joined(sources, "\n")),
         facts,
+        refuse: None,
         verb: approve(t),
         danger,
     }
@@ -594,6 +637,7 @@ pub fn allowing(
         ),
         source: None,
         facts: Vec::new(),
+        refuse: None,
         verb: approve(t),
         danger: false,
     })))
@@ -616,6 +660,7 @@ pub fn outside_grant(
         ),
         source: None,
         facts: vec![fact(name.said(t), what.said(t))],
+        refuse: None,
         verb: t.says("Allow", "허용"),
         danger: false,
     })

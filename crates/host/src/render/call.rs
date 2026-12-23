@@ -32,6 +32,9 @@ impl Calls {
 
     #[cfg(feature = "av")]
     pub(super) fn adorn(&self, _: &AuthoredPath, _: &mut wire::MediaState, _: Tongue) {}
+
+    #[cfg(feature = "av")]
+    pub(super) fn unpublish(&mut self, _: &AuthoredPath) {}
 }
 
 impl ViewTree {

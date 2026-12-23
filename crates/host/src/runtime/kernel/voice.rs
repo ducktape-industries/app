@@ -14,12 +14,14 @@ use tokio::sync::mpsc;
 use super::node::{spawn_host_subscription, spawn_reply};
 use super::voice_items::{CallPath, Worded, microphone_item, speaker_item};
 use super::*;
+use crate::runtime::devices::{Asker, Device, NOT_ALLOWED, TAKEN_BACK};
 
 pub(super) const VOICE_BITRATE: u32 = 24_000;
 
 /// What the thread that speaks a call is told.
 pub(super) enum Mic {
     Connected,
+    Allowed(bool),
     Muted(bool),
     Ended,
     Frame(Box<[f32; FRAME]>),
@@ -58,6 +60,7 @@ pub(super) type Speaks = Box<
 pub(super) struct Hears {
     pub(super) io: voice::Held,
     pub(super) speaks: Speaks,
+    pub(super) asks: Option<Asker>,
     pub(super) lent: Option<super::voice_room::Lent>,
     pub(super) room: Option<super::voice_room::Hearing>,
 }
@@ -69,6 +72,7 @@ pub(super) fn open(view: &mut View, id: u64, payload: &[u8]) {
     };
     let pick = Named::default().opened(&ask.input, &ask.output);
     let t = view.tongue();
+    let asker = Asker::new(&view.connection.chain, view.program, view.instance);
     let hears = |mic: &sync_mpsc::Sender<Mic>| {
         let io = voice::hold(pick);
         let (speaks_into, captures) = (io.clone(), mic.clone());
@@ -78,6 +82,7 @@ pub(super) fn open(view: &mut View, id: u64, payload: &[u8]) {
         Ok(Hears {
             io,
             speaks,
+            asks: Some(asker),
             lent: None,
             room: None,
         })
@@ -100,6 +105,7 @@ pub(super) fn begin(
     let Hears {
         io,
         speaks,
+        asks,
         mut lent,
         room,
     } = match hears(&mic) {
@@ -150,11 +156,18 @@ pub(super) fn begin(
     let mut worded = Worded::of(&view.listing.wire);
     let (mut ends, watch) = room.map(super::voice_room::Hearing::split).unzip();
     let heard = queued.clone();
+    let (allowing, refused) = (mic.clone(), queued.clone());
     spawn_host_subscription(view, id, move |mut items| async move {
         let _ending = ending;
         let watching = async move {
             if let Some(watch) = watch {
                 watch.run(heard).await;
+            }
+            std::future::pending::<()>().await
+        };
+        let permitting = async move {
+            if let Some(asker) = asks {
+                microphone_allowed(asker, allowing, refused, t).await;
             }
             std::future::pending::<()>().await
         };
@@ -198,6 +211,7 @@ pub(super) fn begin(
             () = delivering => {}
             () = forwarding => {}
             () = watching => {}
+            () = permitting => {}
         }
     });
 }
@@ -314,6 +328,26 @@ fn no_call(view: &mut View, id: u64, call: u64) {
     view.refuse(id, refusal::MALFORMED_REQUEST, closed);
 }
 
+async fn microphone_allowed(
+    asker: Asker,
+    mic: sync_mpsc::Sender<Mic>,
+    trouble: mpsc::UnboundedSender<methods::VoiceItem>,
+    t: Tongue,
+) {
+    let allowed = asker.ask(&[Device::Microphone].into()).await;
+    if allowed {
+        let _ = mic.send(Mic::Allowed(true));
+        asker.taken_back(Device::Microphone).await;
+        let _ = mic.send(Mic::Allowed(false));
+    }
+    let why = match allowed {
+        true => TAKEN_BACK,
+        false => NOT_ALLOWED,
+    };
+    let problem = why.of(t).to_string();
+    let _ = trouble.send(methods::VoiceItem::Microphone { problem });
+}
+
 fn microphone(
     io: &voice::Held,
     captures: &sync_mpsc::Sender<Mic>,
@@ -323,12 +357,13 @@ fn microphone(
     t: Tongue,
 ) {
     let mut encoder = AudioEncoder::new(VOICE_BITRATE).ok();
-    let (mut connected, mut muted) = (false, false);
+    let (mut connected, mut allowed, mut muted) = (false, false, false);
     let mut capture: Option<voice::Capture> = None;
     while let Ok(change) = changes.recv() {
         match change {
             Mic::Ended => return,
             Mic::Connected => connected = true,
+            Mic::Allowed(now) => allowed = now,
             Mic::Muted(now) => muted = now,
             Mic::Microphone(status) => {
                 if let Some(item) = microphone_item(status, t) {
@@ -347,7 +382,7 @@ fn microphone(
                 }
             }
         }
-        let wanted = connected && !muted;
+        let wanted = connected && allowed && !muted;
         match (wanted, capture.is_some()) {
             (true, false) => capture = Some(captured(io, captures.clone())),
             (false, true) => capture = None,
@@ -433,6 +468,34 @@ mod tests {
             view.voice_calls
                 .live(1)
                 .is_some_and(|held| held.pending.is_none())
+        );
+    }
+
+    #[test]
+    fn a_call_hears_the_microphone_only_while_the_person_allows_it() {
+        use futures::FutureExt as _;
+        let asker = Asker::new("net#1", "speech", 1);
+        let (mic, changes) = sync_mpsc::channel();
+        let (trouble, mut troubles) = mpsc::unbounded_channel();
+        let mut permitting = Box::pin(microphone_allowed(
+            asker.clone(),
+            mic,
+            trouble,
+            Tongue::English,
+        ));
+        assert_eq!(permitting.as_mut().now_or_never(), None);
+        assert!(changes.try_recv().is_err(), "no word before the person's");
+        let (id, _) = crate::runtime::consent::front().expect("the person is asked");
+        crate::runtime::consent::answer(id, true);
+        assert_eq!(permitting.as_mut().now_or_never(), None);
+        assert!(matches!(changes.try_recv(), Ok(Mic::Allowed(true))));
+        crate::runtime::devices::grants().remove(asker.view());
+        assert_eq!(permitting.now_or_never(), Some(()));
+        assert!(matches!(changes.try_recv(), Ok(Mic::Allowed(false))));
+        let problem = TAKEN_BACK.of(Tongue::English).to_string();
+        assert_eq!(
+            troubles.try_recv(),
+            Ok(methods::VoiceItem::Microphone { problem })
         );
     }
 

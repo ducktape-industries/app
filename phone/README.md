@@ -145,6 +145,17 @@ second dispatch:
    certificate through the App Store Connect API key (`-allowProvisioningUpdates`) and uploads it, and the signer tags
    the commit `testflight/<build>` on forge. App Store Connect processes the build (minutes) and offers it to the
    internal testers. TestFlight refuses a build number it already has, so a second run of one commit fails there.
+   Then the same tool waits for that processing and gives the build to the external testers
+   (`ops/app-store-connect.swift beta`, below).
+
+### External testers
+
+`ios/testflight/external.json` is what outside testers and Apple's beta review read: the beta app description,
+feedback email, marketing and privacy policy urls, what to test, the review notes (where the reviewer's network is and
+how to get in), and the external group's name with its public link cap (`public_link_limit`, `null` for invitations
+only). Each live upload writes it to App Store Connect, adds the build to that group and sends it to beta review when
+Apple asks for one; the review contact comes from the signer's keychain (`beta-review-contact`, `ops/signer/README.md`).
+A change to the file reaches App Store Connect with the next uploaded build, once the signer's pinned checkout holds it.
 
 Version `0.1.0` (`ios/Info.plist`), bundle id `industries.ducktape.mobile`, team `8464KRUNQG`: the Expo app's App Store
 Connect record, so this build replaces it for testers.

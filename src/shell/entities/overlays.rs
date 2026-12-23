@@ -71,6 +71,7 @@ pub(crate) enum SettingsPage {
     Updates,
     #[cfg(not(target_arch = "wasm32"))]
     Sessions,
+    Devices,
     About,
 }
 

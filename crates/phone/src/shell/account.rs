@@ -9,7 +9,8 @@
 //! nodes: switch, verify, use or forget a node; Add a network…; This node: the validators role's view at `here`);
 //! Appearance (System, Light or Dark, the look and its tune, where web links
 //! open, and debug mode's switch); Memory (View memory, the most one view
-//! may hold); the app's version at the foot. Add a device and Add a network…
+//! may hold); Camera and microphone (the network's views allowed them, each with
+//! Remove); About (the privacy policy); the app's version at the foot. Add a device and Add a network…
 //! open as sheets over it (`Sheet::AddDevice`, `Sheet::Switch`). The Expo
 //! dev build's Relay section is not here: a phone build is never one.
 //!
@@ -24,9 +25,10 @@ use super::look::{self, Palette};
 use super::{Root, about, home, join};
 use ducktape_host::a11y::Control as _;
 use ducktape_host::backend::{Appearance, RecoveryWords, Retype, has_address};
-use ducktape_host::contract::{KeyLevel, KeyStorage};
+use ducktape_host::contract::{self, KeyLevel, KeyStorage};
 use ducktape_host::locale::{Both, Phrase, Tongue, Words};
 use ducktape_host::runtime::RailRow;
+use ducktape_host::runtime::devices::{self, Allowed};
 use ducktape_host::session::{
     KnownState, NetworkAction, SessionState, Shared, Surface, networks_of, view_bytes_typed,
     view_mib,
@@ -98,6 +100,67 @@ pub(super) fn view_memory_field(
         },
     );
     (input, keys, heard)
+}
+
+fn allowed_about(network: &str, allowed: &[Allowed], palette: Palette, t: Tongue) -> Div {
+    let said = match allowed.is_empty() {
+        true => t.says(
+            format!(
+                "No screen from {network} may use your camera or microphone. One that needs them asks you first, and what you allow is listed here."
+            ),
+            format!(
+                "카메라나 마이크를 허용한 {network} 화면이 없습니다. 필요한 화면이 먼저 물어보고, 허용하면 여기에 보입니다."
+            ),
+        ),
+        false => t.says(
+            format!(
+                "Screens from {network} you have allowed. Remove one and it stops at once, and asks again the next time it needs them."
+            ),
+            format!(
+                "허용한 {network} 화면입니다. 제거하면 바로 멈추고, 다음에 필요할 때 다시 물어봅니다."
+            ),
+        ),
+    };
+    div()
+        .py(px(look::gap::SM))
+        .px(px(look::GUTTER))
+        .child(caption(said, palette))
+}
+
+fn allowed_view((view, held): &Allowed, palette: Palette, t: Tongue) -> Div {
+    let screen = view.screen();
+    let remove = join::button(
+        ducktape_host::runtime::intern(&format!("account/devices/{}", view.program)),
+        t.says("Remove", "제거"),
+        join::Kind::Small,
+        None,
+        false,
+        palette,
+    )
+    .aria_label(SharedString::from(
+        t.says(format!("Remove {screen}"), format!("{screen} 허용 제거")),
+    ));
+    let view = view.clone();
+    div()
+        .min_h(px(look::CONTROL))
+        .flex()
+        .items_center()
+        .gap(px(look::gap::LG))
+        .py(px(look::gap::SM))
+        .px(px(look::GUTTER))
+        .border_b_1()
+        .border_color(palette.border())
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .child(
+                    look::text(look::BODY, FontWeight::NORMAL, palette.foreground())
+                        .child(Words::as_is(screen)),
+                )
+                .child(caption(devices::titled(held).said(t), palette)),
+        )
+        .child(remove.on_click(move |_, _, _| devices::grants().remove(&view)))
 }
 
 fn view_memory(memory: ViewMemory<'_>, palette: Palette, t: Tongue) -> Div {
@@ -436,6 +499,16 @@ pub fn tab(
             .prefs
             .update(cx, |prefs, cx| prefs.set_debug(!on, cx));
     }));
+    let policy = t.says("Privacy policy", "개인정보 처리방침");
+    let privacy = row(
+        "account/privacy",
+        "icons/file-text.svg",
+        policy.clone(),
+        None,
+        palette,
+    );
+    let privacy = opens(privacy, policy)
+        .on_click(|_, _, cx| contract::open_web_page(contract::PRIVACY_POLICY, cx));
     let version = look::text(look::CAPTION, FontWeight::NORMAL, palette.faint())
         .id("account/version")
         .debug_selector(|| "account/version".to_owned())
@@ -493,6 +566,20 @@ pub fn tab(
                 .child(debug)
                 .child(about::section(t.says("Memory", "메모리"), None, palette))
                 .child(view_memory(memory, palette, t))
+                .child(about::section(
+                    t.says("Camera and microphone", "카메라와 마이크"),
+                    None,
+                    palette,
+                ))
+                .child(allowed_about(
+                    &drawn.networks.network,
+                    &drawn.allowed,
+                    palette,
+                    t,
+                ))
+                .children((drawn.allowed.iter()).map(|allowed| allowed_view(allowed, palette, t)))
+                .child(about::section(t.says("About", "정보"), None, palette))
+                .child(privacy)
                 .child(version),
         )
 }

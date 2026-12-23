@@ -25,6 +25,7 @@
 mod clipboard;
 pub mod code;
 pub mod consent;
+pub mod devices;
 mod kernel;
 mod keys;
 mod left;

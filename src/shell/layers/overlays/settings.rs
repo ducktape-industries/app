@@ -9,7 +9,9 @@ use crate::a11y::Control as _;
 use crate::shell::entities::{
     DialogShown, DialogStates, Overlay, Overlays, Prefs, SettingsPage, Slice,
 };
+use ducktape_host::contract;
 use ducktape_host::locale::{Tongue, Words};
+use ducktape_host::runtime::devices;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{App, Context, Window};
 use std::cell::Cell;
@@ -137,6 +139,7 @@ impl OverlayLayer {
             SettingsPage::Updates => Vec::new(),
             #[cfg(not(target_arch = "wasm32"))]
             SettingsPage::Sessions => self.sessions_page(&ink, cx),
+            SettingsPage::Devices => self.devices_page(&ink, cx),
             SettingsPage::About => self.about_page(&ink, cx),
         };
         let page = &mut self.settings_rows;
@@ -1398,6 +1401,11 @@ fn pages(t: Tongue) -> Vec<(gpui_kit::SharedString, Words, SettingsPage)> {
         SettingsPage::Sessions,
     ));
     pages.push((
+        "settings/devices".into(),
+        t.says("Camera and mic", "카메라와 마이크"),
+        SettingsPage::Devices,
+    ));
+    pages.push((
         "settings/networks".into(),
         t.says("Networks", "네트워크"),
         SettingsPage::Networks,
@@ -1658,6 +1666,73 @@ impl OverlayLayer {
         .collect()
     }
 
+    fn devices_page(&self, ink: &Ink, cx: &gpui_kit::App) -> Vec<gpui_kit::Div> {
+        use gpui_kit::*;
+        let t = Tongue::of(cx);
+        let Some(DialogShown::Devices(network, allowed)) =
+            self.states(cx).map(|states| states.shown)
+        else {
+            return Vec::new();
+        };
+        let about = match allowed.is_empty() {
+            true => t.says(
+                format!(
+                    "No screen from {network} may use your camera or microphone. One that needs them asks you first, and what you allow is listed here."
+                ),
+                format!(
+                    "카메라나 마이크를 허용한 {network} 화면이 없습니다. 필요한 화면이 먼저 물어보고, 허용하면 여기에 보입니다."
+                ),
+            ),
+            false => t.says(
+                format!(
+                    "Screens from {network} you have allowed. Remove one and it stops at once, and asks again the next time it needs them."
+                ),
+                format!(
+                    "허용한 {network} 화면입니다. 제거하면 바로 멈추고, 다음에 필요할 때 다시 물어봅니다."
+                ),
+            ),
+        };
+        let row = |(view, held): devices::Allowed| {
+            let screen = view.screen();
+            let id = |part: &str| SharedString::from(format!("devices/{}{part}", view.program));
+            let (named, uses, remove) = (id(""), id("/uses"), id("/remove"));
+            let label = t.says(format!("Remove {screen}"), format!("{screen} 허용 제거"));
+            div()
+                .flex()
+                .items_center()
+                .gap(px(12.))
+                .py(px(12.))
+                .border_b_1()
+                .border_color(ink.line)
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(
+                            sans(500, 15.)
+                                .truncate()
+                                .child(words(named, Words::as_is(screen))),
+                        )
+                        .child(ink::note(uses, devices::titled(&held).said(t), ink.muted)),
+                )
+                .child(ink::button_named(
+                    remove,
+                    t.says("Remove", "제거"),
+                    label,
+                    ink::Kind::Small,
+                    move |_| devices::grants().remove(&view),
+                    ink,
+                ))
+        };
+        let head = [
+            heading(t.says("Camera and microphone", "카메라와 마이크"), ink),
+            ink::note("devices/about", about, ink.muted).pb(px(12.)),
+        ];
+        head.into_iter()
+            .chain(allowed.into_iter().map(row))
+            .collect()
+    }
+
     fn about_page(&self, ink: &Ink, cx: &gpui_kit::App) -> Vec<gpui_kit::Div> {
         use gpui_kit::*;
         #[cfg(not(target_arch = "wasm32"))]
@@ -1672,6 +1747,13 @@ impl OverlayLayer {
             sans(400, 22.)
                 .pb(px(12.))
                 .child(words("product", Words::as_is("Ducktape"))),
+            div().py(px(8.)).child(ink::link_running(
+                "about/privacy",
+                t.says("Privacy policy", "개인정보 처리방침"),
+                |cx| contract::open_web_page(contract::PRIVACY_POLICY, cx),
+                false,
+                ink,
+            )),
             line(
                 t.says("Version", "버전"),
                 Words::as_is(crate::version()),
@@ -1881,6 +1963,43 @@ mod tests {
                 asked.fetch_add(1, Ordering::Relaxed);
             }))
         }
+    }
+
+    #[gpui_kit::test]
+    fn a_view_allowed_the_microphone_is_listed_until_it_is_removed(cx: &mut TestAppContext) {
+        use ducktape_host::runtime::devices::{Device, Grantee, grants};
+        cx.executor().allow_parking();
+        let (app, _, view, mut native) = crate::shell::panes_tests::console(cx);
+        let chain = (app.session).read_with(&native, |session, _| session.get().chain.clone());
+        let huddle = Grantee {
+            chain,
+            program: "huddle".into(),
+        };
+        let page = Some(Overlay::Settings(SettingsPage::Devices));
+        crate::shell::layers::tests::show(&view, page, &mut native);
+        let uses = |native: &mut VisualTestContext| {
+            let nodes = native.update(crate::shell::panes_tests::draw);
+            let nodes = nodes.as_array().unwrap().clone();
+            let node = (nodes.iter()).find(|node| node["id"] == "console:devices/huddle/uses")?;
+            let words = node.get("value").unwrap_or(&node["name"]);
+            words.as_str().map(str::to_owned)
+        };
+        assert_eq!(uses(&mut native), None);
+        grants().allow(
+            &huddle,
+            &std::collections::BTreeSet::from([Device::Microphone]),
+        );
+        native.run_until_parked();
+        assert_eq!(uses(&mut native).as_deref(), Some("Microphone"));
+        native.update(|window, cx| {
+            let press = "devices/huddle/remove";
+            let press = crate::shell::layers::tests::native(None, press, window, cx);
+            ducktape_host::ax::natives::press(&press, "click", window, cx)
+                .unwrap_or_else(|(_, why)| panic!("{why}"));
+        });
+        native.run_until_parked();
+        assert!(grants().listed().is_empty());
+        assert_eq!(uses(&mut native), None);
     }
 
     #[gpui_kit::test]

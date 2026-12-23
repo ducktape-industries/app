@@ -27,6 +27,8 @@ SECRETS = {
     "r2-secret-access-key": "r2-secret-secret",
     "r2-account-id": "r2account",
     "r2-bucket": "ducktape-bucket",
+    "beta-review-contact": json.dumps({"first_name": "Review", "last_name": "Contact", "phone": "+1 555 0100",
+                                       "email": "review@example.com"}),
 }
 WATCHED = ["RELEASE_SIGNING_KEY", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "DUCKTAPE_NOTARY_KEY",
            "DUCKTAPE_NOTARY_KEY_ID", "DUCKTAPE_NOTARY_ISSUER", "DUCKTAPE_CODESIGN_IDENTITY",
@@ -86,8 +88,12 @@ log("xcodebuild", key=Path(args[args.index("-authenticationKeyPath") + 1]).read_
 """,
     "swift": """
 args = sys.argv[1:]
-log("swift", notary_key=Path(os.environ["DUCKTAPE_NOTARY_KEY"]).read_text())
-Path(args[3]).write_text("profile for " + args[1] + " " + args[2])
+log("swift", notary_key=Path(os.environ["DUCKTAPE_NOTARY_KEY"]).read_text(),
+    contact=os.environ.get("DUCKTAPE_BETA_REVIEW_CONTACT"))
+if os.environ.get("STUB_SWIFT_FAILS"):
+    sys.exit(1)
+if args[1] == "profile":
+    Path(args[4]).write_text("profile for " + args[2] + " " + args[3])
 """,
     "spctl": """
 log("spctl")
@@ -199,7 +205,7 @@ class Rig:
         sign.write_text(LOGGING + "\nlog('sign-app-macos', profile=Path(os.environ['DUCKTAPE_PROVISIONING_PROFILE']).read_text())\n"
                         "Path(sys.argv[2]).write_text('dmg')\n(Path(sys.argv[1]) / 'Contents' / 'signed').write_text('yes')\n")
         sign.chmod(0o755)
-        (self.repo / "ops" / "apple-profile.swift").write_text("// stub\n")
+        (self.repo / "ops" / "app-store-connect.swift").write_text("// stub\n")
         self.bin = root / "bin"
         self.bin.mkdir()
         for name, body in STUBS.items():
@@ -364,6 +370,7 @@ class DeveloperId(unittest.TestCase):
         self.assertEqual(sign["argv"][1], str(self.rig.out / "ducktape-app-aarch64-apple-darwin.dmg"))
         self.assertEqual(sign["env"]["DUCKTAPE_NOTARY_KEY_ID"], SECRETS["notary-key-id"])
         [swift] = self.rig.entries("swift")
+        self.assertEqual(swift["argv"][:2], [str(self.rig.repo / "ops" / "app-store-connect.swift"), "profile"])
         self.assertEqual(swift["notary_key"], NOTARY_KEY, "the .p8 as it was before base64")
         self.assertFalse(Path(sign["env"]["DUCKTAPE_NOTARY_KEY"]).exists(), "the notary key's file is gone after")
         assessed = [entry["argv"][-1] for entry in self.rig.entries("spctl")]
@@ -925,6 +932,28 @@ class TestFlight(unittest.TestCase):
         self.assertEqual(json.loads(uploads[1]["sent"]), {"client": "phone", "contract": 11, "commit": commit, "build": 1792500000})
         [signing] = self.rig.entries("sign-record")
         self.assertEqual(signing["sequence"], "1792500000", "the build number is the commit's time, as a release's sequence is")
+
+    def test_it_gives_the_uploaded_build_to_the_external_testers_after_the_upload_and_its_record(self):
+        ran = self.rig.run("testflight.sh")
+        self.assertEqual(ran.returncode, 0, said(ran))
+        tools = [entry["tool"] for entry in self.rig.entries()]
+        self.assertLess(tools.index("xcodebuild"), tools.index("swift"))
+        self.assertLess(len(tools) - 1 - tools[::-1].index("aws"), tools.index("swift"), "the record a roll waits on comes first")
+        [beta] = self.rig.entries("swift")
+        self.assertEqual(beta["argv"], [str(self.rig.repo / "ops" / "app-store-connect.swift"), "beta", "dev.ducktape.app",
+                                        "1792500000", str(self.rig.repo / "phone" / "ios" / "testflight" / "external.json")])
+        self.assertEqual(beta["notary_key"], NOTARY_KEY, "the .p8 as it was before base64")
+        self.assertEqual(beta["env"]["DUCKTAPE_NOTARY_KEY_ID"], SECRETS["notary-key-id"])
+        self.assertEqual(beta["env"]["DUCKTAPE_NOTARY_ISSUER"], SECRETS["notary-issuer"])
+        self.assertEqual(beta["contact"], SECRETS["beta-review-contact"])
+
+    def test_a_failed_beta_step_fails_the_job_and_keeps_the_upload_its_record_and_its_tag(self):
+        ran = self.rig.run("testflight.sh", STUB_SWIFT_FAILS="1")
+        self.assertNotEqual(ran.returncode, 0)
+        self.assertEqual(len(self.rig.entries("xcodebuild")), 1)
+        self.assertEqual([entry["argv"][3] for entry in self.rig.entries("aws")],
+                         ["s3://ducktape-bucket/contract/11/phone.json.sig", "s3://ducktape-bucket/contract/11/phone.json"])
+        self.assertEqual(json.loads((self.rig.out / "publish.json").read_text())["tag"]["name"], "testflight/1792500000")
 
     def test_an_archive_without_a_whole_build_number_is_not_uploaded(self):
         ran = self.rig.run("testflight.sh", STUB_BUILD="1.0")

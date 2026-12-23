@@ -20,7 +20,7 @@
 //! (`OnlyKeyMayGo`, `telling`).
 
 use super::{AccountStep, Known, Prefs, Screen, Slice, spawn_on_runtime};
-use crate::backend;
+use crate::backend::{self, identity::Holds};
 use crate::contract;
 use ducktape_locale::{Both, Phrase, Tongue, phrase};
 use gpui_kit::{Context, Entity, EventEmitter, Task};
@@ -151,6 +151,8 @@ pub enum AccountEvent {
     Welcome,
     /// Another device approved: its dialog closes.
     Approved,
+    /// The account this device held is revoked: `Session` leaves its network.
+    Deleted,
     /// Whether the account's one key is on a device that may clear it.
     OnlyKeyMayGo(bool),
 }
@@ -699,7 +701,8 @@ impl Account {
             self.state.signer_key().to_owned(),
         );
         let chain = network.chain().to_owned();
-        let work = async move { backend::identity::account_of_key(&client, &network, key).await };
+        let last = self.last_account(cx);
+        let work = async move { backend::identity::holds(&client, &network, key, last).await };
         spawn_on_runtime(cx, work, move |this, result, cx| {
             let current = this.seat.chain() == chain
                 && node == this.node()
@@ -708,7 +711,11 @@ impl Account {
                 return;
             }
             match result {
-                Ok(account) => this.resolved(&node, &signer, account, cx),
+                Ok(Holds::Account(number, name)) => {
+                    this.resolved(&node, &signer, Some((number, name)), cx)
+                }
+                Ok(Holds::Nothing) => this.resolved(&node, &signer, None, cx),
+                Ok(Holds::Deleted) => this.deleted(&node, cx),
                 Err(error) => {
                     let why = Unanswered::Failed(error);
                     if this.unanswered.as_ref() != Some(&why) {
@@ -719,6 +726,23 @@ impl Account {
             }
         })
         .detach();
+    }
+
+    /// The account this device last held here: the one in hand, else the one its record of the
+    /// network names, which outlives the app.
+    pub(super) fn last_account(&self, cx: &gpui_kit::App) -> Option<u64> {
+        let known = self.known.read(cx).get();
+        (self.state.number()).or_else(|| known.account_at(self.node()))
+    }
+
+    pub(super) fn deleted(&mut self, node: &str, cx: &mut Context<Self>) {
+        (self.known.clone()).update(cx, |known, cx| known.note_account(node, None, cx));
+        let network = self.seat.network();
+        cx.emit(AccountEvent::Done(phrase(
+            format!("Your account on {network} is deleted."),
+            format!("{network} 계정이 삭제되었습니다."),
+        )));
+        cx.emit(AccountEvent::Deleted);
     }
 
     fn resolve_guest(&mut self, visit: Visit, cx: &mut Context<Self>) {
@@ -771,8 +795,8 @@ impl Account {
             cx.notify();
         }
         if self.guest.is_none() {
-            let signed_in = account.is_some();
-            (self.known.clone()).update(cx, |known, cx| known.note_signed_in(node, signed_in, cx));
+            let number = account.as_ref().map(|(number, _)| *number);
+            (self.known.clone()).update(cx, |known, cx| known.note_account(node, number, cx));
         }
         let was_presumed = self.state.presumed_signed_in;
         self.edit(|state| state.presumed_signed_in = false, cx);

@@ -502,7 +502,7 @@ impl Windows {
                         .update(cx, |overlays, cx| overlays.close(Overlay::Approve, cx));
                 }
             }
-            AccountEvent::Done(_) | AccountEvent::OnlyKeyMayGo(_) => {}
+            AccountEvent::Done(_) | AccountEvent::Deleted | AccountEvent::OnlyKeyMayGo(_) => {}
         }
     }
 
@@ -1118,6 +1118,7 @@ impl Windows {
             #[cfg(not(target_arch = "wasm32"))]
             sessions: self.sessions(),
             known: self.common.known.clone(),
+            allowed: self.common.allowed.clone(),
             keeps_above: crate::shell::windows::can_keep_above(cx),
             key,
         }

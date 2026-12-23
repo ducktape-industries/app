@@ -160,7 +160,7 @@ fn two_networks_of_one_name_keep_their_own_settings_and_forget_leaves_nothing() 
         words.insert("chat".into(), "Allow".into());
     }));
     note_picture(&A, Some([9; 32]));
-    note_signed_in("http://a", true);
+    note_account("http://a", Some(4));
     let other = networks().pop().unwrap();
     let untouched = NetworkRecord {
         network: "home".into(),
@@ -194,7 +194,7 @@ fn two_networks_of_one_name_keep_their_own_settings_and_forget_leaves_nothing() 
 #[test]
 fn every_node_of_a_network_shares_its_account_and_a_reconnect_keeps_it() {
     reach("http://a", "home", A);
-    note_signed_in("http://a", true);
+    note_account("http://a", Some(4));
     reach("http://a2", "home", A);
     reach("http://b", "home", B);
     let signed_in: Vec<bool> = recent_endpoints()

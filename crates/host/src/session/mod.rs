@@ -69,15 +69,16 @@ mod node_tests;
 #[cfg(test)]
 mod shared_tests;
 
+use crate::runtime::devices::Allowed;
 use crate::runtime::notify::CenterHandle;
 use crate::runtime::{Network, Roster};
 use futures::channel::mpsc;
-use gpui_kit::{App, AppContext as _, Entity};
+use gpui_kit::{App, AppContext as _, AsyncApp, Entity};
 use std::sync::Arc;
 
 /// What every window draws from, whichever network it shows: the toast,
-/// the prefs, the networks this device knows, the notification centre and
-/// the rails' wakes.
+/// the prefs, the networks this device knows, the notification centre,
+/// the rails' wakes and the views allowed the camera or microphone.
 #[derive(Clone)]
 pub struct Common {
     pub toast: Entity<Toast>,
@@ -88,6 +89,24 @@ pub struct Common {
     pub reach: Reach,
     pub local_nodes: Entity<LocalNodes>,
     pub keys: crate::backend::KeySeats,
+    pub allowed: Entity<Slice<Vec<Allowed>>>,
+}
+
+fn allowed(cx: &mut App) -> Entity<Slice<Vec<Allowed>>> {
+    let grants = crate::runtime::devices::grants();
+    let mut moved = grants.moved();
+    let allowed = cx.new(|_| Slice::new(grants.listed()));
+    let follows = allowed.downgrade();
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        while moved.changed().await.is_ok() {
+            let told = follows.update(cx, |allowed, cx| allowed.set(grants.listed(), cx));
+            if told.is_err() {
+                return;
+            }
+        }
+    })
+    .detach();
+    allowed
 }
 
 impl Common {
@@ -123,6 +142,7 @@ impl Common {
             reach: Reach::nodes(),
             local_nodes,
             keys: crate::backend::KeySeats::default(),
+            allowed: allowed(cx),
         }
     }
 }

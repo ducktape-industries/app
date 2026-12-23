@@ -666,6 +666,36 @@ fn disconnecting_leaves_everything_of_the_network(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn a_deleted_account_leaves_its_network_and_says_so(cx: &mut TestAppContext) {
+    let (session, _, _heads) = following(|_| Ok(testnet(7)), cx);
+    let (_, account, _) = session.read_with(cx, |session, _| session.parts());
+    let said = Rc::new(RefCell::new(Vec::new()));
+    let keep = said.clone();
+    let _said = cx.update(|cx| {
+        cx.subscribe(&account, move |_, event: &super::AccountEvent, _| {
+            keep.borrow_mut().push(event.clone())
+        })
+    });
+    account.update(cx, |account, cx| {
+        let mut signed_in = account.get().clone();
+        signed_in.key = crate::backend::KeySeat::Open("ab".into());
+        signed_in.account = Some(Some((4, "mina".into())));
+        account.seed(signed_in, None, None, cx);
+        account.deleted(ORIGIN, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(screen(&session, cx), Screen::Connect);
+    assert!(!state(&session, cx).connected);
+    let left = account.read_with(cx, |account, _| account.get().clone());
+    assert!(left.signer_key().is_empty() && left.account.is_none());
+    let said = said.borrow();
+    assert!(
+        matches!(&said[..], [super::AccountEvent::Done(words), super::AccountEvent::Deleted] if words.of(Tongue::English).as_str().contains("deleted")),
+        "{said:?}"
+    );
+}
+
+#[gpui_kit::test]
 fn session_methods_record_under_reducer_connect(cx: &mut TestAppContext) {
     let _on = crate::perf::on_for_test();
     let (session, _, _heads) = following(|_| Ok(testnet(7)), cx);
@@ -993,6 +1023,40 @@ fn a_presumed_desk_whose_key_holds_no_account_goes_to_the_account_step(cx: &mut 
             step: AccountStep::Name
         }
     );
+}
+
+#[gpui_kit::test]
+fn the_account_held_on_a_network_is_known_after_a_restart_until_it_is_deleted(
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    const SAVED: &str = "http://127.0.0.1:43";
+    saved(SAVED, true, [0; 32]);
+    let started = |cx: &mut TestAppContext| {
+        let session = cx.update(session);
+        let (source, _) = source(|_| Ok(status(7)));
+        session.update(cx, |session, cx| {
+            session.connect_through(SAVED.into(), source, cx)
+        });
+        cx.run_until_parked();
+        let (_, account, _) = session.read_with(cx, |session, _| session.parts());
+        (session, account)
+    };
+    let last = |account: &Entity<super::Account>, cx: &mut TestAppContext| {
+        account.read_with(cx, |account, cx| account.last_account(cx))
+    };
+    let (_running, account) = started(cx);
+    assert_eq!(last(&account, cx), None);
+    let key = account.read_with(cx, |account, _| account.get().signer_key().to_owned());
+    account.update(cx, |account, cx| {
+        account.resolved(SAVED, &key, Some((4, "mina".into())), cx)
+    });
+    let (_restarted, account) = started(cx);
+    let held = account.read_with(cx, |account, _| account.get().account.clone());
+    assert_eq!(held, None, "nobody has answered yet");
+    assert_eq!(last(&account, cx), Some(4));
+    account.update(cx, |account, cx| account.deleted(SAVED, cx));
+    assert_eq!(last(&account, cx), None, "a new account may be named here");
 }
 
 #[gpui_kit::test]

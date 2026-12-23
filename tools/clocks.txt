@@ -34,6 +34,7 @@
 1 crates/phone/src/shell/sheet.rs Screen: how fast a finger or a pointer was moving when it let go, which the throw goes on with.
 5 crates/rt/src/time.rs The clocks themselves, native and in a browser; each use stands under its own file.
 2 crates/voice-call/src/native.rs Connection: WebRTC's own timers, and the consent it takes a silent peer to have withdrawn after (RFC 7675).
+1 ops/app-store-connect.swift App Store Connect says that a build is processed only when it is asked or to a public web address, which the signer has none of, so it is asked once a minute until it answers.
 1 ops/release-linux.sh A release is numbered by the time it was made, and one numbered ahead of the clock would hide every release after it.
 1 ops/testflight-archive.sh A build is numbered by the time it was made, and one numbered ahead of the clock would hide every build after it.
 4 phone/android/app/src/main/java/industries/ducktape/mobile/Ring.kt A ringing call's banner comes down at the time its notice names (`until`); three are the ring test's, which plays a caller.

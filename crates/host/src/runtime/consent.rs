@@ -1,5 +1,7 @@
-//! The person's native yes before the device key signs an op a view asks for, in two cases. One is
-//! an op its own program says takes something away (`describe::WARNING_SECTION`, a pure module
+//! The person's native yes before a view gets what only they may give: the device key's signature on
+//! an op, or their camera or microphone.
+//!
+//! An op is asked for in two cases. One is an op its own program says takes something away (`describe::WARNING_SECTION`, a pure module
 //! beside its describe module): the card says it in the program's words, whoever asks. The app keeps
 //! no list of such ops. Where that module is there and cannot be read, or says nothing for the op,
 //! the card says so and asks as well, as it does before each op of an identity that ships none. The
@@ -11,6 +13,9 @@
 //! requesting view's own program (any other program's are carded), and `op.put`: the host builds
 //! that blobs-role `Put` itself (`kernel::node::put`) from the bytes the view hands it.
 //!
+//! The camera and microphone are asked for by `runtime::devices`, which keeps the yes; its card signs
+//! nothing, and its no is "Don't allow".
+//!
 //! [`words`] is what a card says, in both languages; [`card`] draws it, the same on every device.
 //! The ask waits here, as a notice waits in `notify::center`: the
 //! request's `op.submit` task queues an [`Ask`] once its words are whole
@@ -19,8 +24,9 @@
 //! dialog (`shell/layers/overlays/consent.rs`; under touch, a sheet), answering
 //! [`answer`] with the person's Approve or Cancel. Cancel, the dialog
 //! closed any other way, or a window to ask in missing, refuses the view
-//! `consent_refused`; nothing is signed. One ask waits per view at a time:
-//! a second while one waits is refused as it would be queued.
+//! `consent_refused`; nothing is signed. One op's ask waits per view at a time:
+//! a second while one waits is refused as it would be queued ([`queue_in`]). A device's ask waits
+//! its turn behind any other ([`queue_device_in`]), so a no is only ever the person's.
 use crate::locale::Both;
 use std::collections::VecDeque;
 use std::sync::{Mutex, OnceLock};
@@ -31,8 +37,8 @@ mod words;
 #[cfg(feature = "ui")]
 pub use card::{card, counts};
 pub use words::{
-    Card, Fact, Names, Read, RoleAsk, Signing, Step, Takes, allowing, bulk, filled_field,
-    outside_grant,
+    Card, Fact, Names, Read, RoleAsk, Signing, Step, Takes, allowing, bulk, devices, filled_field,
+    names_of, outside_grant,
 };
 
 /// The request's end of its ask: what its task waits on for the person's
@@ -88,6 +94,7 @@ pub struct Ask {
     pub program: &'static str,
     pub instance: u64,
     pub words: Both<Card>,
+    signs: bool,
     tell: tokio::sync::oneshot::Sender<bool>,
 }
 
@@ -96,6 +103,14 @@ pub struct Queue {
     asks: Mutex<VecDeque<Ask>>,
     #[cfg(any(test, feature = "test-support"))]
     queued: std::sync::Condvar,
+}
+
+impl Queue {
+    /// The word [`queued_front`] waits for.
+    fn grew(&self) {
+        #[cfg(any(test, feature = "test-support"))]
+        self.queued.notify_all();
+    }
 }
 
 /// The asks waiting for the person, oldest first; the shell shows the front.
@@ -198,31 +213,52 @@ impl Allowed {
     }
 }
 
+/// The card of an op, behind every ask that waits; none while the view's op before it does.
 pub(super) fn queue_in(
     waiting: &'static Queue,
     program: &'static str,
     instance: u64,
     words: Both<Card>,
 ) -> Option<Told> {
-    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
-    let mut asks = lock_in(waiting);
-    if asks
-        .iter()
-        .any(|ask| ask.program == program && ask.instance == instance)
-    {
+    let asks = lock_in(waiting);
+    let one_waits =
+        (asks.iter()).any(|ask| ask.signs && ask.program == program && ask.instance == instance);
+    if one_waits {
         return None;
     }
+    Some(last_in(waiting, asks, true, program, instance, words))
+}
+
+/// The card of a device, behind every ask that waits.
+pub(super) fn queue_device_in(
+    waiting: &'static Queue,
+    program: &'static str,
+    instance: u64,
+    words: Both<Card>,
+) -> Told {
+    last_in(waiting, lock_in(waiting), false, program, instance, words)
+}
+
+fn last_in(
+    waiting: &'static Queue,
+    mut asks: std::sync::MutexGuard<'static, VecDeque<Ask>>,
+    signs: bool,
+    program: &'static str,
+    instance: u64,
+    words: Both<Card>,
+) -> Told {
+    static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let (tell, told) = tokio::sync::oneshot::channel();
     asks.push_back(Ask {
         id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
         program,
         instance,
         words,
+        signs,
         tell,
     });
-    #[cfg(any(test, feature = "test-support"))]
-    waiting.queued.notify_all();
-    Some(Told(told))
+    waiting.grew();
+    Told(told)
 }
 
 pub fn queue_outside(words: Both<Card>) -> Option<Told> {

@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use ducktape_av::choice::Named;
 use ducktape_av::{Status, voice};
-use ducktape_locale::Tongue;
+use ducktape_locale::{Both, Tongue};
 use ducktape_voice_call::{Call, Heard, Refused, Stream};
 use futures::StreamExt as _;
 use futures::channel::{mpsc, oneshot};
@@ -13,6 +13,7 @@ use futures::channel::{mpsc, oneshot};
 use super::node::{spawn_host_subscription, spawn_reply};
 use super::voice_items::{CallPath, Worded, microphone_item, speaker_item};
 use super::*;
+use crate::runtime::devices::{Asker, Device, NOT_ALLOWED, TAKEN_BACK};
 
 enum Command {
     Seal(
@@ -29,6 +30,8 @@ enum Command {
 enum Event {
     Heard(Heard),
     Asked(Command),
+    Allowed(bool),
+    TakenBack,
     Played(Stream),
     Microphone(Status),
     Speaker(methods::VoiceItem),
@@ -40,6 +43,7 @@ struct Sound {
     io: voice::Held,
     news: News,
     connected: bool,
+    allowed: bool,
     muted: bool,
     capture: Option<voice::Capture>,
     _voice: Option<voice::Voice>,
@@ -48,7 +52,7 @@ struct Sound {
 
 impl Sound {
     fn speaks(&mut self, call: &Call) {
-        let wanted = self.connected && !self.muted;
+        let wanted = self.connected && self.allowed && !self.muted;
         if wanted == self.capture.is_some() {
             return;
         }
@@ -109,12 +113,14 @@ pub(super) fn open(view: &mut View, id: u64, payload: &[u8]) {
     let mut worded = Worded::of(&view.listing.wire);
     let pick = Named::default().opened(&ask.input, &ask.output);
     let t = view.tongue();
+    let asker = Asker::new(&view.connection.chain, view.program, view.instance);
     spawn_host_subscription(view, id, move |mut items| async move {
         let (news, device_news) = mpsc::unbounded();
         let mut sound = Sound {
             io: voice::hold(pick),
             news: news.clone(),
             connected: false,
+            allowed: false,
             muted: false,
             capture: None,
             _voice: None,
@@ -148,7 +154,9 @@ pub(super) fn open(view: &mut View, id: u64, payload: &[u8]) {
             told.recv().await.map(|heard| (Event::Heard(heard), told))
         }));
         let asked = futures::stream::select(asked.map(Event::Asked), device_news);
-        let mut events = futures::stream::select(heard, asked);
+        let called = futures::stream::select(heard, asked);
+        let permitted = std::pin::pin!(permitted(asker));
+        let mut events = futures::stream::select(called, permitted);
         while let Some(event) = events.next().await {
             let told = match event {
                 Event::Asked(Command::Seal(node, program, reply)) => {
@@ -184,6 +192,16 @@ pub(super) fn open(view: &mut View, id: u64, payload: &[u8]) {
                     call.farewell(event);
                     continue;
                 }
+                Event::Allowed(yes) => {
+                    sound.allowed = yes;
+                    sound.speaks(&call);
+                    (!yes).then(|| silenced(NOT_ALLOWED, t))
+                }
+                Event::TakenBack => {
+                    sound.allowed = false;
+                    sound.speaks(&call);
+                    Some(silenced(TAKEN_BACK, t))
+                }
                 Event::Heard(Heard::Closed(reason)) => {
                     let closed = methods::VoiceItem::Closed { reason };
                     return items.end(Ok(wire::encode(&closed)));
@@ -209,6 +227,29 @@ pub(super) fn open(view: &mut View, id: u64, payload: &[u8]) {
         }
         call.hang_up();
     });
+}
+
+fn permitted(asker: Asker) -> impl futures::Stream<Item = Event> {
+    use futures::stream::once;
+    let asked = once(async move {
+        let allowed = asker.ask(&[Device::Microphone].into()).await;
+        (asker, allowed)
+    });
+    asked.flat_map(|(asker, allowed)| {
+        let taken = once(async move {
+            match allowed {
+                true => asker.taken_back(Device::Microphone).await,
+                false => std::future::pending().await,
+            }
+            Event::TakenBack
+        });
+        once(std::future::ready(Event::Allowed(allowed))).chain(taken)
+    })
+}
+
+fn silenced(why: Both<&'static str>, t: Tongue) -> methods::VoiceItem {
+    let problem = why.of(t).to_string();
+    methods::VoiceItem::Microphone { problem }
 }
 
 pub(super) fn seal(view: &mut View, id: u64, payload: &[u8]) {

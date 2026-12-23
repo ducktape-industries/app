@@ -31,11 +31,11 @@ that was built, core's `node-wire` as the app links it, which its `linux` job wr
 | `release-manifest.sh` | `inputs/linux/plan.json` and `ducktape-app-x86_64-unknown-linux-gnu.tar.gz`, `inputs/macos-sign/ducktape-app-aarch64-apple-darwin.app.tar.gz` and `ducktape-app-aarch64-apple-darwin.dmg`, `SIGNER_ENV_CHANNEL` | `<channel>.json`, `record.json`, `publish.json` and `upload-order` |
 | `r2-mirror.sh` | `inputs/publish/<channel>.json` and `upload-order`, the same two archives and the DMG, `inputs/linux/plan.json`, `SIGNER_ENV_CHANNEL` | nothing; it uploads to R2 the archives and the DMG, the download page `index.html` (`download-page.py`: this channel file, and the other channel and both node releases as the mirror holds them, each linked by the urls it names and left out while one of them doesn't answer), and the channel file after them, so a failed upload is mirrored again by a rerun; the record `contract/<N>/desktop-<channel>.json` comes last, alone over a channel file of the same sequence |
 | `ducktape-mirror.sh` | core's release-ducktape outputs: `inputs/programs/` (`programs-<sha256>.tar.zst`, `programs.sha256`, `release.json`), `inputs/web/` (`web-<sha256>.tar.zst`, `web.sha256`, `app.commit`, `app.time`) and `inputs/<platform>/ducktape-<platform>`, `halo-<platform>` and `ducktape-found-<platform>`, each with its `.sha256`, for `linux-x86_64`, `linux-aarch64` and `macos-aarch64` | nothing; it uploads to R2 under `ducktape/`, or `ducktape/development/` for `SIGNER_ENV_CHANNEL` `development`, the programs pack by `programs_time`, `anchors_time` and, when `release.json` names a page, `page_time` together, and the binaries by core `time` and `app_time` together. The web archive goes up with the pack when `release.json` names a page, and with the binaries when it names none. It writes the download page to `app/index.html` and the release record last. |
-| `testflight.sh` | `inputs/archive/Ducktape.xcarchive.tar.gz`, from the `archive` job, and `inputs/linux/plan.json` | `publish.json`, asking for the tag `testflight/<build>`, once it has uploaded to TestFlight and written the record `contract/<N>/phone.json` naming the build |
+| `testflight.sh` | `inputs/archive/Ducktape.xcarchive.tar.gz`, from the `archive` job, and `inputs/linux/plan.json` | `publish.json`, asking for the tag `testflight/<build>`, once it has uploaded to TestFlight and written the record `contract/<N>/phone.json` naming the build; then it gives the build to the external testers with `phone/ios/testflight/external.json` |
 | `announce.sh` | `inputs/notes/notes.json`, `inputs/publish/<channel>.json`, `SIGNER_ENV_CHANNEL`, `SIGNER_ENV_ROOM` | `publish.json` asking for posts (`announce.py`): one naming the release (the signed channel file's sequence and display) with each note, its deploy details in that post's thread, each id `release-stable-<sequence>`, so a rerun posts nothing twice, and none when every change said `none` |
 
 - **developer-id** finds the Developer ID Application identity in the keychain, makes or reuses its
-  provisioning profile (`ops/apple-profile.swift`, with the notary key) for the bundle's own
+  provisioning profile (`ops/app-store-connect.swift profile`, with the notary key) for the bundle's own
   identifier, and runs `ops/sign-app-macos.sh` over the unpacked bundle with the built commit's
   entitlements (`DUCKTAPE_ENTITLEMENTS`, `DUCKTAPE_HELPER_ENTITLEMENTS`): `main` may not hold the
   entitlements that commit's app needs, and the profile check in `sign-app-macos.sh` still bounds
@@ -97,7 +97,17 @@ that was built, core's `node-wire` as the app links it, which its `linux` job wr
   must be Admin, or App Manager with access to those certificates). Then it writes the record
   `contract/<N>/phone.json` naming the build and asks the signer for the tag `testflight/<build>` on
   the commit. TestFlight refuses a build number it already has, so a second run of one commit fails
-  at the upload.
+  at the upload. Last it runs
+  `ops/app-store-connect.swift beta` with the notary key and `beta-review-contact`: it writes the
+  Test Information `phone/ios/testflight/external.json` holds (description, feedback email,
+  marketing and privacy policy urls, what to test, review notes) and the review contact, finds or
+  makes the external group that file names with its public link and cap (`public_link_limit`, `null`
+  for no link), reads the build once a minute until App Store Connect has processed it (Apple
+  sends a signer no event; a minute spends 60 of the key's 3600 hourly requests), adds it to the
+  group and sends it to beta review when its external state is `READY_FOR_BETA_SUBMISSION`. A
+  build that fails processing, or an external state other than waiting, in or past review, fails
+  the job with the upload, the record and the tag kept; the next stable build syncs everything
+  again.
 
 ## Installing
 
@@ -136,6 +146,7 @@ Application identity (its private key allowing `codesign`), and generic password
 |---|---|
 | `notary-key` | the App Store Connect API key's `.p8`, base64 on one line (`base64 -i AuthKey_<id>.p8`), since `security -w` prints a value with line breaks as hex; for notarization, the profile and TestFlight |
 | `notary-key-id`, `notary-issuer` | that key's id and issuer |
+| `beta-review-contact` | the person Apple's beta review calls, one line of JSON: `{"first_name", "last_name", "phone", "email"}`, kept out of the repository |
 | `release-signing-key` | the self-update seed, 64 hex (`RELEASE_SIGNING_KEY`) |
 | `r2-access-key-id`, `r2-secret-access-key`, `r2-account-id`, `r2-bucket` | the R2 mirror's credentials and bucket |
 

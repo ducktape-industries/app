@@ -9,6 +9,7 @@ use super::{
 use crate::runtime::notify::Permission;
 use crate::runtime::{RailRow, Ships};
 use ducktape_host::locale::{Phrase, Words};
+use ducktape_host::runtime::devices::Allowed;
 use ducktape_host::session::{
     AccountState, Derived, KnownNetwork, KnownState, Reads, Standing, TeardownState, networks_of,
 };
@@ -41,6 +42,8 @@ pub(crate) enum DialogShown {
     Updates(Box<crate::update::Updates>),
     #[cfg(not(target_arch = "wasm32"))]
     Sessions(Vec<super::sessions::SessionRow>),
+    /// The views of this network allowed the camera or microphone.
+    Devices(String, Vec<Allowed>),
 }
 
 /// What Settings › Networks shows.
@@ -97,6 +100,7 @@ pub(crate) struct OverlaySources {
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) sessions: Entity<super::Sessions>,
     pub(crate) known: Entity<Known>,
+    pub(crate) allowed: Entity<Slice<Vec<Allowed>>>,
     pub(crate) keeps_above: bool,
     pub(crate) key: crate::shell::WindowKey,
 }
@@ -190,6 +194,12 @@ impl OverlaySources {
             #[cfg(not(target_arch = "wasm32"))]
             Overlay::Settings(SettingsPage::Sessions) => {
                 DialogShown::Sessions(reads.read(&self.sessions).granted())
+            }
+            Overlay::Settings(SettingsPage::Devices) => {
+                let session = reads.read(&self.session).get();
+                let allowed = reads.read(&self.allowed).get().iter();
+                let here = allowed.filter(|(view, _)| view.chain == session.chain);
+                DialogShown::Devices(session.network.clone(), here.cloned().collect())
             }
             _ => DialogShown::Itself,
         }

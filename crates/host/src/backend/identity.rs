@@ -7,6 +7,7 @@
 
 use ducktape_locale::{Phrase, phrase};
 use identity::Op;
+pub use noded_client::identity::Holds;
 use noded_client::identity::{Invited, node_error, rejected};
 use noded_client::landing::{Landed, Landing, land};
 
@@ -46,15 +47,16 @@ pub async fn create_seated(
     abi::decode::<u64>(&output).map_err(|refusal| noded_client::words::unread(&refusal.sentence))
 }
 
-/// `noded_client::identity::account_of_key`, asked in a frame the seated
-/// key (or, locked, the reader key) signs. The rail's foot reads it.
-pub async fn account_of_key(
+/// [`noded_client::identity::holds`], asked in a frame the seated key (or, locked, the reader key)
+/// signs. The rail's foot reads it.
+pub async fn holds(
     client: &RpcClient,
     seat: &NetworkSeat,
     key: Vec<u8>,
-) -> Result<Option<(u64, String)>, Phrase> {
+    last: Option<u64>,
+) -> Result<Holds, Phrase> {
     let (network, signer) = (seat.network(), seat.query_signer());
-    noded_client::identity::account_of_key(client, network, key, &*signer).await
+    noded_client::identity::holds(client, network, key, last, &*signer).await
 }
 
 pub async fn keys_held(

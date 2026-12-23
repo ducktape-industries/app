@@ -54,6 +54,13 @@ impl KnownState {
             .map_or_else(|| UNNAMED.into(), Phrase::as_is)
     }
 
+    /// The account this device last held on the network of the node at `url`.
+    pub(super) fn account_at(&self, url: &str) -> Option<u64> {
+        (self.networks.iter())
+            .find(|record| record.nodes.iter().any(|node| node.url == url))
+            .and_then(|record| record.account)
+    }
+
     fn of_chain(&self, chain: &str) -> Option<&backend::NetworkRecord> {
         (self.networks.iter()).find(|record| record.chain().as_deref() == Some(chain))
     }
@@ -127,8 +134,8 @@ impl Known {
         kept | verify.is_none()
     }
 
-    pub fn note_signed_in(&mut self, url: &str, signed_in: bool, cx: &mut Context<Self>) {
-        backend::note_signed_in(url, signed_in);
+    pub fn note_account(&mut self, url: &str, account: Option<u64>, cx: &mut Context<Self>) {
+        backend::note_account(url, account);
         self.reread(cx);
     }
 

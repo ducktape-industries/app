@@ -12,7 +12,7 @@
 # DUCKTAPE_CODESIGN_IDENTITY: a name or a SHA-1 hash (ad-hoc `-` by default).
 # DUCKTAPE_CODESIGN_KEYCHAIN: the keychain holding it, when not the default.
 # DUCKTAPE_PROVISIONING_PROFILE: a Developer ID provisioning profile holding
-#   the identity's certificate (macos-sign's comes from ops/apple-profile.swift).
+#   the identity's certificate (macos-sign's comes from ops/app-store-connect.swift profile).
 #   It is embedded as Contents/embedded.provisionprofile, and the app is signed
 #   with packaging/entitlements.plist plus the application identifier, team and
 #   keychain access group it authorizes: a Touch ID-locked key lives in the

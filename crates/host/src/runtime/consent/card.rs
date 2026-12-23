@@ -1,5 +1,5 @@
 //! The consent card, the same on every device: what a yes does first, what follows from it, whose words those are,
-//! the facts, then Cancel and the verb, in the danger fill where it takes something away. The words scroll when they
+//! the facts, then the no (Cancel, unless the card words it) and the verb, in the danger fill where it takes something away. The words scroll when they
 //! outgrow the room; the two buttons stay. Each shell docks it in its own dialog or sheet.
 use super::{Card, Fact};
 use crate::a11y::Control as _;
@@ -110,7 +110,7 @@ pub fn card(
         (said.facts.into_iter().enumerate()).map(|(at, fact)| row(at, fact, &sizes, palette));
     let cancel = button(
         "consent-cancel",
-        t.says("Cancel", "취소"),
+        said.refuse.unwrap_or_else(|| t.says("Cancel", "취소")),
         &sizes,
         palette,
         None,

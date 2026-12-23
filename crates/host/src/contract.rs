@@ -1060,6 +1060,9 @@ pub fn install(os: Arc<dyn OsServices>) {
     );
 }
 
+/// What Ducktape keeps about a person, where, and how to have it removed.
+pub const PRIVACY_POLICY: &str = "https://ducktape.industries/privacy/";
+
 /// Opens a web page outside the app: by the installed services where they
 /// open it, else by the platform.
 #[cfg(feature = "ui")]

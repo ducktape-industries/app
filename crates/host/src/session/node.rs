@@ -2,7 +2,9 @@
 //! holds what the shell draws of it and owns the work that moves it, each a task dropped with
 //! the attempt it belongs to; it writes `Chain` from each head and each status answered.
 
-use super::{Account, Chain, Known, KnownState, Screen, Slice, on_runtime, spawn_on_runtime};
+use super::{
+    Account, AccountEvent, Chain, Known, KnownState, Screen, Slice, on_runtime, spawn_on_runtime,
+};
 use crate::backend;
 use crate::runtime::{Roster, notify};
 use ducktape_locale::{Both, Phrase, phrase};
@@ -316,9 +318,15 @@ impl Session {
         network: std::sync::Arc<crate::runtime::Network>,
         roster: Roster,
         nodes: Nodes,
-        cx: &gpui_kit::App,
+        cx: &mut Context<Self>,
     ) -> Self {
         let Nodes { known, reach, keys } = nodes;
+        cx.subscribe(&account, |this, _, event: &AccountEvent, cx| {
+            if *event == AccountEvent::Deleted {
+                this.disconnect(cx);
+            }
+        })
+        .detach();
         Self {
             state: SessionState::booted(known.read(cx).get()),
             known,

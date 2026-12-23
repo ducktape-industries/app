@@ -1157,6 +1157,17 @@ fn a_load_that_panics_shows_the_failure_with_retry(cx: &mut TestAppContext) {
     );
 }
 
+/// The person allowed `program` this network's camera and microphone.
+#[cfg(feature = "av")]
+fn allow_devices(network: &std::sync::Arc<crate::runtime::Network>, program: &str) {
+    use crate::runtime::devices::{Device, Grantee, grants};
+    let view = Grantee {
+        chain: network.connection.lock().unwrap().chain.clone(),
+        program: program.to_owned(),
+    };
+    grants().allow(&view, &[Device::Camera, Device::Microphone].into());
+}
+
 /// A view that stops keeps no camera open under its standin: the trap's
 /// standin closes every device the view opened, which stayed on (its light
 /// with it) until Retry or the pane's close.
@@ -1178,6 +1189,7 @@ fn a_view_that_traps_lets_its_camera_go(cx: &mut TestAppContext) {
     };
     crate::runtime::seat_drawing_for_test(&network, PROGRAM, 320, camera);
     crate::runtime::declare_for_test(&network, PROGRAM, &[wire::methods::Capability::Camera]);
+    allow_devices(&network, PROGRAM);
     let (seat, _, mut native) = open(&network, cx, PROGRAM, false);
     draw_now(&mut native);
     let tree = seat
@@ -1228,6 +1240,7 @@ fn a_piece_hears_the_commands_its_view_gave_out_of_sight(cx: &mut TestAppContext
     crate::runtime::seat_ticking_for_test(&network, PROGRAM, 320, &frames);
     let microphone = [wire::methods::Capability::Microphone];
     crate::runtime::declare_for_test(&network, PROGRAM, &microphone);
+    allow_devices(&network, PROGRAM);
     let (seat, root, mut native) = open(&network, cx, PROGRAM, false);
     draw_now(&mut native);
     subscribe_props(&seat, &native);

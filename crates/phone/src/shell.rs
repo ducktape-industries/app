@@ -854,6 +854,7 @@ impl Root {
                     AccountEvent::Approved
                     | AccountEvent::Done(_)
                     | AccountEvent::Welcome
+                    | AccountEvent::Deleted
                     | AccountEvent::OnlyKeyMayGo(_) => {}
                 },
             ),
@@ -3177,6 +3178,36 @@ mod tests {
         cx.run_until_parked();
     }
 
+    #[gpui_kit::test]
+    fn a_view_allowed_the_camera_is_on_the_account_tab_until_it_is_removed(
+        cx: &mut TestAppContext,
+    ) {
+        use ducktape_host::runtime::devices::{Device, Grantee, grants};
+        let (root, _, cx) = phone(cx);
+        let shared = root.read_with(cx, |root, _| root.shared.clone());
+        let chain = shared
+            .session
+            .read_with(cx, |session, _| session.get().chain.clone());
+        let huddle = Grantee {
+            chain,
+            program: "huddle".into(),
+        };
+        let elsewhere = Grantee {
+            chain: "elsewhere#1".into(),
+            program: "speech".into(),
+        };
+        let camera = std::collections::BTreeSet::from([Device::Camera]);
+        grants().allow(&huddle, &camera);
+        grants().allow(&elsewhere, &camera);
+        run_out(cx);
+        cx.simulate_resize(gpui_kit::size(px(390.), px(4000.)));
+        click("tab/account", cx);
+        assert!(cx.debug_bounds("account/devices/speech").is_none());
+        click("account/devices/huddle", cx);
+        assert_eq!(grants().listed(), vec![(elsewhere, camera)]);
+        assert!(cx.debug_bounds("account/devices/huddle").is_none());
+    }
+
     /// The Account tab is one page: picked, it is the root on screen with
     /// nothing pushed over it, its sections drawn under the big title down
     /// to the version at the foot; Add a device only while this phone holds
@@ -3203,6 +3234,7 @@ mod tests {
             "appearance/light",
             "appearance/dark",
             "account/debug",
+            "account/privacy",
             "account/version",
         ] {
             assert!(cx.debug_bounds(id).is_some(), "{id} not on the tab");

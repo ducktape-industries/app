@@ -4,6 +4,7 @@
 use super::join;
 use ducktape_host::locale::Phrase;
 use ducktape_host::runtime::RailRow;
+use ducktape_host::runtime::devices::Allowed;
 use ducktape_host::session::{Derived, KnownState, Link, Reads, SessionState, Shared};
 use gpui_kit::{App, AppContext as _, Entity};
 use std::collections::BTreeMap;
@@ -33,6 +34,8 @@ pub(super) struct AccountDrawn {
     pub(super) keyring: String,
     pub(super) roles: Option<abi::Roles>,
     pub(super) founded: Option<u64>,
+    /// The network's views allowed the camera or microphone.
+    pub(super) allowed: Vec<Allowed>,
 }
 
 /// The slices Root's render reads, each made once with the window.
@@ -156,5 +159,9 @@ fn account(shared: &Shared, reads: &Reads) -> AccountDrawn {
         keyring: account.keyring().to_owned(),
         roles: node.map(|node| node.roles.clone()),
         founded: node.map(|node| node.time),
+        allowed: (reads.read(&shared.common.allowed).get().iter())
+            .filter(|(view, _)| view.chain == session.chain)
+            .cloned()
+            .collect(),
     }
 }

@@ -29,7 +29,7 @@ mkdir "$work/signed"
 tar xzf "$built/ducktape-app-unsigned.app.tar.gz" -C "$work/signed"
 app="$work/signed/Ducktape.app"
 bundle_id=$(plutil -extract CFBundleIdentifier raw -o - "$app/Contents/Info.plist")
-swift "$repo/ops/apple-profile.swift" "$bundle_id" "${serial#serial=}" "$work/embedded.provisionprofile"
+swift "$repo/ops/app-store-connect.swift" profile "$bundle_id" "${serial#serial=}" "$work/embedded.provisionprofile"
 dmg="$out/ducktape-app-aarch64-apple-darwin.dmg"
 mkdir -p "$out"
 DUCKTAPE_CODESIGN_IDENTITY="$identity" \

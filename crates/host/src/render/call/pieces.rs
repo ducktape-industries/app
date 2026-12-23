@@ -244,7 +244,7 @@ impl Calls {
         }
     }
 
-    fn unpublish(&mut self, path: &AuthoredPath) {
+    pub(in crate::render) fn unpublish(&mut self, path: &AuthoredPath) {
         if self.publishers.remove(path).is_some() {
             self.forget_the_devices_of_a_call_over();
         }

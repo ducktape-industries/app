@@ -73,7 +73,7 @@
 	<!-- ProMotion: without it an iPhone caps a third-party app at 60 Hz; gpui_ios's display link asks for no range, so it runs at the screen's rate -->
 	<key>CADisableMinimumFrameDurationOnPhone</key>
 	<true/>
-	<!-- export compliance: TLS (rustls/ring) and Ed25519 only, as the Expo build answered (mobile #27) -->
+	<!-- export compliance: rustls and MLS are standard algorithms iOS does not provide; Apple asks a document for those only on the App Store in France, so false holds for TestFlight and is answered again before an App Store release -->
 	<key>ITSAppUsesNonExemptEncryption</key>
 	<false/>
 	<!-- the keychain group the wakes are kept in (WakeStore.swift), as the entitlements name it -->

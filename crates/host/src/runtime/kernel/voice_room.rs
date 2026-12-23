@@ -264,6 +264,7 @@ fn joined(claimed: Claimed) -> Hears {
     Hears {
         io: voice::hold(Pick::default()),
         speaks,
+        asks: None,
         lent: Some(lent),
         room: Some(Hearing { ends, watch }),
     }
@@ -449,7 +450,7 @@ fn speak(
             match changes.try_recv() {
                 Ok(Mic::Connected) => connected = true,
                 Ok(Mic::Muted(now)) => muted = now,
-                Ok(Mic::Frame(_) | Mic::Microphone(_)) => {}
+                Ok(Mic::Allowed(_) | Mic::Frame(_) | Mic::Microphone(_)) => {}
                 Ok(Mic::Ended) | Err(TryRecvError::Disconnected) => return,
                 Err(TryRecvError::Empty) => break,
             }

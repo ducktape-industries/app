@@ -1741,11 +1741,17 @@ impl Seat {
                 .unwrap_or_default(),
             _ => Default::default(),
         };
+        let chain = lock(&self.network.connection).chain.clone();
         let tree = cx.new(|_| {
             crate::render::ViewTree::new(root)
                 .with_presentation(presentation)
                 .with_perf_key(key)
                 .with_live(crate::runtime::HostLive::new(self.program(), &self.network))
+                .with_devices(crate::runtime::devices::Asker::new(
+                    &chain,
+                    self.program(),
+                    self.instance,
+                ))
                 .with_reader(crate::runtime::pictures::PictureReader::on(
                     &self.network,
                     self.program(),

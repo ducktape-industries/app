@@ -87,6 +87,40 @@ pub async fn account_of_key(
     }
 }
 
+/// What `key` holds on `network`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Holds {
+    Account(u64, String),
+    /// Nothing: `last`, the account it held, is revoked.
+    Deleted,
+    Nothing,
+}
+
+/// What `key` holds on `network`, where this device last held account `last` with it. Whether that
+/// account is deleted is identity's word on it: a key another device removed holds nothing either.
+pub async fn holds(
+    client: &Client,
+    network: &str,
+    key: Vec<u8>,
+    last: Option<u64>,
+    signer: &dyn Signer,
+) -> Result<Holds, Phrase> {
+    if let Some((number, name)) = account_of_key(client, network, key, signer).await? {
+        return Ok(Holds::Account(number, name));
+    }
+    let Some(number) = last else {
+        return Ok(Holds::Nothing);
+    };
+    match ask(client, network, Query::Get { number }, signer).await? {
+        Reply::Account(Some(account)) if account.revoked() => Ok(Holds::Deleted),
+        Reply::Account(_) => Ok(Holds::Nothing),
+        _ => Err(phrase(
+            format!("identity on {network} answered Get with another reply"),
+            format!("{network}의 identity가 Get에 다른 답을 보냈습니다"),
+        )),
+    }
+}
+
 async fn ask_if_known(
     client: &Client,
     network: &str,
@@ -443,6 +477,14 @@ mod tests {
         binds: &'static str,
         serves: &'static str,
     ) -> (Client, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
+        node_whose_identity(binds, serves, |_| Reply::Generation(3)).await
+    }
+
+    async fn node_whose_identity(
+        binds: &'static str,
+        serves: &'static str,
+        answers: impl Fn(Query) -> Reply + Send + 'static,
+    ) -> (Client, std::sync::Arc<std::sync::Mutex<Vec<String>>>) {
         use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _};
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
@@ -476,7 +518,10 @@ mod tests {
                         let target = frame.body.target.clone();
                         seen.lock().unwrap().push(target.clone());
                         match target == serves {
-                            true => ("200 OK", abi::encode(&abi::encode(&Reply::Generation(3)))),
+                            true => {
+                                let query = abi::decode(&frame.body.payload).unwrap();
+                                ("200 OK", abi::encode(&abi::encode(&answers(query))))
+                            }
                             false => (
                                 "400 Bad Request",
                                 abi::encode(&abi::Refusal::new(
@@ -531,6 +576,59 @@ mod tests {
         let answered = generation(&client, "testkit", &[1], &FixedSigner).await;
         assert_eq!(answered, Err(words::refused(identity::PROGRAM)));
         assert_eq!(*asked.lock().unwrap(), [identity::PROGRAM]);
+    }
+
+    #[tokio::test]
+    async fn a_key_that_holds_nothing_is_told_from_one_whose_account_is_deleted() {
+        let account = |number, keys: Vec<Vec<u8>>| identity::Account {
+            number,
+            card: identity::Card {
+                name: "mina".into(),
+                avatar: None,
+                bio: None,
+                updated_at: 0,
+            },
+            control: identity::Control::User {
+                keys: (keys.into_iter())
+                    .map(|key| identity::Key {
+                        scheme: abi::Scheme::Ed25519,
+                        key,
+                        label: None,
+                        added_at: 0,
+                    })
+                    .collect(),
+            },
+        };
+        let answers = move |query: Query| match query {
+            Query::OfKey { key } => Reply::Number((key == [9]).then_some(9)),
+            Query::Get { number: 4 } => Reply::Account(Some(account(4, Vec::new()))),
+            Query::Get { number: 5 } => Reply::Account(Some(account(5, vec![vec![2]]))),
+            Query::Get { number: 9 } => Reply::Account(Some(account(9, vec![vec![9]]))),
+            query => panic!("{query:?}"),
+        };
+        let (client, _) = node_whose_identity(identity::PROGRAM, identity::PROGRAM, answers).await;
+        let holds =
+            async |key, last| holds(&client, "testkit", vec![key], last, &FixedSigner).await;
+        assert_eq!(
+            holds(9, Some(4)).await,
+            Ok(Holds::Account(9, "mina".into()))
+        );
+        assert_eq!(holds(1, Some(4)).await, Ok(Holds::Deleted));
+        assert_eq!(holds(1, Some(5)).await, Ok(Holds::Nothing), "a removed key");
+        assert_eq!(holds(1, None).await, Ok(Holds::Nothing));
+    }
+
+    #[tokio::test]
+    async fn a_suspended_accounts_key_is_said_to_be_refused_and_not_to_hold_nothing() {
+        let refused = abi::Refusal::new(abi::reason::UNAUTHORIZED, "account 7 is suspended");
+        let client = node_answering_with_status_and_content_type(
+            "400 Bad Request",
+            BYTES,
+            abi::encode(&refused),
+        )
+        .await;
+        let held = holds(&client, "testkit", vec![1], Some(7), &FixedSigner).await;
+        assert_eq!(held, Err(words::refused("account 7 is suspended")));
     }
 
     const BYTES: &str = "application/octet-stream";
