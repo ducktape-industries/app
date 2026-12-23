@@ -64,6 +64,32 @@ fn container_with_style(
     })
 }
 
+fn moves_by_itself(key: &str) -> wire::Node {
+    let timing = wire::Timing {
+        duration_ms: 200,
+        delay_ms: 0,
+        curve: Default::default(),
+    };
+    let motion = wire::Motion {
+        layout: Some(timing.clone()),
+        exit: Some(wire::Leg {
+            pose: Default::default(),
+            timing,
+            alternate: false,
+        }),
+        ..Default::default()
+    };
+    wire::Node::Container(view_wire::ContainerNode {
+        id: Some(named_id(key)),
+        style: crate::render::test_style(div().w_full().h(px(40.)).style().clone()),
+        interactivity: Some(Box::new(wire::Interactivity {
+            motion: Some(Box::new(motion)),
+            ..Default::default()
+        })),
+        children: Vec::new(),
+    })
+}
+
 fn sized(
     key: &str,
     child: wire::Node,

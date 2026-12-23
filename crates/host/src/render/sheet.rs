@@ -413,6 +413,7 @@ impl ViewTree {
                 });
         }
         let panel = panel
+            .child(self.motions.ground_mark())
             .child(div().flex_1().min_h_0().child(content))
             .when(leaving.is_some(), |panel| {
                 panel.child(div().absolute().inset_0().occlude())

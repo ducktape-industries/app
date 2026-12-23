@@ -41,7 +41,8 @@ missing=$(ldd "$kept/chrome-headless-shell-linux64/chrome-headless-shell" | grep
 CHROMEDRIVER=$kept/chromedriver-linux64/chromedriver
 CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER=$kept/$runner/wasm-bindgen-test-runner
 WASM_BINDGEN_TEST_ONLY_WEB=1
-export CHROMEDRIVER CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER WASM_BINDGEN_TEST_ONLY_WEB
+WASM_BINDGEN_TEST_TIMEOUT=600
+export CHROMEDRIVER CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUNNER WASM_BINDGEN_TEST_ONLY_WEB WASM_BINDGEN_TEST_TIMEOUT
 cat > "$kept/webdriver.json" << J
 {"goog:chromeOptions": {"binary": "$kept/chrome-headless-shell-linux64/chrome-headless-shell",
  "args": ["--headless", "--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu", "--disable-popup-blocking"]}}

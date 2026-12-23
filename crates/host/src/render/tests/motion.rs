@@ -663,6 +663,73 @@ fn frames(native: &mut gpui_kit::VisualTestContext, count: usize) {
     }
 }
 
+struct Held {
+    tree: gpui_kit::Entity<ViewTree>,
+    left: f32,
+    right: f32,
+}
+
+impl gpui_kit::Render for Held {
+    fn render(
+        &mut self,
+        _: &mut gpui_kit::Window,
+        _: &mut gpui_kit::Context<Self>,
+    ) -> impl gpui_kit::IntoElement {
+        div()
+            .size_full()
+            .pl(px(self.left))
+            .pr(px(self.right))
+            .child(self.tree.clone())
+    }
+}
+
+fn at_the_right() -> wire::Node {
+    let mut card = div()
+        .absolute()
+        .top_0()
+        .right_0()
+        .w(px(40.))
+        .h(px(40.))
+        .bg(red());
+    let motion = wire::Motion {
+        layout: moves().change,
+        ..moves()
+    };
+    let card = wire::Node::Container(view_wire::ContainerNode {
+        id: Some(named_id("card")),
+        style: crate::render::test_style(card.style().clone()),
+        interactivity: Some(Box::new(wire::Interactivity {
+            motion: Some(Box::new(motion)),
+            ..Default::default()
+        })),
+        children: Vec::new(),
+    });
+    sized("root", card, Some(fill()), Some(fill()))
+}
+
+#[gpui_kit::test]
+fn a_pane_resized_or_moved_whole_carries_what_slides_in_it(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(gpui_kit::init);
+    let window = cx.open_window(size(px(300.), px(200.)), |_, cx| Held {
+        tree: cx.new(|_| ViewTree::new(at_the_right())),
+        left: 0.,
+        right: 0.,
+    });
+    let held = window.root(cx).unwrap();
+    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    let (_, [at, _]) = drawn_card(&mut native);
+    assert_eq!(at, 260.);
+    for (left, right) in [(0., 50.), (30., 20.), (0., 0.)] {
+        held.update(&mut native, |held, cx| {
+            held.left = left;
+            held.right = right;
+            cx.notify();
+        });
+        let (_, [at, _]) = drawn_card(&mut native);
+        assert_eq!(at, 260. - right, "{left} {right}: it lagged behind");
+    }
+}
+
 #[gpui_kit::test]
 fn a_look_and_a_place_that_change_together_ease_side_by_side(cx: &mut gpui_kit::TestAppContext) {
     cx.update(gpui_kit::init);

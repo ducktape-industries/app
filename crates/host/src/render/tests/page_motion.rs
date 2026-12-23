@@ -461,6 +461,53 @@ fn a_swipe_let_go_as_back_pops_from_where_the_finger_left(cx: &mut gpui_kit::Tes
     crate::contract::testing::touch_first_for_test(false);
 }
 
+fn page_with_a_row(key: &str, depth: u32) -> wire::Node {
+    let row = moves_by_itself(&format!("{key}-row"));
+    page_of(key, depth, vec![row])
+}
+
+fn rows_move_with_their_pages(native: &mut gpui_kit::VisualTestContext, moved: &str) {
+    for key in ["rooms", "room"] {
+        let (page, row) = (left(native, key), left(native, &format!("{key}-row")));
+        near(row, page, &format!("the row of {key}, {moved}"));
+    }
+}
+
+#[gpui_kit::test]
+fn a_row_that_moves_by_itself_goes_where_its_page_goes(cx: &mut gpui_kit::TestAppContext) {
+    crate::contract::testing::touch_first_for_test(true);
+    let step = Duration::from_millis(50);
+    let lands = crate::motion::idiom().push.duration;
+    let (tree, mut native) = open(cx, page_with_a_row("rooms", 0));
+    show(&tree, &mut native, page_with_a_row("room", 1));
+    for _ in 0..3 {
+        later(&tree, &mut native, step);
+        rows_move_with_their_pages(&mut native, "pushed");
+    }
+    assert!(left(&mut native, "rooms") < 0., "nothing was pushed");
+    later(&tree, &mut native, lands);
+    assert_eq!(left(&mut native, "room-row"), 0.);
+
+    for progress in [0.25, 0.5] {
+        assert!(drag(&tree, &mut native, progress));
+        rows_move_with_their_pages(&mut native, "under the finger");
+    }
+    let_go_short(&tree, &mut native);
+    later(&tree, &mut native, step);
+    rows_move_with_their_pages(&mut native, "let go");
+    later(&tree, &mut native, lands);
+    assert_eq!(left(&mut native, "room-row"), 0.);
+
+    show(&tree, &mut native, page_with_a_row("rooms", 0));
+    for _ in 0..3 {
+        later(&tree, &mut native, step);
+        rows_move_with_their_pages(&mut native, "popped");
+    }
+    later(&tree, &mut native, lands);
+    assert_eq!(left(&mut native, "rooms-row"), 0.);
+    crate::contract::testing::touch_first_for_test(false);
+}
+
 #[gpui_kit::test]
 fn a_page_let_go_starts_at_the_fingers_speed(cx: &mut gpui_kit::TestAppContext) {
     crate::contract::testing::touch_first_for_test(true);

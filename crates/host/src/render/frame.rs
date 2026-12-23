@@ -180,7 +180,7 @@ impl ViewTree {
                 _ => {}
             }
         });
-        self.turn_page(page, &styles, cx);
+        let slid_off = self.turn_page(page, &styles, cx);
         self.focus_targets
             .retain(|key, (kind, _)| focusable.get(key) == Some(kind));
         self.view_focus_targets
@@ -224,6 +224,7 @@ impl ViewTree {
             }
         }
         let leaving = self.leaving.as_ref().map(|leaving| &leaving.path);
+        let carried: Vec<AuthoredPath> = slid_off.into_iter().chain(leaving.cloned()).collect();
         let kept = |key: &AuthoredPath| leaving.is_some_and(|path| key.starts_with(path));
         self.scrolls
             .retain(|key, _| scrolls.contains(key) || kept(key));
@@ -251,7 +252,7 @@ impl ViewTree {
         self.placed = placed;
         self.sync_lists(&root);
         self.motions
-            .arrived(&self.root, &root, &self.styles, self.text_scale);
+            .arrived(&self.root, &root, carried, &self.styles, self.text_scale);
         let touched = self.arrived(&mut root, &styles, touched);
         self.root = root;
         self.styles = drawn;

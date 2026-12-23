@@ -1027,12 +1027,12 @@ impl Render for ViewTree {
             .min_w_0()
             .min_h_0()
             .overflow_hidden()
+            .child(self.motions.pane_mark())
             .child(pointer::pane(
                 cx.entity_id(),
                 deferred::Layer(node, self.perf_key).into_any_element(),
             ))
             // over the whole body, in the view's layer like the rest
-            .child(self.motions.pane_mark())
             .children(ghosts)
             .children(lifted)
             .children(in_pane)

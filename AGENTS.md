@@ -111,6 +111,9 @@ on what they share fails by chance, and takes whatever change is staged out of `
   whole process shares the list of ways.
 - What passes with time is told by the executor's clock (gpui's `BackgroundExecutor::now`), which a
   test moves itself, never by `Instant::now`.
+- The headless browser's runner ends a run by time alone, and counts the module's loading, which a
+  full machine makes slow. `ops/web/test.sh` sets that limit where only a page that never loads
+  reaches it.
 - What the process keeps one of and settles by the device's own records is the test thread's own in
   a test build, as the records are (`crates/host/src/backend/reach.rs`).
 

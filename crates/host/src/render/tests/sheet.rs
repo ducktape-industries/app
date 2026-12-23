@@ -312,6 +312,48 @@ fn under_touch_a_sheet_slides_up_and_down_and_then_stays_still(cx: &mut gpui_kit
     assert_eq!(frames(&mut native), 0, "a pointer's sheet moved");
 }
 
+fn put_a_row_that_moves(node: &mut wire::Node) {
+    let holds_the_rows = node.identity() == Some(&named_id("rows"));
+    if holds_the_rows {
+        *node = container("rows", [moves_by_itself("row")]);
+        return;
+    }
+    for child in node.children_mut() {
+        put_a_row_that_moves(child);
+    }
+}
+
+#[gpui_kit::test]
+fn under_touch_a_row_that_moves_by_itself_goes_where_its_sheet_goes(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    crate::contract::testing::touch_first_for_test(true);
+    let (tree, mut native, _events, _subscription) = open(cx, 390., 844.);
+    let top = |native: &mut gpui_kit::VisualTestContext, key: &str| {
+        native.update(|window, _| {
+            let found = window.find(crate::render::view_id(key));
+            f32::from(found.bounds().top())
+        })
+    };
+    for up in [true, false] {
+        let mut root = page(up);
+        put_a_row_that_moves(&mut root);
+        tree.update(&mut native, |tree, cx| tree.replace(root, &[], cx));
+        native.update(crate::render::draw_frame);
+        for _ in 0..3 {
+            let before = top(&mut native, "rows");
+            native
+                .executor()
+                .advance_clock(crate::motion::idiom().sheet.duration / 8);
+            native.update(crate::render::draw_frame);
+            let (sheet, row) = (top(&mut native, "rows"), top(&mut native, "row"));
+            assert_ne!(sheet, before, "up {up}: the sheet stands still");
+            assert!((row - sheet).abs() < 1., "up {up}: {row} {sheet}");
+        }
+    }
+    crate::contract::testing::touch_first_for_test(false);
+}
+
 #[gpui_kit::test]
 fn under_touch_a_release_settles_at_its_detent(cx: &mut gpui_kit::TestAppContext) {
     crate::contract::testing::touch_first_for_test(true);

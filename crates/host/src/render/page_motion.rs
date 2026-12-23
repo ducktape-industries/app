@@ -92,19 +92,19 @@ impl ViewTree {
         page: Option<Shown>,
         styles: &wire::Styles,
         cx: &mut Context<Self>,
-    ) {
+    ) -> Option<AuthoredPath> {
         let was = std::mem::replace(&mut self.page, page);
         let (Some((from, depth)), Some((_, to))) = (was, &self.page) else {
             self.page_motion = None;
             self.kept.clear();
             self.finger = None;
-            return;
+            return None;
         };
         let to = *to;
         let returned = self.returns_with_this_frame();
         let put_in_place = depth == to && !returned;
         if put_in_place {
-            return;
+            return None;
         }
         let pop = to < depth || returned;
         if pop {
@@ -121,9 +121,7 @@ impl ViewTree {
                 leaving = Some(node.clone());
             }
         });
-        let Some(root) = leaving else {
-            return;
-        };
+        let root = leaving?;
         // the old tree is rooted at the page: its paths start at the page's
         // own id
         let under = from.len().saturating_sub(1);
@@ -173,6 +171,7 @@ impl ViewTree {
             tween: None,
             slide,
         });
+        Some(from)
     }
 
     fn take_back_uncovered(&mut self, depth: u32, styles: &wire::Styles, cx: &mut Context<Self>) {
@@ -367,6 +366,7 @@ impl ViewTree {
                 .left(gpui_kit::relative(left))
                 .size_full()
                 .bg(ground)
+                .child(self.motions.ground_mark())
                 .child(content)
         };
         div()

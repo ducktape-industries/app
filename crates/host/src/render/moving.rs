@@ -1,7 +1,6 @@
-//! A node's declared motion (`wire::Motion`) played on gpui's own animation: its look, scale and
-//! turn eased from the ones it had as it enters, changes, is pressed or repeats, its place eased
-//! beside them as it moves in its layout, and a node that leaves drawn as an inert ghost going out.
-//! The view's state is already the new one; nothing here is. Only the pressed look is the host's.
+//! A node's declared motion (`wire::Motion`) on gpui's own animation: its look, scale and turn
+//! eased from the ones it had, its place from the one it had on the same ground (its tree, page or
+//! sheet, which carries it when the host moves that whole), and what leaves as an inert ghost.
 use super::*;
 use gpui_kit::{
     AbsoluteLength, Animation, AnimationElement, AnimationExt as _, AnyElement, App, Bounds,
@@ -18,6 +17,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 type Places = Rc<RefCell<HashMap<AuthoredPath, Placed>>>;
+type Pane = Rc<Cell<Option<Point<Pixels>>>>;
+type Ground = Rc<Cell<Bounds<Pixels>>>;
 
 const STILL: wire::Timing = wire::Timing {
     duration_ms: 1,
@@ -59,7 +60,8 @@ pub(super) struct Moving {
     arrivals: HashMap<(AuthoredPath, u64), Arrival>,
     places: Places,
     ghosts: Vec<Ghost>,
-    pane: Rc<Cell<Option<Point<Pixels>>>>,
+    pane: Pane,
+    ground: Ground,
     walk: u64,
     drawn_before: bool,
     ghosts_made: u64,
@@ -102,6 +104,7 @@ struct Pose {
 struct Placed {
     seen: Bounds<Pixels>,
     laid: Point<Pixels>,
+    ground: Bounds<Pixels>,
     moved: Option<Point<Pixels>>,
 }
 
@@ -121,6 +124,7 @@ struct Ghost {
 struct Place {
     path: AuthoredPath,
     layout: bool,
+    ground: Ground,
     places: Places,
 }
 
@@ -191,9 +195,22 @@ impl Moving {
     }
 
     pub(super) fn pane_mark(&self) -> impl IntoElement + use<> {
-        let pane = self.pane.clone();
+        self.mark(Some(self.pane.clone()))
+    }
+
+    pub(super) fn ground_mark(&self) -> impl IntoElement + use<> {
+        self.mark(None)
+    }
+
+    fn mark(&self, pane: Option<Pane>) -> impl IntoElement + use<> {
+        let ground = self.ground.clone();
         canvas(
-            move |bounds, _, _| pane.set(Some(bounds.origin)),
+            move |bounds, window, _| {
+                ground.set(laid_box(bounds, window));
+                if let Some(pane) = pane {
+                    pane.set(Some(bounds.origin));
+                }
+            },
             |_, _, _, _| {},
         )
         .absolute()
@@ -204,6 +221,7 @@ impl Moving {
         &mut self,
         was: &wire::Node,
         now: &wire::Node,
+        carried: Vec<AuthoredPath>,
         styles: &super::DrawnStyles,
         scale: Option<f32>,
     ) {
@@ -215,7 +233,7 @@ impl Moving {
         });
         let places = self.places.clone();
         let mut places = places.borrow_mut();
-        let mut gone: Vec<AuthoredPath> = Vec::new();
+        let mut gone = carried;
         let ghosts = &mut self.ghosts;
         let made = &mut self.ghosts_made;
         super::walk_authored_paths(was, None, &mut Vec::new(), &mut |node, path| {
@@ -228,8 +246,8 @@ impl Moving {
             };
             let identified = node.identity().is_some();
             let stays = kept.contains(path);
-            let inside_a_ghost = gone.iter().any(|ghost| path.starts_with(ghost));
-            let leaves = identified && !stays && !inside_a_ghost;
+            let goes_with_another = gone.iter().any(|whole| path.starts_with(whole));
+            let leaves = identified && !stays && !goes_with_another;
             let Some(placed) = places.get(path).filter(|_| leaves) else {
                 return;
             };
@@ -377,6 +395,7 @@ impl ViewTree {
         let place = identified.then(|| Place {
             path: path.clone(),
             layout: motion.layout.is_some(),
+            ground: self.motions.ground.clone(),
             places: self.motions.places.clone(),
         });
         let painted = motion.repeat.as_ref().map(|repeat| {
@@ -797,11 +816,12 @@ impl<E: IntoElement + 'static> Shifted<E> {
         let Some(place) = &self.place else {
             return by + slid;
         };
-        let laid = bounds.origin - window.element_offset();
+        let laid = laid_box(bounds, window).origin;
+        let ground = place.ground.get();
         let mut places = place.places.borrow_mut();
         let was = places.get(&place.path).copied();
         let moved = was
-            .filter(|was| place.layout && was.laid != laid)
+            .filter(|was| place.layout && was.ground == ground && was.laid != laid)
             .map(|was| was.laid - laid + slid);
         if moved.is_some() {
             window.request_animation_frame();
@@ -812,6 +832,7 @@ impl<E: IntoElement + 'static> Shifted<E> {
             Placed {
                 seen: bounds,
                 laid,
+                ground,
                 moved: moved.or(held),
             },
         );
@@ -890,6 +911,10 @@ impl<E: IntoElement + 'static> Element for Shifted<E> {
             PaintPose::about(centre, [0.; 2], self.turn[0], self.turn[1]).transformation;
         window.with_element_transform(transformation, |window| drawn.paint(window, cx));
     }
+}
+
+fn laid_box(bounds: Bounds<Pixels>, window: &Window) -> Bounds<Pixels> {
+    Bounds::new(bounds.origin - window.element_offset(), bounds.size)
 }
 
 fn turn_of(pose: &wire::Pose) -> [f32; 2] {
