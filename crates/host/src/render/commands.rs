@@ -1,8 +1,8 @@
 //! What a view asks of the mounted tree between frames: widget commands
 //! (`host.widget`: focus, cursor, scroll, a field's edit) on the node at
-//! the whole authored path they name, the walk that names those paths, the
-//! user-activation mark an event may spend, the entry a dialog gives the
-//! keyboard when it opens, and the way back when it closes.
+//! the whole authored path they name, the user-activation mark an event may
+//! spend, the entry a dialog gives the keyboard when it opens, and the way
+//! back when it closes.
 
 use super::*;
 
@@ -12,22 +12,6 @@ pub(super) enum ScrollRequest {
     Absolute(f32, f32),
     By(f32, f32),
     End,
-}
-
-pub(crate) fn walk_authored_paths(
-    node: &wire::Node,
-    row: Option<usize>,
-    path: &mut AuthoredPath,
-    visit: &mut impl FnMut(&wire::Node, &AuthoredPath),
-) {
-    let entered_scope = crate::render::enter_scope(node, row, path);
-    visit(node, path);
-    for (at, child) in node.children().iter().enumerate() {
-        walk_authored_paths(child, wire::identity::row(node, at), path, visit);
-    }
-    if entered_scope {
-        path.pop();
-    }
 }
 
 /// Where focus enters a dialog that opens this frame: `entry`, the handle

@@ -32,14 +32,6 @@ pub(super) fn opens(node: &wire::Node) -> Option<Opens> {
 pub(super) struct Placed(HashMap<AuthoredPath, Opens>);
 
 impl Placed {
-    pub(super) fn of(root: &wire::Node) -> Self {
-        let mut placed = Self::default();
-        commands::walk_authored_paths(root, None, &mut Vec::new(), &mut |node, path| {
-            placed.found(node, path);
-        });
-        placed
-    }
-
     pub(super) fn found(&mut self, node: &wire::Node, path: &AuthoredPath) {
         if let Some(opens) = opens(node) {
             self.0.insert(path.clone(), opens);

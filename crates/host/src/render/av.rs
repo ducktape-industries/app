@@ -19,6 +19,8 @@
 
 use super::*;
 #[cfg(feature = "av")]
+use crate::runtime::revised::Revised;
+#[cfg(feature = "av")]
 use view_wire::methods::{self, refusal};
 
 /// The system's page `host.show` brings up for a refused camera's or
@@ -233,6 +235,8 @@ pub(super) struct Media {
     #[cfg(feature = "av")]
     pieces: HashMap<AuthoredPath, Piece>,
     #[cfg(feature = "av")]
+    commands: Revised<wire::MicCommand>,
+    #[cfg(feature = "av")]
     pressed: bool,
 }
 
@@ -240,7 +244,6 @@ pub(super) struct Media {
 struct Piece {
     opened: Opened,
     device: Option<String>,
-    revision: u64,
     monitor: bool,
     publishing: bool,
     on_state: std::rc::Rc<std::cell::Cell<Option<u32>>>,
@@ -270,11 +273,85 @@ impl Opened {
     }
 }
 
+#[cfg(feature = "av")]
+fn publishes(publish: &Option<methods::LiveTrack>) -> bool {
+    cfg!(feature = "call") && publish.is_some()
+}
+
+#[cfg(feature = "av")]
+impl Piece {
+    fn steer(
+        &mut self,
+        node: &wire::Node,
+        commands: &mut Revised<wire::MicCommand>,
+        path: &AuthoredPath,
+        pressed: bool,
+        cx: &mut gpui_kit::App,
+    ) {
+        let (
+            Opened::Meter(meter),
+            wire::Node::Microphone {
+                device,
+                output,
+                monitor,
+                publish,
+                ..
+            },
+        ) = (&self.opened, node)
+        else {
+            return;
+        };
+        let opens_another = self.device != *device || self.publishing != publishes(publish);
+        if opens_another {
+            return;
+        }
+        self.monitor = *monitor && (self.monitor || pressed);
+        let monitor = self.monitor;
+        meter.update(cx, |meter, _| {
+            meter.set_output(output.clone());
+            meter.set_monitor(monitor);
+            for command in commands.take(path) {
+                match command {
+                    wire::MicCommand::Record { seconds } if pressed => meter.record(seconds),
+                    wire::MicCommand::Record { .. } => {}
+                    wire::MicCommand::Stop => meter.stop(),
+                }
+            }
+        });
+    }
+}
+
 impl Media {
+    /// Holds what `node`'s frame commands of its microphone until the microphone takes it.
+    pub(super) fn hold(&mut self, node: &wire::Node, path: &AuthoredPath) {
+        #[cfg(feature = "av")]
+        if let wire::Node::Microphone {
+            revision, commands, ..
+        } = node
+        {
+            self.commands.heard(path, *revision, commands);
+        }
+        let _ = (node, path);
+    }
+
+    /// `node`, as its frame arrives and as it is drawn: a microphone already open does at once
+    /// what the frame commands, drawn or not.
+    pub(super) fn heard(&mut self, node: &wire::Node, path: &AuthoredPath, cx: &mut gpui_kit::App) {
+        self.hold(node, path);
+        #[cfg(feature = "av")]
+        if let Some(piece) = self.pieces.get_mut(path) {
+            piece.steer(node, &mut self.commands, path, self.pressed, cx);
+        }
+        let _ = cx;
+    }
+
     pub(super) fn retain(&mut self, placed: &placed::Placed) {
         #[cfg(feature = "av")]
-        self.pieces
-            .retain(|path, _| placed.has(path, &placed::Opens::Device));
+        {
+            let kept = |path: &AuthoredPath| placed.has(path, &placed::Opens::Device);
+            self.pieces.retain(|path, _| kept(path));
+            self.commands.retain(kept);
+        }
         let _ = placed;
     }
 
@@ -470,7 +547,6 @@ impl ViewTree {
             let piece = Piece {
                 opened,
                 device,
-                revision: 0,
                 monitor: false,
                 publishing,
                 on_state: route,
@@ -586,23 +662,15 @@ impl ViewTree {
         let wire::Node::Microphone {
             device,
             output,
-            monitor,
-            revision,
-            commands,
             on_state,
             publish,
-            muted,
             ..
         } = node
         else {
             unreachable!()
         };
-        let pressed = self.media.pressed;
         let (opens, plays) = (device.clone(), output.clone());
-        #[cfg(feature = "call")]
-        let publishing = publish.is_some();
-        #[cfg(not(feature = "call"))]
-        let publishing = false;
+        let publishing = publishes(publish);
         let piece = self.piece(
             ducktape_av::Kind::Microphone,
             device.clone(),
@@ -620,34 +688,18 @@ impl ViewTree {
             cx,
         );
         let Opened::Meter(meter) = &piece.opened else {
+            self.media.commands.take(&self.authored_path);
             return None;
         };
         let meter = meter.clone();
-        let apply = piece.revision != *revision;
-        piece.revision = *revision;
-        piece.monitor = *monitor && (piece.monitor || pressed);
-        let monitor = piece.monitor;
         #[cfg(feature = "call")]
         {
             let (path, live) = (self.authored_path.clone(), self.live.clone());
             self.calls
                 .microphone(&path, node, &meter, live.as_ref(), cx);
         }
-        let _ = (publish, muted);
-        meter.update(cx, |meter, cx| {
-            meter.set_color(color, cx);
-            meter.set_output(output.clone());
-            meter.set_monitor(monitor);
-            if apply {
-                for command in commands {
-                    match command {
-                        wire::MicCommand::Record { seconds } if pressed => meter.record(*seconds),
-                        wire::MicCommand::Record { .. } => {}
-                        wire::MicCommand::Stop => meter.stop(),
-                    }
-                }
-            }
-        });
+        meter.update(cx, |meter, cx| meter.set_color(color, cx));
+        self.media.heard(node, &self.authored_path, cx);
         Some(meter)
     }
 
@@ -975,6 +1027,50 @@ mod tests {
             &mut native,
         );
         assert_eq!(told(&native), (false, Some(Ask::Stop)));
+    }
+
+    #[cfg(feature = "av")]
+    #[gpui_kit::test]
+    fn a_microphone_takes_the_commands_of_frames_nobody_drew(cx: &mut gpui_kit::TestAppContext) {
+        use ducktape_av::Ask;
+        let mic = |revision, commands| {
+            microphone_on("mic", Some("no-such"), None, false, revision, commands)
+        };
+        let undrawn = |tree: &Entity<ViewTree>,
+                       frames: Vec<wire::Node>,
+                       pressed: bool,
+                       native: &mut gpui_kit::VisualTestContext| {
+            for frame in frames {
+                native.cx.update(|cx| {
+                    tree.update(cx, |tree, cx| {
+                        tree.set_pressed(pressed);
+                        tree.replace(holder(vec![frame]), &[], cx)
+                    })
+                });
+            }
+        };
+        let stop = || vec![wire::MicCommand::Stop];
+        let (tree, mut native, _) = drawn(Vec::new(), cx);
+        undrawn(
+            &tree,
+            vec![mic(1, stop()), mic(1, Vec::new())],
+            false,
+            &mut native,
+        );
+        native.update(|window, cx| window.draw(cx).clear(cx));
+        let meter = media(&tree, &native).1.pop().expect("a microphone");
+        let asked = |native: &gpui_kit::VisualTestContext| {
+            meter.read_with(native, |meter, _| meter.asked())
+        };
+        assert_eq!(
+            asked(&native),
+            Some(Ask::Stop),
+            "one opened after its command"
+        );
+        let record = vec![wire::MicCommand::Record { seconds: 5 }];
+        undrawn(&tree, vec![mic(2, record)], true, &mut native);
+        undrawn(&tree, vec![mic(2, Vec::new())], false, &mut native);
+        assert_eq!(asked(&native), Some(Ask::Record(5)), "one already open");
     }
 
     #[cfg(feature = "av")]

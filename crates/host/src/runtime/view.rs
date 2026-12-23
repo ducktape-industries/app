@@ -137,7 +137,7 @@ pub(super) struct View {
     /// number it has not rendered.
     pub frame_rev: u64,
     pub touched: Touched,
-    pub list_commands: ListCommands,
+    pub node_commands: revised::NodeCommands,
     /// What the view built for tooltip routes since the seat last took
     /// them, each with the table of the frame it came in: for the tree the
     /// seat draws, which keeps them by route.
@@ -421,80 +421,6 @@ impl Touched {
     }
 }
 
-type ListPath = Vec<wire::ElementIdWire>;
-type ListArrival = (ListPath, u64, Vec<wire::ListCommand>);
-
-#[derive(Default)]
-pub struct ListCommands {
-    seen: HashMap<ListPath, u64>,
-    held: HashMap<ListPath, (u64, Vec<wire::ListCommand>)>,
-}
-
-impl ListCommands {
-    pub(super) fn arrived(&mut self, arrivals: Vec<ListArrival>) {
-        for (path, revision, commands) in arrivals {
-            let already_seen = self.seen.insert(path.clone(), revision) == Some(revision);
-            if already_seen {
-                continue;
-            }
-            let held = self.held.entry(path).or_default();
-            held.0 = revision;
-            held.1.extend(commands);
-        }
-    }
-
-    pub fn hand(&mut self, root: &mut wire::Node) {
-        if self.held.is_empty() {
-            return;
-        }
-        root.for_each_mut(&mut |node| {
-            let wire::Node::List {
-                path,
-                revision,
-                commands,
-                ..
-            } = node
-            else {
-                return;
-            };
-            let Some((held_revision, held)) = self.held.remove(path) else {
-                return;
-            };
-            *revision = held_revision;
-            *commands = held;
-        });
-        self.held.clear();
-    }
-}
-
-pub(super) fn list_arrivals(frame: &wire::Frame) -> Vec<ListArrival> {
-    fn walk(node: &wire::Node, out: &mut Vec<ListArrival>) {
-        if let wire::Node::List {
-            path,
-            revision,
-            commands,
-            ..
-        } = node
-        {
-            out.push((path.clone(), *revision, commands.clone()));
-        }
-        node.children().iter().for_each(|child| walk(child, out));
-    }
-    let mut out = Vec::new();
-    let patched = frame.patches.iter().filter_map(|patch| match patch {
-        wire::Patch::Replace { node, .. }
-        | wire::Patch::Props { node, .. }
-        | wire::Patch::Insert { node, .. } => Some(node),
-        wire::Patch::Remove { .. } | wire::Patch::Move { .. } => None,
-    });
-    frame
-        .root
-        .iter()
-        .chain(patched)
-        .for_each(|node| walk(node, &mut out));
-    out
-}
-
 impl View {
     pub fn take_touched(&mut self) -> Touched {
         std::mem::take(&mut self.touched)
@@ -657,23 +583,24 @@ pub(super) fn unknowns(frame: &wire::Frame) -> Vec<&str> {
         node.children().iter().for_each(|child| walk(child, out));
     }
     let mut out = Vec::new();
+    let tooltips = frame
+        .tooltip_responses
+        .iter()
+        .filter_map(|response| response.content.as_deref());
+    arriving(frame)
+        .chain(tooltips)
+        .for_each(|node| walk(node, &mut out));
+    out
+}
+
+pub(super) fn arriving(frame: &wire::Frame) -> impl Iterator<Item = &wire::Node> {
     let patched = frame.patches.iter().filter_map(|patch| match patch {
         wire::Patch::Replace { node, .. }
         | wire::Patch::Props { node, .. }
         | wire::Patch::Insert { node, .. } => Some(node),
         wire::Patch::Remove { .. } | wire::Patch::Move { .. } => None,
     });
-    let tooltips = frame
-        .tooltip_responses
-        .iter()
-        .filter_map(|response| response.content.as_deref());
-    frame
-        .root
-        .iter()
-        .chain(patched)
-        .chain(tooltips)
-        .for_each(|node| walk(node, &mut out));
-    out
+    frame.root.iter().chain(patched)
 }
 
 #[cfg(test)]

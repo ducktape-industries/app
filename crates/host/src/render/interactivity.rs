@@ -652,7 +652,7 @@ impl ViewTree {
         at_micros: u64,
     ) -> Vec<wire::Event> {
         let mut handlers = None;
-        super::commands::walk_authored_paths(&self.root, None, &mut Vec::new(), &mut |node, at| {
+        super::walk_authored_paths(&self.root, None, &mut Vec::new(), &mut |node, at| {
             if at == path && node.identity().is_some() {
                 handlers = node.interactivity().map(|listens| {
                     [

@@ -96,7 +96,6 @@ use accessibility::accessible;
 pub use accessibility::{Accessible, announce};
 use canvas::{canvas_svg, native_canvas_commands, paint_canvas_commands};
 pub use commands::dialog_entry;
-pub(crate) use commands::walk_authored_paths;
 use inputs::Field;
 pub use inspect::{Inspected, Listening, address};
 pub(crate) use picture_resources::viewer_item;
@@ -109,6 +108,7 @@ use uniform::UniformListHostState;
 use variable_list::VariableList;
 
 // the runtime's: a widget command names its target by it (`View::answer`)
+pub(crate) use crate::runtime::walk_authored_paths;
 pub use crate::runtime::{AuthoredPath, enter_scope};
 
 pub(crate) use inputs::edit_menu::picked as edit;
@@ -515,7 +515,6 @@ impl ViewTree {
         let Tree { root, styles } = tree.into();
         let page = page_motion::shown(&root);
         let places = boundary::places(&root);
-        let placed = placed::Placed::of(&root);
         let mut tree = Self {
             activation: Default::default(),
             held: Default::default(),
@@ -560,7 +559,7 @@ impl ViewTree {
             long_pressed: None,
             tip_source: None,
             sensors: HashMap::new(),
-            placed,
+            placed: Default::default(),
             webs: Default::default(),
             media: Default::default(),
             videos: Default::default(),
@@ -604,6 +603,11 @@ impl ViewTree {
         };
         let root = std::mem::replace(&mut tree.root, wire::Node::empty());
         tree.sync_lists(&root);
+        walk_authored_paths(&root, None, &mut Vec::new(), &mut |node, path| {
+            tree.placed.found(node, path);
+            tree.webs.hold(node, path);
+            tree.media.hold(node, path);
+        });
         tree.root = root;
         tree
     }

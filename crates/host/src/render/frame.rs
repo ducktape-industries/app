@@ -1,7 +1,6 @@
 //! A frame's arrival: `replace` adopts the view's new root and retains
 //! every native-state map to the paths it still mounts.
 
-use super::commands::walk_authored_paths;
 use super::*;
 
 impl ViewTree {
@@ -107,6 +106,8 @@ impl ViewTree {
             tooltip_routes.extend(tooltip_route(node));
             super::page_motion::first(&mut page, node, path);
             placed.found(node, path);
+            self.webs.heard(node, path, cx);
+            self.media.heard(node, path, cx);
             let named_container = match node {
                 wire::Node::Container(view_wire::ContainerNode {
                     id: Some(_), style, ..

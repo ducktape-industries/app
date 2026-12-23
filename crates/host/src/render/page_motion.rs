@@ -59,7 +59,7 @@ pub(super) struct Finger {
 /// The page `root` shows: its first marked container.
 pub(super) fn shown(root: &wire::Node) -> Option<Shown> {
     let mut page = None;
-    commands::walk_authored_paths(root, None, &mut Vec::new(), &mut |node, path| {
+    walk_authored_paths(root, None, &mut Vec::new(), &mut |node, path| {
         first(&mut page, node, path)
     });
     page
@@ -121,7 +121,7 @@ impl ViewTree {
             _ => (0., 0.),
         };
         let mut leaving = None;
-        commands::walk_authored_paths(&self.root, None, &mut Vec::new(), &mut |node, path| {
+        walk_authored_paths(&self.root, None, &mut Vec::new(), &mut |node, path| {
             if leaving.is_none() && *path == from && page_depth(node).is_some() {
                 leaving = Some(node.clone());
             }

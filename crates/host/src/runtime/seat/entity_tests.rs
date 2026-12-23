@@ -1,5 +1,5 @@
 //! The seat, turned off the draw path, under a bare root that draws it as
-//! `layers::PaneView` does: its tree, cached, or its standin.
+//! `layers::PaneView` does: its tree, cached, or its standin, and neither while the pane is hidden.
 mod list_redraw;
 
 use super::tests::wait_for_seat;
@@ -47,14 +47,18 @@ impl Render for Root {
     ) -> impl IntoElement {
         use gpui_kit::prelude::FluentBuilder as _;
         let seat = self.seat.read(cx);
-        if seat.standin().is_none() && seat.tree().is_some() {
+        if !seat.placed().hidden && seat.standin().is_none() && seat.tree().is_some() {
             let mounted =
                 seat.network().seats.lock().unwrap()[&(seat.program(), seat.instance())].clone();
             if let Slot::Ready(view) = &mounted.lock().unwrap().slot {
                 self.drawn.push((view.ticks, view.frame_rev));
             }
         }
-        let body = match (seat.standin(), seat.tree()) {
+        let shown = match seat.placed().hidden {
+            true => (None, None),
+            false => (seat.standin(), seat.tree()),
+        };
+        let body = match shown {
             (Some(standin), _) => standin.element(self.seat.clone(), cx),
             // the cached path, no a11y reader
             (None, Some(tree)) => gpui_kit::AnyView::from(tree)
@@ -1182,6 +1186,70 @@ fn a_view_that_traps_lets_its_camera_go(cx: &mut TestAppContext) {
         "the camera stayed open under the standin"
     );
     assert!(tree.read_with(&native, |tree, _| tree.media_for_test().0.is_empty()));
+}
+
+/// A pane out of sight is drawn by nothing and its view turns on: what it commands of a piece
+/// reaches the piece, though the frame that carried the command was replaced before a draw.
+#[cfg(feature = "av")]
+#[gpui_kit::test]
+fn a_piece_hears_the_commands_its_view_gave_out_of_sight(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
+    cx.executor().allow_parking();
+    const PROGRAM: &str = "commanded-hidden";
+    let frame = |revision, commands| wire::Frame {
+        root: Some(wire::Node::Microphone {
+            id: wire::ElementIdWire::Name("mic".into()),
+            style: crate::render::test_style(div().size_full().style().clone()),
+            device: Some("no-such-microphone".into()),
+            output: None,
+            monitor: false,
+            revision,
+            commands,
+            on_state: None,
+            publish: None,
+            muted: false,
+        }),
+        ..Default::default()
+    };
+    let frames = [
+        frame(0, Vec::new()),
+        frame(1, vec![wire::MicCommand::Stop]),
+        frame(1, Vec::new()),
+    ];
+    crate::runtime::seat_ticking_for_test(&network, PROGRAM, 320, &frames);
+    let microphone = [wire::methods::Capability::Microphone];
+    crate::runtime::declare_for_test(&network, PROGRAM, &microphone);
+    let (seat, root, mut native) = open(&network, cx, PROGRAM, false);
+    draw_now(&mut native);
+    subscribe_props(&seat, &native);
+    let tree = seat.read_with(&native, |seat, _| seat.tree());
+    let mut meters = tree
+        .expect("drawn")
+        .read_with(&native, |tree, _| tree.media_for_test().1);
+    let meter = meters.pop().expect("its microphone piece");
+    let place = |hidden, native: &mut VisualTestContext| {
+        native.update(|_, cx| {
+            seat.update(cx, |seat, cx| {
+                let placed = Placed {
+                    hidden,
+                    ..seat.placed()
+                };
+                seat.set_placed(placed, cx);
+            });
+        });
+        native.run_until_parked();
+    };
+    place(true, &mut native);
+    let drawn = root.read_with(&native, |root, _| root.drawn.len());
+    nudge(&seat, b"one", &mut native);
+    nudge(&seat, b"two", &mut native);
+    assert_eq!(ticks_of(&seat, &native), 3, "each frame landed");
+    let after = root.read_with(&native, |root, _| root.drawn.len());
+    assert_eq!(after, drawn, "and none was drawn");
+    place(false, &mut native);
+    draw_now(&mut native);
+    let asked = meter.read_with(&native, |meter, _| meter.asked());
+    assert_eq!(asked, Some(ducktape_av::Ask::Stop));
 }
 
 /// A loader that panics holding a seat's lock poisons it. The window

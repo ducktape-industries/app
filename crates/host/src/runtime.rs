@@ -32,6 +32,7 @@ pub(crate) mod notifier;
 pub mod notify;
 mod owners;
 mod picker;
+pub(crate) mod revised;
 mod roster;
 mod seat;
 mod secret;
@@ -365,6 +366,22 @@ pub fn enter_scope(node: &wire::Node, row: Option<usize>, path: &mut AuthoredPat
             true
         }
         None => false,
+    }
+}
+
+pub(crate) fn walk_authored_paths(
+    node: &wire::Node,
+    row: Option<usize>,
+    path: &mut AuthoredPath,
+    visit: &mut impl FnMut(&wire::Node, &AuthoredPath),
+) {
+    let entered_scope = enter_scope(node, row, path);
+    visit(node, path);
+    for (at, child) in node.children().iter().enumerate() {
+        walk_authored_paths(child, wire::identity::row(node, at), path, visit);
+    }
+    if entered_scope {
+        path.pop();
     }
 }
 

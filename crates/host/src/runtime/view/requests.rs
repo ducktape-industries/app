@@ -540,7 +540,7 @@ impl View {
                 let mut previous = self.frame.root.take();
                 let mut accepted = true;
                 self.touched.follow(&frame);
-                let arrivals = super::list_arrivals(&frame);
+                let commanded = revised::carries_commands(&frame);
                 let merging = perf::time(key, "merge");
                 let merged = merge(&mut previous, &mut frame, &self.styles)
                     .map_err(|refused| refused.to_string());
@@ -549,9 +549,11 @@ impl View {
                     Ok((false, _)) => {}
                     Ok((true, report)) => {
                         reports.merge(report);
-                        self.list_commands.arrived(arrivals);
                         self.frame_rev += 1;
                         if let Some(root) = &mut frame.root {
+                            if commanded {
+                                self.node_commands.heard(root);
+                            }
                             if self.pictures.adopt(root, self.program) {
                                 self.pending.push(wire::Event::Resync);
                             }

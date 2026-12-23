@@ -265,6 +265,7 @@ impl ViewTree {
         while let Some(node) = lists.pop() {
             self.sync_list(node);
             self.take_rows(node);
+            self.sync_uniform_list(node);
             lists.extend(node.children());
         }
     }

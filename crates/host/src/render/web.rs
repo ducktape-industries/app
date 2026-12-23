@@ -11,6 +11,8 @@
 
 use super::*;
 use crate::a11y::Control as _;
+#[cfg(feature = "web")]
+use crate::runtime::revised::Revised;
 
 /// A CEF child process (this binary started with `--type=...`) runs CEF
 /// and exits here; the app's own process returns at once.
@@ -41,6 +43,8 @@ pub(super) struct Pages {
     #[cfg(feature = "web")]
     pages: HashMap<Key, Piece>,
     #[cfg(feature = "web")]
+    commands: Revised<wire::WebCommand>,
+    #[cfg(feature = "web")]
     out_of_sight: bool,
     #[cfg(feature = "web")]
     profile: Option<std::path::PathBuf>,
@@ -57,12 +61,10 @@ impl Pages {
 #[cfg(feature = "web")]
 type Key = (AuthoredPath, placed::Opens);
 
-/// One web piece's page, the commands of its last revision applied, and
-/// the route its state goes to.
+/// One web piece's page and the routes what it hears goes to.
 #[cfg(feature = "web")]
 struct Piece {
     page: Entity<ducktape_web::Page>,
-    revision: u64,
     on_state: std::rc::Rc<std::cell::Cell<Option<u32>>>,
     on_open: std::rc::Rc<std::cell::Cell<Option<u32>>>,
     on_socket: std::rc::Rc<std::cell::Cell<Option<u32>>>,
@@ -75,12 +77,87 @@ struct Piece {
     _follow: Option<(crate::runtime::artifact::Following, gpui_kit::Task<()>)>,
 }
 
+#[cfg(feature = "web")]
+impl Piece {
+    fn steer(
+        &mut self,
+        node: &wire::Node,
+        commands: Vec<wire::WebCommand>,
+        cx: &mut gpui_kit::App,
+    ) {
+        let wire::Node::Web {
+            on_open,
+            serves,
+            on_socket,
+            ..
+        } = node
+        else {
+            return;
+        };
+        self.on_open.set(*on_open);
+        self.on_socket.set(*on_socket);
+        if self.serves != *serves {
+            self.serves.clone_from(serves);
+            self.page.update(cx, |page, _| page.serve(serves.clone()));
+        }
+        let takes_new_windows = on_open.is_some();
+        self.page.update(cx, |page, cx| {
+            page.send_new_windows_out(takes_new_windows);
+            for command in commands {
+                match command {
+                    wire::WebCommand::Load(url) => page.load(&url, cx),
+                    wire::WebCommand::Back => page.back(),
+                    wire::WebCommand::Forward => page.forward(),
+                    wire::WebCommand::Reload => page.reload(),
+                    wire::WebCommand::Stop => page.stop(),
+                    wire::WebCommand::SocketAccept(socket) => page.accept(socket),
+                    wire::WebCommand::SocketSend { socket, text } => page.send(socket, &text),
+                    wire::WebCommand::SocketClose(socket) => page.close(socket),
+                    wire::WebCommand::Find { text, forward } => page.find(&text, forward),
+                    wire::WebCommand::StopFinding => page.stop_finding(),
+                    wire::WebCommand::Zoom(percent) => page.zoom(percent),
+                    wire::WebCommand::Print => page.print(),
+                }
+            }
+        });
+    }
+}
+
 impl Pages {
+    /// Holds what `node`'s frame commands of its page until the page takes it.
+    pub(super) fn hold(&mut self, node: &wire::Node, path: &AuthoredPath) {
+        #[cfg(feature = "web")]
+        if let wire::Node::Web {
+            revision, commands, ..
+        } = node
+        {
+            self.commands.heard(path, *revision, commands);
+        }
+        let _ = (node, path);
+    }
+
+    /// `node`, as its frame arrives and as it is drawn: a page already made does at once what the
+    /// frame commands, drawn or not.
+    pub(super) fn heard(&mut self, node: &wire::Node, path: &AuthoredPath, cx: &mut gpui_kit::App) {
+        self.hold(node, path);
+        #[cfg(feature = "web")]
+        if let Some(piece) =
+            placed::opens(node).and_then(|opens| self.pages.get_mut(&(path.clone(), opens)))
+        {
+            piece.steer(node, self.commands.take(path), cx);
+        }
+        let _ = cx;
+    }
+
     /// Keeps the pages of the pieces still placed; the others close.
     pub(super) fn retain(&mut self, placed: &placed::Placed) {
         #[cfg(feature = "web")]
-        self.pages
-            .retain(|(path, opens), _| placed.has(path, opens));
+        {
+            self.pages
+                .retain(|(path, opens), _| placed.has(path, opens));
+            self.commands
+                .retain(|path| placed.has(path, &placed::Opens::Page(None)));
+        }
         let _ = placed;
     }
 }
@@ -96,12 +173,7 @@ impl ViewTree {
             id,
             url,
             style,
-            revision,
-            commands,
             on_state,
-            on_open,
-            serves,
-            on_socket,
             ..
         } = node
         else {
@@ -113,40 +185,8 @@ impl ViewTree {
         #[cfg(feature = "web")]
         {
             let piece = self.page(node, url, *on_state, false, window, cx);
-            piece.on_open.set(*on_open);
-            piece.on_socket.set(*on_socket);
-            if piece.serves != *serves {
-                piece.serves.clone_from(serves);
-                piece.page.update(cx, |page, _| page.serve(serves.clone()));
-            }
-            let takes_new_windows = on_open.is_some();
-            piece
-                .page
-                .update(cx, |page, _| page.send_new_windows_out(takes_new_windows));
-            if piece.revision != *revision {
-                piece.revision = *revision;
-                piece.page.update(cx, |page, cx| {
-                    for command in commands {
-                        match command {
-                            wire::WebCommand::Load(url) => page.load(url, cx),
-                            wire::WebCommand::Back => page.back(),
-                            wire::WebCommand::Forward => page.forward(),
-                            wire::WebCommand::Reload => page.reload(),
-                            wire::WebCommand::Stop => page.stop(),
-                            wire::WebCommand::SocketAccept(socket) => page.accept(*socket),
-                            wire::WebCommand::SocketSend { socket, text } => {
-                                page.send(*socket, text)
-                            }
-                            wire::WebCommand::SocketClose(socket) => page.close(*socket),
-                            wire::WebCommand::Find { text, forward } => page.find(text, *forward),
-                            wire::WebCommand::StopFinding => page.stop_finding(),
-                            wire::WebCommand::Zoom(percent) => page.zoom(*percent),
-                            wire::WebCommand::Print => page.print(),
-                        }
-                    }
-                });
-            }
             let page = piece.page.clone();
+            self.webs.heard(node, &self.authored_path, cx);
             if !page.read(cx).unavailable() {
                 return div()
                     .refine_style(&self.style(*style))
@@ -163,9 +203,7 @@ impl ViewTree {
                     .into_any_element();
             }
         }
-        let _ = (
-            window, style, revision, commands, on_state, on_open, serves, on_socket,
-        );
+        let _ = (window, style, on_state);
         link_line(id, url, self.author_of(&native_id(id)), cx)
     }
 
@@ -373,7 +411,6 @@ fn open(
     };
     Piece {
         page,
-        revision: 0,
         on_state: route,
         on_open: opens,
         on_socket,
@@ -727,5 +764,36 @@ mod tests {
             placed::opens(&web("https://example.org"))
         );
         assert_eq!(placed::opens(&wire::Node::Space), None);
+    }
+
+    #[cfg(feature = "web")]
+    #[gpui_kit::test]
+    fn a_page_not_made_yet_is_held_the_commands_of_frames_nobody_drew(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let page = |revision, commands| wire::Node::Web {
+            id: wire::ElementIdWire::Name("page".into()),
+            url: "https://example.com".into(),
+            style: crate::render::plain_style(),
+            revision,
+            commands,
+            on_state: None,
+            serves: vec!["wss://canvas.example/".into()],
+            on_socket: Some(1),
+            on_open: None,
+        };
+        let sent = wire::WebCommand::SocketSend {
+            socket: 1,
+            text: "show".into(),
+        };
+        cx.update(gpui_kit::init);
+        let accepted = page(1, vec![wire::WebCommand::SocketAccept(1)]);
+        let tree = cx.new(|_| ViewTree::new(accepted));
+        for frame in [page(2, vec![sent.clone()]), page(2, Vec::new())] {
+            tree.update(cx, |tree, cx| tree.replace(frame, &[], cx));
+        }
+        let path = vec![wire::ElementIdWire::Name("page".into())];
+        let held = tree.update(cx, |tree, _| tree.webs.commands.take(&path));
+        assert_eq!(held, [wire::WebCommand::SocketAccept(1), sent]);
     }
 }

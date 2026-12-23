@@ -304,7 +304,7 @@ fn a_held_pane_over_two_claiming_composites_lets_neither_claim(cx: &mut gpui_kit
     let root = sanitized(root);
     let claims = |node: &wire::Node| {
         let mut claims = 0;
-        super::super::commands::walk_authored_paths(node, None, &mut Vec::new(), &mut |node, _| {
+        crate::render::walk_authored_paths(node, None, &mut Vec::new(), &mut |node, _| {
             if let wire::Node::Container(view_wire::ContainerNode {
                 interactivity: Some(interactivity),
                 ..

@@ -1234,49 +1234,111 @@ fn a_restarted_view_keeps_its_network() {
 }
 
 #[test]
-fn list_commands_of_frames_merged_before_a_draw_reach_the_drawn_tree_once() {
-    let list = |revision: u64, commands: Vec<wire::ListCommand>| wire::Node::List {
-        id: wire::ElementIdWire::Name("rows".into()),
-        path: vec![wire::ElementIdWire::Name("rows".into())],
-        item_count: 3,
-        alignment: wire::ListAlignment::Bottom,
-        overdraw: 0.,
-        sizing: wire::ListSizingBehavior::Auto,
-        following_tail: true,
-        revision,
-        commands,
-        request_handler: 1,
-        scroll_handler: None,
-        range_start: 0,
-        style: wire::StyleId(0),
-        interactivity: None,
-        children: Vec::new(),
-    };
-    let frame = |root| wire::Frame {
-        root: Some(root),
-        ..Default::default()
-    };
+fn commands_of_frames_merged_before_a_draw_reach_the_drawn_tree_once() {
+    let name = |name: &str| wire::ElementIdWire::Name(name.into());
     let splice = |count| wire::ListCommand::Splice {
         start: 0,
         end: 0,
         count,
     };
-    let mut held = ListCommands::default();
-    held.arrived(list_arrivals(&frame(list(1, vec![splice(1)]))));
-    held.arrived(list_arrivals(&frame(list(2, vec![splice(2)]))));
-    held.arrived(list_arrivals(&frame(list(2, vec![splice(2)]))));
-    let mut drawn = list(2, vec![splice(2)]);
-    held.hand(&mut drawn);
-    let wire::Node::List { commands, .. } = &drawn else {
-        unreachable!()
+    let accept = wire::WebCommand::SocketAccept;
+    let record = |seconds| wire::MicCommand::Record { seconds };
+    let scroll = |index| wire::list::UniformListScrollRequest {
+        index,
+        strategy: wire::list::UniformListScrollStrategy::Top,
+        offset: 0,
+        strict: false,
     };
-    assert_eq!(commands, &vec![splice(1), splice(2)]);
-    let mut later = list(2, Vec::new());
+    let frame = |revision: u64, given: Option<u8>| {
+        let list = wire::Node::List {
+            id: name("rows"),
+            path: vec![name("root"), name("rows")],
+            item_count: 3,
+            alignment: wire::ListAlignment::Bottom,
+            overdraw: 0.,
+            sizing: wire::ListSizingBehavior::Auto,
+            following_tail: true,
+            revision,
+            commands: given.map(|n| splice(n.into())).into_iter().collect(),
+            request_handler: 1,
+            scroll_handler: None,
+            range_start: 0,
+            style: wire::StyleId(0),
+            interactivity: None,
+            children: Vec::new(),
+        };
+        let uniform = wire::Node::UniformList {
+            id: name("lines"),
+            path: vec![name("root"), name("lines")],
+            route: 2,
+            style: wire::StyleId(0),
+            interactivity: None,
+            count: 3,
+            measure_index: 0,
+            sizing: wire::list::UniformListSizing::Auto,
+            horizontal_sizing: wire::list::UniformListHorizontalSizing::FitList,
+            y_flipped: false,
+            scroll_request: given.map(|n| scroll(n.into())),
+            revision,
+            indices: Vec::new(),
+            children: Vec::new(),
+        };
+        let web = wire::Node::Web {
+            id: name("page"),
+            url: String::new(),
+            style: wire::StyleId(0),
+            revision,
+            commands: given.map(|n| accept(n.into())).into_iter().collect(),
+            on_state: None,
+            serves: Vec::new(),
+            on_socket: None,
+            on_open: None,
+        };
+        let microphone = wire::Node::Microphone {
+            id: name("mic"),
+            style: wire::StyleId(0),
+            device: None,
+            output: None,
+            monitor: false,
+            revision,
+            commands: given.map(record).into_iter().collect(),
+            on_state: None,
+            publish: None,
+            muted: false,
+        };
+        wire::Node::Container(view_wire::ContainerNode {
+            id: Some(name("root")),
+            style: wire::StyleId(0),
+            interactivity: None,
+            children: vec![list, uniform, web, microphone],
+        })
+    };
+    let drawn = |root: &wire::Node| match root.children() {
+        [
+            wire::Node::List { commands: list, .. },
+            wire::Node::UniformList { scroll_request, .. },
+            wire::Node::Web { commands: web, .. },
+            wire::Node::Microphone { commands: mic, .. },
+        ] => (list.clone(), *scroll_request, web.clone(), mic.clone()),
+        _ => unreachable!(),
+    };
+    let mut held = revised::NodeCommands::default();
+    held.heard(&frame(1, Some(1)));
+    held.heard(&frame(2, Some(2)));
+    held.heard(&frame(2, Some(2)));
+    let mut first = frame(2, None);
+    held.hand(&mut first);
+    let both = (
+        vec![splice(1), splice(2)],
+        Some(scroll(2)),
+        vec![accept(1), accept(2)],
+        vec![record(1), record(2)],
+    );
+    assert_eq!(drawn(&first), both);
+    let mut later = frame(2, None);
     held.hand(&mut later);
-    let wire::Node::List { commands, .. } = &later else {
-        unreachable!()
-    };
-    assert!(commands.is_empty(), "a batch reaches the tree once");
+    let nothing = (Vec::new(), None, Vec::new(), Vec::new());
+    assert_eq!(drawn(&later), nothing, "a batch reaches the tree once");
 }
 
 #[test]

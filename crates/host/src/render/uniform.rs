@@ -223,12 +223,55 @@ fn wheel_for(
 }
 
 impl ViewTree {
+    pub(super) fn sync_uniform_list(&mut self, node: &wire::Node) {
+        let wire::Node::UniformList {
+            path,
+            route,
+            count,
+            scroll_request,
+            revision,
+            ..
+        } = node
+        else {
+            return;
+        };
+        let state = self
+            .uniform_lists
+            .entry(path.clone())
+            .or_insert_with(|| UniformListHostState::new(*route, *count));
+        if state.route != *route {
+            state.route = *route;
+            state.revision = None;
+            state.rows.clear();
+            state.requested = None;
+            state.observed = None;
+        }
+        state.count = *count;
+        let applied = state.revision.replace(*revision) == Some(*revision);
+        let Some(request) = scroll_request.filter(|_| !applied) else {
+            return;
+        };
+        let strategy = match request.strategy {
+            wire::list::UniformListScrollStrategy::Top => gpui_kit::ScrollStrategy::Top,
+            wire::list::UniformListScrollStrategy::Center => gpui_kit::ScrollStrategy::Center,
+            wire::list::UniformListScrollStrategy::Bottom => gpui_kit::ScrollStrategy::Bottom,
+            wire::list::UniformListScrollStrategy::Nearest => gpui_kit::ScrollStrategy::Nearest,
+        };
+        let scroll = &state.scroll;
+        if request.strict {
+            scroll.scroll_to_item_strict_with_offset(request.index, strategy, request.offset);
+        } else {
+            scroll.scroll_to_item_with_offset(request.index, strategy, request.offset);
+        }
+    }
+
     pub(super) fn uniform_list(
         &mut self,
         node: &wire::Node,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        self.sync_uniform_list(node);
         let wire::Node::UniformList {
             id,
             path,
@@ -240,28 +283,18 @@ impl ViewTree {
             sizing,
             horizontal_sizing,
             y_flipped,
-            scroll_request,
-            revision,
             indices,
             children,
+            ..
         } = node
         else {
             unreachable!()
         };
         let count = *count;
         let orders = self.row_orders(indices.iter().map(|index| *index as usize).zip(children));
-        let state = self
-            .uniform_lists
-            .entry(path.clone())
-            .or_insert_with(|| UniformListHostState::new(*route, count));
-        if state.route != *route {
-            state.route = *route;
-            state.revision = None;
-            state.rows.clear();
-            state.requested = None;
-            state.observed = None;
-        }
-        state.count = count;
+        let Some(state) = self.uniform_lists.get_mut(path) else {
+            return div().into_any_element();
+        };
         let measure_index = (*measure_index).min(count.saturating_sub(1));
         let sent = indices.iter().zip(children);
         for (&index, child) in sent.clone() {
@@ -280,21 +313,6 @@ impl ViewTree {
 
         let native_id = native_id(id);
         let scroll = state.scroll.clone();
-        let asked = state.revision != Some(*revision);
-        state.revision = Some(*revision);
-        if let Some(request) = scroll_request.filter(|_| asked) {
-            let strategy = match request.strategy {
-                wire::list::UniformListScrollStrategy::Top => gpui_kit::ScrollStrategy::Top,
-                wire::list::UniformListScrollStrategy::Center => gpui_kit::ScrollStrategy::Center,
-                wire::list::UniformListScrollStrategy::Bottom => gpui_kit::ScrollStrategy::Bottom,
-                wire::list::UniformListScrollStrategy::Nearest => gpui_kit::ScrollStrategy::Nearest,
-            };
-            if request.strict {
-                scroll.scroll_to_item_strict_with_offset(request.index, strategy, request.offset);
-            } else {
-                scroll.scroll_to_item_with_offset(request.index, strategy, request.offset);
-            }
-        }
 
         let list_path = path.clone();
         let owner = self.owner.clone();

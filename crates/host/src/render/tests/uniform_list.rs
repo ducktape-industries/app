@@ -165,6 +165,49 @@ fn uniform_list_scroll_requests_far_rows_without_view_layout_or_unbounded_state(
 }
 
 #[gpui_kit::test]
+fn uniform_list_scrolls_where_a_frame_nobody_drew_asked(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(gpui_kit::init);
+    let asking = |at: u64, index: Option<usize>| {
+        let mut node = uniform_node("uniform", 2_000, 0..1);
+        let wire::Node::UniformList {
+            revision,
+            scroll_request,
+            ..
+        } = &mut node
+        else {
+            unreachable!()
+        };
+        *revision = at;
+        *scroll_request = index.map(|index| wire::list::UniformListScrollRequest {
+            index,
+            strategy: wire::list::UniformListScrollStrategy::Top,
+            offset: 0,
+            strict: false,
+        });
+        node
+    };
+    let window = cx.open_window(size(px(240.), px(96.)), |_, _| {
+        ViewTree::new(asking(0, None))
+    });
+    let tree = window.root(cx).unwrap();
+    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    native.update(crate::render::draw_frame);
+    native.run_until_parked();
+    let top = |tree: &ViewTree| {
+        let state = tree.uniform_lists.get(&vec![named_id("uniform")]).unwrap();
+        state.requested.clone().map(|shown| shown.start)
+    };
+    tree.update(&mut native, |tree, cx| {
+        tree.replace(asking(1, Some(500)), &[], cx);
+        tree.replace(asking(2, Some(1_500)), &[], cx);
+        tree.replace(asking(2, None), &[], cx);
+    });
+    native.update(crate::render::draw_frame);
+    native.run_until_parked();
+    assert_eq!(tree.read_with(&native, |tree, _| top(tree)), Some(1_500));
+}
+
+#[gpui_kit::test]
 fn uniform_list_row_cache_contains_only_the_current_frame(cx: &mut gpui_kit::TestAppContext) {
     cx.update(gpui_kit::init);
     let first = uniform_node("uniform", 2_000, 0..4);

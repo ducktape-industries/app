@@ -1421,7 +1421,7 @@ impl Seat {
         let fresh = (!same || self.revision != view.frame_rev).then(|| {
             let (mut tree, pictures) = view.drawn();
             let fills = tree.fills_its_body();
-            view.list_commands.hand(&mut tree.root);
+            view.node_commands.hand(&mut tree.root);
             let touched = view.take_touched().under(0);
             (native_root(tree), pictures, view.frame_rev, touched, fills)
         });
