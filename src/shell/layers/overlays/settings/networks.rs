@@ -9,6 +9,7 @@ use crate::shell::ink::{self, Ink, sans, words};
 use crate::shell::layers::teardown;
 use ducktape_host::backend::RecentEndpoint;
 use ducktape_host::locale::{Both, Tongue, Words};
+use ducktape_host::runtime::notify::OpensIn;
 use ducktape_host::session::{KnownNetwork, NetworkAction, Surface};
 use gpui_kit::*;
 use std::rc::Rc;
@@ -86,6 +87,8 @@ impl OverlayLayer {
             .border_color(ink.line);
         [heading(t.says("Networks", "네트워크"), ink), intro]
             .into_iter()
+            .chain(node::unlisted(&states.nodes, ink, t))
+            .chain(node::unnamed(&states.nodes, ink, t))
             .chain(rows)
             .chain(std::iter::once(add))
             .chain(every)
@@ -132,10 +135,10 @@ impl OverlayLayer {
                 ),
                 NetworkAction::Apart(url) => (
                     format!("settings/apart/{url}"),
-                    t.says("Open separately", "따로 열기"),
+                    OpensIn::NewWindow.said(t),
                     t.says(
-                        format!("Open {} separately", network.name),
-                        format!("{} 따로 열기", network.name),
+                        format!("Open {} in a new window", network.name),
+                        format!("{}을(를) 새 창으로 열기", network.name),
                     ),
                 ),
                 _ => return None,
@@ -212,11 +215,10 @@ impl OverlayLayer {
             section(t.says("Checking", "확인"), [row], ink)
         });
         let halo = (network.current() && ducktape_host::session::Halo::here()).then(|| {
-            let (on, name) = (states.halo_on, &states.name);
             let windows = self.app.windows.clone();
             let open_log =
                 move |cx: &mut App| windows.update(cx, |windows, cx| windows.open_halo_log(cx));
-            halo::section(&self.net.halo, &states.halo, on, name, open_log, ink, t)
+            halo::section(&self.net.halo, states, open_log, ink, t)
         });
         let leave = self.leave(network, states, ink, t);
         [div().child(back), head]

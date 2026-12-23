@@ -21,7 +21,7 @@
 
 use crate::contract::{
     Code, CodeDir, CodeSource, Describer, Entries, Failure, Fault, FrameBytes, Landed, Landing,
-    Prepared, RunnerConfig, SeatId, ViewInstance, ViewRunner,
+    Prepared, RunnerConfig, SeatId, Unanswered, ViewInstance, ViewRunner,
 };
 use std::collections::HashMap;
 use std::ffi::OsString;
@@ -454,9 +454,8 @@ impl ViewRunner for WasmtimeRunner {
         &self,
         hash: [u8; 32],
         module: Code<'_>,
-    ) -> rt::Fut<'static, Option<Arc<dyn Describer>>> {
-        let bytes = Arc::<[u8]>::from(module.bytes);
-        let file = module.file.map(|(path, at)| (path.to_owned(), at));
+    ) -> rt::Fut<'static, Result<Arc<dyn Describer>, Unanswered>> {
+        let source = Source::of(module);
         let (compiler, described) = (self.compiler.clone(), self.described.clone());
         Box::pin(async move {
             rt::task::blocking(move || {
@@ -464,28 +463,16 @@ impl ViewRunner for WasmtimeRunner {
                 let module = match held {
                     Some(module) => module,
                     None => {
-                        let code = Code {
-                            bytes: &bytes,
-                            file: file.as_ref().map(|(path, at)| (path.as_path(), *at)),
-                        };
-                        view_meter::accepts(code.bytes).ok()?;
-                        let (compiled, _) = compiler.compiled(hash, code).ok()?;
-                        let bare = compiled.imports().len() == 0;
-                        if !bare {
-                            return None;
-                        }
-                        let module = Arc::new(compiled);
+                        let module = Arc::new(compiler.bare(hash, &source)?);
                         let mut described = lock(&described);
                         described.retain(|_, held| held.strong_count() > 0);
                         described.insert(hash, Arc::downgrade(&module));
                         module
                     }
                 };
-                Some(Arc::new(DescribeModule { compiler, module }) as Arc<dyn Describer>)
+                Ok(Arc::new(DescribeModule { compiler, module }) as Arc<dyn Describer>)
             })
-            .await
-            .ok()
-            .flatten()
+            .await?
         })
     }
 
@@ -493,31 +480,20 @@ impl ViewRunner for WasmtimeRunner {
         &self,
         hash: [u8; 32],
         module: Code<'_>,
-    ) -> rt::Fut<'static, Option<Arc<dyn crate::contract::KeptModule>>> {
-        let bytes = Arc::<[u8]>::from(module.bytes);
-        let file = module.file.map(|(path, at)| (path.to_owned(), at));
+    ) -> rt::Fut<'static, Result<Arc<dyn crate::contract::KeptModule>, Unanswered>> {
+        let source = Source::of(module);
         let compiler = self.compiler.clone();
         Box::pin(async move {
             rt::task::blocking(move || {
-                let code = Code {
-                    bytes: &bytes,
-                    file: file.as_ref().map(|(path, at)| (path.as_path(), *at)),
-                };
-                view_meter::accepts(code.bytes).ok()?;
-                let (module, _) = compiler.compiled(hash, code).ok()?;
-                let bare = module.imports().len() == 0;
                 let kept = Kept {
                     engine: compiler.engine.clone(),
-                    module,
+                    module: compiler.bare(hash, &source)?,
                     instance: Mutex::default(),
                 };
-                bare.then(|| {
-                    Arc::new(WasmtimeModule(Arc::new(kept))) as Arc<dyn crate::contract::KeptModule>
-                })
+                Ok(Arc::new(WasmtimeModule(Arc::new(kept)))
+                    as Arc<dyn crate::contract::KeptModule>)
             })
-            .await
-            .ok()
-            .flatten()
+            .await?
         })
     }
 
@@ -552,11 +528,14 @@ struct DescribeModule {
 }
 
 impl Describer for DescribeModule {
-    fn describe(&self, op: Vec<u8>) -> rt::Fut<'static, Option<view_wire::methods::Description>> {
+    fn describe(
+        &self,
+        op: Vec<u8>,
+    ) -> rt::Fut<'static, Result<view_wire::methods::Description, Unanswered>> {
         let (compiler, module) = (self.compiler.clone(), self.module.clone());
         Box::pin(async move {
             let run = move || ::describe::host::run(&compiler.engine, &module, &op);
-            rt::task::blocking(run).await.ok().flatten()
+            rt::task::blocking(run).await?.ok_or(Unanswered::Module)
         })
     }
 }
@@ -878,36 +857,66 @@ struct Kept {
 }
 
 impl crate::contract::KeptModule for WasmtimeModule {
-    fn call(&self, export: &'static str, input: Vec<u8>) -> rt::Fut<'static, Option<Vec<u8>>> {
+    fn call(
+        &self,
+        export: &'static str,
+        input: Vec<u8>,
+    ) -> rt::Fut<'static, Result<Vec<u8>, Unanswered>> {
         let kept = self.0.clone();
-        Box::pin(async move {
-            rt::task::blocking(move || kept.call(export, &input))
-                .await
-                .ok()
-                .flatten()
-        })
+        Box::pin(async move { rt::task::blocking(move || kept.call(export, &input)).await? })
+    }
+}
+
+/// An import-free module's bytes, and where they lie when they are a file's, held past the call that lent them.
+struct Source {
+    bytes: Arc<[u8]>,
+    file: Option<(PathBuf, u64)>,
+}
+
+impl Source {
+    fn of(code: Code<'_>) -> Self {
+        Self {
+            bytes: Arc::from(code.bytes),
+            file: code.file.map(|(path, at)| (path.to_owned(), at)),
+        }
+    }
+
+    fn code(&self) -> Code<'_> {
+        Code {
+            bytes: &self.bytes,
+            file: (self.file.as_ref()).map(|(path, at)| (path.as_path(), *at)),
+        }
+    }
+}
+
+impl Compiler {
+    fn bare(&self, hash: [u8; 32], source: &Source) -> Result<Module, Unanswered> {
+        view_meter::accepts(&source.bytes).map_err(|_| Unanswered::Module)?;
+        let (module, _) = self.compiled(hash, source.code())?;
+        let import_free = module.imports().len() == 0;
+        import_free.then_some(module).ok_or(Unanswered::Module)
     }
 }
 
 impl Kept {
-    fn call(&self, export: &str, input: &[u8]) -> Option<Vec<u8>> {
+    fn call(&self, export: &str, input: &[u8]) -> Result<Vec<u8>, Unanswered> {
         let mut held = lock(&self.instance);
         let (mut store, instance) = match held.take() {
             Some(running) => running,
-            None => self.instantiated()?,
+            None => self
+                .instantiated()
+                .map_err(|error| Unanswered::Runner(error.to_string()))?,
         };
-        let answer = kept_call(&mut store, &instance, export, input);
-        if answer.is_some() {
-            *held = Some((store, instance));
-        }
-        answer
+        let answer = kept_call(&mut store, &instance, export, input).ok_or(Unanswered::Module)?;
+        *held = Some((store, instance));
+        Ok(answer)
     }
 
-    fn instantiated(&self) -> Option<(Store<()>, wasmtime::Instance)> {
+    fn instantiated(&self) -> wasmtime::Result<(Store<()>, wasmtime::Instance)> {
         let mut store = Store::new(&self.engine, ());
-        store.set_fuel(u64::MAX).ok()?;
-        let instance = wasmtime::Instance::new(&mut store, &self.module, &[]).ok()?;
-        Some((store, instance))
+        store.set_fuel(u64::MAX)?;
+        let instance = wasmtime::Instance::new(&mut store, &self.module, &[])?;
+        Ok((store, instance))
     }
 }
 
@@ -1652,7 +1661,7 @@ mod tests {
         ] {
             let taken =
                 futures::executor::block_on(runner.describer(hash, Code::of(&module(more))));
-            assert_eq!(taken.is_some(), compiled, "{more}");
+            assert_eq!(taken.is_ok(), compiled, "{more}");
             assert_eq!(runner.code_memory().len(), usize::from(compiled), "{more}");
             drop(taken);
             assert!(
@@ -1684,20 +1693,18 @@ mod tests {
         let kept = futures::executor::block_on(runner.module([3; 32], Code::of(&counting)))
             .expect("an import-free module is kept");
         let call = |export| futures::executor::block_on(kept.call(export, b"text".to_vec()));
-        assert_eq!(call("count"), Some(1u32.to_le_bytes().to_vec()));
-        assert_eq!(call("count"), Some(2u32.to_le_bytes().to_vec()));
-        assert_eq!(call("trap"), None);
+        assert_eq!(call("count"), Ok(1u32.to_le_bytes().to_vec()));
+        assert_eq!(call("count"), Ok(2u32.to_le_bytes().to_vec()));
+        assert_eq!(call("trap"), Err(Unanswered::Module));
         assert_eq!(
             call("count"),
-            Some(1u32.to_le_bytes().to_vec()),
+            Ok(1u32.to_le_bytes().to_vec()),
             "the failed call's instance was kept"
         );
         let importing =
             wat::parse_str(r#"(module (import "env" "f" (func)) (memory (export "memory") 1))"#)
                 .expect("parses");
-        assert!(
-            futures::executor::block_on(runner.module([4; 32], Code::of(&importing))).is_none()
-        );
+        assert!(futures::executor::block_on(runner.module([4; 32], Code::of(&importing))).is_err());
     }
 
     #[test]

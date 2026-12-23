@@ -1,15 +1,15 @@
 //! LocalNodes driven against a played `LocalNode`: each call it makes is recorded and waits for
-//! the test to answer it, so a release's fetch, stops, place and starts are seen in turn.
+//! the test to answer it, so its starts, stops and what each workspace is given are seen in turn.
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 
 use ducktape_locale::Phrase;
 use futures::channel::oneshot;
 use gpui_kit::{AppContext as _, Entity, TestAppContext};
 
 use super::super::{Prefs, Slice};
-use super::{LocalNodes, NodeRun, Why};
+use super::{LocalNodes, NodeRun};
 use crate::contract::{Fetched, Kept, LocalNode, NodeEnd, Release, Started};
 
 const ADDRESS: &str = "http://127.0.0.1:8545";
@@ -20,9 +20,8 @@ type Answer<T> = oneshot::Sender<Result<T, Phrase>>;
 #[derive(Default)]
 struct Played {
     asked: Mutex<Vec<String>>,
-    fetches: Mutex<Vec<Answer<Release>>>,
+    gives: Mutex<Vec<Answer<Vec<PathBuf>>>>,
     workspaces: Mutex<Vec<Answer<Vec<Kept>>>>,
-    places: Mutex<Vec<Answer<()>>>,
     starts: Mutex<BTreeMap<PathBuf, Answer<Started>>>,
     stops: Mutex<BTreeMap<PathBuf, Answer<()>>>,
     watches: Mutex<Vec<Answer<NodeEnd>>>,
@@ -46,19 +45,14 @@ impl Played {
         std::mem::take(&mut *self.asked.lock().unwrap())
     }
 
-    fn fetched(&self, release: Result<Release, Phrase>) {
-        let answer = self.fetches.lock().unwrap().remove(0);
-        let _ = answer.send(release);
+    fn gave(&self, given: Result<Vec<PathBuf>, Phrase>) {
+        let answer = self.gives.lock().unwrap().remove(0);
+        let _ = answer.send(given);
     }
 
-    fn found(&self, kept: Vec<Kept>) {
+    fn found(&self, kept: Result<Vec<Kept>, Phrase>) {
         let answer = self.workspaces.lock().unwrap().remove(0);
-        let _ = answer.send(Ok(kept));
-    }
-
-    fn placed(&self, placed: Result<(), Phrase>) {
-        let answer = self.places.lock().unwrap().remove(0);
-        let _ = answer.send(placed);
+        let _ = answer.send(kept);
     }
 
     fn started(&self, workspace: &str) {
@@ -66,9 +60,14 @@ impl Played {
         let _ = answer.unwrap().send(Ok(started(workspace)));
     }
 
-    fn stopped(&self, workspace: &str, stopped: Result<(), Phrase>) {
+    fn stopped(&self, workspace: &str) {
         let answer = self.stops.lock().unwrap().remove(Path::new(workspace));
-        let _ = answer.unwrap().send(stopped);
+        let _ = answer.unwrap().send(Ok(()));
+    }
+
+    fn ended(&self, end: NodeEnd) {
+        let answer = self.watches.lock().unwrap().remove(0);
+        let _ = answer.send(Ok(end));
     }
 }
 
@@ -84,17 +83,14 @@ impl LocalNode for Played {
         waiting(asked)
     }
 
-    fn fetch(&self, _fetching: Fetched) -> rt::Fut<'static, Result<Release, Phrase>> {
-        self.ask("fetch".to_owned());
-        let (answer, asked) = oneshot::channel();
-        self.fetches.lock().unwrap().push(answer);
-        waiting(asked)
+    fn fetch(&self, _: PathBuf, _: Fetched) -> rt::Fut<'static, Result<Release, Phrase>> {
+        Box::pin(std::future::ready(Err(Phrase::as_is("no founding here"))))
     }
 
-    fn place(&self) -> rt::Fut<'static, Result<(), Phrase>> {
-        self.ask("place".to_owned());
+    fn give_each_its_own(&self) -> rt::Fut<'static, Result<Vec<PathBuf>, Phrase>> {
+        self.ask("give".to_owned());
         let (answer, asked) = oneshot::channel();
-        self.places.lock().unwrap().push(answer);
+        self.gives.lock().unwrap().push(answer);
         waiting(asked)
     }
 
@@ -142,7 +138,7 @@ fn started(workspace: &str) -> Started {
 fn kept(workspace: &str, stopped: bool) -> Kept {
     Kept {
         workspace: PathBuf::from(workspace),
-        network: None,
+        network: Ok(None),
         stopped,
     }
 }
@@ -162,92 +158,126 @@ fn run_of(nodes: &Entity<LocalNodes>, workspace: &str, cx: &mut TestAppContext) 
     })
 }
 
+fn running(nodes: &Entity<LocalNodes>, workspace: &str, cx: &mut TestAppContext) -> bool {
+    matches!(run_of(nodes, workspace, cx), Some(NodeRun::Running { .. }))
+}
+
 #[gpui_kit::test]
-fn at_launch_a_new_release_is_placed_once_each_node_stopped_then_each_starts_on_it(
+fn at_launch_each_kept_node_starts_and_is_watched_while_the_download_server_answers_nothing(
     cx: &mut TestAppContext,
 ) {
     let (played, nodes) = launched(cx);
-    assert_eq!(played.asked(), ["fetch"]);
-    played.fetched(Ok(Release::Fetched));
-    cx.run_until_parked();
     assert_eq!(played.asked(), ["workspaces"]);
-    let found = vec![kept("/a", false), kept("/b", false), kept("/c", true)];
-    played.found(found);
+    played.found(Ok(vec![kept("/a", false), kept("/b", true)]));
     cx.run_until_parked();
-    assert_eq!(played.asked(), ["stop /a", "stop /b"]);
-    played.stopped("/a", Ok(()));
+    assert_eq!(played.asked(), ["start /a", "give"]);
+    played.started("/a");
+    cx.run_until_parked();
+    assert_eq!(played.asked(), ["watch /a"]);
+    assert!(running(&nodes, "/a", cx));
+    assert_eq!(run_of(&nodes, "/b", cx), Some(NodeRun::Stopped));
+    played.gave(Err(Phrase::as_is("no route to the server")));
     cx.run_until_parked();
     assert!(played.asked().is_empty());
-    assert_eq!(run_of(&nodes, "/a", cx), Some(NodeRun::Updating));
-    played.stopped("/b", Ok(()));
-    cx.run_until_parked();
-    assert_eq!(played.asked(), ["place"]);
-    assert_eq!(run_of(&nodes, "/c", cx), Some(NodeRun::Stopped));
-    played.placed(Ok(()));
-    cx.run_until_parked();
-    assert_eq!(played.asked(), ["start /a", "start /b"]);
-    played.started("/a");
-    cx.run_until_parked();
-    assert_eq!(played.asked(), ["watch /a"]);
-    let running = run_of(&nodes, "/a", cx);
-    assert!(
-        matches!(running, Some(NodeRun::Running { .. })),
-        "{running:?}"
-    );
+    assert!(running(&nodes, "/a", cx));
 }
 
 #[gpui_kit::test]
-fn a_placement_that_fails_after_the_stop_starts_the_node_again_and_tells_the_founding(
+fn a_workspace_without_a_ducktape_of_its_own_is_shown_as_why_until_it_is_given_one(
     cx: &mut TestAppContext,
 ) {
     let (played, nodes) = launched(cx);
-    played.fetched(Ok(Release::Placed));
+    let shown = |cx: &mut TestAppContext| nodes.read_with(cx, |nodes, _| nodes.shown());
+    let why = Phrase::as_is("its node runs on the shared one");
+    let without = Kept {
+        network: Err(why.clone()),
+        ..kept("/a", false)
+    };
+    played.found(Ok(vec![without.clone()]));
     cx.run_until_parked();
-    played.found(vec![kept("/a", false)]);
-    cx.run_until_parked();
-    assert_eq!(played.asked(), ["fetch", "workspaces", "start /a"]);
     played.started("/a");
     cx.run_until_parked();
-    assert_eq!(played.asked(), ["watch /a"]);
-    let unheard: Fetched = Arc::new(|_| {});
-    let mut founding = nodes.update(cx, |nodes, cx| nodes.current(unheard, cx));
+    assert_eq!(played.asked().len(), 4);
+    let unnamed = BTreeMap::from([(PathBuf::from("/a"), why)]);
+    assert_eq!(shown(cx).unnamed, unnamed);
+    nodes.update(cx, |nodes, cx| nodes.reread(cx));
     cx.run_until_parked();
-    assert_eq!(played.asked(), ["fetch"]);
-    played.fetched(Ok(Release::Fetched));
+    assert_eq!(played.asked(), ["workspaces"], "one giving at a time");
+    played.found(Ok(vec![without]));
+    let refused = Phrase::as_is("no route to the server");
+    played.gave(Err(refused.clone()));
+    cx.run_until_parked();
+    assert_eq!(shown(cx).ungiven, Some(refused));
+    assert_eq!(shown(cx).unnamed, unnamed);
+    assert!(running(&nodes, "/a", cx));
+
+    nodes.update(cx, |nodes, cx| nodes.reread(cx));
+    cx.run_until_parked();
+    assert_eq!(played.asked(), ["workspaces", "give"]);
+    played.gave(Ok(vec![PathBuf::from("/a")]));
+    cx.run_until_parked();
+    assert_eq!(played.asked(), ["workspaces"]);
+    let network = ("duckpond".to_owned(), 7);
+    let named = Kept {
+        network: Ok(Some(network.clone())),
+        ..kept("/a", false)
+    };
+    let reads = played.workspaces.lock().unwrap().len();
+    for _ in 0..reads {
+        played.found(Ok(vec![named.clone()]));
+    }
+    cx.run_until_parked();
+    let shown = shown(cx);
+    assert_eq!((shown.unnamed, shown.ungiven), (BTreeMap::new(), None));
+    let (workspace, run) = &shown.of_network[&network];
+    assert_eq!(workspace, Path::new("/a"));
+    assert!(matches!(run, NodeRun::Running { .. }), "{run:?}");
+}
+
+#[gpui_kit::test]
+fn workspaces_that_do_not_list_are_shown_as_why_until_they_do(cx: &mut TestAppContext) {
+    let (played, nodes) = launched(cx);
+    let said = Phrase::as_is("/home/.ducktape/nodes: denied");
+    played.found(Err(said.clone()));
+    cx.run_until_parked();
+    let unlisted = |cx: &mut TestAppContext| nodes.read_with(cx, |nodes, _| nodes.shown().unlisted);
+    assert_eq!(unlisted(cx), Some(said));
+    nodes.update(cx, |nodes, cx| nodes.reread(cx));
+    cx.run_until_parked();
+    played.found(Ok(Vec::new()));
+    cx.run_until_parked();
+    assert_eq!(unlisted(cx), None);
+}
+
+#[gpui_kit::test]
+fn a_founding_on_a_newer_ducktape_restarts_the_node_waiting_there_and_hears_the_new_one(
+    cx: &mut TestAppContext,
+) {
+    let (played, nodes) = launched(cx);
+    played.found(Ok(vec![kept("/a", false)]));
+    cx.run_until_parked();
+    played.started("/a");
+    cx.run_until_parked();
+    played.asked();
+    let workspace = PathBuf::from("/a");
+    let mut placed = nodes.update(cx, |nodes, cx| {
+        nodes.run(workspace.clone(), Release::Placed, cx)
+    });
     cx.run_until_parked();
     assert_eq!(played.asked(), ["stop /a"]);
-    let stopping = NodeRun::Stopping {
-        address: Some(ADDRESS.to_owned()),
-        why: Why::Update,
-    };
-    assert_eq!(run_of(&nodes, "/a", cx), Some(stopping));
-    played.stopped("/a", Ok(()));
-    cx.run_until_parked();
-    assert_eq!(played.asked(), ["place"]);
-    let said = Phrase::as_is("no room left on the disk");
-    played.placed(Err(said.clone()));
+    played.ended(NodeEnd::Asked);
+    played.stopped("/a");
     cx.run_until_parked();
     assert_eq!(played.asked(), ["start /a"]);
-    assert_eq!(run_of(&nodes, "/a", cx), Some(NodeRun::Starting));
-    assert_eq!(founding.try_recv().ok().flatten(), Some(Err(said)));
-}
-
-#[gpui_kit::test]
-fn a_refused_stop_leaves_the_release_unplaced_and_the_stopped_node_starts_again(
-    cx: &mut TestAppContext,
-) {
-    let (played, nodes) = launched(cx);
-    played.fetched(Ok(Release::Fetched));
+    assert_eq!(placed.try_recv(), Ok(None));
+    played.started("/a");
     cx.run_until_parked();
-    played.found(vec![kept("/a", false), kept("/b", false)]);
-    cx.run_until_parked();
-    let asked = played.asked();
-    assert_eq!(asked, ["fetch", "workspaces", "stop /a", "stop /b"]);
-    played.stopped("/a", Ok(()));
-    let said = Phrase::as_is("roll keeps this workspace");
-    played.stopped("/b", Err(said.clone()));
+    assert_eq!(placed.try_recv(), Ok(Some(Ok(started("/a")))));
+    assert_eq!(played.asked(), ["watch /a"]);
+    let mut held = nodes.update(cx, |nodes, cx| nodes.run(workspace, Release::Held, cx));
     cx.run_until_parked();
     assert_eq!(played.asked(), ["start /a"]);
-    let refused = NodeRun::Failed { said, log: None };
-    assert_eq!(run_of(&nodes, "/b", cx), Some(refused));
+    played.started("/a");
+    cx.run_until_parked();
+    assert_eq!(held.try_recv(), Ok(Some(Ok(started("/a")))));
 }

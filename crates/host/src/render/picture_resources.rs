@@ -294,6 +294,16 @@ pub(super) fn decode_fitted(bytes: &[u8], fit: RasterFit) -> Option<RenderImage>
     encoded(bytes, Some(fit)).map(rendered)
 }
 
+pub(crate) fn decode_square(bytes: &[u8], side: u32) -> Option<RenderImage> {
+    let room = Room {
+        within: (side, side),
+        laid_out: true,
+        scale: 1.,
+        max_side: side,
+    };
+    decode_fitted(bytes, RasterFit::Inside(room))
+}
+
 fn fitted(pixels: image::RgbaImage, fit: Option<RasterFit>) -> image::RgbaImage {
     let Some(fit) = fit else {
         return pixels;

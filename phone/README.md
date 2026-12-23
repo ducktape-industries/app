@@ -46,6 +46,16 @@ where the push handlers read (`wake::speaks`). iOS's `AskContent` and `Broadcast
 language, and so do the system's permission prompts, whose sentences are
 `ios/Localized/<language>.lproj/InfoPlist.strings`.
 
+## The launchers' own words
+
+What a launcher says itself, with no Rust screen up (a ring's notice and its buttons, a page's bar, a saved picture's
+answer), is in English and Korean in the language the app speaks: `OsServices::speaks` hands it over at each choice, iOS
+keeps it in `Spoken` (`ios/App.swift`), Android in `Spoken.kt`, in shared preferences, so a ring that starts the app is
+worded in it too. A push is worded in it with the app closed, iOS's `Wake` extension included: the registrar keeps it
+where the push handlers read (`wake::speaks`). iOS's `AskContent` and `Broadcast` extensions follow the phone's own
+language, and so do the system's permission prompts, whose sentences are
+`ios/Localized/<language>.lproj/InfoPlist.strings`.
+
 ## HTTPS links
 
 The phone accepts `https://ducktape.industries/link/<chain>/<program>/<tail>`.
@@ -75,13 +85,14 @@ for what a cold join reads; disk-cache hits produce no download record. Whole-bl
 also carry images: these are not uniquely component-identified counts. Other RPC
 bodies, HTTP headers and TLS overhead are outside this decoder metric.
 
-`join_start` and `home_drawn` use `since_start_ms` from the same monotonic startup clock, independently
-of the debug counters. For one cold connection attempt, subtract its `join_start` value from the first
+`join_start` and `home_drawn` use `since_start_ms` from the same monotonic startup clock, independently of
+the debug counters. For one cold connection attempt, subtract its `join_start` value from the first
 `home_drawn` value. `first=true` is the first painted network Home in that shell, not the offline browser
-Home. `ready=false` means its grid still says Loading; the first subsequent ready paint records
-`first=false ready=true`. If the first paint is already ready, one record has both flags true. This makes
-first paint and loading completion distinguishable without an AX poll or a render-function timestamp.
-The marker runs in GPUI paint after Home's children; it does not measure the compositor's scanout.
+Home. `ready=false` means its programs were still on their way, with the app's mark in their place; the
+first subsequent ready paint records `first=false ready=true`. If the first paint is already ready, one
+record has both flags true. This makes first paint and loading completion distinguishable without an AX
+poll or a render-function timestamp. The marker runs in GPUI paint after Home's children; it does not
+measure the compositor's scanout.
 
 The phone writes the desktop's log format (`ducktape_host::backend::app_log`: tracing's lines at `info` plus what
 `RUST_LOG` adds, a panic's backtrace as `app_panic`) to `app.log` in the app container's caches (`<Caches>/ducktape/`

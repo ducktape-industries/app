@@ -196,10 +196,12 @@ fn node_running(
 }
 
 fn bound_key(key: &ed25519::PrivateKey) {
+    use commonware_codec::Encode as _;
     let node = status("test-network", 1);
     let keyring =
         ducktape_host::backend::keyring_of(&node.network, node.time, &node.genesis).unwrap();
-    crate::backend::device_key::save(&keyring, key).unwrap();
+    let seed = zeroize::Zeroizing::new(key.encode().as_ref().try_into().unwrap());
+    crate::backend::device_key::save(&keyring, keystore::Kind::Ed25519, seed).unwrap();
 }
 
 fn heard(requests: &mpsc::Receiver<(String, Vec<u8>)>, route: &str) -> Vec<Vec<u8>> {

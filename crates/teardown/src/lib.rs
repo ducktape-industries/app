@@ -95,22 +95,22 @@ impl From<&str> for Why {
     }
 }
 
-/// The node workspace this computer keeps for one chain, the one its descriptor names.
+/// The node workspace this computer keeps for one chain, the one that holds it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Workspace {
     pub path: PathBuf,
     pub bytes: u64,
 }
 
-/// Which node workspace this computer keeps for a chain, as the workspaces' descriptors tell it.
+/// Which node workspace this computer keeps for a chain, as each workspace says what it holds.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Found {
     /// None.
     #[default]
     Nowhere,
-    /// The one whose descriptor names it.
+    /// The one that holds it.
     Here(PathBuf),
-    /// None that reads names it, and these do not read, each for its reason.
+    /// None that says what it holds has it, and these cannot say, each for its reason.
     Unsaid(Vec<(PathBuf, Phrase)>),
 }
 
@@ -123,7 +123,7 @@ impl Found {
     }
 }
 
-/// A node workspace whose descriptor does not read, so it may hold this network or another.
+/// A node workspace that cannot say what it holds, so it may be this network or another.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Unsaid {
     pub workspace: Workspace,
@@ -159,8 +159,8 @@ pub struct Place {
     pub bytes: u64,
 }
 
-/// What this computer does for the steps: the node workspace whose descriptor names a chain, found by
-/// its descriptor alone, that workspace sized and the key its node signs with, the network's places,
+/// What this computer does for the steps: the node workspace that holds a chain, by what it says
+/// alone, that workspace sized and the key its node signs with, the network's places,
 /// each found or why not, the node in a workspace taken out of the network and off the service
 /// manager, and a place deleted.
 pub trait Computer: Send + Sync {
@@ -316,8 +316,8 @@ impl Plan {
 /// or why none can be asked.
 pub type Asked<'a> = Result<(&'a Reach<'a>, &'a [String]), Phrase>;
 
-/// The plan of ending `chain` here. `kept` is the workspace a founding keeps for it, which no
-/// descriptor names before its genesis.
+/// The plan of ending `chain` here. `kept` is the workspace a founding keeps for it, which
+/// says it holds no network before its genesis.
 pub async fn plan(
     computer: &dyn Computer,
     asked: Asked<'_>,

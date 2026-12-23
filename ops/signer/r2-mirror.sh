@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The signer's r2-mirror tool: `r2-mirror.sh <inputs> <out>` uploads a published release to the R2 mirror once the publish job has recorded CHANNEL's channel file and tagged it: the archives and installers, then the download page (download-page.py), the channel file installed apps read, and last the record a roll onto the contract this build speaks waits on (r2.sh).
-# It mirrors only over an older sequence, writes only the record over the same one, and reads the R2 credentials from the keychain (ops/signer/README.md).
+# The signer's r2-mirror tool: `r2-mirror.sh <inputs> <out>` uploads a published release to the R2 mirror once the publish job has recorded CHANNEL's channel file and tagged it: the archives and installers, then the download page (download-page.py) and last the channel file installed apps read.
+# It mirrors only over an older sequence, and reads the R2 credentials from the keychain (ops/signer/README.md).
 ((BASH_VERSINFO[0] >= 5)) || { echo "r2-mirror: runs under bash 5 or later, as its tests do; this is bash $BASH_VERSION (ops/signer/README.md, Installing)" >&2; exit 1; }
 set -euo pipefail
 inputs=${1:?the inputs folder the signer hands over}
@@ -8,7 +8,6 @@ out=${2:?the folder the signer keeps}
 channel=${SIGNER_ENV_CHANNEL:?the job names its channel in env CHANNEL}
 source "$(dirname "$0")/r2.sh"
 mirror=$publisher/app
-contract=$(spoken "$inputs/linux/plan.json")
 channel_file=$inputs/publish/$channel.json
 [[ -f "$channel_file" ]] || { echo "r2-mirror: the publish job wrote no $channel.json: not mirrored" >&2; exit 1; }
 staged="$(dirname "$out")/mirrored"
@@ -55,24 +54,19 @@ PY
 mirrored=$(curl -fsS "$mirror/$channel.json" 2>/dev/null \
   | python3 -c 'import json, sys; print(json.loads(json.load(sys.stdin)["manifest"]).get("sequence", 0))' 2>/dev/null || true)
 mirrored=${mirrored:-0}
-if [[ "$mirrored" -gt "$sequence" ]]; then
-  echo "r2-mirror: $mirror/$channel.json already publishes $mirrored, newer than $sequence: not mirrored"
+if [[ "$mirrored" -ge "$sequence" ]]; then
+  echo "r2-mirror: $mirror/$channel.json already publishes $mirrored, not older than $sequence: not mirrored"
   exit 0
 fi
-if [[ "$mirrored" -lt "$sequence" ]]; then
-  python3 "$(dirname "$0")/download-page.py" "$staged" "app/$channel.json=$staged/$channel.json"
-fi
+python3 "$(dirname "$0")/download-page.py" "$staged" "app/$channel.json=$staged/$channel.json"
 r2_open
-if [[ "$mirrored" -lt "$sequence" ]]; then
-  while read -r name; do
-    case "$name" in
-      *.gz|*.dmg) cache="public, max-age=31536000, immutable" ;;
-      *) cache="public, max-age=60" ;;
-    esac
-    r2 s3 cp "$staged/$name" "s3://$bucket/app/$name" --cache-control "$cache"
-  done < <(sed '$d' "$staged/order")
-  r2 s3 cp "$staged/index.html" "s3://$bucket/app/index.html" --cache-control "public, max-age=60" --content-type "text/html; charset=utf-8"
-  r2 s3 cp "$staged/$channel.json" "s3://$bucket/app/$channel.json" --cache-control "public, max-age=60"
-fi
-record "desktop-$channel" "$contract" "$sequence" "{\"channel_file\": \"$mirror/$channel.json\", \"sequence\": $sequence}"
-echo "r2-mirror: $mirror/$channel.json publishes $sequence, recorded at $publisher/contract/$contract/desktop-$channel.json"
+while read -r name; do
+  case "$name" in
+    *.gz|*.dmg) cache="public, max-age=31536000, immutable" ;;
+    *) cache="public, max-age=60" ;;
+  esac
+  r2 s3 cp "$staged/$name" "s3://$bucket/app/$name" --cache-control "$cache"
+done < <(sed '$d' "$staged/order")
+r2 s3 cp "$staged/index.html" "s3://$bucket/app/index.html" --cache-control "public, max-age=60" --content-type "text/html; charset=utf-8"
+r2 s3 cp "$staged/$channel.json" "s3://$bucket/app/$channel.json" --cache-control "public, max-age=60"
+echo "r2-mirror: $mirror/$channel.json publishes $sequence"

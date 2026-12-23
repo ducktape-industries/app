@@ -266,7 +266,7 @@ pub(super) fn raise(
             return;
         };
         let on_top = layout.stacking().last() == Some(&index);
-        if index != layout.focused || !on_top {
+        if index != layout.focused() || !on_top {
             let _ = desk_window.update(cx, |desk, cx| {
                 desk.pane_message(PaneMessage::Focus(index), window, cx)
             });

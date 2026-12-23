@@ -43,7 +43,11 @@
 //! A click on a banner opens its row, the way the centre's row does:
 //! freedesktop's `ActionInvoked` on the banner's default action, and on
 //! macOS the notification centre's delegate hearing the default action on a
-//! banner that names its row (in its `userInfo`).
+//! banner that names its row (in its `userInfo`). A row of a network the
+//! console does not show opens where the person's setting says
+//! ([`Settings::other_network`], read as they click), and its banner has a
+//! button for the other place ([`Notice::opens_in`]), which opens there
+//! whatever the setting says by then.
 //!
 //! The host posts notices of its own: the self-update's "ready" and
 //! "installed". What is a notice is decided by whoever owns it: the host
@@ -81,7 +85,8 @@ pub use center::{
     wall,
 };
 pub use settings::{
-    Permission, Settings, carry_permissions, not_now, save_banners, save_in_front, set_permission,
+    OpensIn, Permission, Settings, carry_permissions, not_now, save_banners, save_in_front,
+    save_other_network, set_permission,
 };
 
 pub fn pause(until: u64) {
@@ -225,6 +230,7 @@ fn deliver(
             let click = entry.map(|row| Click::Row {
                 chain: notice.chain.clone(),
                 row,
+                opens_in: None,
             });
             let _ = tell.send(banners().post(&notice, click));
         });
@@ -599,23 +605,52 @@ pub const SOUND: &str = "quack.wav";
 /// What a click on a banner opens.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Click {
-    /// A centre row, as if picked in the centre: `row` of `chain`'s log.
-    Row { chain: String, row: u64 },
+    /// A centre row, as if picked in the centre: `row` of `chain`'s log,
+    /// in the place the pressed button named; none for the banner itself,
+    /// which the person's setting decides.
+    Row {
+        chain: String,
+        row: u64,
+        opens_in: Option<OpensIn>,
+    },
     /// Settings › Updates: the host's own update notice.
     Updates,
     /// A pushed notice's own `duck://` link: a browser's push, whose row is no centre's here.
     Link(String),
 }
 
+impl Click {
+    /// This click, made on the banner's button that names `place`.
+    pub fn opened_in(self, place: OpensIn) -> Self {
+        match self {
+            Self::Row { chain, row, .. } => Self::Row {
+                chain,
+                row,
+                opens_in: Some(place),
+            },
+            opens_nowhere_else => opens_nowhere_else,
+        }
+    }
+}
+
 /// What a click asks the shell to open.
 pub enum Opened {
-    /// A `duck://` link, for `Windows::open_link`: in the window showing
-    /// `chain` when the click names one, else in the window in front.
-    Link { chain: Option<String>, link: String },
+    /// A `duck://` link, for `Windows::open_in`: on `chain`'s network when
+    /// the click names one, else on the one in front; where `opens_in`
+    /// names, else where the person's setting says.
+    Link {
+        chain: Option<String>,
+        link: String,
+        opens_in: Option<OpensIn>,
+    },
     /// Settings › Updates.
     Updates,
-    /// The making of a recovery key for this device's account on `chain`.
-    RecoveryKey { chain: String },
+    /// The making of a recovery key for this device's account on `chain`,
+    /// that network shown where a link's is.
+    RecoveryKey {
+        chain: String,
+        opens_in: Option<OpensIn>,
+    },
 }
 
 /// What opens what a banner click names: the shell's `Boot::open`, which
@@ -631,8 +666,8 @@ pub(crate) fn on_open(open: fn(Opened, Option<String>)) {
 /// A banner clicked: `start`'s drain calls this for each
 /// `Signal::BannerClick` the shell's `Banners` impl sends through
 /// `Inbound`. A row opens as if picked in the centre — read now, and its
-/// `duck://` link opened (the view's seat, when it carried none), in the
-/// window showing its chain.
+/// `duck://` link opened (the view's seat, when it carried none), on its
+/// chain's network.
 pub(crate) fn clicked(click: Click, activation: Option<String>) {
     tracing::info!(target: "ducktape::app", ?click, "a banner was clicked");
     let Some(opened) = opened(click) else {
@@ -654,23 +689,31 @@ pub(crate) fn clicked(click: Click, activation: Option<String>) {
 /// none for a row gone.
 pub fn opened(click: Click) -> Option<Opened> {
     match click {
-        Click::Row { chain, row } => {
+        Click::Row {
+            chain,
+            row,
+            opens_in,
+        } => {
             let entry = center().lock().open(&chain, row)?;
-            row_opens(chain, entry)
+            row_opens(chain, entry, opens_in)
         }
         Click::Updates => Some(Opened::Updates),
-        Click::Link(link) => Some(Opened::Link { chain: None, link }),
+        Click::Link(link) => Some(Opened::Link {
+            chain: None,
+            link,
+            opens_in: None,
+        }),
     }
 }
 
 /// What a row of `chain`'s log opens: the host's update notice Settings ›
 /// Updates, its notice of an only key the making of another, its other
-/// rows nothing; a view's row its link (or its view's seat) in that
-/// chain's window.
-pub fn row_opens(chain: String, entry: Entry) -> Option<Opened> {
+/// rows nothing; a view's row its link (or its view's seat) on that
+/// chain's network.
+pub fn row_opens(chain: String, entry: Entry, opens_in: Option<OpensIn>) -> Option<Opened> {
     if let Some(chain) = entry.opens_recovery_key() {
         let chain = chain.to_owned();
-        return Some(Opened::RecoveryKey { chain });
+        return Some(Opened::RecoveryKey { chain, opens_in });
     }
     match (entry.opens_updates(), entry.host()) {
         (true, _) => Some(Opened::Updates),
@@ -681,16 +724,13 @@ pub fn row_opens(chain: String, entry: Entry) -> Option<Opened> {
                 false => entry.link,
             };
             let chain = Some(chain).filter(|chain| !chain.is_empty());
-            Some(Opened::Link { chain, link })
+            Some(Opened::Link {
+                chain,
+                link,
+                opens_in,
+            })
         }
     }
-}
-
-/// Unix milliseconds now.
-pub(crate) fn now_ms() -> u64 {
-    rt::time::SystemTime::now()
-        .duration_since(rt::time::UNIX_EPOCH)
-        .map_or(0, |since| since.as_millis() as u64)
 }
 
 /// The shell's banners (`OsServices::banners`).

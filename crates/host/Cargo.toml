@@ -88,7 +88,7 @@ passkey = ["dep:keyscheme"]
 # `crates/reach`): the nodes' signed access info and a halo on the device's own key, both of which
 # link commonware's ed25519; the desktop and iOS turn it on
 reach = ["dep:ducktape-reach", "node-seal/reach"]
-recovery = ["dep:keystore", "dep:commonware-cryptography", "dep:commonware-codec", "noded-client/commonware", "dep:mldsa", "noded-client/mldsa"]
+recovery = ["dep:keystore", "dep:commonware-cryptography", "dep:commonware-codec", "noded-client/keyscheme", "dep:mldsa"]
 # the test helpers the desktop shell's tests reach (`*_for_test`,
 # `test_style`, ...): on for every test build, never for a shipped one;
 # `wat` turns the test views' text into the wasm a runner takes
@@ -240,7 +240,7 @@ programs-program.workspace = true
 # the tests' keys: commonware's ed25519, through noded-client's impl
 commonware-cryptography.workspace = true
 commonware-codec.workspace = true
-noded-client = { path = "../noded-client", features = ["commonware"] }
+noded-client = { path = "../noded-client", features = ["keyscheme"] }
 # hand-written wasm for the describe method's hostile-section tests
 wat = "1"
 # gpui's path hash, re-derived by `render/tests/host_ids.rs` to forge ids against it

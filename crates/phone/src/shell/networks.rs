@@ -1,6 +1,7 @@
 //! Home's network button and drawer. A row sends its displayed address through Root::act;
 //! the session owns which connection is current and which it is reaching.
 
+use super::drawn::Heading;
 use super::home;
 use super::look::{self, Palette};
 use super::stack::Tab;
@@ -9,6 +10,7 @@ use ducktape_host::a11y::{self, Control as _};
 use ducktape_host::backend::has_address;
 use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::motion::{self, Tween};
+use ducktape_host::render::breathing;
 use ducktape_host::session::{KnownNetwork, NetworkAction, SWITCHER_TAIL, networks_of};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
@@ -19,6 +21,7 @@ use gpui_kit::{
 };
 
 const SHARE_OF_WIDTH: f32 = 0.82;
+const TURNING: f32 = 12.;
 
 const RAIL: f32 = look::HIT + 2. * look::gap::SM;
 
@@ -42,14 +45,31 @@ impl Keys {
     }
 }
 
-pub(super) fn header(shown: &home::Shown, on: Words, palette: Palette, cx: &Context<Root>) -> Div {
+/// The switch under way, else how the network answers and `on`.
+pub(super) fn caption(heading: &Heading, on: Words, t: Tongue) -> Words {
+    match heading.connecting {
+        true => home::connecting(noded_client::endpoint::host_of(heading.reaching.of(t)), t),
+        false => home::caption(heading, on, t),
+    }
+}
+
+pub(super) fn header(
+    shown: &home::Shown,
+    caption: Words,
+    awaits_the_mark: bool,
+    palette: Palette,
+    window: &Window,
+    cx: &Context<Root>,
+) -> Div {
     let t = Tongue::of(cx);
     let heading = &shown.heading;
     let name = &heading.network;
-    let caption = match heading.connecting {
-        true => home::connecting(noded_client::endpoint::host_of(heading.reaching.of(t)), t),
-        false => home::caption(heading, on, t),
+    let reached_for = heading.reached_for() && !awaits_the_mark;
+    let its_mark = match awaits_the_mark {
+        true => ducktape_host::render::mark_place(px(look::SMALL_BUTTON), palette.border()),
+        false => mark(name, heading.mark.as_ref(), look::SMALL_BUTTON, palette),
     };
+    let its_mark = breathing(its_mark.into_any_element(), reached_for, window, cx);
     let title = div()
         .flex()
         .items_center()
@@ -75,9 +95,17 @@ pub(super) fn header(shown: &home::Shown, on: Words, palette: Palette, cx: &Cont
         .flex_col()
         .child(title)
         .child(
-            look::text(look::CAPTION, FontWeight::NORMAL, palette.muted())
-                .when(!heading.connecting, |text| text.truncate())
-                .child(caption.clone()),
+            div()
+                .flex()
+                .items_center()
+                .gap(px(look::gap::XXS))
+                .children(reached_for.then(|| motion::loading_circle(px(TURNING), palette.muted())))
+                .child(
+                    look::text(look::CAPTION, FontWeight::NORMAL, palette.muted())
+                        .min_w_0()
+                        .when(!heading.connecting, |text| text.truncate())
+                        .child(caption.clone()),
+                ),
         );
     let button = div()
         .id("home/networks")
@@ -97,12 +125,7 @@ pub(super) fn header(shown: &home::Shown, on: Words, palette: Palette, cx: &Cont
         .items_center()
         .gap(px(look::gap::LG))
         .pl(px(look::gap::SM))
-        .child(mark(
-            name,
-            heading.mark.as_ref(),
-            look::SMALL_BUTTON,
-            palette,
-        ))
+        .child(its_mark)
         .child(words)
         .active(|style| style.opacity(look::PRESSED))
         .on_click(cx.listener(|root, _, _, cx| root.open_networks(cx)));
@@ -191,7 +214,8 @@ impl Root {
     }
 
     pub(super) fn pulls_networks(&self, cx: &App) -> bool {
-        let at_the_bars_left_end = self.stack.read(cx).tab().beside(false).is_none();
+        let stack = self.stack.read(cx);
+        let at_the_bars_left_end = stack.tab() == stack.first();
         let rightward = self.along(self.width).is_some_and(|along| along > 0.);
         at_the_bars_left_end && rightward
     }
@@ -279,7 +303,7 @@ impl Root {
         window: &Window,
         cx: &App,
     ) -> Option<f32> {
-        if page != Page::Root(Tab::Home) {
+        if !self.at_first(page, cx) {
             return None;
         }
         let open = match self.drawer? {

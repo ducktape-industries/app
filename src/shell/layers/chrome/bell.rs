@@ -1,14 +1,16 @@
 //! The bell's panel: the notification centre's rows as a list that lays
-//! out only the rows on screen, each read off the centre as it is drawn.
+//! out only the rows on screen, each read off the centre as it is drawn. Emptied by the person, it
+//! goes as `ducktape_host::emptied` has it.
 
-use super::Chrome;
+use super::{Chrome, Cleared};
 use crate::a11y::Control as _;
 use crate::clock::{compact_notification_age, local_midnight};
-use crate::runtime::notify::EntriesRev;
+use crate::runtime::notify::{EntriesRev, Entry, OpensIn};
 use crate::shell::entities::{
     MenuStates, Net, Notifications, Overlay, Overlays, Popover, SettingsPage, Windows,
 };
 use crate::shell::ink::{Ink, mono, sans, tall};
+use ducktape_host::emptied::{self, Emptied, Moment};
 use ducktape_host::locale::{Tongue, Words};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -17,6 +19,11 @@ pub(super) struct BellRows {
     list: ListState,
     rev: EntriesRev,
     ids: Vec<u64>,
+    emptied: Option<Emptied>,
+}
+
+fn rows_of(count: usize, window: &Window) -> ListState {
+    ListState::new(count, ListAlignment::Top, window.viewport_size().height)
 }
 
 struct Drawn {
@@ -39,17 +46,27 @@ impl Chrome {
                 let notifications = self.notifications.read(cx);
                 let ids = notifications.row_ids();
                 self.bell_rows = Some(BellRows {
-                    list: ListState::new(
-                        ids.len(),
-                        ListAlignment::Top,
-                        window.viewport_size().height,
-                    ),
+                    list: rows_of(ids.len(), window),
                     rev: notifications.entries_rev().clone(),
                     ids,
+                    emptied: None,
                 });
             }
             (false, true) => self.bell_rows = None,
             _ => {}
+        }
+    }
+
+    pub(super) fn bell_cleared(&mut self, cleared: &Cleared, window: &Window, cx: &App) {
+        let Some(rows) = &mut self.bell_rows else {
+            return;
+        };
+        let animations = self.prefs.read(cx).get().motion;
+        let shown = rows.ids.iter().copied();
+        if let Some(emptied) = Emptied::of(cleared, shown, &rows.list, animations, cx) {
+            rows.list = rows_of(0, window);
+            rows.ids.clear();
+            rows.emptied = Some(emptied);
         }
     }
 
@@ -77,6 +94,7 @@ impl Chrome {
             rows.list.scroll_to(ListOffset { item_ix, ..top });
         }
         rows.ids = ids;
+        rows.emptied = None;
     }
 
     pub(super) fn bell_menu(
@@ -141,36 +159,52 @@ impl Chrome {
                     .underline(),
                 )
             });
+        let drawn = || Drawn {
+            net: self.net.clone(),
+            ink: *ink,
+            marks: marks(programs),
+            now,
+            midnight: local_midnight(now),
+            stays: self.alone(cx),
+            windows: self.windows.clone(),
+            notifications: self.notifications.clone(),
+            overlays: self.overlays.clone(),
+        };
         let shown = match count {
-            0 => crate::a11y::live(
-                div().id("notif-empty"),
-                Role::Status,
-                accesskit::Live::Polite,
-                t.says("You\u{2019}re all caught up", "모두 확인했습니다"),
-            )
-            .flex()
-            .flex_col()
-            .items_center()
-            .gap(px(6.))
-            .py(px(44.))
-            .child(sans(500, 14.).child(t.says("You\u{2019}re all caught up", "모두 확인했습니다")))
-            .child(sans(400, 13.).text_color(ink.muted).child(t.says(
-                "Notices from your programs land here.",
-                "프로그램이 보낸 알림이 여기에 모입니다.",
-            )))
-            .into_any_element(),
+            0 => {
+                let emptied = rows.emptied.as_ref();
+                let moment = emptied.map_or(Moment::STILL, |emptied| emptied.moment(window, cx));
+                let leaving = emptied.and_then(|emptied| {
+                    let drawn = drawn();
+                    emptied.leaving(moment, move |rows, ix, _| {
+                        let above = ix.checked_sub(1).map(|above| rows[above].at);
+                        let face = face(&rows[ix], &drawn, t);
+                        under_its_day(&rows[ix], above, &drawn, t).child(face)
+                    })
+                });
+                let [quiet, here] = emptied::words(t);
+                let lines = [
+                    sans(500, 14.).child(quiet.clone()),
+                    sans(400, 13.).text_color(ink.muted).child(here),
+                ];
+                crate::a11y::live(
+                    div().id("notif-empty"),
+                    Role::Status,
+                    accesskit::Live::Polite,
+                    quiet,
+                )
+                .relative()
+                .flex()
+                .flex_col()
+                .justify_center()
+                .py(px(44.))
+                .when_some(emptied, |shown, emptied| shown.min_h(emptied.height()))
+                .child(emptied::quiet(px(72.), ink.agent_ground, lines, moment))
+                .children(leaving)
+                .into_any_element()
+            }
             _ => {
-                let drawn = Drawn {
-                    net: self.net.clone(),
-                    ink: *ink,
-                    marks: marks(programs),
-                    now,
-                    midnight: local_midnight(now),
-                    stays: self.alone(cx),
-                    windows: self.windows.clone(),
-                    notifications: self.notifications.clone(),
-                    overlays: self.overlays.clone(),
-                };
+                let drawn = drawn();
                 list(rows.list.clone(), move |ix, _, cx| row(ix, &drawn, cx))
                     .with_sizing_behavior(ListSizingBehavior::Infer)
                     .min_h(px(0.))
@@ -247,9 +281,7 @@ fn row(ix: usize, drawn: &Drawn, cx: &App) -> AnyElement {
     let Some((entry, above)) = drawn.notifications.read(cx).row_at(ix) else {
         return div().into_any_element();
     };
-    let (ink, now, stays) = (drawn.ink, drawn.now, drawn.stays);
-    let today = entry.at >= drawn.midnight;
-    let opens = above.is_none_or(|above| (above >= drawn.midnight) != today);
+    let (ink, stays) = (drawn.ink, drawn.stays);
     let (net, windows, notifications, overlays) = (
         drawn.net.clone(),
         drawn.windows.clone(),
@@ -258,59 +290,25 @@ fn row(ix: usize, drawn: &Drawn, cx: &App) -> AnyElement {
     );
     let id = entry.id;
     let surface = ink.surface;
-    let initial: AnyElement = match mark(&drawn.marks, &entry.program) {
-        Some(icon) => gpui_kit::component::Icon::empty()
-            .path(icon)
-            .size(px(14.))
-            .into_any_element(),
-        None => entry
-            .said(t)
-            .0
-            .chars()
-            .next()
-            .into_iter()
-            .flat_map(char::to_uppercase)
-            .collect::<String>()
-            .into_any_element(),
-    };
     let (title, body) = entry.said(t);
-    let source = match entry.tag.is_empty() {
-        true => entry.program.clone(),
-        false => format!("{} · {}", entry.program, entry.tag),
-    };
     let unread = match entry.read {
         true => Words::default(),
         false => t.says("Unread. ", "읽지 않음. "),
     };
-    let said = Words::joined(
-        [unread, Words::joined([title.clone(), body.clone()], ": ")],
-        "",
-    );
-    let age = compact_notification_age(entry.at, now, t);
-    let line = |text: String, color: Hsla| {
-        sans(400, 13.)
-            .text_color(color)
-            .whitespace_nowrap()
-            .truncate()
-            .child(text)
-    };
-    let about = format!("{age} · {source}");
+    let said = Words::joined([unread, Words::joined([title, body], ": ")], "");
+    let age = compact_notification_age(entry.at, drawn.now, t);
+    let about = format!("{age} · {}", source(&entry));
     let shown = crate::a11y::keyboard(
-        div()
+        face(&entry, drawn, t)
             .id(SharedString::from(format!("notif/{id}")))
             .control(Role::MenuItem, said)
             .aria_description(about)
-            .flex()
-            .gap(px(10.))
-            .pl(px(8.))
-            .pr(px(16.))
-            .py(px(10.))
-            .border_b_1()
-            .border_color(ink.line)
             .cursor_pointer()
             .hover(move |style| style.bg(surface))
-            .on_click(move |_, _, cx| {
+            .on_click(move |event, _, cx| {
                 cx.stop_propagation();
+                let apart = event.modifiers().secondary(cx);
+                let opens_in = apart.then_some(OpensIn::NewWindow);
                 if !stays {
                     overlays.update(cx, |overlays, cx| {
                         overlays.close(Overlay::Menu(Popover::Notifications), cx)
@@ -319,107 +317,151 @@ fn row(ix: usize, drawn: &Drawn, cx: &App) -> AnyElement {
                 let entry =
                     notifications.update(cx, |notifications, cx| notifications.open(id, cx));
                 if let Some(entry) = entry {
-                    windows.update(cx, |windows, cx| windows.open_notice(&net, &entry, cx));
+                    windows.update(cx, |windows, cx| {
+                        windows.open_notice(&net, &entry, opens_in, cx)
+                    });
                 }
-            })
-            .child(
-                div()
-                    .w(px(8.))
-                    .h(px(28.))
-                    .flex_shrink_0()
-                    .flex()
-                    .items_center()
-                    .when(!entry.read, |dot| {
-                        dot.child(div().size(px(5.)).rounded_full().bg(ink.ink))
-                    }),
-            )
-            .child(
-                sans(500, 12.)
-                    .size(px(28.))
-                    .flex_shrink_0()
-                    .rounded_full()
-                    .bg(ink.surface)
-                    .text_color(ink.muted)
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(initial),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .child(
-                                sans(if entry.read { 400 } else { 500 }, 14.)
-                                    .min_w_0()
-                                    .truncate()
-                                    .text_color(match entry.read {
-                                        true => ink.muted,
-                                        false => ink.ink,
-                                    })
-                                    .child(title),
-                            )
-                            .when(entry.count > 1, |row| {
-                                row.child(
-                                    mono(400, 11.)
-                                        .px(px(5.))
-                                        .border_1()
-                                        .border_color(ink.line)
-                                        .text_color(ink.muted)
-                                        .child(entry.count.to_string()),
-                                )
-                            })
-                            .child(div().flex_1())
-                            .child(
-                                mono(400, 12.)
-                                    .flex_shrink_0()
-                                    .text_color(ink.muted)
-                                    .child(age),
-                            ),
-                    )
-                    .when(!body.is_empty(), |text| {
-                        text.child(line(
-                            body.replace('\n', " "),
-                            match entry.read {
-                                true => ink.muted,
-                                false => ink.figure,
-                            },
-                        ))
-                    })
-                    .child(mono(400, 11.).text_color(ink.muted).child(source)),
-            ),
+            }),
         ink.ink,
     );
-    div()
-        .w_full()
-        .flex()
-        .flex_col()
-        .when(opens, |item| {
-            item.child(
-                mono(400, 12.)
-                    .text_color(ink.muted)
-                    .px(px(16.))
-                    .pt(px(12.))
-                    .pb(px(6.))
-                    .border_b_1()
-                    .border_color(ink.line)
-                    .child(if today {
-                        t.says("Today", "오늘")
-                    } else {
-                        t.says("Earlier", "이전")
-                    }),
-            )
-        })
+    under_its_day(&entry, above, drawn, t)
         .child(shown)
         .into_any_element()
+}
+
+fn source(entry: &Entry) -> String {
+    match entry.tag.is_empty() {
+        true => entry.program.clone(),
+        false => format!("{} · {}", entry.program, entry.tag),
+    }
+}
+
+fn under_its_day(entry: &Entry, above: Option<i64>, drawn: &Drawn, t: Tongue) -> Div {
+    let (ink, midnight) = (drawn.ink, drawn.midnight);
+    let today = entry.at >= midnight;
+    let opens = above.is_none_or(|above| (above >= midnight) != today);
+    div().w_full().flex().flex_col().when(opens, |item| {
+        item.child(
+            mono(400, 12.)
+                .text_color(ink.muted)
+                .px(px(16.))
+                .pt(px(12.))
+                .pb(px(6.))
+                .border_b_1()
+                .border_color(ink.line)
+                .child(match today {
+                    true => t.says("Today", "오늘"),
+                    false => t.says("Earlier", "이전"),
+                }),
+        )
+    })
+}
+
+fn face(entry: &Entry, drawn: &Drawn, t: Tongue) -> Div {
+    let (ink, now) = (drawn.ink, drawn.now);
+    let (title, body) = entry.said(t);
+    let initial: AnyElement = match mark(&drawn.marks, &entry.program) {
+        Some(icon) => gpui_kit::component::Icon::empty()
+            .path(icon)
+            .size(px(14.))
+            .into_any_element(),
+        None => title
+            .chars()
+            .next()
+            .into_iter()
+            .flat_map(char::to_uppercase)
+            .collect::<String>()
+            .into_any_element(),
+    };
+    let line = |text: String, color: Hsla| {
+        sans(400, 13.)
+            .text_color(color)
+            .whitespace_nowrap()
+            .truncate()
+            .child(text)
+    };
+    div()
+        .flex()
+        .gap(px(10.))
+        .pl(px(8.))
+        .pr(px(16.))
+        .py(px(10.))
+        .border_b_1()
+        .border_color(ink.line)
+        .child(
+            div()
+                .w(px(8.))
+                .h(px(28.))
+                .flex_shrink_0()
+                .flex()
+                .items_center()
+                .when(!entry.read, |dot| {
+                    dot.child(div().size(px(5.)).rounded_full().bg(ink.ink))
+                }),
+        )
+        .child(
+            sans(500, 12.)
+                .size(px(28.))
+                .flex_shrink_0()
+                .rounded_full()
+                .bg(ink.surface)
+                .text_color(ink.muted)
+                .flex()
+                .items_center()
+                .justify_center()
+                .child(initial),
+        )
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(8.))
+                        .child(
+                            sans(if entry.read { 400 } else { 500 }, 14.)
+                                .min_w_0()
+                                .truncate()
+                                .text_color(match entry.read {
+                                    true => ink.muted,
+                                    false => ink.ink,
+                                })
+                                .child(title),
+                        )
+                        .when(entry.count > 1, |row| {
+                            row.child(
+                                mono(400, 11.)
+                                    .px(px(5.))
+                                    .border_1()
+                                    .border_color(ink.line)
+                                    .text_color(ink.muted)
+                                    .child(entry.count.to_string()),
+                            )
+                        })
+                        .child(div().flex_1())
+                        .child(
+                            mono(400, 12.)
+                                .flex_shrink_0()
+                                .text_color(ink.muted)
+                                .child(compact_notification_age(entry.at, now, t)),
+                        ),
+                )
+                .when(!body.is_empty(), |text| {
+                    text.child(line(
+                        body.replace('\n', " "),
+                        match entry.read {
+                            true => ink.muted,
+                            false => ink.figure,
+                        },
+                    ))
+                })
+                .child(mono(400, 11.).text_color(ink.muted).child(source(entry))),
+        )
 }
 
 fn marks(rows: &[crate::runtime::RailRow]) -> Vec<(&'static str, SharedString)> {

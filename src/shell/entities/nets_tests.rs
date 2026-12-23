@@ -1,7 +1,7 @@
 //! Two networks at once, each on its own Net: the console switching to B leaves a pop-out on A
-//! with A's network, a notice of A's opens A's own console beside B's, whose window stays on B
-//! (D2), the console seats each network's sidebar on it, and each network keeps its own windows,
-//! open no more once none of them shows it.
+//! with A's network, a notice of A's opens in B's window or in A's own, the console seats each
+//! network's sidebar on it, and each network keeps its own windows, open no more once none of them
+//! shows it.
 //! A network the console left in its window keeps its views open beneath the one shown.
 use super::tests::{desk_of, entities, source, status};
 use super::{Entities, Net, Screen, Windows};
@@ -329,30 +329,292 @@ fn the_console_seats_each_networks_sidebar_on_it_as_it_switches_there_and_back(
     assert_the_sidebar_is_seated_on(&two.a, &two.app, two.console, cx);
 }
 
-#[gpui_kit::test]
-fn another_networks_notice_opens_its_own_console_and_the_front_one_stays(cx: &mut TestAppContext) {
-    let two = two("nets-notice-view", cx);
-    let opened = crate::runtime::notify::Opened::Link {
-        chain: Some(chain_of(&two.a, cx)),
-        link: "duck://nets-a/room/1".into(),
+/// B in front on its desk beside A, `popped` in a pop-out of A's, and both list [`LINKED`].
+fn noticed(popped: &'static str, cx: &mut TestAppContext) -> Two {
+    let two = two(popped, cx);
+    sign_in_done(&two.b, cx);
+    let mut programs = vec![popped, LINKED];
+    programs.dedup();
+    list(&two.a, &programs, cx);
+    list(&two.b, &programs, cx);
+    two
+}
+
+/// A notice of [`LINKED`] on `chain`, its banner acted on as the OS says it: the banner itself, or
+/// one of its buttons.
+fn banner(app: &Entities, chain: &str, action: &str, cx: &mut TestAppContext) {
+    use crate::runtime::notify;
+    let settings = app
+        .prefs
+        .read_with(cx, |prefs, _| prefs.get().notify.clone());
+    let post = view_wire::methods::Notification {
+        title: "ada".into(),
+        body: "mentioned you".into(),
+        link: format!("duck://{LINKED}/room/7"),
+        ..Default::default()
     };
+    let row = {
+        let mut center = notify::center().lock();
+        let _ = center.post(chain, &settings, LINKED, "Linked", post, 0);
+        let mut logged = center.entries(chain).filter(|entry| !entry.host());
+        logged.next().expect("the notice is logged").id
+    };
+    let click = notify::Click::Row {
+        chain: chain.to_owned(),
+        row,
+        opens_in: None,
+    };
+    let opened = (crate::os::pressed(click, action).and_then(notify::opened))
+        .expect("the banner opens its row");
     let posted = super::windows::Posted::Banner(opened, None);
-    two.app
-        .windows
-        .update(cx, |windows, cx| windows.posted(posted, cx));
+    (app.windows).update(cx, |windows, cx| windows.posted(posted, cx));
     cx.run_until_parked();
-    let front = (two.app.windows)
-        .read_with(cx, |windows, _| windows.console())
-        .expect("a console in front");
-    assert_ne!(front, two.console, "B's window was taken for A");
+}
+
+fn in_front(app: &Entities, cx: &TestAppContext) -> (Option<WindowKey>, Net) {
+    (app.windows).read_with(cx, |windows, _| (windows.console(), windows.home().clone()))
+}
+
+fn shows_linked_in(app: &Entities, key: WindowKey, on: &Net, cx: &TestAppContext) -> bool {
+    let shown = showing(app, LINKED, cx);
+    matches!(&shown[..], [(at, net, _)] if (*at == key) & (net == on))
+}
+
+fn close(app: &Entities, key: WindowKey, cx: &mut TestAppContext) {
+    let handle = (app.windows).read_with(cx, |windows, _| windows.handles()[&key]);
+    cx.update(|cx| handle.update(cx, |_, window, _| window.remove_window()))
+        .expect("an open window");
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn another_networks_notice_opens_in_the_window_in_front(cx: &mut TestAppContext) {
+    let two = noticed("nets-notice-here", cx);
+    let before = keys(&two.app, cx);
+    banner(&two.app, &chain_of(&two.a, cx), "default", cx);
     assert!(
-        net_of(&two.app, front, cx) == two.a,
-        "A's console shows another network"
+        in_front(&two.app, cx) == (Some(two.console), two.a.clone()),
+        "the window in front did not switch to A"
     );
+    assert_eq!(keys(&two.app, cx), before, "a window opened or closed");
+    assert!(shows_linked_in(&two.app, two.console, &two.a, cx));
+}
+
+#[gpui_kit::test]
+fn another_networks_notice_opens_apart_by_its_button_and_the_window_in_front_stays(
+    cx: &mut TestAppContext,
+) {
+    let two = noticed("nets-notice-apart", cx);
+    banner(&two.app, &chain_of(&two.a, cx), "new_window", cx);
+    let (front, on) = in_front(&two.app, cx);
+    let front = front.expect("a console in front");
+    assert_ne!(front, two.console, "B's window was taken for A");
+    assert!(on == two.a, "the new window shows another network");
+    assert!(shows_linked_in(&two.app, front, &two.a, cx));
     assert!(
         net_of(&two.app, two.console, cx) == two.b,
         "B's window left B"
     );
+}
+
+#[gpui_kit::test]
+fn a_notice_of_a_network_with_its_own_window_brings_that_one_forward_either_way(
+    cx: &mut TestAppContext,
+) {
+    let two = noticed("nets-notice-own", cx);
+    let on_a = in_a_console_of_its_own(&two, A, cx);
+    for action in ["default", "new_window", "this_window"] {
+        in_a_console_of_its_own(&two, B, cx);
+        let before = keys(&two.app, cx);
+        banner(&two.app, &chain_of(&two.a, cx), action, cx);
+        assert!(
+            in_front(&two.app, cx) == (Some(on_a), two.a.clone()),
+            "{action}: A's window did not come forward"
+        );
+        assert_eq!(keys(&two.app, cx), before, "{action}: a window opened");
+        assert!(
+            net_of(&two.app, two.console, cx) == two.b,
+            "{action}: B's window left B"
+        );
+        assert!(shows_linked_in(&two.app, on_a, &two.a, cx), "{action}");
+    }
+}
+
+#[gpui_kit::test]
+fn the_setting_places_a_plain_press_and_a_button_the_place_it_names(cx: &mut TestAppContext) {
+    use crate::runtime::notify::OpensIn;
+    let two = noticed("nets-notice-setting", cx);
+    let chain = chain_of(&two.a, cx);
+    (two.app.prefs).update(cx, |prefs, cx| {
+        prefs.set_notify_other_network(OpensIn::NewWindow, cx)
+    });
+    banner(&two.app, &chain, "this_window", cx);
+    assert!(
+        in_front(&two.app, cx) == (Some(two.console), two.a.clone()),
+        "the button did not open in this window"
+    );
+    act(
+        &two,
+        ducktape_host::session::NetworkAction::Switch(B.into()),
+        &two.a,
+        cx,
+    );
+    assert!(in_front(&two.app, cx) == (Some(two.console), two.b.clone()));
+    banner(&two.app, &chain, "default", cx);
+    let (front, on) = in_front(&two.app, cx);
+    assert!(
+        (front != Some(two.console)) & (on == two.a),
+        "the setting was not followed"
+    );
+    assert!(net_of(&two.app, two.console, cx) == two.b);
+}
+
+#[gpui_kit::test]
+fn another_networks_only_key_opens_where_its_other_notices_do(cx: &mut TestAppContext) {
+    use crate::runtime::notify::OpensIn;
+    use ducktape_host::session::AccountEvent;
+    let two = noticed("nets-notice-only-key", cx);
+    let pressed = |net: &Net, opens_in, cx: &mut TestAppContext| {
+        (net.account).update(cx, |_, cx| cx.emit(AccountEvent::OnlyKeyMayGo(true)));
+        cx.run_until_parked();
+        let tag = format!("only-key/{}", chain_of(net, cx));
+        let rows = (net.notifications).read_with(cx, |notifications, _| {
+            notifications.rows_where(|entry| entry.tag == tag)
+        });
+        let [row] = &rows[..] else {
+            panic!("the only key is told in {} rows", rows.len());
+        };
+        (two.app.windows).update(cx, |windows, cx| {
+            windows.open_notice(&windows.home().clone(), row, opens_in, cx)
+        });
+        cx.run_until_parked();
+    };
+    pressed(&two.a, None, cx);
+    assert!(
+        in_front(&two.app, cx) == (Some(two.console), two.a.clone()),
+        "the window in front did not switch to A"
+    );
+    pressed(&two.b, Some(OpensIn::NewWindow), cx);
+    let (front, on) = in_front(&two.app, cx);
+    assert!((on == two.b) & (front != Some(two.console)));
+    assert!(
+        net_of(&two.app, two.console, cx) == two.a,
+        "A's window left A"
+    );
+}
+
+#[gpui_kit::test]
+fn a_notice_opens_a_console_when_none_is_open(cx: &mut TestAppContext) {
+    let two = noticed("nets-notice-closed", cx);
+    close(&two.app, two.console, cx);
+    assert_eq!(in_front(&two.app, cx).0, None, "a console is still open");
+    banner(&two.app, &chain_of(&two.b, cx), "default", cx);
+    let (own, on) = in_front(&two.app, cx);
+    let own = own.expect("B's console");
+    assert!(on == two.b);
+    assert!(shows_linked_in(&two.app, own, &two.b, cx));
+    close(&two.app, own, cx);
+    banner(&two.app, &chain_of(&two.a, cx), "default", cx);
+    let (front, on) = in_front(&two.app, cx);
+    assert!(on == two.a);
+    assert!(shows_linked_in(
+        &two.app,
+        front.expect("A's console"),
+        &two.a,
+        cx
+    ));
+}
+
+#[gpui_kit::test]
+fn a_notices_own_pop_out_takes_it_and_the_console_stays(cx: &mut TestAppContext) {
+    let two = noticed(LINKED, cx);
+    let before = keys(&two.app, cx);
+    for action in ["default", "new_window"] {
+        banner(&two.app, &chain_of(&two.a, cx), action, cx);
+        assert!(
+            in_front(&two.app, cx) == (Some(two.console), two.b.clone()),
+            "{action}: the console left B"
+        );
+        assert_eq!(keys(&two.app, cx), before, "{action}: a window opened");
+        assert_eq!(
+            crate::runtime::take_route(&two.a.network, LINKED, two.instance).as_deref(),
+            Some("room/7"),
+            "{action}: the pop-out was not handed the route"
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn the_last_of_two_notices_pressed_stays_in_front_when_the_first_network_connects(
+    cx: &mut TestAppContext,
+) {
+    use crate::backend::{NetworkRecord, NodeRecord};
+    const C: &str = "http://127.0.0.1:3";
+    let two = noticed("nets-notice-twice", cx);
+    let before = keys(&two.app, cx);
+    let answers = node("nets-c", 1);
+    let chain_c = crate::runtime::chain_of(&answers);
+    (two.app.known).update(cx, |known, cx| {
+        let mut state = known.get().clone();
+        state.networks.push(NetworkRecord {
+            network: answers.network,
+            genesis: Some(answers.genesis),
+            nodes: vec![NodeRecord {
+                url: C.into(),
+                ..NodeRecord::default()
+            }],
+            ..NetworkRecord::default()
+        });
+        known.seed(state, cx)
+    });
+    cx.run_until_parked();
+    let c = (two.app.nets).update(cx, |nets, cx| nets.kept(chain_c.clone(), C.into(), cx));
+    banner(&two.app, &chain_c, "default", cx);
+    assert!(
+        in_front(&two.app, cx) == (Some(two.console), c.clone()),
+        "a network not reached yet does not show in this window"
+    );
+    banner(&two.app, &chain_of(&two.a, cx), "default", cx);
+    let on_c = source(|_| Ok(node("nets-c", 1))).0;
+    (c.session).update(cx, |session, cx| {
+        session.connect_through(C.into(), on_c, cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(chain_of(&c, cx), chain_c, "C did not connect");
+    list(&c, &[LINKED], cx);
+    sign_in_done(&c, cx);
+    assert!(
+        in_front(&two.app, cx) == (Some(two.console), two.a.clone()),
+        "the notice pressed first took the front back"
+    );
+    assert_eq!(keys(&two.app, cx), before, "a window opened by itself");
+    assert!(shows_linked_in(&two.app, two.console, &two.a, cx));
+}
+
+#[gpui_kit::test]
+fn in_separate_windows_a_notice_opens_its_program_alone(cx: &mut TestAppContext) {
+    let two = noticed("nets-notice-separate", cx);
+    separate_windows(&two, cx);
+    let before = keys(&two.app, cx);
+    banner(&two.app, &chain_of(&two.a, cx), "default", cx);
+    let shown = showing(&two.app, LINKED, cx);
+    let [(key, on, _)] = &shown[..] else {
+        panic!("it opened in {} windows", shown.len());
+    };
+    assert!((*on == two.a) & !before.contains(key));
+    assert_eq!(in_front(&two.app, cx).0, None, "a console opened");
+}
+
+#[gpui_kit::test]
+fn the_notification_centre_is_told_the_network_the_console_shows(cx: &mut TestAppContext) {
+    let two = noticed("nets-notice-told", cx);
+    let (a, b) = (chain_of(&two.a, cx), chain_of(&two.b, cx));
+    let told = || two.app.common.center.lock().console.clone();
+    assert_eq!(told(), Some(b));
+    banner(&two.app, &a, "default", cx);
+    assert_eq!(told(), Some(a), "the console switched and it was not told");
+    separate_windows(&two, cx);
+    assert_eq!(told(), None, "separate windows open nothing in a console");
 }
 
 fn rail_of(two: &Two, cx: &TestAppContext) -> Vec<(String, bool, usize)> {
@@ -414,6 +676,7 @@ fn the_rail_tiles_each_network_with_its_own_unread_and_a_dropped_tile_takes_its_
         banners: false,
         in_front: false,
         views: Default::default(),
+        other_network: Default::default(),
         unasked: None,
     };
     let post = view_wire::methods::Notification {
@@ -558,18 +821,7 @@ fn a_parked_networks_console_keeps_its_place_as_it_moves(cx: &mut TestAppContext
         .screen
         .update(cx, |screen, cx| _ = screen.set(Screen::Desk, cx));
     cx.run_until_parked();
-    let opened = crate::runtime::notify::Opened::Link {
-        chain: Some(chain_of(&two.a, cx)),
-        link: "duck://nets-a/room/1".into(),
-    };
-    let posted = super::windows::Posted::Banner(opened, None);
-    two.app
-        .windows
-        .update(cx, |windows, cx| windows.posted(posted, cx));
-    cx.run_until_parked();
-    let front = (two.app.windows)
-        .read_with(cx, |windows, _| windows.console())
-        .expect("a console in front");
+    let front = in_a_console_of_its_own(&two, A, cx);
     assert_ne!(front, two.console, "A's console is not in front");
     assert!(
         net_of(&two.app, two.console, cx) == two.b,
@@ -868,6 +1120,7 @@ fn hidden(net: &Net, instance: u64, cx: &TestAppContext) -> bool {
 
 fn left_in_place(program: &'static str, cx: &mut TestAppContext) -> Left {
     let (app, console, a) = on_a(program, cx);
+    list(&a, &[program, LEFT_SIDEBAR], cx);
     app.prefs.update(cx, |prefs, cx| {
         prefs.set_layout(crate::backend::Layout::Sidebar, cx)
     });
@@ -956,6 +1209,31 @@ fn a_network_left_in_its_window_keeps_its_views_open_and_comes_back_as_it_was(
     assert_eq!(active, Some("nets-left-open"));
 }
 
+/// A call in a pane goes on and a message half written stays, since neither view is closed.
+#[gpui_kit::test]
+fn another_networks_notice_leaves_the_views_of_the_one_in_front_open(cx: &mut TestAppContext) {
+    let left = left_in_place("nets-notice-left-open", cx);
+    let b = net_of(&left.app, left.console, cx);
+    sign_in_done(&b, cx);
+    list(&b, &[LINKED], cx);
+    back_to_a(&left, cx);
+    let instances = [left.pane, left.slotted];
+    let seats = |cx: &TestAppContext| instances.map(|instance| seat_of(&left.a, instance, cx));
+
+    banner(&left.app, &chain_of(&b, cx), "default", cx);
+    assert!(
+        in_front(&left.app, cx) == (Some(left.console), b.clone()),
+        "the window in front did not switch to B"
+    );
+    assert!(shows_linked_in(&left.app, left.console, &b, cx));
+    assert!(seats(cx) == left.seats, "the notice closed A's views");
+
+    back_to_a(&left, cx);
+    assert_eq!(holder(&left.app, left.pane, cx), left.console);
+    assert_eq!(hosted(&left.app, left.console, cx), Some(left.slotted));
+    assert!(seats(cx) == left.seats, "A's views were opened again");
+}
+
 #[gpui_kit::test]
 fn a_network_back_in_its_window_is_the_one_in_front_to_the_notification_centre(
     cx: &mut TestAppContext,
@@ -973,6 +1251,7 @@ fn a_network_back_in_its_window_is_the_one_in_front_to_the_notification_centre(
         banners: true,
         in_front: false,
         views: Default::default(),
+        other_network: Default::default(),
         unasked: Some(Permission::Allow),
     };
     let center = left.app.common.center.clone();

@@ -1,11 +1,7 @@
-//! What a program says of an op: `program.describe`, as a person reads it, and [`takes`], what it
-//! takes away. The program's CURRENT code (the roster the app already holds) carries a wasm module
-//! for each, in its `ducktape.describe` and `ducktape.warning` sections; each is read once per code
-//! id, by its range (`backend::views::Components`), and run by the view runner (`Describer`: a
-//! fresh, import-free, fuel- and memory-bounded instance for each op), the descriptions kept per
-//! (code id, op hash). Both are kept while a network lists the code ([`keep_listed`]). A section is
-//! anyone's bytes: a failure of the first is `None`, and the view shows the op's bytes instead; a
-//! failure of the second is [`Takes::Unread`], and the person is asked.
+//! What a program says of an op: `program.describe`, as a person reads it, and [`takes`], what it takes away, each by the
+//! module its code carries for it, run by the view runner. An op that one carries for another program is asked of the
+//! program that runs it now, each time. A module, what it answers of an op, or that it reads none, is kept while a network
+//! lists the code; what a node or a runner failed at just now never is, and is asked again.
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -17,7 +13,7 @@ use super::node::{Answered, Node};
 use super::*;
 use crate::backend::blobs::Fetch;
 use crate::backend::views::Component;
-use crate::contract::Describer;
+use crate::contract::{Describer, Unanswered, ViewRunner};
 
 type Description = Option<methods::Description>;
 
@@ -29,12 +25,28 @@ type Compiled = Arc<OnceCell<Module>>;
 struct Shipped(Option<Arc<dyn Describer>>);
 
 impl Shipped {
-    async fn read(hash: [u8; 32], code: crate::contract::Code<'_>) -> Shipped {
-        Shipped(crate::contract::runner().describer(hash, code).await)
+    async fn read(
+        runner: &dyn ViewRunner,
+        hash: [u8; 32],
+        code: crate::contract::Code<'_>,
+    ) -> Result<Shipped, Missed> {
+        match runner.describer(hash, code).await {
+            Ok(module) => Ok(Shipped(Some(module))),
+            Err(Unanswered::Module) => Ok(Shipped(None)),
+            Err(Unanswered::Runner(why)) => Err(Missed::Runner(why)),
+        }
     }
 
-    async fn run(&self, op: Vec<u8>) -> Description {
-        self.0.as_ref()?.describe(op).await
+    /// What the module says of the op, none where it can say nothing; or the runner's words, as it failed just now.
+    async fn run(&self, op: Vec<u8>) -> Result<Description, String> {
+        let Some(module) = &self.0 else {
+            return Ok(None);
+        };
+        match module.describe(op).await {
+            Ok(said) => Ok(Some(said)),
+            Err(Unanswered::Module) => Ok(None),
+            Err(Unanswered::Runner(why)) => Err(why),
+        }
     }
 }
 
@@ -80,6 +92,24 @@ pub(super) async fn described(
     program: &str,
     op: Vec<u8>,
 ) -> Result<Description, wire::Error> {
+    let Some(read) = said(node, program, op).await? else {
+        return Ok(None);
+    };
+    let carried = read.carried().and_then(|(to, op)| {
+        let program = match to {
+            methods::To::Program(program) => program.clone(),
+            methods::To::Role(role) => node.roster().roles()?.get(role)?.clone(),
+        };
+        Some((program, op.to_vec()))
+    });
+    let carried = match carried {
+        Some((program, op)) => said(node, &program, op).await?,
+        None => None,
+    };
+    Ok(Some(read.unfolded(carried)))
+}
+
+async fn said(node: &Node, program: &str, op: Vec<u8>) -> Result<Description, wire::Error> {
     let Some((code, false)) = node.roster().code(program) else {
         return Ok(None);
     };
@@ -87,22 +117,42 @@ pub(super) async fn described(
     if let Some(kept) = answers().lock().expect("describe answers").get(&key) {
         return Ok(kept.clone());
     }
-    let module = match module(node, code, Component::Describe).await {
+    let runner = &**crate::contract::runner();
+    let module = match module(runner, node, code, Component::Describe).await {
         Ok(module) => module,
-        Err(unreached @ Fetch::Unreachable(_)) => {
-            return Err(wire::Error::new(refusal::RPC_CLIENT, unreached.to_string()));
+        Err(Missed::Unfetched(unreached @ Fetch::Unreachable(_))) => {
+            return Err(failed_just_now(unreached));
         }
-        Err(_) => None,
+        Err(Missed::Unfetched(_)) => None,
+        Err(Missed::Runner(why)) => return Err(failed_just_now(why)),
     };
     let Some(module) = module else {
         return Ok(None);
     };
-    let described = module.run(op).await;
+    let described = module.run(op).await.map_err(failed_just_now)?;
     answers()
         .lock()
         .expect("describe answers")
         .insert(key, described.clone());
     Ok(described)
+}
+
+fn failed_just_now(why: impl std::fmt::Display) -> wire::Error {
+    wire::Error::new(refusal::RPC_CLIENT, why.to_string())
+}
+
+/// Why a module was not had, which is never kept.
+#[derive(Clone, Debug)]
+enum Missed {
+    Unfetched(Fetch),
+    /// The runner failed just now, in its own words.
+    Runner(String),
+}
+
+impl From<Fetch> for Missed {
+    fn from(fetch: Fetch) -> Self {
+        Self::Unfetched(fetch)
+    }
 }
 
 /// What an op takes away, asked of the program it goes to, whose module is believed wherever it ships one. A program
@@ -122,7 +172,8 @@ pub(super) async fn takes(node: &Node, signing: &Signing) -> Result<Takes, wire:
             });
         }
     };
-    let module = match module(node, code, Component::Warning).await {
+    let runner = &**crate::contract::runner();
+    let module = match module(runner, node, code, Component::Warning).await {
         Ok(Some(module)) => module,
         Ok(None) => {
             let identity = signing.identity() == signing.target;
@@ -131,19 +182,24 @@ pub(super) async fn takes(node: &Node, signing: &Signing) -> Result<Takes, wire:
                 false => Takes::Nothing,
             });
         }
-        Err(unreached @ Fetch::Unreachable(_)) => {
-            return Err(wire::Error::new(refusal::RPC_CLIENT, unreached.to_string()));
+        Err(Missed::Unfetched(unreached @ Fetch::Unreachable(_))) => {
+            return Err(failed_just_now(unreached));
         }
         Err(_) => return Ok(Takes::Unread),
     };
     Ok(match module.run(signing.body.clone()).await {
-        None => Takes::Unread,
-        Some(said) if said == methods::Description::default() => Takes::Nothing,
-        Some(said) => Takes::Away(said),
+        Ok(None) | Err(_) => Takes::Unread,
+        Ok(Some(said)) if said == methods::Description::default() => Takes::Nothing,
+        Ok(Some(said)) => Takes::Away(said),
     })
 }
 
-async fn module(node: &Node, code: abi::BlobId, kind: Component) -> Result<Module, Fetch> {
+async fn module(
+    runner: &dyn ViewRunner,
+    node: &Node,
+    code: abi::BlobId,
+    kind: Component,
+) -> Result<Module, Missed> {
     let compiled = modules()
         .lock()
         .expect("describe modules")
@@ -166,8 +222,8 @@ async fn module(node: &Node, code: abi::BlobId, kind: Component) -> Result<Modul
         });
         let (hash, section) = read
             .await
-            .map_err(|error| Fetch::Unreadable(error.to_string()))?;
-        Ok(Some(Shipped::read(hash, section.code()).await))
+            .map_err(|lost| Missed::Runner(lost.to_string()))?;
+        Shipped::read(runner, hash, section.code()).await.map(Some)
     };
     compiled.get_or_try_init(read).await.cloned()
 }
@@ -250,7 +306,12 @@ pub(super) mod tests {
 
     fn shipped(bytes: &[u8]) -> Shipped {
         let hash: [u8; 32] = sha2::Sha256::digest(bytes).into();
-        futures::executor::block_on(Shipped::read(hash, crate::contract::Code::of(bytes)))
+        let runner = &**crate::contract::runner();
+        let code = crate::contract::Code::of(bytes);
+        let Ok(read) = futures::executor::block_on(Shipped::read(runner, hash, code)) else {
+            panic!("the runner failed");
+        };
+        read
     }
 
     fn kept(module: Module) -> Compiled {
@@ -286,6 +347,93 @@ pub(super) mod tests {
         );
     }
 
+    struct FailsOnce(std::sync::atomic::AtomicBool, Arc<dyn Describer>);
+
+    impl Describer for FailsOnce {
+        fn describe(
+            &self,
+            op: Vec<u8>,
+        ) -> rt::Fut<'static, Result<methods::Description, Unanswered>> {
+            if self.0.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                let died = Unanswered::Runner("the page died".into());
+                return Box::pin(std::future::ready(Err(died)));
+            }
+            self.1.describe(op)
+        }
+    }
+
+    #[tokio::test]
+    async fn an_op_a_runner_failed_to_read_is_read_again() {
+        let network = Network::new();
+        list_program(&network, "describe-again", 0xd8, false, Some(HI));
+        let module = shipped(&wat::parse_str(HI).unwrap()).0;
+        let fails_once = FailsOnce(true.into(), module.expect("a describe module"));
+        let module = Shipped(Some(Arc::new(fails_once)));
+        let code = (abi::BlobId::Sha256([0xd8; 32]), Component::Describe);
+        modules().lock().unwrap().insert(code, kept(Some(module)));
+        let node = node(&network);
+        let read = || described(&node, "describe-again", vec![7]);
+        let failed = read().await.expect_err("a dead page describes no op");
+        assert_eq!(failed.code, refusal::RPC_CLIENT);
+        assert_eq!(failed.message, "the page died");
+        let described = read().await.unwrap().map(|read| read.title);
+        assert_eq!(described.as_deref(), Some("hi"), "the failure was kept");
+    }
+
+    fn says(title: &str, label: &str, value: methods::Value) -> String {
+        let bytes = methods::Description {
+            title: title.into(),
+            fields: vec![::describe::field(label, value)],
+        }
+        .tell();
+        let escaped: String = bytes.iter().map(|byte| format!("\\{byte:02x}")).collect();
+        let answer = (1024u64 << 32) | bytes.len() as u64;
+        format!(
+            r#"(module
+            (memory (export "memory") 1)
+            (data (i32.const 1024) "{escaped}")
+            (func (export "alloc") (param i32) (result i32) i32.const 0)
+            (func (export "tell") (param i32 i32) (result i64) i64.const {answer}))"#
+        )
+    }
+
+    #[tokio::test]
+    async fn a_carried_op_reads_in_the_words_of_the_program_that_runs_it_now() {
+        let network = Network::new();
+        let carried = methods::Value::Op {
+            to: methods::To::Role("halo".into()),
+            op: vec![7],
+        };
+        let vote = says("Vote", "op", carried);
+        let lanes = says("Close lane · chat", "lane", methods::Value::text("chat"));
+        let later = says("Shut chat", "lane", methods::Value::text("chat"));
+        list_program(&network, "describe-vote", 0xda, false, Some(&vote));
+        list_program(&network, "describe-lanes", 0xdb, false, Some(&lanes));
+        list_program(&network, "describe-later", 0xdc, false, Some(&later));
+        for (bound, title, label, value) in [
+            (
+                Some("describe-lanes"),
+                "Vote · Close lane · chat",
+                "lane",
+                methods::Value::text("chat"),
+            ),
+            (
+                Some("describe-later"),
+                "Vote · Shut chat",
+                "lane",
+                methods::Value::text("chat"),
+            ),
+            (None, "Vote · halo", "op", methods::Value::bytes(&[7])),
+        ] {
+            let roles = bound.map(|program| abi::Roles::from_iter([("halo", program)]));
+            network.roster.bind(roles);
+            let read = described(&node(&network), "describe-vote", vec![1]).await;
+            let read = read.unwrap().unwrap();
+            assert_eq!(read.title, title);
+            assert_eq!(read.fields, [::describe::field(label, value)]);
+        }
+    }
+
     #[tokio::test]
     async fn no_section_a_hostile_one_or_no_program_describes_nothing() {
         let network = Network::new();
@@ -306,10 +454,16 @@ pub(super) mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn asks_for_one_code_at_once_fetch_and_compile_it_once() {
+    /// A node holding a program whose describe section is `wat`, the program's code, and the file its fetch is cached in.
+    fn serving(
+        wat: &str,
+    ) -> (
+        super::super::tests::FakeNode,
+        abi::BlobId,
+        std::path::PathBuf,
+    ) {
         use super::super::tests::{Mode, fake_node};
-        let section = wat::parse_str(HI).unwrap();
+        let section = wat::parse_str(wat).unwrap();
         let escaped: String = section.iter().map(|byte| format!("\\{byte:02x}")).collect();
         let program = wat::parse_str(format!(
             r#"(module (@custom "{}" "{escaped}"))"#,
@@ -328,18 +482,46 @@ pub(super) mod tests {
             noded_client::wire::route::BLOBS,
             Mode::Answer(abi::encode(&vec![Some(framed)])),
         )]);
-        let network = Network::new();
+        (node, code, cached)
+    }
+
+    /// The node as a view of `network` asks it, whose modules come from it.
+    fn asking(served: &super::super::tests::FakeNode, network: &Arc<Network>) -> Node {
         network.connection.lock().unwrap().components =
             Some(Arc::new(crate::backend::views::Components::new(
-                node.node.client.clone(),
+                served.node.client.clone(),
                 "test-network#1",
                 true,
             )));
-        let asking = Node {
-            on: On::of(&network),
-            ..node.node.clone()
-        };
-        let asked = (0..8).map(|_| module(&asking, code, Component::Describe));
+        Node {
+            on: On::of(network),
+            ..served.node.clone()
+        }
+    }
+
+    #[tokio::test]
+    async fn a_module_a_runner_failed_to_prepare_is_prepared_again() {
+        let (served, code, cached) = serving(LOOPS);
+        let network = Network::new();
+        let asking = asking(&served, &network);
+        let runner = crate::runner::deferred::DeferredRunner::default();
+        runner.pump.dying(true);
+        let failed = module(&runner, &asking, code, Component::Describe).await;
+        let died = matches!(&failed, Err(Missed::Runner(why)) if why == "the page died");
+        assert!(died, "a dead page prepares no module");
+        runner.pump.dying(false);
+        let again = module(&runner, &asking, code, Component::Describe).await;
+        let _ = std::fs::remove_file(&cached);
+        assert!(matches!(again, Ok(Some(_))), "the failure was kept");
+    }
+
+    #[tokio::test]
+    async fn asks_for_one_code_at_once_fetch_and_compile_it_once() {
+        let (node, code, cached) = serving(HI);
+        let runner = &**crate::contract::runner();
+        let network = Network::new();
+        let asking = asking(&node, &network);
+        let asked = (0..8).map(|_| module(runner, &asking, code, Component::Describe));
         let asks = futures::future::join_all(asked).await;
         let _ = std::fs::remove_file(&cached);
         let first = asks[0].clone().unwrap().expect("the section is read");

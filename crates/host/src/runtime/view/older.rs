@@ -8,13 +8,13 @@ use wire::methods::{older, refusal};
 
 #[derive(Default)]
 pub struct Older {
-    answered_as: HashMap<u64, String>,
+    asked: HashMap<u64, String>,
 }
 
 impl Older {
     pub fn asked(&mut self, id: u64, kind: &str, payload: &[u8]) -> Result<Vec<u8>, String> {
-        let older::Asked { body, answered_as } = older::request(kind, payload)?;
-        self.answered_as.insert(id, answered_as);
+        let body = older::request(kind, payload)?;
+        self.asked.insert(id, kind.to_owned());
         Ok(body)
     }
 
@@ -23,7 +23,7 @@ impl Older {
             let wire::Event::Response { id, result, done } = event else {
                 continue;
             };
-            let Some(kind) = self.answered_as.get(id) else {
+            let Some(kind) = self.asked.get(id) else {
                 continue;
             };
             let turned = std::mem::replace(result, Ok(Vec::new())).and_then(|body| {
@@ -32,13 +32,13 @@ impl Older {
             });
             *result = turned;
             if *done {
-                self.answered_as.remove(id);
+                self.asked.remove(id);
             }
         }
     }
 
     pub fn cancelled(&mut self, id: u64) {
-        self.answered_as.remove(&id);
+        self.asked.remove(&id);
     }
 }
 
@@ -80,7 +80,7 @@ mod tests {
             let read = told(&mut older, response(3, wire::encode(&change), done));
             assert_eq!(methods::decode::<Option<Change>>(&read), Ok(change.clone()));
         }
-        assert!(older.answered_as.is_empty());
+        assert!(older.asked.is_empty());
     }
 
     #[test]
@@ -89,7 +89,7 @@ mod tests {
         assert!(older.asked(1, "program.changes", &[1]).is_err());
         older.asked(2, "program.heads", &[]).unwrap();
         older.cancelled(2);
-        assert!(older.answered_as.is_empty());
+        assert!(older.asked.is_empty());
     }
 
     #[test]

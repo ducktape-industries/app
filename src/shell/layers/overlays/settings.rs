@@ -795,7 +795,7 @@ impl OverlayLayer {
     }
 
     fn notifications_page(&mut self, ink: &Ink, cx: &gpui_kit::App) -> Vec<gpui_kit::Div> {
-        use crate::runtime::notify::Permission;
+        use crate::runtime::notify::{OpensIn, Permission};
         use gpui_kit::*;
         let ink = *ink;
         let Some(DialogStates {
@@ -806,6 +806,8 @@ impl OverlayLayer {
             return Vec::new();
         };
         let t = Tongue::of(cx);
+        let opens_apart = cfg!(not(target_arch = "wasm32"));
+        let in_a_console = prefs.layout_or_default() != crate::backend::Layout::Headless;
         let settings = prefs.notify;
         let banners = self.switch(
             "notify/banners",
@@ -834,6 +836,34 @@ impl OverlayLayer {
             &ink,
             cx,
         );
+        let other_network = (opens_apart & in_a_console).then(|| {
+            let name = t.says(
+                "When you click another network's notification",
+                "다른 네트워크의 알림을 클릭하면",
+            );
+            let control = self.segmented(
+                "notify/other-network",
+                name.clone(),
+                OpensIn::ALL.map(|place| {
+                    (
+                        place.said(t),
+                        settings.other_network == place,
+                        self.on_prefs(move |prefs, cx| prefs.set_notify_other_network(place, cx)),
+                    )
+                }),
+                &ink,
+                cx,
+            );
+            setting(
+                name,
+                t.says(
+                    "Whether that network opens in this window or in a new one. Point at a pop-up and a button offers the other way. If that network already has a window, that window comes forward.",
+                    "그 네트워크를 지금 창에서 열지, 새 창으로 열지 정합니다. 팝업에 마우스를 올리면 나머지 방법이 버튼으로 나옵니다. 그 네트워크의 창이 이미 있으면 그 창이 앞으로 나옵니다.",
+                ),
+                control,
+                &ink,
+            )
+        });
         let views: Vec<_> = listed
             .into_iter()
             .map(|(row, week, chosen)| {
@@ -968,6 +998,7 @@ impl OverlayLayer {
             ),
         ]
         .into_iter()
+        .chain(other_network)
         .chain(while_closed)
         .chain([section("views", t.says("Views", "뷰"))])
         .chain(views)
@@ -2055,10 +2086,16 @@ mod tests {
             "a network says of itself what the browser refuses"
         );
         native.update(|window, cx| {
+            use crate::shell::layers::tests;
+            use ducktape_host::ax::{natives, shown};
             let press = "notify/closed/allow";
-            let press = crate::shell::layers::tests::native(None, press, window, cx);
-            ducktape_host::ax::natives::press(&press, "click", window, cx)
-                .unwrap_or_else(|(_, why)| panic!("{why}"));
+            let below = tests::native(None, press, window, cx)
+                .borrow()
+                .shown
+                .clone();
+            shown::wheel(below.mask.center(), below.toward(), window, cx);
+            let press = tests::native(None, press, window, cx);
+            natives::press(&press, "click", window, cx).unwrap_or_else(|(_, why)| panic!("{why}"));
         });
         assert_eq!(asked.load(Ordering::Relaxed), 1);
     }

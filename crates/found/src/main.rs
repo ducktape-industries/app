@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use ducktape_founding::{self as founding, Consent, Heard, Said};
-use node_seal::SetupCode;
+use node_seal::channel::Asking;
 use noded_client::Client;
 use noded_client::wire::setup::{InputKind, Progress};
 use noded_client::wire::{Setup, Watching};
@@ -83,7 +83,7 @@ enum Ended {
 /// What a run founds through: the node, its setup code, the workspace keeping the founder's key.
 struct Run {
     client: Client,
-    code: SetupCode,
+    asking: Asking,
     workspace: PathBuf,
     node: String,
     again: String,
@@ -126,12 +126,12 @@ async fn found(args: Args) -> Result<Ended, String> {
         Some(dir) => dir.clone(),
         None => ducktape_home::root()?,
     };
-    let code =
-        founding::code(&setup_code(args.code_file.as_deref(), terminal)?).map_err(english)?;
+    let asking =
+        founding::asking(&setup_code(args.code_file.as_deref(), terminal)?).map_err(english)?;
     let mut given = given(&args)?;
     let run = Run {
         client: Client::new(args.node.clone()),
-        code,
+        asking,
         workspace,
         node: args.node.clone(),
         again: again(&args),
@@ -144,7 +144,7 @@ async fn found(args: Args) -> Result<Ended, String> {
         founding: 0,
         seen: 0,
     };
-    let mut heard = founding::watch(&run.client, &run.code, first)
+    let mut heard = founding::watch(&run.client, &run.asking, first)
         .await
         .map_err(english)?;
     loop {
@@ -163,39 +163,34 @@ async fn found(args: Args) -> Result<Ended, String> {
             founding: setup.founding,
             seen: setup.seen,
         };
-        shown = Some(Watching {
-            founding: at.founding,
-            seen: at.seen,
-        });
+        let standing = setup.standing();
+        shown = Some(standing);
         let kept = consent::kept(&run.workspace)?;
         let held: Vec<Consent> = kept.iter().map(Kept::consent).collect();
         let then = match decide::step(&setup.waiting, at, &held, &given) {
-            Step::Watch => {
-                let watching = Watching {
-                    founding: at.founding,
-                    seen: at.seen,
-                };
-                Then::Heard(
-                    founding::watch(&run.client, &run.code, watching)
-                        .await
-                        .map_err(english)?,
-                )
-            }
-            Step::Reply(reply) => Then::Heard(run.tell(Said::Reply(reply)).await?),
+            Step::Watch => Then::Heard(
+                founding::watch(&run.client, &run.asking, standing)
+                    .await
+                    .map_err(english)?,
+            ),
+            Step::Reply(reply) => Then::Heard(run.tell(standing, Said::Reply(reply)).await?),
             Step::OpenDesk => Then::Opening,
-            Step::Name(named) => Then::Heard(run.tell(Said::Name(named)).await?),
+            Step::Name(named) => Then::Heard(run.tell(standing, Said::Name(named)).await?),
             Step::Key { network, founded } => {
                 let password = opened(&mut password, run.terminal)?;
                 let kept = consent::made(&run.workspace, &run.node, network, founded, password)?;
-                Then::Heard(run.tell(Said::Keyed(kept.key)).await?)
+                let key = consent::signer(&run.workspace, &kept, password)?;
+                Then::Heard(run.tell(standing, founding::keyed(key.as_ref())).await?)
             }
             Step::Sign { body, consent } => {
                 let password = opened(&mut password, run.terminal)?;
                 let signing = kept.iter().find(|kept| kept.consent() == *consent);
                 let signing = signing.ok_or("the founder key's record went away")?;
                 let key = consent::signer(&run.workspace, signing, password)?;
-                let said = founding::signed(&key, body).await.map_err(english)?;
-                Then::Heard(run.tell(said).await?)
+                let said = founding::signed(key.as_ref(), body)
+                    .await
+                    .map_err(english)?;
+                Then::Heard(run.tell(standing, said).await?)
             }
             Step::Restart => Then::Restarting,
             Step::Show(waits) => match run.terminal {
@@ -222,7 +217,7 @@ async fn found(args: Args) -> Result<Ended, String> {
             }
             Then::Opening => {
                 given.open_desk = None;
-                run.tell(Said::OpenDesk).await?
+                run.tell(standing, Said::OpenDesk).await?
             }
             Then::Heard(heard) => heard,
             Then::Answered(at, answer) => {
@@ -235,7 +230,7 @@ async fn found(args: Args) -> Result<Ended, String> {
             }
             Then::Restarting => {
                 given.restart = false;
-                run.tell(Said::Restart).await?
+                run.tell(standing, Said::Restart).await?
             }
             Then::Ended(ended) => return Ok(ended),
         };
@@ -243,8 +238,8 @@ async fn found(args: Args) -> Result<Ended, String> {
 }
 
 impl Run {
-    async fn tell(&self, said: Said) -> Result<Heard, String> {
-        founding::tell(&self.client, &self.code, said)
+    async fn tell(&self, at: Watching, said: Said) -> Result<Heard, String> {
+        founding::tell(&self.client, &self.asking, at, said)
             .await
             .map_err(english)
     }

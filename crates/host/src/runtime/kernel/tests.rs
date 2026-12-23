@@ -2,6 +2,7 @@ use super::*;
 use std::time::{Duration, Instant};
 
 mod catalog;
+mod door;
 mod node_methods;
 mod storage;
 mod traffic;
@@ -82,28 +83,7 @@ pub(in crate::runtime) fn read_request(stream: &mut std::net::TcpStream) -> (Str
     }
     let mut body = vec![0; length];
     reader.read_exact(&mut body).unwrap();
-    (unpassed(&request), body)
-}
-
-fn unpassed(request: &str) -> String {
-    let pass = format!("{}=", noded_client::wire::READ_PARAM);
-    let Some((method, rest)) = request.split_once(' ') else {
-        return request.to_owned();
-    };
-    let Some((target, version)) = rest.split_once(' ') else {
-        return request.to_owned();
-    };
-    let Some((path, query)) = target.split_once('?') else {
-        return request.to_owned();
-    };
-    let kept: Vec<&str> = query
-        .split('&')
-        .filter(|pair| !pair.starts_with(&pass))
-        .collect();
-    match kept.is_empty() {
-        true => format!("{method} {path} {version}"),
-        false => format!("{method} {path}?{} {version}", kept.join("&")),
-    }
+    (request, body)
 }
 
 /// A fake node's answer on `stream`: `status`, then `body`.
@@ -123,6 +103,8 @@ pub(in crate::runtime) fn respond(stream: &mut std::net::TcpStream, status: &str
 pub(super) enum Mode {
     /// `200 OK` with the body, at once.
     Answer(Vec<u8>),
+    /// The status with an empty body, at once.
+    Refuse(&'static str),
     /// `200 OK` with the body once the hold is over: a recovering node.
     After(std::time::Duration, Vec<u8>),
     /// Reads the request and never answers, until the client hangs up.
@@ -181,6 +163,7 @@ fn serve(mut stream: std::net::TcpStream, routes: &[(&'static str, Mode)]) {
         |stream: &mut std::net::TcpStream| while matches!(stream.read(&mut [0; 64]), Ok(1..)) {};
     match mode {
         Mode::Answer(body) => respond(&mut stream, "200 OK", body),
+        Mode::Refuse(status) => respond(&mut stream, status, b""),
         Mode::After(hold, body) => {
             std::thread::sleep(*hold);
             respond(&mut stream, "200 OK", body);
@@ -384,7 +367,6 @@ fn every_view_asks_what_this_host_answers() {
         assert_eq!(hosted.level, wire::WIRE_LEVEL);
         assert!(hosted.has("link.window") && hosted.has("host.methods"));
         assert_eq!(hosted.has("host.float"), floats);
-        assert!(!hosted.has("recipient.list") && !hosted.has("recipient.call"));
         assert_eq!(hosted.has("camera.devices"), cfg!(feature = "av"));
         assert!(hosted.draws(wire::NodeKind::Container));
         assert!(
@@ -393,13 +375,15 @@ fn every_view_asks_what_this_host_answers() {
         );
         assert_eq!(hosted.draws(wire::NodeKind::Web), cfg!(feature = "web"));
         assert!(!hosted.draws(wire::NodeKind::Unknown));
+        assert_eq!(hosted.draws(wire::NodeKind::Sound), cfg!(feature = "av"));
+        assert_eq!(hosted.records_takes(), cfg!(feature = "call"));
         assert_eq!(
             hosted.carries_out(wire::WebCommandKind::Back),
             cfg!(feature = "web")
         );
         assert!(hosted.kinds.iter().all(|kind| {
             let listed = kind.starts_with("node/") | kind.starts_with("web/");
-            listed | methods::ALL.contains(&kind.as_str())
+            listed | (kind == wire::TAKES) | methods::ALL.contains(&kind.as_str())
         }));
     }
 }

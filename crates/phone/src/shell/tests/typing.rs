@@ -28,6 +28,8 @@ fn composer() -> view_wire::Node {
         on_submit: None,
         style: ducktape_host::render::test_style(style),
         language: None,
+        drawn_tokens: Default::default(),
+        children: Vec::new(),
     }
 }
 

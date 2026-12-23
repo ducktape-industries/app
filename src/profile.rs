@@ -38,17 +38,12 @@ pub(crate) enum Start {
 }
 
 pub(crate) struct Busy {
-    reason: Phrase,
     activation: Option<String>,
     lock: File,
     socket: PathBuf,
 }
 
 impl Busy {
-    pub(crate) fn reason(&self) -> &Phrase {
-        &self.reason
-    }
-
     pub(crate) fn activation(&self) -> Option<&str> {
         self.activation.as_deref()
     }
@@ -214,7 +209,6 @@ pub(crate) fn claim_at(config: &Path, sockets: &Path, launch: &Launch) -> std::i
         Err(reason) => {
             warn!(target: TARGET, event = "profile_busy", socket = %socket.display(), reason = %reason.of(Tongue::English), "another copy holds this profile and took nothing: this launch waits for it to quit");
             Ok(Claim::Busy(Busy {
-                reason,
                 activation: launch.activation.clone(),
                 lock,
                 socket,
@@ -356,7 +350,7 @@ mod tests {
         match claim {
             Claim::Held(profile) => profile,
             Claim::HandedOver => panic!("handed over"),
-            Claim::Busy(busy) => panic!("busy: {:?}", busy.reason),
+            Claim::Busy(_) => panic!("busy"),
         }
     }
 

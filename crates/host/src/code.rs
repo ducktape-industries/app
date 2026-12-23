@@ -6,7 +6,7 @@ pub mod palette;
 
 use crate::backend::RpcClient;
 use crate::backend::blobs::{self, Fetch};
-use crate::contract::KeptModule;
+use crate::contract::{KeptModule, Unanswered};
 use sha2::Digest as _;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -20,8 +20,8 @@ pub enum Read {
     Spans(Arc<[Span]>),
     /// No grammar reads its language, the network holds no module for it, or the module fails: it is drawn plain.
     Plain,
-    /// No node answered: nothing is known yet, and the next draw asks again.
-    Unreached,
+    /// The runner failed: nothing is known yet, and the next draw asks again.
+    Unread,
 }
 
 /// A run of a text its grammar captured, by the capture's name (`keyword`, `string.special`).
@@ -87,17 +87,10 @@ fn kept() -> &'static Mutex<HashMap<abi::BlobId, Kept>> {
     KEPT.get_or_init(Mutex::default)
 }
 
-async fn module(client: &RpcClient, id: abi::BlobId) -> Result<Arc<dyn KeptModule>, Read> {
-    made(id, || async {
-        blobs::kept_bytes(client, &id).await.map(|(blob, _)| blob)
-    })
-    .await
-}
-
 async fn made<F: Future<Output = Result<blobs::Blob, Fetch>>>(
     id: abi::BlobId,
     fetch: impl FnOnce() -> F,
-) -> Result<Arc<dyn KeptModule>, Read> {
+) -> Result<Result<Arc<dyn KeptModule>, Read>, Fetch> {
     let held = kept()
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -107,31 +100,49 @@ async fn made<F: Future<Output = Result<blobs::Blob, Fetch>>>(
     held.get_or_try_init(|| async {
         let blob = match fetch().await {
             Ok(blob) => blob,
-            Err(Fetch::Unreachable(_)) => return Err(Read::Unreached),
-            Err(_) => return Err(Read::Plain),
+            Err(unreached @ Fetch::Unreachable(_)) => return Err(Err(unreached)),
+            Err(_) => return Err(Ok(Read::Plain)),
         };
         let hash: [u8; 32] = sha2::Sha256::digest(&*blob).into();
         let module = crate::contract::runner().module(hash, blob.code()).await;
-        module.ok_or(Read::Plain)
+        module.map_err(|unanswered| Ok(undrawn(unanswered)))
     })
     .await
     .cloned()
+    .map_or_else(|unmade| unmade.map(Err), |module| Ok(Ok(module)))
 }
 
-/// `text`'s spans in `language`, read by its grammar's module from the network `client` reaches.
-pub async fn spans(client: &RpcClient, language: &str, text: &str) -> Read {
+/// `text`'s spans in `language`, read by its grammar's module from the network `client` reaches: refused only where no
+/// node answered.
+pub async fn spans(client: Option<RpcClient>, language: &str, text: &str) -> Result<Read, Fetch> {
     let Some(id) = grammar(language) else {
-        return Read::Plain;
+        return Ok(Read::Plain);
     };
-    match module(client, id).await {
-        Ok(module) => read(&*module, text).await,
-        Err(read) => read,
+    let fetched = || async {
+        let client = client.ok_or_else(|| Fetch::Unreachable(noded_client::words::no_node()))?;
+        blobs::kept_bytes(&client, &id).await.map(|(blob, _)| blob)
+    };
+    match made(id, fetched).await? {
+        Ok(module) => Ok(read(&*module, text).await),
+        Err(read) => Ok(read),
+    }
+}
+
+fn undrawn(unanswered: Unanswered) -> Read {
+    match unanswered {
+        Unanswered::Module => Read::Plain,
+        Unanswered::Runner(words) => {
+            tracing::warn!(target: "ducktape::app", reason = "grammar_unread", words, "the view runner read no grammar");
+            Read::Unread
+        }
     }
 }
 
 async fn read(module: &dyn KeptModule, text: &str) -> Read {
-    let answer = module.call("highlight", text.as_bytes().to_vec()).await;
-    (answer.and_then(|answer| decoded(&answer, text))).map_or(Read::Plain, Read::Spans)
+    match module.call("highlight", text.as_bytes().to_vec()).await {
+        Ok(answer) => decoded(&answer, text).map_or(Read::Plain, Read::Spans),
+        Err(unanswered) => undrawn(unanswered),
+    }
 }
 
 struct Reader<'a>(&'a [u8]);
@@ -218,14 +229,19 @@ mod tests {
         let ask = |fetched: Result<Vec<u8>, Fetch>| {
             futures::executor::block_on(made(id, || async move { fetched.map(blobs::Blob::from) }))
         };
-        assert!(matches!(ask(Err(Fetch::NotHeld)), Err(Read::Plain)));
+        assert!(matches!(ask(Err(Fetch::NotHeld)), Ok(Err(Read::Plain))));
         assert!(matches!(
             ask(Err(Fetch::Unreachable(noded_client::words::own("down")))),
-            Err(Read::Unreached)
+            Err(Fetch::Unreachable(_))
         ));
-        assert!(matches!(ask(Ok(b"not wasm".to_vec())), Err(Read::Plain)));
-        let first = ask(Ok(grammar_ending_at(2))).expect("made once the bytes are there");
-        let again = ask(Err(Fetch::NotHeld)).expect("a module made is kept");
+        assert!(matches!(
+            ask(Ok(b"not wasm".to_vec())),
+            Ok(Err(Read::Plain))
+        ));
+        let made_once = ask(Ok(grammar_ending_at(2))).expect("a node answered");
+        let first = made_once.expect("made once the bytes are there");
+        let held = ask(Err(Fetch::NotHeld)).expect("nothing is asked of a node");
+        let again = held.expect("a module made is kept");
         assert!(Arc::ptr_eq(&first, &again));
     }
 

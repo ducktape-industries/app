@@ -184,6 +184,28 @@ impl Nets {
         }
     }
 
+    /// `chain`'s Net for a click that names it: the one held, or one made now of a network this
+    /// device keeps, which a launch connects only after the one in front.
+    pub(crate) fn known_by_chain(&mut self, chain: &str, cx: &mut Context<Self>) -> Option<Net> {
+        if let Some(net) = self.of_chain(chain, cx) {
+            return Some(net);
+        }
+        let node = self.kept_networks(cx).remove(chain)?;
+        Some(self.connect_kept(chain.to_owned(), node, cx))
+    }
+
+    /// `net` had a window open at the last quit and has not connected since.
+    pub(crate) fn reopens(&self, net: &Net, cx: &App) -> bool {
+        (self.chain_of_net(net, cx)).is_some_and(|chain| self.open.waits(&chain))
+    }
+
+    /// The console moved on from `net`: a network still to open again since the launch is not.
+    pub(crate) fn passed_over(&mut self, net: &Net, cx: &App) {
+        if let Some(chain) = self.chain_of_net(net, cx) {
+            self.open.passed_over(&chain);
+        }
+    }
+
     pub(crate) fn visit(
         &mut self,
         guest: crate::runtime::Guest,
@@ -369,6 +391,7 @@ impl Nets {
         let Some(front) = shown.first().cloned() else {
             return;
         };
+        self.tell_the_center(&front, cx);
         for net in shown {
             let guest = net.account.read(cx).is_guest();
             let Some(chain) = chain_bound_to(&net, cx).filter(|_| !guest) else {
@@ -387,6 +410,18 @@ impl Nets {
             self.open.front(&chain, cx);
         }
         self.open.close_all_but(&shown_chains, cx);
+    }
+
+    /// The notification centre hears which network the console shows: a banner of another one has
+    /// a button for the other place it may open in. In separate windows nothing opens in a console,
+    /// and a browser's tab has no other place.
+    fn tell_the_center(&self, front: &Net, cx: &App) {
+        let windows = (self.windows.as_ref()).and_then(|(windows, _)| windows.upgrade());
+        let has_windows = cfg!(not(target_arch = "wasm32"));
+        let in_a_console =
+            has_windows & windows.is_some_and(|windows| !windows.read(cx).headless());
+        let shown = || chain_bound_to(front, cx).or_else(|| self.chain_of_net(front, cx));
+        self.common.center.lock().console = in_a_console.then(shown).flatten();
     }
 
     fn teardown_moved(

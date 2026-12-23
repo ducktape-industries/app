@@ -75,6 +75,16 @@ fn backgrounded(cx: &App) -> bool {
 /// A seat a load parked a start on (`Mounted::to_start`), and its program.
 type ToStart = (Arc<Mutex<Mounted>>, &'static str);
 
+/// What a fresh tree takes from the view it draws.
+struct Adopted {
+    alive: Arc<()>,
+    changes: tokio::sync::watch::Receiver<()>,
+    owed: bool,
+    code: crate::runtime::code::Sources,
+    held: picker::Held,
+    pressed: bool,
+}
+
 /// The window thread's end of the parked starts, installed by `start`
 /// ([`serve_starts`]).
 #[cfg(not(any(test, feature = "test-support")))]
@@ -145,7 +155,6 @@ pub struct Seat {
     program: &'static str,
     instance: u64,
     mounted: Arc<Mutex<Mounted>>,
-    network: Arc<crate::runtime::Network>,
     /// The window the pane is placed in now; set by `Seats::reconcile`
     /// through `place`. Widget commands and the carried presentation need it.
     window: Option<AnyWindowHandle>,
@@ -217,6 +226,8 @@ pub struct Seat {
     framed: wire::methods::Framing,
     #[cfg(any(test, feature = "test-support"))]
     pub(super) turns: u64,
+    /// Let go after `_wake`: a network that goes wakes the seats it held, from another thread.
+    network: Arc<crate::runtime::Network>,
 }
 
 impl EventEmitter<crate::runtime::Turn> for Seat {}
@@ -998,6 +1009,8 @@ impl Seat {
     pub fn hide(&mut self, cx: &mut App) -> Vec<Intent> {
         let mut intents = self.frames.hide_all(cx);
         intents.extend(self.hide_view(cx));
+        let unheard = crate::runtime::seat_gone(&self.network, self.program(), self.instance);
+        intents.extend(unheard.map(Intent::AnswerUnheard));
         self.leave(cx);
         intents
     }
@@ -1006,13 +1019,12 @@ impl Seat {
         let mut locked = lock(&self.mounted);
         let props = locked.props.clone();
         let generation = self.generation;
-        let Mounted { slot, owned, .. } = &mut *locked;
-        let Slot::Ready(view) = slot else {
+        let Slot::Ready(view) = &mut locked.slot else {
             return;
         };
         let owns = generation == view.seated_generation()
             && (self.alive.as_ref()).is_some_and(|alive| Arc::ptr_eq(alive, &view.alive));
-        let has_a_state = owns && view.ticks > 0 && view.fault.is_none() && !*owned;
+        let has_a_state = owns && view.ticks > 0 && view.fault.is_none();
         let leaves_its_state = has_a_state && !backgrounded(cx);
         if !leaves_its_state {
             return;
@@ -1022,17 +1034,16 @@ impl Seat {
         let Some(path) = located else {
             return;
         };
-        *owned = true;
-        let alive = view.alive.clone();
+        let leaving = locked.leave_state(path);
         drop(locked);
         self._landing = None;
         self.in_flight = None;
-        let (mounted, network, program) =
-            (self.mounted.clone(), self.network.clone(), self.program());
-        cx.spawn(async move |_: &mut gpui_kit::AsyncApp| {
-            leave_in(mounted, network, program, alive, path).await
-        })
-        .detach();
+        let Some(leaving) = leaving else {
+            return;
+        };
+        let mounted = self.mounted.clone();
+        cx.spawn(async move |_: &mut gpui_kit::AsyncApp| leave_in(mounted, leaving).await)
+            .detach();
     }
 
     fn hide_view(&mut self, cx: &mut App) -> Vec<Intent> {
@@ -1044,7 +1055,7 @@ impl Seat {
         let mounted = self.mounted.clone();
         let mut locked = lock(&mounted);
         let Mounted {
-            slot, props, owned, ..
+            slot, props, step, ..
         } = &mut *locked;
         let Slot::Ready(view) = slot else {
             return Vec::new();
@@ -1067,9 +1078,8 @@ impl Seat {
         view.set_visible(false);
         // a tick in flight lands on the view as it is, kept, never drawn
         // (`landed`); this update's own waits behind it as any turn would,
-        // nor runs while a swap owns the view: its replacement hears it
-        // hidden. `Seats` drops this seat after, and the view goes with it
-        if !view.ticking() && !*owned && !backgrounded(cx) {
+        // nor runs while a step has the view (`Step`). `Seats` drops this seat after, and the view goes with it
+        if !view.ticking() && step.is_none() && !backgrounded(cx) {
             match view.begin_redraw(props) {
                 Redraw::Quiet => {}
                 Redraw::Ready => {
@@ -1091,10 +1101,10 @@ impl Seat {
         std::mem::take(&mut view.intents)
     }
 
-    /// Whether a tick is in flight (begun, its frame not landed) or a swap
-    /// runs (`seat::swap_in`): the AX door parks a read until neither.
+    /// Whether a tick is in flight (begun, its frame not landed) or a step
+    /// runs (`seat::Step`): the AX door parks a read until neither.
     pub fn in_flight(&self) -> bool {
-        self.in_flight.is_some() || lock(&self.mounted).owned
+        self.in_flight.is_some() || lock(&self.mounted).step.is_some()
     }
 
     /// The end of the wait for this seat: what it does has landed, or its call has used a whole slice of fuel; none
@@ -1138,12 +1148,12 @@ impl Seat {
         if self.hidden {
             return;
         }
-        // a swap that runs owns the drawn view until it is done; it wakes
-        // the seat then
+        // a step that runs has the drawn view until it ends; it wakes the
+        // seat then
         let out_of_sight_in_its_frame = self.in_frame == Some(false);
         let waits = self.holding
             || self.in_flight.is_some()
-            || lock(&self.mounted).owned
+            || lock(&self.mounted).step.is_some()
             || backgrounded(cx)
             || out_of_sight_in_its_frame;
         if waits {
@@ -1334,7 +1344,7 @@ impl Seat {
         let (swap, keep) = {
             let locked = lock(&self.mounted);
             match &locked.slot {
-                Slot::Ready(view) if !locked.owned => {
+                Slot::Ready(view) if locked.step.is_none() => {
                     let swap_ready = locked.swap.is_some() && !view.has_input_to_answer();
                     (
                         swap_ready && !view.ticking(),
@@ -1469,13 +1479,13 @@ impl Seat {
         #[cfg(any(test, feature = "test-support"))]
         let list_requests = (cx.is_test() && same && fresh.is_some())
             .then(|| test_support::ListRequests::from_tick(view));
-        let adopt = (!same).then(|| {
-            (
-                view.alive.clone(),
-                view.replies.changes(),
-                view.replies.answer_owed(),
-                view.code_texts.clone(),
-            )
+        let adopt = (!same).then(|| Adopted {
+            alive: view.alive.clone(),
+            changes: view.replies.changes(),
+            owed: view.replies.answer_owed(),
+            code: view.code_texts.clone(),
+            held: view.picker.held(),
+            pressed: view.pressed(),
         });
         let commands = view.widget_commands.len();
         // the field edits still queued, which run frames from now against
@@ -1542,10 +1552,7 @@ impl Seat {
                 (_, adopt) => {
                     self.mount(root, pictures, generation, key, adopt, cx);
                     if let Some(tree) = &self.tree {
-                        tree.update(cx, |tree, _| {
-                            tree.set_pressed(pressed);
-                            tree.set_trace_frame(rev);
-                        });
+                        tree.update(cx, |tree, _| tree.set_trace_frame(rev));
                     }
                     cx.notify();
                 }
@@ -1707,17 +1714,20 @@ impl Seat {
         pictures: Arc<crate::render::PictureBytes>,
         generation: u64,
         key: crate::perf::Key,
-        adopt: Option<(
-            Arc<()>,
-            tokio::sync::watch::Receiver<()>,
-            bool,
-            crate::runtime::code::Sources,
-        )>,
+        adopt: Option<Adopted>,
         cx: &mut Context<Self>,
     ) {
-        let Some((alive, mut changes, owed, code)) = adopt else {
+        let Some(adopted) = adopt else {
             return;
         };
+        let Adopted {
+            alive,
+            mut changes,
+            owed,
+            code,
+            held,
+            pressed,
+        } = adopted;
         // a first view here, or a new deployment's: its minimum may be
         // new, so the desk fits its windows to it
         cx.emit(crate::runtime::Turn(vec![Intent::Seated]));
@@ -1743,22 +1753,26 @@ impl Seat {
         };
         let chain = lock(&self.network.connection).chain.clone();
         let tree = cx.new(|_| {
-            crate::render::ViewTree::new(root)
+            let tree = crate::render::ViewTree::new(root)
                 .with_presentation(presentation)
                 .with_perf_key(key)
                 .with_live(crate::runtime::HostLive::new(self.program(), &self.network))
-                .with_devices(crate::runtime::devices::Asker::new(
-                    &chain,
-                    self.program(),
-                    self.instance,
-                ))
+                .with_devices(
+                    crate::runtime::devices::Asker::new(&chain, self.program(), self.instance),
+                    pressed,
+                )
                 .with_reader(crate::runtime::pictures::PictureReader::on(
                     &self.network,
                     self.program(),
                 ))
                 .with_code(crate::runtime::code::CodeReader::on(&self.network, code))
                 .with_keys_grant(self.keys_free)
-                .with_web_profile(&self.network, self.program())
+                .with_web_profile(&self.network, self.program());
+            #[cfg(feature = "av")]
+            let tree = tree.with_holder(held.holder());
+            #[cfg(not(feature = "av"))]
+            let _ = held;
+            tree
         });
         let web_in_sight = self.web_in_sight();
         let text_size = self.placed.text_size;
@@ -1929,8 +1943,8 @@ impl Seat {
 impl Drop for Seat {
     fn drop(&mut self) {
         let_go(&self.network, self.program(), self.instance);
-        // a route its view never read goes with it: no seat takes its key again
-        _ = take_route(&self.network, self.program(), self.instance);
+        // what its view never read goes with it: no seat takes its key again
+        _ = crate::runtime::seat_gone(&self.network, self.program(), self.instance);
         // the program's row is read off the seat put back, or another
         rail_moved();
     }

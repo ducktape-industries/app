@@ -11,7 +11,7 @@ pub(crate) use std::time::Instant as Moment;
 pub(crate) use web_time::Instant as Moment;
 
 use crate::backend::{self, Ask, MicFeed};
-use crate::feed::Lease;
+use crate::feed::{Lease, Loudest};
 
 /// One microphone, open from [`Meter::new`] until dropped. Emits its
 /// [`crate::State`].
@@ -26,6 +26,8 @@ pub struct Meter {
 }
 
 impl EventEmitter<crate::State> for Meter {}
+
+impl EventEmitter<Loudest> for Meter {}
 
 impl Meter {
     /// Opens `device` (an input [`crate::audio_devices`] listed; `None`:
@@ -129,6 +131,14 @@ impl Meter {
         self.feed.ask(Ask::Stop);
     }
 
+    pub fn take(&self) {
+        self.feed.ask(Ask::Take);
+    }
+
+    pub fn keep(&self) {
+        self.feed.ask(Ask::Keep);
+    }
+
     /// What this piece asked its microphone last, not yet taken up.
     #[cfg(feature = "test-support")]
     pub fn asked(&self) -> Option<Ask> {
@@ -169,7 +179,11 @@ impl Meter {
             playback: self.feed.playback(),
             speaking: self.speaking.on,
             monitor_stopped: self.feed.monitor_stopped(),
+            taken: self.feed.taken(),
         };
+        if let Some(loudest) = self.feed.take_level() {
+            cx.emit(loudest);
+        }
         if state != self.told {
             self.told = state.clone();
             cx.emit(state);

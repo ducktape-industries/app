@@ -14,6 +14,7 @@ use crate::runtime::{ItemAsked, Placed, create, slot};
 use crate::shell::WindowKind;
 use crate::shell::layers::view_body;
 use crate::ui::layout::Layout;
+use ducktape_host::session::slot_feed::{Named, opening};
 use ducktape_host::session::{Place, SeatsEvent};
 use gpui_kit::{App, Context, Entity, EntityId, Subscription, WeakEntity, px, size};
 use std::collections::{BTreeMap, HashMap};
@@ -185,9 +186,11 @@ impl DeskSeats {
     }
 
     fn turning_from(&mut self, windows: &Entity<Windows>, instance: u64, cx: &App) {
-        self.turning
-            .entry(instance)
-            .or_insert_with(|| named(windows, instance, cx));
+        self.turning.entry(instance).or_insert_with(|| {
+            named(windows, instance, cx)
+                .map(|(.., named)| named)
+                .unwrap_or_default()
+        });
     }
 
     fn answer(&mut self, seats: &Entity<Seats>, event: &SeatsEvent, cx: &mut Context<Self>) {
@@ -320,6 +323,8 @@ impl DeskSeats {
                     windows.float(*instance, body, min, float.on_top, cx)
                 });
             }
+            // only a phone hands a seat an answer (`runtime::answer_to`)
+            SeatsEvent::AnswerUnheard(..) => {}
             SeatsEvent::Unfloat(instance) => {
                 windows.update(cx, |windows, cx| windows.unfloat(*instance, cx));
             }
@@ -332,65 +337,31 @@ impl DeskSeats {
     }
 }
 
-type Named = Option<(u32, String, &'static str, Option<String>, Option<String>)>;
+type Pane = (u32, String, &'static str, Named);
 
-fn named(windows: &Entity<Windows>, instance: u64, cx: &App) -> Named {
+fn named(windows: &Entity<Windows>, instance: u64, cx: &App) -> Option<Pane> {
     (windows.read(cx).seatings().iter()).find_map(|seating| {
         let layout = seating.desk.read(cx).get();
         let pane = layout.panes.iter().find(|pane| pane.instance == instance)?;
         let chain = seating.net.session.read(cx).get().chain.clone();
         let window = u32::try_from(seating.key.0).unwrap_or(u32::MAX);
-        Some((
-            window,
-            chain,
-            pane.program,
-            pane.item.clone(),
-            pane.title.clone(),
-        ))
+        let named = Named {
+            item: pane.item.clone(),
+            title: pane.title.clone(),
+        };
+        Some((window, chain, pane.program, named))
     })
 }
 
 fn tell_opened(windows: &Entity<Windows>, instance: u64, before: Named, cx: &mut App) {
-    let Some((window, chain, program, item, title)) = named(windows, instance, cx) else {
+    let Some((window, chain, program, now)) = named(windows, instance, cx) else {
         return;
     };
-    let (was_item, was_title) = before
-        .map(|(.., item, title)| (item, title))
-        .unwrap_or_default();
-    let told = opening(
-        (was_item.as_deref(), was_title.as_deref()),
-        (item.as_deref(), title.as_deref()),
-    );
-    let (Some(retitled), Some(item)) = (told, item) else {
-        return;
-    };
-    let origin = match retitled {
-        true => None,
-        false => windows.update(cx, |windows, _| windows.origin_of_opening(instance, &item)),
-    };
-    let before = match retitled {
-        true => String::new(),
-        false => was_item.unwrap_or_default(),
-    };
-    let showing = view_wire::methods::SlotShowing {
-        window,
-        program: program.to_owned(),
-        item,
-        title: title.unwrap_or_default(),
-        retitled,
-        before,
-    };
-    slot::opened(&chain, showing, origin);
-}
-
-fn opening(
-    before: (Option<&str>, Option<&str>),
-    after: (Option<&str>, Option<&str>),
-) -> Option<bool> {
-    after.0?;
-    match before.0 == after.0 {
-        false => Some(false),
-        true => (before.1 != after.1).then_some(true),
+    let told = opening((window, program), before, now, |item| {
+        windows.update(cx, |windows, _| windows.origin_of_opening(instance, item))
+    });
+    if let Some((showing, origin)) = told {
+        slot::opened(&chain, showing, origin);
     }
 }
 
@@ -409,29 +380,4 @@ fn holding(windows: &Entity<Windows>, instance: u64, cx: &App) -> Option<Entity<
                 .iter()
                 .any(|pane| pane.instance == instance)
         })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::opening;
-
-    #[test]
-    fn a_pane_tells_an_opening_as_its_item_comes_and_a_retitle_as_its_items_title_moves() {
-        let general = (Some("general"), Some("#general"));
-        assert_eq!(opening((None, None), general), Some(false));
-        assert_eq!(
-            opening((Some("all"), Some("#general")), general),
-            Some(false)
-        );
-        assert_eq!(opening(general, general), None, "nothing moved");
-        assert_eq!(
-            opening((Some("general"), Some("#lobby")), general),
-            Some(true)
-        );
-        assert_eq!(
-            opening((Some("all"), Some("#all")), (None, Some("#general"))),
-            None,
-            "a pane between places tells nothing: its title waits for its item"
-        );
-    }
 }

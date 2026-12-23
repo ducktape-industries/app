@@ -5,7 +5,7 @@
 //! showed), and in the gate build the AX door.
 //!
 //! The window draws the join ([`join`]) until the phone is on a network
-//! with an account, then the [`stack`]: a tab root (Home, Open,
+//! with an account, then the [`stack`]: a tab root (Home,
 //! Notifications, Account) under the tab bar, or the program on top, its
 //! view seated full screen with the shell's back and menu in its title row
 //! ([`running`]); the shell's own pages over either (a program's page, its
@@ -46,6 +46,7 @@ mod notice;
 mod running;
 mod share_log;
 mod sheet;
+mod slot;
 pub mod stack;
 pub mod swipe;
 
@@ -58,10 +59,10 @@ use ducktape_host::locale::{Both, Phrase, Tongue, Words, phrase};
 use ducktape_host::motion::{self, Shown, Slide, Tween};
 use ducktape_host::render::{RowEnds, Uncovers, ViewTree};
 use ducktape_host::runtime::notify::{self, Entry, Opened as Banner, Permission};
-use ducktape_host::runtime::{Back, Placed, consent};
+use ducktape_host::runtime::{self, Back, ItemAsked, Placed, consent, create};
 use ducktape_host::session::{
-    AccountEvent, AccountState, Elsewhere, Opening, Place, Seats, SeatsEvent, Session,
-    SessionEvent, Shared,
+    AccountEvent, AccountState, Derived, Elsewhere, Opening, Place, Seats, SeatsEvent, Session,
+    SessionEvent, Shared, slot_feed,
 };
 use ducktape_host::text_input::TextInput;
 use futures::StreamExt as _;
@@ -81,7 +82,7 @@ use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
-use view_wire::methods::Navigation;
+use view_wire::methods::{Navigation, SlotItem};
 
 /// The door's name for the phone's one window: its ids read
 /// `phone:home/<program>`.
@@ -297,6 +298,24 @@ enum Keeping {
 }
 
 impl Global for KeptStack {}
+
+fn answer_unheard(program: &str, picked: &ducktape_host::runtime::PickedAnswer) -> Phrase {
+    let typed = !picked.answered.text.is_empty();
+    match &picked.label {
+        _ if typed => phrase(
+            format!("What you wrote did not reach {program}"),
+            format!("쓴 내용이 {program}에 전해지지 않았습니다"),
+        ),
+        Some(label) => phrase(
+            format!("Your answer “{label}” did not reach {program}"),
+            format!("“{label}”라는 답이 {program}에 전해지지 않았습니다"),
+        ),
+        None => phrase(
+            format!("Your answer did not reach {program}"),
+            format!("답이 {program}에 전해지지 않았습니다"),
+        ),
+    }
+}
 
 fn keep_stack(shared: &Shared, stack: &Entity<Stack>, keeper: Keeper<stack::Kept>, cx: &mut App) {
     cx.set_global(KeptStack {
@@ -544,7 +563,14 @@ fn let_go_closed(stack: &Entity<Stack>, seats: &Entity<Seats>, cx: &mut App) {
         .open()
         .iter()
         .filter(|opened| opened.seated)
-        .map(|opened| (opened.instance, (opened.program, None, Placed::default())))
+        .map(|opened| (opened.instance, opened.program))
+        .chain(
+            stack
+                .read(cx)
+                .main()
+                .map(|(program, instance)| (instance, program)),
+        )
+        .map(|(instance, program)| (instance, (program, None, Placed::default())))
         .collect();
     seats.update(cx, |seats, cx| seats.place(kept, cx));
 }
@@ -630,15 +656,22 @@ enum Page {
     Group(&'static str),
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Opens {
+    InItsSeat,
+    InANewSeat,
+    ForALook(u64),
+}
+
 impl Page {
     /// Its layer's element id: a `::` name, which the AX door's paths leave
     /// out (`ax::tree::element_path`), so the ids inside read as before.
     fn layer(self) -> SharedString {
         match self {
             Page::Root(Tab::Home) => "screen::home".into(),
-            Page::Root(Tab::Open) => "screen::open".into(),
             Page::Root(Tab::Notifications) => "screen::notifications".into(),
             Page::Root(Tab::Account) => "screen::account".into(),
+            Page::Root(Tab::Main) => "screen::main".into(),
             Page::Program(program, instance) => format!(
                 "screen::program/{}/{instance}",
                 ducktape_host::runtime::slug(program)
@@ -748,21 +781,22 @@ pub struct Root {
     /// did not say.
     storage: Option<(String, Result<KeyStorage, Phrase>)>,
     /// The title each seat's view gave its window, by its instance.
-    titles: BTreeMap<u64, String>,
+    panes: slot::Panes,
     /// What `Seats` was last told: each open program's place, the seat
     /// whose view may move the keys, and the seats whose web pages show.
     placed: (BTreeMap<u64, Place>, Option<u64>, Vec<u64>),
-    links_waiting_for_the_views: Vec<(String, bool)>,
+    links_waiting_for_the_views: Vec<(String, Opens)>,
     /// What opens on another listed network, its chain and the node the
     /// switch reaches, until that switch lands or ends another way.
     switching: Option<(ducklink::ChainId, Lands, String)>,
     /// The appearance last put on the theme (`sync_appearance`).
     appearance: Appearance,
-    /// Debug mode's numbers, read while the Open tab is on screen.
+    /// Debug mode's numbers, read while Settings is on screen.
     readout: debug::Readout,
     home_drawn: home::Drawn,
     notices: Entity<home::Notices>,
     drawn: drawn::Drawn,
+    _sidebar: Entity<Derived<(String, Option<&'static str>)>>,
     held: ducktape_host::a11y::HeldKeys,
     /// The programs Home's caption counts while they are being prepared.
     run: home::Run,
@@ -827,8 +861,23 @@ impl Root {
         });
         let search_keys = TextInput::new(&search, Default::default(), cx);
         let focus = search.read(cx).focus_handle(cx);
+        let sidebar = cx.new(|cx| {
+            let (session, chain) = (shared.session.clone(), shared.chain.clone());
+            Derived::new(
+                move |reads| {
+                    let here = reads.read(&session).get().chain.clone();
+                    (here, slot_feed::sidebar_of(reads.read(&chain)))
+                },
+                cx,
+            )
+        });
         let mut subscriptions = vec![
             cx.observe(&shared.rail, |root, _, cx| root.rail_moved(cx)),
+            cx.observe(&sidebar, |root, _, cx| root.main_moved(cx)),
+            cx.observe(&shared.notifications, |root, notifications, cx| {
+                slot_feed::publish_unread(&root.chain(cx), notifications.read(cx))
+            }),
+            cx.observe(&stack, |root, _, cx| root.publish_window(cx)),
             cx.observe(&shared.screen, |root, _, cx| root.screen_moved(cx)),
             cx.observe(&shared.account, |root, _, cx| root.read_storage(cx)),
             cx.observe_in(&shared.prefs, window, |root, prefs, window, cx| {
@@ -912,7 +961,7 @@ impl Root {
             alert: None,
             pages: Vec::new(),
             storage: None,
-            titles: BTreeMap::new(),
+            panes: slot::Panes::default(),
             placed: Default::default(),
             links_waiting_for_the_views: Vec::new(),
             switching: None,
@@ -921,6 +970,7 @@ impl Root {
             home_drawn: home::Drawn::default(),
             notices,
             drawn,
+            _sidebar: sidebar,
             held: Default::default(),
             run: home::Run::default(),
             search,
@@ -954,6 +1004,7 @@ impl Root {
             _subscriptions: subscriptions,
         };
         root.read_storage(cx);
+        root.main_moved(cx);
         root
     }
 
@@ -983,6 +1034,14 @@ impl Root {
             stack.pick(tab, now);
             cx.notify();
         });
+    }
+
+    fn pick_place(&mut self, route: &str, cx: &mut Context<Self>) {
+        self.pick(Tab::Main, cx);
+        if let Some((program, instance)) = self.stack.read(cx).main() {
+            let network = &self.shared.net.network;
+            ducktape_host::runtime::route_to(network, program, instance, route.to_owned());
+        }
     }
 
     /// `program` on top, in its seat, pushed over the screen it was on; the
@@ -1278,7 +1337,7 @@ impl Root {
         if matches!(self.paging, Some(Paging::Held { .. })) {
             let was = self.stack.read(cx).tab();
             self.paged_let_go(true, cx);
-            if was == Tab::Home && self.stack.read(cx).tab() != Tab::Home {
+            if was != self.stack.read(cx).tab() {
                 window.blur(cx);
             }
             return;
@@ -1335,7 +1394,8 @@ impl Root {
     /// ends none, and the screen resists.
     fn held_at(&self, along: f32, width: f32, cx: &App) -> (f32, Option<Tab>) {
         let width = width.max(1.);
-        match self.stack.read(cx).tab().beside(along < 0.) {
+        let stack = self.stack.read(cx);
+        match stack.beside(stack.tab(), along < 0.) {
             Some(beside) => (along.clamp(-1., 1.), Some(beside)),
             None => (swipe::resisted(along * width, width) / width, None),
         }
@@ -1368,6 +1428,14 @@ impl Root {
         }
     }
 
+    /// The tab the tabs' swipe draws beside the one on screen.
+    fn paged_in(&self, cx: &App) -> Option<Tab> {
+        match self.paging? {
+            Paging::Held { .. } => self.held_at(self.along(self.width)?, self.width, cx).1,
+            Paging::Settling { beside, .. } => beside,
+        }
+    }
+
     /// Whether the stack still slides.
     fn sliding(&self, cx: &App) -> bool {
         let now = motion::now(cx);
@@ -1380,17 +1448,23 @@ impl Root {
     fn can_page(&self, cx: &App) -> bool {
         matches!(self.page(cx), Page::Root(_))
             && !self.covered(cx)
+            && !self.view_hears_back(cx)
             && !motion::reduced(cx)
             && !self.sliding(cx)
     }
 
     fn back_moves(&self, cx: &App) -> Option<BackMoves> {
         match self.page(cx) {
-            Page::Root(_) => return None,
+            Page::Root(_) => {
+                let seat = self.seat_on_screen(cx)?;
+                let seat = seat.read(cx);
+                let tree = seat.tree().filter(|_| seat.hears_back())?;
+                return Some(BackMoves::PageInView(tree, Uncovers::Parent));
+            }
             Page::About(_) | Page::Group(_) => return Some(BackMoves::Screen),
             Page::Program(..) => {}
         }
-        let Some(seat) = self.top_seat(cx) else {
+        let Some(seat) = self.seat_on_screen(cx) else {
             return Some(BackMoves::Screen);
         };
         let seat = seat.read(cx);
@@ -1427,7 +1501,10 @@ impl Root {
                 let shown = root.upgrade().map(|root| {
                     let root = root.read(cx);
                     let tree = match root.pages.is_empty() {
-                        true => root.top_seat(cx).and_then(|seat| seat.read(cx).tree()),
+                        true => {
+                            let seat = root.seat_on_screen(cx);
+                            seat.and_then(|seat| seat.read(cx).tree())
+                        }
                         false => None,
                     };
                     swipe::Shown {
@@ -1519,12 +1596,90 @@ impl Root {
         self.moved(from, true, cx);
     }
 
-    /// Open's ×: the program's seat goes; it stays on Home.
-    fn close_program(&mut self, program: &'static str, cx: &mut Context<Self>) {
+    fn close(&mut self, instance: u64, cx: &mut Context<Self>) {
         self.stack.update(cx, |stack, cx| {
-            stack.close(program);
+            stack.close(instance);
             cx.notify();
         });
+    }
+
+    fn close_item(&mut self, item: &SlotItem, cx: &mut Context<Self>) {
+        let showing = (self.panes).showing(&item.program, &item.item, self.stack.read(cx));
+        for instance in showing {
+            self.close(instance, cx);
+        }
+    }
+
+    fn main_moved(&mut self, cx: &mut Context<Self>) {
+        let sidebar = slot_feed::sidebar_of(self.shared.chain.read(cx));
+        let was = self.stack.read(cx).main();
+        let now = self.stack.update(cx, |stack, cx| {
+            let now = stack.seat_main(sidebar);
+            if was != now {
+                cx.notify();
+            }
+            now
+        });
+        if let Some((program, instance)) = was.filter(|was| Some(*was) != now) {
+            runtime::slot::unseat(program, instance);
+        }
+        let chain = self.chain(cx);
+        if let Some((program, instance)) = now {
+            runtime::slot::seat(&chain, program, instance, slot::WINDOW);
+        }
+        self.places_moved(cx);
+        self.publish_window(cx);
+        slot_feed::publish_rail(&chain, self.shared.rail.read(cx));
+        slot_feed::publish_unread(&chain, self.shared.notifications.read(cx));
+    }
+
+    fn chain(&self, cx: &App) -> String {
+        self.shared.session.read(cx).get().chain.clone()
+    }
+
+    fn places_moved(&mut self, cx: &mut Context<Self>) {
+        let main = self.stack.read(cx).main();
+        let listing =
+            main.and_then(|(program, _)| runtime::listing(&self.shared.net.network, program));
+        let places = listing.map(|listing| listing.places).unwrap_or_default();
+        self.stack.update(cx, |stack, cx| {
+            if stack.set_places(places) {
+                cx.notify();
+            }
+        });
+    }
+
+    fn publish_window(&self, cx: &App) {
+        let window = self.panes.window(self.stack.read(cx));
+        runtime::slot::publish_windows(&self.chain(cx), Some(slot::WINDOW), vec![window]);
+    }
+
+    fn shows(&mut self, instance: u64, route: &str, cx: &mut Context<Self>) {
+        self.stack.update(cx, |stack, cx| {
+            if stack.set_showing(instance, route) {
+                cx.notify();
+            }
+        });
+        let seat = self.shared.seats.read(cx).seat(instance);
+        let asked =
+            seat.map(|seat| seat.update(cx, |seat, cx| seat.ask_item(route.to_owned(), cx)));
+        let ask = match asked {
+            Some(ItemAsked::Asked(ask)) => Some(ask),
+            _ => None,
+        };
+        self.panes.shows(instance, route, ask);
+        self.publish_window(cx);
+    }
+
+    fn turned(&mut self, instance: u64, cx: &App) {
+        let stack = self.stack.read(cx);
+        let opened = (stack.open().iter()).find(|opened| opened.instance == instance);
+        let Some(program) = opened.map(|opened| opened.program) else {
+            return;
+        };
+        if let Some((showing, origin)) = self.panes.turned(instance, program) {
+            runtime::slot::opened(&self.chain(cx), showing, origin);
+        }
     }
 
     /// `sheet` over the screen (under the consent sheet, when one is up).
@@ -1595,8 +1750,8 @@ impl Root {
     /// (iOS's swipe does nothing there), and the address is the OS's own;
     /// else the consent
     /// sheet's ask is refused, an alert dismissed, a sheet closed, the
-    /// shell's page on top popped, each first; else the view on top goes back
-    /// inside itself when its last frame's root asks to hear it; else the
+    /// shell's page on top popped, each first; else the view on top, or the
+    /// main view on its own root, goes back inside itself when its last frame's root asks to hear it; else the
     /// stack pops; at Home, the OS's own (SPEC §7.6). A drag under way
     /// that this Back does not pop springs back; a view's page under the
     /// finger that the view does not hear it for slides back, and the
@@ -1639,7 +1794,7 @@ impl Root {
         if !self.pages.is_empty() {
             return self.pop_page(cx);
         }
-        if let Some(seat) = self.top_seat(cx)
+        if let Some(seat) = self.seat_on_screen(cx)
             && seat.update(cx, |seat, cx| seat.back(cx)) == Back::Heard
         {
             return;
@@ -1661,7 +1816,7 @@ impl Root {
             Popped::Place(program, instance, place) => {
                 let network = &self.shared.net.network;
                 ducktape_host::runtime::return_to(network, program, instance, place);
-                if let Some(seat) = self.top_seat(cx) {
+                if let Some(seat) = self.seat_on_screen(cx) {
                     seat.update(cx, |seat, cx| seat.returned(cx));
                 }
             }
@@ -1685,16 +1840,30 @@ impl Root {
         }
     }
 
-    /// The seat of the program on top.
-    fn top_seat(&self, cx: &App) -> Option<Entity<ducktape_host::runtime::Seat>> {
+    /// The seat drawn on the stack: the program on top, or the main view
+    /// on its own root.
+    fn seat_on_screen(&self, cx: &App) -> Option<Entity<ducktape_host::runtime::Seat>> {
         let stack = self.stack.read(cx);
-        let instance = stack.top_instance()?;
+        let main = (stack.main()).filter(|_| stack.tab() == Tab::Main);
+        let instance = (stack.top_instance()).or(main.map(|(_, instance)| instance))?;
         self.shared.seats.read(cx).seat(instance)
+    }
+
+    fn view_hears_back(&self, cx: &App) -> bool {
+        self.seat_on_screen(cx)
+            .is_some_and(|seat| seat.read(cx).hears_back())
+    }
+
+    fn at_first(&self, page: Page, cx: &App) -> bool {
+        page == Page::Root(self.stack.read(cx).first())
     }
 
     /// The network in hand was left: nothing stays open (each seat let go
     /// now, drawn or not), and the links kept for it are dropped.
     fn left_network(&mut self, cx: &mut Context<Self>) {
+        if let Some((program, instance)) = self.stack.read(cx).main() {
+            runtime::slot::unseat(program, instance);
+        }
         self.stack.update(cx, |stack, cx| {
             stack.clear();
             cx.notify();
@@ -1705,7 +1874,7 @@ impl Root {
         self.paging = None;
         self.set_sheet(None, cx);
         self.alert = None;
-        self.titles.clear();
+        self.panes = slot::Panes::default();
         self.pages.clear();
         self.links_waiting_for_the_views.clear();
         // left for no node the link's switch reached (a disconnect, or a
@@ -1726,6 +1895,7 @@ impl Root {
     /// count follows and Home redraws, and the links kept until then open
     /// now, in the order they came.
     fn rail_moved(&mut self, cx: &mut Context<Self>) {
+        self.main_moved(cx);
         self.run.follow(self.shared.rail.read(cx).rows());
         let sheet_over_unlisted = match self.sheet {
             Some(Sheet::Program(program)) => {
@@ -1737,8 +1907,8 @@ impl Root {
             self.drawn_sheet = None;
             self.set_sheet(None, cx);
         }
-        for (link, new_seat) in std::mem::take(&mut self.links_waiting_for_the_views) {
-            self.open_link_as(&link, new_seat, cx);
+        for (link, opens) in std::mem::take(&mut self.links_waiting_for_the_views) {
+            self.open_link_as(&link, opens, cx);
         }
     }
 
@@ -1761,9 +1931,9 @@ impl Root {
         };
         withdraw_shown(notifications.read(cx).chain(), [&entry]);
         let chain = self.shared.session.read(cx).get().chain.clone();
-        match notify::row_opens(chain, entry) {
+        match notify::row_opens(chain, entry, None) {
             Some(Banner::Updates) => _ = ducktape_host::contract::os().take_update(),
-            Some(Banner::RecoveryKey { chain }) => self.make_recovery_key(&chain, cx),
+            Some(Banner::RecoveryKey { chain, .. }) => self.make_recovery_key(&chain, cx),
             Some(Banner::Link { link, .. }) => self.take_link(link, cx),
             None => {}
         }
@@ -1815,10 +1985,10 @@ impl Root {
     /// once the switch lands; with none listed it is said and not opened,
     /// as the Expo app says it.
     fn open_link(&mut self, link: &str, cx: &mut Context<Self>) {
-        self.open_link_as(link, false, cx);
+        self.open_link_as(link, Opens::InItsSeat, cx);
     }
 
-    fn open_link_as(&mut self, link: &str, new_seat: bool, cx: &mut Context<Self>) {
+    fn open_link_as(&mut self, link: &str, opens: Opens, cx: &mut Context<Self>) {
         let chain = self.shared.session.read(cx).get().chain.clone();
         let rail = self.shared.rail.read(cx);
         let nothing_listed = rail.rows().is_empty();
@@ -1838,20 +2008,25 @@ impl Root {
                     Some(_) => Arrival::Link,
                     None => Arrival::Front,
                 };
-                let instance = match new_seat {
-                    true => self.open_new(program, cx),
-                    false => self.open_as(program, arrival, cx),
+                let instance = match opens {
+                    Opens::InANewSeat => self.open_new(program, cx),
+                    Opens::InItsSeat | Opens::ForALook(_) => self.open_as(program, arrival, cx),
                 };
+                let looks = match opens {
+                    Opens::ForALook(origin) => Some(origin),
+                    Opens::InItsSeat | Opens::InANewSeat => None,
+                };
+                self.panes.opened_by(instance, route.as_deref(), looks);
                 if let Some(route) = route {
                     let network = &self.shared.net.network;
                     ducktape_host::runtime::route_to(network, program, instance, route);
                 }
-                if let Some(answered) = crate::os::answer_for(link, program) {
+                if let Some(picked) = crate::os::answer_for(link, program) {
                     ducktape_host::runtime::answer_to(
                         &self.shared.net.network,
                         program,
                         instance,
-                        answered,
+                        picked,
                     );
                 }
                 if let Some(said) = notice {
@@ -1863,7 +2038,7 @@ impl Root {
             Opening::Nothing(said) => self.refused(said, cx),
             Opening::Waiting => self
                 .links_waiting_for_the_views
-                .push((link.to_owned(), new_seat)),
+                .push((link.to_owned(), opens)),
         }
     }
 
@@ -1932,14 +2107,17 @@ impl Root {
     fn seats_said(&mut self, event: &SeatsEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event {
             SeatsEvent::Title(instance, title) => {
-                self.titles.insert(*instance, title.clone());
+                self.panes.titled(*instance, title);
+                self.publish_window(cx);
                 cx.notify();
             }
             SeatsEvent::OpenLink(_, _, link)
-            | SeatsEvent::OpenLinkFrom(_, _, link, _)
             | SeatsEvent::OpenWindow(_, _, link)
             | SeatsEvent::OpenArtifact(_, _, link) => self.open_link(link, cx),
-            SeatsEvent::OpenPane(_, _, link, _) => self.open_link_as(link, true, cx),
+            SeatsEvent::OpenLinkFrom(_, _, link, origin) => {
+                self.open_link_as(link, Opens::ForALook(*origin), cx)
+            }
+            SeatsEvent::OpenPane(_, _, link, _) => self.open_link_as(link, Opens::InANewSeat, cx),
             // the reader's account: the Account tab, as from a header's avatar
             SeatsEvent::Show(_, _, view_wire::methods::Place::Account) => {
                 self.go_to(Tab::Account, cx)
@@ -1955,22 +2133,32 @@ impl Root {
                     crate::os::open_settings(page, cx);
                 }
             }
-            // the desktop widens a window to a view that came; a phone
-            // never does
-            SeatsEvent::Seated(_) => {}
+            SeatsEvent::Seated(program) => {
+                let main = self.stack.read(cx).main();
+                if main.is_some_and(|(main, _)| main == *program) {
+                    self.places_moved(cx);
+                }
+            }
             // a phone floats no pane (`OsFacts::floats`): its views' kernel
             // knows no float method, so neither comes
             SeatsEvent::Float(..) | SeatsEvent::Unfloat(_) => {}
-            SeatsEvent::Item(..)
-            | SeatsEvent::CloseItem(..)
-            | SeatsEvent::Create(..)
-            | SeatsEvent::Turned(_) => {}
+            SeatsEvent::AnswerUnheard(program, picked) => {
+                let row = home::row_of(self.drawn.rows(cx), program);
+                let name = row.map_or_else(|| (*program).to_owned(), |row| row.label.clone());
+                self.refused(answer_unheard(&name, picked), cx);
+            }
+            SeatsEvent::CloseItem(_, item) => self.close_item(item, cx),
+            SeatsEvent::Item(instance, ask, item) => {
+                self.panes.names(*instance, *ask, item);
+                self.publish_window(cx);
+            }
+            SeatsEvent::Create(_, ask, program) => {
+                let instance = self.open_as(program, Arrival::Link, cx);
+                create::hand(&self.chain(cx), *ask, instance);
+            }
+            SeatsEvent::Turned(instance) => self.turned(*instance, cx),
             SeatsEvent::Navigate(instance, step) => self.navigated(*instance, step, cx),
-            SeatsEvent::Showing(instance, route) => self.stack.update(cx, |stack, cx| {
-                if stack.set_showing(*instance, route) {
-                    cx.notify();
-                }
-            }),
+            SeatsEvent::Showing(instance, route) => self.shows(*instance, route, cx),
         }
     }
 
@@ -1987,8 +2175,10 @@ impl Root {
             (Some(moving), _) => Some(moving.left),
             (None, Some(_)) => self.under(cx),
             (None, None) => None,
-        }
-        .and_then(Page::instance);
+        };
+        let main_slides =
+            left == Some(Page::Root(Tab::Main)) || self.paged_in(cx) == Some(Tab::Main);
+        let left = left.and_then(Page::instance);
         let stack = self.stack.read(cx);
         // the shell's pages cover the program on top
         let top = stack.top_instance().filter(|_| self.pages.is_empty());
@@ -2003,7 +2193,7 @@ impl Root {
                 false => body,
             }
         };
-        let wanted: BTreeMap<u64, Place> = stack
+        let mut wanted: BTreeMap<u64, Place> = stack
             .open()
             .iter()
             .filter(|opened| opened.seated)
@@ -2019,11 +2209,28 @@ impl Root {
                 (opened.instance, (opened.program, Some(place), placed))
             })
             .collect();
+        let on_main = top.is_none() && self.pages.is_empty() && stack.tab() == Tab::Main;
+        let main = (stack.main())
+            .filter(|_| on_main)
+            .map(|(_, instance)| instance);
+        if let Some((program, instance)) = stack.main() {
+            let shown = main.is_some() || main_slides;
+            let between = (body.0, (body.1 - look::HEADER - look::TAB_BAR).max(0.));
+            let place = (stack.docks_main()).then_some((handle, Some(between), active && shown));
+            let placed = Placed {
+                hidden: !shown,
+                ..Placed::default()
+            };
+            wanted.insert(instance, (program, place, placed));
+        }
         let covered = self.sheet.is_some() || self.consent.is_some() || self.alert.is_some();
-        let keys = top.filter(|_| !covered);
+        let covered = covered || self.drawer.is_some();
+        let keys = top.or(main).filter(|_| !covered);
         // a page is the phone's own view over the whole app: it shows only for a program drawn
         // with nothing of the shell's over it
-        let pages: Vec<u64> = [top, left]
+        let slides = (stack.main()).filter(|_| main_slides);
+        let slides = slides.map(|(_, instance)| instance);
+        let pages: Vec<u64> = [top, main.or(slides), left]
             .into_iter()
             .flatten()
             .filter(|_| !covered)
@@ -2039,10 +2246,10 @@ impl Root {
             .copied()
             .collect();
         self.placed = (wanted.clone(), keys, pages.clone());
-        self.titles
-            .retain(|instance, _| wanted.contains_key(instance));
+        self.panes.retain(|instance| wanted.contains_key(&instance));
         let seats = self.shared.seats.clone();
         let controls = self.controls.clone();
+        let main_seat = self.stack.read(cx).main().map(|(_, instance)| instance);
         cx.defer(move |cx| {
             seats.update(cx, |seats, cx| seats.place(wanted.clone(), cx));
             for instance in wanted.keys() {
@@ -2052,7 +2259,9 @@ impl Root {
                     seat.update(cx, |seat, cx| {
                         seat.set_keys_free(free, cx);
                         seat.set_web_covered(covered, cx);
-                        seat.set_row_ends(&controls, cx);
+                        if main_seat != Some(*instance) {
+                            seat.set_row_ends(&controls, cx);
+                        }
                     });
                 }
             }
@@ -2077,17 +2286,18 @@ impl Root {
             self.paging = None;
         }
         self.networks_settled(cx);
-        let on_home = frame.page == Some(Page::Root(Tab::Home));
-        if on_home {
+        let on_first = (frame.page).is_some_and(|page| self.at_first(page, cx));
+        if on_first {
             self.focus_networks(window, cx);
         } else {
             self.drawer = None;
         }
         self.width = frame.width;
         self.place(frame.handle, frame.active, frame.body, cx);
-        let on_open = frame.page == Some(Page::Root(Tab::Open));
+        let on_settings = frame.page == Some(Page::Root(Tab::Account));
         let debug = self.shared.prefs.read(cx).get().debug;
-        self.readout.refresh(on_open && debug && frame.active, cx);
+        self.readout
+            .refresh(on_settings && debug && frame.active, cx);
     }
 
     fn screen_moved(&mut self, cx: &mut Context<Self>) {
@@ -2492,7 +2702,13 @@ impl Root {
                         .children(beside);
                 }
                 let unread = self.drawn.unread(cx);
-                let bar = home::tab_bar(tab, unread, edges.bottom, palette, cx);
+                let stack = self.stack.read(cx);
+                let dock = home::Dock {
+                    bar: stack.bar(),
+                    places: stack.places().to_vec(),
+                    showing: stack.place().map(str::to_owned),
+                };
+                let bar = home::tab_bar(tab, dock, unread, edges.bottom, palette, cx);
                 let body = safe().flex().flex_col().child(screen).child(bar);
                 layer.child(body)
             }
@@ -2512,8 +2728,26 @@ impl Root {
             heading: self.drawn.heading(cx).clone(),
             rows: self.drawn.rows(cx).to_vec(),
             badges: self.drawn.badges(cx).clone(),
+            list: self.drawn.list(cx),
         };
         match tab {
+            Tab::Main => {
+                let main = self.stack.read(cx).main();
+                let seat = main.and_then(|(_, instance)| self.shared.seats.read(cx).seat(instance));
+                let me = match shown.heading.me.clone() {
+                    Some((_, name)) => Words::as_is(name),
+                    None => Words::as_is(""),
+                };
+                let header = networks::header(&shown, me, false, palette, window, cx).border_b_0();
+                let body = running::body(seat.as_ref(), None, palette, cx);
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .child(header)
+                    .child(div().flex_1().min_h_0().child(body))
+            }
             Tab::Home => home::home(
                 shown,
                 &self.run,
@@ -2526,15 +2760,9 @@ impl Root {
             .when(self.filtering, |home| {
                 home.child(TextInput::element(&self.search_keys))
             }),
-            Tab::Open => {
-                let opened = self.stack.read(cx).open().to_vec();
-                let readout = self.drawn.debug(cx).then_some(&self.readout);
-                let seats = &self.shared.seats;
-                home::open(shown, seats, &opened, &self.titles, readout, palette, cx)
-            }
             Tab::Notifications => {
                 let listed = self.notices.read(cx).listed();
-                home::notifications(&shown.heading, listed, palette, cx)
+                home::notifications(&shown.heading, listed, palette, window, cx)
             }
             Tab::Account => {
                 let storage = self.storage.as_ref().map(|(_, kept)| kept);
@@ -2547,12 +2775,17 @@ impl Root {
                         .is_focused(window),
                     refused: self.view_memory_refused,
                 };
+                let costs = self.drawn.debug(cx).then(|| {
+                    let opened = self.stack.read(cx).open().to_vec();
+                    let seats = &self.shared.seats;
+                    debug::costs(&self.readout, seats, &opened, &shown.rows, palette, cx)
+                });
                 let shown = account::Shown {
                     heading: shown.heading,
                     rows: shown.rows,
                     drawn: self.drawn.account(cx).clone(),
                 };
-                account::tab(&self.shared, shown, storage, memory, palette, cx)
+                account::tab(&self.shared, shown, storage, memory, costs, palette, cx)
                     .child(TextInput::element(&self.view_memory_keys))
             }
         }
@@ -2730,6 +2963,28 @@ mod tests {
     use gpui_kit::{TestAppContext, VisualTestContext, point};
 
     const PROGRAM: &str = "phone-root-test";
+
+    #[test]
+    fn an_answer_that_did_not_arrive_names_what_the_person_pressed() {
+        let said = |label: Option<&str>, text: &str| {
+            let answered = view_wire::methods::Answered {
+                text: text.into(),
+                ..Default::default()
+            };
+            let label = label.map(Into::into);
+            let picked = ducktape_host::runtime::PickedAnswer { label, answered };
+            answer_unheard("Chat", &picked).of(Tongue::English).clone()
+        };
+        assert_eq!(
+            said(Some("10 AM"), ""),
+            "Your answer “10 AM” did not reach Chat"
+        );
+        assert_eq!(
+            said(Some("Reply"), "on my way"),
+            "What you wrote did not reach Chat"
+        );
+        assert_eq!(said(None, ""), "Your answer did not reach Chat");
+    }
 
     #[gpui_kit::test]
     fn first_network_home_is_measured_by_paint_not_offline_render(cx: &mut TestAppContext) {
@@ -3108,6 +3363,7 @@ mod tests {
         };
         let request = found.then(|| noded_client::join::Request {
             network: "testkit".into(),
+            scheme: abi::Scheme::MlDsa65,
             key,
         });
         shared
@@ -3603,6 +3859,7 @@ mod tests {
             banners: true,
             in_front: false,
             views: Default::default(),
+            other_network: Default::default(),
             unasked: None,
         };
         let center = shared
@@ -3663,6 +3920,64 @@ mod tests {
     }
 
     #[gpui_kit::test]
+    fn a_list_emptied_by_hand_plays_once(cx: &mut TestAppContext) {
+        let (root, _, cx) = phone(cx);
+        let shared = root.read_with(cx, |root, _| root.shared.clone());
+        let post = |title: &str, cx: &mut VisualTestContext| {
+            shared.notifications.update(cx, |it, cx| {
+                let said = Phrase::as_is(title.to_owned());
+                it.center()
+                    .lock()
+                    .post_host(said, Phrase::default(), title, 100);
+                _ = it.refresh(cx);
+            });
+            run_out(cx);
+        };
+        let click = |id: &'static str, cx: &mut VisualTestContext| {
+            let at = cx.debug_bounds(id).expect(id);
+            cx.simulate_click(at.center(), gpui_kit::Modifiers::none());
+            cx.run_until_parked();
+        };
+        let empty_by_hand = |title: &str, cx: &mut VisualTestContext| {
+            post(title, cx);
+            click("notifications/mark-all", cx);
+            run_out(cx);
+            assert_eq!(frames(cx), 0, "a list at rest asked for a frame");
+            click("notifications/clear-read", cx);
+            assert!(cx.debug_bounds("notifications/clear-read").is_none());
+            assert!(cx.debug_bounds("notifications/empty").is_some());
+        };
+        post("First", cx);
+        click("tab/notifications", cx);
+        run_out(cx);
+
+        empty_by_hand("Second", cx);
+        assert!(frames(cx) > 0, "the rows left at once");
+        click("tab/home", cx);
+        run_out(cx);
+        run_out(cx);
+        click("tab/notifications", cx);
+        run_out(cx);
+        assert!(cx.debug_bounds("notifications/empty").is_some());
+        assert_eq!(frames(cx), 0, "come back to, it moved");
+
+        empty_by_hand("Third", cx);
+        run_out(cx);
+        assert!(frames(cx) > 0, "the duck never nodded");
+        run_out(cx);
+        assert_eq!(frames(cx), 0, "it goes on past its end");
+
+        empty_by_hand("Fourth", cx);
+        post("Fifth", cx);
+        assert!(cx.debug_bounds("notifications/empty").is_none());
+        assert_eq!(frames(cx), 0, "the duck plays unseen");
+
+        cx.update(|_, cx| cx.set_reduce_motion(true));
+        empty_by_hand("Sixth", cx);
+        assert_eq!(frames(cx), 0, "less motion was asked");
+    }
+
+    #[gpui_kit::test]
     fn each_network_landed_on_lists_the_notices_kept_for_it(cx: &mut TestAppContext) {
         use ducktape_host::runtime::notify::Settings;
         use ducktape_host::session::Net;
@@ -3674,6 +3989,7 @@ mod tests {
             banners: true,
             in_front: false,
             views: Default::default(),
+            other_network: Default::default(),
             unasked: None,
         };
         let center = shared
@@ -3758,6 +4074,7 @@ mod tests {
             banners: true,
             in_front: false,
             views: Default::default(),
+            other_network: Default::default(),
             unasked: None,
         };
         let center = shared
@@ -3817,6 +4134,7 @@ mod tests {
             banners: true,
             in_front: false,
             views: Default::default(),
+            other_network: Default::default(),
             unasked: None,
         };
         let center = shared
@@ -4099,6 +4417,196 @@ mod tests {
         );
     }
 
+    fn sidebar_role(shared: &Shared, program: &'static str, cx: &mut VisualTestContext) {
+        shared.chain.update(cx, |chain, cx| {
+            let mut node = ducktape_host::session::tests::status(1);
+            node.roles = abi::Roles::from_iter([(ducktape_host::runtime::slot::ROLE, program)]);
+            let next = ducktape_host::session::Chain {
+                height: 1,
+                node: Some(node),
+                ..chain.clone()
+            };
+            chain.set(next, cx)
+        });
+        run_out(cx);
+    }
+
+    fn sidebar_with_places(shared: &Shared, program: &'static str, cx: &mut VisualTestContext) {
+        let places = "desk icons/house.svg Desk,workspace icons/folder.svg Workspace,";
+        ducktape_host::runtime::seat_started_for_test(
+            &shared.net.network,
+            program,
+            &[("name", "Sidebar"), ("places", places)],
+        );
+        sidebar_role(shared, program, cx);
+    }
+
+    fn main_of(stack: &Entity<Stack>, cx: &mut VisualTestContext) -> (&'static str, u64) {
+        stack
+            .read_with(cx, |stack, _| stack.main())
+            .expect("the sidebar view seated")
+    }
+
+    #[gpui_kit::test]
+    fn a_block_draws_nothing_over_the_main_view(cx: &mut TestAppContext) {
+        let (root, stack, cx) = phone(cx);
+        let shared = root.read_with(cx, |root, _| root.shared.clone());
+        sidebar_with_places(&shared, "phone-main-still", cx);
+        assert_eq!(stack.read_with(cx, |stack, _| stack.tab()), Tab::Main);
+        run_out(cx);
+        let renders = root.read_with(cx, |root, _| root.renders);
+        for height in 2..5 {
+            shared.chain.update(cx, |chain, cx| {
+                let next = ducktape_host::session::Chain {
+                    height,
+                    block_seen: height,
+                    ..chain.clone()
+                };
+                chain.set(next, cx)
+            });
+            run_out(cx);
+        }
+        let redrawn = root.read_with(cx, |root, _| root.renders) - renders;
+        assert_eq!(redrawn, 0, "the main screen redrew for a block");
+    }
+
+    #[gpui_kit::test]
+    fn the_main_view_is_shown_while_any_slide_draws_it(cx: &mut TestAppContext) {
+        let (root, stack, cx) = phone(cx);
+        let shared = root.read_with(cx, |root, _| root.shared.clone());
+        sidebar_with_places(&shared, "phone-main-slides", cx);
+        let (_, main) = main_of(&stack, cx);
+        let shown = |cx: &mut VisualTestContext| {
+            let seat = shared.seats.read_with(cx, |seats, _| seats.seat(main));
+            let seat = seat.expect("the main view's seat");
+            seat.read_with(cx, |seat, _| (!seat.placed().hidden, !seat.web_covered()))
+        };
+        let drag = |share: f32, cx: &mut VisualTestContext| {
+            let width = root.read_with(cx, |root, _| root.width);
+            root.update(cx, |root, cx| root.drag(width * share, 0., cx));
+            cx.run_until_parked();
+        };
+        run_out(cx);
+        assert_eq!(shown(cx), (true, true), "at rest");
+
+        root.update(cx, |root, cx| _ = root.open(PROGRAM, cx));
+        cx.run_until_parked();
+        assert_eq!(shown(cx), (true, true), "a program slides over it");
+        run_out(cx);
+        assert_eq!(shown(cx), (false, false), "a program covers it");
+        drag(0.75, cx);
+        assert_eq!(shown(cx), (true, true), "a swipe back uncovers it");
+        let_go(&root, cx);
+        run_out(cx);
+        assert_eq!(top(&stack, cx), None, "the swipe did not go back");
+        assert_eq!(shown(cx), (true, true), "uncovered");
+
+        drag(-0.75, cx);
+        assert_eq!(shown(cx), (true, true), "it follows the finger off");
+        let_go(&root, cx);
+        cx.run_until_parked();
+        assert_eq!(shown(cx), (true, true), "it slides the rest of the way");
+        run_out(cx);
+        assert_eq!(
+            stack.read_with(cx, |stack, _| stack.tab()),
+            Tab::Notifications
+        );
+        assert_eq!(shown(cx), (false, false), "another tab shows");
+        drag(0.25, cx);
+        assert_eq!(shown(cx), (true, true), "it comes in beside that tab");
+        let_go(&root, cx);
+        run_out(cx);
+        assert_eq!(shown(cx), (false, false), "it went back out");
+    }
+
+    #[gpui_kit::test]
+    fn back_goes_inside_the_main_view_first(cx: &mut TestAppContext) {
+        const MAIN: &str = "phone-main-back";
+        let (root, stack, cx) = phone(cx);
+        let shared = root.read_with(cx, |root, _| root.shared.clone());
+        let listing = view_wire::Frame {
+            root: Some(view_page("list", 1, true)),
+            ..Default::default()
+        };
+        let network = &shared.net.network;
+        ducktape_host::runtime::seat_ticking_for_test(network, MAIN, 320, &[listing]);
+        let desk = view_wire::manifest::Place {
+            route: "desk".into(),
+            icon: "icons/house.svg".into(),
+            name: "Desk".into(),
+        };
+        ducktape_host::runtime::name_places_for_test(network, MAIN, &[desk]);
+        sidebar_role(&shared, MAIN, cx);
+        run_out(cx);
+        assert_eq!(stack.read_with(cx, |stack, _| stack.tab()), Tab::Main);
+        assert!(!root.read_with(cx, |root, cx| root.can_page(cx)));
+        root.update(cx, |root, cx| root.back(cx));
+        run_out(cx);
+        let backs = (ducktape_host::runtime::ticks_for_test(network, MAIN).iter())
+            .flatten()
+            .filter(|event| matches!(event, view_wire::Event::Back { .. }))
+            .count();
+        assert_eq!(backs, 1, "Back did not reach the main view");
+    }
+
+    #[gpui_kit::test]
+    fn a_dock_cell_turns_the_sidebar_view_which_lights_the_place_it_shows_and_closes_an_item(
+        cx: &mut TestAppContext,
+    ) {
+        use ducktape_host::runtime::take_route;
+        const SIDEBAR: &str = "phone-sidebar-test";
+        const CHAT: &str = "phone-sidebar-chat";
+        let (root, stack, cx) = phone(cx);
+        let shared = root.read_with(cx, |root, _| root.shared.clone());
+        assert!(
+            cx.debug_bounds("tab/home").is_some(),
+            "no program's own Home"
+        );
+        let network = &shared.net.network;
+        sidebar_with_places(&shared, SIDEBAR, cx);
+        let (program, main) = main_of(&stack, cx);
+        assert_eq!(program, SIDEBAR);
+        assert!(cx.debug_bounds("tab/home").is_none(), "Home beside places");
+
+        click("tab/place/workspace", cx);
+        assert_eq!(stack.read_with(cx, |stack, _| stack.tab()), Tab::Main);
+        assert_eq!(
+            take_route(network, SIDEBAR, main).as_deref(),
+            Some("workspace"),
+            "the press handed the view no route"
+        );
+
+        let said = |event: SeatsEvent, cx: &mut VisualTestContext| {
+            cx.update(|window, cx| root.update(cx, |root, cx| root.seats_said(&event, window, cx)));
+            run_out(cx);
+        };
+        let showing = |cx: &mut VisualTestContext| {
+            stack.read_with(cx, |stack, _| stack.place().map(str::to_owned))
+        };
+        said(SeatsEvent::Showing(main, "workspace".into()), cx);
+        assert_eq!(showing(cx).as_deref(), Some("workspace"));
+        stack.update(cx, |stack, _| stack.trim());
+        assert_eq!(
+            showing(cx).as_deref(),
+            Some("workspace"),
+            "a memory warning put the lit cell out"
+        );
+
+        let chat = root.update(cx, |root, cx| root.open(CHAT, cx));
+        said(SeatsEvent::Showing(chat, "general".into()), cx);
+        let item = SlotItem {
+            program: CHAT.into(),
+            item: "general".into(),
+        };
+        said(SeatsEvent::CloseItem(main, item), cx);
+        assert_eq!(top(&stack, cx), None, "the item's seat stayed");
+        assert_eq!(
+            stack.read_with(cx, |stack, _| stack.main()),
+            Some((SIDEBAR, main)),
+            "closing an item closed the sidebar"
+        );
+    }
+
     #[gpui_kit::test]
     fn a_cancelled_touch_on_a_tile_opens_nothing_and_a_tap_opens_it(cx: &mut TestAppContext) {
         const TAPPED: &str = "phone-tile-test";
@@ -4352,7 +4860,7 @@ mod tests {
         }
     }
 
-    /// Debug mode off: no cost on Open and the perf counters off; on, each
+    /// Debug mode off: no cost under Settings' Memory and the perf counters off; on, each
     /// open program's cost under its name and the app's line over the
     /// list, the counters on; off again, both gone.
     #[gpui_kit::test]
@@ -4363,14 +4871,14 @@ mod tests {
         run_out(cx);
         root.update(cx, |root, cx| root.go_to(Tab::Home, cx));
         run_out(cx);
-        root.update(cx, |root, cx| root.pick(Tab::Open, cx));
+        root.update(cx, |root, cx| root.pick(Tab::Account, cx));
         run_out(cx);
         let prefs = root.read_with(cx, |root, _| root.shared.prefs.clone());
         let shown = |cx: &mut VisualTestContext| {
             (
-                cx.debug_bounds("open/phone-root-test/cost").is_some(),
-                cx.debug_bounds("open/app").is_some(),
-                cx.debug_bounds("open/native").is_some(),
+                cx.debug_bounds("debug/phone-root-test").is_some(),
+                cx.debug_bounds("debug/app").is_some(),
+                cx.debug_bounds("debug/native").is_some(),
                 ducktape_host::perf::on(),
             )
         };
@@ -5441,7 +5949,7 @@ mod tests {
     }
 
     fn told_height(root: &Entity<Root>, cx: &mut VisualTestContext) -> f32 {
-        let body = root.read_with(cx, |root, cx| root.top_seat(cx)?.read(cx).body());
+        let body = root.read_with(cx, |root, cx| root.seat_on_screen(cx)?.read(cx).body());
         body.expect("the program on top is placed").1
     }
 
@@ -5542,7 +6050,7 @@ mod tests {
 
     /// The tree of the view on top.
     fn view_tree(root: &Entity<Root>, cx: &mut VisualTestContext) -> Entity<ViewTree> {
-        root.read_with(cx, |root, cx| root.top_seat(cx)?.read(cx).tree())
+        root.read_with(cx, |root, cx| root.seat_on_screen(cx)?.read(cx).tree())
             .expect("the view's tree")
     }
 
@@ -5955,9 +6463,9 @@ mod tests {
         })
     }
 
-    /// At Home's root a sideways swipe let go past the rule lands on Open,
+    /// At Home's root a sideways swipe let go past the rule lands on Notifications,
     /// which slides the rest of the way in and then asks for no frame; the
-    /// same swipe on a program pushed over Open goes back to Open, not to a
+    /// same swipe on a program pushed over Notifications goes back to Notifications, not to a
     /// tab, and one the other way there does nothing.
     #[gpui_kit::test]
     fn a_sideways_swipe_at_a_tab_root_lands_beside_and_on_a_pushed_page_goes_back(
@@ -5976,12 +6484,20 @@ mod tests {
         };
 
         swipe(-width * 0.75, cx);
-        assert_eq!(tab(cx), Tab::Open, "the swipe did not land on Open");
+        assert_eq!(
+            tab(cx),
+            Tab::Notifications,
+            "the swipe did not land on Notifications"
+        );
         assert_eq!(settling(&root, cx), Some((Some(Tab::Home), 0.25, 0.)));
-        assert!(frames(cx) > 0, "Open settling asked for no frame");
+        assert!(frames(cx) > 0, "Notifications settling asked for no frame");
         run_out(cx);
-        assert_eq!(settling(&root, cx), None, "Open settled for ever");
-        assert_eq!(frames(cx), 0, "a frame asked for once Open was still");
+        assert_eq!(settling(&root, cx), None, "Notifications settled for ever");
+        assert_eq!(
+            frames(cx),
+            0,
+            "a frame asked for once Notifications was still"
+        );
 
         root.update(cx, |root, cx| _ = root.open(PROGRAM, cx));
         run_out(cx);
@@ -5997,12 +6513,15 @@ mod tests {
         );
         let_go(&root, cx);
         run_out(cx);
-        assert_eq!((tab(cx), top(&stack, cx)), (Tab::Open, Some(PROGRAM)));
+        assert_eq!(
+            (tab(cx), top(&stack, cx)),
+            (Tab::Notifications, Some(PROGRAM))
+        );
         swipe(width * 0.75, cx);
         assert_eq!(
             (tab(cx), top(&stack, cx)),
-            (Tab::Open, None),
-            "the swipe on the program did not go back to Open"
+            (Tab::Notifications, None),
+            "the swipe on the program did not go back to Notifications"
         );
         run_out(cx);
 
@@ -6014,7 +6533,7 @@ mod tests {
         run_out(cx);
         assert_eq!(
             (tab(cx), top(&stack, cx)),
-            (Tab::Open, Some(PROGRAM)),
+            (Tab::Notifications, Some(PROGRAM)),
             "the let go picked a tab over the program"
         );
     }
@@ -6111,7 +6630,7 @@ mod tests {
         run_out(cx);
         assert_eq!(
             (drawer(cx), tab(cx)),
-            ("shut", Tab::Open),
+            ("shut", Tab::Notifications),
             "Home's swipe left"
         );
     }
@@ -6250,7 +6769,7 @@ mod tests {
         assert_eq!((tab(cx), settling(&root, cx)), (Tab::Account, back));
         run_out(cx);
 
-        pick(Tab::Open, cx);
+        pick(Tab::Notifications, cx);
         root.update(cx, |root, cx| root.drag(width * 0.75, 0., cx));
         root.update(cx, |root, cx| root.back(cx));
         assert_eq!(settling(&root, cx), None, "a Back under the finger");
@@ -6259,7 +6778,10 @@ mod tests {
 
         root.update(cx, |root, cx| root.drag(-width * 0.75, 0., cx));
         let_go(&root, cx);
-        assert!(settling(&root, cx).is_some(), "Open is not settling");
+        assert!(
+            settling(&root, cx).is_some(),
+            "Notifications is not settling"
+        );
         root.update(cx, |root, cx| root.pick(Tab::Account, cx));
         assert_eq!(
             settling(&root, cx),
@@ -6328,23 +6850,21 @@ mod tests {
             let_go(&root, cx);
         };
         flick(cx);
-        assert_eq!(tab(cx), Tab::Open);
-        for next in [Tab::Notifications, Tab::Account] {
-            cx.executor()
-                .advance_clock(std::time::Duration::from_millis(250));
-            frames(cx);
-            let at = settled_at(cx);
-            assert!(at > 0., "the tab is not on its way in: {at}");
-            assert!(
-                swipe::published().tabs,
-                "no swipe begins as the tab settles"
-            );
-            root.update(cx, |root, cx| root.drag(0., 0., cx));
-            let caught = root.read_with(cx, |root, _| root.along(root.width));
-            assert_eq!(caught, Some(at), "not caught where the tab was");
-            flick(cx);
-            assert_eq!(tab(cx), next, "the flick did not land");
-        }
+        assert_eq!(tab(cx), Tab::Notifications);
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(250));
+        frames(cx);
+        let at = settled_at(cx);
+        assert!(at > 0., "the tab is not on its way in: {at}");
+        assert!(
+            swipe::published().tabs,
+            "no swipe begins as the tab settles"
+        );
+        root.update(cx, |root, cx| root.drag(0., 0., cx));
+        let caught = root.read_with(cx, |root, _| root.along(root.width));
+        assert_eq!(caught, Some(at), "not caught where the tab was");
+        flick(cx);
+        assert_eq!(tab(cx), Tab::Account, "the flick did not land");
         run_out(cx);
 
         // past Account's end, caught on its way back
@@ -6651,7 +7171,8 @@ mod tests {
                 .seats
                 .read_with(cx, |seats, _| seats.seat(at).is_some())
         };
-        root.update(cx, |root, cx| root.close_program(CHAT, cx));
+        let chat = instance(CHAT, cx);
+        root.update(cx, |root, cx| root.close(chat, cx));
         run_out(cx);
         cx.update(|_, cx| handed_on(Signal::MemoryWarning, cx));
         run_out(cx);

@@ -10,7 +10,13 @@
 //! code. What rides there is public (a public key, a signature over it): a
 //! forged request is caught by the fingerprint, a forged consent by the
 //! node.
+//!
+//! Two releases of the app read each other's messages: a field is only
+//! ever added, a request that names no `scheme` holds an Ed25519 key, and
+//! a scheme this release can't admit is refused by name, never read as
+//! another. The tests hold each form a release has sent.
 
+use abi::Scheme;
 use ducktape_locale::{Phrase, phrase};
 use identity::{CONSENT_NAMESPACE, Consent, Op};
 use sha2::{Digest as _, Sha256};
@@ -65,7 +71,65 @@ pub fn fingerprint(key: &[u8]) -> String {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Request {
     pub network: String,
+    pub scheme: Scheme,
     pub key: Vec<u8>,
+}
+
+impl Request {
+    fn said(&self) -> Result<String, Phrase> {
+        let scheme = match self.scheme {
+            Scheme::Ed25519 => "ed25519",
+            Scheme::MlDsa65 => "ml_dsa65",
+            _ => {
+                return Err(phrase(
+                    "This device's key is of a kind that can't join by a code.",
+                    "이 기기의 키는 코드로 참여할 수 없는 종류입니다.",
+                ));
+            }
+        };
+        let said = serde_json::json!({
+            "network": self.network, "scheme": scheme, "key": hex_encode(&self.key),
+        });
+        Ok(said.to_string())
+    }
+
+    fn read(json: &str) -> Result<Self, Phrase> {
+        let value: serde_json::Value = serde_json::from_str(json).map_err(|_| {
+            phrase(
+                "The new device's request is unreadable.",
+                "새 기기의 요청을 읽을 수 없습니다.",
+            )
+        })?;
+        let named = match value.get("scheme") {
+            None => Some("ed25519"),
+            Some(scheme) => scheme.as_str(),
+        };
+        let scheme = match named {
+            Some("ed25519") => Scheme::Ed25519,
+            Some("ml_dsa65") => Scheme::MlDsa65,
+            _ => {
+                return Err(phrase(
+                    "The new device's key is of a kind this app doesn't know. Update this app, then try again.",
+                    "새 기기의 키는 이 앱이 모르는 종류입니다. 이 앱을 업데이트한 뒤 다시 시도하세요.",
+                ));
+            }
+        };
+        let key = value["key"]
+            .as_str()
+            .and_then(|text| hex_decode(text).ok())
+            .filter(|key| !key.is_empty())
+            .ok_or_else(|| {
+                phrase(
+                    "The new device's request has no key.",
+                    "새 기기의 요청에 키가 없습니다.",
+                )
+            })?;
+        Ok(Self {
+            network: value["network"].as_str().unwrap_or_default().to_owned(),
+            scheme,
+            key,
+        })
+    }
 }
 
 /// Puts `signer`'s key up under `code` on the relay at `relay` (the auth
@@ -82,9 +146,12 @@ pub async fn join_from_device(
     invite: Option<Invited>,
 ) -> Result<(), Phrase> {
     let code = normalized(code).ok_or_else(malformed)?;
-    let device = signer.public_key();
-    let request = serde_json::json!({ "v": 1, "network": network, "key": hex_encode(&device) });
-    post(client, &slot(relay, &code, "request")?, request.to_string()).await?;
+    let request = Request {
+        network: network.to_owned(),
+        scheme: signer.scheme(),
+        key: signer.public_key(),
+    };
+    post(client, &slot(relay, &code, "request")?, request.said()?).await?;
     let answer = slot(relay, &code, "consent")?;
     let json = loop {
         if let Some(json) = take(client, &answer).await? {
@@ -160,26 +227,7 @@ pub async fn find_request(client: &Client, relay: &str, code: &str) -> Result<Re
                 "이 코드로 기다리는 기기가 없습니다. 코드를 확인하거나 새 기기에서 다시 시작하세요.",
             )
         })?;
-    let value: serde_json::Value = serde_json::from_str(&json).map_err(|_| {
-        phrase(
-            "The new device's request is unreadable.",
-            "새 기기의 요청을 읽을 수 없습니다.",
-        )
-    })?;
-    let key = value["key"]
-        .as_str()
-        .and_then(|text| hex_decode(text).ok())
-        .filter(|key| key.len() == 32)
-        .ok_or_else(|| {
-            phrase(
-                "The new device's request has no key.",
-                "새 기기의 요청에 키가 없습니다.",
-            )
-        })?;
-    Ok(Request {
-        network: value["network"].as_str().unwrap_or_default().to_owned(),
-        key,
-    })
+    Request::read(&json)
 }
 
 /// `signer` (a key on `account`) consents to `request`'s key joining, and
@@ -209,7 +257,7 @@ pub async fn approve(
     let admission = admission(
         client,
         network,
-        abi::Scheme::Ed25519,
+        request.scheme,
         request.key.clone(),
         account,
         signer,
@@ -220,7 +268,6 @@ pub async fn approve(
         .await
         .map_err(|refused| refused.0)?;
     let consent = serde_json::json!({
-        "v": 1,
         "account": account,
         "key": hex_encode(&signer.public_key()),
         "expires_at": admission.expires_at,
@@ -253,6 +300,74 @@ mod tests {
         assert_eq!(normalized("KQ4M-9XPU"), None, "U is not in the alphabet");
     }
 
+    #[cfg(not(target_family = "wasm"))]
+    /// A relay whose every slot holds `held`.
+    async fn relay_holding(held: String) -> (Client, String) {
+        use tokio::io::{AsyncBufReadExt as _, AsyncWriteExt as _};
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let relay = format!("http://{}/", listener.local_addr().unwrap());
+        tokio::spawn(async move {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let (mut lines, mut line) = (tokio::io::BufReader::new(&mut stream), String::new());
+            while lines.read_line(&mut line).await.unwrap() > 2 {
+                line.clear();
+            }
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                held.len()
+            );
+            let answer = [head.as_bytes(), held.as_bytes()].concat();
+            stream.write_all(&answer).await.unwrap();
+        });
+        (Client::new(relay.clone()), relay)
+    }
+
+    fn from_before_schemes() -> String {
+        let key = "07".repeat(32);
+        format!(r#"{{"key":"{key}","network":"testkit","v":1}}"#)
+    }
+
+    fn naming_mldsa() -> String {
+        let key = "5a".repeat(1952);
+        format!(r#"{{"key":"{key}","network":"testkit","scheme":"ml_dsa65"}}"#)
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    #[tokio::test]
+    async fn a_request_either_release_put_up_is_found_with_its_keys_scheme() {
+        let sent = |scheme, byte, length| Request {
+            network: "testkit".into(),
+            scheme,
+            key: vec![byte; length],
+        };
+        for (recorded, request) in [
+            (from_before_schemes(), sent(Scheme::Ed25519, 7, 32)),
+            (naming_mldsa(), sent(Scheme::MlDsa65, 0x5a, 1952)),
+        ] {
+            let (client, relay) = relay_holding(recorded).await;
+            let found = find_request(&client, &relay, "KQ4M-9XPT").await;
+            assert_eq!(found, Ok(request));
+        }
+    }
+
+    #[test]
+    fn a_request_is_sent_in_the_form_this_release_records() {
+        let read = |text: &str| serde_json::from_str::<serde_json::Value>(text).unwrap();
+        let said = Request::read(&naming_mldsa()).unwrap().said().unwrap();
+        assert_eq!(read(&said), read(&naming_mldsa()));
+    }
+
+    #[test]
+    fn a_scheme_this_release_does_not_know_is_refused_never_read_as_another() {
+        for unknown in [serde_json::json!("later"), serde_json::Value::Null] {
+            let json = serde_json::json!({ "network": "testkit", "scheme": unknown, "key": "07" });
+            let refused = Request::read(&json.to_string()).unwrap_err();
+            let refused = refused.of(ducktape_locale::Tongue::English);
+            assert!(refused.contains("Update this app"), "{refused}");
+        }
+        assert!(Request::read(r#"{"network":"testkit","scheme":"ml_dsa65"}"#).is_err());
+    }
+
     #[test]
     fn a_consent_survives_the_trip() {
         let json = serde_json::json!({
@@ -261,7 +376,9 @@ mod tests {
         .to_string();
         let consent = parse_consent(&json).unwrap();
         assert_eq!((consent.account, consent.expires_at), (17, 99));
-        assert_eq!((consent.key, consent.proof), (vec![1, 2], vec![3]));
+        assert_eq!((&consent.key, &consent.proof), (&vec![1, 2], &vec![3]));
+        let unversioned = r#"{"account":17,"key":"0102","expires_at":99,"proof":"03"}"#;
+        assert_eq!(parse_consent(unversioned), Ok(consent));
         assert!(parse_consent("{}").is_err());
     }
 

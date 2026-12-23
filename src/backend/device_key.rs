@@ -1,47 +1,31 @@
-//! This device's key for a network: made the first time the device meets
-//! the network, kept by the OS — Keychain on macOS, Credential Manager on
-//! Windows, Secret Service on Linux — and never shown or typed. No password,
-//! no recovery phrase: a lost device's key is not recovered, the ACCOUNT is
-//! (another device, a passkey or a recovery key adds the new device's key).
+//! This device's key for a network, made the first time the device meets it and kept by core's
+//! `keystore::device`: in the OS key store, or in a file with `DUCKTAPE_DEVICE_KEY_STORE=file`. No
+//! password, no recovery phrase: a lost device's key is not recovered, the ACCOUNT is (another
+//! device, a passkey or a recovery key adds the new device's key). keystore says what stopped a
+//! key ([`Refusal`]); [`words`] says it to the person.
 //!
-//! On macOS the keys live in the data protection keychain, this device
-//! only, never synchronized. One item there is behind Touch ID (the login
-//! password on a Mac without it): the vault key, which every network's key
-//! is sealed under ([`Sealed`]), so the keys themselves are locked, not a
-//! check in front of them. That item is the only read that asks: a run's
-//! first read of it asks, every later read rides that answer ([`Prompt`]),
-//! and only a refusal or Lock makes the next read ask again, however many
-//! networks the device holds. A key an earlier build kept behind Touch ID
-//! on its own is sealed once and its item deleted. A key the file keychain kept for
-//! an earlier build moves there once; only once it is kept there is the
-//! file keychain's item overwritten with [`MOVED`], which is never a key.
-//! A build that can't reach the keychain (one from before, a rollback, a
-//! local build) then refuses instead of making this Mac a second device.
-//!
-//! A store that errors is never taken for an empty one. Locked, a prompt
-//! dismissed or denied, Touch ID cancelled, two entries, no keyring running
-//! at all: each is a sentence on the key screen, and no key is made or kept
-//! over the one the store may hold. Only "nothing here" lets a key be made,
-//! and a key is only ever kept where nothing is.
-//!
-//! Where the OS keeps nothing (a headless Linux with no Secret Service
-//! running), `DUCKTAPE_DEVICE_KEY_STORE=file` keeps the key in a file only
-//! this user can read, the way an ssh key without a passphrase is (tests,
-//! the qa rig). A file kept by an earlier build is still read when the
-//! store answers that it holds nothing.
+//! What this file adds is the Mac's store in front of that one: the data protection keychain, this
+//! device only, never synchronized. One item there is behind Touch ID (the login password on a Mac
+//! without it): the vault key, which every network's key is sealed under ([`Sealed`]), so the keys
+//! themselves are locked, not a check in front of them. That item is the only read that asks: a
+//! run's first read of it asks, every later read rides that answer ([`Prompt`]), and only a refusal
+//! or Lock makes the next read ask again, however many networks the device holds. A key an earlier
+//! build kept behind Touch ID on its own is sealed once and its item deleted.
 
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use commonware_codec::{Copying, DecodeExt as _, Encode as _};
-use commonware_cryptography::{Signer as _, ed25519};
 use ducktape_host::contract::{KeyKind, KeyLevel, NetworkKeys};
-use ducktape_host::locale::{Both, Phrase, phrase};
+use ducktape_host::locale::{Phrase, phrase};
+use keystore::Kind;
+use keystore::device::{Added, Front, Secret};
+use keystore::kind::Seed;
 use zeroize::Zeroizing;
 
-const SERVICE: &str = "dev.ducktape.app";
+pub(crate) const SERVICE: &str = "dev.ducktape.app";
 
-const MOVED: &[u8] = b"moved to the data protection keychain";
+type Place = keystore::device::Place<i32>;
+type Refusal = keystore::device::Refusal<i32>;
+type Shut = keystore::device::Shut<i32>;
 
 const NOT_FOUND: i32 = -25300;
 const DUPLICATE: i32 = -25299;
@@ -51,35 +35,11 @@ const AUTH_FAILED: i32 = -25293;
 const LOCKED: i32 = -25308;
 
 pub(crate) fn file_only() -> bool {
-    cfg!(test) || std::env::var("DUCKTAPE_DEVICE_KEY_STORE").is_ok_and(|store| store == "file")
+    cfg!(test) || keystore::device::file_only()
 }
 
-pub(crate) fn os_store() -> Result<(), keyring::Error> {
-    if keyring::get_default_store().is_none() {
-        keyring::set_default_store(platform_store()?);
-    }
-    Ok(())
-}
-
-#[cfg(target_os = "macos")]
-fn platform_store() -> keyring::Result<std::sync::Arc<keyring::CredentialStore>> {
-    let store: std::sync::Arc<keyring::CredentialStore> =
-        apple_native_keyring_store::keychain::Store::new()?;
-    Ok(store)
-}
-
-#[cfg(windows)]
-fn platform_store() -> keyring::Result<std::sync::Arc<keyring::CredentialStore>> {
-    let store: std::sync::Arc<keyring::CredentialStore> =
-        windows_native_keyring_store::Store::new()?;
-    Ok(store)
-}
-
-#[cfg(target_os = "linux")]
-fn platform_store() -> keyring::Result<std::sync::Arc<keyring::CredentialStore>> {
-    let store: std::sync::Arc<keyring::CredentialStore> =
-        zbus_secret_service_keyring_store::Store::new()?;
-    Ok(store)
+pub(crate) fn refused(error: keyring::Error) -> Phrase {
+    words(keystore::device::refused(error))
 }
 
 trait Keychain {
@@ -87,6 +47,44 @@ trait Keychain {
     fn find(&self) -> Result<(), i32>;
     fn add(&self, seed: &[u8]) -> Result<(), i32>;
     fn delete(&self) -> Result<(), i32>;
+}
+
+/// The data protection keychain as the store in front of the OS key store.
+struct Behind(Box<dyn Keychain>);
+
+impl Front for Behind {
+    type Refusal = i32;
+
+    fn copy(&self) -> Result<Option<Secret>, Shut> {
+        match self.0.copy() {
+            Ok(seed) => Ok(Some(seed)),
+            Err(NOT_FOUND) => Ok(None),
+            Err(status) => Err(shut(status)),
+        }
+    }
+
+    fn add(&self, seed: &[u8]) -> Result<Added, Shut> {
+        match self.0.add(seed) {
+            Ok(()) => Ok(Added::Kept),
+            Err(DUPLICATE) => Ok(Added::Occupied),
+            Err(status) => Err(shut(status)),
+        }
+    }
+
+    fn delete(&self) -> Result<bool, Shut> {
+        match self.0.delete() {
+            Ok(()) => Ok(true),
+            Err(NOT_FOUND) => Ok(false),
+            Err(status) => Err(shut(status)),
+        }
+    }
+}
+
+fn shut(status: i32) -> Shut {
+    match status {
+        NOT_ENTITLED => Shut::NotEntitled,
+        status => Shut::Refused(status),
+    }
 }
 
 /// One network's key on a Mac: sealed under the vault key, the one item behind Touch ID, and kept
@@ -123,7 +121,7 @@ impl Sealed {
                 Err(NOT_FOUND) => {}
                 read => return read,
             }
-            let vault_key = Zeroizing::new(new_seed().to_vec());
+            let vault_key = Zeroizing::new(keystore::kind::new_seed().to_vec());
             match self.vault.add(&vault_key) {
                 Ok(()) => Ok(vault_key),
                 Err(DUPLICATE) => self.vault.copy(),
@@ -211,14 +209,6 @@ fn opened_box(vault_key: &[u8], sealed: &[u8]) -> Result<Zeroizing<Vec<u8>>, i32
         .decrypt(chacha20poly1305::Nonce::from_slice(nonce), sealed)
         .map(Zeroizing::new)
         .map_err(|_| UNREADABLE)
-}
-
-type Stores = Option<(Option<Box<dyn Keychain>>, keyring::Entry)>;
-
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum KeyOpen {
-    Made,
-    Held,
 }
 
 /// The app's one Touch ID question: the context the one Touch ID item is read under and the vault
@@ -337,24 +327,26 @@ pub(crate) async fn turn() -> futures::lock::MutexGuard<'static, ()> {
     TURN.lock().await
 }
 
-fn stores(
-    keyring: &str,
-    kind: KeyKind,
-    #[cfg_attr(not(target_os = "macos"), allow(unused_variables))] prompt: Option<&Prompt>,
-) -> Result<Stores, Phrase> {
-    if file_only() {
-        return Ok(None);
+fn kept_as(kind: KeyKind) -> Kind {
+    match kind {
+        KeyKind::Ed25519 => Kind::Ed25519,
+        KeyKind::MlDsa65 => Kind::MlDsa65,
     }
-    let home = ducktape_home::root().map_err(super::no_home)?;
+}
+
+fn account(keyring: &str, kind: Kind) -> Result<String, Phrase> {
     let name = match kind {
-        KeyKind::Ed25519 => "device-key",
-        KeyKind::MlDsa65 => "device-key-mldsa65",
+        Kind::Ed25519 => "device-key",
+        Kind::MlDsa65 => "device-key-mldsa65",
     };
-    let account = format!("{name}:{}:{keyring}", home.display());
-    os_store().map_err(refused)?;
-    let entry = keyring::Entry::new(SERVICE, &account).map_err(refused)?;
-    #[cfg(target_os = "macos")]
-    let keychain: Option<Box<dyn Keychain>> = Some(Box::new(Sealed {
+    let home = ducktape_home::root().map_err(super::no_home)?;
+    Ok(format!("{name}:{}:{keyring}", home.display()))
+}
+
+#[cfg(target_os = "macos")]
+fn front(account: &str, prompt: Option<&Prompt>) -> Result<Option<Box<dyn Keychain>>, Phrase> {
+    let home = ducktape_home::root().map_err(super::no_home)?;
+    Ok(Some(Box::new(Sealed {
         vault: Box::new(keychain::Item::new(
             SERVICE,
             format!("device-key-vault:{}", home.display()),
@@ -367,67 +359,102 @@ fn stores(
         )),
         before: Box::new(keychain::Item::new(
             SERVICE,
-            account,
+            account.to_owned(),
             keychain::Access::TouchId(Some(Prompt::new())),
         )),
         question: prompt.cloned(),
-    }));
-    #[cfg(not(target_os = "macos"))]
-    let keychain = None;
-    Ok(Some((keychain, entry)))
+    })))
 }
 
-fn split(stores: &Stores) -> (Option<&dyn Keychain>, Option<&keyring::Entry>) {
-    stores.as_ref().map_or((None, None), |(keychain, entry)| {
-        (keychain.as_deref(), Some(entry))
+#[cfg(not(target_os = "macos"))]
+fn front(_: &str, _: Option<&Prompt>) -> Result<Option<Box<dyn Keychain>>, Phrase> {
+    Ok(None)
+}
+
+fn place(keyring: &str, kind: Kind, prompt: Option<&Prompt>) -> Result<Place, Phrase> {
+    #[cfg(test)]
+    tests::opened_on(keyring, prompt);
+    let name = match kind {
+        Kind::Ed25519 => "device.key",
+        Kind::MlDsa65 => "device-mldsa65.key",
+    };
+    let file = super::keystore_root(keyring)?.join(name);
+    if file_only() {
+        return Ok(Place::in_file(kind, file));
+    }
+    let account = account(keyring, kind)?;
+    let place = Place::in_os(SERVICE, kind, &account, file).map_err(words)?;
+    Ok(match front(&account, prompt)? {
+        Some(keychain) => place.behind(Box::new(Behind(keychain))),
+        None => place,
     })
+}
+
+fn signer(key: impl noded_client::Signer + 'static) -> Arc<dyn noded_client::Signer> {
+    Arc::new(key)
+}
+
+pub(crate) fn open_all(keyring: &str, prompt: &Prompt) -> Result<NetworkKeys, Phrase> {
+    let open = |kind| {
+        let place = place(keyring, kind, Some(prompt))?;
+        place.open().map_err(words)
+    };
+    Ok(NetworkKeys {
+        classical: open(Kind::Ed25519)?.map(signer),
+        moved: open(Kind::MlDsa65)?.map(signer),
+    })
+}
+
+/// This device's key of `kind`, made where none is kept; none is made beside the classical key an
+/// earlier build locked with a password.
+pub(crate) fn make(
+    keyring: &str,
+    kind: KeyKind,
+    prompt: &Prompt,
+) -> Result<Option<Arc<dyn noded_client::Signer>>, Phrase> {
+    let place = place(keyring, kept_as(kind), Some(prompt))?;
+    let password_locked = kind == KeyKind::Ed25519 && super::key_exists(keyring);
+    let held = match password_locked {
+        true => place.open(),
+        false => place.make().map(Some),
+    };
+    held.map(|key| key.map(signer)).map_err(words)
+}
+
+pub(crate) fn save(keyring: &str, kind: Kind, seed: Seed) -> Result<(), Phrase> {
+    let place = place(keyring, kind, Some(&Prompt::standing()))?;
+    place.keep(seed).map_err(words)
 }
 
 pub(crate) fn forget(keyring: &str) -> Result<bool, Phrase> {
     let mut held = false;
-    for kind in [KeyKind::Ed25519, KeyKind::MlDsa65] {
-        let stores = stores(keyring, kind, None)?;
-        let (keychain, entry) = split(&stores);
-        held |= forget_in(keychain, entry)?;
+    for kind in Kind::ALL {
+        held |= place(keyring, kind, None)?.forget().map_err(words)?;
     }
     Ok(held)
 }
 
-fn forget_in(
-    keychain: Option<&dyn Keychain>,
-    entry: Option<&keyring::Entry>,
-) -> Result<bool, Phrase> {
-    let in_keychain = match keychain.map(|keychain| keychain.delete()) {
-        Some(Ok(())) => true,
-        None | Some(Err(NOT_FOUND)) => false,
-        Some(Err(status)) => return Err(keychain_refused(status)),
-    };
-    let in_keyring = match entry.map(keyring::Entry::delete_credential) {
-        Some(Ok(())) => true,
-        None | Some(Err(keyring::Error::NoEntry)) => false,
-        Some(Err(error)) => return Err(refused(error)),
-    };
-    Ok(in_keychain || in_keyring)
+pub(crate) fn level(keyring: &str, kind: KeyKind) -> Result<KeyLevel, Phrase> {
+    if file_only() {
+        return Ok(KeyLevel::File);
+    }
+    let account = account(keyring, kept_as(kind))?;
+    keystore::device::entry(SERVICE, &account).map_err(refused)?;
+    level_in(front(&account, None)?.as_deref())
 }
 
-fn kept(entry: &keyring::Entry) -> Result<Option<Zeroizing<Vec<u8>>>, Phrase> {
-    match entry.get_secret() {
-        Ok(seed) => Ok(Some(Zeroizing::new(seed))),
-        Err(keyring::Error::NoEntry) => Ok(None),
-        Err(error) => Err(refused(error)),
+fn level_in(keychain: Option<&dyn Keychain>) -> Result<KeyLevel, Phrase> {
+    let Some(keychain) = keychain else {
+        return Ok(KeyLevel::OsKeyring);
+    };
+    match keychain.find() {
+        Ok(()) | Err(LOCKED) => Ok(KeyLevel::Keychain),
+        Err(NOT_FOUND | NOT_ENTITLED) => Ok(KeyLevel::OsKeyring),
+        Err(status) => Err(keychain_refused(status)),
     }
 }
 
-pub(crate) fn reset_failed_store(error: &keyring::Error) {
-    let platform_failed = matches!(error, keyring::Error::PlatformFailure(_));
-    if platform_failed {
-        keyring::unset_default_store();
-    }
-}
-
-pub(crate) fn refused(error: keyring::Error) -> Phrase {
-    reset_failed_store(&error);
-    tracing::info!(target: "ducktape::keys", %error, "OS key store refused");
+fn words(refusal: Refusal) -> Phrase {
     let (no_keyring, no_keyring_ko) = match cfg!(target_os = "linux") {
         true => (
             " If this device has no keyring, start the app with DUCKTAPE_DEVICE_KEY_STORE=file to keep its key in a file.",
@@ -435,8 +462,9 @@ pub(crate) fn refused(error: keyring::Error) -> Phrase {
         ),
         false => ("", ""),
     };
-    match error {
-        keyring::Error::NoStorageAccess(_) => phrase(
+    match refusal {
+        Refusal::Front(status) => keychain_refused(status),
+        Refusal::Locked => phrase(
             format!(
                 "The system's key store is locked or has no keyring yet. Unlock it or make one, then try again.{no_keyring}"
             ),
@@ -444,7 +472,7 @@ pub(crate) fn refused(error: keyring::Error) -> Phrase {
                 "시스템 키 저장소가 잠겨 있거나 아직 키링이 없습니다. 잠금을 풀거나 키링을 만든 뒤 다시 시도하세요.{no_keyring_ko}"
             ),
         ),
-        keyring::Error::Ambiguous(_) => phrase(
+        Refusal::Several => phrase(
             format!(
                 "The system's key store holds more than one {SERVICE} key for this network, so none is used. Remove the one this device doesn't use, then try again."
             ),
@@ -452,7 +480,7 @@ pub(crate) fn refused(error: keyring::Error) -> Phrase {
                 "시스템 키 저장소에 이 네트워크의 {SERVICE} 키가 둘 이상 있어 어느 것도 쓰지 않았습니다. 이 기기가 쓰지 않는 키를 지운 뒤 다시 시도하세요."
             ),
         ),
-        _ => phrase(
+        Refusal::Unanswered => phrase(
             format!(
                 "The system's key store said no or didn't answer. If it asks, allow this app, then try again.{no_keyring}"
             ),
@@ -460,7 +488,56 @@ pub(crate) fn refused(error: keyring::Error) -> Phrase {
                 "시스템 키 저장소가 거부했거나 응답하지 않았습니다. 물어보면 이 앱을 허용한 뒤 다시 시도하세요.{no_keyring_ko}"
             ),
         ),
+        Refusal::Elsewhere => phrase(
+            "This device's key is kept behind Touch ID by the installed Ducktape; this build can't open it.",
+            "이 기기의 키는 설치된 Ducktape가 Touch ID 뒤에 보관하고 있어, 이 빌드에서는 열 수 없습니다.",
+        ),
+        Refusal::Damaged => phrase(
+            "This device's key is damaged.",
+            "이 기기의 키가 손상되었습니다.",
+        ),
+        Refusal::Another => phrase(
+            "This device already keeps another key for this network.",
+            "이 기기에는 이 네트워크의 다른 키가 이미 있습니다.",
+        ),
+        Refusal::NotMoved(status) => not_moved(status),
+        Refusal::NotMarked => phrase(
+            "This device's key moved behind Touch ID, but its old copy in the login keychain couldn't be marked as moved, so the key is safe in both places. Try again to open it.",
+            "이 기기의 키를 Touch ID 뒤로 옮겼지만, 로그인 키체인에 있던 사본에 옮겼다는 표시를 하지 못했습니다. 키는 두 곳에 안전하게 있습니다. 다시 시도해 여세요.",
+        ),
+        Refusal::TakenAway => phrase(
+            "This device's key was taken away while it was being kept. Try again.",
+            "이 기기의 키를 보관하는 사이에 키가 사라졌습니다. 다시 시도하세요.",
+        ),
+        Refusal::Unread(error) => phrase(
+            format!("This device's key could not be read: {error}"),
+            format!("이 기기의 키를 읽지 못했습니다: {error}"),
+        ),
+        Refusal::Unkept(error) => phrase(
+            format!("This device's key could not be kept: {error}"),
+            format!("이 기기의 키를 보관하지 못했습니다: {error}"),
+        ),
+        Refusal::NotForgotten(error) => phrase(
+            format!("This device's key could not be removed: {error}"),
+            format!("이 기기의 키를 지우지 못했습니다: {error}"),
+        ),
     }
+}
+
+fn not_moved(status: i32) -> Phrase {
+    tracing::info!(target: "ducktape::keys", status, "data protection keychain refused the move");
+    let (unlock, unlock_ko) = match status {
+        LOCKED => (" Unlock this Mac first.", " 먼저 이 Mac의 잠금을 푸세요."),
+        _ => ("", ""),
+    };
+    phrase(
+        format!(
+            "This device's key couldn't move behind Touch ID, so it stays safe where it was; the move is tried again next time.{unlock}"
+        ),
+        format!(
+            "이 기기의 키를 Touch ID 뒤로 옮기지 못해 원래 자리에 안전하게 두었습니다. 다음에 다시 옮겨 봅니다.{unlock_ko}"
+        ),
+    )
 }
 
 fn keychain_refused(status: i32) -> Phrase {
@@ -482,306 +559,6 @@ fn keychain_refused(status: i32) -> Phrase {
             "The system's key store said no or didn't answer. Try again.",
             "시스템 키 저장소가 거부했거나 응답하지 않았습니다. 다시 시도하세요.",
         ),
-    }
-}
-
-const DAMAGED: Both<&'static str> = Both::new(
-    "this device's key is damaged",
-    "이 기기의 키가 손상되었습니다.",
-);
-const ANOTHER_KEY: Both<&'static str> = Both::new(
-    "this device already keeps another key for this network",
-    "이 기기에는 이 네트워크의 다른 키가 이미 있습니다.",
-);
-
-fn file(keyring: &str, kind: KeyKind) -> Result<PathBuf, Phrase> {
-    let name = match kind {
-        KeyKind::Ed25519 => "device.key",
-        KeyKind::MlDsa65 => "device-mldsa65.key",
-    };
-    Ok(super::keystore_root(keyring)?.join(name))
-}
-
-fn decode(seed: &[u8]) -> Result<ed25519::PrivateKey, Phrase> {
-    ed25519::PrivateKey::decode(Copying(seed)).map_err(|_| DAMAGED.into())
-}
-
-fn open(
-    keyring: &str,
-    legacy: bool,
-    prompt: &Prompt,
-) -> Result<Option<ed25519::PrivateKey>, Phrase> {
-    #[cfg(test)]
-    tests::opened_on(keyring, prompt);
-    let stores = stores(keyring, KeyKind::Ed25519, Some(prompt))?;
-    let (keychain, entry) = split(&stores);
-    open_in(keychain, entry, &file(keyring, KeyKind::Ed25519)?, legacy)
-}
-
-fn open_mldsa(
-    keyring: &str,
-    prompt: &Prompt,
-    open: KeyOpen,
-) -> Result<Option<mldsa::SigningKey>, Phrase> {
-    let stores = stores(keyring, KeyKind::MlDsa65, Some(prompt))?;
-    let (keychain, entry) = split(&stores);
-    let seed = open_seed_in(keychain, entry, &file(keyring, KeyKind::MlDsa65)?, open)?;
-    Ok(seed.map(|seed| mldsa::SigningKey::from_seed(&seed)))
-}
-
-fn signer(key: impl noded_client::Signer + 'static) -> Arc<dyn noded_client::Signer> {
-    Arc::new(key)
-}
-
-pub(crate) fn open_all(keyring: &str, prompt: &Prompt) -> Result<NetworkKeys, Phrase> {
-    Ok(NetworkKeys {
-        classical: open(keyring, true, prompt)?.map(signer),
-        moved: open_mldsa(keyring, prompt, KeyOpen::Held)?.map(signer),
-    })
-}
-
-pub(crate) fn make(
-    keyring: &str,
-    kind: KeyKind,
-    prompt: &Prompt,
-) -> Result<Option<Arc<dyn noded_client::Signer>>, Phrase> {
-    match kind {
-        KeyKind::Ed25519 => Ok(open(keyring, super::key_exists(keyring), prompt)?.map(signer)),
-        KeyKind::MlDsa65 => Ok(open_mldsa(keyring, prompt, KeyOpen::Made)?.map(signer)),
-    }
-}
-
-fn open_seed_in(
-    keychain: Option<&dyn Keychain>,
-    entry: Option<&keyring::Entry>,
-    file: &Path,
-    open: KeyOpen,
-) -> Result<Option<Zeroizing<[u8; 32]>>, Phrase> {
-    let keychain = match keychain {
-        Some(keychain) => match keychain.copy() {
-            Ok(seed) => return seed_of(&seed).map(Some),
-            Err(NOT_FOUND) => Some(keychain),
-            Err(NOT_ENTITLED) => None,
-            Err(status) => return Err(keychain_refused(status)),
-        },
-        None => None,
-    };
-    let held = match entry {
-        Some(entry) => kept(entry)?,
-        None => read_file(file)?,
-    };
-    if let Some(seed) = held {
-        return seed_of(&seed).map(Some);
-    }
-    if open == KeyOpen::Held {
-        return Ok(None);
-    }
-    let seed = new_seed();
-    if let Some(keychain) = keychain {
-        match keychain.add(seed.as_slice()) {
-            Ok(()) => return Ok(Some(seed)),
-            Err(NOT_ENTITLED) => {}
-            Err(DUPLICATE) => {
-                return seed_of(&keychain.copy().map_err(keychain_refused)?).map(Some);
-            }
-            Err(status) => return Err(keychain_refused(status)),
-        }
-    }
-    match entry {
-        Some(entry) => entry.set_secret(seed.as_slice()).map_err(refused)?,
-        None => save_file(file, seed.as_slice())?,
-    }
-    Ok(Some(seed))
-}
-
-fn seed_of(bytes: &[u8]) -> Result<Zeroizing<[u8; 32]>, Phrase> {
-    let seed: [u8; 32] = bytes.try_into().map_err(|_| Phrase::from(DAMAGED))?;
-    Ok(Zeroizing::new(seed))
-}
-
-fn new_seed() -> Zeroizing<[u8; 32]> {
-    use rand::RngCore as _;
-    let mut seed = Zeroizing::new([0u8; 32]);
-    rand::rngs::OsRng.fill_bytes(seed.as_mut_slice());
-    seed
-}
-
-fn read_file(path: &Path) -> Result<Option<Zeroizing<Vec<u8>>>, Phrase> {
-    match std::fs::read(path) {
-        Ok(seed) => Ok(Some(Zeroizing::new(seed))),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(phrase(
-            format!("this device's key could not be read: {error}"),
-            format!("이 기기의 키를 읽지 못했습니다: {error}"),
-        )),
-    }
-}
-
-fn open_in(
-    keychain: Option<&dyn Keychain>,
-    entry: Option<&keyring::Entry>,
-    file: &Path,
-    legacy: bool,
-) -> Result<Option<ed25519::PrivateKey>, Phrase> {
-    let keychain = match keychain {
-        Some(keychain) => match keychain.copy() {
-            Ok(seed) => return decode(&seed).map(Some),
-            Err(NOT_FOUND) => Some(keychain),
-            Err(NOT_ENTITLED) => None,
-            Err(status) => return Err(keychain_refused(status)),
-        },
-        None => None,
-    };
-    match load_in(entry, file)? {
-        Some(key) => match keychain {
-            Some(keychain) => move_in(keychain, entry, key).map(Some),
-            None => Ok(Some(key)),
-        },
-        None if legacy => Ok(None),
-        None => mint(keychain, entry, file).map(Some),
-    }
-}
-
-fn move_in(
-    keychain: &dyn Keychain,
-    entry: Option<&keyring::Entry>,
-    key: ed25519::PrivateKey,
-) -> Result<ed25519::PrivateKey, Phrase> {
-    match keychain.add(&Zeroizing::new(key.encode().to_vec())) {
-        Ok(()) => {}
-        Err(NOT_ENTITLED) => return Ok(key),
-        Err(DUPLICATE) => return decode(&keychain.copy().map_err(keychain_refused)?),
-        Err(status) => {
-            tracing::info!(target: "ducktape::keys", status, "data protection keychain refused the move");
-            let (unlock, unlock_ko) = match status {
-                LOCKED => (" Unlock this Mac first.", " 먼저 이 Mac의 잠금을 푸세요."),
-                _ => ("", ""),
-            };
-            return Err(phrase(
-                format!(
-                    "This device's key couldn't move behind Touch ID, so it stays safe where it was; the move is tried again next time.{unlock}"
-                ),
-                format!(
-                    "이 기기의 키를 Touch ID 뒤로 옮기지 못해 원래 자리에 안전하게 두었습니다. 다음에 다시 옮겨 봅니다.{unlock_ko}"
-                ),
-            ));
-        }
-    }
-    if let Some(entry) = entry {
-        entry.set_secret(MOVED).map_err(|error| {
-            tracing::info!(target: "ducktape::keys", %error, "the file keychain's copy of a moved key was not marked");
-            phrase(
-                "This device's key moved behind Touch ID, but its old copy in the login keychain couldn't be marked as moved, so the key is safe in both places. Try again to open it.",
-                "이 기기의 키를 Touch ID 뒤로 옮겼지만, 로그인 키체인에 있던 사본에 옮겼다는 표시를 하지 못했습니다. 키는 두 곳에 안전하게 있습니다. 다시 시도해 여세요.",
-            )
-        })?;
-    }
-    Ok(key)
-}
-
-fn add(keychain: &dyn Keychain, key: &ed25519::PrivateKey) -> Result<bool, Phrase> {
-    match keychain.add(&Zeroizing::new(key.encode().to_vec())) {
-        Ok(()) => Ok(true),
-        Err(NOT_ENTITLED) => Ok(false),
-        Err(DUPLICATE) => match decode(&keychain.copy().map_err(keychain_refused)?)? {
-            kept if kept.public_key() == key.public_key() => Ok(true),
-            _ => Err(ANOTHER_KEY.into()),
-        },
-        Err(status) => Err(keychain_refused(status)),
-    }
-}
-
-fn load_in(
-    entry: Option<&keyring::Entry>,
-    file: &Path,
-) -> Result<Option<ed25519::PrivateKey>, Phrase> {
-    if let Some(entry) = entry
-        && let Some(seed) = kept(entry)?
-    {
-        if *seed == MOVED {
-            return Err(phrase(
-                "This device's key is kept behind Touch ID by the installed Ducktape; this build can't open it.",
-                "이 기기의 키는 설치된 Ducktape가 Touch ID 뒤에 보관하고 있어, 이 빌드에서는 열 수 없습니다.",
-            ));
-        }
-        return decode(&seed).map(Some);
-    }
-    load_file(file)
-}
-
-fn load_file(path: &Path) -> Result<Option<ed25519::PrivateKey>, Phrase> {
-    match read_file(path)? {
-        Some(seed) => decode(&seed).map(Some),
-        None => Ok(None),
-    }
-}
-
-pub(crate) fn save(keyring: &str, key: &ed25519::PrivateKey) -> Result<(), Phrase> {
-    let stores = stores(keyring, KeyKind::Ed25519, Some(&Prompt::standing()))?;
-    let (keychain, entry) = split(&stores);
-    save_in(keychain, entry, &file(keyring, KeyKind::Ed25519)?, key)
-}
-
-fn save_in(
-    keychain: Option<&dyn Keychain>,
-    entry: Option<&keyring::Entry>,
-    file: &Path,
-    key: &ed25519::PrivateKey,
-) -> Result<(), Phrase> {
-    match load_in(entry, file)? {
-        Some(kept) if kept.public_key() == key.public_key() => return Ok(()),
-        Some(_) => return Err(ANOTHER_KEY.into()),
-        None => {}
-    }
-    if let Some(keychain) = keychain
-        && add(keychain, key)?
-    {
-        return Ok(());
-    }
-    let seed = Zeroizing::new(key.encode().to_vec());
-    match entry {
-        Some(entry) => entry.set_secret(&seed).map_err(refused),
-        None => save_file(file, &seed),
-    }
-}
-
-fn save_file(path: &Path, seed: &[u8]) -> Result<(), Phrase> {
-    path.parent()
-        .map_or(Ok(()), std::fs::create_dir_all)
-        .and_then(|()| noded_client::fs::atomic_write(path, seed, true))
-        .map_err(|error| {
-            phrase(
-                format!("this device's key could not be kept: {error}"),
-                format!("이 기기의 키를 보관하지 못했습니다: {error}"),
-            )
-        })
-}
-
-fn mint(
-    keychain: Option<&dyn Keychain>,
-    entry: Option<&keyring::Entry>,
-    file: &Path,
-) -> Result<ed25519::PrivateKey, Phrase> {
-    let key = decode(new_seed().as_slice())?;
-    save_in(keychain, entry, file, &key)?;
-    Ok(key)
-}
-
-pub(crate) fn level(keyring: &str, kind: KeyKind) -> Result<KeyLevel, Phrase> {
-    match stores(keyring, kind, None)? {
-        Some((keychain, _)) => level_in(keychain.as_deref()),
-        None => Ok(KeyLevel::File),
-    }
-}
-
-fn level_in(keychain: Option<&dyn Keychain>) -> Result<KeyLevel, Phrase> {
-    let Some(keychain) = keychain else {
-        return Ok(KeyLevel::OsKeyring);
-    };
-    match keychain.find() {
-        Ok(()) | Err(LOCKED) => Ok(KeyLevel::Keychain),
-        Err(NOT_FOUND | NOT_ENTITLED) => Ok(KeyLevel::OsKeyring),
-        Err(status) => Err(keychain_refused(status)),
     }
 }
 
@@ -1029,11 +806,10 @@ mod keychain {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::Path;
     use std::rc::Rc;
 
-    fn english(said: Phrase) -> String {
-        said.of(ducktape_host::locale::Tongue::English).to_string()
-    }
+    use ducktape_host::locale::Tongue;
 
     #[test]
     fn the_release_signature_grants_the_keychain_group_the_device_key_is_kept_in() {
@@ -1049,7 +825,10 @@ mod tests {
     static OPENED: std::sync::Mutex<Vec<(String, std::thread::ThreadId, usize)>> =
         std::sync::Mutex::new(Vec::new());
 
-    pub(super) fn opened_on(keyring: &str, prompt: &Prompt) {
+    pub(super) fn opened_on(keyring: &str, prompt: Option<&Prompt>) {
+        let Some(prompt) = prompt else {
+            return;
+        };
         let question = Arc::as_ptr(&prompt.0) as usize;
         OPENED
             .lock()
@@ -1157,135 +936,17 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_kept_key_loads_back_the_same_and_only_its_owner_reads_it() {
-        let dir =
-            std::env::temp_dir().join(format!("ducktape-device-key-{}", rand::random::<u64>()));
-        let path = dir.join("testkit").join("device.key");
-        assert!(load_file(&path).unwrap().is_none());
-        let key = decode(&[7u8; 32]).unwrap();
-        save_file(&path, &key.encode()).unwrap();
-        let again = load_file(&path).unwrap().expect("kept");
-        assert_eq!(key.public_key(), again.public_key());
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            let mode = std::fs::metadata(&path).unwrap().permissions().mode();
-            assert_eq!(mode & 0o077, 0, "readable by others: {mode:o}");
-        }
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    fn store(held: Option<&ed25519::PrivateKey>, error: Option<keyring::Error>) -> keyring::Entry {
-        let mock = keyring::mock::Cred {
-            specifiers: (SERVICE.into(), "device-key:test".into()),
-            inner: Default::default(),
-        };
-        mock.inner.lock().unwrap().get_mut().secret = held.map(|key| key.encode().to_vec());
-        if let Some(error) = error {
-            mock.set_error(error);
-        }
-        keyring::Entry::new_with_credential(std::sync::Arc::new(mock))
-    }
-
-    fn held(entry: &keyring::Entry) -> Option<Vec<u8>> {
-        let mock: &keyring::mock::Cred = entry.as_any().downcast_ref().unwrap();
-        mock.inner.lock().unwrap().get_mut().secret.clone()
-    }
-
-    fn platform(text: &str) -> Box<dyn std::error::Error + Send + Sync> {
-        text.into()
-    }
-
-    #[test]
-    fn a_store_that_refuses_never_mints_and_never_writes() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("testkit").join("device.key");
-        let account = decode(&[3u8; 32]).unwrap();
-        let refusals = [
-            keyring::Error::NoStorageAccess(platform("prompt dismissed")),
-            keyring::Error::PlatformFailure(platform("errSecAuthFailed")),
-            keyring::Error::Ambiguous(Vec::new()),
-        ];
-        for refusal in refusals {
-            let shown = refusal.to_string();
-            let two_keys = matches!(refusal, keyring::Error::Ambiguous(_));
-            let entry = store(Some(&account), Some(refusal));
-            let sentence = english(open_in(None, Some(&entry), &file, false).expect_err(&shown));
-            assert!(sentence.contains("try again"), "{shown}: {sentence}");
-            assert_eq!(
-                sentence.contains("DUCKTAPE_DEVICE_KEY_STORE=file"),
-                cfg!(target_os = "linux") && !two_keys,
-                "{shown}: {sentence}"
-            );
-            assert_eq!(
-                held(&entry).as_deref(),
-                Some(account.encode().as_ref()),
-                "{shown}: the store's key was replaced"
-            );
-            assert!(!file.exists(), "{shown}: a key went to the file");
-        }
-    }
-
-    #[test]
-    fn a_store_that_holds_nothing_gets_one_key() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("device.key");
-        let entry = store(None, None);
-        assert!(open_in(None, Some(&entry), &file, true).unwrap().is_none());
-        assert!(
-            held(&entry).is_none(),
-            "made one beside a password-locked key"
-        );
-        let made = open_in(None, Some(&entry), &file, false).unwrap().unwrap();
-        assert_eq!(held(&entry).as_deref(), Some(made.encode().as_ref()));
-        let again = open_in(None, Some(&entry), &file, false).unwrap().unwrap();
-        assert_eq!(made.public_key(), again.public_key());
-        assert!(!file.exists());
-    }
-
-    #[test]
-    fn a_key_is_never_kept_over_another() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("device.key");
-        let (account, other) = (decode(&[3u8; 32]).unwrap(), decode(&[4u8; 32]).unwrap());
-        let entry = store(Some(&account), None);
-        assert!(save_in(None, Some(&entry), &file, &other).is_err());
-        assert_eq!(held(&entry).as_deref(), Some(account.encode().as_ref()));
-        save_in(None, Some(&entry), &file, &account).unwrap();
-        let refusing = store(
-            Some(&account),
-            Some(keyring::Error::NoStorageAccess(platform("locked"))),
-        );
-        assert!(save_in(None, Some(&refusing), &file, &other).is_err());
-        assert_eq!(held(&refusing).as_deref(), Some(account.encode().as_ref()));
-        save_file(&file, &account.encode()).unwrap();
-        assert!(save_in(None, None, &file, &other).is_err());
-        assert!(save_in(None, Some(&store(None, None)), &file, &other).is_err());
-        assert_eq!(std::fs::read(&file).unwrap(), account.encode().as_ref());
-        let nothing = dir.path().join("nothing.key");
-        let keychain = Fake::default();
-        assert!(save_in(Some(&keychain), Some(&entry), &nothing, &other).is_err());
-        assert!(keychain.held().is_none(), "kept beside the file keychain's");
-        let (keychain, empty) = (Fake::holding(&account), store(None, None));
-        save_in(Some(&keychain), Some(&empty), &nothing, &account).unwrap();
-        assert!(save_in(Some(&keychain), Some(&empty), &nothing, &other).is_err());
-        assert_eq!(keychain.held().as_deref(), Some(account.encode().as_ref()));
-        assert!(held(&empty).is_none());
-    }
-
     #[derive(Default)]
     struct Fake {
         held: std::cell::RefCell<Option<Vec<u8>>>,
         read: std::cell::Cell<Option<i32>>,
-        add: Option<i32>,
         asked: std::cell::Cell<u32>,
     }
 
     impl Fake {
-        fn holding(key: &ed25519::PrivateKey) -> Self {
+        fn holding(seed: &Seed) -> Self {
             let fake = Self::default();
-            fake.held.replace(Some(key.encode().to_vec()));
+            fake.held.replace(Some(seed.to_vec()));
             fake
         }
 
@@ -1309,10 +970,9 @@ mod tests {
 
         fn add(&self, seed: &[u8]) -> Result<(), i32> {
             self.asked.set(self.asked.get() + 1);
-            match (self.add, self.held()) {
-                (Some(status), _) => Err(status),
-                (None, Some(_)) => Err(DUPLICATE),
-                (None, None) => {
+            match self.held() {
+                Some(_) => Err(DUPLICATE),
+                None => {
                     self.held.replace(Some(seed.to_vec()));
                     Ok(())
                 }
@@ -1368,48 +1028,55 @@ mod tests {
         }
     }
 
+    fn seed(byte: u8) -> Seed {
+        Zeroizing::new([byte; 32])
+    }
+
+    fn public(kind: Kind, seed: &Seed) -> Vec<u8> {
+        kind.signer(seed).public_key()
+    }
+
+    fn behind(keychain: Sealed, kind: Kind, file: &Path) -> Place {
+        Place::in_file(kind, file.to_owned()).behind(Box::new(Behind(Box::new(keychain))))
+    }
+
     #[test]
     fn a_question_reads_the_vault_key_once_for_every_network_and_kind_until_it_is_locked() {
         struct Network {
-            key: ed25519::PrivateKey,
+            seed: Seed,
             classical: (Rc<Fake>, Rc<Fake>),
             moved: (Rc<Fake>, Rc<Fake>),
         }
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("device.key");
-        let mldsa_file = dir.path().join("device-mldsa65.key");
         let vault = Rc::new(Fake::default());
         let fakes = || (Rc::new(Fake::default()), Rc::new(Fake::default()));
         let networks: Vec<Network> = (3u8..6)
-            .map(|seed| Network {
-                key: decode(&[seed; 32]).unwrap(),
+            .map(|byte| Network {
+                seed: seed(byte),
                 classical: fakes(),
                 moved: fakes(),
             })
             .collect();
+        let place = |(sealed, before): &(Rc<Fake>, Rc<Fake>), kind, question: &Prompt| {
+            behind(sealed_asking(&vault, sealed, before, question), kind, &file)
+        };
         let standing = Standing::none();
         let first = standing.question();
         for network in &networks {
-            let (sealed, before) = &network.classical;
-            let classical = sealed_asking(&vault, sealed, before, &first);
-            assert!(add(&classical, &network.key).unwrap());
-            let (sealed, before) = &network.moved;
-            let moved = sealed_asking(&vault, sealed, before, &first);
-            let made = open_seed_in(Some(&moved), None, &mldsa_file, KeyOpen::Made);
-            assert!(made.unwrap().is_some());
+            place(&network.classical, Kind::Ed25519, &first)
+                .keep(network.seed.clone())
+                .unwrap();
+            place(&network.moved, Kind::MlDsa65, &first).make().unwrap();
         }
         let open_every_network = |question: &Prompt| {
             for network in &networks {
-                let (sealed, before) = &network.classical;
-                let classical = sealed_asking(&vault, sealed, before, question);
-                let opened = open_in(Some(&classical), None, &file, false);
+                let opened = place(&network.classical, Kind::Ed25519, question).open();
                 assert_eq!(
                     opened.unwrap().unwrap().public_key(),
-                    network.key.public_key()
+                    public(Kind::Ed25519, &network.seed)
                 );
-                let (sealed, before) = &network.moved;
-                let moved = sealed_asking(&vault, sealed, before, question);
-                let opened = open_seed_in(Some(&moved), None, &mldsa_file, KeyOpen::Held);
+                let opened = place(&network.moved, Kind::MlDsa65, question).open();
                 assert!(opened.unwrap().is_some());
             }
         };
@@ -1438,9 +1105,8 @@ mod tests {
         );
         standing.end();
         vault.read.set(Some(CANCELLED));
-        let (sealed, before) = &networks[0].classical;
-        let refused = sealed_asking(&vault, sealed, before, &standing.question());
-        assert!(open_in(Some(&refused), None, &file, false).is_err());
+        let refused = place(&networks[0].classical, Kind::Ed25519, &standing.question());
+        assert!(refused.open().is_err());
         open_every_network(&standing.question());
         open_every_network(&standing.question());
         assert_eq!(
@@ -1449,7 +1115,6 @@ mod tests {
             "after a refusal the next open did not read the vault exactly once"
         );
         assert!(!file.exists());
-        assert!(!mldsa_file.exists());
     }
 
     #[test]
@@ -1457,31 +1122,24 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("device.key");
         let vault = Rc::new(Fake::default());
-        let networks: Vec<_> = (3u8..6)
-            .map(|seed| {
-                let key = decode(&[seed; 32]).unwrap();
-                (key, Rc::new(Fake::default()), Rc::new(Fake::default()))
-            })
-            .collect();
-        for (key, sealed, before) in &networks {
-            assert!(add(&sealed_under(&vault, sealed, before), key).unwrap());
+        for byte in 3u8..6 {
+            let (sealed, before) = (Rc::new(Fake::default()), Rc::new(Fake::default()));
+            let place = || {
+                let sealed = sealed_under(&vault, &sealed, &before);
+                behind(sealed, Kind::Ed25519, &file)
+            };
+            place().keep(seed(byte)).unwrap();
             let kept = sealed.held().expect("the network's key was kept");
-            let in_the_clear = kept
-                .windows(32)
-                .any(|window| window == key.encode().as_ref());
+            let in_the_clear = kept.windows(32).any(|window| window == *seed(byte));
             assert!(!in_the_clear, "a network's key was kept in the clear");
-        }
-        let opened_from = |(key, sealed, before): &(ed25519::PrivateKey, Rc<Fake>, Rc<Fake>)| {
             let asked_before = before.asked.get();
-            let kept = sealed_under(&vault, sealed, before);
-            let opened = open_in(Some(&kept), None, &file, false).unwrap().unwrap();
-            assert_eq!(opened.public_key(), key.public_key());
-            before.asked.get() - asked_before
-        };
-        for network in &networks {
             assert_eq!(
-                opened_from(network),
-                0,
+                place().open().unwrap().unwrap().public_key(),
+                public(Kind::Ed25519, &seed(byte))
+            );
+            assert_eq!(
+                before.asked.get(),
+                asked_before,
                 "a network's key was read from a Touch ID item of its own"
             );
         }
@@ -1493,16 +1151,14 @@ mod tests {
     fn a_key_behind_its_own_touch_id_item_is_sealed_once_and_that_item_deleted() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("device.key");
-        let key = decode(&[3u8; 32]).unwrap();
         let (vault, sealed) = (Rc::new(Fake::default()), Rc::new(Fake::default()));
-        let before = Rc::new(Fake::holding(&key));
-        let opened = open_in(
-            Some(&sealed_under(&vault, &sealed, &before)),
-            None,
-            &file,
-            false,
-        );
-        assert_eq!(opened.unwrap().unwrap().public_key(), key.public_key());
+        let before = Rc::new(Fake::holding(&seed(3)));
+        let place = || {
+            let sealed = sealed_under(&vault, &sealed, &before);
+            behind(sealed, Kind::Ed25519, &file)
+        };
+        let opened = || place().open().unwrap().unwrap().public_key();
+        assert_eq!(opened(), public(Kind::Ed25519, &seed(3)));
         assert!(
             before.held().is_none(),
             "the earlier build's item was left behind"
@@ -1510,19 +1166,13 @@ mod tests {
         assert!(sealed.held().is_some(), "the moved key was not sealed");
         assert!(vault.held().is_some(), "no vault key sealed the moved key");
         let asked = before.asked.get();
-        let again = open_in(
-            Some(&sealed_under(&vault, &sealed, &before)),
-            None,
-            &file,
-            false,
-        );
-        assert_eq!(again.unwrap().unwrap().public_key(), key.public_key());
+        assert_eq!(opened(), public(Kind::Ed25519, &seed(3)));
         assert_eq!(
             before.asked.get(),
             asked,
             "a sealed key was looked for behind its own Touch ID again"
         );
-        assert!(forget_in(Some(&sealed_under(&vault, &sealed, &before)), None).unwrap());
+        assert!(place().forget().unwrap());
         assert!(
             sealed.held().is_none(),
             "a left network's key stayed sealed"
@@ -1538,32 +1188,27 @@ mod tests {
     fn a_sealed_key_opens_only_under_its_vault_key_and_a_refusal_writes_nothing() {
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("device.key");
-        let key = decode(&[3u8; 32]).unwrap();
         let (vault, sealed) = (Rc::new(Fake::default()), Rc::new(Fake::default()));
         let before = Rc::new(Fake::default());
-        assert!(add(&sealed_under(&vault, &sealed, &before), &key).unwrap());
+        let place = |vault: &Rc<Fake>| {
+            let sealed = sealed_under(vault, &sealed, &before);
+            behind(sealed, Kind::Ed25519, &file)
+        };
+        let refused = |vault: &Rc<Fake>, why: &str| place(vault).open().map(drop).expect_err(why);
+        place(&vault).keep(seed(3)).unwrap();
         let kept = sealed.held();
         vault.read.set(Some(CANCELLED));
-        let open = |vault: &Rc<Fake>| {
-            open_in(
-                Some(&sealed_under(vault, &sealed, &before)),
-                None,
-                &file,
-                false,
-            )
-        };
-        let sentence = english(open(&vault).expect_err("a cancelled Touch ID opened the key"));
-        assert!(sentence.contains("cancelled"), "{sentence}");
-        let other_vault = Rc::new(Fake::default());
-        other_vault.held.replace(Some(vec![9u8; 32]));
+        let cancelled = refused(&vault, "a cancelled Touch ID opened the key");
         assert!(
-            open(&other_vault).is_err(),
-            "a key opened under another vault key"
+            matches!(cancelled, Refusal::Front(CANCELLED)),
+            "{cancelled:?}"
         );
+        let other_vault = Rc::new(Fake::holding(&seed(9)));
+        refused(&other_vault, "a key opened under another vault key");
         let no_vault = Rc::new(Fake::default());
-        assert!(
-            open(&no_vault).is_err(),
-            "a sealed key with no vault key was taken for none"
+        refused(
+            &no_vault,
+            "a sealed key with no vault key was taken for none",
         );
         assert!(
             no_vault.held().is_none(),
@@ -1574,262 +1219,77 @@ mod tests {
     }
 
     #[test]
-    fn an_mldsa_seed_is_minted_once_where_the_store_is_and_read_back_the_same() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("device-mldsa65.key");
-        let keychain = Fake::default();
-        assert!(
-            open_seed_in(Some(&keychain), None, &file, KeyOpen::Held)
-                .unwrap()
-                .is_none()
-        );
-        assert_eq!(keychain.held(), None, "a held open made a seed");
-        let made = open_seed_in(Some(&keychain), None, &file, KeyOpen::Made)
-            .unwrap()
-            .unwrap();
-        assert_eq!(keychain.held().as_deref(), Some(made.as_slice()));
-        let held = open_seed_in(Some(&keychain), None, &file, KeyOpen::Held)
-            .unwrap()
-            .unwrap();
-        assert_eq!(*held, *made);
-        assert!(!file.exists());
-        assert!(
-            open_seed_in(None, None, &file, KeyOpen::Held)
-                .unwrap()
-                .is_none()
-        );
-        assert!(!file.exists(), "a held open wrote a file");
-        let filed = open_seed_in(None, None, &file, KeyOpen::Made)
-            .unwrap()
-            .unwrap();
-        let held = open_seed_in(None, None, &file, KeyOpen::Held)
-            .unwrap()
-            .unwrap();
-        assert_eq!(*held, *filed);
-        let refusing = Fake {
-            read: std::cell::Cell::new(Some(AUTH_FAILED)),
-            ..Fake::default()
-        };
-        assert!(open_seed_in(Some(&refusing), None, &file, KeyOpen::Made).is_err());
-        assert_eq!(refusing.held(), None);
-    }
-
-    #[test]
-    fn forgetting_a_key_deletes_it_from_both_stores_and_again_finds_none() {
-        let key = decode(&[4u8; 32]).unwrap();
-        let keychain = Fake::holding(&key);
-        let entry = store(Some(&key), None);
-        assert_eq!(forget_in(Some(&keychain), Some(&entry)), Ok(true));
-        assert_eq!(keychain.held(), None);
-        assert_eq!(held(&entry), None);
-        assert_eq!(forget_in(Some(&keychain), Some(&entry)), Ok(false));
-    }
-
-    #[test]
-    fn a_found_key_is_read_and_nothing_is_written() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("device.key");
-        let (account, other) = (decode(&[3u8; 32]).unwrap(), decode(&[4u8; 32]).unwrap());
-        let keychain = Fake::holding(&account);
-        let entry = store(Some(&other), None);
-        let opened = open_in(Some(&keychain), Some(&entry), &file, false)
-            .unwrap()
-            .unwrap();
-        assert_eq!(opened.public_key(), account.public_key());
-        assert_eq!(keychain.held().as_deref(), Some(account.encode().as_ref()));
-        assert_eq!(held(&entry).as_deref(), Some(other.encode().as_ref()));
-        assert!(!file.exists());
-    }
-
-    #[test]
-    fn a_file_keychain_key_moves_once_and_stays_the_same() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("device.key");
-        let account = decode(&[3u8; 32]).unwrap();
-        let keychain = Fake::default();
-        let entry = store(Some(&account), None);
-        let moved = open_in(Some(&keychain), Some(&entry), &file, false)
-            .unwrap()
-            .unwrap();
-        assert_eq!(moved.public_key(), account.public_key());
-        assert_eq!(keychain.held().as_deref(), Some(account.encode().as_ref()));
-        assert_eq!(held(&entry).as_deref(), Some(MOVED));
-        let again = open_in(Some(&keychain), Some(&entry), &file, false)
-            .unwrap()
-            .unwrap();
-        assert_eq!(again.public_key(), account.public_key());
-    }
-
-    #[test]
-    fn a_failed_move_leaves_the_file_keychain_key_and_mints_nothing() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("device.key");
-        let account = decode(&[3u8; 32]).unwrap();
-        let keychain = Fake {
-            add: Some(LOCKED),
-            ..Fake::default()
-        };
-        let entry = store(Some(&account), None);
-        let sentence = english(open_in(Some(&keychain), Some(&entry), &file, false).unwrap_err());
-        assert!(sentence.contains("safe where it was"), "{sentence}");
-        assert!(sentence.contains("Unlock this Mac"), "{sentence}");
-        assert_eq!(held(&entry).as_deref(), Some(account.encode().as_ref()));
-        assert!(keychain.held().is_none());
-        assert!(!file.exists());
-    }
-
-    #[test]
-    fn a_build_without_the_entitlement_uses_the_file_keychain() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("device.key");
-        let (account, other) = (decode(&[3u8; 32]).unwrap(), decode(&[4u8; 32]).unwrap());
-        let unentitled = || {
-            [
-                Fake {
-                    read: Some(NOT_ENTITLED).into(),
-                    add: Some(NOT_ENTITLED),
-                    ..Fake::default()
-                },
-                Fake {
-                    add: Some(NOT_ENTITLED),
-                    ..Fake::default()
-                },
-            ]
-        };
-        for keychain in unentitled() {
-            let entry = store(Some(&account), None);
-            let opened = open_in(Some(&keychain), Some(&entry), &file, false)
-                .unwrap()
-                .unwrap();
-            assert_eq!(opened.public_key(), account.public_key());
-            assert_eq!(held(&entry).as_deref(), Some(account.encode().as_ref()));
-            assert!(keychain.held().is_none());
-            assert!(keychain.asked.get() > 0, "the keychain was never asked");
-        }
-        for keychain in unentitled() {
-            let entry = store(None, None);
-            let made = open_in(Some(&keychain), Some(&entry), &file, false)
-                .unwrap()
-                .unwrap();
-            assert_eq!(held(&entry).as_deref(), Some(made.encode().as_ref()));
-            assert!(keychain.held().is_none());
-            let entry = store(None, None);
-            let asked = keychain.asked.get();
-            save_in(Some(&keychain), Some(&entry), &file, &other).unwrap();
-            assert_eq!(held(&entry).as_deref(), Some(other.encode().as_ref()));
-            assert!(
-                asked > 0 && keychain.asked.get() > asked,
-                "the keychain was never asked"
-            );
-        }
-        assert!(!file.exists());
-    }
-
-    #[test]
-    fn touch_id_refused_never_mints_and_never_writes() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("device.key");
-        let account = decode(&[3u8; 32]).unwrap();
-        let refusals = [
-            (CANCELLED, "cancelled"),
-            (AUTH_FAILED, "didn't match"),
-            (LOCKED, "didn't let this app ask"),
-        ];
-        for (status, says) in refusals {
+    fn a_keychain_status_is_nothing_kept_no_entitlement_or_a_refusal() {
+        let read = |status| {
             let keychain = Fake {
                 read: Some(status).into(),
-                ..Fake::holding(&account)
+                ..Fake::holding(&seed(3))
             };
-            let entry = store(None, None);
-            let sentence =
-                english(open_in(Some(&keychain), Some(&entry), &file, false).unwrap_err());
-            assert!(sentence.contains(says), "{status}: {sentence}");
-            assert_eq!(keychain.held().as_deref(), Some(account.encode().as_ref()));
-            assert!(
-                held(&entry).is_none(),
-                "{status}: a key went to the file keychain"
-            );
-            assert!(!file.exists(), "{status}: a key went to the file");
+            Behind(Box::new(keychain)).copy()
+        };
+        assert_eq!(read(NOT_FOUND), Ok(None));
+        assert_eq!(read(NOT_ENTITLED), Err(Shut::NotEntitled));
+        for status in [CANCELLED, AUTH_FAILED, LOCKED, UNREADABLE] {
+            assert_eq!(read(status), Err(Shut::Refused(status)));
         }
+        let keychain = Behind(Box::new(Fake::default()));
+        assert_eq!(keychain.delete(), Ok(false));
+        assert_eq!(keychain.add(&*seed(3)), Ok(Added::Kept));
+        assert_eq!(keychain.add(&*seed(4)), Ok(Added::Occupied));
+        assert_eq!(keychain.delete(), Ok(true));
     }
 
     #[test]
-    fn nothing_anywhere_mints_once_into_the_keychain() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("device.key");
-        let keychain = Fake::default();
-        let entry = store(None, None);
-        assert!(
-            open_in(Some(&keychain), Some(&entry), &file, true)
-                .unwrap()
-                .is_none()
-        );
-        assert!(
-            keychain.held().is_none(),
-            "made one beside a password-locked key"
-        );
-        let made = open_in(Some(&keychain), Some(&entry), &file, false)
-            .unwrap()
-            .unwrap();
-        assert_eq!(keychain.held().as_deref(), Some(made.encode().as_ref()));
-        let again = open_in(Some(&keychain), Some(&entry), &file, false)
-            .unwrap()
-            .unwrap();
-        assert_eq!(made.public_key(), again.public_key());
-        let other = decode(&[4u8; 32]).unwrap();
-        assert!(save_in(Some(&keychain), Some(&entry), &file, &other).is_err());
-        assert_eq!(keychain.held().as_deref(), Some(made.encode().as_ref()));
-        assert!(held(&entry).is_none());
-        assert!(!file.exists());
-    }
-
-    #[test]
-    fn a_move_that_races_reads_the_moved_key() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("device.key");
-        let account = decode(&[3u8; 32]).unwrap();
-        let keychain = Fake {
-            read: Some(NOT_FOUND).into(),
-            ..Fake::holding(&account)
-        };
-        let entry = store(Some(&account), None);
-        let opened = open_in(Some(&keychain), Some(&entry), &file, false)
-            .unwrap()
-            .unwrap();
-        assert_eq!(opened.public_key(), account.public_key());
-        assert_eq!(held(&entry).as_deref(), Some(account.encode().as_ref()));
-        assert!(!file.exists());
-    }
-
-    #[test]
-    fn a_moved_key_is_never_replaced_by_a_build_that_cannot_open_it() {
-        let dir = tempfile::tempdir().unwrap();
-        let file = dir.path().join("device.key");
-        let other = decode(&[4u8; 32]).unwrap();
-        assert!(decode(MOVED).is_err());
-        let unentitled = Fake {
-            read: Some(NOT_ENTITLED).into(),
-            add: Some(NOT_ENTITLED),
-            ..Fake::default()
-        };
-        let entry = store(None, None);
-        entry.set_secret(MOVED).unwrap();
-        let sentence = english(open_in(Some(&unentitled), Some(&entry), &file, false).unwrap_err());
-        assert!(sentence.contains("behind Touch ID"), "{sentence}");
-        assert!(save_in(Some(&unentitled), Some(&entry), &file, &other).is_err());
-        assert_eq!(held(&entry).as_deref(), Some(MOVED));
-        assert!(unentitled.held().is_none());
-        assert!(!file.exists());
+    fn every_refusal_is_said_in_both_languages() {
+        let failed = || std::io::Error::other("disk full");
+        let refusals = [
+            (Refusal::Front(CANCELLED), "cancelled", "취소했습니다"),
+            (Refusal::Front(AUTH_FAILED), "didn't match", "맞지 않아"),
+            (
+                Refusal::Front(LOCKED),
+                "didn't let this app ask",
+                "묻지 못하게",
+            ),
+            (Refusal::Front(UNREADABLE), "said no", "거부했거나"),
+            (Refusal::Locked, "is locked", "잠겨 있거나"),
+            (Refusal::Several, "more than one", "둘 이상"),
+            (Refusal::Unanswered, "allow this app", "이 앱을 허용"),
+            (Refusal::Elsewhere, "this build can't", "이 빌드에서는"),
+            (Refusal::Damaged, "damaged", "손상"),
+            (Refusal::Another, "another key", "다른 키"),
+            (Refusal::NotMoved(CANCELLED), "stays safe", "안전하게"),
+            (
+                Refusal::NotMoved(LOCKED),
+                "Unlock this Mac",
+                "Mac의 잠금을 푸세요",
+            ),
+            (Refusal::NotMarked, "both places", "두 곳에"),
+            (Refusal::TakenAway, "taken away", "사라졌습니다"),
+            (Refusal::Unread(failed()), "read: disk full", "disk full"),
+            (Refusal::Unkept(failed()), "kept: disk full", "disk full"),
+            (
+                Refusal::NotForgotten(failed()),
+                "removed: disk full",
+                "disk full",
+            ),
+        ];
+        for (refusal, english, korean) in refusals {
+            let which = format!("{refusal:?}");
+            let said = words(refusal);
+            let (in_english, in_korean) = (said.of(Tongue::English), said.of(Tongue::Korean));
+            assert!(in_english.contains(english), "{which}: {in_english}");
+            assert!(in_korean.contains(korean), "{which}: {in_korean}");
+            assert_ne!(in_english, in_korean, "{which}");
+        }
     }
 
     #[test]
     fn key_storage_names_the_keychain_only_once_the_key_is_there() {
-        let account = decode(&[3u8; 32]).unwrap();
         let level = |keychain: Fake| level_in(Some(&keychain));
-        assert_eq!(level(Fake::holding(&account)), Ok(KeyLevel::Keychain));
+        assert_eq!(level(Fake::holding(&seed(3))), Ok(KeyLevel::Keychain));
         let locked = Fake {
             read: Some(LOCKED).into(),
-            ..Fake::holding(&account)
+            ..Fake::holding(&seed(3))
         };
         assert_eq!(level(locked), Ok(KeyLevel::Keychain));
         assert_eq!(level(Fake::default()), Ok(KeyLevel::OsKeyring));
@@ -1845,42 +1305,30 @@ mod tests {
     #[test]
     #[ignore = "writes this Mac's login keychain"]
     fn an_unentitled_build_keeps_its_key_in_the_file_keychain() {
-        let service = "ducktape-device-key-probe";
+        const PROBE: &str = "ducktape-device-key-probe";
         let account = format!("probe:{}", rand::random::<u64>());
-        let item = keychain::Item::new(
-            service,
-            account.clone(),
-            keychain::Access::TouchId(Some(Prompt::new())),
-        );
-        assert_eq!(item.copy().map(drop), Err(NOT_ENTITLED));
-        assert_eq!(item.find(), Err(NOT_ENTITLED));
-        os_store().unwrap();
-        let entry = keyring::Entry::new(service, &account).unwrap();
+        let item = || {
+            keychain::Item::new(
+                PROBE,
+                account.clone(),
+                keychain::Access::TouchId(Some(Prompt::new())),
+            )
+        };
+        assert_eq!(item().copy().map(drop), Err(NOT_ENTITLED));
+        assert_eq!(item().find(), Err(NOT_ENTITLED));
         let dir = tempfile::tempdir().unwrap();
         let file = dir.path().join("device.key");
-        let made = open_in(Some(&item), Some(&entry), &file, false);
-        let again = open_in(Some(&item), Some(&entry), &file, false);
-        let in_file_keychain = kept(&entry);
+        let place = Place::in_os(PROBE, Kind::Ed25519, &account, file.clone())
+            .unwrap()
+            .behind(Box::new(Behind(Box::new(item()))));
+        let made = place.make().map(|key| key.public_key()).ok();
+        let entry = keystore::device::entry(PROBE, &account).unwrap();
+        let in_file_keychain = entry.get_secret();
+        let again = place.open().map(|key| key.map(|key| key.public_key()));
         entry.delete_credential().unwrap();
-        let made = made.unwrap().unwrap();
-        assert_eq!(again.unwrap().unwrap().public_key(), made.public_key());
-        assert_eq!(
-            in_file_keychain.unwrap().as_deref().map(Vec::as_slice),
-            Some(made.encode().as_ref())
-        );
+        let kept: Seed = Zeroizing::new(in_file_keychain.unwrap().try_into().unwrap());
+        assert_eq!(made, Some(public(Kind::Ed25519, &kept)));
+        assert_eq!(again.unwrap(), made);
         assert!(!file.exists());
-    }
-
-    #[test]
-    fn an_old_recovery_phrase_is_the_same_key() {
-        let seed = [9u8; 32];
-        let words = keystore::userkey::mnemonic_of_seed(&seed);
-        let from_words = decode(&keystore::userkey::seed_of_mnemonic(&words).unwrap()).unwrap();
-        assert_eq!(decode(&seed).unwrap().public_key(), from_words.public_key());
-        assert_eq!(
-            from_words.encode().as_ref(),
-            seed.as_slice(),
-            "a key encodes as its seed"
-        );
     }
 }

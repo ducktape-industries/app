@@ -6,9 +6,9 @@ painting over views. Turning it on also switches the counters on
 information and stops recording, and leaves the views' rendering and input
 as they are.
 
-## The phone's Open tab
+## The phone's Settings
 
-The Open tab shows each view's WASM memory and its CPU and tick costs,
+While Debug mode is on, Settings lists under Memory each view's WASM memory and its CPU and tick costs,
 then the trees it received and how many changed, the host's native renders
 and the inputs it saw. Agent chat messages show their recorded token usage
 on their own, through the HostDebug subscription.
@@ -24,7 +24,7 @@ on their own, through the HostDebug subscription.
   and survive switching it off and on. No per-node map, history of
   authored paths, border or HUD is kept.
 
-Open reads memory and performance on the draws it makes anyway, with no
+Settings reads memory and performance on the draws it makes anyway, with no
 timer and no redraw of its own. A rate needs two observations, so a single
 one shows n/a, and so does a view's measurement the shell does not know.
 Measuring costs something itself: compare performance with Debug mode off.
@@ -37,7 +37,7 @@ regions again** reads both ownership and the OS's regions again.
 `ducktape-app ax inspect memory --regions` gives the same reading through
 the AX door, which Debug mode opens.
 
-On a phone, Debug mode adds the memory and cost readings to Open. The app
+On a phone, Debug mode adds the memory and cost readings to Settings, under Memory. The app
 process's footprint is not the sum of the views' WASM memory: on iOS the
 views run in WebKit's own content process. Tracked native buffers show the
 prepared WASM byte buffers and the views' source and decoded images

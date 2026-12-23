@@ -37,6 +37,7 @@ pub(super) struct Ink {
     /// the ground of a row that tells a warning
     pub(super) warning_ground: Hsla,
     pub(super) ok: Hsla,
+    pub(super) agent_ground: Hsla,
 }
 
 impl Ink {
@@ -73,6 +74,7 @@ impl Ink {
             warning: colour(palette.warning),
             warning_ground: colour(palette.warning_soft),
             ok: colour(palette.success),
+            agent_ground: colour(palette.agent_soft),
         }
     }
 }

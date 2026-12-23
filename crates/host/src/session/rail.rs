@@ -5,8 +5,8 @@
 //! (the session empties the roster then); the badges come from each view's
 //! `Intent::Badge` (`Seats`), and go when the network is left.
 use super::{Session, SessionEvent};
-use crate::runtime::{Link, Network, RailRow, Roster};
-use ducktape_locale::{Phrase, phrase};
+use crate::runtime::{Link, Network, ProgramList, RailRow, Roster};
+use ducktape_locale::{Phrase, Tongue, Words, phrase};
 use futures::StreamExt as _;
 use futures::channel::mpsc::UnboundedReceiver;
 use gpui_kit::{App, AssetSource, Context, Entity, Subscription, Task, WeakEntity};
@@ -14,10 +14,53 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 use view_wire::manifest;
 
+impl ProgramList {
+    /// The read of the programs failed, and no read has listed them since.
+    pub fn unread(self) -> bool {
+        !matches!(self, Self::Coming | Self::Read)
+    }
+
+    /// What stands in the programs' place says the connection: that there is none, or that it is tried again.
+    pub fn says_away(self, link: &super::Link) -> bool {
+        match self {
+            Self::Unreached | Self::AskedAgain => true,
+            Self::Mismatched | Self::Unread => link.given_up(),
+            Self::Coming | Self::Read => false,
+        }
+    }
+
+    /// Why `network`'s programs are not listed over `link`, then what comes next. A shell says it once, in
+    /// the programs' place, with Try again: the node reached for again, and the programs read again.
+    pub fn why(self, network: &str, link: &super::Link, t: Tongue) -> Option<(Words, Words)> {
+        Some(match self {
+            Self::Coming | Self::AskedAgain | Self::Read => return None,
+            _ if self.says_away(link) => link.away(network, t),
+            Self::Mismatched => (
+                t.says(
+                    format!("The program list does not match {network}'s record"),
+                    format!("프로그램 목록이 {network}의 기록과 맞지 않습니다"),
+                ),
+                t.says(
+                    "It is not used, and is read again by itself.",
+                    "쓰지 않고 저절로 다시 읽습니다.",
+                ),
+            ),
+            Self::Unreached | Self::Unread => (
+                t.says(
+                    "The program list could not be read",
+                    "프로그램 목록을 읽지 못했습니다",
+                ),
+                t.says("It is read again by itself.", "저절로 다시 읽습니다."),
+            ),
+        })
+    }
+}
+
 pub struct Rail {
     rows: Vec<RailRow>,
     badges: BTreeMap<&'static str, i64>,
     roster: Roster,
+    list: ProgramList,
     network: Arc<Network>,
     session: WeakEntity<Session>,
     _drain: Task<()>,
@@ -64,6 +107,7 @@ impl Rail {
         Self {
             rows: rows(&network, &roster, cx.asset_source().as_ref()),
             badges: BTreeMap::new(),
+            list: roster.list(),
             roster,
             network,
             session: session.downgrade(),
@@ -160,6 +204,39 @@ impl Rail {
         &self.rows
     }
 
+    pub fn list(&self) -> ProgramList {
+        self.list
+    }
+
+    /// Nothing is listed because the read of it failed: the app's mark stands in the programs' place.
+    pub fn unread(&self) -> bool {
+        self.rows.is_empty() && self.list.unread()
+    }
+
+    /// What stands in the programs' place says how the connection is.
+    pub fn says_away(&self, link: &super::Link) -> bool {
+        self.rows.is_empty() && self.list.says_away(link)
+    }
+
+    /// `link` as a window says it. Where the mark stands: tried while it breathes, lost while it is still.
+    /// In use: whatever the app leaves by itself is one thing, the node reached for again.
+    pub fn link_shown(&self, link: &super::Link) -> super::Link {
+        use super::Link;
+        let asked_again = self.list == ProgramList::AskedAgain;
+        match (self.says_away(link), link) {
+            (true, _) if asked_again => Link::Reconnecting,
+            (true, Link::Connected | Link::Reconnecting) => Link::Offline,
+            (false, Link::Offline) => Link::Reconnecting,
+            _ => link.clone(),
+        }
+    }
+
+    /// The person asked for the programs again.
+    pub fn ask_again(&mut self, cx: &mut Context<Self>) {
+        self.network.ask_again();
+        self.refresh(cx);
+    }
+
     /// Each view's unread count.
     pub fn badges(&self) -> &BTreeMap<&'static str, i64> {
         &self.badges
@@ -173,10 +250,11 @@ impl Rail {
     /// The rows read off the roster again; notifies only when they moved.
     pub fn refresh(&mut self, cx: &mut Context<Self>) -> bool {
         let rows = rows(&self.network, &self.roster, cx.asset_source().as_ref());
-        if rows == self.rows {
+        let list = self.roster.list();
+        if (&rows, list) == (&self.rows, self.list) {
             return false;
         }
-        self.rows = rows;
+        (self.rows, self.list) = (rows, list);
         cx.notify();
         true
     }
@@ -367,6 +445,39 @@ fn opening(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_list_that_was_not_read_says_what_brings_it_back_and_never_promises_a_refusal_away() {
+        use crate::session::Link;
+        let said = |list: ProgramList, link: &Link| {
+            let (why, next) = list.why("testpond", link, Tongue::English)?;
+            Some(format!("{why}. {next}"))
+        };
+        let away = "Can't connect to testpond right now. It opens by itself once it connects.";
+        for link in [Link::Connected, Link::Reconnecting, Link::Offline] {
+            assert_eq!(said(ProgramList::Unreached, &link).as_deref(), Some(away));
+            let unread = said(ProgramList::Unread, &link).unwrap();
+            assert!(unread.contains("read again by itself"), "{unread}");
+        }
+        let refused = Link::Disconnected(Phrase::as_is("node answered 403: forbidden"));
+        for list in [
+            ProgramList::Unreached,
+            ProgramList::Mismatched,
+            ProgramList::Unread,
+        ] {
+            assert_eq!(
+                said(list, &refused).as_deref(),
+                Some("Can't connect to testpond right now. Its node refused the connection."),
+            );
+        }
+        for said_by_the_mark_or_the_programs in [
+            ProgramList::Coming,
+            ProgramList::AskedAgain,
+            ProgramList::Read,
+        ] {
+            assert_eq!(said(said_by_the_mark_or_the_programs, &refused), None);
+        }
+    }
     use gpui_kit::{AppContext as _, TestAppContext};
 
     fn named() -> Named<'static> {

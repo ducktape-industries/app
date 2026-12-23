@@ -1,21 +1,30 @@
-//! `pulse`, the node's status dot: a still green disc while the node answers, a calm grey breath
-//! while it reconnects, a quick red one while it is away; the bar's (`layers::StatusDot`), the
-//! node menu's and the disconnected row's (`layers::Notices`).
+//! `pulse`, the node's status dot: green and still while the node answers, grey and breathing
+//! while it is reached for, red and still where it cannot be; the bar's (`layers::StatusDot`),
+//! the node menu's and the disconnected row's (`layers::Notices`).
 
-pub(super) fn pulse(
-    link: &ducktape_host::session::Link,
-    moving: bool,
-    ink: &super::ink::Ink,
-    window: &gpui_kit::Window,
-    cx: &mut gpui_kit::App,
-) -> gpui_kit::AnyElement {
-    use ducktape_host::session::Link;
-    use gpui_kit::*;
-    let (color, breath) = match link {
+use super::ink::Ink;
+use ducktape_host::session::Link;
+use gpui_kit::*;
+
+/// How far, how long and into which ink a dot breathes.
+type Breath = (Hsla, u64, f32);
+
+fn said_by_the_dot(link: &Link, ink: &Ink) -> (Hsla, Option<Breath>) {
+    match link {
         Link::Connected => (ink.ok, None),
         Link::Reconnecting => (ink.muted, Some((ink.line, 2000, 11.))),
-        Link::Disconnected(_) => (ink.danger, Some((ink.danger, 800, 9.))),
-    };
+        Link::Offline | Link::Disconnected(_) => (ink.danger, None),
+    }
+}
+
+pub(super) fn pulse(
+    link: &Link,
+    moving: bool,
+    ink: &Ink,
+    window: &Window,
+    cx: &mut App,
+) -> AnyElement {
+    let (color, breath) = said_by_the_dot(link, ink);
     let dot = div().rounded_full().flex_shrink_0();
     let well = div()
         .size(px(12.))
@@ -47,6 +56,26 @@ pub(super) fn pulse(
             };
             well.child(dot.size(px(big)).bg(color).played(breath))
                 .into_any_element()
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Ink, Link, said_by_the_dot};
+    use ducktape_host::locale::Phrase;
+
+    #[test]
+    fn a_dot_breathes_only_while_the_node_is_reached_for() {
+        let ink = Ink::of(Default::default(), false);
+        let breathes = |link| said_by_the_dot(&link, &ink).1.is_some();
+        assert!(breathes(Link::Reconnecting));
+        for still in [
+            Link::Connected,
+            Link::Offline,
+            Link::Disconnected(Phrase::as_is("node answered 403: forbidden")),
+        ] {
+            assert!(!breathes(still.clone()), "{still:?}");
         }
     }
 }

@@ -30,6 +30,7 @@ fn drawn(tree: Tree, width: f32, height: f32, dark: bool) -> image::RgbaImage {
     });
     cx.update(|cx| {
         gpui_kit::init(cx);
+        crate::theme::configure_native_theme(cx);
         let mode = if dark {
             ThemeMode::Dark
         } else {

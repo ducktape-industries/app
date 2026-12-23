@@ -1,5 +1,6 @@
 use super::*;
 use ducktape_host::backend::RecentEndpoint;
+use ducktape_host::locale::Phrase;
 use ducktape_host::session::{KnownState, SessionState};
 
 const NORTH: &str = "https://north.example";
@@ -59,6 +60,106 @@ fn the_row_shows_and_sends_the_address_in_hand_even_during_a_switch(cx: &mut Tes
     tap("networks/https://north.example/mark", cx);
     assert_eq!(session(cx).reaching, NORTH);
     assert_eq!(session(cx).connected_rpc, NORTH);
+}
+
+#[gpui_kit::test]
+fn home_whose_programs_were_not_read_says_so_and_reads_them_again(cx: &mut TestAppContext) {
+    let (root, _, cx) = phone(cx);
+    let shared = seeded(&root, cx);
+    shared.rail.update(cx, |rail, cx| {
+        rail.read_off(Roster::unlisted("no route"), cx)
+    });
+    run_out(cx);
+    let at = |what: &'static str, cx: &mut VisualTestContext| {
+        cx.update(ducktape_host::render::draw_frame);
+        cx.debug_bounds(what)
+    };
+    let breathes = |cx: &mut VisualTestContext| {
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(300));
+        cx.update(|window, cx| window.simulate_motion(cx))
+    };
+    assert!(
+        at("app-mark/place", cx).is_some(),
+        "the network's mark twice"
+    );
+    assert!(
+        !breathes(cx),
+        "the mark breathes over why it cannot connect"
+    );
+    let asked = shared.net.network.checked();
+    shared.net.network.deployments_checked();
+    shared.rail.update(cx, |rail, cx| _ = rail.refresh(cx));
+    run_out(cx);
+    assert!(
+        at("home/again", cx).is_some(),
+        "the app's own read took the words away"
+    );
+    let mark = at("app-mark", cx);
+    tap("home/again", cx);
+    assert_eq!(shared.net.network.checked(), asked + 2);
+    assert!(at("home/again", cx).is_none(), "the press shows nothing");
+    assert!(breathes(cx), "the mark is still while it is tried");
+    assert_eq!(at("app-mark", cx), mark, "the mark moved as the words went");
+    shared.rail.update(cx, |rail, cx| {
+        rail.read_off(Roster::unlisted("no route"), cx)
+    });
+    run_out(cx);
+    assert!(
+        at("home/again", cx).is_some(),
+        "it failed and nothing says so"
+    );
+    shared.rail.update(cx, |rail, cx| {
+        rail.read_off(Roster::listing(&["home-read"]), cx)
+    });
+    run_out(cx);
+    assert!(at("home/again", cx).is_none());
+}
+
+#[gpui_kit::test]
+fn a_node_that_refused_in_use_is_asked_again_from_home(cx: &mut TestAppContext) {
+    use ducktape_host::session::Link;
+    let (root, _, cx) = phone(cx);
+    let shared = seeded(&root, cx);
+    shared.rail.update(cx, |rail, cx| {
+        rail.read_off(Roster::listing(&["home-refused"]), cx)
+    });
+    shared.session.update(cx, |session, cx| {
+        let refused = SessionState {
+            link: Link::Disconnected(Phrase::as_is("node answered 403: forbidden")),
+            ..session.get().clone()
+        };
+        session.seed(refused, cx)
+    });
+    run_out(cx);
+    tap("home/again", cx);
+    let link = shared
+        .session
+        .read_with(cx, |session, _| session.get().link.clone());
+    assert_eq!(link, Link::Reconnecting);
+    cx.update(ducktape_host::render::draw_frame);
+    assert!(
+        cx.debug_bounds("home/again").is_none(),
+        "pressed, it stayed"
+    );
+}
+
+#[gpui_kit::test]
+fn the_main_screens_title_opens_the_networks(cx: &mut TestAppContext) {
+    let (root, stack, cx) = phone(cx);
+    let shared = seeded(&root, cx);
+    sidebar_with_places(&shared, "phone-main-networks", cx);
+    assert_eq!(stack.read_with(cx, |stack, _| stack.tab()), Tab::Main);
+    tap("home/networks", cx);
+    assert!(root.read_with(cx, |root, _| matches!(
+        root.drawer,
+        Some(networks::Drawer::Open)
+    )));
+    tap("networks/https://south.example/mark", cx);
+    let reaching = |cx: &mut VisualTestContext| {
+        (shared.session).read_with(cx, |session, _| session.get().reaching.clone())
+    };
+    assert_eq!(reaching(cx), SOUTH);
 }
 
 fn press(key: &str, cx: &mut VisualTestContext) {

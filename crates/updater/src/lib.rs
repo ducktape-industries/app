@@ -5,6 +5,7 @@
 pub mod keys;
 pub mod layout;
 pub mod manifest;
+pub mod node;
 pub mod phase;
 pub mod record;
 pub mod release;

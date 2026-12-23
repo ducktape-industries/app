@@ -19,7 +19,7 @@ use crate::lock;
 use base64::Engine as _;
 use ducktape_host::contract::{
     CodeDir, Describer, Entries, Failure, Fault, KeptModule, Landed, Landing, Prepared,
-    RunnerConfig, SLICE, SeatId, ViewInstance, ViewRunner,
+    RunnerConfig, SLICE, SeatId, Unanswered, ViewInstance, ViewRunner,
 };
 use objc2::MainThreadMarker;
 use std::cell::RefCell;
@@ -33,7 +33,6 @@ type Work = Box<dyn FnOnce(Result<u64, String>)>;
 struct Page {
     web: Web,
     calls: Calls<Done, Work>,
-    reloaded: Option<u64>,
 }
 
 thread_local! {
@@ -143,8 +142,14 @@ fn seating(work: Work) {
     let decided = with_page_then_release_borrow(|page| page.calls.when_ready(work));
     match decided {
         Some(Seating::Run(work, life)) => work(Ok(life)),
-        Some(Seating::Refused(work, why)) => work(Err(why)),
+        Some(Seating::Load) => load_page(),
         Some(Seating::Held) | None => {}
+    }
+}
+
+fn load_if_failed() {
+    if with_page_then_release_borrow(|page| page.calls.loads_again()) == Some(true) {
+        load_page();
     }
 }
 
@@ -176,7 +181,7 @@ fn booted(life: u64, answered: Answered) {
     };
     if let Some(shared) = SHARED.get() {
         let mut wasm = lock(&shared.wasm);
-        if wasm.is_none() {
+        if !matches!(&*wasm, Some(Ok(()))) {
             *wasm = Some(fact.clone());
             shared.probed.notify_all();
         }
@@ -195,39 +200,17 @@ fn booted(life: u64, answered: Answered) {
 
 pub(crate) fn page_failed(why: String) {
     tracing::error!(target: "ducktape::jsc", %why, "the views' page did not load");
-    let booted_before = SHARED.get().is_some_and(|shared| {
+    if let Some(shared) = SHARED.get() {
         let mut wasm = lock(&shared.wasm);
-        match &*wasm {
-            Some(Ok(())) => true,
-            Some(Err(_)) => false,
-            None => {
-                *wasm = Some(Err(why.clone()));
-                shared.probed.notify_all();
-                false
-            }
+        if !matches!(&*wasm, Some(Ok(()))) {
+            *wasm = Some(Err(why.clone()));
+            shared.probed.notify_all();
         }
-    });
-    let again = booted_before
-        .then(|| {
-            with_page_then_release_borrow(|page| {
-                if page.reloaded == Some(page.calls.life()) {
-                    return None;
-                }
-                let flying = page.calls.died();
-                page.reloaded = Some(page.calls.life());
-                Some(flying)
-            })
-            .flatten()
-        })
-        .flatten();
-    if let Some(flying) = again {
-        load_page();
+    }
+    if let Some((flying, held)) = with_page_then_release_borrow(|page| page.calls.failed()) {
         for done in flying {
             done(Err(DEAD.into()));
         }
-        return;
-    }
-    if let Some(held) = with_page_then_release_borrow(|page| page.calls.failed(why.clone())) {
         for work in held {
             work(Err(why.clone()));
         }
@@ -305,7 +288,6 @@ impl JscRunner {
             *page.borrow_mut() = Some(Page {
                 web: Web::new(mtm),
                 calls: Calls::new(),
-                reloaded: None,
             });
         });
         load_page();
@@ -314,6 +296,12 @@ impl JscRunner {
 
     fn wasm(&self) -> Result<(), Failure> {
         let mut wasm = lock(&self.shared.wasm);
+        if matches!(&*wasm, Some(Err(why)) if why != "WebAssembly") {
+            *wasm = None;
+            drop(wasm);
+            run_or_post_on_main_thread(|_| load_if_failed());
+            wasm = lock(&self.shared.wasm);
+        }
         while wasm.is_none() {
             if MainThreadMarker::new().is_some() {
                 return Err(Failure::Runner(
@@ -459,15 +447,12 @@ impl ViewRunner for JscRunner {
         &self,
         hash: [u8; 32],
         module: ducktape_host::contract::Code<'_>,
-    ) -> rt::Fut<'static, Option<Arc<dyn Describer>>> {
+    ) -> rt::Fut<'static, Result<Arc<dyn Describer>, Unanswered>> {
         let shared = self.shared;
         let module: Arc<[u8]> = Arc::from(module.bytes);
         Box::pin(async move {
-            let code = rt::task::blocking(move || described(shared, hash, &module))
-                .await
-                .ok()
-                .flatten()?;
-            Some(Arc::new(JscDescriber { code }) as Arc<dyn Describer>)
+            let code = rt::task::blocking(move || described(shared, hash, &module)).await??;
+            Ok(Arc::new(JscDescriber { code }) as Arc<dyn Describer>)
         })
     }
 
@@ -475,29 +460,30 @@ impl ViewRunner for JscRunner {
         &self,
         hash: [u8; 32],
         module: ducktape_host::contract::Code<'_>,
-    ) -> rt::Fut<'static, Option<Arc<dyn KeptModule>>> {
+    ) -> rt::Fut<'static, Result<Arc<dyn KeptModule>, Unanswered>> {
         let shared = self.shared;
         let bytes: Arc<[u8]> = Arc::from(module.bytes);
         Box::pin(async move {
-            let code = rt::task::blocking(move || kept(shared, hash, &bytes))
-                .await
-                .ok()
-                .flatten()?;
+            let code = rt::task::blocking(move || kept(shared, hash, &bytes)).await??;
             static NEXT: AtomicU64 = AtomicU64::new(1);
             let id = NEXT.fetch_add(1, Ordering::Relaxed);
-            Some(Arc::new(JscModule { id, code }) as Arc<dyn KeptModule>)
+            Ok(Arc::new(JscModule { id, code }) as Arc<dyn KeptModule>)
         })
     }
 }
 
-fn described(shared: &'static Shared, hash: [u8; 32], module: &[u8]) -> Option<Arc<Code>> {
-    JscRunner { shared }.wasm().ok()?;
-    let (bytes, _) = crate::metered(None, &hash, module, crate::DESCRIBE_MEMORY).ok()?;
+fn described(
+    shared: &'static Shared,
+    hash: [u8; 32],
+    module: &[u8],
+) -> Result<Arc<Code>, Unanswered> {
+    JscRunner { shared }.wasm()?;
+    let (bytes, _) = crate::metered(None, &hash, module, crate::DESCRIBE_MEMORY)?;
     let name = format!(
         "describe-{}",
         crate::file_name(&hash, crate::DESCRIBE_MEMORY)
     );
-    Some(shared.keep(Code::new(name, hash, crate::DESCRIBE_MEMORY, bytes)))
+    Ok(shared.keep(Code::new(name, hash, crate::DESCRIBE_MEMORY, bytes)))
 }
 
 struct JscDescriber {
@@ -505,31 +491,35 @@ struct JscDescriber {
 }
 
 impl Describer for JscDescriber {
-    fn describe(&self, op: Vec<u8>) -> rt::Fut<'static, Option<view_wire::methods::Description>> {
+    fn describe(
+        &self,
+        op: Vec<u8>,
+    ) -> rt::Fut<'static, Result<view_wire::methods::Description, Unanswered>> {
         let code = self.code.clone();
         Box::pin(async move {
             let answers = &describe::ANSWERS;
             let exports: Vec<&str> = answers.iter().map(|(name, _)| *name).collect();
             let op = base64::engine::general_purpose::STANDARD.encode(&op);
             let arg = format!("{}:{op}", exports.join(","));
-            let mut answered = ask(&code, &arg).await?;
+            let mut answered = ask(&code, &arg).await;
             if matches!(&answered, Err(why) if why == DEAD) {
-                answered = ask(&code, &arg).await?;
+                answered = ask(&code, &arg).await;
             }
-            let text = answered.ok()?;
-            let bytes = answer::read(&text).outcome.ok()?;
-            let (told_by, description) = bytes.split_first()?;
-            let (_, read) = answers.get(usize::from(*told_by))?;
-            read(description)
+            let bytes = answer::read(&answered.map_err(Unanswered::Runner)?).outcome?;
+            let read = bytes.split_first().and_then(|(told_by, description)| {
+                let (_, read) = answers.get(usize::from(*told_by))?;
+                read(description)
+            });
+            read.ok_or(Unanswered::Module)
         })
     }
 }
 
-async fn ask(code: &Arc<Code>, arg: &str) -> Option<Answered> {
+async fn ask(code: &Arc<Code>, arg: &str) -> Answered {
     asked("describe", 0, code.name.clone(), arg.to_owned()).await
 }
 
-async fn asked(op: &'static str, id: u64, name: String, arg: String) -> Option<Answered> {
+async fn asked(op: &'static str, id: u64, name: String, arg: String) -> Answered {
     let (send, answered) = futures::channel::oneshot::channel();
     run_or_post_on_main_thread(move |_| {
         seating(Box::new(move |ready| match ready {
@@ -548,14 +538,16 @@ async fn asked(op: &'static str, id: u64, name: String, arg: String) -> Option<A
             }
         }));
     });
-    answered.await.ok()
+    answered
+        .await
+        .unwrap_or_else(|_| Err("the page did not answer".into()))
 }
 
-fn kept(shared: &'static Shared, hash: [u8; 32], module: &[u8]) -> Option<Arc<Code>> {
-    JscRunner { shared }.wasm().ok()?;
-    view_meter::accepts(module).ok()?;
+fn kept(shared: &'static Shared, hash: [u8; 32], module: &[u8]) -> Result<Arc<Code>, Unanswered> {
+    JscRunner { shared }.wasm()?;
+    view_meter::accepts(module).map_err(|_| Unanswered::Module)?;
     let hex: String = hash.iter().map(|byte| format!("{byte:02x}")).collect();
-    Some(shared.keep(Code::new(
+    Ok(shared.keep(Code::new(
         format!("kept-{hex}.wasm"),
         hash,
         0,
@@ -570,14 +562,17 @@ struct JscModule {
 }
 
 impl KeptModule for JscModule {
-    fn call(&self, export: &'static str, input: Vec<u8>) -> rt::Fut<'static, Option<Vec<u8>>> {
+    fn call(
+        &self,
+        export: &'static str,
+        input: Vec<u8>,
+    ) -> rt::Fut<'static, Result<Vec<u8>, Unanswered>> {
         let (id, name) = (self.id, self.code.name.clone());
         Box::pin(async move {
             let input = base64::engine::general_purpose::STANDARD.encode(&input);
-            let answered = asked("run", id, name, format!("{export}:{input}"))
-                .await?
-                .ok()?;
-            answer::read(&answered).outcome.ok()
+            let answered = asked("run", id, name, format!("{export}:{input}")).await;
+            let answer = answer::read(&answered.map_err(Unanswered::Runner)?);
+            Ok(answer.outcome?)
         })
     }
 }

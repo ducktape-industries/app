@@ -164,6 +164,8 @@ impl Resample {
 pub(crate) enum Told {
     /// It holds less than half of what it keeps ahead.
     Low,
+    /// The speaker took its first sample, or one more second's: how far it is, in milliseconds.
+    At(u64),
     /// Every sample was taken by the speaker.
     Played,
     /// The speaker did not open, or ended.
@@ -187,6 +189,8 @@ struct Line {
     playing: bool,
     whole: bool,
     told: bool,
+    came: u64,
+    played: u64,
 }
 
 const PRIMED_MS: usize = 60;
@@ -232,8 +236,18 @@ impl Queued {
 
     pub(crate) fn push(&self, samples: impl IntoIterator<Item = f32>) {
         let mut line = self.line();
+        let held = line.samples.len();
         line.samples.extend(samples);
+        line.came += (line.samples.len() - held) as u64;
         line.told = false;
+    }
+
+    pub(crate) fn played_ms(&self) -> u64 {
+        self.at_ms(&self.line())
+    }
+
+    fn at_ms(&self, line: &Line) -> u64 {
+        line.played.min(line.came) * 1000 / u64::from(self.rate)
     }
 
     pub(crate) fn push_newest(&self, samples: &[f32]) {
@@ -265,14 +279,17 @@ impl Plays for Queued {
         let primed_at = self.samples_of(PRIMED_MS);
         let mut held = self.line();
         let line = &mut *held;
+        let (begun, before) = (line.played > 0, self.at_ms(line));
         for out in mono {
             let ready = line.whole || line.samples.len() >= primed_at;
             line.playing = ready || (line.playing && !line.samples.is_empty());
             if line.playing {
-                let samples = &mut line.samples;
-                *out = line
-                    .resample
-                    .next(self.rate, rate, || samples.pop_front().unwrap_or(0.));
+                let (samples, played) = (&mut line.samples, &mut line.played);
+                *out = line.resample.next(self.rate, rate, || {
+                    let next = samples.pop_front();
+                    *played += u64::from(next.is_some());
+                    next.unwrap_or(0.)
+                });
             }
         }
         let tell = match line.whole {
@@ -281,8 +298,15 @@ impl Plays for Queued {
         };
         let news = tell.filter(|_| !line.told);
         line.told |= news.is_some();
+        let second = self.at_ms(line) / 1000;
+        let ticked = (line.played > 0 && !begun) || second > before / 1000;
         drop(held);
-        if let Some(news) = news {
+        let at = ticked.then_some(Told::At(second * 1000));
+        let (before_it, after_it) = match news {
+            Some(Told::Low) => (news, at),
+            _ => (at, news),
+        };
+        for news in before_it.into_iter().chain(after_it) {
             (self.tell)(news);
         }
     }
@@ -357,6 +381,7 @@ fn played(
     loop {
         match told.recv() {
             Ok(Told::Low) => fill()?,
+            Ok(Told::At(_)) => {}
             Ok(Told::Ended(status)) => return Err(in_english(speaker_problem(&status))),
             Ok(Told::Played | Told::Stopped) | Err(_) => return Ok(()),
         }
@@ -377,10 +402,12 @@ mod tests {
         queued.play(&mut heard, 1000);
         assert_eq!(heard[..10], [0.5; 10]);
         assert_eq!(heard[10..], [0.; 40]);
+        assert_eq!(told.try_recv(), Ok(Told::At(0)), "it begins");
         assert!(told.try_recv().is_err(), "its tail still plays");
         queued.play(&mut [0f32; 70], 1000);
         queued.play(&mut [0f32; 70], 1000);
         assert_eq!(told.try_iter().collect::<Vec<_>>(), [Told::Played]);
+        assert_eq!(queued.played_ms(), 10, "its tail is no part of it");
     }
 
     #[test]
@@ -392,13 +419,38 @@ mod tests {
         queued.push(vec![0.1; 200]);
         assert!(!queued.takes_more());
         queued.play(&mut [0f32; 90], 1000);
-        assert!(told.try_recv().is_err());
+        assert_eq!(told.try_iter().collect::<Vec<_>>(), [Told::At(0)]);
         queued.play(&mut [0f32; 20], 1000);
         queued.play(&mut [0f32; 20], 1000);
         assert_eq!(told.try_iter().collect::<Vec<_>>(), [Told::Low]);
         queued.push(vec![0.1; 100]);
         queued.play(&mut [0f32; 80], 1000);
         assert_eq!(told.try_iter().collect::<Vec<_>>(), [Told::Low]);
+    }
+
+    #[test]
+    fn a_sound_tells_each_second_once_it_was_filled_for_the_next() {
+        let (tell, told) = mpsc::channel();
+        let queued = Queued::new(1000, 1000, move |news| {
+            let _ = tell.send(news);
+        });
+        queued.push(vec![0.1; 1000]);
+        queued.play(&mut [0f32; 990], 1000);
+        queued.push(vec![0.1; 1000]);
+        queued.play(&mut [0f32; 20], 1000);
+        queued.play(&mut [0f32; 980], 1000);
+        queued.play(&mut [0f32; 20], 1000);
+        let heard: Vec<_> = told.try_iter().collect();
+        assert_eq!(
+            heard,
+            [
+                Told::Low,
+                Told::At(0),
+                Told::At(1000),
+                Told::Low,
+                Told::At(2000)
+            ]
+        );
     }
 
     #[test]

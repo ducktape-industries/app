@@ -1,6 +1,6 @@
 # The signer's tools for the app
 
-The signer (core `ops/signer/signer.py`, its manual in core `ops/README.md` § Signing on a Mac) runs
+The signer (`signer/signer.py` of the network's infra repository, its manual in that `README.md`) runs
 only its own pinned tools. These three sign, publish and mirror the app's releases, for the release
 workflows' `macos-sign`, `publish` and `mirror` jobs (`.forge/workflows/release-stable.toml`, a
 `stable` dispatch, and `release-development.toml`, each push to `main`). Each is called as
@@ -17,21 +17,15 @@ fetch `duck://` sources from it. The three signing jobs name `signer-eddy`
 phone archive holds back TestFlight alone and the desktop release goes out. `announce.sh` serves `release-stable.toml`'s `announce` job (after `mirror` and the pods job `notes`,
 `ops/release-notes.py`, which gathers the notes since the stable release the mirror offered before this one, so
 `mirror` waits on it): it asks the signer to post those notes under the release `publish` signed, in the room the job's env `ROOM`
-names, which the signer's config bounds (`publish.app.announce.rooms`). `r2-mirror` and `testflight`
-use `r2.sh`, which writes `contract/<N>/<client>.json` in R2, the record core's `ducktape roll` waits on for
-each client (desktop-stable, phone) before it stamps N, after `<client>.json.sig`, the signature over the
-record's bytes by the key that signs the release it names, under its own namespace (`RECORD_NS`, so no record signature is a
-release signature): `r2.sh` builds `sign-record` (crates/updater) from the signer's checkout before it
-reads the key, as `release-manifest` builds `publish-release`. N is the `NODE_CONTRACT` of the commit
-that was built, core's `node-wire` as the app links it, which its `linux` job writes in `plan.json`; no node is asked for it.
+names, which the signer's config bounds (`publish.app.announce.rooms`).
 
 | Tool | Reads | Writes in `out` |
 |---|---|---|
 | `developer-id.sh` | `inputs/macos/`: `ducktape-app-unsigned.app.tar.gz`, `entitlements.plist`, `helper-entitlements.plist` | `ducktape-app-aarch64-apple-darwin.dmg` (signed, notarized, stapled; it opens to the drag-to-Applications window `packaging/dmg/settings.py` lays out) and `ducktape-app-aarch64-apple-darwin.app.tar.gz` (the update archive) |
 | `release-manifest.sh` | `inputs/linux/plan.json` and `ducktape-app-x86_64-unknown-linux-gnu.tar.gz`, `inputs/macos-sign/ducktape-app-aarch64-apple-darwin.app.tar.gz` and `ducktape-app-aarch64-apple-darwin.dmg`, `SIGNER_ENV_CHANNEL` | `<channel>.json`, `record.json`, `publish.json` and `upload-order` |
-| `r2-mirror.sh` | `inputs/publish/<channel>.json` and `upload-order`, the same two archives and the DMG, `inputs/linux/plan.json`, `SIGNER_ENV_CHANNEL` | nothing; it uploads to R2 the archives and the DMG, the download page `index.html` (`download-page.py`: this channel file, and the other channel and both node releases as the mirror holds them, each linked by the urls it names and left out while one of them doesn't answer), and the channel file after them, so a failed upload is mirrored again by a rerun; the record `contract/<N>/desktop-<channel>.json` comes last, alone over a channel file of the same sequence |
-| `ducktape-mirror.sh` | core's release-ducktape outputs: `inputs/programs/` (`programs-<sha256>.tar.zst`, `programs.sha256`, `release.json`), `inputs/web/` (`web-<sha256>.tar.zst`, `web.sha256`, `app.commit`, `app.time`) and `inputs/<platform>/ducktape-<platform>`, `halo-<platform>` and `ducktape-found-<platform>`, each with its `.sha256`, for `linux-x86_64`, `linux-aarch64` and `macos-aarch64` | nothing; it uploads to R2 under `ducktape/`, or `ducktape/development/` for `SIGNER_ENV_CHANNEL` `development`, the programs pack by `programs_time`, `anchors_time` and, when `release.json` names a page, `page_time` together, and the binaries by core `time` and `app_time` together. The web archive goes up with the pack when `release.json` names a page, and with the binaries when it names none. It writes the download page to `app/index.html` and the release record last. |
-| `testflight.sh` | `inputs/archive/Ducktape.xcarchive.tar.gz`, from the `archive` job, and `inputs/linux/plan.json` | `publish.json`, asking for the tag `testflight/<build>`, once it has uploaded to TestFlight and written the record `contract/<N>/phone.json` naming the build; then it gives the build to the external testers with `phone/ios/testflight/external.json` |
+| `r2-mirror.sh` | `inputs/publish/<channel>.json` and `upload-order`, the same two archives and the DMG, `SIGNER_ENV_CHANNEL` | nothing; it uploads to R2 the archives and the DMG, the download page `index.html` (`download-page.py`: this channel file, and the other channel and both node releases as the mirror holds them, each linked by the urls it names and left out while one of them doesn't answer), and the channel file after them, so a failed upload is mirrored again by a rerun |
+| `ducktape-mirror.sh` | core's release-ducktape outputs: `inputs/programs/` (`programs-<sha256>.tar.zst`, `programs.sha256`, `release.json`), `inputs/web/` (`web-<sha256>.tar.zst`, `web.sha256`, `app.commit`, `app.time`) and `inputs/<platform>/ducktape-<platform>`, `halo-<platform>` and `ducktape-found-<platform>`, each with its `.sha256`, for `linux-x86_64`, `linux-aarch64` and `macos-aarch64` | nothing; it uploads to R2 under `ducktape/`, or `ducktape/development/` for `SIGNER_ENV_CHANNEL` `development`, the programs pack by `programs_time`, `anchors_time` and, when `release.json` names a page, `page_time` together, and the binaries by core `time` and `app_time` together. The web archive goes up with the pack when `release.json` names a page, and with the binaries when it names none. It writes the download page to `app/index.html`, then `release.signed.json` and `release.json` last. |
+| `testflight.sh` | `inputs/archive/Ducktape.xcarchive.tar.gz`, from the `archive` job | `publish.json`, asking for the tag `testflight/<build>`, once it has uploaded to TestFlight; then it gives the build to the external testers with `phone/ios/testflight/external.json` |
 | `announce.sh` | `inputs/notes/notes.json`, `inputs/publish/<channel>.json`, `SIGNER_ENV_CHANNEL`, `SIGNER_ENV_ROOM` | `publish.json` asking for posts (`announce.py`): one naming the release (the signed channel file's sequence and display) with each note, its deploy details in that post's thread, each id `release-stable-<sequence>`, so a rerun posts nothing twice, and none when every change said `none` |
 
 - **developer-id** finds the Developer ID Application identity in the keychain, makes or reuses its
@@ -59,12 +53,22 @@ that was built, core's `node-wire` as the app links it, which its `linux` job wr
   programs pack and the web archive first (immutable, named by their sha256),
   then each platform's `ducktape-<platform>`, `halo-<platform>` (the halo binary) and
   `ducktape-found-<platform>` (the founding CLI, app `crates/found`), each with its `.sha256`, then
-  the download page to `app/index.html` (`download-page.py`), then `release.json`: the core commit
+  the download page to `app/index.html` (`download-page.py`), then `release.signed.json`, then `release.json`: the core commit
   and its time (`commit`, `time`), the founding CLI's app commit (`app`, `app_time`),
   the pack's sources (`programs`, `programs_time`; `anchors`, `anchors_time`: the commit of the repository
   whose file names the networks the pack recommends; and, for a pack that holds a web app, `page`,
-  `page_time`: the app commit it was built from), under `binaries` each ducktape binary's url, sha256
-  and size, under `halo` each halo binary's, and under `found` each ducktape-found binary's. It reads that folder's `release.json`
+  `page_time`: the app commit it was built from), under `binaries` each ducktape binary's url, sha256 and size, under `halo` each halo
+  binary's, and under `found` each ducktape-found binary's. A ducktape and a halo name `blob` too, the id (sha256) a network keeps them
+  under once it votes that core: a node offers its network the release's core by it, before anyone downloads one.
+  `release.signed.json` holds that text and the release key's signature over it under a namespace of its own
+  (`NODE_RELEASE_NS`, so no node release's signature is an app release's), in one file with the handovers that lead
+  to that key (Changing the release key): a node takes its apps and a new core and the app takes a founding's node
+  from it alone, so whoever serves the bucket can hand neither a file of its own. The tool builds
+  `sign-node-release` (crates/updater) from the signer's checkout before it reads any key, and hands it the newest
+  date the record names as the release's sequence. It signs and makes the page before the first upload: the
+  binaries keep their names from release to release, so a signature refused after they went up would leave
+  the published record naming other files.
+  It reads that folder's `release.json`
   from the bucket itself, not through the CDN. A missing key means no release yet. A read error
   or missing date stops publication. A legacy record dates its pack by `time` if necessary;
   the first complete build at the same or newer core supplies its missing app version.
@@ -85,17 +89,14 @@ that was built, core's `node-wire` as the app links it, which its `linux` job wr
   (it works out no name itself, so a renamed archive changes only `publish-release`), each name
   matched to the one handed-over file whose sha256 it carries: archives and the DMG first (immutable cache)
   and the channel file last, and only when the mirror's `<channel>.json` publishes an older
-  sequence. It writes the record `contract/<N>/desktop-<channel>.json` last, naming the channel file and its
-  sequence; over a channel file of the same sequence it uploads only that record, so a rerun records
-  a release that is already out.
+  sequence.
 - **testflight** takes `inputs/archive/Ducktape.xcarchive.tar.gz` (the one release-stable's
   `archive` job packed with `ops/testflight-archive.sh` on the Mac release slot, handed over with
   the outputs that job's builder recorded) and refuses to go on without it, before any key is
   read. It unpacks it, takes its build number (`CFBundleVersion`, the commit's committer time) and runs
   `xcodebuild -exportArchive` with destination `upload`, team `8464KRUNQG` and the notary key, which
   signs with a cloud-managed distribution certificate (`-allowProvisioningUpdates`; the key's role
-  must be Admin, or App Manager with access to those certificates). Then it writes the record
-  `contract/<N>/phone.json` naming the build and asks the signer for the tag `testflight/<build>` on
+  must be Admin, or App Manager with access to those certificates). Then it asks the signer for the tag `testflight/<build>` on
   the commit. TestFlight refuses a build number it already has, so a second run of one commit fails
   at the upload. Last it runs
   `ops/app-store-connect.swift beta` with the notary key and `beta-review-contact`: it writes the
@@ -106,8 +107,7 @@ that was built, core's `node-wire` as the app links it, which its `linux` job wr
   sends a signer no event; a minute spends 60 of the key's 3600 hourly requests), adds it to the
   group and sends it to beta review when its external state is `READY_FOR_BETA_SUBMISSION`. A
   build that fails processing, or an external state other than waiting, in or past review, fails
-  the job with the upload, the record and the tag kept; the next stable build syncs everything
-  again.
+  the job with the upload and the tag kept; the next stable build syncs everything again.
 
 ## Installing
 
@@ -157,15 +157,15 @@ Nothing a tool prints names a key; what it prints stays in the signer's own log.
 
 The app pins one key (`RELEASE_KEY`, `crates/updater/src/release.rs`) and never needs a new pin:
 `crates/updater/release-keys.json` holds the handovers made since, each signed by the key before
-it. The app, `publish-release` and `sign-record` are all built with that file, and every channel file carries
-the whole of it, so an install reaches the newest key at its next check however many releases it
-missed, with updating automatically off too. A handover is only ever added at the end: an install
+it. The app, `publish-release` and `sign-node-release` are all built with that file, and every channel file and
+`release.signed.json` carry the whole of it, so an install reaches the newest key at its next check however
+many releases it missed, with updating automatically off too, and a node goes on reading its channel. A handover is only ever added at the end: an install
 refuses a chain that parts from the one it walked (`handover_forked`).
 
 - **To name the next key**, run `RELEASE_SIGNING_KEY=<the newest key's seed> cargo run -p
   ducktape-updater --bin hand-over -- <the next key, 64 hex> <first sequence | reserve>` and land
   what it prints as `release-keys.json`. A sequence is a commit's time in unix seconds: the next
-  key signs every release from that one on, and `publish-release` and `sign-record` refuse any other seed.
+  key signs every release from that one on, and `publish-release` and `sign-node-release` refuse any other seed.
   The seed of the key in use is read as these tools read it, in a shell its keychain is unlocked for:
   `security find-generic-password -s dev.ducktape.signer -a release-signing-key -w "$SIGNER_KEYCHAIN"`.
 - **To keep a spare**, name it with `reserve`: it signs no release, and may sign the next handover.
@@ -190,6 +190,10 @@ refuses a chain that parts from the one it walked (`handover_forked`).
   new key from one past the last release you published. An install that has that release then takes
   nothing the old key signs. Name a new spare right after, with the new key's seed. Without a
   spare, a lost key cannot be replaced on the installs that are out.
+- **Once the new key has signed a node release**, raise `RELEASE_KEY` in core's
+  `crates/noded/src/catalog/online.rs` to it. A node follows the handovers from the key its build pins
+  and keeps no memory of them, so a core that pins the new key takes nothing the old one signs, and one that is
+  out goes on taking what either signs. Raised before that signature, a core would refuse the release it is in.
 - A new chain reaches installs once the checkout these tools run from holds it: move the signer's
   checkout to that commit, then publish. The keychain's `release-signing-key` changes with the
   first release the new key signs.

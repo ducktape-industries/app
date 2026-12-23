@@ -105,10 +105,6 @@ impl Disk {
 impl Store for Disk {
     type Turn = Box<dyn Send>;
 
-    async fn time(&self) -> Result<u64, wire::Error> {
-        Ok(super::notify::now_ms())
-    }
-
     async fn random32(&self) -> Result<[u8; 32], wire::Error> {
         random32()
     }
@@ -140,7 +136,11 @@ impl Store for Disk {
     }
 
     async fn keep(&self, name: &str, value: Vec<u8>) -> Result<(), wire::Error> {
-        store::put(&self.file, name, methods::encode(&value)).await
+        store::put(&self.file, name, Some(methods::encode(&value))).await
+    }
+
+    async fn remove(&self, name: &str) -> Result<(), wire::Error> {
+        store::put(&self.file, name, None).await
     }
 
     async fn shares_turns(&self) -> bool {
@@ -347,7 +347,6 @@ fn prepared() -> Result<(), wire::Error> {
     if !mls_member::random::seeded() {
         mls_member::random::seed(random32()?);
     }
-    mls_member::set_time(super::notify::now_ms());
     Ok(())
 }
 

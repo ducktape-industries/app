@@ -1,10 +1,6 @@
-//! The page's bookkeeping, apart from WebKit so it is tested everywhere:
-//! which life of the page is current, the calls in flight on it, and the
-//! seatings waiting for it to be ready. It carries the host's dead-page
-//! rules (`contract::ViewInstance`): every call into a dead page is
-//! answered, the ones in flight when it died and every one begun on it
-//! after; each call is answered once; a seating asked while a new page
-//! loads waits for it rather than being refused.
+//! The page's bookkeeping, apart from WebKit so it is tested everywhere: its current life, the calls in flight on it and
+//! the seatings waiting for it. Every call into a dead page is answered, once; a seating waits for a page that loads, and
+//! asks for a new load of one that failed.
 
 use std::collections::HashMap;
 
@@ -21,7 +17,7 @@ pub(crate) struct Calls<A, W> {
 enum State {
     Loading,
     Ready,
-    Failed(String),
+    Failed,
 }
 
 pub(crate) enum Begun<A> {
@@ -32,7 +28,8 @@ pub(crate) enum Begun<A> {
 pub(crate) enum Seating<W> {
     Run(W, u64),
     Held,
-    Refused(W, String),
+    /// Held too, on a load the caller begins.
+    Load,
 }
 
 pub(crate) const DEAD: &str = "the page the view ran in died";
@@ -66,14 +63,23 @@ impl<A, W> Calls<A, W> {
     }
 
     pub(crate) fn when_ready(&mut self, work: W) -> Seating<W> {
-        match &self.state {
-            State::Ready => Seating::Run(work, self.life),
-            State::Loading => {
-                self.waiting.push(work);
-                Seating::Held
-            }
-            State::Failed(why) => Seating::Refused(work, why.clone()),
+        if matches!(self.state, State::Ready) {
+            return Seating::Run(work, self.life);
         }
+        self.waiting.push(work);
+        match self.loads_again() {
+            true => Seating::Load,
+            false => Seating::Held,
+        }
+    }
+
+    pub(crate) fn loads_again(&mut self) -> bool {
+        if !matches!(self.state, State::Failed) {
+            return false;
+        }
+        self.life += 1;
+        self.state = State::Loading;
+        true
     }
 
     pub(crate) fn died(&mut self) -> Vec<A> {
@@ -87,9 +93,10 @@ impl<A, W> Calls<A, W> {
         (std::mem::take(&mut self.waiting), self.life)
     }
 
-    pub(crate) fn failed(&mut self, why: String) -> Vec<W> {
-        self.state = State::Failed(why);
-        std::mem::take(&mut self.waiting)
+    pub(crate) fn failed(&mut self) -> (Vec<A>, Vec<W>) {
+        self.state = State::Failed;
+        let flying = self.flying.drain().map(|(_, answer)| answer).collect();
+        (flying, std::mem::take(&mut self.waiting))
     }
 }
 
@@ -141,13 +148,22 @@ mod tests {
     }
 
     #[test]
-    fn a_page_that_did_not_load_refuses_every_seating() {
+    fn a_page_that_did_not_load_refuses_who_waited_and_loads_once_for_who_asks_next() {
         let mut calls = Test::new();
         assert!(matches!(calls.when_ready("held"), Seating::Held));
-        assert_eq!(calls.failed("no page".into()), vec!["held"]);
-        assert!(matches!(
-            calls.when_ready("later"),
-            Seating::Refused("later", why) if why == "no page"
-        ));
+        assert_eq!(calls.failed(), (vec![], vec!["held"]));
+        assert!(matches!(calls.when_ready("later"), Seating::Load));
+        assert!(!calls.loads_again(), "one load is on its way");
+        assert!(matches!(calls.when_ready("with it"), Seating::Held));
+        assert_eq!(calls.ready(), (vec!["later", "with it"], 1));
+    }
+
+    #[test]
+    fn a_call_in_flight_is_answered_when_its_page_fails() {
+        let mut calls = ready();
+        assert!(matches!(calls.begin(0, "tick"), Begun::Send(_)));
+        assert_eq!(calls.failed(), (vec!["tick"], vec![]));
+        assert!(calls.loads_again());
+        assert!(matches!(calls.begin(0, "old"), Begun::Dead("old")));
     }
 }

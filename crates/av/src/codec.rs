@@ -131,6 +131,7 @@ pub const FRAME: usize = 960;
 /// The largest packet one frame codes to: its TOC byte and at most 1275
 /// bytes of frame (RFC 6716, 3.2.1).
 const MAX_PACKET: usize = 1276;
+const LONGEST: usize = 6 * FRAME;
 /// The packet loss, in percent, FEC is coded for until
 /// [`AudioEncoder::set_loss`] says otherwise.
 const LOSS: u8 = 10;
@@ -242,6 +243,13 @@ impl AudioDecoder {
         self.run(Some(packet), false)
     }
 
+    pub(crate) fn decode_any(&mut self, packet: &[u8]) -> Result<Vec<f32>, String> {
+        let mut pcm = vec![0.; LONGEST];
+        let decoded = self.into(Some(packet), false, &mut pcm)?;
+        pcm.truncate(decoded);
+        Ok(pcm)
+    }
+
     /// The 20 ms of a packet that never came: rebuilt from the copy `next`
     /// (the packet after it) carries, when that has come; concealed from
     /// what came before when not. Asked once per lost packet, in order,
@@ -252,6 +260,14 @@ impl AudioDecoder {
     }
 
     fn run(&mut self, packet: Option<&[u8]>, fec: bool) -> Result<[f32; FRAME], String> {
+        let mut pcm = [0.; FRAME];
+        match self.into(packet, fec, &mut pcm)? {
+            FRAME => Ok(pcm),
+            other => Err(format!("{other} samples decoded, not {FRAME}")),
+        }
+    }
+
+    fn into(&mut self, packet: Option<&[u8]>, fec: bool, pcm: &mut [f32]) -> Result<usize, String> {
         let (data, len) = match packet {
             // no bytes would read as no packet: concealed
             Some([]) => return Err("an empty packet".into()),
@@ -262,23 +278,18 @@ impl AudioDecoder {
             // libopus conceals a frame it is given no packet for
             None => (std::ptr::null(), 0),
         };
-        let mut pcm = [0.; FRAME];
-        // SAFETY: the state is live; `data` is null or `len` bytes;
-        // `pcm` holds FRAME samples
+        // SAFETY: the state is live, `data` is null or `len` bytes, `pcm` is as long as it is told
         let decoded = unsafe {
             opus::opus_decode_float(
                 self.0,
                 data,
                 len,
                 pcm.as_mut_ptr(),
-                FRAME as i32,
+                pcm.len() as i32,
                 i32::from(fec),
             )
         };
-        match counted(decoded)? {
-            FRAME => Ok(pcm),
-            other => Err(format!("{other} samples decoded, not {FRAME}")),
-        }
+        counted(decoded)
     }
 }
 

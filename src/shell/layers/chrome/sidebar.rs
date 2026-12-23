@@ -1,23 +1,33 @@
-//! The sidebar (the Sidebar layout): the chrome as a column down the console's left, `SIDEBAR` wide
-//! or as wide as its right edge was dragged, beside the network rail. Top to bottom: the network's
-//! name, Search, the view of its `sidebar` program in its slot, and a footer with the bell, the
-//! node, who and the gear. Every one but the slot is a cached part, so the program's view waking
-//! draws none of them.
+//! The Sidebar layout's column down the console's left, `SIDEBAR` wide or as dragged: the network's name with whether
+//! its node is reached for again, why it refused the app (`refused.rs`), Search, the `sidebar` program's view in its
+//! slot, and a footer. Every one but the slot is a cached part, so the program's view waking draws none of them.
 
 use super::{
-    Bar, Chrome, ChromeFrame, HeadDrawn, NETWORK_RAIL, SIDEBAR_FOOTER_HEIGHT, drag_handle,
-    sidebar_fitted, sidebar_width,
+    Bar, Chrome, ChromeFrame, HeadDrawn, NETWORK_RAIL, SIDEBAR_FOOTER_HEIGHT, away_in_words,
+    drag_handle, sidebar_fitted, sidebar_width,
 };
 use crate::a11y::Control as _;
 use crate::runtime::Seat;
 use crate::shell::ink::{Ink, sans};
 use crate::shell::{layout, theme};
 use ducktape_host::locale::Words;
+use ducktape_host::motion::loading_circle;
 use gpui_kit::*;
 
+const TURNING: f32 = 12.;
+
 impl Chrome {
-    pub(super) fn sidebar(&mut self, frame: ChromeFrame, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn sidebar(
+        &mut self,
+        frame: ChromeFrame,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let ink = &Ink::of(ducktape_host::theme::chosen(cx), frame.dark);
+        let room = self.refused_room(ink, window, cx);
+        let (down, taken) = room
+            .as_ref()
+            .map_or((0., 0.), |room| (room.down, room.taken));
         let row = |height| {
             StyleRefinement::default()
                 .w_full()
@@ -54,15 +64,31 @@ impl Chrome {
                             .min_w_0()
                             .flex()
                             .flex_col()
-                            .child(AnyView::from(self.find.clone()).cached(row(super::BAR)))
-                            .child(div().h(px(1.)).flex_shrink_0().bg(ink.line))
-                            .child(self.slot(frame.hosted, cx))
+                            .child(
+                                div().flex_1().min_h_0().relative().overflow_hidden().child(
+                                    div()
+                                        .absolute()
+                                        .left_0()
+                                        .right_0()
+                                        .top(px(down))
+                                        .bottom(px(taken - down))
+                                        .flex()
+                                        .flex_col()
+                                        .child(
+                                            AnyView::from(self.find.clone())
+                                                .cached(row(super::BAR)),
+                                        )
+                                        .child(div().h(px(1.)).flex_shrink_0().bg(ink.line))
+                                        .child(self.slot(frame.hosted, cx)),
+                                ),
+                            )
                             .child(
                                 AnyView::from(self.tools.clone())
                                     .cached(row(SIDEBAR_FOOTER_HEIGHT)),
                             ),
                     ),
             )
+            .children(room.map(|room| room.card))
             .child(self.sidebar_grip(cx))
             .into_any_element()
     }
@@ -74,19 +100,28 @@ impl Chrome {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let ink = Ink::of(ducktape_host::theme::chosen(cx), drawn.dark);
+        let t = ducktape_host::locale::Tongue::of(cx);
         let titlebar = theme::traffic_lights(window);
         div()
             .relative()
             .size_full()
             .flex()
             .items_center()
+            .gap(px(8.))
             .pl(px(titlebar.unwrap_or(14.)))
             .child(
                 sans(500, 13.)
+                    .min_w_0()
                     .text_color(ink.ink)
                     .truncate()
                     .child(drawn.network),
             )
+            .children(away_in_words(drawn.reached_for, &ink, t).map(|words| {
+                let circle = loading_circle(px(TURNING), ink.muted);
+                (div().flex().flex_shrink_0().items_center().gap(px(6.)))
+                    .child(circle)
+                    .child(words)
+            }))
             .child(drag_handle("sidebar-handle", titlebar))
             .into_any_element()
     }
@@ -127,7 +162,7 @@ impl Chrome {
             .border_color(ink.line)
             .children(self.menu_backdrop(&bar, window, cx))
             .child(foot(self.bell(&bar, ink, window, cx)))
-            .child(foot(self.node(&bar, ink, window, cx)))
+            .child(foot(self.node(&bar, None, ink, window, cx)))
             .child(match self.who(&bar, false, ink, window, cx) {
                 Some((who, menu)) => foot((who.flex_1().min_w_0().overflow_hidden(), menu))
                     .flex_1()
@@ -145,6 +180,7 @@ impl Chrome {
     ) -> Stateful<Div> {
         let column = div()
             .id("sidebar-slot")
+            .debug_selector(|| "sidebar-slot".to_owned())
             .flex_1()
             .min_h_0()
             .w_full()

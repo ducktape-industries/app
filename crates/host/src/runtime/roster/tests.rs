@@ -19,6 +19,35 @@ fn a_head_reads_the_roster_again_only_once_a_scheduled_change_is_due() {
 }
 
 #[test]
+fn a_view_no_node_could_give_is_asked_for_again_at_the_next_block() {
+    let network = Network::new();
+    let asks_again_after = |failure: Failure| {
+        network.roster.bound().due = Due::Never;
+        let load = Load {
+            program: "roster-tests-unreached",
+            seat: Mounted::seat(),
+            generation: 0,
+            asked_of: lock(&network.connection).clone(),
+            code: None,
+        };
+        load.land(|_, _| {
+            Err(crate::runtime::seat::Unloaded {
+                hash: None,
+                failure,
+            })
+        });
+        network.roster.due(5)
+    };
+    assert!(asks_again_after(Failure::Unreachable(
+        noded_client::words::own("no route")
+    )));
+    assert!(!asks_again_after(Failure::NotHeld), "the node answered");
+    assert!(!asks_again_after(Failure::Refused(
+        noded_client::words::own("not a view")
+    )));
+}
+
+#[test]
 fn a_read_asked_for_while_one_is_in_flight_follows_it() {
     let reads = RosterReads::default();
     assert!(reads.asked());

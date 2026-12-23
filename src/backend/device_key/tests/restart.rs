@@ -56,14 +56,11 @@ fn daemon_restart_reconnects_on_the_next_ask() {
     let mut signals = proxy.receive_signal("NameOwnerChanged").unwrap();
     let mut daemon = start_daemon();
     owner_changed(&mut signals, true);
-    os_store().unwrap();
     let account = "device-key:restart:duckpond";
-    let entry = keyring::Entry::new(SERVICE, account).unwrap();
+    let entry = keystore::device::entry(SERVICE, account).unwrap();
+    let kept = |entry: &keyring::Entry| entry.get_secret().map_err(refused);
     entry.set_secret(b"kept across a daemon restart").unwrap();
-    assert_eq!(
-        kept(&entry).unwrap().unwrap().as_slice(),
-        b"kept across a daemon restart"
-    );
+    assert_eq!(kept(&entry).unwrap(), b"kept across a daemon restart");
     daemon.kill().unwrap();
     daemon.wait().unwrap();
     owner_changed(&mut signals, false);
@@ -71,12 +68,8 @@ fn daemon_restart_reconnects_on_the_next_ask() {
     owner_changed(&mut signals, true);
     assert!(kept(&entry).is_err());
     assert!(keyring::get_default_store().is_none());
-    os_store().unwrap();
-    let reconnected = keyring::Entry::new(SERVICE, account).unwrap();
-    assert_eq!(
-        kept(&reconnected).unwrap().unwrap().as_slice(),
-        b"kept across a daemon restart"
-    );
+    let reconnected = keystore::device::entry(SERVICE, account).unwrap();
+    assert_eq!(kept(&reconnected).unwrap(), b"kept across a daemon restart");
     reconnected.delete_credential().unwrap();
     daemon.kill().unwrap();
     daemon.wait().unwrap();

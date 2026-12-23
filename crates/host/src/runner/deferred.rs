@@ -235,7 +235,12 @@ impl ViewRunner for DeferredRunner {
         &self,
         hash: [u8; 32],
         module: crate::contract::Code<'_>,
-    ) -> rt::Fut<'static, Option<Arc<dyn crate::contract::Describer>>> {
+    ) -> rt::Fut<'static, Result<Arc<dyn crate::contract::Describer>, crate::contract::Unanswered>>
+    {
+        if self.pump.lock().dying {
+            let died = crate::contract::Unanswered::Runner("the page died".into());
+            return Box::pin(std::future::ready(Err(died)));
+        }
         self.inner.describer(hash, module)
     }
 
@@ -243,7 +248,10 @@ impl ViewRunner for DeferredRunner {
         &self,
         hash: [u8; 32],
         module: crate::contract::Code<'_>,
-    ) -> rt::Fut<'static, Option<std::sync::Arc<dyn crate::contract::KeptModule>>> {
+    ) -> rt::Fut<
+        'static,
+        Result<std::sync::Arc<dyn crate::contract::KeptModule>, crate::contract::Unanswered>,
+    > {
         self.inner.module(hash, module)
     }
 }

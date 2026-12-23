@@ -33,8 +33,8 @@ mod toast_drawn;
 mod windows;
 
 pub(crate) use chrome_drawn::{
-    Bar, ChromeDrawn, ChromeFrame, ChromeSources, HeadDrawn, MenuStates, NetworkTile,
-    NetworksDrawn, NodeStates,
+    Away, Bar, ChromeDrawn, ChromeFrame, ChromeSources, HeadDrawn, MenuStates, NetworkTile,
+    NetworksDrawn, NodeStates, Refused,
 };
 pub(crate) use desk::Desk;
 pub(crate) use dot::{DotDrawn, DotSlot, DotSources};

@@ -77,18 +77,19 @@ impl NetworkMark {
 
     pub(crate) fn read(&self) -> Read {
         let id = abi::BlobId::Sha256(self.digest);
-        let client = self
-            .network
-            .upgrade()
-            .and_then(|network| network.reached_client().map(|(client, _)| client));
+        let on = super::roster::On::weak(self.network.clone());
         answered(async move {
-            let bytes = match client {
-                Some(client) => crate::backend::blobs::kept_bytes(&client, &id)
-                    .await
-                    .map(|(body, _)| body),
-                None => crate::backend::blobs::already_kept(&id).await,
-            }
-            .map_err(|error| error.to_string())?;
+            let bytes = on
+                .asked(|client| async move {
+                    match client {
+                        Some(client) => crate::backend::blobs::kept_bytes(&client, &id)
+                            .await
+                            .map(|(body, _)| body),
+                        None => crate::backend::blobs::already_kept(&id).await,
+                    }
+                })
+                .await
+                .map_err(|error| error.to_string())?;
             joined_within(&[bytes], crate::backend::memory_bounds().picture_bytes)
         })
     }
@@ -164,9 +165,13 @@ impl PictureReader {
 pub(super) fn answered<T: Send + 'static>(
     work: impl std::future::Future<Output = Result<T, String>> + rt::MaybeSend + 'static,
 ) -> futures::future::BoxFuture<'static, Result<T, String>> {
-    let (tell, heard) = futures::channel::oneshot::channel();
+    let (mut tell, heard) = futures::channel::oneshot::channel();
     rt::task::spawn(async move {
-        let _ = tell.send(work.await);
+        let answer = tokio::select! {
+            answer = work => answer,
+            () = tell.cancellation() => return,
+        };
+        let _ = tell.send(answer);
     });
     Box::pin(async move {
         heard
@@ -219,24 +224,32 @@ fn next_landed(slots: &mut [Slot], at: usize) -> Option<Result<Blob, Fetch>> {
 }
 
 async fn read_blobs(on: super::roster::On, ids: Vec<abi::BlobId>) -> Result<Vec<u8>, String> {
-    let client = client_of(&on)?;
+    let bodies = on.asked(|client| bodies_of(client, &ids)).await;
+    let bodies = bodies.map_err(|fetch| fetch.to_string())?;
+    joined_within(&bodies, crate::backend::memory_bounds().picture_bytes)
+}
+
+async fn bodies_of(
+    client: Option<crate::backend::RpcClient>,
+    ids: &[abi::BlobId],
+) -> Result<Vec<Blob>, Fetch> {
+    let client = client.ok_or_else(|| Fetch::Unreachable(noded_client::words::no_node()))?;
     let mut slots: Vec<Slot> = ids.iter().map(|_| Slot::Waiting).collect();
     kept_bytes_each(
         &client,
-        &ids,
+        ids,
         |_| {},
         |id, answer| {
-            land(&ids, &mut slots, id, answer.map(|(body, _)| body));
+            land(ids, &mut slots, id, answer.map(|(body, _)| body));
         },
     )
     .await;
-    let bodies = (slots.into_iter())
+    (slots.into_iter())
         .map(|slot| match slot {
-            Slot::Landed(answer) => answer.map_err(|fetch| fetch.to_string()),
-            Slot::Waiting | Slot::Handed => Err(UNANSWERED.to_owned()),
+            Slot::Landed(answer) => answer,
+            Slot::Waiting | Slot::Handed => Err(Fetch::Refused(UNANSWERED.to_owned())),
         })
-        .collect::<Result<Vec<Blob>, String>>()?;
-    joined_within(&bodies, crate::backend::memory_bounds().picture_bytes)
+        .collect()
 }
 
 fn joined_within<B: std::ops::Deref<Target = [u8]>>(
@@ -459,6 +472,32 @@ fn bytes_of(root: &mut wire::Node) -> PictureBytes {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_picture_no_node_answered_for_is_read_off_the_next_node_the_app_is_on() {
+        use crate::runtime::roster::{asked, hanging_up};
+        let network = super::super::Network::new();
+        let seat = crate::backend::KeySeats::default().of("pictures#1", "pictures");
+        let reader = PictureReader::on(&network, "pictures-again");
+        let mark = NetworkMark {
+            digest: [0x5c; 32],
+            network: Arc::downgrade(&network),
+        };
+        let reads: [&dyn Fn() -> Read; 2] = [
+            &|| reader.read(vec![abi::BlobId::Sha256([0x5b; 32])]),
+            &|| mark.read(),
+        ];
+        for read in reads {
+            let (gone, gone_asked) = hanging_up();
+            rt::task::handle().block_on(async { network.take(&gone, &seat) });
+            let reading = read();
+            asked(&gone_asked, "the node it is on");
+            let (next, next_asked) = hanging_up();
+            rt::task::handle().block_on(async { network.take(&next, &seat) });
+            asked(&next_asked, "the node it moved to");
+            drop(reading);
+        }
+    }
 
     fn vector(hash: u64, bytes: Option<Vec<u8>>) -> wire::Node {
         wire::Node::Svg {

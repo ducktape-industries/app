@@ -41,6 +41,7 @@ fn register_the_worker() {
     let registering = navigator
         .service_worker()
         .register(&format!("{PAGE_PATH}/sw.js"));
+    ducktape_av::movies_fed_by(&registering);
     wasm_bindgen_futures::spawn_local(async move {
         if let Err(error) = wasm_bindgen_futures::JsFuture::from(registering).await {
             web_sys::console::error_2(

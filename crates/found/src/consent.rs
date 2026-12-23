@@ -2,10 +2,11 @@
 //! of the node it founded through and the exact network, founding time and public key it was made for.
 
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 
-use commonware_cryptography::ed25519::PrivateKey;
 use ducktape_founding::Consent;
-use keystore::{userkey, wallet};
+use keystore::{Kind, userkey, wallet};
+use noded_client::Signer;
 use serde::{Deserialize, Serialize};
 
 const RECORDS: &str = "founding";
@@ -74,21 +75,26 @@ pub fn made(
         return Ok(kept);
     }
     let wallet = wallet::sanitize_name(&format!("founder-{founded}-{network}"));
-    let (_words, _key, _activated) = wallet::create(workspace, &wallet, password)?;
-    let key = userkey::open_user_key_at(&wallet::key_file(workspace, &wallet), password)?;
+    wallet::create(workspace, &wallet, Kind::Ed25519, password)?;
+    let key = opened(workspace, &wallet, password)?;
     let kept = Kept {
         node: node.to_owned(),
         network: network.to_owned(),
         founded,
-        key: noded_client::Signer::public_key(&key).to_vec(),
+        key: key.public_key(),
         wallet,
     };
     record(workspace, &kept)?;
     Ok(kept)
 }
 
-pub fn signer(workspace: &Path, kept: &Kept, password: &str) -> Result<PrivateKey, String> {
-    userkey::open_user_key_at(&wallet::key_file(workspace, &kept.wallet), password)
+pub fn signer(workspace: &Path, kept: &Kept, password: &str) -> Result<Arc<dyn Signer>, String> {
+    opened(workspace, &kept.wallet, password)
+}
+
+fn opened(workspace: &Path, wallet: &str, password: &str) -> Result<Arc<dyn Signer>, String> {
+    let key = userkey::open_user_key_at(&wallet::key_file(workspace, wallet), password)?;
+    Ok(Arc::new(key))
 }
 
 fn record(workspace: &Path, kept: &Kept) -> Result<(), String> {
@@ -124,7 +130,7 @@ mod tests {
         assert_eq!(again, made);
         assert_eq!(kept(workspace.path()).unwrap(), std::slice::from_ref(&made));
         let opened = signer(workspace.path(), &made, PASSWORD).unwrap();
-        assert_eq!(noded_client::Signer::public_key(&opened).to_vec(), made.key);
+        assert_eq!(opened.public_key(), made.key);
     }
 
     #[test]

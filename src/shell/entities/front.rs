@@ -42,7 +42,7 @@ pub(crate) struct Popped {
 
 impl Front {
     fn of(layout: &Layout) -> Self {
-        let front = layout.panes.get(layout.focused);
+        let front = layout.front_pane();
         Self {
             focused: front.map(|pane| pane.program),
             front: front.map(|pane| pane.instance),

@@ -1,6 +1,6 @@
 //! Code drawn coloured: a rich text's own text in its `language`, or a row of a text its view opened (`code_line`),
 //! coloured by capture name once its grammar's spans land (`crate::code`), plain until then or where none reads it, and
-//! read again at its next draw where no node answered.
+//! read again at its next draw where the runner failed.
 use super::*;
 use crate::code::Span;
 use std::hash::{Hash as _, Hasher as _};
@@ -88,7 +88,7 @@ impl ViewTree {
                     None => Colouring::Whole(spans),
                 }),
                 crate::code::Read::Plain => Some(Colouring::Plain),
-                crate::code::Read::Unreached => None,
+                crate::code::Read::Unread => None,
             };
             let _ = tree.update(cx, |tree, cx| tree.code_landed(key, colouring, cx));
         });

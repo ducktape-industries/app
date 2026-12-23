@@ -72,3 +72,23 @@ fn an_ended_turn_frees_its_holder() {
     futures::executor::block_on(left(&member, &disk));
     assert_eq!(member.seat.blocking_lock().holder, None);
 }
+
+#[test]
+fn a_value_taken_out_of_the_members_store_is_gone() {
+    let disk = Disk {
+        file: store::scratch_file("chat"),
+        chain: "dev#01".into(),
+        signer: "aa".into(),
+        device: Vec::new(),
+        program: "chat",
+        account: 1,
+        was: Vec::new(),
+    };
+    let kept = |name| futures::executor::block_on(disk.kept(name)).unwrap();
+    for name in ["mls/a", "mls/b"] {
+        futures::executor::block_on(disk.keep(name, vec![1, 2])).unwrap();
+    }
+    futures::executor::block_on(disk.remove("mls/a")).unwrap();
+    assert_eq!(kept("mls/a"), None);
+    assert_eq!(kept("mls/b"), Some(vec![1, 2]));
+}

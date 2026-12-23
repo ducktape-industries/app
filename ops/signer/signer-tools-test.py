@@ -109,7 +109,7 @@ target = Path(os.environ.get("CARGO_TARGET_DIR") or Path.cwd() / "target") / "re
 target.mkdir(parents=True, exist_ok=True)
 built = sys.argv[sys.argv.index("--bin") + 1]
 shutil_source = Path(os.environ.get("STUB_BIN_" + built.replace("-", "_").upper()) 
-                     or os.environ["STUB_PUBLISH_RELEASE" if built == "publish-release" else "STUB_SIGN_RECORD"])
+                     or os.environ["STUB_PUBLISH_RELEASE" if built == "publish-release" else "STUB_SIGN_NODE_RELEASE"])
 (target / built).write_text(shutil_source.read_text())
 (target / built).chmod(0o755)
 """,
@@ -214,8 +214,10 @@ class Rig:
             path.chmod(0o755)
         self.publish_release = root / "publish-release"
         self.publish_release.write_text(LOGGING + PUBLISH_RELEASE)
-        self.sign_record = root / "sign-record"
-        self.sign_record.write_text(LOGGING + "\nlog('sign-record', sequence=sys.argv[1], signed=Path(sys.argv[2]).read_text())\nprint('5a' * 64)\n")
+        self.sign_node_release = root / "sign-node-release"
+        self.sign_node_release.write_text(LOGGING + "\nrelease = Path(sys.argv[2]).read_text()\nlog('sign-node-release', sequence=sys.argv[1], signed=release)\n"
+                                          "if os.environ.get('STUB_SIGNS_NO_NODE_RELEASE'):\n    sys.exit('sign-node-release: this seed signs no release of that date')\n"
+                                          "print(json.dumps({'manifest': release, 'signature': '5a' * 64}))\n")
         self.log = root / "log"
         self.work = root / "work"
         self.inputs = self.work / "inputs"
@@ -232,7 +234,7 @@ class Rig:
             "STUB_SECRETS": json.dumps(SECRETS),
             "STUB_REAL_TAR": shutil.which("tar"),
             "STUB_PUBLISH_RELEASE": str(self.publish_release),
-            "STUB_SIGN_RECORD": str(self.sign_record),
+            "STUB_SIGN_NODE_RELEASE": str(self.sign_node_release),
             "STUB_BUILD": "1792500000",
             "SIGNER_REPO": "app",
             "SIGNER_COMMIT": "c0ffee" * 6 + "c0ff",
@@ -276,7 +278,7 @@ class Rig:
         linux = self.inputs / "linux"
         linux.mkdir(parents=True)
         plan = {"commit": "c0ffee" * 6 + "c0ff", "sequence": sequence, "version": "0.1.0",
-                "display": "0.1.0+c0ffeec", "published_at": "2026-10-20T07:20:00Z", "contract": 11}
+                "display": "0.1.0+c0ffeec", "published_at": "2026-10-20T07:20:00Z"}
         (linux / "plan.json").write_text(json.dumps(plan))
         return linux
 
@@ -467,7 +469,7 @@ class Mirror(unittest.TestCase):
         ran = self.rig.run("r2-mirror.sh", SIGNER_ENV_CHANNEL="development")
         self.assertEqual(ran.returncode, 0, said(ran))
         uploads = self.rig.entries("aws")
-        self.assertEqual(len(uploads), 7, "the release, the page, then the record's signature and the record")
+        self.assertEqual(len(uploads), 5, "the release and the page")
         release = [uploads[0], uploads[1], uploads[2], uploads[4]]
         names = [Path(entry["argv"][2]).name for entry in release]
         self.assertEqual(names, order, "the names and order publish-release printed, the channel file last of all")
@@ -476,16 +478,6 @@ class Mirror(unittest.TestCase):
             self.assertEqual(Path(entry["argv"][2]).read_bytes(), handed)
         sent = Path(uploads[4]["argv"][2]).read_text()
         self.assertEqual(sent, (self.rig.inputs / "publish" / "development.json").read_text(), "the signed channel file, byte for byte")
-        self.assertEqual([entry["argv"][3] for entry in uploads[5:]],
-                         ["s3://ducktape-bucket/contract/11/desktop-development.json.sig", "s3://ducktape-bucket/contract/11/desktop-development.json"])
-        self.assertEqual(json.loads(uploads[6]["sent"]), {"client": "desktop-development", "contract": 11, "commit": COMMIT,
-                                                         "channel_file": "https://dl.ducktape.industries/app/development.json",
-                                                         "sequence": 1792500000}, "the contract the built commit's plan.json names")
-        [signing] = self.rig.entries("sign-record")
-        self.assertEqual(signing["signed"], uploads[6]["sent"], "the signature is over the record's bytes as sent")
-        self.assertEqual(signing["sequence"], "1792500000", "by the key that signs the release the record names")
-        self.assertEqual(signing["env"], {"RELEASE_SIGNING_KEY": SECRETS["release-signing-key"]})
-        self.assertEqual(uploads[5]["sent"], "5a" * 64 + "\n")
         page = uploads[3]["argv"]
         self.assertEqual(page[3], "s3://ducktape-bucket/app/index.html")
         self.assertEqual(page[page.index("--content-type") + 1], "text/html; charset=utf-8")
@@ -511,27 +503,20 @@ class Mirror(unittest.TestCase):
         for value in SECRETS.values():
             self.assertNotIn(value, said(ran))
 
-    def test_over_the_same_sequence_it_writes_only_the_record(self):
+    def test_it_mirrors_nothing_over_the_same_or_a_newer_published_sequence(self):
         self.rig.published("stable")
-        ran = self.rig.run("r2-mirror.sh", SIGNER_ENV_CHANNEL="stable", STUB_MIRRORED="1792500000")
-        self.assertEqual(ran.returncode, 0, said(ran))
-        self.assertEqual([entry["argv"][3] for entry in self.rig.entries("aws")],
-                         ["s3://ducktape-bucket/contract/11/desktop-stable.json.sig", "s3://ducktape-bucket/contract/11/desktop-stable.json"],
-                         "the release is out already, so a rerun records it")
-
-    def test_it_mirrors_nothing_over_a_newer_published_sequence(self):
-        self.rig.published("stable")
-        ran = self.rig.run("r2-mirror.sh", SIGNER_ENV_CHANNEL="stable", STUB_MIRRORED="1792500001")
-        self.assertEqual(ran.returncode, 0, said(ran))
-        self.assertIn("not mirrored", ran.stdout)
-        self.assertEqual(self.rig.entries("aws"), [])
-        self.assertEqual(self.rig.entries("security"), [], "no R2 key is read for a skipped mirror")
+        for mirrored in ("1792500000", "1792500001"):
+            ran = self.rig.run("r2-mirror.sh", SIGNER_ENV_CHANNEL="stable", STUB_MIRRORED=mirrored)
+            self.assertEqual(ran.returncode, 0, said(ran))
+            self.assertIn("not mirrored", ran.stdout)
+            self.assertEqual(self.rig.entries("aws"), [])
+            self.assertEqual(self.rig.entries("security"), [], "no R2 key is read for a skipped mirror")
 
     def test_it_mirrors_over_an_older_published_sequence(self):
         self.rig.published("stable")
         ran = self.rig.run("r2-mirror.sh", SIGNER_ENV_CHANNEL="stable", STUB_MIRRORED="1792499999")
         self.assertEqual(ran.returncode, 0, said(ran))
-        self.assertEqual(len(self.rig.entries("aws")), 7)
+        self.assertEqual(len(self.rig.entries("aws")), 5)
 
     def test_stable_lists_both_channels_by_their_signed_urls(self):
         self.rig.published("stable")
@@ -636,7 +621,7 @@ class DucktapeMirror(unittest.TestCase):
         self.rig.log.unlink()
         return [path.name for path in sent], json.loads(sent[-1].read_text())
 
-    def test_it_uploads_the_pack_first_each_binary_with_its_sum_then_release_json(self):
+    def test_it_uploads_the_pack_first_each_binary_with_its_sum_then_the_release_signed_and_plain(self):
         packs = self.rig.ducktape_release()
         ran = self.rig.run("ducktape-mirror.sh")
         self.assertEqual(ran.returncode, 0, said(ran))
@@ -644,7 +629,7 @@ class DucktapeMirror(unittest.TestCase):
         names = [Path(entry["argv"][2]).name for entry in uploads]
         binaries = [name for platform in DUCKTAPE_PLATFORMS for kind in ("ducktape", "halo", "ducktape-found")
                     for name in (f"{kind}-{platform}", f"{kind}-{platform}.sha256")]
-        self.assertEqual(names, [*packs, *binaries, "index.html", "release.json"])
+        self.assertEqual(names, [*packs, *binaries, "index.html", "release.signed.json", "release.json"])
         for entry in uploads:
             argv = entry["argv"]
             name = Path(argv[2]).name
@@ -657,15 +642,31 @@ class DucktapeMirror(unittest.TestCase):
         release = json.loads(Path(uploads[-1]["argv"][2]).read_text())
         for platform in DUCKTAPE_PLATFORMS:
             for kind, key in (("ducktape", "binaries"), ("halo", "halo"), ("ducktape-found", "found")):
-                binary = self.rig.inputs / platform / f"{kind}-{platform}"
-                self.assertEqual(release[key][platform], {"url": f"https://dl.ducktape.industries/ducktape/{kind}-{platform}",
-                                                          "sha256": hashlib.sha256(binary.read_bytes()).hexdigest(),
-                                                          "size": binary.stat().st_size})
-        page = Path(uploads[-2]["argv"][2]).read_text()
+                body = (self.rig.inputs / platform / f"{kind}-{platform}").read_bytes()
+                named = {"url": f"https://dl.ducktape.industries/ducktape/{kind}-{platform}",
+                         "sha256": hashlib.sha256(body).hexdigest(), "size": len(body)}
+                if kind != "ducktape-found":
+                    named["blob"] = hashlib.sha256(f"core {len(body)}".encode() + b"\0" + body).hexdigest()
+                self.assertEqual(release[key][platform], named)
+        signed = json.loads(uploads[-2]["sent"])
+        self.assertEqual(signed["manifest"], uploads[-1]["sent"], "the signature is over release.json's text as sent")
+        [signing] = self.rig.entries("sign-node-release")
+        self.assertEqual(signing["sequence"], "1792500001", "by the key that signs at the newest date the release names")
+        self.assertEqual(signing["env"], {"RELEASE_SIGNING_KEY": SECRETS["release-signing-key"]})
+        tools = [entry["tool"] for entry in self.rig.entries()]
+        self.assertLess(tools.index("cargo"), tools.index("security"), "it builds before any key is read")
+        page = Path(uploads[-3]["argv"][2]).read_text()
         self.assertIn('<section id="node-release"><h3>Release <span class="version">', page)
         self.assertIn(f'href="{release["binaries"]["linux-aarch64"]["url"]}"', page)
         for value in SECRETS.values():
             self.assertNotIn(value, said(ran))
+
+    def test_a_release_the_key_does_not_sign_leaves_the_bucket_as_it_was(self):
+        self.rig.ducktape_release()
+        ran = self.rig.run("ducktape-mirror.sh", STUB_SIGNS_NO_NODE_RELEASE="1")
+        self.assertNotEqual(ran.returncode, 0)
+        self.assertIn("signs no release of that date", ran.stderr)
+        self.assertEqual(self.uploads(), [], "no binary goes up under the name an older release.json still gives")
 
     def test_it_mirrors_nothing_over_a_release_as_new_in_the_bucket(self):
         self.rig.ducktape_release()
@@ -685,7 +686,7 @@ class DucktapeMirror(unittest.TestCase):
         names = [Path(entry["argv"][2]).name for entry in self.uploads()]
         self.assertEqual(names, [pack, web] + [f"{kind}-{platform}{suffix}" for platform in DUCKTAPE_PLATFORMS
                                               for kind in ("ducktape", "halo", "ducktape-found")
-                                              for suffix in ("", ".sha256")] + ["index.html", "release.json"])
+                                              for suffix in ("", ".sha256")] + ["index.html", "release.signed.json", "release.json"])
         release = json.loads(Path(self.uploads()[-1]["argv"][2]).read_text())
         self.assertEqual((release["commit"], release["time"], release["pack"]), (COMMIT, 1792500000, pack))
         self.assertEqual((release["app"], release["app_time"]), ("ac" * 20, 1792500001))
@@ -731,7 +732,7 @@ class DucktapeMirror(unittest.TestCase):
         self.rig.ducktape_release()
         ran = self.rig.run("ducktape-mirror.sh", STUB_BUCKET_RELEASE=json.dumps({"time": 1792499999}))
         self.assertEqual(ran.returncode, 0, said(ran))
-        self.assertEqual(len(self.uploads()), 22)
+        self.assertEqual(len(self.uploads()), 23)
 
     def test_development_goes_under_ducktape_development(self):
         self.rig.ducktape_release()
@@ -740,7 +741,7 @@ class DucktapeMirror(unittest.TestCase):
         for entry in self.uploads():
             name = Path(entry["argv"][2]).name
             self.assertEqual(entry["argv"][3], "s3://ducktape-bucket/app/index.html" if name == "index.html" else f"s3://ducktape-bucket/ducktape/development/{name}")
-        self.assertIn('<section id="node-development"><h3>Development <span class="version">', Path(self.uploads()[-2]["argv"][2]).read_text())
+        self.assertIn('<section id="node-development"><h3>Development <span class="version">', Path(self.uploads()[-3]["argv"][2]).read_text())
 
     def test_a_pack_recommending_other_networks_replaces_the_one_made_from_the_same_programs(self):
         for channel in ("stable", "development"):
@@ -756,18 +757,21 @@ class DucktapeMirror(unittest.TestCase):
                 (rig.inputs / "programs/release.json").write_text(json.dumps(handed))
                 ran = rig.run("ducktape-mirror.sh", SIGNER_ENV_CHANNEL=channel, STUB_BUCKET_RELEASE=json.dumps(held))
                 self.assertEqual(ran.returncode, 0, said(ran))
-                self.assertEqual([Path(entry["argv"][2]).name for entry in self.uploads()], [pack, web, "index.html", "release.json"])
+                self.assertEqual([Path(entry["argv"][2]).name for entry in self.uploads()], [pack, web, "index.html", "release.signed.json", "release.json"])
                 release = json.loads(Path(self.uploads()[-1]["argv"][2]).read_text())
                 self.assertEqual(release, {**held, "pack": pack, "anchors": "a4" * 20, "anchors_time": 1792586400})
-                self.assertIn("21 Oct 2026, 12:40 UTC", Path(self.uploads()[-2]["argv"][2]).read_text())
+                [signing] = rig.entries("sign-node-release")
+                self.assertEqual(signing["sequence"], "1792586400", "by the key that signs at the newest date the release names")
+                self.assertIn("21 Oct 2026, 12:40 UTC", Path(self.uploads()[-3]["argv"][2]).read_text())
 
     def test_a_release_that_names_no_anchors_takes_the_first_pack_that_does(self):
-        pack, _ = self.rig.ducktape_release()
+        pack, web = self.rig.ducktape_release()
         held = json.loads((self.rig.inputs / "programs/release.json").read_text())
         held.update(app="ac" * 20, app_time=1792500001, pack="programs-older.tar.zst")
         del held["anchors"], held["anchors_time"]
         ran = self.rig.run("ducktape-mirror.sh", STUB_BUCKET_RELEASE=json.dumps(held))
         self.assertEqual(ran.returncode, 0, said(ran))
+        self.assertEqual([Path(entry["argv"][2]).name for entry in self.uploads()], [pack, web, "index.html", "release.signed.json", "release.json"])
         release = json.loads(Path(self.uploads()[-1]["argv"][2]).read_text())
         self.assertEqual((release["pack"], release["anchors"]), (pack, "a4" * 20))
 
@@ -792,7 +796,7 @@ class DucktapeMirror(unittest.TestCase):
         self.assertNotIn(pack, names)
         self.assertEqual((held["app"], held["page"], held["pack"]), ("a2" * 20, "a1" * 20, "programs-held.tar.zst"))
         names, held = self.developed(held, programs="b2" * 20, programs_time=1792500200)
-        self.assertEqual(names, [pack, web, "index.html", "release.json"])
+        self.assertEqual(names, [pack, web, "index.html", "release.signed.json", "release.json"])
         self.assertEqual((held["app"], held["page"], held["pack"]), ("a2" * 20, "a2" * 20, pack))
 
     def test_a_page_never_goes_back_when_the_binaries_catch_up_to_an_app_older_than_it(self):
@@ -802,7 +806,7 @@ class DucktapeMirror(unittest.TestCase):
                 "page": "a1" * 20, "page_time": 1792500100, "pack": "programs-held.tar.zst"}
         names, held = self.developed(held, commit="c1" * 20, time=1792500100, programs="b1" * 20, programs_time=1792500100,
                                      page="a3" * 20, page_time=1792500300)
-        self.assertEqual(names, [pack, web, "index.html", "release.json"])
+        self.assertEqual(names, [pack, web, "index.html", "release.signed.json", "release.json"])
         self.assertEqual((held["app"], held["page"]), ("a1" * 20, "a3" * 20))
         names, held = self.developed(held, commit="c3" * 20, time=1792500300, page="a2" * 20, page_time=1792500200)
         self.assertNotIn(pack, names)
@@ -826,7 +830,7 @@ class DucktapeMirror(unittest.TestCase):
                 self.assertEqual(ran.returncode, 0, said(ran))
                 names = [Path(entry["argv"][2]).name for entry in self.uploads()]
                 self.assertEqual(names[:2], packs)
-                self.assertEqual(len(names), 22)
+                self.assertEqual(len(names), 23)
                 release = json.loads(Path(self.uploads()[-1]["argv"][2]).read_text())
                 self.assertEqual((release["pack"], release["commit"], release["app"]), (packs[0], COMMIT, "ac" * 20))
                 self.assertNotIn("page", release)
@@ -842,7 +846,7 @@ class DucktapeMirror(unittest.TestCase):
         self.assertNotIn(pack, names)
         self.assertEqual((held["commit"], held["pack"]), ("c2" * 20, "programs-held.tar.zst"))
         names, held = self.developed(held, programs="b2" * 20, programs_time=1792500200)
-        self.assertEqual(names, [pack, "index.html", "release.json"])
+        self.assertEqual(names, [pack, "index.html", "release.signed.json", "release.json"])
         self.assertEqual((held["programs"], held["pack"]), ("b2" * 20, pack))
 
     def test_a_pack_without_a_page_leaves_no_page_named_when_it_replaces_one_that_had_it(self):
@@ -852,7 +856,7 @@ class DucktapeMirror(unittest.TestCase):
         names, held = self.developed(held, page=None, page_time=None, commit="c2" * 20, time=1792500100)
         self.assertEqual((names[0], held["page"], held["pack"]), (web, "ac" * 20, "programs-held.tar.zst"))
         names, held = self.developed(held, programs="b2" * 20, programs_time=1792500200)
-        self.assertEqual((names, held["pack"]), ([pack, "index.html", "release.json"], pack))
+        self.assertEqual((names, held["pack"]), ([pack, "index.html", "release.signed.json", "release.json"], pack))
         self.assertNotIn("page", held)
         self.assertNotIn("page_time", held)
 
@@ -926,19 +930,13 @@ class TestFlight(unittest.TestCase):
         commit = "c0ffee" * 6 + "c0ff"
         self.assertEqual(publish, {"tag": {"name": "testflight/1792500000",
                                            "message": f"TestFlight build 1792500000 of {commit}", "time": 1792500000}})
-        uploads = self.rig.entries("aws")
-        self.assertEqual([entry["argv"][3] for entry in uploads],
-                         ["s3://ducktape-bucket/contract/11/phone.json.sig", "s3://ducktape-bucket/contract/11/phone.json"])
-        self.assertEqual(json.loads(uploads[1]["sent"]), {"client": "phone", "contract": 11, "commit": commit, "build": 1792500000})
-        [signing] = self.rig.entries("sign-record")
-        self.assertEqual(signing["sequence"], "1792500000", "the build number is the commit's time, as a release's sequence is")
+        self.assertEqual(self.rig.entries("aws"), [])
 
-    def test_it_gives_the_uploaded_build_to_the_external_testers_after_the_upload_and_its_record(self):
+    def test_it_gives_the_uploaded_build_to_the_external_testers_after_the_upload(self):
         ran = self.rig.run("testflight.sh")
         self.assertEqual(ran.returncode, 0, said(ran))
         tools = [entry["tool"] for entry in self.rig.entries()]
         self.assertLess(tools.index("xcodebuild"), tools.index("swift"))
-        self.assertLess(len(tools) - 1 - tools[::-1].index("aws"), tools.index("swift"), "the record a roll waits on comes first")
         [beta] = self.rig.entries("swift")
         self.assertEqual(beta["argv"], [str(self.rig.repo / "ops" / "app-store-connect.swift"), "beta", "dev.ducktape.app",
                                         "1792500000", str(self.rig.repo / "phone" / "ios" / "testflight" / "external.json")])
@@ -947,12 +945,10 @@ class TestFlight(unittest.TestCase):
         self.assertEqual(beta["env"]["DUCKTAPE_NOTARY_ISSUER"], SECRETS["notary-issuer"])
         self.assertEqual(beta["contact"], SECRETS["beta-review-contact"])
 
-    def test_a_failed_beta_step_fails_the_job_and_keeps_the_upload_its_record_and_its_tag(self):
+    def test_a_failed_beta_step_fails_the_job_and_keeps_the_upload_and_its_tag(self):
         ran = self.rig.run("testflight.sh", STUB_SWIFT_FAILS="1")
         self.assertNotEqual(ran.returncode, 0)
         self.assertEqual(len(self.rig.entries("xcodebuild")), 1)
-        self.assertEqual([entry["argv"][3] for entry in self.rig.entries("aws")],
-                         ["s3://ducktape-bucket/contract/11/phone.json.sig", "s3://ducktape-bucket/contract/11/phone.json"])
         self.assertEqual(json.loads((self.rig.out / "publish.json").read_text())["tag"]["name"], "testflight/1792500000")
 
     def test_an_archive_without_a_whole_build_number_is_not_uploaded(self):

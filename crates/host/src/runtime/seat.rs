@@ -12,10 +12,36 @@ pub(super) struct Mounted {
     pub(super) wake: tokio::sync::watch::Sender<()>,
     pub(super) swap: Option<Box<Parked>>,
     pub(super) to_start: Option<Box<Parked>>,
-    pub(super) owned: bool,
+    pub(super) step: Option<Step>,
+    pub(super) closed: Option<Closed>,
     pub(super) replacing: Option<(u64, Prep)>,
-    pub(super) rekeyed_at: Option<u64>,
     pub(super) outdated: Option<Failure>,
+}
+
+/// What a seat does with its drawn view across more than one turn: the view does not turn meanwhile, and `Mounted::closed` waits for the step's end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Step {
+    /// Its replacement is made; `rekeyed_at` is the generation a key change moved the seat to meanwhile.
+    Swapping { rekeyed_at: Option<u64> },
+    /// Its snapshot is asked, to be kept.
+    Keeping,
+    /// Its dead instance is replaced by a new one of the same code.
+    TakingUp,
+    /// Its pane left: its state is asked, to be left on disk (`Mounted::leave_state`).
+    Leaving,
+}
+
+/// What a pane that closed during a step leaves to the step's end (`step_ended`).
+#[derive(Default)]
+pub(super) struct Closed {
+    pub(super) state_goes_to: Option<PathBuf>,
+    pub(super) seat_goes_back: Option<(Arc<Network>, &'static str)>,
+}
+
+/// A closed pane's view and where its state goes.
+pub(super) struct Leaving {
+    alive: Arc<()>,
+    path: PathBuf,
 }
 
 pub(super) struct Parked {
@@ -42,9 +68,9 @@ impl Mounted {
             wake: tokio::sync::watch::Sender::new(()),
             swap: None,
             to_start: None,
-            owned: false,
+            step: None,
+            closed: None,
             replacing: None,
-            rekeyed_at: None,
             outdated: None,
         }))
     }
@@ -91,6 +117,23 @@ impl Mounted {
         }
     }
 
+    /// The network's programs could not be listed, so nothing says which code to load here.
+    pub(super) fn list_unread(&mut self, failure: &Failure) {
+        let waits_for_the_list = self.slot.loading() || matches!(self.slot, Slot::Failed(..));
+        if waits_for_the_list {
+            let known = self.slot.listing().cloned().map(Box::new);
+            self.slot = Slot::Failed(failure.clone(), known);
+            self.wake.send_replace(());
+        }
+    }
+
+    /// The programs are listed at last: a seat that said why they were not loads.
+    pub(super) fn listed(&mut self) {
+        if matches!(self.slot, Slot::Failed(..)) {
+            self.slot = Slot::Loading;
+        }
+    }
+
     pub(super) fn load_failed(
         &mut self,
         program: &str,
@@ -134,6 +177,13 @@ impl Mounted {
         self.generation
     }
 
+    fn drawn_and_unfaulted(&self) -> Option<Arc<()>> {
+        match &self.slot {
+            Slot::Ready(view) if view.fault.is_none() => Some(view.alive.clone()),
+            _ => None,
+        }
+    }
+
     /// Whatever wanted the seat is gone (its pane closed, its network was let go): what runs for it hears it and ends, whatever the view does.
     pub(super) fn leave(&mut self) {
         if let Slot::Ready(view) = &mut self.slot {
@@ -146,11 +196,21 @@ impl Mounted {
         self.wake.send_replace(());
     }
 
+    /// The pane closed: its drawn view's state goes to `path`, now for `leave_in` to carry out, or as the step that runs
+    /// ends. The seat holds this from the close on, so giving it back waits for the state.
+    pub(super) fn leave_state(&mut self, path: PathBuf) -> Option<Leaving> {
+        if self.step.is_some() {
+            self.closed.get_or_insert_default().state_goes_to = Some(path);
+            self.wake.send_replace(());
+            return None;
+        }
+        let alive = self.drawn_and_unfaulted()?;
+        self.step = Some(Step::Leaving);
+        Some(Leaving { alive, path })
+    }
+
     /// A seat that was left, stepped back to its listing and code for the next pane; whether it has any.
     fn step_back(&mut self) -> bool {
-        if self.owned {
-            return false;
-        }
         match &mut self.slot {
             Slot::Ready(view) => match view.code.take() {
                 Some(code) => self.slot = Slot::Compiled(code.unheld()),
@@ -185,7 +245,9 @@ impl Mounted {
                 .map(|(code, shown)| (code, shown, running)),
         };
         self.generation += 1;
-        self.rekeyed_at = Some(self.generation);
+        if let Some(Step::Swapping { rekeyed_at }) = &mut self.step {
+            *rekeyed_at = Some(self.generation);
+        }
         self.to_start = None;
         self.wake.send_replace(());
         let Some((code, shown, asked_of)) = restart else {
@@ -423,12 +485,13 @@ impl Slot {
     }
 }
 
-/// Why a seat has no view, by name — the tab says it above the reason and
-/// offers Retry. The reason is a diagnostic, the same for every reader.
+/// Why a seat has no view: the tab says its title, what comes next (`said`) and, where nothing else brings it, Try again.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Failure {
-    /// The node could not be asked, or does not hold the bytes (yet).
+    /// The node could not be asked: the transport's own words, which the log keeps.
     Unreachable(Phrase),
+    /// The node answered, and does not hold the bytes (yet).
+    NotHeld,
     /// The bytes do not hash to the code the programs role names.
     HashMismatch(Phrase),
     /// This network's programs role does not list the view.
@@ -449,18 +512,14 @@ pub struct Stopped {
     pub vm_dump: String,
 }
 
-/// What a view and the screen hear when the node did not answer — a load that
-/// could not ask, or a request that ran out of retries. The transport's own
-/// text stays in the log.
-pub const NODE_UNREACHABLE: Both<&str> = Both::new(
-    "The node could not be reached",
-    "노드에 연결하지 못했습니다",
-);
-
 impl Failure {
     pub(super) fn title(&self) -> Both<&'static str> {
         match self {
-            Failure::Unreachable(_) => NODE_UNREACHABLE,
+            Failure::Unreachable(_) => Both::new("Couldn't open this yet", "아직 열지 못했습니다"),
+            Failure::NotHeld => Both::new(
+                "The node does not have this view yet",
+                "노드가 이 화면을 아직 갖고 있지 않습니다",
+            ),
             Failure::HashMismatch(_) => Both::new(
                 "The bytes do not match the network's code hash",
                 "받은 코드가 네트워크에 적힌 해시와 다릅니다",
@@ -480,6 +539,26 @@ impl Failure {
             ),
         }
     }
+
+    /// What the tab says under the title: what comes next, or the load's own sentence.
+    pub(super) fn said(&self) -> Phrase {
+        match self {
+            Failure::Unreachable(_) => phrase(
+                "It opens by itself once the network connects.",
+                "연결되면 저절로 열립니다.",
+            ),
+            Failure::NotHeld => phrase("Try again in a moment.", "잠시 뒤 다시 시도하세요."),
+            Failure::HashMismatch(why) | Failure::NotListed(why) | Failure::Refused(why) => {
+                why.clone()
+            }
+            Failure::Trapped(stopped) | Failure::Wire(stopped) => stopped.reason.clone(),
+        }
+    }
+
+    /// Whether the next block asks for the view again (`Roster::asks_at_the_next_block`), so nobody has to.
+    pub(super) fn asks_again_by_itself(&self) -> bool {
+        matches!(self, Failure::Unreachable(_))
+    }
 }
 
 impl Failure {
@@ -488,7 +567,7 @@ impl Failure {
         let said = error.said();
         match error {
             Fetch::Unreachable(why) => Failure::Unreachable(why),
-            Fetch::NotHeld => Failure::Unreachable(said),
+            Fetch::NotHeld => Failure::NotHeld,
             Fetch::Corrupt | Fetch::Collision(_) => Failure::HashMismatch(said),
             Fetch::Refused(_) | Fetch::Unsigned(_) | Fetch::Unreadable(_) => Failure::Refused(said),
         }
@@ -507,46 +586,70 @@ impl Failure {
             "새 버전을 준비하는 사이에 화면이 바뀌었습니다",
         ))
     }
-
-    /// Why, under its title.
-    pub(super) fn said(&self) -> &Phrase {
-        match self {
-            Failure::Unreachable(why)
-            | Failure::HashMismatch(why)
-            | Failure::NotListed(why)
-            | Failure::Refused(why) => why,
-            Failure::Trapped(stopped) | Failure::Wire(stopped) => &stopped.reason,
-        }
-    }
 }
 
 impl fmt::Display for Failure {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        formatter.write_str(self.said().of(Tongue::English))
+        match self {
+            Failure::Unreachable(why)
+            | Failure::HashMismatch(why)
+            | Failure::NotListed(why)
+            | Failure::Refused(why) => formatter.write_str(why.of(Tongue::English)),
+            Failure::Trapped(stopped) | Failure::Wire(stopped) => {
+                formatter.write_str(stopped.reason.of(Tongue::English))
+            }
+            Failure::NotHeld => formatter.write_str("the node does not have it yet"),
+        }
     }
 }
 
 pub(super) type Registry = Mutex<HashMap<(&'static str, u64), Arc<Mutex<Mounted>>>>;
 
-pub(super) fn let_go(network: &Network, program: &'static str, instance: u64) {
+pub(super) fn let_go(network: &Arc<Network>, program: &'static str, instance: u64) {
     let program = current_id(network, program);
     let Some(seat) = lock(&network.seats).remove(&(program, instance)) else {
         return;
     };
-    let put_back_already = lock(&seat).instance != instance;
-    if !put_back_already {
-        put_back(network, program, &seat);
-    }
+    put_back(network, program, &seat);
 }
 
-fn put_back(network: &Network, program: &'static str, seat: &Arc<Mutex<Mounted>>) {
+fn put_back(network: &Arc<Network>, program: &'static str, seat: &Arc<Mutex<Mounted>>) {
     let mut registry = lock(&network.seats);
     let mut left = lock(seat);
     left.leave();
+    if left.step.is_some() {
+        left.closed.get_or_insert_default().seat_goes_back = Some((network.clone(), program));
+        return;
+    }
     let spare = !registry.contains_key(&(program, 0)) && left.step_back();
     drop(left);
     if spare {
         registry.insert((program, 0), seat.clone());
+    }
+    drop(registry);
+    rail_moved();
+}
+
+async fn step_ended(mounted: Arc<Mutex<Mounted>>) {
+    loop {
+        let (closed, leaving) = {
+            let mut locked = lock(&mounted);
+            locked.step = None;
+            let mut closed = locked.closed.take().unwrap_or_default();
+            let leaving = (closed.state_goes_to.take()).and_then(|path| locked.leave_state(path));
+            if leaving.is_some() {
+                locked.closed = Some(std::mem::take(&mut closed));
+            }
+            locked.wake.send_replace(());
+            (closed, leaving)
+        };
+        let Some(leaving) = leaving else {
+            if let Some((network, program)) = closed.seat_goes_back {
+                put_back(&network, program, &mounted);
+            }
+            return;
+        };
+        left_at(&mounted, leaving).await;
     }
 }
 
@@ -590,6 +693,9 @@ pub(super) fn mounted(
     if let Slot::Ready(view) = &mut locked.slot {
         view.placed_in(instance);
     }
+    if let super::roster::ProgramListing::Unread(failure) = &listing {
+        locked.list_unread(failure);
+    }
     let first = locked.generation == 0;
     let overridden = view_override(program).is_some();
     let roster_answered = listing.read() || overridden;
@@ -625,11 +731,11 @@ pub(super) fn mounted(
     seat
 }
 
-/// Retry, as a failed or stopped tab offers it: the seat's view is asked for
+/// Try again, as a failed or stopped tab offers it: the seat's view is asked for
 /// again now, under a new generation, past any hold-off a block's retries
 /// left. A failure goes back to loading, and a stopped view gives up its
 /// seat, so what lands is a fresh instance rather than a swap against it.
-pub fn retry(network: &Network, program: &'static str, instance: u64) {
+pub fn retry(network: &Arc<Network>, program: &'static str, instance: u64) {
     let program = current_id(network, program);
     let registry = lock(&network.seats);
     let Some(seat) = registry.get(&(program, instance)).cloned() else {
@@ -650,6 +756,7 @@ pub fn retry(network: &Network, program: &'static str, instance: u64) {
     rail_moved();
     let answered = listing.read() || view_override(program).is_some();
     if snapshot.client.is_some() && !answered {
+        network.deployments_checked();
         return;
     }
     queue(Load {
@@ -1116,6 +1223,8 @@ impl Load {
                 failure: loader_panic_with_stage("loading", &*panic),
             })
         });
+        let asks_again =
+            (loaded.as_ref()).is_err_and(|unloaded| unloaded.failure.asks_again_by_itself());
         let waited = Instant::now();
         let mut locked = lock(&self.seat);
         timing.lock_wait = waited.elapsed();
@@ -1165,6 +1274,9 @@ impl Load {
             timing.log(program);
         }
         drop(locked);
+        if asks_again {
+            self.asked_of.on.roster().asks_at_the_next_block();
+        }
         #[cfg(feature = "ui")]
         if parked {
             entity::begin_start(self.seat.clone(), program);
@@ -1316,13 +1428,13 @@ pub(super) async fn swap_in(mounted: Arc<Mutex<Mounted>>, program: &'static str)
         let Slot::Ready(old) = &locked.slot else {
             return;
         };
-        let not_now = old.ticking() || locked.owned || old.has_input_to_answer();
+        let not_now = old.ticking() || locked.step.is_some() || old.has_input_to_answer();
         if not_now {
             locked.swap = Some(pending);
             return;
         }
         let alive = old.alive.clone();
-        locked.owned = true;
+        locked.step = Some(Step::Swapping { rekeyed_at: None });
         (pending, alive)
     };
     let (pending, alive) = started;
@@ -1343,76 +1455,83 @@ pub(super) async fn swap_in(mounted: Arc<Mutex<Mounted>>, program: &'static str)
         &mut timing,
     )
     .await;
-    let waited = Instant::now();
-    let mut locked = lock(&mounted);
-    timing.lock_wait = waited.elapsed();
-    let installed = Instant::now();
-    locked.owned = false;
-    let left = view_override(program).is_none() && asked_of.stale();
-    let stale = locked.generation != generation || left;
-    if stale && !left && locked.rekeyed_at == Some(locked.generation) {
-        let current = locked.generation;
-        let mounted: &mut Mounted = &mut locked;
-        match mounted.to_start.as_mut() {
-            Some(start) => {
-                start.code = code.clone();
-                start.shown = shown.clone();
-                mounted.slot = Slot::Compiled(code.clone());
-            }
-            None => {
-                mounted.swap = Some(Box::new(Parked {
-                    code: code.clone(),
-                    shown: shown.clone(),
-                    generation: current,
-                    asked_of: asked_of.clone(),
-                    timing: LoadTiming::default(),
-                }));
-            }
-        }
-    }
-    if !stale {
-        let Mounted {
-            slot,
-            instance,
-            retry,
-            outdated,
-            ..
-        } = &mut *locked;
-        let swapped_in = prepared.and_then(|fresh| swapped(slot, Box::new(fresh), &alive));
-        match swapped_in {
-            Ok(mut fresh) => {
-                fresh.placed_in(*instance);
-                fresh.installed_generation = Some(generation);
-                fresh.report_display_truncation();
-                log_source(program, fresh.hash.as_ref(), "Swapped", generation, "");
-                *slot = Slot::Ready(fresh);
-                *retry = None;
-                *outdated = None;
-            }
-            Err(failure) => {
-                let reason = failure.to_string();
-                log_source(program, Some(&code.hash), "Failed", generation, &reason);
-                *retry = Some(Retry { code: None });
-                *outdated = Some(failure);
+    {
+        let waited = Instant::now();
+        let mut locked = lock(&mounted);
+        timing.lock_wait = waited.elapsed();
+        let installed = Instant::now();
+        let left = view_override(program).is_none() && asked_of.stale();
+        let stale = locked.generation != generation || left;
+        let current = Some(locked.generation);
+        let rekeyed = locked.step
+            == Some(Step::Swapping {
+                rekeyed_at: current,
+            });
+        if rekeyed && !left {
+            let current = locked.generation;
+            let mounted: &mut Mounted = &mut locked;
+            match mounted.to_start.as_mut() {
+                Some(start) => {
+                    start.code = code.clone();
+                    start.shown = shown.clone();
+                    mounted.slot = Slot::Compiled(code.clone());
+                }
+                None => {
+                    mounted.swap = Some(Box::new(Parked {
+                        code: code.clone(),
+                        shown: shown.clone(),
+                        generation: current,
+                        asked_of: asked_of.clone(),
+                        timing: LoadTiming::default(),
+                    }));
+                }
             }
         }
+        if !stale {
+            let Mounted {
+                slot,
+                instance,
+                retry,
+                outdated,
+                ..
+            } = &mut *locked;
+            let swapped_in = prepared.and_then(|fresh| swapped(slot, Box::new(fresh), &alive));
+            match swapped_in {
+                Ok(mut fresh) => {
+                    fresh.placed_in(*instance);
+                    fresh.installed_generation = Some(generation);
+                    fresh.report_display_truncation();
+                    log_source(program, fresh.hash.as_ref(), "Swapped", generation, "");
+                    *slot = Slot::Ready(fresh);
+                    *retry = None;
+                    *outdated = None;
+                }
+                Err(failure) => {
+                    let reason = failure.to_string();
+                    log_source(program, Some(&code.hash), "Failed", generation, &reason);
+                    *retry = Some(Retry { code: None });
+                    *outdated = Some(failure);
+                }
+            }
+        }
+        rail_moved();
+        locked.wake.send_replace(());
+        timing.install = installed.elapsed();
+        if timing.started.is_some() {
+            let key = crate::perf::Key::View {
+                program,
+                instance: locked.instance,
+            };
+            crate::perf::record(
+                key,
+                "install.lock_wait",
+                timing.lock_wait.as_micros() as u64,
+            );
+            crate::perf::record(key, "install", timing.install.as_micros() as u64);
+            timing.log(program);
+        }
     }
-    rail_moved();
-    locked.wake.send_replace(());
-    timing.install = installed.elapsed();
-    if timing.started.is_some() {
-        let key = crate::perf::Key::View {
-            program,
-            instance: locked.instance,
-        };
-        crate::perf::record(
-            key,
-            "install.lock_wait",
-            timing.lock_wait.as_micros() as u64,
-        );
-        crate::perf::record(key, "install", timing.install.as_micros() as u64);
-        timing.log(program);
-    }
+    step_ended(mounted).await;
 }
 
 pub(super) async fn start_in(mounted: Arc<Mutex<Mounted>>, program: &'static str) {
@@ -1434,11 +1553,13 @@ pub(super) async fn start_in(mounted: Arc<Mutex<Mounted>>, program: &'static str
         mut timing,
         ..
     } = *pending;
+    let mut left = None;
     let start = async {
         let on = asked_of.current();
         let fresh = View::seated_from(program, instance, &code, &shown, &on, &mut timing).await?;
-        let left = super::left::take(&on, program, instance, &props);
-        fresh.started_from(left, &shown, &mut timing).await
+        left = super::left::found(&on, program, instance, &props);
+        let state = left.as_ref().map(|left| left.state.clone());
+        fresh.started_from(state, &shown, &mut timing).await
     };
     let moved_on = |seat: &Mounted| seat.generation != generation;
     let Some(started) = unless(&mounted, moved_on, start).await else {
@@ -1470,6 +1591,11 @@ pub(super) async fn start_in(mounted: Arc<Mutex<Mounted>>, program: &'static str
         loaded,
         &mut timing,
     );
+    let took_its_state_up =
+        locked.generation == generation && locked.drawn_and_unfaulted().is_some();
+    if let Some(left) = left.filter(|_| took_its_state_up) {
+        left.taken_up();
+    }
     rail_moved();
     locked.wake.send_replace(());
     timing.install = installed.elapsed();
@@ -1491,7 +1617,7 @@ pub(super) async fn start_in(mounted: Arc<Mutex<Mounted>>, program: &'static str
 pub(super) async fn keep_in(mounted: Arc<Mutex<Mounted>>) {
     let (landing, alive) = {
         let mut locked = lock(&mounted);
-        if locked.owned {
+        if locked.step.is_some() {
             return;
         }
         let Slot::Ready(view) = &mut locked.slot else {
@@ -1501,43 +1627,39 @@ pub(super) async fn keep_in(mounted: Arc<Mutex<Mounted>>) {
             return;
         }
         let asked = (view.begin_keep(), view.alive.clone());
-        locked.owned = true;
+        locked.step = Some(Step::Keeping);
         asked
     };
     let landed = super::view::next(&landing).await;
-    let mut locked = lock(&mounted);
-    if let Slot::Ready(view) = &mut locked.slot
-        && Arc::ptr_eq(&view.alive, &alive)
     {
-        match landed {
-            death @ Landed::Fault(Fault::Runner(_)) => view.parked = Some(death),
-            landed => view.kept_landed(landed),
+        let mut locked = lock(&mounted);
+        if let Slot::Ready(view) = &mut locked.slot
+            && Arc::ptr_eq(&view.alive, &alive)
+        {
+            match landed {
+                death @ Landed::Fault(Fault::Runner(_)) => view.parked = Some(death),
+                landed => view.kept_landed(landed),
+            }
         }
     }
-    locked.owned = false;
-    locked.wake.send_replace(());
+    step_ended(mounted).await;
 }
 
-pub(super) async fn leave_in(
-    mounted: Arc<Mutex<Mounted>>,
-    network: Arc<Network>,
-    program: &'static str,
-    alive: Arc<()>,
-    path: PathBuf,
-) {
-    let in_flight = left_view(&mut lock(&mounted), &alive)
+async fn left_at(mounted: &Arc<Mutex<Mounted>>, Leaving { alive, path }: Leaving) {
+    let alive = &alive;
+    let in_flight = left_view(&mut lock(mounted), alive)
         .filter(|view| view.ticking())
         .map(|view| view.landing());
     if let Some(landing) = in_flight {
-        if let Some(view) = left_view(&mut lock(&mounted), &alive) {
+        if let Some(view) = left_view(&mut lock(mounted), alive) {
             view.stop();
         }
         let landed = super::view::next(&landing).await;
-        if let Some(view) = left_view(&mut lock(&mounted), &alive) {
+        if let Some(view) = left_view(&mut lock(mounted), alive) {
             view.left_its_tick(landed);
         }
     }
-    let asked = left_view(&mut lock(&mounted), &alive)
+    let asked = left_view(&mut lock(mounted), alive)
         .filter(|view| view.fault.is_none())
         .map(|view| {
             let landing = view.begin_state();
@@ -1546,14 +1668,17 @@ pub(super) async fn leave_in(
         });
     if let Some(landing) = asked {
         let landed = super::view::next(&landing).await;
-        let state =
-            left_view(&mut lock(&mounted), &alive).and_then(|view| view.left_landed(landed));
+        let state = left_view(&mut lock(mounted), alive).and_then(|view| view.left_landed(landed));
         if let Some(state) = state {
             super::left::keep(path, state);
         }
     }
-    lock(&mounted).owned = false;
-    put_back(&network, program, &mounted);
+}
+
+/// Carries out the `Step::Leaving` that `Mounted::leave_state` began.
+pub(super) async fn leave_in(mounted: Arc<Mutex<Mounted>>, leaving: Leaving) {
+    left_at(&mounted, leaving).await;
+    step_ended(mounted).await;
 }
 
 fn left_view<'a>(locked: &'a mut Mounted, alive: &Arc<()>) -> Option<&'a mut View> {
@@ -1566,7 +1691,7 @@ fn left_view<'a>(locked: &'a mut Mounted, alive: &Arc<()>) -> Option<&'a mut Vie
 pub(super) async fn take_up(mounted: Arc<Mutex<Mounted>>) {
     let (alive, death, generation, pane) = {
         let mut locked = lock(&mounted);
-        if locked.owned || locked.swap.is_some() {
+        if locked.step.is_some() || locked.swap.is_some() {
             return;
         }
         let pane = locked.instance;
@@ -1582,7 +1707,7 @@ pub(super) async fn take_up(mounted: Arc<Mutex<Mounted>>) {
         let death = death.clone();
         let alive = view.alive.clone();
         let generation = view.installed_generation;
-        locked.owned = true;
+        locked.step = Some(Step::TakingUp);
         (alive, death, generation, pane)
     };
     let overtaken = |seat: &Mounted| {
@@ -1590,28 +1715,25 @@ pub(super) async fn take_up(mounted: Arc<Mutex<Mounted>>) {
         !same_view || seat.swap.is_some() || seat.instance != pane
     };
     let revived = unless(&mounted, overtaken, View::revived(&mounted, &alive)).await;
-    let mut locked = lock(&mounted);
-    locked.owned = false;
-    let Some(revived) = revived else {
-        locked.wake.send_replace(());
-        return;
-    };
-    let Mounted { slot, instance, .. } = &mut *locked;
-    match revived.and_then(|fresh| swapped(slot, Box::new(fresh), &alive)) {
-        Ok(mut fresh) => {
-            fresh.placed_in(*instance);
-            fresh.installed_generation = generation;
-            *slot = Slot::Ready(fresh);
-        }
-        Err(failure) => match slot {
-            Slot::Ready(dead) if Arc::ptr_eq(&dead.alive, &alive) => {
-                dead.parked = None;
-                dead.end(format!("{death} (not taken up again: {failure})"));
+    if let Some(revived) = revived {
+        let mut locked = lock(&mounted);
+        let Mounted { slot, instance, .. } = &mut *locked;
+        match revived.and_then(|fresh| swapped(slot, Box::new(fresh), &alive)) {
+            Ok(mut fresh) => {
+                fresh.placed_in(*instance);
+                fresh.installed_generation = generation;
+                *slot = Slot::Ready(fresh);
             }
-            _ => {}
-        },
+            Err(failure) => match slot {
+                Slot::Ready(dead) if Arc::ptr_eq(&dead.alive, &alive) => {
+                    dead.parked = None;
+                    dead.end(format!("{death} (not taken up again: {failure})"));
+                }
+                _ => {}
+            },
+        }
     }
-    locked.wake.send_replace(());
+    step_ended(mounted).await;
 }
 
 pub(super) fn swapped(

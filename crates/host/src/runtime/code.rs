@@ -100,16 +100,11 @@ impl CodeReader {
             spans: Arc::new(move |language, text| {
                 let on = on.clone();
                 let read = super::pictures::answered(async move {
-                    let client = on.get().and_then(|network| {
-                        network.connection.lock().expect("views rpc").client.clone()
-                    });
-                    let read = match client {
-                        Some(client) => crate::code::spans(&client, &language, &text).await,
-                        None => crate::code::Read::Unreached,
-                    };
-                    Ok::<_, String>(read)
+                    on.asked(|client| crate::code::spans(client, &language, &text))
+                        .await
+                        .map_err(|error| error.to_string())
                 });
-                Box::pin(async move { read.await.unwrap_or(crate::code::Read::Unreached) })
+                Box::pin(async move { read.await.unwrap_or(crate::code::Read::Unread) })
             }),
         }
     }
@@ -137,6 +132,22 @@ impl CodeReader {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_grammar_no_node_answered_for_is_read_off_the_next_node_the_app_is_on() {
+        use crate::runtime::roster::{asked, hanging_up};
+        let network = super::super::Network::new();
+        let seat = crate::backend::KeySeats::default().of("code#1", "code");
+        let (gone, gone_asked) = hanging_up();
+        rt::task::handle().block_on(async { network.take(&gone, &seat) });
+        let reading =
+            CodeReader::on(&network, Sources::default()).spans("rust".into(), "fn".into());
+        asked(&gone_asked, "the node it is on");
+        let (next, next_asked) = hanging_up();
+        rt::task::handle().block_on(async { network.take(&next, &seat) });
+        asked(&next_asked, "the node it moved to");
+        drop(reading);
+    }
 
     #[test]
     fn an_opened_text_is_kept_by_its_handle_until_it_closes() {

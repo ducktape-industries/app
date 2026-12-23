@@ -1,8 +1,16 @@
-//! Debug memory, cost and view activity read when the Open tab draws.
+//! Debug mode's readout under Settings' Memory: the app's memory, its native owners and what each
+//! open program's seat costs, with its view's activity, read while Settings draws it.
 
-use super::Root;
+use super::look::{self, Palette};
+use super::stack::Opened;
+use super::{Root, home};
 use ducktape_host::locale::{Tongue, Words};
-use gpui_kit::Context;
+use ducktape_host::runtime::RailRow;
+use ducktape_host::session::Seats;
+use gpui_kit::{
+    Context, Div, Entity, FontWeight, InteractiveElement as _, ParentElement as _, SharedString,
+    Styled as _, div, px,
+};
 use rt::time::Instant;
 use serde_json::Value;
 use std::collections::VecDeque;
@@ -180,6 +188,71 @@ fn mib(bytes: Option<u64>) -> String {
         Some(bytes) => format!("{:.1} MiB", bytes as f64 / (1024. * 1024.)),
         None => "n/a".to_owned(),
     }
+}
+
+pub fn costs(
+    readout: &Readout,
+    seats: &Entity<Seats>,
+    opened: &[Opened],
+    rows: &[RailRow],
+    palette: Palette,
+    cx: &mut Context<Root>,
+) -> Div {
+    let t = Tongue::of(cx);
+    let mono = |text: Words| {
+        look::text(look::CAPTION, FontWeight::NORMAL, palette.muted())
+            .font_family(ducktape_host::fonts::FAMILY_MONO)
+            .child(text)
+    };
+    let mut reading = ducktape_host::memory::read(false);
+    ducktape_host::memory::drawn(&mut reading, &[], cx);
+    let app = div()
+        .id("debug/app")
+        .debug_selector(|| "debug/app".to_owned())
+        .child(mono(readout.app(t)))
+        .children(cfg!(target_os = "ios").then(|| {
+            mono(t.says(
+                "View WASM is in WebKit's separate process",
+                "화면의 WASM은 WebKit의 별도 프로세스에 있습니다",
+            ))
+        }))
+        .child(
+            div()
+                .id("debug/native")
+                .debug_selector(|| "debug/native".to_owned())
+                .children(native(&reading.owners, t).map(mono)),
+        );
+    let programs: Vec<_> = (opened.iter())
+        .filter(|opened| opened.seated)
+        .map(|opened| {
+            let program = opened.program;
+            let name = home::row_of(rows, program)
+                .as_ref()
+                .map_or_else(|| program.to_owned(), home::name_of);
+            let seat = seats.read(cx).seat(opened.instance);
+            let memory = seat.and_then(|seat| seat.read(cx).memory_bytes());
+            let id = format!("debug/{}", ducktape_host::runtime::slug(program));
+            div()
+                .id(SharedString::from(id.clone()))
+                .debug_selector(move || id.clone())
+                .pt(px(look::gap::SM))
+                .child(look::text(look::CAPTION, FontWeight::MEDIUM, palette.muted()).child(name))
+                .children(
+                    readout
+                        .cost(program, opened.instance, memory)
+                        .lines(t)
+                        .map(mono),
+                )
+                .children(readout.activity(program, opened.instance, t).map(mono))
+        })
+        .collect();
+    div()
+        .px(px(look::GUTTER))
+        .py(px(look::gap::SM))
+        .flex()
+        .flex_col()
+        .child(app)
+        .children(programs)
 }
 
 #[cfg(test)]

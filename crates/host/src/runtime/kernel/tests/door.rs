@@ -1,0 +1,88 @@
+use super::*;
+use noded_client::{ways, wire::Status};
+use view_wire::methods::Method as _;
+
+const NODE: [u8; 32] = [0x5a; 32];
+const HALO: [u8; 32] = [0xa7; 32];
+
+struct At(String);
+
+impl ways::Opener for At {
+    fn open(&self) -> ways::Opened {
+        let stands = self.0.clone();
+        Box::pin(async move {
+            let stream = tokio::net::TcpStream::connect(stands).await?;
+            Ok(Box::new(stream) as Box<dyn ways::Carried>)
+        })
+    }
+}
+
+fn status(node: [u8; 32]) -> Mode {
+    Mode::Answer(abi::encode(&Status {
+        network: "test-network".into(),
+        time: 1,
+        block_time_ms: 1000,
+        epoch_length: 10,
+        height: 3,
+        tip: [1; 32],
+        root: abi::Root([2; 32]),
+        epoch: 0,
+        identity: node.to_vec(),
+        contract: noded_client::wire::NODE_CONTRACT,
+        genesis: [3; 32],
+        roles: crate::backend::test_roles(),
+    }))
+}
+
+fn node_of(node: [u8; 32], listed: Mode) -> node::Node {
+    fake_node(vec![("/v1/listed", listed), ("/v1/status", status(node))]).node
+}
+
+fn named() -> Mode {
+    Mode::Answer(noded_client::hex::hex_encode(&HALO).into_bytes())
+}
+
+async fn asked(node: node::Node) -> Option<methods::HaloDoor> {
+    let ask = methods::ChainDoor::encode_request(&methods::HaloAt::Node);
+    let answer = node::door(node, ask).await.unwrap();
+    methods::ChainDoor::decode_reply(&answer).unwrap()
+}
+
+#[tokio::test]
+async fn the_halo_at_the_nodes_address_is_the_one_the_node_names() {
+    for (listed, halo) in [
+        (named(), Some(HALO.to_vec())),
+        (Mode::Answer(b"listed".to_vec()), None),
+        (Mode::Refuse("404 Not Found"), None),
+    ] {
+        let node = node_of(NODE, listed);
+        let address = Some(node.client.endpoint().to_owned());
+        assert_eq!(asked(node).await, Some(methods::HaloDoor { address, halo }));
+    }
+    let without = node_of(NODE, Mode::Refuse("503 Service Unavailable"));
+    assert_eq!(asked(without).await, None);
+}
+
+#[tokio::test]
+async fn an_address_the_node_no_longer_answers_at_is_none_however_the_node_is_reached() {
+    let refused = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let closed = format!("http://{}", refused.local_addr().unwrap());
+    drop(refused);
+    let taken = node_of([0x66; 32], named());
+    let taken = taken.client.endpoint().to_owned();
+    for base in [closed, taken] {
+        let stands = node_of(NODE, named());
+        let at = noded_client::endpoint::host_of(stands.client.endpoint());
+        ways::hold(&base, std::sync::Arc::new(At(at.to_owned())), NODE);
+        let reached = node::Node {
+            client: RpcClient::new(base.clone()),
+            ..stands
+        };
+        let unaddressed = methods::HaloDoor {
+            address: None,
+            halo: Some(HALO.to_vec()),
+        };
+        assert_eq!(asked(reached).await, Some(unaddressed), "{base}");
+        ways::let_go(&base);
+    }
+}

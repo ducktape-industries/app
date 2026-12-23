@@ -13,7 +13,7 @@ use ducktape_host::contract::{
     NetworkKeys, OsFacts, OsServices, Passkeys, Preload, Secrets, Signal, SoftKeyboard,
 };
 use ducktape_host::locale::{Both, Phrase, Tongue, phrase};
-use ducktape_host::runtime::notify::{Click, Notice, Settings};
+use ducktape_host::runtime::notify::{Click, Notice, OpensIn, Settings};
 use gpui_kit::{Window, WindowInsets};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -65,6 +65,23 @@ fn clicked(click: Click, activation: Option<String>) {
         None => {
             tracing::error!(target: "ducktape::app", reason = "no_host", "a banner was clicked before the host started")
         }
+    }
+}
+
+/// The actions a banner's press comes back as: the banner itself, and a
+/// call's two buttons. The button for another place comes back as that
+/// place's own word ([`OpensIn::word`]).
+const DEFAULT: &str = "default";
+const ANSWER: &str = "answer";
+const DECLINE: &str = "decline";
+
+/// What the banner that opens `click` opens by `action`; none for one that
+/// opens nothing.
+pub(crate) fn pressed(click: Click, action: &str) -> Option<Click> {
+    match (action, OpensIn::of(action)) {
+        (DEFAULT | ANSWER, _) => Some(click),
+        (_, Some(place)) => Some(click.opened_in(place)),
+        (_, None) => None,
     }
 }
 
@@ -327,20 +344,11 @@ impl OsServices for DesktopOs {
         None
     }
 
-    /// With the key of the node workspace this machine keeps whose node is
-    /// the connected one; none such refuses inside `mint`.
+    /// By the validator node of this network the machine runs; none such refuses inside `mint`.
     fn mint_invite(&self, ask: MintInvite) -> Option<Minted> {
         let client = ask.client.clone();
         Some(Box::pin(async move {
-            let host_fault = |error: String| {
-                view_wire::Error::new(view_wire::methods::refusal::HOST_FAULT, error)
-            };
-            let keys = rt::task::blocking(crate::backend::invite::node_keys)
-                .await
-                .map_err(|_| host_fault("reading the node workspaces did not finish".to_owned()))?
-                .map_err(|error| host_fault(error.of(tongue()).to_string()))?;
-            let invite =
-                crate::backend::invite::mint(&client, keys, ask.ttl_days, ask.now_ms).await?;
+            let invite = crate::backend::invite::mint(&client, ask.ttl_days).await?;
             Ok(view_wire::methods::Invite {
                 invite,
                 notes: Vec::new(),

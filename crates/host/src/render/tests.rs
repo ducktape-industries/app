@@ -181,6 +181,8 @@ fn input(label: &str, secure: bool, disabled: bool) -> wire::Node {
         on_submit: None,
         style: crate::render::plain_style(),
         language: None,
+        drawn_tokens: Default::default(),
+        children: Vec::new(),
     }
 }
 
@@ -215,6 +217,8 @@ fn area(
         on_submit: None,
         style: crate::render::test_style(style),
         language: None,
+        drawn_tokens: Default::default(),
+        children: Vec::new(),
     }
 }
 

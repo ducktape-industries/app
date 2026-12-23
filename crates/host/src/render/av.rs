@@ -8,9 +8,10 @@
 //! once), and made again when its kind or device changes; a view opens a
 //! device once, where it places the piece (`placed.rs`). Without it each
 //! piece says the build has none, and the methods are unknown requests
-//! (a camera or microphone opens only for a view the person allowed it, asked
-//! when the view first draws one: `runtime::devices`)
-//! (the kernel has no arm for them).
+//! (the kernel has no arm for them). A camera or microphone opens only for
+//! a view the person allowed it, asked when the view first draws one
+//! (`runtime::devices`); what a press commanded meanwhile waits for the
+//! answer.
 //! - the tree: [`ViewTree::camera`] and [`ViewTree::microphone`] draw a
 //!   piece, [`Media::retain`] keeps a frame's pieces, and
 //!   [`ViewTree::release_media`] closes them all when the view stops;
@@ -184,10 +185,7 @@ pub async fn sound(
     let (_stops_the_sound_when_dropped, stopping) = ducktape_av::stopping();
     blocking(move || {
         let fault = |error| wire::Error::new(refusal::HOST_FAULT, error);
-        let read = ChunksRead {
-            chunks: std::sync::Mutex::new(chunks),
-            held: std::io::Cursor::new(Vec::new()),
-        };
+        let read = ChunksRead::of(futures::StreamExt::map(chunks, Ok));
         let sound = ducktape_av::Sound::open(&name, read).map_err(fault)?;
         ducktape_av::play_sound_file(None, sound, stopping)
             .map(|()| Vec::new())
@@ -200,9 +198,21 @@ pub async fn sound(
 /// fetch as the one before it is used up; the end of the fetch is the end
 /// of the file.
 #[cfg(all(feature = "av", not(feature = "browser")))]
-struct ChunksRead {
-    chunks: std::sync::Mutex<futures::channel::mpsc::Receiver<Vec<u8>>>,
+pub(super) struct ChunksRead {
+    chunks: std::sync::Mutex<futures::stream::BoxStream<'static, Result<Vec<u8>, String>>>,
     held: std::io::Cursor<Vec<u8>>,
+}
+
+#[cfg(all(feature = "av", not(feature = "browser")))]
+impl ChunksRead {
+    pub(super) fn of(
+        chunks: impl futures::Stream<Item = Result<Vec<u8>, String>> + Send + 'static,
+    ) -> Self {
+        Self {
+            chunks: std::sync::Mutex::new(Box::pin(chunks)),
+            held: std::io::Cursor::new(Vec::new()),
+        }
+    }
 }
 
 #[cfg(all(feature = "av", not(feature = "browser")))]
@@ -217,7 +227,8 @@ impl std::io::Read for ChunksRead {
             }
             let chunks = self.chunks.get_mut().expect("a sound's chunks");
             match futures::executor::block_on(chunks.next()) {
-                Some(chunk) => self.held = std::io::Cursor::new(chunk),
+                Some(Ok(chunk)) => self.held = std::io::Cursor::new(chunk),
+                Some(Err(why)) => return Err(std::io::Error::other(why)),
                 None => return Ok(0),
             }
         }
@@ -265,9 +276,11 @@ struct Piece {
     monitor: bool,
     publishing: bool,
     on_state: std::rc::Rc<std::cell::Cell<Option<u32>>>,
+    on_level: std::rc::Rc<std::cell::Cell<Option<u32>>>,
     #[cfg_attr(not(feature = "call"), allow(dead_code))]
     told: std::rc::Rc<std::cell::RefCell<wire::MediaState>>,
     _state: Option<Subscription>,
+    _level: Option<Subscription>,
     _release: Option<ducktape_av::Release>,
 }
 
@@ -319,6 +332,34 @@ fn failed(why: Both<&'static str>, t: Tongue) -> wire::MediaState {
 }
 
 #[cfg(feature = "av")]
+#[derive(Default)]
+struct Kept(std::cell::RefCell<Option<(ducktape_av::Taken, wire::Taken)>>);
+
+#[cfg(feature = "av")]
+impl Kept {
+    fn held(&self, holds: &Holds, taken: &ducktape_av::Taken) -> Option<wire::Taken> {
+        let mut kept = self.0.borrow_mut();
+        let another = (kept.as_ref())
+            .is_none_or(|(before, _)| !std::sync::Arc::ptr_eq(&before.bytes, &taken.bytes));
+        if another {
+            let name = "recording.ogg".to_owned();
+            let bytes = taken.bytes.clone();
+            let file = holds(Box::new(crate::files::InMemory { name, bytes }));
+            *kept = Some((taken.clone(), wire::Taken { file, ms: taken.ms }));
+        }
+        kept.as_ref().map(|(_, held)| held.clone())
+    }
+}
+
+#[cfg(feature = "av")]
+fn needs_a_press(command: &wire::MicCommand) -> bool {
+    match command {
+        wire::MicCommand::Record { .. } | wire::MicCommand::Take => true,
+        wire::MicCommand::Keep | wire::MicCommand::Stop => false,
+    }
+}
+
+#[cfg(feature = "av")]
 fn publishes(publish: &Option<methods::LiveTrack>) -> bool {
     cfg!(feature = "call") && publish.is_some()
 }
@@ -333,16 +374,13 @@ impl Piece {
         pressed: bool,
         cx: &mut gpui_kit::App,
     ) {
-        let (
-            Opened::Meter(meter),
-            wire::Node::Microphone {
-                device,
-                output,
-                monitor,
-                publish,
-                ..
-            },
-        ) = (&self.opened, node)
+        let wire::Node::Microphone {
+            device,
+            output,
+            monitor,
+            publish,
+            ..
+        } = node
         else {
             return;
         };
@@ -352,13 +390,17 @@ impl Piece {
         }
         self.monitor = *monitor && (self.monitor || pressed);
         let monitor = self.monitor;
+        let Opened::Meter(meter) = &self.opened else {
+            return;
+        };
         meter.update(cx, |meter, _| {
             meter.set_output(output.clone());
             meter.set_monitor(monitor);
             for command in commands.take(path) {
                 match command {
-                    wire::MicCommand::Record { seconds } if pressed => meter.record(seconds),
-                    wire::MicCommand::Record { .. } => {}
+                    wire::MicCommand::Record { seconds } => meter.record(seconds),
+                    wire::MicCommand::Take => meter.take(),
+                    wire::MicCommand::Keep => meter.keep(),
                     wire::MicCommand::Stop => meter.stop(),
                 }
             }
@@ -367,14 +409,18 @@ impl Piece {
 }
 
 impl Media {
-    /// Holds what `node`'s frame commands of its microphone until the microphone takes it.
+    /// Holds what `node`'s frame commands of its microphone until the microphone takes it, which
+    /// may be after the person's answer. What only a press may start is held if its own frame came
+    /// with one.
     pub(super) fn hold(&mut self, node: &wire::Node, path: &AuthoredPath) {
         #[cfg(feature = "av")]
         if let wire::Node::Microphone {
             revision, commands, ..
         } = node
         {
-            self.commands.heard(path, *revision, commands);
+            let mut commands = commands.clone();
+            commands.retain(|command| self.pressed || !needs_a_press(command));
+            self.commands.heard(path, *revision, &commands);
         }
         let _ = (node, path);
     }
@@ -498,14 +544,20 @@ impl ViewTree {
         let _ = pressed;
     }
 
-    pub fn with_devices(mut self, asker: crate::runtime::devices::Asker) -> Self {
+    /// Who asks for this tree's devices, and whether its first frame came with a press.
+    pub fn with_devices(mut self, asker: crate::runtime::devices::Asker, pressed: bool) -> Self {
         #[cfg(feature = "av")]
         {
             self.media.asker = Some(asker);
+            self.media.pressed = pressed;
+            let media = &mut self.media;
+            walk_authored_paths(&self.root, None, &mut Vec::new(), &mut |node, path| {
+                media.hold(node, path)
+            });
         }
         #[cfg(not(feature = "av"))]
         {
-            let _ = (&mut self, asker);
+            let _ = (&mut self, asker, pressed);
         }
         self
     }
@@ -515,6 +567,7 @@ impl ViewTree {
     pub fn release_media(&mut self) {
         self.media.release();
         self.videos.release();
+        self.sounds.release();
         self.calls.release();
     }
 
@@ -694,6 +747,7 @@ impl ViewTree {
             };
             piece.opened = Opened::NotAllowed(piece.opened.kind());
             piece._state = None;
+            piece._level = None;
             piece._release = None;
             let state = failed(why, Tongue::of(cx));
             *piece.told.borrow_mut() = state.clone();
@@ -726,15 +780,22 @@ impl ViewTree {
                 || matches!(piece.opened, Opened::Asking(_) | Opened::NotAllowed(_)) && permitted
         });
         if again {
-            self.media.pieces.remove(&path);
+            let before = self.media.pieces.remove(&path);
+            let monitor = before.is_some_and(|before| {
+                matches!(before.opened, Opened::Asking(asked) if asked == kind) && before.monitor
+            });
             let route = std::rc::Rc::new(std::cell::Cell::new(on_state));
             let heard = route.clone();
             let told_state = std::rc::Rc::new(std::cell::RefCell::new(wire::MediaState::default()));
             let last = told_state.clone();
+            let kept = Kept::default();
             let at = path.clone();
             let tell =
                 move |this: &mut Self, state: &ducktape_av::State, cx: &mut Context<Self>| {
+                    let taken = state.taken.as_ref();
+                    let taken = taken.and_then(|taken| kept.held(this.holds.as_ref()?, taken));
                     let mut state = told(state, kind, Tongue::of(cx));
+                    state.taken = taken;
                     *last.borrow_mut() = state.clone();
                     if let Some(handler) = heard.get() {
                         this.calls.adorn(&at, &mut state, Tongue::of(cx));
@@ -761,6 +822,25 @@ impl ViewTree {
                     Opened::Asking(kind)
                 }
             };
+            let on_level = std::rc::Rc::new(std::cell::Cell::new(None::<u32>));
+            let _level = match &opened {
+                Opened::Meter(meter) => {
+                    let heard = on_level.clone();
+                    Some(
+                        cx.subscribe(meter, move |_, _, loudest: &ducktape_av::Loudest, cx| {
+                            if let Some(handler) = heard.get() {
+                                let ducktape_av::Loudest { level, at_ms } = *loudest;
+                                cx.emit(wire::Event::Level {
+                                    handler,
+                                    level,
+                                    at_ms,
+                                });
+                            }
+                        }),
+                    )
+                }
+                _ => None,
+            };
             let (_state, _release) = match &opened {
                 Opened::Camera(camera) | Opened::Screen(camera) => (
                     Some(cx.subscribe(camera, move |this, _, state, cx| tell(this, state, cx))),
@@ -775,11 +855,13 @@ impl ViewTree {
             let piece = Piece {
                 opened,
                 device,
-                monitor: false,
+                monitor,
                 publishing,
                 on_state: route,
+                on_level,
                 told: told_state,
                 _state,
+                _level,
                 _release,
             };
             let asks = matches!(piece.opened, Opened::Asking(_));
@@ -899,6 +981,7 @@ impl ViewTree {
             output,
             on_state,
             publish,
+            on_level,
             ..
         } = node
         else {
@@ -922,9 +1005,13 @@ impl ViewTree {
             },
             cx,
         );
+        piece.on_level.set(*on_level);
         let meter = match &piece.opened {
             Opened::Meter(meter) => meter.clone(),
-            Opened::Asking(_) => return None,
+            Opened::Asking(_) => {
+                self.media.heard(node, &self.authored_path, cx);
+                return None;
+            }
             _ => {
                 self.media.commands.take(&self.authored_path);
                 return None;
@@ -1009,6 +1096,8 @@ pub(super) fn told(
         track: Default::default(),
         audio: Default::default(),
         speaker_problem,
+        taken: None,
+        at_ms: 0,
     }
 }
 
@@ -1052,6 +1141,7 @@ mod tests {
             on_state: None,
             publish: None,
             muted: false,
+            on_level: None,
         }
     }
 
@@ -1109,11 +1199,21 @@ mod tests {
         children: Vec<wire::Node>,
         cx: &mut gpui_kit::TestAppContext,
     ) -> Drawn {
+        drawn_at(asker, children, false, cx)
+    }
+
+    #[cfg(feature = "av")]
+    fn drawn_at(
+        asker: devices::Asker,
+        children: Vec<wire::Node>,
+        pressed: bool,
+        cx: &mut gpui_kit::TestAppContext,
+    ) -> Drawn {
         use gpui_kit::px;
         cx.executor().allow_parking();
         cx.update(gpui_kit::init);
         let window = cx.open_window(gpui_kit::size(px(400.), px(300.)), |_, _| {
-            ViewTree::new(holder(children)).with_devices(asker)
+            ViewTree::new(holder(children)).with_devices(asker, pressed)
         });
         let tree = window.root(cx).unwrap();
         let heard = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
@@ -1358,6 +1458,91 @@ mod tests {
 
     #[cfg(feature = "av")]
     #[gpui_kit::test]
+    fn a_voice_is_taken_only_at_a_press_and_kept_when_asked(cx: &mut gpui_kit::TestAppContext) {
+        use ducktape_av::Ask;
+        use wire::MicCommand::{Keep, Take};
+        let mic = |revision, command| {
+            let commands = vec![command];
+            microphone_on("mic", Some("no-such"), None, false, revision, commands)
+        };
+        let (tree, mut native, _) = drawn(vec![mic(1, Take)], cx);
+        let meter = media(&tree, &native).1.pop().expect("a microphone");
+        let asked = |native: &gpui_kit::VisualTestContext| {
+            meter.read_with(native, |meter, _| meter.asked())
+        };
+        assert_eq!(asked(&native), None, "a clock's frame took a voice");
+        next(&tree, vec![mic(2, Take)], true, &mut native);
+        assert_eq!(asked(&native), Some(Ask::Take));
+        next(&tree, vec![mic(3, Keep)], false, &mut native);
+        assert_eq!(asked(&native), Some(Ask::Keep));
+    }
+
+    #[cfg(feature = "av")]
+    fn monitored(revision: u64, monitor: bool, commands: Vec<wire::MicCommand>) -> Vec<wire::Node> {
+        vec![microphone_on(
+            "mic",
+            Some("no-such"),
+            None,
+            monitor,
+            revision,
+            commands,
+        )]
+    }
+
+    #[cfg(feature = "av")]
+    #[gpui_kit::test]
+    fn a_press_waits_for_the_persons_answer(cx: &mut gpui_kit::TestAppContext) {
+        let asker = devices::Asker::new("net#1", "first-press", 1);
+        let taking = monitored(1, true, vec![wire::MicCommand::Take]);
+        let (tree, mut native, _) = drawn_at(asker, taking, true, cx);
+        let unanswered = media(&tree, &native).1.is_empty();
+        assert!(unanswered, "a microphone opened before the answer");
+        next(&tree, monitored(1, true, Vec::new()), false, &mut native);
+        answered(true, &mut native);
+        let meter = media(&tree, &native).1.pop().expect("a microphone");
+        let told = meter.read_with(&native, |meter, _| (meter.monitor(), meter.asked()));
+        assert_eq!(told, (true, Some(ducktape_av::Ask::Take)));
+    }
+
+    #[cfg(feature = "av")]
+    #[gpui_kit::test]
+    fn a_later_press_starts_nothing_a_clock_asked(cx: &mut gpui_kit::TestAppContext) {
+        let asker = devices::Asker::new("net#1", "no-press", 1);
+        let taking = monitored(1, true, vec![wire::MicCommand::Take]);
+        let (tree, mut native, _) = drawn_at(asker, taking, false, cx);
+        next(&tree, monitored(1, false, Vec::new()), true, &mut native);
+        answered(true, &mut native);
+        let meter = media(&tree, &native).1.pop().expect("a microphone");
+        let told = meter.read_with(&native, |meter, _| (meter.monitor(), meter.asked()));
+        assert_eq!(told, (false, None));
+    }
+
+    #[cfg(feature = "av")]
+    #[test]
+    fn a_voice_told_again_is_the_file_already_held() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicU64, Ordering};
+        let handles = AtomicU64::new(0);
+        let holds: Holds = Arc::new(move |file| methods::Picked {
+            name: file.name().to_owned(),
+            size: file.len(),
+            file: handles.fetch_add(1, Ordering::Relaxed),
+        });
+        let taken = |size: usize| ducktape_av::Taken {
+            bytes: Arc::new(vec![7; size]),
+            ms: 1_000,
+        };
+        let kept = Kept::default();
+        let first = taken(40);
+        let told = kept.held(&holds, &first).expect("held");
+        assert_eq!((told.file.size, told.ms), (40, 1_000));
+        assert_eq!(kept.held(&holds, &first), Some(told.clone()));
+        let another = kept.held(&holds, &taken(40)).expect("held");
+        assert_ne!(another.file.file, told.file.file);
+    }
+
+    #[cfg(feature = "av")]
+    #[gpui_kit::test]
     fn a_microphone_takes_the_commands_of_frames_nobody_drew(cx: &mut gpui_kit::TestAppContext) {
         use ducktape_av::Ask;
         let mic = |revision, commands| {
@@ -1427,6 +1612,7 @@ mod tests {
                 playback: ducktape_av::Playback::Playing,
                 speaking: true,
                 monitor_stopped: true,
+                ..Default::default()
             },
             ducktape_av::Kind::Microphone,
             Tongue::English,

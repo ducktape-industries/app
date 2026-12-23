@@ -203,6 +203,50 @@ export class Sounding {
   }
 }
 
+export class SoundFile {
+  constructor(bytes, tell) {
+    this.url = URL.createObjectURL(new Blob([bytes]));
+    this.audio = new Audio(this.url);
+    this.tell = tell;
+    this.second = -1;
+    this.audio.onpause = () => {
+      if (!this.audio.ended) this.live();
+    };
+    this.audio.ontimeupdate = () => {
+      const second = Math.floor(this.audio.currentTime);
+      if (this.audio.paused || second === this.second) return;
+      this.second = second;
+      this.live();
+    };
+    this.audio.onended = () => tell("gone", this.audio.currentTime * 1000);
+    this.audio.onerror = () => tell(this.audio.error?.message || `media error ${this.audio.error?.code}`, 0);
+  }
+
+  live() {
+    this.tell("live", this.audio.currentTime * 1000);
+  }
+
+  go() {
+    this.audio.play().catch((error) => {
+      if (error.name !== "AbortError") this.tell(said(error), 0);
+    });
+  }
+
+  hold() {
+    this.audio.pause();
+  }
+
+  close() {
+    this.audio.onpause = null;
+    this.audio.ontimeupdate = null;
+    this.audio.onended = null;
+    this.audio.onerror = null;
+    this.audio.pause();
+    this.audio.removeAttribute("src");
+    URL.revokeObjectURL(this.url);
+  }
+}
+
 export class CallSpeaker {
   constructor() {
     this.context = fresh();
@@ -380,6 +424,10 @@ export class VoiceSend {
     this.encoder.encode(data);
     data.close();
     return true;
+  }
+
+  flush() {
+    return this.encoder.flush();
   }
 
   close() {

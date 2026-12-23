@@ -1,6 +1,7 @@
 //! Where the person is (wasm-mobile SPEC §7.1), and what they have open:
-//! one of four tab roots (Home, Open, Notifications, Account), the
-//! programs pushed over it, and every program opened since, each in its
+//! one of the tab roots (the main view, on its places, while the view of the
+//! program in the `sidebar` role names places, else Home; then Notifications
+//! and Account), the programs pushed over it, and every program opened since, each in its
 //! one seat, kept warm where it was left. Tabs show on the roots only; a
 //! pushed program fills the screen.
 //! The shape is gpui-mobile's example router (`is_tab_root`, a history
@@ -15,6 +16,7 @@ use ducktape_host::runtime::intern;
 use rt::time::Instant;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+use view_wire::manifest::Place;
 
 /// A tab root.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -22,29 +24,15 @@ use std::collections::BTreeMap;
 pub enum Tab {
     /// The network's programs.
     #[default]
+    #[serde(alias = "open")]
     Home,
-    /// The programs already open, where they were left.
-    Open,
     /// The notices the programs posted, newest first.
     Notifications,
     /// Who is reading, the way to the account, this phone, the network
     /// and the appearance.
     Account,
-}
-
-impl Tab {
-    const BAR: [Tab; 4] = [Tab::Home, Tab::Open, Tab::Notifications, Tab::Account];
-
-    /// The tab beside this one in the bar: the one to its right when
-    /// `right`, else the one to its left; none past either end.
-    pub fn beside(self, right: bool) -> Option<Tab> {
-        let at = Self::BAR.iter().position(|tab| *tab == self)?;
-        let at = match right {
-            true => at + 1,
-            false => at.checked_sub(1)?,
-        };
-        Self::BAR.get(at).copied()
-    }
+    /// The view of the program in the `sidebar` role, on its places.
+    Main,
 }
 
 /// A program opened, in its one seat.
@@ -95,6 +83,14 @@ pub enum Popped {
     Place(&'static str, u64, Vec<u8>),
 }
 
+#[derive(Debug)]
+struct Main {
+    program: &'static str,
+    instance: u64,
+    places: Vec<Place>,
+    showing: Option<String>,
+}
+
 /// The stack.
 #[derive(Debug)]
 pub struct Stack {
@@ -103,6 +99,7 @@ pub struct Stack {
     open: Vec<Opened>,
     next: u64,
     showing: BTreeMap<&'static str, String>,
+    main: Option<Main>,
 }
 
 impl Default for Stack {
@@ -113,6 +110,7 @@ impl Default for Stack {
             open: Vec::new(),
             next: 1,
             showing: BTreeMap::new(),
+            main: None,
         }
     }
 }
@@ -120,7 +118,79 @@ impl Default for Stack {
 impl Stack {
     /// The tab root under everything pushed.
     pub fn tab(&self) -> Tab {
-        self.tab
+        let bar = self.bar();
+        match bar.contains(&self.tab) {
+            true => self.tab,
+            false => self.first(),
+        }
+    }
+
+    pub(crate) fn first(&self) -> Tab {
+        self.bar()[0]
+    }
+
+    pub(crate) fn bar(&self) -> Vec<Tab> {
+        match self.docks_main() {
+            true => vec![Tab::Main, Tab::Notifications, Tab::Account],
+            false => vec![Tab::Home, Tab::Notifications, Tab::Account],
+        }
+    }
+
+    pub(crate) fn docks_main(&self) -> bool {
+        !self.places().is_empty()
+    }
+
+    pub(crate) fn places(&self) -> &[Place] {
+        self.main
+            .as_ref()
+            .map_or(&[], |main| main.places.as_slice())
+    }
+
+    pub(crate) fn place(&self) -> Option<&str> {
+        self.main.as_ref()?.showing.as_deref()
+    }
+
+    pub(crate) fn set_places(&mut self, places: Vec<Place>) -> bool {
+        let Some(main) = &mut self.main else {
+            return false;
+        };
+        let moved = main.places != places;
+        main.places = places;
+        moved
+    }
+
+    pub(crate) fn beside(&self, tab: Tab, right: bool) -> Option<Tab> {
+        let bar = self.bar();
+        let at = bar.iter().position(|on| *on == tab)?;
+        let at = match right {
+            true => at + 1,
+            false => at.checked_sub(1)?,
+        };
+        bar.get(at).copied()
+    }
+
+    pub(crate) fn main(&self) -> Option<(&'static str, u64)> {
+        (self.main.as_ref()).map(|main| (main.program, main.instance))
+    }
+
+    pub(crate) fn seat_main(
+        &mut self,
+        program: Option<&'static str>,
+    ) -> Option<(&'static str, u64)> {
+        let kept = self.main.take_if(|main| Some(main.program) == program);
+        self.main = kept.or_else(|| {
+            let instance = self.next;
+            program.map(|program| {
+                self.next += 1;
+                Main {
+                    program,
+                    instance,
+                    places: Vec::new(),
+                    showing: None,
+                }
+            })
+        });
+        self.main()
     }
 
     /// The program on top, `None` at a tab root.
@@ -304,18 +374,23 @@ impl Stack {
     }
 
     fn back_from_a_root(&mut self) -> Popped {
-        if self.tab == Tab::Home {
+        let first = self.first();
+        if self.tab() == first {
             return Popped::Nothing;
         }
-        self.tab = Tab::Home;
+        self.tab = first;
         Popped::Screen
     }
 
-    /// `program` closed from Open: its seat goes, and it stays on Home.
-    pub fn close(&mut self, program: &str) {
-        self.open.retain(|opened| opened.program != program);
+    pub(crate) fn close(&mut self, instance: u64) {
+        let Some(program) = self.program_of(instance) else {
+            return;
+        };
+        self.open.retain(|opened| opened.instance != instance);
         self.forget_the_seats_let_go();
-        self.showing.remove(program);
+        if self.instance(program).is_none() {
+            self.showing.remove(program);
+        }
     }
 
     /// The OS is short of memory: every seat not on the stack is let go
@@ -335,18 +410,20 @@ impl Stack {
         self.history = History::stacked();
         self.open.clear();
         self.showing.clear();
+        self.main = None;
         self.tab = Tab::Home;
     }
 
     /// The route the view in seat `instance` shows now, kept for the next
     /// launch; whether it moved.
     pub fn set_showing(&mut self, instance: u64, route: &str) -> bool {
-        let Some(program) = self
-            .open
-            .iter()
-            .find(|opened| opened.instance == instance)
-            .map(|opened| opened.program)
-        else {
+        let main = (self.main.as_mut()).filter(|main| main.instance == instance);
+        if let Some(main) = main {
+            let moved = main.showing.as_deref() != Some(route);
+            main.showing = Some(route.to_owned());
+            return moved;
+        }
+        let Some(program) = self.program_of(instance) else {
             return false;
         };
         if self.showing.get(program).map(String::as_str) == Some(route) {
@@ -490,11 +567,11 @@ mod tests {
             assert_eq!(stack.back(now), Popped::Screen, "Back at {tab:?}");
             assert_eq!(stack.tab(), Tab::Home, "Back at {tab:?}");
         }
-        stack.pick(Tab::Open, now);
+        stack.pick(Tab::Notifications, now);
         let chat = stack.push("chat");
         assert_eq!(stack.push("chat"), chat, "one seat per program");
         assert_eq!(stack.back(now), Popped::Screen);
-        assert_eq!((stack.tab(), stack.top()), (Tab::Open, None));
+        assert_eq!((stack.tab(), stack.top()), (Tab::Notifications, None));
         assert_eq!(stack.open()[0].left, Some(now));
         assert_eq!(stack.back(now), Popped::Screen);
         assert_eq!(stack.tab(), Tab::Home);
@@ -542,11 +619,53 @@ mod tests {
 
     #[test]
     fn a_tab_has_the_bars_neighbours_and_none_past_its_ends() {
-        assert_eq!(Tab::Home.beside(false), None);
-        assert_eq!(Tab::Home.beside(true), Some(Tab::Open));
-        assert_eq!(Tab::Open.beside(false), Some(Tab::Home));
-        assert_eq!(Tab::Notifications.beside(true), Some(Tab::Account));
-        assert_eq!(Tab::Account.beside(true), None);
+        let mut stack = Stack::default();
+        assert_eq!(stack.beside(Tab::Home, false), None);
+        assert_eq!(stack.beside(Tab::Home, true), Some(Tab::Notifications));
+        assert_eq!(stack.beside(Tab::Notifications, false), Some(Tab::Home));
+        assert_eq!(stack.beside(Tab::Notifications, true), Some(Tab::Account));
+        assert_eq!(stack.beside(Tab::Account, true), None);
+        let desk = Place {
+            route: "desk".into(),
+            icon: "icons/house.svg".into(),
+            name: "Desk".into(),
+        };
+        assert!(
+            !stack.set_places(vec![desk.clone()]),
+            "places held with no main view"
+        );
+        stack.seat_main(Some("sidebar"));
+        assert_eq!(
+            stack.tab(),
+            Tab::Home,
+            "a main view naming no places took the dock"
+        );
+        assert!(stack.set_places(vec![desk.clone()]));
+        assert_eq!(
+            stack.tab(),
+            Tab::Main,
+            "the main view's places are not the first cells"
+        );
+        assert_eq!(stack.beside(Tab::Notifications, false), Some(Tab::Main));
+        assert_eq!(
+            stack.beside(Tab::Home, true),
+            None,
+            "Home showed beside the main view's places"
+        );
+        stack.pick(Tab::Account, Instant::now());
+        assert_eq!(stack.back(Instant::now()), Popped::Screen);
+        assert_eq!(
+            stack.tab(),
+            Tab::Main,
+            "Back from a root did not land on the main view"
+        );
+        stack.seat_main(None);
+        stack.set_places(Vec::new());
+        assert_eq!(
+            stack.tab(),
+            Tab::Home,
+            "Home did not come back without a main view"
+        );
     }
 
     #[test]
@@ -624,7 +743,8 @@ mod tests {
         stack.trim();
         let open: Vec<_> = stack.open().iter().map(|it| it.program).collect();
         assert_eq!(open, ["explorer", "forge"]);
-        stack.close("forge");
+        let forge = stack.instance("forge").expect("forge is open");
+        stack.close(forge);
         assert_eq!(stack.instance("forge"), None);
         assert_eq!(stack.top(), Some("explorer"));
         stack.clear();

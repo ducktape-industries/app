@@ -16,4 +16,6 @@ rt = { package = "ducktape-rt", path = "../rt" }
 serde_json.workspace = true
 
 [dev-dependencies]
-noded-client = { path = "../noded-client", features = ["commonware"] }
+futures.workspace = true
+noded-client = { path = "../noded-client", features = ["keyscheme"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt"] }

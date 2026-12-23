@@ -105,6 +105,7 @@ fn kind(node: &wire::Node) -> &'static str {
         Node::Artifact { .. } => "artifact",
         Node::Screen { .. } => "screen",
         Node::Video { .. } => "video",
+        Node::Sound { .. } => "sound",
         Node::Embed { .. } => "embed",
         Node::Anchored { .. } => "anchored",
         Node::Deferred { .. } => "deferred",

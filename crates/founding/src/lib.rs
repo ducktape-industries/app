@@ -13,8 +13,8 @@ use noded_client::{Asked, Client, Error, SignError, Signer, words};
 use serde_json::Value;
 
 pub use account::account;
-pub use next::{Consent, FOUNDED_ALREADY, Next, Press, moved, named, next, over, signed};
-pub use setup::{Heard, Said, code, tell, watch};
+pub use next::{Consent, FOUNDED_ALREADY, Next, Press, keyed, moved, named, next, over, signed};
+pub use setup::{Heard, Said, asking, tell, watch};
 
 /// The network a step acts on, the key that signs for it and the app's services it reads through.
 pub struct Node<'a> {
@@ -33,7 +33,9 @@ pub enum Unanswered {
     Absent(String),
     /// The op was sent, and nothing tells whether it ran.
     InDoubt,
-    /// It never got there or its answer does not read, as the app says it.
+    /// No node answered, as the app says it.
+    Unreached(Phrase),
+    /// It was not asked or its answer does not read, as the app says it.
     Unasked(Phrase),
 }
 
@@ -43,7 +45,7 @@ impl Unanswered {
         match self {
             Unanswered::Refused(refusal) => Some(&refusal.reason),
             Unanswered::Absent(_) => Some(abi::reason::UNKNOWN_PROGRAM),
-            Unanswered::InDoubt | Unanswered::Unasked(_) => None,
+            Unanswered::InDoubt | Unanswered::Unreached(_) | Unanswered::Unasked(_) => None,
         }
     }
 
@@ -59,7 +61,7 @@ impl Unanswered {
                 "Sent, but there was no word on whether it went through.",
                 "보냈지만 반영됐는지 확인하지 못했습니다.",
             ),
-            Unanswered::Unasked(said) => said,
+            Unanswered::Unreached(said) | Unanswered::Unasked(said) => said,
         }
     }
 
@@ -76,7 +78,8 @@ impl From<Error> for Unanswered {
     fn from(error: Error) -> Self {
         match error {
             Error::Refused(refusal) => Unanswered::Refused(refusal),
-            error => Unanswered::Unasked(error.said()),
+            error @ Error::Decode(_) => Unanswered::Unasked(error.said()),
+            error => Unanswered::Unreached(error.said()),
         }
     }
 }
@@ -115,6 +118,16 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_node_that_did_not_answer_is_told_from_a_program_that_refused() {
+        let cut = Unanswered::from(Error::Unreachable(phrase("no route", "길이 없음")));
+        assert!(matches!(cut, Unanswered::Unreached(_)), "{cut:?}");
+        assert_eq!(cut.reason(), None);
+        let refusal = Refusal::new("not_owner", "not the owner");
+        let refused = Unanswered::from(Error::Refused(refusal.clone()));
+        assert_eq!(refused, Unanswered::Refused(refusal));
+    }
 
     #[test]
     fn a_locked_key_and_a_refusal_are_told_apart_and_both_said_in_korean() {

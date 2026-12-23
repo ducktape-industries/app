@@ -365,9 +365,7 @@ fn unlock(keyring: &str) -> Result<Arc<dyn noded_client::Signer>, Failure> {
         rpassword::prompt_password("This device's key is locked with a password. Password: ")
             .map_err(Failure::Password)?,
     );
-    let key = super::open_password_locked(keyring, &password)
-        .map_err(|said| Failure::Key(printed(said)))?;
-    Ok(Arc::new(key))
+    super::open_password_locked(keyring, &password).map_err(|said| Failure::Key(printed(said)))
 }
 
 async fn encoded(

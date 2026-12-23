@@ -126,7 +126,7 @@ fn a_press_on_a_window_behind_brings_it_to_the_front(cx: &mut TestAppContext) {
     let first = native.update(|window, cx| {
         draw(window, cx);
         let layout = view.read(cx).layout(cx);
-        assert_eq!(layout.focused, 1);
+        assert_eq!(layout.focused(), 1);
         layout.panes[0].frame.unwrap()
     });
     // the second cascades down and right of the first: the first's
@@ -143,14 +143,14 @@ fn a_press_on_a_window_behind_brings_it_to_the_front(cx: &mut TestAppContext) {
     native.simulate_click(behind, gpui_kit::Modifiers::none());
     native.update(|window, cx| {
         draw(window, cx);
-        assert_eq!(view.read(cx).layout(cx).focused, 1, "raised under a menu");
+        assert_eq!(view.read(cx).layout(cx).focused(), 1, "raised under a menu");
     });
     assert_eq!(open_now(&view, &mut native), None);
     native.simulate_click(behind, gpui_kit::Modifiers::none());
     native.update(|window, cx| {
         draw(window, cx);
         let layout = view.read(cx).layout(cx);
-        assert_eq!(layout.focused, 0);
+        assert_eq!(layout.focused(), 0);
         assert_eq!(layout.stacking(), vec![1, 0]);
     });
     settle(&mut native);
@@ -179,7 +179,7 @@ fn a_press_on_a_window_behind_brings_it_to_the_front(cx: &mut TestAppContext) {
         draw(window, cx);
         let layout = view.read(cx).layout(cx);
         assert!(layout.filled, "the desk filled");
-        assert_eq!(layout.focused, 0, "with the front window");
+        assert_eq!(layout.focused(), 0, "with the front window");
     });
     settle(&mut native);
     assert_eq!(
@@ -256,8 +256,8 @@ fn a_filled_window_covers_the_desk_and_restore_puts_it_back(cx: &mut TestAppCont
     settle(&mut native);
     let (index, frame, instance) = native.update(|_, cx| {
         let layout = view.read(cx).layout(cx);
-        let pane = &layout.panes[layout.focused];
-        (layout.focused, pane.frame.unwrap(), pane.instance)
+        let pane = &layout.panes[layout.focused()];
+        (layout.focused(), pane.frame.unwrap(), pane.instance)
     });
     let (width, height) = layers::tests::WINDOW;
     let (bar, rail) = (layers::BAR, layers::NETWORK_RAIL);
@@ -302,8 +302,8 @@ fn a_filled_window_covers_the_desk_and_restore_puts_it_back(cx: &mut TestAppCont
     let front = |native: &mut VisualTestContext| {
         native.update(|_, cx| {
             let layout = view.read(cx).layout(cx);
-            let pane = &layout.panes[layout.focused];
-            (layout.filled, layout.focused, pane.instance, pane.frame)
+            let pane = &layout.panes[layout.focused()];
+            (layout.filled, layout.focused(), pane.instance, pane.frame)
         })
     };
     let (filled, beneath, _, _) = front(&mut native);
@@ -345,7 +345,7 @@ fn tab_on_a_filled_desk_never_reaches_the_window_it_covers(cx: &mut TestAppConte
     let (_, _, view, mut native) = console(cx);
     native.update(|window, cx| press("pane/0/split", window, cx));
     settle(&mut native);
-    let covered = native.update(|_, cx| 1 - view.read(cx).layout(cx).focused);
+    let covered = native.update(|_, cx| 1 - view.read(cx).layout(cx).focused());
     let mine = |id: &str| id.contains(&format!("pane/{covered}/"));
     pane(&view, PaneMessage::Fill, &mut native);
     settle(&mut native);
@@ -399,7 +399,7 @@ pub(super) fn key(native: &mut VisualTestContext, stroke: &str) {
 pub(super) fn panes(native: &mut VisualTestContext, view: &Entity<WindowRoot>) -> (usize, usize) {
     native.update(|_, cx| {
         let layout = view.read(cx).layout(cx);
-        (layout.panes.len(), layout.focused)
+        (layout.panes.len(), layout.focused())
     })
 }
 
@@ -596,7 +596,7 @@ pub(super) fn in_front(native: &mut VisualTestContext, view: &Entity<WindowRoot>
     native.update(|window, cx| {
         let view = view.read(cx);
         let layout = view.layout(cx);
-        let instance = layout.panes[layout.focused].instance;
+        let instance = layout.panes[layout.focused()].instance;
         view.panes.read(cx).pane_keys[&instance]
             .0
             .contains_focused(window, cx)
@@ -1062,7 +1062,7 @@ fn a_help_window_in_front_keeps_the_keys_in_its_box(cx: &mut TestAppContext) {
     native.update(|window, cx| {
         let view = view.read(cx);
         let layout = view.layout(cx);
-        assert_eq!(layout.focused, index, "Help is in front");
+        assert_eq!(layout.focused(), index, "Help is in front");
         let own = view.panes.read(cx).pane_keys[&layout.panes[index].instance]
             .0
             .clone();
@@ -1086,7 +1086,10 @@ fn help_follows_moves_that_come_before_a_frame(cx: &mut TestAppContext) {
     settle(&mut native);
     let (index, start) = native.update(|_, cx| {
         let layout = view.read(cx).layout(cx);
-        (layout.focused, layout.panes[layout.focused].frame.unwrap())
+        (
+            layout.focused(),
+            layout.panes[layout.focused()].frame.unwrap(),
+        )
     });
     let title = gpui_kit::point(px(start.x + 100.), px(layers::BAR + start.y + 15.));
     let to = gpui_kit::point(title.x + px(40.), title.y + px(30.));
@@ -1137,9 +1140,56 @@ fn help_follows_moves_that_come_before_a_frame(cx: &mut TestAppContext) {
 fn a_bell_row_opens_the_notices_program(cx: &mut TestAppContext) {
     const PROGRAM: &str = "pane-bell-row-view";
     let (app, _, view, mut native) = console(cx);
-    let roster = crate::runtime::Roster::listing(&[PROGRAM]);
+    let id = in_the_open_bell(&app, &view, PROGRAM, &mut native);
+    native.update(|window, cx| press(&format!("notif/{id}"), window, cx));
+    settle(&mut native);
+    assert_eq!(
+        native.update(|_, cx| *view.read(cx).overlays().read(cx).get()),
+        None,
+        "the bell stayed open"
+    );
+    assert!(
+        native.update(|_, cx| view.read(cx).desk.read(cx).holds(PROGRAM)),
+        "the notice's program never opened"
+    );
+}
+
+/// The key that opens a view's link in a window of its own does the same for a row of the bell.
+#[gpui_kit::test]
+fn a_bell_row_clicked_with_the_secondary_key_opens_in_a_window_of_its_own(cx: &mut TestAppContext) {
+    const PROGRAM: &str = "pane-bell-row-apart";
+    let (app, _, view, mut native) = console(cx);
+    let id = in_the_open_bell(&app, &view, PROGRAM, &mut native);
+    let nodes = native.update(draw);
+    let [x, y, ..] = bell_node(&nodes, &format!("console:notif/{id}"));
+    let secondary = native.update(|_, cx| gpui_kit::Modifiers::secondary_key(cx));
+    native.simulate_click(
+        gpui_kit::point(px(x as f32 + 40.), px(y as f32 + 10.)),
+        secondary,
+    );
+    settle(&mut native);
+    let (on_the_desk, windows) = native.update(|_, cx| {
+        let windows = app.windows.read(cx).by_window().values();
+        let of_its_own = windows.filter(|own| own.kind == WindowKind::View { program: PROGRAM });
+        (
+            view.read(cx).desk.read(cx).holds(PROGRAM),
+            of_its_own.count(),
+        )
+    });
+    assert!(!on_the_desk, "it opened on the console's desk");
+    assert_eq!(windows, 1, "it opened no window of its own");
+}
+
+/// A notice of `program`'s posted, and the bell opened on it: its row.
+fn in_the_open_bell(
+    app: &Entities,
+    view: &Entity<WindowRoot>,
+    program: &'static str,
+    native: &mut VisualTestContext,
+) -> u64 {
+    let roster = crate::runtime::Roster::listing(&[program]);
     app.rail
-        .update(&mut native, |rail, cx| rail.read_off(roster, cx));
+        .update(native, |rail, cx| rail.read_off(roster, cx));
     let id = native.update(|_, cx| {
         let notifications = app.notifications.read(cx);
         let settings = app.prefs.read(cx).get().notify.clone();
@@ -1153,32 +1203,17 @@ fn a_bell_row_opens_the_notices_program(cx: &mut TestAppContext) {
         let _ = notifications.center().lock().post(
             notifications.chain(),
             &settings,
-            PROGRAM,
+            program,
             "Bell",
             post,
             0,
         );
         notifications.row_at(0).unwrap().0.id
     });
-    app.notifications.update(&mut native, |notifications, cx| {
-        _ = notifications.refresh(cx)
-    });
-    show(
-        &view,
-        Some(Overlay::Menu(Popover::Notifications)),
-        &mut native,
-    );
-    native.update(|window, cx| press(&format!("notif/{id}"), window, cx));
-    settle(&mut native);
-    assert_eq!(
-        native.update(|_, cx| *view.read(cx).overlays().read(cx).get()),
-        None,
-        "the bell stayed open"
-    );
-    assert!(
-        native.update(|_, cx| view.read(cx).desk.read(cx).holds(PROGRAM)),
-        "the notice's program never opened"
-    );
+    app.notifications
+        .update(native, |notifications, cx| _ = notifications.refresh(cx));
+    show(view, Some(Overlay::Menu(Popover::Notifications)), native);
+    id
 }
 
 fn post_bell_rows(
@@ -1306,6 +1341,116 @@ fn a_notice_arriving_keeps_the_scrolled_bell_where_it_was(cx: &mut TestAppContex
         scrolled,
         "a notice arriving moved the scrolled bell"
     );
+}
+
+fn bell_open_on_read_rows(
+    rows: std::ops::Range<i64>,
+    cx: &mut TestAppContext,
+) -> (Entities, Entity<WindowRoot>, VisualTestContext) {
+    let (app, _, view, mut native) = console(cx);
+    native.update(|_, cx| cx.set_reduce_motion(false));
+    set_motion(&app, true, &mut native);
+    post_bell_rows(&app, rows, &mut native);
+    app.notifications.update(&mut native, |notifications, cx| {
+        notifications.mark_all_read(cx)
+    });
+    show(
+        &view,
+        Some(Overlay::Menu(Popover::Notifications)),
+        &mut native,
+    );
+    native.update(draw);
+    assert_eq!(bell_frames(1000, &mut native), 0, "a bell at rest moves");
+    (app, view, native)
+}
+
+fn bell_frames(millis: u64, native: &mut VisualTestContext) -> usize {
+    ducktape_host::frames::deliver(native, std::time::Duration::from_millis(millis))
+}
+
+fn clear_bell(native: &mut VisualTestContext) {
+    native.update(|window, cx| press("notif-clear-read", window, cx));
+    native.run_until_parked();
+}
+
+fn bell_is_empty(native: &mut VisualTestContext) -> bool {
+    let ids = ids(&native.update(draw));
+    let rows = ids.iter().any(|id| id.starts_with("console:notif/"));
+    let empty = ids.iter().any(|id| id == "console:notif-empty");
+    assert_ne!(rows, empty, "{ids:?}");
+    empty
+}
+
+#[gpui_kit::test]
+fn a_bell_emptied_by_hand_plays_once_and_is_still_when_opened_again(cx: &mut TestAppContext) {
+    let (_, view, mut native) = bell_open_on_read_rows(0..40, cx);
+    let card =
+        |native: &mut VisualTestContext| bell_node(&native.update(draw), "console:notifications");
+    let stood = card(&mut native);
+    clear_bell(&mut native);
+    assert!(bell_is_empty(&mut native), "a row was left to press");
+    assert_eq!(card(&mut native), stood, "the card shrank under the press");
+    assert!(bell_frames(400, &mut native) > 0, "the rows left at once");
+    assert!(bell_frames(1000, &mut native) > 0, "the duck never nodded");
+    bell_frames(400, &mut native);
+    assert_eq!(bell_frames(1000, &mut native), 0, "it goes on past its end");
+    assert_eq!(card(&mut native), stood, "the card shrank at the end");
+
+    show(&view, None, &mut native);
+    native.update(draw);
+    let bell = Some(Overlay::Menu(Popover::Notifications));
+    show(&view, bell, &mut native);
+    assert!(bell_is_empty(&mut native));
+    assert_eq!(bell_frames(1000, &mut native), 0, "opened again, it moved");
+}
+
+#[gpui_kit::test]
+fn a_bell_is_still_when_asked_to_be_or_when_no_one_emptied_it(cx: &mut TestAppContext) {
+    let (app, _, mut native) = bell_open_on_read_rows(0..3, cx);
+    let refill = |unread: std::ops::Range<i64>, native: &mut VisualTestContext| {
+        post_bell_rows(&app, 0..3, native);
+        app.notifications
+            .update(native, |notifications, cx| notifications.mark_all_read(cx));
+        post_bell_rows(&app, unread, native);
+        native.update(draw);
+    };
+
+    native.update(|_, cx| cx.set_reduce_motion(true));
+    clear_bell(&mut native);
+    assert!(bell_is_empty(&mut native));
+    assert_eq!(bell_frames(1000, &mut native), 0, "less motion was asked");
+
+    native.update(|_, cx| cx.set_reduce_motion(false));
+    set_motion(&app, false, &mut native);
+    refill(0..0, &mut native);
+    clear_bell(&mut native);
+    assert!(bell_is_empty(&mut native));
+    assert_eq!(bell_frames(1000, &mut native), 0, "animations are off");
+
+    set_motion(&app, true, &mut native);
+    refill(3..4, &mut native);
+    clear_bell(&mut native);
+    assert!(!bell_is_empty(&mut native), "an unread row went");
+    assert_eq!(bell_frames(1000, &mut native), 0, "a row was left");
+
+    app.notifications.update(&mut native, |notifications, cx| {
+        notifications.center().lock().withdraw_host("row-3");
+        _ = notifications.refresh(cx);
+    });
+    assert!(bell_is_empty(&mut native));
+    assert_eq!(bell_frames(1000, &mut native), 0, "no one emptied it");
+}
+
+#[gpui_kit::test]
+fn a_notice_arriving_while_the_rows_leave_brings_the_bell_back(cx: &mut TestAppContext) {
+    let (app, _, mut native) = bell_open_on_read_rows(0..3, cx);
+    clear_bell(&mut native);
+    assert!(bell_frames(300, &mut native) > 0);
+    let came = post_bell_rows(&app, 9..10, &mut native);
+    let row = format!("console:notif/{}", came[0]);
+    assert!(ids(&native.update(draw)).contains(&row), "the notice waits");
+    assert!(!bell_is_empty(&mut native));
+    assert_eq!(bell_frames(1000, &mut native), 0, "the duck plays unseen");
 }
 
 #[gpui_kit::test]
@@ -1554,7 +1699,7 @@ fn a_seats_keys_are_free_only_in_front_with_nothing_over_the_desk(cx: &mut TestA
         keys_free(FRONT, &mut native),
         "not free again once Spotlight closed"
     );
-    let front = native.update(|_, cx| view.read(cx).layout(cx).focused);
+    let front = native.update(|_, cx| view.read(cx).layout(cx).focused());
     pane(&view, PaneMessage::Hold(front), &mut native);
     assert!(
         !keys_free(FRONT, &mut native),
@@ -1643,7 +1788,7 @@ fn a_views_link_into_its_own_program_reaches_its_own_window_only(cx: &mut TestAp
     };
     turn(&mut native);
     let focused =
-        |native: &mut VisualTestContext| native.update(|_, cx| view.read(cx).layout(cx).focused);
+        |native: &mut VisualTestContext| native.update(|_, cx| view.read(cx).layout(cx).focused());
     let seats: Vec<u64> = native.update(|_, cx| {
         view.read(cx)
             .layout(cx)
@@ -1836,6 +1981,14 @@ fn a_popped_out_window_names_its_os_window(cx: &mut TestAppContext) {
     assert_eq!(native.window_title(), None, "the console took a view's");
 }
 
+fn bare_desk(app: &Entities, view: &Entity<WindowRoot>, native: &mut VisualTestContext) {
+    app.rail.update(native, |rail, cx| {
+        rail.read_off(crate::runtime::Roster::listing(&["bare-desk"]), cx)
+    });
+    pane(view, PaneMessage::Close(0), native);
+    assert_eq!(panes(native, view).0, 0, "the desk is bare");
+}
+
 /// A frame as the platform delivers one, a figure's tick after the last:
 /// the timers that came due run, whatever they dirtied draws, then the
 /// next-frame callbacks.
@@ -1855,8 +2008,7 @@ fn an_empty_pane_stops_its_figure_when_motion_goes_off_without_a_frame_loop(
     native.update(|_, cx| cx.set_reduce_motion(false));
     native.update(|window, _| window.activate_window());
     set_motion(&app, true, &mut native);
-    pane(&view, PaneMessage::Close(0), &mut native);
-    assert_eq!(panes(&mut native, &view).0, 0, "the desk is bare");
+    bare_desk(&app, &view, &mut native);
     let drawn = window_count(key, "renders.figure");
     for _ in 0..10 {
         tick_frame(&mut native);
@@ -1900,11 +2052,10 @@ fn the_window_draws_for_the_figure_and_not_the_breath(cx: &mut TestAppContext) {
     set_motion(&app, true, &mut native);
     polled(&app, status(7), &mut native);
     reconnecting(&app, &mut native);
+    bare_desk(&app, &view, &mut native);
     for _ in 0..4 {
         frame(&mut native);
     }
-    pane(&view, PaneMessage::Close(0), &mut native);
-    assert_eq!(panes(&mut native, &view).0, 0, "the desk is bare");
     let at_rest = |name: &'static str| window_count(key, name);
     let cached = ["renders.empty", "renders.chrome", "renders.toast"];
     let still = cached.map(at_rest);
@@ -1945,8 +2096,7 @@ fn a_still_desk_draws_no_frame(cx: &mut TestAppContext) {
     native.update(|window, _| window.activate_window());
     set_motion(&app, true, &mut native);
     polled(&app, status(7), &mut native);
-    pane(&view, PaneMessage::Close(0), &mut native);
-    assert_eq!(panes(&mut native, &view).0, 0, "the desk is bare");
+    bare_desk(&app, &view, &mut native);
     let run = |native: &mut VisualTestContext, ms: u64| {
         ducktape_host::frames::deliver(native, std::time::Duration::from_millis(ms));
     };
@@ -1976,8 +2126,7 @@ fn a_desk_behind_another_window_draws_no_frame(cx: &mut TestAppContext) {
     set_motion(&app, true, &mut native);
     polled(&app, status(7), &mut native);
     reconnecting(&app, &mut native);
-    pane(&view, PaneMessage::Close(0), &mut native);
-    assert_eq!(panes(&mut native, &view).0, 0, "the desk is bare");
+    bare_desk(&app, &view, &mut native);
     let run = |native: &mut VisualTestContext, ms: u64| {
         ducktape_host::frames::deliver(native, std::time::Duration::from_millis(ms));
     };
@@ -2018,7 +2167,7 @@ fn the_figure_moves_again_when_less_motion_is_no_longer_asked(cx: &mut TestAppCo
     native.update(|_, cx| cx.set_reduce_motion(false));
     native.update(|window, _| window.activate_window());
     set_motion(&app, true, &mut native);
-    pane(&view, PaneMessage::Close(0), &mut native);
+    bare_desk(&app, &view, &mut native);
     let second = |native: &mut VisualTestContext| {
         let drawn = window_count(key, "renders.figure");
         ducktape_host::frames::deliver(native, std::time::Duration::from_secs(1));
@@ -2046,7 +2195,7 @@ fn a_dialog_over_the_bare_desk_holds_its_figure(cx: &mut TestAppContext) {
     native.update(|_, cx| cx.set_reduce_motion(false));
     native.update(|window, _| window.activate_window());
     set_motion(&app, true, &mut native);
-    pane(&view, PaneMessage::Close(0), &mut native);
+    bare_desk(&app, &view, &mut native);
     let second = |native: &mut VisualTestContext| {
         let drawn = window_count(key, "renders.figure");
         ducktape_host::frames::deliver(native, std::time::Duration::from_secs(1));
@@ -2105,10 +2254,10 @@ fn the_command_field_takes_the_keys_when_its_pane_comes_to_the_front(cx: &mut Te
         let view = view.read(cx);
         let layout = view.layout(cx);
         assert!(
-            layout.panes[layout.focused].is_empty(),
+            layout.panes[layout.focused()].is_empty(),
             "⌘N: an empty window"
         );
-        view.panes.read(cx).pane_keys[&layout.panes[layout.focused].instance]
+        view.panes.read(cx).pane_keys[&layout.panes[layout.focused()].instance]
             .0
             .clone()
     });
@@ -2351,6 +2500,8 @@ fn a_pane_picked_in_spotlight_hands_the_keys_by_its_first_frame(cx: &mut TestApp
         secure: false,
         style: crate::render::test_style(gpui_kit::div().w(px(200.)).h(px(24.)).style().clone()),
         language: None,
+        drawn_tokens: Default::default(),
+        children: Vec::new(),
     };
     let (app, _, view, mut native) = console(cx);
     settle(&mut native);
@@ -2383,7 +2534,7 @@ fn a_pane_picked_in_spotlight_hands_the_keys_by_its_first_frame(cx: &mut TestApp
     native.update(|window, cx| {
         let view = view.read(cx);
         let layout = view.layout(cx);
-        let own = view.panes.read(cx).pane_keys[&layout.panes[layout.focused].instance]
+        let own = view.panes.read(cx).pane_keys[&layout.panes[layout.focused()].instance]
             .0
             .clone();
         assert!(

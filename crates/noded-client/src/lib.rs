@@ -7,9 +7,9 @@
 //! link it.
 //!
 //! Of core it links the crates that say what a client and a node both
-//! speak (`abi`, `node-wire`, `live-wire`) and no more. What signs is a
-//! [`Signer`]: the desktop's device key (commonware's ed25519 key, feature
-//! `commonware`) or the phone's, which never leaves the phone's key store.
+//! speak (`abi`, `node-wire`, `live-wire`) and holds no key. What signs is a
+//! [`Signer`]: a key core's own crates hold (`keyscheme::Signer`, feature
+//! `keyscheme`) or the phone's, which never leaves the phone's key store.
 //! The sentences the flows answer are product copy both apps show.
 
 pub mod capabilities;
@@ -66,40 +66,17 @@ pub trait Signer: Send + Sync {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SignError(pub Phrase);
 
-/// Feature `commonware`: commonware-cryptography links aws-lc-rs on
-/// x86_64 and aarch64 whatever its features, which an Android build cannot
-/// compile, so a client whose key is another (the phone's) leaves it off.
-#[cfg(feature = "commonware")]
-impl Signer for commonware_cryptography::ed25519::PrivateKey {
+/// A core signer, whose key is in memory, so it never refuses. Feature `keyscheme`: core's crate
+/// links commonware-cryptography, and so aws-lc-rs, which an Android build cannot compile, so a
+/// client whose key is another (the phone's) leaves it off.
+#[cfg(feature = "keyscheme")]
+impl<S: keyscheme::Signer> Signer for S {
     fn scheme(&self) -> abi::Scheme {
-        abi::Scheme::Ed25519
+        keyscheme::Signer::scheme(self).scheme()
     }
 
     fn public_key(&self) -> Vec<u8> {
-        commonware_cryptography::Signer::public_key(self)
-            .as_ref()
-            .to_vec()
-    }
-
-    /// Never refuses: the key is in memory.
-    fn sign<'a>(
-        &'a self,
-        namespace: &'a [u8],
-        message: &'a [u8],
-    ) -> rt::Fut<'a, std::result::Result<Vec<u8>, SignError>> {
-        let signature = commonware_cryptography::Signer::sign(self, namespace, message);
-        Box::pin(std::future::ready(Ok(signature.as_ref().to_vec())))
-    }
-}
-
-#[cfg(feature = "mldsa")]
-impl Signer for mldsa::SigningKey {
-    fn scheme(&self) -> abi::Scheme {
-        abi::Scheme::MlDsa65
-    }
-
-    fn public_key(&self) -> Vec<u8> {
-        mldsa::SigningKey::public_key(self)
+        keyscheme::Signer::public_key(self)
     }
 
     fn sign<'a>(
@@ -107,9 +84,8 @@ impl Signer for mldsa::SigningKey {
         namespace: &'a [u8],
         message: &'a [u8],
     ) -> rt::Fut<'a, std::result::Result<Vec<u8>, SignError>> {
-        Box::pin(std::future::ready(Ok(mldsa::SigningKey::sign(
-            self, namespace, message,
-        ))))
+        let proof = keyscheme::Signer::sign(self, namespace, message);
+        Box::pin(std::future::ready(Ok(proof)))
     }
 }
 
@@ -315,7 +291,7 @@ impl Client {
         answered(self.reads.get(&self.url(route::ARTIFACT))).await
     }
 
-    pub async fn listed(&self) -> Result<()> {
+    pub async fn listed(&self) -> Result<Option<Vec<u8>>> {
         let answer = self.http.get(&self.url(route::LISTED)).await?;
         let status = answer.status();
         let body = answer.bytes().await?;
@@ -323,7 +299,7 @@ impl Client {
             let sentence = String::from_utf8_lossy(&body).into_owned();
             return Err(Error::Failed { status, sentence });
         }
-        Ok(())
+        Ok(node_wire::listed_halo(&body))
     }
 
     pub fn heard(&self, tip: Tip) {
@@ -627,10 +603,10 @@ impl Client {
         };
         let path = follow.socket();
         let (sending, socket) = self
-            .read(
-                &path,
-                |url| async move { self.http.duplex(&ws(&url)).await },
-            )
+            .read(&path, |url, pass| async move {
+                let pass = self.socket_pass(pass).await?;
+                self.http.duplex(&ws(&url), pass.as_deref()).await
+            })
             .await?;
         let pushed = socket
             .map(|message| message.and_then(|bytes| abi::decode(&bytes).map_err(Error::Decode)));
@@ -673,7 +649,7 @@ impl Client {
             self.base.replacen("http", "ws", 1),
             live_wire::ROUTE
         );
-        self.http.duplex(&url).await
+        self.http.duplex(&url, None).await
     }
 
     pub async fn heads_kept(&self) -> Result<rt::BoxStream<'static, Result<Head>>> {
@@ -694,7 +670,10 @@ impl Client {
         if let session::On::Session(heads, loss) = on {
             return Ok(Box::pin(session::heads(self.session.clone(), heads, loss)));
         }
-        let socket = self.http.socket_kept(&ws(&self.url(route::HEADS))).await?;
+        let socket = self
+            .http
+            .socket_kept(&ws(&self.url(route::HEADS)), None)
+            .await?;
         Ok(Box::pin(socket.map(|message| {
             message.and_then(|bytes| abi::decode::<Head>(&bytes).map_err(Error::Decode))
         })))
@@ -751,8 +730,9 @@ impl Client {
         path: String,
     ) -> Result<rt::BoxStream<'static, Result<T>>> {
         let socket = self
-            .read(&path, |url| async move {
-                self.http.socket_kept(&ws(&url)).await
+            .read(&path, |url, pass| async move {
+                let pass = self.socket_pass(pass).await?;
+                self.http.socket_kept(&ws(&url), pass.as_deref()).await
             })
             .await?;
         let told = socket
@@ -760,14 +740,31 @@ impl Client {
         Ok(Box::pin(told))
     }
 
-    pub async fn setup(&self, closed: Vec<u8>) -> Result<Vec<u8>> {
-        let answer = self.http.post(&self.url(route::SETUP), closed).await?;
+    pub async fn setup(&self, closed: Vec<u8>) -> Result<SetUp> {
+        let answer = self.http.post(&self.url(route::SETUP_ASK), closed).await?;
         let status = answer.status();
         set_up(status, answer.bytes().await?.to_vec())
     }
 
     pub async fn catalog(&self, asked: &wire::CatalogAsk) -> Result<wire::CatalogPage> {
         self.read_post(route::CATALOG, asked).await
+    }
+
+    pub async fn core(&self, asked: &wire::CoreAsk) -> Result<wire::CoreOffer> {
+        let body = abi::encode(asked);
+        let offered = self
+            .read(route::CORE, |url, pass| {
+                let body = body.clone();
+                async move {
+                    let answer = self.http.post_with(&url, &carrying(pass), body).await?;
+                    accepted(answer).await?.bytes().await
+                }
+            })
+            .await?;
+        match abi::open::read(&offered) {
+            Some(offer) => Ok(offer),
+            None => abi::decode(&offered).map_err(Error::Decode),
+        }
     }
 
     pub async fn catalog_put(&self, frame: Vec<u8>) -> Result<Submitted> {
@@ -809,28 +806,27 @@ impl Client {
         body: &B,
     ) -> Result<T> {
         let body = abi::encode(body);
-        self.read(route, |url| {
+        self.read(route, |url, pass| {
             let body = body.clone();
-            async move { answered(self.http.post(&url, body)).await }
+            async move { answered(self.http.post_with(&url, &carrying(pass), body)).await }
         })
         .await
     }
 
     async fn read_stream(&self, route: &str, body: Vec<u8>) -> Result<net::Answer> {
-        self.read(route, |url| {
+        self.read(route, |url, pass| {
             let body = body.clone();
-            async move { accepted(self.reads.post(&url, body).await?).await }
+            async move { accepted(self.reads.post_with(&url, &carrying(pass), body).await?).await }
         })
         .await
     }
 
     async fn read<T, F, Answer>(&self, path: &str, ask: F) -> Result<T>
     where
-        F: Fn(String) -> Answer,
+        F: Fn(String, Option<String>) -> Answer,
         Answer: std::future::Future<Output = Result<T>>,
     {
-        self.passing(|pass| ask(self.passed(path, pass.as_deref())))
-            .await
+        self.passing(|pass| ask(self.url(path), pass)).await
     }
 
     async fn passing<T, F, Answer>(&self, ask: F) -> Result<T>
@@ -857,16 +853,15 @@ impl Client {
         ask(self.pass().await).await
     }
 
-    fn passed(&self, path: &str, pass: Option<&str>) -> String {
-        let url = self.url(path);
+    async fn socket_pass(&self, pass: Option<String>) -> Result<Option<String>> {
         let Some(pass) = pass else {
-            return url;
+            return Ok(None);
         };
-        let joint = match path.contains('?') {
-            true => '&',
-            false => '?',
+        let carried = match net::SOCKET_TAKES_HEADERS {
+            true => true,
+            false => (self.known_capabilities().await?).serves(capabilities::READ_PROTOCOL),
         };
-        format!("{url}{joint}{}={pass}", wire::READ_PARAM)
+        Ok(carried.then_some(pass))
     }
 
     async fn pass(&self) -> Option<String> {
@@ -1097,6 +1092,11 @@ fn ws(url: &str) -> String {
     url.replacen("http", "ws", 1)
 }
 
+fn carrying(pass: Option<String>) -> Vec<(String, String)> {
+    let header = |pass| (wire::READ_HEADER.to_owned(), pass);
+    pass.map(header).into_iter().collect()
+}
+
 fn undecoded(sentence: &str) -> Error {
     Error::Decode(Refusal::new(abi::reason::PROTOCOL, sentence))
 }
@@ -1118,9 +1118,18 @@ async fn accepted(answer: net::Answer) -> Result<net::Answer> {
     Err(refusal(status, plain, &body))
 }
 
-fn set_up(status: u16, body: Vec<u8>) -> Result<Vec<u8>> {
+/// What a node answers a closed setup ask: its closed answer, or the start of it that takes asks,
+/// where the ask was closed for another.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum SetUp {
+    Answered(Vec<u8>),
+    AnotherRun(Vec<u8>),
+}
+
+fn set_up(status: u16, body: Vec<u8>) -> Result<SetUp> {
     match status {
-        200 => Ok(body),
+        200 => Ok(SetUp::Answered(body)),
+        409 => Ok(SetUp::AnotherRun(body)),
         status => Err(Error::Failed {
             status,
             sentence: String::from_utf8_lossy(&body).into_owned(),
@@ -1166,6 +1175,7 @@ impl Signer for FixedSigner {
 
 #[cfg(all(test, not(target_family = "wasm")))]
 mod tests {
+    mod offered;
     mod storage;
     mod traffic;
 
@@ -1212,6 +1222,14 @@ mod tests {
         (head, body)
     }
 
+    fn pass_in(request: &str) -> Option<&str> {
+        request.lines().find_map(|line| {
+            let (name, value) = line.split_once(':')?;
+            let carried = name.eq_ignore_ascii_case(wire::READ_HEADER);
+            carried.then(|| value.trim())
+        })
+    }
+
     #[test]
     fn the_setup_channel_refuses_in_its_own_plain_words() {
         let older = set_up(400, b"the ask is not a setup ask".to_vec());
@@ -1222,8 +1240,14 @@ mod tests {
         assert!(said, "{older:?}");
         let answered = set_up(200, vec![7]);
         assert!(
-            matches!(&answered, Ok(body) if body == &[7]),
+            matches!(&answered, Ok(SetUp::Answered(body)) if body == &[7]),
             "{answered:?}"
+        );
+        let run = vec![200; 16];
+        let another = set_up(409, run.clone());
+        assert!(
+            matches!(&another, Ok(SetUp::AnotherRun(named)) if *named == run),
+            "{another:?}"
         );
     }
 
@@ -1264,9 +1288,8 @@ mod tests {
         let served = tokio::spawn(served_once(listener, abi::encode(&7u8)));
         assert_eq!(client.prove::<u8, u8>(&1).await.unwrap(), 7);
         let (head, _) = served.await.unwrap();
-        let target = head.split(' ').nth(1).unwrap();
-        let (asked, pass) = target.split_once("?read=").unwrap();
-        assert_eq!(asked, route::PROVE);
+        assert_eq!(head.split(' ').nth(1), Some(route::PROVE));
+        let pass = pass_in(&head).unwrap();
         let frame: Frame = abi::decode(&hex::hex_decode(pass).unwrap()).unwrap();
         assert_eq!(frame.body.anchor, anchor);
         assert_eq!(frame.body.network, b"net");
@@ -1337,10 +1360,7 @@ mod tests {
                 let mut stream = tokio::io::BufReader::new(stream);
                 let mut request = String::new();
                 stream.read_line(&mut request).await.unwrap();
-                let mut line = String::new();
-                while stream.read_line(&mut line).await.unwrap() > 2 {
-                    line.clear();
-                }
+                while stream.read_line(&mut request).await.unwrap() > 2 {}
                 let head = format!(
                     "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                     body.len()
@@ -1362,10 +1382,9 @@ mod tests {
         );
         let asked = served.await.unwrap();
         let anchor_of = |request: &str| {
-            let target = request.split(' ').nth(1).unwrap();
-            let (_, pass) = target
-                .split_once(&format!("{}=", wire::READ_PARAM))
-                .unwrap();
+            let watched = format!("{}/speech?keys", route::WATCH);
+            assert_eq!(request.split(' ').nth(1), Some(watched.as_str()));
+            let pass = pass_in(request).unwrap();
             let frame: Frame = abi::decode(&hex::hex_decode(pass).unwrap()).unwrap();
             frame.body.anchor
         };

@@ -8,7 +8,10 @@
 //! is cached: an uncached parent lets the cached views inside it hit (P6),
 //! so a seat's tree draws again only when its seat moves, and a strip only
 //! when what it shows does. A bare desk is its words (`EmptyPane`) and the
-//! figure over their well, each cached on its own.
+//! figure over their well, each cached on its own. While the network's
+//! programs could not be read, the panes that show one are left out and the
+//! desk stands the app's mark in their place, over why; the desk keeps them,
+//! so they are back once a read lists them.
 //!
 //! Where panes sit, stack and which has the keys is the window's `Desk`
 //! (`ui::layout`); this file draws it and sends `PaneMessage`s through
@@ -112,6 +115,7 @@ pub(in crate::shell) struct PaneLayer {
     panes: Entity<Panes>,
     help: Entity<Derived<HelpDrawn>>,
     dark: Entity<Derived<bool>>,
+    unread: bool,
     stands: Stands,
     pub(in crate::shell) window: WeakEntity<WindowRoot>,
     empty_desk: Entity<EmptyPane>,
@@ -177,6 +181,7 @@ impl PaneLayer {
             panes,
             help,
             dark,
+            unread: false,
             stands,
             window: desk_window,
             empty_desk,
@@ -203,12 +208,14 @@ impl PaneLayer {
         self.pane_keys.retain(|instance, _| here(instance));
         let views_before = self.views.len();
         self.views.retain(|instance, _| here(instance));
-        let mut views_moved = views_before != self.views.len();
+        let unread_before = std::mem::replace(&mut self.unread, layout.unread());
+        let mut views_moved =
+            (views_before != self.views.len()) | (unread_before != layout.unread());
         let desk_keys = self.overlays.read(cx).get().is_none() && layout.held.is_none();
         for (index, pane) in layout.panes.iter().enumerate() {
             let seat = self.seats.read(cx).seat(pane.instance);
             if let Some(seat) = &seat {
-                let keys_free = desk_keys && index == layout.focused;
+                let keys_free = desk_keys && layout.front() == Some(index);
                 seat.update(cx, |seat, cx| seat.set_keys_free(keys_free, cx));
             }
             match self.views.get(&pane.instance) {
@@ -308,7 +315,7 @@ impl PaneLayer {
         self.sync_hold(&layout, window, cx);
         for index in layout.stacking() {
             let pane = &layout.panes[index];
-            let focused = index == layout.focused;
+            let focused = layout.front() == Some(index);
             self.pane_focus(pane.instance, focused && moved, window, cx);
         }
     }
@@ -318,7 +325,7 @@ impl PaneLayer {
         if covered {
             return false;
         }
-        let front = layout.panes.get(layout.focused).map(|pane| pane.instance);
+        let front = layout.front_pane().map(|pane| pane.instance);
         let turned = std::mem::replace(&mut self.front, front) != front;
         std::mem::take(&mut self.panes_moved) || turned
     }
@@ -413,7 +420,8 @@ impl Render for PaneLayer {
         .size_full();
         let tall = px(self.stands.tall());
         let page = || div().absolute().left_0().right_0().bottom_0().top(tall);
-        if layout.panes.is_empty() {
+        let on_the_desk = layout.stacking();
+        if on_the_desk.is_empty() {
             return div()
                 .relative()
                 .size_full()
@@ -427,8 +435,13 @@ impl Render for PaneLayer {
                 .children(self.stage.as_ref().map(|stage| stage.figure()))
                 .into_any_element();
         }
-        let views = layout
-            .stacking()
+        let some_left_out = on_the_desk.len() < layout.panes.len();
+        let says_why = layout.unread() && (console || some_left_out);
+        let why = says_why.then(|| {
+            AnyView::from(self.empty_desk.clone())
+                .cached(StyleRefinement::default().absolute().size_full())
+        });
+        let views = on_the_desk
             .into_iter()
             .filter(|&index| !layout.covered(index, console))
             .enumerate()
@@ -443,7 +456,13 @@ impl Render for PaneLayer {
             .relative()
             .size_full()
             .child(canvas)
-            .child(page().id("panes").overflow_hidden().children(views))
+            .child(
+                page()
+                    .id("panes")
+                    .overflow_hidden()
+                    .children(why)
+                    .children(views),
+            )
             .into_any_element()
     }
 }

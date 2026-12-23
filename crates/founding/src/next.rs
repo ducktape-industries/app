@@ -5,9 +5,7 @@ use ducktape_locale::{Both, Phrase, phrase};
 use noded_client::Signer;
 use noded_client::wire::setup::LEVEL;
 use noded_client::wire::setup::{Input, Named};
-use noded_client::wire::{Body, FRAME_NAMESPACE, Setup, Signed, Waiting, Watching};
-
-use crate::setup::Said;
+use noded_client::wire::{Body, FRAME_NAMESPACE, Said, Setup, Waiting, Watching};
 
 /// The founder's one press: the network it founds, the founding time its key was made for, and that
 /// key; every frame the founding signs is this network's, by this key.
@@ -153,10 +151,14 @@ pub async fn signed(founder: &dyn Signer, shown: &[u8]) -> Result<Said, Phrase> 
         .sign(FRAME_NAMESPACE, shown)
         .await
         .map_err(|refused| refused.0)?;
-    Ok(Said::Signed(Signed {
-        body: shown.to_vec(),
-        proof: proof.to_vec(),
-    }))
+    Ok(Said::Signed(proof))
+}
+
+pub fn keyed(founder: &dyn Signer) -> Said {
+    Said::Keyed {
+        scheme: founder.scheme(),
+        key: founder.public_key(),
+    }
 }
 
 pub const FOUNDED_ALREADY: Both<&str> = Both::new(

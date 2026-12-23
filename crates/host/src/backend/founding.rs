@@ -107,14 +107,14 @@ impl Seat {
     async fn interface(&self, program: &str) -> Result<borsh_json::Interface, Unanswered> {
         let roster = views::programs(&self.client, &self.network, self.signer.as_ref())
             .await
-            .map_err(|fetch| Unanswered::Unasked(fetch.said()))?;
+            .map_err(unfetched)?;
         let listed = roster
             .iter()
             .find(|entry| entry.name == program && !entry.bare)
             .ok_or_else(|| Unanswered::Absent(program.to_owned()))?;
         let (code, _) = blobs::kept_bytes(&self.client, &listed.code)
             .await
-            .map_err(|fetch| Unanswered::Unasked(fetch.said()))?;
+            .map_err(unfetched)?;
         let section = views::section(&code, borsh_json::SECTION).ok_or_else(|| {
             unasked(
                 format!("{program} publishes no interface."),
@@ -127,6 +127,13 @@ impl Seat {
                 format!("{program}의 인터페이스를 읽지 못했습니다: {why}"),
             )
         })
+    }
+}
+
+fn unfetched(fetch: blobs::Fetch) -> Unanswered {
+    match &fetch {
+        blobs::Fetch::Unreachable(_) => Unanswered::Unreached(fetch.said()),
+        _ => Unanswered::Unasked(fetch.said()),
     }
 }
 
@@ -183,9 +190,7 @@ impl Host for Seat {
         Box::pin(async move {
             let payload = self.encode(program, op).await?;
             let landing = Landing::new(self.network.as_bytes(), program, payload);
-            let landed = land(&self.client, self.signer.as_ref(), landing)
-                .await
-                .map_err(|error| Unanswered::Unasked(error.said()))?;
+            let landed = land(&self.client, self.signer.as_ref(), landing).await?;
             let receipt = match landed {
                 Landed::Carried { located, .. } => located.tx.receipt,
                 Landed::Refused { refusal, .. } => return Err(Unanswered::Refused(refusal)),

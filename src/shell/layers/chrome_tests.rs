@@ -1,10 +1,17 @@
 //! What draws the bar and the pane strips, counted: the chrome re-renders for what its slice
 //! draws (the rail, an open menu's clock) and stays cached under everything else (a block, a
 //! keystroke in Spotlight, a drag), and its dot slot is committed after the frame (docs/perf/shell.md).
+use crate::backend::Layout;
+use crate::runtime::Roster;
 use crate::shell::PaneMessage;
+use crate::shell::entities::Entities;
 use crate::shell::entities::tests::status;
-use crate::shell::layers::tests::{frame, line, pane, polled, set_motion, tree_renders};
-use crate::shell::panes_tests::{console, window_count};
+use crate::shell::layers::tests::{
+    drawn, frame, line, named, open_help, pane, polled, pop_out, press, set_motion, tree_renders,
+};
+use crate::shell::panes_tests::{console, draw, ids, window_count};
+use ducktape_host::locale::Phrase;
+use ducktape_host::session::{Link, SessionState};
 use gpui_kit::{TestAppContext, VisualTestContext, px, size};
 
 /// A block landing moves nothing the window draws: the root, the chrome and every pane's view
@@ -60,6 +67,250 @@ fn a_roster_change_re_renders_the_chrome_without_a_beat(cx: &mut TestAppContext)
         window_count(key, "renders.chrome"),
         chrome + 1,
         "the rail moved and the chrome drew other than once"
+    );
+}
+
+fn listed(app: &Entities, roster: Roster, native: &mut VisualTestContext) {
+    app.rail
+        .update(native, |rail, cx| rail.read_off(roster, cx));
+    native.run_until_parked();
+}
+
+fn linked(app: &Entities, link: Link, native: &mut VisualTestContext) {
+    app.session.update(native, |session, cx| {
+        let state = session.get().clone();
+        session.seed(SessionState { link, ..state }, cx)
+    });
+    native.run_until_parked();
+}
+
+fn times_away_is_said(native: &mut VisualTestContext) -> usize {
+    let shown = drawn(native);
+    let away = |name: &str| name.contains("Can't connect to");
+    shown.iter().filter(|(_, name, _)| away(name)).count()
+}
+
+fn row_over_the_page(native: &mut VisualTestContext) -> bool {
+    ids(&native.update(draw))
+        .iter()
+        .any(|id| id.ends_with("disconnected"))
+}
+
+fn moves(app: &Entities, native: &mut VisualTestContext) -> bool {
+    native.update(|_, cx| cx.set_reduce_motion(false));
+    native.update(|window, _| window.activate_window());
+    set_motion(app, true, native);
+    frame(native);
+    let clock = native.executor().clone();
+    clock.advance_clock(std::time::Duration::from_millis(300));
+    native.update(|window, cx| window.simulate_motion(cx))
+}
+
+fn drawn_pane(index: usize, native: &mut VisualTestContext) -> bool {
+    let close = format!("console:pane/{index}/close");
+    ids(&native.update(draw)).contains(&close)
+}
+
+#[gpui_kit::test]
+fn a_desk_whose_programs_were_not_read_says_why_once_and_its_panes_come_back(
+    cx: &mut TestAppContext,
+) {
+    let (app, _, view, mut native) = console(cx);
+    assert!(drawn_pane(0, &mut native));
+    listed(&app, Roster::unlisted("no route"), &mut native);
+    let shown = drawn(&mut native);
+    assert!(
+        !shown.iter().any(|(_, name, _)| name.contains("no route")),
+        "the transport's words are the log's: {shown:?}"
+    );
+    assert_eq!(times_away_is_said(&mut native), 1);
+    assert!(!drawn_pane(0, &mut native), "a frame with nothing in it");
+    let closes = native.update(|_, cx| view.read(cx).command_w_pane(cx));
+    assert_eq!(closes, None, "a pane nobody sees would be closed");
+    listed(&app, Roster::listing(&["chrome-read"]), &mut native);
+    assert_eq!(times_away_is_said(&mut native), 0);
+    assert!(drawn_pane(0, &mut native), "the desk lost its pane");
+    assert!(native.debug_bounds("app-mark").is_none());
+}
+
+#[gpui_kit::test]
+fn a_press_on_try_again_leaves_the_mark_breathing_alone_until_it_failed_again(
+    cx: &mut TestAppContext,
+) {
+    let (app, _, _, mut native) = console(cx);
+    listed(&app, Roster::unlisted("no route"), &mut native);
+    assert!(!moves(&app, &mut native), "still: it is not being tried");
+    app.net.network.deployments_checked();
+    (app.rail).update(&mut native, |rail, cx| _ = rail.refresh(cx));
+    assert!(
+        named(&drawn(&mut native), "Try again"),
+        "the app's own read took the words away"
+    );
+    let (asked, mark) = (app.net.network.checked(), native.debug_bounds("app-mark"));
+    press("Try again", &mut native);
+    assert_eq!(app.net.network.checked(), asked + 1);
+    let shown = drawn(&mut native);
+    assert_eq!(times_away_is_said(&mut native), 0, "{shown:?}");
+    assert!(!named(&shown, "Try again"), "{shown:?}");
+    assert!(named(&shown, "Connecting"), "{shown:?}");
+    assert!(moves(&app, &mut native), "the press shows nothing");
+    assert_eq!(native.debug_bounds("app-mark"), mark, "the mark moved");
+    assert!(!drawn_pane(0, &mut native), "a frame with nothing in it");
+    listed(&app, Roster::unlisted("no route"), &mut native);
+    assert!(!moves(&app, &mut native));
+    assert_eq!(times_away_is_said(&mut native), 1, "it failed in silence");
+}
+
+#[gpui_kit::test]
+fn the_dot_says_what_the_mark_on_the_desk_does(cx: &mut TestAppContext) {
+    let (app, _, _, mut native) = console(cx);
+    listed(&app, Roster::unlisted("no route"), &mut native);
+    let refused = Link::Disconnected(Phrase::as_is("node answered 403: forbidden"));
+    for link in [Link::Connected, Link::Reconnecting, Link::Offline, refused] {
+        linked(&app, link.clone(), &mut native);
+        let shown = drawn(&mut native);
+        assert!(named(&shown, "Node: disconnected"), "{link:?}: {shown:?}");
+        assert!(!moves(&app, &mut native), "{link:?}: the dot breathes");
+    }
+    press("Try again", &mut native);
+    let shown = drawn(&mut native);
+    assert!(named(&shown, "Node: reconnecting"), "{shown:?}");
+}
+
+#[gpui_kit::test]
+fn a_bare_desk_waits_for_its_programs_with_the_mark_alone(cx: &mut TestAppContext) {
+    let (app, _, view, mut native) = console(cx);
+    pane(&view, PaneMessage::Close(0), &mut native);
+    assert!(native.debug_bounds("app-mark").is_some());
+    let shown = drawn(&mut native);
+    assert!(!named(&shown, "New window"), "{shown:?}");
+    listed(&app, Roster::listing(&["chrome-bare"]), &mut native);
+    assert!(native.debug_bounds("app-mark").is_none());
+    let shown = drawn(&mut native);
+    assert!(named(&shown, "New window"), "{shown:?}");
+}
+
+#[gpui_kit::test]
+fn the_apps_own_window_stays_over_why_no_program_is_read(cx: &mut TestAppContext) {
+    let (app, _, view, mut native) = console(cx);
+    listed(&app, Roster::unlisted("no route"), &mut native);
+    open_help(&app, &mut native);
+    assert!(drawn_pane(1, &mut native), "Help needs no network");
+    assert!(!drawn_pane(0, &mut native));
+    assert_eq!(times_away_is_said(&mut native), 1);
+    let closes = native.update(|_, cx| view.read(cx).command_w_pane(cx));
+    assert_eq!(closes, Some(1), "Help is the window in front");
+}
+
+#[gpui_kit::test]
+fn the_apps_own_window_behind_a_filled_program_is_shown_while_no_program_is_read(
+    cx: &mut TestAppContext,
+) {
+    let (app, _, view, mut native) = console(cx);
+    open_help(&app, &mut native);
+    pane(&view, PaneMessage::Focus(0), &mut native);
+    pane(&view, PaneMessage::Fill, &mut native);
+    assert!(!drawn_pane(1, &mut native), "the program fills the desk");
+    listed(&app, Roster::unlisted("no route"), &mut native);
+    assert!(drawn_pane(1, &mut native), "a pane nobody sees covers Help");
+    let closes = native.update(|_, cx| view.read(cx).command_w_pane(cx));
+    assert_eq!(closes, Some(1), "the window the person looks at");
+    listed(&app, Roster::listing(&["chrome-behind"]), &mut native);
+    assert!(drawn_pane(0, &mut native) && !drawn_pane(1, &mut native));
+}
+
+#[gpui_kit::test]
+fn a_refusal_is_said_on_the_desk_or_in_the_chrome_and_never_on_both(cx: &mut TestAppContext) {
+    let (app, _, _, mut native) = console(cx);
+    native.update(|_, cx| cx.set_reduce_motion(true));
+    let refused = Link::Disconnected(Phrase::as_is("node answered 403: forbidden"));
+    listed(&app, Roster::unlisted("no route"), &mut native);
+    for lost in [Link::Offline, refused] {
+        linked(&app, lost, &mut native);
+        let shown = drawn(&mut native);
+        assert!(named(&shown, "Try again"), "{shown:?}");
+        assert!(!row_over_the_page(&mut native));
+        assert_eq!(times_away_is_said(&mut native), 1);
+    }
+    listed(&app, Roster::listing(&["chrome-lost"]), &mut native);
+    for layout in [Layout::MenuBar, Layout::Sidebar] {
+        (app.prefs).update(&mut native, |prefs, cx| prefs.set_layout(layout, cx));
+        native.run_until_parked();
+        let shown = drawn(&mut native);
+        assert!(named(&shown, "Try again"), "{layout:?}: {shown:?}");
+        assert!(!row_over_the_page(&mut native), "{layout:?}: windows move");
+        assert_eq!(times_away_is_said(&mut native), 1, "{layout:?}: {shown:?}");
+        assert!(
+            !shown.iter().any(|(_, name, _)| name.contains("403")),
+            "the transport's words are the log's: {shown:?}"
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn a_window_with_no_chrome_says_a_refusal_over_its_page(cx: &mut TestAppContext) {
+    let (app, key, view, mut native) = console(cx);
+    listed(&app, Roster::listing(&["chrome-apart"]), &mut native);
+    let (_, popped, _) = pop_out(&app, key, &view, &mut native);
+    let refused = Link::Disconnected(Phrase::as_is("node answered 403: forbidden"));
+    linked(&app, refused, &mut native);
+    let nodes = gpui_kit::AppContext::update_window(&mut native, popped, |_, window, cx| {
+        window.simulate_next_frame(cx);
+        draw(window, cx)
+    })
+    .unwrap();
+    let over_the_page = ids(&nodes).iter().any(|id| id.ends_with("disconnected"));
+    assert!(over_the_page, "nothing says why it stopped: {nodes}");
+    assert!(!row_over_the_page(&mut native), "the console says it twice");
+}
+
+#[gpui_kit::test]
+fn what_the_app_leaves_by_itself_moves_no_window_and_is_said_beside_the_dot(
+    cx: &mut TestAppContext,
+) {
+    let (app, _, _, mut native) = console(cx);
+    listed(&app, Roster::listing(&["chrome-offline"]), &mut native);
+    for away in [Link::Reconnecting, Link::Offline] {
+        linked(&app, away.clone(), &mut native);
+        let shown = drawn(&mut native);
+        assert!(named(&shown, "Node: reconnecting"), "{away:?}: {shown:?}");
+        assert!(!row_over_the_page(&mut native), "{away:?}: {shown:?}");
+        assert!(drawn_pane(0, &mut native), "{away:?}");
+        assert!(moves(&app, &mut native), "{away:?}: the dot is still");
+        linked(&app, Link::Connected, &mut native);
+        let shown = drawn(&mut native);
+        assert!(named(&shown, "Node: in sync"), "{shown:?}");
+    }
+}
+
+#[gpui_kit::test]
+fn a_node_away_is_said_beside_its_dot_and_only_where_the_desk_does_not_say_it(
+    cx: &mut TestAppContext,
+) {
+    let (app, _, _, mut native) = console(cx);
+    let width_of = |name: &str, native: &mut VisualTestContext| {
+        let shown = drawn(native);
+        let button = shown.iter().find(|(_, shown, _)| shown == name);
+        let Some((_, _, [left, _, right, _])) = button else {
+            panic!("no {name} in {shown:?}");
+        };
+        right - left
+    };
+    listed(&app, Roster::listing(&["chrome-away"]), &mut native);
+    let dot_alone = width_of("Node: in sync", &mut native);
+    for away in [Link::Offline, Link::Reconnecting] {
+        linked(&app, away.clone(), &mut native);
+        assert!(
+            width_of("Node: reconnecting", &mut native) > dot_alone,
+            "only the dot's colour says that the node is away: {away:?}"
+        );
+    }
+    listed(&app, Roster::unlisted("no route"), &mut native);
+    assert_eq!(times_away_is_said(&mut native), 1);
+    assert_eq!(
+        width_of("Node: disconnected", &mut native),
+        dot_alone,
+        "the bar says twice that its network is away"
     );
 }
 

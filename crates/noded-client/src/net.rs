@@ -4,12 +4,12 @@
 #[cfg(not(target_family = "wasm"))]
 mod native;
 #[cfg(not(target_family = "wasm"))]
-pub(crate) use native::{Answer, Net};
+pub(crate) use native::{Answer, Net, SOCKET_TAKES_HEADERS};
 
 #[cfg(target_family = "wasm")]
 mod web;
 #[cfg(target_family = "wasm")]
-pub(crate) use web::{Answer, Net};
+pub(crate) use web::{Answer, Net, SOCKET_TAKES_HEADERS};
 
 #[cfg(not(target_family = "wasm"))]
 pub(crate) fn of(deadlines: Option<(std::time::Duration, std::time::Duration)>, base: &str) -> Net {

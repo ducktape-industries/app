@@ -89,6 +89,22 @@ pub(crate) fn in_english(why: Phrase) -> String {
     why.of(ducktape_locale::Tongue::English).to_string()
 }
 
+#[cfg(feature = "call")]
+pub(crate) fn not_recorded(why: &str) -> Status {
+    Status::Failed(phrase(
+        format!("The recording failed: {why}"),
+        format!("녹음하지 못했습니다: {why}"),
+    ))
+}
+
+#[cfg(not(feature = "call"))]
+pub(crate) fn records_nothing() -> Status {
+    Status::Failed(phrase(
+        "This app keeps no recordings.",
+        "이 앱에서는 녹음할 수 없습니다.",
+    ))
+}
+
 /// What is wrong with a speaker that is where `status` says, in a line; empty while nothing is.
 pub fn speaker_problem(status: &Status) -> Phrase {
     match status {
@@ -298,6 +314,8 @@ pub struct MicFeed {
     /// The level, 0 to 1 (-60 to 0 dBFS), as `f32` bits.
     level: AtomicU32,
     playback: Mutex<Playback>,
+    taken: Mutex<Option<Taken>>,
+    loudest: Mutex<Option<Loudest>>,
     pub(crate) monitor: AtomicBool,
     pub(crate) silenced: AtomicBool,
     #[cfg_attr(target_family = "wasm", allow(dead_code))]
@@ -314,9 +332,24 @@ pub struct MicFeed {
     piece_wake: Wake,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Taken {
+    pub bytes: Arc<Vec<u8>>,
+    pub ms: u64,
+}
+
+/// The loudest of a take since it was last told, 0 to 1, and how long the take is by now.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Loudest {
+    pub level: f32,
+    pub at_ms: u64,
+}
+
 /// What a microphone piece asks of its thread.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Ask {
+    Take,
+    Keep,
     /// Record this many seconds, then play them back.
     Record(u8),
     /// End a recording or a playback.
@@ -354,6 +387,36 @@ impl MicFeed {
     pub(crate) fn set_playback(&self, playback: Playback) {
         *self.playback.lock().expect("feed playback") = playback;
         self.piece_wake.tell();
+    }
+
+    pub(crate) fn taken(&self) -> Option<Taken> {
+        self.taken.lock().expect("feed take").clone()
+    }
+
+    #[cfg(feature = "call")]
+    pub(crate) fn take_began(&self) {
+        *self.taken.lock().expect("feed take") = None;
+        *self.loudest.lock().expect("feed take's level") = None;
+        self.set_playback(Playback::Recording);
+    }
+
+    #[cfg(feature = "call")]
+    pub(crate) fn take_heard(&self, level: f32, at_ms: u64) {
+        let mut loudest = self.loudest.lock().expect("feed take's level");
+        let level = loudest.map_or(level, |before| before.level.max(level));
+        *loudest = Some(Loudest { level, at_ms });
+        drop(loudest);
+        self.piece_wake.tell();
+    }
+
+    #[cfg(feature = "call")]
+    pub(crate) fn take_ended(&self, taken: Option<Taken>) {
+        *self.taken.lock().expect("feed take") = taken;
+        self.set_playback(Playback::Idle);
+    }
+
+    pub(crate) fn take_level(&self) -> Option<Loudest> {
+        self.loudest.lock().expect("feed take's level").take()
     }
 
     pub(crate) fn output(&self) -> Option<String> {
@@ -448,7 +511,7 @@ impl MicFeed {
     }
 
     #[cfg(not(target_family = "wasm"))]
-    pub(crate) fn take_ended(&self) -> Option<Status> {
+    pub(crate) fn take_end(&self) -> Option<Status> {
         self.ended.lock().expect("feed ended").take()
     }
 
@@ -613,6 +676,23 @@ mod tests {
         feed.set_playback(Playback::Playing);
         feed.monitor_began();
         assert_eq!(feed.playback(), Playback::Playing, "a recording plays on");
+    }
+
+    #[cfg(feature = "call")]
+    #[test]
+    fn slices_not_told_yet_are_told_as_one_at_the_length_the_take_has_now() {
+        let feed = MicFeed::default();
+        feed.take_began();
+        assert_eq!(feed.take_level(), None);
+        for (level, at_ms) in [(0.25, 100), (0.75, 200), (0.5, 300)] {
+            feed.take_heard(level, at_ms);
+        }
+        let loudest = super::Loudest {
+            level: 0.75,
+            at_ms: 300,
+        };
+        assert_eq!(feed.take_level(), Some(loudest));
+        assert_eq!(feed.take_level(), None);
     }
 
     #[test]

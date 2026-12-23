@@ -8,15 +8,11 @@
 # is one chain: programs -> app (pin + this crate) -> mobile (pin).
 #
 # Of core it links what a client and a node both say (`abi`, `node-wire`, `live-wire`) and no more
-# (no keystore, keyscheme, ducktape-home):
-# a signer is whatever implements `Signer`. `mldsa` adds the impl for core's
-# pure ML-DSA-65 key, the account key every shell moves its device to; it
-# builds wherever this crate does, Android too, and is off by default so the
-# host stays key-blind. `commonware` adds the impl for commonware's ed25519
-# key, the desktop's classical device key. It is off by default
-# because commonware-cryptography links aws-lc-rs on x86_64 and aarch64
-# whatever its features, and aws-lc-sys does not build with the Android NDK
-# alone; with it off the graph's only TLS provider is ring.
+# (no keystore, ducktape-home): a signer is whatever implements `Signer`. `keyscheme` adds the impl
+# for every key core's crates hold (`keyscheme::Signer`), the desktop's and the browser's. It is off
+# by default because keyscheme links commonware-cryptography, which links aws-lc-rs on x86_64 and
+# aarch64 whatever its features, and aws-lc-sys does not build with the Android NDK alone; with it
+# off the graph's only TLS provider is ring.
 
 [package]
 name = "noded-client"
@@ -26,15 +22,14 @@ license.workspace = true
 publish = false
 
 [features]
-commonware = ["dep:commonware-cryptography"]
-mldsa = ["dep:mldsa"]
+keyscheme = ["dep:keyscheme"]
 
 [dependencies]
 abi.workspace = true
 ducktape-locale.workspace = true
 live-wire.workspace = true
 node-wire.workspace = true
-mldsa = { workspace = true, optional = true }
+keyscheme = { workspace = true, features = ["signer"], optional = true }
 identity.workspace = true
 borsh.workspace = true
 # a blob's pieces handed on as the connection read them (`BlobStream`)
@@ -47,7 +42,6 @@ base64.workspace = true
 serde_json.workspace = true
 rand.workspace = true
 tracing.workspace = true
-commonware-cryptography = { workspace = true, optional = true }
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 # an answer's content coding is undone here, whether it came by its address or a way: reqwest undoes only its own
@@ -78,6 +72,8 @@ wasm-streams = "0.4"
 getrandom = { version = "0.2", features = ["js"] }
 
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
+commonware-cryptography.workspace = true
+mldsa.workspace = true
 tempfile.workspace = true
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt"] }
 # a second rustls provider in the graph, as any dependency may turn on: a wss socket still speaks rt's TLS

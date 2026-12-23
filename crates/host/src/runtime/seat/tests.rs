@@ -398,11 +398,8 @@ fn why_a_view_is_not_there_is_said_in_both_languages() {
     use crate::backend::blobs::Fetch;
     let silent = phrase("it did not answer", "답하지 않았습니다");
     let fetched = [
-        (Fetch::Unreachable(silent), "답하지 않았습니다"),
-        (
-            Fetch::NotHeld,
-            "노드가 이 데이터를 아직 갖고 있지 않습니다.",
-        ),
+        (Fetch::Unreachable(silent), "연결되면 저절로 열립니다."),
+        (Fetch::NotHeld, "잠시 뒤 다시 시도하세요."),
     ];
     for (fetch, korean) in fetched {
         let standin = standin::Standin::from(&Failure::of(fetch));
@@ -971,10 +968,11 @@ fn programs_swapping(program: &str, at: u64) -> (::program::MockHost, abi::BlobI
     });
     let genesis = Genesis {
         programs: std::iter::once(entry(running)).chain(seated).collect(),
-        views: Vec::new(),
+        blobs: Vec::new(),
         hooks: Vec::new(),
         roles,
-        namespaces: Vec::new(),
+        founder: None,
+        params: Vec::new(),
     };
     Programs::init(
         &store.exec(programs_env(0, Origin::Root)),
@@ -1196,6 +1194,91 @@ fn a_failed_renames_read_lands_nothing_and_is_asked_again() {
     assert!(again.is_some(), "the next read lands");
     assert_eq!(node.held.lock().unwrap().renames_asked, 2, "asked again");
     assert_eq!(roster.current("renames-retried"), "owner/renames-retried");
+}
+
+#[test]
+fn programs_that_were_not_read_say_why_until_a_read_lists_them() {
+    use crate::runtime::ProgramList;
+    let (before, after) = ("unread-before", "unread-after");
+    let node = FakeNode::new(
+        vec![listed(before, before), listed(after, after)],
+        Vec::new(),
+        Vec::new(),
+    );
+    node.held.lock().unwrap().renames_failing = 1;
+    let network = &node.network;
+    let read = || {
+        let asked_of = node.asked_of.clone();
+        handle().block_on(read_roster(asked_of, &network.roster, &network.seats))
+    };
+    let failure = |seat: &Arc<Mutex<Mounted>>| match &lock(seat).slot {
+        Slot::Failed(failure, _) => Some(failure.to_string()),
+        _ => None,
+    };
+    let waiting = mounted(network, before, 3);
+    assert_eq!(failure(&waiting), None, "its list is still asked for");
+    assert!(read().is_none(), "the list's first read failed");
+    let list = network.roster.list();
+    let says_nothing = matches!(list, ProgramList::Coming | ProgramList::Read);
+    assert!(
+        !says_nothing,
+        "a network whose list was not read says nothing"
+    );
+    let why = failure(&waiting);
+    assert!(why.is_some(), "the pane that waited for the list");
+    let opened = mounted(network, after, 4);
+    assert_eq!(failure(&opened), why, "a pane opened after it failed");
+    network.roster.asked_again();
+    assert_eq!(network.roster.list(), ProgramList::AskedAgain);
+    node.held.lock().unwrap().renames_failing = 1;
+    assert!(read().is_none());
+    assert_eq!(
+        network.roster.list(),
+        list,
+        "the read the person asked for failed, and the list does not say so"
+    );
+    assert!(read().is_some(), "the next read lists them");
+    assert_eq!(network.roster.list(), ProgramList::Read);
+    for seat in [&waiting, &opened] {
+        assert_ne!(
+            failure(seat),
+            why,
+            "a listed program still says why its list failed"
+        );
+    }
+}
+
+#[test]
+fn a_list_that_was_read_stands_through_a_read_that_fails() {
+    use crate::runtime::ProgramList;
+    let node = FakeNode::new(
+        vec![listed("read-once", "read-once")],
+        Vec::new(),
+        Vec::new(),
+    );
+    let network = &node.network;
+    let read = |asked_of| handle().block_on(read_roster(asked_of, &network.roster, &network.seats));
+    let first = node.asked_of.clone();
+    let reconnected = Connection {
+        rev: first.rev + 1,
+        ..first.clone()
+    };
+    assert!(read(first).is_some());
+    node.held.lock().unwrap().renames_failing = 1;
+    assert!(read(reconnected).is_none());
+    assert_eq!(
+        node.held.lock().unwrap().renames_failing,
+        0,
+        "the read failed"
+    );
+    assert_eq!(
+        network.roster.list(),
+        ProgramList::Read,
+        "the programs it listed are listed still"
+    );
+    network.roster.asked_again();
+    assert_eq!(network.roster.list(), ProgramList::Read);
+    assert!(network.roster.program_listing("read-once").read());
 }
 
 #[test]

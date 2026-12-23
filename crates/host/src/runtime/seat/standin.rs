@@ -1,10 +1,12 @@
 //! What a seat draws where its view is not: the load's stage over a
-//! skeleton, or why there is none, with Retry where a retry helps.
+//! skeleton, or why there is none, with Try again where nothing else brings it.
 use super::*;
 use ducktape_locale::{Both, Phrase, Tongue, Words, phrase};
 
+pub(super) const TRY_AGAIN: Both<&str> = Both::new("Try again", "다시 시도");
+
 /// What a pane draws where its view is not: the load's stage over a skeleton
-/// of a view, or why there is none — named, with Retry where a retry helps.
+/// of a view, or why there is none — named, with Try again where nothing else brings it.
 /// Compared: the seat notifies only when the words move.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Standin {
@@ -31,9 +33,9 @@ impl From<&Failure> for Standin {
     fn from(failure: &Failure) -> Self {
         Standin {
             title: Some(failure.title()),
-            words: failure.said().clone(),
+            words: failure.said(),
             loading: false,
-            retry: true,
+            retry: !failure.asks_again_by_itself(),
             report: match failure {
                 Failure::Trapped(stopped) | Failure::Wire(stopped) => Some(stopped.vm_dump.clone()),
                 _ => None,
@@ -41,8 +43,6 @@ impl From<&Failure> for Standin {
         }
     }
 }
-
-pub(super) const RETRY_VERB: Both<&str> = Both::new("Retry", "다시 시도");
 
 pub(super) fn stage_words(slot: &Slot) -> Phrase {
     let size = |bytes: u64| match bytes < 1_000_000 {
@@ -75,9 +75,10 @@ impl Standin {
     /// it draws before any wasm exists: a loading view says its stage over
     /// a skeleton laid out as a view lays itself out — a heading, then
     /// rows, from the top of the full pane the view will take, so nothing
-    /// moves when it seats — and a failed one says what failed, why, and
-    /// offers Retry, which asks the seat's view for again (`retry`) and so
-    /// turns the seat.
+    /// moves when it seats — and a failed one says what failed and why in the
+    /// pane's middle, as the design crate's empty state does. Try again asks
+    /// the seat's view for again (`retry`) and so turns the seat; a failure
+    /// that asks again by itself offers none.
     pub fn element(
         &self,
         entity: gpui_kit::Entity<Seat>,
@@ -100,7 +101,7 @@ impl Standin {
         let t = Tongue::of(cx);
         let title = title.map(|title| title.said(t));
         let words = words.of(t).clone();
-        let says_retry = RETRY_VERB.said(t);
+        let says_retry = TRY_AGAIN.said(t);
         let seat = entity.read(cx);
         let network = seat.network();
         let program = seat.program();
@@ -132,20 +133,40 @@ impl Standin {
         let reason = match loading {
             true => reason,
             false => crate::a11y::live(
-                reason,
+                reason.items_center().gap_3(),
                 Role::Alert,
                 gpui_kit::accesskit::Live::Assertive,
                 alert_label,
             )
             .accessibility_id(crate::render::in_view(program, id.to_owned())),
         };
+        let said = crate::a11y::words(words_id, words).in_view(program);
+        let said = match loading {
+            true => said.into_any_element(),
+            false => div()
+                .max_w_full()
+                .flex()
+                .flex_col()
+                .items_center()
+                .gap(px(4.))
+                .text_center()
+                .children(title.map(|title| {
+                    div()
+                        .text_size(px(13.5))
+                        .font_weight(FontWeight::MEDIUM)
+                        .child(crate::a11y::words("view-unavailable-title", title).in_view(program))
+                }))
+                .child(
+                    div()
+                        .max_w(px(280.))
+                        .text_size(px(12.))
+                        .text_color(cx.theme().muted_foreground)
+                        .child(said),
+                )
+                .into_any_element(),
+        };
         let reason = reason
-            .children(title.map(|title| {
-                div()
-                    .font_weight(FontWeight::MEDIUM)
-                    .child(crate::a11y::words("view-unavailable-title", title).in_view(program))
-            }))
-            .child(crate::a11y::words(words_id, words).in_view(program))
+            .child(said)
             .children(offers_retry.then(|| {
                 let button = Button::new(RETRY)
                     .accessibility_id(crate::render::in_view(program, RETRY.to_owned()))

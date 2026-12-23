@@ -2,18 +2,21 @@
 //! its body is cached apart from the window around it. Two places have
 //! one: the desk itself while no window is on it (a figure, which `PaneLayer`
 //! draws over the well laid out here, and either why
-//! the network has nothing to open or the ways to open something), and an
-//! empty window on the desk (one field that finds a program to open in it).
+//! the network has nothing to open or the ways to open something; until its
+//! programs are read, the app's own mark alone, over why and Try again once
+//! they could not be), and an empty window on the desk (one field that finds
+//! a program to open in it).
 
 use super::super::entities::{
-    Derived, Desk, Entities, Observed, Overlay, Overlays, Prefs, ProgramsDrawn, Slice, StripDrawn,
+    Derived, Desk, Entities, Observed, Overlay, Overlays, Prefs, ProgramsDrawn, Rail, Session,
+    Slice, StripDrawn,
 };
 use super::super::figure::Figure;
 use super::super::ink::{self, Ink};
 use super::super::spin::{FigureStage, Spin};
 use super::super::{WindowKey, WindowKind, WindowRoot, chord_label};
 use crate::a11y::Control as _;
-use crate::runtime::{RailRow, Ships};
+use crate::runtime::{ProgramList, RailRow, Ships};
 use ducktape_host::locale::{Tongue, Words};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -35,8 +38,9 @@ fn matching(rows: Vec<RailRow>, query: &str) -> Vec<RailRow> {
         .collect()
 }
 
-fn empty_panes_message(rail: &[RailRow], t: Tongue) -> Option<Words> {
-    (rail.iter().all(|row| row.ships == Ships::Nothing)).then(|| {
+fn empty_panes_message(rail: &[RailRow], list: ProgramList, t: Tongue) -> Option<Words> {
+    let nothing_to_open = rail.iter().all(|row| row.ships == Ships::Nothing);
+    (list == ProgramList::Read && nothing_to_open).then(|| {
         t.says(
             "This network runs no program with a view.",
             "이 네트워크에는 화면이 있는 프로그램이 없습니다.",
@@ -63,6 +67,8 @@ pub(in crate::shell) struct EmptyPane {
     desk: Entity<Desk>,
     overlays: Entity<Overlays>,
     prefs: Entity<Slice<Prefs>>,
+    session: Entity<Session>,
+    rail: Entity<Rail>,
     programs: Observed<Derived<ProgramsDrawn>>,
     pane: Option<Observed<Derived<StripDrawn>>>,
     place: Place,
@@ -84,7 +90,7 @@ impl EmptyPane {
             (
                 prefs.dark(),
                 prefs.motion,
-                own.desk.read(cx).get().panes.is_empty(),
+                own.desk.read(cx).get().front().is_none(),
                 own.overlays.read(cx).get().is_some_and(Overlay::covers),
             )
         };
@@ -170,6 +176,8 @@ impl EmptyPane {
             desk,
             overlays,
             prefs,
+            session: own.net.session,
+            rail: own.net.rail,
             programs: Observed::new(&own.programs, cx),
             pane,
             place,
@@ -190,7 +198,7 @@ impl EmptyPane {
             (
                 prefs.dark(),
                 prefs.motion,
-                self.desk.read(cx).get().panes.is_empty(),
+                self.desk.read(cx).get().front().is_none(),
                 *self.overlays.read(cx).get(),
             )
         };
@@ -227,8 +235,7 @@ impl EmptyPane {
         };
         let layout = self.desk.read(cx).get();
         let front = layout
-            .panes
-            .get(layout.focused)
+            .front_pane()
             .is_some_and(|pane| pane.instance == *instance);
         if front && layout.held.is_none() {
             command
@@ -254,7 +261,13 @@ impl EmptyPane {
         self.on_desk(cx, |desk, cx| desk.open_here(index, program, window, cx));
     }
 
-    fn desk_body(stage: &FigureStage, rail: &[RailRow], ink: &Ink, t: Tongue) -> AnyElement {
+    fn desk_body(
+        stage: &FigureStage,
+        programs: &ProgramsDrawn,
+        ink: &Ink,
+        t: Tongue,
+    ) -> AnyElement {
+        let message = empty_panes_message(&programs.rows, programs.list, t);
         div()
             .size_full()
             .flex()
@@ -263,7 +276,7 @@ impl EmptyPane {
             .justify_center()
             .gap(px(20.))
             .child(stage.well())
-            .child(match empty_panes_message(rail, t) {
+            .child(match message {
                 Some(message) => ink::mono(400, 12.)
                     .text_color(ink.muted)
                     .child(ink::words("empty-desk/message", message))
@@ -297,6 +310,53 @@ impl EmptyPane {
             .into_any_element()
     }
 
+    fn mark_body(
+        &self,
+        programs: &ProgramsDrawn,
+        ink: &Ink,
+        window: &Window,
+        cx: &App,
+    ) -> AnyElement {
+        let t = Tongue::of(cx);
+        let why = programs.why(t);
+        let said = match &why {
+            Some((why, next)) => Words::joined([why.clone(), next.clone()], ". "),
+            None => t.says("Connecting", "연결하는 중"),
+        };
+        let words = why.map(|why| self.why_unread(why, ink, t));
+        ducktape_host::render::mark_in_the_middle(said, words, programs.motion, window, cx)
+            .into_any_element()
+    }
+
+    fn why_unread(&self, (why, next): (Words, Words), ink: &Ink, t: Tongue) -> AnyElement {
+        let (session, rail) = (self.session.clone(), self.rail.clone());
+        let again = ink::button(
+            "empty-desk/again",
+            t.says("Try again", "다시 시도"),
+            ink::Kind::Small,
+            move |cx| {
+                session.update(cx, |session, cx| session.poll_now(cx));
+                rail.update(cx, |rail, cx| rail.ask_again(cx));
+            },
+            false,
+            ink,
+        );
+        div()
+            .px(px(24.))
+            .flex()
+            .flex_col()
+            .items_center()
+            .child(ink::sans(500, 15.).text_color(ink.ink).child(why))
+            .child(
+                ink::sans(400, 13.)
+                    .pt(px(6.))
+                    .text_color(ink.muted)
+                    .child(next),
+            )
+            .child(div().pt(px(16.)).child(again))
+            .into_any_element()
+    }
+
     fn command_view(
         &mut self,
         index: usize,
@@ -307,14 +367,15 @@ impl EmptyPane {
     ) -> AnyElement {
         let t = Tongue::of(cx);
         use ink::*;
-        let (rail, badges) = {
+        let (rail, badges, read) = {
             let programs = self.programs.read(cx).get();
             let rail: Vec<RailRow> = (programs.rows.iter())
                 .filter(|row| row.ships == Ships::View)
                 .filter(|row| row.door != crate::runtime::Door::LinksOnly)
                 .cloned()
                 .collect();
-            (rail, programs.badges.clone())
+            let read = programs.list == ProgramList::Read;
+            (rail, programs.badges.clone(), read)
         };
         let Some(command) = self.command() else {
             return div().into_any_element();
@@ -393,6 +454,7 @@ impl EmptyPane {
                 )
         });
         let found = !programs.is_empty();
+        let none_by_that_name = read && !found;
         let hints = [
             Tongue::of(cx).says("↑↓ pick", "↑↓ 고르기"),
             Tongue::of(cx).says("↵ open", "↵ 열기"),
@@ -413,7 +475,7 @@ impl EmptyPane {
             .border_t_0()
             .border_color(ink.line)
             .children(list)
-            .when(!found, |rows| {
+            .when(none_by_that_name, |rows| {
                 rows.child(
                     sans(400, 13.)
                         .px(px(16.))
@@ -508,7 +570,11 @@ impl Render for EmptyPane {
         let programs = self.programs.read(cx).get().clone();
         let ink = Ink::of(ducktape_host::theme::chosen(cx), programs.dark);
         if let Place::Desk { stage, .. } = &self.place {
-            return Self::desk_body(stage, &programs.rows, &ink, Tongue::of(cx));
+            if programs.unlisted() {
+                stage.cleared();
+                return self.mark_body(&programs, &ink, window, cx);
+            }
+            return Self::desk_body(stage, &programs, &ink, Tongue::of(cx));
         }
         let at = (self.pane.as_ref())
             .map(|pane| pane.read(cx).get())
@@ -578,8 +644,8 @@ fn command_field(field: &Entity<InputState>, cx: &mut App) -> AnyElement {
 
 #[cfg(test)]
 mod tests {
-    use super::{Tongue, Words, empty_panes_message, matching};
-    use crate::runtime::RailRow;
+    use super::{Tongue, empty_panes_message, matching};
+    use crate::runtime::{ProgramList, RailRow};
 
     fn row(program: &'static str, label: &str, empty: bool) -> RailRow {
         RailRow {
@@ -623,21 +689,25 @@ mod tests {
 
     #[test]
     fn names_the_network_only_when_the_rail_itself_is_empty() {
+        let says = |rail: &[RailRow], list| {
+            empty_panes_message(rail, list, Tongue::English).map(String::from)
+        };
+        let nothing = Some("This network runs no program with a view.".to_owned());
+        let (empty, viewless) = (&[][..], [row("chat", "Chat", true)]);
+        assert_eq!(says(empty, ProgramList::Read), nothing);
         assert_eq!(
-            empty_panes_message(&[], Tongue::English),
-            Some(Words::as_is("This network runs no program with a view."))
-        );
-        assert_eq!(
-            empty_panes_message(&[row("chat", "Chat", true)], Tongue::English),
-            Some(Words::as_is("This network runs no program with a view.")),
+            says(&viewless, ProgramList::Read),
+            nothing,
             "a rail of empty-slot rows still has nothing to open"
         );
-        assert_eq!(
-            empty_panes_message(
-                &[row("chat", "Chat", true), row("chat", "Chat", false)],
-                Tongue::English,
-            ),
-            None
-        );
+        let with_a_view = [row("chat", "Chat", true), row("chat", "Chat", false)];
+        assert_eq!(says(&with_a_view, ProgramList::Read), None);
+        for not_read in [ProgramList::Coming, ProgramList::Unreached] {
+            assert_eq!(
+                says(empty, not_read),
+                None,
+                "what the network runs is unknown"
+            );
+        }
     }
 }

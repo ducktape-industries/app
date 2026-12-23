@@ -75,9 +75,13 @@ struct Metered {
     rate: AtomicU32,
 }
 
-struct Recording {
-    seconds: u8,
-    samples: Vec<f32>,
+enum Recording {
+    Echo {
+        seconds: u8,
+        samples: Vec<f32>,
+    },
+    #[cfg(feature = "call")]
+    Kept(crate::take::Slice),
 }
 
 impl Metered {
@@ -91,11 +95,26 @@ impl Metered {
     }
 
     fn take_recorded(&self, rate: u32) -> Option<Vec<f32>> {
-        let whole = |recording: &mut Recording| {
-            recording.samples.len() >= recorded(rate, recording.seconds)
+        let whole = |recording: &mut Recording| match recording {
+            Recording::Echo { seconds, samples } => samples.len() >= recorded(rate, *seconds),
+            #[cfg(feature = "call")]
+            Recording::Kept(_) => false,
         };
         let mut recording = self.recording.lock().expect("recording");
-        recording.take_if(whole).map(|recording| recording.samples)
+        match recording.take_if(whole)? {
+            Recording::Echo { samples, .. } => Some(samples),
+            #[cfg(feature = "call")]
+            Recording::Kept(_) => None,
+        }
+    }
+
+    #[cfg(feature = "call")]
+    fn next_slice(&self, last: bool) -> Option<(Vec<f32>, f32)> {
+        let ready = |slice: &crate::take::Slice| last || slice.whole();
+        match &mut *self.recording.lock().expect("recording") {
+            Some(Recording::Kept(slice)) if ready(slice) => Some(slice.next()),
+            _ => None,
+        }
     }
 }
 
@@ -110,14 +129,22 @@ impl Hears for Metered {
         let first = self.rate.swap(rate, Ordering::Relaxed) == 0;
         let power = mono.iter().map(|s| s * s).sum::<f32>() / mono.len().max(1) as f32;
         let db = 10.0 * power.max(1e-10).log10();
-        self.feed.set_level(((db + 60.0) / 60.0).clamp(0.0, 1.0));
-        let mut whole = false;
-        if let Some(recording) = &mut *self.recording.lock().expect("recording") {
-            let wanted = recorded(rate, recording.seconds);
-            let room = wanted.saturating_sub(recording.samples.len());
-            recording.samples.extend(mono.iter().take(room));
-            whole = recording.samples.len() >= wanted;
-        }
+        let level = ((db + 60.0) / 60.0).clamp(0.0, 1.0);
+        self.feed.set_level(level);
+        let whole = match &mut *self.recording.lock().expect("recording") {
+            Some(Recording::Echo { seconds, samples }) => {
+                let wanted = recorded(rate, *seconds);
+                let room = wanted.saturating_sub(samples.len());
+                samples.extend(mono.iter().take(room));
+                samples.len() >= wanted
+            }
+            #[cfg(feature = "call")]
+            Some(Recording::Kept(slice)) => {
+                slice.hear(mono, rate, level);
+                slice.whole()
+            }
+            None => false,
+        };
         if let Some(monitor) = &*self.monitor.lock().expect("monitor") {
             monitor.push_newest(mono);
         }
@@ -467,7 +494,7 @@ fn held(
         }
     }
     drop(open);
-    route.take_ended()
+    route.take_end()
 }
 
 /// A recording's playback or the monitor on its speaker.
@@ -499,7 +526,7 @@ impl Sounding {
 
     fn over(&self) -> Option<Playback> {
         match self.heard.lock().expect("sounding").take()? {
-            Told::Low => None,
+            Told::Low | Told::At(_) => None,
             Told::Played | Told::Stopped => Some(Playback::Idle),
             Told::Ended(status) => Some(Playback::Failed(speaker_problem(&status))),
         }
@@ -515,6 +542,8 @@ fn meter(metered: &Metered, leases: Leases) {
     let mut woken = feed.listen_for_asks();
     let mut playing: Option<Sounding> = None;
     let mut monitoring: Option<Sounding> = None;
+    #[cfg(feature = "call")]
+    let mut taking: Option<crate::take::Take> = None;
     loop {
         let going = matches!(feed.status().0, Status::Starting | Status::Live);
         if feed.stop.load(Ordering::Relaxed) || !going {
@@ -524,15 +553,56 @@ fn meter(metered: &Metered, leases: Leases) {
         if rate > 0 {
             if let Some(ask) = feed.take_ask() {
                 playing = None;
-                let (recording, playback) = match ask {
+                #[cfg(feature = "call")]
+                if ask == Ask::Keep {
+                    keep(metered, taking.take());
+                }
+                let recording = match ask {
                     Ask::Record(seconds) => {
                         let samples = Vec::new();
-                        (Some(Recording { seconds, samples }), Playback::Recording)
+                        feed.set_playback(Playback::Recording);
+                        Some(Recording::Echo { seconds, samples })
                     }
-                    Ask::Stop => (None, Playback::Idle),
+                    #[cfg(feature = "call")]
+                    Ask::Take => match crate::take::Take::new() {
+                        Ok(take) => {
+                            taking = Some(take);
+                            feed.take_began();
+                            Some(Recording::Kept(Default::default()))
+                        }
+                        Err(why) => {
+                            feed.set_status(not_recorded(&why), Phrase::default());
+                            None
+                        }
+                    },
+                    #[cfg(not(feature = "call"))]
+                    Ask::Take => {
+                        feed.set_status(crate::feed::records_nothing(), Phrase::default());
+                        None
+                    }
+                    Ask::Keep | Ask::Stop => {
+                        feed.set_playback(Playback::Idle);
+                        None
+                    }
                 };
+                #[cfg(feature = "call")]
+                if !matches!(recording, Some(Recording::Kept(_))) {
+                    taking = None;
+                }
                 *metered.recording.lock().expect("recording") = recording;
-                feed.set_playback(playback);
+            }
+            #[cfg(feature = "call")]
+            if let (Some(take), Some((samples, loudest))) = (&mut taking, metered.next_slice(false))
+            {
+                match take.push(&samples) {
+                    Ok(()) => feed.take_heard(loudest, take.ms()),
+                    Err(why) => {
+                        taking = None;
+                        *metered.recording.lock().expect("recording") = None;
+                        feed.set_status(not_recorded(&why), Phrase::default());
+                        feed.take_ended(None);
+                    }
+                }
             }
             if let Some(samples) = metered.take_recorded(rate) {
                 let queued = |tell| Queued::whole(rate, samples, tell);
@@ -565,6 +635,26 @@ fn meter(metered: &Metered, leases: Leases) {
         }
     }
     *metered.monitor.lock().expect("monitor") = None;
+    #[cfg(feature = "call")]
+    if !feed.stop.load(Ordering::Relaxed) {
+        keep(metered, taking);
+    }
+}
+
+#[cfg(feature = "call")]
+fn keep(metered: &Metered, taking: Option<crate::take::Take>) {
+    let Some(mut take) = taking else { return };
+    let last = metered.next_slice(true);
+    let pushed = last.map_or(Ok(()), |(samples, _)| take.push(&samples));
+    match pushed.and_then(|()| take.finish()) {
+        Ok(taken) => metered.feed.take_ended(taken),
+        Err(why) => {
+            metered
+                .feed
+                .set_status(not_recorded(&why), Phrase::default());
+            metered.feed.take_ended(None);
+        }
+    }
 }
 
 pub(crate) fn with_twenty_millisecond_buffer(

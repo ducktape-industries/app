@@ -98,7 +98,7 @@ blob is successfully held. no local."
 - The git dependencies (programs, core) are pinned by their forge
   URLs, `duck://duckpond-725bcad1/forge/<repo>`, so a build needs
   git-remote-duck on `PATH` too, the Mac compute slots included. README.md
-  "Dependency line" has the revs.
+  "Dependency line" has the revs, and how to build from clones instead.
 
 ## Tests run beside each other
 

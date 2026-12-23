@@ -65,7 +65,7 @@ async fn a_socket_hands_on_each_message_and_ends_when_the_node_closes_it() {
         socket.close(None).await.unwrap();
         while socket.next().await.is_some() {}
     });
-    let mut kept = Net::new(None).socket_kept(&url).await.unwrap();
+    let mut kept = Net::new(None).socket_kept(&url, None).await.unwrap();
     let first = kept.next().await;
     assert!(
         matches!(&first, Some(Ok(bytes)) if bytes == b"head"),
@@ -87,7 +87,7 @@ async fn a_socket_whose_node_drops_the_connection_ends_as_lost() {
             .await
             .unwrap();
     });
-    let mut kept = Net::new(None).socket_kept(&url).await.unwrap();
+    let mut kept = Net::new(None).socket_kept(&url, None).await.unwrap();
     assert!(matches!(kept.next().await, Some(Ok(_))), "the first head");
     let lost = kept.next().await;
     assert!(
@@ -209,7 +209,9 @@ async fn a_wss_socket_speaks_its_own_tls_whatever_providers_rustls_was_built_wit
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let url = format!("wss://{}/v1/heads", listener.local_addr().unwrap());
     let hung_up = tokio::spawn(async move { drop(listener.accept().await.unwrap()) });
-    let opened = Net::new(None).kept(&url, futures::stream::pending()).await;
+    let opened = Net::new(None)
+        .kept(&url, None, futures::stream::pending())
+        .await;
     hung_up.await.unwrap();
     assert!(matches!(opened, Err(Error::Transport(_))));
 }

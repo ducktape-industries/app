@@ -371,7 +371,7 @@ pub(in crate::shell) fn pop_out(
     view: &Entity<WindowRoot>,
     native: &mut VisualTestContext,
 ) -> (WindowKey, AnyWindowHandle, Entity<WindowRoot>) {
-    let index = native.update(|_, cx| view.read(cx).layout(cx).focused);
+    let index = native.update(|_, cx| view.read(cx).layout(cx).focused());
     let key = app
         .windows
         .update(native, |windows, cx| {

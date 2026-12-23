@@ -3,8 +3,8 @@
 # `vendor/gpui-ios`) and Android (longbridge gpui-mobile's host-driven
 # path, the fork's `vendor/gpui-pre-mobile`). It gives the host its
 # `OsServices` (`src/os.rs`, one arm per OS), keeps this device's key in the
-# OS key store (`src/key`), and draws the phone's own chrome: the stack, Home
-# and the tab bar (`src/shell`). It names no user program.
+# OS key store (`src/key`), and draws the phone's own chrome: the stack, the
+# main screen's seat or its own Home, and the dock (`src/shell`). It names no user program.
 #
 # Built per phone target, never with `--workspace` (feature unification would
 # switch on host features a phone must not link): `phone/Makefile`. The
@@ -37,7 +37,7 @@ recovery = ["ducktape-host/recovery"]
 ducktape-artifact-fence.workspace = true
 # the host's runner is the phone's own pick (`os::runner`): wasmtime below,
 # JavaScriptCore on iOS, where no wasmtime is linked
-noded-client = { path = "../noded-client", features = ["mldsa"] }
+noded-client = { path = "../noded-client" }
 # the ML-DSA-65 key a phone moves to: signed here from the seed its store seals
 mldsa.workspace = true
 zeroize.workspace = true

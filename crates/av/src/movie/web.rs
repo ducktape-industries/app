@@ -41,6 +41,7 @@ extern "C" {
     #[wasm_bindgen(method)]
     fn close(this: &Film);
 
+    fn fed_by(registering: &js_sys::Promise);
     fn listen(ask: &Closure<dyn FnMut(f64, f64, f64, JsValue)>);
     fn head(port: &JsValue, length: f64, start: f64, end: f64, mime: &str);
     fn piece(port: &JsValue, bytes: &[u8]);
@@ -60,6 +61,11 @@ struct Played {
 thread_local! {
     static PLAYED: RefCell<HashMap<u64, Played>> = RefCell::default();
     static ASKED: Closure<dyn FnMut(f64, f64, f64, JsValue)> = Closure::new(asked);
+}
+
+/// The page's service worker feeds the films it plays, once `registering` has it: a film fails where that fails.
+pub fn movies_fed_by(registering: &js_sys::Promise) {
+    fed_by(registering);
 }
 
 pub(super) struct Player {
@@ -189,7 +195,6 @@ fn asked(id: f64, start: f64, end: f64, port: JsValue) {
 }
 
 enum Heard {
-    Length(Result<u64, String>),
     Piece(Vec<u8>),
     End(Result<(), String>),
     Cancelled,
@@ -202,15 +207,14 @@ async fn answered(
     end: Option<u64>,
     port: JsValue,
 ) {
-    let (tell, mut heard) = futures_channel::mpsc::unbounded();
-    let told = tell.clone();
+    let unread = || "The movie's file stopped being read.".to_owned();
+    let (tell, told) = futures_channel::oneshot::channel();
     bytes.length(Box::new(move |length| {
-        let _ = told.unbounded_send(Heard::Length(length));
+        let _ = tell.send(length);
     }));
-    let length = match heard.next().await {
-        Some(Heard::Length(Ok(length))) => length,
-        Some(Heard::Length(Err(why))) => return ended_with(&port, Some(why)),
-        _ => return,
+    let length = match told.await.unwrap_or_else(|_| Err(unread())) {
+        Ok(length) => length,
+        Err(why) => return ended_with(&port, Some(why)),
     };
     let last = end.unwrap_or(u64::MAX).min(length.saturating_sub(1));
     head(&port, length as f64, start as f64, last as f64, mime);
@@ -218,11 +222,12 @@ async fn answered(
     if past_the_end {
         return;
     }
-    let cancelled = tell.clone();
+    let (cancels, mut cancelled) = futures_channel::mpsc::unbounded();
     let cancel = Closure::<dyn FnMut()>::new(move || {
-        let _ = cancelled.unbounded_send(Heard::Cancelled);
+        let _ = cancels.unbounded_send(Heard::Cancelled);
     });
     on_cancel(&port, &cancel);
+    let (tell, mut heard) = futures_channel::mpsc::unbounded();
     let pieces = tell.clone();
     let reading = bytes.read(
         start,
@@ -234,15 +239,12 @@ async fn answered(
             let _ = tell.unbounded_send(Heard::End(end));
         }),
     );
-    while let Some(next) = heard.next().await {
-        match next {
-            Heard::Piece(bytes) => piece(&port, &bytes),
-            Heard::End(end) => {
-                ended_with(&port, end.err());
-                break;
-            }
-            Heard::Cancelled => break,
-            Heard::Length(_) => {}
+    loop {
+        match futures_lite::future::or(cancelled.next(), heard.next()).await {
+            Some(Heard::Piece(bytes)) => piece(&port, &bytes),
+            Some(Heard::End(end)) => break ended_with(&port, end.err()),
+            Some(Heard::Cancelled) => break,
+            None => break ended_with(&port, Some(unread())),
         }
     }
     drop(reading);

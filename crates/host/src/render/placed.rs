@@ -10,6 +10,7 @@ pub(super) enum Opens {
     Device,
     Remote,
     Video,
+    Sound,
     /// a web page, or the artifact it shows
     Page(Option<String>),
 }
@@ -21,6 +22,7 @@ pub(super) fn opens(node: &wire::Node) -> Option<Opens> {
         }
         wire::Node::Remote { .. } => Some(Opens::Remote),
         wire::Node::Video { .. } => Some(Opens::Video),
+        wire::Node::Sound { .. } => Some(Opens::Sound),
         wire::Node::Web { .. } => Some(Opens::Page(None)),
         wire::Node::Artifact { link, .. } => Some(Opens::Page(Some(link.clone()))),
         _ => None,

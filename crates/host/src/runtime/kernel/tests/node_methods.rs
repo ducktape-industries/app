@@ -857,6 +857,7 @@ fn an_old_manifest_naming_targets_still_loads() {
             group: None,
             order: None,
             doorless: false,
+            places: Vec::new(),
             description: "From before.".into(),
             min_width: 480,
             width: None,

@@ -8,7 +8,7 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
 use super::chain_log::{Banners, Log, message_of, place_of, program_of, read_at};
 use super::reads::Subject;
-use super::settings::{Permission, Settings};
+use super::settings::{OpensIn, Permission, Settings};
 use crate::runtime::WindowKey;
 use ducktape_locale::{Phrase, Tongue, Words};
 use view_wire::methods::{
@@ -44,6 +44,9 @@ pub struct Notice {
     /// networks' programs may raise one tag, and each stands.
     pub chain: String,
     pub change: Option<u64>,
+    /// The place its banner has a button for ([`Center::offers`]); none for
+    /// a banner that is only clicked.
+    pub opens_in: Option<OpensIn>,
 }
 
 impl Notice {
@@ -267,6 +270,8 @@ pub struct Center {
     device_kept: Arc<Mutex<Vec<Entry>>>,
     /// The window in front, the chain it shows, the view focused in it and the item that view shows.
     pub front: Option<(WindowKey, String, &'static str, Option<String>)>,
+    /// The chain the console shows, in front or not; none where notices open in no console.
+    pub console: Option<String>,
     /// Views that posted before the person said anything about them.
     pub asking: BTreeSet<(String, String)>,
     pub(super) not_now: BTreeSet<(String, String)>,
@@ -365,6 +370,16 @@ impl Center {
         front.is_some_and(|(_, shows, focused, _)| shows == chain && *focused == program)
     }
 
+    /// The place `notice`'s banner has a button for: where the person's own
+    /// click would not open it, when it is of a network the console does not
+    /// show. A call has its own two buttons.
+    pub(super) fn offers(&self, settings: &Settings, notice: &Notice) -> Option<OpensIn> {
+        let shown = self.console.as_ref()?;
+        let elsewhere = *shown != notice.chain;
+        let answered = notice.kind == NoticeKind::Call;
+        (elsewhere & !answered).then(|| settings.other_network.other())
+    }
+
     fn attending(&self, chain: &str, program: &str, item: &str, link: &str) -> bool {
         let front = self.front.as_ref();
         let on_item = front.is_some_and(|(_, shows, focused, showing)| {
@@ -455,7 +470,10 @@ impl Center {
             answers: post.answers.clone(),
             chain: chain.to_owned(),
             change: about.change,
+            opens_in: None,
         };
+        let opens_in = self.offers(settings, &notice);
+        let notice = Notice { opens_in, ..notice };
         let shown = self.log_of(chain).log(program, view, post, about, wall);
         self.touch();
         let stale = until != 0 && until <= seconds;
@@ -728,27 +746,28 @@ impl Center {
     }
 
     /// A row of `chain`'s, or the device's, picked: read now, and handed
-    /// back to open.
+    /// back to open. The log is read off disk when none holds it yet: a
+    /// banner's click may start the app.
     pub fn open(&mut self, chain: &str, id: u64) -> Option<Entry> {
-        let of_chain = self.chains.get_mut(chain);
-        let in_chain = of_chain.and_then(|log| {
-            let entry = log.rows.change(id, |entry| entry.read = true)?;
-            let of_a_change = entry.change.filter(|_| message_of(&entry.link).is_none());
-            if let Some(seen) = of_a_change {
-                log.read_here(&ReadMark::Notice {
-                    program: entry.program.clone(),
-                    tag: entry.tag.clone(),
-                    seen,
-                });
-            }
-            Some(entry)
-        });
-        let entry = match in_chain {
-            Some(entry) => entry,
-            None => {
+        let of_device = id & DEVICE_ROW_ID_BIT != 0;
+        let entry = match of_device {
+            true => {
                 let entry = self.device.iter_mut().find(|entry| entry.id == id)?;
                 entry.read = true;
                 entry.clone()
+            }
+            false => {
+                let log = self.log_of(chain);
+                let entry = log.rows.change(id, |entry| entry.read = true)?;
+                let of_a_change = entry.change.filter(|_| message_of(&entry.link).is_none());
+                if let Some(seen) = of_a_change {
+                    log.read_here(&ReadMark::Notice {
+                        program: entry.program.clone(),
+                        tag: entry.tag.clone(),
+                        seen,
+                    });
+                }
+                entry
             }
         };
         match entry.host() {
@@ -974,14 +993,19 @@ impl Center {
         self.device_moved();
     }
 
-    pub fn clear_read(&mut self, chain: &str) {
+    pub fn clear_read(&mut self, chain: &str) -> Vec<Entry> {
+        let goes = |entry: &Entry| entry.read && !entry.waiting;
+        let gone = (self.entries(chain).filter(|entry| goes(entry)))
+            .cloned()
+            .collect();
         if let Some(log) = self.chains.get_mut(chain) {
-            log.rows.retain(|entry| !entry.read || entry.waiting);
+            log.rows.retain(|entry| !goes(entry));
         }
-        self.device.retain(|entry| !entry.read);
+        self.device.retain(|entry| !goes(entry));
         self.touch();
         self.flush_chain(chain);
         self.device_moved();
+        gone
     }
 
     fn ask(&mut self, chain: &str, program: &str) {

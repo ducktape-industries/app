@@ -1,6 +1,8 @@
 //! The node's transport in a browser: the page's fetch with redirects answered, never followed, each
-//! answer's body read as it streams in, and a WebSocket for each socket.
+//! answer's body read as it streams in, and a WebSocket for each socket, which can set no header, so its
+//! read pass goes among the subprotocols it offers.
 
+use crate::wire::socket_protocols;
 use crate::words::own;
 use crate::{Error, Result, refusal};
 use bytes::Bytes;
@@ -15,6 +17,8 @@ use std::time::Duration;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast as _, JsValue};
 use wasm_bindgen_futures::JsFuture;
+
+pub(crate) const SOCKET_TAKES_HEADERS: bool = false;
 
 /// The page's fetch, or that of the worker this runs in.
 fn fetch(request: &web_sys::Request) -> std::result::Result<js_sys::Promise, JsValue> {
@@ -49,8 +53,17 @@ impl Net {
     }
 
     pub(crate) async fn post(&self, url: &str, body: Vec<u8>) -> Result<Answer> {
+        self.post_with(url, &[], body).await
+    }
+
+    pub(crate) async fn post_with(
+        &self,
+        url: &str,
+        headers: &[(String, String)],
+        body: Vec<u8>,
+    ) -> Result<Answer> {
         let body = js_sys::Uint8Array::from(&body[..]).into();
-        self.send(url, "POST", Some(body), &[], false).await
+        self.send(url, "POST", Some(body), headers, false).await
     }
 
     pub(crate) async fn post_text(&self, url: &str, kind: &str, text: String) -> Result<Answer> {
@@ -93,12 +106,13 @@ impl Net {
     pub(crate) async fn socket_kept(
         &self,
         url: &str,
+        pass: Option<&str>,
     ) -> Result<rt::BoxStream<'static, Result<Vec<u8>>>> {
-        Ok(Box::pin(Self::open(url).await?))
+        Ok(Box::pin(Self::open(url, pass).await?))
     }
 
-    pub(crate) async fn duplex(&self, url: &str) -> Result<super::Duplex> {
-        let socket = match Self::open(url).await {
+    pub(crate) async fn duplex(&self, url: &str, pass: Option<&str>) -> Result<super::Duplex> {
+        let socket = match Self::open(url, pass).await {
             Ok(socket) => socket,
             Err(error) => return Err(self.unopened(url, error).await),
         };
@@ -130,8 +144,16 @@ impl Net {
         }
     }
 
-    async fn open(url: &str) -> Result<Socket> {
-        let socket = web_sys::WebSocket::new(url).map_err(unsent)?;
+    async fn open(url: &str, pass: Option<&str>) -> Result<Socket> {
+        let socket = match pass {
+            Some(pass) => {
+                let offered = socket_protocols(pass).map(JsValue::from);
+                let offered = js_sys::Array::from_iter(offered);
+                web_sys::WebSocket::new_with_str_sequence(url, &offered)
+            }
+            None => web_sys::WebSocket::new(url),
+        };
+        let socket = socket.map_err(unsent)?;
         socket.set_binary_type(web_sys::BinaryType::Arraybuffer);
         let (heard, items) = mpsc::unbounded();
         let (open, opened) = oneshot::channel::<bool>();

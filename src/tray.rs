@@ -215,7 +215,9 @@ impl Snapshot {
                 format!("{reaching}에 연결하는 중…"),
             )),
             (false, false, _) => Some(t.says("Not connected", "연결 안 됨")),
-            (false, true, Link::Reconnecting) => Some(t.says("Reconnecting…", "다시 연결하는 중…")),
+            (false, true, Link::Reconnecting | Link::Offline) => {
+                Some(t.says("Reconnecting…", "다시 연결하는 중…"))
+            }
             (false, true, Link::Disconnected(_)) => Some(t.says("Disconnected", "연결 끊김")),
             (false, true, Link::Connected) => None,
         };
@@ -497,7 +499,9 @@ pub(crate) fn picked(pick: Pick, tray: &Entity<Tray>, windows: &Entity<Windows>,
                 .notifications
                 .update(cx, |notifications, cx| notifications.open(id, cx));
             if let Some(entry) = entry {
-                windows.update(cx, |windows, cx| windows.open_notice(&net, &entry, cx));
+                windows.update(cx, |windows, cx| {
+                    windows.open_notice(&net, &entry, None, cx)
+                });
             }
         }
         Pick::Pause(pausing) => {

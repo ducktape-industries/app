@@ -708,6 +708,7 @@ fn value(shown: &describe::Value, t: Tongue, names: &Names) -> String {
             .map(|item| value(item, t, names))
             .collect::<Vec<_>>()
             .join(", "),
+        Value::Op { op, .. } => value(&Value::bytes(op), t, names),
     }
 }
 

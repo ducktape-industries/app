@@ -1,7 +1,8 @@
 //! The person's word on notices: this device's settings in the prefs file
-//! (banners at all, banners in front) and their [`Permission`] for each
-//! view of each network, kept in that network's record; read off disk once
-//! and kept, and saved by the settings and permission-bar screens.
+//! (banners at all, banners in front, where another network's notice opens)
+//! and their [`Permission`] for each view of each network, kept in that
+//! network's record; read off disk once and kept, and saved by the settings
+//! and permission-bar screens.
 
 #[cfg(any(test, feature = "test-support"))]
 use std::cell::RefCell;
@@ -12,6 +13,7 @@ use crate::backend::{edit_prefs, network_moves, networks_in, read_prefs, save_no
 
 pub(super) const NOTIFY_PREF: &str = "desktop_notifications";
 pub(super) const FRONT_PREF: &str = "notify_in_front";
+pub(super) const OTHER_NETWORK_PREF: &str = "notify_other_network";
 pub(super) const PAUSE_PREF: &str = "notify_paused_until";
 
 /// The person's word on one view's notices; no word yet is `None`.
@@ -46,12 +48,55 @@ impl Permission {
     }
 }
 
+/// Where a notice of a network the console does not show opens. [`Settings::other_network`] is the
+/// person's default, and a banner's button names the other one ([`super::Click::opened_in`]). Either
+/// way, a network with a window of its own already opens there.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum OpensIn {
+    /// The console itself, switched to that network.
+    #[default]
+    ThisWindow,
+    /// A console of that network's own, the one in front left as it is.
+    NewWindow,
+}
+
+impl OpensIn {
+    pub const ALL: [Self; 2] = [Self::ThisWindow, Self::NewWindow];
+
+    pub fn word(self) -> &'static str {
+        match self {
+            Self::ThisWindow => "this_window",
+            Self::NewWindow => "new_window",
+        }
+    }
+
+    pub fn of(word: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|it| it.word() == word)
+    }
+
+    pub fn other(self) -> Self {
+        match self {
+            Self::ThisWindow => Self::NewWindow,
+            Self::NewWindow => Self::ThisWindow,
+        }
+    }
+
+    /// What every button, menu and setting that opens a network there says.
+    pub fn said(self, t: ducktape_locale::Tongue) -> ducktape_locale::Words {
+        match self {
+            Self::ThisWindow => t.says("Open in this window", "지금 창에서 열기"),
+            Self::NewWindow => t.says("Open in a new window", "새 창으로 열기"),
+        }
+    }
+}
+
 /// This device's notification settings, as the prefs file holds them.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
     /// Banners at all. Default on: only an explicit `false` turns it off.
     pub banners: bool,
     pub in_front: bool,
+    pub other_network: OpensIn,
     /// The words said on each chain's programs, by chain and program: a name
     /// is no proof of the program it names on another network.
     pub views: BTreeMap<String, BTreeMap<String, Permission>>,
@@ -127,6 +172,9 @@ impl Settings {
                 Some(choice) => choice == "show",
                 None => prefs.is_object() && !os_asks,
             },
+            other_network: (prefs[OTHER_NETWORK_PREF].as_str())
+                .and_then(OpensIn::of)
+                .unwrap_or_default(),
             views,
             unasked: os_asks.then_some(Permission::Allow),
         }
@@ -154,6 +202,10 @@ pub(super) fn save_pause(until: u64) {
 
 pub fn save_in_front(show: bool) {
     edit(move |prefs| prefs[FRONT_PREF] = serde_json::json!(if show { "show" } else { "hide" }));
+}
+
+pub fn save_other_network(opens_in: OpensIn) {
+    edit(move |prefs| prefs[OTHER_NETWORK_PREF] = serde_json::json!(opens_in.word()));
 }
 
 /// The person answered a view of `chain`: its bar goes, and the word is

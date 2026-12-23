@@ -11,13 +11,12 @@ publish = false
 [dependencies]
 abi.workspace = true
 clap = { version = "4", features = ["derive"] }
-commonware-cryptography.workspace = true
 ducktape-founding = { path = "../founding" }
 ducktape-home.workspace = true
 ducktape-locale.workspace = true
 keystore.workspace = true
 node-seal.workspace = true
-noded-client = { path = "../noded-client", features = ["commonware"] }
+noded-client = { path = "../noded-client", features = ["keyscheme"] }
 rpassword = "7"
 rt = { package = "ducktape-rt", path = "../rt" }
 serde.workspace = true

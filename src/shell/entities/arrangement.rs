@@ -250,7 +250,7 @@ impl KeptDesk {
     fn of(layout: &Layout) -> Self {
         Self {
             panes: layout.panes.iter().map(KeptPane::of).collect(),
-            focused: layout.focused,
+            focused: layout.focused(),
             filled: layout.filled,
             desk: layout.desk,
         }
@@ -316,7 +316,7 @@ mod tests {
         let layout = desk.layout();
         let programs: Vec<&str> = layout.panes.iter().map(|pane| pane.program).collect();
         assert_eq!(programs, ["ducktape:help", "chat"]);
-        assert_eq!(layout.focused, 1);
+        assert_eq!(layout.focused(), 1);
     }
 
     #[test]

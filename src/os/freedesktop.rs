@@ -3,6 +3,7 @@
 //! each desktop answers through its own daemon. Pure Rust, and no new
 //! dependency — zbus is already in this binary's graph.
 
+use super::{ANSWER, DECLINE, DEFAULT};
 use ducktape_host::locale::Tongue;
 use ducktape_host::runtime::notify::{Click, Notice, NoticeKind, SOUND};
 use std::collections::HashMap;
@@ -312,12 +313,14 @@ fn listen(bus: &'static zbus::blocking::Connection) {
                         .get(&banner)
                         .cloned();
                     tracing::info!(target: "ducktape::app", banner, %action, known = click.is_some(), activation = activation.is_some(), "the notification daemon said a banner was acted on");
-                    match (click, action.as_str()) {
-                        // a call's Answer opens it as a click does
-                        (Some(click), "default" | "answer") => super::clicked(click, activation),
-                        // a call's Decline is this device's alone (SPEC D11)
-                        (Some(_), "decline") => declined(banner),
-                        _ => {}
+                    let Some(click) = click else {
+                        continue;
+                    };
+                    // a call's Decline is this device's alone (SPEC D11)
+                    if action == DECLINE {
+                        declined(banner);
+                    } else if let Some(click) = super::pressed(click, &action) {
+                        super::clicked(click, activation);
                     }
                 }
             });
@@ -481,8 +484,9 @@ fn keep_host_banner(banner: Option<u32>) {
 
 /// What a `Notify` request carries besides its words: the actions, the
 /// hints, and how long it stays. A banner that opens something declares
-/// the default action, a click on it. A call's has Answer and Decline,
-/// rings with the theme's incoming-call sound and stays until the host
+/// the default action, a click on it, and the button for the other place
+/// its notice may open in, if the host offers one. A call's has Answer and
+/// Decline, rings with the theme's incoming-call sound and stays until the host
 /// takes it down (its `until`, or the view's `notify.seen`). Any other
 /// plays `sound`, the quack's file ([`sound_file`]), when there is one: the
 /// daemon decides whether it sounds (its do-not-disturb, its settings).
@@ -511,11 +515,14 @@ fn request(
     }
     let actions = match (clickable, call) {
         (true, true) => vec![
-            ("default", t.says("Answer", "받기")),
-            ("answer", t.says("Answer", "받기")),
-            ("decline", t.says("Decline", "거절")),
+            (DEFAULT, t.says("Answer", "받기")),
+            (ANSWER, t.says("Answer", "받기")),
+            (DECLINE, t.says("Decline", "거절")),
         ],
-        (true, false) => vec![("default", t.says("Open", "열기"))],
+        (true, false) => [(DEFAULT, t.says("Open", "열기"))]
+            .into_iter()
+            .chain((notice.opens_in).map(|place| (place.word(), place.said(t))))
+            .collect(),
         (false, _) => Vec::new(),
     };
     let actions = (actions.into_iter())
@@ -628,6 +635,50 @@ fn a_calls_banner_answers_declines_and_stays() {
         (vec!["default".to_owned(), "열기".to_owned()], 1, -1)
     );
     assert!(request(&plain, false, None, Tongue::English).0.is_empty());
+}
+
+#[cfg(test)]
+/// A banner of a network the console does not show names the other place as
+/// its button, in the reader's language; pressed, it opens there, and the
+/// banner itself where the setting says.
+#[test]
+fn another_networks_banner_has_a_button_for_the_other_place() {
+    use ducktape_host::runtime::notify::OpensIn;
+    let elsewhere = |opens_in| Notice {
+        title: "ada mentioned you".into(),
+        opens_in,
+        ..Notice::default()
+    };
+    let new = elsewhere(Some(OpensIn::NewWindow));
+    let (actions, ..) = request(&new, true, None, Tongue::Korean);
+    assert_eq!(actions, ["default", "열기", "new_window", "새 창으로 열기"]);
+    let here = elsewhere(Some(OpensIn::ThisWindow));
+    let (actions, ..) = request(&here, true, None, Tongue::English);
+    assert_eq!(
+        actions,
+        ["default", "Open", "this_window", "Open in this window"]
+    );
+    let (actions, ..) = request(&new, false, None, Tongue::English);
+    assert!(actions.is_empty(), "a button that opens nothing");
+    let ringing = Notice {
+        kind: NoticeKind::Call,
+        ..new
+    };
+    let (actions, ..) = request(&ringing, true, None, Tongue::English);
+    assert_eq!(actions.len(), 6, "a call has its own two buttons alone");
+
+    let row = |opens_in| Click::Row {
+        chain: "garage#01".into(),
+        row: 7,
+        opens_in,
+    };
+    for place in OpensIn::ALL {
+        let named = super::pressed(row(None), place.word());
+        assert_eq!(named, Some(row(Some(place))));
+    }
+    assert_eq!(super::pressed(row(None), "default"), Some(row(None)));
+    assert_eq!(super::pressed(row(None), "answer"), Some(row(None)));
+    assert_eq!(super::pressed(row(None), "decline"), None);
 }
 
 #[cfg(test)]

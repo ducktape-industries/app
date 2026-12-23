@@ -45,8 +45,11 @@ mod meter;
 #[cfg(all(feature = "call", not(target_family = "wasm")))]
 pub mod mixer;
 mod movie;
+#[cfg(feature = "call")]
+mod ogg;
 #[cfg(not(target_family = "wasm"))]
 mod owner;
+mod player;
 #[cfg(target_os = "android")]
 mod projection;
 #[cfg(target_os = "linux")]
@@ -59,6 +62,8 @@ mod screen;
 mod sound;
 #[cfg(not(target_family = "wasm"))]
 mod speaker;
+#[cfg(all(feature = "call", not(target_family = "wasm")))]
+mod take;
 #[cfg(target_os = "linux")]
 mod v4l2;
 #[cfg(all(feature = "call", not(target_family = "wasm")))]
@@ -93,7 +98,7 @@ pub use android::{Asker, asks_through, display_turned, recordings_changed};
 #[cfg(feature = "test-support")]
 pub use backend::Ask;
 pub use backend::{
-    AudioDevice, AudioKind, CameraDevice, Device, Facing, Playback, Release, Status,
+    AudioDevice, AudioKind, CameraDevice, Device, Facing, Playback, Release, Status, Taken,
 };
 #[cfg(feature = "call")]
 pub use backend::{CameraFeed, MicFeed, Picture, SOUND_FRAME, speaker_problem};
@@ -104,13 +109,17 @@ pub use camera::Camera;
 pub use changes::devices_changed;
 #[cfg(feature = "call")]
 pub use meter::Speaking;
+pub use player::{Heard, Opens, Player};
 #[cfg(target_os = "android")]
 pub use projection::{Projector, projects_through, screen_stopped};
 
 pub const SCREEN_SOUND: bool = cfg!(any(target_os = "macos", target_family = "wasm"));
 #[cfg(all(feature = "test-support", not(target_family = "wasm")))]
 pub use backend::leased;
+pub use feed::Loudest;
 pub use meter::Meter;
+#[cfg(target_family = "wasm")]
+pub use movie::movies_fed_by;
 pub use movie::{Movie, MovieBytes, MovieEnd, MoviePiece, PLAYS_VIDEO};
 pub use sound::Sound;
 #[cfg(not(target_family = "wasm"))]
@@ -134,6 +143,7 @@ pub struct State {
     /// A microphone's: its monitor was turned off under its piece and is
     /// held off until the piece asks it off ([`backend::MicFeed::silence`]).
     pub monitor_stopped: bool,
+    pub taken: Option<Taken>,
 }
 
 /// The cameras the system lists now; the first is the default.

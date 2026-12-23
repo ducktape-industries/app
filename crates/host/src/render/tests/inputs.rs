@@ -1491,6 +1491,43 @@ fn a_mention_lands_as_one_span_and_its_space_follows_it(cx: &mut gpui_kit::TestA
 }
 
 #[gpui_kit::test]
+fn a_token_is_drawn_as_the_child_its_field_gives_for_its_id(cx: &mut gpui_kit::TestAppContext) {
+    let style = div().w(px(240.)).h(px(80.)).style().clone();
+    let mention = |width: f32| {
+        let mut root = area("doc", None, "hi @Ada @Bo", style.clone());
+        let wire::Node::Field {
+            tokens,
+            drawn_tokens,
+            children,
+            ..
+        } = &mut root
+        else {
+            unreachable!()
+        };
+        let token = |range: std::ops::Range<usize>, id: &str| wire::TextToken {
+            range: range.into(),
+            id: id.into(),
+        };
+        *tokens = vec![token(3..7, "<@7>"), token(8..11, "<@8>")].into();
+        *drawn_tokens = vec!["<@7>".to_owned()].into();
+        let pill = div().w(px(width)).h(px(12.)).style().clone();
+        *children = vec![container_with_style("pill", pill, [])];
+        root
+    };
+    let (tree, mut native) = mounted(mention(64.), cx);
+    let drawn = |native: &mut gpui_kit::VisualTestContext| {
+        native.update(|window, _| window.find(crate::render::view_id("pill")).bounds())
+    };
+    assert_eq!(drawn(&mut native).size.width, px(64.));
+    assert_eq!(text(&tree, &mut native), "hi @Ada @Bo", "the words stay");
+    native.update(|window, cx| {
+        tree.update(cx, |tree, cx| tree.replace(mention(90.), &[], cx));
+        crate::render::draw_frame(window, cx);
+    });
+    assert_eq!(drawn(&mut native).size.width, px(90.));
+}
+
+#[gpui_kit::test]
 fn a_clear_asked_against_a_seed_lands_after_the_adopt(cx: &mut gpui_kit::TestAppContext) {
     let style = div().w(px(240.)).h(px(80.)).style().clone();
     let (tree, mut native) = mounted(area("doc", None, "", style.clone()), cx);

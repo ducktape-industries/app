@@ -1711,6 +1711,8 @@ fn copy_takes_a_views_selection_wherever_the_window_holds_the_keys(cx: &mut Test
         on_submit: None,
         style: crate::render::test_style(field_style.style().clone()),
         language: None,
+        drawn_tokens: Default::default(),
+        children: Vec::new(),
     };
     let mut form_style = gpui_kit::div().flex().flex_col();
     let root = wire::Node::Container(view_wire::ContainerNode {

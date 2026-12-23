@@ -36,10 +36,7 @@ pub(crate) fn unlock(account: &mut Account, password: String, cx: &mut Context<A
                     ))
                 });
         match opened {
-            Ok(key) => {
-                let key: std::sync::Arc<dyn noded_client::Signer> = std::sync::Arc::new(key);
-                (Ok(Some(key)), Ok(()))
-            }
+            Ok(key) => (Ok(Some(key)), Ok(())),
             Err(error) => (Ok(None), Err(error)),
         }
     };

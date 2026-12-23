@@ -52,6 +52,8 @@ pub mod browser;
 pub mod code;
 pub mod contract;
 pub mod disk;
+#[cfg(feature = "ui")]
+pub mod emptied;
 pub mod files;
 #[cfg(feature = "ui")]
 pub mod fonts;

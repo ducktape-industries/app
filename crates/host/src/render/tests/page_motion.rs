@@ -701,6 +701,7 @@ fn the_page_kept_under_opens_no_device(cx: &mut gpui_kit::TestAppContext) {
         on_state: None,
         publish: None,
         muted: false,
+        on_level: None,
     };
     let voice = wire::Node::Remote {
         id: named_id("voice"),
@@ -733,7 +734,7 @@ fn the_page_kept_under_opens_no_device(cx: &mut gpui_kit::TestAppContext) {
         "the copy lost the pieces' places"
     );
     let opened = kept.read_with(&native, |kept, _| {
-        kept.calls.opened() + kept.videos.opened()
+        kept.calls.opened() + kept.videos.opened() + kept.sounds.opened()
     });
     assert_eq!(opened, 0, "the copy opened a track");
     #[cfg(feature = "av")]

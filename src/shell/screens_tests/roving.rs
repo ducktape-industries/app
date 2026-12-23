@@ -117,11 +117,26 @@ fn a_settings_radio_group_is_one_tab_stop_whose_arrows_pick(cx: &mut TestAppCont
     let stops = tab_round(&mut native);
     for group in [
         "notify/front/",
+        "notify/other-network/",
         "notify/view/gate-a/",
         "notify/view/gate-b/",
     ] {
         assert_eq!(under(&stops, group).len(), 1, "{group}: {stops:?}");
     }
+    tab_to(
+        &mut native,
+        "shell:notify/other-network/Open in this window",
+    );
+    arrows(
+        &mut native,
+        &[("right", "shell:notify/other-network/Open in a new window")],
+    );
+    let place = native.update(|_, cx| app.prefs.read(cx).get().notify.other_network);
+    assert_eq!(
+        place,
+        crate::runtime::notify::OpensIn::NewWindow,
+        "the arrow picked it"
+    );
 }
 
 #[gpui_kit::test]

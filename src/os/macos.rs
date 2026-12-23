@@ -3,7 +3,8 @@
 //! caller can catch, the process dies. `cargo test`, `cargo run` and any
 //! bare binary are exactly that process, so the identifier is read first.
 
-use ducktape_host::runtime::notify::{Click, Notice, NoticeKind, SOUND};
+use super::{ANSWER, DECLINE, DEFAULT};
+use ducktape_host::runtime::notify::{Click, Notice, NoticeKind, OpensIn, SOUND};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, Bool, NSObject, NSObjectProtocol, ProtocolObject};
 use objc2::{ClassType, DeclaredClass, declare_class, msg_send_id, mutability};
@@ -25,12 +26,9 @@ const ROW: &str = "row";
 const CHAIN: &str = "chain";
 /// The `ROW` of the host's update notice.
 const UPDATES: &str = "updates";
-/// A call's category, and its two actions: Answer opens the row as a
-/// click does; Decline takes the banner down, on this device alone (SPEC
-/// D11).
+/// A call's category, of two actions: Answer opens the row as a click
+/// does; Decline takes the banner down, on this device alone (SPEC D11).
 const CALL: &str = "call";
-const ANSWER: &str = "answer";
-const DECLINE: &str = "decline";
 
 fn bundled() -> bool {
     // SAFETY: reading the main bundle's identifier is valid on any thread.
@@ -101,15 +99,19 @@ declare_class!(
                 row => row.parse::<u64>().ok().map(|row| Click::Row {
                     chain: chain.clone(),
                     row,
+                    opens_in: None,
                 }),
             });
-            let action = action.to_string();
+            let action = match default {
+                true => DEFAULT.to_owned(),
+                false => action.to_string(),
+            };
             if action == DECLINE {
                 // the centre holding its chain's log hears it: the one in
                 // hand, or that network's followed set
                 withdraw(&chain, &tag);
                 ducktape_host::runtime::notify::declined(&chain, &tag);
-            } else if let Some(click) = click.filter(|_| default || action == ANSWER) {
+            } else if let Some(click) = click.and_then(|click| super::pressed(click, &action)) {
                 super::clicked(click, None);
             }
             done.call(());
@@ -118,7 +120,7 @@ declare_class!(
 );
 
 /// The centre holds its delegate weakly: this one is kept for the life
-/// of the process. A call's category goes in with it.
+/// of the process. Every category a banner may name goes in with it.
 fn listen(centre: &UNUserNotificationCenter) {
     static LISTENING: std::sync::Once = std::sync::Once::new();
     LISTENING.call_once(|| {
@@ -127,16 +129,17 @@ fn listen(centre: &UNUserNotificationCenter) {
         // SAFETY: the delegate outlives the centre's use of it (leaked).
         unsafe {
             centre.setDelegate(Some(ProtocolObject::from_ref(&*clicks)));
-            call_buttons(centre);
+            buttons(centre);
         }
         std::mem::forget(clicks);
     });
 }
 
-/// A call's Answer and Decline, in the language the shell speaks.
-fn call_buttons(centre: &UNUserNotificationCenter) {
+/// The buttons a banner may have, in the language the shell speaks: a call's Answer and Decline, and
+/// for another network's notice the place its own click does not open.
+fn buttons(centre: &UNUserNotificationCenter) {
     let t = super::tongue();
-    // SAFETY: the category and its actions are copied by the centre.
+    // SAFETY: the categories and their actions are copied by the centre.
     unsafe {
         let answer = UNNotificationAction::actionWithIdentifier_title_options(
             &NSString::from_str(ANSWER),
@@ -148,30 +151,45 @@ fn call_buttons(centre: &UNUserNotificationCenter) {
             &NSString::from_str(&t.says("Decline", "거절")),
             UNNotificationActionOptions::UNNotificationActionOptionDestructive,
         );
-        let call = UNNotificationCategory::categoryWithIdentifier_actions_intentIdentifiers_options(
-            &NSString::from_str(CALL),
-            &NSArray::from_vec(vec![answer, decline]),
-            &NSArray::from_vec(Vec::<Retained<NSString>>::new()),
-            UNNotificationCategoryOptions(0),
-        );
+        let category = |id: &str, actions: Vec<Retained<UNNotificationAction>>| {
+            UNNotificationCategory::categoryWithIdentifier_actions_intentIdentifiers_options(
+                &NSString::from_str(id),
+                &NSArray::from_vec(actions),
+                &NSArray::from_vec(Vec::<Retained<NSString>>::new()),
+                UNNotificationCategoryOptions(0),
+            )
+        };
+        let mut categories = vec![category(CALL, vec![answer, decline])];
+        for place in OpensIn::ALL {
+            let open = UNNotificationAction::actionWithIdentifier_title_options(
+                &NSString::from_str(place.word()),
+                &NSString::from_str(&place.said(t)),
+                UNNotificationActionOptions::UNNotificationActionOptionForeground,
+            );
+            categories.push(category(place.word(), vec![open]));
+        }
+        let categories = NSArray::from_vec(categories);
         // `NSSet::from_vec` takes only classes whose hash cannot change
-        let calls: Retained<NSSet<UNNotificationCategory>> =
-            msg_send_id![NSSet::<UNNotificationCategory>::class(), setWithObject: &*call];
-        centre.setNotificationCategories(&calls);
+        let categories: Retained<NSSet<UNNotificationCategory>> = msg_send_id![
+            NSSet::<UNNotificationCategory>::class(),
+            setWithArray: &*categories
+        ];
+        centre.setNotificationCategories(&categories);
     }
 }
 
-/// The shell speaks another language: the calls to come are answered in it.
+/// The shell speaks another language: the banners to come have their buttons in it.
 pub(super) fn speaks() {
     if bundled() {
         // SAFETY: as in `post`.
         let centre = unsafe { UNUserNotificationCenter::currentNotificationCenter() };
-        call_buttons(&centre);
+        buttons(&centre);
     }
 }
-/// The delegate and the call category in place at the host's start: the
-/// centre takes categories in on its own time, so a call's first banner
-/// raised right after them could show no Answer and Decline.
+
+/// The delegate and the categories in place at the host's start: the
+/// centre takes categories in on its own time, so a first banner raised
+/// right after them could show no button.
 pub(super) fn start() {
     if bundled() {
         // SAFETY: as in `post`.
@@ -202,7 +220,7 @@ pub(super) fn post(notice: &Notice, click: Option<Click>) -> bool {
         // what a click opens, and on which chain
         if let Some(click) = &click {
             let (opens, chain) = match click {
-                Click::Row { chain, row } => (row.to_string(), chain.as_str()),
+                Click::Row { chain, row, .. } => (row.to_string(), chain.as_str()),
                 Click::Updates => (UPDATES.to_string(), ""),
                 Click::Link(link) => (link.clone(), ""),
             };
@@ -221,8 +239,14 @@ pub(super) fn post(notice: &Notice, click: Option<Click>) -> bool {
             NoticeKind::Notice => UNNotificationSound::soundNamed(&NSString::from_str(SOUND)),
         };
         content.setSound(Some(&sound));
-        if notice.kind == NoticeKind::Call {
-            content.setCategoryIdentifier(&NSString::from_str(CALL));
+        let offered = notice.opens_in.filter(|_| click.is_some());
+        let category = match (notice.kind, offered) {
+            (NoticeKind::Call, _) => Some(CALL),
+            (NoticeKind::Notice, Some(place)) => Some(place.word()),
+            (NoticeKind::Notice, None) => None,
+        };
+        if let Some(category) = category {
+            content.setCategoryIdentifier(&NSString::from_str(category));
         }
         // A tag REPLACES: the banner standing under it goes, and this one
         // takes its place. Not by reusing its identifier: two requests

@@ -51,8 +51,8 @@ pub(super) fn keep_key() -> &'static str {
 impl WindowRoot {
     pub(super) fn desk_pane(&self, cx: &gpui_kit::App) -> Option<usize> {
         let layout = self.layout(cx);
-        let pane = layout.panes.get(layout.focused)?;
-        (self.desk_keys(cx) && pane.frame.is_some()).then_some(layout.focused)
+        let front = layout.front()?;
+        (self.desk_keys(cx) && layout.panes[front].frame.is_some()).then_some(front)
     }
 
     pub(super) fn fill_pane(&mut self, window: &mut Window, cx: &mut Context<Self>) {

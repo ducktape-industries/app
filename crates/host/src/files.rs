@@ -89,6 +89,33 @@ impl Picked for Opened {
     }
 }
 
+#[cfg(feature = "av")]
+pub struct InMemory {
+    pub name: String,
+    pub bytes: Arc<Vec<u8>>,
+}
+
+#[cfg(feature = "av")]
+impl Picked for InMemory {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    fn len(&self) -> u64 {
+        self.bytes.len() as u64
+    }
+
+    fn read(&self, offset: u64, len: u64) -> Parts {
+        let bytes = self.bytes.clone();
+        Box::pin(futures::stream::once(async move {
+            let end = offset.saturating_add(len) as usize;
+            let part = bytes.get(offset as usize..end);
+            part.map(<[u8]>::to_vec)
+                .ok_or_else(|| "The recording holds no such bytes.".to_owned())
+        }))
+    }
+}
+
 pub fn open_paths(paths: Vec<PathBuf>) -> Result<Vec<Opened>, String> {
     let mut files = Vec::with_capacity(paths.len());
     for path in paths {

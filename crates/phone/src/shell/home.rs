@@ -1,36 +1,36 @@
 //! The tab roots: Home (the network's programs, IA B, wasm-mobile SPEC
-//! §7.2: a tinted grid, four across, the ones with news first), Open (the
-//! programs open, where they were left), Notifications (the notices the
-//! programs posted, as the host's centre logs them), and the tab bar under
+//! §7.2: a tinted grid, four across, the ones with news first), Notifications
+//! (the notices the programs posted, as the host's centre logs them), and the tab bar under
 //! them (the Account tab is `account`'s). Drawn in the Expo kit's measures
 //! ([`look`]); the words are the shell boards' (`design/canvas/shell`).
 
 use super::Root;
-use super::debug::Readout;
 use super::drawn::Heading;
 use super::look::{self, Palette};
-use super::stack::{Opened, Tab};
+use super::stack::Tab;
 use ducktape_host::a11y::Control as _;
+use ducktape_host::emptied::{self, Emptied, Moment};
 use ducktape_host::locale::{Both, Tongue, Words};
 use ducktape_host::runtime::notify::{EntriesRev, Entry, wall};
-use ducktape_host::runtime::{Door, Prep, RailRow, Ships};
-use ducktape_host::session::{Link, Notifications, Seats};
+use ducktape_host::runtime::{Door, Prep, ProgramList, RailRow, Ships};
+use ducktape_host::session::{Cleared, Link, Notifications};
 use gpui_kit::component::RoleOverride;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::{
-    AnyElement, Context, Div, Entity, FontWeight, InteractiveElement as _, IntoElement,
+    AnyElement, App, Context, Div, Entity, FontWeight, InteractiveElement as _, IntoElement,
     ListAlignment, ListOffset, ListSizingBehavior, ListState, MotionRound, PaintMotion, PaintPose,
     ParentElement as _, Pixels, PlayedExt as _, Role, SharedString, Stateful,
-    StatefulInteractiveElement as _, Styled as _, Subscription, div, list, px, relative, svg,
+    StatefulInteractiveElement as _, Styled as _, Subscription, Window, accesskit, div, list, px,
+    relative, svg,
 };
-use rt::time::Instant;
 use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 use std::rc::Rc;
 use std::time::Duration;
+use view_wire::manifest::Place;
 
 /// The label over Home's grid of every program: the store's shape, never
-/// the store's word (SPEC §7.2, App Store 4.7), on screen whenever Home is.
+/// the store's word (SPEC §7.2, App Store 4.7), on screen wherever that grid is.
 pub const ON_THIS_NETWORK: Both<&'static str> =
     Both::new("Programs on this network", "이 네트워크의 프로그램");
 
@@ -41,6 +41,7 @@ pub(super) struct Shown {
     pub(super) heading: Heading,
     pub(super) rows: Vec<RailRow>,
     pub(super) badges: BTreeMap<&'static str, i64>,
+    pub(super) list: ProgramList,
 }
 
 #[derive(Default)]
@@ -160,7 +161,7 @@ pub(super) fn caption(session: &Heading, on: Words, t: Tongue) -> Words {
     if session.connected {
         match &session.link {
             Link::Connected => on,
-            Link::Reconnecting => t.says(
+            Link::Reconnecting | Link::Offline => t.says(
                 format!("{network} · reconnecting"),
                 format!("{network} · 다시 연결하는 중"),
             ),
@@ -500,6 +501,89 @@ pub(super) fn tile(
     tile
 }
 
+fn try_again(palette: Palette, cx: &mut Context<Root>) -> Stateful<Div> {
+    super::join::button(
+        "home/again",
+        Tongue::of(cx).says("Try again", "다시 시도"),
+        super::join::Kind::Small,
+        None,
+        false,
+        palette,
+    )
+    .on_click(cx.listener(|root, _, _, cx| {
+        (root.shared.session).update(cx, |session, cx| session.poll_now(cx));
+        (root.shared.rail).update(cx, |rail, cx| rail.ask_again(cx));
+    }))
+}
+
+/// Under the network's still mark, once its node refused the app: that it did, and Try again.
+fn refusal(link: &Link, palette: Palette, cx: &mut Context<Root>) -> Stateful<Div> {
+    let t = Tongue::of(cx);
+    let (_, refuses) = link.away("", t);
+    let stays = Link::stays_here(t);
+    let said = Words::joined([refuses.clone(), stays.clone()], " ");
+    let words = div()
+        .flex_1()
+        .min_w_0()
+        .child(look::text(look::BODY, FontWeight::MEDIUM, palette.foreground()).child(refuses))
+        .child(look::text(look::SECONDARY, FontWeight::NORMAL, palette.muted()).child(stays));
+    let row = div().id("home/refused");
+    ducktape_host::a11y::live(row, Role::Status, gpui_kit::accesskit::Live::Polite, said)
+        .flex_none()
+        .flex()
+        .items_center()
+        .gap(px(look::gap::SM))
+        .px(px(look::GUTTER))
+        .py(px(look::gap::SM))
+        .border_b_1()
+        .border_color(palette.border())
+        .child(words)
+        .child(try_again(palette, cx))
+}
+
+fn why_not_listed(
+    (why, next): (Words, Words),
+    palette: Palette,
+    cx: &mut Context<Root>,
+) -> AnyElement {
+    div()
+        .max_w(px(280.))
+        .flex()
+        .flex_col()
+        .items_center()
+        .gap(px(look::gap::SM))
+        .child(look::text(look::BODY, FontWeight::MEDIUM, palette.foreground()).child(why))
+        .child(look::text(look::SECONDARY, FontWeight::NORMAL, palette.muted()).child(next))
+        .child(div().pt(px(look::gap::SM)).child(try_again(palette, cx)))
+        .into_any_element()
+}
+
+/// Home's caption: that the network is away is not said there again where Home's body says it.
+fn caption_over(heading: &Heading, on: Words, body_says_away: bool, t: Tongue) -> Words {
+    match body_says_away {
+        true => on,
+        false => super::networks::caption(heading, on, t),
+    }
+}
+
+/// Home's caption: who reads, and how many programs the network lists, once it was read.
+fn who_and_how_many(
+    me: Option<&(u64, String)>,
+    list: ProgramList,
+    count: usize,
+    t: Tongue,
+) -> Words {
+    let programs = match (count, list) {
+        (0, ProgramList::Read) => Some(t.says("0 programs", "프로그램 0개")),
+        (0, _) => None,
+        (1, _) => Some(t.says("1 program", "프로그램 1개")),
+        _ => Some(t.says(format!("{count} programs"), format!("프로그램 {count}개"))),
+    };
+    let me = me.filter(|(_, name)| !name.is_empty());
+    let me = me.map(|(_, name)| Words::as_is(name.clone()));
+    Words::joined(me.into_iter().chain(programs), " · ")
+}
+
 /// Home: the network's name over who reads and how many programs it
 /// lists, a magnifier that opens the filter; then, while some program has
 /// news, those programs' tiles under "New"; then every program the filter
@@ -507,8 +591,9 @@ pub(super) fn tile(
 /// network". New repeats a tile, it never moves one, so the grid's places
 /// stay put. A tile comes once its program's code is read, and the host
 /// shows every program a roster read read at once, so they come together;
-/// while none is there and programs are still on their way, a `Loading` line
-/// stands where the tiles go. While a `run` is on, the caption counts it.
+/// while none is there and programs are still on their way, the app's own mark
+/// stands alone in the body, over why there is none once they could not be read.
+/// While a `run` is on, the caption counts it.
 pub fn home(
     shown: Shown,
     run: &Run,
@@ -567,30 +652,32 @@ pub fn home(
             .child(section_head(t.says("New", "새 소식"), palette))
             .child(grid(&new, "new", false, cx));
     }
-    body = body.child(section_head(ON_THIS_NETWORK.said(t), palette));
-    let body = if !rows.is_empty() || !loading {
-        body.child(grid(&every, "home", query.is_empty(), cx))
-    } else {
-        body.child(
-            look::text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
-                .px(px(look::GUTTER))
-                .py(px(look::gap::LG))
-                .child(t.says("Loading", "불러오는 중")),
-        )
+    let nothing_to_show = rows.is_empty() && loading;
+    let heading = &shown.heading;
+    let body = match nothing_to_show {
+        false => body
+            .child(section_head(ON_THIS_NETWORK.said(t), palette))
+            .child(grid(&every, "home", query.is_empty(), cx)),
+        true => {
+            let why = (shown.list).why(&heading.network, &heading.link, t);
+            let said = match &why {
+                Some((why, next)) => Words::joined([why.clone(), next.clone()], ". "),
+                None if shown.list == ProgramList::Read => t.says("Loading", "불러오는 중"),
+                None => t.says("Connecting", "연결하는 중"),
+            };
+            let words = why.map(|why| why_not_listed(why, palette, cx));
+            let mark = ducktape_host::render::mark_in_the_middle(said, words, true, window, cx);
+            body.flex().flex_col().child(mark)
+        }
     };
-    let on = {
-        let programs = match count {
-            1 => t.says("1 program", "프로그램 1개"),
-            count => t.says(format!("{count} programs"), format!("프로그램 {count}개")),
-        };
-        let on = match shown.heading.me.clone() {
-            Some((_, name)) if !name.is_empty() => {
-                Words::joined([Words::as_is(name), programs], " · ")
-            }
-            _ => programs,
-        };
-        counting.unwrap_or(on)
-    };
+    let on = counting
+        .unwrap_or_else(|| who_and_how_many(shown.heading.me.as_ref(), shown.list, count, t));
+    let away = shown.list.says_away(&shown.heading.link) && !shown.heading.connecting;
+    let body_says_away = nothing_to_show && away;
+    let refused = shown.heading.refused() && !body_says_away;
+    let refusal = refused.then(|| refusal(&shown.heading.link, palette, cx));
+    let caption = caption_over(&shown.heading, on, body_says_away || refused, t);
+    let awaits_the_mark = nothing_to_show && shown.list.unread();
     let (icon, label) = match filtering {
         true => ("icons/x.svg", t.says("Close the filter", "찾기 닫기")),
         false => ("icons/search.svg", FILTER.said(t)),
@@ -611,12 +698,14 @@ pub fn home(
                 .text_color(palette.foreground()),
         )
         .on_click(cx.listener(move |root, _, window, cx| root.filter(!filtering, window, cx)));
+    let header = super::networks::header(&shown, caption, awaits_the_mark, palette, window, cx);
     div()
         .flex_1()
         .min_h_0()
         .flex()
         .flex_col()
-        .child(super::networks::header(&shown, on, palette, cx).child(filter))
+        .child(header.child(filter))
+        .children(refusal)
         .child(body)
         .child({
             let root = cx.weak_entity();
@@ -665,227 +754,6 @@ pub fn ago(since: Duration, t: Tongue) -> Words {
     }
 }
 
-fn open_caption(title: Option<&str>, opened: &Opened, now: Instant, t: Tongue) -> Option<Words> {
-    let title = title
-        .filter(|title| !title.is_empty())
-        .map(|title| Words::as_is(title.to_owned()));
-    let when = opened.seated.then(|| {
-        let gone = opened.left.map_or(Duration::ZERO, |left| now - left);
-        ago(gone, t)
-    });
-    let said: Vec<Words> = title.into_iter().chain(when).collect();
-    (!said.is_empty()).then(|| Words::joined(said, " · "))
-}
-
-/// Open: the programs open, the latest first, each with the title its view
-/// gave its window and when it was last on screen; a press goes back to
-/// where it was left, the × lets it go (it stays on Home). In debug mode
-/// (`readout`) each says what it costs under its name, and the app's own
-/// memory heads the list.
-pub fn open(
-    shown: Shown,
-    seats: &Entity<Seats>,
-    opened: &[Opened],
-    titles: &BTreeMap<u64, String>,
-    readout: Option<&Readout>,
-    palette: Palette,
-    cx: &mut Context<Root>,
-) -> Div {
-    let t = Tongue::of(cx);
-    let mono = |text: Words| {
-        look::text(look::CAPTION, FontWeight::NORMAL, palette.muted())
-            .font_family(ducktape_host::fonts::FAMILY_MONO)
-            .child(text)
-    };
-    let on = {
-        let network = shown.heading.network.clone();
-        match shown.heading.me.clone() {
-            Some((_, name)) if !name.is_empty() => Words::as_is(format!("{network} · {name}")),
-            _ => Words::as_is(network),
-        }
-    };
-    let header = root_header(
-        t.says("Open", "열림"),
-        caption(&shown.heading, on, t),
-        palette,
-    );
-    let app = readout.map(|readout| {
-        let mut reading = ducktape_host::memory::read(false);
-        ducktape_host::memory::drawn(&mut reading, &[], cx);
-        div()
-            .id("open/app")
-            .debug_selector(|| "open/app".to_owned())
-            .px(px(look::GUTTER))
-            .py(px(look::gap::SM))
-            .border_b_1()
-            .border_color(palette.border())
-            .child(mono(readout.app(t)))
-            .children(cfg!(target_os = "ios").then(|| {
-                mono(t.says(
-                    "View WASM is in WebKit's separate process",
-                    "화면의 WASM은 WebKit의 별도 프로세스에 있습니다",
-                ))
-            }))
-            .child(
-                div()
-                    .id("open/native")
-                    .debug_selector(|| "open/native".to_owned())
-                    .children(super::debug::native(&reading.owners, t).map(mono)),
-            )
-    });
-    if opened.is_empty() {
-        return div()
-            .flex_1()
-            .min_h_0()
-            .flex()
-            .flex_col()
-            .child(header)
-            .children(app)
-            .child(empty(
-                "icons/archive.svg",
-                t.says("Nothing open", "열린 프로그램이 없습니다"),
-                t.says(
-                    "A program you open stays here, where you left it.",
-                    "프로그램을 열면 보던 그대로 여기에 남습니다.",
-                ),
-                palette,
-            ));
-    }
-    let badges = shown.badges.clone();
-    let now = cx.background_executor().now();
-    let rows = opened.iter().map(|opened| {
-        let program = opened.program;
-        let at = ducktape_host::runtime::slug(program);
-        let row = row_of(&shown.rows, program);
-        let name = row.as_ref().map_or_else(|| program.to_owned(), name_of);
-        let title = titles.get(&opened.instance).map(String::as_str);
-        let caption = open_caption(title, opened, now, t);
-        let icon = row
-            .as_ref()
-            .map(|row| row.icon.clone())
-            .filter(|icon| !icon.is_empty());
-        let cost = readout.map(|readout| {
-            let seat = seats.read(cx).seat(opened.instance);
-            let memory = seat.and_then(|seat| seat.read(cx).memory_bytes());
-            let id = format!("open/{at}/cost");
-            div()
-                .id(SharedString::from(id.clone()))
-                .debug_selector(move || id.clone())
-                .pt(px(look::gap::XXS))
-                .children(
-                    readout
-                        .cost(program, opened.instance, memory)
-                        .lines(t)
-                        .map(mono),
-                )
-                .children(readout.activity(program, opened.instance, t).map(mono))
-        });
-        let mut line = div()
-            .id(SharedString::from(format!("open/{at}")))
-            .control(Role::Button, Words::as_is(name.clone()))
-            .min_h(px(56.))
-            .flex()
-            .items_center()
-            .gap(px(look::gap::LG))
-            .pl(px(look::GUTTER))
-            .border_b_1()
-            .border_color(palette.border())
-            .active(|style| style.opacity(look::PRESSED))
-            .child(match icon {
-                Some(icon) => svg()
-                    .path(SharedString::from(icon))
-                    .size(px(look::ICON_HIT))
-                    .flex_none()
-                    .text_color(palette.foreground())
-                    .into_any_element(),
-                None => div()
-                    .size(px(look::ICON_HIT))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .justify_center()
-                    .child(
-                        look::text(look::BODY, FontWeight::MEDIUM, palette.foreground())
-                            .child(initial(&name)),
-                    )
-                    .into_any_element(),
-            })
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .py(px(look::gap::MD))
-                    .flex()
-                    .flex_col()
-                    .child(
-                        look::text(look::BODY, FontWeight::NORMAL, palette.foreground())
-                            .truncate()
-                            .child(name.clone()),
-                    )
-                    .children(caption.map(|caption| {
-                        look::text(look::CAPTION, FontWeight::NORMAL, palette.muted())
-                            .truncate()
-                            .child(caption)
-                    }))
-                    .children(cost),
-            )
-            .on_click(cx.listener(move |root, _, window, cx| {
-                window.blur(cx);
-                root.open(program, cx);
-            }));
-        if badges.get(program).is_some_and(|count| *count > 0) {
-            line = line.child(dot(palette));
-        }
-        line.child(
-            div()
-                .id(SharedString::from(format!("open/{at}/close")))
-                .control(
-                    Role::Button,
-                    t.says(format!("Close {name}"), format!("{name} 닫기")),
-                )
-                .size(px(look::HIT))
-                .flex_none()
-                .flex()
-                .items_center()
-                .justify_center()
-                .child(
-                    svg()
-                        .path("icons/x.svg")
-                        .size(px(look::ICON_SHEET))
-                        .text_color(palette.muted()),
-                )
-                .on_click(cx.listener(move |root, _, _, cx| {
-                    cx.stop_propagation();
-                    root.close_program(program, cx)
-                })),
-        )
-    });
-    div()
-        .flex_1()
-        .min_h_0()
-        .flex()
-        .flex_col()
-        .child(header)
-        .child(
-            div()
-                .id("open")
-                .flex_1()
-                .min_h_0()
-                .overflow_y_scroll()
-                .children(app)
-                .children(rows)
-                .child(
-                    look::text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
-                        .px(px(look::GUTTER + 4.))
-                        .py(px(look::gap::LG))
-                        .child(t.says(
-                            "A closed program stays on Home.",
-                            "닫은 프로그램은 홈에 그대로 있습니다.",
-                        )),
-                ),
-        )
-}
-
 /// Notifications: the notices the programs posted, as the host's centre
 /// logs them (the desktop bell's list), newest first, each under its
 /// program's name and how long ago it came, an unread one in medium with a
@@ -895,14 +763,14 @@ pub fn open(
 /// read. Which notices there are, their words, their grouping and their
 /// links are each program's own; this list carries them and decides none
 /// of it.
-pub fn notifications(
+pub(super) fn notifications(
     heading: &Heading,
-    listed: (usize, bool, ListState),
+    (unread, listing): (usize, Listing),
     palette: Palette,
+    window: &Window,
     cx: &mut Context<Root>,
 ) -> Div {
     let t = Tongue::of(cx);
-    let (unread, caught_up, state) = listed;
     let on = {
         let network = heading.network.clone();
         match unread {
@@ -939,26 +807,21 @@ pub fn notifications(
         );
     }
     let screen = div().flex_1().min_h_0().flex().flex_col().child(header);
-    if caught_up {
-        return screen.child(empty(
-            "icons/bell.svg",
-            t.says("You\u{2019}re all caught up", "모두 확인했습니다"),
-            t.says(
-                "Notices from your programs land here.",
-                "프로그램이 보낸 알림이 여기에 모입니다.",
-            ),
-            palette,
-        ));
-    }
     let now = wall();
     let root = cx.entity().downgrade();
+    let state = match listing {
+        Listing::Rows(state) => state,
+        Listing::Empty(emptied) => {
+            return screen.child(quiet(emptied, now, palette, window, cx));
+        }
+    };
     let rows = list(state, move |index, _, cx| {
         root.update(cx, |root, cx| {
             let entry = root.notices.read(cx).entries.get(index).cloned();
             match entry {
                 Some(entry) => {
                     let row = row_of(root.drawn.rows(cx), &entry.program);
-                    notice(row, entry, now, palette, cx).into_any_element()
+                    notice(row, &entry, now, palette, cx).into_any_element()
                 }
                 None => clear_read(palette, cx).into_any_element(),
             }
@@ -969,20 +832,72 @@ pub fn notifications(
     screen.child(rows.flex_1().min_h_0().w_full().min_w_0())
 }
 
+fn quiet(
+    emptied: Option<Emptied>,
+    now: i64,
+    palette: Palette,
+    window: &Window,
+    cx: &mut Context<Root>,
+) -> Stateful<Div> {
+    let t = Tongue::of(cx);
+    let moment = (emptied.as_ref()).map_or(Moment::STILL, |emptied| emptied.moment(window, cx));
+    let root = cx.entity().downgrade();
+    let leaving = emptied.and_then(|emptied| {
+        emptied.leaving(moment, move |rows, index, cx| match rows.get(index) {
+            Some(entry) => {
+                let row = root
+                    .read_with(cx, |root, cx| row_of(root.drawn.rows(cx), &entry.program))
+                    .unwrap_or_default();
+                notice_face(&name_in(&row, entry), &row, entry, now, palette, t)
+            }
+            None => clear_read_face(clear_read_words(t), palette),
+        })
+    });
+    let [quiet, here] = emptied::words(t);
+    let lines = [
+        look::text(look::BODY, FontWeight::MEDIUM, palette.foreground()).child(quiet.clone()),
+        look::text(look::SECONDARY, FontWeight::NORMAL, palette.muted()).child(here),
+    ];
+    ducktape_host::a11y::live(
+        div().id("notifications/empty"),
+        Role::Status,
+        accesskit::Live::Polite,
+        quiet,
+    )
+    .debug_selector(|| "notifications/empty".to_owned())
+    .flex_1()
+    .min_h_0()
+    .relative()
+    .flex()
+    .flex_col()
+    .justify_center()
+    .px(px(look::GUTTER))
+    .child(emptied::quiet(px(96.), palette.agent_soft(), lines, moment))
+    .children(leaving)
+}
+
 fn clear_read(palette: Palette, cx: &mut Context<Root>) -> Stateful<Div> {
-    let named = Tongue::of(cx).says("Clear read", "읽은 알림 지우기");
-    div()
+    let named = clear_read_words(Tongue::of(cx));
+    clear_read_face(named.clone(), palette)
         .id("notifications/clear-read")
-        .control(Role::Button, named.clone())
+        .control(Role::Button, named)
         .debug_selector(|| "notifications/clear-read".to_owned())
+        .active(|style| style.opacity(look::PRESSED))
+        .on_click(cx.listener(|root, _, _, cx| root.clear_read(cx)))
+}
+
+fn clear_read_words(t: Tongue) -> Words {
+    t.says("Clear read", "읽은 알림 지우기")
+}
+
+fn clear_read_face(named: Words, palette: Palette) -> Div {
+    div()
         .w_full()
         .h(px(look::HIT))
         .px(px(look::GUTTER))
         .flex()
         .items_center()
-        .active(|style| style.opacity(look::PRESSED))
         .child(look::text(look::SECONDARY, FontWeight::MEDIUM, palette.muted()).child(named))
-        .on_click(cx.listener(|root, _, _, cx| root.clear_read(cx)))
 }
 
 /// One item of the Notifications list: a centre row by its id, or Clear read under them.
@@ -1000,17 +915,28 @@ pub(super) struct Notices {
     entries: Vec<Entry>,
     unread: usize,
     listed: Vec<Listed>,
-    _following: Option<Subscription>,
+    emptied: Option<Emptied>,
+    _following: Option<[Subscription; 2]>,
+}
+
+pub(super) enum Listing {
+    Rows(ListState),
+    Empty(Option<Emptied>),
+}
+
+fn unlisted() -> ListState {
+    ListState::new(0, ListAlignment::Top, px(0.))
 }
 
 impl Default for Notices {
     fn default() -> Self {
         Self {
-            state: ListState::new(0, ListAlignment::Top, px(0.)),
+            state: unlisted(),
             read_at: None,
             entries: Vec::new(),
             unread: 0,
             listed: Vec::new(),
+            emptied: None,
             _following: None,
         }
     }
@@ -1020,16 +946,35 @@ impl Notices {
     pub(super) fn following(notifications: &Entity<Notifications>, cx: &mut Context<Self>) -> Self {
         let mut notices = Self::default();
         notices.follow(notifications.read(cx));
-        notices._following = Some(cx.observe(notifications, |notices, notifications, cx| {
-            if notices.follow(notifications.read(cx)) {
-                cx.notify();
-            }
-        }));
+        notices._following = Some([
+            cx.subscribe(notifications, |notices, _, cleared: &Cleared, cx| {
+                notices.cleared(cleared, cx)
+            }),
+            cx.observe(notifications, |notices, notifications, cx| {
+                if notices.follow(notifications.read(cx)) {
+                    cx.notify();
+                }
+            }),
+        ]);
         notices
     }
 
-    pub(super) fn listed(&self) -> (usize, bool, ListState) {
-        (self.unread, self.entries.is_empty(), self.state.clone())
+    pub(super) fn listed(&self) -> (usize, Listing) {
+        let listing = match self.entries.is_empty() {
+            true => Listing::Empty(self.emptied.clone()),
+            false => Listing::Rows(self.state.clone()),
+        };
+        (self.unread, listing)
+    }
+
+    fn cleared(&mut self, cleared: &Cleared, cx: &App) {
+        let shown = self.entries.iter().map(|entry| entry.id);
+        if let Some(emptied) = Emptied::of(cleared, shown, &self.state, true, cx) {
+            self.state = unlisted();
+            self.entries.clear();
+            self.listed.clear();
+            self.emptied = Some(emptied);
+        }
     }
 
     fn follow(&mut self, notifications: &Notifications) -> bool {
@@ -1066,6 +1011,9 @@ impl Notices {
             if self.entries.get(was) != entries.get(is) {
                 self.state.remeasure_items(is..is + 1);
             }
+        }
+        if !entries.is_empty() {
+            self.emptied = None;
         }
         (self.entries, self.listed) = (entries, listed);
         true
@@ -1114,26 +1062,20 @@ fn unkept_runs(kept: &[bool]) -> Vec<Range<usize>> {
     runs
 }
 
+fn name_in(row: &Option<RailRow>, entry: &Entry) -> String {
+    row.as_ref().map_or_else(|| entry.program.clone(), name_of)
+}
+
 fn notice(
     row: Option<RailRow>,
-    entry: Entry,
+    entry: &Entry,
     now: i64,
     palette: Palette,
     cx: &mut Context<Root>,
 ) -> Stateful<Div> {
     let t = Tongue::of(cx);
-    let name = row.as_ref().map_or_else(|| entry.program.clone(), name_of);
-    let (title, body) = entry.said(t);
-    let lead = match &row {
-        Some(row) => glyph(row, 32., look::ICON_ROW, palette),
-        None => avatar(&name, 32., palette),
-    };
-    let since = Duration::from_secs(u64::try_from(now - entry.at).unwrap_or(0));
-    let when = ago(since, t);
-    let (weight, ink) = match entry.read {
-        true => (FontWeight::NORMAL, palette.muted()),
-        false => (FontWeight::MEDIUM, palette.foreground()),
-    };
+    let name = name_in(&row, entry);
+    let (title, _) = entry.said(t);
     let said = match entry.read {
         true => Words::as_is(format!("{name}: {title}")),
         false => t.says(
@@ -1141,9 +1083,39 @@ fn notice(
             format!("읽지 않음. {name}: {title}"),
         ),
     };
-    let body = Words::as_is(body.replace('\n', " "));
     let id = entry.id;
     let selector = format!("notifications/{id}");
+    notice_face(&name, &row, entry, now, palette, t)
+        .id(SharedString::from(selector.clone()))
+        .control(Role::Button, said)
+        .debug_selector(move || selector.clone())
+        .active(|style| style.opacity(look::PRESSED))
+        .on_click(cx.listener(move |root, _, window, cx| {
+            window.blur(cx);
+            root.open_notice(id, cx);
+        }))
+}
+
+fn notice_face(
+    name: &str,
+    row: &Option<RailRow>,
+    entry: &Entry,
+    now: i64,
+    palette: Palette,
+    t: Tongue,
+) -> Div {
+    let (title, body) = entry.said(t);
+    let lead = match row {
+        Some(row) => glyph(row, 32., look::ICON_ROW, palette),
+        None => avatar(name, 32., palette),
+    };
+    let since = Duration::from_secs(u64::try_from(now - entry.at).unwrap_or(0));
+    let when = ago(since, t);
+    let (weight, ink) = match entry.read {
+        true => (FontWeight::NORMAL, palette.muted()),
+        false => (FontWeight::MEDIUM, palette.foreground()),
+    };
+    let body = Words::as_is(body.replace('\n', " "));
     let words = div()
         .flex_1()
         .min_w_0()
@@ -1160,7 +1132,7 @@ fn notice(
                         .flex_1()
                         .min_w_0()
                         .truncate()
-                        .child(name),
+                        .child(name.to_owned()),
                 )
                 .child(
                     look::text(look::CAPTION, FontWeight::NORMAL, palette.muted())
@@ -1175,9 +1147,6 @@ fn notice(
                 .child(body)
         }));
     div()
-        .id(SharedString::from(selector.clone()))
-        .control(Role::Button, said)
-        .debug_selector(move || selector.clone())
         .w_full()
         .min_h(px(look::ROW_TALL))
         .flex()
@@ -1187,39 +1156,9 @@ fn notice(
         .px(px(look::GUTTER))
         .border_b_1()
         .border_color(palette.border())
-        .active(|style| style.opacity(look::PRESSED))
         .child(lead)
         .child(words)
         .children((!entry.read).then(|| dot(palette)))
-        .on_click(cx.listener(move |root, _, window, cx| {
-            window.blur(cx);
-            root.open_notice(id, cx);
-        }))
-}
-
-fn empty(icon: &'static str, title: Words, body: Words, palette: Palette) -> Div {
-    div()
-        .flex_1()
-        .flex()
-        .flex_col()
-        .items_center()
-        .justify_center()
-        .gap(px(look::gap::SM))
-        .py(px(40.))
-        .px(px(32.))
-        .child(
-            svg()
-                .path(icon)
-                .size(px(look::ICON_EMPTY))
-                .text_color(palette.faint()),
-        )
-        .child(look::text(look::BODY, FontWeight::MEDIUM, palette.foreground()).child(title))
-        .child(
-            look::text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
-                .max_w(px(280.))
-                .text_center()
-                .child(body),
-        )
 }
 
 /// A program on its way (SPEC §7.3 "loading"): its glyph, its name and the
@@ -1254,42 +1193,79 @@ pub fn opening(row: &RailRow, palette: Palette, t: Tongue) -> Div {
 /// picks its tab's root. Notifications carries a dot while a notice is
 /// unread (Expo's tab dot: 8 in a 2 ring of the ground, never a count), and
 /// says how many to a screen reader as the desktop's bell does.
+pub struct Dock {
+    pub bar: Vec<Tab>,
+    pub places: Vec<Place>,
+    pub showing: Option<String>,
+}
+
+struct DockCell {
+    id: SharedString,
+    label: Words,
+    icon: SharedString,
+    chosen: bool,
+    tab: Tab,
+    route: Option<String>,
+}
+
+fn cells(on: Tab, dock: Dock, t: Tongue) -> Vec<DockCell> {
+    let place_cell = |place: &Place| DockCell {
+        id: format!("tab/place/{}", place.route).into(),
+        label: Words::as_is(place.name.clone()),
+        icon: place.icon.clone().into(),
+        chosen: on == Tab::Main && dock.showing.as_deref() == Some(place.route.as_str()),
+        tab: Tab::Main,
+        route: Some(place.route.clone()),
+    };
+    let tab_cell = |tab: Tab| {
+        let (id, label, icon) = match tab {
+            Tab::Home | Tab::Main => ("tab/home", t.says("Home", "홈"), "icons/house.svg"),
+            Tab::Notifications => (
+                "tab/notifications",
+                t.says("Notifications", "알림"),
+                "icons/bell.svg",
+            ),
+            Tab::Account => (
+                "tab/account",
+                t.says("Settings", "설정"),
+                "icons/circle-user.svg",
+            ),
+        };
+        DockCell {
+            id: id.into(),
+            label,
+            icon: icon.into(),
+            chosen: on == tab,
+            tab,
+            route: None,
+        }
+    };
+    (dock.bar.iter())
+        .flat_map(|tab| match tab {
+            Tab::Main => dock.places.iter().map(place_cell).collect(),
+            tab => vec![tab_cell(*tab)],
+        })
+        .collect()
+}
+
 pub fn tab_bar(
     on: Tab,
+    dock: Dock,
     unread: usize,
     inset: Pixels,
     palette: Palette,
     cx: &mut Context<Root>,
 ) -> Div {
     let t = Tongue::of(cx);
-    let tabs = [
-        (
-            Tab::Home,
-            "tab/home",
-            t.says("Home", "홈"),
-            "icons/house.svg",
-        ),
-        (
-            Tab::Open,
-            "tab/open",
-            t.says("Open", "열림"),
-            "icons/archive.svg",
-        ),
-        (
-            Tab::Notifications,
-            "tab/notifications",
-            t.says("Notifications", "알림"),
-            "icons/bell.svg",
-        ),
-        (
-            Tab::Account,
-            "tab/account",
-            t.says("Settings", "설정"),
-            "icons/circle-user.svg",
-        ),
-    ];
-    let items = tabs.map(|(tab, id, label, icon)| {
-        let chosen = on == tab;
+    let items = cells(on, dock, t).into_iter().map(|cell| {
+        let DockCell {
+            id,
+            label,
+            icon,
+            chosen,
+            tab,
+            route,
+        } = cell;
         let (tone, weight) = match chosen {
             true => (palette.foreground(), FontWeight::MEDIUM),
             false => (palette.muted(), FontWeight::NORMAL),
@@ -1321,11 +1297,12 @@ pub fn tab_bar(
             };
             glyph = glyph.child(marker);
         }
+        let selector = id.to_string();
         let mut item = div()
             .id(id)
             .control(Role::Tab, name)
             .aria_selected(chosen)
-            .debug_selector(move || id.to_owned())
+            .debug_selector(move || selector)
             .flex_1()
             .relative()
             .flex()
@@ -1337,7 +1314,10 @@ pub fn tab_bar(
             .child(look::text(look::TINY, weight, tone).child(label))
             .on_click(cx.listener(move |root, _, window, cx| {
                 window.blur(cx);
-                root.pick(tab, cx);
+                match &route {
+                    Some(route) => root.pick_place(route, cx),
+                    None => root.pick(tab, cx),
+                }
             }));
         if chosen {
             item = item.child(
@@ -1373,8 +1353,51 @@ fn waits(rail: &[RailRow]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ducktape_host::locale::Phrase;
     use ducktape_host::runtime::Note;
     use view_wire::manifest::Tint;
+
+    #[test]
+    fn the_dock_draws_the_main_views_places_first_and_lights_the_one_it_shows() {
+        let place = |route: &str, name: &str| Place {
+            route: route.into(),
+            icon: "icons/house.svg".into(),
+            name: name.into(),
+        };
+        let dock = |showing: Option<&str>| Dock {
+            bar: vec![Tab::Main, Tab::Notifications, Tab::Account],
+            places: vec![place("desk", "Desk"), place("workspace", "Workspace")],
+            showing: showing.map(str::to_owned),
+        };
+        let drawn = |on: Tab, dock: Dock| -> Vec<(String, bool, Option<String>)> {
+            (cells(on, dock, Tongue::English).into_iter())
+                .map(|cell| (cell.label.to_string(), cell.chosen, cell.route))
+                .collect()
+        };
+        assert_eq!(
+            drawn(Tab::Main, dock(Some("workspace"))),
+            [
+                ("Desk".to_owned(), false, Some("desk".to_owned())),
+                ("Workspace".to_owned(), true, Some("workspace".to_owned())),
+                ("Notifications".to_owned(), false, None),
+                ("Settings".to_owned(), false, None),
+            ]
+        );
+        let lit: Vec<_> = (drawn(Tab::Account, dock(Some("desk"))).into_iter())
+            .filter(|(_, chosen, _)| *chosen)
+            .map(|(label, ..)| label)
+            .collect();
+        assert_eq!(lit, ["Settings"], "a place lit while another tab is on");
+        let own = Dock {
+            bar: vec![Tab::Home, Tab::Notifications, Tab::Account],
+            places: Vec::new(),
+            showing: None,
+        };
+        let labels: Vec<_> = (drawn(Tab::Home, own).into_iter())
+            .map(|(label, ..)| label)
+            .collect();
+        assert_eq!(labels, ["Home", "Notifications", "Settings"]);
+    }
 
     #[test]
     fn home_waits_while_the_rail_is_empty_or_a_program_is_still_read() {
@@ -1397,6 +1420,49 @@ mod tests {
             !waits(&[row("Chat", None)]),
             "a program with a view ends it"
         );
+    }
+
+    #[test]
+    fn home_counts_the_programs_only_once_they_were_read() {
+        let me = (7, "eddy".to_owned());
+        let said = |list, count| who_and_how_many(Some(&me), list, count, Tongue::English);
+        assert_eq!(said(ProgramList::Unreached, 0), "eddy");
+        assert_eq!(said(ProgramList::Coming, 0), "eddy");
+        assert_eq!(said(ProgramList::Read, 0), "eddy · 0 programs");
+        assert_eq!(said(ProgramList::Read, 1), "eddy · 1 program");
+        let nobody = who_and_how_many(None, ProgramList::Read, 8, Tongue::Korean);
+        assert_eq!(nobody, "프로그램 8개");
+    }
+
+    #[test]
+    fn a_network_that_is_away_is_said_once_on_home() {
+        for link in [Link::Reconnecting, Link::Offline] {
+            let heading = Heading {
+                network: "lab".into(),
+                connected: true,
+                link,
+                ..Default::default()
+            };
+            let over = |body_says_away| {
+                caption_over(
+                    &heading,
+                    Words::as_is("eddy"),
+                    body_says_away,
+                    Tongue::English,
+                )
+            };
+            assert_eq!(over(true), "eddy");
+            assert_eq!(over(false), "lab · reconnecting");
+            assert!(heading.reached_for(), "its mark does not breathe");
+        }
+        let refused = Heading {
+            connected: true,
+            link: Link::Disconnected(Phrase::as_is("node answered 403: forbidden")),
+            ..Default::default()
+        };
+        assert!(refused.refused() && !refused.reached_for());
+        let answers = Heading::default();
+        assert!(!answers.refused() && !answers.reached_for());
     }
 
     #[test]
@@ -1458,42 +1524,6 @@ mod tests {
             prep: Prep::Settled,
             door: Door::Rail,
         }
-    }
-
-    #[test]
-    fn an_open_row_says_its_age_only_once_it_is_seated_in_this_run() {
-        let then = Instant::now();
-        let later = then + Duration::from_secs(180);
-        let opened = |left, seated| Opened {
-            program: "chat",
-            instance: 1,
-            left,
-            seated,
-        };
-        let listed = opened(None, false);
-        assert_eq!(
-            open_caption(None, &listed, later, Tongue::English),
-            None,
-            "from the last launch"
-        );
-        assert_eq!(
-            open_caption(Some(""), &listed, later, Tongue::English),
-            None
-        );
-        assert_eq!(
-            open_caption(Some("general"), &listed, later, Tongue::English),
-            Some(Words::as_is("general"))
-        );
-        let on_top = opened(None, true);
-        assert_eq!(
-            open_caption(None, &on_top, later, Tongue::Korean),
-            Some(Words::as_is("방금"))
-        );
-        let left = opened(Some(then), true);
-        assert_eq!(
-            open_caption(Some("general"), &left, later, Tongue::Korean),
-            Some(Words::as_is("general · 3분 전"))
-        );
     }
 
     #[test]

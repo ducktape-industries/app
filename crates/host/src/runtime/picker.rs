@@ -6,8 +6,8 @@
 //! blocking thread and held for the view, by handle, until it lets go of
 //! them (`file.release`) or goes away. Files pasted (`clipboard.files`)
 //! or dropped on the view (`Event::FileDrop`) are held the same way, a
-//! pasted picture in an unnamed file of its own, so the host's memory
-//! never holds what a view keeps. `op.put` reads each slice it names a
+//! pasted picture in an unnamed file of its own; a voice a microphone piece
+//! took is held as the recorder coded it. `op.put` reads each slice it names a
 //! part at a time ([`read`]) and sends it to the node; `file.read` hands
 //! the view the range it asks of one. A view gets each file's own name,
 //! never its path.
@@ -64,6 +64,11 @@ impl Held {
                 told
             })
             .collect()
+    }
+
+    #[cfg(feature = "av")]
+    pub(super) fn holder(self) -> crate::render::Holds {
+        Arc::new(move |file| self.hold(vec![file]).remove(0))
     }
 
     fn get(&self, handle: u64) -> Option<Arc<dyn Picked>> {

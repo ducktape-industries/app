@@ -1,20 +1,23 @@
-//! The network rail of the Sidebar and MenuBar layouts: a tile for each network this device knows, in the
-//! order the person keeps, then Add a network… and Manage networks…. A tile switches; its menu switches or
-//! opens the network apart; a tile dropped on another takes that tile's place.
+//! The network rail of the Sidebar and MenuBar layouts: a tile for each network this device knows, in the person's
+//! order, then Add a network… and Manage networks…. A tile switches, its menu opens a new window on it, and one dropped
+//! on another takes its place. The mark in use breathes while reached for, hops as it is back, and may stand elsewhere.
 
 use super::{Chrome, Hang, NetworksDrawn};
 use crate::a11y::Control as _;
 use crate::shell::entities::{NetworkTile, Overlay, Popover};
 use crate::shell::ink::{Ink, mono, sans};
 use ducktape_host::locale::{Tongue, Words};
-use ducktape_host::render::network_mark;
+use ducktape_host::motion::{self, Curve};
+use ducktape_host::render::{breathing, mark_place, network_mark};
+use ducktape_host::runtime::notify::OpensIn;
 use ducktape_host::runtime::pictures::NetworkMark;
-use ducktape_host::session::{NetworkAction, SWITCHER_TAIL, Surface};
+use ducktape_host::session::{KnownNetwork, NetworkAction, SWITCHER_TAIL, Surface};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use std::time::Duration;
 
 pub(in crate::shell) const NETWORK_RAIL: f32 = 52.;
-const TILE: f32 = 36.;
+pub(super) const TILE: f32 = 36.;
 const GAP: f32 = 8.;
 const MARK: f32 = 4.;
 const HOVER_MARK: f32 = 18.;
@@ -23,6 +26,10 @@ const UNREAD_SHOWN_UP_TO: usize = 99;
 const TIP_HEIGHT: f32 = 47.;
 const MENU: f32 = 210.;
 const MENU_ROW: f32 = 28.;
+const HOPS: [(Duration, f32); 2] = [
+    (Duration::from_millis(260), 6.),
+    (Duration::from_millis(160), 1.5),
+];
 
 #[derive(Clone)]
 struct DraggedTile {
@@ -56,6 +63,50 @@ fn unread_shown(unread: usize) -> String {
     }
 }
 
+/// Where in the sidebar the tile `at` this place stands, under the network's name.
+pub(super) fn tile_at(at: usize) -> [f32; 2] {
+    [GAP, GAP + at as f32 * (TILE + GAP)]
+}
+
+/// The mark of the network in use, as its tile wears it.
+pub(super) fn worn(network: &KnownNetwork, ink: &Ink) -> Div {
+    let initial = div().bg(ink.ink).child(letter_of(&network.name));
+    sans(500, 13.)
+        .size(px(TILE))
+        .flex()
+        .items_center()
+        .justify_center()
+        .text_color(ink.bg)
+        .child(network_mark(network.mark.as_ref(), px(TILE), initial))
+}
+
+fn tile_group(at: usize) -> SharedString {
+    format!("network-tile/{at}").into()
+}
+
+/// A tile's fill and its letter's ink.
+fn inks(tile: &NetworkTile, ink: &Ink) -> (Hsla, Hsla) {
+    match (tile.network.current(), tile.connecting) {
+        (true, _) => (ink.ink, ink.bg),
+        (false, true) => (ink.bg, ink.ink),
+        (false, false) => (ink.surface, ink.ink),
+    }
+}
+
+/// How high the mark is over its tile so long after its network was reached again; none once it stands.
+fn hopped(since: Duration) -> Option<f32> {
+    let mut into = since;
+    for (lasts, high) in HOPS {
+        if into < lasts {
+            let way = into.as_secs_f32() / lasts.as_secs_f32();
+            let falls = Curve::Accelerate.at((2. * way - 1.).abs(), lasts);
+            return Some(high * (1. - falls));
+        }
+        into -= lasts;
+    }
+    None
+}
+
 fn letter_of(name: &str) -> SharedString {
     let first = name.chars().next();
     let letter: String = first
@@ -68,12 +119,16 @@ impl Chrome {
     pub(super) fn network_rail(
         &mut self,
         drawn: NetworksDrawn,
-        _: &mut Window,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let ink = &Ink::of(ducktape_host::theme::chosen(cx), drawn.dark);
+        let hop = self.hop(window, cx);
         let tiles: Vec<AnyElement> = (drawn.tiles.iter().enumerate())
-            .map(|(at, tile)| self.network_tile(at, tile, drawn.open == Some(at), ink, cx))
+            .map(|(at, tile)| {
+                let face = self.tile_face(at, &drawn, hop, ink, window, cx);
+                self.network_tile(at, tile, face, drawn.open == Some(at), ink, cx)
+            })
             .collect();
         let (windows, from, last, outline) = (
             self.windows.clone(),
@@ -137,10 +192,51 @@ impl Chrome {
             .into_any_element()
     }
 
+    fn hop(&mut self, window: &Window, cx: &App) -> f32 {
+        let since = self
+            .reached_again
+            .map(|then| motion::now(cx).saturating_duration_since(then));
+        let high = since.and_then(hopped);
+        match high {
+            Some(_) => window.request_animation_frame(),
+            None => self.reached_again = None,
+        }
+        high.unwrap_or_default()
+    }
+
+    fn tile_face(
+        &self,
+        at: usize,
+        drawn: &NetworksDrawn,
+        hop: f32,
+        ink: &Ink,
+        window: &Window,
+        cx: &App,
+    ) -> AnyElement {
+        let tile = &drawn.tiles[at];
+        let network = &tile.network;
+        let stepped = self.stepped_out.as_ref();
+        if tile.awaits_the_mark || stepped.is_some_and(|stepped| stepped.left(network)) {
+            return mark_place(px(TILE), ink.line).into_any_element();
+        }
+        if !network.current() {
+            let bg = ink.bg;
+            let initial = div()
+                .bg(inks(tile, ink).0)
+                .group_hover(tile_group(at), move |style| style.bg(bg))
+                .child(letter_of(&network.name));
+            return network_mark(network.mark.as_ref(), px(TILE), initial);
+        }
+        let mark = worn(network, ink).into_any_element();
+        let mark = breathing(mark, tile.reached_for && drawn.motion, window, cx);
+        (div().relative().top(px(-hop)).child(mark)).into_any_element()
+    }
+
     fn network_tile(
         &self,
         at: usize,
         tile: &NetworkTile,
+        face: AnyElement,
         open: bool,
         ink: &Ink,
         cx: &mut Context<Self>,
@@ -150,7 +246,6 @@ impl Chrome {
         let menu = Overlay::Menu(Popover::NetworkTile(at));
         let label = network.label();
         let node = network.node().to_owned();
-        let letter = letter_of(&network.name);
         let unread = (!current)
             .then_some(tile.unread)
             .filter(|unread| *unread > 0);
@@ -165,30 +260,20 @@ impl Chrome {
             ),
             (false, None) => Words::as_is(label.clone()),
         };
-        let (fill, glyph) = match (current, tile.connecting) {
-            (true, _) => (ink.ink, ink.bg),
-            (false, true) => (ink.bg, ink.ink),
-            (false, false) => (ink.surface, ink.ink),
-        };
-        let group = SharedString::from(format!("network-tile/{at}"));
+        let (fill, glyph) = inks(tile, ink);
+        let group = tile_group(at);
         let switch = (network.offers(Surface::Switcher, false).into_iter().next())
             .map(|action| self.on_network(action));
         let (toggle, toggle_by_key) = (self.toggle(menu), self.toggle(menu));
         let (windows, from) = (self.windows.clone(), self.session.clone());
-        let (bg, strong, outline) = (ink.bg, ink.strong, ink.ink);
+        let (strong, outline) = (ink.strong, ink.ink);
         let dragged = DraggedTile {
             node: node.clone(),
-            letter: letter.clone(),
+            letter: letter_of(&network.name),
             picture: network.mark.clone(),
             fill,
             glyph,
         };
-        let initial = div()
-            .bg(fill)
-            .when(!current, |initial| {
-                initial.group_hover(group.clone(), move |style| style.bg(bg))
-            })
-            .child(letter);
         let face = crate::a11y::keyboard(
             sans(500, 13.)
                 .id(SharedString::from(format!("network-rail/{node}")))
@@ -238,7 +323,7 @@ impl Chrome {
                     let action = NetworkAction::Move(dragged.node.clone(), at);
                     windows.update(cx, |windows, cx| windows.act(action, &from, cx));
                 })
-                .child(network_mark(network.mark.as_ref(), px(TILE), initial)),
+                .child(face),
             ink.ink,
         );
         let mark = match current {
@@ -377,7 +462,7 @@ impl Chrome {
                         "switch",
                         t.says(format!("Switch to {label}"), format!("{label}(으)로 전환")),
                     ),
-                    NetworkAction::Apart(_) => ("apart", t.says("Open separately", "따로 열기")),
+                    NetworkAction::Apart(_) => ("apart", OpensIn::NewWindow.said(t)),
                     _ => return None,
                 };
                 let run = self.on_network(action);
@@ -416,7 +501,15 @@ impl Chrome {
 
 #[cfg(test)]
 mod tests {
-    use super::{letter_of, unread_shown};
+    use super::{hopped, letter_of, unread_shown};
+
+    #[test]
+    fn a_mark_whose_network_is_back_hops_twice_and_stands() {
+        let high = |ms| hopped(std::time::Duration::from_millis(ms));
+        assert_eq!((high(0), high(130)), (Some(0.), Some(6.)));
+        assert!(high(260).unwrap() < 0.1 && high(340).unwrap() > 1.);
+        assert_eq!(high(420), None);
+    }
 
     #[test]
     fn a_tile_counts_up_to_ninety_nine_and_says_more_past_it() {

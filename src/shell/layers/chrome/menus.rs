@@ -118,7 +118,9 @@ impl Chrome {
                                     Link::Reconnecting => {
                                         t.says("Reconnecting", "다시 연결하는 중")
                                     }
-                                    Link::Disconnected(_) => t.says("Disconnected", "연결 끊김"),
+                                    Link::Offline | Link::Disconnected(_) => {
+                                        t.says("Disconnected", "연결 끊김")
+                                    }
                                 },
                             )))
                             .child(

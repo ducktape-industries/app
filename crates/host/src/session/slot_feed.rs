@@ -1,0 +1,151 @@
+//! What a shell tells the view in its network's `sidebar` slot, the same from the desktop's windows
+//! and the phone's stack: the program in the role, the rail and which of its programs have no door
+//! of their own, the notification centre's unread items, and a pane coming to show an item.
+use super::{Chain, Notifications, Rail};
+use crate::runtime::{Door, RailRow, Ships, intern, slot};
+use view_wire::methods::{
+    SlotDoorless, SlotRail, SlotRow, SlotShowing, SlotUnread, SlotUnreadItem,
+};
+
+pub fn sidebar_of(chain: &Chain) -> Option<&'static str> {
+    (chain.node.as_ref())
+        .and_then(|node| node.roles.bound(slot::ROLE).ok())
+        .map(|program| intern(program))
+}
+
+pub fn publish_rail(chain: &str, rail: &Rail) {
+    let views = || (rail.rows().iter()).filter(|row| row.ships == Ships::View);
+    slot::publish_doorless(chain, doorless_of(views()));
+    let rows = views()
+        .map(|row| SlotRow {
+            program: row.program.to_owned(),
+            label: row.label.clone(),
+            group: row.group.clone(),
+            badge: rail.badge(row.program),
+        })
+        .collect();
+    slot::publish_rail(chain, SlotRail { rows });
+}
+
+fn doorless_of<'a>(views: impl Iterator<Item = &'a RailRow>) -> SlotDoorless {
+    let programs = views
+        .filter(|row| row.door == Door::LinksOnly)
+        .map(|row| row.program.to_owned())
+        .collect();
+    SlotDoorless { programs }
+}
+
+pub fn publish_unread(chain: &str, notifications: &Notifications) {
+    let items = (notifications.unread_items().into_iter())
+        .map(|item| SlotUnreadItem {
+            program: item.program,
+            item: item.item,
+            title: item.title,
+            unread: item.unread,
+            posted: u64::try_from(item.posted).unwrap_or(0),
+        })
+        .collect();
+    slot::publish_unread(chain, SlotUnread { items });
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Named {
+    pub item: Option<String>,
+    pub title: Option<String>,
+}
+
+pub fn opening(
+    (window, program): (u32, &str),
+    before: Named,
+    after: Named,
+    origin_of: impl FnOnce(&str) -> Option<u64>,
+) -> Option<(SlotShowing, Option<u64>)> {
+    let retitled = before.item == after.item;
+    if retitled && before.title == after.title {
+        return None;
+    }
+    let item = after.item?;
+    let (origin, before) = match retitled {
+        true => (None, String::new()),
+        false => (origin_of(&item), before.item.unwrap_or_default()),
+    };
+    let showing = SlotShowing {
+        window,
+        program: program.to_owned(),
+        item,
+        title: after.title.unwrap_or_default(),
+        retitled,
+        before,
+    };
+    Some((showing, origin))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn named(item: Option<&str>, title: Option<&str>) -> Named {
+        Named {
+            item: item.map(str::to_owned),
+            title: title.map(str::to_owned),
+        }
+    }
+
+    #[test]
+    fn a_pane_tells_an_opening_as_its_item_comes_and_a_retitle_as_its_items_title_moves() {
+        let told = |before: Named, after: Named| {
+            opening((3, "chat"), before, after, |item| {
+                assert_eq!(item, "general");
+                Some(7)
+            })
+            .map(|(showing, origin)| (showing.retitled, showing.before, origin))
+        };
+        let general = || named(Some("general"), Some("#general"));
+        assert_eq!(told(named(None, None), named(None, Some("Chat"))), None);
+        assert_eq!(told(general(), general()), None);
+        assert_eq!(
+            told(named(None, None), general()),
+            Some((false, String::new(), Some(7)))
+        );
+        assert_eq!(
+            told(general(), named(None, Some("#lobby"))),
+            None,
+            "a pane between places tells nothing: its title waits for its item"
+        );
+        assert_eq!(
+            told(named(Some("random"), None), general()),
+            Some((false, "random".to_owned(), Some(7)))
+        );
+        assert_eq!(
+            told(named(Some("general"), Some("Chat")), general()),
+            Some((true, String::new(), None))
+        );
+    }
+
+    #[test]
+    fn the_slot_hears_which_views_on_the_rail_have_no_door_of_their_own() {
+        let row = |program: &'static str, ships, door| crate::runtime::RailRow {
+            program,
+            label: program.into(),
+            icon: String::new(),
+            tint: view_wire::manifest::Tint::None,
+            group: None,
+            description: String::new(),
+            note: None,
+            ships,
+            prep: crate::runtime::Prep::Settled,
+            door,
+        };
+        let rows = [
+            row("chat", Ships::View, Door::Rail),
+            row("conversations", Ships::View, Door::LinksOnly),
+            row("profile", Ships::View, Door::LinksOnly),
+            row("identity", Ships::View, Door::Settings),
+        ];
+        assert_eq!(
+            doorless_of(rows.iter()).programs,
+            ["conversations", "profile"]
+        );
+        assert!(doorless_of(rows[..1].iter()).programs.is_empty());
+    }
+}

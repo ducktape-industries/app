@@ -217,6 +217,7 @@ fn a_menu_keeps_the_keys_that_move_inside_it(cx: &mut TestAppContext) {
             [("chat".to_owned(), Permission::Silent)].into(),
         )]
         .into(),
+        other_network: Default::default(),
         unasked: None,
     };
     center.lock().post(
@@ -504,7 +505,7 @@ fn a_menu_hangs_four_pixels_under_the_bar_at_every_scale(cx: &mut TestAppContext
             assert_eq!(card[1], 40, "{name} at {scale}x: {card:?}");
             if overlay == Overlay::Menu(Popover::Notifications) && scale == 1. {
                 let footer = find(&nodes, "Button", "Notification settings");
-                assert_eq!(footer["bounds"][1], 221, "{}", footer["bounds"]);
+                assert_eq!(footer["bounds"][1], 305, "{}", footer["bounds"]);
             }
         }
     }

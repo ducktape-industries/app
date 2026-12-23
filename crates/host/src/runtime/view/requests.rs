@@ -667,6 +667,8 @@ mod tests {
             on_submit: None,
             style: crate::render::plain_style(),
             language: None,
+            drawn_tokens: Default::default(),
+            children: Vec::new(),
         }
     }
 

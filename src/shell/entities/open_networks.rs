@@ -76,6 +76,11 @@ impl OpenNetworks {
         self.waiting.contains(chain)
     }
 
+    /// The person moved on from `chain` before it connected: it is not opened again.
+    pub(crate) fn passed_over(&mut self, chain: &str) {
+        self.waiting.remove(chain);
+    }
+
     pub(crate) fn chain_of_node(&self, node: &str) -> Option<String> {
         (self.kept.records())
             .find(|(_, opened)| opened.node == node)

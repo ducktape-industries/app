@@ -19,8 +19,29 @@ use std::collections::BTreeMap;
 #[derive(Clone, PartialEq)]
 pub(crate) struct NetworkTile {
     pub(crate) network: KnownNetwork,
+    /// The app's mark stands in the middle of the desk, and this place waits for it.
+    pub(crate) awaits_the_mark: bool,
+    /// The app reaches for it again: its mark breathes.
+    pub(crate) reached_for: bool,
     pub(crate) unread: usize,
     pub(crate) connecting: bool,
+}
+
+/// How the node in use is away, where the desk does not say it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(crate) enum Away {
+    /// The app reaches for it again by itself.
+    ReachedFor,
+    /// It refused the app, and only a person asks it again.
+    Refused,
+}
+
+/// The network in use once its node refused the app, and its tile, where the rail has one for it.
+#[derive(Clone, PartialEq)]
+pub(crate) struct Refused {
+    pub(crate) tile: Option<(usize, KnownNetwork)>,
+    pub(crate) network: String,
+    pub(crate) link: Link,
 }
 
 /// The programs as the bar's tabs draw them: empty where no tab is drawn.
@@ -29,6 +50,8 @@ pub(crate) struct Tabs {
     pub(crate) focused: Option<&'static str>,
     pub(crate) listed: Vec<Listed>,
     pub(crate) rows: Vec<RailRow>,
+    /// The programs could not be read, and the desk says why.
+    pub(crate) unread: bool,
     pub(crate) badges: BTreeMap<&'static str, i64>,
 }
 
@@ -52,6 +75,7 @@ pub(crate) struct Bar {
     pub(crate) unread: usize,
     pub(crate) standing: Standing,
     pub(crate) open: Option<Overlay>,
+    pub(crate) away: Option<Away>,
     pub(crate) tabs: Tabs,
 }
 
@@ -93,6 +117,7 @@ pub(crate) struct ChromeDrawn {
 #[derive(Clone, PartialEq)]
 pub(crate) struct NetworksDrawn {
     pub(crate) dark: bool,
+    pub(crate) motion: bool,
     pub(crate) open: Option<usize>,
     pub(crate) tiles: Vec<NetworkTile>,
 }
@@ -102,15 +127,19 @@ pub(crate) struct NetworksDrawn {
 pub(crate) struct HeadDrawn {
     pub(crate) dark: bool,
     pub(crate) network: String,
+    /// The app reaches for its node again.
+    pub(crate) reached_for: bool,
 }
 
-/// What lays the parts out, and the view in the sidebar's slot, once it has one, with its seat,
-/// once it is seated.
+/// What lays the parts out: the view in the sidebar's slot, with its seat once the network's programs
+/// could be read, and how the node in use is away, with the refusal the sidebar says over its rows.
 #[derive(Clone, PartialEq)]
 pub(crate) struct ChromeFrame {
     pub(crate) layout: crate::backend::Layout,
     pub(crate) dark: bool,
     pub(crate) hosted: Option<(u64, Option<Entity<Seat>>)>,
+    pub(crate) away: Option<Away>,
+    pub(crate) refused: Option<Refused>,
 }
 
 /// The entities a window's chrome is derived from.
@@ -153,10 +182,11 @@ impl ChromeSources {
                 sidebar_width: prefs.sidebar_width,
                 network: session.network.clone(),
                 connecting: session.connecting,
-                link: session.link.clone(),
+                link: reads.read(&self.rail).link_shown(&session.link),
                 unread: reads.read(&self.notifications).unread(),
                 standing: reads.read(&self.account).get().standing(),
                 open,
+                away: self.away(reads),
                 tabs: match tabbed {
                     true => self.tabs(reads),
                     false => Tabs::default(),
@@ -166,6 +196,33 @@ impl ChromeSources {
         }
     }
 
+    fn away(&self, reads: &Reads) -> Option<Away> {
+        let (session, rail) = (reads.read(&self.session).get(), reads.read(&self.rail));
+        if session.connecting || rail.says_away(&session.link) {
+            return None;
+        }
+        match rail.link_shown(&session.link) {
+            Link::Reconnecting => Some(Away::ReachedFor),
+            Link::Disconnected(_) => Some(Away::Refused),
+            Link::Connected | Link::Offline => None,
+        }
+    }
+
+    fn refused(&self, reads: &Reads) -> Option<Refused> {
+        let layout = reads.read(&self.prefs).get().layout_or_default();
+        let sidebar = self.kind == WindowKind::Console && layout == crate::backend::Layout::Sidebar;
+        let refused = sidebar && self.away(reads) == Some(Away::Refused);
+        refused.then(|| {
+            let session = reads.read(&self.session).get();
+            let networks = networks_of(reads.read(&self.known).get(), session);
+            Refused {
+                tile: (networks.into_iter().enumerate()).find(|(_, network)| network.current()),
+                network: session.network.clone(),
+                link: session.link.clone(),
+            }
+        })
+    }
+
     fn tabs(&self, reads: &Reads) -> Tabs {
         let (rail, front) = (reads.read(&self.rail), reads.read(&self.front).get());
         let popped = reads.read(&self.popped).get();
@@ -173,6 +230,7 @@ impl ChromeSources {
             focused: front.focused,
             listed: [&front.open[..], &popped.open[..]].concat(),
             rows: rail.rows().to_vec(),
+            unread: rail.unread(),
             badges: rail.badges().clone(),
         }
     }
@@ -182,7 +240,7 @@ impl ChromeSources {
             Overlay::Menu(Popover::Node) => {
                 let session = reads.read(&self.session).get();
                 MenuStates::Node(Box::new(NodeStates {
-                    link: session.link.clone(),
+                    link: reads.read(&self.rail).link_shown(&session.link),
                     network: session.network.clone(),
                     connected_rpc: session.connected_rpc.clone(),
                     networks: networks_of(reads.read(&self.known).get(), session),
@@ -235,6 +293,7 @@ impl ChromeSources {
         };
         NetworksDrawn {
             dark: prefs.dark(),
+            motion: prefs.motion,
             open: match *reads.read(&self.overlays).get() {
                 Some(Overlay::Menu(Popover::NetworkTile(at))) => Some(at),
                 _ => None,
@@ -257,6 +316,8 @@ impl ChromeSources {
         reads: &Reads,
     ) -> Vec<NetworkTile> {
         let nets = reads.read(&self.held_nets).get();
+        let unlisted = reads.read(&self.rail).unread();
+        let reached_for = self.away(reads) == Some(Away::ReachedFor);
         networks_of(known, session)
             .into_iter()
             .map(|network| {
@@ -269,6 +330,8 @@ impl ChromeSources {
                     same_chain || its_node
                 });
                 NetworkTile {
+                    awaits_the_mark: unlisted && network.current(),
+                    reached_for: reached_for && network.current(),
                     unread: held.map_or(0, |net| reads.read(&net.notifications).unread()),
                     connecting: held.is_some_and(|net| reads.read(&net.session).get().connecting),
                     network,
@@ -281,18 +344,22 @@ impl ChromeSources {
         HeadDrawn {
             dark: reads.read(&self.prefs).get().dark(),
             network: reads.read(&self.session).get().network.clone(),
+            reached_for: self.away(reads) == Some(Away::ReachedFor),
         }
     }
 
     fn frame_drawn(&self, reads: &Reads) -> ChromeFrame {
         let prefs = reads.read(&self.prefs).get();
+        let unread = reads.read(&self.rail).unread();
         ChromeFrame {
             layout: prefs.layout_or_default(),
             dark: prefs.dark(),
             hosted: reads.read(&self.sidebar).hosted().map(|hosted| {
                 let seat = reads.read(&self.seats).seat(hosted.instance);
-                (hosted.instance, seat)
+                (hosted.instance, seat.filter(|_| !unread))
             }),
+            away: self.away(reads),
+            refused: self.refused(reads),
         }
     }
 

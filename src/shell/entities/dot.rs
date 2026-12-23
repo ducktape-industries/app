@@ -1,6 +1,6 @@
 //! Where one window's status dot sits, the node button's empty well as the bar last laid it out
 //! (chrome's probe commits it after the frame), and what the dot draws there, derived at the top.
-use super::{Prefs, Session, Slice};
+use super::{Prefs, Rail, Session, Slice};
 use ducktape_host::session::{Derived, Link, Reads};
 use gpui_kit::{App, AppContext as _, Bounds, Entity, Pixels};
 
@@ -20,6 +20,7 @@ pub(crate) struct DotDrawn {
 pub(crate) struct DotSources {
     pub(crate) slot: Entity<DotSlot>,
     pub(crate) session: Entity<Session>,
+    pub(crate) rail: Entity<Rail>,
     pub(crate) prefs: Entity<Slice<Prefs>>,
 }
 
@@ -33,7 +34,7 @@ impl DotSources {
             slot: *reads.read(&self.slot).get(),
             link: match session.connecting {
                 true => Link::Connected,
-                false => session.link.clone(),
+                false => reads.read(&self.rail).link_shown(&session.link),
             },
             motion: prefs.motion,
             dark: prefs.dark(),

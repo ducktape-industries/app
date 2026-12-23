@@ -5,8 +5,7 @@
 # printed by the crate's ducktape-web-page, the design tokens and its words filled in), its service workers, manifest and
 # icon, the artifact origin's loader, worker and policy (artifact/, the last two printed the same way; the node sends the
 # policy with every answer of that origin), and a brotli and a gzip copy beside each file. commit.txt names the commit it
-# was built from and contract.txt the node contract it speaks. It compiles on a build node; `ops/web/pack.sh` packs it for
-# a network to serve.
+# was built from. It compiles on a build node; `ops/web/pack.sh` packs it for a network to serve.
 set -eu
 PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
 export PATH
@@ -52,8 +51,6 @@ cp crates/web-shell/www/artifact/index.html "$out/artifact/"
 written artifact/sw.js > "$out/artifact/sw.js"
 written artifact/policy > "$out/artifact/policy"
 git rev-parse HEAD > "$out/commit.txt"
-cargo run --locked --quiet -p noded-client --example node-contract > "$out/contract.txt"
-grep -qx '[0-9][0-9]*' "$out/contract.txt"
 find "$out" -type f ! -name '*.br' ! -name '*.gz' | while read -r file; do
   brotli --best --keep "$file"
   gzip --best --keep "$file"

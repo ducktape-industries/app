@@ -1,14 +1,10 @@
 //! What this host does on this device, as `host.methods` lists it (`methods::Hosted`): the kinds it
-//! answers, the nodes it draws and the commands its web pages carry out.
+//! answers, the nodes it draws, the commands its web pages carry out and whether it keeps a take.
 use crate::runtime::wire::methods::{self, Method};
 use crate::runtime::wire::{NodeKind, WebCommandKind};
 
 const CATCHES: bool = cfg!(feature = "catch");
-pub(super) const NOT_HOSTED: [&str; 3] = [
-    methods::ChainPack::KIND,
-    methods::RecipientList::KIND,
-    methods::RecipientCall::KIND,
-];
+pub(super) const NOT_HOSTED: [&str; 1] = [methods::ChainPack::KIND];
 
 pub(super) fn hosted(floats: bool, slotted: bool) -> Vec<String> {
     let floating = ["host.float", "host.unfloat", "host.placement"];
@@ -55,13 +51,16 @@ pub(super) fn hosted(floats: bool, slotted: bool) -> Vec<String> {
                 .filter(|command| carries_out(**command))
                 .map(|command| command.listed()),
         )
+        .chain(cfg!(feature = "call").then(|| crate::runtime::wire::TAKES.to_owned()))
         .collect()
 }
 
 fn draws(node: NodeKind) -> bool {
     match node {
         NodeKind::Web => cfg!(feature = "web"),
-        NodeKind::Camera | NodeKind::Microphone | NodeKind::Screen => cfg!(feature = "av"),
+        NodeKind::Camera | NodeKind::Microphone | NodeKind::Screen | NodeKind::Sound => {
+            cfg!(feature = "av")
+        }
         NodeKind::Remote => cfg!(feature = "call"),
         NodeKind::Video => plays_videos(),
         NodeKind::Unknown => false,

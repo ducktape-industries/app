@@ -75,6 +75,8 @@ pub enum Curve {
     /// Quadratic ease-in-out: the cross-fade Reduce Motion puts in place of
     /// a slide.
     EaseInOut,
+    /// CSS's `cubic-bezier`, by its two handles.
+    Bezier([f32; 4]),
 }
 
 const SPRING_OMEGA: f32 = 18.257_418;
@@ -122,6 +124,9 @@ impl Curve {
                 } else {
                     1. - (2. - 2. * t).powi(2) / 2.
                 }
+            }
+            Curve::Bezier([x1, y1, x2, y2]) => {
+                bezier_height_at_x([(0., 0.), (x1, y1), (x2, y2), (1., 1.)], t)
             }
         }
     }
@@ -419,6 +424,38 @@ pub fn stack(pop: bool, cx: &App) -> (Motion, Slide) {
     (motion, slide)
 }
 
+/// One part of a motion made of several: when it begins once the motion did, how long it takes and on what curve.
+#[derive(Clone, Copy, Debug)]
+pub struct Part {
+    pub after: Duration,
+    pub lasts: Duration,
+    pub curve: Curve,
+}
+
+impl Part {
+    /// In milliseconds, and by the two handles of its `cubic-bezier`.
+    pub const fn of(after: u64, lasts: u64, bezier: [f32; 4]) -> Self {
+        Self {
+            after: Duration::from_millis(after),
+            lasts: Duration::from_millis(lasts),
+            curve: Curve::Bezier(bezier),
+        }
+    }
+
+    /// Its progress so long after the motion began: 0 until its own start, 1 from its end.
+    pub fn at(&self, since: Duration) -> f32 {
+        if since <= self.after {
+            return 0.;
+        }
+        let into = (since - self.after).as_secs_f32();
+        self.curve.at(into / self.lasts.as_secs_f32(), self.lasts)
+    }
+
+    pub fn over(&self) -> Duration {
+        self.after + self.lasts
+    }
+}
+
 /// One motion under way, from one value to another.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Tween {
@@ -624,13 +661,14 @@ fn turning(at: Bounds<ScaledPixels>) -> PaintMotion {
 mod tests {
     use super::*;
 
-    const CURVES: [Curve; 6] = [
+    const CURVES: [Curve; 7] = [
         Curve::Spring,
         Curve::Emphasized,
         Curve::ExpOut,
         Curve::Decelerate,
         Curve::Accelerate,
         Curve::EaseInOut,
+        Curve::Bezier([0.05, 0.8, 0.1, 1.]),
     ];
 
     #[test]

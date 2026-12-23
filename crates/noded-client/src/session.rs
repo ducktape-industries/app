@@ -79,7 +79,7 @@ impl Session {
         }
         *open = None;
         let url = ws(&client.url(route::SESSION));
-        let node = client.http().duplex(&url).await?;
+        let node = client.http().duplex(&url, None).await?;
         let opened = Open {
             follows: Follows::default(),
             loss: Loss::default(),

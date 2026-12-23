@@ -281,8 +281,7 @@ impl WindowRoot {
             return;
         }
         let layout = self.desk.read(cx).get();
-        let focused = layout.panes.get(layout.focused);
-        let Some(pane) = focused.filter(|pane| pane.is_view()) else {
+        let Some(pane) = layout.front_pane().filter(|pane| pane.is_view()) else {
             return;
         };
         let every_window = self.app.prefs.read(cx).get().text_size;
@@ -305,8 +304,7 @@ impl WindowRoot {
     fn another_window(&self, window: &gpui_kit::Window, cx: &mut Context<Self>) {
         let desk = self.desk.read(cx).get();
         let program = desk
-            .panes
-            .get(desk.focused)
+            .front_pane()
             .filter(|pane| pane.program != layout::EMPTY)
             .map(|pane| pane.program);
         let bounds = window.bounds();

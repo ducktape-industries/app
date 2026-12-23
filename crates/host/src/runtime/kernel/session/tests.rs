@@ -1,9 +1,86 @@
 use abi::Root;
-use abi::session::{Keyframe, PRECONF_NAMESPACE, Preconf, Session as Room, Signed, Update, Write};
+use abi::session::{
+    Failure, Keyframe, PRECONF_NAMESPACE, Preconf, Session as Room, Signed, Update, Write, unled,
+};
 use commonware_cryptography::{Signer as _, ed25519};
 use std::collections::BTreeMap;
 
-use super::{Mirror, Missed, SessionItem, StateKeys, highest, rooted};
+use super::{Mirror, Missed, Pieces, SessionItem, StateKeys, highest, rooted, said, wire};
+use crate::backend::live as pipe;
+use crate::runtime::kernel::tests::{Mode, fake_node, view};
+use wire::methods;
+
+struct Unasked;
+
+impl pipe::Session for Unasked {
+    fn open(
+        &self,
+        _: pipe::Ask,
+    ) -> futures::future::BoxFuture<'static, Result<pipe::Request, wire::Error>> {
+        unreachable!("no leader was named")
+    }
+}
+
+#[test]
+fn a_watch_is_opened_again_on_the_node_a_reconnect_took_up() {
+    let mut view = view();
+    let node_heard = || {
+        let (told, asked) = std::sync::mpsc::channel();
+        (fake_node(vec![("/", Mode::Told(told))]), asked)
+    };
+    let on =
+        |view: &crate::runtime::View, node: &super::Node, moved: u64| crate::runtime::Connection {
+            client: Some(node.client.clone()),
+            network: node.network.clone(),
+            live: Some(std::sync::Arc::new(Unasked)),
+            rev: view.connection.rev + moved,
+            ..view.connection.clone()
+        };
+    let (first, asked_first) = node_heard();
+    view.connection = on(&view, &first.node, 0);
+    let session = methods::Session {
+        connected: true,
+        chain_id: "net#1".into(),
+        signer: "ed25519:7".into(),
+        account: Some(7),
+        endpoint: String::new(),
+    };
+    let watch = wire::Request {
+        id: 4,
+        kind: "session.watch".into(),
+        payload: wire::encode(&"plaza".to_owned()),
+    };
+    view.answer(watch, &Some(wire::encode(&session)));
+    assert_eq!(view.pending, [], "the watch was refused");
+    asked_first
+        .recv()
+        .expect("its node is asked who leads the room");
+    view.tracks.sessions[0].activated = true;
+
+    let (second, asked_second) = node_heard();
+    let connection = on(&view, &second.node, 1);
+    view.reconnect(&connection);
+    assert_eq!(view.pending, [], "the watch was not opened again");
+    asked_second.recv().expect("the node it moved to is asked");
+    let mut told = view.pending.clone();
+    view.replies.drain_into(&mut told);
+    let reopening = wire::encode(&SessionItem::Reopening);
+    let [
+        wire::Event::Response {
+            id: 4,
+            result,
+            done: false,
+        },
+    ] = &told[..]
+    else {
+        panic!("the watch was told {told:?}")
+    };
+    assert_eq!(result.as_ref().ok(), Some(&reopening));
+    let watched: Vec<bool> = (view.tracks.sessions.iter())
+        .map(|controller| controller.activated)
+        .collect();
+    assert_eq!(watched, [true], "one watch, sending on the press it had");
+}
 
 fn room() -> Room {
     Room {
@@ -211,4 +288,104 @@ fn an_accounts_seqs_start_from_the_highest_its_keys_kept() {
         .collect();
     assert_eq!(seqs, want);
     let _ = std::fs::remove_dir_all(folder);
+}
+
+fn in_pieces(update: &Update, size: usize) -> Vec<Update> {
+    let whole = abi::encode(update);
+    let last = whole.len().div_ceil(size) - 1;
+    whole
+        .chunks(size)
+        .enumerate()
+        .map(|(at, bytes)| Update::Part {
+            last: at == last,
+            bytes: bytes.to_vec(),
+        })
+        .collect()
+}
+
+#[test]
+fn updates_in_pieces_of_two_groups_that_come_mixed_are_each_whole() {
+    let leader = key(21);
+    let (older, newer) = (keyframe(&leader, 4), keyframe(&leader, 5));
+    let (of_older, of_newer) = (in_pieces(&older, 40), in_pieces(&newer, 40));
+    let last = of_older.len() - 1;
+    assert!(last > 1);
+    assert_eq!(of_newer.len(), of_older.len());
+    let mut held = Pieces::default();
+    for at in 0..last {
+        assert_eq!(held.whole(3, of_older[at].clone()), Ok(None));
+        assert_eq!(held.whole(4, of_newer[at].clone()), Ok(None));
+    }
+    assert_eq!(held.whole(3, of_older[last].clone()), Ok(Some(older)));
+    let tick = preconf(&leader, 5, rooted(&walked()));
+    assert_eq!(held.whole(3, tick.clone()), Ok(Some(tick)));
+    assert_eq!(held.whole(4, of_newer[last].clone()), Ok(Some(newer)));
+}
+
+#[test]
+fn a_group_that_ended_leaves_no_piece_behind() {
+    let leader = key(21);
+    let update = keyframe(&leader, 4);
+    let pieces = in_pieces(&update, 40);
+    let (last, before) = pieces.split_last().expect("pieces");
+    let mut held = Pieces::default();
+    assert_eq!(held.whole(3, pieces[0].clone()), Ok(None));
+    held.ended(3);
+    assert!(held.groups.is_empty());
+    for piece in before {
+        assert_eq!(held.whole(3, piece.clone()), Ok(None));
+    }
+    assert_eq!(held.whole(3, last.clone()), Ok(Some(update)));
+}
+
+#[test]
+fn pieces_of_every_group_stay_within_one_groups_size_and_the_newest_is_kept() {
+    let leader = key(21);
+    let update = keyframe(&leader, 4);
+    let pieces = in_pieces(&update, 40);
+    let (last, before) = pieces.split_last().expect("pieces");
+    let mut held = Pieces::default();
+    let full = Update::Part {
+        last: false,
+        bytes: vec![0; live_wire::MAX_GROUP_BYTES],
+    };
+    assert_eq!(held.whole(3, full), Ok(None));
+    for piece in before {
+        assert_eq!(held.whole(4, piece.clone()), Ok(None));
+        let bytes: usize = held.groups.values().map(Vec::len).sum();
+        assert!(bytes <= live_wire::MAX_GROUP_BYTES);
+    }
+    assert_eq!(held.whole(3, last.clone()), Ok(None));
+    let tick = preconf(&leader, 5, rooted(&walked()));
+    assert_eq!(held.whole(3, tick), Ok(None));
+    assert_eq!(held.whole(4, last.clone()), Ok(Some(update)));
+}
+
+#[test]
+fn pieces_past_a_groups_size_or_of_no_update_are_refused() {
+    let part = |last, bytes| Update::Part { last, bytes };
+    let mut held = Pieces::default();
+    assert!(held.whole(1, part(true, vec![9; 40])).is_err());
+    let nested = abi::encode(&part(true, vec![1]));
+    assert!(held.whole(1, part(true, nested)).is_err());
+    let past = vec![0; live_wire::MAX_GROUP_BYTES + 1];
+    assert!(held.whole(1, part(false, past)).is_err());
+}
+
+#[test]
+fn a_room_no_node_leads_is_refused_with_the_reason_its_node_gave() {
+    let failure = Failure {
+        code: abi::BlobId::Sha256([3; 32]),
+        by: vec![7; 32],
+        height: 9,
+        reason: unled::CODE_MISSING.into(),
+        detail: "this network names no such blob".into(),
+    };
+    let unknown = wire::Error::new("unknown_track", "no one publishes this track");
+    let told = said(unknown, &failure);
+    assert_eq!(told.code, "unknown_track");
+    assert_eq!(
+        told.message,
+        "no node can run this room (code_missing): this network names no such blob"
+    );
 }

@@ -43,7 +43,7 @@ fn every_tab_and_sheet_speaks_korean(cx: &mut TestAppContext) {
     let (root, _, cx) = phone_in_korean(cx);
     let shared = root.read_with(cx, |root, _| root.shared.clone());
     let mut found = Vec::new();
-    for tab in ["tab/home", "tab/open", "tab/notifications", "tab/account"] {
+    for tab in ["tab/home", "tab/notifications", "tab/account"] {
         click(tab, cx);
         found.extend(left(tab, cx));
     }

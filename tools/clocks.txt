@@ -43,6 +43,7 @@
 2 src/clock.rs Screen: how old a notice is, in words.
 1 src/shell/entities/windows.rs A window leaving full screen: X11 tells the state and the frame apart, in either order, and marks neither as the last, so the frame is taken once none follows.
 1 src/shell/layers/chrome.rs Screen: the ages in an open node or notifications menu count up while it is open, and go on counting when the chain stops, which is what they are there to show.
+1 src/shell/layers/chrome/refused.rs Screen: whether the mark that steps out of its tile has come to rest.
 1 src/shell/spin.rs Screen: how fast a finger or a pointer was moving when it let go, which the throw goes on with.
 2 src/tray.rs Notifications are paused until the time the person chose.
 1 src/update/channel.rs Connection: the periodic check for an app update.

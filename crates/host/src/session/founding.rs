@@ -10,12 +10,12 @@ use super::{
 };
 use crate::backend::address_client;
 use crate::backend::founding::{founder_key, held_founder_key};
-use crate::contract::{Fetched, Started};
+use crate::contract::{Fetched, Release, Started};
 use ducktape_founding::opening::{Arrival, Lookup, Opening};
 use ducktape_founding::{self as founding, Consent, Next, Said};
 use ducktape_teardown::Found;
 use gpui_kit::{Context, Entity, EventEmitter, Subscription, Task};
-use node_seal::SetupCode;
+use node_seal::channel::Asking;
 use noded_client::Signer;
 pub use noded_client::wire::Waiting;
 use noded_client::wire::Watching;
@@ -119,7 +119,7 @@ pub struct Founding {
     session: Entity<Session>,
     account: Entity<Account>,
     record: Option<Record>,
-    code: Option<SetupCode>,
+    asking: Option<Asking>,
     founder: Option<Founder>,
     opening: Option<Opening>,
     named: Option<Named>,
@@ -161,7 +161,7 @@ impl Founding {
             session,
             account,
             record: None,
-            code: None,
+            asking: None,
             founder: None,
             opening: None,
             named: None,
@@ -375,7 +375,7 @@ impl Founding {
         }
         self.record = None;
         self.named = None;
-        self.code = None;
+        self.asking = None;
         self.founder = None;
         self.remote = None;
         self.opening = None;
@@ -406,7 +406,7 @@ impl Founding {
         self.remote = None;
         self.founder = None;
         self.opening = None;
-        self.code = None;
+        self.asking = None;
         self.edit(|state| *state = FoundingState::default(), cx);
         self.show(Screen::Connect, cx);
     }
@@ -429,7 +429,7 @@ impl Founding {
         let Some(origin) = noded_client::endpoint::endpoint_origin(&endpoint) else {
             return self.fail(noded_client::endpoint::ENDPOINT_REFUSAL, cx);
         };
-        if let Err(error) = founding::code(&code) {
+        if let Err(error) = founding::asking(&code) {
             return self.fail(error, cx);
         }
         self.remote = Some((origin, code));
@@ -502,15 +502,14 @@ impl Founding {
                 let _ = this.update(cx, |this, cx| this.downloaded(percent, cx));
             }
         }));
-        let Some(nodes) = super::LocalNodes::of(cx) else {
-            return self.fail(no_nodes(), cx);
+        let Some(local) = crate::contract::os().local_node() else {
+            return self.stage(Stage::Address, cx);
         };
-        let current = nodes.update(cx, |nodes, cx| nodes.current(fetching, cx));
-        self.call = Some(cx.spawn(async move |this, cx| {
-            let gone = || Err(let_go());
-            let fetched = current.await.unwrap_or_else(|_| gone());
-            let _ = this.update(cx, |this, cx| this.fetched(workspace, fetched, cx));
-        }));
+        self.call = Some(spawn_on_runtime(
+            cx,
+            local.fetch(workspace.clone(), fetching),
+            move |this, fetched, cx| this.fetched(workspace, fetched, cx),
+        ));
     }
 
     fn downloaded(&mut self, percent: u8, cx: &mut Context<Self>) {
@@ -543,19 +542,20 @@ impl Founding {
     fn fetched(
         &mut self,
         workspace: std::path::PathBuf,
-        fetched: Result<(), Phrase>,
+        fetched: Result<Release, Phrase>,
         cx: &mut Context<Self>,
     ) {
         self.call = None;
         self.fetching = None;
-        if let Err(error) = fetched {
-            return self.fail(error, cx);
-        }
+        let release = match fetched {
+            Ok(release) => release,
+            Err(error) => return self.fail(error, cx),
+        };
         let Some(nodes) = super::LocalNodes::of(cx) else {
             return self.fail(no_nodes(), cx);
         };
         self.installed_to(RUN_STEP, cx);
-        let running = nodes.update(cx, |nodes, cx| nodes.run(workspace, cx));
+        let running = nodes.update(cx, |nodes, cx| nodes.run(workspace, release, cx));
         self.call = Some(cx.spawn(async move |this, cx| {
             let gone = || Err(let_go());
             let started = running.await.unwrap_or_else(|_| gone());
@@ -595,7 +595,7 @@ impl Founding {
         let Some(origin) = noded_client::endpoint::endpoint_origin(&endpoint) else {
             return self.fail(noded_client::endpoint::ENDPOINT_REFUSAL, cx);
         };
-        if let Err(error) = founding::code(&code) {
+        if let Err(error) = founding::asking(&code) {
             return self.fail(error, cx);
         }
         let same_founding = self.record.as_ref().is_some_and(|record| {
@@ -617,11 +617,11 @@ impl Founding {
     }
 
     fn resume(&mut self, record: Record, cx: &mut Context<Self>) {
-        let code = match founding::code(&record.code) {
-            Ok(code) => code,
+        let asking = match founding::asking(&record.code) {
+            Ok(asking) => asking,
             Err(error) => return self.fail(error, cx),
         };
-        self.code = Some(code);
+        self.asking = Some(asking);
         self.founder = None;
         self.finding = None;
         let node = record.workspace.clone().map(Found::Here);
@@ -703,11 +703,12 @@ impl Founding {
     }
 
     fn watch(&mut self, watching: Watching, cx: &mut Context<Self>) {
-        let (Some(code), Stage::Attached(attached)) = (self.code.clone(), &self.state.stage) else {
+        let (Some(asking), Stage::Attached(attached)) = (self.asking.clone(), &self.state.stage)
+        else {
             return;
         };
         let client = address_client(&attached.endpoint);
-        let asked = async move { founding::watch(&client, &code, watching).await };
+        let asked = async move { founding::watch(&client, &asking, watching).await };
         self.watching = Some(spawn_on_runtime(cx, asked, |this, heard, cx| {
             this.watching = None;
             match heard {
@@ -748,12 +749,12 @@ impl Founding {
             .as_ref()
             .is_none_or(|record| record.endpoint != attached.endpoint);
         if unsaved {
-            let Some(code) = self.code.clone() else {
+            let Some(asking) = &self.asking else {
                 return;
             };
             return self.attach_at(
                 attached.endpoint.clone(),
-                code.to_string(),
+                asking.code().to_string(),
                 self.state.node.here(),
                 cx,
             );
@@ -783,19 +784,7 @@ impl Founding {
         if !attached.accept(setup) {
             return self.follow(cx);
         }
-        let opens = matches!(
-            &attached.heard,
-            Some(Heard {
-                waiting: Waiting::Input(Input {
-                    kind: InputKind::Open { .. },
-                    ..
-                }),
-                ..
-            })
-        );
-        if !opens {
-            self.catching = None;
-        }
+        self.catching = None;
         self.state.error.clear();
         cx.notify();
         self.act(cx);
@@ -873,7 +862,7 @@ impl Founding {
     }
 
     fn sign(&mut self, shown: Vec<u8>, cx: &mut Context<Self>) {
-        let Some(founder) = &self.founder else {
+        let (Some(founder), Some(at)) = (&self.founder, self.shown()) else {
             return;
         };
         let signer = founder.signer.clone();
@@ -883,21 +872,36 @@ impl Founding {
             let _ = this.update(cx, |this, cx| {
                 this.call = None;
                 match said {
-                    Ok(said) => this.tell(said, cx),
+                    Ok(said) => this.tell_at(at, said, cx),
                     Err(error) => this.stop(error, cx),
                 }
             });
         }));
     }
 
+    fn shown(&self) -> Option<Watching> {
+        let Stage::Attached(attached) = &self.state.stage else {
+            return None;
+        };
+        attached.watching()
+    }
+
     fn tell(&mut self, said: Said, cx: &mut Context<Self>) {
-        let (Some(code), Stage::Attached(attached)) = (self.code.clone(), &self.state.stage) else {
+        match self.shown() {
+            Some(at) => self.tell_at(at, said, cx),
+            None => self.watch(first_watch(), cx),
+        }
+    }
+
+    fn tell_at(&mut self, at: Watching, said: Said, cx: &mut Context<Self>) {
+        let (Some(asking), Stage::Attached(attached)) = (self.asking.clone(), &self.state.stage)
+        else {
             return;
         };
         let client = address_client(&attached.endpoint);
         self.begin(cx);
         self.watching = None;
-        let telling = async move { founding::tell(&client, &code, said).await };
+        let telling = async move { founding::tell(&client, &asking, at, said).await };
         self.call = Some(spawn_on_runtime(cx, telling, Self::told));
     }
 
@@ -949,21 +953,21 @@ impl Founding {
         else {
             return;
         };
-        let url = url.clone();
+        let (url, at) = (url.clone(), self.shown());
         let caught = match self.catching {
             Some(_) => None,
             None => crate::browser::catch(back, ducktape_locale::Tongue::of(cx)).ok(),
         };
         crate::contract::open_web_page(&url, cx);
-        let Some((catching, returned)) = caught else {
+        let (Some((catching, returned)), Some(at)) = (caught, at) else {
             return;
         };
-        let landed = spawn_on_runtime(cx, returned, |this, returned, cx| {
+        let landed = spawn_on_runtime(cx, returned, move |this, returned, cx| {
             this.catching = None;
             match returned {
                 Ok(address) => {
                     cx.activate(true);
-                    this.tell(Said::Reply(Reply::Text(address)), cx);
+                    this.tell_at(at, Said::Reply(Reply::Text(address)), cx);
                 }
                 Err(error) => this.fail(error, cx),
             }
@@ -1040,21 +1044,21 @@ impl Founding {
             Err(error) => return self.fail(error, cx),
         };
         self.edit(|state| state.busy = false, cx);
-        let key = signer.public_key().to_vec();
         let consent = Consent {
             network,
             founded,
-            key: key.clone(),
+            key: signer.public_key(),
         };
+        let keyed = founding::keyed(signer.as_ref());
         self.founder = Some(Founder { consent, signer });
         match keying {
-            Keying::Found => self.keep_keyring(keyring, key, cx),
+            Keying::Found => self.keep_keyring(keyring, keyed, cx),
             Keying::ForAct => self.act(cx),
             Keying::ForDone => self.done(cx),
         }
     }
 
-    fn keep_keyring(&mut self, keyring: String, key: Vec<u8>, cx: &mut Context<Self>) {
+    fn keep_keyring(&mut self, keyring: String, keyed: Said, cx: &mut Context<Self>) {
         let Some(record) = self.record.clone() else {
             return;
         };
@@ -1067,7 +1071,7 @@ impl Founding {
         self.keeping = Some(spawn_on_runtime(cx, keeping, move |this, kept, cx| {
             this.keeping = None;
             match kept {
-                Ok(()) => this.tell(Said::Keyed(key), cx),
+                Ok(()) => this.tell(keyed, cx),
                 Err(error) => this.fail(error, cx),
             }
         }));
@@ -1122,7 +1126,7 @@ impl Founding {
             stopped: None,
             missing: false,
         };
-        self.code = None;
+        self.asking = None;
         self.opening = None;
         self.stage(Stage::Opening(opening), cx);
         self.open_again(cx);
@@ -1364,10 +1368,12 @@ fn let_go() -> Phrase {
 fn unreached(session: &SessionState) -> Option<Phrase> {
     let given_up = !session.connected & !session.connecting;
     match &session.link {
-        Link::Disconnected(why) => Some(phrase(
-            format!("Your node can't be reached: {}.", why.of(Tongue::English)),
-            format!("노드에 연결할 수 없습니다: {}.", why.of(Tongue::Korean)),
-        )),
+        Link::Offline | Link::Disconnected(_) => session.link.lost().map(|why| {
+            phrase(
+                format!("Your node can't be reached: {}.", why.of(Tongue::English)),
+                format!("노드에 연결할 수 없습니다: {}.", why.of(Tongue::Korean)),
+            )
+        }),
         Link::Reconnecting => Some(phrase(
             "Your node stopped answering. ducktape keeps reaching for it.",
             "노드의 응답이 멈췄습니다. ducktape이 계속 연결을 시도합니다.",

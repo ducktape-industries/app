@@ -338,7 +338,7 @@ impl View {
     /// and its first tree verified ([`Self::prepared`]), each step begun
     /// once the one before landed. The seat's lock is held only to ask and
     /// to read an answer, never across a wait; the seat does not turn the
-    /// drawn view meanwhile (`Mounted::owned`). A drawn view that died, or
+    /// drawn view meanwhile (`Step::Swapping`). A drawn view that died, or
     /// that never answers its snapshot, hands over the state last kept of
     /// it. Everything the new instance runs is dropped where the seat moves
     /// past `generation`, so one that never returns holds up no newer code.

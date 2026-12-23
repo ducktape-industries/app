@@ -1,15 +1,17 @@
 //! `session.*`: a room's session (`abi::session`) for a view. The host mirrors the state track from
 //! the named leader's signed keyframes and ticks, asks for a keyframe again once the mirror is lost,
-//! and sends each input on the view's input track, signed by the seated key under a kept seq.
+//! and sends each input on the view's input track, signed by the seated key under a kept seq. A connect
+//! opens a watch again on the new node, its view hearing `Reopening` ([`reopen`]).
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use abi::session::{
-    Event, Input, PRECONF_NAMESPACE, STATE_TRACK, Sent, Session as Room, Signed, Update, Write,
-    input_statement, input_track, state_root,
+    Event, Failure, Input, PRECONF_NAMESPACE, STATE_TRACK, Sent, Session as Room, Signed, Update,
+    Write, input_statement, input_track, state_root,
 };
 use abi::view_sign::VIEW_SIGN;
+use live_wire::MAX_GROUP_BYTES;
 use sessions_contract::{Query, Reply};
 use sha2::{Digest as _, Sha256};
 use tokio::sync::{mpsc, oneshot};
@@ -32,9 +34,25 @@ pub(in crate::runtime) struct Controller {
     activated: bool,
 }
 
+/// What a watch follows, for a connect to open it again.
+#[derive(Clone)]
+pub(super) struct Followed {
+    room: String,
+    account: u64,
+    signer: String,
+}
+
 struct Sending {
     body: Vec<u8>,
     answer: oneshot::Sender<Answer>,
+}
+
+fn said(refusal: wire::Error, failure: &Failure) -> wire::Error {
+    let Failure { reason, detail, .. } = failure;
+    wire::Error::new(
+        refusal.code,
+        format!("no node can run this room ({reason}): {detail}"),
+    )
 }
 
 fn no_session(room: &str) -> wire::Error {
@@ -76,6 +94,49 @@ pub(super) fn watch(view: &mut View, id: u64, payload: &[u8], props: &Option<Vec
             "a session needs the seated key's account",
         );
     };
+    let followed = Followed {
+        room,
+        account,
+        signer,
+    };
+    let Some(live) = ready(view, id) else {
+        return;
+    };
+    let Some(node) = connected(view, id) else {
+        return;
+    };
+    open(view, id, node, live, followed, false);
+}
+
+pub(super) fn reopen(view: &mut View, id: u64, node: Node, followed: Followed) {
+    let Some(live) = view.connection.live.clone() else {
+        return view.refuse(id, refusal::NOT_CONNECTED, "not connected to a node");
+    };
+    let mut activated = false;
+    view.tracks.sessions.retain(|controller| {
+        let this = controller.room == followed.room;
+        activated |= this & controller.activated;
+        !this
+    });
+    let reopening = Ok(wire::encode(&SessionItem::Reopening));
+    view.replies.item(id, reopening, false);
+    open(view, id, node, live, followed, activated);
+}
+
+fn open(
+    view: &mut View,
+    id: u64,
+    node: Node,
+    live: Arc<dyn Session>,
+    followed: Followed,
+    activated: bool,
+) {
+    let follows = Follow::Session(followed.clone());
+    let Followed {
+        room,
+        account,
+        signer,
+    } = followed;
     let chain = view.connection.chain.clone();
     let seqs = super::super::store::session_seqs(view, &signer, account);
     let (state, input) = match (
@@ -94,17 +155,11 @@ pub(super) fn watch(view: &mut View, id: u64, payload: &[u8], props: &Option<Vec
         ),
         (Err(why), _) | (_, Err(why)) => return view.refuse(id, refusal::MALFORMED_REQUEST, why),
     };
-    let Some(live) = ready(view, id) else {
-        return;
-    };
-    let Some(node) = connected(view, id) else {
-        return;
-    };
     let (sends, sent) = mpsc::unbounded_channel();
     view.tracks.sessions.push(Controller {
         room: room.clone(),
         sends,
-        activated: false,
+        activated,
     });
     let watching = Watching {
         room: Room {
@@ -117,9 +172,7 @@ pub(super) fn watch(view: &mut View, id: u64, payload: &[u8], props: &Option<Vec
         input,
         seqs,
     };
-    spawn_subscription(view, id, Follow::Host, move |items| {
-        watching.run(sent, items)
-    });
+    spawn_subscription(view, id, follows, move |items| watching.run(sent, items));
 }
 
 pub(super) fn send(view: &mut View, id: u64, payload: &[u8]) {
@@ -179,8 +232,68 @@ struct Watching {
 
 type StateKeys = BTreeMap<Vec<u8>, Vec<u8>>;
 
+/// The pieces of updates longer than a relay object, by group: a track's groups come mixed, and only
+/// one group's objects come in order. All together stay within a group's size, the oldest group let go
+/// first, since a newer one opens with the whole state.
+#[derive(Default)]
+struct Pieces {
+    groups: BTreeMap<u64, Vec<u8>>,
+    let_go: Option<u64>,
+}
+
+impl Pieces {
+    fn whole(&mut self, group: u64, update: Update) -> Result<Option<Update>, String> {
+        let of_a_group_let_go = self.let_go.is_some_and(|newest| group <= newest);
+        if of_a_group_let_go {
+            return Ok(None);
+        }
+        let mut held = self.groups.remove(&group).unwrap_or_default();
+        let Update::Part { last, bytes } = update else {
+            return Ok(Some(update));
+        };
+        held.extend(bytes);
+        if held.len() > MAX_GROUP_BYTES {
+            return Err("an update in pieces is longer than a group".into());
+        }
+        if !last {
+            self.groups.insert(group, held);
+            self.fit();
+            return Ok(None);
+        }
+        match abi::decode::<Update>(&held) {
+            Ok(Update::Part { .. }) => Err("an update's pieces hold a piece".into()),
+            Ok(update) => Ok(Some(update)),
+            Err(fault) => Err(fault.sentence),
+        }
+    }
+
+    fn fit(&mut self) {
+        let mut bytes: usize = self.groups.values().map(Vec::len).sum();
+        while bytes > MAX_GROUP_BYTES {
+            let Some((oldest, held)) = self.groups.pop_first() else {
+                return;
+            };
+            bytes -= held.len();
+            self.let_go = self.let_go.max(Some(oldest));
+        }
+    }
+
+    fn ended(&mut self, group: u64) {
+        self.groups.remove(&group);
+    }
+}
+
+fn signer_of(update: &Update) -> Vec<u8> {
+    match update {
+        Update::Keyframe(signed) => signed.key.clone(),
+        Update::Preconf(signed) => signed.key.clone(),
+        Update::Part { .. } => Vec::new(),
+    }
+}
+
 #[derive(Default)]
 struct Mirror {
+    pieces: Pieces,
     open: Option<(u64, StateKeys)>,
     open_signed_by: Vec<u8>,
     awaiting: bool,
@@ -283,16 +396,13 @@ impl Mirror {
         update: Update,
         at_micros: u64,
     ) -> Result<Option<SessionItem>, Missed> {
-        let signer = match &update {
-            Update::Keyframe(signed) => signed.key.clone(),
-            Update::Preconf(signed) => signed.key.clone(),
-        };
-        let from = (group, signer);
+        let from = (group, signer_of(&update));
         if self.lost.as_ref() == Some(&from) {
             return Ok(None);
         }
         self.lost = None;
         match update {
+            Update::Part { .. } => Ok(None),
             Update::Keyframe(signed) => {
                 self.awaiting = false;
                 if !signed_by(&signed, leader) {
@@ -368,7 +478,7 @@ impl Mirror {
 }
 
 impl Watching {
-    async fn leader(&self) -> Result<Option<Vec<u8>>, wire::Error> {
+    async fn asked(&self, query: Query) -> Result<Reply, wire::Error> {
         let target = self
             .node
             .client
@@ -381,15 +491,26 @@ impl Watching {
             &*self.node.signer(),
             &self.node.network,
             &target,
-            abi::encode(&Query::Session(self.room.clone())),
+            abi::encode(&query),
         )
         .await?;
-        match abi::decode::<Reply>(&answer) {
-            Ok(Reply::Session(Some(row))) => Ok(Some(row.leader.unwrap_or_default())),
-            Ok(Reply::Session(None)) => Ok(None),
+        abi::decode(&answer).map_err(|fault| host_fault(fault.sentence))
+    }
+
+    async fn leader(&self) -> Result<Option<Vec<u8>>, wire::Error> {
+        match self.asked(Query::Session(self.room.clone())).await? {
+            Reply::Session(row) => Ok(row.map(|row| row.leader.unwrap_or_default())),
             _ => Err(host_fault(
                 "the sessions role answered a session with something else",
             )),
+        }
+    }
+
+    async fn unled(&self, refusal: wire::Error) -> wire::Error {
+        let asked = self.asked(Query::Failure(self.room.clone())).await;
+        match asked {
+            Ok(Reply::Failure(Some(failure))) => said(refusal, &failure),
+            _ => refusal,
         }
     }
 
@@ -447,6 +568,7 @@ impl Watching {
                 },
                 heard = subscription.heard.recv() => match heard {
                     Some(Heard::Subscribed { .. }) => {
+                        mirror.pieces = Pieces::default();
                         let again =
                             std::mem::replace(&mut opened, true) && mirror.open.take().is_some();
                         match again {
@@ -454,7 +576,7 @@ impl Watching {
                             false => continue,
                         }
                     }
-                    Some(Heard::Closed(refusal)) => return items.last(refusal),
+                    Some(Heard::Closed(refusal)) => return items.last(self.unled(refusal).await),
                     Some(_) => continue,
                     None => match self.open(self.subscribe()).await {
                         Ok(request) => {
@@ -466,8 +588,12 @@ impl Watching {
                     },
                 },
                 Some(data) = subscription.data.recv() => {
-                    let Data::Object { group, body, .. } = data else {
-                        continue;
+                    let (group, body) = match data {
+                        Data::Object { group, body, .. } => (group, body),
+                        Data::GroupEnd { group, .. } => {
+                            mirror.pieces.ended(group);
+                            continue;
+                        }
                     };
                     let at_micros = crate::runtime::host_clock_micros(rt::time::Instant::now());
                     match self.taken(&mut mirror, &mut leader, group, &body, at_micros).await {
@@ -514,15 +640,15 @@ impl Watching {
         body: &[u8],
         at_micros: u64,
     ) -> Result<Option<SessionItem>, Missed> {
-        let update = abi::decode::<Update>(body).map_err(|fault| Missed {
-            reason: fault.sentence,
+        let unread = |reason| Missed {
+            reason,
             refetch: false,
-        })?;
-        let signer = match &update {
-            Update::Keyframe(signed) => signed.key.clone(),
-            Update::Preconf(signed) => signed.key.clone(),
         };
-        if signer != *leader
+        let update = abi::decode::<Update>(body).map_err(|fault| unread(fault.sentence))?;
+        let Some(update) = mirror.pieces.whole(group, update).map_err(unread)? else {
+            return Ok(None);
+        };
+        if signer_of(&update) != *leader
             && let Ok(Some(named)) = self.leader().await
         {
             *leader = named;

@@ -80,6 +80,10 @@ impl On {
         Self(Arc::downgrade(network))
     }
 
+    pub(super) fn weak(network: std::sync::Weak<Network>) -> Self {
+        Self(network)
+    }
+
     /// Asked of a node for no network: no roster, no seats.
     pub(super) fn none() -> Self {
         Self(std::sync::Weak::new())
@@ -87,6 +91,33 @@ impl On {
 
     pub(super) fn get(&self) -> Option<Arc<Network>> {
         self.0.upgrade()
+    }
+
+    /// `ask` of its node (`None` while it is connected to none), asked again each time the network is reached after a
+    /// node could not be asked: it answers what a node said, or that its network went.
+    pub(super) async fn asked<T, F>(
+        &self,
+        mut ask: impl FnMut(Option<crate::backend::RpcClient>) -> F,
+    ) -> Result<T, crate::backend::blobs::Fetch>
+    where
+        F: Future<Output = Result<T, crate::backend::blobs::Fetch>>,
+    {
+        use crate::backend::blobs::Fetch;
+        loop {
+            let Some(network) = self.get() else {
+                return Err(Fetch::Unreachable(noded_client::words::no_node()));
+            };
+            let mut reached = network.reached.subscribe();
+            let client = network.reached_client().map(|(client, _)| client);
+            drop(network);
+            let unreached = match ask(client).await {
+                Err(Fetch::Unreachable(reason)) => reason,
+                answered => return answered,
+            };
+            if reached.changed().await.is_err() {
+                return Err(Fetch::Unreachable(unreached));
+            }
+        }
     }
 
     pub(super) fn roster(&self) -> Roster {
@@ -111,6 +142,14 @@ pub(super) struct Reached {
     pub(super) head: u64,
 }
 
+/// Resolves once the network is on another connection than `at`'s; `false` once it is gone.
+pub(super) async fn reconnected(
+    reached: &mut tokio::sync::watch::Receiver<Reached>,
+    at: Reached,
+) -> bool {
+    reached.wait_for(|now| now.rev != at.rev).await.is_ok()
+}
+
 /// One network the app holds: bound to its chain at its first connect and
 /// to no other after, with its node connection, roster, seats, the session
 /// its views get, the notifiers running on it, and the writes it holds until
@@ -120,6 +159,7 @@ pub struct Network {
     pub(super) connection: Mutex<Connection>,
     pub(super) roster: Roster,
     pub(super) seats: Registry,
+    pub(super) waiting: super::SeatsWaiting,
     chain: OnceLock<String>,
     guest: Mutex<Option<Guest>>,
     reads: RosterReads,
@@ -168,12 +208,22 @@ impl Connection {
 
 impl Network {
     pub fn new() -> Arc<Self> {
+        Self::over(Roster::default())
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn for_test(roster: Roster) -> Arc<Self> {
+        Self::over(roster)
+    }
+
+    fn over(roster: Roster) -> Arc<Self> {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let network = Arc::new(Self {
             id: NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             connection: Mutex::new(Connection::none(0, On::none())),
-            roster: Roster::default(),
+            roster,
             seats: Registry::default(),
+            waiting: Default::default(),
             chain: OnceLock::new(),
             guest: Mutex::new(None),
             reads: RosterReads::default(),
@@ -322,6 +372,12 @@ impl Network {
         }
     }
 
+    /// The person asked for the programs again: why they were not read is over until this read ends.
+    pub fn ask_again(self: &Arc<Self>) {
+        self.roster.asked_again();
+        self.deployments_checked();
+    }
+
     fn recall_opened(&self, chain: &str) {
         let kept = crate::backend::load_opened(chain);
         let mut opened = lock(&self.opened);
@@ -370,6 +426,13 @@ impl Network {
         if self.roster.due(height) {
             self.deployments_checked();
         }
+    }
+
+    /// Resolves once what no node answered may be asked again: at a connect or its next block;
+    /// `false` once the network is gone.
+    pub(crate) fn when_reached(&self) -> impl Future<Output = bool> + use<> {
+        let mut reached = self.reached.subscribe();
+        async move { reached.changed().await.is_ok() }
     }
 
     pub fn rail(&self, roster: &Roster) -> Vec<RailRow> {
@@ -645,7 +708,36 @@ struct Bound {
     renames: Vec<(String, String)>,
     serves_files: std::collections::HashMap<abi::BlobId, bool>,
     due: Due,
-    read: bool,
+    listed: Listed,
+}
+
+/// Whether a node listed the network's programs since it was connected.
+#[derive(Clone, Default)]
+enum Listed {
+    /// The first read is asked for or on its way.
+    #[default]
+    Asked,
+    /// It failed: the next block's read, a connect or a Try again asks again.
+    Failed(Failure),
+    /// It failed, and the person asked again: this read's end says how it went.
+    AskedAgain,
+    Read,
+}
+
+/// Where a network's list of programs stands, as the desktop's bar and the phone's Home say it.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ProgramList {
+    #[default]
+    Coming,
+    /// No node could be asked for it.
+    Unreached,
+    /// What came does not hash to what the network names.
+    Mismatched,
+    /// It could not be read: the log has why.
+    Unread,
+    /// It was not read, and the person asked for it again.
+    AskedAgain,
+    Read,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -699,10 +791,12 @@ impl RosterReads {
 }
 
 /// What a network's roster says of one program.
-#[derive(Clone, Copy)]
+#[derive(Clone)]
 pub(super) enum ProgramListing {
     /// No read of the node has listed the network's programs yet.
     NotRead,
+    /// The read that was to list them failed.
+    Unread(Failure),
     /// A read listed the network's programs, and this one is not among them.
     Absent,
     /// The code the read roster names for it, and whether it is a view-only entry.
@@ -710,14 +804,14 @@ pub(super) enum ProgramListing {
 }
 
 impl ProgramListing {
-    pub(super) fn read(self) -> bool {
-        !matches!(self, ProgramListing::NotRead)
+    pub(super) fn read(&self) -> bool {
+        !matches!(self, ProgramListing::NotRead | ProgramListing::Unread(_))
     }
 
-    pub(super) fn code(self) -> Option<(abi::BlobId, bool)> {
+    pub(super) fn code(&self) -> Option<(abi::BlobId, bool)> {
         match self {
-            ProgramListing::Code(code, bare) => Some((code, bare)),
-            ProgramListing::NotRead | ProgramListing::Absent => None,
+            ProgramListing::Code(code, bare) => Some((*code, *bare)),
+            ProgramListing::NotRead | ProgramListing::Unread(_) | ProgramListing::Absent => None,
         }
     }
 }
@@ -795,7 +889,16 @@ impl Roster {
                     bare: false,
                 }),
         );
-        roster.bound().read = true;
+        roster.bound().listed = Listed::Read;
+        roster
+    }
+
+    /// A roster no read has listed, the last one failed `because`, for a test to draw.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn unlisted(because: &str) -> Self {
+        let roster = Self::default();
+        roster.bound().listed =
+            Listed::Failed(Failure::Unreachable(noded_client::words::own(because)));
         roster
     }
 
@@ -804,19 +907,20 @@ impl Roster {
     pub fn relist_from(&self, listed: &Roster) {
         let programs = listed.lock().clone();
         relist(self, programs);
-        self.bound().read = true;
+        let said = listed.bound().listed.clone();
+        self.bound().listed = said;
     }
 
     #[cfg(any(test, feature = "test-support"))]
     pub fn list_for_test(&self, program: crate::backend::views::Program) {
         self.lock().push(program);
-        self.bound().read = true;
+        self.bound().listed = Listed::Read;
     }
 
     pub(crate) fn clear(&self) {
         let mut bound = self.bound();
         bound.due = Due::Unknown;
-        bound.read = false;
+        bound.listed = Listed::Asked;
         drop(bound);
         relist(self, Vec::new());
     }
@@ -829,12 +933,57 @@ impl Roster {
     }
 
     pub(super) fn program_listing(&self, program: &str) -> ProgramListing {
-        let read = self.bound().read;
-        match self.code(program) {
-            _ if !read => ProgramListing::NotRead,
-            Some((code, bare)) => ProgramListing::Code(code, bare),
-            None => ProgramListing::Absent,
+        let listed = self.bound().listed.clone();
+        match (listed, self.code(program)) {
+            (Listed::Asked | Listed::AskedAgain, _) => ProgramListing::NotRead,
+            (Listed::Failed(failure), _) => ProgramListing::Unread(failure),
+            (Listed::Read, Some((code, bare))) => ProgramListing::Code(code, bare),
+            (Listed::Read, None) => ProgramListing::Absent,
         }
+    }
+
+    pub fn list(&self) -> ProgramList {
+        match &self.bound().listed {
+            Listed::Asked => ProgramList::Coming,
+            Listed::AskedAgain => ProgramList::AskedAgain,
+            Listed::Read => ProgramList::Read,
+            Listed::Failed(Failure::Unreachable(_)) => ProgramList::Unreached,
+            Listed::Failed(Failure::HashMismatch(_)) => ProgramList::Mismatched,
+            Listed::Failed(_) => ProgramList::Unread,
+        }
+    }
+
+    /// A view's code could not be asked for: the next block reads the list again, and so asks for it again.
+    pub(super) fn asks_at_the_next_block(&self) {
+        self.bound().due = Due::Unknown;
+    }
+
+    /// A read of the programs failed: every seat waiting for the list says why, unless an earlier read listed them.
+    fn read_failed(&self, registry: &Registry, failure: Failure) {
+        let registry = lock(registry);
+        let mut bound = self.bound();
+        bound.due = Due::Unknown;
+        if matches!(bound.listed, Listed::Read) {
+            return;
+        }
+        bound.listed = Listed::Failed(failure.clone());
+        drop(bound);
+        for seat in registry.values() {
+            lock(seat).list_unread(&failure);
+        }
+        drop(registry);
+        rail_moved();
+    }
+
+    pub(super) fn asked_again(&self) {
+        let mut bound = self.bound();
+        if matches!(bound.listed, Listed::Failed(_)) {
+            bound.listed = Listed::AskedAgain;
+        }
+    }
+
+    fn was_read(&self) -> bool {
+        matches!(self.bound().listed, Listed::Read)
     }
 
     pub fn serves_files(&self, program: &str) -> bool {
@@ -1149,6 +1298,7 @@ fn spawn_roster_read(
     asked_of: Connection,
     then: impl FnOnce() + Send + 'static,
 ) -> bool {
+    let on = network.clone();
     let spawned = rt::task::worker("roster", async move {
         use futures::FutureExt as _;
         let read = std::panic::AssertUnwindSafe(async {
@@ -1157,10 +1307,21 @@ fn spawn_roster_read(
                 network.notifiers.reconcile(&asked_of, &programs);
             }
         });
-        let _ = read.catch_unwind().await;
+        if read.catch_unwind().await.is_err() {
+            let stopped = Failure::Refused(phrase(
+                "the read of the network's programs stopped",
+                "네트워크의 프로그램을 읽다가 멈췄습니다",
+            ));
+            network.roster.read_failed(&network.seats, stopped);
+        }
         then();
     });
     if let Err(error) = &spawned {
+        let failure = Failure::Refused(phrase(
+            format!("no thread to read the programs on: {error}"),
+            format!("프로그램을 읽을 스레드를 만들지 못했습니다: {error}"),
+        ));
+        on.roster.read_failed(&on.seats, failure);
         tracing::warn!(
             target: "ducktape::app",
             reason = "roster_unread",
@@ -1200,35 +1361,38 @@ pub(super) async fn read_roster(
     roster: &Roster,
     registry: &Registry,
 ) -> Option<Vec<crate::backend::views::Program>> {
-    let client = asked_of.client.as_ref()?;
+    let left = asked_of.clone();
+    match programs_read(asked_of, roster, registry).await {
+        Ok(programs) => programs,
+        Err(_) if left.stale() => None,
+        Err((reason, error)) => {
+            tracing::warn!(target: "ducktape::app", reason, %error, "the node's programs were not read");
+            roster.read_failed(registry, Failure::of(error));
+            None
+        }
+    }
+}
+
+/// The programs `asked_of`'s node lists, put on `roster` and their loads begun; `None` when its node was left meanwhile.
+async fn programs_read(
+    asked_of: Connection,
+    roster: &Roster,
+    registry: &Registry,
+) -> Result<Option<Vec<crate::backend::views::Program>>, (&'static str, crate::backend::blobs::Fetch)>
+{
+    let Some(client) = asked_of.client.as_ref() else {
+        return Ok(None);
+    };
     let read = crate::perf::time(crate::perf::Key::Shell, "roster");
     let listed =
         crate::backend::views::listed(client, &asked_of.network, &*asked_of.signer()).await;
     drop(read);
-    let (height, programs) = match listed {
-        Ok(listed) => listed,
-        Err(error) => {
-            tracing::warn!(
-                target: "ducktape::app",
-                reason = "roster_unreadable",
-                error = %error,
-                "the node's programs were not listed"
-            );
-            roster.bound().due = Due::Unknown;
-            return None;
-        }
-    };
+    let (height, programs) = listed.map_err(|error| ("roster_unreadable", error))?;
     if let Some(components) = &asked_of.components {
         let refreshed = components
             .refresh(&asked_of.network, &*asked_of.signer())
             .await;
-        if let Err(error) = refreshed {
-            tracing::warn!(target: "ducktape::app", %error, "the node's component index was not read");
-            roster.bound().due = Due::Unknown;
-            return None;
-        }
-    }
-    if let Some(components) = &asked_of.components {
+        refreshed.map_err(|error| ("section_index_unreadable", error))?;
         judge_files(roster, components, &programs).await;
     }
     let scheduled =
@@ -1250,19 +1414,7 @@ pub(super) async fn read_roster(
     let roles = if roles_due {
         let roles =
             crate::backend::views::roles(client, &asked_of.network, &*asked_of.signer()).await;
-        match roles {
-            Ok(roles) => Some(roles),
-            Err(error) => {
-                tracing::warn!(
-                    target: "ducktape::app",
-                    reason = "roles_unreadable",
-                    error = %error,
-                    "the node's role bindings were not read"
-                );
-                roster.bound().due = Due::Unknown;
-                return None;
-            }
-        }
+        Some(roles.map_err(|error| ("roles_unreadable", error))?)
     } else {
         None
     };
@@ -1275,26 +1427,14 @@ pub(super) async fn read_roster(
                 height,
             )
             .await;
-            match read {
-                Ok(renames) => Some(renames),
-                Err(error) => {
-                    tracing::warn!(
-                        target: "ducktape::app",
-                        reason = "renames_unreadable",
-                        error = %error,
-                        "the node's program renames were not read"
-                    );
-                    roster.bound().due = Due::Unknown;
-                    return None;
-                }
-            }
+            Some(read.map_err(|error| ("renames_unreadable", error))?)
         }
         false => None,
     };
     let loads = {
         let node_since_left = asked_of.stale();
         if node_since_left {
-            return None;
+            return Ok(None);
         }
         let mut bound = roster.bound();
         if let Some(roles) = roles {
@@ -1338,11 +1478,12 @@ pub(super) async fn read_roster(
         let previous = {
             let mut listed = roster.lock();
             if asked_of.stale() {
-                return None;
+                return Ok(None);
             }
             std::mem::replace(&mut *listed, programs.clone())
         };
-        roster.bound().read = true;
+        let first_listing = !roster.was_read();
+        roster.bound().listed = Listed::Read;
         if previous != programs {
             listing_moved();
         }
@@ -1366,6 +1507,9 @@ pub(super) async fn read_roster(
                 continue;
             }
             locked.rev = asked_of.rev;
+            if first_listing {
+                locked.listed();
+            }
             let generation = locked.start();
             if !same_code && !locked.slot.loading() {
                 locked.replacing = Some((generation, Prep::Reading));
@@ -1382,7 +1526,7 @@ pub(super) async fn read_roster(
         loads
     };
     super::seat::read_ahead(loads);
-    Some(programs)
+    Ok(Some(programs))
 }
 
 /// What a link names, as far as the app can tell without the chain in
@@ -2055,9 +2199,75 @@ mod visit_tests {
     }
 }
 
+/// A node that hangs up on every request and says so: one a reader could not ask.
+#[cfg(test)]
+pub(super) fn hanging_up() -> (crate::backend::RpcClient, std::sync::mpsc::Receiver<()>) {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let node = format!("http://{}", listener.local_addr().unwrap());
+    let (tell, asked) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            drop(stream);
+            let _ = tell.send(());
+        }
+    });
+    (crate::backend::RpcClient::new(node), asked)
+}
+
+#[cfg(test)]
+pub(super) fn asked(node: &std::sync::mpsc::Receiver<()>, which: &str) {
+    node.recv()
+        .unwrap_or_else(|_| panic!("{which} was not asked"));
+}
+
 #[cfg(test)]
 mod network_tests {
     use super::*;
+    use crate::backend::blobs::Fetch;
+
+    #[tokio::test]
+    async fn a_read_its_node_could_not_answer_is_asked_again_each_time_the_network_is_reached() {
+        let network = Network::new();
+        let asks = std::cell::RefCell::new(Vec::new());
+        let on = On::of(&network);
+        let mut reading = Box::pin(on.asked(|client| {
+            asks.borrow_mut().push(client.is_some());
+            let answer = match asks.borrow().len() {
+                1..=2 => Err(Fetch::Unreachable(noded_client::words::own("no route"))),
+                _ => Err(Fetch::NotHeld),
+            };
+            std::future::ready(answer)
+        }));
+        let waits = futures::poll!(&mut reading).is_pending();
+        assert!(waits, "a node that was not reached is no answer");
+        network.head_reached(7);
+        assert!(futures::poll!(&mut reading).is_pending(), "still unreached");
+        let client = crate::backend::rpc_client("http://127.0.0.1:9");
+        let seat = crate::backend::KeySeats::default().of("again#1", "again");
+        network.take(&client, &seat);
+        let answered: Result<(), Fetch> = reading.await;
+        assert!(
+            matches!(answered, Err(Fetch::NotHeld)),
+            "what a node says ends it"
+        );
+        assert_eq!(*asks.borrow(), [false, false, true]);
+    }
+
+    #[tokio::test]
+    async fn a_read_waiting_for_a_network_that_went_ends() {
+        let network = Network::new();
+        let on = On::of(&network);
+        let unreached = || {
+            std::future::ready(Err(Fetch::Unreachable(noded_client::words::own(
+                "no route",
+            ))))
+        };
+        let mut reading = Box::pin(on.asked(|_| unreached()));
+        assert!(futures::poll!(&mut reading).is_pending());
+        drop(network);
+        let answered: Result<(), Fetch> = reading.await;
+        assert!(matches!(answered, Err(Fetch::Unreachable(_))));
+    }
 
     #[tokio::test]
     async fn leaving_one_network_stales_only_its_own_work() {

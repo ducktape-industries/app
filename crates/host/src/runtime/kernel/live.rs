@@ -48,7 +48,7 @@
 //! so an object that arrives wakes its view at once.
 use std::sync::Arc;
 
-use super::super::roster::Reached;
+use super::super::roster::{Reached, reconnected};
 use super::node::{Follow, Items, connected, spawn_subscription};
 use super::*;
 use crate::backend::live::{
@@ -1043,11 +1043,6 @@ async fn freed(
         Ok(()) = released.changed() => true,
         there = reconnected(reached, at) => there,
     }
-}
-
-/// Resolves once the network is on another connection than `at`'s; `false` once it is gone.
-async fn reconnected(reached: &mut watch::Receiver<Reached>, at: Reached) -> bool {
-    reached.wait_for(|now| now.rev != at.rev).await.is_ok()
 }
 
 /// Resolves once the node says `track` is up, `false` where its room's list ended first.

@@ -23,6 +23,7 @@ mod rail;
 mod screen;
 mod seats;
 mod slice;
+pub mod slot_feed;
 mod teardown;
 pub(crate) mod telling;
 mod toast;
@@ -38,7 +39,9 @@ pub use founding::{
     Attached, Choice, Course, Founded, Founding, FoundingState, Heard, Input, InputKind, NodeAt,
     Part, Progress, Stage, Step, Waiting, courses,
 };
-pub use halo::{Halo, HaloState, Hosted, Ruled, Run as HaloRun, Slot, Switch};
+pub use halo::{
+    Halo, HaloState, Hosted, Refused as HaloRefused, Ruled, Run as HaloRun, Slot, Switch,
+};
 pub use known::{Known, KnownState};
 pub use local_nodes::{
     LocalNodes, LocalNodesShown, NodeRun, Why as StopWhy, forgotten as node_forgotten,
@@ -52,7 +55,7 @@ pub use node::{
     AccessSource, Elsewhere, HeadsSource, Identified, Link, Nodes, Reach, Session, SessionEvent,
     SessionState, StatusSource, Typed,
 };
-pub use notifications::{Notifications, permission};
+pub use notifications::{Cleared, Notifications, permission};
 pub use prefs::{
     DYNAMIC_TYPE_BODY, Prefs, TextSize, VIEW_MEMORY_REFUSED, text_scale, view_bytes_typed, view_mib,
 };
@@ -69,9 +72,9 @@ mod node_tests;
 #[cfg(test)]
 mod shared_tests;
 
+use crate::runtime::Network;
 use crate::runtime::devices::Allowed;
 use crate::runtime::notify::CenterHandle;
-use crate::runtime::{Network, Roster};
 use futures::channel::mpsc;
 use gpui_kit::{App, AppContext as _, AsyncApp, Entity};
 use std::sync::Arc;
@@ -175,10 +178,6 @@ impl PartialEq for Net {
 impl Net {
     pub fn new(common: &Common, network: Arc<Network>, cx: &mut App) -> Self {
         let roster = network.roster().clone();
-        Self::over(common, network, roster, cx)
-    }
-
-    fn over(common: &Common, network: Arc<Network>, roster: Roster, cx: &mut App) -> Self {
         let chain = cx.new(|_| Chain::default());
         let screen = cx.new(|_| Slice::new(Screen::Connect));
         let account = {
@@ -291,20 +290,15 @@ impl Shared {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub fn for_test(roster: Roster, center: CenterHandle, cx: &mut App) -> Self {
-        Self::for_test_on(Network::new(), roster, center, cx)
+    pub fn for_test(roster: crate::runtime::Roster, center: CenterHandle, cx: &mut App) -> Self {
+        Self::for_test_on(Network::for_test(roster), center, cx)
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub fn for_test_on(
-        network: Arc<Network>,
-        roster: Roster,
-        center: CenterHandle,
-        cx: &mut App,
-    ) -> Self {
+    pub fn for_test_on(network: Arc<Network>, center: CenterHandle, cx: &mut App) -> Self {
         let mut common = Common::new(center, mpsc::unbounded().1, cx);
         common.reach = tests::still();
-        let net = Net::over(&common, network, roster, cx);
+        let net = Net::new(&common, network, cx);
         Self::of(&common, &net)
     }
 }
@@ -331,7 +325,8 @@ pub mod tests {
             cx.new(|_| Account::new(screen, prefs, known, keys))
         };
         cx.new(|cx| {
-            let (network, roster) = (Network::new(), Roster::default());
+            let network = Network::new();
+            let roster = network.roster().clone();
             let nodes = Nodes {
                 known,
                 reach: Reach::nodes(),

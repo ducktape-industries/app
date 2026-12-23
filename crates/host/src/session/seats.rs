@@ -70,6 +70,8 @@ pub enum SeatsEvent {
     /// From the slot's view `instance`: a pane of this program to open for the numbered ask to make one thing.
     Create(u64, u64, &'static str),
     Turned(u64),
+    /// This program's pane closed before its view heard the person's answer on a notice.
+    AnswerUnheard(&'static str, crate::runtime::PickedAnswer),
 }
 
 pub struct Seats {
@@ -312,6 +314,7 @@ impl Seats {
                 .rail
                 .update(cx, |rail, cx| rail.set_badge(program, count, cx)),
             Intent::Title(title) => cx.emit(SeatsEvent::Title(instance, title)),
+            Intent::AnswerUnheard(picked) => cx.emit(SeatsEvent::AnswerUnheard(program, picked)),
             Intent::Notified => self
                 .notifications
                 .update(cx, |notifications, cx| _ = notifications.refresh(cx)),

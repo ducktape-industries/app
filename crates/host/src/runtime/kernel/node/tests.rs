@@ -711,16 +711,37 @@ const KEEPER: &str = "keeper";
 struct PutNode {
     node: Node,
     upload: Upload,
+    core: AskedCore,
     hold: std::sync::Arc<tokio::sync::Notify>,
     receipted: std::sync::Arc<tokio::sync::Notify>,
 }
 
 type Upload = std::sync::Arc<std::sync::Mutex<Option<Vec<u8>>>>;
 
+/// The core a [`put_node`]'s release channel has: whether the network holds
+/// its halo already, and each take the node was asked for.
+#[derive(Default)]
+struct Core {
+    held: bool,
+    takes: Vec<Vec<abi::BlobId>>,
+}
+
+type AskedCore = std::sync::Arc<std::sync::Mutex<Core>>;
+
+const NODE_BINARY: noded::CoreBinary = noded::CoreBinary {
+    blob: abi::BlobId::Sha256([1; 32]),
+    len: 5,
+};
+const HALO_BINARY: noded::CoreBinary = noded::CoreBinary {
+    blob: abi::BlobId::Sha256([2; 32]),
+    len: 6,
+};
+
 /// What every connection to a [`put_node`] shares.
 #[derive(Clone)]
 struct Put {
     upload: Upload,
+    core: AskedCore,
     hold: std::sync::Arc<tokio::sync::Notify>,
     receipted: std::sync::Arc<tokio::sync::Notify>,
     landed: std::sync::Arc<tokio::sync::watch::Sender<bool>>,
@@ -747,12 +768,14 @@ fn put_node(carried: Option<abi::Outcome>) -> PutNode {
     let fake = PutNode {
         node,
         upload: Default::default(),
+        core: Default::default(),
         hold: Default::default(),
         receipted: Default::default(),
     };
     let (landed, landing) = tokio::sync::watch::channel(false);
     let put = Put {
         upload: fake.upload.clone(),
+        core: fake.core.clone(),
         hold: fake.hold.clone(),
         receipted: fake.receipted.clone(),
         landed: std::sync::Arc::new(landed),
@@ -873,6 +896,37 @@ async fn serve_put(mut stream: tokio::net::TcpStream, mut put: Put) {
             *put.upload.lock().unwrap() = Some(body);
             put.landed.send_replace(true);
             abi::encode(&noded::PartPut::Submitted(noded::Submitted::Pooled))
+        }
+        noded::route::CATALOG_PUT => {
+            *put.upload.lock().unwrap() = Some(body);
+            put.landed.send_replace(true);
+            abi::encode(&noded::Submitted::Pooled)
+        }
+        noded::route::QUERY => {
+            let holding = blob::contract::Holding {
+                bundle: 5,
+                len: 13,
+                kind: noded::CORE_KIND.into(),
+                since: 9,
+            };
+            let is_held = put.core.lock().unwrap().held;
+            let reply = blob::contract::Reply::Held(is_held.then_some(holding));
+            abi::encode(&abi::encode(&reply))
+        }
+        noded::route::CORE => {
+            let ask: noded::CoreAsk = abi::decode(&body).unwrap();
+            assert!(put.upload.lock().unwrap().is_none(), "taken before its put");
+            put.core.lock().unwrap().takes.push(ask.take);
+            abi::encode(&noded::CoreOffer {
+                node: vec![4; 32],
+                executes: 7,
+                commit: None,
+                platforms: vec![noded::CorePlatform {
+                    name: "linux-x86_64".into(),
+                    node: NODE_BINARY,
+                    halo: HALO_BINARY,
+                }],
+            })
         }
         // block 8 carried the uploaded frame, and only that one
         noded::route::TX => {
@@ -1033,6 +1087,65 @@ async fn a_put_answers_each_framed_blobs_sha256_once_the_bundle_is_held() {
         framed.concat(),
         "each blob framed, in order"
     );
+}
+
+async fn core_put_to(fake: &PutNode, blob: &str, seed: u64) -> Answer {
+    use commonware_cryptography::Signer as _;
+    use view_wire::methods::Method as _;
+    crate::backend::test_seat("test-network")
+        .seat_key(std::sync::Arc::new(
+            commonware_cryptography::ed25519::PrivateKey::from_seed(seed),
+        ))
+        .await;
+    let ask = methods::OpCorePut::encode_request(&blob.to_owned());
+    fake.hold.notify_one();
+    catalog::core_put(fake.node.clone(), ask).await
+}
+
+/// The node takes the named binary to its disk first, and the put after it
+/// names the binary as the blob of kind `core` the network keeps it as.
+#[tokio::test]
+async fn a_core_binary_is_taken_by_the_node_before_it_is_put() {
+    let fake = put_node(bundle_five());
+    let halo = format!("sha256:{}", "02".repeat(32));
+    core_put_to(&fake, &halo, 47).await.unwrap();
+    assert_eq!(fake.core.lock().unwrap().takes, [vec![HALO_BINARY.blob]]);
+    let upload = fake.upload.lock().unwrap().take().unwrap();
+    let frame = uploaded_frame(&upload);
+    assert_eq!(frame.body.target, KEEPER, "to the program the role binds");
+    assert_eq!(
+        abi::decode::<blob::contract::Op>(&frame.body.payload).unwrap(),
+        blob::contract::Op::Put {
+            blobs: vec![blob::contract::Entry {
+                id: HALO_BINARY.blob,
+                kind: "core".into(),
+                len: "core 6\0".len() as u64 + HALO_BINARY.len,
+            }],
+        }
+    );
+}
+
+/// A press that goes on after one that stopped, or after another
+/// validator's, fetches nothing the network holds.
+#[tokio::test]
+async fn a_core_binary_the_network_holds_is_neither_taken_nor_put() {
+    let fake = put_node(bundle_five());
+    fake.core.lock().unwrap().held = true;
+    let halo = format!("sha256:{}", "02".repeat(32));
+    core_put_to(&fake, &halo, 48).await.unwrap();
+    assert!(fake.core.lock().unwrap().takes.is_empty());
+    assert!(fake.upload.lock().unwrap().is_none());
+}
+
+/// The channel moved between the check and the press: what it no longer
+/// has is refused, and nothing is put.
+#[tokio::test]
+async fn a_core_binary_the_channel_no_longer_has_is_refused() {
+    let fake = put_node(bundle_five());
+    let gone = format!("sha256:{}", "03".repeat(32));
+    let refusal = core_put_to(&fake, &gone, 49).await.unwrap_err();
+    assert_eq!(refusal.code, abi::reason::NOT_FOUND);
+    assert!(fake.upload.lock().unwrap().is_none());
 }
 
 struct Parted {

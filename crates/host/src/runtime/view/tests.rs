@@ -1006,7 +1006,7 @@ fn a_view_ticking_on_a_clock_swaps_to_new_code_with_its_state() {
         103,
         "with the state the drawn view held at the swap, ticked once"
     );
-    assert!(locked.retry.is_none() && locked.swap.is_none() && !locked.owned);
+    assert!(locked.retry.is_none() && locked.swap.is_none() && locked.step.is_none());
 }
 
 #[test]
@@ -1177,6 +1177,7 @@ fn a_piece_from_a_view_without_its_capability_ends_the_view() {
                 on_state: None,
                 publish: None,
                 muted: false,
+                on_level: None,
             },
         ),
     ];
@@ -1320,6 +1321,7 @@ fn commands_of_frames_merged_before_a_draw_reach_the_drawn_tree_once() {
             on_state: None,
             publish: None,
             muted: false,
+            on_level: None,
         };
         wire::Node::Container(view_wire::ContainerNode {
             id: Some(name("root")),
@@ -1404,7 +1406,7 @@ fn a_parked_swap_lets_the_drawn_view_take_its_input_first_and_never_waits_on_ans
         !Arc::ptr_eq(&seated.alive, &alive),
         "an answer owed to the drawn view holds nothing back"
     );
-    assert!(locked.swap.is_none() && locked.outdated.is_none() && !locked.owned);
+    assert!(locked.swap.is_none() && locked.outdated.is_none() && locked.step.is_none());
 }
 
 use crate::runtime::kernel::tests::own_network;

@@ -23,6 +23,8 @@ extern "C" {
     #[wasm_bindgen(method)]
     fn encode(this: &VoiceSend, frame: &Float32Array) -> bool;
     #[wasm_bindgen(method)]
+    fn flush(this: &VoiceSend) -> js_sys::Promise;
+    #[wasm_bindgen(method)]
     fn close(this: &VoiceSend);
 
     type VoiceRecv;
@@ -106,6 +108,11 @@ impl VoiceSender {
 
     pub fn encode(&self, frame: &[f32]) -> bool {
         self.send.encode(&Float32Array::from(frame))
+    }
+
+    pub(crate) async fn flushed(&self) -> Result<(), String> {
+        let flushed = wasm_bindgen_futures::JsFuture::from(self.send.flush());
+        flushed.await.map(drop).map_err(said)
     }
 }
 

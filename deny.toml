@@ -2,7 +2,7 @@
 # Licenses: the permissive set the dependency graph carries, and MPL-2.0. No GPL or LGPL: a crate offered under
 # one of those passes only through another license it is also offered under (cargo-deny takes the OR alternatives).
 # Our own crates are skipped as private: this workspace's state theirs to tools/check-licenses.py, and the revisions
-# pinned from forge (programs, core under either spelling of its address, core's fluent31) are checked where they live.
+# pinned from forge (programs and core) are checked where they live.
 
 [graph]
 all-features = true
@@ -34,8 +34,6 @@ ignore = true
 ignore-sources = [
     "duck://duckpond-725bcad1/forge/programs",
     "duck://duckpond-725bcad1/forge/core",
-    "duck://duckpond-725bcad1/@ducktape-industries/forge/core",
-    "duck://duckpond-725bcad1/forge/fluent31",
 ]
 
 [bans]

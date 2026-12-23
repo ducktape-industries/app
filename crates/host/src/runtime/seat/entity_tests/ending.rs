@@ -33,7 +33,7 @@ fn runs(mounted: &Arc<Mutex<Mounted>>, code: [u8; 32]) {
     assert_eq!(view.code_hash_for_test(), code);
     assert_eq!(view.fault, None);
     assert!(view.parked.is_none());
-    assert!(locked.swap.is_none() && !locked.owned && locked.retry.is_none());
+    assert!(locked.swap.is_none() && locked.step.is_none() && locked.retry.is_none());
 }
 
 fn close(seat: Entity<Seat>, native: &mut VisualTestContext) -> std::sync::Weak<Mutex<Mounted>> {
@@ -51,7 +51,7 @@ fn closed(seat: Entity<Seat>, pump: &Pump, native: &mut VisualTestContext) {
     let mounted = close(seat, native);
     assert_eq!(pump.held(), 0, "a call goes on after its pane closed");
     let still_running = mounted.upgrade().is_some_and(|mounted| {
-        matches!(lock(&mounted).slot, Slot::Ready(_)) || lock(&mounted).owned
+        matches!(lock(&mounted).slot, Slot::Ready(_)) || lock(&mounted).step.is_some()
     });
     assert!(!still_running, "the closed pane's view is still seated");
 }

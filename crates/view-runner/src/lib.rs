@@ -23,12 +23,12 @@ pub trait ViewRunner: Send + Sync + 'static {
         &self,
         hash: [u8; 32],
         module: Code<'_>,
-    ) -> rt::Fut<'static, Option<Arc<dyn Describer>>>;
+    ) -> rt::Fut<'static, Result<Arc<dyn Describer>, Unanswered>>;
     fn module(
         &self,
         hash: [u8; 32],
         module: Code<'_>,
-    ) -> rt::Fut<'static, Option<Arc<dyn KeptModule>>>;
+    ) -> rt::Fut<'static, Result<Arc<dyn KeptModule>, Unanswered>>;
     fn code_memory(&self) -> Vec<HeldCode> {
         Vec::new()
     }
@@ -266,11 +266,48 @@ impl std::fmt::Display for Fault {
 }
 
 pub trait Describer: Send + Sync {
-    fn describe(&self, op: Vec<u8>) -> rt::Fut<'static, Option<describe::Description>>;
+    fn describe(&self, op: Vec<u8>) -> rt::Fut<'static, Result<describe::Description, Unanswered>>;
 }
 
 pub trait KeptModule: Send + Sync {
-    fn call(&self, export: &'static str, input: Vec<u8>) -> rt::Fut<'static, Option<Vec<u8>>>;
+    fn call(
+        &self,
+        export: &'static str,
+        input: Vec<u8>,
+    ) -> rt::Fut<'static, Result<Vec<u8>, Unanswered>>;
+}
+
+/// Why an import-free module the host called answered nothing.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Unanswered {
+    /// The module's own: the same module and input answer nothing every time.
+    Module,
+    /// The runner's, this once, in its words: asked again, it may answer.
+    Runner(String),
+}
+
+impl From<rt::task::Lost> for Unanswered {
+    fn from(lost: rt::task::Lost) -> Self {
+        Self::Runner(lost.to_string())
+    }
+}
+
+impl From<Failure> for Unanswered {
+    fn from(failure: Failure) -> Self {
+        match failure {
+            Failure::Unsupported(_) => Self::Module,
+            Failure::Runner(words) => Self::Runner(words),
+        }
+    }
+}
+
+impl From<Fault> for Unanswered {
+    fn from(fault: Fault) -> Self {
+        match fault {
+            Fault::Trap(_) | Fault::Panicked(_) | Fault::Memory => Self::Module,
+            Fault::Runner(words) => Self::Runner(words),
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -206,7 +206,6 @@ pub(super) fn answer(
         return true;
     }
     match (capability, operation) {
-        (Capability::Recipient, _) => return false,
         (Capability::Host, "visible") => {
             if wire::decode_asked::<()>(payload).is_err() {
                 view.refuse(
@@ -403,8 +402,14 @@ pub(super) fn answer(
         (Capability::Chain, "storage") => {
             spawn_asked(view, id, payload, node::storage, "host_call.chain.storage")
         }
+        (Capability::Chain, "door") => {
+            spawn_asked(view, id, payload, node::door, "host_call.chain.door")
+        }
         (Capability::Chain, "catalog") => {
             spawn_asked(view, id, payload, node::catalog, "host_call.chain.catalog")
+        }
+        (Capability::Chain, "core") => {
+            spawn_asked(view, id, payload, node::core, "host_call.chain.core")
         }
         (Capability::Chain, "slow_blocks") => spawn_asked(
             view,
@@ -477,6 +482,9 @@ pub(super) fn answer(
             node::catalog_put,
             "host_call.op.catalog_put",
         ),
+        (Capability::Op, "core_put") => {
+            spawn_asked(view, id, payload, node::core_put, "host_call.op.core_put")
+        }
         (Capability::Blob, "get") => spawn_asked(view, id, payload, blob_get, "host_call.blob.get"),
         (Capability::Link, "read") => {
             spawn_asked(view, id, payload, link_read, "host_call.link.read")

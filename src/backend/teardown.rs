@@ -1,10 +1,12 @@
-//! This computer's side of ending a network: the node workspace whose descriptor names it and its
-//! node, and the network's key folder and device key.
+//! This computer's side of ending a network: the node workspace that holds it and its node, and the
+//! network's key folder and device key.
 
 use std::path::{Path, PathBuf};
 
 use ducktape_host::locale::{Phrase, phrase};
 use ducktape_teardown::{Chain, Computer, Ended, Found, Place, What, Why};
+
+use super::local_node::{held, workspace_of};
 
 pub(crate) struct ThisComputer;
 
@@ -12,19 +14,8 @@ pub(crate) static THIS_COMPUTER: ThisComputer = ThisComputer;
 
 impl Computer for ThisComputer {
     fn workspace(&self, chain: &Chain) -> rt::Fut<'static, Result<Found, Phrase>> {
-        let chain = chain.clone();
-        Box::pin(async move {
-            let reading = move || {
-                let kept = super::local_node::workspaces();
-                kept.map(|kept| workspace_of(kept, &chain))
-            };
-            rt::task::blocking(reading).await.map_err(|_| {
-                phrase(
-                    "reading the node workspaces did not finish",
-                    "노드 작업 폴더 읽기를 마치지 못했습니다.",
-                )
-            })?
-        })
+        let network = (chain.name.clone(), chain.founded);
+        Box::pin(async move { Ok(workspace_of(held().await?, &network)) })
     }
 
     fn size(&self, workspace: PathBuf) -> rt::Fut<'static, u64> {
@@ -35,16 +26,7 @@ impl Computer for ThisComputer {
     }
 
     fn node_key(&self, workspace: PathBuf) -> rt::Fut<'static, Result<Vec<u8>, Phrase>> {
-        Box::pin(async move {
-            rt::task::blocking(move || super::invite::public_key_in(&workspace))
-                .await
-                .map_err(|_| {
-                    phrase(
-                        "reading the node's key did not finish",
-                        "노드 키 읽기를 마치지 못했습니다.",
-                    )
-                })?
-        })
+        Box::pin(async move { super::local_node::key_of(&workspace).await })
     }
 
     fn places(&self, chain: &Chain) -> rt::Fut<'static, Vec<Result<Place, Phrase>>> {
@@ -114,23 +96,6 @@ impl Computer for ThisComputer {
     }
 }
 
-fn workspace_of(workspaces: Vec<PathBuf>, chain: &Chain) -> Found {
-    let mut unsaid = Vec::new();
-    for path in workspaces {
-        match super::local_node::network_in(&path) {
-            Ok(Some((name, founded))) if (&name, founded) == (&chain.name, chain.founded) => {
-                return Found::Here(path);
-            }
-            Ok(_) => {}
-            Err(why) => unsaid.push((path, why)),
-        }
-    }
-    match unsaid.is_empty() {
-        true => Found::Nowhere,
-        false => Found::Unsaid(unsaid),
-    }
-}
-
 fn place(what: What) -> Place {
     let path = match &what {
         What::Workspace(path) | What::Keys(path) | What::Halo(path) => Some(path.clone()),
@@ -185,68 +150,7 @@ fn removed(what: What) -> Result<Ended, Why> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::local_node::DESCRIPTOR;
     use super::*;
-
-    fn founded(workspace: &Path, name: &str, founded: u64) {
-        std::fs::create_dir_all(workspace).unwrap();
-        let descriptor = (name.to_owned(), founded, 500u64);
-        std::fs::write(workspace.join(DESCRIPTOR), abi::encode(&descriptor)).unwrap();
-    }
-
-    #[test]
-    fn a_chain_ends_in_the_one_workspace_whose_descriptor_names_it_and_in_none_where_none_does() {
-        let dir = tempfile::tempdir().unwrap();
-        let local = dir.path().join("local");
-        let (first, second, waiting) = (
-            dir.path().join("nodes").join("1a2b3c4d"),
-            dir.path().join("nodes").join("5e6f7a8b"),
-            dir.path().join("nodes").join("9c0d1e2f"),
-        );
-        founded(&local, "ending", 1);
-        founded(&first, "ending", 2);
-        founded(&second, "other", 2);
-        std::fs::create_dir_all(&waiting).unwrap();
-        let workspaces = vec![local.clone(), first.clone(), second.clone(), waiting];
-        let found = |name: &str, founded: u64| {
-            let chain = Chain {
-                name: name.to_owned(),
-                founded,
-                genesis: None,
-            };
-            workspace_of(workspaces.clone(), &chain)
-        };
-        assert_eq!(found("ending", 1), Found::Here(local));
-        assert_eq!(found("ending", 2), Found::Here(first.clone()));
-        assert_eq!(found("other", 2), Found::Here(second));
-        assert_eq!(found("other", 1), Found::Nowhere);
-        assert!(bytes_in(&first).unwrap() > 0);
-    }
-
-    #[test]
-    fn a_descriptor_that_does_not_decode_names_no_chain_and_is_told_only_where_none_does() {
-        let dir = tempfile::tempdir().unwrap();
-        let broken = dir.path().join("nodes").join("1a2b3c4d");
-        std::fs::create_dir_all(&broken).unwrap();
-        std::fs::write(broken.join(DESCRIPTOR), b"x").unwrap();
-        let after = dir.path().join("nodes").join("5e6f7a8b");
-        founded(&after, "ending", 1);
-        let chain = Chain {
-            name: "ending".to_owned(),
-            founded: 1,
-            genesis: None,
-        };
-        let found = workspace_of(vec![broken.clone(), after.clone()], &chain);
-        assert_eq!(found, Found::Here(after));
-        let Found::Unsaid(unsaid) = workspace_of(vec![broken.clone()], &chain) else {
-            panic!("the workspace that does not read was not told");
-        };
-        let (path, why) = &unsaid[0];
-        assert_eq!(*path, broken);
-        let why = why.of(ducktape_host::locale::Tongue::English);
-        let descriptor = broken.join(DESCRIPTOR).display().to_string();
-        assert!(why.contains(&descriptor), "{why}");
-    }
 
     #[test]
     fn a_folder_is_deleted_once_and_then_reads_as_gone() {

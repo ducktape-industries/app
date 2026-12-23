@@ -463,3 +463,42 @@ fn a_pushed_notice_opened_before_its_change_was_filed_is_told_once_it_is() {
     };
     assert_eq!(phone.owed(), [opened]);
 }
+
+#[test]
+fn a_notice_opened_before_its_networks_log_is_held_is_told_to_the_record() {
+    const PRESSED: &str = "told-at-launch#0c0c0c0c";
+    let _off = crate::perf::off_for_test();
+    let (program, _, tag, link, _, change) = RELEASE;
+    let post = Notification {
+        link: link.into(),
+        ..post("hi", tag)
+    };
+    let about = About {
+        change: Some(change),
+        ..About::default()
+    };
+    let mut last_launch = Center::default();
+    last_launch.follow_reads(PRESSED, READER);
+    last_launch.post_about(
+        PRESSED,
+        &settings(None),
+        program,
+        "Sidebar",
+        post,
+        about,
+        100,
+    );
+    let row = (last_launch.entries(PRESSED).next()).expect("logged").id;
+    flushed(&mut last_launch, &log_path(PRESSED).unwrap());
+
+    let mut launched = Center::default();
+    launched.open(PRESSED, row).expect("its row, off the disk");
+    launched.follow_reads(PRESSED, READER);
+    let opened = ReadMark::Notice {
+        program: program.into(),
+        tag: tag.into(),
+        seen: change,
+    };
+    let owed = launched.reads_owed(PRESSED, READER, PAGE).unwrap();
+    assert_eq!(owed.marks, [opened]);
+}

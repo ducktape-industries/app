@@ -248,6 +248,7 @@ impl ViewTree {
         self.webs.retain(&placed);
         self.media.retain(&placed);
         self.videos.retain(&placed);
+        self.sounds.retain(&placed);
         self.calls.retain(&placed);
         self.placed = placed;
         self.sync_lists(&root);

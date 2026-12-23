@@ -369,8 +369,5 @@ fn reached<'a>(
 }
 
 pub(crate) fn framed(layout: &crate::ui::layout::Layout) -> bool {
-    layout
-        .panes
-        .get(layout.focused)
-        .is_some_and(|pane| pane.frame.is_some())
+    layout.front_pane().is_some_and(|pane| pane.frame.is_some())
 }

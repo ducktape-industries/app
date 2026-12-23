@@ -45,12 +45,40 @@ pub(super) fn login(shown: &LocalNodesShown, ink: &Ink, t: Tongue) -> Option<Div
     Some(div().flex().flex_col().child(row).children(unread))
 }
 
+pub(super) fn unlisted(shown: &LocalNodesShown, ink: &Ink, t: Tongue) -> Option<Div> {
+    let why = shown.unlisted.as_ref()?.of(t);
+    let said = t.says(
+        format!("This computer's nodes can't be read: {why}"),
+        format!("이 컴퓨터의 노드를 읽지 못했습니다: {why}"),
+    );
+    Some(ink::note("settings/node/unlisted", said, ink.danger).py(px(8.)))
+}
+
+pub(super) fn unnamed(shown: &LocalNodesShown, ink: &Ink, t: Tongue) -> Vec<Div> {
+    let ungiven = shown.ungiven.as_ref().map(|why| {
+        let why = why.of(t);
+        t.says(
+            format!("A ducktape of its own could not be fetched: {why}. Opening Networks again tries once more."),
+            format!("전용 ducktape를 받지 못했습니다: {why}. 네트워크 설정을 다시 열면 한 번 더 받습니다."),
+        )
+    });
+    let unnamed = shown.unnamed.iter().map(|(workspace, why)| {
+        let (at, why) = (workspace.display(), why.of(t));
+        t.says(
+            format!("The network of the node in {at} isn't known: {why}"),
+            format!("{at}의 노드가 어느 네트워크의 것인지 알 수 없습니다: {why}"),
+        )
+    });
+    unnamed
+        .chain(ungiven)
+        .enumerate()
+        .map(|(at, said)| ink::note(("settings/node/unnamed", at), said, ink.danger).py(px(8.)))
+        .collect()
+}
+
 pub(super) fn section(workspace: &Path, run: &NodeRun, ink: &Ink, t: Tongue) -> Div {
     let (title, detail, color) = state(run, ink, t);
-    let waits = matches!(
-        run,
-        NodeRun::Starting | NodeRun::Stopping { .. } | NodeRun::Updating
-    );
+    let waits = matches!(run, NodeRun::Starting | NodeRun::Stopping { .. });
     let said = div()
         .flex()
         .flex_col()
@@ -123,14 +151,6 @@ fn state(run: &NodeRun, ink: &Ink, t: Tongue) -> (Words, Option<Words>, Hsla) {
             why: StopWhy::Restart,
             ..
         } => plain(t.says("Restarting", "다시 시작하는 중"), ink.muted),
-        NodeRun::Stopping {
-            why: StopWhy::Update,
-            ..
-        }
-        | NodeRun::Updating => plain(
-            t.says("Updating to the new release", "새 릴리스로 업데이트하는 중"),
-            ink.muted,
-        ),
         NodeRun::Stopping { .. } => plain(t.says("Stopping", "멈추는 중"), ink.muted),
         NodeRun::Stopped => (
             t.says("Stopped by you", "내가 멈춤"),
@@ -160,7 +180,7 @@ fn actions(workspace: &Path, run: &NodeRun, ink: &Ink, t: Tongue) -> Vec<AnyElem
         NodeRun::Stopped | NodeRun::Failed { .. } => {
             vec![(Both::new("Start", "시작"), LocalNodes::restart as Act)]
         }
-        NodeRun::Starting | NodeRun::Stopping { .. } | NodeRun::Updating => Vec::new(),
+        NodeRun::Starting | NodeRun::Stopping { .. } => Vec::new(),
     };
     let button = |(label, act): (Both<&'static str>, Act)| {
         let workspace = workspace.to_path_buf();

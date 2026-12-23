@@ -10,7 +10,7 @@ use ducktape_host::fonts::FAMILY_UI;
 use ducktape_host::locale::{Tongue, Words};
 use gpui_kit::{
     App, ClickEvent, Div, FontWeight, Hsla, InteractiveElement as _, ParentElement as _, Rgba,
-    Stateful, StatefulInteractiveElement as _, Styled as _, Window, div, px, rgb, svg,
+    Stateful, StatefulInteractiveElement as _, Styled as _, Window, div, px, svg,
 };
 use view_wire::manifest::Tint;
 
@@ -108,8 +108,6 @@ pub const TAB_BAR: f32 = 56.;
 pub const GUTTER: f32 = 16.;
 /// The icon in a 44 hit (`size.icon.hit`).
 pub const ICON_HIT: f32 = 22.;
-/// An empty state's icon (`size.icon.empty`).
-pub const ICON_EMPTY: f32 = 28.;
 /// A sheet row (`size.sheetRow`).
 pub const SHEET_ROW: f32 = 52.;
 /// The icon in a sheet row (`size.icon.sheet`).
@@ -234,30 +232,12 @@ impl Palette {
         self.dark
     }
 
-    /// A program's tile in the tint its view's manifest names (SPEC §7.7):
-    /// its ground and its glyph's ink, in this appearance. The name is the
-    /// program's, the colours are the app's: a soft ground under a strong
-    /// ink, the glyph at 3:1 or more on its ground in both appearances, the
-    /// design palette's own pairs where one fits (green is `success`, red
-    /// `danger`, violet `agent`; `warning` is too near orange, so amber is
-    /// its own, clearly yellow). No tint is the neutral filled tile.
+    /// A program's tile in the tint its view's manifest names (SPEC §7.7): its ground and its
+    /// glyph's ink, as the design crate gives them to this shell and to every view.
     pub fn tint(self, tint: Tint) -> (Hsla, Hsla) {
-        let pair = |light: [u32; 2], dark: [u32; 2]| {
-            let [ground, ink] = if self.dark { dark } else { light };
-            (rgb(ground).into(), rgb(ink).into())
-        };
-        match tint {
-            Tint::None => (self.surface_raised(), self.foreground()),
-            Tint::Blue => pair([0xD8EDFF, 0x1762B6], [0x182E4B, 0x99CEFF]),
-            Tint::Teal => pair([0xCBF6EF, 0x00786C], [0x003732, 0x6AE2D4]),
-            Tint::Green => (self.success_soft(), self.success()),
-            Tint::Lime => pair([0xE4F1D1, 0x546E0D], [0x27330E, 0xBAD787]),
-            Tint::Amber => pair([0xFDEFBA, 0x8D6C00], [0x3B2F04, 0xF2D76C]),
-            Tint::Orange => pair([0xFFE3D1, 0xA34100], [0x45240F, 0xFFB589]),
-            Tint::Red => (self.danger_soft(), self.danger()),
-            Tint::Pink => pair([0xFFE0EF, 0x9E366F], [0x442032, 0xFFADD5]),
-            Tint::Violet => (self.agent_soft(), self.agent()),
-        }
+        let [ground, ink] = design::tile(tint.as_str(), self.dark, &self.colours)
+            .map(|[r, g, b, a]| Rgba { r, g, b, a }.into());
+        (ground, ink)
     }
 
     /// The scrim under a sheet (theme.ts: black at 0.4, 0.55 in the dark).
@@ -304,13 +284,13 @@ colours!(
     success_soft,
     danger,
     danger_soft,
-    agent,
     agent_soft
 );
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui_kit::rgb;
 
     const LIGHT: Palette = Palette {
         colours: design::LIGHT,
@@ -331,7 +311,10 @@ mod tests {
             DARK.tint(Tint::Blue),
             (rgb(0x182E4B).into(), rgb(0x99CEFF).into())
         );
-        assert_eq!(DARK.tint(Tint::Violet), (DARK.agent_soft(), DARK.agent()));
+        assert_eq!(
+            DARK.tint(Tint::Green),
+            (DARK.success_soft(), DARK.success())
+        );
         for palette in [LIGHT, DARK] {
             assert_eq!(
                 palette.tint(Tint::None),

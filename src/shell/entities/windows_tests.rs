@@ -149,7 +149,7 @@ fn pop_out_and_back_in_keep_the_pane(cx: &mut TestAppContext) {
     assert_eq!(window_count(&app, cx), 1);
     // an empty window has no view to carry out
     desk.update(cx, |desk, cx| desk.split(EMPTY, cx));
-    let focused = desk.read_with(cx, |desk, _| desk.get().focused);
+    let focused = desk.read_with(cx, |desk, _| desk.get().focused());
     app.windows.update(cx, |windows, cx| {
         windows.pop_out(console, focused, None, None, cx)
     });
@@ -343,7 +343,7 @@ fn an_update_notices_row_reaches_the_bell_and_opens_updates(cx: &mut TestAppCont
             .unwrap()
     });
     app.windows.update(cx, |windows, cx| {
-        windows.open_notice(&windows.home().clone(), &row, cx)
+        windows.open_notice(&windows.home().clone(), &row, None, cx)
     });
     cx.run_until_parked();
     assert_eq!(
@@ -371,7 +371,7 @@ fn an_only_keys_notice_opens_the_making_of_a_recovery_key(cx: &mut TestAppContex
     let rows = told(true, cx);
     assert_eq!(rows.len(), 1);
     app.windows.update(cx, |windows, cx| {
-        windows.open_notice(&windows.home().clone(), &rows[0], cx)
+        windows.open_notice(&windows.home().clone(), &rows[0], None, cx)
     });
     cx.run_until_parked();
     assert!(!shows_words(cx), "before the account here is known");
@@ -381,7 +381,7 @@ fn an_only_keys_notice_opens_the_making_of_a_recovery_key(cx: &mut TestAppContex
     assert!(shows_words(cx));
     (app.account).update(cx, |account, cx| account.phrase_cancel(cx));
     app.windows.update(cx, |windows, cx| {
-        windows.open_notice(&windows.home().clone(), &rows[0], cx)
+        windows.open_notice(&windows.home().clone(), &rows[0], None, cx)
     });
     assert!(shows_words(cx), "opened once alone");
     assert!(told(false, cx).is_empty());
@@ -413,7 +413,7 @@ fn an_outside_link_reaches_only_the_window_it_brings_forward(cx: &mut TestAppCon
     };
     open(cx);
     let layout = desk.read_with(cx, |desk, _| desk.get().clone());
-    let forward = layout.panes[layout.focused].instance;
+    let forward = layout.panes[layout.focused()].instance;
     let other = layout
         .panes
         .iter()
@@ -576,7 +576,7 @@ fn a_views_link_pane_opens_beside_it_behind_or_in_front(cx: &mut TestAppContext)
         desk_of(&app, console, native).read_with(native, |desk, _| {
             let layout = desk.get();
             let panes: Vec<u64> = layout.panes.iter().map(|pane| pane.instance).collect();
-            let focused = panes[layout.focused];
+            let focused = panes[layout.focused()];
             (panes, focused)
         })
     };
@@ -970,7 +970,7 @@ fn the_chrome_follows_focus_and_not_frames(cx: &mut TestAppContext) {
         .read_with(cx, |windows, _| windows.own(key).unwrap().chrome.clone());
     let layout = desk.read_with(cx, |desk, _| desk.get().clone());
     assert_eq!(programs(&app, key, cx), ["chat", "front-test-view"]);
-    assert_eq!(layout.focused, 1);
+    assert_eq!(layout.focused(), 1);
     let (desks, _desks) = notifies(&desk, cx);
     let (chromes, _chromes) = notifies(&chrome, cx);
     let mut frame: Frame = layout.panes[1].frame.expect("a pane on the desk");
@@ -1010,6 +1010,7 @@ fn the_windows_follow_what_opens_over_a_desk(cx: &mut TestAppContext) {
         state.approve = Some(noded_client::join::fingerprint(&key));
         let found = noded_client::join::Request {
             network: "testkit".into(),
+            scheme: abi::Scheme::MlDsa65,
             key,
         };
         account.seed(state, None, Some(found), cx);
@@ -1285,7 +1286,7 @@ fn floating_console(
     turn(&app, &mut native);
     let instance = native.update(|_, cx| {
         let layout = view.read(cx).layout(cx);
-        layout.panes[layout.focused].instance
+        layout.panes[layout.focused()].instance
     });
     (app, console, view, native, instance)
 }
@@ -1582,7 +1583,7 @@ fn a_link_a_later_launch_hands_over_reaches_its_pane_whole(cx: &mut TestAppConte
         Some(Some(token))
     );
     let layout = desk.read_with(cx, |desk, _| desk.get().clone());
-    let pane = &layout.panes[layout.focused];
+    let pane = &layout.panes[layout.focused()];
     assert_eq!(pane.program, PROGRAM);
     assert_eq!(
         crate::runtime::take_route(&app.net.network, PROGRAM, pane.instance).as_deref(),
@@ -1621,7 +1622,7 @@ fn a_launch_that_becomes_the_app_opens_its_own_link_once_the_desk_is_up(cx: &mut
         .update(cx, |screen, cx| screen.set(super::Screen::Desk, cx));
     cx.run_until_parked();
     let layout = desk.read_with(cx, |desk, _| desk.get().clone());
-    let pane = &layout.panes[layout.focused];
+    let pane = &layout.panes[layout.focused()];
     assert_eq!(pane.program, PROGRAM, "the launch's own link did not open");
     assert_eq!(
         crate::runtime::take_route(&app.net.network, PROGRAM, pane.instance).as_deref(),
@@ -2580,7 +2581,7 @@ fn an_outside_link_to_an_item_a_pane_shows_brings_that_pane_forward(cx: &mut Tes
         )
     });
     let layout = desk.read_with(cx, |desk, _| desk.get().clone());
-    assert_eq!(layout.panes[layout.focused].instance, general);
+    assert_eq!(layout.panes[layout.focused()].instance, general);
     assert_eq!(
         crate::runtime::take_route(&app.net.network, PROGRAM, general).as_deref(),
         Some("general")
@@ -2641,7 +2642,7 @@ fn a_link_to_a_place_in_an_item_a_pane_shows_opens_there_once_its_view_names_the
     });
     cx.run_until_parked();
     let layout = desk.read_with(cx, |desk, _| desk.get().clone());
-    assert_eq!(layout.panes[layout.focused].instance, general);
+    assert_eq!(layout.panes[layout.focused()].instance, general);
     assert_eq!(routed(general).as_deref(), Some("general/4"));
     assert_eq!(routed(random), None);
 }
@@ -3234,7 +3235,7 @@ fn each_sidebar_row_opens_its_own_pane_and_raises_it_again(cx: &mut TestAppConte
     );
     let focused = desk.read_with(&native, |desk, _| {
         let layout = desk.get();
-        layout.panes[layout.focused].instance
+        layout.panes[layout.focused()].instance
     });
     assert_eq!(focused, opened[0], "the first row's pane is not in front");
     for _ in 0..2 {
@@ -3325,7 +3326,7 @@ fn a_new_account_meets_help_in_front_of_its_rooms(cx: &mut TestAppContext) {
     let layout = desk.read_with(cx, |desk, _| desk.get().clone());
     let rooms = (layout.panes.iter()).any(|pane| pane.program == PROGRAM);
     assert!(rooms, "the rooms open on the desk");
-    let front = layout.panes[layout.focused].program;
+    let front = layout.panes[layout.focused()].program;
     assert_eq!(front, crate::ui::layout::HELP, "help in front");
 }
 
@@ -3398,7 +3399,7 @@ fn a_programs_root_opens_beside_its_open_item_rather_than_jumping_to_it(cx: &mut
         pick(program, cx);
         let shown = desk.read_with(cx, |desk, _| {
             let layout = desk.get();
-            layout.panes[layout.focused].instance
+            layout.panes[layout.focused()].instance
         });
         let item = format!("{program}-item");
         seats.update(cx, |_, cx| {
@@ -3408,7 +3409,7 @@ fn a_programs_root_opens_beside_its_open_item_rather_than_jumping_to_it(cx: &mut
         cx.run_until_parked();
         pick(program, cx);
         let layout = desk.read_with(cx, |desk, _| desk.get().clone());
-        let front = &layout.panes[layout.focused];
+        let front = &layout.panes[layout.focused()];
         assert_eq!(front.program, program);
         assert_ne!(
             front.instance, shown,
@@ -3421,7 +3422,7 @@ fn a_programs_root_opens_beside_its_open_item_rather_than_jumping_to_it(cx: &mut
         pick(program, cx);
         let again = desk.read_with(cx, |desk, _| desk.get().clone());
         assert_eq!(
-            (again.panes.len(), again.panes[again.focused].instance),
+            (again.panes.len(), again.panes[again.focused()].instance),
             (layout.panes.len(), front.instance),
             "{program}'s root shown already comes forward, not opened twice"
         );

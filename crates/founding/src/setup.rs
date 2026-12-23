@@ -1,33 +1,24 @@
 //! The setup channel a node answers under its setup code while it founds a network: the founding's
-//! state, watched, and what the founder says to what it waits on.
+//! state, watched, and what the founder says to the state it was shown. Each ask is one this node's
+//! run takes once, and an answer opens over its own ask alone (`node_seal::channel`).
 
 use ducktape_locale::{Both, Phrase, phrase};
 use node_seal::SetupCode;
+use node_seal::channel::Asking;
 use noded_client::wire::setup::LEVEL;
-use noded_client::wire::setup::{Named, Reply};
-use noded_client::wire::{Setup, SetupAnswer, SetupAsk, Signed, Watching};
-use noded_client::{Client, Error, words};
+use noded_client::wire::{Setup, SetupAnswer, SetupAsk, Watching};
+use noded_client::{Client, Error, SetUp, words};
+
+pub use noded_client::wire::Said;
 
 const ANOTHER_VERSION: Both<&str> = Both::new(
     "This node and the app are different versions. Update the node, then try again.",
     "이 노드와 앱의 버전이 다릅니다. 노드를 업데이트한 뒤 다시 시도하세요.",
 );
-
-/// What the founder says to what the founding waits on.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Said {
-    /// The person's answer to an input.
-    Reply(Reply),
-    /// The founder's public key, made for the network and founding time asked.
-    Keyed(Vec<u8>),
-    /// A frame's body and the founder's signature over it.
-    Signed(Signed),
-    /// Found again from where it stopped.
-    Restart,
-    /// The network's name and the founder's, as the founding begins.
-    Name(Named),
-    OpenDesk,
-}
+const STARTED_AGAIN: Both<&str> = Both::new(
+    "The node started again while it was asked. Try again.",
+    "묻는 사이에 노드가 다시 시작됐습니다. 다시 시도하세요.",
+);
 
 /// What the node answers on its setup channel.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -38,8 +29,9 @@ pub enum Heard {
     Over,
 }
 
-pub fn code(text: &str) -> Result<SetupCode, Phrase> {
-    SetupCode::parse(text).map_err(|_| {
+/// The setup channel as the holder of the code a node printed asks on it.
+pub fn asking(code: &str) -> Result<Asking, Phrase> {
+    SetupCode::parse(code).map(Asking::new).map_err(|_| {
         phrase(
             "A setup code is 32 letters and digits, as the node printed it.",
             "설정 코드는 노드가 출력한 영문자와 숫자 32자리입니다.",
@@ -47,42 +39,65 @@ pub fn code(text: &str) -> Result<SetupCode, Phrase> {
     })
 }
 
-pub async fn watch(client: &Client, code: &SetupCode, watching: Watching) -> Result<Heard, Phrase> {
-    let ask = SetupAsk::WatchAt {
+pub async fn watch(client: &Client, asking: &Asking, watching: Watching) -> Result<Heard, Phrase> {
+    let ask = SetupAsk::Watch {
         level: LEVEL,
         watching,
     };
-    set_up(client, code, &ask).await
+    set_up(client, asking, &ask).await
 }
 
-pub async fn tell(client: &Client, code: &SetupCode, said: Said) -> Result<Heard, Phrase> {
-    let ask = match said {
-        Said::Reply(reply) => SetupAsk::Answer(reply),
-        Said::Keyed(key) => SetupAsk::Keyed(key),
-        Said::Signed(signed) => SetupAsk::Signed(signed),
-        Said::Restart => SetupAsk::Restart,
-        Said::Name(named) => SetupAsk::Name(named),
-        Said::OpenDesk => SetupAsk::OpenDesk,
+/// Says `said` to the state `at`, which the node takes only while that state stands.
+pub async fn tell(
+    client: &Client,
+    asking: &Asking,
+    at: Watching,
+    said: Said,
+) -> Result<Heard, Phrase> {
+    set_up(client, asking, &SetupAsk::Say { at, said }).await
+}
+
+async fn set_up(client: &Client, asking: &Asking, ask: &SetupAsk) -> Result<Heard, Phrase> {
+    let plain = abi::encode(ask);
+    let first = asked(client, asking, &plain).await?;
+    let answered = match first {
+        Asked::AnotherRun(run) => {
+            asking
+                .heard_run(&run)
+                .map_err(|unnamed| words::unread(&unnamed.to_string()))?;
+            asked(client, asking, &plain).await?
+        }
+        answered => answered,
     };
-    set_up(client, code, &ask).await
+    match answered {
+        Asked::Opened(opened) => heard(&opened),
+        Asked::Over => Ok(Heard::Over),
+        Asked::AnotherRun(_) => Err(STARTED_AGAIN.into()),
+    }
 }
 
-async fn set_up(client: &Client, code: &SetupCode, ask: &SetupAsk) -> Result<Heard, Phrase> {
-    let closed = code.close(&abi::encode(ask)).map_err(|unsealed| {
+enum Asked {
+    Opened(Vec<u8>),
+    AnotherRun(Vec<u8>),
+    Over,
+}
+
+async fn asked(client: &Client, asking: &Asking, plain: &[u8]) -> Result<Asked, Phrase> {
+    let ask = asking.ask(plain).map_err(|unclosed| {
         phrase(
-            format!("What you sent could not be sealed for the node: {unsealed}"),
-            format!("노드에 보낼 내용을 암호화하지 못했습니다: {unsealed}"),
+            format!("What you sent could not be sealed for the node: {unclosed}"),
+            format!("노드에 보낼 내용을 암호화하지 못했습니다: {unclosed}"),
         )
     })?;
-    let answered = match client.setup(closed).await {
-        Ok(answered) => answered,
-        Err(Error::Failed { status: 410, .. }) => return Ok(Heard::Over),
-        Err(error) => return Err(refused(error)),
-    };
-    let opened = code
-        .open(&answered)
-        .map_err(|unsealed| words::unread(&unsealed.to_string()))?;
-    heard(&opened)
+    match client.setup(ask.closed().to_vec()).await {
+        Ok(SetUp::Answered(answer)) => ask
+            .open(&answer)
+            .map(Asked::Opened)
+            .map_err(|unopened| words::unread(&unopened.to_string())),
+        Ok(SetUp::AnotherRun(run)) => Ok(Asked::AnotherRun(run)),
+        Err(Error::Failed { status: 410, .. }) => Ok(Asked::Over),
+        Err(error) => Err(refused(error)),
+    }
 }
 
 fn refused(error: Error) -> Phrase {
@@ -91,7 +106,9 @@ fn refused(error: Error) -> Phrase {
             "That setup code does not match this node.",
             "설정 코드가 이 노드와 맞지 않습니다.",
         ),
-        Error::Failed { status: 400, .. } => phrase(
+        Error::Failed {
+            status: 400 | 404, ..
+        } => phrase(
             "This node is older than the app. Update it, then try again.",
             "이 노드는 앱보다 오래된 버전입니다. 업데이트한 뒤 다시 시도하세요.",
         ),
@@ -122,13 +139,16 @@ fn heard(opened: &[u8]) -> Result<Heard, Phrase> {
 mod tests {
     use super::*;
     use ducktape_locale::Tongue;
-    use noded_client::wire::Waiting;
+    use node_seal::channel::{Answering, Untaken};
+    use noded_client::wire::{Waiting, route};
+    use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
     #[test]
     fn a_setup_code_reads_as_printed_and_refuses_anything_else() {
         let minted = SetupCode::mint();
-        assert!(code(&minted.to_string()) == Ok(minted));
-        assert!(code("not a code").is_err());
+        let read = asking(&minted.to_string()).unwrap();
+        assert!(*read.code() == minted);
+        assert!(asking("not a code").is_err());
     }
 
     #[test]
@@ -141,10 +161,12 @@ mod tests {
             refused(failed(403)).of(Tongue::English),
             &"That setup code does not match this node."
         );
-        assert_eq!(
-            refused(failed(400)).of(Tongue::English),
-            &"This node is older than the app. Update it, then try again."
-        );
+        for status in [400, 404] {
+            assert_eq!(
+                refused(failed(status)).of(Tongue::English),
+                &"This node is older than the app. Update it, then try again."
+            );
+        }
     }
 
     #[test]
@@ -162,29 +184,94 @@ mod tests {
         );
     }
 
-    #[test]
-    fn the_node_answers_its_foundings_state_or_its_refusal() {
-        let setup = Setup {
+    fn setup(seen: u64) -> Setup {
+        Setup {
             founding: 4,
-            seen: 2,
+            seen,
             progress: Vec::new(),
             waiting: Waiting::Working,
-        };
-        let state = abi::encode(&SetupAnswer::State(setup.clone()));
-        assert_eq!(heard(&state), Ok(Heard::State(setup)));
+        }
+    }
+
+    #[test]
+    fn the_node_answers_its_foundings_state_or_its_refusal() {
+        let state = abi::encode(&SetupAnswer::State(setup(2)));
+        assert_eq!(heard(&state), Ok(Heard::State(setup(2))));
         let refused = abi::encode(&SetupAnswer::Refused("not now".to_owned()));
         assert_eq!(heard(&refused), Err(not_taken("not now")));
-        assert_eq!(state[0], 7);
-        assert_eq!(refused[0], 2);
-        let update = "Update the app before starting a new network.";
-        let mut legacy = vec![2];
-        legacy.extend(abi::encode(&update.to_owned()));
-        assert_eq!(heard(&legacy), Err(not_taken(update)));
         let joined = SetupAnswer::Joined { node: vec![1] };
         assert!(
             heard(&abi::encode(&joined))
                 .is_err_and(|why| why.of(Tongue::English).contains("other than"))
         );
         assert!(heard(&[200, 1]).is_err_and(|why| why == ANOTHER_VERSION.into()));
+    }
+
+    async fn sent(listener: &tokio::net::TcpListener) -> (tokio::net::TcpStream, Vec<u8>) {
+        let (mut stream, _) = listener.accept().await.unwrap();
+        let mut head = Vec::new();
+        while !head.ends_with(b"\r\n\r\n") {
+            head.push(stream.read_u8().await.unwrap());
+        }
+        let head = String::from_utf8(head).unwrap().to_lowercase();
+        let asked = format!("post {} ", route::SETUP_ASK);
+        assert!(head.starts_with(&asked), "{head}");
+        let length = head.split("content-length: ").nth(1).unwrap();
+        let length = length.split("\r\n").next().unwrap().parse().unwrap();
+        let mut body = vec![0; length];
+        stream.read_exact(&mut body).await.unwrap();
+        (stream, body)
+    }
+
+    async fn answers(mut stream: tokio::net::TcpStream, status: &str, body: &[u8]) {
+        let head = format!(
+            "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+            body.len()
+        );
+        stream.write_all(head.as_bytes()).await.unwrap();
+        stream.write_all(body).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_reply_names_the_state_it_answers_and_an_answer_to_another_ask_is_refused() {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let client = Client::new(format!("http://{}", listener.local_addr().unwrap()));
+        let code = SetupCode::mint();
+        let asking = asking(&code.to_string()).unwrap();
+        let answering = Answering::new(code);
+        let node = async {
+            let (stream, first) = sent(&listener).await;
+            assert!(matches!(answering.take(&first), Err(Untaken::AnotherRun)));
+            answers(stream, "409 Conflict", answering.run().bytes()).await;
+            let (stream, said) = sent(&listener).await;
+            let (said, owed) = answering.take(&said).unwrap();
+            let gone_on = owed
+                .close(&abi::encode(&SetupAnswer::State(setup(3))))
+                .unwrap();
+            answers(stream, "200 OK", &gone_on).await;
+            let (stream, watched) = sent(&listener).await;
+            assert!(answering.take(&watched).is_ok());
+            answers(stream, "200 OK", &gone_on).await;
+            said
+        };
+        let at = setup(2).standing();
+        let founder = async {
+            let told = tell(&client, &asking, at, Said::Restart).await;
+            (told, watch(&client, &asking, at).await)
+        };
+        let (said, (told, replayed)) = futures::future::join(node, founder).await;
+        assert_eq!(told, Ok(Heard::State(setup(3))));
+        let said: SetupAsk = abi::decode(&said).unwrap();
+        assert_eq!(
+            said,
+            SetupAsk::Say {
+                at,
+                said: Said::Restart
+            }
+        );
+        assert!(
+            replayed.is_err(),
+            "the answer to an ask before this one was taken: {replayed:?}"
+        );
     }
 }

@@ -2,7 +2,8 @@
 //! read-only from the connected node, a folder's entries a page at a time (`list`),
 //! and the follower that tells a page its file changed (`follow`).
 use super::*;
-use ducktape_locale::{Phrase, phrase};
+use crate::runtime::roster::{Reached, reconnected};
+use ducktape_locale::{Both, Phrase, Tongue, phrase};
 use futures::channel::mpsc;
 use noded_client::Asked;
 
@@ -11,6 +12,7 @@ pub struct Read {
     pub mime: String,
     pub body: Vec<u8>,
     pub location: Option<String>,
+    unreached: bool,
 }
 
 pub struct Following(rt::task::Task);
@@ -36,10 +38,21 @@ enum Source {
 
 type Archive = zip::ZipArchive<std::io::Cursor<std::sync::Arc<[u8]>>>;
 
+impl Source {
+    fn name(&self) -> String {
+        match self {
+            Source::File(path) | Source::Member { zip_path: path, .. } => path.clone(),
+            Source::Blob(id) => abi::hex(id.digest()),
+        }
+    }
+}
+
+/// `unread` moves when a read of the file its pages show reached no node, for the followers of those pages.
 #[derive(Default)]
 struct Shown {
     pages: usize,
     unpacked: Option<(abi::BlobId, Archive)>,
+    unread: tokio::sync::watch::Sender<()>,
 }
 
 type ShownKey = (String, String);
@@ -85,6 +98,21 @@ pub fn hold(address: &str) -> Option<Showing> {
         return None;
     };
     Some(showing((chain.to_string(), zip_path)))
+}
+
+fn unread_of(key: ShownKey) -> (Showing, tokio::sync::watch::Receiver<()>) {
+    let showing = showing(key);
+    let unread = shown()
+        .entry(showing.0.clone())
+        .or_default()
+        .unread
+        .subscribe();
+    (showing, unread)
+}
+
+/// Whether a page follows the file: its follower loads the page again.
+fn tell_followers(key: &ShownKey) -> bool {
+    (shown().get(key)).is_some_and(|page| page.unread.send(()).is_ok())
 }
 
 fn unpacked(key: &ShownKey, file: &abi::BlobId) -> Option<Archive> {
@@ -156,11 +184,15 @@ enum ArtifactKind {
     Blob,
 }
 
-fn roster_on(chain: &ducklink::ChainId) -> crate::runtime::Roster {
+fn network_of(chain: &ducklink::ChainId) -> Option<std::sync::Arc<crate::runtime::Network>> {
     let chain = chain.to_string();
     crate::runtime::networks()
         .into_iter()
         .find(|network| network.connection.lock().expect("views rpc").chain == chain)
+}
+
+fn roster_on(chain: &ducklink::ChainId) -> crate::runtime::Roster {
+    network_of(chain)
         .map(|network| network.roster.clone())
         .unwrap_or_default()
 }
@@ -217,9 +249,11 @@ pub fn reads_files(section: &[u8]) -> bool {
 
 #[cfg(any(test, feature = "test-support"))]
 pub fn files_declared_for_test() -> Vec<u8> {
-    abi::encode(&borsh::schema::BorshSchemaContainer::for_type::<
-        program::schema::Interface<u8, files::Query, files::Reply, ()>,
-    >())
+    abi::encode(&abi::section::schema::interface::<
+        u8,
+        files::Query,
+        files::Reply,
+    >("files", &[], &[]))
 }
 
 pub fn serves(address: &str) -> bool {
@@ -233,6 +267,20 @@ fn said(status: u16, words: Phrase) -> Read {
         mime: "text/plain; charset=utf-8".to_owned(),
         body: words.as_bytes().to_vec(),
         location: None,
+        unreached: false,
+    }
+}
+
+const UNREACHED: Both<&str> = Both::new(
+    "The node could not be reached. This page opens by itself when the node answers.",
+    "노드에 연결하지 못했습니다. 노드가 답하면 이 페이지는 저절로 열립니다.",
+);
+
+fn unreached(why: String) -> Read {
+    tracing::warn!(target: "ducktape::app", reason = "page_unreached", error = %why, "a page's file was not read");
+    Read {
+        unreached: true,
+        ..said(502, UNREACHED.into())
     }
 }
 
@@ -256,15 +304,46 @@ fn mime(path: &str) -> &'static str {
     }
 }
 
-fn on_network(chain: &ducklink::ChainId) -> Result<Node, (u16, Phrase)> {
+/// Why the app has no node to read a page of a network from.
+enum NoNode {
+    /// It is on the network, and no node is in hand.
+    Unreached(String),
+    /// It is not on the network: the status and why.
+    NotOn(u16, Phrase),
+}
+
+impl NoNode {
+    fn read(self) -> Read {
+        match self {
+            NoNode::Unreached(why) => unreached(why),
+            NoNode::NotOn(status, why) => said(status, why),
+        }
+    }
+
+    fn said(self) -> Phrase {
+        match self {
+            NoNode::Unreached(_) => UNREACHED.into(),
+            NoNode::NotOn(_, why) => why,
+        }
+    }
+}
+
+fn on_network(chain: &ducklink::ChainId) -> Result<Node, NoNode> {
     let chain = chain.to_string();
     let mut on = Vec::new();
     for network in crate::runtime::networks() {
         let connection = network.connection.lock().expect("views rpc").clone();
+        let its_chain = connection.chain == chain;
         let Some(client) = connection.client else {
-            continue;
+            match its_chain {
+                true => {
+                    let why = format!("the app is not connected to {chain}");
+                    return Err(NoNode::Unreached(why));
+                }
+                false => continue,
+            }
         };
-        if connection.chain == chain {
+        if its_chain {
             return Ok(Node {
                 client,
                 network: connection.network,
@@ -275,7 +354,7 @@ fn on_network(chain: &ducklink::ChainId) -> Result<Node, (u16, Phrase)> {
         on.push(connection.chain);
     }
     match on.is_empty() {
-        true => Err((
+        true => Err(NoNode::NotOn(
             502,
             phrase(
                 "The app is on no network.",
@@ -284,7 +363,7 @@ fn on_network(chain: &ducklink::ChainId) -> Result<Node, (u16, Phrase)> {
         )),
         false => {
             let on = on.join(", ");
-            Err((
+            Err(NoNode::NotOn(
                 404,
                 phrase(
                     format!("The app is on {on}, not {chain}."),
@@ -318,7 +397,7 @@ fn failed(asked: Asked) -> Read {
     };
     match refused {
         true => said(404, asked.said()),
-        false => said(502, asked.said()),
+        false => unreached(asked.logged()),
     }
 }
 
@@ -346,6 +425,10 @@ fn unread(id: &abi::BlobId, fetch: &crate::backend::blobs::Fetch) -> Read {
             );
             said(404, held)
         }
+        crate::backend::blobs::Fetch::Unreachable(why) => unreached(format!(
+            "blob {id} did not read: {}",
+            why.of(Tongue::English)
+        )),
         fetch => said(
             502,
             phrase(
@@ -526,6 +609,7 @@ where
             mime: mime(path).to_owned(),
             body,
             location: None,
+            unreached: false,
         },
         Err(read) => read,
     }
@@ -648,6 +732,7 @@ fn member_of(mut archive: Archive, zip_path: &str, member: &str, most: u64) -> R
             mime: mime(member).to_owned(),
             body,
             location: None,
+            unreached: false,
         },
         Err(error) => said(
             502,
@@ -659,34 +744,75 @@ fn member_of(mut archive: Archive, zip_path: &str, member: &str, most: u64) -> R
     }
 }
 
+/// What a page asks for at `address`. The file a followed page shows answers that no node could be reached, and the
+/// page's follower loads it again once one is; anything else in a page (a picture) waits for that itself.
 pub async fn read(address: String) -> Read {
-    let Some(Located {
-        chain,
-        program,
-        source,
-    }) = source(&address)
-    else {
+    let Some(located) = source(&address) else {
         let names_none = phrase(
             format!("{address} names no file or blob."),
             format!("{address}은(는) 파일이나 블롭의 주소가 아닙니다."),
         );
         return said(404, names_none);
     };
-    let node = match on_network(&chain) {
+    let chain = &located.chain;
+    let Some(network) = network_of(chain) else {
+        let not_on = phrase(
+            format!("The app is not on {chain}."),
+            format!("앱이 {chain}에 있지 않습니다."),
+        );
+        return said(404, not_on);
+    };
+    let on = crate::runtime::roster::On::of(&network);
+    drop(network);
+    let key = (chain.to_string(), located.source.name());
+    answered(&on, &key, || read_now(&located)).await
+}
+
+async fn answered<Reading>(
+    on: &crate::runtime::roster::On,
+    key: &ShownKey,
+    mut read: impl FnMut() -> Reading,
+) -> Read
+where
+    Reading: std::future::Future<Output = Read>,
+{
+    use crate::backend::blobs::Fetch;
+    let asked = on.asked(|_| {
+        let reading = read();
+        async move {
+            let read = reading.await;
+            let waits = read.unreached && !tell_followers(key);
+            match waits {
+                true => Err(Fetch::Unreachable(UNREACHED.into())),
+                false => Ok(read),
+            }
+        }
+    });
+    asked.await.unwrap_or_else(|went| said(502, went.said()))
+}
+
+async fn read_now(
+    Located {
+        chain,
+        program,
+        source,
+    }: &Located,
+) -> Read {
+    let node = match on_network(chain) {
         Ok(node) => node,
-        Err((status, words)) => return said(status, words),
+        Err(none) => return none.read(),
     };
     let (node, program) = (&node, program.as_str());
     let asking = move |query: files::Query| ask(node, program, query);
     let blobs = move |ids: Vec<abi::BlobId>| kept(node, ids);
     match source {
-        Source::File(path) => file_read(&asking, &blobs, &path).await,
+        Source::File(path) => file_read(&asking, &blobs, path).await,
         Source::Member { zip_path, member } => {
             let most = crate::backend::view_bytes();
-            let key = (chain.to_string(), zip_path);
-            member_read(&asking, &blobs, key, &member, most).await
+            let key = (chain.to_string(), zip_path.clone());
+            member_read(&asking, &blobs, key, member, most).await
         }
-        Source::Blob(id) => match one(&blobs, id).await {
+        Source::Blob(id) => match one(&blobs, *id).await {
             Ok(body) => {
                 let mime = match body.kind() == b"artifact" {
                     true => "text/html; charset=utf-8",
@@ -697,6 +823,7 @@ pub async fn read(address: String) -> Read {
                     mime: mime.to_owned(),
                     body: body.to_vec(),
                     location: None,
+                    unreached: false,
                 }
             }
             Err(read) => read,
@@ -740,7 +867,7 @@ pub async fn range(address: String, offset: u64, limit: u64) -> Ranged {
     };
     let node = match on_network(&chain) {
         Ok(node) => node,
-        Err((status, words)) => return sliced(said(status, words), 0, u64::MAX),
+        Err(none) => return sliced(none.read(), 0, u64::MAX),
     };
     let (node, program) = (&node, program.as_str());
     let asking = move |query: files::Query| ask(node, program, query);
@@ -807,7 +934,7 @@ pub async fn list(folder: String, after: Option<Vec<u8>>) -> Result<Listed, Phra
             format!("{folder}은(는) 파일 폴더의 주소가 아닙니다."),
         ));
     }
-    let node = on_network(&link.chain).map_err(|(_, words)| words)?;
+    let node = on_network(&link.chain).map_err(NoNode::said)?;
     let query = files::Query::List {
         path: format!("/{}", link.tail.join("/")),
         at: None,
@@ -871,20 +998,18 @@ pub fn spawn_list(
     rt::task::spawn(async move { answer(list(folder, after).await) });
 }
 
-async fn file_at(node: &Node, program: &str, path: &str) -> Option<abi::BlobId> {
+async fn file_at(node: &Node, program: &str, path: &str) -> Result<Option<abi::BlobId>, Asked> {
     let query = files::Query::Stat {
         path: path.to_owned(),
         at: None,
     };
-    match ask(node, program, query).await {
-        Ok(files::Reply::Stat {
-            entry: Some(entry), ..
-        }) => match entry.node {
-            files::Node::File { file, .. } => Some(file),
-            _ => None,
-        },
+    let files::Reply::Stat { entry, .. } = ask(node, program, query).await? else {
+        return Ok(None);
+    };
+    Ok(entry.and_then(|entry| match entry.node {
+        files::Node::File { file, .. } => Some(file),
         _ => None,
-    }
+    }))
 }
 
 pub fn follow(address: &str) -> Option<(Following, mpsc::UnboundedReceiver<()>)> {
@@ -893,155 +1018,307 @@ pub fn follow(address: &str) -> Option<(Following, mpsc::UnboundedReceiver<()>)>
         program,
         source,
     } = source(address)?;
-    let path = match source {
-        Source::File(path) => path,
-        Source::Member { zip_path, .. } => zip_path,
-        Source::Blob(_) => return None,
+    let reached = network_of(&chain)?.reached.subscribe();
+    let path = source.name();
+    let never_written = match source {
+        Source::Blob(id) => Some(id),
+        Source::File(_) | Source::Member { .. } => None,
     };
-    let node = on_network(&chain).ok()?;
+    let (shown, unread) = unread_of((chain.to_string(), path.clone()));
     let (changed, heard) = mpsc::unbounded();
-    let joined = node.clone();
-    let feed = program.clone();
+    let chain = std::sync::Arc::new(chain);
+    let (joined, feed) = (chain.clone(), program.clone());
     let join = move || {
-        Box::pin(futures::stream::unfold(
-            changes_feed(&joined.client, &feed, Hears::Every),
+        if never_written.is_some() {
+            return None;
+        }
+        let node = on_network(&joined).ok()?;
+        Some(Box::pin(futures::stream::unfold(
+            changes_feed(&node.client, &feed, Hears::Every),
             |(feed, slot)| async move {
-                let _ = slot.take().await;
-                Some(((), (feed, slot)))
+                let goes_on = !matches!(slot.take().await.change, Some(Err(_)));
+                goes_on.then_some(((), (feed, slot)))
             },
-        ))
+        )))
     };
     let stat = move || {
-        let (node, program, path) = (node.clone(), program.clone(), path.clone());
-        async move { file_at(&node, &program, &path).await }
+        let (chain, program, path) = (chain.clone(), program.clone(), path.clone());
+        async move {
+            if never_written.is_some() {
+                return Some(never_written);
+            }
+            let node = on_network(&chain).ok()?;
+            file_at(&node, &program, &path).await.ok()
+        }
     };
-    let task = rt::task::spawn(watched(super::super::in_front(), join, stat, changed));
+    let front = super::super::in_front();
+    let watching = watched(front, reached, unread, join, stat, changed);
+    let task = rt::task::spawn(async move {
+        let _shown = shown;
+        watching.await
+    });
     Some((Following(task), heard))
 }
 
+/// Tells `changed` each time `stat` answers a file other than the last one it answered, or the page's own read reached
+/// no node (`unread`). A `stat` that could not ask (`None`) says nothing; it asks again and joins its feed again once
+/// that is [`askable`] or the app is in front.
 async fn watched<Writes, Stat>(
     mut front: tokio::sync::watch::Receiver<bool>,
-    mut join: impl FnMut() -> Writes,
+    mut reached: tokio::sync::watch::Receiver<Reached>,
+    mut unread: tokio::sync::watch::Receiver<()>,
+    mut join: impl FnMut() -> Option<Writes>,
     mut stat: impl FnMut() -> Stat,
     changed: mpsc::UnboundedSender<()>,
 ) where
     Writes: futures::Stream<Item = ()> + Unpin,
-    Stat: std::future::Future<Output = Option<abi::BlobId>>,
+    Stat: std::future::Future<Output = Option<Option<abi::BlobId>>>,
 {
-    use futures::StreamExt as _;
     let mut shown = stat().await;
-    let mut back = false;
     loop {
-        while !*front.borrow() {
-            back = true;
+        while !*front.borrow_and_update() {
             if front.changed().await.is_err() {
                 return;
             }
         }
+        let at = *reached.borrow_and_update();
         let mut writes = join();
         loop {
-            if !std::mem::take(&mut back) {
-                tokio::select! {
-                    written = writes.next() => if written.is_none() {
-                        return;
-                    },
-                    moved = front.changed() => match moved {
-                        Ok(()) if !*front.borrow() => break,
-                        Ok(()) => continue,
-                        Err(_) => return,
-                    },
-                }
-            }
-            let now = stat().await;
-            if now != shown {
-                shown = now;
-                if changed.unbounded_send(()).is_err() {
+            let answered = stat().await;
+            if let Some(now) = answered {
+                let another = shown.replace(now) != Some(now);
+                let its_read_failed = unread.has_changed().unwrap_or(false);
+                unread.borrow_and_update();
+                let loads_again = another || its_read_failed;
+                if loads_again && changed.unbounded_send(()).is_err() {
                     return;
                 }
             }
+            tokio::select! {
+                () = written(&mut writes) => {}
+                there = askable(&mut reached, at, answered.is_none(), unread.clone()) => match there {
+                    true => break,
+                    false => return,
+                },
+                moved = front.changed() => match moved {
+                    Ok(()) if !*front.borrow() => break,
+                    Ok(()) => {}
+                    Err(_) => return,
+                },
+            }
         }
     }
+}
+
+/// Resolves once there is something to ask again: the network is on another connection than `at`'s or, where a read
+/// reached no node (`unanswered`, or the page's own by `unread`), has its next block; `false` once it is gone.
+async fn askable(
+    reached: &mut tokio::sync::watch::Receiver<Reached>,
+    at: Reached,
+    unanswered: bool,
+    mut unread: tokio::sync::watch::Receiver<()>,
+) -> bool {
+    if !unanswered {
+        tokio::select! {
+            biased;
+            Ok(()) = unread.changed() => {}
+            there = reconnected(reached, at) => return there,
+        }
+    }
+    reached.changed().await.is_ok()
+}
+
+async fn written(writes: &mut Option<impl futures::Stream<Item = ()> + Unpin>) {
+    use futures::StreamExt as _;
+    if let Some(feed) = writes {
+        match feed.next().await {
+            Some(()) => return,
+            None => *writes = None,
+        }
+    }
+    std::future::pending().await
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use futures::StreamExt as _;
-    use std::sync::atomic::{AtomicU8, Ordering};
+    use std::sync::Mutex;
 
-    #[tokio::test]
-    async fn a_file_written_in_front_or_while_away_reloads_its_page() {
+    type Feeds = mpsc::UnboundedReceiver<tokio::sync::mpsc::UnboundedSender<()>>;
+
+    /// A followed file: `file` is what a stat answers, `None` where the node can't be asked.
+    struct Followed {
+        front: tokio::sync::watch::Sender<bool>,
+        reached: tokio::sync::watch::Sender<Reached>,
+        unread: tokio::sync::watch::Sender<()>,
+        file: std::sync::Arc<Mutex<Option<Option<abi::BlobId>>>>,
+        joined: Feeds,
+        heard: mpsc::UnboundedReceiver<()>,
+        watching: tokio::task::JoinHandle<()>,
+    }
+
+    impl Followed {
+        fn connects(&self) {
+            self.reached.send_modify(|reached| reached.rev += 1);
+        }
+
+        fn hears_a_block(&self) {
+            self.reached.send_modify(|reached| reached.head += 1);
+        }
+    }
+
+    fn version(version: u8) -> Option<Option<abi::BlobId>> {
+        Some(Some(abi::BlobId::Sha256([version; 32])))
+    }
+
+    fn followed(file: Option<Option<abi::BlobId>>) -> Followed {
         let (front, in_front) = tokio::sync::watch::channel(true);
-        let version = std::sync::Arc::new(AtomicU8::new(1));
-        let (joins, mut joined) = mpsc::unbounded();
+        let (reached, again) = tokio::sync::watch::channel(Reached::default());
+        let (unread, failed) = tokio::sync::watch::channel(());
+        let file = std::sync::Arc::new(Mutex::new(file));
+        let (joins, joined) = mpsc::unbounded();
         let join = move || {
             let (write, mut writes) = tokio::sync::mpsc::unbounded_channel::<()>();
             joins
                 .unbounded_send(write)
                 .expect("the test hears each join");
-            Box::pin(futures::stream::poll_fn(move |cx| writes.poll_recv(cx)))
+            Some(Box::pin(futures::stream::poll_fn(move |cx| {
+                writes.poll_recv(cx)
+            })))
         };
-        let stat = {
-            let version = version.clone();
-            move || {
-                let now = version.load(Ordering::SeqCst);
-                async move { Some(abi::BlobId::Sha256([now; 32])) }
-            }
-        };
-        let (changed, mut heard) = mpsc::unbounded();
-        let watching = tokio::spawn(watched(in_front, join, stat, changed));
-        let first = joined.next().await.expect("it joins the feed in front");
-        version.store(2, Ordering::SeqCst);
+        let read = file.clone();
+        let stat = move || std::future::ready(*read.lock().unwrap());
+        let (changed, heard) = mpsc::unbounded();
+        let watching = tokio::spawn(watched(in_front, again, failed, join, stat, changed));
+        Followed {
+            front,
+            reached,
+            unread,
+            file,
+            joined,
+            heard,
+            watching,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_file_written_in_front_or_while_away_reloads_its_page() {
+        let mut page = followed(version(1));
+        let first = page.joined.next().await.expect("it joins in front");
+        *page.file.lock().unwrap() = version(2);
         first.send(()).expect("the follower holds the feed");
-        assert_eq!(heard.next().await, Some(()), "a write in front reloads it");
-        front.send(false).expect("the follower watches the front");
+        assert_eq!(page.heard.next().await, Some(()), "a write in front");
+        page.front.send(false).expect("the follower hears it");
         first.closed().await;
-        version.store(3, Ordering::SeqCst);
-        front.send(true).expect("the follower watches the front");
-        drop(joined.next().await.expect("it joins again in front"));
-        assert_eq!(
-            heard.next().await,
-            Some(()),
-            "a file written while away reloads it on coming back"
-        );
-        assert_eq!(heard.next().await, None);
-        watching.await.expect("the follower ends");
+        *page.file.lock().unwrap() = version(3);
+        page.front.send(true).expect("the follower hears it");
+        let _again = page.joined.next().await.expect("it joins again in front");
+        assert_eq!(page.heard.next().await, Some(()), "written while away");
+        drop(page.reached);
+        assert_eq!(page.heard.next().await, None, "its network went");
+        page.watching.await.expect("the follower ends");
     }
 
     #[tokio::test]
     async fn a_removed_file_reloads_its_page() {
-        let (_front, in_front) = tokio::sync::watch::channel(true);
-        let there = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(true));
-        let (joins, mut joined) = mpsc::unbounded();
-        let join = move || {
-            let (write, mut writes) = tokio::sync::mpsc::unbounded_channel::<()>();
-            joins
-                .unbounded_send(write)
-                .expect("the test hears each join");
-            Box::pin(futures::stream::poll_fn(move |cx| writes.poll_recv(cx)))
-        };
-        let stat = {
-            let there = there.clone();
-            move || {
-                let file = there
-                    .load(Ordering::SeqCst)
-                    .then_some(abi::BlobId::Sha256([1; 32]));
-                async move { file }
-            }
-        };
-        let (changed, mut heard) = mpsc::unbounded();
-        let watching = tokio::spawn(watched(in_front, join, stat, changed));
-        let feed = joined.next().await.expect("it joins the feed in front");
-        there.store(false, Ordering::SeqCst);
+        let mut page = followed(version(1));
+        let feed = page.joined.next().await.expect("it joins in front");
+        *page.file.lock().unwrap() = Some(None);
         feed.send(()).expect("the follower holds the feed");
-        assert_eq!(
-            heard.next().await,
-            Some(()),
-            "a removed file reloads its page, which its read then answers 404"
-        );
+        assert_eq!(page.heard.next().await, Some(()), "its read answers 404");
+    }
+
+    #[tokio::test]
+    async fn a_page_whose_node_went_keeps_its_file_and_follows_it_on_the_next_node() {
+        let mut page = followed(version(1));
+        let feed = page.joined.next().await.expect("it joins in front");
+        *page.file.lock().unwrap() = None;
+        feed.send(()).expect("the follower holds the feed");
         drop(feed);
-        assert_eq!(heard.next().await, None);
-        watching.await.expect("the follower ends");
+        page.connects();
+        let _unreached = page.joined.next().await.expect("it joins again");
+        *page.file.lock().unwrap() = version(1);
+        page.connects();
+        let feed = page.joined.next().await.expect("it joins the new node");
+        assert!(page.heard.try_recv().is_err(), "the same file is shown");
+        *page.file.lock().unwrap() = version(2);
+        feed.send(()).expect("the follower holds the feed");
+        assert_eq!(page.heard.next().await, Some(()), "a write there reloads");
+    }
+
+    #[tokio::test]
+    async fn a_page_whose_read_reached_no_node_loads_again_once_one_is_reached() {
+        let mut page = followed(None);
+        let _unreached = page.joined.next().await.expect("it joins in front");
+        page.unread.send(()).expect("the page's first read failed");
+        *page.file.lock().unwrap() = version(1);
+        page.hears_a_block();
+        assert_eq!(page.heard.next().await, Some(()), "opened while away");
+        let feed = page.joined.next().await.expect("it joins the node");
+        *page.file.lock().unwrap() = version(2);
+        feed.send(()).expect("the follower holds the feed");
+        assert_eq!(page.heard.next().await, Some(()), "a write reloads it");
+        page.unread
+            .send(())
+            .expect("the read of that reload failed");
+        page.hears_a_block();
+        assert_eq!(page.heard.next().await, Some(()), "the same file, unread");
+        let _joined = page.joined.next().await.expect("it joins again");
+        page.connects();
+        let _again = page.joined.next().await.expect("it joins once more");
+        assert!(page.heard.try_recv().is_err(), "its read came this time");
+    }
+
+    #[tokio::test]
+    async fn a_block_asks_again_only_what_no_node_answered() {
+        let (reached, mut seen) = tokio::sync::watch::channel(Reached::default());
+        let (failed, unread) = tokio::sync::watch::channel(());
+        let block = || reached.send_modify(|reached| reached.head += 1);
+        let at = Reached::default();
+        let mut answered = Box::pin(askable(&mut seen, at, false, unread));
+        block();
+        let waits = futures::poll!(&mut answered).is_pending();
+        assert!(waits, "a block woke who has nothing to ask");
+        failed.send(()).expect("the follower hears its page");
+        let waits = futures::poll!(&mut answered).is_pending();
+        assert!(waits, "asked again before a node answered");
+        block();
+        assert!(answered.await, "the page's own read failed");
+        let mut unanswered = Box::pin(askable(&mut seen, at, true, failed.subscribe()));
+        assert!(futures::poll!(&mut unanswered).is_pending());
+        block();
+        assert!(unanswered.await, "its stat reached no node");
+        reached.send_modify(|reached| reached.rev += 1);
+        assert!(askable(&mut seen, at, false, failed.subscribe()).await);
+        drop(reached);
+        let gone = Reached { rev: 1, ..at };
+        assert!(!askable(&mut seen, gone, false, failed.subscribe()).await);
+    }
+
+    #[tokio::test]
+    async fn a_read_no_node_answered_is_its_followers_to_ask_again_or_waits_for_the_network() {
+        let network = crate::runtime::Network::new();
+        let on = crate::runtime::roster::On::of(&network);
+        let key = |path: &str| ("unread-net".to_owned(), path.to_owned());
+        let (page, picture) = (key("/shared/plan.html"), key("/shared/plan.png"));
+        let (_shown, unread) = unread_of(page.clone());
+        let away = || super::unreached("no route".into());
+        let read = answered(&on, &page, || std::future::ready(away())).await;
+        let words = super::UNREACHED.said(crate::contract::os().tongue());
+        let shown = words.as_bytes().to_vec();
+        assert_eq!((read.status, read.body), (502, shown));
+        assert!(unread.has_changed().unwrap(), "its follower was not told");
+        let mut answers = vec![said(200, Phrase::as_is("a picture")), away()];
+        let mut waiting = std::pin::pin!(answered(&on, &picture, || {
+            std::future::ready(answers.pop().expect("asked once more than it should be"))
+        }));
+        assert!(futures::poll!(waiting.as_mut()).is_pending());
+        network.take(
+            &crate::backend::rpc_client("http://127.0.0.1:9"),
+            &crate::backend::KeySeats::default().of("unread-net#1", "unread-net"),
+        );
+        assert_eq!(waiting.await.status, 200);
     }
 }
 
@@ -1421,6 +1698,7 @@ mod reads_tests {
             mime: "image/png".into(),
             body: b"0123456789".to_vec(),
             location: None,
+            unreached: false,
         };
         let first = sliced(read(), 0, 4);
         assert_eq!(
@@ -1439,7 +1717,6 @@ mod reads_tests {
 #[cfg(test)]
 mod files_tests {
     use super::*;
-    use borsh::schema::BorshSchemaContainer;
 
     const DACHSHUND_FILES: &[u8] = include_bytes!("artifact/dachshund-files-c97a3069.schema");
 
@@ -1466,9 +1743,11 @@ mod files_tests {
     }
 
     fn declared<Q: borsh::BorshSchema, R: borsh::BorshSchema>() -> Vec<u8> {
-        abi::encode(&BorshSchemaContainer::for_type::<
-            program::schema::Interface<u8, Q, R, ()>,
-        >())
+        abi::encode(&abi::section::schema::interface::<u8, Q, R>(
+            "chat",
+            &[],
+            &[],
+        ))
     }
 
     fn files() -> Vec<u8> {

@@ -4,7 +4,7 @@
 use super::{Prefs, Session, SessionEvent, Slice};
 use crate::runtime::Network;
 use crate::runtime::notify::{self, CenterHandle, EntriesRev, Entry, Permission};
-use gpui_kit::{App, Context, Entity};
+use gpui_kit::{App, Context, Entity, EventEmitter};
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -45,6 +45,11 @@ pub struct Notifications {
     center: CenterHandle,
     network: Arc<Network>,
 }
+
+/// The person cleared these rows, newest first; heard before the rows left are read again.
+pub struct Cleared(pub Vec<Entry>);
+
+impl EventEmitter<Cleared> for Notifications {}
 
 impl Notifications {
     pub fn new(center: CenterHandle, network: Arc<Network>) -> Self {
@@ -190,7 +195,8 @@ impl Notifications {
     pub fn clear_read(&mut self, cx: &mut Context<Self>) {
         let _timed = timed();
         let chain = self.chain().to_owned();
-        self.center.lock().clear_read(&chain);
+        let cleared = self.center.lock().clear_read(&chain);
+        cx.emit(Cleared(cleared));
         self.refresh(cx);
     }
 
@@ -238,6 +244,7 @@ mod tests {
             banners: true,
             in_front: false,
             views: Default::default(),
+            other_network: Default::default(),
             unasked: None,
         };
         let post = view_wire::methods::Notification {
@@ -264,6 +271,33 @@ mod tests {
         assert!(slice.update(cx, |slice, cx| slice.refresh(cx)));
         assert_eq!(seen.get(), 1, "the bell's list lost a row and said nothing");
         assert_eq!(slice.read_with(cx, |slice, _| slice.unread()), 0);
+    }
+
+    #[gpui_kit::test]
+    fn what_the_person_clears_is_told_before_the_rows_left_are_read(cx: &mut TestAppContext) {
+        let center = CenterHandle::default();
+        for _ in 0..2 {
+            post(&center);
+        }
+        center.lock().mark_all_read("");
+        let slice = cx.new(|_| Notifications::new(center.clone(), Network::new()));
+        let shown = slice.read_with(cx, |slice, _| slice.row_ids());
+        post(&center);
+        slice.update(cx, |slice, cx| slice.refresh(cx));
+        let told = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+        let _subscribed = cx.update(|cx| {
+            let heard = told.clone();
+            cx.subscribe(&slice, move |_, Cleared(rows): &Cleared, _| {
+                heard
+                    .borrow_mut()
+                    .push(rows.iter().map(|row| row.id).collect::<Vec<_>>());
+            })
+        });
+        let (seen, _observing) = crate::session::tests::notifies(&slice, cx);
+        slice.update(cx, |slice, cx| slice.clear_read(cx));
+        assert_eq!(*told.borrow(), [shown], "not the read rows, newest first");
+        assert_eq!(seen.get(), 1);
+        assert_eq!(slice.read_with(cx, |slice, _| slice.row_ids().len()), 1);
     }
 
     #[gpui_kit::test]

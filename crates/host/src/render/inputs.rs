@@ -12,8 +12,8 @@ use super::*;
 use crate::render::native_id;
 use crate::text_input::TextInput;
 use gpui_kit::base::input::{
-    BufferPoint, InlineToken, InputContent, TextDecoration, TextDecorationCollection, TextFill,
-    Textarea, TextareaState,
+    BufferPoint, InlineToken, InlineTokenContext, InputContent, TextDecoration,
+    TextDecorationCollection, TextFill, Textarea, TextareaState,
 };
 use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::prelude::FluentBuilder as _;
@@ -144,6 +144,7 @@ pub(super) struct Field {
     colours: Vec<(wire::TextRange, std::sync::Arc<str>)>,
     coloured: Option<(u64, u64, std::sync::Arc<str>)>,
     colouring: Option<gpui_kit::Task<()>>,
+    drawn: Vec<(String, std::rc::Rc<wire::Node>)>,
     _observation: Subscription,
     _events: Subscription,
     _keyboard: Option<[Subscription; 2]>,
@@ -182,6 +183,8 @@ impl ViewTree {
             edge_claims,
             conceal,
             language,
+            drawn_tokens,
+            children,
         } = node
         else {
             unreachable!()
@@ -281,6 +284,7 @@ impl ViewTree {
                 colours: Vec::new(),
                 coloured: None,
                 colouring: None,
+                drawn: Vec::new(),
                 _observation: observation,
                 _events: events,
                 _keyboard: keyboard,
@@ -306,6 +310,17 @@ impl ViewTree {
         field.on_submit = *on_submit;
         field.claims.clone_from(claims);
         field.edge_claims.clone_from(edge_claims);
+        let drawn = || drawn_tokens.iter().zip(children);
+        let redrawn = !field
+            .drawn
+            .iter()
+            .map(|(id, node)| (id, &**node))
+            .eq(drawn());
+        if redrawn {
+            field.drawn = drawn()
+                .map(|(id, node)| (id.clone(), std::rc::Rc::new(node.clone())))
+                .collect();
+        }
         if field.language.as_deref() != language.as_deref() {
             field.language = language.as_deref().map(Into::into);
         }
@@ -478,9 +493,26 @@ impl ViewTree {
                 this.field_touched(&path, event, window, cx)
             })
         };
+        let token = (!field.drawn.is_empty()).then(|| {
+            let (tree, path) = (cx.entity().downgrade(), path.clone());
+            let (owner, faded) = (self.owner.clone(), self.faded);
+            move |token: &InlineTokenContext, window: &mut Window, cx: &mut App| {
+                let id = token.token().id().clone();
+                let drawn = tree.update(cx, |tree, cx| {
+                    tree.drawn_token(&path, &id, (&owner, faded), window, cx)
+                });
+                let as_text = || {
+                    div()
+                        .child(token.token().label().clone())
+                        .into_any_element()
+                };
+                drawn.ok().flatten().unwrap_or_else(as_text)
+            }
+        });
         let pixels = match &engine {
             Engine::Line(state) => {
                 let mut input = Input::new(state)
+                    .when_some(token, |input, token| input.token(token))
                     .id(host_id("input"))
                     .disabled(look.disabled)
                     .readonly(look.read_only)
@@ -516,7 +548,10 @@ impl ViewTree {
                     .child(
                         div()
                             .w_full()
-                            .child(Textarea::new(state))
+                            .child(
+                                Textarea::new(state)
+                                    .when_some(token, |area, token| area.token(token)),
+                            )
                             .child(contract.element())
                             .children(menu_layer)
                             .when(fills, |field| field.h_full())
@@ -540,6 +575,22 @@ impl ViewTree {
             }
         };
         Some(pixels)
+    }
+
+    fn drawn_token(
+        &mut self,
+        path: &AuthoredPath,
+        id: &str,
+        (owner, faded): (&AuthoredPath, bool),
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let drawn = &self.fields.get(path)?.drawn;
+        let node = drawn.iter().find(|(token, _)| token == id)?.1.clone();
+        let parent = std::mem::replace(&mut self.authored_path, path.clone());
+        let element = self.as_owner(owner, faded, |tree| tree.node(&node, window, cx));
+        self.authored_path = parent;
+        Some(element)
     }
 
     pub(super) fn field_regrown(&self, path: &AuthoredPath, cx: &App) -> bool {
@@ -605,7 +656,7 @@ impl ViewTree {
         field.colours = match read {
             crate::code::Read::Spans(spans) => spans.iter().filter_map(ranged).collect(),
             crate::code::Read::Plain => Vec::new(),
-            crate::code::Read::Unreached => {
+            crate::code::Read::Unread => {
                 field.coloured = None;
                 return;
             }

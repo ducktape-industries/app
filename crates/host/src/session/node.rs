@@ -7,7 +7,7 @@ use super::{
 };
 use crate::backend;
 use crate::runtime::{Roster, notify};
-use ducktape_locale::{Both, Phrase, phrase};
+use ducktape_locale::{Both, Phrase, Tongue, Words, phrase};
 use futures::future::LocalBoxFuture;
 use futures::stream::LocalBoxStream;
 use futures::{FutureExt as _, StreamExt as _};
@@ -64,7 +64,9 @@ pub enum Link {
     Connected,
     /// It went away as a restart, a refused connection or another page in its place does: reached for again.
     Reconnecting,
-    /// It refuses this app, this device is offline, or nothing reaches for it until Retry: why.
+    /// This device is offline: reached for again.
+    Offline,
+    /// It refuses this app, or nothing reaches for it until Retry: why.
     Disconnected(Phrase),
 }
 
@@ -75,10 +77,51 @@ const STOPPED: Both<&str> = Both::new("it stopped answering", "응답이 멈췄�
 impl Link {
     pub fn after(error: &noded_client::Error) -> Self {
         match error {
-            noded_client::Error::Offline(_) => Self::Disconnected(OFFLINE.into()),
+            noded_client::Error::Offline(_) => Self::Offline,
             error if error.refused_by_the_node() => Self::Disconnected(error.said()),
             _ => Self::Reconnecting,
         }
+    }
+
+    /// Why the connection is lost; a node that went away as a restart does is not.
+    pub fn lost(&self) -> Option<Phrase> {
+        match self {
+            Self::Connected | Self::Reconnecting => None,
+            Self::Offline => Some(OFFLINE.into()),
+            Self::Disconnected(why) => Some(why.clone()),
+        }
+    }
+
+    /// Nothing reaches for the node until a person asks for it.
+    pub fn given_up(&self) -> bool {
+        matches!(self, Self::Disconnected(_))
+    }
+
+    /// That `network` cannot be reached, then what comes next.
+    pub fn away(&self, network: &str, t: Tongue) -> (Words, Words) {
+        let why = t.says(
+            format!("Can't connect to {network} right now"),
+            format!("지금 {network}에 연결할 수 없습니다"),
+        );
+        let next = match self.given_up() {
+            true => t.says(
+                "Its node refused the connection.",
+                "노드가 연결을 거절했습니다.",
+            ),
+            false => t.says(
+                "It opens by itself once it connects.",
+                "연결되면 저절로 열립니다.",
+            ),
+        };
+        (why, next)
+    }
+
+    /// What becomes of what a person writes while the node refuses the app.
+    pub fn stays_here(t: Tongue) -> Words {
+        t.says(
+            "What you write stays here.",
+            "쓰신 내용은 여기 남아 있습니다.",
+        )
     }
 }
 
@@ -1503,10 +1546,7 @@ impl Session {
     }
 
     fn heads_ended(&mut self, cx: &mut Context<Self>) {
-        let why = match &self.state.link {
-            Link::Disconnected(why) => why.clone(),
-            _ => STOPPED.into(),
-        };
+        let why = self.state.link.lost().unwrap_or_else(|| STOPPED.into());
         self.lost(Link::Disconnected(why), cx);
     }
 
@@ -1602,11 +1642,14 @@ impl Session {
         }
     }
 
-    /// "Retry now": the status asked for at once, and the poll counted
-    /// from it.
+    /// "Retry now": the node reached for at once, which is what its link says until it answers.
     pub fn poll_now(&mut self, cx: &mut Context<Self>) {
         let _timed = timed();
         if self.state.connected {
+            let away = self.state.link != Link::Connected;
+            if away {
+                self.edit(|state| state.link = Link::Reconnecting, cx);
+            }
             self.start_follow(true, cx);
         }
     }

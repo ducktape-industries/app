@@ -37,6 +37,8 @@ pub fn key_os() -> gpui_kit::OperatingSystem {
 
 mod accessibility;
 mod anchored;
+mod app_mark;
+pub use app_mark::{breathing, mark_in_the_middle, mark_place};
 pub mod av;
 mod boundary;
 pub mod call;
@@ -71,6 +73,7 @@ mod sheet;
 mod sideways;
 pub use page_motion::Uncovers;
 pub use sideways::SidewaysDrag;
+mod sound;
 mod style;
 mod surfaces;
 mod svg_check;
@@ -102,7 +105,7 @@ use canvas::{canvas_svg, native_canvas_commands, paint_canvas_commands};
 pub use commands::dialog_entry;
 use inputs::Field;
 pub use inspect::{Inspected, Listening, address};
-pub(crate) use picture_resources::viewer_item;
+pub(crate) use picture_resources::{decode_square, viewer_item};
 use pictures::Rasters;
 pub use pictures::{PictureBytes, network_mark};
 use sensors::SensorState;
@@ -378,6 +381,7 @@ pub struct ViewTree {
     media: av::Media,
     /// The video pieces' players (`video.rs`).
     videos: video::Videos,
+    sounds: sound::Sounds,
     frames: embedded::Frames,
     /// The pieces that publish or play a live track (`call.rs`), and the
     /// live session they open tracks on (none for a tree no view seats).
@@ -441,6 +445,8 @@ pub struct ViewTree {
 
     pictures: Arc<PictureBytes>,
     reader: Option<crate::runtime::pictures::PictureReader>,
+    #[cfg(feature = "av")]
+    holds: Option<Holds>,
     /// The view's code and the colours read for it (`code.rs`).
     code: code::Colourings,
     /// What the view built for the tree's tooltip routes, by route
@@ -501,6 +507,10 @@ pub struct Dropped {
 }
 
 impl EventEmitter<Dropped> for ViewTree {}
+
+#[cfg(feature = "av")]
+pub type Holds =
+    Arc<dyn Fn(Box<dyn crate::contract::Picked>) -> wire::methods::Picked + Send + Sync>;
 
 /// The content a tooltip route's response brought with the table it came
 /// with, and for a rich text's tooltip the character it was built for.
@@ -571,11 +581,14 @@ impl ViewTree {
             webs: Default::default(),
             media: Default::default(),
             videos: Default::default(),
+            sounds: Default::default(),
             frames: Default::default(),
             calls: Default::default(),
             live: None,
             pictures: Default::default(),
             reader: None,
+            #[cfg(feature = "av")]
+            holds: None,
             code: Default::default(),
             tooltips: HashMap::new(),
             presentation: NativePresentation::default(),
@@ -614,7 +627,6 @@ impl ViewTree {
         walk_authored_paths(&root, None, &mut Vec::new(), &mut |node, path| {
             tree.placed.found(node, path);
             tree.webs.hold(node, path);
-            tree.media.hold(node, path);
         });
         tree.root = root;
         tree
@@ -690,6 +702,12 @@ impl ViewTree {
 
     pub fn with_reader(mut self, reader: crate::runtime::pictures::PictureReader) -> Self {
         self.reader = Some(reader);
+        self
+    }
+
+    #[cfg(feature = "av")]
+    pub fn with_holder(mut self, holds: Holds) -> Self {
+        self.holds = Some(holds);
         self
     }
 
@@ -800,6 +818,7 @@ impl ViewTree {
             Node::Remote { .. } => self.remote(node, cx),
             Node::Artifact { .. } => self.artifact(node, window, cx),
             Node::Video { .. } => self.video(node, cx),
+            Node::Sound { .. } => self.sound(node, cx),
             Node::Embed { .. } => self.embedded(node, cx),
         };
         let element = match std::mem::replace(&mut self.pressed_at, outer_pressed_at) {

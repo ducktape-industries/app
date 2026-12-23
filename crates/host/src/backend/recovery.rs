@@ -51,14 +51,11 @@ struct Words {
 }
 
 fn words_of_phrase(phrase: &str) -> Result<Words, Phrase> {
-    let seed = zeroize::Zeroizing::new(
-        keystore::userkey::seed_of_mnemonic(phrase).map_err(|_| not_a_recovery_phrase())?,
-    );
-    let seed: &[u8; 32] = seed.as_slice().try_into().map_err(|_| no_key())?;
+    let seed = keystore::userkey::seed_of_mnemonic(phrase).map_err(|_| not_a_recovery_phrase())?;
     let classical = ed25519::PrivateKey::decode(Copying(seed.as_slice())).map_err(|_| no_key())?;
     Ok(Words {
-        moved: mldsa::SigningKey::from_seed(seed),
-        opens: mls_view::recovery::Words::of(seed),
+        moved: mldsa::SigningKey::from_seed(&seed),
+        opens: mls_view::recovery::Words::of(&seed),
         classical,
     })
 }
@@ -449,6 +446,20 @@ mod tests {
         assert!(words_of_phrase("not words").is_err());
         assert!(!is_a_recovery_phrase("not words"));
         assert_eq!(join::fingerprint(&Signer::public_key(&a.moved)).len(), 9);
+    }
+
+    #[test]
+    fn a_phrase_of_12_words_and_one_of_24_both_open_each_to_its_own_key() {
+        let twelve = "legal winner thank year wave sausage worth useful legal winner thank yellow";
+        let twenty_four = "legal winner thank year wave sausage worth useful \
+                           legal winner thank year wave sausage worth useful \
+                           legal winner thank year wave sausage worth title";
+        assert!(is_a_recovery_phrase(twelve));
+        assert!(is_a_recovery_phrase(twenty_four));
+        let key = |phrase| Signer::public_key(&words_of_phrase(phrase).unwrap().moved);
+        let of_the_entropy = mldsa::SigningKey::from_seed(&[0x7f; 32]);
+        assert_eq!(key(twenty_four), Signer::public_key(&of_the_entropy));
+        assert_ne!(key(twelve), key(twenty_four));
     }
 
     #[test]

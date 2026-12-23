@@ -93,7 +93,7 @@ mod tests {
     /// ed25519 over the namespaced preimage (core's `KeyScheme::Ed25519`
     /// verifies exactly that); ed25519 is deterministic, so the frame's
     /// proof is that signature byte for byte.
-    #[cfg(feature = "commonware")]
+    #[cfg(feature = "keyscheme")]
     #[test]
     fn frame_signs_its_body_and_names_the_signer() {
         use commonware_cryptography::{Signer as Commonware, ed25519};
@@ -114,7 +114,7 @@ mod tests {
         assert_eq!(frame.proof, reference.as_ref());
     }
 
-    #[cfg(feature = "mldsa")]
+    #[cfg(feature = "keyscheme")]
     #[test]
     fn an_mldsa_frame_names_tag_5_and_its_proof_verifies() {
         let key = mldsa::SigningKey::from_seed(&[7; mldsa::SEED_LEN]);
@@ -165,7 +165,7 @@ mod tests {
         assert_eq!(abi::encode(&asked), [1, 0, 1, 0, 0, 0, 7]);
     }
 
-    #[cfg(feature = "commonware")]
+    #[cfg(feature = "keyscheme")]
     #[test]
     fn a_query_signs_under_its_own_namespace() {
         use commonware_cryptography::{Signer as Commonware, ed25519};
@@ -180,7 +180,7 @@ mod tests {
         assert_eq!(frame.proof, reference.as_ref());
     }
 
-    #[cfg(feature = "commonware")]
+    #[cfg(feature = "keyscheme")]
     #[test]
     fn a_read_pass_signs_under_its_own_namespace_and_names_nothing_it_reads() {
         use commonware_cryptography::{Signer as Commonware, ed25519};

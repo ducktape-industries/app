@@ -850,7 +850,7 @@ fn a_resumed_founding_whose_node_is_silent_can_try_again_or_be_forgotten(cx: &mu
             std::sync::Arc::new(crate::contract::testing::FakeKey([5; 32]));
         let taken_up = super::Keying::ForAct;
         founding.keyed(network, 7, taken_up, Ok(("silent".to_owned(), signer)), cx);
-        let silent = "error sending request for url (http://127.0.0.1:61785/v1/setup)";
+        let silent = "error sending request for url (http://127.0.0.1:61785/v1/setup/ask)";
         founding.stop(Phrase::as_is(silent), cx);
     });
     let state = at

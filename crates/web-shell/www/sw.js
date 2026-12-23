@@ -1,8 +1,16 @@
 // The page's service worker: answers each range a video element asks of `movie/<id>` with the bytes the page reads for it
-// (crates/av/src/movie/web.rs). Pushes come to a worker of their own (push.js).
+// (crates/av/src/movie/web.rs), an error once that page goes; `{ claim: true }` takes a page that loaded past it, answered
+// once it has or can't. Pushes come to a worker of their own (push.js).
 
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));
+
+self.addEventListener("message", (event) => {
+  const port = event.ports[0];
+  if (!event.data || !event.data.claim || !port) return;
+  const claimed = self.clients.claim().catch(() => {});
+  event.waitUntil(claimed.then(() => port.postMessage({})));
+});
 
 const MOVIES = new URL("movie/", self.location);
 
@@ -22,8 +30,11 @@ async function played(event, movie) {
   const end = range && range[2] !== "" ? Number(range[2]) : -1;
   const channel = new MessageChannel();
   const heard = channel.port1;
+  const gone = { failed: "The page playing this movie went away." };
   const first = new Promise((resolve) => {
     heard.onmessage = (message) => resolve(message.data);
+    heard.addEventListener("close", () => resolve(gone));
+    event.request.signal.addEventListener("abort", () => resolve(gone));
   });
   page.postMessage({ movie, start, end }, [channel.port2]);
   const head = await first;
@@ -38,6 +49,7 @@ async function played(event, movie) {
         else if (data.failed !== undefined) stream.error(new Error(data.failed));
         else if (data.done) stream.close();
       };
+      heard.addEventListener("close", () => stream.error(new Error(gone.failed)));
     },
     cancel() {
       heard.postMessage({ cancel: true });

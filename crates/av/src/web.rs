@@ -314,9 +314,17 @@ pub(crate) fn lease_microphone(device: Option<String>, feed: Arc<MicFeed>) -> Ar
         let opened = MicStream::open(
             device,
             move |frame| {
-                heard.set_level(heard_level(frame));
-                let mut recording = fills.borrow_mut();
-                let whole = recording.as_mut().is_some_and(|held| held.fill(frame));
+                let level = heard_level(frame);
+                heard.set_level(level);
+                let whole = match &mut *fills.borrow_mut() {
+                    Some(Recording::Echo(echo)) => echo.fill(frame),
+                    #[cfg(feature = "call")]
+                    Some(Recording::Kept(take)) => {
+                        take.hear(frame, level, &heard);
+                        false
+                    }
+                    None => false,
+                };
                 if whole {
                     heard.wake_asked();
                 }
@@ -346,12 +354,90 @@ pub(crate) fn lease_microphone(device: Option<String>, feed: Arc<MicFeed>) -> Ar
     lease
 }
 
-struct Recording {
+enum Recording {
+    Echo(Echo),
+    #[cfg(feature = "call")]
+    Kept(Take),
+}
+
+#[cfg(feature = "call")]
+struct Take {
+    coder: call::VoiceSender,
+    ogg: Rc<RefCell<crate::ogg::Ogg>>,
+    failure: Rc<RefCell<Option<String>>>,
+    samples: u64,
+    loudest: f32,
+}
+
+#[cfg(feature = "call")]
+impl Take {
+    fn new(feed: &Arc<MicFeed>) -> Result<Self, String> {
+        let ogg = Rc::new(RefCell::new(crate::ogg::Ogg::new()));
+        let failure: Rc<RefCell<Option<String>>> = Rc::default();
+        let (laid, failed, meter) = (ogg.clone(), failure.clone(), feed.clone());
+        let coder = call::VoiceSender::new(
+            32_000,
+            move |packet| laid.borrow_mut().push(&packet),
+            move |why| {
+                *failed.borrow_mut() = Some(why);
+                meter.wake_asked();
+            },
+        )?;
+        Ok(Self {
+            coder,
+            ogg,
+            failure,
+            samples: 0,
+            loudest: 0.,
+        })
+    }
+
+    fn hear(&mut self, frame: &[f32], level: f32, feed: &MicFeed) {
+        const SLICE: u64 = RATE as u64 / 10;
+        if !self.coder.encode(frame) {
+            return;
+        }
+        let before = self.samples / SLICE;
+        self.samples += frame.len() as u64;
+        self.loudest = self.loudest.max(level);
+        if self.samples / SLICE > before {
+            feed.take_heard(std::mem::take(&mut self.loudest), self.ms());
+        }
+    }
+
+    fn ms(&self) -> u64 {
+        self.samples * 1000 / u64::from(RATE)
+    }
+
+    async fn finish(self) -> Result<Option<Taken>, String> {
+        use crate::ogg::{CODER_DELAY, Ogg, PACKET};
+        if let Some(why) = self.failure.borrow_mut().take() {
+            return Err(why);
+        }
+        if self.samples == 0 {
+            return Ok(None);
+        }
+        let short = (self.samples + CODER_DELAY).next_multiple_of(PACKET) - self.samples;
+        self.coder.encode(&vec![0.; short as usize]);
+        let flushed = self.coder.flushed().await;
+        if let Some(why) = self.failure.borrow_mut().take() {
+            return Err(why);
+        }
+        flushed?;
+        let ogg = std::mem::replace(&mut *self.ogg.borrow_mut(), Ogg::new());
+        Ok(Some(Taken {
+            ms: self.ms(),
+            bytes: ogg.finish(self.samples).into(),
+        }))
+    }
+}
+
+struct Echo {
     samples: Vec<f32>,
     wanted: usize,
 }
 
-impl Recording {
+impl Echo {
     fn fill(&mut self, frame: &[f32]) -> bool {
         let room = self.wanted.saturating_sub(self.samples.len());
         self.samples.extend(frame.iter().take(room));
@@ -393,25 +479,57 @@ struct Meter {
 
 impl Meter {
     async fn follow(&mut self, feed: &Arc<MicFeed>) {
-        match feed.take_ask() {
+        let asked = feed.take_ask();
+        #[cfg(feature = "call")]
+        {
+            let gone = !matches!(feed.status().0, Status::Starting | Status::Live);
+            let broke = match &*self.recording.borrow() {
+                Some(Recording::Kept(take)) => take.failure.borrow().is_some(),
+                _ => false,
+            };
+            let ends = gone || broke || asked == Some(Ask::Keep);
+            if ends {
+                self.keep(feed).await;
+            }
+        }
+        match asked {
+            #[cfg(feature = "call")]
+            Some(Ask::Take) => {
+                self.playing = None;
+                match Take::new(feed) {
+                    Ok(take) => {
+                        feed.take_began();
+                        *self.recording.borrow_mut() = Some(Recording::Kept(take));
+                    }
+                    Err(why) => feed.set_status(not_recorded(&why), Phrase::default()),
+                }
+            }
+            #[cfg(not(feature = "call"))]
+            Some(Ask::Take) => {
+                feed.set_status(records_nothing(), Phrase::default());
+            }
             Some(Ask::Record(seconds)) => {
                 self.playing = None;
-                *self.recording.borrow_mut() = Some(Recording {
+                *self.recording.borrow_mut() = Some(Recording::Echo(Echo {
                     samples: Vec::new(),
                     wanted: recorded(RATE, seconds),
-                });
+                }));
                 feed.set_playback(Playback::Recording);
             }
-            Some(Ask::Stop) => {
+            Some(Ask::Keep | Ask::Stop) => {
                 self.playing = None;
                 *self.recording.borrow_mut() = None;
                 feed.set_playback(Playback::Idle);
             }
             None => {}
         }
-        let whole = |held: &mut Recording| held.samples.len() >= held.wanted;
+        let whole = |held: &mut Recording| match held {
+            Recording::Echo(echo) => echo.samples.len() >= echo.wanted,
+            #[cfg(feature = "call")]
+            Recording::Kept(_) => false,
+        };
         let recorded = self.recording.borrow_mut().take_if(whole);
-        if let Some(Recording { samples, .. }) = recorded {
+        if let Some(Recording::Echo(Echo { samples, .. })) = recorded {
             let samples = Float32Array::from(&samples[..]);
             let asked = Sounding::play(&samples, RATE, feed.output());
             match Plays::begun(asked, feed).await {
@@ -427,6 +545,22 @@ impl Meter {
             feed.set_playback(ended.map_or_else(Playback::Failed, |()| Playback::Idle));
         }
         self.follow_monitor(feed).await;
+    }
+
+    #[cfg(feature = "call")]
+    async fn keep(&mut self, feed: &Arc<MicFeed>) {
+        let kept = |held: &mut Recording| matches!(held, Recording::Kept(_));
+        let taken = self.recording.borrow_mut().take_if(kept);
+        let Some(Recording::Kept(take)) = taken else {
+            return;
+        };
+        match take.finish().await {
+            Ok(taken) => feed.take_ended(taken),
+            Err(why) => {
+                feed.set_status(not_recorded(&why), Phrase::default());
+                feed.take_ended(None);
+            }
+        }
     }
 
     async fn follow_monitor(&mut self, feed: &Arc<MicFeed>) {

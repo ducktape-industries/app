@@ -1,6 +1,6 @@
-//! What a window says of the node and of what a person pressed. The node disconnected (until it
-//! answers) and what failed (until it is dismissed) stand under the title bar, the page beginning
-//! under them; what was done passes over the page, moving nothing and taking no press.
+//! What a window says of the node and of what a person pressed. A node that refused the app, where the
+//! window's chrome does not say it, and what failed (until it is dismissed) stand under the title bar, the page
+//! beginning under them; what was done passes over the page, moving nothing and taking no press.
 
 use super::super::WindowKey;
 use super::super::entities::{
@@ -142,23 +142,21 @@ impl Standing {
                 .border_color(ink.ink)
         };
         let text = |said: Words| sans(400, 14.).flex_1().min_w_0().child(said);
-        let lost = lost.map(|(network, why)| {
-            let why_said = why.of(t);
-            let said = t.says(
-                format!("{network} is disconnected: {why_said}. What you write stays here."),
-                format!("{network} 연결이 끊겼습니다: {why_said}. 쓴 내용은 여기 남아 있습니다."),
-            );
+        let lost = lost.map(|(network, link)| {
+            let (why, next) = link.away(&network, t);
+            let kept = Link::stays_here(t);
+            let said = Words::joined([why, Words::joined([next, kept], " ")], ". ");
             crate::a11y::live(
                 row("disconnected"),
                 Role::Status,
                 gpui_kit::accesskit::Live::Polite,
                 said.clone(),
             )
-            .child(pulse(&Link::Disconnected(why), motion, &ink, window, cx))
+            .child(pulse(&link, motion, &ink, window, cx))
             .child(text(said))
             .child(button(
                 "reconnect",
-                t.says("Retry now", "지금 다시 시도"),
+                t.says("Try again", "다시 시도"),
                 Kind::Small,
                 {
                     let session = self.session.clone();

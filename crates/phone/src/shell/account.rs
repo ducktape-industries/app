@@ -9,8 +9,8 @@
 //! nodes: switch, verify, use or forget a node; Add a network…; This node: the validators role's view at `here`);
 //! Appearance (System, Light or Dark, the look and its tune, where web links
 //! open, and debug mode's switch); Memory (View memory, the most one view
-//! may hold); Camera and microphone (the network's views allowed them, each with
-//! Remove); About (the privacy policy); the app's version at the foot. Add a device and Add a network…
+//! may hold, and in debug mode what each open program costs); Camera and microphone (the network's views
+//! allowed them, each with Remove); About (the privacy policy); the app's version at the foot. Add a device and Add a network…
 //! open as sheets over it (`Sheet::AddDevice`, `Sheet::Switch`). The Expo
 //! dev build's Relay section is not here: a phone build is never one.
 //!
@@ -212,6 +212,7 @@ pub fn tab(
     shown: Shown,
     storage: Option<&Result<KeyStorage, Phrase>>,
     memory: ViewMemory<'_>,
+    costs: Option<Div>,
     palette: Palette,
     cx: &mut Context<Root>,
 ) -> Div {
@@ -483,8 +484,8 @@ pub fn tab(
         debug_mode.clone(),
         Some(caption(
             t.says(
-                "What each program costs, on the Open tab.",
-                "프로그램마다 쓰는 자원을 열림 탭에 보여 줍니다.",
+                "What each program costs, under Memory.",
+                "프로그램마다 쓰는 자원을 메모리 아래에 보여 줍니다.",
             ),
             palette,
         )),
@@ -566,6 +567,7 @@ pub fn tab(
                 .child(debug)
                 .child(about::section(t.says("Memory", "메모리"), None, palette))
                 .child(view_memory(memory, palette, t))
+                .children(costs)
                 .child(about::section(
                     t.says("Camera and microphone", "카메라와 마이크"),
                     None,

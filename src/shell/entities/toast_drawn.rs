@@ -1,7 +1,8 @@
 //! What one window says of the node and of what a person pressed, derived at the top: the node lost
-//! (once past Connect), the failure up, what was done, and the ink they are drawn in; and the room
-//! the first two take from the window's other layers.
-use super::{Prefs, Screen, Session, Slice, Toast};
+//! (past Connect, where neither the console's chrome nor the desk in its programs' place says it), the
+//! failure up, what was done, and their ink; and the room the first two take from the window's other layers.
+use super::{Prefs, Rail, Screen, Session, Slice, Toast};
+use crate::shell::WindowKind;
 use ducktape_host::locale::Phrase;
 use ducktape_host::session::{Derived, Link, Reads};
 use gpui_kit::{App, AppContext as _, Entity};
@@ -25,7 +26,7 @@ impl Stands {
 
 #[derive(Clone, PartialEq)]
 pub(crate) struct ToastDrawn {
-    pub(crate) lost: Option<(String, Phrase)>,
+    pub(crate) lost: Option<(String, Link)>,
     pub(crate) standing: Phrase,
     pub(crate) passing: Phrase,
     pub(crate) dark: bool,
@@ -35,8 +36,10 @@ pub(crate) struct ToastDrawn {
 /// The entities a window's notices are derived from.
 #[derive(Clone)]
 pub(crate) struct ToastSources {
+    pub(crate) kind: WindowKind,
     pub(crate) toast: Entity<Toast>,
     pub(crate) session: Entity<Session>,
+    pub(crate) rail: Entity<Rail>,
     pub(crate) screen: Entity<Slice<Screen>>,
     pub(crate) prefs: Entity<Slice<Prefs>>,
 }
@@ -47,11 +50,12 @@ impl ToastSources {
             reads.read(&self.session).get(),
             reads.read(&self.prefs).get(),
         );
-        let shown = *reads.read(&self.screen).get() != Screen::Connect;
-        let lost = match &session.link {
-            Link::Disconnected(why) if shown => Some((session.network.clone(), why.clone())),
-            _ => None,
+        let said_by_the_window = match (self.kind, reads.read(&self.screen).get()) {
+            (_, Screen::Connect) | (WindowKind::Console, Screen::Desk) => true,
+            _ => reads.read(&self.rail).says_away(&session.link),
         };
+        let said_here = session.link.given_up() && !said_by_the_window;
+        let lost = said_here.then(|| (session.network.clone(), session.link.clone()));
         let toast = reads.read(&self.toast);
         ToastDrawn {
             lost,

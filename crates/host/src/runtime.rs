@@ -60,8 +60,8 @@ pub use kernel::slot;
 pub use kernel::wire_line;
 pub use roster::{Door, Link, Note, Prep, RailRow, Ships, key_props, props, valid_route};
 pub use roster::{
-    Guest, Network, OpenNetwork, OtherChain, Roster, chain_named, chain_of, changes_channel, named,
-    open_network, slug, visit,
+    Guest, Network, OpenNetwork, OtherChain, ProgramList, Roster, chain_named, chain_of,
+    changes_channel, named, open_network, slug, visit,
 };
 pub use seat::{Back, Failure};
 #[cfg(feature = "ui")]
@@ -189,6 +189,16 @@ pub enum Intent {
     MeasureText(u64, Vec<view_wire::methods::TextRun>),
     Stopped(String),
     Reveal(Reveal),
+    /// Its pane closed before the view heard the person's answer on a notice.
+    AnswerUnheard(PickedAnswer),
+}
+
+/// The person's answer on a notice: what they pressed, and what the notice's program is handed.
+#[derive(Clone, Debug, PartialEq)]
+pub struct PickedAnswer {
+    /// The words on what they pressed; `None` where the notice carried none for it.
+    pub label: Option<String>,
+    pub answered: wire::methods::Answered,
 }
 
 /// What a flowing frame asks of the scroller its embedder holds it in.
@@ -231,71 +241,100 @@ enum Destination {
     Return(Vec<u8>),
 }
 
-type Routes = Mutex<std::collections::BTreeMap<(u64, &'static str, u64), Destination>>;
-
-/// The route a link asked of one seat's view, by the seat's registry key
-/// (`program`, its pane's instance), waiting for that view's first
-/// `host.route` subscriber. One per seat: a newer link replaces an older
-/// one the view has not read yet.
-fn pending_routes() -> &'static Routes {
-    static ROUTES: OnceLock<Routes> = OnceLock::new();
-    ROUTES.get_or_init(Mutex::default)
+/// What waits for a seat until its view asks for it: a link may name a seat before it is made.
+#[derive(Default)]
+struct Waiting {
+    /// The place a link or a return asked of it: a newer one replaces an older one not read yet.
+    destination: Option<Destination>,
+    /// The person's answer on a notice its program posted.
+    answer: Option<PickedAnswer>,
 }
+
+impl Waiting {
+    fn route(&self) -> Option<&String> {
+        match &self.destination {
+            Some(Destination::Route(route)) => Some(route),
+            Some(Destination::Return(_)) | None => None,
+        }
+    }
+}
+
+type SeatsWaiting = Mutex<std::collections::BTreeMap<(&'static str, u64), Waiting>>;
 
 /// Hold `route` for seat `instance` of `program` until its view asks, and
 /// wake that seat if it is open: its view reads the route in its next
 /// turn, and no other seat of the program hears of it.
 pub fn route_to(network: &Network, program: &'static str, instance: u64, route: String) {
     tracing::info!(target: "ducktape::app", program, instance, %route, "a link's route waits for its seat");
-    deliver(network, program, instance, Destination::Route(route));
+    let route = Destination::Route(route);
+    hold_for_seat(network, program, instance, |waiting| {
+        waiting.destination = Some(route)
+    });
 }
 
 pub fn return_to(network: &Network, program: &'static str, instance: u64, position: Vec<u8>) {
-    deliver(network, program, instance, Destination::Return(position));
+    let place = Destination::Return(position);
+    hold_for_seat(network, program, instance, |waiting| {
+        waiting.destination = Some(place)
+    });
 }
 
-fn deliver(network: &Network, program: &'static str, instance: u64, destination: Destination) {
+pub fn answer_to(network: &Network, program: &'static str, instance: u64, picked: PickedAnswer) {
+    tracing::info!(target: "ducktape::app", program, instance, tag = %picked.answered.tag, "an answer on a notice waits for its seat");
+    hold_for_seat(network, program, instance, |waiting| {
+        waiting.answer = Some(picked)
+    });
+}
+
+fn hold_for_seat(
+    network: &Network,
+    program: &'static str,
+    instance: u64,
+    put: impl FnOnce(&mut Waiting),
+) {
     let program = current_id(network, program);
-    pending_routes()
-        .lock()
-        .expect("pending routes")
-        .insert((network.id, program, instance), destination);
+    put(lock(&network.waiting)
+        .entry((program, instance))
+        .or_default());
     // registry, then seat: the order `retry` takes them in
     if let Some(seat) = lock(&network.seats).get(&(program, instance)) {
         lock(seat).wake.send_replace(());
     }
 }
 
+/// `read` of what waits for seat `instance` of `program`; `None` when nothing does.
+fn of_waiting<T>(
+    network: &Network,
+    program: &'static str,
+    instance: u64,
+    read: impl FnOnce(&mut Waiting) -> Option<T>,
+) -> Option<T> {
+    let program = current_id(network, program);
+    let mut waiting = lock(&network.waiting);
+    waiting.get_mut(&(program, instance)).and_then(read)
+}
+
 /// The route waiting for seat `instance` of `program`, handed out once.
 pub fn take_route(network: &Network, program: &'static str, instance: u64) -> Option<String> {
-    let program = current_id(network, program);
-    let destination = pending_routes()
-        .lock()
-        .expect("pending routes")
-        .remove(&(network.id, program, instance))?;
-    match destination {
-        Destination::Route(route) => Some(route),
-        Destination::Return(_) => None,
-    }
+    of_waiting(network, program, instance, |waiting| {
+        let route = waiting.route().cloned()?;
+        waiting.destination = None;
+        Some(route)
+    })
 }
 
 fn route_waiting(network: &Network, program: &'static str, instance: u64) -> Option<String> {
-    let program = current_id(network, program);
-    pending_routes()
-        .lock()
-        .expect("pending routes")
-        .get(&(network.id, program, instance))
-        .and_then(|pending| match pending {
-            Destination::Route(route) => Some(route.clone()),
-            Destination::Return(_) => None,
-        })
+    of_waiting(network, program, instance, |waiting| {
+        waiting.route().cloned()
+    })
 }
 
 fn return_waits(network: &Network, program: &'static str, instance: u64) -> bool {
-    let program = current_id(network, program);
-    let pending = pending_routes().lock().expect("pending routes");
-    let waiting = pending.get(&(network.id, program, instance));
-    matches!(waiting, Some(Destination::Return(_)))
+    let position = |waiting: &mut Waiting| match &waiting.destination {
+        Some(Destination::Return(_)) => Some(()),
+        Some(Destination::Route(_)) | None => None,
+    };
+    of_waiting(network, program, instance, position).is_some()
 }
 
 fn take_destination(
@@ -304,51 +343,29 @@ fn take_destination(
     instance: u64,
     subscribers: &view::Subscribers,
 ) -> Option<(u64, Destination)> {
-    let program = current_id(network, program);
-    let key = (network.id, program, instance);
-    let mut pending = pending_routes().lock().expect("pending routes");
-    let topic = match pending.get(&key)? {
-        Destination::Route(_) => Topic::Route,
-        Destination::Return(_) => Topic::Return,
-    };
-    let id = subscribers.first(topic)?;
-    Some((id, pending.remove(&key)?))
+    of_waiting(network, program, instance, |waiting| {
+        let topic = match waiting.destination.as_ref()? {
+            Destination::Route(_) => Topic::Route,
+            Destination::Return(_) => Topic::Return,
+        };
+        let id = subscribers.first(topic)?;
+        Some((id, waiting.destination.take()?))
+    })
 }
 
-type Answers = Mutex<std::collections::BTreeMap<(u64, &'static str, u64), wire::methods::Answered>>;
-
-fn pending_answers() -> &'static Answers {
-    static ANSWERS: OnceLock<Answers> = OnceLock::new();
-    ANSWERS.get_or_init(Mutex::default)
-}
-
-pub fn answer_to(
-    network: &Network,
-    program: &'static str,
-    instance: u64,
-    answered: wire::methods::Answered,
-) {
-    let program = current_id(network, program);
-    tracing::info!(target: "ducktape::app", program, instance, tag = %answered.tag, "an answer on a notice waits for its seat");
-    pending_answers()
-        .lock()
-        .expect("pending answers")
-        .insert((network.id, program, instance), answered);
-    if let Some(seat) = lock(&network.seats).get(&(program, instance)) {
-        lock(seat).wake.send_replace(());
-    }
-}
-
-pub fn take_answer(
+fn take_answer(
     network: &Network,
     program: &'static str,
     instance: u64,
 ) -> Option<wire::methods::Answered> {
+    let picked = of_waiting(network, program, instance, |waiting| waiting.answer.take());
+    picked.map(|picked| picked.answered)
+}
+
+/// Seat `instance` of `program` went: what still waited for it goes with it, and the answer its view never heard is handed back.
+fn seat_gone(network: &Network, program: &'static str, instance: u64) -> Option<PickedAnswer> {
     let program = current_id(network, program);
-    pending_answers()
-        .lock()
-        .expect("pending answers")
-        .remove(&(network.id, program, instance))
+    lock(&network.waiting).remove(&(program, instance))?.answer
 }
 
 /// The ids of a node and of its identified ancestors, root first: the key
@@ -425,6 +442,7 @@ pub struct Listing {
     pub group: Option<String>,
     pub order: Option<u32>,
     pub doorless: bool,
+    pub places: Vec<view_wire::manifest::Place>,
     pub description: String,
     pub min_width: u32,
     pub width: Option<u32>,
@@ -458,6 +476,7 @@ fn said_by(text: &str) -> Listing {
             group: view_wire::manifest::group(text),
             order: view_wire::manifest::order(text),
             doorless: view_wire::manifest::doorless(text),
+            places: view_wire::manifest::places(text),
             wire: manifest.wire_id,
         })
         .unwrap_or_default()
@@ -806,6 +825,19 @@ pub fn seat_ticking_on_for_test(
         ),
     );
     seat_code_on_for_test(runner, network, program, min_width, code);
+}
+
+/// The places `program`'s seated views name, as their manifest would.
+#[cfg(any(test, feature = "test-support"))]
+pub fn name_places_for_test(network: &Network, program: &str, places: &[wire::manifest::Place]) {
+    let registry = lock(&network.seats);
+    for (_, seat) in registry.iter().filter(|((name, _), _)| *name == program) {
+        let mut seat = lock(seat);
+        let Slot::Ready(view) = &mut seat.slot else {
+            panic!("{program} is not seated");
+        };
+        view.listing.places = places.to_vec();
+    }
 }
 
 /// An intent `program`'s seat `instance` will hand over on its next update,

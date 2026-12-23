@@ -1334,6 +1334,11 @@ fn a_heads_socket_that_ends_reads_the_node_lost_until_retry_opens_it_again(
     );
     assert_eq!(asked.get(), 0, "the loss asked a status");
     session.update(cx, |session, cx| session.poll_now(cx));
+    assert_eq!(
+        state(&session, cx).link,
+        Link::Reconnecting,
+        "the press reaches for the node, and the link still says it does not"
+    );
     cx.run_until_parked();
     assert_eq!(asked.get(), 1, "Retry asked no status");
     assert_eq!(
@@ -1402,7 +1407,7 @@ fn a_restart_a_refused_connection_and_another_page_in_its_place_read_reconnectin
 }
 
 #[gpui_kit::test]
-fn a_node_that_refuses_this_app_or_a_device_offline_reads_disconnected(cx: &mut TestAppContext) {
+fn a_node_that_refuses_this_app_or_a_device_offline_is_lost_and_says_why(cx: &mut TestAppContext) {
     let (session, _, heads) = following(|_| Ok(testnet(7)), cx);
     heads.send(7);
     cx.run_until_parked();
@@ -1425,15 +1430,21 @@ fn a_node_that_refuses_this_app_or_a_device_offline_reads_disconnected(cx: &mut 
         "dns error",
     )));
     cx.run_until_parked();
-    let offline = Link::Disconnected(phrase("this device is offline", "이 기기가 오프라인입니다"));
-    assert_eq!(state(&session, cx).link, offline);
+    let offline = state(&session, cx).link;
+    assert_eq!(offline, Link::Offline, "it is reached for again");
+    let why = phrase("this device is offline", "이 기기가 오프라인입니다");
+    assert_eq!(offline.lost(), Some(why));
     assert!(
         state(&session, cx).connected,
         "offline left the network in hand"
     );
     heads.cut();
     cx.run_until_parked();
-    assert_eq!(state(&session, cx).link, offline, "its end lost why");
+    assert_eq!(
+        state(&session, cx).link,
+        Link::Disconnected(phrase("this device is offline", "이 기기가 오프라인입니다")),
+        "its end lost why"
+    );
 }
 
 #[gpui_kit::test]

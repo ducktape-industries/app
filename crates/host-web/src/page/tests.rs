@@ -323,12 +323,14 @@ async fn an_op_reads_as_its_describe_module_says_and_a_hostile_one_reads_as_noth
     let says_hi = describer([11; 32], wat::parse_str(HI).expect("parses")).await;
     let described = says_hi.expect("taken").describe(vec![1, 2]).await;
     assert_eq!(
-        described.map(|described| described.title).as_deref(),
-        Some("hi")
+        described.map(|described| described.title),
+        Ok("hi".to_owned())
     );
     let loops = describer([12; 32], wat::parse_str(LOOPS).expect("parses")).await;
-    assert!(loops.expect("taken").describe(vec![1]).await.is_none());
+    let described = loops.expect("taken").describe(vec![1]).await;
+    assert_eq!(described, Err(Unanswered::Module));
+    let not_taken = |taken| matches!(taken, Err(Unanswered::Module));
     let imports = describer([13; 32], wat::parse_str(IMPORTS).expect("parses")).await;
-    assert!(imports.is_none(), "it imports what no describe has");
-    assert!(describer([14; 32], b"not wasm".to_vec()).await.is_none());
+    assert!(not_taken(imports), "it imports what no describe has");
+    assert!(not_taken(describer([14; 32], b"not wasm".to_vec()).await));
 }

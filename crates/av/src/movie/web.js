@@ -1,7 +1,13 @@
 // The browser's player for crates/av's Movie (movie/web.rs): a video element no page shows, fed by the page's service
-// worker once it controls the page, which asks this page for each range it plays; its picture read through a canvas.
+// worker once it controls the page, which asks this page for each range it plays; its picture read through a canvas. A
+// page no worker takes (none was registered, it did not start, a forced reload it can't claim) is the film's failure.
 
 let asking = null;
+let registration = null;
+
+export function fed_by(registering) {
+  registration = registering;
+}
 
 export function listen(ask) {
   if (asking !== null || !navigator.serviceWorker) return;
@@ -35,6 +41,41 @@ export function on_cancel(port, cancel) {
   };
 }
 
+const UNTAKEN = "This page's service worker does not run, so it plays no video. Reload the page.";
+
+async function taken(workers) {
+  if (workers.controller) return workers.controller;
+  const registered = await registration;
+  if (!registered) throw new Error(UNTAKEN);
+  const controlled = new Promise((resolve) => {
+    workers.addEventListener("controllerchange", () => resolve(), { once: true });
+  });
+  await Promise.race([controlled, claimed(registered)]);
+  if (!workers.controller) throw new Error(UNTAKEN);
+  return workers.controller;
+}
+
+async function claimed(registered) {
+  const worker = registered.active || (await started(registered.waiting || registered.installing));
+  const { port1: answer, port2: port } = new MessageChannel();
+  await new Promise((resolve) => {
+    answer.onmessage = () => resolve();
+    answer.addEventListener("close", () => resolve());
+    worker.postMessage({ claim: true }, [port]);
+  });
+}
+
+function started(worker) {
+  return new Promise((active, failed) => {
+    const moved = () => {
+      if (worker.state === "activated") active(worker);
+      if (worker.state === "redundant") failed(new Error(UNTAKEN));
+    };
+    worker.addEventListener("statechange", moved);
+    moved();
+  });
+}
+
 export class Film {
   constructor(id, changed) {
     this.changed = changed;
@@ -56,7 +97,10 @@ export class Film {
       this.fed(id, workers.controller);
       return;
     }
-    workers.addEventListener("controllerchange", () => this.fed(id, workers.controller), { once: true });
+    taken(workers).then(
+      (worker) => this.fed(id, worker),
+      (error) => this.failed(error),
+    );
   }
 
   fed(id, worker) {

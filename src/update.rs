@@ -41,7 +41,7 @@ const RELEASES: &str = match cfg!(target_os = "macos") {
 
 pub(crate) use crate::version;
 
-fn own_sequence() -> u64 {
+pub(crate) fn own_sequence() -> u64 {
     option_env!("DUCKTAPE_APP_COMMIT_TIME")
         .and_then(|sequence| sequence.parse().ok())
         .unwrap_or(0)

@@ -28,7 +28,7 @@ ducktape-phone = { path = "../phone", default-features = false, features = ["rec
 ducktape-web-store = { path = "../web-store" }
 # this page enrolled for pushes with each network it is on
 push = { package = "ducktape-push", path = "../push" }
-noded-client = { path = "../noded-client", features = ["commonware", "mldsa"] }
+noded-client = { path = "../noded-client", features = ["keyscheme"] }
 # the ML-DSA-65 key this browser moves to, signed here from its sealed seed
 mldsa.workspace = true
 zeroize.workspace = true

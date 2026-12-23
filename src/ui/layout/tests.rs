@@ -753,6 +753,74 @@ fn a_window_is_covered_only_where_the_windows_above_it_cover_it_and_its_grips() 
     assert!(filled.covered(1, true) && filled.covered(2, true));
 }
 
+/// Help beneath a program's window, which last had the keys.
+fn help_beneath(program: Frame, filled: bool) -> Layout {
+    let pane = |program, z, frame| Pane {
+        frame: Some(frame),
+        z,
+        ..Pane::new(program)
+    };
+    let help = Frame {
+        x: 100.,
+        y: 100.,
+        w: 400.,
+        h: 300.,
+    };
+    let panes = vec![pane(HELP, 1, help), pane("chat", 2, program)];
+    Layout::restored(panes, 1, filled, Some(DESK))
+}
+
+#[test]
+fn a_pane_off_the_desk_covers_nothing_and_has_no_keys_and_is_back_in_front() {
+    let over = Frame {
+        x: 50.,
+        y: 50.,
+        w: 600.,
+        h: 500.,
+    };
+    for filled in [true, false] {
+        let mut layout = help_beneath(over, filled);
+        assert!(layout.covered(0, true));
+        layout.set_unread(true);
+        assert!(!layout.covered(0, true), "filled: {filled}");
+        assert!(layout.covered(1, true) && layout.covered(1, false));
+        assert_eq!(layout.stacking(), [0]);
+        assert_eq!(layout.front(), Some(0), "what a key acts on");
+        assert_eq!(layout.under((200., 200.)), Some(0));
+        assert!(!layout.cycle(true), "one window is on the desk");
+        layout.split(EMPTY);
+        assert_eq!(layout.panes.len(), 2, "nothing to find a program in");
+        layout.set_unread(false);
+        assert_eq!(layout.front(), Some(1), "chat is where it was");
+        assert!(layout.covered(0, true) && layout.fills(1) == filled);
+    }
+}
+
+#[test]
+fn a_window_raised_over_a_pane_off_the_desk_stays_raised() {
+    let beside = Frame {
+        x: 300.,
+        y: 200.,
+        w: 600.,
+        h: 500.,
+    };
+    let mut layout = help_beneath(beside, false);
+    let both = (400., 300.);
+    assert_eq!(layout.under(both), Some(1));
+    layout.set_unread(true);
+    assert_eq!(layout.under(both), Some(0));
+    assert_eq!(layout.under((800., 600.)), None, "chat is not there");
+    assert!(
+        layout.focus(0),
+        "the press counts, though Help was in front"
+    );
+    layout.set_unread(false);
+    assert_eq!((layout.front(), layout.under(both)), (Some(0), Some(0)));
+    layout.close(0);
+    layout.set_unread(true);
+    assert_eq!(layout.front(), None, "a key acts on no window");
+}
+
 #[test]
 fn a_window_keeps_its_text_size_as_another_view_loads_into_it() {
     let mut layout = Layout::default();

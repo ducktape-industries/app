@@ -229,8 +229,8 @@ pub(super) async fn value(file: &File, key: &str) -> Result<Option<Vec<u8>>, wir
     wire::decode(&answer).map_err(malformed)
 }
 
-pub(super) async fn put(file: &File, key: &str, value: Vec<u8>) -> Result<(), wire::Error> {
-    let (_, wrote) = step(file, &Request::Set(key.to_owned(), Some(value))).await?;
+pub(super) async fn put(file: &File, key: &str, value: Option<Vec<u8>>) -> Result<(), wire::Error> {
+    let (_, wrote) = step(file, &Request::Set(key.to_owned(), value)).await?;
     if wrote {
         told(file, key.to_owned(), 0);
     }

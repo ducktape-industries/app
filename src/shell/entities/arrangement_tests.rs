@@ -95,7 +95,7 @@ fn shape(app: &Entities, key: WindowKey, cx: &TestAppContext) -> Shape {
             let showing = pane.showing.clone();
             (pane.program, pane.frame, pane.z, pane.by_hand, showing)
         });
-        (panes.collect(), layout.focused, layout.filled)
+        (panes.collect(), layout.focused(), layout.filled)
     })
 }
 
@@ -561,6 +561,7 @@ fn a_network_an_old_copy_holds_is_handed_to_it_and_one_freed_opens_here(cx: &mut
         Opened::Link {
             chain: Some(chain.clone()),
             link,
+            opens_in: None,
         },
         None,
     );
@@ -935,5 +936,96 @@ fn a_network_kept_open_behind_comes_back_behind_the_one_in_front(cx: &mut TestAp
     assert!(
         home == app.net,
         "the network that answered second took the front from the one kept in front"
+    );
+}
+
+const KNOWN: &str = "known-elsewhere";
+const KNOWN_NODE: &str = "http://127.0.0.1:26";
+
+/// A launch with [`STAMPED`] in front at the last quit, and a notice of `chain` pressed before any
+/// network connects. The device also knows the network [`KNOWN`].
+fn pressed_at_launch(app: &Entities, chain: &str, cx: &mut TestAppContext) -> WindowKey {
+    use crate::backend::{NetworkRecord, NodeRecord};
+    let known = super::KnownState {
+        networks: vec![NetworkRecord {
+            network: KNOWN.into(),
+            genesis: Some([7; 32]),
+            nodes: vec![NodeRecord {
+                url: KNOWN_NODE.into(),
+                ..NodeRecord::default()
+            }],
+            ..NetworkRecord::default()
+        }],
+        ..super::KnownState::default()
+    };
+    let opened = crate::runtime::notify::Opened::Link {
+        chain: Some(chain.to_owned()),
+        link: "duck://chat".into(),
+        opens_in: None,
+    };
+    let console = cx.update(|cx| {
+        (app.known).update(cx, |it, cx| it.seed(known, cx));
+        (app.windows).update(cx, |windows, cx| {
+            let console = windows.open(crate::shell::WindowKind::Console, None, None, cx);
+            windows.started(None, crate::profile::Launch::default(), cx);
+            windows.posted(super::windows::Posted::Banner(opened, None), cx);
+            console
+        })
+    });
+    cx.run_until_parked();
+    console
+}
+
+fn answers(app: &Entities, chain: &str, node: &str, cx: &mut TestAppContext) {
+    let net = (app.nets).update(cx, |nets, cx| nets.kept(chain.into(), node.into(), cx));
+    let state = SessionState {
+        connected: true,
+        chain: chain.into(),
+        ..SessionState::default()
+    };
+    (net.session).update(cx, |session, cx| session.seed(state, cx));
+    cx.run_until_parked();
+}
+
+fn in_front(app: &Entities, chain: &str, cx: &TestAppContext) -> bool {
+    let home = (app.windows).read_with(cx, |windows, _| windows.home().clone());
+    (app.nets).read_with(cx, |nets, cx| nets.of_chain(chain, cx)) == Some(home)
+}
+
+#[gpui_kit::test]
+fn a_notice_pressed_at_launch_keeps_the_window_when_the_last_network_connects(
+    cx: &mut TestAppContext,
+) {
+    kept_open(&[(STAMPED, STAMPED_NODE, 4)], cx);
+    let app = unconnected(cx);
+    let known = crate::runtime::chain_named(KNOWN, &[7; 32]);
+    let console = pressed_at_launch(&app, &known, cx);
+    assert!(
+        in_front(&app, &known, cx),
+        "the notice's network is not shown"
+    );
+    answers(&app, STAMPED, STAMPED_NODE, cx);
+    assert!(
+        in_front(&app, &known, cx),
+        "the network in front at the last quit took the window back"
+    );
+    assert_eq!(keys(&app, cx), [console], "a window opened by itself");
+}
+
+#[gpui_kit::test]
+fn a_notice_pressed_at_launch_opens_in_the_window_its_network_had(cx: &mut TestAppContext) {
+    kept_open(
+        &[(STAMPED, STAMPED_NODE, 4), (ANSWERS_SECOND, SECOND_NODE, 2)],
+        cx,
+    );
+    let app = unconnected(cx);
+    let console = pressed_at_launch(&app, ANSWERS_SECOND, cx);
+    assert!(in_front(&app, ANSWERS_SECOND, cx));
+    let shown = keys(&app, cx);
+    assert!((shown.len() == 2) & shown.contains(&console));
+    let left = (app.windows).read_with(cx, |windows, _| windows.net_of(console));
+    assert!(
+        left == Some(app.net.clone()),
+        "the window in front left its network"
     );
 }

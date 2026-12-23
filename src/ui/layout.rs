@@ -4,6 +4,9 @@
 //! shell draws it and reports the desk's size. The desk seats each
 //! program's view in a window of its own, free to move, resize and
 //! overlap wholly inside the desk: a frame and a place in the stacking order.
+//! While the network's programs are unread, the panes that need them are kept
+//! where they are and are not on the desk: `stacking`, `covered`, `under` and
+//! `front` answer over the panes that are, so no reader takes the others away.
 
 use crate::runtime::Network;
 use ducktape_host::session::TextSize;
@@ -129,6 +132,11 @@ impl Pane {
         )
     }
 
+    /// What it shows is opened out of the network's programs.
+    fn needs_programs(&self) -> bool {
+        self.is_view() || self.is_empty()
+    }
+
     pub(crate) fn pops_out(&self) -> bool {
         self.is_view() || self.program == ARTIFACT
     }
@@ -172,8 +180,9 @@ impl Pane {
 #[derive(Clone, Default, Debug, PartialEq)]
 pub(crate) struct Layout {
     pub(crate) panes: Vec<Pane>,
-    pub(crate) focused: usize,
+    focused: usize,
     top: u64,
+    unread: bool,
     pub(crate) desk: Option<(f32, f32)>,
     pub(crate) over: f32,
     pub(crate) initialized: bool,
@@ -226,13 +235,44 @@ impl Layout {
         self.desk.unwrap_or_default()
     }
 
+    /// The network's programs are unread: the panes that need them are off the desk.
+    pub(crate) fn unread(&self) -> bool {
+        self.unread
+    }
+
+    pub(crate) fn set_unread(&mut self, unread: bool) {
+        self.unread = unread;
+    }
+
+    fn on_the_desk(&self, index: usize) -> bool {
+        let pane = self.panes.get(index);
+        pane.is_some_and(|pane| !(self.unread && pane.needs_programs()))
+    }
+
+    /// The pane in front of the ones on the desk: it has the keys, and is what a key acts on.
+    pub(crate) fn front(&self) -> Option<usize> {
+        let kept = Some(self.focused).filter(|&index| self.on_the_desk(index));
+        kept.or_else(|| self.stacking().last().copied())
+    }
+
+    pub(crate) fn front_pane(&self) -> Option<&Pane> {
+        self.front().map(|index| &self.panes[index])
+    }
+
+    /// The pane last put in front, on the desk or not: what an opening, the history and the
+    /// arrangement on disk go by. What a person sees in front is `front`.
+    pub(crate) fn focused(&self) -> usize {
+        self.focused
+    }
+
     pub(crate) fn fills(&self, index: usize) -> bool {
-        self.filled && index == self.focused
+        self.filled && self.front() == Some(index)
     }
 
     pub(crate) fn covered(&self, index: usize, on_desk: bool) -> bool {
         match (self.filled, on_desk) {
-            (true, _) => index != self.focused,
+            _ if !self.on_the_desk(index) => true,
+            (true, _) => self.front() != Some(index),
             (false, false) => false,
             (false, true) => self.under_others(index),
         }
@@ -281,6 +321,7 @@ impl Layout {
     pub(crate) fn clear(&mut self) {
         *self = Self {
             desk: self.desk,
+            unread: self.unread,
             over: self.over,
             ..Self::default()
         };
@@ -302,6 +343,7 @@ impl Layout {
             over: 0.,
             initialized: true,
             held: None,
+            unread: false,
         }
     }
 
@@ -341,7 +383,7 @@ impl Layout {
         if let Some(desk) = self.desk {
             self.place(desk, network);
         }
-        let front = self.panes.get(self.focused).map(|pane| pane.instance);
+        let front = self.front_pane().map(|pane| pane.instance);
         self.held = self.held.filter(|held| front == Some(held.instance));
     }
 
@@ -368,7 +410,7 @@ impl Layout {
     }
 
     pub(crate) fn open(&mut self, program: &'static str, seat: Seat) -> bool {
-        if self.panes.get(self.focused).is_some_and(Pane::is_empty) {
+        if self.front_pane().is_some_and(Pane::is_empty) {
             self.load(program);
             return true;
         }
@@ -381,17 +423,18 @@ impl Layout {
 
     pub(crate) fn load(&mut self, program: &'static str) {
         let mut pane = Pane::new(program);
-        if let Some(current) = self.panes.get_mut(self.focused) {
-            pane.frame = current.frame;
-            pane.by_hand = current.by_hand;
-            pane.z = current.z;
-            pane.text_size = current.text_size;
-            *current = pane;
-        } else {
+        let Some(index) = self.front() else {
             self.panes.push(pane);
-            self.focused = 0;
-            self.raise(0);
-        }
+            self.focused = self.panes.len() - 1;
+            return self.raise(self.focused);
+        };
+        let current = &mut self.panes[index];
+        pane.frame = current.frame;
+        pane.by_hand = current.by_hand;
+        pane.z = current.z;
+        pane.text_size = current.text_size;
+        *current = pane;
+        self.focused = index;
     }
 
     pub(crate) fn cycle(&mut self, forward: bool) -> bool {
@@ -411,12 +454,17 @@ impl Layout {
     }
 
     pub(crate) fn split(&mut self, program: &'static str) {
+        let pane = Pane::new(program);
+        let finds_nothing = self.unread && pane.is_empty();
+        if finds_nothing {
+            return;
+        }
         let index = if self.panes.is_empty() {
             0
         } else {
             self.focused + 1
         };
-        self.panes.insert(index, Pane::new(program));
+        self.panes.insert(index, pane);
         self.focused = index;
         self.raise(index);
     }
@@ -587,7 +635,10 @@ impl Layout {
     }
 
     pub(crate) fn snap(&mut self, side: Side, network: &Network) {
-        let (desk, index) = (self.desk(), self.focused);
+        let Some(index) = self.front() else {
+            return;
+        };
+        let desk = self.desk();
         let (w, h) = (desk.0 - 2. * INSET, desk.1 - 2. * INSET);
         if w <= 0. || h <= 0. {
             return;
@@ -625,7 +676,7 @@ impl Layout {
     }
 
     pub(crate) fn toggle_fill(&mut self) {
-        self.filled = !self.filled && !self.panes.is_empty();
+        self.filled = !self.filled && self.front().is_some();
     }
 
     pub(crate) fn hold(&mut self, index: usize) {
@@ -710,7 +761,7 @@ impl Layout {
             return None;
         }
         if self.filled {
-            return (self.focused < self.panes.len()).then_some(self.focused);
+            return self.front();
         }
         self.stacking().into_iter().rev().find(|&index| {
             self.panes[index].frame.is_some_and(|frame| {
@@ -721,7 +772,8 @@ impl Layout {
     }
 
     pub(crate) fn stacking(&self) -> Vec<usize> {
-        let mut order: Vec<usize> = (0..self.panes.len()).collect();
+        let panes = 0..self.panes.len();
+        let mut order: Vec<usize> = panes.filter(|&index| self.on_the_desk(index)).collect();
         order.sort_by_key(|&index| self.panes[index].z);
         order
     }

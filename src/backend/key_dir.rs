@@ -3,6 +3,7 @@
 //! key file from before keys moved into the OS.
 
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use ducktape_host::locale::{Phrase, Tongue, phrase};
 
@@ -34,11 +35,13 @@ pub(crate) fn key_exists(keyring: &str) -> bool {
 pub(crate) fn open_password_locked(
     keyring: &str,
     password: &str,
-) -> Result<commonware_cryptography::ed25519::PrivateKey, Phrase> {
-    let key = keystore::userkey::open_user_key_at(&session_key_path(keyring)?, password)
-        .map_err(super::user_error)?;
-    if let Err(error) = super::device_key::save(keyring, &key) {
+) -> Result<Arc<dyn noded_client::Signer>, Phrase> {
+    let path = session_key_path(keyring)?;
+    let (kind, seed) =
+        keystore::userkey::user_key_seed_at(&path, password).map_err(super::user_error)?;
+    let key = kind.signer(&seed);
+    if let Err(error) = super::device_key::save(keyring, kind, seed) {
         tracing::info!(target: "ducktape::keys", error = %error.of(Tongue::English), "password-locked key not moved into the OS");
     }
-    Ok(key)
+    Ok(Arc::new(key))
 }

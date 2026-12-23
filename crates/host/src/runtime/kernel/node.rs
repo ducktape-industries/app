@@ -11,12 +11,14 @@ use view_wire::methods::Method as _;
 
 pub mod artifact;
 mod catalog;
+mod door;
 mod lane;
 mod link;
 mod processing;
 mod storage;
 mod traffic;
-pub(super) use catalog::{catalog, catalog_put};
+pub(super) use catalog::{catalog, catalog_put, core, core_put};
+pub(super) use door::door;
 pub(super) use lane::{lane_call, own_lane};
 pub(super) use link::link_read;
 pub(super) use processing::slow_blocks;
@@ -352,6 +354,9 @@ pub(in crate::runtime) fn reconnected(view: &mut View, connection: &super::super
             (Some(Follow::Heads), Some(node)) => follow_heads(view, id, node),
             (Some(Follow::Watch(call)), Some(node)) => follow_watch(view, id, node, call),
             (Some(Follow::Live(follows)), Some(_)) => super::live::reopen(view, id, follows),
+            (Some(Follow::Session(follows)), Some(node)) => {
+                super::session::reopen(view, id, node, follows)
+            }
             _ => view.refuse(id, refusal::STALE_CONNECTION, "network connection changed"),
         }
     }
@@ -893,6 +898,8 @@ pub(super) enum Follow {
     Heads,
     /// A `live.*` request (`live.rs`).
     Live(super::live::LiveFollow),
+    /// `session.watch` of a room.
+    Session(super::session::Followed),
     /// The app's own feed: it goes on as it is.
     Host,
     /// A write its network's outbox holds: it goes on, through the new node.
@@ -1989,14 +1996,9 @@ pub(super) fn invite(node: Node, ask: Vec<u8>) -> Answered {
         if ttl == 0 {
             return Err(malformed("ttl_days must be a positive integer"));
         }
-        let now_ms = rt::time::SystemTime::now()
-            .duration_since(rt::time::UNIX_EPOCH)
-            .map_err(host_fault)?
-            .as_millis() as u64;
         let ask = crate::contract::MintInvite {
             client: node.client.clone(),
             ttl_days: ttl,
-            now_ms,
         };
         let Some(minted) = crate::contract::os().mint_invite(ask) else {
             return Err(wire::Error::new(

@@ -3,8 +3,8 @@
 //! window only when what is on screen changes.
 use super::join;
 use ducktape_host::locale::Phrase;
-use ducktape_host::runtime::RailRow;
 use ducktape_host::runtime::devices::Allowed;
+use ducktape_host::runtime::{ProgramList, RailRow};
 use ducktape_host::session::{Derived, KnownState, Link, Reads, SessionState, Shared};
 use gpui_kit::{App, AppContext as _, Entity};
 use std::collections::BTreeMap;
@@ -21,6 +21,18 @@ pub(super) struct Heading {
     pub(super) link: Link,
     pub(super) reaching: Phrase,
     pub(super) error: Phrase,
+}
+
+impl Heading {
+    /// Its node went away, and the app reaches for it again by itself.
+    pub(super) fn reached_for(&self) -> bool {
+        self.connected && matches!(self.link, Link::Reconnecting | Link::Offline)
+    }
+
+    /// Its node refused the app, and only a person asks it again.
+    pub(super) fn refused(&self) -> bool {
+        self.connected && !self.connecting && self.link.given_up()
+    }
 }
 
 /// What the Account tab draws beyond its heading and the rail's rows.
@@ -43,6 +55,7 @@ pub(super) struct Drawn {
     heading: Entity<Derived<Heading>>,
     rows: Entity<Derived<Vec<RailRow>>>,
     badges: Entity<Derived<BTreeMap<&'static str, i64>>>,
+    list: Entity<Derived<ProgramList>>,
     unread: Entity<Derived<usize>>,
     joining: Entity<Derived<bool>>,
     debug: Entity<Derived<bool>>,
@@ -58,6 +71,7 @@ impl Drawn {
                 |shared, reads| reads.read(&shared.rail).rows().to_vec(),
                 cx,
             ),
+            list: derive(shared, |shared, reads| reads.read(&shared.rail).list(), cx),
             badges: derive(
                 shared,
                 |shared, reads| reads.read(&shared.rail).badges().clone(),
@@ -92,6 +106,10 @@ impl Drawn {
 
     pub(super) fn badges<'a>(&self, cx: &'a App) -> &'a BTreeMap<&'static str, i64> {
         self.badges.read(cx).get()
+    }
+
+    pub(super) fn list(&self, cx: &App) -> ProgramList {
+        *self.list.read(cx).get()
     }
 
     pub(super) fn unread(&self, cx: &App) -> usize {

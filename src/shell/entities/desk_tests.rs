@@ -206,7 +206,7 @@ fn pane_of(desk: &Entity<Desk>, program: &str, cx: &TestAppContext) -> (usize, u
 fn front(desk: &Entity<Desk>, cx: &TestAppContext) -> u64 {
     desk.read_with(cx, |desk, _| {
         let layout = desk.get();
-        layout.panes[layout.focused].instance
+        layout.panes[layout.focused()].instance
     })
 }
 

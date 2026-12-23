@@ -90,5 +90,5 @@ ROOM = "release"
 id = "testflight"
 runs-on = ["sign:dev.ducktape.app"]
 runners = [63]
-needs = ["archive", "linux", "mirror"]
+needs = ["archive", "mirror"]
 steps = ["testflight"]

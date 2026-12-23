@@ -62,15 +62,16 @@ so a seat's tree draws again only when its seat moves, and a strip only
 when what it shows does. A view's own cache is in
 [view-draw.md](view-draw.md).
 
-What failed, or the node disconnected, stands under the title bar (`Notices`)
-and the page begins under it, so nothing a person types in or presses is ever
-under one. Its height is the root's to lay out and is read by every layer under
-it in that frame (`Stands`). The windows on the desk keep their frames: a
-notice never enters the desk's layout, a window is drawn from under it to the
-foot it had (`Frame::below`), so a composer and its Send stay where they were
-and a person's arrangement comes through untouched. The panes and an open
-dialog are drawn again once as a notice comes, goes or changes height, and not
-while it stays. What was done passes over the page and draws none of them.
+What failed, or a node that refused the app where the window has no bar or
+sidebar to say it in, stands under the title bar (`Notices`) and the page begins
+under it, so nothing a person types in or presses is ever under one. Its height
+is the root's to lay out and is read by every layer under it in that frame
+(`Stands`). The windows on the desk keep their frames: a notice never enters the
+desk's layout, a window is drawn from under it to the foot it had
+(`Frame::below`), so a composer and its Send stay where they were and a person's
+arrangement comes through untouched. The panes and an open dialog are drawn
+again once as a notice comes, goes or changes height, and not while it stays.
+What was done passes over the page and draws none of them.
 
 `a_breathing_dot_renders_nothing`,
 `a_pane_wake_leaves_the_chrome_alone` and
@@ -125,8 +126,10 @@ value it moves, and a layer draws only for the entities it observes:
   `runtime::changes_channel`, and a seat wakes on its own `wake`.
 
 A mark that repeats for as long as it stands (the loading circle,
-`motion::loading_circle`; the status dot's breath while the node reconnects or is
-away, `status_bar::pulse`; the phone's ring round a program being prepared)
+`motion::loading_circle`; the status dot's breath while the node is reached for,
+`status_bar::pulse`; the app's mark in the middle and a network's in its place
+while the network is asked for, `render::mark_in_the_middle` and
+`render::breathing`; the phone's ring round a program being prepared)
 is painted under a motion the window's scene plays (`PlayedExt::played`,
 `Window::with_motion`, `vendor/gpui-pre/README.ducktape.md`): each display
 frame moves that mark's primitives and presents, and no layer renders. A
@@ -149,15 +152,24 @@ It is a cached view beside the screen it stands on (`FigureStage`), so a
 frame of it draws the figure and no screen, and it stands still under a
 dialog. With
 motion reduced by the system neither the marks nor the figure move; the
-Animations switch holds the dot and the figure. `motion::Tween::frame` (`crates/host/src/motion.rs`) asks
+Animations switch holds the dot, the app's mark and the figure. `motion::Tween::frame` (`crates/host/src/motion.rs`) asks
 for the next frame from the render that draws a motion while it runs and
-never after: a phone's, and under a pointer the levels a view marks as
-pages itself (the sidebar's).
+never after: a phone's, under a pointer the levels a view marks as
+pages itself (the sidebar's), and in both the notification list a person
+has just emptied (`Emptied::moment`, `crates/host/src/emptied.rs`), which
+the Animations switch holds too. Opened empty, that list asks for none.
+The mark that steps out of its tile as a node refuses the app, and home at Try
+again (`src/shell/layers/chrome/refused.rs`), draws the chrome for each frame of
+its way, under a second, and none at rest. The rows are drawn moving, and the
+program among them hears one new height: as they rest under the card, or as they
+leave it. The mark's hop as its network is back draws the network rail alone.
 
 These tests hold it, all on counters: `a_breathing_dot_renders_nothing`,
 `an_idle_window_takes_no_frames`,
 `a_window_in_front_takes_no_frames_while_its_node_answers` and
 `a_still_chain_draws_no_frame` (`src/shell/layers/root_tests.rs`);
+`the_mark_steps_out_of_its_tile_and_the_rows_are_sized_once`
+(`src/shell/screens_tests/sidebar.rs`);
 `a_block_draws_nothing` and
 `an_open_menu_draws_when_its_words_are_due_to_change`
 (`src/shell/layers/chrome_tests.rs`);

@@ -18,7 +18,7 @@ in the agent manual:
 | [view-draw.md](view-draw.md) | drawing a view's tree: renders, cache hits, layout and paint passes, floating fields, a11y |
 | [shell.md](shell.md) | the shell: startup, windows and their layers, idle frames, switches, entity methods, rail, I/O, RSS |
 | [gpui-frames.md](gpui-frames.md) | gpui's own frame profiler: histograms, first present, per-frame times |
-| [debug-mode.md](debug-mode.md) | what Debug mode shows: the phone's Open tab and the Memory pane |
+| [debug-mode.md](debug-mode.md) | what Debug mode shows: the phone's Settings and the Memory pane |
 
 ## Turning it on
 

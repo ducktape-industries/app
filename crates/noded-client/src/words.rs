@@ -49,6 +49,11 @@ pub fn unreached(why: &Phrase) -> Phrase {
     )
 }
 
+/// The app is on no node to ask.
+pub fn no_node() -> Phrase {
+    phrase("no node is connected", "연결된 노드가 없습니다")
+}
+
 /// What did not work, then why, each in the reader's language.
 pub fn because(
     english: impl std::fmt::Display,

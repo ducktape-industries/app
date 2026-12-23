@@ -4,12 +4,12 @@
 //! writer, each a compared edit of the layout (`Slice::edit`), so a move
 //! that changes nothing notifies nobody. What crosses windows (a pane
 //! popped out or back in, a pop-out closing with its pane) is `Windows`'.
-use super::Slice;
+use super::{Rail, Slice};
 use crate::runtime::Network;
 use crate::ui::layout::{Frame, Layout, Pane, PaneMessage, Seat, Side};
 use ducktape_host::history::{Arrival, History, Return};
 use ducktape_host::session::TextSize;
-use gpui_kit::Context;
+use gpui_kit::{Context, Entity};
 use std::sync::Arc;
 use view_wire::methods::Navigation;
 
@@ -26,6 +26,31 @@ impl Desk {
             network,
             history: History::default(),
         }
+    }
+
+    /// Whether the network's programs are unread is `rail`'s to say, and which panes that leaves on
+    /// the desk is the layout's.
+    pub(crate) fn follow(&mut self, rail: &Entity<Rail>, cx: &mut Context<Self>) {
+        self.set_unread(rail.read(cx).unread(), cx);
+        cx.observe(rail, |desk, rail, cx| {
+            let unread = rail.read(cx).unread();
+            desk.set_unread(unread, cx);
+        })
+        .detach();
+    }
+
+    fn set_unread(&mut self, unread: bool, cx: &mut Context<Self>) {
+        if self.get().unread() == unread {
+            return;
+        }
+        let network = &self.network;
+        self.layout.edit(
+            |layout| {
+                layout.set_unread(unread);
+                layout.settle(network);
+            },
+            cx,
+        );
     }
 
     pub(crate) fn network(&self) -> &Arc<Network> {
@@ -83,7 +108,7 @@ impl Desk {
 
     fn pane_instances(&self) -> (usize, Option<u64>) {
         let layout = self.layout.get();
-        let front = layout.panes.get(layout.focused).map(|pane| pane.instance);
+        let front = layout.panes.get(layout.focused()).map(|pane| pane.instance);
         (layout.panes.len(), front)
     }
 
@@ -290,6 +315,7 @@ impl Desk {
         self.moved(
             |layout, _| {
                 let opened = std::mem::replace(layout, kept);
+                layout.set_unread(opened.unread());
                 layout.over = opened.over;
                 if let Some(desk) = opened.desk {
                     layout.measure(desk);

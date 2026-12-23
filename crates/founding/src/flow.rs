@@ -48,10 +48,7 @@ pub struct Founded {
 
 impl Attached {
     pub fn watching(&self) -> Option<Watching> {
-        self.heard.as_ref().map(|setup| Watching {
-            founding: setup.founding,
-            seen: setup.seen,
-        })
+        self.heard.as_ref().map(Setup::standing)
     }
 
     pub fn accept(&mut self, setup: Setup) -> bool {

@@ -66,6 +66,9 @@ class Node(BaseHTTPRequestHandler):
             self.until_closed()
         elif case == 'socket' and self.headers.get('upgrade', '').lower() == 'websocket':
             self.socket([bytes.fromhex(item) for item in parts[1].split(',')])
+        elif case == 'offered':
+            offered = self.headers['sec-websocket-protocol']
+            self.socket([f'{self.path} {offered}'.encode()], taken=offered.split(',')[0])
         else:
             self.head(404, 0)
 
@@ -75,10 +78,13 @@ class Node(BaseHTTPRequestHandler):
             self.wfile.write(data[at:at + 3])
             self.wfile.flush()
 
-    def socket(self, messages):
+    def socket(self, messages, taken=None):
         accept = base64.b64encode(hashlib.sha1(self.headers['sec-websocket-key'].encode() + GUID).digest())
         self.wfile.write(b'HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n'
-                         b'Sec-WebSocket-Accept: ' + accept + b'\r\n\r\n')
+                         b'Sec-WebSocket-Accept: ' + accept + b'\r\n')
+        if taken:
+            self.wfile.write(b'Sec-WebSocket-Protocol: ' + taken.encode() + b'\r\n')
+        self.wfile.write(b'\r\n')
         for message in messages:
             self.wfile.write(bytes([0x82, len(message)]) + message)
         self.wfile.write(bytes([0x88, 2, 0x03, 0xE8]))

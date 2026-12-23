@@ -706,6 +706,7 @@ fn the_approve_dialog_forgets_what_it_found_when_it_opens_or_closes(cx: &mut Tes
             state,
             noded_client::join::Request {
                 network: "testkit".into(),
+                scheme: abi::Scheme::MlDsa65,
                 key,
             },
         )

@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use view_runner::{
     Code, CodeSource, Describer, Entries, Failure, Fault, FrameBytes, KeptModule, Landed, Landing,
-    Prepared, SeatId, ViewInstance, ViewRunner,
+    Prepared, SeatId, Unanswered, ViewInstance, ViewRunner,
 };
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::prelude::wasm_bindgen;
@@ -92,7 +92,7 @@ impl WebRunner {
         });
         let metered = JsFuture::from(metered).await;
         METERING.with_borrow_mut(|metering| metering.remove(&(hash, view_bytes)));
-        let metered: Uint8Array = metered.map_err(refusal)?.unchecked_into();
+        let metered: Uint8Array = metered.map_err(refusal::<Failure>)?.unchecked_into();
         if let Some(held) = self.held_compiling(&hash, view_bytes) {
             return Ok(Prepared {
                 source: CodeSource::Memory,
@@ -178,9 +178,9 @@ fn metered_apart(code: &[u8], view_bytes: u64) -> Promise {
     })
 }
 
-fn refusal(refused: JsValue) -> Failure {
+fn refusal<R: From<Failure>>(refused: JsValue) -> R {
     let words = |value: JsValue| value.as_string().unwrap_or_else(|| format!("{value:?}"));
-    match refused.dyn_into::<Array>() {
+    let failure = match refused.dyn_into::<Array>() {
         Ok(refused) => {
             let said = words(refused.get(1));
             match refused.get(0).as_string().as_deref() == Some(UNSUPPORTED) {
@@ -189,7 +189,8 @@ fn refusal(refused: JsValue) -> Failure {
             }
         }
         Err(stopped) => Failure::Runner(words(stopped)),
-    }
+    };
+    R::from(failure)
 }
 
 fn compiling(id: u64) -> Option<Promise> {
@@ -238,7 +239,7 @@ impl ViewRunner for WebRunner {
         &self,
         _hash: [u8; 32],
         module: Code<'_>,
-    ) -> rt::Fut<'static, Option<Arc<dyn Describer>>> {
+    ) -> rt::Fut<'static, Result<Arc<dyn Describer>, Unanswered>> {
         let promise = BINDINGS.with(|bindings| {
             compile_apart(
                 bindings,
@@ -254,9 +255,18 @@ impl ViewRunner for WebRunner {
         &self,
         _hash: [u8; 32],
         module: Code<'_>,
-    ) -> rt::Fut<'static, Option<Arc<dyn KeptModule>>> {
+    ) -> rt::Fut<'static, Result<Arc<dyn KeptModule>, Unanswered>> {
         let promise = (view_meter::accepts(module.bytes).is_ok()).then(|| compile(module.bytes));
-        Box::pin(async move { kept(promise?).await })
+        Box::pin(async move {
+            let module = import_free(promise.ok_or(Unanswered::Module)?).await?;
+            let id = NEXT.fetch_add(1, Ordering::Relaxed);
+            let kept = Kept {
+                module,
+                instance: None,
+            };
+            KEPT.with_borrow_mut(|held| held.insert(id, kept));
+            Ok(Arc::new(WebModule { id }) as Arc<dyn KeptModule>)
+        })
     }
 }
 
@@ -271,42 +281,69 @@ impl Drop for WebDescriber {
 }
 
 impl Describer for WebDescriber {
-    fn describe(&self, op: Vec<u8>) -> rt::Fut<'static, Option<describe::Description>> {
+    fn describe(&self, op: Vec<u8>) -> rt::Fut<'static, Result<describe::Description, Unanswered>> {
         let id = self.id;
         Box::pin(async move {
-            let module = DESCRIBED.with_borrow(|described| described.get(&id).cloned())?;
+            let module = DESCRIBED
+                .with_borrow(|described| described.get(&id).cloned())
+                .ok_or_else(|| Unanswered::Runner("the module was let go".into()))?;
             described(&module, &op).await
         })
     }
 }
 
-async fn describer(promise: Promise) -> Option<Arc<dyn Describer>> {
-    let module: WebAssembly::Module = JsFuture::from(promise).await.ok()?.unchecked_into();
+async fn describer(promise: Promise) -> Result<Arc<dyn Describer>, Unanswered> {
+    let module = JsFuture::from(promise)
+        .await
+        .map_err(refusal::<Unanswered>)?;
+    let module: WebAssembly::Module = module.unchecked_into();
     let bare_but_for_the_meters_import = WebAssembly::Module::imports(&module).length() == 1;
     if !bare_but_for_the_meters_import {
-        return None;
+        return Err(Unanswered::Module);
     }
     let id = NEXT.fetch_add(1, Ordering::Relaxed);
     DESCRIBED.with_borrow_mut(|described| described.insert(id, module));
-    Some(Arc::new(WebDescriber { id }))
+    Ok(Arc::new(WebDescriber { id }))
 }
 
-async fn described(module: &WebAssembly::Module, op: &[u8]) -> Option<describe::Description> {
+async fn import_free(promise: Promise) -> Result<WebAssembly::Module, Unanswered> {
+    let module = JsFuture::from(promise)
+        .await
+        .map_err(refusal::<Unanswered>)?;
+    let module: WebAssembly::Module = module.unchecked_into();
+    match WebAssembly::Module::imports(&module).length() {
+        0 => Ok(module),
+        _ => Err(Unanswered::Module),
+    }
+}
+
+async fn exports_of(module: &WebAssembly::Module, imports: &Object) -> Result<Object, Unanswered> {
+    let made = WebAssembly::instantiate_module(module, imports);
+    let instance = JsFuture::from(made).await.map_err(refusal::<Unanswered>)?;
+    Ok(instance.unchecked_into::<WebAssembly::Instance>().exports())
+}
+
+async fn described(
+    module: &WebAssembly::Module,
+    op: &[u8],
+) -> Result<describe::Description, Unanswered> {
     let pause = Closure::<dyn Fn() -> Result<JsValue, JsValue>>::new(|| {
         Err(js_sys::Error::new("the module used all the fuel a describe has").into())
     });
     let (from, name) = view_meter::PAUSE;
     let imports = message([(from, message([(name, pause.as_ref().clone())]).into())]);
-    let made = WebAssembly::instantiate_module(module, &imports);
-    let instance: WebAssembly::Instance = JsFuture::from(made).await.ok()?.unchecked_into();
-    let exports = instance.exports();
-    let memory: WebAssembly::Memory = export(&exports, "memory")?;
-    let alloc: Function = export(&exports, "alloc")?;
+    let exports = exports_of(module, &imports).await?;
+    description(&exports, op).ok_or(Unanswered::Module)
+}
+
+fn description(exports: &Object, op: &[u8]) -> Option<describe::Description> {
+    let memory: WebAssembly::Memory = export(exports, "memory")?;
+    let alloc: Function = export(exports, "alloc")?;
     let (tells, read) = describe::ANSWERS.iter().find_map(|(name, read)| {
-        let tells: Function = export(&exports, name)?;
+        let tells: Function = export(exports, name)?;
         Some((tells, read))
     })?;
-    let gas: WebAssembly::Global = export(&exports, view_meter::GAS)?;
+    let gas: WebAssembly::Global = export(exports, view_meter::GAS)?;
     gas.set_value(&BigInt::from(crate::DESCRIBE_FUEL).into());
     let (ptr, len) = give(&alloc, &memory, op).ok()?;
     let packed = tells.call2(&JsValue::NULL, &ptr.into(), &len.into()).ok()?;
@@ -333,13 +370,21 @@ impl Drop for WebModule {
 }
 
 impl KeptModule for WebModule {
-    fn call(&self, name: &'static str, input: Vec<u8>) -> rt::Fut<'static, Option<Vec<u8>>> {
+    fn call(
+        &self,
+        name: &'static str,
+        input: Vec<u8>,
+    ) -> rt::Fut<'static, Result<Vec<u8>, Unanswered>> {
         let id = self.id;
         Box::pin(async move {
-            let kept = KEPT.with_borrow(|kept| kept.get(&id).cloned())?;
+            let kept = KEPT.with_borrow(|kept| kept.get(&id).cloned());
+            let kept = kept.ok_or_else(|| Unanswered::Runner("the module was let go".into()))?;
             let (exports, memory, alloc) = match kept.instance {
                 Some(instance) => instance,
-                None => instantiated(&kept.module).await?,
+                None => {
+                    let exports = exports_of(&kept.module, &Object::new()).await?;
+                    instance_of(exports).ok_or(Unanswered::Module)?
+                }
             };
             let answer = kept_call(&exports, &memory, &alloc, name, &input);
             let instance = answer.is_some().then_some((exports, memory, alloc));
@@ -348,33 +393,12 @@ impl KeptModule for WebModule {
                     kept.instance = instance;
                 }
             });
-            answer
+            answer.ok_or(Unanswered::Module)
         })
     }
 }
 
-async fn kept(promise: Promise) -> Option<Arc<dyn KeptModule>> {
-    let module: WebAssembly::Module = JsFuture::from(promise).await.ok()?.unchecked_into();
-    if WebAssembly::Module::imports(&module).length() != 0 {
-        return None;
-    }
-    let id = NEXT.fetch_add(1, Ordering::Relaxed);
-    KEPT.with_borrow_mut(|kept| {
-        kept.insert(
-            id,
-            Kept {
-                module,
-                instance: None,
-            },
-        )
-    });
-    Some(Arc::new(WebModule { id }))
-}
-
-async fn instantiated(module: &WebAssembly::Module) -> Option<Instance> {
-    let made = WebAssembly::instantiate_module(module, &Object::new());
-    let instance: WebAssembly::Instance = JsFuture::from(made).await.ok()?.unchecked_into();
-    let exports = instance.exports();
+fn instance_of(exports: Object) -> Option<Instance> {
     let memory = export(&exports, "memory")?;
     let alloc = export(&exports, "alloc")?;
     Some((exports, memory, alloc))

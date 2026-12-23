@@ -1,8 +1,9 @@
-//! The programs a window offers to open, derived at the top: the rail's rows and badges, and the
-//! ink they are drawn in. The empty desk and an empty window draw them.
-use super::{Prefs, Rail, Slice};
-use crate::runtime::RailRow;
-use ducktape_host::session::{Derived, Reads};
+//! The programs a window offers to open, derived at the top: the rail's rows and badges, why they
+//! were not read, and how they are drawn. The empty desk and an empty window draw them.
+use super::{Prefs, Rail, Session, Slice};
+use crate::runtime::{ProgramList, RailRow};
+use ducktape_host::locale::{Tongue, Words};
+use ducktape_host::session::{Derived, Link, Reads};
 use gpui_kit::{App, AppContext as _, Entity};
 use std::collections::BTreeMap;
 
@@ -10,24 +11,46 @@ use std::collections::BTreeMap;
 #[derive(Clone, PartialEq)]
 pub(crate) struct ProgramsDrawn {
     pub(crate) dark: bool,
+    pub(crate) motion: bool,
     pub(crate) rows: Vec<RailRow>,
+    pub(crate) list: ProgramList,
     pub(crate) badges: BTreeMap<&'static str, i64>,
+    pub(crate) network: String,
+    pub(crate) link: Link,
+}
+
+impl ProgramsDrawn {
+    /// None is listed yet: the app's mark stands in their place.
+    pub(crate) fn unlisted(&self) -> bool {
+        self.rows.is_empty() && self.list != ProgramList::Read
+    }
+
+    /// Why none is listed, then what comes next, where the read of them failed.
+    pub(crate) fn why(&self, t: Tongue) -> Option<(Words, Words)> {
+        self.list.why(&self.network, &self.link, t)
+    }
 }
 
 /// The entities a window's programs are derived from.
 #[derive(Clone)]
 pub(crate) struct ProgramsSources {
     pub(crate) rail: Entity<Rail>,
+    pub(crate) session: Entity<Session>,
     pub(crate) prefs: Entity<Slice<Prefs>>,
 }
 
 impl ProgramsSources {
     fn drawn(&self, reads: &Reads) -> ProgramsDrawn {
-        let rail = reads.read(&self.rail);
+        let (rail, session) = (reads.read(&self.rail), reads.read(&self.session).get());
+        let prefs = reads.read(&self.prefs).get();
         ProgramsDrawn {
-            dark: reads.read(&self.prefs).get().dark(),
+            dark: prefs.dark(),
+            motion: prefs.motion,
             rows: rail.rows().to_vec(),
+            list: rail.list(),
             badges: rail.badges().clone(),
+            network: session.network.clone(),
+            link: session.link.clone(),
         }
     }
 

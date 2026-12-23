@@ -122,8 +122,8 @@ pub(crate) fn run(app: &Entities, picked: Picked, cx: &mut App) {
             .desk
             .clone();
         let layout = desk.read(cx).get();
-        let index = layout.focused;
-        layout.panes.get(index)?.frame.map(|_| (desk, index))
+        let index = layout.front()?;
+        layout.panes[index].frame.map(|_| (desk, index))
     };
     let net = match chain.as_deref() {
         Some(chain) => app.nets.read(cx).of_chain(chain, cx),

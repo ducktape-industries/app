@@ -1,5 +1,5 @@
 //! What a seat says over the view it draws: a newer version of it that
-//! did not load, and a view drawn from the developer's override.
+//! did not load and is not asked for again by itself, and a view drawn from the developer's override.
 use super::*;
 use ducktape_locale::Tongue;
 
@@ -17,7 +17,7 @@ impl Notice {
             return Self::default();
         };
         Notice {
-            outdated: mounted.outdated.clone(),
+            outdated: (mounted.outdated.clone()).filter(|failure| !failure.asks_again_by_itself()),
             from_file: view.code.as_ref().and_then(|code| code.from_file.clone()),
         }
     }
@@ -59,10 +59,10 @@ impl Notice {
             let said = noded_client::words::because(
                 "A newer version of this view didn't load",
                 "이 화면의 새 버전을 불러오지 못했습니다",
-                outdated.said(),
+                &outdated.said(),
             );
             let said = said.of(t).clone();
-            let verb = super::standin::RETRY_VERB.said(t);
+            let verb = super::standin::TRY_AGAIN.said(t);
             let button = Button::new(RETRY)
                 .accessibility_id(crate::render::in_view(program, RETRY.to_owned()))
                 .label(verb.clone())

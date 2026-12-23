@@ -17,6 +17,8 @@ use apple::Player;
 mod web;
 #[cfg(target_family = "wasm")]
 use web::Player;
+#[cfg(target_family = "wasm")]
+pub use web::movies_fed_by;
 
 /// Whether this build plays video files ([`Movie`]).
 pub const PLAYS_VIDEO: bool = cfg!(any(

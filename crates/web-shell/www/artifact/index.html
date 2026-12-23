@@ -18,9 +18,10 @@
       let port = null;
       let frame = null;
       navigator.serviceWorker.addEventListener("message", (event) => {
-        if (port && event.data && event.data.key === key && event.ports[0]) {
-          port.postMessage({ address: event.data.address }, [event.ports[0]]);
-        }
+        const answer = event.ports[0];
+        if (!event.data || !event.data.key || !answer) return;
+        if (port && event.data.key === key) port.postMessage({ address: event.data.address }, [answer]);
+        else answer.postMessage(null);
       });
       navigator.serviceWorker.startMessages();
       addEventListener("message", async (event) => {

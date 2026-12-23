@@ -285,6 +285,12 @@ impl Slice<Prefs> {
         self.reload_notify(cx);
     }
 
+    pub fn set_notify_other_network(&mut self, opens_in: notify::OpensIn, cx: &mut Context<Self>) {
+        let _timed = timed();
+        notify::save_other_network(opens_in);
+        self.reload_notify(cx);
+    }
+
     /// The notice settings read off disk again: after a view's permission
     /// was saved (`Notifications::permission` writes the file).
     pub fn reload_notify(&mut self, cx: &mut Context<Self>) {

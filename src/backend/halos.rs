@@ -10,10 +10,13 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 
 use super::halo_log::Kept;
 use ducktape_host::backend::app_log::ShellLines;
-use ducktape_host::contract::{HaloAsked, HaloEnd, HaloLine, HaloLog, HaloStop, HaloTold, Halos};
+use ducktape_host::contract::{
+    HaloAsked, HaloEnd, HaloLine, HaloLog, HaloServing, HaloStop, HaloTold, Halos,
+};
 use ducktape_host::locale::{Phrase, phrase};
 use futures::channel::mpsc::UnboundedSender;
 use futures::channel::oneshot;
+use halo_node::Reach;
 use halo_node::process::{self, Bootstrap, Ended, RunBy};
 use node_home::{Holder, Settings, Workspace};
 use tracing::field::{Field, Visit};
@@ -39,7 +42,16 @@ struct Folder {
 struct Running {
     stop: Option<oneshot::Sender<()>>,
     ended: Option<HaloEnd>,
-    newest: Option<HaloTold>,
+    serving: Option<HaloServing>,
+    reaches: Option<bool>,
+}
+
+impl Running {
+    fn stands(&self) -> impl Iterator<Item = HaloTold> {
+        let serving = self.serving.clone().map(HaloTold::Serving);
+        let reaches = self.reaches.map(HaloTold::Reaches);
+        serving.into_iter().chain(reaches)
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -95,6 +107,10 @@ impl Halos for Runs {
         }
     }
 
+    fn serving(&self, network: &str, founded: u64) -> Option<HaloServing> {
+        self.served_at(&folder_of(network, founded).ok()?)
+    }
+
     fn start(&self, asked: HaloAsked, told: UnboundedSender<HaloTold>) {
         let folder = match folder_of(&asked.network, asked.founded) {
             Ok(folder) => folder,
@@ -146,6 +162,12 @@ impl Runs {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    fn served_at(&self, folder: &Path) -> Option<HaloServing> {
+        let folders = self.folders();
+        let running = folders.get(folder)?.run.as_ref()?;
+        running.serving.clone()
+    }
+
     fn hear(
         &self,
         folder: &Path,
@@ -159,8 +181,8 @@ impl Runs {
             .retain(|it| !it.is_closed() && !it.same_receiver(&told));
         let run = match &heard.run {
             Some(running) => {
-                if let Some(newest) = &running.newest {
-                    let _ = told.unbounded_send(newest.clone());
+                for step in running.stands() {
+                    let _ = told.unbounded_send(step);
                 }
                 Heard::Running
             }
@@ -201,7 +223,11 @@ impl Runs {
             return;
         };
         if let Some(running) = &mut heard.run {
-            running.newest = Some(told.clone());
+            match &told {
+                HaloTold::Serving(serving) => running.serving = Some(serving.clone()),
+                HaloTold::Reaches(reaches) => running.reaches = Some(*reaches),
+                HaloTold::Ended(_) => {}
+            }
         }
         heard
             .hearing
@@ -266,12 +292,21 @@ impl Runs {
         };
         let serving = {
             let folder = folder.to_owned();
-            Box::new(move |key, http| self.tell(&folder, HaloTold::Serving { key, http }))
+            Box::new(move |key, http| {
+                self.tell(&folder, HaloTold::Serving(HaloServing { key, http }))
+            })
+        };
+        let reach = {
+            let folder = folder.to_owned();
+            Arc::new(move |reach: Reach| {
+                let reaches = matches!(reach, Reach::Reached);
+                self.tell(&folder, HaloTold::Reaches(reaches))
+            })
         };
         let by = RunBy::Host {
             stop: stopped,
             serving,
-            reach: Arc::new(|_| {}),
+            reach,
         };
         let ran = process::run(
             &workspace, None, &flags, &bootstrap, None, None, None, by, &hold,
@@ -391,11 +426,15 @@ mod tests {
         running.and_then(|it| it.ended.clone())
     }
 
-    fn serving() -> HaloTold {
-        HaloTold::Serving {
+    fn at_its_door() -> HaloServing {
+        HaloServing {
             key: "0c6f".to_owned(),
             http: "http://127.0.0.1:1".to_owned(),
         }
+    }
+
+    fn serving() -> HaloTold {
+        HaloTold::Serving(at_its_door())
     }
 
     fn unstopped() -> oneshot::Sender<()> {
@@ -472,6 +511,37 @@ mod tests {
         assert_eq!(told_so_far(&mut first_heard), told);
         assert_eq!(told_so_far(&mut second_heard), told);
         assert_eq!(RUNS.hear(&folder, first, unstopped()), Heard::Fresh);
+    }
+
+    #[test]
+    fn a_halos_address_is_told_only_while_it_serves() {
+        let folder = std::env::temp_dir().join("halo-served-at");
+        assert_eq!(RUNS.served_at(&folder), None);
+        let (told, _hearing) = unbounded();
+        assert_eq!(RUNS.hear(&folder, told, unstopped()), Heard::Fresh);
+        assert_eq!(RUNS.served_at(&folder), None);
+        RUNS.tell(&folder, serving());
+        assert_eq!(RUNS.served_at(&folder), Some(at_its_door()));
+        RUNS.finished(&folder, |ended| ended.unwrap_or(HaloEnd::Asked));
+        assert_eq!(RUNS.served_at(&folder), None);
+    }
+
+    #[test]
+    fn a_halo_away_from_its_network_keeps_its_address_and_a_later_start_hears_both() {
+        let folder = std::env::temp_dir().join("halo-away");
+        let (first, mut first_heard) = unbounded();
+        assert_eq!(RUNS.hear(&folder, first, unstopped()), Heard::Fresh);
+        let away = HaloTold::Reaches(false);
+        let steps = [serving(), HaloTold::Reaches(true), away.clone()];
+        for step in steps.clone() {
+            RUNS.tell(&folder, step);
+        }
+        assert_eq!(told_so_far(&mut first_heard), steps);
+        assert_eq!(RUNS.served_at(&folder), Some(at_its_door()));
+        let (second, mut second_heard) = unbounded();
+        assert_eq!(RUNS.hear(&folder, second, unstopped()), Heard::Running);
+        assert_eq!(told_so_far(&mut second_heard), [serving(), away]);
+        RUNS.finished(&folder, |ended| ended.unwrap_or(HaloEnd::Asked));
     }
 
     #[test]

@@ -79,7 +79,7 @@ image = { version = "0.25", default-features = false, features = ["jpeg"], optio
 ducktape-locale = { workspace = true, optional = true }
 tracing = { workspace = true, optional = true }
 # a sound file's bytes as samples (`src/sound.rs`): WAV, FLAC, Ogg Vorbis
-# and MP3, pure Rust (MPL-2.0)
+# and MP3, and the packets of an Ogg Opus file, pure Rust (MPL-2.0)
 symphonia = { version = "0.5", default-features = false, features = ["wav", "pcm", "adpcm", "flac", "ogg", "vorbis", "mp3"], optional = true }
 # a feed's wake, awaited by the piece that draws its pictures and by a call's encoder; under
 # Wayland also the ScreenCast portal's answers

@@ -218,8 +218,8 @@ impl WindowRoot {
     /// What ⌘W closes: the focused desk window, when the desk's keys reach
     /// it and it has one; `None` is the app's window (`close_by_key`).
     pub(in crate::shell) fn command_w_pane(&self, cx: &gpui_kit::App) -> Option<usize> {
-        let layout = self.layout(cx);
-        (self.desk_keys(cx) && !layout.panes.is_empty()).then_some(layout.focused)
+        let front = self.desk.read(cx).get().front();
+        front.filter(|_| self.desk_keys(cx))
     }
 
     pub(in crate::shell) fn close_by_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {

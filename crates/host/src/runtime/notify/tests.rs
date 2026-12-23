@@ -5,7 +5,7 @@ use std::sync::atomic::Ordering;
 
 use super::center::{Center, CenterHandle, HOST, Notice, NoticeKind, read_log};
 use super::chain_log::{READ_KEPT_FOR, log_path, stored_rows};
-use super::settings::{FRONT_PREF, NOTIFY_PREF, Permission, Settings};
+use super::settings::{FRONT_PREF, NOTIFY_PREF, OTHER_NETWORK_PREF, OpensIn, Permission, Settings};
 use super::{checked, in_order};
 use crate::runtime::WindowKey;
 use ducktape_locale::{Phrase, phrase};
@@ -48,6 +48,7 @@ fn settings(permission: Option<Permission>) -> Settings {
                 [CHAIN, DEV, POND].map(|chain| (chain.to_owned(), words.clone()))
             })
             .collect(),
+        other_network: Default::default(),
         unasked: None,
     }
 }
@@ -294,10 +295,11 @@ fn the_log_keeps_every_row_until_cleared() {
 fn prefs_read_back_as_settings() {
     let read = Settings::of(&serde_json::json!({}), false);
     assert_eq!((read.banners, read.in_front), (true, true));
+    assert_eq!(read.other_network, OpensIn::ThisWindow);
     assert_eq!(read.unasked, None, "a desktop asks per program");
     let read = Settings::of(
         &serde_json::json!({
-            NOTIFY_PREF: false, FRONT_PREF: "show",
+            NOTIFY_PREF: false, FRONT_PREF: "show", OTHER_NETWORK_PREF: "new_window",
             "networks": [{
                 "network": "home", "genesis": "01".repeat(32), "nodes": [{ "url": "http://a" }],
                 "notices": { "chat": "Silent", "forge": "nonsense" },
@@ -306,6 +308,7 @@ fn prefs_read_back_as_settings() {
         false,
     );
     assert_eq!((read.banners, read.in_front), (false, true));
+    assert_eq!(read.other_network, OpensIn::NewWindow);
     let here = crate::runtime::chain_named("home", &[1; 32]);
     assert_eq!(read.word(&here, "chat"), Some(Permission::Silent));
     assert_eq!(read.word(&here, "forge"), None);
@@ -1226,30 +1229,76 @@ fn a_post_from_a_view_its_network_moved_past_is_refused() {
 }
 
 #[test]
-fn a_rows_click_opens_its_link_in_its_chains_window() {
+fn a_rows_click_opens_its_link_on_its_chains_network() {
     let chain = "row-click-chain#7";
     let row = {
         let mut center = super::center().lock();
         center.post(chain, &settings(None), "chat", "Chat", post("a", ""), 0);
         center.entries(chain).last().expect("logged").id
     };
-    let opened = super::opened(super::Click::Row {
-        chain: chain.into(),
-        row,
-    });
-    assert!(
-        matches!(
-            &opened,
-            Some(super::Opened::Link { chain: Some(shows), link })
-                if shows == chain && link == "duck://chat"
-        ),
-        "not opened in its chain's window"
-    );
+    for place in [None, Some(OpensIn::ThisWindow), Some(OpensIn::NewWindow)] {
+        let opened = super::opened(super::Click::Row {
+            chain: chain.into(),
+            row,
+            opens_in: place,
+        });
+        assert!(
+            matches!(
+                &opened,
+                Some(super::Opened::Link { chain: Some(shows), link, opens_in })
+                    if shows == chain && link == "duck://chat" && *opens_in == place
+            ),
+            "not opened on its chain's network, in the place pressed"
+        );
+    }
     let gone = super::opened(super::Click::Row {
         chain: String::new(),
         row: u64::MAX,
+        opens_in: None,
     });
     assert!(gone.is_none(), "a row no log holds");
+}
+
+#[test]
+fn a_banner_pressed_before_its_networks_log_is_held_opens_its_row() {
+    const PRESSED: &str = "pressed-at-launch#0b0b0b0b";
+    let _off = crate::perf::off_for_test();
+    let silent = settings(Some(Permission::Silent));
+    let mut last_launch = Center::default();
+    last_launch.post(PRESSED, &silent, "chat", "Chat", post("kept", ""), 100);
+    let row = (last_launch.entries(PRESSED).next()).expect("logged").id;
+    flushed(&mut last_launch, &log_path(PRESSED).unwrap());
+    let mut launched = Center::default();
+    assert!(!launched.holds(PRESSED));
+    let opened = launched.open(PRESSED, row).expect("its row, off the disk");
+    assert_eq!((opened.title.as_str(), opened.read), ("kept", true));
+}
+
+fn offered(center: &mut Center, settings: &Settings, post: Notification) -> Option<OpensIn> {
+    let raised = center.post(CHAIN, settings, "chat", "Chat", post, 0).1;
+    raised.expect("a banner").opens_in
+}
+
+#[test]
+fn a_banner_of_a_network_the_console_does_not_show_has_a_button_for_the_other_place() {
+    let mut center = Center::default();
+    let here = settings(Some(Permission::Allow));
+    let apart = Settings {
+        other_network: OpensIn::NewWindow,
+        ..here.clone()
+    };
+    let untold = offered(&mut center, &here, post("a", ""));
+    assert_eq!(untold, None, "no console told of");
+    center.console = Some(DEV.into());
+    let button = offered(&mut center, &here, post("b", ""));
+    assert_eq!(button, Some(OpensIn::NewWindow));
+    let button = offered(&mut center, &apart, post("c", ""));
+    assert_eq!(button, Some(OpensIn::ThisWindow));
+    let ringing = offered(&mut center, &here, call("call/1", 100));
+    assert_eq!(ringing, None, "a call has its own two buttons");
+    center.console = Some(CHAIN.into());
+    let shown = offered(&mut center, &here, post("d", ""));
+    assert_eq!(shown, None, "the console shows it already");
 }
 
 fn words(said: &[(&str, &str)]) -> std::collections::BTreeMap<String, String> {

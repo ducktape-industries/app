@@ -108,6 +108,7 @@ use ducktape_host::contract::{Dirs, Inbound, Signal};
 use ducktape_host::locale::Phrase;
 #[cfg(not(target_arch = "wasm32"))]
 use ducktape_host::motion;
+use ducktape_host::runtime::PickedAnswer;
 use ducktape_host::runtime::notify::Notice;
 #[cfg(not(target_arch = "wasm32"))]
 use ducktape_host::runtime::notify::{Click, NoticeKind};
@@ -274,7 +275,7 @@ pub(crate) fn sentences() -> async_channel::Receiver<Phrase> {
     said().1.clone()
 }
 
-type AnswersByLink = std::collections::BTreeMap<String, (String, view_wire::methods::Answered)>;
+type AnswersByLink = std::collections::BTreeMap<String, (String, PickedAnswer)>;
 
 fn answers_by_link() -> std::sync::MutexGuard<'static, AnswersByLink> {
     static ANSWERS: OnceLock<std::sync::Mutex<AnswersByLink>> = OnceLock::new();
@@ -297,22 +298,33 @@ pub fn answer(payload: &str, key: String, text: String) -> bool {
         .unwrap_or(notice.tag.as_str())
         .to_owned();
     tracing::info!(target: "ducktape::phone", %tag, %key, "an answer on a notice: its link opens");
-    let answered = view_wire::methods::Answered { tag, key, text };
-    answers_by_link().insert(notice.link.clone(), (notice.program, answered));
+    let picked = PickedAnswer {
+        label: label_of(payload, &key),
+        answered: view_wire::methods::Answered { tag, key, text },
+    };
+    answers_by_link().insert(notice.link.clone(), (notice.program, picked));
     link(notice.link);
     true
 }
 
+fn label_of(payload: &str, key: &str) -> Option<String> {
+    let mut payload: serde_json::Value = serde_json::from_str(payload).ok()?;
+    let offered: Vec<view_wire::methods::NoticeAnswer> =
+        serde_json::from_value(payload["answers"].take()).ok()?;
+    let pressed = offered.into_iter().find(|offered| offered.key == key)?;
+    Some(pressed.label)
+}
+
 /// The answer waiting under `link`, handed out once, and only to a seat of the program whose
 /// notice it answers.
-pub fn answer_for(link: &str, program: &str) -> Option<view_wire::methods::Answered> {
-    let (answered_program, answered) = answers_by_link().remove(link)?;
+pub fn answer_for(link: &str, program: &str) -> Option<PickedAnswer> {
+    let (answered_program, picked) = answers_by_link().remove(link)?;
     let same_program = answered_program == program;
     if !same_program {
         tracing::warn!(target: "ducktape::phone", %link, answered_program, program, "an answer on a notice is not handed to another program's seat");
         return None;
     }
-    Some(answered)
+    Some(picked)
 }
 
 /// A program's notice the OS showed (`App.swift`'s `Ring`, `Ring.kt`), as
@@ -796,7 +808,7 @@ const NO_DIALOGS: &str = "this build of the phone has no launcher to open a file
 impl Banners for PhoneBanners {
     fn post(&self, notice: &Notice, click: Option<Click>) -> bool {
         let row = match click {
-            Some(Click::Row { chain, row }) => Some(row_at(&chain, row)),
+            Some(Click::Row { chain, row, .. }) => Some(row_at(&chain, row)),
             _ => None,
         };
         let front = IN_FRONT.load(Ordering::Relaxed);
@@ -1517,6 +1529,14 @@ mod tests {
     use super::*;
 
     #[test]
+    fn an_answer_keeps_the_words_of_what_was_pressed() {
+        let payload = r#"{"answers":[{"key":"ten","label":"10 AM","typed":false}]}"#;
+        assert_eq!(label_of(payload, "ten"), Some("10 AM".to_owned()));
+        assert_eq!(label_of(payload, "noon"), None);
+        assert_eq!(label_of(r#"{"kind":"notice"}"#, "ten"), None);
+    }
+
+    #[test]
     fn the_device_memory_is_meminfos_total() {
         let meminfo = "MemTotal:        3884512 kB\nMemFree:          120000 kB\n";
         assert_eq!(mem_total_bytes(meminfo), Some(3884512 << 10));
@@ -1786,6 +1806,7 @@ mod tests {
             banners: true,
             in_front: false,
             views: Default::default(),
+            other_network: Default::default(),
             unasked: Some(Permission::Allow),
         };
         let handle = CenterHandle::of("garage#1");

@@ -293,6 +293,8 @@ fn a_one_line_field_renders_nothing_at_rest_focused_or_not(cx: &mut TestAppConte
         secure: false,
         style: crate::render::test_style(div().w(px(200.)).h(px(24.)).style().clone()),
         language: None,
+        drawn_tokens: Default::default(),
+        children: Vec::new(),
     };
     let card = wire::Node::Container(view_wire::ContainerNode {
         id: Some(wire::ElementIdWire::Name("card".into())),
@@ -770,6 +772,8 @@ fn widget_commands_run_after_the_tree_mounted(cx: &mut TestAppContext) {
         secure: false,
         style: crate::render::test_style(div().w(px(200.)).h(px(24.)).style().clone()),
         language: None,
+        drawn_tokens: Default::default(),
+        children: Vec::new(),
     };
     let focus_it = |instance| {
         let registry = network.seats.lock().unwrap();
@@ -896,6 +900,8 @@ fn a_view_moves_the_keys_only_while_its_keys_are_free(cx: &mut TestAppContext) {
         secure: false,
         style: crate::render::test_style(div().w(px(200.)).h(px(24.)).style().clone()),
         language: None,
+        drawn_tokens: Default::default(),
+        children: Vec::new(),
     };
     let mut button = view_wire::ContainerNode {
         id: Some(wire::ElementIdWire::Name("button".into())),
@@ -1062,6 +1068,8 @@ fn a_views_own_cursor_command_grants_it_no_activation(cx: &mut TestAppContext) {
         on_submit: None,
         style: crate::render::test_style(div().w(px(240.)).h(px(80.)).style().clone()),
         language: None,
+        drawn_tokens: Default::default(),
+        children: Vec::new(),
     };
     crate::runtime::seat_drawing_for_test(&network, PROGRAM, 320, root);
     let (seat, _, mut native) = open(&network, cx, PROGRAM, false);
@@ -1229,6 +1237,7 @@ fn a_piece_hears_the_commands_its_view_gave_out_of_sight(cx: &mut TestAppContext
             on_state: None,
             publish: None,
             muted: false,
+            on_level: None,
         }),
         ..Default::default()
     };
@@ -2141,13 +2150,7 @@ fn placed_by_seats(
     crate::runtime::seat_ticking_on_for_test(&runner, network, program, 320, frames);
     let seats = cx.update(|cx| {
         gpui_kit::init(cx);
-        crate::session::Shared::for_test_on(
-            network.clone(),
-            Default::default(),
-            Default::default(),
-            cx,
-        )
-        .seats
+        crate::session::Shared::for_test_on(network.clone(), Default::default(), cx).seats
     });
     let pane = instance();
     let placing = seats.clone();
@@ -2370,7 +2373,7 @@ fn the_hot_swap_sequence_lands_in_order(cx: &mut TestAppContext) {
         !Arc::ptr_eq(&fresh.alive, &alive),
         "the new code took the seat"
     );
-    assert!(locked.swap.is_none() && !locked.owned && locked.retry.is_none());
+    assert!(locked.swap.is_none() && locked.step.is_none() && locked.retry.is_none());
     drop(locked);
     assert!(renders_of(PROGRAM) > renders, "the new tree was drawn");
     let (ticks, rev) = *root
@@ -2487,7 +2490,7 @@ fn a_swap_waits_for_a_tick_in_flight_on_the_drawn_view(cx: &mut TestAppContext) 
     {
         let locked = mounted.lock().unwrap();
         assert!(
-            locked.swap.is_some() && !locked.owned,
+            locked.swap.is_some() && locked.step.is_none(),
             "the swap waits, parked"
         );
     }
@@ -2504,7 +2507,7 @@ fn a_swap_waits_for_a_tick_in_flight_on_the_drawn_view(cx: &mut TestAppContext) 
         "the new code took the seat once the tick landed"
     );
     assert_eq!(fresh.fault, None);
-    assert!(locked.swap.is_none() && !locked.owned && locked.retry.is_none());
+    assert!(locked.swap.is_none() && locked.step.is_none() && locked.retry.is_none());
 }
 
 /// The page dies while the swap's snapshot is out (SPEC §6.5): the
@@ -2547,7 +2550,7 @@ fn a_death_under_the_swaps_snapshot_swaps_from_the_state_last_kept(cx: &mut Test
     };
     assert_eq!(view.code_hash_for_test(), new);
     assert_eq!(view.fault, None);
-    assert!(locked.swap.is_none() && !locked.owned && locked.retry.is_none());
+    assert!(locked.swap.is_none() && locked.step.is_none() && locked.retry.is_none());
 }
 
 /// One tick of the drawn view on `seat` (a tree event, a turn), its answer
@@ -2613,7 +2616,7 @@ fn a_death_under_the_swaps_restore_fails_only_the_swap(cx: &mut TestAppContext) 
             "a replacement started clean took the seat: the state is lost"
         );
         assert_eq!(view.fault, None);
-        assert!(locked.retry.is_some() && locked.swap.is_none() && !locked.owned);
+        assert!(locked.retry.is_some() && locked.swap.is_none() && locked.step.is_none());
     }
     assert_eq!(
         next_tick_kinds(&seat, &mounted, &pump, &mut native),
@@ -2725,7 +2728,7 @@ fn a_death_under_a_kept_snapshot_is_taken_up_where_it_lands(cx: &mut TestAppCont
         let Slot::Ready(view) = &locked.slot else {
             panic!("not seated");
         };
-        assert!(view.fault.is_none() && !view.ticking() && !locked.owned);
+        assert!(view.fault.is_none() && !view.ticking() && locked.step.is_none());
         assert_eq!(view.ticks, 1, "the revived page drew its first tree");
     }
     pump.at_once();
@@ -2786,7 +2789,7 @@ fn a_death_in_the_background_under_a_kept_snapshot_is_taken_up_in_front(cx: &mut
         let Slot::Ready(view) = &locked.slot else {
             panic!("not seated");
         };
-        assert!(view.fault.is_none() && !view.ticking() && !locked.owned);
+        assert!(view.fault.is_none() && !view.ticking() && locked.step.is_none());
         assert!(view.parked.is_some(), "the death waits on the view");
     }
     native.update(|_, cx| cx.set_global(crate::runtime::Backgrounded(false)));
@@ -2805,7 +2808,7 @@ fn a_death_in_the_background_under_a_kept_snapshot_is_taken_up_in_front(cx: &mut
         let Slot::Ready(view) = &locked.slot else {
             panic!("not seated");
         };
-        assert!(view.fault.is_none() && view.parked.is_none() && !locked.owned);
+        assert!(view.fault.is_none() && view.parked.is_none() && locked.step.is_none());
         assert_eq!(view.ticks, 1, "the revived page drew its first tree");
     }
     assert_eq!(
@@ -3282,7 +3285,10 @@ fn a_key_change_while_a_swap_owns_the_view_starts_the_update(cx: &mut TestAppCon
     park_swap(&network, &mounted, PROGRAM, &runner, new);
     native.run_until_parked();
     assert_eq!(pump.held_kinds(), ["Snapshot"]);
-    assert!(mounted.lock().unwrap().owned, "the swap owns the view");
+    assert!(
+        mounted.lock().unwrap().step.is_some(),
+        "the swap owns the view"
+    );
     native.update(|_, cx| seat.update(cx, |seat, cx| seat.set_props(session("bb"), cx)));
     pump.at_once();
     pump.release_all();
@@ -3303,7 +3309,7 @@ fn a_key_change_while_a_swap_owns_the_view_starts_the_update(cx: &mut TestAppCon
         "the key change started the old code, not the update"
     );
     assert_eq!(locked.props, Some(session("bb")));
-    assert!(locked.swap.is_none() && !locked.owned);
+    assert!(locked.swap.is_none() && locked.step.is_none());
 }
 
 #[gpui_kit::test]
@@ -3510,6 +3516,43 @@ fn a_newer_view_that_failed_says_so_over_the_drawn_one_until_one_lands(cx: &mut 
     native.run_until_parked();
     let notice = seat.read_with(&native, |seat, _| seat.notice().clone());
     assert_eq!(notice, Notice::default());
+}
+
+#[gpui_kit::test]
+fn a_newer_view_no_node_could_give_says_nothing_over_the_drawn_one(cx: &mut TestAppContext) {
+    const PROGRAM: &str = "unreached-notice-test";
+    let network = crate::runtime::Network::new();
+    crate::runtime::seat_for_test(&network, PROGRAM, 320);
+    let (seat, _, native) = open(&network, cx, PROGRAM, false);
+    let mounted = mounted_of(&seat, &native);
+    {
+        let mut locked = lock(&mounted);
+        locked.load_failed(
+            PROGRAM,
+            Some([7; 32]),
+            Unloaded {
+                hash: Some([7; 32]),
+                failure: Failure::Unreachable(noded_client::words::own("no node")),
+            },
+        );
+        assert!(locked.outdated.is_some(), "the load did not fail");
+        locked.wake.send_replace(());
+    }
+    native.run_until_parked();
+    let notice = seat.read_with(&native, |seat, _| seat.notice().clone());
+    assert_eq!(notice, super::notice::Notice::default());
+}
+
+#[test]
+fn a_pane_offers_a_press_only_where_nothing_else_brings_its_view() {
+    let cut = Failure::Unreachable(noded_client::words::own("tcp connect error"));
+    let shown = super::standin::Standin::from(&cut);
+    assert!(!shown.retry, "the next block asks for it");
+    let words = shown.words.of(ducktape_locale::Tongue::English);
+    assert!(!words.contains("tcp"), "{words}");
+    assert_eq!(cut.to_string(), "tcp connect error", "what the log says");
+    let held_nowhere = super::standin::Standin::from(&Failure::NotHeld);
+    assert!(held_nowhere.retry, "no block asks for it");
 }
 
 #[gpui_kit::test]
@@ -3730,4 +3773,176 @@ fn a_pane_that_leaves_with_a_tick_in_flight_hands_its_state_over_after_that_tick
         ["Snapshot"],
         "the leaving seat took its tick's frame, not the leave"
     );
+}
+
+#[gpui_kit::test]
+fn a_pane_closed_and_its_seat_given_back_in_one_update_leaves_its_state_first(
+    cx: &mut TestAppContext,
+) {
+    let network = crate::runtime::Network::new();
+    const PROGRAM: &str = "closed-at-rest";
+    network.connection.lock().unwrap().chain = "closed-at-rest-net".into();
+    crate::contract::testing::snapshot_to_disk_for_test(true);
+    let (seat, mut native, mounted, pump, runner, _) = swappable(&network, cx, PROGRAM);
+    let code = mark_its_code(&mounted, &runner);
+    pump.hold();
+    let step = seat.update(&mut native, |seat, cx| {
+        let instance = seat.instance();
+        let _ = seat.hide(cx);
+        crate::runtime::seat::let_go(&network, PROGRAM, instance);
+        lock(&mounted).step
+    });
+    native.run_until_parked();
+    let asked = pump.held_kinds();
+    pump.at_once();
+    pump.release_all();
+    native.run_until_parked();
+    let on = network.connection.lock().unwrap().clone();
+    let left = crate::runtime::left::found(&on, PROGRAM, 999, &None);
+    crate::contract::testing::snapshot_to_disk_for_test(false);
+    assert_eq!(step, Some(Step::Leaving), "the close is not on the seat");
+    assert_eq!(asked, ["Snapshot"], "the drawn view was not asked");
+    assert!(left.is_some(), "the person's place was not kept");
+    let spare = lock(&network.seats).get(&(PROGRAM, 0)).cloned();
+    let spare = spare.expect("the seat did not go back");
+    assert!(Arc::ptr_eq(&spare, &mounted));
+    let locked = lock(&spare);
+    assert!(locked.step.is_none() && locked.closed.is_none());
+    assert!(matches!(&locked.slot, Slot::Compiled(held) if held.hash == code));
+}
+
+#[gpui_kit::test]
+fn a_pane_closed_while_a_swap_runs_leaves_its_state_and_its_seat_goes_back(
+    cx: &mut TestAppContext,
+) {
+    let network = crate::runtime::Network::new();
+    use super::first_frame_tests::frames_wat;
+    const PROGRAM: &str = "closed-mid-swap";
+    network.connection.lock().unwrap().chain = "closed-mid-swap-net".into();
+    crate::contract::testing::snapshot_to_disk_for_test(true);
+    let (seat, mut native, mounted, pump, runner, _) = swappable(&network, cx, PROGRAM);
+    let code = mark_its_code(&mounted, &runner);
+    let new = crate::runtime::view::prepared_on_for_test(&runner, frames_wat(&[keyed("new")]));
+    pump.hold();
+    park_swap(&network, &mounted, PROGRAM, &runner, new);
+    native.run_until_parked();
+    assert_eq!(pump.held_kinds(), ["Snapshot"]);
+    assert!(pump.release_next());
+    native.run_until_parked();
+    assert_eq!(pump.held_kinds(), ["Seated"], "the new instance is made");
+    let _ = seat.update(&mut native, |seat, cx| seat.hide(cx));
+    crate::runtime::seat::let_go(
+        &network,
+        PROGRAM,
+        seat.read_with(&native, |seat, _| seat.instance()),
+    );
+    native.run_until_parked();
+    let asked = pump.held_kinds();
+    let asked_the_drawn_view = asked.iter().any(|kind| kind == "Snapshot");
+    pump.at_once();
+    pump.release_all();
+    native.run_until_parked();
+    let left = crate::runtime::left::found(
+        &network.connection.lock().unwrap().clone(),
+        PROGRAM,
+        999,
+        &None,
+    );
+    crate::contract::testing::snapshot_to_disk_for_test(false);
+    assert!(
+        asked_the_drawn_view,
+        "the drawn view was not asked: {asked:?}"
+    );
+    assert!(left.is_some(), "the person's place was not kept");
+    let spare = lock(&network.seats).get(&(PROGRAM, 0)).cloned();
+    let spare = spare.expect("the seat did not go back");
+    assert!(Arc::ptr_eq(&spare, &mounted));
+    let locked = lock(&spare);
+    assert!(locked.step.is_none() && locked.closed.is_none());
+    assert!(matches!(&locked.slot, Slot::Compiled(held) if held.hash == code));
+}
+
+#[gpui_kit::test]
+fn a_seat_whose_start_ends_after_its_pane_left_keeps_the_state_it_was_to_start_from(
+    cx: &mut TestAppContext,
+) {
+    let network = crate::runtime::Network::new();
+    const PROGRAM: &str = "closed-mid-start";
+    network.connection.lock().unwrap().chain = "closed-mid-start-net".into();
+    crate::contract::testing::snapshot_to_disk_for_test(true);
+    let (seat, mut native, mounted, pump, runner, _) = swappable(&network, cx, PROGRAM);
+    let hash = mark_its_code(&mounted, &runner);
+    let on = network.connection.lock().unwrap().clone();
+    let path = crate::runtime::left::located(&on, PROGRAM, "", &None).expect("kept on disk");
+    crate::runtime::left::keep(path, b"\x80the place".to_vec());
+    pump.hold();
+    {
+        let mut locked = lock(&mounted);
+        let mut code = ViewCode::for_test("", "", 320);
+        code.runner = runner.clone();
+        code.hash = hash;
+        let generation = locked.start();
+        locked.slot = Slot::Compiled(code.clone());
+        locked.to_start = Some(Box::new(Parked {
+            code,
+            shown: PROGRAM.into(),
+            generation,
+            asked_of: on.clone(),
+            timing: LoadTiming::default(),
+        }));
+    }
+    native.update(|_, cx| seat.update(cx, |seat, cx| seat.turn(cx)));
+    native.run_until_parked();
+    assert_eq!(pump.held_kinds(), ["Seated"], "the start runs");
+    assert!(pump.release_next());
+    native.run_until_parked();
+    let instance = seat.read_with(&native, |seat, _| seat.instance());
+    crate::runtime::seat::let_go(&network, PROGRAM, instance);
+    pump.at_once();
+    pump.release_all();
+    native.run_until_parked();
+    let left = crate::runtime::left::found(&on, PROGRAM, 999, &None);
+    crate::contract::testing::snapshot_to_disk_for_test(false);
+    assert!(left.is_some(), "the start took the state with it");
+}
+
+#[gpui_kit::test]
+fn a_pane_closed_before_its_view_hears_an_answer_says_so(cx: &mut TestAppContext) {
+    let network = crate::runtime::Network::new();
+    const PROGRAM: &str = "answer-unheard";
+    crate::runtime::seat_for_test(&network, PROGRAM, 320);
+    let (seat, _root, mut native) = open(&network, cx, PROGRAM, false);
+    let instance = seat.read_with(&native, |seat, _| seat.instance());
+    let answered = wire::methods::Answered {
+        tag: "ask/1".into(),
+        key: "yes".into(),
+        text: String::new(),
+    };
+    let picked = crate::runtime::PickedAnswer {
+        label: Some("Yes".into()),
+        answered,
+    };
+    crate::runtime::answer_to(&network, PROGRAM, instance, picked.clone());
+    native.run_until_parked();
+    let intents = seat.update(&mut native, |seat, cx| seat.hide(cx));
+    let unheard = Intent::AnswerUnheard(picked);
+    assert!(intents.contains(&unheard), "{intents:?}");
+    assert!(
+        lock(&network.waiting).is_empty(),
+        "nothing waits for a seat that went"
+    );
+}
+
+/// The drawn view says which code it runs, as one a load started does.
+fn mark_its_code(mounted: &Arc<Mutex<Mounted>>, runner: &Arc<dyn ViewRunner>) -> [u8; 32] {
+    let mut locked = lock(mounted);
+    let Slot::Ready(view) = &mut locked.slot else {
+        panic!("not seated");
+    };
+    let mut code = ViewCode::for_test("", "", 320);
+    code.runner = runner.clone();
+    code.hash = view.code_hash_for_test();
+    let hash = code.hash;
+    view.code = Some(code);
+    hash
 }

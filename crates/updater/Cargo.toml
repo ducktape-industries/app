@@ -12,7 +12,7 @@ publish = false
 # exec) and while it runs (fetch, download, verify, try out, stage), and the two share
 # nothing but `state.json`. `release-keys.json` holds the release key's
 # handovers, for the app and the signer alike. Its binaries are the signer's:
-# `publish-release` signs a release, `sign-record` a roll's record, and
+# `publish-release` signs an app release, `sign-node-release` core's, and
 # `hand-over` prints the next `release-keys.json`.
 [dependencies]
 serde = { workspace = true }

@@ -25,17 +25,18 @@
 //! 2026-09-28).
 
 use super::super::entities::{
-    Account, Bar, ChromeDrawn, ChromeFrame, Derived, DotSlot, Entities, HeadDrawn, MenuStates, Net,
-    NetworksDrawn, Notifications, Observed, Overlay, Overlays, Popover, Prefs, Session,
-    SidebarSlot, Slice, Stands, WindowEntities, Windows,
+    Account, Away, Bar, ChromeDrawn, ChromeFrame, Derived, DotSlot, Entities, HeadDrawn,
+    MenuStates, Net, NetworksDrawn, Notifications, Observed, Overlay, Overlays, Popover, Prefs,
+    Session, SidebarSlot, Slice, Stands, WindowEntities, Windows,
 };
-use super::super::ink::{Ink, mono, sans};
+use super::super::ink::{Ink, mono, sans, words};
 use super::super::{
     PaneMessage, WindowKey, WindowRoot, chord_label, keys, pane_hold, screens, theme,
 };
 use crate::a11y::Control as _;
 use ducktape_host::locale::{Tongue, Words};
-use ducktape_host::session::{Link, Standing};
+use ducktape_host::motion;
+use ducktape_host::session::{Cleared, Link, Standing};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -43,9 +44,11 @@ mod bell;
 mod menus;
 mod network_rail;
 mod part;
+mod refused;
 mod sidebar;
 
 use part::Part;
+use refused::SteppedOut;
 
 pub(in crate::shell) use network_rail::NETWORK_RAIL;
 
@@ -146,7 +149,10 @@ pub(in crate::shell) struct Chrome {
     slot_seat: Option<(u64, Subscription)>,
     ages: Option<Task<()>>,
     bell_rows: Option<bell::BellRows>,
-    _subscriptions: [Subscription; 4],
+    stepped_out: Option<SteppedOut>,
+    was_away: bool,
+    reached_again: Option<rt::time::Instant>,
+    _subscriptions: [Subscription; 6],
 }
 
 impl Chrome {
@@ -178,7 +184,13 @@ impl Chrome {
                 let open = *overlays.read(cx).get();
                 this.bell_follows(&open, window, cx);
             }),
+            cx.subscribe_in(
+                &notifications,
+                window,
+                |this, _, cleared: &Cleared, window, cx| this.bell_cleared(cleared, window, cx),
+            ),
             cx.observe(&notifications, |this, _, cx| this.bell_rows_moved(cx)),
+            cx.observe(&own.frame, |this, _, cx| this.mark_follows(cx)),
         ];
         let mut this = Self {
             window: desk_window,
@@ -216,10 +228,17 @@ impl Chrome {
             slot_seat: None,
             ages: None,
             bell_rows: None,
+            stepped_out: None,
+            was_away: false,
+            reached_again: None,
             _subscriptions: subscriptions,
         };
         let open = *own.overlays.read(cx).get();
         this.bell_follows(&open, window, cx);
+        let frame = this.frame.read(cx).get();
+        this.was_away = frame.away.is_some();
+        let refused = frame.refused.clone();
+        this.stepped_out = refused.map(|refused| SteppedOut::standing(refused, motion::now(cx)));
         this
     }
 
@@ -606,6 +625,20 @@ fn item(
     ))
 }
 
+/// That the node in use is reached for again, quietly: one that restarts is back with its next block.
+fn away_in_words(reached_for: bool, ink: &Ink, t: ducktape_host::locale::Tongue) -> Option<Div> {
+    reached_for.then(|| {
+        sans(400, 13.)
+            .flex_shrink_0()
+            .whitespace_nowrap()
+            .text_color(ink.muted)
+            .child(words(
+                "rail-away",
+                t.says("Reconnecting", "다시 연결하는 중"),
+            ))
+    })
+}
+
 fn drag_handle(id: &'static str, titlebar: Option<f32>) -> Stateful<Div> {
     div()
         .id(id)
@@ -771,6 +804,7 @@ impl Chrome {
     fn node(
         &self,
         bar: &Bar,
+        beside: Option<Div>,
         ink: &Ink,
         window: &Window,
         cx: &mut Context<Self>,
@@ -783,7 +817,7 @@ impl Chrome {
             (false, Link::Reconnecting) => {
                 ducktape_host::locale::says(cx, "Node: reconnecting", "노드: 다시 연결하는 중")
             }
-            (false, Link::Disconnected(_)) => {
+            (false, Link::Offline | Link::Disconnected(_)) => {
                 ducktape_host::locale::says(cx, "Node: disconnected", "노드: 연결 끊김")
             }
         };
@@ -817,7 +851,8 @@ impl Chrome {
         )
         .aria_expanded(open)
         .px(px(12.))
-        .child(well);
+        .child(well)
+        .children(beside);
         (button, open.then(|| self.node_menu(ink, window, cx)))
     }
 
@@ -945,7 +980,7 @@ impl Chrome {
 }
 
 impl Render for Chrome {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let style = StyleRefinement::default;
         let tools = AnyView::from(self.tools.clone());
         if self.in_a_view(cx) {
@@ -969,7 +1004,7 @@ impl Render for Chrome {
                         .cached(style().w(px(NETWORK_RAIL)).flex_1().min_h_0()),
                 )
                 .into_any_element(),
-            crate::backend::Layout::Sidebar => self.sidebar(frame, cx),
+            crate::backend::Layout::Sidebar => self.sidebar(frame, window, cx),
         }
     }
 }
@@ -1011,6 +1046,11 @@ impl Chrome {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let away = away_in_words(
+            bar.away == Some(Away::ReachedFor),
+            ink,
+            ducktape_host::locale::Tongue::of(cx),
+        );
         div()
             .id("window-tools")
             .control(Role::Group, Words::as_is("Ducktape"))
@@ -1021,7 +1061,7 @@ impl Chrome {
             .children(self.menu_backdrop(&bar, window, cx))
             .child(Self::hung(self.network(&bar, true, ink, cx)))
             .child(Self::hung(self.bell(&bar, ink, window, cx)))
-            .child(Self::hung(self.node(&bar, ink, window, cx)))
+            .child(Self::hung(self.node(&bar, away, ink, window, cx)))
             .children(self.who(&bar, true, ink, window, cx).map(Self::hung))
             .into_any_element()
     }
@@ -1049,6 +1089,7 @@ impl Chrome {
                 )
                     .hash(&mut hasher);
             }
+            (bar.tabs.unread, bar.away).hash(&mut hasher);
             bar.standing.hash(&mut hasher);
             hasher.finish()
         };
@@ -1179,6 +1220,9 @@ impl Chrome {
             ],
             _ => Vec::new(),
         };
+        let away = away_in_words(bar.away == Some(Away::ReachedFor), ink, t);
+        let refused =
+            (bar.away == Some(Away::Refused)).then(|| self.refused_in_words(&bar, ink, t));
         div()
             .id("menubar")
             .control(Role::MenuBar, Words::as_is("Ducktape"))
@@ -1215,7 +1259,7 @@ impl Chrome {
                 .overflow_x_scroll()
                 .track_scroll(&self.rail_scroll)
                 .children(tabs)
-                .when(bar.tabs.rows.is_empty(), |list| {
+                .when(bar.tabs.rows.is_empty() && !bar.tabs.unread, |list| {
                     list.child(
                         sans(400, 13.).px(px(10.)).text_color(ink.muted).child(
                             t.says("No programs listed yet", "아직 나열된 프로그램이 없습니다"),
@@ -1226,7 +1270,8 @@ impl Chrome {
             .child(drag_handle("menubar-handle", titlebar).min_w(px(8.)))
             .child(self.search(narrow, ink, t))
             .child(Self::hung(self.bell(&bar, ink, window, cx)))
-            .child(Self::hung(self.node(&bar, ink, window, cx)))
+            .child(Self::hung(self.node(&bar, away, ink, window, cx)))
+            .children(refused)
             .children(self.who(&bar, narrow, ink, window, cx).map(Self::hung))
             .child(self.gear(ink, t))
             .into_any_element()

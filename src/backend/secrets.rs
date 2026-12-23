@@ -7,8 +7,6 @@ use std::path::{Path, PathBuf};
 use ducktape_host::contract::{KeyRefusal, Secrets};
 use ducktape_host::locale::phrase;
 
-const SERVICE: &str = "dev.ducktape.app";
-
 pub(crate) struct DesktopSecrets;
 
 impl Secrets for DesktopSecrets {
@@ -51,8 +49,8 @@ fn entry(name: &str) -> Result<keyring::Entry, KeyRefusal> {
     let home = ducktape_home::root()
         .map_err(super::no_home)
         .map_err(KeyRefusal::NoStore)?;
-    super::device_key::os_store().map_err(refused)?;
-    keyring::Entry::new(SERVICE, &format!("{}:{name}", home.display())).map_err(refused)
+    let account = format!("{}:{name}", home.display());
+    keystore::device::entry(super::device_key::SERVICE, &account).map_err(refused)
 }
 
 fn refused(error: keyring::Error) -> KeyRefusal {
@@ -60,7 +58,7 @@ fn refused(error: keyring::Error) -> KeyRefusal {
 }
 
 fn refused_on(error: keyring::Error, secret_service: bool) -> KeyRefusal {
-    super::device_key::reset_failed_store(&error);
+    keystore::device::reset_failed_store(&error);
     let no_store = secret_service && matches!(error, keyring::Error::PlatformFailure(_));
     match no_store {
         true => KeyRefusal::NoStore(super::device_key::refused(error)),

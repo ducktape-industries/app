@@ -240,12 +240,15 @@ pub trait Videos: Send + Sync {
 /// node key and a workspace of its own.
 pub trait Halos: Send + Sync {
     /// Has `told` hear the halo `asked` names, each step of it and its end last: the one that
-    /// runs, its newest step told first, else one started for it.
+    /// runs, where it stands told first, else one started for it.
     fn start(&self, asked: HaloAsked, told: futures::channel::mpsc::UnboundedSender<HaloTold>);
     /// Ends the halo `asked` names as `end`, told to everyone hearing it.
     fn stop(&self, asked: &HaloAsked, end: HaloEnd);
     /// `told` hears the halo `asked` names no more; it ends once no one hears it.
     fn leave(&self, asked: &HaloAsked, told: &futures::channel::mpsc::UnboundedSender<HaloTold>);
+    /// The halo of `network`, founded at `founded`, while it runs and serves its HTTP; `None`
+    /// before it does and once it ended.
+    fn serving(&self, network: &str, founded: u64) -> Option<HaloServing>;
     /// The log they all write, or why there is none.
     fn log(&self) -> Result<std::sync::Arc<dyn HaloLog>, ducktape_locale::Phrase>;
 }
@@ -306,16 +309,23 @@ pub struct HaloAsked {
     pub owner: u64,
 }
 
+/// Where a halo this computer runs serves its own HTTP.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct HaloServing {
+    /// The node key, hex.
+    pub key: String,
+    /// Its HTTP address.
+    pub http: String,
+}
+
 /// One step of a halo's run.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum HaloTold {
-    /// It serves its own HTTP at `http`, under the node key `key` (hex).
-    Serving {
-        /// The node key, hex.
-        key: String,
-        /// Its HTTP address.
-        http: String,
-    },
+    /// It serves its own HTTP.
+    Serving(HaloServing),
+    /// Whether it holds a link to its network, told once it serves and each time that changes. Away
+    /// from it, it runs on and waits for one.
+    Reaches(bool),
     /// Its run ended.
     Ended(HaloEnd),
 }
@@ -362,21 +372,25 @@ pub enum HaloStop {
     Unlisted(String),
 }
 
-/// The nodes this computer runs for the app: the latest ducktape release fetched, and each
-/// workspace's node started apart from the app by its own `ducktape start`, watched to its end by
-/// `ducktape watch` and stopped by `ducktape stop`.
+/// The nodes this computer runs for the app, each by its workspace's own `ducktape`: the signed release a founding is
+/// given, which starts apart from the app, moves itself to each core its network votes for, and is watched to its end by
+/// `ducktape watch` and stopped by `ducktape stop`. The app changes it for no network.
 pub trait LocalNode: Send + Sync {
     /// The workspace a founding here starts its node in: one the app made whose node holds no
     /// network yet, else a new one, so no node that holds a network is started over.
     fn workspace(&self) -> rt::Fut<'static, Result<PathBuf, Phrase>>;
     /// Each workspace the app made, with whether the person stopped its node.
     fn workspaces(&self) -> rt::Fut<'static, Result<Vec<Kept>, Phrase>>;
-    /// The release's `ducktape` for this computer as its release.json names it now: `Placed` where
-    /// the one the app runs nodes from is it, else fetched and checked against its published
-    /// sha256 beside that one, `Fetched`, for `place` to put there once no node runs.
-    fn fetch(&self, fetching: Fetched) -> rt::Fut<'static, Result<Release, Phrase>>;
-    /// Puts the release's `ducktape` that `fetch` fetched where the app runs nodes from.
-    fn place(&self) -> rt::Fut<'static, Result<(), Phrase>>;
+    /// Gives `workspace`, which holds no network yet, the newest release's `ducktape`: `Held` where it has it, else
+    /// fetched, checked against the signed release and `Placed`. A release the release key did not sign is refused.
+    fn fetch(
+        &self,
+        workspace: PathBuf,
+        fetching: Fetched,
+    ) -> rt::Fut<'static, Result<Release, Phrase>>;
+    /// Gives the release's `ducktape` to each workspace that has none of its own, made when every node here ran on the
+    /// one in `~/.local/bin`, and answers which it gave one. It runs from the node's next start.
+    fn give_each_its_own(&self) -> rt::Fut<'static, Result<Vec<PathBuf>, Phrase>>;
     /// `ducktape start` in `workspace`: what it printed.
     fn start(&self, workspace: PathBuf) -> rt::Fut<'static, Result<Started, Phrase>>;
     /// `ducktape watch` in `workspace`: how its node ended, once it has.
@@ -403,13 +417,13 @@ pub trait LoginItem: Send + Sync {
 /// each time that moves.
 pub type Fetched = std::sync::Arc<dyn Fn(u8) + Send + Sync>;
 
-/// What `fetch` found of the release's `ducktape`.
+/// Whether a workspace had the `ducktape` it is given.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Release {
-    /// The one in place is the release's.
+    /// It had it.
+    Held,
+    /// It is there now, and a node running there runs an older one until it starts again.
     Placed,
-    /// The release's is fetched beside it and waits to be placed.
-    Fetched,
 }
 
 /// A workspace the app made, and whether the person stopped its node.
@@ -417,9 +431,9 @@ pub enum Release {
 pub struct Kept {
     /// The workspace.
     pub workspace: PathBuf,
-    /// The network its descriptor names, by its name and when it was founded; `None` before one
-    /// is founded there, or where the descriptor does not read.
-    pub network: Option<(String, u64)>,
+    /// The network it holds, by its name and when it was founded: `None` before one is founded
+    /// there, and why not where its `ducktape` cannot say.
+    pub network: Result<Option<(String, u64)>, Phrase>,
     /// The person stopped its node; it stays stopped until they start it.
     pub stopped: bool,
 }
@@ -475,6 +489,32 @@ impl Started {
             pid,
             started,
         })
+    }
+}
+
+/// What `ducktape founded` printed: the network its workspace holds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Founded {
+    /// By its name and when it was founded, in ms; `None` before one is founded or joined there.
+    pub network: Option<(String, u64)>,
+}
+
+impl Founded {
+    /// Its one line of JSON.
+    pub fn read(printed: &str) -> Result<Founded, Phrase> {
+        let printed = printed.trim();
+        let refused = |field: &str| misprinted("founded", printed, &without(field));
+        let value: serde_json::Value = serde_json::from_str(printed)
+            .map_err(|error| misprinted("founded", printed, &own(error)))?;
+        let network = match (&value["network"], &value["time"]) {
+            (serde_json::Value::Null, serde_json::Value::Null) => None,
+            (network, time) => {
+                let network = network.as_str().ok_or_else(|| refused("network"))?;
+                let time = time.as_u64().ok_or_else(|| refused("time"))?;
+                Some((network.to_owned(), time))
+            }
+        };
+        Ok(Founded { network })
     }
 }
 
@@ -897,18 +937,14 @@ pub enum Preload {
     Seat,
 }
 
-/// `invite.create`'s ask: the node it is about (the mint reads its status
-/// and validator set, so the ask carries the node's client), how long the
-/// invite lives (`methods::CreateInvite.ttl_days`, a `u64` on the wire),
-/// and the clock.
+/// `invite.create`'s ask: a node of the network the invite is to, and how long the invite lives
+/// (`methods::CreateInvite.ttl_days`, a `u64` on the wire).
 #[derive(Clone)]
 pub struct MintInvite {
     /// The node the invite is for.
     pub client: RpcClient,
     /// How many days the invite lives.
     pub ttl_days: u64,
-    /// Now, in milliseconds since the epoch.
-    pub now_ms: u64,
 }
 
 /// The invite minted, or its refusal; the kernel writes either to the view.
@@ -1027,7 +1063,7 @@ pub fn runner() -> &'static Arc<dyn ViewRunner> {
 pub use view_runner::code_dir::CodeDir;
 pub use view_runner::{
     Code, CodeSource, Describer, Entries, Failure, Fault, FrameBytes, KeptModule, Landed, Landing,
-    Prepared, SLICE, SeatId, ViewInstance, ViewRunner, Watch,
+    Prepared, SLICE, SeatId, Unanswered, ViewInstance, ViewRunner, Watch,
 };
 
 /// How a shell configures its runner.

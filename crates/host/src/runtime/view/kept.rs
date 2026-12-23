@@ -97,6 +97,7 @@ fn by_the_person(event: &wire::Event) -> Option<Act> {
         | E::WebSocket { .. }
         | E::WebOpen { .. }
         | E::Media { .. }
+        | E::Level { .. }
         | E::AnimationFrame { .. }
         | E::FrameAsked { .. }
         | E::FrameStopped { .. }

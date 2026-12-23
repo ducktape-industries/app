@@ -699,7 +699,7 @@ fn the_notification_centre_lists_rows_under_the_bell(cx: &mut TestAppContext) {
     let nodes = native.update(draw);
     find(&nodes, "Button", "Notifications");
     find(&nodes, "Dialog", "Notifications");
-    find(&nodes, "Status", "You’re all caught up");
+    find(&nodes, "Status", "No new notifications");
 
     let silent = Settings {
         banners: true,
@@ -709,6 +709,7 @@ fn the_notification_centre_lists_rows_under_the_bell(cx: &mut TestAppContext) {
             [("chat".to_owned(), Permission::Silent)].into(),
         )]
         .into(),
+        other_network: Default::default(),
         unasked: None,
     };
     let now = crate::runtime::notify::wall();
@@ -755,7 +756,7 @@ fn the_notification_centre_lists_rows_under_the_bell(cx: &mut TestAppContext) {
     find(&nodes, "MenuItem", "Unread. Ada mentioned you: @grace look");
     find(&nodes, "MenuItem", "Unread. Lin: @grace look");
     find(&nodes, "Button", "Mark all read");
-    assert!(!nodes.to_string().contains("all caught up"));
+    assert!(!nodes.to_string().contains("No new notifications"));
     let overlays = native.update(|_, cx| view.read(cx).overlays());
     for open in [false, true] {
         native.update(|_, cx| overlays.update(cx, |it, cx| it.toggle(bell, cx)));
@@ -806,6 +807,7 @@ fn the_unread_badge_has_one_shape_wherever_the_bell_hangs(cx: &mut TestAppContex
             [("chat".to_owned(), Permission::Silent)].into(),
         )]
         .into(),
+        other_network: Default::default(),
         unasked: None,
     };
     let mut shapes = Vec::new();

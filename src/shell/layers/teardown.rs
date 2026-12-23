@@ -12,8 +12,8 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 const KEPT: Both<&str> = Both::new(
-    "Kept: ~/.ducktape and its other workspaces, ~/.local/bin/ducktape, the app, other profiles and keys.",
-    "남는 것: ~/.ducktape와 그 안의 다른 작업 공간, ~/.local/bin/ducktape, 앱, 다른 프로필과 키.",
+    "Kept: ~/.ducktape and its other workspaces, the app, other profiles and keys.",
+    "남는 것: ~/.ducktape와 그 안의 다른 작업 공간, 앱, 다른 프로필과 키.",
 );
 const UNDONE: Both<&str> = Both::new(
     "Delete the keys anyway; the network's steps stay undone",

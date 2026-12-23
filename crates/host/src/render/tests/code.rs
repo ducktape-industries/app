@@ -152,7 +152,7 @@ fn a_text_no_node_answered_for_is_read_again_and_a_plain_one_is_not(
 ) {
     cx.update(gpui_kit::init);
     let (reader, _, asked) = answering(|asks| match asks {
-        1 => Read::Unreached,
+        1 => Read::Unread,
         _ => Read::Plain,
     });
     let tree = ViewTree::new(code("plain", None, None)).with_code(reader);

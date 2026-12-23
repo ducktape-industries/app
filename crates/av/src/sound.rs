@@ -1,11 +1,12 @@
-//! A sound file read as it arrives, with symphonia: WAV, FLAC, Ogg Vorbis and MP3, told apart by
-//! their bytes, the name's extension a hint; each packet decoded on demand into mono samples.
+//! A sound file read as it arrives, with symphonia: WAV, FLAC, Ogg Vorbis, MP3 and, with `call`'s
+//! libopus, Ogg Opus, told apart by their bytes, the name's extension a hint; each packet decoded
+//! on demand into mono samples.
 use std::io::{ErrorKind, Read};
 
-use symphonia::core::audio::SampleBuffer;
-use symphonia::core::codecs::{Decoder, DecoderOptions};
+use symphonia::core::audio::{AudioBufferRef, SampleBuffer};
+use symphonia::core::codecs::{CodecParameters, Decoder, DecoderOptions};
 use symphonia::core::errors::Error;
-use symphonia::core::formats::{FormatOptions, FormatReader};
+use symphonia::core::formats::{FormatOptions, FormatReader, Packet};
 use symphonia::core::io::{MediaSourceStream, ReadOnlySource};
 use symphonia::core::meta::MetadataOptions;
 use symphonia::core::probe::Hint;
@@ -13,9 +14,73 @@ use symphonia::core::probe::Hint;
 pub struct Sound {
     name: String,
     format: Box<dyn FormatReader>,
-    decoder: Box<dyn Decoder>,
+    decoder: Decodes,
     track: u32,
     rate: u32,
+}
+
+enum Decodes {
+    Read(Box<dyn Decoder>),
+    #[cfg(all(feature = "call", not(target_family = "wasm")))]
+    Opus {
+        decoder: crate::codec::AudioDecoder,
+        behind: usize,
+    },
+}
+
+impl Decodes {
+    fn of(name: &str, params: &CodecParameters) -> Result<Self, String> {
+        #[cfg(all(feature = "call", not(target_family = "wasm")))]
+        if params.codec == symphonia::core::codecs::CODEC_TYPE_OPUS {
+            return Ok(Self::Opus {
+                decoder: crate::codec::AudioDecoder::new()?,
+                behind: pre_skip(params.extra_data.as_deref()),
+            });
+        }
+        symphonia::default::get_codecs()
+            .make(params, &DecoderOptions::default())
+            .map(Self::Read)
+            .map_err(|error| format!("this app plays no sound coded as {name} is: {error}"))
+    }
+
+    fn mono(&mut self, packet: &Packet) -> Result<Option<Vec<f32>>, Error> {
+        match self {
+            Self::Read(decoder) => match decoder.decode(packet) {
+                Ok(decoded) => Ok(Some(mixed(decoded))),
+                Err(Error::DecodeError(_)) => Ok(None),
+                Err(error) => Err(error),
+            },
+            #[cfg(all(feature = "call", not(target_family = "wasm")))]
+            Self::Opus { decoder, behind } => {
+                let Ok(mut samples) = decoder.decode_any(packet.buf()) else {
+                    return Ok(None);
+                };
+                let early = samples.len().min(*behind);
+                *behind -= early;
+                samples.drain(..early);
+                Ok(Some(samples))
+            }
+        }
+    }
+}
+
+#[cfg(all(feature = "call", not(target_family = "wasm")))]
+fn pre_skip(head: Option<&[u8]>) -> usize {
+    match head.and_then(|head| head.get(10..12)) {
+        Some(&[low, high]) => u16::from_le_bytes([low, high]).into(),
+        _ => 0,
+    }
+}
+
+fn mixed(decoded: AudioBufferRef<'_>) -> Vec<f32> {
+    let spec = *decoded.spec();
+    let channels = spec.channels.count().max(1);
+    let mut interleaved = SampleBuffer::<f32>::new(decoded.capacity() as u64, spec);
+    interleaved.copy_interleaved_ref(decoded);
+    let frames = interleaved.samples().chunks(channels);
+    frames
+        .map(|frame| frame.iter().sum::<f32>() / channels as f32)
+        .collect()
 }
 
 impl Sound {
@@ -39,9 +104,7 @@ impl Sound {
             Some(track) => (track.id, track.codec_params.clone()),
             None => return Err(format!("{name} holds no sound")),
         };
-        let decoder = symphonia::default::get_codecs()
-            .make(&params, &DecoderOptions::default())
-            .map_err(|error| format!("this app plays no sound coded as {name} is: {error}"))?;
+        let decoder = Decodes::of(name, &params)?;
         let rate = match params.sample_rate {
             Some(rate) if rate > 0 => rate,
             _ => return Err(format!("{name} names no sample rate")),
@@ -71,21 +134,11 @@ impl Sound {
             if packet.track_id() != self.track {
                 continue;
             }
-            let decoded = match self.decoder.decode(&packet) {
-                Ok(decoded) => decoded,
-                Err(Error::DecodeError(_)) => continue,
-                Err(error) => return Err(format!("{}: {error}", self.name)),
-            };
-            let spec = *decoded.spec();
-            let channels = spec.channels.count().max(1);
-            let mut interleaved = SampleBuffer::<f32>::new(decoded.capacity() as u64, spec);
-            interleaved.copy_interleaved_ref(decoded);
-            let frames = interleaved.samples().chunks(channels);
-            return Ok(Some(
-                frames
-                    .map(|frame| frame.iter().sum::<f32>() / channels as f32)
-                    .collect(),
-            ));
+            let samples =
+                (self.decoder.mono(&packet)).map_err(|error| format!("{}: {error}", self.name))?;
+            if samples.is_some() {
+                return Ok(samples);
+            }
         }
     }
 }

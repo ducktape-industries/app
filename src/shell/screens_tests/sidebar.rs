@@ -3,8 +3,10 @@
 //! `gate.rs`' rows, a dialog over it `root_tests.rs`'.
 use super::*;
 use crate::shell::PaneMessage;
+use crate::shell::entities::Entities;
 use crate::shell::layers::tests::pane;
 use crate::ui::layout::HELP;
+use ducktape_host::session::Link;
 
 const RAIL: f32 = crate::shell::layers::NETWORK_RAIL;
 
@@ -15,7 +17,7 @@ pub(super) fn sidebar(programs: &[&str], windows: &[(&'static str, Option<&str>)
     let mut layout = crate::ui::layout::Layout::default();
     for (program, title) in windows {
         layout.split(program);
-        let instance = layout.panes[layout.focused].instance;
+        let instance = layout.panes[layout.focused()].instance;
         layout.set_title(instance, title.map(Into::into));
     }
     layout.measure((1280. - RAIL - crate::shell::layers::SIDEBAR, 800.));
@@ -43,7 +45,7 @@ fn instances(view: &Entity<WindowRoot>, native: &mut VisualTestContext) -> Vec<u
 fn front(view: &Entity<WindowRoot>, native: &mut VisualTestContext) -> u64 {
     view.read_with(native, |view, cx| {
         let layout = view.layout(cx);
-        layout.panes[layout.focused].instance
+        layout.panes[layout.focused()].instance
     })
 }
 
@@ -80,6 +82,134 @@ fn the_column_draws_no_rows_of_its_own(cx: &mut TestAppContext) {
     for id in ["rail-notifications", "rail-connection", "rail-account"] {
         node(&nodes, &format!("shell:{id}"));
     }
+}
+
+#[gpui_kit::test]
+fn the_networks_place_on_the_rail_is_empty_while_the_mark_stands_on_the_desk(
+    cx: &mut TestAppContext,
+) {
+    use crate::runtime::Roster;
+    let (view, mut native) = open(sidebar(&["side-chat"], &[]), cx);
+    let app = entities(&view, &mut native);
+    let mut stands = |roster: Roster| {
+        app.rail
+            .update(&mut native, |rail, cx| rail.read_off(roster, cx));
+        native.update(drawn);
+        ["app-mark", "app-mark/place"].map(|at| native.debug_bounds(at).is_some())
+    };
+    assert_eq!(stands(Roster::unlisted("no route")), [true; 2]);
+    assert_eq!(stands(Roster::listing(&["side-chat"])), [false; 2]);
+}
+
+fn linked(app: &Entities, link: Link, native: &mut VisualTestContext) {
+    app.session.update(native, |session, cx| {
+        let mut state = session.get().clone();
+        state.link = link;
+        session.seed(state, cx);
+    });
+    native.run_until_parked();
+    native.update(drawn);
+}
+
+fn refused() -> Link {
+    Link::Disconnected(Phrase::as_is("node answered 403: forbidden"))
+}
+
+fn animated(app: &Entities, native: &mut VisualTestContext) {
+    native.update(|_, cx| cx.set_reduce_motion(false));
+    crate::shell::layers::tests::set_motion(app, true, native);
+    native.update(drawn);
+}
+
+#[gpui_kit::test]
+fn a_refusal_is_said_by_the_networks_own_mark_and_leaves_with_a_press(cx: &mut TestAppContext) {
+    use crate::shell::layers::tests::{named, press};
+    let (view, mut native) = open(sidebar(&["side-chat"], &[("side-chat", None)]), cx);
+    let app = entities(&view, &mut native);
+    let desk = |native: &mut VisualTestContext| {
+        native.update(drawn);
+        native.update(|_, cx| view.read(cx).layout(cx).clone())
+    };
+    native.update(|_, cx| cx.set_reduce_motion(true));
+    let before = desk(&mut native);
+    linked(&app, refused(), &mut native);
+    let after = desk(&mut native);
+    assert_eq!((after.desk, after.over), (before.desk, before.over));
+    assert_eq!(after.panes[0].frame, before.panes[0].frame);
+    let marks = |native: &mut VisualTestContext| {
+        ["refused/mark", "app-mark/place"].map(|at| native.debug_bounds(at).is_some())
+    };
+    assert_eq!(
+        marks(&mut native),
+        [true; 2],
+        "out of its tile, its place empty"
+    );
+    press("Try again", &mut native);
+    let shown = crate::shell::layers::tests::drawn(&mut native);
+    assert!(!named(&shown, "Try again"), "{shown:?}");
+    assert!(named(&shown, "Reconnecting"), "{shown:?}");
+    assert_eq!(marks(&mut native), [false; 2], "it did not go home");
+}
+
+#[gpui_kit::test]
+fn the_mark_steps_out_of_its_tile_and_the_rows_are_sized_once(cx: &mut TestAppContext) {
+    let (view, mut native) = open(sidebar(&["side-chat"], &[]), cx);
+    let app = entities(&view, &mut native);
+    animated(&app, &mut native);
+    let slot = |native: &mut VisualTestContext| native.debug_bounds("sidebar-slot").unwrap().size;
+    let whole = slot(&mut native);
+    linked(&app, refused(), &mut native);
+    let place = native.debug_bounds("app-mark/place").unwrap();
+    assert_eq!(native.debug_bounds("refused/mark"), Some(place));
+    let mut seen = Vec::new();
+    for _ in 0..60 {
+        native
+            .executor()
+            .advance_clock(std::time::Duration::from_millis(16));
+        native.update(drawn);
+        seen.push(slot(&mut native).height);
+    }
+    seen.dedup();
+    assert_eq!(seen.len(), 2, "the program among the rows was resized over");
+    assert!(seen[0] == whole.height && seen[1] < whole.height);
+    let mark = native.debug_bounds("refused/mark").unwrap().origin;
+    assert_eq!(mark, gpui_kit::point(px(RAIL + 14.), px(36. + 14.)));
+    linked(&app, Link::Reconnecting, &mut native);
+    assert_eq!(slot(&mut native), whole, "the rows waited for the mark");
+}
+
+#[gpui_kit::test]
+fn a_mark_out_of_its_tile_is_home_at_once_where_no_rows_are(cx: &mut TestAppContext) {
+    use crate::backend::Layout;
+    let (view, mut native) = open(sidebar(&["side-chat"], &[]), cx);
+    let app = entities(&view, &mut native);
+    animated(&app, &mut native);
+    linked(&app, refused(), &mut native);
+    let place = |native: &mut VisualTestContext| native.debug_bounds("app-mark/place").is_some();
+    assert!(place(&mut native));
+    app.prefs.update(&mut native, |prefs, cx| {
+        prefs.set_layout(Layout::MenuBar, cx)
+    });
+    native.run_until_parked();
+    native.update(drawn);
+    assert!(!place(&mut native), "the menu bar's rail has an empty tile");
+}
+
+#[gpui_kit::test]
+fn the_mark_in_its_tile_breathes_only_while_its_node_is_reached_for(cx: &mut TestAppContext) {
+    let (view, mut native) = open(sidebar(&["side-chat"], &[]), cx);
+    let app = entities(&view, &mut native);
+    let mut breathes = |link: Link| {
+        linked(&app, link, &mut native);
+        native.update(|_, cx| {
+            let root = view.read(cx);
+            let networks = &root.app.windows.read(cx).own(root.key).unwrap().networks;
+            let tiles = &networks.read(cx).get().tiles;
+            tiles.iter().any(|tile| tile.reached_for)
+        })
+    };
+    assert!(breathes(Link::Reconnecting) && breathes(Link::Offline));
+    assert!(!breathes(refused()) && !breathes(Link::Connected));
 }
 
 #[gpui_kit::test]

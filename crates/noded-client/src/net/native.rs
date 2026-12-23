@@ -4,6 +4,7 @@
 //! Every answer is asked for in brotli and read as the bytes it was before, whichever of them brought it.
 
 use crate::ways::{Carried, Held, Opener, Route};
+use crate::wire::READ_HEADER;
 use crate::words::{own, told};
 use crate::{Error, Result, refusal};
 use async_compression::tokio::bufread::BrotliDecoder;
@@ -23,13 +24,16 @@ use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio_tungstenite::Connector;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
-use tokio_tungstenite::tungstenite::http::Uri;
+use tokio_tungstenite::tungstenite::handshake::client::Request;
+use tokio_tungstenite::tungstenite::http::{HeaderValue, Uri};
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::{Error as WsError, Message};
 use tokio_util::io::{ReaderStream, StreamReader};
 
 const CODING: &str = "br";
 const HTTP2_DEFAULT_FRAME: usize = 1 << 14;
+
+pub(crate) const SOCKET_TAKES_HEADERS: bool = true;
 
 #[derive(Clone)]
 pub(crate) struct Net {
@@ -88,8 +92,23 @@ impl Net {
     }
 
     pub(crate) async fn post(&self, url: &str, body: Vec<u8>) -> Result<Answer> {
-        self.sent(url, |client, url| client.post(url).body(body))
-            .await
+        self.post_with(url, &[], body).await
+    }
+
+    pub(crate) async fn post_with(
+        &self,
+        url: &str,
+        headers: &[(String, String)],
+        body: Vec<u8>,
+    ) -> Result<Answer> {
+        self.sent(url, |client, url| {
+            let mut request = client.post(url);
+            for (name, value) in headers {
+                request = request.header(name.as_str(), value.as_str());
+            }
+            request.body(body)
+        })
+        .await
     }
 
     pub(crate) async fn post_text(&self, url: &str, kind: &str, text: String) -> Result<Answer> {
@@ -127,13 +146,15 @@ impl Net {
     pub(crate) async fn socket_kept(
         &self,
         url: &str,
+        pass: Option<&str>,
     ) -> Result<rt::BoxStream<'static, Result<Vec<u8>>>> {
-        self.kept(url, futures::stream::pending::<Message>()).await
+        self.kept(url, pass, futures::stream::pending::<Message>())
+            .await
     }
 
-    pub(crate) async fn duplex(&self, url: &str) -> Result<super::Duplex> {
+    pub(crate) async fn duplex(&self, url: &str, pass: Option<&str>) -> Result<super::Duplex> {
         let (sender, sending) = mpsc::unbounded::<Vec<u8>>();
-        let socket = self.kept(url, sending.map(Message::Binary)).await?;
+        let socket = self.kept(url, pass, sending.map(Message::Binary)).await?;
         Ok((sender, socket))
     }
 
@@ -164,6 +185,7 @@ impl Net {
     async fn kept(
         &self,
         url: &str,
+        pass: Option<&str>,
         outgoing: impl Stream<Item = Message> + Send + 'static,
     ) -> Result<rt::BoxStream<'static, Result<Vec<u8>>>> {
         let config = Some(unbounded());
@@ -171,9 +193,7 @@ impl Net {
         let mut settled = Settled(self.held(url));
         let opened = match self.over(url).await? {
             Some(way) => {
-                let request = plain_scheme(url)
-                    .into_client_request()
-                    .map_err(not_opened)?;
+                let request = opening(&plain_scheme(url), pass)?;
                 let stream = way
                     .held
                     .opener
@@ -192,7 +212,7 @@ impl Net {
                 }
             }
             None => {
-                let request = url.into_client_request().map_err(not_opened)?;
+                let request = opening(url, pass)?;
                 match reached(request.uri()).await {
                     Ok(stream) => {
                         let tls = Some(Connector::Rustls(rt::tls::client()));
@@ -291,6 +311,15 @@ fn client(
         None => builder,
     };
     builder.build().expect("the HTTP client")
+}
+
+fn opening(url: &str, pass: Option<&str>) -> Result<Request> {
+    let mut request = url.into_client_request().map_err(not_opened)?;
+    if let Some(pass) = pass {
+        let pass = HeaderValue::from_str(pass).map_err(|error| not_opened(error.into()))?;
+        request.headers_mut().insert(READ_HEADER, pass);
+    }
+    Ok(request)
 }
 
 fn under(base: &str, url: &str) -> bool {

@@ -6,10 +6,9 @@ use super::{Derived, Nets, Prefs, Slice, Windows};
 use crate::runtime::{WindowKey, slot};
 use crate::shell::WindowKind;
 use crate::ui::layout::Layout;
+use ducktape_host::session::slot_feed::{publish_rail, publish_unread, sidebar_of};
 use gpui_kit::{AnyEntity, AppContext as _, Context, Entity, Subscription, WeakEntity};
-use view_wire::methods::{
-    SlotDoorless, SlotPane, SlotRail, SlotRow, SlotUnread, SlotUnreadItem, SlotWindow,
-};
+use view_wire::methods::{SlotPane, SlotWindow};
 
 pub(crate) struct SlotFeed {
     windows: WeakEntity<Windows>,
@@ -103,47 +102,10 @@ impl SlotFeed {
                 }
             }
             slot::publish_windows(&chain, front.map(number), shown);
-            let rail = net.rail.read(cx);
-            slot::publish_doorless(&chain, doorless_of(rail.rows()));
-            let rows = rail
-                .rows()
-                .iter()
-                .filter(|row| row.ships == crate::runtime::Ships::View)
-                .map(|row| SlotRow {
-                    program: row.program.to_owned(),
-                    label: row.label.clone(),
-                    group: row.group.clone(),
-                    badge: rail.badge(row.program),
-                })
-                .collect();
-            slot::publish_rail(&chain, SlotRail { rows });
-            let items = (net.notifications.read(cx).unread_items().into_iter())
-                .map(|item| SlotUnreadItem {
-                    program: item.program,
-                    item: item.item,
-                    title: item.title,
-                    unread: item.unread,
-                    posted: u64::try_from(item.posted).unwrap_or(0),
-                })
-                .collect();
-            slot::publish_unread(&chain, SlotUnread { items });
+            publish_rail(&chain, net.rail.read(cx));
+            publish_unread(&chain, net.notifications.read(cx));
         }
     }
-}
-
-fn doorless_of(rows: &[crate::runtime::RailRow]) -> SlotDoorless {
-    let programs = (rows.iter())
-        .filter(|row| row.ships == crate::runtime::Ships::View)
-        .filter(|row| row.door == crate::runtime::Door::LinksOnly)
-        .map(|row| row.program.to_owned())
-        .collect();
-    SlotDoorless { programs }
-}
-
-fn sidebar_of(chain: &super::Chain) -> Option<&'static str> {
-    (chain.node.as_ref())
-        .and_then(|node| node.roles.bound(slot::ROLE).ok())
-        .map(|program| crate::runtime::intern(program))
 }
 
 fn number(key: WindowKey) -> u32 {
@@ -159,7 +121,7 @@ fn window_of(key: WindowKey, layout: &Layout) -> SlotWindow {
         .collect();
     let front_pane = views
         .iter()
-        .position(|(index, _)| *index == layout.focused)
+        .position(|(index, _)| layout.front() == Some(*index))
         .unwrap_or(views.len());
     let panes = views
         .iter()
@@ -181,32 +143,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_slot_hears_which_views_on_the_rail_have_no_door_of_their_own() {
-        let row = |program: &'static str, ships, door| crate::runtime::RailRow {
-            program,
-            label: program.into(),
-            icon: String::new(),
-            tint: view_wire::manifest::Tint::None,
-            group: None,
-            description: String::new(),
-            note: None,
-            ships,
-            prep: crate::runtime::Prep::Settled,
-            door,
-        };
-        use crate::runtime::{Door, Ships};
-        let rows = [
-            row("chat", Ships::View, Door::Rail),
-            row("conversations", Ships::View, Door::LinksOnly),
-            row("profile", Ships::View, Door::LinksOnly),
-            row("identity", Ships::View, Door::Settings),
-            row("blobs", Ships::Nothing, Door::Rail),
-        ];
-        assert_eq!(doorless_of(&rows).programs, ["conversations", "profile"]);
-        assert!(doorless_of(&rows[..1]).programs.is_empty());
-    }
-
-    #[test]
     fn a_window_lists_its_views_with_their_items_and_titles_and_which_is_in_front() {
         let mut layout = Layout::default();
         let mut chat = crate::ui::layout::Pane::new("chat");
@@ -214,7 +150,7 @@ mod tests {
         chat.title = Some("#general".into());
         let pages = crate::ui::layout::Pane::new("pages");
         layout.panes = vec![chat, pages];
-        layout.focused = 1;
+        layout.focus(1);
         let shown = window_of(WindowKey(3), &layout);
         assert_eq!(shown.window, 3);
         assert_eq!(shown.front_pane, 1);
@@ -239,7 +175,7 @@ mod tests {
             crate::ui::layout::Pane::new("chat"),
             crate::ui::layout::Pane::new(crate::ui::layout::HELP),
         ];
-        layout.focused = 1;
+        layout.focus(1);
         let shown = window_of(WindowKey(1), &layout);
         assert_eq!(shown.panes.len(), 1);
         assert_eq!(shown.front_pane, 1);

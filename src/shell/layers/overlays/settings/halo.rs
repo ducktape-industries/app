@@ -3,24 +3,24 @@
 //! what its owner rules for it, each switch the owner's op.
 use super::networks::eyebrow;
 use super::setting;
+use crate::shell::entities::NetworksShown;
 use crate::shell::halo_log::drawn::show_file;
 use crate::shell::ink::{self, Ink, sans};
 use ducktape_host::contract::HaloStop;
 use ducktape_host::locale::{Phrase, Tongue, Words};
-use ducktape_host::session::{Halo, HaloRun, HaloState, Hosted, Ruled, Switch};
+use ducktape_host::session::{Halo, HaloRefused, HaloRun, Hosted, Ruled, Switch};
 use gpui_kit::*;
 
 mod feed;
 
 pub(super) fn section(
     halo: &Entity<Halo>,
-    state: &HaloState,
-    on: bool,
-    network: &str,
+    states: &NetworksShown,
     open_log: impl Fn(&mut App) + 'static,
     ink: &Ink,
     t: Tongue,
 ) -> Div {
+    let (state, on, network) = (&states.halo, states.halo_on, states.name.as_str());
     let run_here = t.says("Run a halo here", "여기서 halo 실행");
     let run = setting(
         run_here.clone(),
@@ -42,33 +42,29 @@ pub(super) fn section(
         run,
     ];
     if on {
-        rows.push(running(halo, state, network, ink, t));
+        rows.push(running(halo, states, ink, t));
         rows.push(log_row(&state.run, open_log, ink, t));
         rows.extend(state.key.as_deref().map(|key| key_row(key, ink, t)));
         rows.extend(state.refused.as_ref().map(|why| {
             ink::note(
                 "settings/halo/refused",
-                t.says(
-                    format!("Not done: {}", why.of(t)),
-                    format!("하지 못했습니다: {}", why.of(t)),
-                ),
-                ink.danger,
+                not_done(why, network, t),
+                tone(why, ink),
             )
             .py(px(8.))
         }));
         match &state.ruled {
             None => {}
-            Some(Err(why)) => rows.push(
-                ink::note(
-                    "settings/halo/unread",
-                    t.says(
-                        format!("What you rule here could not be read: {}", why.of(t)),
-                        format!("여기서 정한 설정을 읽지 못했습니다: {}", why.of(t)),
-                    ),
-                    ink.danger,
-                )
-                .py(px(8.)),
-            ),
+            Some(Err(HaloRefused::Unreached)) => rows.push(setting(
+                t.says("What runs here", "배치 설정"),
+                t.says(
+                    "It shows here once the network connects.",
+                    "연결되면 여기에 나옵니다.",
+                ),
+                Empty,
+                ink,
+            )),
+            Some(Err(HaloRefused::Said(why))) => rows.push(unread(halo, why, ink, t)),
             Some(Ok(ruled)) => {
                 rows.extend(ruled.no_account.as_deref().map(|why| {
                     ink::note(
@@ -96,7 +92,66 @@ fn sent(
     move |cx: &mut App| halo.update(cx, |halo, cx| run(halo, cx))
 }
 
-fn running(halo: &Entity<Halo>, state: &HaloState, network: &str, ink: &Ink, t: Tongue) -> Div {
+fn tone(why: &HaloRefused, ink: &Ink) -> Hsla {
+    match why {
+        HaloRefused::Unreached => ink.muted,
+        HaloRefused::Said(_) => ink.danger,
+    }
+}
+
+fn not_done(why: &HaloRefused, network: &str, t: Tongue) -> Words {
+    match why {
+        HaloRefused::Unreached => t.says(
+            format!("Can't connect to {network}, so this may not be done. If it was, it shows here by itself."),
+            format!("{network}에 연결할 수 없어 바뀌었는지 알 수 없습니다. 바뀌었다면 여기에 저절로 나옵니다."),
+        ),
+        HaloRefused::Said(why) => t.says(
+            format!("Not done: {}", why.of(t)),
+            format!("하지 못했습니다: {}", why.of(t)),
+        ),
+    }
+}
+
+fn unread(halo: &Entity<Halo>, why: &Phrase, ink: &Ink, t: Tongue) -> Div {
+    let again = ink::button(
+        "settings/halo/again",
+        t.says("Try again", "다시 시도"),
+        ink::Kind::Small,
+        sent(halo, Halo::read),
+        false,
+        ink,
+    );
+    let said = t.says(
+        format!("What you rule here could not be read: {}", why.of(t)),
+        format!("여기서 정한 설정을 읽지 못했습니다: {}", why.of(t)),
+    );
+    let words = ink::note("settings/halo/unread", said, ink.danger);
+    div()
+        .flex()
+        .items_center()
+        .justify_between()
+        .gap(px(12.))
+        .py(px(8.))
+        .child(words.min_w_0())
+        .child(again)
+}
+
+/// Where a listed halo stands, by the halo's own link to the network and never the app's.
+fn standing(network: &str, away: bool, t: Tongue) -> Words {
+    match away {
+        false => t.says(
+            format!("Listed on {network}"),
+            format!("{network}에 올라 있음"),
+        ),
+        true => t.says(
+            format!("Can't connect to {network} right now"),
+            format!("지금 {network}에 연결할 수 없습니다"),
+        ),
+    }
+}
+
+fn running(halo: &Entity<Halo>, states: &NetworksShown, ink: &Ink, t: Tongue) -> Div {
+    let state = &states.halo;
     let muted = ink.muted;
     let waits = matches!(state.run, HaloRun::Off | HaloRun::Starting);
     let said = |title: Words, color: Hsla, detail: Option<Words>| {
@@ -130,13 +185,10 @@ fn running(halo: &Entity<Halo>, state: &HaloState, network: &str, ink: &Ink, t: 
         HaloRun::Listed => row.child(said(
             t.says("Running", "실행 중"),
             ink.ink,
-            Some(t.says(
-                format!("Listed on {network}"),
-                format!("{network}에 올라 있음"),
-            )),
+            Some(standing(&states.name, state.away, t)),
         )),
         HaloRun::Stopped(stop) => {
-            let (title, detail) = stopped(stop, network, t);
+            let (title, detail) = stopped(stop, &states.name, t);
             let start = ink::button_named(
                 "settings/halo/start",
                 t.says("Start", "시작"),
@@ -367,4 +419,16 @@ fn program_row(halo: &Entity<Halo>, hosted: &Hosted, network: &str, ink: &Ink, t
             flip,
             ink,
         ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Tongue, standing};
+
+    #[test]
+    fn a_halo_is_said_to_be_listed_only_while_it_reaches_its_network() {
+        let said = |away| standing("testpond", away, Tongue::English);
+        assert_eq!(said(false), "Listed on testpond");
+        assert_eq!(said(true), "Can't connect to testpond right now");
+    }
 }

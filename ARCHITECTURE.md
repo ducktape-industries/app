@@ -72,8 +72,9 @@ programs and then moves the pin here.
   the app signs and forwards `body` and returns the program's bytes as they
   are. `op.bulk` carries several such steps, signs them as one `$bulk` frame
   and returns each step's bytes. `program.describe` makes an op readable by running the program's own
-  describe module, sandboxed. What an op takes away is its program's to say as well (its warning
-  module): the app words no op of a program, and asks the person where that module says to.
+  describe module, sandboxed, and, for an op it carries for another program, that program's.
+  What an op takes away is its program's to say as well (its warning module): the app words no op
+  of a program, and asks the person where that module says to.
 - **No program state.** The app's entities hold the node, the key, the
   account, which screen shows and where panes sit. What a person does inside
   a program lives in that program's view.
@@ -88,6 +89,15 @@ programs and then moves the pin here.
   is the one interface a shell implements and the one it is handed back:
   `OsServices` and `Inbound` from shell to core, `Host` and `Boot` back.
   `tools/dep-gate.sh` keeps the core free of every shell, OS and key crate.
+- **Shell and sidebar view.** The program in the network's `sidebar` role draws
+  the sidebar on the desktop and the main screen on the phone. Both shells tell
+  it windows, openings and unread items through
+  `crates/host/src/session/slot_feed.rs`. On the phone its manifest's `places`
+  are the dock's first cells: a pressed cell is a `host.route`, and the lit cell
+  is the place the view names in `host.showing`. With no such view, or one that
+  names no places, the phone shows its own Home. Whichever of the two is the
+  dock's first root carries the network drawer. The view hears the phone's Back
+  before the phone does.
 - **Host and view runner.** `crates/view-runner` is the contract between the
   host and whatever runs a view's code (wasmtime, JavaScriptCore, the page's
   WebAssembly); its README holds the rules every runner keeps.
@@ -243,6 +253,17 @@ read there: `Nets` keeps no copy. A network is signed in when its `Screen`
 says so, and a console keeps only the shape its own window was last given.
 A visit owns the link it was started for, and both end together.
 
+A network asked for by name, from the switcher, Spotlight, a menu or a notice,
+comes in front through one decision, `Windows::switch_console_to`: one with a
+console of its own has that one brought forward, and any other takes over the
+console in front or gets one of its own, whichever `notify::OpensIn` the press
+carries. A notice's press carries one only from the button that names it; the
+notice itself follows the person's setting (`Settings::other_network`), read as
+they click. `Center::offers` gives a banner that button for the place the
+setting is not, from the one fact the windows tell it, which network the console
+shows (`Center::console`). In separate windows there is no console to take over,
+so there is no button, and the setting is not listed.
+
 Whose network a link names is read by one function on the desktop and the
 phone, `Rail::opening`, before anything about this network's programs: a
 link of another chain is `Elsewhere` whatever is listed here. A reach ends
@@ -334,6 +355,79 @@ beside its code. The compiler does not keep that English out of a person's
 sentence, so a sentence takes `said()`, or `words::why` of an `io::Error`. The
 log, the command line, the local gateway and a diagnostic posted for others to
 read are English.
+
+## What failed
+
+Whatever the app could not read, open or start is a state of its owner, not a
+line in the log. It holds why, said once, in a sentence a person can act on
+(`Failure::said`, `ProgramList::why`), of the network they know; the
+transport's own words go to the log. That a network is away is said once.
+
+While no program is listed yet, the app's own mark stands in the programs'
+place, in the middle of the desk or of the phone's Home
+(`crates/host/src/render/app_mark.rs`). It breathes alone while the app waits
+for the first read, or for the one a person asked for with Try again
+(`ProgramList::Coming`, `ProgramList::AskedAgain`). Where a read failed it is
+still, over why and Try again; the app's own later reads move nothing there,
+so a screen at rest stays at rest. From that failure until a read lists the
+programs (`Rail::unread`), the network's place on the rail or in the phone's
+header is an empty outline, the bar says nothing, nothing stands over the
+page, and the panes that show a program are off the desk
+(`Layout::on_the_desk`, `src/ui/layout.rs`, which alone answers what is drawn,
+covered and in front). The panes are back once a read lists the programs; the
+app's own (Settings, Help, a file) stay throughout.
+
+In use, a node that is away is quiet words beside the network's name or the
+bar's dot and no more: the app reaches for it again by itself, whether the node
+restarts or this device is offline, so a person has nothing to do
+(`Rail::link_shown` makes the two one). One rule tells that from a node that
+refused the app, which only a person asks again (`Link::given_up`): the
+network's mark breathes while the app reaches for the node, and is still, over
+why and Try again (`Link::away`), where it does not. In the sidebar the mark
+steps out of its tile to say so over the rows, and goes home at the press
+(`src/shell/layers/chrome/refused.rs`); on the phone's Home it stands under the
+mark in the header. The bar says it beside its dot, which breathes by the same
+rule and is red and still where the node cannot be reached
+(`status_bar::pulse`). No window on the desk moves for either. A window without
+that chrome (a pop-out, a dialog, the launcher past Connect) says a refusal over
+its page, under the title bar. A pane that draws its view says nothing of it,
+and one whose own code alone is missing says that it opens by itself. That
+something opens by itself is never said of a node that refused the app, which
+only Try again reaches for. Red is for what a person has to mend.
+
+The state names the event that leaves it, and no clock is one:
+
+- **The network is reached again.** A connect, or the first head once a node
+  could not be asked. `On::asked` (`crates/host/src/runtime/roster.rs`) asks a
+  read again there, so its caller hears what a node said or that the network
+  went. A follower that keeps a feed of its own waits on the same watch
+  (`Network::reached`): for another connection and, once a read reached no
+  node, for the next block. The
+  file an artifact page shows says that no node could be reached and is
+  loaded again there by the page's follower; the page's other reads wait
+  (`artifact::read`, `crates/host/src/runtime/kernel/node/artifact.rs`). The
+  halo rows of Settings, too, are read again there (`Network::when_reached`). A
+  view whose code could not be asked for has the next block read the list
+  again, which asks for it again (`Roster::asks_at_the_next_block`).
+- **The program writes.** `runtime::writes` follows one program, as the halo
+  rows of Settings follow the rules they show.
+- **The person presses.** Try again, beside the one place that says why: it
+  reaches for the node, whose link says so until it answers
+  (`Session::poll_now`), and reads again. In a pane it stands only where no
+  other event brings its view (`Failure::asks_again_by_itself`).
+
+Only an answer about the thing itself is kept: that a node holds no such
+blob, that a module reads no such op. That a node or a runner could not
+answer is never kept (`Fetch::Unreachable`, `view_runner::Unanswered::Runner`).
+
+What a view follows through its node names how a connect opens it again
+(`Follow` in `crates/host/src/runtime/kernel/node.rs`), and a seat that is
+starting, replacing or handing over its view holds that one `Step`
+(`crates/host/src/runtime/seat.rs`), which `step_ended` alone ends, whether it
+landed, failed or lost its pane. A close ends what runs for the pane
+(`Mounted::leave`) and stays on its seat (`Mounted::closed`) until the seat is
+given back: the view's state is asked first (`Mounted::leave_state`), or as the
+step that runs ends.
 
 ## Updates
 
