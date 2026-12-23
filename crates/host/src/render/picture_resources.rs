@@ -1,6 +1,6 @@
 //! Decoding a view's picture (a raster, or an SVG drawn in its own colours) into a gpui
 //! `RenderImage`, bounded by the device's picture memory setting (`backend::memory_bounds`),
-//! and what the device viewer is handed of a picture it cannot show itself.
+//! what the device viewer is handed of a picture it cannot show itself, and one made small (`file.shrink`).
 use super::*;
 use image::{AnimationDecoder, ImageDecoder};
 use resvg::tiny_skia::{Pixmap, Transform};
@@ -158,6 +158,49 @@ pub(crate) fn viewer_item(name: String, chunks: Vec<Vec<u8>>) -> (String, Vec<Ve
         }
         None => (name, chunks),
     }
+}
+
+pub(crate) fn shrunk(bytes: &[u8], columns: u32, rows: u32) -> Result<Vec<[u8; 4]>, &'static str> {
+    let picture = encoded(bytes, None).and_then(|frames| frames.into_iter().next());
+    let pixels = picture.ok_or("the blobs hold no picture this host can decode")?;
+    let pixels = pixels.into_buffer();
+    let (width, height) = pixels.dimensions();
+    let fits = (1..=width).contains(&columns) & (1..=height).contains(&rows);
+    if !fits {
+        return Err("a grid has a cell or more each way, and no more than the picture has pixels");
+    }
+    let cell = |row, column| {
+        let across = covered(column, columns, width);
+        let down = covered(row, rows, height);
+        mean(
+            down.flat_map(|y| across.clone().map(move |x| (x, y)))
+                .map(|(x, y)| pixels.get_pixel(x, y)),
+        )
+    };
+    let cells = (0..rows).flat_map(|row| (0..columns).map(move |column| (row, column)));
+    Ok(cells.map(|(row, column)| cell(row, column)).collect())
+}
+
+fn covered(cell: u32, cells: u32, pixels: u32) -> std::ops::Range<u32> {
+    let edge = |cell: u32| u64::from(cell) * u64::from(pixels);
+    let from = edge(cell) / u64::from(cells);
+    let to = edge(cell + 1).div_ceil(u64::from(cells));
+    from as u32..to as u32
+}
+
+fn mean<'a>(pixels: impl Iterator<Item = &'a image::Rgba<u8>>) -> [u8; 4] {
+    let (mut sums, mut shown, mut count) = ([0u64; 3], 0u64, 0u64);
+    for image::Rgba([red, green, blue, alpha]) in pixels {
+        let alpha = u64::from(*alpha);
+        shown += alpha;
+        count += 1;
+        for (sum, part) in sums.iter_mut().zip([red, green, blue]) {
+            *sum += u64::from(*part) * alpha;
+        }
+    }
+    let [red, green, blue] = sums.map(|sum| sum.checked_div(shown).unwrap_or_default() as u8);
+    let alpha = shown.checked_div(count).unwrap_or_default() as u8;
+    [red, green, blue, alpha]
 }
 
 fn svg_png(bytes: &[u8]) -> Option<Vec<u8>> {
@@ -374,6 +417,42 @@ mod resource_limits {
         chunk(b"IDAT", &[0x78, 0x9c, 0x03, 0x00, 0x00, 0x00, 0x00, 0x01]);
         chunk(b"IEND", &[]);
         assert!(decode_image(&wire::ImageData::Encoded(png), None).is_none());
+    }
+
+    #[test]
+    fn a_picture_made_small_is_the_mean_of_each_cell_by_what_shows_of_its_pixels() {
+        let png = |pixels: image::RgbaImage| {
+            let mut png = Vec::new();
+            let mut out = std::io::Cursor::new(&mut png);
+            pixels.write_to(&mut out, image::ImageFormat::Png).unwrap();
+            png
+        };
+        let told = |pixels, columns, rows| shrunk(&png(pixels), columns, rows);
+        let sky = image::RgbaImage::from_fn(2, 4, |x, y| match (x, y) {
+            (_, 2..) => image::Rgba([10, 60, 20, 255]),
+            (0, _) => image::Rgba([40, 90, 200, 255]),
+            _ => image::Rgba([60, 110, 220, 255]),
+        });
+        let halves = vec![[50, 100, 210, 255], [10, 60, 20, 255]];
+        assert_eq!(told(sky.clone(), 1, 2), Ok(halves));
+        let sides = vec![[25, 75, 110, 255], [35, 85, 120, 255]];
+        assert_eq!(told(sky.clone(), 2, 1), Ok(sides));
+        let as_it_is: Vec<_> = sky.pixels().map(|pixel| pixel.0).collect();
+        assert_eq!(told(sky.clone(), 2, 4), Ok(as_it_is));
+        let thirds = vec![[50, 100, 210, 255], [30, 80, 115, 255], [10, 60, 20, 255]];
+        assert_eq!(told(sky.clone(), 1, 3), Ok(thirds));
+        for (columns, rows) in [(0, 1), (1, 0), (3, 1), (1, 5), (u32::MAX, u32::MAX)] {
+            assert!(
+                told(sky.clone(), columns, rows).is_err(),
+                "{columns} by {rows}"
+            );
+        }
+        let line = image::RgbaImage::from_fn(2, 1, |x, _| match x {
+            0 => image::Rgba([200, 0, 0, 255]),
+            _ => image::Rgba([0, 255, 0, 0]),
+        });
+        assert_eq!(told(line, 1, 1), Ok(vec![[200, 0, 0, 127]]));
+        assert!(shrunk(b"no picture", 1, 1).is_err());
     }
 
     fn gif(delay_ms: u32) -> Vec<u8> {

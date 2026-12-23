@@ -1,8 +1,9 @@
 //! Where a swipe from anywhere begins: iOS's swipe back, beside the left edge's, and on either OS the tabs' at a tab root.
 //! The OS asks [`begins`] (Android: [`pages`]) inside its touch handling, where nothing of the app may be reached, so each
 //! draw publishes what the answer needs ([`publish`]). The left edge's asks nothing; [`crosses`] judges either's release.
+//! A pinch is asked for the same way ([`pinches`]).
 
-use gpui_kit::{Pixels, Point, px};
+use gpui_kit::{Bounds, Pixels, Point, px};
 use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
@@ -20,6 +21,8 @@ pub struct Shown {
     /// The boxes that take a sideways drag themselves, in the window's
     /// points.
     pub claimed: Vec<ducktape_host::render::SidewaysDrag>,
+    /// The boxes that hear a pinch, in the window's points.
+    pub pinched: Vec<Bounds<Pixels>>,
 }
 
 static SHOWN: Mutex<Shown> = Mutex::new(Shown {
@@ -27,6 +30,7 @@ static SHOWN: Mutex<Shown> = Mutex::new(Shown {
     tabs: false,
     drawer: false,
     claimed: Vec::new(),
+    pinched: Vec::new(),
 });
 
 const LONG_PRESS: Duration = Duration::from_millis(500);
@@ -70,6 +74,12 @@ pub fn pages(start: Point<Pixels>, moved: Point<Pixels>, held: Duration) -> bool
     begins_on(&shown(), start, moved, held, false)
 }
 
+/// Whether the last draw showed something at `at` that hears a pinch: no
+/// pinch begins anywhere else, so two fingers there go on as they did.
+pub fn pinches(at: Point<Pixels>) -> bool {
+    shown().pinched.iter().any(|bounds| bounds.contains(&at))
+}
+
 fn shown() -> std::sync::MutexGuard<'static, Shown> {
     SHOWN.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -110,7 +120,7 @@ pub(super) fn unresisted(at: f32, width: f32) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui_kit::{Bounds, point, size};
+    use gpui_kit::{point, size};
 
     fn at(x: f32, y: f32) -> Point<Pixels> {
         point(px(x), px(y))
@@ -127,6 +137,7 @@ mod tests {
                 bounds: scroller,
                 only: None,
             }],
+            ..Shown::default()
         };
         let still = Duration::from_millis(80);
         let begins_on =

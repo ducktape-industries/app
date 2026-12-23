@@ -12,6 +12,8 @@ const FAINT: u32 = 0xd0d7de;
 const ACCENT: u32 = 0x0969da;
 const CHOSEN: u32 = 0xddf4ff;
 const PRESSED: u32 = 0x0550ae;
+const AGENT: u32 = 0x7a4bd8;
+const AGENT_SOFT: u32 = 0xf0eafc;
 
 struct Shot {
     width: u32,
@@ -362,6 +364,43 @@ fn waits(film: Film) -> Vec<Shot> {
     Camera::open(220., 64., page(vec![line])).roll(75)
 }
 
+fn light(film: Film) -> Vec<Shot> {
+    let motion = wire::Motion {
+        light: Some(wire::Light {
+            rest: 0.5,
+            reach: 54.,
+            timing: wire::Timing {
+                duration_ms: 1900,
+                delay_ms: 0,
+                curve: wire::Curve {
+                    steps: Some(57),
+                    ..Default::default()
+                },
+            },
+        }),
+        ..Default::default()
+    };
+    let said = boxed(
+        "said",
+        div().text_color(rgb(AGENT)),
+        Some(motion),
+        None,
+        vec![words("words", "생각하고 있어요", None)],
+    );
+    let chip = boxed(
+        "chip",
+        div()
+            .rounded(px(6.))
+            .px(px(8.))
+            .py(px(2.))
+            .bg(rgb(AGENT_SOFT)),
+        None,
+        None,
+        vec![film.tree(said)],
+    );
+    Camera::open(160., 40., page(vec![chip])).roll(95)
+}
+
 fn link(copied: bool) -> wire::Node {
     let (key, text, colour) = match copied {
         true => ("copied", "Copied", ACCENT),
@@ -514,7 +553,8 @@ fn write_gif(shots: &[Shot], path: &std::path::Path) {
 
 type Scene = fn(Film) -> Vec<Shot>;
 
-const SCENES: [(&str, Scene); 5] = [
+const SCENES: [(&str, Scene); 6] = [
+    ("light", light),
     ("waits", waits),
     ("copied", copied),
     ("rows", chosen_rows),

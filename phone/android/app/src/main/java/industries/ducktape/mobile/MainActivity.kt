@@ -25,6 +25,7 @@ import android.view.KeyEvent
 import android.view.Menu
 import android.view.MenuItem
 import android.view.MotionEvent
+import android.view.ScaleGestureDetector
 import android.view.Surface
 import android.view.SurfaceHolder
 import android.view.SurfaceView
@@ -469,7 +470,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
         if (Pages.takes(event)) return super.dispatchTouchEvent(event)
-        if (swiped(event)) return true
+        if (swiped(event) || pinched(event)) return true
         return Native.touch(event.actionMasked, event.actionIndex, pointers(event)) || super.dispatchTouchEvent(event)
     }
 
@@ -572,6 +573,41 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
             this.tracker = null
         }
         return taken
+    }
+
+    private var pinching = false
+    private val pinches by lazy {
+        val heard = object : ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            private fun tell(fingers: ScaleGestureDetector, delta: Float, phase: Int) {
+                val dp = resources.displayMetrics.density
+                Native.pinch(fingers.focusX / dp, fingers.focusY / dp, delta, phase)
+            }
+
+            override fun onScaleBegin(fingers: ScaleGestureDetector): Boolean {
+                val dp = resources.displayMetrics.density
+                pinching = pinching || Native.pinchBegins(fingers.focusX / dp, fingers.focusY / dp)
+                if (pinching) tell(fingers, 0f, 0)
+                return pinching
+            }
+
+            override fun onScale(fingers: ScaleGestureDetector): Boolean {
+                tell(fingers, fingers.scaleFactor - 1f, 1)
+                return true
+            }
+
+            override fun onScaleEnd(fingers: ScaleGestureDetector) = tell(fingers, 0f, 2)
+        }
+        ScaleGestureDetector(this, heard).apply { isQuickScaleEnabled = false }
+    }
+
+    /** Two fingers over what hears a pinch, as the iOS launcher's `Pinch`: from there on the touch is theirs alone. */
+    private fun pinched(event: MotionEvent): Boolean {
+        val held = pinching
+        pinches.onTouchEvent(event)
+        if (pinching && !held) Native.touch(MotionEvent.ACTION_CANCEL, 0, pointers(event))
+        val over = event.actionMasked == MotionEvent.ACTION_UP || event.actionMasked == MotionEvent.ACTION_CANCEL
+        if (over) pinching = false
+        return pinching || held
     }
 
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {

@@ -398,7 +398,8 @@ impl ViewTree {
             ground: self.motions.ground.clone(),
             places: self.motions.places.clone(),
         });
-        let painted = motion.repeat.as_ref().map(|repeat| {
+        let repeat = motion.repeat.as_ref().filter(|_| motion.light.is_none());
+        let painted = repeat.map(|repeat| {
             let to = self.posed(look, &repeat.pose);
             Painted::of(look, &to, repeat)
         });
@@ -658,20 +659,10 @@ impl Painted {
         .map(|by| by * scale_factor);
         let within = self.within(bounds.scale(scale_factor), by);
         let centre = bounds.center().scale(scale_factor);
-        let steps = self.timing.curve.steps.and_then(NonZeroU32::new);
-        let steps = steps.filter(|_| !self.alternate);
-        let ease = match steps {
-            Some(_) => Rc::new(|t| t),
-            None => easing(&self.timing.curve),
-        };
-        let millis = |millis: u32| Duration::from_millis(u64::from(millis));
-        let lasts = millis(self.timing.duration_ms.max(1));
+        let (round, ease) = rounds(&self.timing, self.alternate);
         PaintMotion {
-            round: match steps {
-                Some(steps) => MotionRound::Even(lasts, steps),
-                None => MotionRound::Smooth(lasts),
-            },
-            delay: millis(self.timing.delay_ms),
+            round,
+            delay: Duration::from_millis(u64::from(self.timing.delay_ms)),
             essential: false,
             within,
             pose: Rc::new(move |t| {
@@ -933,6 +924,18 @@ fn motion_key(path: &AuthoredPath, id: &ElementId) -> u64 {
     let mut key = std::hash::DefaultHasher::new();
     (path, id, "motion").hash(&mut key);
     key.finish()
+}
+
+pub(super) fn rounds(
+    timing: &wire::Timing,
+    alternate: bool,
+) -> (MotionRound, Rc<dyn Fn(f32) -> f32>) {
+    let lasts = Duration::from_millis(u64::from(timing.duration_ms.max(1)));
+    let steps = timing.curve.steps.and_then(NonZeroU32::new);
+    match steps.filter(|_| !alternate) {
+        Some(steps) => (MotionRound::Even(lasts, steps), Rc::new(|t| t)),
+        None => (MotionRound::Smooth(lasts), easing(&timing.curve)),
+    }
 }
 
 fn easing(curve: &wire::Curve) -> Rc<dyn Fn(f32) -> f32> {

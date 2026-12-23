@@ -15,6 +15,10 @@
 //!   `ducktape_phone_swipe_let_go()`: let go, the shell judges whether it
 //!   goes back, or which tab it lands on; `ducktape_phone_swipe_cancel()`:
 //!   ended without going on.
+//! - `ducktape_phone_pinch_begins(x, y) -> begins`: whether something
+//!   under two fingers, their middle at (`x`, `y`), hears a pinch. Called
+//!   from inside UIKit's touch handling.
+//! - `ducktape_phone_pinch(x, y, delta, phase)`: that pinch ([`crate::os::pinch`]).
 //! - `ducktape_phone_link(url)`: a notice's link, tapped.
 //! - `ducktape_phone_wake(wake, languages) -> json`: what a VoIP push says,
 //!   no network asked ([`crate::ringing::opened`]); let go with
@@ -60,8 +64,7 @@
 //!   host's banner queue's).
 //! - `ducktape_phone_pick(multiple, ticket)`: the sheet of Photo Library and
 //!   Files to pick from (`Files.pick`); `ducktape_phone_keep(path, ticket)`:
-//!   a file to keep, a picture in Quick Look, any other in the share sheet
-//!   (`Files.keep`). Any thread (they hand on to the main queue).
+//!   a file to keep, in the share sheet (`Files.keep`). Any thread (they hand on to the main queue).
 //!
 //! The regular remote-notification token (kind `apns`, the one notices and
 //! ends are pushed to) comes through gpui_ios's delegate hooks, set on the
@@ -377,6 +380,21 @@ pub extern "C" fn ducktape_phone_swipe_let_go() {
 #[unsafe(no_mangle)]
 pub extern "C" fn ducktape_phone_swipe_cancel() {
     crate::os::send(ducktape_host::contract::Signal::SwipeCancelled);
+}
+
+/// Whether the screen at a point hears a pinch: UIKit asks before its
+/// recognizer takes two fingers that would else scroll.
+#[unsafe(no_mangle)]
+pub extern "C" fn ducktape_phone_pinch_begins(x: f64, y: f64) -> u8 {
+    let at = gpui_kit::point(gpui_kit::px(x as f32), gpui_kit::px(y as f32));
+    u8::from(crate::shell::swipe::pinches(at))
+}
+
+/// One step of a pinch at a point: how much it grew or shrank since the
+/// step before, and its phase as [`crate::os::pinch`] reads it.
+#[unsafe(no_mangle)]
+pub extern "C" fn ducktape_phone_pinch(x: f64, y: f64, delta: f64, phase: u8) {
+    crate::os::pinch(x as f32, y as f32, delta as f32, phase);
 }
 
 /// A notice tapped (`App.swift` `Ring`): its `duck://` link, opened as a

@@ -1281,27 +1281,27 @@ pub(in crate::runtime) fn spawn_preview(
 }
 
 #[cfg(feature = "ui")]
-pub(in crate::runtime) fn spawn_picture_copy(
-    view: &mut View,
-    id: u64,
-    blobs: Vec<[u8; 32]>,
-    fetched: tokio::sync::oneshot::Sender<Vec<u8>>,
-    copied: tokio::sync::oneshot::Receiver<Answer>,
-) {
-    let copy = move |node: Node, _, _| -> Answered {
-        Box::pin(picture_copied(node, blobs, fetched, copied))
-    };
-    let stage = "host_call.clipboard.image";
-    spawn_method(view, id, &[], copy, stage, None, None);
+pub(in crate::runtime) fn spawn_shrink(view: &mut View, id: u64, ask: methods::ShrinkPicture) {
+    let read = move |node: Node, _, _| -> Answered { Box::pin(picture_shrunk(node, ask)) };
+    spawn_method(view, id, &[], read, "host_call.file.shrink", None, None);
 }
 
 #[cfg(feature = "ui")]
-async fn picture_copied(
-    node: Node,
-    blobs: Vec<[u8; 32]>,
-    fetched: tokio::sync::oneshot::Sender<Vec<u8>>,
-    copied: tokio::sync::oneshot::Receiver<Answer>,
-) -> Answer {
+async fn picture_shrunk(node: Node, ask: methods::ShrinkPicture) -> Answer {
+    let methods::ShrinkPicture {
+        blobs,
+        columns,
+        rows,
+    } = ask;
+    let bytes = whole_of(&node, blobs).await?;
+    let shrunk = rt::task::blocking(move || crate::render::shrunk(&bytes, columns, rows)).await;
+    let shrunk = shrunk.map_err(|error| host_fault(error.to_string()))?;
+    (shrunk.map(|cells| methods::encode(&cells)))
+        .map_err(|why| wire::Error::new(refusal::MALFORMED_REQUEST, why))
+}
+
+#[cfg(feature = "ui")]
+async fn whole_of(node: &Node, blobs: Vec<[u8; 32]>) -> Result<Vec<u8>, wire::Error> {
     let ids: Vec<_> = blobs.into_iter().map(abi::BlobId::Sha256).collect();
     let mut loaded = std::collections::BTreeMap::new();
     crate::backend::blobs::kept_bytes_each(
@@ -1323,7 +1323,32 @@ async fn picture_copied(
             None => return Err(host_fault("a picture's blob was not answered")),
         }
     }
-    drop(loaded);
+    Ok(bytes)
+}
+
+#[cfg(feature = "ui")]
+pub(in crate::runtime) fn spawn_picture_copy(
+    view: &mut View,
+    id: u64,
+    blobs: Vec<[u8; 32]>,
+    fetched: tokio::sync::oneshot::Sender<Vec<u8>>,
+    copied: tokio::sync::oneshot::Receiver<Answer>,
+) {
+    let copy = move |node: Node, _, _| -> Answered {
+        Box::pin(picture_copied(node, blobs, fetched, copied))
+    };
+    let stage = "host_call.clipboard.image";
+    spawn_method(view, id, &[], copy, stage, None, None);
+}
+
+#[cfg(feature = "ui")]
+async fn picture_copied(
+    node: Node,
+    blobs: Vec<[u8; 32]>,
+    fetched: tokio::sync::oneshot::Sender<Vec<u8>>,
+    copied: tokio::sync::oneshot::Receiver<Answer>,
+) -> Answer {
+    let bytes = whole_of(&node, blobs).await?;
     let closed = || host_fault("the view's window closed before the picture was copied");
     fetched.send(bytes).map_err(|_| closed())?;
     copied.await.map_err(|_| closed())?

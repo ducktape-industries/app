@@ -70,6 +70,7 @@ mod pictures;
 mod placed;
 pub mod pointer;
 mod rerenders;
+mod screen;
 mod send_trace;
 mod sensors;
 mod sheet;
@@ -108,7 +109,7 @@ use canvas::{canvas_svg, native_canvas_commands, paint_canvas_commands};
 pub use commands::dialog_entry;
 use inputs::Field;
 pub use inspect::{Inspected, Listening, address};
-pub(crate) use picture_resources::{decode_square, viewer_item};
+pub(crate) use picture_resources::{decode_square, shrunk, viewer_item};
 use pictures::Rasters;
 pub use pictures::{PictureBytes, network_mark};
 use sensors::SensorState;
@@ -394,6 +395,7 @@ pub struct ViewTree {
     drags: HashMap<AuthoredPath, Point<Pixels>>,
     holding: Option<sensors::Holding>,
     sizing: Option<(u64, wire::HoldAxis, f32)>,
+    light: Option<wire::Light>,
     /// The page the frame shows on top of the view's stack, and the change
     /// from the page before it while that moves (`page_motion.rs`).
     page: Option<page_motion::Shown>,
@@ -478,6 +480,8 @@ pub struct ViewTree {
     portal: Option<deferred::Portal>,
     layer: Option<deferred::Portal>,
     lent: Option<deferred::Lent>,
+    stands: screen::Standing,
+    screen: Option<screen::Screen>,
     overlay_base: Option<anchored::Base>,
     popup_shown: Option<anchored::Shown>,
     over_window: bool,
@@ -563,6 +567,7 @@ impl ViewTree {
             drags: HashMap::new(),
             holding: None,
             sizing: None,
+            light: None,
             sheets: HashMap::new(),
             sheet_layer: None,
             page,
@@ -609,6 +614,8 @@ impl ViewTree {
             portal: None,
             layer: Some(Default::default()),
             lent: None,
+            stands: Default::default(),
+            screen: None,
             overlay_base: None,
             popup_shown: None,
             over_window: false,
@@ -978,6 +985,12 @@ impl Render for ViewTree {
             Some(lent) => Some(lent.portal.clone()),
             None => self.layer.clone(),
         };
+        let own_screen = match self.lent {
+            Some(_) => None,
+            None => self.own_screen(),
+        };
+        let lent_screen = self.lent.as_ref().and_then(|lent| lent.screen.clone());
+        self.screen = own_screen.clone().or(lent_screen);
         cx.emit(Drawn);
         self.order_base = (cx.entity_id().as_u64() & u64::from(u32::MAX)) << 32;
         self.settle(cx);
@@ -1040,14 +1053,16 @@ impl Render for ViewTree {
             false => (layer, None),
             true => (None, layer.map(deferred::over_window)),
         };
-        div()
-            .when_some(self.text_scale, |node, by| {
-                node.text_size(gpui_kit::rems(by))
-            })
-            .relative()
-            .size_full()
-            .min_w_0()
-            .min_h_0()
+        let text_scale = self.text_scale;
+        let whole = || {
+            div()
+                .when_some(text_scale, |node, by| node.text_size(gpui_kit::rems(by)))
+                .relative()
+                .size_full()
+                .min_w_0()
+                .min_h_0()
+        };
+        let pane = whole()
             .overflow_hidden()
             .child(self.motions.pane_mark())
             .child(pointer::pane(
@@ -1058,8 +1073,14 @@ impl Render for ViewTree {
             .children(ghosts)
             .children(lifted)
             .children(in_pane)
-            .children(over_window)
-            .into_any_element()
+            .children(over_window);
+        match own_screen {
+            Some(screen) => whole()
+                .child(pane)
+                .child(screen.element())
+                .into_any_element(),
+            None => pane.into_any_element(),
+        }
     }
 }
 

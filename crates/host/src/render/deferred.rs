@@ -16,6 +16,7 @@ pub(super) type Portal = Rc<RefCell<Vec<Placed>>>;
 pub(super) struct Lent {
     pub(super) portal: Portal,
     pub(super) body: Option<gpui_kit::Size<Pixels>>,
+    pub(super) screen: Option<super::screen::Screen>,
 }
 
 pub(super) fn lent() -> Option<Lent> {
@@ -1112,6 +1113,7 @@ mod tests {
         let lent = lends.then(|| Lent {
             portal: layer.clone(),
             body: None,
+            screen: None,
         });
         let frame = cx.new(|_| ViewTree::new(root));
         let id = frame.entity_id();

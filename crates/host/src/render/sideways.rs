@@ -1,6 +1,7 @@
 //! What takes a sideways drag itself in a tree's last draw, the frames it drew included, for the
 //! phone's swipe from anywhere: a sideways scroller takes the ways it has room left to scroll, a node
 //! hearing the wheel (a finger's pan) the way its `pans` declares, either way when it declares none.
+//! And what hears a pinch, for the two fingers the phone's launcher reads.
 use super::*;
 use gpui_kit::Overflow;
 
@@ -106,6 +107,34 @@ impl ViewTree {
         .absolute()
         .inset_0();
         element.child(super::layout::over_padding(&style.padding, mark))
+    }
+
+    pub(super) fn mark_pinched(
+        &mut self,
+        element: Stateful<Div>,
+        style: &gpui_kit::StyleRefinement,
+    ) -> Stateful<Div> {
+        if !crate::contract::os().facts().touch_first {
+            return element;
+        }
+        let drawn = self.owned().pinched.clone();
+        let mark = canvas(
+            move |bounds, window, _| {
+                let shown = bounds.intersect(&window.content_mask().bounds);
+                let in_sight = shown.size.width > px(0.) && shown.size.height > px(0.);
+                drawn.borrow_mut().extend(in_sight.then_some(shown));
+            },
+            |_, _, _, _| {},
+        )
+        .absolute()
+        .inset_0();
+        element.child(super::layout::over_padding(&style.padding, mark))
+    }
+
+    pub fn pinched(&self, cx: &App) -> Vec<Bounds<Pixels>> {
+        let framed =
+            (self.drawn_frame_trees(cx).into_iter()).flat_map(|frame| frame.read(cx).pinched(cx));
+        self.pinched_drawn().into_iter().chain(framed).collect()
     }
 
     pub fn sideways(&self, cx: &App) -> Vec<SidewaysDrag> {

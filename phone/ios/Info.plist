@@ -44,6 +44,9 @@
 	<string>Ducktape shows your camera in the views you open that use it.</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Ducktape listens to your microphone in the views you open that use it.</string>
+	<!-- Save Image in the share sheet a kept picture opens (App.swift `Files.keep`): without this it ends the app -->
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Ducktape adds the pictures you save to your photos.</string>
 	<!-- the ring (App.swift `Ring`): PushKit's VoIP pushes launch the app for CallKit, and an answered call's voice
 	     plays on with the screen locked -->
 	<key>UIBackgroundModes</key>

@@ -119,6 +119,7 @@ impl DeskSeats {
                         hidden: seating.covered || !windows.presented(seating.key),
                         text_size: None,
                         over_window: false,
+                        screen_past: Default::default(),
                     };
                     let layout = seating.desk.read(cx).get().clone();
                     let sidebar = seating.sidebar.read(cx).hosted();

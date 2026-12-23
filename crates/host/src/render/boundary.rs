@@ -33,6 +33,7 @@ pub(super) struct Owned {
     pub(super) pictures: HashSet<u64>,
     pub(super) code: HashSet<super::code::Key>,
     pub(super) sideways: Rc<RefCell<Vec<super::SidewaysDrag>>>,
+    pub(super) pinched: Rc<RefCell<Vec<Bounds<Pixels>>>>,
     pub(super) portals: bool,
 }
 
@@ -45,6 +46,7 @@ impl Owned {
         self.pictures.clear();
         self.code.clear();
         self.sideways.borrow_mut().clear();
+        self.pinched.borrow_mut().clear();
         self.portals = false;
     }
 }
@@ -367,6 +369,12 @@ impl ViewTree {
     pub(super) fn sideways_drawn(&self) -> Vec<super::SidewaysDrag> {
         (self.owned.values())
             .flat_map(|owned| owned.sideways.borrow().clone())
+            .collect()
+    }
+
+    pub(super) fn pinched_drawn(&self) -> Vec<Bounds<Pixels>> {
+        (self.owned.values())
+            .flat_map(|owned| owned.pinched.borrow().clone())
             .collect()
     }
 

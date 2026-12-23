@@ -278,6 +278,7 @@ pub struct Placed {
     pub text_size: Option<crate::session::TextSize>,
     /// Its view's layer draws over the whole window, as the chrome slot's does.
     pub over_window: bool,
+    pub screen_past: gpui_kit::Edges<gpui_kit::Pixels>,
 }
 
 /// The view's root, sized to the seat: a wire root that names no size
@@ -417,6 +418,10 @@ impl Seat {
 
     pub fn tree(&self) -> Option<Entity<crate::render::ViewTree>> {
         self.tree.clone()
+    }
+
+    pub fn full_bleed(&self, cx: &App) -> Option<wire::FullBleed> {
+        self.tree.as_ref()?.read(cx).full_bleed()
     }
 
     pub fn min_width(&self) -> f32 {
@@ -842,6 +847,7 @@ impl Seat {
                 tree.update(cx, |tree, cx| {
                     tree.set_text_size(placed.text_size, cx);
                     tree.set_over_window(placed.over_window, cx);
+                    tree.set_screen_past(placed.screen_past, cx);
                 });
             }
             self.frames.set_text_size(placed.text_size, cx);
@@ -1904,7 +1910,7 @@ impl Seat {
         });
         let web_in_sight = self.web_in_sight();
         let text_size = self.placed.text_size;
-        let over_window = self.placed.over_window;
+        let (over_window, screen_past) = (self.placed.over_window, self.placed.screen_past);
         let row_ends = self.row_ends.clone();
         tree.update(cx, |tree, cx| {
             tree.set_pictures(pictures);
@@ -1912,6 +1918,7 @@ impl Seat {
             tree.set_web_in_sight(web_in_sight, cx);
             tree.set_text_size(text_size, cx);
             tree.set_over_window(over_window, cx);
+            tree.set_screen_past(screen_past, cx);
         });
         let seat = self.mounted.clone();
         let (drops, alive_drops) = (seat.clone(), alive.clone());

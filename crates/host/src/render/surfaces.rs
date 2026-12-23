@@ -42,7 +42,9 @@ impl ViewTree {
                 wire::Node::Deferred { priority, .. } => *priority,
                 _ => 0,
             };
-            let placed = self.portal.clone().map(|portal| (portal, priority));
+            let placed = (self.taken_to_the_edges(shown))
+                .or_else(|| self.portal.clone())
+                .map(|portal| (portal, priority));
             let lowered = match placed {
                 Some(_) => shown,
                 None => modal,

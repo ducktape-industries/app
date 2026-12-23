@@ -119,6 +119,7 @@ pub(super) fn answer(
         (Capability::File, "read") => read_file(view, id, payload),
         (Capability::File, "release") => release(view, id, payload),
         (Capability::File, "save") => save(view, id, payload),
+        (Capability::File, "shrink") => shrink(view, id, payload),
         _ => return false,
     }
     true
@@ -212,6 +213,16 @@ fn save(view: &mut View, id: u64, payload: &[u8]) {
             "`file.save` needs a press or key",
         ),
         Ok(save) => view.picker.saves.push((id, save)),
+        Err(error) => view.refuse(id, refusal::MALFORMED_REQUEST, error),
+    }
+}
+
+fn shrink(view: &mut View, id: u64, payload: &[u8]) {
+    match methods::decode::<methods::ShrinkPicture>(payload) {
+        #[cfg(feature = "ui")]
+        Ok(ask) => kernel::spawn_shrink(view, id, ask),
+        #[cfg(not(feature = "ui"))]
+        Ok(_) => view.refuse(id, refusal::UNKNOWN_REQUEST, "This host draws no pictures."),
         Err(error) => view.refuse(id, refusal::MALFORMED_REQUEST, error),
     }
 }

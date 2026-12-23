@@ -932,3 +932,37 @@ fn a_sideways_scroller_in_a_drawn_frame_takes_a_sideways_drag_over_the_tree_arou
     assert!(!code.takes(code.bounds.center(), px(300.)));
     assert!(!code.takes(point(px(150.), px(50.)), px(-300.)));
 }
+
+#[gpui_kit::test]
+fn a_photo_opened_in_a_frame_that_shares_its_screens_layer_is_the_whole_screen(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let network = crate::runtime::Network::new();
+    let drawing = super::overlay::photo(true);
+    let (tree, _inner, mut native) = framed(&network, cx, "frames-whole-screen", drawing, 100., 0.);
+    tree.update(&mut native, |tree, cx| {
+        let mut around = page_with_frame(100., 0.);
+        if let wire::Node::Container(view_wire::ContainerNode { children, .. }) = &mut around {
+            for child in children {
+                if let wire::Node::Embed { shares_layer, .. } = child {
+                    *shares_layer = true;
+                }
+            }
+        }
+        tree.replace(around, &[], cx);
+        let past = gpui_kit::Edges {
+            top: px(50.),
+            bottom: px(30.),
+            ..Default::default()
+        };
+        tree.set_screen_past(past, cx);
+    });
+    native.update(crate::render::draw_frame);
+    native.run_until_parked();
+    native.update(crate::render::draw_frame);
+    let photo = native.update(|window, _| window.find(crate::render::view_id("photo")).bounds());
+    let screen = gpui_kit::Bounds::new(point(px(0.), px(-50.)), size(px(300.), px(580.)));
+    assert_eq!(photo, screen);
+    let mark = tree.read_with(&native, |tree, _| tree.full_bleed());
+    assert_eq!(mark, Some(wire::FullBleed { dark: true }));
+}

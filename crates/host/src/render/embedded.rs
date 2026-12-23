@@ -172,6 +172,7 @@ impl ViewTree {
             (true, Some(portal)) => Some(super::deferred::Lent {
                 portal,
                 body: self.lent.as_ref().map_or(self.body, |lent| lent.body),
+                screen: self.screen.clone(),
             }),
             _ => None,
         };

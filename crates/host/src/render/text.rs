@@ -5,6 +5,7 @@
 use super::*;
 use crate::render::native_id;
 
+mod light;
 pub(super) mod links;
 
 #[cfg(test)]
@@ -316,6 +317,7 @@ impl ViewTree {
                 None,
             ));
         }
+        let styled = light::lit(styled, self.light.take());
         let element = self.named(announce(element.child(styled), accessible(node)));
         #[cfg(any(test, feature = "test-support"))]
         let element = {

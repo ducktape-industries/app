@@ -1015,6 +1015,18 @@ pub enum Signal {
     /// a controller the shell does not draw (iOS: a link's Safari view)
     /// was presented over the screen.
     SwipeCancelled,
+    /// Two fingers part or close over something that hears it: a phone's
+    /// gpui hears the first finger alone.
+    Pinch {
+        /// Their middle, in the window's points, from its left edge.
+        x: f32,
+        /// And from its top.
+        y: f32,
+        /// How much further apart they are, as gpui's `PinchEvent` has it.
+        delta: f32,
+        /// Whether they start, move or let go.
+        phase: gpui_kit::TouchPhase,
+    },
     /// The insets changed: re-read `OsServices::insets`, re-place.
     InsetsChanged,
     /// A banner the host raised was clicked: the centre opens what it

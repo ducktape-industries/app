@@ -15,6 +15,12 @@ void ducktape_phone_swipe_drag(double x, double speed);
 void ducktape_phone_swipe_let_go(void);
 void ducktape_phone_swipe_cancel(void);
 
+// Whether something under two fingers, their middle at (x, y) in the window's points, hears a pinch (`App.swift`
+// `Pinch`); 1 when it does. Main thread, inside UIKit's touch handling. Then that pinch: `delta` how much further apart
+// they are than at the last word (0.1 a tenth), `phase` 0 started, 1 moved, 2 let go, 3 taken back.
+uint8_t ducktape_phone_pinch_begins(double x, double y);
+void ducktape_phone_pinch(double x, double y, double delta, uint8_t phase);
+
 // A notice's link, tapped (`App.swift` `Ring`): opened as a link the OS hands over. Main thread.
 void ducktape_phone_link(const char *url);
 

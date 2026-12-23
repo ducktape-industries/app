@@ -44,6 +44,8 @@
 //! - `swipeBegins(x, y, dx, dy, held) -> begins`: whether the Activity's
 //!   tabs' swipe starts, read against the last draw; `swipeDrag(x, speed)`,
 //!   `swipeLetGo()`, `swipeCancel()`: that swipe under way, let go, ended.
+//! - `pinchBegins(x, y) -> begins`: whether something under two fingers
+//!   hears a pinch, read the same way; `pinch(x, y, delta, phase)`: it.
 //!
 //! - `android_main(app)`: the entry gm's NativeActivity glue (android-activity,
 //!   which gm links whatever path a host takes) names; never called, since
@@ -314,6 +316,28 @@ pub extern "system" fn Java_industries_ducktape_mobile_Native_swipeCancel(
     _: JClass<'_>,
 ) {
     crate::os::send(ducktape_host::contract::Signal::SwipeCancelled);
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_industries_ducktape_mobile_Native_pinchBegins(
+    _: EnvUnowned<'_>,
+    _: JClass<'_>,
+    x: jfloat,
+    y: jfloat,
+) -> jboolean {
+    crate::shell::swipe::pinches(gpui_kit::point(gpui_kit::px(x), gpui_kit::px(y)))
+}
+
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_industries_ducktape_mobile_Native_pinch(
+    _: EnvUnowned<'_>,
+    _: JClass<'_>,
+    x: jfloat,
+    y: jfloat,
+    delta: jfloat,
+    phase: jint,
+) {
+    crate::os::pinch(x, y, delta, phase as u8);
 }
 
 /// `Native.ime`: one update from the Activity's `InputConnection`, for gm's

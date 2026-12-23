@@ -107,6 +107,12 @@ object Native {
 
     @JvmStatic external fun swipeCancel()
 
+    /** Whether something under two fingers, their middle at ([x], [y]) in dp, hears a pinch. */
+    @JvmStatic external fun pinchBegins(x: Float, y: Float): Boolean
+
+    /** That pinch: [delta] how much further apart they are than at the last word; [phase] 0 started, 1 moved, 2 let go. */
+    @JvmStatic external fun pinch(x: Float, y: Float, delta: Float, phase: Int)
+
     @JvmStatic external fun keepShows(ticket: Long): Boolean
 
     @JvmStatic external fun editPick(item: Int)

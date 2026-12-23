@@ -1,2 +1,3 @@
 "NSCameraUsageDescription" = "열어 둔 뷰가 카메라를 쓸 때, Ducktape가 그 뷰에 카메라를 보여 줍니다.";
 "NSMicrophoneUsageDescription" = "열어 둔 뷰가 마이크를 쓸 때, Ducktape가 그 뷰를 위해 마이크를 듣습니다.";
+"NSPhotoLibraryAddUsageDescription" = "저장하신 사진을 Ducktape가 사진 앱에 넣습니다.";

@@ -7,7 +7,6 @@ import PushKit
 import QuickLook
 import ReplayKit
 import UIKit
-import UniformTypeIdentifiers
 import UserNotifications
 
 /// The phone's entry. gpui (zed's `gpui_ios`) runs UIKit itself with its own app and scene delegates, so this only
@@ -20,6 +19,7 @@ enum App {
     let documents = files.urls(for: .documentDirectory, in: .userDomainMask)[0].path
     let caches = files.urls(for: .cachesDirectory, in: .userDomainMask)[0].path
     Swipe.shared.follow()
+    Pinch.shared.follow()
     Ring.shared.follow()
     ducktape_phone_main(documents, caches)
   }
@@ -78,7 +78,7 @@ final class Swipe: NSObject, UIGestureRecognizerDelegate {
   }
 
   /// A presented controller (a link's Safari view) takes its own swipe; the stack behind stays.
-  private static func presented(_ view: UIView) -> Bool {
+  static func presented(_ view: UIView) -> Bool {
     view.window?.rootViewController?.presentedViewController != nil
   }
 
@@ -98,6 +98,48 @@ final class Swipe: NSObject, UIGestureRecognizerDelegate {
     default:
       break
     }
+  }
+}
+
+/// Two fingers that part or close: gpui_ios follows the first finger alone, so UIKit's own recognizer reads them, only
+/// where Rust says something under them hears a pinch (`ducktape_phone_pinch_begins`). The touches it takes are cancelled
+/// for the view under it, as a swipe's are.
+final class Pinch: NSObject, UIGestureRecognizerDelegate {
+  static let shared = Pinch()
+  private var observer: NSObjectProtocol?
+
+  func follow() {
+    observer = NotificationCenter.default.addObserver(
+      forName: UIWindow.didBecomeKeyNotification, object: nil, queue: .main
+    ) { [weak self] note in
+      guard let self, let window = note.object as? UIWindow,
+        !(window.gestureRecognizers ?? []).contains(where: { $0 is UIPinchGestureRecognizer })
+      else { return }
+      let pinch = UIPinchGestureRecognizer(target: self, action: #selector(self.pinched(_:)))
+      pinch.delegate = self
+      window.addGestureRecognizer(pinch)
+    }
+  }
+
+  func gestureRecognizerShouldBegin(_ recognizer: UIGestureRecognizer) -> Bool {
+    guard let view = recognizer.view, !Swipe.presented(view) else { return false }
+    let at = recognizer.location(in: view)
+    return ducktape_phone_pinch_begins(Double(at.x), Double(at.y)) != 0
+  }
+
+  @objc private func pinched(_ pinch: UIPinchGestureRecognizer) {
+    guard let view = pinch.view else { return }
+    let at = pinch.location(in: view)
+    let delta = Double(pinch.scale) - 1
+    pinch.scale = 1
+    let phase: UInt8
+    switch pinch.state {
+    case .began: phase = 0
+    case .changed: phase = 1
+    case .ended: phase = 2
+    default: phase = 3
+    }
+    ducktape_phone_pinch(Double(at.x), Double(at.y), delta, phase)
   }
 }
 
@@ -819,10 +861,6 @@ final class Files: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerDel
     }
     guard ducktape_phone_keep_shows(ticket) != 0 else { return }
     keeping = (ticket, [url])
-    if UTType(filenameExtension: url.pathExtension)?.conforms(to: .image) == true {
-      showPreview(over: top, selected: 0)
-      return
-    }
     let share = UIActivityViewController(activityItems: [url], applicationActivities: nil)
     share.completionWithItemsHandler = { _, completed, _, error in self.kept(completed, error) }
     Files.centred(share, over: top)

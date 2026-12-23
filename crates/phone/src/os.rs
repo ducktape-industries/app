@@ -200,6 +200,23 @@ pub fn send(signal: Signal) {
     }
 }
 
+/// A launcher's word on two fingers: `phase` 0 as they start, 1 as they
+/// move, 2 as they let go, 3 when the OS took them back.
+#[cfg_attr(
+    not(any(target_os = "ios", target_os = "android")),
+    allow(dead_code, reason = "only a phone's launcher calls it")
+)]
+pub(crate) fn pinch(x: f32, y: f32, delta: f32, phase: u8) {
+    use gpui_kit::TouchPhase;
+    let phase = match phase {
+        0 => TouchPhase::Started,
+        1 => TouchPhase::Moved,
+        2 => TouchPhase::Ended,
+        _ => TouchPhase::Cancelled,
+    };
+    send(Signal::Pinch { x, y, delta, phase });
+}
+
 static IN_HAND: Mutex<String> = Mutex::new(String::new());
 
 static IN_FRONT: AtomicBool = AtomicBool::new(true);

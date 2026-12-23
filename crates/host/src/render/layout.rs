@@ -61,6 +61,12 @@ impl ViewTree {
             let left = style.padding.left;
             Arc::make_mut(&mut style).padding.right = left;
         }
+        if interactivity
+            .as_ref()
+            .is_some_and(|i| i.full_bleed.is_some())
+        {
+            self.pad_past(&mut style, window);
+        }
         let mut element = div();
         *element.style() = (*style).clone();
         crate::fonts::refine_fallbacks(element.style());
@@ -148,8 +154,12 @@ impl ViewTree {
         }
         let [back, more] = self.row_ends(title_row, cx);
         element = element.children(back);
+        let motion = interactivity.motion.as_deref();
+        let light = motion.and_then(|motion| motion.light.as_ref());
         for (index, child) in children.iter().enumerate() {
             self.sizing = self.held_beside(children, index);
+            let words = matches!(child, wire::Node::Text(_));
+            self.light = light.filter(|_| words).cloned();
             let page_slot = scrolls
                 && child
                     .interactivity()
@@ -194,11 +204,13 @@ impl ViewTree {
         }
         let wheel = interactivity.on_scroll_wheel.is_some();
         element = self.mark_sideways(element, &style, id.is_some(), wheel, interactivity.pans);
+        if interactivity.on_pinch.is_some() {
+            element = self.mark_pinched(element, &style);
+        }
         let is_a_detent = interactivity.detent && id.is_some();
         if is_a_detent {
             element = self.mark_detent(element, &style, &native_id, cx);
         }
-        let motion = interactivity.motion.as_deref();
         if motion.is_some_and(|motion| motion.press.is_some()) && interactivity.active.is_some() {
             element = self.held_while_pressed(element, &native_id, cx);
         }

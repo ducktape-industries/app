@@ -179,6 +179,23 @@ distribution certificates); notarization alone works with less.
 
 App Store Connect takes builds only from a current Xcode: the machine behind the Mac release slot keeps Xcode at a current major version. The archive fetches XcodeGen itself (`ops/xcodegen-macos.sh`, pinned by sha256).
 
+## A view's own whole screen
+
+A view that draws a photo whole itself marks the modal (`Interactivity.full_bleed`, view-wire's
+README). The shell tells a program's seat how far the screen goes on past it (`Placed::screen_past`: the
+clock's strip, a notice's under it, the title row, the home bar, the keyboard), the host draws that modal
+over all of it and pads it by the same. The main view stands between the header and the tabs and is told
+nothing, so its modals stay there. `Root::tell_the_bars` is the one place that sets the clock's colour:
+the modal's while one is up, else the theme's.
+
+gpui hears one finger, so the launcher reads two with the platform's own recognizer (`App.swift`
+`Pinch`, `MainActivity.pinched`), only where the last draw showed a node that hears a pinch
+(`swipe::pinches`), and `Signal::Pinch` goes to the window as gpui's own `PinchEvent`. The touches a
+pinch takes are cancelled for what is under it, as a swipe's are.
+
+`file.save` on iOS opens the share sheet for a picture as for any file. Save Image there needs
+`NSPhotoLibraryAddUsageDescription`; without it the system ends the app.
+
 ## Native image galleries
 
 The shared host's `file.preview` accepts ordered network-held file chunks and a
@@ -194,7 +211,5 @@ Android decoding and file writes/cleanup stay off the UI thread; decode completi
 updates only the selected item. Unreadable images keep their named position.
 Android Open with retains the existing OS image-opening/share/save path; temporary
 files remain held while that viewer is open and until this gallery closes.
-Back/Close returns to the chat message; this does not itself save a device file. Desktop
-viewers and the existing single-file save/open path are unchanged, apart from iOS
-single-image Quick Look also using fullscreen presentation. Distribute a client
+Back/Close returns to the chat message; this does not itself save a device file. Distribute a client
 with wire-level-8 `file.preview` support before deploying a view that uses it.

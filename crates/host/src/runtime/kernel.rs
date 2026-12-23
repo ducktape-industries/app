@@ -80,6 +80,7 @@ use node::{
 #[cfg(feature = "ui")]
 pub(super) use node::{
     reaches_node, spawn_event, spawn_keep, spawn_picture_copy, spawn_preview, spawn_save,
+    spawn_shrink,
 };
 pub(super) use replies::Replies;
 use replies::{Claim, InFlight};

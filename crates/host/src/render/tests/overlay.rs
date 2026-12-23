@@ -1,4 +1,5 @@
-//! The Overlay node's layer: a press outside what it shows is its own.
+//! The Overlay node's layer: a press outside what it shows is its own, and a modal marked the whole
+//! screen goes on past its pane.
 use super::*;
 
 const DISMISS: u32 = 7;
@@ -263,4 +264,97 @@ fn a_modal_bigger_than_its_layer_shrinks_into_it(cx: &mut gpui_kit::TestAppConte
             assert_eq!(drawn, size(px(picture.0), px(picture.1)), "it fits at 1:1");
         }
     }
+}
+
+const PINCHED: u32 = 44;
+
+pub(super) fn photo(marked: bool) -> wire::Node {
+    let ground = div().absolute().inset_0().style().clone();
+    let name = div().w(px(40.)).h(px(20.)).style().clone();
+    let mut photo = container_with_style(
+        "photo",
+        div().relative().size_full().style().clone(),
+        [
+            container_with_style("ground", ground, []),
+            container_with_style("name", name, []),
+        ],
+    );
+    if let wire::Node::Container(view_wire::ContainerNode { interactivity, .. }) = &mut photo {
+        let interactivity = interactivity.get_or_insert_default();
+        interactivity.on_pinch = Some(PINCHED);
+        interactivity.full_bleed = marked.then_some(wire::FullBleed { dark: true });
+    }
+    let overlay = wire::Node::Overlay {
+        id: named_id("whole"),
+        label: None,
+        on_dismiss: None,
+        children: vec![container("base", []), photo],
+        style: crate::render::test_style(div().size_full().style().clone()),
+    };
+    sized("root", overlay, Some(fill()), Some(fill()))
+}
+
+struct Phone(Entity<ViewTree>);
+
+impl Render for Phone {
+    fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .pt(px(50.))
+            .pb(px(30.))
+            .child(div().w_full().flex_1().min_h_0().child(self.0.clone()))
+    }
+}
+
+#[gpui_kit::test]
+fn a_photo_marked_the_whole_screen_goes_under_the_clock_and_the_home_bar(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    crate::contract::testing::touch_first_for_test(true);
+    let screen = gpui_kit::Bounds::new(point(px(0.), px(0.)), size(px(400.), px(300.)));
+    let pane = gpui_kit::Bounds::new(point(px(0.), px(50.)), size(px(400.), px(220.)));
+    for (marked, drawn) in [(true, screen), (false, pane)] {
+        let window = cx.open_window(size(px(400.), px(300.)), |_, cx| {
+            Phone(cx.new(|cx| {
+                let mut tree = ViewTree::new(photo(marked));
+                let past = gpui_kit::Edges {
+                    top: px(50.),
+                    bottom: px(30.),
+                    ..Default::default()
+                };
+                tree.set_screen_past(past, cx);
+                tree
+            }))
+        });
+        let tree = (window.update(cx, |phone, _, _| phone.0.clone())).unwrap();
+        let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        let (events, _subscription) = emitted(&tree, &mut native);
+        native.update(crate::render::draw_frame);
+        native.run_until_parked();
+        native.update(crate::render::draw_frame);
+        let mut bounds = |key: &'static str| {
+            native.update(|window, _| window.find(crate::render::view_id(key)).bounds())
+        };
+        assert_eq!(bounds("photo"), drawn, "marked: {marked}");
+        assert_eq!(bounds("ground"), drawn, "marked: {marked}");
+        assert_eq!(bounds("name").top(), px(50.), "marked: {marked}");
+        let (mark, pinched) =
+            native.update(|_, cx| (tree.read(cx).full_bleed(), tree.read(cx).pinched(cx)));
+        assert_eq!(mark, marked.then_some(wire::FullBleed { dark: true }));
+        assert_eq!(pinched, [drawn], "marked: {marked}");
+        native.simulate_event(gpui_kit::PinchEvent {
+            position: point(px(200.), px(150.)),
+            delta: 0.5,
+            phase: gpui_kit::TouchPhase::Moved,
+            ..Default::default()
+        });
+        let heard = events.borrow_mut().drain(..).any(|event| {
+            matches!(event, wire::Event::Pinch { handler: PINCHED, event, .. } if event.delta == 0.5)
+        });
+        assert!(heard, "marked: {marked}");
+    }
+    crate::contract::testing::touch_first_for_test(false);
 }

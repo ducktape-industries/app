@@ -552,6 +552,21 @@ fn handed_on(signal: Signal, cx: &mut App) {
                 root.update(cx, |root, cx| root.drag_cancelled(cx));
             }
         }
+        Signal::Pinch { x, y, delta, phase } => {
+            let window = (cx.try_global::<Phone>())
+                .and_then(|phone| phone.window.as_ref().map(|(handle, _)| *handle));
+            if let Some(window) = window {
+                let pinch = gpui_kit::PlatformInput::Pinch(gpui_kit::PinchEvent {
+                    position: gpui_kit::point(px(x), px(y)),
+                    delta,
+                    phase,
+                    ..Default::default()
+                });
+                window
+                    .update(cx, |_, window, cx| window.dispatch_event(pinch, cx))
+                    .ok();
+            }
+        }
         Signal::InsetsChanged => {
             if let Some(root) = root(cx) {
                 root.update(cx, |_, cx| cx.notify());
@@ -588,7 +603,7 @@ fn let_go_closed(stack: &Entity<Stack>, seats: &Entity<Seats>, cx: &mut App) {
 /// which UIKit's keyboard and alerts follow (`os::interface_style`), and
 /// onto the kit theme, which the phone's palette (`look::palette`), every
 /// view's theme and the host's own chrome read; under System, the window's
-/// own; then the system bars over it. Called as the window opens, when the
+/// own. Called as the window opens, when the
 /// choice moves and when the system's does.
 fn sync_appearance(appearance: Appearance, window: &mut Window, cx: &mut App) {
     use gpui_kit::component::{Theme, ThemeMode};
@@ -598,7 +613,6 @@ fn sync_appearance(appearance: Appearance, window: &mut Window, cx: &mut App) {
         Appearance::Dark => Theme::change(ThemeMode::Dark, Some(window), cx),
         Appearance::System => Theme::sync_system_appearance(Some(window), cx),
     }
-    crate::os::system_bars(Theme::global(cx).is_dark());
 }
 
 /// The AX door over the phone's window while Debug mode is on, on
@@ -764,6 +778,7 @@ struct Frame {
     handle: gpui_kit::AnyWindowHandle,
     active: bool,
     body: (f32, f32),
+    past: gpui_kit::Edges<gpui_kit::Pixels>,
     width: f32,
     page: Option<Page>,
 }
@@ -808,6 +823,7 @@ pub struct Root {
     switching: Option<(ducklink::ChainId, Lands, String)>,
     /// The appearance last put on the theme (`sync_appearance`).
     appearance: Appearance,
+    dark_bars: Option<bool>,
     /// Debug mode's numbers, read while Settings is on screen.
     readout: debug::Readout,
     home_drawn: home::Drawn,
@@ -905,6 +921,7 @@ impl Root {
                 let appearance = prefs.read(cx).get().appearance;
                 if appearance != root.appearance {
                     root.appearance = appearance;
+                    root.dark_bars = None;
                     sync_appearance(appearance, window, cx);
                 }
             }),
@@ -959,6 +976,7 @@ impl Root {
             // in front only while the window is
             cx.observe_window_activation(window, |_, _, cx| cx.notify()),
             cx.observe_window_appearance(window, |root, window, cx| {
+                root.dark_bars = None;
                 sync_appearance(root.appearance, window, cx);
                 cx.notify();
             }),
@@ -993,6 +1011,7 @@ impl Root {
             links_waiting_for_the_views: Vec::new(),
             switching: None,
             appearance,
+            dark_bars: None,
             readout: debug::Readout::default(),
             home_drawn: home::Drawn::default(),
             notices,
@@ -1565,7 +1584,10 @@ impl Root {
                         open: root.swipe_opens(cx),
                         tabs: root.swipe.is_none() && root.can_page(cx),
                         drawer: root.swipe.is_none() && root.drawer.is_some(),
-                        claimed: tree.map_or_else(Vec::new, |tree| tree.read(cx).sideways(cx)),
+                        claimed: (tree.as_ref())
+                            .map_or_else(Vec::new, |tree| tree.read(cx).sideways(cx)),
+                        pinched: (tree.filter(|_| !root.covered(cx)))
+                            .map_or_else(Vec::new, |tree| tree.read(cx).pinched(cx)),
                     }
                 });
                 swipe::publish(shown.unwrap_or_default());
@@ -2223,6 +2245,7 @@ impl Root {
         handle: gpui_kit::AnyWindowHandle,
         active: bool,
         body: (f32, f32),
+        past: gpui_kit::Edges<gpui_kit::Pixels>,
         cx: &mut Context<Self>,
     ) {
         // while the stack moves, the program it left (or the one under the
@@ -2239,14 +2262,20 @@ impl Root {
         // the shell's pages cover the program on top
         let top = stack.top_instance().filter(|_| self.pages.is_empty());
         let seats = self.shared.seats.read(cx);
-        let body_of = |instance: u64| {
+        let stands = |instance: u64| {
             let seat = seats.seat(instance);
             let under_a_row = seat.is_some_and(|seat| {
                 seat.read(cx).tree().is_some() && !running::holds_the_controls(&seat, cx)
             });
             match under_a_row {
-                true => (body.0, body.1 - look::HEADER),
-                false => body,
+                true => (
+                    (body.0, body.1 - look::HEADER),
+                    gpui_kit::Edges {
+                        top: past.top + px(look::HEADER),
+                        ..past
+                    },
+                ),
+                false => (body, past),
             }
         };
         let mut wanted: BTreeMap<u64, Place> = stack
@@ -2256,9 +2285,11 @@ impl Root {
             .map(|opened| {
                 let shown = top == Some(opened.instance) || left == Some(opened.instance);
                 let in_front = active && shown;
-                let place = (handle, Some(body_of(opened.instance)), in_front);
+                let (body, screen_past) = stands(opened.instance);
+                let place = (handle, Some(body), in_front);
                 let placed = Placed {
                     hidden: !shown,
+                    screen_past,
                     ..Placed::default()
                 };
                 // a phone floats no pane (`OsFacts::floats`)
@@ -2349,11 +2380,26 @@ impl Root {
             self.drawer = None;
         }
         self.width = frame.width;
-        self.place(frame.handle, frame.active, frame.body, cx);
+        self.place(frame.handle, frame.active, frame.body, frame.past, cx);
+        self.tell_the_bars(cx);
         let on_settings = frame.page == Some(Page::Root(Tab::Account));
         let debug = self.shared.prefs.read(cx).get().debug;
         self.readout
             .refresh(on_settings && debug && frame.active, cx);
+    }
+
+    fn tell_the_bars(&mut self, cx: &App) {
+        let top = self.stack.read(cx).top_instance();
+        let bled = (top.filter(|_| self.pages.is_empty()))
+            .and_then(|top| self.shared.seats.read(cx).seat(top))
+            .and_then(|seat| seat.read(cx).full_bleed(cx));
+        let dark = match bled {
+            Some(bled) => bled.dark,
+            None => gpui_kit::component::Theme::global(cx).is_dark(),
+        };
+        if self.dark_bars.replace(dark) != Some(dark) {
+            crate::os::system_bars(dark);
+        }
     }
 
     fn screen_moved(&mut self, cx: &mut Context<Self>) {
@@ -2884,6 +2930,10 @@ impl Render for Root {
             handle: window.window_handle(),
             active: window.is_window_active(),
             body,
+            past: gpui_kit::Edges {
+                top: safe.top + notice_settled,
+                ..safe
+            },
             width: f32::from(viewport.width),
             page: (!joining).then_some(page),
         };
@@ -3035,6 +3085,7 @@ mod tests {
     mod notice;
     mod notifications;
     mod typing;
+    mod whole_screen;
     use super::*;
     use ducktape_host::runtime::Roster;
     use ducktape_host::session::Screen;
