@@ -58,12 +58,20 @@ the frame, in neither sample.
 
 ## Floating fields
 
-The pane draws its tree through `render::seated`. A focused field with no
-menu, modal, sheet, tip or fade over it leaves its pixels out of the tree
-and draws them over its slot each frame, so typing and the caret draw the
-field alone while the cached tree hits. Its keys, focus and a11y stay at
-its slot in the tree. A change in the field's row count, or the field
-sinking back, renders the tree once.
+Every shell draws a seat's tree through `render::seated`, which holds it as
+the cached view: the desktop's pane (`seat_element`) and the phone's program
+page (`running::body` in `crates/phone/src/shell/running.rs`), the browser's
+touch shell with it. A tree cached any other way lets no field float, and
+every letter typed in it renders the whole tree, the frames inside it
+included. A focused field with no menu, modal, sheet, tip or fade over it
+leaves its pixels out of the tree and draws them over its slot each frame,
+so typing and the caret draw the field alone while the cached tree hits. Its
+keys, focus and a11y stay at its slot in the tree. A change in the field's
+row count, or the field sinking back, renders the tree once.
+`a_letter_typed_in_a_programs_field_redraws_the_field_and_not_its_tree`
+(`crates/phone/src/shell/tests/typing.rs`) and
+`typing_in_a_seated_field_redraws_the_field_and_not_its_tree`
+(`crates/host/src/render/tests/floating.rs`) hold it on the two sides.
 
 ## Under a11y
 

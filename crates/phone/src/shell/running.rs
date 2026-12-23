@@ -13,9 +13,9 @@ use super::{Root, home};
 use ducktape_host::a11y::Control as _;
 use ducktape_host::runtime::{RailRow, Seat};
 use gpui_kit::{
-    AnyElement, AnyView, App, Context, Entity, InteractiveElement as _, IntoElement, KeyContext,
-    ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, StyleRefinement,
-    Styled as _, canvas, div, px, svg,
+    AnyElement, App, Context, Entity, InteractiveElement as _, IntoElement, KeyContext,
+    ParentElement as _, Role, SharedString, StatefulInteractiveElement as _, Styled as _, canvas,
+    div, px, svg,
 };
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -41,7 +41,6 @@ pub fn body(
     match (seat.standin(), seat.tree()) {
         (Some(standin), _) => standin.element(entity.clone(), cx),
         (None, Some(tree)) => {
-            let view = AnyView::from(tree).cached(StyleRefinement::default().size_full());
             let mut context = KeyContext::default();
             context.set("ducktape_view", format!("view{}", seat.instance()));
             let drawn = div()
@@ -51,7 +50,7 @@ pub fn body(
                 .flex_1()
                 .min_h_0()
                 .overflow_hidden()
-                .child(view);
+                .child(ducktape_host::render::seated(tree));
             div()
                 .size_full()
                 .flex()

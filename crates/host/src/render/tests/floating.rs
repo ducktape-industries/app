@@ -1,16 +1,12 @@
 use super::*;
-use gpui_kit::AnyView;
 
 pub(super) struct Pane(pub(super) Entity<ViewTree>);
 
 impl Render for Pane {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
-        let view =
-            AnyView::from(self.0.clone()).cached(gpui_kit::StyleRefinement::default().size_full());
-        div().size_full().child(crate::render::seated(
-            self.0.clone(),
-            view.into_any_element(),
-        ))
+        div()
+            .size_full()
+            .child(crate::render::seated(self.0.clone()))
     }
 }
 

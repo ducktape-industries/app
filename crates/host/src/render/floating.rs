@@ -165,14 +165,17 @@ impl Element for Slot {
     }
 }
 
-/// A seat's tree as its pane draws it: the cached tree, then the field floating over it.
+/// A seat's tree as a shell draws it: the cached tree, then the field floating over it.
 pub struct Seated {
     tree: Entity<ViewTree>,
     view: AnyElement,
     floated: Option<(AnyElement, Place)>,
 }
 
-pub fn seated(tree: Entity<ViewTree>, view: AnyElement) -> Seated {
+pub fn seated(tree: Entity<ViewTree>) -> Seated {
+    let view = gpui_kit::AnyView::from(tree.clone())
+        .cached(gpui_kit::StyleRefinement::default().size_full())
+        .into_any_element();
     Seated {
         tree,
         view,

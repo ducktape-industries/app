@@ -2618,6 +2618,7 @@ mod tests {
     mod https;
     mod network_drawer;
     mod notice;
+    mod typing;
     use super::*;
     use ducktape_host::runtime::Roster;
     use ducktape_host::session::Screen;

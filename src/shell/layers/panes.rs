@@ -460,7 +460,6 @@ pub(in crate::shell) fn seat_element(entity: &Entity<Seat>, cx: &App) -> AnyElem
     match (seat.standin(), seat.tree()) {
         (Some(standin), _) => standin.element(entity.clone(), cx),
         (None, Some(tree)) => {
-            let view = AnyView::from(tree.clone()).cached(StyleRefinement::default().size_full());
             let mut context = KeyContext::default();
             context.set("ducktape_view", format!("view{}", seat.instance()));
             let drawn = div()
@@ -476,7 +475,7 @@ pub(in crate::shell) fn seat_element(entity: &Entity<Seat>, cx: &App) -> AnyElem
                         .size_full()
                         .min_w(px(seat.min_width()))
                         .occlude()
-                        .child(crate::render::seated(tree, view.into_any_element())),
+                        .child(crate::render::seated(tree)),
                 );
             div()
                 .size_full()
