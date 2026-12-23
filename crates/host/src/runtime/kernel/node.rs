@@ -1536,7 +1536,8 @@ pub(in crate::runtime) fn spawn_event(
 /// of the blobs' bodies the upload has taken so far, each time it takes
 /// one, the last once the upload is done. The answer, `Held` with each
 /// blob's sha256 digest in order, waits for the network to hold the
-/// bundle.
+/// bundle. Its network's outbox hears the digests first, to end the
+/// bundle's custody of each once a write naming it applies ([`outbox`]).
 pub(super) async fn put(
     node: Node,
     blobs: Vec<Blob>,
@@ -1603,6 +1604,9 @@ pub(super) async fn put(
     .await?;
     drop(blocks);
     bundle_held(&mut bundles, bundle).await?;
+    if let Some(network) = node.on.get() {
+        network.outbox.uploaded(ids.clone());
+    }
     Ok(wire::encode(&methods::Putting::Held(ids)))
 }
 

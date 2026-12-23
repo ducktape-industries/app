@@ -131,6 +131,10 @@ impl Landing {
         }
     }
 
+    pub fn network(&self) -> &[u8] {
+        &self.network
+    }
+
     pub fn holding(&self) -> Holding {
         match &self.frame {
             None => Holding::Unsigned,

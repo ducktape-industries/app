@@ -474,6 +474,7 @@ impl NetworkSeat {
 /// signatures (`noded_client::join`): made for the key seated when the flow
 /// starts, it looks the seat up again at each signature, so a lock in the
 /// meantime refuses the signature ([`LOCKED`]) where a copy would sign.
+#[derive(Clone)]
 pub struct Seated {
     seat: NetworkSeat,
     scheme: abi::Scheme,

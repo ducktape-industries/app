@@ -481,16 +481,6 @@ fn account_keys(device: Vec<String>, signer: &str) -> Vec<String> {
     }
 }
 
-pub(super) fn session_seqs(view: &View, signer: &str, account: u64) -> (PathBuf, Vec<PathBuf>) {
-    let network = device_store().join(escaped(&view.connection.chain));
-    let name = format!("{}.session-seq.borsh", escaped(view.program));
-    let carried = carried_keys(view, signer)
-        .iter()
-        .map(|key| network.join(escaped(key)).join(&name))
-        .collect();
-    (accounts(&network, account).join(name), carried)
-}
-
 fn accounts(network: &Path, account: u64) -> PathBuf {
     network.join("accounts").join(account.to_string())
 }

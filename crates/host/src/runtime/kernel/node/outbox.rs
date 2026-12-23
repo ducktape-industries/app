@@ -1,12 +1,14 @@
 //! The writes this app holds for a network until each has its outcome (`op.submit`, `op.held`): one queue a network,
 //! each write signed on the newest head heard and stepped on every head after (`noded_client::landing`). A guest's
 //! write is a packet its home network sends, so the home's outbox holds it: until a home block carries it, then until
-//! the home's crosspond names its result.
+//! the home's crosspond names its result. Once a write naming uploads (`op.put`) applies, the outbox ends their
+//! custody, and forgets each once that has ended too.
 
 use super::*;
 use crate::runtime::roster::{Guest, Network};
 use noded_client::Signer as _;
 use noded_client::landing::{Landed, Landing};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::{Arc, Weak};
 use tokio::sync::{mpsc, oneshot};
 
@@ -30,9 +32,35 @@ impl Asker {
     }
 }
 
+/// Who asked for a write.
+enum By {
+    View(Asker),
+    /// The outbox itself, to end the custody of these blobs of one upload; no view hears of it.
+    Outbox {
+        upload: u64,
+        blobs: BTreeSet<Digest>,
+    },
+}
+
+impl By {
+    fn view(&self) -> Option<Asker> {
+        match self {
+            By::View(asker) => Some(*asker),
+            By::Outbox { .. } => None,
+        }
+    }
+
+    fn ends(&self, upload: u64, digest: &Digest) -> bool {
+        match self {
+            By::View(_) => false,
+            By::Outbox { upload: of, blobs } => *of == upload && blobs.contains(digest),
+        }
+    }
+}
+
 /// One write the outbox holds until its outcome is known.
 struct Write {
-    asker: Asker,
+    by: By,
     key: Vec<u8>,
     call: methods::Call,
     signer: backend::Seated,
@@ -95,7 +123,11 @@ enum Ask {
     Hear(Hearer, Now),
     /// A view heard the ends of these numbers.
     Heard(Vec<u64>),
+    /// The network holds an upload of blobs of these digests.
+    Uploaded(Vec<Digest>),
 }
+
+type Digest = [u8; 32];
 
 /// What a request asks its network's outbox through.
 #[derive(Clone)]
@@ -128,6 +160,10 @@ impl WriteQueue {
         let sender = Asks(sender);
         *asks = Some(sender.clone());
         sender
+    }
+
+    pub(super) fn uploaded(&self, digests: Vec<Digest>) {
+        let _ = self.asks().0.send(Ask::Uploaded(digests));
     }
 
     /// Its network is reached through this node from now on.
@@ -267,7 +303,7 @@ async fn hold_write(
     };
     let (answer, answered) = oneshot::channel();
     let write = Write {
-        asker: Asker { program, visiting },
+        by: By::View(Asker { program, visiting }),
         key: signer.public_key(),
         landing,
         call,
@@ -361,7 +397,8 @@ fn ask(outbox: &WeakAsks, ask: Ask) {
     }
 }
 
-/// One network's outbox: the node it reaches, the heads it follows while it holds a write, its writes in order, and the ends it keeps.
+/// One network's outbox: the node it reaches, the heads it follows while it holds a write, its writes in order, the
+/// ends it keeps, and each uploaded blob whose custody it has not ended, by the number of its upload.
 #[derive(Default)]
 struct Outbox {
     client: Option<RpcClient>,
@@ -370,6 +407,8 @@ struct Outbox {
     ended: Vec<Ended>,
     hearers: Vec<Hearer>,
     numbered: u64,
+    uploads: HashMap<Digest, u64>,
+    uploaded: u64,
 }
 
 /// What woke an outbox.
@@ -403,7 +442,7 @@ impl Outbox {
                 None => Woke::Asked(asked.recv().await),
             };
             match woke {
-                Woke::Asked(None) => return self.let_go_of_all(let_go()),
+                Woke::Asked(None) => return self.let_go_of_what_views_asked(let_go()),
                 Woke::Asked(Some(ask)) => self.take(ask),
                 Woke::Head(head) => self.heard(head).await,
             }
@@ -419,6 +458,11 @@ impl Outbox {
             Ask::Reach(client) => self.reach(client),
             Ask::Hear(hearer, now) => self.hear(hearer, now),
             Ask::Heard(numbers) => self.ended.retain(|ended| !numbers.contains(&ended.number)),
+            Ask::Uploaded(digests) => {
+                self.uploaded += 1;
+                let numbered = digests.into_iter().map(|digest| (digest, self.uploaded));
+                self.uploads.extend(numbered);
+            }
         }
     }
 
@@ -448,7 +492,7 @@ impl Outbox {
         let holding = self
             .writes
             .iter()
-            .filter(|write| hearer.hears(write.asker, &write.key))
+            .filter(|write| (write.by.view()).is_some_and(|asker| hearer.hears(asker, &write.key)))
             .map(|write| write.call.clone())
             .collect();
         let kept: Vec<&Ended> = self
@@ -469,7 +513,7 @@ impl Outbox {
             Ok(head) => head,
             Err(ended) => {
                 self.heads = None;
-                return self.let_go_of_all(ended);
+                return self.let_go_of_what_views_asked(ended);
             }
         };
         let (Some(tip), Some(client)) = (tip_of(&head), self.client.clone()) else {
@@ -479,13 +523,17 @@ impl Outbox {
         self.follow();
     }
 
-    fn let_go_of_all(&mut self, why: wire::Error) {
-        while let Some(write) = self.writes.first() {
+    fn let_go_of_what_views_asked(&mut self, why: wire::Error) {
+        let (asked, own): (Vec<Write>, Vec<Write>) = std::mem::take(&mut self.writes)
+            .into_iter()
+            .partition(|write| write.by.view().is_some());
+        self.writes = own;
+        for write in asked {
             let end = match write.landing.unknown_if_a_node_may_hold_it() {
                 Some(unknown) => ended(unknown),
                 None => Err(why.clone()),
             };
-            self.end(0, end);
+            self.end(write, end);
         }
     }
 
@@ -493,14 +541,86 @@ impl Outbox {
         let mut at = 0;
         while at < self.writes.len() {
             match step(&mut self.writes[at], client, tip).await {
-                Some(end) => self.end(at, end),
+                Some(end) => {
+                    let write = self.writes.remove(at);
+                    if let Ok((methods::Submitted::Applied { output, .. }, _)) = &end {
+                        self.applied(client, &write, output).await;
+                    }
+                    self.end(write, end);
+                }
                 None => at += 1,
             }
         }
     }
 
-    fn end(&mut self, at: usize, answer: End) {
-        let mut write = self.writes.remove(at);
+    async fn applied(&mut self, client: &RpcClient, write: &Write, output: &[u8]) {
+        match &write.by {
+            By::View(_) if write.packet.is_none() => self.end_custody(client, write).await,
+            By::View(_) => {}
+            By::Outbox { upload, blobs } => {
+                let taken = abi::decode::<u64>(output).unwrap_or_default();
+                let all_ended = taken == blobs.len() as u64;
+                if all_ended {
+                    self.uploads
+                        .retain(|digest, of| of != upload || !blobs.contains(digest));
+                }
+            }
+        }
+    }
+
+    async fn end_custody(&mut self, client: &RpcClient, applied: &Write) {
+        let named = self.uploads_named(&applied.call.body);
+        if named.is_empty() {
+            return;
+        }
+        let Ok(target) = client.bound(abi::role::BLOBS).await else {
+            return;
+        };
+        let network = applied.landing.network();
+        for (upload, blobs) in named {
+            let taken = blob::contract::Op::Taken {
+                blobs: blobs.iter().copied().map(abi::BlobId::Sha256).collect(),
+            };
+            let body = abi::encode(&taken);
+            self.writes.push(Write {
+                by: By::Outbox { upload, blobs },
+                key: applied.key.clone(),
+                landing: Landing::new(network, &target, body.clone()),
+                call: methods::Call {
+                    target: target.clone(),
+                    body,
+                },
+                signer: applied.signer.clone(),
+                answer: None,
+                bulk: false,
+                packet: None,
+            });
+        }
+    }
+
+    /// The uploaded blobs `body` names whose custody no write is ending yet, those of each upload together, so no op
+    /// ending custody outgrows the `Put` that began it.
+    fn uploads_named(&self, body: &[u8]) -> BTreeMap<u64, BTreeSet<Digest>> {
+        let mut named: BTreeMap<u64, BTreeSet<Digest>> = BTreeMap::new();
+        for at in body.windows(size_of::<Digest>()) {
+            let Some((digest, upload)) = self.uploads.get_key_value(at) else {
+                continue;
+            };
+            let ending = self
+                .writes
+                .iter()
+                .any(|write| write.by.ends(*upload, digest));
+            if !ending {
+                named.entry(*upload).or_default().insert(*digest);
+            }
+        }
+        named
+    }
+
+    fn end(&mut self, mut write: Write, answer: End) {
+        let Some(asker) = write.by.view() else {
+            return;
+        };
         let answer = match write.packet {
             Some(_) => answer.map(|(submitted, ran)| (as_the_guest_reads_it(submitted), ran)),
             None => answer,
@@ -526,14 +646,14 @@ impl Outbox {
             answer,
         };
         self.hearers
-            .retain(|hearer| match hearer.hears(write.asker, &write.key) {
+            .retain(|hearer| match hearer.hears(asker, &write.key) {
                 true => hearer.tell.send((number, end.clone())).is_ok(),
                 false => !hearer.tell.is_closed(),
             });
         if !answered {
             self.ended.push(Ended {
                 number,
-                asker: write.asker,
+                asker,
                 key: write.key,
                 end,
             });

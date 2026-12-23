@@ -11,7 +11,8 @@
 //! for an identity that ships no such module: identity's
 //! ops on a program's device entries, device group, shared secret and recovery seals that name the
 //! requesting view's own program (any other program's are carded), and `op.put`: the host builds
-//! that blobs-role `Put` itself (`kernel::node::put`) from the bytes the view hands it.
+//! that blobs-role `Put` itself (`kernel::node::put`) from the bytes the view hands it, and its outbox
+//! the `Taken` that ends that upload's custody.
 //!
 //! The camera and microphone are asked for by `runtime::devices`, which keeps the yes; its card signs
 //! nothing, and its no is "Don't allow".

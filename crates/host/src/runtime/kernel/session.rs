@@ -1,9 +1,9 @@
 //! `session.*`: a room's session (`abi::session`) for a view. The host mirrors the state track from
 //! the named leader's signed keyframes and ticks, asks for a keyframe again once the mirror is lost,
-//! and sends each input on the view's input track, signed by the seated key under a kept seq. A connect
-//! opens a watch again on the new node, its view hearing `Reopening` ([`reopen`]).
+//! and sends each input on the view's input track, signed by the seated key and numbered by the ticks
+//! it heard, for the room's own code to judge. A connect opens a watch again on the new node, its view
+//! hearing `Reopening` ([`reopen`]).
 use std::collections::BTreeMap;
-use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use abi::session::{
@@ -23,7 +23,6 @@ use super::live::{ready, stamp_room};
 use super::node::{Follow, Items, Node, connected, spawn_reply, spawn_subscription};
 use super::*;
 use crate::backend::live::{Ask, Data, Heard, Mode, Object, Outbox, Pushed, Session, Start, Track};
-use crate::disk;
 
 #[cfg(test)]
 mod tests;
@@ -39,7 +38,6 @@ pub(in crate::runtime) struct Controller {
 pub(super) struct Followed {
     room: String,
     account: u64,
-    signer: String,
 }
 
 struct Sending {
@@ -85,20 +83,14 @@ pub(super) fn watch(view: &mut View, id: u64, payload: &[u8], props: &Option<Vec
     let session = props
         .as_deref()
         .and_then(|props| wire::decode::<methods::Session>(props).ok());
-    let Some((account, signer)) =
-        session.and_then(|session| Some((session.account?, session.signer)))
-    else {
+    let Some(account) = session.and_then(|session| session.account) else {
         return view.refuse(
             id,
             refusal::SESSION_LOCKED,
             "a session needs the seated key's account",
         );
     };
-    let followed = Followed {
-        room,
-        account,
-        signer,
-    };
+    let followed = Followed { room, account };
     let Some(live) = ready(view, id) else {
         return;
     };
@@ -132,13 +124,8 @@ fn open(
     activated: bool,
 ) {
     let follows = Follow::Session(followed.clone());
-    let Followed {
-        room,
-        account,
-        signer,
-    } = followed;
+    let Followed { room, account } = followed;
     let chain = view.connection.chain.clone();
-    let seqs = super::super::store::session_seqs(view, &signer, account);
     let (state, input) = match (
         stamp_room(&chain, view.program, &room),
         stamp_room(&chain, view.program, &room),
@@ -170,7 +157,6 @@ fn open(
         live,
         state,
         input,
-        seqs,
     };
     spawn_subscription(view, id, follows, move |items| watching.run(sent, items));
 }
@@ -227,7 +213,33 @@ struct Watching {
     live: Arc<dyn Session>,
     state: Track,
     input: Track,
-    seqs: (PathBuf, Vec<PathBuf>),
+}
+
+/// The last tick heard, the leader who signed it, and the number the next input takes: past that tick,
+/// and past the input before it.
+#[derive(Default)]
+struct Numbers {
+    leader: Vec<u8>,
+    tick: u64,
+    next: u64,
+}
+
+impl Numbers {
+    fn heard(&mut self, leader: Vec<u8>, tick: u64) {
+        let goes_on = self.leader == leader && tick >= self.tick;
+        if !goes_on {
+            self.next = 0;
+        }
+        self.leader = leader;
+        self.tick = tick;
+        self.next = self.next.max(tick.saturating_add(1));
+    }
+
+    fn take(&mut self) -> u64 {
+        let seq = self.next;
+        self.next = seq.saturating_add(1);
+        seq
+    }
 }
 
 type StateKeys = BTreeMap<Vec<u8>, Vec<u8>>;
@@ -291,11 +303,13 @@ fn signer_of(update: &Update) -> Vec<u8> {
     }
 }
 
+/// The room's state as its leader's keyframes and ticks leave it. A lost state leaves its numbers, which
+/// the next keyframe goes on from; an input waits for a state.
 #[derive(Default)]
 struct Mirror {
     pieces: Pieces,
-    open: Option<(u64, StateKeys)>,
-    open_signed_by: Vec<u8>,
+    state: Option<StateKeys>,
+    numbers: Numbers,
     awaiting: bool,
     lost: Option<(u64, Vec<u8>)>,
 }
@@ -375,9 +389,28 @@ fn write_of((key, value): Write) -> SessionWrite {
     SessionWrite { key, value }
 }
 
+fn entry_of((key, value): (&Vec<u8>, &Vec<u8>)) -> SessionEntry {
+    SessionEntry {
+        key: key.clone(),
+        value: value.clone(),
+    }
+}
+
 impl Mirror {
+    fn stands(&mut self, leader: Vec<u8>, tick: u64, state: StateKeys) {
+        self.numbers.heard(leader, tick);
+        self.state = Some(state);
+    }
+
+    fn subscribed_again(&mut self) {
+        *self = Mirror {
+            numbers: std::mem::take(&mut self.numbers),
+            ..Mirror::default()
+        };
+    }
+
     fn missed(&mut self, reason: &str, from: &(u64, Vec<u8>)) -> Missed {
-        let refetch = self.open.is_none() && !self.awaiting;
+        let refetch = self.state.is_none() && !self.awaiting;
         self.awaiting |= refetch;
         if refetch {
             self.lost = Some(from.clone());
@@ -416,39 +449,28 @@ impl Mirror {
                 if rooted(&state) != keyframe.root {
                     return Err(self.missed("a keyframe whose state does not have its root", &from));
                 }
-                let same_leader = self.open_signed_by == from.1;
-                let same_state = self.open.as_ref().is_some_and(|(tick, held)| {
-                    keyframe.tick >= *tick && rooted(held) == keyframe.root
-                });
-                let continues_the_told_state = same_leader && same_state;
-                self.open_signed_by = from.1;
-                if continues_the_told_state {
-                    self.open = Some((keyframe.tick, state));
-                    return Ok(None);
-                }
-                let entries = state
-                    .iter()
-                    .map(|(key, value)| SessionEntry {
-                        key: key.clone(),
-                        value: value.clone(),
-                    })
-                    .collect();
-                self.open = Some((keyframe.tick, state));
-                Ok(Some(SessionItem::Reset {
+                let same_leader = self.numbers.leader == from.1;
+                let same_state =
+                    (self.state.as_ref()).is_some_and(|held| rooted(held) == keyframe.root);
+                let no_earlier = keyframe.tick >= self.numbers.tick;
+                let continues_the_told_state = same_leader && same_state && no_earlier;
+                let told = (!continues_the_told_state).then(|| SessionItem::Reset {
                     tick: keyframe.tick,
-                    state: entries,
+                    state: state.iter().map(entry_of).collect(),
                     at_micros,
-                }))
+                });
+                self.stands(from.1, keyframe.tick, state);
+                Ok(told)
             }
             Update::Preconf(signed) => {
                 if !signed_by(&signed, leader) {
                     return Err(self.missed("a tick not signed by the session's leader", &from));
                 }
                 let preconf = signed.body;
-                let Some((tick, state)) = &self.open else {
+                let Some(state) = &self.state else {
                     return Err(self.missed("a tick before its keyframe", &from));
                 };
-                if preconf.session != *room || preconf.tick < *tick {
+                if preconf.session != *room || preconf.tick < self.numbers.tick {
                     return Err(
                         self.missed("a tick of another session, or one before the state", &from)
                     );
@@ -461,11 +483,10 @@ impl Mirror {
                     };
                 }
                 if rooted(&after) != preconf.root {
-                    self.open = None;
+                    self.state = None;
                     return Err(self.missed("a tick whose writes do not leave its root", &from));
                 }
-                self.open_signed_by = from.1;
-                self.open = Some((preconf.tick, after));
+                self.stands(from.1, preconf.tick, after);
                 Ok(Some(SessionItem::Tick {
                     tick: preconf.tick,
                     inputs: preconf.inputs.into_iter().map(event_of).collect(),
@@ -551,7 +572,7 @@ impl Watching {
         };
         let mut mirror = Mirror::default();
         let mut opened = false;
-        let mut next = None;
+        let mut group = 0;
         loop {
             let item = tokio::select! {
                 biased;
@@ -570,7 +591,7 @@ impl Watching {
                     Some(Heard::Subscribed { .. }) => {
                         mirror.pieces = Pieces::default();
                         let again =
-                            std::mem::replace(&mut opened, true) && mirror.open.take().is_some();
+                            std::mem::replace(&mut opened, true) && mirror.state.take().is_some();
                         match again {
                             true => SessionItem::Reopening,
                             false => continue,
@@ -581,7 +602,7 @@ impl Watching {
                     None => match self.open(self.subscribe()).await {
                         Ok(request) => {
                             subscription = request;
-                            mirror = Mirror::default();
+                            mirror.subscribed_again();
                             SessionItem::Reopening
                         }
                         Err(refusal) => return items.last(refusal),
@@ -613,8 +634,10 @@ impl Watching {
                         }
                     }
                 }
-                Some(sending) = sends.recv() => {
-                    let sent = self.sent(&mut next, sending.body, &outbox).await;
+                Some(sending) = sends.recv(), if mirror.state.is_some() => {
+                    let seq = mirror.numbers.take();
+                    let sent = self.sent(seq, group, sending.body, &outbox).await;
+                    group += 1;
                     let rejected = sent.as_ref().err().map(|refusal| SessionItem::Rejected {
                         reason: refusal.to_string(),
                     });
@@ -658,16 +681,11 @@ impl Watching {
 
     async fn sent(
         &self,
-        next: &mut Option<u64>,
+        seq: u64,
+        group: u64,
         body: Vec<u8>,
         outbox: &Arc<Outbox>,
     ) -> Result<Queued, wire::Error> {
-        let seq = match *next {
-            Some(seq) => seq,
-            None => kept(self.seqs.clone(), self.room.room.clone(), None).await?,
-        };
-        kept(self.seqs.clone(), self.room.room.clone(), Some(seq + 1)).await?;
-        *next = Some(seq + 1);
         let seat = self.node.seat()?;
         let key = seat.seated_key().await.map_err(backend::unsigned)?;
         let scheme = seat.seated_scheme().map_err(backend::unsigned)?;
@@ -684,7 +702,7 @@ impl Watching {
             proof,
         };
         let object = Object {
-            group: seq,
+            group,
             object: 0,
             body: abi::encode(&sent),
             end: true,
@@ -697,64 +715,4 @@ impl Watching {
             )),
         }
     }
-}
-
-async fn kept(
-    (path, carried): (PathBuf, Vec<PathBuf>),
-    room: String,
-    store: Option<u64>,
-) -> Result<u64, wire::Error> {
-    let (tell, told) = oneshot::channel();
-    let name = path.to_string_lossy().into_owned();
-    in_turn(&name, move || async move {
-        let answered = match store {
-            None => stored(&path, &carried, &room).await,
-            Some(next) => store_seq(&path, &carried, room, next).await,
-        };
-        let _ = tell.send(answered);
-    });
-    told.await
-        .map_err(|_| host_fault("the session's seq job died"))?
-        .map_err(host_fault)
-}
-
-async fn stored(path: &Path, carried: &[PathBuf], room: &str) -> std::io::Result<u64> {
-    let seqs = match disk::latest(path).await? {
-        Some(bytes) => decoded(&bytes)?,
-        None => highest(carried).await,
-    };
-    Ok(seqs.get(room).copied().unwrap_or(0))
-}
-
-async fn store_seq(
-    path: &Path,
-    carried: &[PathBuf],
-    room: String,
-    next: u64,
-) -> std::io::Result<u64> {
-    let first = highest(carried).await;
-    let landing = disk::change_private(path, move |kept| {
-        let mut seqs = kept.map_or_else(|| Ok(first.clone()), decoded)?;
-        let seq = seqs.entry(room.clone()).or_insert(next);
-        *seq = (*seq).max(next);
-        Ok(Some(abi::encode(&seqs)))
-    });
-    landing.await.map(|_| next)
-}
-
-fn decoded(bytes: &[u8]) -> std::io::Result<BTreeMap<String, u64>> {
-    abi::decode(bytes).map_err(|fault| std::io::Error::other(fault.sentence))
-}
-
-async fn highest(carried: &[PathBuf]) -> BTreeMap<String, u64> {
-    let mut seqs = BTreeMap::new();
-    for path in carried {
-        let kept = disk::latest(path).await.ok().flatten();
-        let kept = kept.and_then(|bytes| decoded(&bytes).ok());
-        for (room, seq) in kept.into_iter().flatten() {
-            let held = seqs.entry(room).or_insert(seq);
-            *held = (*held).max(seq);
-        }
-    }
-    seqs
 }

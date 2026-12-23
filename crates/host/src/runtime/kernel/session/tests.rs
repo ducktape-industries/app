@@ -3,9 +3,8 @@ use abi::session::{
     Failure, Keyframe, PRECONF_NAMESPACE, Preconf, Session as Room, Signed, Update, Write, unled,
 };
 use commonware_cryptography::{Signer as _, ed25519};
-use std::collections::BTreeMap;
 
-use super::{Mirror, Missed, Pieces, SessionItem, StateKeys, highest, rooted, said, wire};
+use super::{Mirror, Missed, Pieces, SessionItem, StateKeys, rooted, said, wire};
 use crate::backend::live as pipe;
 use crate::runtime::kernel::tests::{Mode, fake_node, view};
 use wire::methods;
@@ -149,6 +148,11 @@ fn take(
     mirror.take(&room(), &public(named), group, update, 0)
 }
 
+fn stands(mirror: &Mirror) -> Option<(u64, StateKeys)> {
+    let state = mirror.state.clone()?;
+    Some((mirror.numbers.tick, state))
+}
+
 #[test]
 fn a_keyframe_then_a_tick_the_leader_signed_are_taken() {
     let leader = key(21);
@@ -165,7 +169,7 @@ fn a_keyframe_then_a_tick_the_leader_signed_are_taken() {
         preconf(&leader, 5, rooted(&walked())),
     );
     assert!(matches!(tick, Ok(Some(SessionItem::Tick { tick: 5, .. }))));
-    assert_eq!(mirror.open, Some((5, walked())));
+    assert_eq!(stands(&mirror), Some((5, walked())));
 }
 
 #[test]
@@ -175,7 +179,7 @@ fn a_lost_tick_asks_once_skips_its_group_again_and_takes_the_next_groups_keyfram
     assert!(take(&mut mirror, &leader, 0, keyframe(&leader, 1)).is_ok());
     let forged = take(&mut mirror, &leader, 0, preconf(&leader, 2, Root([9; 32])));
     assert!(forged.is_err_and(|missed| missed.refetch));
-    assert_eq!(mirror.open, None);
+    assert_eq!(stands(&mirror), None);
     let replayed = take(&mut mirror, &leader, 0, keyframe(&leader, 1));
     assert!(matches!(replayed, Ok(None)));
     let replayed = take(&mut mirror, &leader, 0, preconf(&leader, 2, Root([9; 32])));
@@ -231,7 +235,7 @@ fn a_keyframe_from_a_leader_not_yet_named_asks_again_only_while_no_state_is_held
     assert!(take(&mut mirror, &named, 5, keyframe(&named, 3)).is_ok());
     let held = take(&mut mirror, &named, 2, keyframe(&next, 4));
     assert!(held.is_err_and(|missed| !missed.refetch));
-    assert_eq!(mirror.open, Some((3, StateKeys::new())));
+    assert_eq!(stands(&mirror), Some((3, StateKeys::new())));
 }
 
 #[test]
@@ -241,7 +245,7 @@ fn a_keyframe_that_continues_the_told_state_from_the_same_leader_is_not_told_aga
     assert!(take(&mut mirror, &leader, 0, keyframe(&leader, 4)).is_ok());
     let newcomer = take(&mut mirror, &leader, 1, keyframe(&leader, 9));
     assert!(matches!(newcomer, Ok(None)));
-    assert_eq!(mirror.open, Some((9, StateKeys::new())));
+    assert_eq!(stands(&mirror), Some((9, StateKeys::new())));
     let other = key(22);
     let new_leader = take(&mut mirror, &other, 2, keyframe(&other, 9));
     assert!(matches!(
@@ -268,26 +272,66 @@ fn a_keyframe_that_continues_the_told_state_from_the_same_leader_is_not_told_aga
 }
 
 #[test]
-fn an_accounts_seqs_start_from_the_highest_its_keys_kept() {
-    let folder = std::env::temp_dir().join(format!("ducktape-seqs-{}", rand::random::<u64>()));
-    std::fs::create_dir_all(&folder).unwrap();
-    let (classical, moved, gone) = (folder.join("a"), folder.join("b"), folder.join("c"));
-    let kept = |seqs: &[(&str, u64)]| {
-        let seqs: BTreeMap<String, u64> = seqs
-            .iter()
-            .map(|(room, seq)| (room.to_string(), *seq))
-            .collect();
-        abi::encode(&seqs)
-    };
-    std::fs::write(&classical, kept(&[("room", 7), ("hall", 2)])).unwrap();
-    std::fs::write(&moved, kept(&[("room", 3), ("yard", 5)])).unwrap();
-    let seqs = futures::executor::block_on(highest(&[classical, moved, gone]));
-    let want: BTreeMap<String, u64> = [("hall", 2), ("room", 7), ("yard", 5)]
-        .into_iter()
-        .map(|(room, seq)| (room.to_owned(), seq))
-        .collect();
-    assert_eq!(seqs, want);
-    let _ = std::fs::remove_dir_all(folder);
+fn an_input_is_numbered_past_the_last_tick_heard_and_the_input_before_it() {
+    let (first, second) = (key(21), key(22));
+    let mut mirror = Mirror::default();
+    assert!(take(&mut mirror, &first, 0, keyframe(&first, 40)).is_ok());
+    let sent = (mirror.numbers.take(), mirror.numbers.take());
+    assert_eq!(sent, (41, 42));
+    let walks = |tick| preconf(&first, tick, rooted(&walked()));
+    assert!(take(&mut mirror, &first, 0, walks(41)).is_ok());
+    assert_eq!(mirror.numbers.take(), 43);
+    assert!(take(&mut mirror, &first, 0, walks(90)).is_ok());
+    assert_eq!(mirror.numbers.take(), 91);
+    let forged = preconf(&first, 91, Root([9; 32]));
+    assert!(take(&mut mirror, &first, 0, forged).is_err());
+    assert!(mirror.state.is_none(), "an input waits for the state");
+    assert!(take(&mut mirror, &first, 1, keyframe(&first, 90)).is_ok());
+    assert_eq!(
+        mirror.numbers.take(),
+        92,
+        "the same leader ran 91 already, though its state was lost since"
+    );
+    assert!(take(&mut mirror, &second, 2, keyframe(&second, 60)).is_ok());
+    assert_eq!(
+        mirror.numbers.take(),
+        61,
+        "another leader goes on from the last commit"
+    );
+    assert!(take(&mut mirror, &second, 3, keyframe(&second, 50)).is_ok());
+    assert_eq!(mirror.numbers.take(), 51, "the same leader starting over");
+}
+
+#[test]
+fn a_keyframe_of_the_state_held_is_not_told_and_still_moves_the_next_input() {
+    let leader = key(21);
+    let mut mirror = Mirror::default();
+    assert!(take(&mut mirror, &leader, 0, keyframe(&leader, 4)).is_ok());
+    let sent = (mirror.numbers.take(), mirror.numbers.take());
+    assert_eq!(sent, (5, 6));
+    let same_state = take(&mut mirror, &leader, 1, keyframe(&leader, 9));
+    assert!(matches!(same_state, Ok(None)));
+    assert_eq!(
+        mirror.numbers.take(),
+        10,
+        "ticks were lost, and a player who joined again in them signs past its joining"
+    );
+}
+
+#[test]
+fn a_subscription_opened_again_waits_for_the_state_and_numbers_on() {
+    let leader = key(21);
+    let mut mirror = Mirror::default();
+    assert!(take(&mut mirror, &leader, 0, keyframe(&leader, 90)).is_ok());
+    assert_eq!(mirror.numbers.take(), 91);
+    mirror.subscribed_again();
+    assert!(mirror.state.is_none());
+    let told = take(&mut mirror, &leader, 0, keyframe(&leader, 90));
+    assert!(matches!(
+        told,
+        Ok(Some(SessionItem::Reset { tick: 90, .. }))
+    ));
+    assert_eq!(mirror.numbers.take(), 92, "the leader ran 91 already");
 }
 
 fn in_pieces(update: &Update, size: usize) -> Vec<Update> {

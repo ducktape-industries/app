@@ -52,7 +52,7 @@ fn write(
     let signer = seat.seated_signer().expect("a key is seated");
     let (answer, answered) = oneshot::channel();
     let write = Write {
-        asker: here(program),
+        by: By::View(here(program)),
         key: signer.public_key(),
         call: call(body),
         landing: Landing::new(seat.network().as_bytes(), "chat", body.to_vec()),
@@ -78,7 +78,7 @@ fn guest_write(
         sent: None,
     };
     let write = Write {
-        asker: there("chat"),
+        by: By::View(there("chat")),
         packet: Some(packet),
         ..write
     };
@@ -821,5 +821,168 @@ fn a_bulk_receipt_names_the_step_it_was_refused_at_and_a_frame_refused_before_an
             until: 9,
             outputs: vec![vec![7], Vec::new()],
         })
+    );
+}
+
+fn blobs_node(answering: Answering) -> (RpcClient, Chain) {
+    let (client, chain) = chain(answering);
+    client.heard_roles(&abi::Roles::from_iter([(abi::role::BLOBS, "blobs")]));
+    (client, chain)
+}
+
+fn taken(frame: &noded::Frame) -> Vec<abi::BlobId> {
+    assert_eq!(frame.body.target, "blobs");
+    match abi::decode(&frame.body.payload).unwrap() {
+        blob::contract::Op::Taken { blobs } => blobs,
+        other => panic!("{other:?}"),
+    }
+}
+
+#[tokio::test]
+async fn an_applied_write_ends_the_custody_of_the_uploads_it_names_and_no_view_hears_it() {
+    let network = network("uploads");
+    let key = seated(&network).await;
+    let (client, chain) = blobs_node(Answering::Pools);
+    let mut outbox = Outbox::default();
+    outbox.take(Ask::Uploaded(vec![[7; 32], [8; 32]]));
+    outbox.take(Ask::Uploaded(vec![[9; 32]]));
+    let named = abi::encode(&("photos", [[9u8; 32], [7; 32]]));
+    let (write, _answered) = write(&network, "chat", &named);
+    outbox.writes.push(write);
+    pass(&mut outbox, &client, 7).await;
+    assert_eq!(chain.sent().len(), 1, "nothing ends before it applies");
+    chain.carry(&chain.sent()[0], applied(Vec::new()));
+    pass(&mut outbox, &client, 8).await;
+    let sent = chain.sent();
+    assert_eq!(sent.len(), 3, "one op for each upload it names");
+    assert_eq!(taken(&sent[1]), vec![abi::BlobId::Sha256([7; 32])]);
+    assert_eq!(taken(&sent[2]), vec![abi::BlobId::Sha256([9; 32])]);
+    let (first, _) = hearing(&mut outbox, here("chat"), Some(key));
+    assert_eq!(
+        first,
+        methods::Held::Now {
+            holding: Vec::new(),
+            ended: Vec::new(),
+        }
+    );
+    let ended = wire::Error::new(refusal::RPC_CLIENT, "the node refused its heads");
+    outbox.heard(Err(ended)).await;
+    assert_eq!(outbox.writes.len(), 2, "held for the next node");
+    assert_eq!(
+        outbox.uploads.len(),
+        3,
+        "custody stands until its end lands"
+    );
+    chain.carry(&sent[1], applied(abi::encode(&1u64)));
+    chain.carry(&sent[2], applied(abi::encode(&1u64)));
+    pass(&mut outbox, &client, 9).await;
+    assert!(outbox.writes.is_empty());
+    assert!(outbox.ended.is_empty());
+    assert_eq!(
+        outbox.uploads.keys().collect::<Vec<_>>(),
+        vec![&[8u8; 32]],
+        "one no write named waits for the write that does"
+    );
+}
+
+#[tokio::test]
+async fn a_refused_write_leaves_the_uploads_it_names_in_custody() {
+    let network = network("refused-upload");
+    seated(&network).await;
+    let (client, chain) = blobs_node(Answering::Pools);
+    let mut outbox = Outbox::default();
+    outbox.take(Ask::Uploaded(vec![[7; 32]]));
+    let (write, _answered) = write(&network, "chat", &[7; 32]);
+    outbox.writes.push(write);
+    pass(&mut outbox, &client, 7).await;
+    let refusal = abi::Refusal::new(abi::reason::ALREADY_EXISTS, "that name is taken");
+    chain.carry(&chain.sent()[0], abi::Outcome::Rejected(refusal));
+    pass(&mut outbox, &client, 8).await;
+    assert_eq!(chain.sent().len(), 1);
+    assert!(
+        outbox.uploads.contains_key(&[7; 32]),
+        "a retry names it again"
+    );
+}
+
+async fn names_and_applies(
+    network: &backend::NetworkSeat,
+    (client, chain): (&RpcClient, &Chain),
+    outbox: &mut Outbox,
+    height: u64,
+) {
+    let (write, _answered) = write(network, "chat", &[7; 32]);
+    outbox.writes.push(write);
+    pass(outbox, client, height).await;
+    let named = chain.sent();
+    chain.carry(named.last().unwrap(), applied(Vec::new()));
+    pass(outbox, client, height + 1).await;
+}
+
+#[tokio::test]
+async fn an_upload_whose_custody_did_not_end_is_ended_again_by_the_next_write_that_names_it() {
+    let network = network("custody-refused");
+    seated(&network).await;
+    let (client, chain) = blobs_node(Answering::Pools);
+    let mut outbox = Outbox::default();
+    outbox.take(Ask::Uploaded(vec![[7; 32]]));
+    names_and_applies(&network, (&client, &chain), &mut outbox, 7).await;
+    let refusal = abi::Refusal::new(abi::reason::UNAUTHORIZED, "no account holds this key");
+    chain.carry(&chain.sent()[1], abi::Outcome::Rejected(refusal));
+    pass(&mut outbox, &client, 9).await;
+    assert!(outbox.writes.is_empty(), "a refused end is not sent again");
+    assert_eq!(outbox.uploads.len(), 1);
+    names_and_applies(&network, (&client, &chain), &mut outbox, 10).await;
+    let again = chain.sent();
+    assert_eq!(taken(&again[3]), vec![abi::BlobId::Sha256([7; 32])]);
+    chain.carry(&again[3], applied(abi::encode(&0u64)));
+    pass(&mut outbox, &client, 12).await;
+    assert_eq!(outbox.uploads.len(), 1, "no program holds the blob yet");
+    names_and_applies(&network, (&client, &chain), &mut outbox, 13).await;
+    names_and_applies(&network, (&client, &chain), &mut outbox, 15).await;
+    assert_eq!(outbox.writes.len(), 1, "one end of a custody at a time");
+    chain.carry(&chain.sent()[5], applied(abi::encode(&1u64)));
+    pass(&mut outbox, &client, 17).await;
+    assert!(outbox.writes.is_empty());
+    assert!(outbox.uploads.is_empty());
+}
+
+#[tokio::test]
+async fn a_blob_uploaded_again_while_its_custody_ends_stays_for_its_own_write() {
+    let network = network("uploaded-again");
+    seated(&network).await;
+    let (client, chain) = blobs_node(Answering::Pools);
+    let mut outbox = Outbox::default();
+    outbox.take(Ask::Uploaded(vec![[7; 32]]));
+    names_and_applies(&network, (&client, &chain), &mut outbox, 7).await;
+    outbox.take(Ask::Uploaded(vec![[7; 32]]));
+    chain.carry(&chain.sent()[1], applied(abi::encode(&1u64)));
+    pass(&mut outbox, &client, 9).await;
+    assert_eq!(outbox.uploads.get(&[7; 32]), Some(&2));
+}
+
+#[tokio::test]
+async fn a_guests_write_ends_no_custody_at_home() {
+    let network = network("guest-upload");
+    seated(&network).await;
+    let (client, chain) = chain(Answering::Pools);
+    let mut outbox = Outbox::default();
+    outbox.take(Ask::Uploaded(vec![[7; 32]]));
+    let (mut write, _answered) = guest_write(&network, &client);
+    write.call.body = vec![7; 32];
+    client.heard_roles(&abi::Roles::from_iter([
+        (abi::role::BLOBS, "blobs"),
+        (abi::role::CROSSPOND, "crosspond"),
+    ]));
+    outbox.writes.push(write);
+    pass(&mut outbox, &client, 7).await;
+    chain.carry(&chain.sent()[0], applied(abi::encode(&9u64)));
+    *chain.packet.lock().unwrap() = Some(crosspond_contract::Status::Done(Ok(Vec::new())));
+    pass(&mut outbox, &client, 8).await;
+    pass(&mut outbox, &client, 9).await;
+    assert!(outbox.writes.is_empty());
+    assert!(
+        outbox.uploads.contains_key(&[7; 32]),
+        "the program that took it runs on the other network"
     );
 }
