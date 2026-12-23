@@ -27,8 +27,6 @@ SECRETS = {
     "r2-secret-access-key": "r2-secret-secret",
     "r2-account-id": "r2account",
     "r2-bucket": "ducktape-bucket",
-    "beta-review-contact": json.dumps({"first_name": "Review", "last_name": "Contact", "phone": "+1 555 0100",
-                                       "email": "review@example.com"}),
 }
 WATCHED = ["RELEASE_SIGNING_KEY", "AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "DUCKTAPE_NOTARY_KEY",
            "DUCKTAPE_NOTARY_KEY_ID", "DUCKTAPE_NOTARY_ISSUER", "DUCKTAPE_CODESIGN_IDENTITY",
@@ -88,8 +86,7 @@ log("xcodebuild", key=Path(args[args.index("-authenticationKeyPath") + 1]).read_
 """,
     "swift": """
 args = sys.argv[1:]
-log("swift", notary_key=Path(os.environ["DUCKTAPE_NOTARY_KEY"]).read_text(),
-    contact=os.environ.get("DUCKTAPE_BETA_REVIEW_CONTACT"))
+log("swift", notary_key=Path(os.environ["DUCKTAPE_NOTARY_KEY"]).read_text())
 if os.environ.get("STUB_SWIFT_FAILS"):
     sys.exit(1)
 if args[1] == "profile":
@@ -943,7 +940,8 @@ class TestFlight(unittest.TestCase):
         self.assertEqual(beta["notary_key"], NOTARY_KEY, "the .p8 as it was before base64")
         self.assertEqual(beta["env"]["DUCKTAPE_NOTARY_KEY_ID"], SECRETS["notary-key-id"])
         self.assertEqual(beta["env"]["DUCKTAPE_NOTARY_ISSUER"], SECRETS["notary-issuer"])
-        self.assertEqual(beta["contact"], SECRETS["beta-review-contact"])
+        read = [entry["argv"][entry["argv"].index("-a") + 1] for entry in self.rig.entries("security")]
+        self.assertEqual(set(read), {"notary-key", "notary-key-id", "notary-issuer"})
 
     def test_a_failed_beta_step_fails_the_job_and_keeps_the_upload_and_its_tag(self):
         ran = self.rig.run("testflight.sh", STUB_SWIFT_FAILS="1")

@@ -263,20 +263,11 @@ struct External: Decodable {
     let group: Group
 }
 
-struct Contact: Decodable {
-    let firstName: String
-    let lastName: String
-    let phone: String
-    let email: String
-}
-
 func beta(_ api: API, bundleIdentifier: String, build: String, external path: String) async {
     guard let file = FileManager.default.contents(atPath: path) else {
         fail("\(path) is not there")
     }
     let external = decodedSnakeCase(file, as: External.self, from: path)
-    let contact = decodedSnakeCase(Data(environment("DUCKTAPE_BETA_REVIEW_CONTACT").utf8), as: Contact.self,
-        from: "DUCKTAPE_BETA_REVIEW_CONTACT")
     guard let app = await api.get("apps", ["filter[bundleId]": bundleIdentifier, "limit": "200"])
         .first(where: { $0.attributes?.bundleId == bundleIdentifier })
     else {
@@ -301,11 +292,7 @@ func beta(_ api: API, bundleIdentifier: String, build: String, external path: St
         ])
     }
     let review = await api.one("apps/\(app.id)/betaAppReviewDetail")
-    let reviewDetail: [String: Any] = [
-        "contactFirstName": contact.firstName, "contactLastName": contact.lastName,
-        "contactPhone": contact.phone, "contactEmail": contact.email,
-        "demoAccountRequired": false, "notes": external.reviewNotes,
-    ]
+    let reviewDetail: [String: Any] = ["demoAccountRequired": false, "notes": external.reviewNotes]
     _ = await api.patch("betaAppReviewDetails/\(review.id)",
         ["type": "betaAppReviewDetails", "id": review.id, "attributes": reviewDetail])
 

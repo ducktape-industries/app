@@ -1,8 +1,9 @@
 //! What a consent card says, in the order every device shows it: what a yes does, what follows from it, whose words
 //! those are, the facts, the verb. What an op takes away is said in the words of the program it goes to
-//! (`describe::WARNING_SECTION`), an account in them by its name. The app reads identity's ops itself in two places,
-//! since no pure module sees what an account holds: to name a key leaving the person's own account, and to leave a
-//! view's own device entry unasked.
+//! (`describe::WARNING_SECTION`), an account in them by its name. The app reads identity's ops itself in three places. Two
+//! need what no pure module sees, the account and the asking view: to name a key leaving the person's own account, and
+//! to leave a view's own device entry unasked. The third reads the op alone: a block asks no role card, since it takes
+//! nothing from anyone, the view asks before it, and Settings undoes it.
 use std::collections::{BTreeMap, BTreeSet};
 
 use super::bound;
@@ -143,7 +144,7 @@ fn identity_of(roles: Option<&abi::Roles>) -> &str {
 
 impl Signing {
     /// The role card's ask: an op to a role's program from a view whose program is bound to none.
-    /// The view's own device entry asks nothing.
+    /// The view's own device entry asks none, nor does a block; hearing someone again does.
     pub fn role(&self) -> Option<RoleAsk> {
         let roles = self.roles.as_ref()?;
         if bound(&self.program, Some(roles)) {
@@ -151,6 +152,9 @@ impl Signing {
         }
         let (role, _) = roles.iter().find(|(_, bound)| **bound == self.target)?;
         if self.keeps_its_own_device() {
+            return None;
+        }
+        if self.blocks_someone() {
             return None;
         }
         Some(match role {
@@ -262,6 +266,13 @@ impl Signing {
             true => abi::decode(&self.body).ok(),
             false => None,
         }
+    }
+
+    fn blocks_someone(&self) -> bool {
+        matches!(
+            self.identity_op(),
+            Some(identity::Op::Block { blocked: true, .. })
+        )
     }
 
     /// Identity's ops on the view's own device entry, device group, shared secret and recovery seals, which it sends

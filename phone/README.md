@@ -158,7 +158,8 @@ second dispatch:
 feedback email, marketing and privacy policy urls, what to test, the review notes (where the reviewer's network is and
 how to get in), and the external group's name with its public link cap (`public_link_limit`, `null` for invitations
 only). Each live upload writes it to App Store Connect, adds the build to that group and sends it to beta review when
-Apple asks for one; the review contact comes from the signer's keychain (`beta-review-contact`, `ops/signer/README.md`).
+Apple asks for one. Whom Apple's review may call is typed once into App Store Connect (TestFlight, Test Information) by
+that person: no upload writes or holds it, and Apple takes no build for review without it.
 A change to the file reaches App Store Connect with the next uploaded build, once the signer's pinned checkout holds it.
 
 Version `0.1.0` (`ios/Info.plist`), bundle id `industries.ducktape.mobile`, team `8464KRUNQG`: the Expo app's App Store

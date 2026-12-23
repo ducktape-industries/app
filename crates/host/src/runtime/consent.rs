@@ -12,7 +12,9 @@
 //! ops on a program's device entries, device group, shared secret and recovery seals that name the
 //! requesting view's own program (any other program's are carded), and `op.put`: the host builds
 //! that blobs-role `Put` itself (`kernel::node::put`) from the bytes the view hands it, and its outbox
-//! the `Taken` that ends that upload's custody.
+//! the `Taken` that ends that upload's custody. A third kind asks for no role, and is still asked of an identity
+//! that ships no such module: identity's `Block` that blocks someone (`Signing::role`). The one that hears them
+//! again is carded, or a view the blocked person wrote could undo the block unseen.
 //!
 //! The camera and microphone are asked for by `runtime::devices`, which keeps the yes; its card signs
 //! nothing, and its no is "Don't allow".

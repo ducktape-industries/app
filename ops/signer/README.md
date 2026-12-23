@@ -99,9 +99,9 @@ names, which the signer's config bounds (`publish.app.announce.rooms`).
   must be Admin, or App Manager with access to those certificates). Then it asks the signer for the tag `testflight/<build>` on
   the commit. TestFlight refuses a build number it already has, so a second run of one commit fails
   at the upload. Last it runs
-  `ops/app-store-connect.swift beta` with the notary key and `beta-review-contact`: it writes the
+  `ops/app-store-connect.swift beta` with the notary key: it writes the
   Test Information `phone/ios/testflight/external.json` holds (description, feedback email,
-  marketing and privacy policy urls, what to test, review notes) and the review contact, finds or
+  marketing and privacy policy urls, what to test, review notes), finds or
   makes the external group that file names with its public link and cap (`public_link_limit`, `null`
   for no link), reads the build once a minute until App Store Connect has processed it (Apple
   sends a signer no event; a minute spends 60 of the key's 3600 hourly requests), adds it to the
@@ -146,7 +146,6 @@ Application identity (its private key allowing `codesign`), and generic password
 |---|---|
 | `notary-key` | the App Store Connect API key's `.p8`, base64 on one line (`base64 -i AuthKey_<id>.p8`), since `security -w` prints a value with line breaks as hex; for notarization, the profile and TestFlight |
 | `notary-key-id`, `notary-issuer` | that key's id and issuer |
-| `beta-review-contact` | the person Apple's beta review calls, one line of JSON: `{"first_name", "last_name", "phone", "email"}`, kept out of the repository |
 | `release-signing-key` | the self-update seed, 64 hex (`RELEASE_SIGNING_KEY`) |
 | `r2-access-key-id`, `r2-secret-access-key`, `r2-account-id`, `r2-bucket` | the R2 mirror's credentials and bucket |
 

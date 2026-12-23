@@ -40,6 +40,5 @@ PATH="/usr/bin:$PATH" "$xcodebuild" -exportArchive -archivePath "$archive" -expo
   -authenticationKeyIssuerID "$issuer"
 mkdir -p "$out"
 printf '{"tag": {"name": "testflight/%s", "message": "TestFlight build %s of %s", "time": %s}}\n' "$build" "$build" "$SIGNER_COMMIT" "$build" > "$out/publish.json"
-contact=$(secret beta-review-contact)
-DUCKTAPE_NOTARY_KEY="$work/key.p8" DUCKTAPE_NOTARY_KEY_ID="$key_id" DUCKTAPE_NOTARY_ISSUER="$issuer" DUCKTAPE_BETA_REVIEW_CONTACT="$contact" \
+DUCKTAPE_NOTARY_KEY="$work/key.p8" DUCKTAPE_NOTARY_KEY_ID="$key_id" DUCKTAPE_NOTARY_ISSUER="$issuer" \
   swift "$repo/ops/app-store-connect.swift" beta "$bundle_id" "$build" "$repo/phone/ios/testflight/external.json"

@@ -291,7 +291,8 @@ newest Linux archive of each channel.
   the person first in two cases (`runtime/consent.rs`): the program it goes to says the op takes
   something away (its `ducktape.warning` section, whose words the card shows; an identity that
   ships none is asked about before each of its ops), or a view whose
-  program is bound to no role writes to a role's, `program.describe`,
+  program is bound to no role writes to a role's (but not for identity's ops on that view's own device
+  entry, nor for its `Block` that blocks someone; the one that hears them again is asked), `program.describe`,
   `chain.status`/`block`/`blocks`/`heads`, `invite.create`,
   `invite.device` (with feature `reach`: this node's signed access info carrying a fresh invite
   secret for one more device, begun with 🦆 as every access info a person copies and pastes is,

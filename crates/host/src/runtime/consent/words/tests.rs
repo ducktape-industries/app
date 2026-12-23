@@ -288,6 +288,22 @@ fn a_views_device_entry_to_identity_asks_no_card() {
     }
 }
 
+#[test]
+fn a_block_asks_no_card_and_hearing_someone_again_or_a_suspension_does() {
+    let roles = abi::Roles::from_iter([(abi::role::IDENTITY, identity::PROGRAM)]);
+    let role = |op: identity::Op| {
+        signing("chat", Some(&roles), identity::PROGRAM, &abi::encode(&op)).role()
+    };
+    let block = |blocked| identity::Op::Block {
+        account: 7,
+        blocked,
+    };
+    assert_eq!(role(block(true)), None);
+    for op in [block(false), identity::Op::Suspend { account: 7 }] {
+        assert_eq!(role(op), Some(RoleAsk::Account));
+    }
+}
+
 fn operation_of(description: Description) -> Vec<Words> {
     let read = Read {
         description: Some(description),
