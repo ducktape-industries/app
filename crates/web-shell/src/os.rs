@@ -136,8 +136,9 @@ impl OsServices for WebOs {
         Box::pin(async move {
             let chain = chain?;
             Ok(NetworkKeys {
-                classical: key::open(&chain, key::KeyOpen::Held).await?,
-                moved: key::open_moved(&chain, key::KeyOpen::Held).await?,
+                classical: key::open_classical(&chain).await?,
+                moved: key::held(&chain).await?,
+                password_locked: false,
             })
         })
     }
@@ -145,15 +146,11 @@ impl OsServices for WebOs {
     fn make_device_key(
         &self,
         keyring: &str,
-        kind: KeyKind,
-    ) -> rt::Fut<'static, Result<Option<Arc<dyn noded_client::Signer>>, KeyRefusal>> {
+    ) -> rt::Fut<'static, Result<Arc<dyn noded_client::Signer>, KeyRefusal>> {
         let chain = self.chain_of(keyring);
         Box::pin(async move {
             let chain = chain?;
-            match kind {
-                KeyKind::Ed25519 => key::open(&chain, key::KeyOpen::Made).await,
-                KeyKind::MlDsa65 => key::open_moved(&chain, key::KeyOpen::Made).await,
-            }
+            key::made(&chain).await
         })
     }
 
@@ -322,11 +319,8 @@ mod tests {
     async fn seated(os: &WebOs, genesis: [u8; 32]) -> Vec<u8> {
         let keyring = noded_client::keyring::bind(&os.disk, &os.dirs.remotes, "tabs", 1, &genesis)
             .expect("bound");
-        let key = os
-            .make_device_key(&keyring, KeyKind::Ed25519)
-            .await
-            .expect("a key");
-        key.expect("made").public_key()
+        let key = os.make_device_key(&keyring).await.expect("a key");
+        key.public_key()
     }
 
     #[wasm_bindgen_test]

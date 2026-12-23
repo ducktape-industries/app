@@ -1,6 +1,7 @@
-//! This device's key for a network, made the first time the device meets it and kept by core's
-//! `keystore::device`: in the OS key store, or in a file with `DUCKTAPE_DEVICE_KEY_STORE=file`. No
-//! password, no recovery phrase: a lost device's key is not recovered, the ACCOUNT is (another
+//! This device's key for a network, an ML-DSA-65 key made the first time the device meets it and
+//! kept by core's `keystore::device`: in the OS key store, or in a file with
+//! `DUCKTAPE_DEVICE_KEY_STORE=file`. An Ed25519 key an earlier build made is opened and never made.
+//! No password, no recovery phrase: a lost device's key is not recovered, the ACCOUNT is (another
 //! device, a passkey or a recovery key adds the new device's key). keystore says what stopped a
 //! key ([`Refusal`]); [`words`] says it to the person.
 //!
@@ -399,26 +400,20 @@ pub(crate) fn open_all(keyring: &str, prompt: &Prompt) -> Result<NetworkKeys, Ph
         let place = place(keyring, kind, Some(prompt))?;
         place.open().map_err(words)
     };
+    let classical = open(Kind::Ed25519)?.map(signer);
     Ok(NetworkKeys {
-        classical: open(Kind::Ed25519)?.map(signer),
+        password_locked: classical.is_none() && super::key_exists(keyring),
+        classical,
         moved: open(Kind::MlDsa65)?.map(signer),
     })
 }
 
-/// This device's key of `kind`, made where none is kept; none is made beside the classical key an
-/// earlier build locked with a password.
 pub(crate) fn make(
     keyring: &str,
-    kind: KeyKind,
     prompt: &Prompt,
-) -> Result<Option<Arc<dyn noded_client::Signer>>, Phrase> {
-    let place = place(keyring, kept_as(kind), Some(prompt))?;
-    let password_locked = kind == KeyKind::Ed25519 && super::key_exists(keyring);
-    let held = match password_locked {
-        true => place.open(),
-        false => place.make().map(Some),
-    };
-    held.map(|key| key.map(signer)).map_err(words)
+) -> Result<Arc<dyn noded_client::Signer>, Phrase> {
+    let made = place(keyring, Kind::MlDsa65, Some(prompt))?.make();
+    made.map(signer).map_err(words)
 }
 
 pub(crate) fn save(keyring: &str, kind: Kind, seed: Seed) -> Result<(), Phrase> {
@@ -898,7 +893,7 @@ mod tests {
         };
         let os = crate::os::DesktopOs::new().unwrap();
         let asked = rt::task::handle().block_on(turn());
-        let mut open = os.make_device_key(keyring, KeyKind::Ed25519);
+        let mut open = os.make_device_key(keyring);
         let waker = futures::task::noop_waker();
         let polled = open
             .as_mut()
@@ -910,7 +905,7 @@ mod tests {
         assert!(!read(), "the store was read while another question was up");
         drop(asked);
         let opened = rt::task::handle().block_on(open);
-        assert!(matches!(opened, Ok(Some(_))), "no key opened in its turn");
+        assert!(opened.is_ok(), "no key opened in its turn");
         assert!(read(), "the store was never read");
     }
 
@@ -920,8 +915,8 @@ mod tests {
         let keyring = "opened-off-the-awaiting-thread";
         let os = crate::os::DesktopOs::new().unwrap();
         let caller = std::thread::current().id();
-        let opened = rt::task::handle().block_on(os.make_device_key(keyring, KeyKind::Ed25519));
-        assert!(matches!(opened, Ok(Some(_))), "no key opened");
+        let opened = rt::task::handle().block_on(os.make_device_key(keyring));
+        assert!(opened.is_ok(), "no key opened");
         let on: Vec<_> = OPENED
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)

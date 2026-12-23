@@ -847,14 +847,40 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_device_new_to_a_network_makes_and_seats_an_mldsa_key_alone() {
+        use crate::contract::KeyKind;
+        use crate::contract::testing::held_key_for_test;
+        use noded_client::Signer as _;
+        let seats = KeySeats::default();
+        let fresh = seat(&seats, "fresh");
+        let keyring = "never-met";
+        let open =
+            (fresh.open_key(super::super::rpc_client(""), keyring, false)).expect("an open starts");
+        open.await;
+        assert_eq!(fresh.seated_scheme().ok(), Some(abi::Scheme::MlDsa65));
+        assert!(held_key_for_test(keyring, KeyKind::MlDsa65));
+        assert!(
+            !held_key_for_test(keyring, KeyKind::Ed25519),
+            "a new device made a classical key"
+        );
+        let made = fresh.seated_signer().expect("a key is seated").public_key();
+        let unreachable = super::super::rpc_client("http://127.0.0.1:41");
+        let again = seat(&KeySeats::default(), "fresh");
+        let open = (again.open_key(unreachable, keyring, false)).expect("an open starts");
+        open.await;
+        assert_eq!(
+            again.seated_signer().map(|key| key.public_key()).ok(),
+            Some(made),
+            "a kept key waited on a node"
+        );
+    }
+
+    #[tokio::test]
     async fn an_open_reads_its_networks_keys_once_and_hands_them_on() {
         let seats = KeySeats::default();
         let once = seat(&seats, "once");
         let keyring = "read-once";
-        crate::contract::os()
-            .make_device_key(keyring, crate::contract::KeyKind::Ed25519)
-            .await
-            .expect("a key is made");
+        crate::contract::testing::keep_classical_key_for_test(keyring);
         let open =
             (once.open_key(super::super::rpc_client(""), keyring, false)).expect("an open starts");
         let handed = open.await.flatten().and_then(|keys| keys.classical);

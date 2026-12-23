@@ -61,6 +61,7 @@ func SecItemDelete(_ query: CFDictionary) -> OSStatus {
 }
 
 let alias = "ducktape:device-key:testkit"
+let movedAlias = "ducktape:device-key-mldsa65:testkit"
 let markName = "industries.ducktape.mobile.device-key.container"
 let preferences = container.appendingPathComponent("Library/Preferences/industries.ducktape.mobile.plist")
 let keptKey = Curve25519.Signing.PrivateKey()
@@ -111,14 +112,16 @@ func expectRefusedWithNothingDeleted() {
 
 func expectKept() throws {
   let key = try DeviceKeyStore.publicKey(alias)
-  expect(key == keptKey.publicKey.rawRepresentation, "the key is the one this install made")
+  expect(key == keptKey.publicKey.rawRepresentation, "the key is the one this install kept")
   expect(Keychain.items.count == 3, "nothing was deleted")
 }
 
 func expectCleared() throws {
-  let key = try DeviceKeyStore.publicKey(alias)
-  expect(key != keptKey.publicKey.rawRepresentation, "an earlier install's key is not this one's")
-  expect(Keychain.items.count == 1, "an earlier install's items are gone")
+  expect((try? DeviceKeyStore.publicKey(alias)) == nil, "a classical key that is not there is refused")
+  expect(Keychain.items.isEmpty, "an earlier install's items are gone, and asking for its key made none")
+  var seed = [UInt8](repeating: 0, count: 32)
+  try DeviceKeyStore.seed(movedAlias, into: &seed)
+  expect(Keychain.items.count == 1, "the one key a new install makes is the seed it was asked for")
   expect(FileManager.default.fileExists(atPath: markFile.path), "the container is marked")
 }
 

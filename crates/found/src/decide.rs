@@ -217,7 +217,7 @@ mod tests {
 
     fn sign(network: &str, signer: u8) -> Waiting {
         let body = Body {
-            scheme: abi::Scheme::Ed25519,
+            scheme: abi::Scheme::MlDsa65,
             signer: vec![signer; 32],
             network: network.as_bytes().to_vec(),
             anchor: Tip {

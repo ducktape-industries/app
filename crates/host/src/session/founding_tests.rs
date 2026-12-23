@@ -903,6 +903,11 @@ fn a_resumed_founding_takes_up_the_key_found_made_under_the_keyring_it_kept() {
     use crate::backend::founding::{founder_key, held_founder_key};
     let found = futures::executor::block_on(founder_key("taken-up", 7));
     let (keyring, made) = found.expect("found makes the founder's key");
+    assert_eq!(made.scheme(), abi::Scheme::MlDsa65);
+    assert!(
+        !crate::contract::testing::held_key_for_test(&keyring, crate::contract::KeyKind::Ed25519),
+        "founding made a classical key"
+    );
     let held = futures::executor::block_on(held_founder_key(Some(keyring.clone()), "taken-up", 7));
     let (held_in, key) = held.expect("the key found made is held");
     assert_eq!(held_in, keyring);
@@ -924,8 +929,9 @@ fn a_resumed_founding_whose_key_is_gone_says_so_and_makes_none() {
         said.of(Tongue::English).contains("no longer holds"),
         "{said:?}"
     );
+    let held = crate::contract::testing::held_key_for_test;
     assert!(
-        !crate::contract::testing::held_key_for_test("lost-key", crate::contract::KeyKind::Ed25519),
+        !held("lost-key", crate::contract::KeyKind::MlDsa65),
         "looking for the key made one"
     );
 }
@@ -937,6 +943,10 @@ fn a_founding_kept_by_an_older_build_finds_its_keyring_by_its_mark_or_says_its_k
     let (keyring, _) = found.expect("found makes the founder's key");
     let held = futures::executor::block_on(held_founder_key(None, "older-build", 7));
     assert_eq!(held.map(|(held_in, _)| held_in), Ok(keyring));
+    let classical = crate::contract::testing::keep_classical_key_for_test("founded-classical");
+    let old = held_founder_key(Some("founded-classical".to_owned()), "founded-classical", 7);
+    let (_, old) = futures::executor::block_on(old).expect("an older build's founder key is held");
+    assert_eq!(old.public_key(), classical.public_key());
     let unmarked = futures::executor::block_on(held_founder_key(None, "mark-gone", 7));
     assert!(unmarked.is_err_and(|said| said.of(Tongue::Korean).contains("더는 없어")));
 }

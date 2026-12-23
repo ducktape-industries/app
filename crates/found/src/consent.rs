@@ -75,7 +75,7 @@ pub fn made(
         return Ok(kept);
     }
     let wallet = wallet::sanitize_name(&format!("founder-{founded}-{network}"));
-    wallet::create(workspace, &wallet, Kind::Ed25519, password)?;
+    wallet::create(workspace, &wallet, Kind::MlDsa65, password)?;
     let key = opened(workspace, &wallet, password)?;
     let kept = Kept {
         node: node.to_owned(),
@@ -125,11 +125,11 @@ mod tests {
         assert_eq!(made.node, NODE);
         assert_eq!(made.network, "pond");
         assert_eq!(made.founded, 9);
-        assert_eq!(made.key.len(), 32);
         let again = super::made(workspace.path(), NODE, "pond", 9, "another password").unwrap();
         assert_eq!(again, made);
         assert_eq!(kept(workspace.path()).unwrap(), std::slice::from_ref(&made));
         let opened = signer(workspace.path(), &made, PASSWORD).unwrap();
+        assert_eq!(opened.scheme(), abi::Scheme::MlDsa65);
         assert_eq!(opened.public_key(), made.key);
     }
 

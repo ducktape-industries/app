@@ -5,6 +5,7 @@
 use std::fmt;
 use std::sync::Arc;
 
+use ducktape_host::contract::NetworkKeys;
 use ducktape_host::runtime::Sent as Landing;
 use noded_client::hex::{hex_decode, hex_encode};
 use noded_client::wire::Status;
@@ -315,13 +316,13 @@ pub(crate) fn send(ask: &Ask) -> Result<Sent, Failure> {
         .block_on(ducktape_host::backend::upgrade::moved_key(
             &client,
             &status.network,
-            kept.moved,
+            kept.moved.clone(),
             &*reader,
         ))
         .map_err(|said| Failure::Key(printed(said)))?;
     let key = match moved {
         Some(key) => key,
-        None => open_key(kept.classical, &keyring, &target.url, &status)?,
+        None => open_key(kept, &keyring, &target.url, &status)?,
     };
     runtime.block_on(submit(&client, &status, key, &ask.program, &ask.call))
 }
@@ -340,20 +341,21 @@ async fn reach(client: &RpcClient, target: &Target) -> Result<Status, Failure> {
 }
 
 fn open_key(
-    kept: Option<Arc<dyn noded_client::Signer>>,
+    kept: NetworkKeys,
     keyring: &str,
     url: &str,
     status: &Status,
 ) -> Result<Arc<dyn noded_client::Signer>, Failure> {
-    let password_locked = super::key_exists(keyring);
-    match (kept, password_locked) {
-        (Some(key), _) => Ok(key),
-        (None, true) => unlock(keyring),
-        (None, false) => Err(Failure::NoKey {
-            url: url.to_owned(),
-            chain: format!("{}+{}", status.network, status.time),
-        }),
+    if let Some(classical) = kept.classical {
+        return Ok(classical);
     }
+    if kept.password_locked {
+        return unlock(keyring);
+    }
+    kept.moved.ok_or_else(|| Failure::NoKey {
+        url: url.to_owned(),
+        chain: format!("{}+{}", status.network, status.time),
+    })
 }
 
 fn printed(said: ducktape_host::locale::Phrase) -> String {

@@ -39,8 +39,8 @@ fn moved_alias(keyring: &str) -> String {
     format!("ducktape:device-key-mldsa65:{keyring}")
 }
 
-/// This device's key for one keyring: the store's alias and its public
-/// half, read once.
+/// The Ed25519 key an earlier build kept for one keyring: the store's alias
+/// and its public half, read once.
 #[cfg(any(target_os = "ios", target_os = "android"))]
 pub struct DeviceKey {
     alias: String,
@@ -49,7 +49,7 @@ pub struct DeviceKey {
 
 #[cfg(any(target_os = "ios", target_os = "android"))]
 impl DeviceKey {
-    /// The key for `keyring`, made in the store on first ask.
+    /// The key for `keyring`; the store refuses where it keeps none.
     pub fn open(keyring: &str) -> KeyResult<Self> {
         let alias = alias(keyring);
         Ok(Self {
@@ -86,8 +86,8 @@ impl noded_client::Signer for DeviceKey {
     }
 }
 
-/// This device's ML-DSA-65 key for one keyring: a seed the store seals as it
-/// seals its software Ed25519 seeds, opened into memory only to sign.
+/// This device's ML-DSA-65 key for one keyring: a seed the store makes on
+/// first ask and seals, opened into memory only to sign.
 #[cfg(any(target_os = "ios", target_os = "android"))]
 pub struct MovedKey {
     alias: String,

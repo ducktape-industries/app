@@ -13,14 +13,11 @@ import java.nio.file.Files
 import java.nio.file.NoSuchFileException
 import java.security.GeneralSecurityException
 import java.security.KeyFactory
-import java.security.KeyPairGenerator
 import java.security.KeyStore
 import java.security.MessageDigest
 import java.security.PrivateKey
-import java.security.ProviderException
 import java.security.SecureRandom
 import java.security.Signature
-import java.security.spec.ECGenParameterSpec
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -28,13 +25,13 @@ import javax.crypto.SecretKeyFactory
 import javax.crypto.spec.GCMParameterSpec
 
 /**
- * This device's Ed25519 keys, one per keyring alias. The Rust core calls these over JNI; no key ever
- * reaches JS.
+ * This device's keys, one per keyring alias. The Rust core calls these over JNI.
  *
- * Where Keystore holds Ed25519 (Android 13, API 33, and up) the key is Keystore's and never leaves
- * it. Below that, or on a Keystore without the curve, the key is a software Ed25519 seed sealed by a
- * Keystore AES-GCM key in app-private storage (bound to its alias), opened into this process's memory
- * only to sign and zeroed after.
+ * The key this app makes is the seed of an ML-DSA-65 key ([seed]), sealed by a Keystore AES-GCM key in
+ * app-private storage (bound to its alias) and opened into this process's memory only to sign.
+ *
+ * The Ed25519 key an earlier build made is read ([publicKey], [sign]) and never made. It is Keystore's
+ * own where that build found the curve there (Android 13, API 33, and up), else a seed sealed the same way.
  */
 object DeviceKeyStore {
   /** Loading the class loads the core's library and hands Rust this class (see `key.rs`). */
@@ -54,12 +51,12 @@ object DeviceKeyStore {
   private const val SEAL_ALIAS = "ducktape:device-key-seal"
   private val keystore: KeyStore by lazy { KeyStore.getInstance("AndroidKeyStore").apply { load(null) } }
 
-  /** The 32-byte Ed25519 public key under [alias], made on first ask. Throws when Keystore refuses. */
+  /** The 32-byte Ed25519 public key an earlier build kept under [alias]. Throws where there is none. */
   @JvmStatic
   @Synchronized
   fun publicKey(alias: String): ByteArray {
     unseal(alias)?.let { seed -> return seed.wiped { Ed25519Sign.KeyPair.newKeyPairFromSeed(it).publicKey } }
-    if (keystore.getKey(alias, null) == null) return make(alias)
+    checkNotNull(keystore.getKey(alias, null)) { "no device key under $alias" }
     val certificate = checkNotNull(keystore.getCertificate(alias)) { "Keystore did not answer the public key under $alias" }
     return lastBytes(certificate.publicKey.encoded)
   }
@@ -93,7 +90,7 @@ object DeviceKeyStore {
       SecretKeyFactory.getInstance(key.algorithm, "AndroidKeyStore").getKeySpec(key, KeyInfo::class.java) as KeyInfo
     } else {
       val key = keystore.getKey(alias, null) as? PrivateKey ?: error("no device key under $alias")
-      // the key answers "EdDSA", which AndroidKeyStore has no KeyFactory for; it was made under EC (see [make])
+      // the key answers "EdDSA", which AndroidKeyStore has no KeyFactory for; it was made under EC
       KeyFactory.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore").getKeySpec(key, KeyInfo::class.java)
     }
     return mapOf("sealed" to sealed, "level" to level(info))
@@ -156,27 +153,6 @@ object DeviceKeyStore {
       KeyProperties.SECURITY_LEVEL_SOFTWARE -> "software"
       else -> "unknown"
     }
-  }
-
-  private fun make(alias: String): ByteArray {
-    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-      try {
-        val spec = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_SIGN)
-          .setAlgorithmParameterSpec(ECGenParameterSpec("ed25519"))
-          .setDigests(KeyProperties.DIGEST_NONE)
-          .setUserAuthenticationRequired(false)
-          .build()
-        val pair = KeyPairGenerator.getInstance(KeyProperties.KEY_ALGORITHM_EC, "AndroidKeyStore").run {
-          initialize(spec)
-          generateKeyPair()
-        }
-        return lastBytes(pair.public.encoded)
-      } catch (refused: GeneralSecurityException) {
-        // this device's Keystore has no Ed25519: seal a software key instead
-      } catch (refused: ProviderException) {
-      }
-    }
-    return keepNewSeed(alias).wiped { seed -> Ed25519Sign.KeyPair.newKeyPairFromSeed(seed).publicKey }
   }
 
   @JvmStatic

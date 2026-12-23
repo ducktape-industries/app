@@ -9,9 +9,7 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.nio.file.Files
 import java.security.Key
-import java.security.KeyPair
 import java.security.KeyPairGenerator
-import java.security.KeyPairGeneratorSpi
 import java.security.KeyStoreSpi
 import java.security.Provider
 import java.security.PublicKey
@@ -66,22 +64,6 @@ class PlayedKeyStore : KeyStoreSpi() {
   override fun engineStore(stream: OutputStream?, password: CharArray?) = Unit
 }
 
-class PlayedPairs : KeyPairGeneratorSpi() {
-  private lateinit var alias: String
-
-  override fun initialize(size: Int, random: SecureRandom?) = Unit
-  override fun initialize(spec: AlgorithmParameterSpec, random: SecureRandom?) {
-    alias = (spec as KeyGenParameterSpec).alias
-  }
-
-  override fun generateKeyPair(): KeyPair {
-    val pair = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
-    Keystore.keys[alias] = pair.private
-    Keystore.certificates[alias] = KeptCertificate(pair.public)
-    return pair
-  }
-}
-
 class PlayedSecrets : KeyGeneratorSpi() {
   private lateinit var alias: String
 
@@ -101,7 +83,6 @@ class PlayedSecrets : KeyGeneratorSpi() {
 class PlayedProvider : Provider("AndroidKeyStore", "1", "the Keystore this test plays") {
   init {
     put("KeyStore.AndroidKeyStore", PlayedKeyStore::class.java.name)
-    put("KeyPairGenerator.EC", PlayedPairs::class.java.name)
     put("KeyGenerator.AES", PlayedSecrets::class.java.name)
   }
 }
@@ -122,8 +103,19 @@ fun whileKeystoreDoesNotAnswer(asks: () -> Unit) {
   outcome.getOrThrow()
 }
 
+fun keepAnEarlierBuildsKey() {
+  if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+    DeviceKeyStore.seed(ALIAS)
+    return
+  }
+  val pair = KeyPairGenerator.getInstance("Ed25519").generateKeyPair()
+  Keystore.keys[ALIAS] = pair.private
+  Keystore.certificates[ALIAS] = KeptCertificate(pair.public)
+}
+
 fun keptOverASilence(android: Int) {
   Build.VERSION.SDK_INT = android
+  keepAnEarlierBuildsKey()
   val key = DeviceKeyStore.publicKey(ALIAS)
   val seed = DeviceKeyStore.seed(MOVED_ALIAS)
   DeviceKeyStore.secretSet("a view's secret", byteArrayOf(1))
@@ -135,9 +127,16 @@ fun keptOverASilence(android: Int) {
     expectRefused("secretGet") { DeviceKeyStore.secretGet("a view's secret") }
     expectRefused("secretSet") { DeviceKeyStore.secretSet("another secret", byteArrayOf(2)) }
   }
-  expect(DeviceKeyStore.publicKey(ALIAS).contentEquals(key), "the key is the one made first")
+  expect(DeviceKeyStore.publicKey(ALIAS).contentEquals(key), "the key is the one an earlier build made")
   expect(DeviceKeyStore.seed(MOVED_ALIAS).contentEquals(seed), "the seed is the one made first")
   expect(DeviceKeyStore.secretGet("a view's secret").contentEquals(byteArrayOf(1)), "the secret is the one kept")
+}
+
+fun noClassicalKeyIsMade(android: Int) {
+  Build.VERSION.SDK_INT = android
+  expectRefused("publicKey") { DeviceKeyStore.publicKey(ALIAS) }
+  expect(!DeviceKeyStore.exists(ALIAS), "no key was made")
+  expect(Keystore.keys.isEmpty(), "Keystore was asked for no key")
 }
 
 val CASES = mapOf<String, () -> Unit>(
@@ -145,11 +144,13 @@ val CASES = mapOf<String, () -> Unit>(
   "Android 9: Keystore stops answering, then answers" to { keptOverASilence(28) },
   "Android 14: a key that did not answer is not said to be absent" to {
     Build.VERSION.SDK_INT = 34
-    DeviceKeyStore.publicKey(ALIAS)
+    keepAnEarlierBuildsKey()
     whileKeystoreDoesNotAnswer { expectRefused("exists") { DeviceKeyStore.exists(ALIAS) } }
     expect(DeviceKeyStore.exists(ALIAS), "the key is there")
     expect(!DeviceKeyStore.exists("$ALIAS+2"), "a key never made is not")
   },
+  "Android 14: asking for a classical key that is not there makes none" to { noClassicalKeyIsMade(34) },
+  "Android 9: asking for a classical key that is not there makes none" to { noClassicalKeyIsMade(28) },
 )
 
 fun main() {

@@ -1,6 +1,7 @@
-//! This device's move to its ML-DSA-65 key on a network: the new key joins the account on the classical key's
-//! consent, the classical key removes itself, and the seat moves to the new key. Which key a device seats is read
-//! from the account's keys alone, so a move cut short goes on where it stopped at the next seat.
+//! Which key this device seats on a network, and an earlier build's device's move off its classical one: its
+//! ML-DSA-65 key joins the account on the classical key's consent, the classical key removes itself, and the seat
+//! moves. Of two kept keys the account's own keys say which is seated, so a move cut short goes on at the next
+//! seat; a device that only ever had the one is seated on it with no node asked.
 
 use ducktape_locale::{Phrase, phrase};
 use std::sync::Arc;
@@ -13,7 +14,7 @@ use noded_client::hex::hex_encode;
 
 use super::identity::landed;
 use super::{NetworkSeat, RpcClient};
-use crate::contract::{KeyKind, NetworkKeys};
+use crate::contract::NetworkKeys;
 
 pub async fn network_keys(keyring: &str) -> Result<NetworkKeys, Phrase> {
     crate::contract::os()
@@ -22,9 +23,9 @@ pub async fn network_keys(keyring: &str) -> Result<NetworkKeys, Phrase> {
         .map_err(|refused| refused.sentence())
 }
 
-async fn made_key(keyring: &str, kind: KeyKind) -> Result<Option<Arc<dyn Signer>>, Phrase> {
+async fn made_key(keyring: &str) -> Result<Arc<dyn Signer>, Phrase> {
     crate::contract::os()
-        .make_device_key(keyring, kind)
+        .make_device_key(keyring)
         .await
         .map_err(|refused| refused.sentence())
 }
@@ -49,13 +50,15 @@ pub async fn account_key(
     keys: &NetworkKeys,
     reader: &dyn Signer,
 ) -> Result<Option<Arc<dyn Signer>>, Phrase> {
-    if let Some(moved) = moved_key(client, network, keys.moved.clone(), reader).await? {
-        return Ok(Some(moved));
+    let from_an_earlier_build = keys.classical.is_some() || keys.password_locked;
+    if !from_an_earlier_build {
+        return match &keys.moved {
+            Some(kept) => Ok(Some(kept.clone())),
+            None => made_key(keyring).await.map(Some),
+        };
     }
-    match &keys.classical {
-        Some(classical) => Ok(Some(classical.clone())),
-        None => made_key(keyring, KeyKind::Ed25519).await,
-    }
+    let moved = moved_key(client, network, keys.moved.clone(), reader).await?;
+    Ok(moved.or_else(|| keys.classical.clone()))
 }
 
 /// Where a device's move stands on its account, from the keys the account holds.
@@ -127,12 +130,7 @@ async fn start(
 ) -> Result<(), Phrase> {
     let moved = match opened.and_then(|opened| opened.moved) {
         Some(moved) => moved,
-        None => made_key(keyring, KeyKind::MlDsa65).await?.ok_or_else(|| {
-            phrase(
-                "This device's key store made no ML-DSA-65 key.",
-                "이 기기의 키 저장소가 ML-DSA-65 키를 만들지 못했습니다.",
-            )
-        })?,
+        None => made_key(keyring).await?,
     };
     let (classical_key, moved_key) = (classical.public_key(), moved.public_key());
     let held = account_by_number(client, seat.network(), account, &*seat.query_signer()).await?;

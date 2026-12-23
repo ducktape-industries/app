@@ -7,8 +7,6 @@ import java.security.spec.KeySpec
 object KeyProperties {
   const val PURPOSE_ENCRYPT = 1
   const val PURPOSE_DECRYPT = 2
-  const val PURPOSE_SIGN = 4
-  const val DIGEST_NONE = "NONE"
   const val BLOCK_MODE_GCM = "GCM"
   const val ENCRYPTION_PADDING_NONE = "NoPadding"
   const val KEY_ALGORITHM_EC = "EC"
@@ -23,9 +21,6 @@ class KeyInfo(val isInsideSecureHardware: Boolean, val securityLevel: Int) : Key
 
 class KeyGenParameterSpec(val alias: String) : AlgorithmParameterSpec {
   class Builder(private val alias: String, purposes: Int) {
-    fun setAlgorithmParameterSpec(spec: AlgorithmParameterSpec) = this
-    fun setDigests(vararg digests: String) = this
-    fun setUserAuthenticationRequired(required: Boolean) = this
     fun setBlockModes(vararg modes: String) = this
     fun setEncryptionPaddings(vararg paddings: String) = this
     fun setKeySize(bits: Int) = this

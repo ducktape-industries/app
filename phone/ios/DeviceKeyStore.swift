@@ -2,10 +2,11 @@ import CryptoKit
 import Foundation
 import Security
 
-/// This device's Ed25519 keys, one per keyring alias. The Rust core calls these through the C ABI (the two
-/// `@_cdecl` functions at the end, `key/ios.rs` in the core); no key ever reaches JS.
+/// This device's keys, one per keyring alias: the seed of its ML-DSA-65 key (`seed`), made on first ask, and the
+/// Ed25519 key an earlier build made (`publicKey`, `sign`), read and never made. The Rust core calls these through the
+/// C ABI (the `@_cdecl` functions at the end, `key/ios.rs` in the core).
 ///
-/// The Secure Enclave holds P-256 keys only, so the key is a software Ed25519 seed. Where this device has a Secure
+/// The Secure Enclave holds P-256 keys only, so each key is a software seed. Where this device has a Secure
 /// Enclave, the seed is sealed by an Enclave P-256 key (ECIES, bound to its alias) and the sealed bytes are a
 /// Keychain item, this device only; the seed is opened into this process's memory only to sign, and zeroed after.
 /// With no Secure Enclave (the simulator: see `enclave`) the seed itself is the Keychain item, this device only.
@@ -20,7 +21,7 @@ enum DeviceKeyStore {
   private static let seedService = "industries.ducktape.mobile.device-key.seed"
   private static let secretService = "industries.ducktape.mobile.view-secret"
   private static let ecies = SecKeyAlgorithm.eciesEncryptionCofactorVariableIVX963SHA256AESGCM
-  /// One ask at a time: a first ask makes the key, and a second must not make another.
+  /// One ask at a time: a first `seed` makes the key, and a second must not make another.
   private static let lock = NSLock()
   private static let containerMark = "industries.ducktape.mobile.device-key.container"
   private static let containerMarkFile = "Library/Application Support/\(containerMark)"
@@ -38,14 +39,13 @@ enum DeviceKeyStore {
     #endif
   }
 
-  /// The 32-byte Ed25519 public key under `alias`, made on first ask.
+  /// The 32-byte public key of the Ed25519 key an earlier build kept under `alias`; refused where there is none.
   static func publicKey(_ alias: String) throws -> Data {
     try lock.withLock {
       try claim()
-      if let key = try opened(alias, { try Curve25519.Signing.PrivateKey(rawRepresentation: $0).publicKey }) {
-        return key.rawRepresentation
-      }
-      return try make(alias)
+      guard let key = try opened(alias, { try Curve25519.Signing.PrivateKey(rawRepresentation: $0).publicKey })
+      else { throw KeyError("There is no device key under \(alias).") }
+      return key.rawRepresentation
     }
   }
 
@@ -178,12 +178,6 @@ enum DeviceKeyStore {
     var seed = try enclave ? unseal(alias, kept) : [UInt8](kept)
     defer { wipe(&seed) }
     return try use(seed)
-  }
-
-  private static func make(_ alias: String) throws -> Data {
-    var seed = try keepNewSeed(alias)
-    defer { wipe(&seed) }
-    return try Curve25519.Signing.PrivateKey(rawRepresentation: seed).publicKey.rawRepresentation
   }
 
   static func seed(_ alias: String, into out: UnsafeMutablePointer<UInt8>) throws {
@@ -345,7 +339,7 @@ struct KeyError: LocalizedError {
   }
 }
 
-/// Writes the 32-byte public key under `alias` (made on first ask) to `out`. Null when it did; else what went wrong,
+/// Writes the 32-byte Ed25519 public key kept under `alias` to `out`. Null when it did; else what went wrong,
 /// a C string from `strdup` the caller frees.
 @_cdecl("ducktape_device_key_public_key")
 public func ducktapeDeviceKeyPublicKey(_ alias: UnsafePointer<CChar>, _ out: UnsafeMutablePointer<UInt8>) -> UnsafeMutablePointer<CChar>? {

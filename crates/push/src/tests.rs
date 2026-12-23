@@ -3,7 +3,6 @@
 use super::*;
 use crate::enroll::{KEY_MOVED, NO_KEY, digest, made_for, signer, stands, unasked, unreached};
 use ducktape_host::backend::RecentEndpoint;
-use ducktape_host::contract::KeyKind;
 use ducktape_host::locale::{Both, Tongue};
 use ducktape_host::session::{AccountState, Chain, KnownState, SessionState, known_networks};
 use futures::executor::block_on;
@@ -308,10 +307,6 @@ fn an_enrollment_stands_only_as_this_device_sealed_it_and_for_what() {
 #[test]
 fn an_enrollment_is_signed_with_the_kept_key_it_names_or_not_at_all() {
     let os = ducktape_host::contract::os();
-    let made = |kind| {
-        let key = block_on(os.make_device_key("push-signer", kind));
-        hex_encode(&key.unwrap().unwrap().public_key())
-    };
     let named = |keyring: &str, key: &str| {
         let want = Want {
             keyring: keyring.into(),
@@ -319,9 +314,11 @@ fn an_enrollment_is_signed_with_the_kept_key_it_names_or_not_at_all() {
         };
         block_on(signer(&want)).map(|key| hex_encode(&key.public_key()))
     };
-    let classical = made(KeyKind::Ed25519);
+    let classical = ducktape_host::contract::testing::keep_classical_key_for_test("push-signer");
+    let classical = hex_encode(&classical.public_key());
     assert_eq!(named("push-signer", &classical), Ok(classical.clone()));
-    let moved = made(KeyKind::MlDsa65);
+    let moved = block_on(os.make_device_key("push-signer")).unwrap();
+    let moved = hex_encode(&moved.public_key());
     for key in [&classical, &moved] {
         assert_eq!(named("push-signer", key).as_ref(), Ok(key));
     }
@@ -348,10 +345,10 @@ fn a_refusal_stops_a_node_not_reached_is_missed_and_a_key_that_will_not_sign_is_
 #[tokio::test]
 async fn a_network_keeps_one_reader_key_of_this_device_and_none_once_it_is_left() {
     let os = ducktape_host::contract::os();
-    let key = os.make_device_key("push-settles", KeyKind::Ed25519).await;
+    let key = os.make_device_key("push-settles").await;
     let asked = Want {
         keyring: "push-settles".into(),
-        ..want(HOME, 15, &hex_encode(&key.unwrap().unwrap().public_key()))
+        ..want(HOME, 15, &hex_encode(&key.unwrap().public_key()))
     };
     let (url, network) = played::started();
     let device = Handset::default();
@@ -417,10 +414,10 @@ async fn a_network_whose_node_cannot_be_reached_is_left_once_it_can() {
 #[tokio::test]
 async fn a_store_that_refuses_is_what_failed_and_the_network_hears_of_no_key_it_did_not_keep() {
     let os = ducktape_host::contract::os();
-    let key = os.make_device_key("push-refused", KeyKind::Ed25519).await;
+    let key = os.make_device_key("push-refused").await;
     let asked = Want {
         keyring: "push-refused".into(),
-        ..want(HOME, 15, &hex_encode(&key.unwrap().unwrap().public_key()))
+        ..want(HOME, 15, &hex_encode(&key.unwrap().public_key()))
     };
     let (url, network) = played::started();
     let device = Handset::default();

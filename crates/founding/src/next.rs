@@ -219,7 +219,7 @@ mod tests {
 
     fn body(network: &str, signer: Vec<u8>) -> Body {
         Body {
-            scheme: abi::Scheme::Ed25519,
+            scheme: abi::Scheme::MlDsa65,
             signer,
             network: network.as_bytes().to_vec(),
             anchor: Tip {

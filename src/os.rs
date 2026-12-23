@@ -229,11 +229,8 @@ impl OsServices for DesktopOs {
     fn make_device_key(
         &self,
         keyring: &str,
-        kind: KeyKind,
-    ) -> rt::Fut<'static, Result<Option<Arc<dyn noded_client::Signer>>, KeyRefusal>> {
-        opened_in_turn(keyring, move |keyring: &str, prompt: &Prompt| {
-            crate::backend::device_key::make(keyring, kind, prompt)
-        })
+    ) -> rt::Fut<'static, Result<Arc<dyn noded_client::Signer>, KeyRefusal>> {
+        opened_in_turn(keyring, crate::backend::device_key::make)
     }
 
     fn keys_locked(&self) {

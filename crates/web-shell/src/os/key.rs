@@ -1,5 +1,5 @@
-//! This browser's device key: an Ed25519 pair WebCrypto made with its private half not extractable, kept in IndexedDB's
-//! `keys` store under its chain (`<name>+<founded>`), signing commonware's `union_unique(namespace, message)` as the node checks it.
+//! This browser's device key, kept in IndexedDB's `keys` store under the network's key directory: an ML-DSA-65 seed
+//! sealed by a WebCrypto key that can't be extracted. The Ed25519 pair an earlier build kept is read, never made.
 
 use super::faulted;
 use ducktape_host::contract::KeyRefusal;
@@ -32,30 +32,18 @@ thread_local! {
 const SEAL: &str = "AES-GCM";
 const IV_LEN: usize = 12;
 
-/// Whether an open makes the key when this browser keeps none.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum KeyOpen {
-    /// Opened, or made and kept on first ask.
-    Made,
-    /// Opened only if this browser already keeps it.
-    Held,
-}
-
 pub struct BrowserKey {
     keyring: String,
     public: [u8; 32],
 }
 
-pub async fn open(
+pub async fn open_classical(
     keyring: &str,
-    open: KeyOpen,
 ) -> Result<Option<Arc<dyn noded_client::Signer>>, KeyRefusal> {
-    let pair = match (kept(keyring).await.map_err(store_refused)?, open) {
-        (Some(pair), _) => pair,
-        (None, KeyOpen::Held) => return Ok(None),
-        (None, KeyOpen::Made) => made(keyring).await?,
-    };
-    seated(keyring, pair).await.map(Some)
+    match idb::get(idb::KEYS, keyring).await.map_err(store_refused)? {
+        Some(pair) => seated(keyring, pair.unchecked_into()).await.map(Some),
+        None => Ok(None),
+    }
 }
 
 async fn seated(
@@ -80,22 +68,6 @@ async fn seated(
     }))
 }
 
-async fn kept(keyring: &str) -> Result<Option<CryptoKeyPair>, JsValue> {
-    let found = idb::get(idb::KEYS, keyring).await?;
-    Ok(found.map(|pair| pair.unchecked_into()))
-}
-
-async fn made(keyring: &str) -> Result<CryptoKeyPair, KeyRefusal> {
-    let usages = Array::of2(&JsValue::from_str("sign"), &JsValue::from_str("verify"));
-    let making = subtle()
-        .and_then(|subtle| subtle.generate_key_with_str(ALGORITHM, false, &usages))
-        .map_err(no_ed25519)?;
-    let pair = JsFuture::from(making).await.map_err(no_ed25519)?;
-    kept_first(keyring, &pair)
-        .await
-        .map(|kept| kept.unchecked_into())
-}
-
 async fn public_half(pair: &CryptoKeyPair) -> Result<[u8; 32], JsValue> {
     let exporting = subtle()?.export_key("raw", &pair.get_public_key())?;
     let raw = Uint8Array::new(&JsFuture::from(exporting).await?).to_vec();
@@ -112,14 +84,6 @@ fn store_refused(error: JsValue) -> KeyRefusal {
     KeyRefusal::Denied(faulted(
         "This browser's key store refused",
         "이 브라우저의 키 저장소가 거부했습니다",
-        &error,
-    ))
-}
-
-fn no_ed25519(error: JsValue) -> KeyRefusal {
-    KeyRefusal::NoStore(faulted(
-        "This browser can't make an Ed25519 key in WebCrypto, so it can't keep one to sign in with",
-        "이 브라우저는 WebCrypto로 Ed25519 키를 만들 수 없어, 로그인에 쓸 키를 보관할 수 없습니다",
         &error,
     ))
 }
@@ -178,22 +142,20 @@ pub struct MovedKey {
     public: Vec<u8>,
 }
 
-pub async fn open_moved(
-    keyring: &str,
-    open: KeyOpen,
-) -> Result<Option<Arc<dyn noded_client::Signer>>, KeyRefusal> {
-    let (seal_name, seed_name) = (
-        format!("{keyring}#mldsa65-seal"),
-        format!("{keyring}#mldsa65"),
-    );
-    let held = idb::get(idb::KEYS, &seed_name)
+/// This browser's ML-DSA-65 key for `keyring`, where it keeps one.
+pub async fn held(keyring: &str) -> Result<Option<Arc<dyn noded_client::Signer>>, KeyRefusal> {
+    match idb::get(idb::KEYS, &seed_name(keyring))
         .await
         .map_err(store_refused)?
-        .is_some();
-    let absent = !held && open == KeyOpen::Held;
-    if absent {
-        return Ok(None);
+    {
+        Some(_) => made(keyring).await.map(Some),
+        None => Ok(None),
     }
+}
+
+/// This browser's ML-DSA-65 key for `keyring`, made and kept on first ask.
+pub async fn made(keyring: &str) -> Result<Arc<dyn noded_client::Signer>, KeyRefusal> {
+    let (seal_name, seed_name) = (format!("{keyring}#mldsa65-seal"), seed_name(keyring));
     let seal: CryptoKey = match idb::get(idb::KEYS, &seal_name)
         .await
         .map_err(store_refused)?
@@ -234,11 +196,15 @@ pub async fn open_moved(
     })?;
     let public = mldsa::SigningKey::from_seed(&seed).public_key();
     SEALS.with(|seals| seals.borrow_mut().insert(keyring.to_owned(), seal));
-    Ok(Some(Arc::new(MovedKey {
+    Ok(Arc::new(MovedKey {
         keyring: keyring.to_owned(),
         sealed,
         public,
-    })))
+    }))
+}
+
+fn seed_name(keyring: &str) -> String {
+    format!("{keyring}#mldsa65")
 }
 
 async fn kept_first(name: &str, value: &JsValue) -> Result<JsValue, KeyRefusal> {
@@ -332,56 +298,63 @@ impl noded_client::Signer for MovedKey {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
     use commonware_codec::{Copying, DecodeExt as _};
     use wasm_bindgen_test::wasm_bindgen_test;
 
+    async fn kept_by_an_earlier_build(keyring: &str) {
+        let usages = Array::of2(&JsValue::from_str("sign"), &JsValue::from_str("verify"));
+        let making = subtle()
+            .and_then(|subtle| subtle.generate_key_with_str(ALGORITHM, false, &usages))
+            .expect("Ed25519 in WebCrypto");
+        let pair = JsFuture::from(making).await.expect("a pair");
+        kept_first(keyring, &pair).await.expect("kept");
+    }
+
     #[wasm_bindgen_test]
-    async fn a_kept_key_reopens_and_signs_what_commonware_verifies() {
-        ducktape_web_store::idb::open()
-            .await
-            .expect("IndexedDB opens");
-        assert!(
-            super::open("held-tests", super::KeyOpen::Held)
-                .await
-                .expect("the store answers")
-                .is_none(),
-            "a held open made a key"
-        );
-        let made = super::open("tests", super::KeyOpen::Made)
-            .await
-            .expect("a key is made")
-            .expect("made");
-        super::PRIVATE_HALVES.with(|halves| halves.borrow_mut().clear());
-        let reopened = super::open("tests", super::KeyOpen::Held)
-            .await
-            .expect("the kept key opens")
-            .expect("held");
-        assert_eq!(made.public_key(), reopened.public_key());
-        let private = super::PRIVATE_HALVES
+    async fn an_earlier_builds_key_reopens_and_signs_what_commonware_verifies() {
+        idb::open().await.expect("IndexedDB opens");
+        let none = open_classical("tests").await.expect("the store answers");
+        assert!(none.is_none(), "a read made a key");
+        kept_by_an_earlier_build("tests").await;
+        let opened = open_classical("tests").await.expect("the kept key opens");
+        let opened = opened.expect("held");
+        let private = PRIVATE_HALVES
             .with(|halves| halves.borrow().get("tests").cloned())
             .expect("its private half is held");
         assert!(!private.extractable());
-        let signature = reopened
-            .sign(b"ducktape", b"query")
-            .await
-            .expect("it signs");
+        let signature = opened.sign(b"ducktape", b"query").await.expect("it signs");
         let public = commonware_cryptography::ed25519::PublicKey::decode(Copying(
-            made.public_key().as_slice(),
+            opened.public_key().as_slice(),
         ))
         .expect("a public key");
         let signature =
             commonware_cryptography::ed25519::Signature::decode(Copying(signature.as_slice()))
                 .expect("a signature");
-        assert!(commonware_cryptography::Verifier::verify(
-            &public,
+        let verifies = |message: &[u8]| {
+            commonware_cryptography::Verifier::verify(&public, b"ducktape", message, &signature)
+        };
+        assert!(verifies(b"query"));
+        assert!(!verifies(b"other"));
+    }
+
+    #[wasm_bindgen_test]
+    async fn a_new_browser_makes_one_mldsa_key_and_no_classical_one() {
+        idb::open().await.expect("IndexedDB opens");
+        let none = held("fresh").await.expect("the store answers");
+        assert!(none.is_none(), "a read made a key");
+        let first = made("fresh").await.expect("a key is made");
+        assert_eq!(first.scheme(), abi::Scheme::MlDsa65);
+        SEALS.with(|seals| seals.borrow_mut().clear());
+        let again = held("fresh").await.expect("the kept key opens");
+        assert_eq!(again.expect("held").public_key(), first.public_key());
+        let classical = open_classical("fresh").await.expect("the store answers");
+        assert!(classical.is_none(), "a new browser made a classical key");
+        let signature = first.sign(b"ducktape", b"query").await.expect("it signs");
+        assert!(mldsa::verify(
+            &first.public_key(),
             b"ducktape",
             b"query",
-            &signature
-        ));
-        assert!(!commonware_cryptography::Verifier::verify(
-            &public,
-            b"ducktape",
-            b"other",
             &signature
         ));
     }

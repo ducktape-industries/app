@@ -13,17 +13,12 @@ use noded_client::wire::Layer;
 use serde_json::Value;
 
 use super::{NetworkSeat, RpcClient, blobs, views};
-use crate::contract::KeyKind;
 
 pub async fn founder_key(network: &str, founded: u64) -> Result<(String, Arc<dyn Signer>), Phrase> {
     let os = crate::contract::os();
     let keyring = noded_client::keyring::founding(os.disk(), &os.dirs().remotes, network, founded)?;
-    match os.make_device_key(&keyring, KeyKind::Ed25519).await {
-        Ok(Some(key)) => Ok((keyring, key)),
-        Ok(None) => Err(phrase(
-            "This device keeps a password-locked key under that name. Name the network otherwise.",
-            "이 기기에 같은 이름으로 암호가 걸린 키가 있습니다. 네트워크에 다른 이름을 지으세요.",
-        )),
+    match os.make_device_key(&keyring).await {
+        Ok(key) => Ok((keyring, key)),
         Err(refused) => Err(refused.sentence()),
     }
 }
@@ -51,7 +46,8 @@ pub async fn held_founder_key(
                 .ok_or_else(gone)?
         }
     };
-    match os.network_keys(&keyring).await.map(|keys| keys.classical) {
+    let kept = os.network_keys(&keyring).await;
+    match kept.map(|keys| keys.moved.or(keys.classical)) {
         Ok(Some(key)) => Ok((keyring, key)),
         Ok(None) => Err(gone()),
         Err(refused) => Err(refused.sentence()),

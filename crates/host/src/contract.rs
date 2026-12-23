@@ -59,16 +59,14 @@ pub trait OsServices: Send + Sync + 'static {
     /// prompt runs on `rt::task::blocking`, never in this call or in its
     /// future itself: the caller awaits it on the kernel's one thread.
     fn network_keys(&self, keyring: &str) -> rt::Fut<'static, Result<NetworkKeys, KeyRefusal>>;
-    /// This device's key of `kind` for `keyring`, made and kept when the
-    /// store keeps none, else read as `network_keys` reads it. `Ok(None)`:
-    /// no OS-kept classical key, but a key from before keys moved into the
-    /// OS is here under a password; the shell asks for it and seats it
-    /// itself (the desktop's `shell::sign_in`). A phone never answers `None`.
+    /// This device's ML-DSA-65 key for `keyring`, made and kept when the
+    /// store keeps none, else read as `network_keys` reads it. The only key
+    /// a device ever makes: a classical one is read where an earlier build
+    /// kept it, never made.
     fn make_device_key(
         &self,
         keyring: &str,
-        kind: KeyKind,
-    ) -> rt::Fut<'static, Result<Option<Arc<dyn noded_client::Signer>>, KeyRefusal>>;
+    ) -> rt::Fut<'static, Result<Arc<dyn noded_client::Signer>, KeyRefusal>>;
     /// The person locked this device's keys (Lock): a store that asks the
     /// person before a key is read asks again at the next read. Where no
     /// store asks: nothing.
@@ -686,11 +684,11 @@ pub struct KeyStorage {
     pub level: KeyLevel,
 }
 
-/// Which of a device's two keys on a network: the classical one it joins
-/// with, or the ML-DSA-65 one it moves to once its network takes it.
+/// Which of the keys a device may keep for a network: the ML-DSA-65 one it
+/// joins or founds with, or the classical one an earlier build joined with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum KeyKind {
-    /// The classical key every device joins with.
+    /// The classical key an earlier build made; no build makes one now.
     Ed25519,
     /// The post-quantum key (identity scheme tag 5).
     MlDsa65,
@@ -699,10 +697,14 @@ pub enum KeyKind {
 /// The keys a device keeps for one network, read in one open.
 #[derive(Clone, Default)]
 pub struct NetworkKeys {
-    /// The classical key, when the store keeps one.
+    /// The classical key an earlier build made, when the store keeps one.
     pub classical: Option<Arc<dyn noded_client::Signer>>,
     /// The ML-DSA-65 key, when the store keeps one.
     pub moved: Option<Arc<dyn noded_client::Signer>>,
+    /// A classical key from before keys moved into the OS is here under a
+    /// password and the store keeps none: the shell asks for the password
+    /// and seats it itself (the desktop's `shell::sign_in`).
+    pub password_locked: bool,
 }
 
 /// The store a device key is kept in (the mobile `DeviceKeyStore`'s
@@ -1521,7 +1523,13 @@ pub mod testing {
             const { std::cell::RefCell::new(std::collections::BTreeSet::new()) };
     }
 
-    /// Whether this test thread's `make_device_key` made a key of `kind` for `keyring`.
+    /// This test thread's store keeps a classical key for `keyring`, as an earlier build left it.
+    pub fn keep_classical_key_for_test(keyring: &str) -> Arc<dyn noded_client::Signer> {
+        HELD_KEYS.with_borrow_mut(|held| held.insert((keyring.to_owned(), KeyKind::Ed25519)));
+        fake_key(keyring, KeyKind::Ed25519)
+    }
+
+    /// Whether this test thread's store keeps a key of `kind` for `keyring`.
     pub fn held_key_for_test(keyring: &str, kind: KeyKind) -> bool {
         HELD_KEYS.with_borrow(|held| held.contains(&(keyring.to_owned(), kind)))
     }
@@ -1728,16 +1736,16 @@ pub mod testing {
             Box::pin(std::future::ready(Ok(NetworkKeys {
                 classical: kept(KeyKind::Ed25519),
                 moved: kept(KeyKind::MlDsa65),
+                password_locked: false,
             })))
         }
 
         fn make_device_key(
             &self,
             keyring: &str,
-            kind: KeyKind,
-        ) -> rt::Fut<'static, Result<Option<Arc<dyn noded_client::Signer>>, KeyRefusal>> {
-            HELD_KEYS.with_borrow_mut(|held| held.insert((keyring.to_owned(), kind)));
-            Box::pin(std::future::ready(Ok(Some(fake_key(keyring, kind)))))
+        ) -> rt::Fut<'static, Result<Arc<dyn noded_client::Signer>, KeyRefusal>> {
+            HELD_KEYS.with_borrow_mut(|held| held.insert((keyring.to_owned(), KeyKind::MlDsa65)));
+            Box::pin(std::future::ready(Ok(fake_key(keyring, KeyKind::MlDsa65))))
         }
 
         fn keys_locked(&self) {

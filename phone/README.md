@@ -26,15 +26,18 @@ kept for this device only, so a key deleted or written over is gone.
 **An answer that could not be read is never taken for "there is none".** Only an answer that says there is none lets
 the store make a key or delete one; anything else refuses that one ask, changes nothing, and the next ask reads again.
 
+**The only key a phone makes is an ML-DSA-65 one** (`seed`). The Ed25519 key an earlier build made is read (`publicKey`,
+`sign`) and refused where none is kept, never made.
+
 - **iOS:** the Keychain outlives the app, so a mark in the container says whose keys the Keychain holds: a file,
   `Library/Application Support/industries.ducktape.mobile.device-key.container`. No file is a new install, and what an
   earlier install left is deleted before the mark is written. A file iOS will not open, as before the first unlock
   after a restart, refuses the ask. Builds before the file kept the mark in `UserDefaults`, which answers `false` for
   both, and for good in a process started before that unlock: `true` there still counts, and `false` is settled by
   reading the preferences file itself.
-- **Android:** Keystore's `getCertificate` and `containsAlias` answer none for any failure, and generating under an alias replaces its
-  key, so a key is made only once `getKey` says there is none. Before Android 12 `getKey` can say so wrongly too, so the
-  key that seals the seeds and the views' secrets is made only while nothing is sealed.
+- **Android:** Keystore's `getCertificate` and `containsAlias` answer none for any failure, so `getKey` says whether a key is
+  there. Before Android 12 it can say there is none wrongly too, and generating under an alias replaces its key, so the
+  one key this app generates in Keystore, which seals the seeds and the views' secrets, is made only while nothing is sealed.
 
 ## The launchers' own words
 

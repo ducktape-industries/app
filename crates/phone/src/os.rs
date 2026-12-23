@@ -969,6 +969,7 @@ impl OsServices for PhoneOs {
                 Ok(NetworkKeys {
                     classical: kept_key(&keyring, KeyKind::Ed25519)?,
                     moved: kept_key(&keyring, KeyKind::MlDsa65)?,
+                    password_locked: false,
                 })
             })
         }
@@ -984,16 +985,15 @@ impl OsServices for PhoneOs {
     fn make_device_key(
         &self,
         keyring: &str,
-        kind: KeyKind,
-    ) -> rt::Fut<'static, Result<Option<Arc<dyn noded_client::Signer>>, KeyRefusal>> {
+    ) -> rt::Fut<'static, Result<Arc<dyn noded_client::Signer>, KeyRefusal>> {
         #[cfg(any(target_os = "ios", target_os = "android"))]
         {
             let keyring = keyring.to_owned();
-            on_key_store(move || opened_key(&keyring, kind).map(Some))
+            on_key_store(move || opened_key(&keyring, KeyKind::MlDsa65))
         }
         #[cfg(not(any(target_os = "ios", target_os = "android")))]
         {
-            let _ = (keyring, kind);
+            let _ = keyring;
             Box::pin(std::future::ready(Err(KeyRefusal::NoStore(
                 NO_STORE.into(),
             ))))
