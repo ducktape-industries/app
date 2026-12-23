@@ -10,7 +10,7 @@ use futures::future::{Either, select};
 use futures::{Stream, StreamExt as _};
 
 use crate::capabilities::{Capabilities, SESSION_FOLLOWS};
-use crate::net::Duplex;
+use crate::net::{Duplex, Lost};
 use crate::wire::follows::{Ended, Following, Follows, Heads};
 use crate::wire::{Head, Pushed, route};
 use crate::words::own;
@@ -19,6 +19,7 @@ use crate::{Client, Error, Result, refusal, ws};
 #[derive(Default)]
 pub(crate) struct Session {
     open: futures::lock::Mutex<Option<Open>>,
+    pub(crate) lost: Arc<Lost>,
 }
 
 /// The session as it stands, with what its node named when it was opened.

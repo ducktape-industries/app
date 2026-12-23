@@ -351,6 +351,7 @@ impl Network {
         }
         self.notifiers.stop_all();
         let snapshot = self.take(client, seat);
+        super::kernel::say_kept(self, &snapshot);
         spawn_roster_read(self.clone(), snapshot, || {});
         Ok(())
     }

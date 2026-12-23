@@ -22,12 +22,13 @@ use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll};
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
-use tokio_tungstenite::Connector;
+use tokio::sync::watch;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
 use tokio_tungstenite::tungstenite::handshake::client::Request;
 use tokio_tungstenite::tungstenite::http::{HeaderValue, Uri};
 use tokio_tungstenite::tungstenite::protocol::WebSocketConfig;
 use tokio_tungstenite::tungstenite::{Error as WsError, Message};
+use tokio_tungstenite::{Connector, MaybeTlsStream};
 use tokio_util::io::{ReaderStream, StreamReader};
 
 const CODING: &str = "br";
@@ -35,10 +36,41 @@ const HTTP2_DEFAULT_FRAME: usize = 1 << 14;
 
 pub(crate) const SOCKET_TAKES_HEADERS: bool = true;
 
+/// The way to a node, told gone: how many times it was. A connection nothing answers on does not say
+/// so by itself, so whoever learned it from its own tells it for all of them.
+#[derive(Default)]
+pub(crate) struct Lost(watch::Sender<u64>);
+
+impl Lost {
+    pub(crate) fn tell(&self) {
+        self.0.send_modify(|times| *times += 1);
+    }
+
+    fn times(&self) -> u64 {
+        *self.0.borrow()
+    }
+
+    fn next(&self) -> impl Future<Output = ()> + Send + use<> {
+        let mut told = self.0.subscribe();
+        async move {
+            if told.changed().await.is_err() {
+                std::future::pending::<()>().await;
+            }
+        }
+    }
+}
+
 #[derive(Clone)]
 pub(crate) struct Net {
-    address: reqwest::Client,
+    address: Arc<Mutex<Pool>>,
+    lost: Arc<Lost>,
     routed: Arc<Routed>,
+}
+
+/// The connections kept to an address since its way was last told gone.
+struct Pool {
+    client: reqwest::Client,
+    lost: u64,
 }
 
 struct Routed {
@@ -56,12 +88,26 @@ struct Way {
 impl Net {
     pub(crate) fn new(deadlines: Option<(Duration, Duration)>) -> Self {
         Self {
-            address: client(reqwest::Client::builder(), deadlines),
+            address: Arc::new(Mutex::new(Pool {
+                client: client(reqwest::Client::builder(), deadlines),
+                lost: 0,
+            })),
+            lost: Arc::default(),
             routed: Arc::new(Routed {
                 deadlines,
                 base: None,
                 way: Mutex::default(),
             }),
+        }
+    }
+
+    pub(crate) fn told_by(self, lost: &Arc<Lost>) -> Self {
+        let mut pool = self.address.lock().expect("a pool lock is never poisoned");
+        pool.lost = lost.times();
+        drop(pool);
+        Self {
+            lost: lost.clone(),
+            ..self
         }
     }
 
@@ -74,6 +120,17 @@ impl Net {
             }),
             ..self
         }
+    }
+
+    fn address(&self) -> reqwest::Client {
+        let lost = self.lost.times();
+        let mut pool = self.address.lock().expect("a pool lock is never poisoned");
+        let kept_over_a_way_that_is_gone = pool.lost != lost;
+        if kept_over_a_way_that_is_gone {
+            let client = client(reqwest::Client::builder(), self.routed.deadlines);
+            *pool = Pool { client, lost };
+        }
+        pool.client.clone()
     }
 
     pub(crate) async fn get(&self, url: &str) -> Result<Answer> {
@@ -164,7 +221,7 @@ impl Net {
         request: impl FnOnce(&reqwest::Client, &str) -> reqwest::RequestBuilder,
     ) -> Result<Answer> {
         let way = self.over(url).await?;
-        let asked = |url: &str| request(&self.address, url).header(ACCEPT_ENCODING, CODING);
+        let asked = |url: &str| request(&self.address(), url).header(ACCEPT_ENCODING, CODING);
         let sent = match &way {
             Some(way) => way.send(asked(&plain_scheme(url))).await,
             None => asked(url).send().await.map_err(Error::from),
@@ -182,54 +239,48 @@ impl Net {
         }
     }
 
+    pub(crate) async fn socket(
+        &self,
+        url: &str,
+        pass: Option<&str>,
+        config: Option<WebSocketConfig>,
+        unsent: Option<usize>,
+    ) -> Result<(Socket, Settled)> {
+        self.lost(url);
+        let settled = Settled(self.held(url));
+        let (socket, _) = match self.over(url).await? {
+            Some(way) => {
+                let request = opening(&plain_scheme(url), pass)?;
+                let stream = way.held.opener.open().await;
+                let stream = stream.map_err(|error| not_opened(WsError::Io(error)))?;
+                let stream = MaybeTlsStream::Plain(stream);
+                tokio_tungstenite::client_async_with_config(request, stream, config).await
+            }
+            None => {
+                let request = opening(url, pass)?;
+                let stream = reached(request.uri()).await?;
+                if let Some(bytes) = unsent {
+                    rt::net::unsent_at_most(&stream, bytes);
+                }
+                let stream: Box<dyn Carried> = Box::new(stream);
+                let tls = Some(Connector::Rustls(rt::tls::client()));
+                tokio_tungstenite::client_async_tls_with_config(request, stream, config, tls).await
+            }
+        }
+        .map_err(not_opened)?;
+        Ok((socket, settled))
+    }
+
     async fn kept(
         &self,
         url: &str,
         pass: Option<&str>,
         outgoing: impl Stream<Item = Message> + Send + 'static,
     ) -> Result<rt::BoxStream<'static, Result<Vec<u8>>>> {
-        let config = Some(unbounded());
-        self.lost(url);
-        let mut settled = Settled(self.held(url));
-        let opened = match self.over(url).await? {
-            Some(way) => {
-                let request = opening(&plain_scheme(url), pass)?;
-                let stream = way
-                    .held
-                    .opener
-                    .open()
-                    .await
-                    .map_err(|error| not_opened(WsError::Io(error)));
-                match stream {
-                    Ok(stream) => {
-                        tokio_tungstenite::client_async_with_config(request, stream, config)
-                            .await
-                            .map(|(socket, _)| socket.split())
-                            .map(|(sink, read)| (Box::pin(sink) as Sink, read.boxed()))
-                            .map_err(not_opened)
-                    }
-                    Err(error) => Err(error),
-                }
-            }
-            None => {
-                let request = opening(url, pass)?;
-                match reached(request.uri()).await {
-                    Ok(stream) => {
-                        let tls = Some(Connector::Rustls(rt::tls::client()));
-                        tokio_tungstenite::client_async_tls_with_config(
-                            request, stream, config, tls,
-                        )
-                        .await
-                        .map(|(socket, _)| socket.split())
-                        .map(|(sink, read)| (Box::pin(sink) as Sink, read.boxed()))
-                        .map_err(not_opened)
-                    }
-                    Err(error) => Err(error),
-                }
-            }
-        };
-        let (sink, read) = opened?;
-        let mut socket = kept(sink, read, outgoing);
+        let gone = Box::pin(self.lost.next());
+        let (socket, mut settled) = self.socket(url, pass, Some(unbounded()), None).await?;
+        let (sink, read) = socket.split();
+        let mut socket = kept(Box::pin(sink), read.boxed(), outgoing).take_until(gone);
         Ok(Box::pin(futures::stream::poll_fn(move |cx| {
             let heard = socket.poll_next_unpin(cx);
             if matches!(heard, Poll::Ready(None | Some(Err(_)))) {
@@ -245,7 +296,7 @@ impl Net {
             return Ok(None);
         };
         let route = match way.held.route() {
-            Route::Undecided => raced(&self.address, base, &way).await?,
+            Route::Undecided => raced(&self.address(), base, &way).await?,
             settled => settled,
         };
         Ok((route == Route::Way).then_some(way))
@@ -285,7 +336,10 @@ impl Net {
     }
 }
 
-struct Settled(Option<Held>);
+pub type Socket = tokio_tungstenite::WebSocketStream<MaybeTlsStream<Box<dyn Carried>>>;
+
+/// The route a socket settled as it opened: raced anew once this is dropped.
+pub struct Settled(Option<Held>);
 
 impl Settled {
     fn unsettle(&mut self) {
@@ -414,6 +468,7 @@ async fn reached(uri: &Uri) -> Result<tokio::net::TcpStream> {
     socket2::SockRef::from(&stream)
         .set_tcp_keepalive(&keepalive)
         .map_err(|error| not_opened(WsError::Io(error)))?;
+    rt::net::lost_with_its_address(&stream);
     Ok(stream)
 }
 

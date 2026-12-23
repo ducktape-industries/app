@@ -58,8 +58,10 @@ pub(super) enum News {
     Sound(TrackHeard),
     Status(Status),
     Detail(Phrase),
-    /// this build cannot send or play it: why, in a line
+    /// this build cannot play it: why, in a line
     Unsupported(Phrase),
+    /// what the device makes cannot be sent: why, in a line
+    Unsent(Phrase),
     Speaker(voice::Speaker),
     Speaking(bool),
 }
@@ -91,6 +93,7 @@ struct Standing {
     sound: wire::TrackState,
     detail: Phrase,
     unsupported: Option<Phrase>,
+    unsent: Option<Phrase>,
     speaker: voice::Speaker,
     speaking: bool,
 }
@@ -112,6 +115,7 @@ impl Standing {
             News::Status(status) => self.status = status,
             News::Detail(detail) => self.detail = detail,
             News::Unsupported(why) => self.unsupported = Some(why),
+            News::Unsent(why) => self.unsent = Some(why),
             News::Speaker(speaker) => self.speaker = speaker,
             News::Speaking(speaking) => self.speaking = speaking,
         }
@@ -125,6 +129,10 @@ impl Standing {
         }
         if let Some(why) = &self.unsupported {
             state.status = wire::MediaStatus::Unsupported;
+            state.detail = why.of(t).to_string();
+        }
+        if let Some(why) = &self.unsent {
+            state.status = wire::MediaStatus::Failed;
             state.detail = why.of(t).to_string();
         }
     }
@@ -624,7 +632,7 @@ fn voice_out(
     sends: Both<&'static str>,
 ) -> Option<VoiceOut> {
     VoiceOut::new(publication.objects(), teller, sends)
-        .map_err(|why| teller.say(News::Unsupported(unsent(sends, &why))))
+        .map_err(|why| teller.say(News::Unsent(unsent(sends, &why))))
         .ok()
 }
 

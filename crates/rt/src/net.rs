@@ -1,6 +1,6 @@
-//! A native TCP socket's tuning only its OS does: how much of what it was handed it keeps unsent
-//! (`TCP_NOTSENT_LOWAT`, on Linux and Apple), so a writer's wait follows the link; and a loopback
-//! address on this computer a browser comes back to, listened on for its one request.
+//! A native TCP socket's tuning only its OS does: how much it keeps unsent (`TCP_NOTSENT_LOWAT`), and that it
+//! ends once its own address is gone (`SO_NOADDRERR`, on Apple); and a loopback address on this computer that a
+//! browser comes back to, listened on for its one request.
 
 #[cfg(target_os = "linux")]
 const TCP_NOTSENT_LOWAT: libc::c_int = libc::TCP_NOTSENT_LOWAT;
@@ -27,6 +27,26 @@ pub fn unsent_at_most(tcp: &tokio::net::TcpStream, bytes: usize) {
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", target_os = "ios")))]
 pub fn unsent_at_most(_: &tokio::net::TcpStream, _: usize) {}
+
+#[cfg(any(target_os = "macos", target_os = "ios"))]
+pub fn lost_with_its_address(tcp: &tokio::net::TcpStream) {
+    use std::os::fd::AsRawFd as _;
+    let on: libc::c_int = 1;
+    let size = std::mem::size_of::<libc::c_int>() as libc::socklen_t;
+    // SAFETY: the socket's own open descriptor, and an int option of the size given
+    let _ = unsafe {
+        libc::setsockopt(
+            tcp.as_raw_fd(),
+            libc::SOL_SOCKET,
+            libc::SO_NOADDRERR,
+            (&raw const on).cast(),
+            size,
+        )
+    };
+}
+
+#[cfg(not(any(target_os = "macos", target_os = "ios")))]
+pub fn lost_with_its_address(_: &tokio::net::TcpStream) {}
 
 const HEAD_BYTES: usize = 16 * 1024;
 

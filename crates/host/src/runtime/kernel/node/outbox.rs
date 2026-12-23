@@ -14,7 +14,7 @@ use tokio::sync::{mpsc, oneshot};
 
 mod farewell;
 pub(in crate::runtime::kernel) use farewell::leave;
-pub(in crate::runtime) use farewell::{Farewell, farewells};
+pub(in crate::runtime) use farewell::{Farewell, farewells, say_kept};
 
 /// Whose view asks a write: its program, and the linked network it shows when it acts there as a guest.
 #[derive(Clone, Copy, PartialEq)]

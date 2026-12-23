@@ -1682,6 +1682,14 @@ fn a_node_method_reaches_any_program() {
     }
 }
 
+pub(in crate::runtime) const NEVER: std::time::Duration = std::time::Duration::from_secs(10);
+
+pub(in crate::runtime) fn waited<T>(event: impl std::future::Future<Output = T>) -> T {
+    handle()
+        .block_on(async { tokio::time::timeout(NEVER, event).await })
+        .expect("what the test waits for comes")
+}
+
 pub(in crate::runtime) fn awaited(view: &mut View) -> Option<wire::Event> {
     let mut changes = view.replies.changes();
     loop {

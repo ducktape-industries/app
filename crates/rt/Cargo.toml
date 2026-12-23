@@ -1,7 +1,7 @@
 # ducktape-rt: the process's runtime where targets differ, the one place a runtime target cfg lives:
 # the future and stream a client hands on (`Fut`, `BoxStream`, `MaybeSend`), time (`time`), where a task
 # runs (`task`) and the process's own facts (`process`): tokio's and libc's natively, the page's in a browser;
-# natively a TCP socket's unsent bound and a loopback address a browser comes back to (`net`);
+# natively a TCP socket's unsent bound, its end with its address, and a loopback address a browser comes back to (`net`);
 # and with `tls` natively the TLS a client connection speaks (`tls`).
 
 [package]

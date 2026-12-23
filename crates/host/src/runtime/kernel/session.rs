@@ -22,7 +22,9 @@ use wire::methods::{
 use super::live::{ready, stamp_room};
 use super::node::{Follow, Items, Node, connected, spawn_reply, spawn_subscription};
 use super::*;
-use crate::backend::live::{Ask, Data, Heard, Mode, Object, Outbox, Pushed, Session, Start, Track};
+use crate::backend::live::{
+    Ask, Data, Heard, Mode, Next, Object, Outbox, Pushed, Session, Start, Track,
+};
 
 #[cfg(test)]
 mod tests;
@@ -587,8 +589,8 @@ impl Watching {
                         Err(refusal) => return items.last(refusal),
                     },
                 },
-                heard = subscription.heard.recv() => match heard {
-                    Some(Heard::Subscribed { .. }) => {
+                next = subscription.next() => match next {
+                    Some(Next::Heard(Heard::Subscribed { .. })) => {
                         mirror.pieces = Pieces::default();
                         let again =
                             std::mem::replace(&mut opened, true) && mirror.state.take().is_some();
@@ -597,8 +599,31 @@ impl Watching {
                             false => continue,
                         }
                     }
-                    Some(Heard::Closed(refusal)) => return items.last(self.unled(refusal).await),
-                    Some(_) => continue,
+                    Some(Next::Heard(Heard::Closed(refusal))) => return items.last(self.unled(refusal).await),
+                    Some(Next::Heard(_)) => continue,
+                    Some(Next::Data(Data::GroupEnd { group, .. })) => {
+                        mirror.pieces.ended(group);
+                        continue;
+                    }
+                    Some(Next::Data(Data::Object { group, body, .. })) => {
+                        let at_micros = crate::runtime::host_clock_micros(rt::time::Instant::now());
+                        match self.taken(&mut mirror, &mut leader, group, &body, at_micros).await {
+                            Ok(Some(item)) => item,
+                            Ok(None) => continue,
+                            Err(missed) => {
+                                if missed.refetch {
+                                    drop(subscription);
+                                    subscription = match self.open(self.subscribe()).await {
+                                        Ok(request) => request,
+                                        Err(refusal) => return items.last(refusal),
+                                    };
+                                }
+                                SessionItem::Rejected {
+                                    reason: missed.reason,
+                                }
+                            }
+                        }
+                    }
                     None => match self.open(self.subscribe()).await {
                         Ok(request) => {
                             subscription = request;
@@ -608,32 +633,6 @@ impl Watching {
                         Err(refusal) => return items.last(refusal),
                     },
                 },
-                Some(data) = subscription.data.recv() => {
-                    let (group, body) = match data {
-                        Data::Object { group, body, .. } => (group, body),
-                        Data::GroupEnd { group, .. } => {
-                            mirror.pieces.ended(group);
-                            continue;
-                        }
-                    };
-                    let at_micros = crate::runtime::host_clock_micros(rt::time::Instant::now());
-                    match self.taken(&mut mirror, &mut leader, group, &body, at_micros).await {
-                        Ok(Some(item)) => item,
-                        Ok(None) => continue,
-                        Err(missed) => {
-                            if missed.refetch {
-                                drop(subscription);
-                                subscription = match self.open(self.subscribe()).await {
-                                    Ok(request) => request,
-                                    Err(refusal) => return items.last(refusal),
-                                };
-                            }
-                            SessionItem::Rejected {
-                                reason: missed.reason,
-                            }
-                        }
-                    }
-                }
                 Some(sending) = sends.recv(), if mirror.state.is_some() => {
                     let seq = mirror.numbers.take();
                     let sent = self.sent(seq, group, sending.body, &outbox).await;

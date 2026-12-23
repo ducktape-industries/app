@@ -1,4 +1,5 @@
 use super::*;
+use crate::backend::live::Next;
 use commonware_codec::Encode as _;
 use commonware_cryptography::{Signer as _, ed25519};
 use futures::FutureExt as _;
@@ -874,6 +875,54 @@ async fn a_request_that_gives_up_after_a_goaway_leaves_the_wait_to_the_next() {
 }
 
 #[tokio::test]
+async fn a_dial_after_a_lost_session_asks_over_a_connection_of_its_own() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let rpc = RpcClient::new(format!("http://{}", listener.local_addr().unwrap()));
+    let client = Client::new(rpc.clone(), seated().await);
+    let answered_once = async {
+        let (mut kept, _) = listener.accept().await.unwrap();
+        let mut asked = vec![0; 4096];
+        let _ = kept.read(&mut asked).await.unwrap();
+        let nothing_here = b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n";
+        kept.write_all(nothing_here).await.unwrap();
+        kept
+    };
+    let (refused, mut kept) = tokio::join!(rpc.status(), answered_once);
+    assert!(refused.is_err());
+
+    let (conn, _queues) = ws_conn();
+    conn.close(Close::PathLost);
+    *client.0.conn.lock().await = Some(Arc::new(conn));
+    let dial = client.open(Ask::Watch {
+        namespace: "loopback#1/echo/lobby".into(),
+    });
+    let over_the_old_connection = async {
+        let mut asked = [0; 1];
+        match kept.read(&mut asked).await {
+            Ok(0) | Err(_) => std::future::pending().await,
+            Ok(_) => (),
+        }
+    };
+    let over_its_own = async {
+        let mut others = Vec::new();
+        loop {
+            let (mut asked, _) = listener.accept().await.unwrap();
+            let mut line = vec![0; 4096];
+            let read = asked.read(&mut line).await.unwrap();
+            if line[..read].starts_with(b"GET /v1/status ") {
+                break;
+            }
+            others.push(asked);
+        }
+    };
+    tokio::select! {
+        _ = dial => panic!("the dial ended before the node answered"),
+        () = over_the_old_connection => panic!("the node was asked over the way that is gone"),
+        () = over_its_own => {}
+    }
+}
+
+#[tokio::test]
 async fn a_process_no_one_holds_is_followed_no_more() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let rpc = RpcClient::new(format!("http://{}", listener.local_addr().unwrap()));
@@ -1325,7 +1374,7 @@ fn ws_conn() -> (Conn, Request) {
         control,
         table: Mutex::new(Table::default()),
         next: AtomicU64::new(1),
-        closed: watch::Sender::new(false),
+        closed: watch::Sender::new(None),
         aliased: Notify::new(),
         tasks: Mutex::new(Vec::new()),
         process: Mutex::new(None),
@@ -1413,6 +1462,75 @@ fn a_late_end_of_the_old_group_leaves_the_new_groups_count_alone() {
             },
         ]
     );
+}
+
+fn named(alias: Alias, mode: Mode) -> Control {
+    Control::Subscribed {
+        request: 1,
+        alias,
+        by: ACCOUNT,
+        mode,
+        latest: None,
+    }
+}
+
+fn opened(mode: Mode, latest: Option<u64>) -> Option<Next> {
+    Some(Next::Heard(Heard::Subscribed {
+        by: ACCOUNT,
+        mode,
+        latest,
+    }))
+}
+
+#[tokio::test]
+async fn a_track_published_anew_is_read_from_its_first_group_and_nothing_of_the_old_one() {
+    let (conn, mut request) = ws_conn();
+    let conn = Arc::new(conn);
+    let header = |alias, group| GroupHeader { alias, group };
+    let body = |text: &str| vec![text.as_bytes().to_vec()];
+    let object = |group, text: &str| {
+        Some(Next::Data(Data::Object {
+            group,
+            object: 0,
+            body: text.as_bytes().to_vec(),
+        }))
+    };
+    conn.heard(named(9, Mode::Stream)).unwrap();
+    assert_eq!(request.next().await, opened(Mode::Stream, None));
+    heard_slice(&conn, header(9, 41), body("unread"), Ending::More);
+    conn.heard(named(10, Mode::Stream)).unwrap();
+    heard_slice(&conn, header(9, 42), body("on its way"), Ending::Complete);
+    heard_slice(&conn, header(10, 0), body("new"), Ending::Complete);
+
+    assert_eq!(request.next().await, opened(Mode::Stream, None));
+    assert_eq!(request.next().await, object(0, "new"));
+    let mut later = conn
+        .open(Ask::Subscribe {
+            track: track("doc"),
+            from: Start::Latest,
+        })
+        .unwrap();
+    assert_eq!(later.next().await, opened(Mode::Stream, Some(0)));
+    assert_eq!(later.next().await, object(0, "new"));
+}
+
+#[tokio::test]
+async fn a_voice_published_anew_is_heard_though_the_old_one_counted_further() {
+    let (conn, mut request) = ws_conn();
+    let spoken = |group| Data::Object {
+        group,
+        object: 0,
+        body: vec![1],
+    };
+    conn.heard(named(9, Mode::Datagram)).unwrap();
+    assert_eq!(request.next().await, opened(Mode::Datagram, None));
+    conn.deliver_latest(9, spoken(600));
+    conn.heard(named(10, Mode::Datagram)).unwrap();
+    conn.deliver_latest(9, spoken(601));
+    conn.deliver_latest(10, spoken(0));
+
+    assert_eq!(request.next().await, opened(Mode::Datagram, None));
+    assert_eq!(request.next().await, Some(Next::Data(spoken(0))));
 }
 
 /// The node sends `Subscribed` on the control stream and the replayed group
@@ -1669,13 +1787,13 @@ async fn the_websocket_is_kept_alive_and_a_silent_one_ends() {
         control,
         table: Mutex::new(Table::default()),
         next: AtomicU64::new(1),
-        closed: watch::Sender::new(false),
+        closed: watch::Sender::new(None),
         aliased: Notify::new(),
         tasks: Mutex::new(Vec::new()),
         process: Mutex::new(None),
         client: Weak::new(),
     });
-    run_ws(app, queue, controls, conn.clone());
+    run_ws(app, (), queue, controls, conn.clone());
     // the node reads, and reading answers each ping
     for _ in 0..4 {
         let heard = tokio::time::timeout(KEEP_ALIVE * 2, node.next()).await;
@@ -1703,13 +1821,13 @@ async fn a_closed_websocket_session_sends_its_close_frame_at_once() {
         control,
         table: Mutex::new(Table::default()),
         next: AtomicU64::new(1),
-        closed: watch::Sender::new(false),
+        closed: watch::Sender::new(None),
         aliased: Notify::new(),
         tasks: Mutex::new(Vec::new()),
         process: Mutex::new(None),
         client: Weak::new(),
     });
-    run_ws(app, queue, controls, conn.clone());
+    run_ws(app, (), queue, controls, conn.clone());
     let first = tokio::time::timeout(KEEP_ALIVE * 2, node.next()).await;
     assert!(matches!(first, Ok(Some(Ok(Message::Ping(_))))));
     let closed_at = tokio::time::Instant::now();

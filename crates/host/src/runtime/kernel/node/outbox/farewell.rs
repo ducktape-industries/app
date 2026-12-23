@@ -1,10 +1,13 @@
 //! `op.farewell`: the one op a view leaves with the host, put in its network's outbox once as the view goes,
-//! whichever way it goes, while the key it was left under is the one seated. Code that replaces the view's takes
-//! it over. Whether the person would confirm it is asked once, as it is left, of the program it goes to.
+//! while the key it was left under is seated; code that replaces the view's takes it over. The program it goes
+//! to is asked, as it is left, whether the person would confirm it. What this run cannot say the next does ([`kept`]).
 use super::super::super::super::consent;
 use super::super::super::{describe, done};
 use super::*;
 use futures::FutureExt as _;
+use kept::Kept;
+
+mod kept;
 
 const UNASKABLE: &str = "the person confirms this op, and nobody is there to ask once the view has gone: send it with `op.submit`";
 
@@ -15,6 +18,7 @@ pub(in crate::runtime) struct Farewell {
     sender: Sender,
     call: methods::Call,
     judged: Judged,
+    kept: Option<Kept>,
 }
 
 async fn verdict(judged: Judged) -> Verdict {
@@ -49,17 +53,27 @@ pub(in crate::runtime::kernel) fn leave(
     };
     let (says, judged) = oneshot::channel::<Verdict>();
     let judged = judged.shared();
+    let of_this_network = sender.guest.is_none();
+    let kept = of_this_network.then(|| Kept::new(kept::path(&view.connection.chain)));
+    let written = kept
+        .as_ref()
+        .map(|kept| kept.write(sender.key.clone(), view.program, call.clone()));
     rt::task::spawn(async move {
-        let _ = says.send(match describe::takes(&node, &signing).await {
+        let verdict = match describe::takes(&node, &signing).await {
             Ok(consent::Takes::Nothing) => Ok(()),
             Ok(_) => Err(wire::Error::new(refusal::CONSENT_REFUSED, UNASKABLE)),
             Err(refusal) => Err(refusal),
-        });
+        };
+        if let Some(written) = written.filter(|_| verdict.is_ok()) {
+            written.await;
+        }
+        let _ = says.send(verdict);
     });
     view.farewell = Some(Farewell {
         sender,
         call,
         judged: judged.clone(),
+        kept,
     });
     let told = move |_, _, _| -> Answered {
         Box::pin(async move { verdict(judged).await.and_then(|()| done()) })
@@ -81,7 +95,9 @@ impl Farewell {
             mut sender,
             call,
             judged,
+            kept,
         } = self;
+        let kept = kept.map(Kept::going);
         if sender.signer().is_err() {
             return;
         }
@@ -90,18 +106,80 @@ impl Farewell {
         }
         let open_until_it_lands = sender.asks.clone();
         let going = rt::task::spawn(async move {
-            let sent = match verdict(judged).await {
-                Ok(()) => hold_write(sender, node, program, call, false).await,
-                Err(refusal) => Err(refusal),
-            };
-            if let Err(refusal) = sent {
-                tracing::warn!(target: "ducktape::app", program, error = %refusal.message, "a view's farewell was not sent");
+            match verdict(judged).await {
+                Ok(()) => said(sender, node, program, call, kept).await,
+                Err(refusal) => unsaid(program, &refusal),
             }
             drop(open_until_it_lands);
         });
         let mut under_way = under_way();
         under_way.retain(|going| !going.is_finished());
         under_way.push(going);
+    }
+}
+
+async fn said(
+    sender: Sender,
+    node: Node,
+    program: &'static str,
+    call: methods::Call,
+    kept: Option<Kept>,
+) {
+    match hold_write(sender, node, program, call, false).await {
+        Ok(_) => {
+            if let Some(kept) = kept {
+                kept.said();
+            }
+        }
+        Err(refusal) => unsaid(program, &refusal),
+    }
+}
+
+fn unsaid(program: &'static str, refusal: &wire::Error) {
+    tracing::warn!(target: "ducktape::app", program, error = %refusal.message, "a view's farewell was not sent");
+}
+
+pub(in crate::runtime) fn say_kept(
+    network: &Arc<Network>,
+    connection: &crate::runtime::Connection,
+) {
+    let Some(node) = node_on(connection).filter(|node| node.guest().is_none()) else {
+        return;
+    };
+    let path = kept::path(&connection.chain);
+    let rev = connection.rev;
+    let (mut key, mut reached) = (network.key.subscribe(), network.reached.subscribe());
+    rt::task::spawn(async move {
+        loop {
+            key.borrow_and_update();
+            say_those_of_the_seated_key(&node, &path).await;
+            tokio::select! {
+                _ = reached.wait_for(|now| now.rev != rev) => return,
+                moved = key.changed() => if moved.is_err() { return },
+            }
+        }
+    });
+}
+
+async fn say_those_of_the_seated_key(node: &Node, path: &std::path::Path) {
+    for (number, (key, program, call)) in kept::read(path).await {
+        let sender = Sender::of(node).ok().filter(|sender| sender.key == key);
+        let Some(sender) = sender else {
+            continue;
+        };
+        let (node, path) = (node.clone(), path.to_owned());
+        rt::task::spawn(async move {
+            if let Some(kept) = Kept::found(&path, number).await {
+                said(
+                    sender,
+                    node,
+                    crate::runtime::intern(&program),
+                    call,
+                    Some(kept),
+                )
+                .await;
+            }
+        });
     }
 }
 

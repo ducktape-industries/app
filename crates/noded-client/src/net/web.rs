@@ -12,6 +12,7 @@ use futures::{Stream, StreamExt as _};
 use std::cell::{Cell, RefCell};
 use std::pin::Pin;
 use std::rc::Rc;
+use std::sync::Arc;
 use std::task::{Context, Poll};
 use std::time::Duration;
 use wasm_bindgen::closure::Closure;
@@ -34,6 +35,14 @@ fn offline() -> bool {
     on_line.is_ok_and(|on_line| on_line == JsValue::FALSE)
 }
 
+/// The browser keeps the page's connections, and lets go of them itself.
+#[derive(Default)]
+pub(crate) struct Lost;
+
+impl Lost {
+    pub(crate) fn tell(&self) {}
+}
+
 #[derive(Clone)]
 pub(crate) struct Net {
     deadlines: Option<(Duration, Duration)>,
@@ -42,6 +51,10 @@ pub(crate) struct Net {
 impl Net {
     pub(crate) fn new(deadlines: Option<(Duration, Duration)>) -> Self {
         Self { deadlines }
+    }
+
+    pub(crate) fn told_by(self, _: &Arc<Lost>) -> Self {
+        self
     }
 
     pub(crate) async fn get(&self, url: &str) -> Result<Answer> {

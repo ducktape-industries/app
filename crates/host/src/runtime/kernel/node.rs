@@ -26,7 +26,7 @@ pub(super) use storage::storage;
 pub(super) use traffic::traffic;
 mod outbox;
 pub(super) use outbox::leave as leave_farewell;
-pub(in crate::runtime) use outbox::{Farewell, WriteQueue, farewells};
+pub(in crate::runtime) use outbox::{Farewell, WriteQueue, farewells, say_kept};
 mod standing;
 use standing::Hears;
 pub(in crate::runtime) use standing::{Carried, carried};

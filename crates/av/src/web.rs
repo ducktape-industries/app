@@ -674,9 +674,7 @@ fn start_cam(
 }
 
 fn show(cam: &Cam, feed: &CameraFeed) {
-    let tapped = feed.tapped.load(Ordering::Relaxed);
-    let wanted = feed.wanted.load(Ordering::Relaxed) || tapped;
-    if !wanted {
+    if !feed.read() {
         return;
     }
     let rgba = cam.read().to_vec();
@@ -684,11 +682,7 @@ fn show(cam: &Cam, feed: &CameraFeed) {
         return;
     }
     let mirror = feed.mirror.load(Ordering::Relaxed);
-    let shown = picture(rgba, cam.width(), cam.height(), mirror);
-    if tapped {
-        feed.leave_tap(shown.clone());
-    }
-    feed.show(shown);
+    feed.give(picture(rgba, cam.width(), cam.height(), mirror));
 }
 
 #[cfg(test)]

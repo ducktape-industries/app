@@ -200,13 +200,45 @@ fn serve_camera(owner: &'static Owner<CameraFeed>, device: &Option<String>) -> O
     if !platform::camera_allowed() {
         return Some(Status::Denied);
     }
-    if !owner.wants(device) {
-        return None;
-    }
     owner.set_device(device, found.device.name.clone());
-    match platform::open(&found.handle) {
-        Ok(camera) => stream(camera, &to),
-        Err(status) => Some(status),
+    reopened(
+        || match owner.wants(device) {
+            true => Ok(stream(platform::open(&found.handle)?, &to)),
+            false => Ok(None),
+        },
+        || owner.set_status(device, Status::Starting),
+    )
+}
+
+/// How a camera's stream ended, let go aside.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) enum End {
+    /// It showed pictures and stopped, and nothing says why.
+    Silent,
+    Said(Status),
+}
+
+impl End {
+    fn told(self) -> Status {
+        match self {
+            End::Silent => Status::Gone(Phrase::default()),
+            End::Said(status) => status,
+        }
+    }
+}
+
+fn reopened(
+    mut serve: impl FnMut() -> Result<Option<End>, Status>,
+    starting: impl Fn(),
+) -> Option<Status> {
+    let mut lost = None;
+    loop {
+        match serve() {
+            Ok(Some(End::Silent)) => lost = Some(End::Silent),
+            Ok(ended) => return ended.map(End::told),
+            Err(unopened) => return Some(lost.map_or(unopened, End::told)),
+        }
+        starting();
     }
 }
 
@@ -258,7 +290,7 @@ pub(crate) fn start_screen(feed: Arc<CameraFeed>) {
 ))]
 fn shared(opened: Result<impl Source, Status>, feed: &Arc<CameraFeed>) {
     let ended = match opened {
-        Ok(screen) => stream(screen, feed),
+        Ok(screen) => stream(screen, feed).map(End::told),
         Err(status) => Some(status),
     };
     if let Some(status) = ended {
@@ -306,14 +338,7 @@ impl Pictures for Cameras<'_> {
     }
 }
 
-fn give(feed: &CameraFeed, picture: Picture) {
-    if feed.tapped.load(Ordering::Relaxed) {
-        feed.leave_tap(picture.clone());
-    }
-    feed.show(picture);
-}
-
-pub(crate) fn stream(mut camera: impl Source, to: &impl Pictures) -> Option<Status> {
+pub(crate) fn stream(mut camera: impl Source, to: &impl Pictures) -> Option<End> {
     let opened = Instant::now();
     let mut last: Option<Instant> = None;
     let ended = loop {
@@ -321,24 +346,22 @@ pub(crate) fn stream(mut camera: impl Source, to: &impl Pictures) -> Option<Stat
             break None;
         }
         let feeds = to.feeds();
-        let wanted = feeds
-            .iter()
-            .any(|feed| feed.wanted.load(Ordering::Relaxed) || feed.tapped.load(Ordering::Relaxed));
+        let wanted = feeds.iter().any(|feed| feed.read());
         let mirror = feeds
             .first()
             .is_some_and(|feed| feed.mirror.load(Ordering::Relaxed));
         let got = camera.next(CAMERA_STOP_POLL_INTERVAL, wanted, mirror);
         match got {
-            Err(status) => break Some(status),
+            Err(status) => break Some(End::Said(status)),
             Ok(Got::Nothing) => match last {
                 Some(at) if at.elapsed() > CAMERA_FRAME_SILENCE_TIMEOUT => {
-                    break Some(Status::Gone(Phrase::default()));
+                    break Some(End::Silent);
                 }
                 None if opened.elapsed() > CAMERA_FIRST_FRAME_TIMEOUT => {
-                    break Some(Status::Failed(phrase(
+                    break Some(End::Said(Status::Failed(phrase(
                         "The camera sent no picture.",
                         "카메라에서 영상이 오지 않습니다.",
-                    )));
+                    ))));
                 }
                 _ => {}
             },
@@ -351,9 +374,9 @@ pub(crate) fn stream(mut camera: impl Source, to: &impl Pictures) -> Option<Stat
                     && let Some((newest, others)) = feeds.split_first()
                 {
                     for feed in others {
-                        give(feed, picture.clone());
+                        feed.give(picture.clone());
                     }
-                    give(newest, picture);
+                    newest.give(picture);
                 }
             }
         }
@@ -942,7 +965,7 @@ mod tests {
         };
         let feed = run.feed.clone();
         std::thread::spawn(move || {
-            if let Some(status) = stream(camera, &feed) {
+            if let Some(status) = stream(camera, &feed).map(End::told) {
                 feed.set_status(status);
             }
         });
@@ -1029,6 +1052,32 @@ mod tests {
             "{:?} after the last frame",
             gone - last
         );
+    }
+
+    #[test]
+    fn a_camera_that_fell_silent_is_opened_again_and_lost_only_if_it_does_not_open() {
+        let served = |script: Vec<Result<Option<End>, Status>>| {
+            let starting = std::cell::Cell::new(0);
+            let mut script = script.into_iter();
+            let over = reopened(
+                || script.next().expect("served no further"),
+                || starting.set(starting.get() + 1),
+            );
+            assert_eq!(script.count(), 0, "served to the end");
+            (over, starting.get())
+        };
+        let silent = || Ok(Some(End::Silent));
+        let gone = Status::Gone(Phrase::default());
+        assert_eq!(served(vec![silent(), silent(), Ok(None)]), (None, 2));
+        assert_eq!(served(vec![silent(), Err(Status::Busy)]), (Some(gone), 1));
+        assert_eq!(
+            served(vec![Err(Status::Busy)]),
+            (Some(Status::Busy), 0),
+            "never opened"
+        );
+        let unplugged = Status::Gone(phrase("The camera was unplugged.", "카메라가 빠졌습니다."));
+        let said = Ok(Some(End::Said(unplugged.clone())));
+        assert_eq!(served(vec![silent(), said]), (Some(unplugged), 1));
     }
 
     #[test]

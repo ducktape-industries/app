@@ -1,6 +1,6 @@
-//! The node's sockets end only on what their connection reports: a node that closes or drops the
-//! connection ends each one, and every socket rides a TCP connection the OS keeps alive and the
-//! TLS rt decides, whatever providers rustls was built with.
+//! The node's sockets end only on what a connection to it reports: a node that closes or drops the
+//! connection ends each one, a way one of them showed to be gone ends them all, and every socket rides
+//! a TCP connection the OS keeps alive and the TLS rt decides, whatever providers rustls was built with.
 use super::*;
 use futures::SinkExt as _;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -116,6 +116,44 @@ async fn a_status_the_node_never_answers_ends_at_the_reads_bound() {
     );
     let _ = hold.send(());
     served.await.unwrap();
+}
+
+#[tokio::test]
+async fn a_way_told_lost_ends_what_every_client_of_its_node_keeps_open_over_it() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let at = listener.local_addr().unwrap();
+    let base = format!("http://{at}");
+    let (learned, other) = (crate::Client::new(&base), crate::Client::new(&base));
+    let answered_once = async {
+        let (mut kept, _) = listener.accept().await.unwrap();
+        let _ = kept.read(&mut [0; 4096]).await.unwrap();
+        let nothing_here = b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n";
+        kept.write_all(nothing_here).await.unwrap();
+        kept
+    };
+    let (refused, mut kept) = tokio::join!(other.status(), answered_once);
+    assert!(refused.is_err());
+    let heads = format!("ws://{at}/v1/heads");
+    let served = async {
+        let (stream, _) = listener.accept().await.unwrap();
+        tokio_tungstenite::accept_async(stream).await.unwrap()
+    };
+    let (socket, _node) = tokio::join!(other.http().socket_kept(&heads, None), served);
+    let mut socket = socket.unwrap();
+
+    learned.way_lost();
+    assert!(socket.next().await.is_none(), "the node never closed it");
+    let over_the_old_connection = async {
+        match kept.read(&mut [0; 1]).await {
+            Ok(0) | Err(_) => std::future::pending().await,
+            Ok(_) => (),
+        }
+    };
+    tokio::select! {
+        _ = other.status() => panic!("answered by no one"),
+        () = over_the_old_connection => panic!("asked over the way that is gone"),
+        _ = listener.accept() => {}
+    }
 }
 
 #[tokio::test]

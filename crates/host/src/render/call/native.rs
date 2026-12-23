@@ -4,7 +4,7 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use ducktape_av::codec::{AudioEncoder, FRAME, VideoDecoder, VideoEncoder};
+use ducktape_av::codec::{AudioEncoder, FRAME, VideoDecoder, VideoEncoder, VideoPacket};
 use ducktape_av::{CameraFeed, Status};
 use ducktape_locale::{Both, phrase};
 use futures::channel::oneshot;
@@ -102,11 +102,11 @@ impl Pictures {
         } = self;
         let started = Instant::now();
         let mut ladder = Ladder::new(started, kind);
-        let mut encoder = encoder_at(ladder.rung())
-            .map_err(|why| teller.say(News::Unsupported(unsent(PICTURE, &why))))
-            .ok();
-        let mut pictures = feed.listen_as_encoder();
-        feed.tapped.store(encoder.is_some(), Ordering::Relaxed);
+        let mut encoder = match encoder_at(ladder.rung()) {
+            Ok(encoder) => encoder,
+            Err(why) => return teller.say(News::Unsent(unsent(PICTURE, &why))),
+        };
+        let mut pictures = feed.tap();
         let mut chunker = Chunker::default();
         let mut viewers = Viewers::default();
         let mut want_key = false;
@@ -116,13 +116,13 @@ impl Pictures {
         let mut left_out = false;
         let mut shape = (0u32, 0u32);
         let mut counted = Sent::default();
-        loop {
+        let broke = loop {
             let woke = match std::mem::take(&mut left_out) {
                 true => Woke::Asked(()),
                 false => woke(&mut ended, &mut publication, &mut pictures).await,
             };
             match woke {
-                Woke::Ended => break,
+                Woke::Ended => break None,
                 Woke::Asked(()) => {}
                 Woke::Heard(heard) => {
                     let watched = match &heard {
@@ -140,11 +140,11 @@ impl Pictures {
                 }
             }
             let now = Instant::now();
-            if let (Some(rung), Some(encoder)) = (ladder.tick(now), &mut encoder) {
-                apply(encoder, rung, kind.size(rung, shape.0, shape.1));
+            if let Some(rung) = ladder.tick(now) {
+                apply(&mut encoder, rung, kind.size(rung, shape.0, shape.1));
                 teller.say_ladder(&ladder);
             }
-            let taken = feed.take_tap();
+            let taken = pictures.take_picture();
             let fresh = taken.is_some();
             if let Some(mut picture) = taken {
                 counted.pictures += 1;
@@ -154,7 +154,7 @@ impl Pictures {
                 last = Some(picture);
                 newest_sent = false;
             }
-            let (Some(encoder), Some(picture)) = (&mut encoder, &last) else {
+            let Some(picture) = &last else {
                 continue;
             };
             if !viewers.watching() {
@@ -168,29 +168,29 @@ impl Pictures {
             }
             shape = (picture.width, picture.height);
             let rung = ladder.rung();
-            let (width, height) = kind.size(rung, picture.width, picture.height);
-            if let Err(error) = encoder.set_size(width, height, rung.fps) {
-                tracing::warn!(target: "ducktape::call", %error, "a picture's size did not take");
-                counted.size_refused += 1;
-                continue;
-            }
-            if want_key || chunker.pictures() >= rung.group() {
-                encoder.keyframe();
-                want_key = false;
-            }
-            let at = Duration::from_millis((now - started).as_millis() as u64);
-            let packet = match encoder.encode(picture, at) {
+            let next = Next {
+                picture,
+                rung,
+                size: kind.size(rung, picture.width, picture.height),
+                key: want_key || chunker.pictures() >= rung.group(),
+                at: Duration::from_millis((now - started).as_millis() as u64),
+            };
+            let again = || {
+                counted.unencodable += 1;
+                encoder_at(rung)
+            };
+            let encoded = encoded(&mut encoder, again, |encoder| next.encoded(encoder));
+            let at = next.at;
+            want_key = next.key;
+            let packet = match encoded {
                 Ok(Some(packet)) => packet,
                 Ok(None) => {
                     counted.skipped += 1;
                     continue;
                 }
-                Err(error) => {
-                    tracing::warn!(target: "ducktape::call", %error, "a picture did not encode");
-                    counted.unencodable += 1;
-                    continue;
-                }
+                Err(why) => break Some(why),
             };
+            want_key = false;
             counted.frames += 1;
             counted.keyframes += u64::from(packet.keyframe);
             let frame = Frame {
@@ -212,7 +212,7 @@ impl Pictures {
                     Pushed::Cut(_) => {
                         chunker.cut();
                         if let Some(rung) = ladder.cut(now) {
-                            apply(encoder, rung, kind.size(rung, shape.0, shape.1));
+                            apply(&mut encoder, rung, kind.size(rung, shape.0, shape.1));
                         }
                         want_key = true;
                         teller.say_ladder(&ladder);
@@ -221,9 +221,41 @@ impl Pictures {
                     Pushed::Closed => break,
                 }
             }
-        }
+        };
         told_sent(&track, "call_video_sent_ended", &counted);
-        feed.tapped.store(false, Ordering::Relaxed);
+        if let Some(why) = broke {
+            teller.say(News::Unsent(unsent(PICTURE, &why)));
+        }
+    }
+}
+
+fn encoded<E, P>(
+    encoder: &mut E,
+    again: impl FnOnce() -> Result<E, String>,
+    encode: impl Fn(&mut E) -> Result<P, String>,
+) -> Result<P, String> {
+    encode(encoder).or_else(|error| {
+        tracing::warn!(target: "ducktape::call", %error, "an encoder broke: a new one takes the picture");
+        *encoder = again()?;
+        encode(encoder)
+    })
+}
+
+struct Next<'a> {
+    picture: &'a ducktape_av::Picture,
+    rung: Rung,
+    size: (u32, u32),
+    key: bool,
+    at: Duration,
+}
+
+impl Next<'_> {
+    fn encoded(&self, encoder: &mut VideoEncoder) -> Result<Option<VideoPacket>, String> {
+        encoder.set_size(self.size.0, self.size.1, self.rung.fps)?;
+        if self.key {
+            encoder.keyframe();
+        }
+        encoder.encode(self.picture, self.at)
     }
 }
 
@@ -233,7 +265,6 @@ fn told_sent(track: &str, event: &'static str, sent: &Sent) {
         event,
         track,
         pictures = sent.pictures,
-        size_refused = sent.size_refused,
         skipped = sent.skipped,
         unencodable = sent.unencodable,
         frames = sent.frames,
@@ -340,4 +371,25 @@ fn told(track: &str, event: &'static str, received: &Received) {
         rejoins = received.rejoins,
         "a remote picture's counts"
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::encoded;
+
+    #[test]
+    fn an_encoder_that_breaks_is_made_anew_once_and_the_picture_goes_to_it() {
+        let works = |encoder: &mut u8| match encoder {
+            0 => Err("broken".to_owned()),
+            _ => Ok(*encoder),
+        };
+        let mut encoder = 0;
+        assert_eq!(encoded(&mut encoder, || Ok(7), works), Ok(7));
+        assert_eq!(encoder, 7, "the new one is kept");
+        let mut encoder = 0;
+        let said = encoded(&mut encoder, || Ok(0), works);
+        assert_eq!(said, Err("broken".to_owned()), "the new one is as broken");
+        let said = encoded(&mut encoder, || Err("none to be had".to_owned()), works);
+        assert_eq!(said, Err("none to be had".to_owned()));
+    }
 }

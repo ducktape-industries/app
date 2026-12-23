@@ -121,7 +121,11 @@ programs and then moves the pin here.
   is written here. However many programs are followed, a node costs this
   process one session (`crates/noded-client/src/session.rs`, over
   `node_wire::follows`): every follow and every reader of the heads is on it,
-  and at a quiet block it hears one head. Its `NODE_CONTRACT` names the contract
+  and at a quiet block it hears one head. That the way to the node is gone is
+  known only where something was being sent, since a connection nothing answers
+  on says nothing: a call learns it first, and tells it for the whole process
+  (`Client::way_lost`), so every client of that node asks over new connections
+  and what it followed is opened again. Its `NODE_CONTRACT` names the contract
   this build was made against and gates nothing: the messages every client
   reads keep their layout, and a new shape is a new route or a capability
   the node advertises. So one release serves every network, and no release

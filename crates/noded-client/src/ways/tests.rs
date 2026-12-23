@@ -1,8 +1,9 @@
 use std::io;
 use std::sync::Arc;
 
-use futures::StreamExt as _;
+use futures::{SinkExt as _, StreamExt as _};
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio_tungstenite::tungstenite::Message;
 
 use super::{Carried, Opened, Opener, Route, hold, let_go, of, release};
 use crate::wire::Status;
@@ -229,6 +230,46 @@ async fn a_socket_that_ends_or_is_let_go_leaves_the_route_to_be_settled_again() 
         release(&base, &opener);
         served.await.unwrap();
     }
+}
+
+struct ServingLive(std::sync::atomic::AtomicBool);
+
+impl Opener for ServingLive {
+    fn open(&self) -> Opened {
+        let (near, mut far) = tokio::io::duplex(4096);
+        let raced = self.0.swap(true, std::sync::atomic::Ordering::Relaxed);
+        tokio::spawn(async move {
+            if !raced {
+                let mut asked = [0; 1024];
+                let _ = far.read(&mut asked).await;
+                return far.write_all(ANSWER).await.unwrap();
+            }
+            let mut session = tokio_tungstenite::accept_async(far).await.unwrap();
+            let word = Message::Binary(b"live".to_vec());
+            session.send(word).await.unwrap();
+            while let Some(Ok(_)) = session.next().await {}
+        });
+        Box::pin(async move { Ok(Box::new(near) as Box<dyn Carried>) })
+    }
+}
+
+#[tokio::test]
+async fn a_live_session_opens_over_the_way_its_node_is_read_over() {
+    let base = "http://127.0.0.1:2";
+    let opener: Arc<dyn Opener> = Arc::new(ServingLive(Default::default()));
+    hold(base, opener.clone(), NODE);
+    let held = of(base).unwrap();
+    let (mut session, route) = Client::new(base).live_line(4096).await.unwrap();
+    let word = session.next().await.unwrap().unwrap();
+    assert_eq!(word, Message::Binary(b"live".to_vec()));
+    assert_eq!(held.route(), Route::Way);
+    drop(route);
+    assert_eq!(
+        held.route(),
+        Route::Undecided,
+        "the next session races anew"
+    );
+    release(base, &opener);
 }
 
 #[tokio::test]

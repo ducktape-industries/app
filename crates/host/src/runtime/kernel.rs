@@ -70,8 +70,8 @@ use hosted::hosted;
 #[cfg(test)]
 pub(super) use node::hold_for_test;
 pub(super) use node::{
-    Carried, Farewell, Joints, NodeTask, carried, farewells, reconnected, spawn_host_subscription,
-    spawn_reply,
+    Carried, Farewell, Joints, NodeTask, carried, farewells, reconnected, say_kept,
+    spawn_host_subscription, spawn_reply,
 };
 use node::{
     blob_get, blob_manifest, blob_section, block, blocks, changes, facts, heads, invite, link_read,

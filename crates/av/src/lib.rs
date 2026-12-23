@@ -101,7 +101,7 @@ pub use backend::{
     AudioDevice, AudioKind, CameraDevice, Device, Facing, Playback, Release, Status, Taken,
 };
 #[cfg(feature = "call")]
-pub use backend::{CameraFeed, MicFeed, Picture, SOUND_FRAME, speaker_problem};
+pub use backend::{CameraFeed, MicFeed, Picture, SOUND_FRAME, Tap, speaker_problem};
 #[cfg(target_os = "ios")]
 pub use broadcast::{Broadcaster, TOKEN as BROADCAST_TOKEN, broadcasts_through};
 pub use camera::Camera;

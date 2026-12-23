@@ -105,7 +105,7 @@ impl Process {
             let mut heads = match opened {
                 Ok(heads) => heads,
                 Err(error) => {
-                    follow.send_replace(Follow::Unopened(super::super::refused(error)));
+                    follow.send_replace(Follow::Unopened(unasked(error)));
                     return;
                 }
             };
@@ -149,6 +149,8 @@ impl Process {
 enum Undialed {
     /// The node is going away and takes no session.
     GoingAway,
+    /// Nothing answered as the node: whatever else is kept open to it goes the same way.
+    Unreached(Error),
     Refused(Error),
 }
 
@@ -186,6 +188,10 @@ impl Client {
         let Some(rpc) = (self.0.dialed)() else {
             return Err(unavailable("its network is connected to no node"));
         };
+        let its_way_broke = held.take().is_some_and(|conn| conn.broke());
+        if its_way_broke {
+            rpc.way_lost();
+        }
         loop {
             let leaving = lock(&self.0.leaving).clone();
             if let Some(process) = leaving {
@@ -193,7 +199,7 @@ impl Client {
                 let the_last_stream_opened = true;
                 rpc.answering(rpc.block_time(), the_last_stream_opened)
                     .await
-                    .map_err(super::super::refused)?;
+                    .map_err(unasked)?;
                 *lock(&self.0.leaving) = None;
             }
             let process = self.0.followed(&rpc);
@@ -206,6 +212,10 @@ impl Client {
                     *lock(&self.0.leaving) = process;
                 }
                 Err(Undialed::GoingAway) => return Err(unavailable("the node is going away")),
+                Err(Undialed::Unreached(refusal)) => {
+                    rpc.way_lost();
+                    return Err(refusal);
+                }
                 Err(Undialed::Refused(refusal)) => return Err(refusal),
             }
         }
@@ -331,7 +341,7 @@ struct Conn {
     next: AtomicU64,
     /// The session closed: every task of it that waits on something else
     /// (a writer on its queue) wakes and ends.
-    closed: watch::Sender<bool>,
+    closed: watch::Sender<Option<Close>>,
     /// A `Subscribed` named an alias, or the session closed: a group
     /// stream parked on an alias not yet named looks again.
     aliased: Notify,
@@ -437,6 +447,7 @@ struct Reader {
     heard: mpsc::UnboundedSender<Heard>,
     data: mpsc::Sender<Data>,
     latest: Arc<Latest>,
+    published_anew: mpsc::UnboundedSender<mpsc::Receiver<Data>>,
     /// Groups up to this one are not its: it asked `Next` while the group
     /// was in flight.
     after: Option<u64>,
@@ -462,6 +473,7 @@ impl Reader {
             heard: ends.heard.clone(),
             data: ends.data.clone(),
             latest: ends.latest.clone(),
+            published_anew: ends.published_anew.clone(),
             after: None,
             from,
             groups: HashMap::new(),
@@ -516,6 +528,15 @@ impl Reader {
                 complete: false,
             });
         }
+    }
+
+    fn start_over(&mut self) {
+        let (data, datas) = mpsc::channel(super::DATA_BACKLOG);
+        let _ = self.published_anew.send(datas);
+        self.data = data;
+        self.latest.clear();
+        self.groups.clear();
+        self.after = None;
     }
 
     fn follows(&self, data: &Data) -> bool {
@@ -711,6 +732,8 @@ enum Close {
     SocketClosed,
     #[cfg(not(feature = "browser"))]
     SocketQuiet,
+    #[cfg(not(feature = "browser"))]
+    PathLost,
     WireMismatch,
     ClientOnlyMessage,
 }
@@ -730,20 +753,32 @@ impl Close {
             Close::SocketClosed => "socket_closed",
             #[cfg(not(feature = "browser"))]
             Close::SocketQuiet => "socket_quiet",
+            #[cfg(not(feature = "browser"))]
+            Close::PathLost => "path_lost",
             Close::WireMismatch => "wire_mismatch",
             Close::ClientOnlyMessage => "client_only_message",
         }
+    }
+
+    #[cfg(not(feature = "browser"))]
+    fn is_no_ones_word(self) -> bool {
+        matches!(self, Close::SocketQuiet | Close::PathLost)
+    }
+
+    #[cfg(feature = "browser")]
+    fn is_no_ones_word(self) -> bool {
+        false
     }
 }
 
 impl Conn {
     fn closed(&self) -> bool {
-        *self.closed.borrow()
+        self.closed.borrow().is_some()
     }
 
     /// Resolves once the session closed.
     async fn closing(&self) {
-        let _ = self.closed.subscribe().wait_for(|closed| *closed).await;
+        let _ = self.closed.subscribe().wait_for(Option::is_some).await;
     }
 
     fn task(&self, task: Handle) {
@@ -753,10 +788,24 @@ impl Conn {
         tasks.push(task);
     }
 
+    fn broke(&self) -> bool {
+        self.closed.borrow().is_some_and(Close::is_no_ones_word)
+    }
+
     /// Ends the session: every request's channels close, which its reader
     /// hears as the session gone.
     fn close(&self, why: Close) {
-        if self.closed.send_replace(true) {
+        #[cfg(not(feature = "browser"))]
+        let why = match &self.path {
+            Path::Quic(connection) if timed_out(connection) => Close::PathLost,
+            _ => why,
+        };
+        let ends_it = self.closed.send_if_modified(|closed| {
+            let open = closed.is_none();
+            closed.get_or_insert(why);
+            open
+        });
+        if !ends_it {
             return;
         }
         tracing::info!(target: "ducktape::app", event = "live_session", reason = why.as_str(), "a live session closed");
@@ -978,15 +1027,24 @@ impl Conn {
                     kind:
                         Kind::Subscribe {
                             alias: held,
+                            counted,
                             opened,
+                            in_flight,
                             ..
                         },
                 }) = table.requests.get_mut(&request)
                 {
                     *waiting = false;
-                    *held = Some(alias);
+                    let old_publication = held.replace(alias).filter(|held| *held != alias);
+                    if old_publication.is_some() {
+                        counted.clear();
+                        *in_flight = None;
+                    }
                     *opened = Some((by, mode));
                     for reader in readers {
+                        if old_publication.is_some() {
+                            reader.start_over();
+                        }
                         // the group the node replays is not a `Next` reader's
                         let latest = match reader.from {
                             Start::Next => {
@@ -996,6 +1054,10 @@ impl Conn {
                             Start::Latest | Start::Other(_) => latest,
                         };
                         let _ = reader.heard.send(Heard::Subscribed { by, mode, latest });
+                    }
+                    if let Some(old) = old_publication {
+                        table.aliases.remove(&old);
+                        table.gone.insert(old);
                     }
                     table.aliases.insert(alias, request);
                     self.aliased.notify_waiters();
@@ -1160,6 +1222,26 @@ impl Unread {
     }
 }
 
+fn unasked(error: noded_client::Error) -> Error {
+    match error {
+        noded_client::Error::Refused(_) | noded_client::Error::Decode(_) => {
+            super::super::refused(error)
+        }
+        lost => unavailable(lost),
+    }
+}
+
+fn undialed(error: noded_client::Error) -> Undialed {
+    let answered = matches!(
+        error,
+        noded_client::Error::Refused(_) | noded_client::Error::Decode(_)
+    );
+    match answered {
+        true => Undialed::Refused(unasked(error)),
+        false => Undialed::Unreached(unasked(error)),
+    }
+}
+
 /// The node speaks another live wire than this client (`what` names the
 /// message and the decode error): said in the log, and the refusal that
 /// ends the requests.
@@ -1223,8 +1305,8 @@ where
     Silent: Future<Output = ()>,
     Late: Future<Output = ()>,
 {
-    let status = rpc.status().await.map_err(super::super::refused)?;
-    let port = rpc.live_port().await.map_err(super::super::refused)?;
+    let status = rpc.status().await.map_err(undialed)?;
+    let port = rpc.live_port().await.map_err(undialed)?;
     let seat = seat_of(&client)?;
     let key = seat.seated_key().await.map_err(super::super::unsigned)?;
     let scheme = seat.seated_scheme().map_err(super::super::unsigned)?;
@@ -1244,7 +1326,7 @@ where
         client,
         process,
     };
-    let over_ws = || over_ws(&endpoint, &proving);
+    let over_ws = || over_ws(rpc, &proving);
     let Some(port) = port else {
         return over_ws().await.map(opened);
     };
@@ -1297,7 +1379,7 @@ async fn dial(
     client: Weak<Inner>,
     process: Option<Process>,
 ) -> Result<Arc<Conn>, Undialed> {
-    let status = rpc.status().await.map_err(super::super::refused)?;
+    let status = rpc.status().await.map_err(undialed)?;
     let seat = seat_of(&client)?;
     let key = seat.seated_key().await.map_err(super::super::unsigned)?;
     let scheme = seat.seated_scheme().map_err(super::super::unsigned)?;
@@ -1359,6 +1441,22 @@ fn opened(session: Handshaken) -> Arc<Conn> {
     conn
 }
 
+#[cfg(not(feature = "browser"))]
+fn ended(error: &tokio_tungstenite::tungstenite::Error) -> Close {
+    match error {
+        tokio_tungstenite::tungstenite::Error::Io(_) => Close::PathLost,
+        _ => Close::SocketClosed,
+    }
+}
+
+#[cfg(not(feature = "browser"))]
+fn timed_out(connection: &quinn::Connection) -> bool {
+    matches!(
+        connection.close_reason(),
+        Some(quinn::ConnectionError::TimedOut)
+    )
+}
+
 /// How a QUIC dial ended.
 #[cfg(not(feature = "browser"))]
 enum Quic {
@@ -1405,33 +1503,19 @@ async fn over_quic<Silent: Future<Output = ()>>(
 }
 
 #[cfg(not(feature = "browser"))]
-async fn over_ws(endpoint: &str, proving: &Proving) -> Result<Handshaken, Undialed> {
-    let url = format!("{}{}", endpoint.replacen("http", "ws", 1), live_wire::ROUTE);
-    let tls = Some(tokio_tungstenite::Connector::Rustls(rt::tls::client()));
-    let opening = tokio_tungstenite::connect_async_tls_with_config(url, None, false, tls);
-    let (socket, _) = tokio::time::timeout(IDLE, opening)
+async fn over_ws(rpc: &RpcClient, proving: &Proving) -> Result<Handshaken, Undialed> {
+    let (socket, route) = (rpc.live_line(live_wire::WS_MESSAGE))
         .await
-        .map_err(|_| unavailable("the node's live socket stayed silent"))?
         .map_err(|error| unavailable(format!("the node serves no live socket: {error}")))?;
-    bound_the_unsent_bytes(socket.get_ref());
     let (frames, queue) = ws_queue();
     let (control, controls) = mpsc::unbounded_channel();
     let link = Link::Ws {
         socket: Box::new(socket),
+        route,
         queue,
         controls,
     };
     handshaken(link, proving, Path::Ws(frames), None, control).await
-}
-
-#[cfg(not(feature = "browser"))]
-fn bound_the_unsent_bytes(stream: &tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>) {
-    let tcp = match stream {
-        tokio_tungstenite::MaybeTlsStream::Plain(tcp) => tcp,
-        tokio_tungstenite::MaybeTlsStream::Rustls(tls) => tls.get_ref().0,
-        _ => return,
-    };
-    rt::net::unsent_at_most(tcp, live_wire::WS_MESSAGE);
 }
 
 #[cfg(feature = "browser")]
@@ -1468,7 +1552,7 @@ async fn handshaken(
         control,
         table: Mutex::new(Table::default()),
         next: AtomicU64::new(1),
-        closed: watch::Sender::new(false),
+        closed: watch::Sender::new(None),
         aliased: Notify::new(),
         tasks: Mutex::new(Vec::new()),
         client: proving.client.clone(),
@@ -1492,11 +1576,9 @@ enum Link {
     },
     Ws {
         #[cfg(not(feature = "browser"))]
-        socket: Box<
-            tokio_tungstenite::WebSocketStream<
-                tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
-            >,
-        >,
+        socket: Box<noded_client::Socket>,
+        #[cfg(not(feature = "browser"))]
+        route: noded_client::Settled,
         #[cfg(feature = "browser")]
         socket: Box<Socket>,
         /// Data frames to the node: datagrams first, then groups in order.
@@ -1685,6 +1767,14 @@ impl Link {
                     }
                 }));
             }
+            #[cfg(not(feature = "browser"))]
+            Link::Ws {
+                socket,
+                route,
+                queue,
+                controls,
+            } => run_ws(*socket, route, queue, controls, conn),
+            #[cfg(feature = "browser")]
             Link::Ws {
                 socket,
                 queue,
@@ -1701,13 +1791,15 @@ impl Link {
 /// node's pongs included: the QUIC path's keep-alive and idle limit. The
 /// close ends the writer at once, with the socket's close frame.
 #[cfg(not(feature = "browser"))]
-fn run_ws<S>(
+fn run_ws<S, Route>(
     socket: tokio_tungstenite::WebSocketStream<S>,
+    route: Route,
     mut queue: WsQueue,
     mut controls: mpsc::UnboundedReceiver<Control>,
     conn: Arc<Conn>,
 ) where
     S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+    Route: Send + 'static,
 {
     let (mut sink, mut stream) = socket.split();
     let writer = conn.clone();
@@ -1724,15 +1816,15 @@ fn run_ws<S>(
                 Some(frame) = queue.groups.recv() => Message::Binary(abi::encode(&frame)),
                 _ = ping.tick() => Message::Ping(Vec::new()),
             };
-            if sink.send(message).await.is_err() {
-                break;
+            if let Err(error) = sink.send(message).await {
+                return writer.close(ended(&error));
             }
         }
         let _ = sink.close().await;
-        writer.close(Close::SocketClosed);
     }));
     let reader = conn.clone();
     conn.task(tokio::spawn(async move {
+        let _held = route;
         let conn = reader;
         let why = loop {
             let bytes = match tokio::time::timeout(IDLE, stream.next()).await {
@@ -1742,7 +1834,8 @@ fn run_ws<S>(
                     break Close::NodeClosed;
                 }
                 Ok(Some(Ok(_))) => continue,
-                Ok(_) => break Close::SocketClosed,
+                Ok(None) => break Close::SocketClosed,
+                Ok(Some(Err(error))) => break ended(&error),
                 Err(_) => break Close::SocketQuiet,
             };
             if let Err(why) = heard_frame(&conn, &bytes) {

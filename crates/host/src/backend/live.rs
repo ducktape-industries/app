@@ -289,6 +289,10 @@ impl Latest {
         self.ready.notify_one();
     }
 
+    fn clear(&self) {
+        lock(&self.slot).clear();
+    }
+
     pub(crate) async fn take(&self) -> Data {
         loop {
             if let Some(data) = lock(&self.slot).pop_front() {
@@ -308,9 +312,38 @@ impl Latest {
 /// from the node.
 pub(crate) struct Request {
     pub(crate) heard: mpsc::UnboundedReceiver<Heard>,
-    pub(crate) data: mpsc::Receiver<Data>,
+    data: mpsc::Receiver<Data>,
     pub(crate) latest: Arc<Latest>,
+    published_anew: mpsc::UnboundedReceiver<mpsc::Receiver<Data>>,
     withdraw: Option<Box<dyn FnOnce() + Send>>,
+}
+
+/// What a subscription hears next, whichever way it came.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Next {
+    Heard(Heard),
+    Data(Data),
+}
+
+impl Request {
+    pub(crate) async fn next(&mut self) -> Option<Next> {
+        let heard = tokio::select! {
+            biased;
+            heard = self.heard.recv() => heard?,
+            Some(data) = self.data.recv() => return Some(Next::Data(data)),
+            data = self.latest.take() => return Some(Next::Data(data)),
+        };
+        if matches!(heard, Heard::Subscribed { .. }) {
+            self.let_go_of_the_old_publication();
+        }
+        Some(Next::Heard(heard))
+    }
+
+    fn let_go_of_the_old_publication(&mut self) {
+        if let Ok(data) = self.published_anew.try_recv() {
+            self.data = data;
+        }
+    }
 }
 
 impl Drop for Request {
@@ -326,6 +359,7 @@ pub(crate) struct Ends {
     pub(crate) heard: mpsc::UnboundedSender<Heard>,
     pub(crate) data: mpsc::Sender<Data>,
     pub(crate) latest: Arc<Latest>,
+    published_anew: mpsc::UnboundedSender<mpsc::Receiver<Data>>,
 }
 
 /// A request and its session's ends; `withdraw` runs when the request is
@@ -340,16 +374,19 @@ fn request_holding(withdraw: impl FnOnce() + Send + 'static, replayed: usize) ->
     let (heard, hears) = mpsc::unbounded_channel();
     let (data, datas) = mpsc::channel(DATA_BACKLOG + replayed);
     let latest = Arc::new(Latest::default());
+    let (anew, published_anew) = mpsc::unbounded_channel();
     let request = Request {
         heard: hears,
         data: datas,
         latest: latest.clone(),
+        published_anew,
         withdraw: Some(Box::new(withdraw)),
     };
     let ends = Ends {
         heard,
         data,
         latest,
+        published_anew: anew,
     };
     (request, ends)
 }

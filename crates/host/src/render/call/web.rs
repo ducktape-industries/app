@@ -43,7 +43,7 @@ impl VoiceOut {
             });
         };
         let teller = teller.clone();
-        let failed = move |why: String| teller.say(News::Unsupported(unsent(sends, &why)));
+        let failed = move |why: String| teller.say(News::Unsent(unsent(sends, &why)));
         VoiceSender::new(VOICE_BITRATE, packet, failed).map(Self)
     }
 
@@ -81,7 +81,7 @@ impl Pictures {
         let mut chunker = Chunker::default();
         let mut ladder = Ladder::new(Instant::now(), kind);
         let mut viewers = Viewers::default();
-        let mut unsupported = false;
+        let mut broke = false;
         if let Some(sender) = &sender {
             apply(sender, ladder.rung());
         }
@@ -104,7 +104,7 @@ impl Pictures {
                     teller.say(News::Track(heard));
                 }
                 Woke::Asked(Made::Camera) => {
-                    if sender.is_none() && !unsupported {
+                    if sender.is_none() {
                         sender = opened(&feed, &tell);
                         if let Some(sender) = &sender {
                             apply(sender, ladder.rung());
@@ -112,11 +112,16 @@ impl Pictures {
                     }
                 }
                 Woke::Asked(Made::Failed(why)) => {
-                    sender = None;
-                    unsupported = true;
-                    teller.say(News::Unsupported(unsent(PICTURE, &why)));
+                    if std::mem::replace(&mut broke, true) {
+                        break teller.say(News::Unsent(unsent(PICTURE, &why)));
+                    }
+                    sender = opened(&feed, &tell);
+                    if let Some(sender) = &sender {
+                        apply(sender, ladder.rung());
+                    }
                 }
                 Woke::Asked(Made::Frame(frame)) => {
+                    broke = false;
                     let packed = chunker.push(&frame);
                     if packed.full {
                         want_key = true;

@@ -481,6 +481,10 @@ fn account_keys(device: Vec<String>, signer: &str) -> Vec<String> {
     }
 }
 
+pub(super) fn of_network(chain: &str, name: &str) -> PathBuf {
+    device_store().join(escaped(chain)).join(name)
+}
+
 fn accounts(network: &Path, account: u64) -> PathBuf {
     network.join("accounts").join(account.to_string())
 }

@@ -284,8 +284,9 @@ newest Linux archive of each channel.
   `op.bulk` (several ops signed as one `$bulk` frame that lands whole or not at all; each step is
   asked as `op.submit` asks it, and the steps that ask share one card), `op.farewell` (the one op a
   view leaves to be sent as it goes: its pane or window closed, the view stopped, the app quit;
-  code that replaces the view's takes it over; one the person would confirm is refused, and it is
-  dropped once the key it was left under is seated no more; `crates/host/src/runtime/kernel/node/outbox/farewell.rs`),
+  code that replaces the view's takes it over; one the person would confirm is refused. It goes
+  only under the key it was left under, and stands on the device until it went: where the app crashed,
+  was killed or quit before it did, the next run says it as it reaches the network with that key; `crates/host/src/runtime/kernel/node/outbox/farewell.rs`),
   `op.submit` itself asking
   the person first in two cases (`runtime/consent.rs`): the program it goes to says the op takes
   something away (its `ducktape.warning` section, whose words the card shows; an identity that

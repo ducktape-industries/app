@@ -1,7 +1,7 @@
 //! A view's farewell, from the request that leaves it to the write its network's outbox is asked to hold.
 use super::*;
 use crate::runtime::kernel::describe::tests::{HI, list_known_later, list_marking};
-use crate::runtime::kernel::tests::{awaited, fake_node, own_network, view, waiting};
+use crate::runtime::kernel::tests::{awaited, fake_node, own_network, view, waited, waiting};
 use commonware_cryptography::Signer as _;
 
 const CHAIN: &str = "farewell#1";
@@ -196,6 +196,66 @@ fn a_farewell_goes_out_only_under_the_key_it_was_left_under() {
     another.leaves(Some(op(&[1]))).unwrap();
     seat_key(&another.seat, 42);
     assert!(another.sent_once_gone().is_empty(), "another's is");
+}
+
+fn left_there(path: &std::path::Path) -> Vec<methods::Call> {
+    let left = handle().block_on(kept::read(path));
+    left.into_values().map(|(_, _, call)| call).collect()
+}
+
+fn left_by_an_earlier_run(stand: &Stand, path: &std::path::Path, call: &methods::Call) {
+    let key = signer_of(&stand.seat).unwrap().public_key();
+    let kept = Kept::new(path.to_owned()).going();
+    handle().block_on(kept.write(key, "request-test", call.clone()));
+}
+
+fn held(asked: &mut mpsc::UnboundedReceiver<Ask>) -> Write {
+    match waited(asked.recv()) {
+        Some(Ask::Hold(_, write)) => *write,
+        _ => panic!("a farewell is held"),
+    }
+}
+
+#[test]
+fn a_farewell_is_kept_on_the_device_until_it_is_taken_back() {
+    let mut stand = Stand::new();
+    stand.view.connection.chain = format!("kept#{:x}", rand::random::<u32>());
+    let path = kept::path(&stand.view.connection.chain);
+    stand.leaves(Some(op(&[1]))).unwrap();
+    assert_eq!(left_there(&path), [op(&[1])]);
+    stand.leaves(Some(op(&[2]))).unwrap();
+    assert_eq!(left_there(&path), [op(&[2])], "the newest is the one");
+    stand.leaves(None).unwrap();
+    assert!(left_there(&path).is_empty());
+}
+
+#[test]
+fn a_farewell_its_app_never_said_is_said_by_the_next_under_the_key_it_was_left_under() {
+    let mut stand = Stand::new();
+    let network = own_network();
+    let mut connection = stand.view.connection.clone();
+    connection.chain = format!("unsaid#{:x}", rand::random::<u32>());
+    let path = kept::path(&connection.chain);
+    left_by_an_earlier_run(&stand, &path, &op(&[1]));
+    seat_key(&stand.seat, 42);
+    left_by_an_earlier_run(&stand, &path, &op(&[2]));
+
+    say_kept(&network, &connection);
+    let mut write = held(&mut stand.asked);
+    assert_eq!(write.call, op(&[2]), "the seated key's");
+    assert_eq!(left_there(&path).len(), 2, "it stands until it was said");
+    let said = write.answer.take().unwrap();
+    said.send(Ok(Vec::new())).unwrap();
+    waited(async {
+        while kept::read(&path).await.len() > 1 {
+            tokio::task::yield_now().await;
+        }
+    });
+    assert_eq!(left_there(&path), [op(&[1])]);
+
+    seat_key(&stand.seat, 41);
+    network.set_key(vec![1]);
+    assert_eq!(held(&mut stand.asked).call, op(&[1]), "once its key is");
 }
 
 #[test]

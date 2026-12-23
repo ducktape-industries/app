@@ -51,8 +51,8 @@ tokio-util = { version = "0.7", features = ["io"] }
 reqwest = { workspace = true, features = ["stream"] }
 tokio-tungstenite.workspace = true
 # a socket's TCP connection is opened here, so its keepalive can be set before the handshake; a way's
-# stream keeps the reads' deadlines (`time`)
-tokio = { version = "1", features = ["net", "time"] }
+# stream keeps the reads' deadlines (`time`), and every client of a node hears its way is gone (`sync`)
+tokio = { version = "1", features = ["net", "sync", "time"] }
 # a way (`ways`) is a stream the shell opens in this process, which hyper's client speaks HTTP over
 http = "1"
 hyper-util = { version = "0.1", features = ["client-legacy", "http1", "tokio"] }

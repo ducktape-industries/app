@@ -1,13 +1,13 @@
 use super::*;
 use crate::backend::live::{Code, Ends, Out, Request};
-use crate::runtime::kernel::tests::view;
+use crate::runtime::kernel::tests::{NEVER, view, waited};
 use futures::FutureExt as _;
 use std::sync::mpsc as std_mpsc;
 use wire::methods::{LiveItem, LiveSend, LiveSubscribe};
 
 struct Fake {
     opened: Mutex<std_mpsc::Sender<(Ask, Ends)>>,
-    refusing: Mutex<Vec<wire::Error>>,
+    refusing: watch::Sender<Vec<wire::Error>>,
     released: watch::Sender<()>,
 }
 
@@ -15,7 +15,7 @@ impl Fake {
     fn new(opened: std_mpsc::Sender<(Ask, Ends)>, refusing: Vec<wire::Error>) -> Self {
         Self {
             opened: Mutex::new(opened),
-            refusing: Mutex::new(refusing),
+            refusing: watch::Sender::new(refusing),
             released: Default::default(),
         }
     }
@@ -23,7 +23,12 @@ impl Fake {
 
 impl Session for Fake {
     fn open(&self, ask: Ask) -> futures::future::BoxFuture<'static, Result<Request, wire::Error>> {
-        if let Some(refused) = self.refusing.lock().unwrap().pop() {
+        let mut refused = None;
+        self.refusing.send_if_modified(|left| {
+            refused = left.pop();
+            refused.is_some()
+        });
+        if let Some(refused) = refused {
             return Box::pin(async move { Err(refused) });
         }
         let (request, ends) = crate::backend::live::request(|| {});
@@ -97,7 +102,7 @@ fn ask(view: &mut View, id: u64, kind: &str, payload: Vec<u8>) {
 
 fn opened(opens: &std_mpsc::Receiver<(Ask, Ends)>) -> (Ask, Ends) {
     opens
-        .recv_timeout(std::time::Duration::from_secs(10))
+        .recv_timeout(NEVER)
         .expect("the kernel opened a request")
 }
 
@@ -108,9 +113,7 @@ fn next(view: &View, changes: &mut tokio::sync::watch::Receiver<()>) -> wire::Ev
         if let Some(event) = events.into_iter().next() {
             return event;
         }
-        handle()
-            .block_on(changes.changed())
-            .expect("the replies are alive");
+        waited(changes.changed()).expect("the replies are alive");
     }
 }
 
@@ -516,6 +519,63 @@ fn a_lost_session_takes_a_rooms_tracks_down_and_opens_the_list_again() {
     assert_eq!(again, asked);
 }
 
+fn every_live_request() -> [(&'static str, Vec<u8>); 3] {
+    let publish = LivePublish {
+        track: track("doc"),
+        mode: LiveMode::Stream,
+        priority: 128,
+    };
+    let subscribe = LiveSubscribe {
+        track: track("doc"),
+        from: LiveStart::Latest,
+    };
+    [
+        ("live.publish", wire::encode(&publish)),
+        ("live.subscribe", wire::encode(&subscribe)),
+        ("live.tracks", wire::encode(&"lobby".to_owned())),
+    ]
+}
+
+#[test]
+fn a_path_that_reaches_no_node_ends_no_request_of_a_view() {
+    let network = super::super::tests::own_network();
+    let lost = || wire::Error::new(refusal::LIVE_UNAVAILABLE, "no path");
+    for (kind, payload) in every_live_request() {
+        let (mut view, _) = live_guest();
+        let (tell, opens) = std_mpsc::channel();
+        let session = Arc::new(Fake::new(tell, vec![lost(), lost()]));
+        view.connection.live = Some(session.clone());
+        ask(&mut view, 1, kind, payload);
+        assert!(view.pending.is_empty(), "{kind}: {:?}", view.pending);
+        let mut refusing = session.refusing.subscribe();
+        for left in [1, 0] {
+            waited(refusing.wait_for(|refusals| refusals.len() == left)).unwrap();
+            network.reached.send_modify(a_block);
+        }
+        let _asked = opened(&opens);
+        let mut told = Vec::new();
+        view.replies.drain_into(&mut told);
+        assert!(told.is_empty(), "{kind}: {told:?}");
+    }
+}
+
+#[test]
+fn a_word_of_the_node_ends_a_request_of_a_view() {
+    for (kind, payload) in every_live_request() {
+        for code in [refusal::NOT_GRANTED, refusal::NODE_FAILED] {
+            let (mut view, _opens) = live_guest_refusing(vec![wire::Error::new(code, "no")]);
+            let mut changes = view.replies.changes();
+            ask(&mut view, 1, kind, payload.clone());
+            assert!(view.pending.is_empty(), "{kind}: {:?}", view.pending);
+            assert_eq!(
+                item::<LiveItem>(next(&view, &mut changes)),
+                (1, Err(code.into()), true),
+                "{kind}"
+            );
+        }
+    }
+}
+
 #[test]
 fn a_reconnect_inside_the_network_takes_a_rooms_tracks_down_first() {
     let (mut view, opens) = live_guest();
@@ -667,9 +727,7 @@ fn ended(code: &str) -> TrackHeard {
 }
 
 fn heard_next(publication: &mut HostPublication) -> TrackHeard {
-    handle()
-        .block_on(publication.next_heard())
-        .expect("the publication is held")
+    waited(publication.next_heard()).expect("the publication is held")
 }
 
 fn a_block(reached: &mut Reached) {
@@ -729,9 +787,11 @@ fn a_track_another_window_publishes_is_asked_for_again_as_that_one_ends_and_not_
         "still held",
     )]);
     let mut publication = host.live.publish(&track("mic/7"), Mode::Datagram, 64);
-    while host.session.released.receiver_count() == 0 {
-        std::thread::yield_now();
-    }
+    waited(async {
+        while host.session.released.receiver_count() == 0 {
+            tokio::task::yield_now().await;
+        }
+    });
     host.session.released.send_replace(());
     let (asked, ends) = opened(&host.opens);
     assert!(matches!(asked, Ask::Publish { .. }));

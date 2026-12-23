@@ -31,6 +31,9 @@ pub mod ways;
 pub mod wire;
 pub mod words;
 
+#[cfg(not(target_family = "wasm"))]
+pub use net::{Settled, Socket};
+
 use abi::{BlobId, Refusal};
 use borsh::{BorshDeserialize, BorshSerialize};
 use bytes::Bytes;
@@ -227,8 +230,8 @@ impl Client {
         session: std::sync::Arc<session::Session>,
     ) -> Client {
         Client {
-            http,
-            reads,
+            http: http.told_by(&session.lost),
+            reads: reads.told_by(&session.lost),
             session,
             base,
             newest: Default::default(),
@@ -252,6 +255,10 @@ impl Client {
 
     pub(crate) fn http(&self) -> &net::Net {
         &self.http
+    }
+
+    pub fn way_lost(&self) {
+        self.session.lost.tell();
     }
 
     pub async fn status(&self) -> Result<Status> {
@@ -383,7 +390,7 @@ impl Client {
     }
 
     pub async fn live_port(&self) -> Result<Option<u16>> {
-        self.fetch(live_wire::PORT_ROUTE).await
+        answered(self.reads.get(&self.url(live_wire::PORT_ROUTE))).await
     }
 
     pub async fn preconfirm(&self, frame: Vec<u8>) -> Result<Receipt> {
@@ -636,6 +643,19 @@ impl Client {
         .await
     }
 
+    fn live_url(&self) -> String {
+        let base = self.base.replacen("http", "ws", 1);
+        format!("{base}{}", live_wire::ROUTE)
+    }
+
+    #[cfg(not(target_family = "wasm"))]
+    pub async fn live_line(&self, unsent: usize) -> Result<(net::Socket, net::Settled)> {
+        let url = self.live_url();
+        let opening = self.http.socket(&url, None, None, Some(unsent));
+        let silent = |_| Error::Transport(phrase("it stayed silent", "응답이 없습니다"));
+        (tokio::time::timeout(live_wire::IDLE, opening).await).map_err(silent)?
+    }
+
     /// The live session's websocket: its binary messages each way, ending only when the
     /// connection reports its end, as the watch socket's do.
     pub async fn live_socket(
@@ -644,12 +664,7 @@ impl Client {
         futures::channel::mpsc::UnboundedSender<Vec<u8>>,
         rt::BoxStream<'static, Result<Vec<u8>>>,
     )> {
-        let url = format!(
-            "{}{}",
-            self.base.replacen("http", "ws", 1),
-            live_wire::ROUTE
-        );
-        self.http.duplex(&url, None).await
+        self.http.duplex(&self.live_url(), None).await
     }
 
     pub async fn heads_kept(&self) -> Result<rt::BoxStream<'static, Result<Head>>> {

@@ -1,58 +1,13 @@
-//! `live.*`: a view's tracks through the connected node, off consensus, on
-//! the one live session of the connection (`backend::live`):
-//!
-//! - `live.publish` `LivePublish` — a subscription that is the track: items
-//!   `Publishing::Waiting` while the room's program has not granted it, then
-//!   `Publishing::Subscribers(n)`; an object the node dropped is an `Err`
-//!   item that does not end it; the node's refusal ends it. A view
-//!   publishes a track once: a second `live.publish` of it is refused
-//!   `duplicate_track`.
-//! - `live.send` `LiveSend` — one object onto a track this view publishes.
-//!   Answered only when the view publishes no such track
-//!   (`live_not_published`) or it does not decode: a 60 Hz sender pays no
-//!   reply per frame. An object over its mode's cap (`too_large`) is
-//!   refused on the track's `live.publish` instead, as the node's own
-//!   refusals of an object are. Objects wait in the publication's one
-//!   queue (`backend::live::Outbox`) until the node took the publication
-//!   and its path takes them; at the queue's capacity a stream group is
-//!   abandoned whole (`Publishing::Cut`, once) and a datagram track drops
-//!   its oldest.
-//! - `live.subscribe` `LiveSubscribe` — items `LiveItem`: `Waiting` while
-//!   the room's program has not granted it, then `Opened`, the group the
-//!   node holds (with `latest`), then each object and each group's end. A
-//!   datagram-mode track keeps only its newest unread object while the
-//!   view is behind (drop-oldest, counted `live.dropped_behind`); a
-//!   stream-mode one holds its group back over QUIC, and over the
-//!   websocket cuts the group for the reader that is behind (`GroupEnd {
-//!   complete: false }`), never an object.
-//! - `live.tracks` `<room>` — items `Watching`: `Waiting` while the room's
-//!   program has not granted watching it, then an `Announce` per track up
-//!   now and per one that comes or goes.
-//!
-//! The host stamps every room `<chain>/<program>/<room>`: the session's chain
-//! id and the view's own program, so a view names only its program's rooms.
-//! A lost session (the node restarting, the path breaking) is opened again
-//! and each request with it: a publication is published again, a
-//! subscription subscribes again from the group the node holds and its view
-//! hears a fresh `Opened`, a room's list says every track it had up went
-//! down and announces again what is up. A connect inside the network does
-//! the same on the new connection (`reconnected`): the list's tracks up
-//! ride on its `LiveFollow`, so the downs are said before it opens again.
-//! The wait before a dial is the client's alone (`backend::live::Client`
-//! holds off on the node's `GoAway`, until the node is gone and answers
-//! again): a request asks again at once and blocks in the dial.
-//!
-//! Tick wake: nothing new. An item a live task writes is an answer in
-//! [`Replies`] like any other: `Replies::item` fires the seat's `changed`
-//! watch and the seat turns at once (`seat/entity.rs`), one tick per draw,
-//! so an object that arrives wakes its view at once.
+//! `live.*` (view-wire's `methods.rs` says each one): a view's tracks and its rooms' lists over the one live
+//! session with the connected node, off consensus. Only the node's word ends a request: one whose session or
+//! dial was lost is asked again, on the network's next block or connection.
 use std::sync::Arc;
 
 use super::super::roster::{Reached, reconnected};
 use super::node::{Follow, Items, connected, spawn_subscription};
 use super::*;
 use crate::backend::live::{
-    Ask, Data, Heard, Mode, Object, Outbox, Priority, Pushed, Session, Start, Track,
+    Ask, Data, Heard, Mode, Next, Object, Outbox, Priority, Pushed, Request, Session, Start, Track,
 };
 use tokio::sync::{mpsc, watch};
 use wire::methods::{
@@ -180,6 +135,43 @@ fn stamped(view: &mut View, id: u64, track: &LiveTrack) -> Option<Track> {
     }
 }
 
+/// The session a view's `live.*` request asks, and what its network reaches as it moves.
+struct Line {
+    session: Arc<dyn Session>,
+    reached: Option<watch::Receiver<Reached>>,
+}
+
+impl Line {
+    fn of(view: &View, session: Arc<dyn Session>) -> Self {
+        let network = view.connection.on.get();
+        Self {
+            session,
+            reached: network.map(|network| network.reached.subscribe()),
+        }
+    }
+
+    async fn open(&mut self, ask: Ask) -> Result<Request, wire::Error> {
+        loop {
+            let at = self.reached.as_mut().map(|seen| *seen.borrow_and_update());
+            let refusal = match self.session.open(ask.clone()).await {
+                Ok(request) => return Ok(request),
+                Err(refusal) => refusal,
+            };
+            let unasked = matches!(
+                refusal.code.as_str(),
+                refusal::NOT_CONNECTED | refusal::LIVE_UNAVAILABLE
+            );
+            let goes_on = match (&mut self.reached, at) {
+                (Some(reached), Some(at)) if unasked => again(reached, at, &refusal.code).await,
+                _ => false,
+            };
+            if !goes_on {
+                return Err(refusal);
+            }
+        }
+    }
+}
+
 pub(super) fn ready(view: &mut View, id: u64) -> Option<Arc<dyn Session>> {
     connected(view, id)?;
     let session = view.connection.live.clone();
@@ -273,12 +265,13 @@ fn open_publication(view: &mut View, id: u64, session: Arc<dyn Session>, ask: Li
         objects: objects.clone(),
     };
     let key = view.perf_key();
+    let line = Line::of(view, session);
     spawn_subscription(
         view,
         id,
         Follow::Live(LiveFollow::Publish(ask)),
         move |items| async move {
-            publishing(session, open, items, key, lend).await;
+            publishing(line, open, items, key, lend).await;
             objects.close();
         },
     );
@@ -292,7 +285,7 @@ async fn lent_until_gone(lend: &mut Option<watch::Receiver<()>>) {
 }
 
 async fn publishing(
-    session: Arc<dyn Session>,
+    mut line: Line,
     open: Ask,
     mut items: Items,
     key: crate::perf::Key,
@@ -303,7 +296,7 @@ async fn publishing(
         let opened = tokio::select! {
             biased;
             () = lent_until_gone(&mut lend) => return items.last(lend_ended()),
-            opened = session.open(open.clone()) => opened,
+            opened = line.open(open.clone()) => opened,
         };
         let mut request = match opened {
             Ok(request) => request,
@@ -416,16 +409,17 @@ fn open_subscription(
         return;
     };
     let key = view.perf_key();
+    let line = Line::of(view, session);
     spawn_subscription(
         view,
         id,
         Follow::Live(LiveFollow::Subscribe(track)),
-        move |items| subscribing(session, stamped, from, items, key),
+        move |items| subscribing(line, stamped, from, items, key),
     );
 }
 
 async fn subscribing(
-    session: Arc<dyn Session>,
+    mut line: Line,
     track: Track,
     mut from: Start,
     mut items: Items,
@@ -436,35 +430,33 @@ async fn subscribing(
             track: track.clone(),
             from,
         };
-        let mut request = match session.open(open).await {
+        let mut request = match line.open(open).await {
             Ok(request) => request,
             Err(refusal) => return items.last(refusal),
         };
         loop {
-            let item = tokio::select! {
-                biased;
-                heard = request.heard.recv() => match heard {
-                    Some(Heard::Subscribed { by, mode, latest }) => {
-                        LiveItem::Opened { by, mode: live_mode(mode), latest }
-                    }
-                    Some(Heard::Waiting) => LiveItem::Waiting,
-                    Some(Heard::Closed(refusal)) => return items.last(refusal),
-                    Some(
-                        Heard::Published
-                        | Heard::Subscribers(_)
-                        | Heard::Announce { .. }
-                        | Heard::Dropped(_),
-                    ) => continue,
-                    None => break,
+            let item = match request.next().await {
+                Some(Next::Heard(Heard::Subscribed { by, mode, latest })) => LiveItem::Opened {
+                    by,
+                    mode: live_mode(mode),
+                    latest,
                 },
-                Some(data) = request.data.recv() => live_item(data),
-                data = request.latest.take() => {
+                Some(Next::Heard(Heard::Waiting)) => LiveItem::Waiting,
+                Some(Next::Heard(Heard::Closed(refusal))) => return items.last(refusal),
+                Some(Next::Heard(
+                    Heard::Published
+                    | Heard::Subscribers(_)
+                    | Heard::Announce { .. }
+                    | Heard::Dropped(_),
+                )) => continue,
+                Some(Next::Data(data)) => {
                     let dropped = request.latest.dropped();
                     if dropped > 0 {
                         crate::perf::count(key, "live.dropped_behind", dropped);
                     }
                     live_item(data)
                 }
+                None => break,
             };
             if matches!(item, LiveItem::Object { .. }) {
                 crate::perf::count(key, "live.objects_in", 1);
@@ -508,20 +500,21 @@ fn open_watch(view: &mut View, id: u64, session: Arc<dyn Session>, room: String,
         return;
     };
     let kept = up.clone();
+    let line = Line::of(view, session);
     spawn_subscription(
         view,
         id,
         Follow::Live(LiveFollow::Tracks { room, up }),
-        move |items| watching(session, namespace, kept, items),
+        move |items| watching(line, namespace, kept, items),
     );
 }
 
-async fn watching(session: Arc<dyn Session>, namespace: String, up: Up, mut items: Items) {
+async fn watching(mut line: Line, namespace: String, up: Up, mut items: Items) {
     loop {
         let open = Ask::Watch {
             namespace: namespace.clone(),
         };
-        let mut heard = match session.open(open).await {
+        let mut heard = match line.open(open).await {
             Ok(request) => request,
             Err(refusal) => return items.last(refusal),
         };
@@ -881,15 +874,14 @@ impl HostLive {
                         let item = tokio::select! {
                             biased;
                             Some(()) = rejoined.recv() => break None,
-                            heard = request.heard.recv() => match heard {
-                                Some(Heard::Subscribed { .. }) => tell(TrackHeard::Up { subscribers: 0 }),
-                                Some(Heard::Waiting) => tell(TrackHeard::Waiting),
-                                Some(Heard::Closed(refusal)) => break Some(refusal),
-                                Some(_) => continue,
+                            next = request.next() => match next {
+                                Some(Next::Data(data)) => Subscribed::Data(data),
+                                Some(Next::Heard(Heard::Subscribed { .. })) => tell(TrackHeard::Up { subscribers: 0 }),
+                                Some(Next::Heard(Heard::Waiting)) => tell(TrackHeard::Waiting),
+                                Some(Next::Heard(Heard::Closed(refusal))) => break Some(refusal),
+                                Some(Next::Heard(_)) => continue,
                                 None => break Some(session_went()),
                             },
-                            Some(data) = request.data.recv() => Subscribed::Data(data),
-                            data = request.latest.take() => Subscribed::Data(data),
                         };
                         if give.send(item).await.is_err() {
                             return;

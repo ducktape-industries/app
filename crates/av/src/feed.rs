@@ -3,8 +3,9 @@
 //! one go. A backend (backend.rs, in a browser web.rs) fills them.
 
 use ducktape_locale::{Phrase, phrase};
+use std::pin::Pin;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use futures_channel::mpsc as wake;
 
@@ -179,15 +180,42 @@ pub struct CameraFeed {
     /// Set when the piece is gone: the thread releases the camera.
     pub stop: AtomicBool,
     on_stop: Mutex<Option<Box<dyn FnOnce() + Send>>>,
-    /// A second reader of the pictures (a call's encoder): the newest
-    /// picture, as it was shown (mirrored if asked), not yet taken; set
-    /// only while `tapped`, which keeps the thread converting when the
-    /// piece is not drawn.
-    tap: Mutex<Option<Picture>>,
-    pub tapped: AtomicBool,
+    taps: Mutex<Vec<Weak<Kept>>>,
     pub sound: Sound,
     piece_wake: Wake,
     encoder_wake: Wake,
+}
+
+/// A reader of a feed's pictures beside its piece, as a call's encoder is:
+/// each holds its own newest picture, as it was shown (mirrored if asked),
+/// and is woken as one comes. The camera's thread converts pictures while
+/// any is held, drawn or not, and one let go says nothing of another.
+pub struct Tap {
+    kept: Arc<Kept>,
+    left: wake::Receiver<()>,
+}
+
+#[derive(Default)]
+struct Kept {
+    picture: Mutex<Option<Picture>>,
+    wake: Wake,
+}
+
+impl Tap {
+    pub fn take_picture(&self) -> Option<Picture> {
+        self.kept.picture.lock().expect("feed tap").take()
+    }
+}
+
+impl futures_lite::Stream for Tap {
+    type Item = ();
+
+    fn poll_next(
+        mut self: Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+    ) -> std::task::Poll<Option<()>> {
+        Pin::new(&mut self.left).poll_next(cx)
+    }
 }
 
 /// One reader's wake: told on each change, the changes it has not heard yet coalesced into
@@ -242,14 +270,29 @@ impl CameraFeed {
         self.piece_wake.listen()
     }
 
-    pub(crate) fn leave_tap(&self, picture: Picture) {
-        *self.tap.lock().expect("feed tap") = Some(picture);
-        self.encoder_wake.tell();
+    pub fn tap(&self) -> Tap {
+        let kept = Arc::new(Kept::default());
+        let left = kept.wake.listen();
+        let mut taps = self.taps.lock().expect("feed taps");
+        taps.retain(|tap| tap.strong_count() > 0);
+        taps.push(Arc::downgrade(&kept));
+        Tap { kept, left }
     }
 
-    #[cfg(feature = "call")]
-    pub fn take_tap(&self) -> Option<Picture> {
-        self.tap.lock().expect("feed tap").take()
+    pub(crate) fn read(&self) -> bool {
+        let tapped = |tap: &Weak<Kept>| tap.strong_count() > 0;
+        self.wanted.load(Ordering::Relaxed)
+            || self.taps.lock().expect("feed taps").iter().any(tapped)
+    }
+
+    pub(crate) fn give(&self, picture: Picture) {
+        for tap in self.taps.lock().expect("feed taps").iter() {
+            if let Some(kept) = tap.upgrade() {
+                *kept.picture.lock().expect("feed tap") = Some(picture.clone());
+                kept.wake.tell();
+            }
+        }
+        self.show(picture);
     }
 
     #[cfg(feature = "call")]
@@ -636,10 +679,33 @@ pub(crate) fn chime(rate: u32) -> Vec<f32> {
 
 #[cfg(test)]
 mod tests {
-    use super::{CameraFeed, MicFeed, Playback, SOUND_FRAME, Sound, Status, speaker_problem};
+    use super::{
+        CameraFeed, MicFeed, Picture, Playback, SOUND_FRAME, Sound, Status, speaker_problem,
+    };
     use futures_lite::StreamExt as _;
     use futures_lite::future::{block_on, poll_once};
     use std::sync::{Arc, mpsc};
+
+    #[test]
+    fn a_reader_letting_go_after_another_began_leaves_it_its_pictures() {
+        let feed = CameraFeed::default();
+        assert!(!feed.read(), "neither drawn nor tapped");
+        let old = feed.tap();
+        let mut new = feed.tap();
+        drop(old);
+        assert!(feed.read(), "the new one is still held");
+        let picture = Picture {
+            width: 1,
+            height: 1,
+            bgra: vec![0; 4],
+        };
+        feed.give(picture.clone());
+        assert_eq!(block_on(new.next()), Some(()));
+        assert_eq!(new.take_picture(), Some(picture));
+        assert_eq!(new.take_picture(), None, "taken once");
+        drop(new);
+        assert!(!feed.read());
+    }
 
     #[test]
     fn a_camera_let_go_is_told_at_once_also_while_it_still_opens() {

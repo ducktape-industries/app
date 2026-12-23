@@ -302,7 +302,6 @@ impl Received {
 #[cfg_attr(feature = "browser", allow(dead_code))]
 pub(crate) struct Sent {
     pub(crate) pictures: u64,
-    pub(crate) size_refused: u64,
     pub(crate) skipped: u64,
     pub(crate) unencodable: u64,
     pub(crate) frames: u64,
