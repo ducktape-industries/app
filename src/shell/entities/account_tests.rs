@@ -9,6 +9,7 @@ use crate::backend;
 use crate::shell::sign_in;
 use crate::ui::layout::{CHAT, EMPTY, HELP};
 use ducktape_host::locale::{Phrase, Tongue};
+use ducktape_host::session::Standing;
 use gpui_kit::{Bounds, Entity, TestAppContext, point, px, size};
 
 const UNREACHABLE_NODE: &str = "";
@@ -1132,6 +1133,17 @@ fn a_guest_lands_on_the_desk_signing_with_its_home_key(cx: &mut TestAppContext) 
     assert_eq!(shown(&screen, cx), "Desk", "a guest was shown the key step");
     assert!(guest.signer_key().is_empty(), "a guest seated a key here");
     assert_eq!(signer(cx), CD);
+    assert_eq!(guest.account, None);
+    account.update(cx, |account, cx| {
+        account.resolve(cx);
+        account.guest_holds_none_yet(cx);
+    });
+    let without = state(&account, cx);
+    assert_eq!(
+        (without.standing(), without.account),
+        (Standing::Checking, Some(None)),
+        "a guest no account was issued to yet is offered one to create"
+    );
     assert_eq!(
         here.key_seat(),
         backend::KeySeat::Closed,
@@ -1176,12 +1188,14 @@ fn a_guest_lands_on_the_desk_signing_with_its_home_key(cx: &mut TestAppContext) 
         "a guest kept its locked look once its home key opened"
     );
     account.update(cx, |account, cx| {
-        account.resolved(UNREACHABLE_NODE, "", Some((31, "ada@home".into())), cx)
+        account.resolved(UNREACHABLE_NODE, "", Some((31, "ada@home".into())), cx);
+        account.guest_holds_none_yet(cx);
     });
     assert_eq!(shown(&screen, cx), "Desk");
     assert_eq!(
         state(&account, cx).account,
-        Some(Some((31, "ada@home".into())))
+        Some(Some((31, "ada@home".into()))),
+        "an answer from before the account was issued took it away"
     );
 }
 

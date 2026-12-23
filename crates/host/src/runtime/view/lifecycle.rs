@@ -1173,19 +1173,21 @@ impl View {
         }
     }
 
-    pub fn sync_session(&mut self, props: &Option<Vec<u8>>) {
+    pub fn sync_session(&mut self, props: &Option<Props>) {
         self.sync_key();
         self.sync_props(props);
     }
 
-    pub fn sync_props(&mut self, props: &Option<Vec<u8>>) {
+    pub fn sync_props(&mut self, props: &Option<Props>) {
         if *props == self.props_followed {
             return;
         }
         crate::runtime::store::follow(self, props);
-        self.props_followed.clone_from(props);
-        if let Some(props) = props {
-            self.publish(super::Topic::Session, props.clone());
+        let was = std::mem::replace(&mut self.props_followed, props.clone());
+        let session = props.as_ref().map(Props::session);
+        let session_moved = session != was.as_ref().map(Props::session);
+        if let Some(session) = session.filter(|_| session_moved) {
+            self.publish(super::Topic::Session, wire::encode(session));
         }
     }
 

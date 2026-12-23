@@ -148,9 +148,9 @@ fn same_program_instances_receive_independent_props(cx: &mut TestAppContext) {
     let (second, _, _second) = another(&network, cx, "independent-props-test", false);
     // after both: it readies every seat the program has
     crate::runtime::seat_for_test(&network, "independent-props-test", 320);
-    for (seat, props) in [(&first, b"channel-one"), (&second, b"channel-two")] {
+    for (seat, network) in [(&first, "channel-one"), (&second, "channel-two")] {
         seat.update(cx, |seat, cx| {
-            seat.set_props(props.to_vec(), cx);
+            seat.set_props(on_network(network), cx);
             seat.turn(cx);
         });
     }
@@ -159,14 +159,8 @@ fn same_program_instances_receive_independent_props(cx: &mut TestAppContext) {
     let props = |seat: &Entity<Seat>, cx: &TestAppContext| {
         mounted_of(seat, cx).lock().unwrap().props.clone()
     };
-    assert_eq!(
-        props(&first, cx).as_deref(),
-        Some(b"channel-one".as_slice())
-    );
-    assert_eq!(
-        props(&second, cx).as_deref(),
-        Some(b"channel-two".as_slice())
-    );
+    assert_eq!(props(&first, cx), Some(on_network("channel-one")));
+    assert_eq!(props(&second, cx), Some(on_network("channel-two")));
     cx.update(|cx| {
         let (first, second) = (first.read(cx), second.read(cx));
         assert_ne!(first.instance(), second.instance());
@@ -177,18 +171,12 @@ fn same_program_instances_receive_independent_props(cx: &mut TestAppContext) {
         ));
     });
     first.update(cx, |seat, cx| {
-        seat.set_props(b"channel-three".to_vec(), cx);
+        seat.set_props(on_network("channel-three"), cx);
         seat.turn(cx);
     });
     cx.run_until_parked();
-    assert_eq!(
-        props(&first, cx).as_deref(),
-        Some(b"channel-three".as_slice())
-    );
-    assert_eq!(
-        props(&second, cx).as_deref(),
-        Some(b"channel-two".as_slice())
-    );
+    assert_eq!(props(&first, cx), Some(on_network("channel-three")));
+    assert_eq!(props(&second, cx), Some(on_network("channel-two")));
 }
 
 /// The root a view is drawn in is laid out from the view's own minimum.
@@ -416,7 +404,7 @@ fn a_view_is_kept_after_the_persons_act_and_not_after_an_answer(cx: &mut TestApp
     draw_now(&mut native);
     subscribe_props(&seat, &native);
     pump.hold();
-    nudge(&seat, b"a", &mut native);
+    nudge(&seat, on_network("a"), &mut native);
     assert_eq!(pump.held_kinds(), ["Frame"]);
     assert!(pump.release_next());
     native.run_until_parked();
@@ -576,7 +564,7 @@ fn a_seat_tells_its_frame_when_its_view_stops_filling_its_body(cx: &mut TestAppC
     subscribe_props(&seat, &native);
     let (told, _observing) = notifies(&seat, cx);
     let (rev, ticks) = (frame_rev_of(&seat, &native), ticks_of(&seat, &native));
-    nudge(&seat, b"one", &mut native);
+    nudge(&seat, on_network("one"), &mut native);
     draw_now(&mut native);
     assert!(
         frame_rev_of(&seat, &native) > rev && ticks_of(&seat, &native) > ticks,
@@ -589,19 +577,19 @@ fn a_seat_tells_its_frame_when_its_view_stops_filling_its_body(cx: &mut TestAppC
     assert!(told.get() > 0, "and the seat tells whoever frames it");
 }
 
-/// Props land as a turn only when their bytes moved.
+/// Props land as a turn only when they moved.
 #[gpui_kit::test]
 fn a_seat_turns_when_its_props_move_and_not_otherwise(cx: &mut TestAppContext) {
     let network = crate::runtime::Network::new();
     cx.update(gpui_kit::init);
     let seat = cx.new(|cx| Seat::on(network.clone(), "props-turn-test", instance(), cx));
-    seat.update(cx, |seat, cx| seat.set_props(b"one".to_vec(), cx));
+    seat.update(cx, |seat, cx| seat.set_props(on_network("one"), cx));
     cx.run_until_parked();
     assert_eq!(turns_of(&seat, cx), 1);
-    seat.update(cx, |seat, cx| seat.set_props(b"one".to_vec(), cx));
+    seat.update(cx, |seat, cx| seat.set_props(on_network("one"), cx));
     cx.run_until_parked();
-    assert_eq!(turns_of(&seat, cx), 1, "the same bytes turn nothing");
-    seat.update(cx, |seat, cx| seat.set_props(b"two".to_vec(), cx));
+    assert_eq!(turns_of(&seat, cx), 1, "the same props turn nothing");
+    seat.update(cx, |seat, cx| seat.set_props(on_network("two"), cx));
     cx.run_until_parked();
     assert_eq!(turns_of(&seat, cx), 2);
 }
@@ -1272,8 +1260,8 @@ fn a_piece_hears_the_commands_its_view_gave_out_of_sight(cx: &mut TestAppContext
     };
     place(true, &mut native);
     let drawn = root.read_with(&native, |root, _| root.drawn.len());
-    nudge(&seat, b"one", &mut native);
-    nudge(&seat, b"two", &mut native);
+    nudge(&seat, on_network("one"), &mut native);
+    nudge(&seat, on_network("two"), &mut native);
     assert_eq!(ticks_of(&seat, &native), 3, "each frame landed");
     let after = root.read_with(&native, |root, _| root.drawn.len());
     assert_eq!(after, drawn, "and none was drawn");
@@ -1406,7 +1394,7 @@ fn a_seat_ticks_once_per_draw_of_its_tree(cx: &mut TestAppContext) {
     // before any draw, and asks for a turn of its own
     let routed = seat.clone();
     native.update(|_, cx| {
-        seat.update(cx, |seat, cx| seat.set_props(b"moved".to_vec(), cx));
+        seat.update(cx, |seat, cx| seat.set_props(on_network("moved"), cx));
         let instance = routed.read(cx).instance();
         cx.defer(move |cx| {
             crate::runtime::route_to(&network, PROGRAM, instance, "somewhere".into());
@@ -1476,9 +1464,9 @@ fn an_unchanged_tick_redraws_nothing_and_holds_nothing(cx: &mut TestAppContext) 
     }
     // no draw asked for here: the harness draws a window only once
     // something dirtied it (a notified tree did, before)
-    for props in [b"one".as_slice(), b"two".as_slice()] {
+    for network in ["one", "two"] {
         native.update(|_, cx| {
-            seat.update(cx, |seat, cx| seat.set_props(props.to_vec(), cx));
+            seat.update(cx, |seat, cx| seat.set_props(on_network(network), cx));
         });
         native.run_until_parked();
     }
@@ -1831,7 +1819,7 @@ fn a_tap_between_two_frames_reaches_the_view_in_order_on_one_clock(cx: &mut Test
     focus_board(&seat, &mut native);
     subscribe_props(&seat, &native);
     pump.hold();
-    nudge(&seat, b"moved", &mut native);
+    nudge(&seat, on_network("moved"), &mut native);
     assert!(in_flight(&seat, &native), "the batch waits for this tick");
     native.update(|window, cx| {
         let left = gpui_kit::Keystroke::parse("left").unwrap();
@@ -1955,9 +1943,13 @@ fn frame_rev_of(seat: &Entity<Seat>, cx: &TestAppContext) -> u64 {
     }
 }
 
+fn on_network(network: &str) -> Props {
+    crate::runtime::props(true, network, "", None, "")
+}
+
 /// Moves the seat's props: a turn with something to deliver.
-fn nudge(seat: &Entity<Seat>, props: &[u8], native: &mut VisualTestContext) {
-    native.update(|_, cx| seat.update(cx, |seat, cx| seat.set_props(props.to_vec(), cx)));
+fn nudge(seat: &Entity<Seat>, props: Props, native: &mut VisualTestContext) {
+    native.update(|_, cx| seat.update(cx, |seat, cx| seat.set_props(props, cx)));
     native.run_until_parked();
 }
 
@@ -1987,13 +1979,13 @@ fn a_turn_queued_while_a_tick_is_in_flight_runs_once_after_the_landing(cx: &mut 
     );
     subscribe_props(&seat, &native);
     pump.hold();
-    nudge(&seat, b"one", &mut native);
+    nudge(&seat, on_network("one"), &mut native);
     assert!(in_flight(&seat, &native), "the tick waits for its frame");
     assert_eq!((pump.held(), ticks_of(&seat, &native)), (1, 1));
     let turns = turns_of(&seat, &native);
     let rev = frame_rev_of(&seat, &native);
     // asked for three times while the frame is out: no turn runs
-    nudge(&seat, b"two", &mut native);
+    nudge(&seat, on_network("two"), &mut native);
     native.update(|_, cx| {
         seat.update(cx, |seat, cx| {
             seat.turn(cx);
@@ -2049,13 +2041,13 @@ fn the_in_place_order_is_unchanged_when_every_answer_lands_at_once(cx: &mut Test
     ) -> (Vec<(u64, u64)>, u64, u64, u64) {
         draw_now(native);
         subscribe_props(seat, native);
-        for props in [b"a", b"b", b"c"] {
-            nudge(seat, props, native);
+        for network in ["a", "b", "c"] {
+            nudge(seat, on_network(network), native);
             draw_now(native);
         }
         // two wakes before one draw: one ticks, the other waits for it
-        nudge(seat, b"d", native);
-        nudge(seat, b"e", native);
+        nudge(seat, on_network("d"), native);
+        nudge(seat, on_network("e"), native);
         draw_now(native);
         draw_now(native);
         (
@@ -2214,7 +2206,7 @@ fn the_doors_settle_parks_a_read_until_the_frame_lands(cx: &mut TestAppContext) 
     draw_now(&mut native);
     subscribe_props(&seat, &native);
     pump.hold();
-    nudge(&seat, b"moved", &mut native);
+    nudge(&seat, on_network("moved"), &mut native);
     assert!(in_flight(&seat, &native));
     let read = std::rc::Rc::new(std::cell::Cell::new(0));
     for until in [Some(std::time::Instant::now()), None] {
@@ -2261,7 +2253,7 @@ fn a_landing_after_hide_is_kept_not_drawn(cx: &mut TestAppContext) {
     draw_now(&mut native);
     subscribe_props(&seat, &native);
     pump.hold();
-    nudge(&seat, b"moved", &mut native);
+    nudge(&seat, on_network("moved"), &mut native);
     assert!(in_flight(&seat, &native));
     let renders = renders_of(PROGRAM);
     let turns = turns_of(&seat, &native);
@@ -2288,7 +2280,7 @@ fn a_landing_after_hide_is_kept_not_drawn(cx: &mut TestAppContext) {
         tree.map(|tree| tree.entity_id()),
         "the hidden seat mounted a new tree"
     );
-    nudge(&seat, b"again", &mut native);
+    nudge(&seat, on_network("again"), &mut native);
     assert_eq!(turns_of(&seat, &native), turns, "a hidden seat turned");
     assert_eq!(pump.held(), 0);
 }
@@ -2351,7 +2343,7 @@ fn the_hot_swap_sequence_lands_in_order(cx: &mut TestAppContext) {
         );
         assert_eq!(renders_of(PROGRAM), renders, "{step}: nothing drew");
         // a turn asked for meanwhile waits for the swap
-        nudge(&seat, step.as_bytes(), &mut native);
+        nudge(&seat, on_network(step), &mut native);
         assert_eq!(
             turns_of(&seat, &native),
             started,
@@ -2709,8 +2701,8 @@ fn a_death_under_a_kept_snapshot_is_taken_up_where_it_lands(cx: &mut TestAppCont
     let (seat, _, mut native) = open(&network, cx, PROGRAM, false);
     draw_now(&mut native);
     subscribe_props(&seat, &native);
-    for props in [b"a".as_slice(), b"b".as_slice()] {
-        nudge(&seat, props, &mut native);
+    for network in ["a", "b"] {
+        nudge(&seat, on_network(network), &mut native);
         draw_now(&mut native);
     }
     let mounted = mounted_of(&seat, &native);
@@ -2769,8 +2761,8 @@ fn a_death_in_the_background_under_a_kept_snapshot_is_taken_up_in_front(cx: &mut
     let (seat, _, mut native) = open(&network, cx, PROGRAM, false);
     draw_now(&mut native);
     subscribe_props(&seat, &native);
-    for props in [b"a".as_slice(), b"b".as_slice()] {
-        nudge(&seat, props, &mut native);
+    for network in ["a", "b"] {
+        nudge(&seat, on_network(network), &mut native);
         draw_now(&mut native);
     }
     let mounted = mounted_of(&seat, &native);
@@ -2913,7 +2905,7 @@ fn a_death_in_the_background_is_taken_up_in_front(cx: &mut TestAppContext) {
     draw_now(&mut native);
     subscribe_props(&seat, &native);
     pump.hold();
-    nudge(&seat, b"moved", &mut native);
+    nudge(&seat, on_network("moved"), &mut native);
     assert!(in_flight(&seat, &native));
     native.update(|_, cx| cx.set_global(Backgrounded(true)));
     assert_eq!(pump.die(), 1);
@@ -3055,7 +3047,7 @@ fn a_frame_landing_in_the_background_begins_no_snapshot(cx: &mut TestAppContext)
     pump.hold();
     // one to keep from here on
     pressed(&mounted);
-    nudge(&seat, b"moved", &mut native);
+    nudge(&seat, on_network("moved"), &mut native);
     assert!(in_flight(&seat, &native));
     native.update(|_, cx| cx.set_global(Backgrounded(true)));
     assert!(pump.release_next());
@@ -3088,7 +3080,7 @@ fn a_death_under_hide_is_no_fault_of_the_views(cx: &mut TestAppContext) {
     subscribe_props(&seat, &native);
     let mounted = mounted_of(&seat, &native);
     // the props the hidden pane's last update delivers
-    mounted.lock().unwrap().props = Some(b"last".to_vec());
+    mounted.lock().unwrap().props = Some(on_network("last"));
     pump.dying(true);
     let intents = native.update(|_, cx| seat.update(cx, |seat, cx| seat.hide(cx)));
     pump.dying(false);
@@ -3118,7 +3110,7 @@ fn no_seat_turns_in_the_background(cx: &mut TestAppContext) {
     subscribe_props(&seat, &native);
     let (turns, ticks) = (turns_of(&seat, &native), ticks_of(&seat, &native));
     native.update(|_, cx| cx.set_global(Backgrounded(true)));
-    nudge(&seat, b"moved", &mut native);
+    nudge(&seat, on_network("moved"), &mut native);
     native.update(|_, cx| seat.update(cx, |seat, cx| seat.turn(cx)));
     native.run_until_parked();
     assert_eq!(
@@ -3183,7 +3175,7 @@ fn a_swipe_let_go_during_a_tick_waits_for_the_backs_own_answer(cx: &mut TestAppC
     let (seat, _, mut native, pump) = deferred(&network, cx, PROGRAM, &frames);
     draw_now(&mut native);
     subscribe_props(&seat, &native);
-    nudge(&seat, b"one", &mut native);
+    nudge(&seat, on_network("one"), &mut native);
     draw_now(&mut native);
     native.executor().advance_clock(Duration::from_secs(1));
     draw_now(&mut native);
@@ -3200,7 +3192,7 @@ fn a_swipe_let_go_during_a_tick_waits_for_the_backs_own_answer(cx: &mut TestAppC
     );
 
     pump.hold();
-    nudge(&seat, b"two", &mut native);
+    nudge(&seat, on_network("two"), &mut native);
     assert!(in_flight(&seat, &native));
     let back = native.update(|_, cx| seat.update(cx, |seat, cx| seat.back(cx)));
     assert_eq!(back, Back::Heard);
@@ -3232,7 +3224,7 @@ fn a_swipe_let_go_during_a_tick_waits_for_the_backs_own_answer(cx: &mut TestAppC
     crate::contract::testing::touch_first_for_test(false);
 }
 
-fn session(signer: &str) -> Vec<u8> {
+fn session(signer: &str) -> Props {
     crate::runtime::props(true, "fake-network#00000000", signer, None, "")
 }
 
@@ -3269,7 +3261,7 @@ fn a_key_change_while_a_swap_owns_the_view_starts_the_update(cx: &mut TestAppCon
     use super::first_frame_tests::frames_wat;
     const PROGRAM: &str = "rekey-mid-swap";
     let (seat, mut native, mounted, pump, runner, alive) = swappable(&network, cx, PROGRAM);
-    nudge(&seat, &session("aa"), &mut native);
+    nudge(&seat, session("aa"), &mut native);
     let old = match &mut mounted.lock().unwrap().slot {
         Slot::Ready(view) => {
             let mut code = ViewCode::for_test("", "", 320);
@@ -3318,7 +3310,7 @@ fn a_key_change_in_the_background_ends_the_old_instance_at_once(cx: &mut TestApp
     const PROGRAM: &str = "rekey-background";
     crate::runtime::seat_for_test(&network, PROGRAM, 320);
     let (seat, _, mut native) = open(&network, cx, PROGRAM, false);
-    nudge(&seat, &session("aa"), &mut native);
+    nudge(&seat, session("aa"), &mut native);
     let closed = holding_a_socket(&seat, &native);
     let old = alive_of(&seat, &native);
     native.update(|_, cx| cx.set_global(Backgrounded(true)));
@@ -3351,7 +3343,7 @@ fn a_key_change_ends_a_hidden_seats_instance_at_once(cx: &mut TestAppContext) {
     const PROGRAM: &str = "rekey-hidden";
     crate::runtime::seat_for_test(&network, PROGRAM, 320);
     let (seat, _, mut native) = open(&network, cx, PROGRAM, false);
-    nudge(&seat, &session("aa"), &mut native);
+    nudge(&seat, session("aa"), &mut native);
     let closed = holding_a_socket(&seat, &native);
     native.update(|_, cx| seat.update(cx, |seat, cx| seat.hide(cx)));
     native.update(|_, cx| seat.update(cx, |seat, cx| seat.set_props(session(""), cx)));
@@ -3371,15 +3363,15 @@ fn the_first_unlock_and_the_same_key_restart_nothing(cx: &mut TestAppContext) {
     const PROGRAM: &str = "rekey-unlock";
     crate::runtime::seat_for_test(&network, PROGRAM, 320);
     let (seat, _, mut native) = open(&network, cx, PROGRAM, false);
-    nudge(&seat, &session(""), &mut native);
+    nudge(&seat, session(""), &mut native);
     let old = alive_of(&seat, &native);
-    nudge(&seat, &session("aa"), &mut native);
+    nudge(&seat, session("aa"), &mut native);
     assert!(
         Arc::ptr_eq(&alive_of(&seat, &native), &old),
         "a first unlock restarted the view"
     );
-    let moved = crate::runtime::props(false, "fake-network#00000000", "aa", Some(4), "");
-    nudge(&seat, &moved, &mut native);
+    let moved = crate::runtime::props(false, "fake-network#00000000", "aa", Some(Some(4)), "");
+    nudge(&seat, moved, &mut native);
     assert!(
         Arc::ptr_eq(&alive_of(&seat, &native), &old),
         "the same key restarted the view"
@@ -3396,7 +3388,7 @@ fn a_busy_view_is_still_kept_to_revive_from(cx: &mut TestAppContext) {
     let (seat, _, mut native, _pump) = deferred(&network, cx, PROGRAM, &five_trees());
     draw_now(&mut native);
     subscribe_props(&seat, &native);
-    nudge(&seat, b"a", &mut native);
+    nudge(&seat, on_network("a"), &mut native);
     draw_now(&mut native);
     let mounted = mounted_of(&seat, &native);
     let mut locked = mounted.lock().unwrap();
@@ -3433,15 +3425,15 @@ fn a_page_revived_from_a_kept_snapshot_hears_the_hosts_facts_first(cx: &mut Test
     let (seat, _, mut native) = open(&network, cx, PROGRAM, false);
     draw_now(&mut native);
     subscribe_props(&seat, &native);
-    nudge(&seat, b"a", &mut native);
+    nudge(&seat, on_network("a"), &mut native);
     draw_now(&mut native);
     presses(&seat, &mut native);
     draw_now(&mut native);
-    nudge(&seat, b"b", &mut native);
+    nudge(&seat, on_network("b"), &mut native);
     draw_now(&mut native);
     pump.ticked();
     pump.hold();
-    nudge(&seat, b"c", &mut native);
+    nudge(&seat, on_network("c"), &mut native);
     assert_eq!(pump.held_kinds(), ["Frame"]);
     assert_eq!(pump.ticked().len(), 1);
     assert_eq!(pump.die(), 1);
@@ -3773,7 +3765,7 @@ fn a_pane_that_leaves_with_a_tick_in_flight_hands_its_state_over_after_that_tick
     draw_now(&mut native);
     subscribe_props(&seat, &native);
     pump.hold();
-    nudge(&seat, b"one", &mut native);
+    nudge(&seat, on_network("one"), &mut native);
     assert!(in_flight(&seat, &native), "the tick waits for its frame");
     let _ = seat.update(&mut native, |seat, cx| seat.hide(cx));
     native.run_until_parked();
@@ -3957,7 +3949,7 @@ fn a_view_of_an_app_that_may_end_is_kept_on_disk_and_forgotten_in_front_again(
     subscribe_props(&seat, &native);
     let mounted = mounted_of(&seat, &native);
     pump.hold();
-    nudge(&seat, b"one", &mut native);
+    nudge(&seat, on_network("one"), &mut native);
     assert!(in_flight(&seat, &native), "the tick waits for its frame");
     seat.update(&mut native, |seat, cx| seat.put_by(cx));
     native.update(|_, cx| cx.set_global(crate::runtime::Backgrounded(true)));
@@ -4187,7 +4179,7 @@ fn a_view_starts_on_what_its_account_left_once_the_devices_key_is_open(cx: &mut 
     let (seat, mut native, mounted, pump, runner, _) = swappable(&network, cx, PROGRAM);
     let hash = mark_its_code(&mounted, &runner);
     let on = network.connection.lock().unwrap().clone();
-    let session = crate::runtime::props(true, &on.chain, "aa", Some(7), "");
+    let session = crate::runtime::props(true, &on.chain, "aa", Some(Some(7)), "");
     let path = crate::runtime::left::located(&on, PROGRAM, "", &Some(session.clone()));
     crate::runtime::left::keep(path.expect("kept on disk"), b"\x80the place".to_vec());
     network.set_key(key_props(

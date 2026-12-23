@@ -210,8 +210,10 @@ fn appended(path: &Path, bytes: &[u8]) -> Result<()> {
 fn file(path: &Path) -> Result<Bytes> {
     match std::fs::read(path) {
         Ok(bytes) => Ok(Some(bytes)),
-        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(error),
+        Err(error) => match error.kind() {
+            ErrorKind::NotFound | ErrorKind::InvalidFilename => Ok(None),
+            _ => Err(error),
+        },
     }
 }
 

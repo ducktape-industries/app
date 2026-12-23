@@ -368,7 +368,7 @@ fn the_door_goes_on_without_a_call_past_a_slice(cx: &mut TestAppContext) {
     draw_now(&mut native);
     subscribe_props(&seat, &native);
     pump.hold();
-    nudge(&seat, b"moved", &mut native);
+    nudge(&seat, on_network("moved"), &mut native);
     let reads = std::rc::Rc::new(std::cell::Cell::new(0));
     let read = |native: &VisualTestContext| {
         let (seats, done) = (seats.clone(), reads.clone());
@@ -400,7 +400,7 @@ fn the_door_goes_on_without_a_call_past_a_slice(cx: &mut TestAppContext) {
     assert_eq!(pump.release_all(), 1);
     native.run_until_parked();
     assert!(working(&native).is_empty(), "a landed call still counts");
-    nudge(&seat, b"again", &mut native);
+    nudge(&seat, on_network("again"), &mut native);
     read(&native);
     assert_eq!(reads.get(), 2, "the next call was not waited for");
     pump.release_all();

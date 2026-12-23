@@ -2,7 +2,7 @@
 //! its box first shows, running the view its link opens, handed its `given`, its asks carried to
 //! `on_ask` and its stop to `on_stopped` once; hidden out of sight, let go with its node or embedder.
 use super::Seat;
-use crate::runtime::{AuthoredPath, Intent, Network, Turn};
+use crate::runtime::{AuthoredPath, Intent, Network, Props, Turn};
 use crate::session::TextSize;
 use futures::future::LocalBoxFuture;
 use gpui_kit::{AnyWindowHandle, App, AppContext as _, Context, Entity, Subscription};
@@ -51,7 +51,7 @@ pub(super) struct Parent {
     pub(super) opener: Option<Opener>,
     pub(super) program: &'static str,
     pub(super) nesting: Nesting,
-    pub(super) props: Option<Vec<u8>>,
+    pub(super) props: Option<Props>,
     pub(super) key: Option<Vec<u8>>,
     pub(super) keys_free: bool,
     pub(super) text_size: Option<TextSize>,
@@ -327,9 +327,9 @@ impl Frames {
         }
     }
 
-    pub(super) fn set_props(&self, props: &[u8], cx: &mut App) {
+    pub(super) fn set_props(&self, props: &Props, cx: &mut App) {
         for frame in self.seated.values() {
-            let props = props.to_vec();
+            let props = props.clone();
             frame.seat.update(cx, |seat, cx| seat.set_props(props, cx));
         }
     }

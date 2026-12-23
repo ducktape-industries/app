@@ -1,14 +1,17 @@
 //! `store.*`: what a view keeps on this device, one file per program per network per account
-//! (`<store>/<chain>/accounts/<n>/<program>.borsh`), or the device's own with no key seated,
-//! answered once the session names the account, its first open carrying the account's per-key files.
+//! (`<store>/<chain>/accounts/<n>/<program>.borsh`), per key that holds none (`keys/<its sha256>/`), or the device's own
+//! with no key seated, answered once a node has said which it is: an account's first open carries its keys' files.
 
 use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
-use super::View;
+use sha2::{Digest as _, Sha256};
+
 use super::kernel::{done, in_turn, spawn_host_subscription, spawn_reply};
+use super::roster::{self, Reader};
 use super::wire::{self, methods, methods::Capability};
+use super::{Props, View};
 use crate::disk::{self, beside};
 
 type Kept = BTreeMap<String, Vec<u8>>;
@@ -83,7 +86,7 @@ pub(super) fn answer(
     operation: &str,
     id: u64,
     payload: &[u8],
-    props: &Option<Vec<u8>>,
+    props: &Option<Props>,
 ) -> bool {
     let Some(asked) = Ask::read(capability, operation, payload) else {
         return false;
@@ -195,8 +198,12 @@ async fn carry(file: &File) -> Result<(), wire::Error> {
     }
     let device = load(&file.device).await?.unwrap_or_default();
     let mut carried = Kept::new();
-    for (key, keyed) in &file.carried {
-        let own = load(keyed).await?.unwrap_or_else(|| {
+    for Keyed { key, file, former } in &file.carried {
+        let own = match load(file).await? {
+            Some(own) => Some(own),
+            None => load(former).await?,
+        };
+        let own = own.unwrap_or_else(|| {
             device
                 .iter()
                 .filter(|(entry, _)| entry.split('/').any(|part| part == key))
@@ -225,16 +232,13 @@ pub(super) async fn turn_hold(file: &File, name: &str) -> Result<Box<dyn Send>, 
 }
 
 pub(super) async fn value(file: &File, key: &str) -> Result<Option<Vec<u8>>, wire::Error> {
-    let (answer, _) = step(file, &Request::Get(key.to_owned())).await?;
+    let answer = queued(file.clone(), Request::Get(key.to_owned()), 0).await?;
     wire::decode(&answer).map_err(malformed)
 }
 
 pub(super) async fn put(file: &File, key: &str, value: Option<Vec<u8>>) -> Result<(), wire::Error> {
-    let (_, wrote) = step(file, &Request::Set(key.to_owned(), value)).await?;
-    if wrote {
-        told(file, key.to_owned(), 0);
-    }
-    Ok(())
+    let set = Request::Set(key.to_owned(), value);
+    queued(file.clone(), set, 0).await.map(drop)
 }
 
 #[cfg(test)]
@@ -247,8 +251,16 @@ pub(super) fn scratch_file(program: &str) -> File {
 pub(super) struct File {
     path: PathBuf,
     device: PathBuf,
-    carried: Vec<(String, PathBuf)>,
+    carried: Vec<Keyed>,
     was: Vec<File>,
+}
+
+/// What a key kept while it held no account, and where a store kept per key had it before.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Keyed {
+    key: String,
+    file: PathBuf,
+    former: PathBuf,
 }
 
 impl File {
@@ -282,12 +294,16 @@ impl Whose {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Seat<'a> {
     Device,
+    Key(&'a str),
     Account(u64, &'a [String]),
 }
 
 async fn moved(file: &File) -> Result<(), wire::Error> {
     for was in &file.was {
-        for (from, to) in [(&was.device, &file.device), (&was.path, &file.path)] {
+        let own = [(&was.device, &file.device), (&was.path, &file.path)];
+        let of_keys = was.carried.iter().zip(&file.carried);
+        let of_keys = of_keys.map(|(was, now)| (&was.file, &now.file));
+        for (from, to) in own.into_iter().chain(of_keys) {
             let taken = disk::latest(to).await.map_err(fault)?.is_some();
             if taken {
                 continue;
@@ -373,7 +389,7 @@ fn listen(view: &mut View, id: u64, whose: &Whose) {
     });
 }
 
-pub(super) fn follow(view: &mut View, props: &Option<Vec<u8>>) {
+pub(super) fn follow(view: &mut View, props: &Option<Props>) {
     let Ok(whose) = file(view, props) else {
         return;
     };
@@ -407,14 +423,17 @@ fn told(file: &File, key: String, writer: usize) {
 }
 
 fn ask(view: &mut View, id: u64, file: File, request: Request) {
-    let (tell, answer) = tokio::sync::oneshot::channel();
-    spawn_reply(view, id, async move {
-        answer
-            .await
-            .unwrap_or_else(|_| Err(refusal(methods::refusal::HOST_FAULT, "the store job died")))
-    });
     let writer = instance(view);
-    let name = file.path.to_string_lossy().into_owned();
+    spawn_reply(view, id, queued(file, request, writer));
+}
+
+fn queued(
+    file: File,
+    request: Request,
+    writer: usize,
+) -> impl Future<Output = Result<Vec<u8>, wire::Error>> {
+    let (tell, answer) = tokio::sync::oneshot::channel();
+    let name = file.device.to_string_lossy().into_owned();
     in_turn(&name, move || async move {
         let _timed = crate::perf::time(crate::perf::Key::Shell, request.stage());
         let answered = step(&file, &request).await;
@@ -423,15 +442,20 @@ fn ask(view: &mut View, id: u64, file: File, request: Request) {
         }
         let _ = tell.send(answered.map(|(answer, _)| answer));
     });
+    async move {
+        answer
+            .await
+            .unwrap_or_else(|_| Err(refusal(methods::refusal::HOST_FAULT, "the store job died")))
+    }
 }
 
-fn file(view: &View, props: &Option<Vec<u8>>) -> Result<Whose, wire::Error> {
+fn file(view: &View, props: &Option<Props>) -> Result<Whose, wire::Error> {
     file_of(view, props, view.program)
 }
 
 pub(super) fn file_of(
     view: &View,
-    props: &Option<Vec<u8>>,
+    props: &Option<Props>,
     program: &'static str,
 ) -> Result<Whose, wire::Error> {
     let connection = &view.connection;
@@ -448,13 +472,16 @@ pub(super) fn file_of(
         ));
     }
     let store = device_store();
-    let session = props.as_deref().and_then(session_of).unwrap_or_default();
-    let carried = carried_keys(view, &session.signer);
-    let seat = match (session.signer.is_empty(), session.account) {
-        (true, _) => Seat::Device,
-        (false, Some(number)) => Seat::Account(number, &carried),
-        (false, None) => {
+    let carried;
+    let seat = match roster::reader(props) {
+        Reader::Device => Seat::Device,
+        Reader::Unlearned => {
             return Ok(Whose::Waiting(path(&store, &connection.chain, program)));
+        }
+        Reader::Key(key) => Seat::Key(key),
+        Reader::Account(number, key) => {
+            carried = carried_keys(view, key);
+            Seat::Account(number, &carried)
         }
     };
     let was = connection
@@ -491,12 +518,9 @@ fn accounts(network: &Path, account: u64) -> PathBuf {
     network.join("accounts").join(account.to_string())
 }
 
-pub(super) fn session_of(props: &[u8]) -> Option<methods::Session> {
-    wire::decode::<methods::Session>(props).ok()
-}
-
-pub(super) fn signer_of(props: &[u8]) -> Option<String> {
-    session_of(props).map(|session| session.signer)
+fn keys(network: &Path, key: &str) -> PathBuf {
+    let named = noded_client::hex::hex_encode(Sha256::digest(key).as_slice());
+    network.join("keys").join(named)
 }
 
 pub(super) fn device_store() -> PathBuf {
@@ -509,13 +533,16 @@ pub(super) fn path(store: &Path, chain: &str, program: &str) -> PathBuf {
         .join(format!("{}.borsh", escaped(program)))
 }
 
-pub(super) fn left_beside(chain: &str, program: &str, props: &Option<Vec<u8>>) -> Option<PathBuf> {
-    let session = props.as_deref().and_then(session_of).unwrap_or_default();
+pub(super) fn left_beside(chain: &str, program: &str, props: &Option<Props>) -> Option<PathBuf> {
+    if chain.is_empty() {
+        return None;
+    }
     let network = device_store().join(escaped(chain));
-    let folder = match (chain.is_empty(), session.signer.is_empty(), session.account) {
-        (true, _, _) | (false, false, None) => return None,
-        (false, true, _) => network,
-        (false, false, Some(number)) => accounts(&network, number),
+    let folder = match roster::reader(props) {
+        Reader::Device => network,
+        Reader::Unlearned => return None,
+        Reader::Key(key) => keys(&network, key),
+        Reader::Account(number, _) => accounts(&network, number),
     };
     let kind = super::left::THIS_RUN;
     Some(folder.join(format!("{}.{kind}", escaped(program))))
@@ -523,9 +550,11 @@ pub(super) fn left_beside(chain: &str, program: &str, props: &Option<Vec<u8>>) -
 
 pub(super) fn left_folders(store: &Path, kind: &str) -> Vec<PathBuf> {
     let mut homes = folders_in(store);
-    let accounts = homes.iter().map(|network| network.join("accounts"));
-    let accounts: Vec<PathBuf> = accounts.flat_map(|of| folders_in(&of)).collect();
-    homes.extend(accounts);
+    let seated = homes
+        .iter()
+        .flat_map(|network| ["accounts", "keys"].map(|of| network.join(of)));
+    let seated: Vec<PathBuf> = seated.flat_map(|of| folders_in(&of)).collect();
+    homes.extend(seated);
     let folders = homes.iter().flat_map(|home| folders_in(home));
     folders
         .filter(|folder| folder.extension().is_some_and(|its| its == kind))
@@ -543,13 +572,18 @@ fn folders_in(folder: &Path) -> Vec<PathBuf> {
 fn located(store: &Path, chain: &str, seat: Seat, program: &str) -> File {
     let device = path(store, chain, program);
     let network = store.join(escaped(chain));
+    let name = format!("{}.borsh", escaped(program));
+    let keyed = |key: &str| Keyed {
+        key: key.to_owned(),
+        file: keys(&network, key).join(&name),
+        former: path(&network, key, program),
+    };
     let (path, carried) = match seat {
         Seat::Device => (device.clone(), Vec::new()),
-        Seat::Account(number, keys) => (
-            accounts(&network, number).join(format!("{}.borsh", escaped(program))),
-            keys.iter()
-                .map(|key| (key.clone(), path(&network, key, program)))
-                .collect(),
+        Seat::Key(key) => (keys(&network, key).join(&name), vec![keyed(key)]),
+        Seat::Account(number, held) => (
+            accounts(&network, number).join(&name),
+            held.iter().map(|key| keyed(key)).collect(),
         ),
     };
     File {

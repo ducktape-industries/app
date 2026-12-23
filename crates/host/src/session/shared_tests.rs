@@ -1,9 +1,9 @@
 //! A `Shared` made on a network of its own: its session connects that
 //! network and lets it go, and its seats seat there, never on another.
-use super::Shared;
 use super::tests::{source, status};
-use crate::backend::NodeStatus;
-use crate::runtime::{Network, Placed};
+use super::{AccountState, Shared};
+use crate::backend::{KeySeat, NodeStatus};
+use crate::runtime::{Network, Placed, props};
 use gpui_kit::TestAppContext;
 use std::collections::BTreeMap;
 
@@ -65,4 +65,23 @@ fn a_shared_on_its_own_network_connects_seats_and_leaves_there(cx: &mut TestAppC
         .update(cx, |session, cx| session.disconnect(cx));
     cx.run_until_parked();
     assert_eq!(network.reached(), None, "leaving kept its network's node");
+}
+
+#[gpui_kit::test]
+fn a_seat_is_handed_whether_a_node_said_which_account_the_key_holds(cx: &mut TestAppContext) {
+    let shared = cx.update(|cx| Shared::for_test(Default::default(), Default::default(), cx));
+    let on = (shared.session).read_with(cx, |session, _| session.get().clone());
+    let told = [None, Some(None), Some(Some((20, "ada".to_owned())))];
+    for account in told {
+        let number = (account.as_ref()).map(|holds| holds.as_ref().map(|(number, _)| *number));
+        let state = AccountState {
+            key: KeySeat::Open("aa01".into()),
+            account,
+            ..AccountState::default()
+        };
+        (shared.account).update(cx, |held, cx| held.seed(state, None, None, cx));
+        let handed = (shared.seats).read_with(cx, |seats, _| seats.props().clone());
+        let expected = props(on.connected, &on.chain, "aa01", number, &on.connected_rpc);
+        assert_eq!(handed, expected);
+    }
 }

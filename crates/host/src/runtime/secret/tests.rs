@@ -1,7 +1,7 @@
 use super::*;
 use futures::executor::block_on;
 
-fn seated(signer: &str) -> Option<Vec<u8>> {
+fn seated(signer: &str) -> Option<Props> {
     Some(super::super::roster::props(
         true, "dev#01", signer, None, "",
     ))

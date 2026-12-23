@@ -1,5 +1,6 @@
 use super::*;
 use crate::runtime::kernel::Answer;
+use futures::FutureExt as _;
 use futures::executor::block_on;
 
 fn scratch() -> PathBuf {
@@ -53,7 +54,7 @@ fn device(config: &Path, chain: &str, program: &str) -> File {
     located(config, chain, Seat::Device, program)
 }
 
-fn session(signer: &str, account: Option<u64>) -> Option<Vec<u8>> {
+fn session(signer: &str, account: Option<Option<u64>>) -> Option<Props> {
     Some(super::super::roster::props(
         true, "dev#01", signer, account, "",
     ))
@@ -66,7 +67,7 @@ fn on_chain(chain: &str) -> View {
 }
 
 fn ready(view: &View, signer: &str, account: u64) -> File {
-    match file(view, &session(signer, Some(account))).unwrap() {
+    match file(view, &session(signer, Some(Some(account)))).unwrap() {
         Whose::Ready(file) => file,
         whose => panic!("{whose:?}"),
     }
@@ -214,7 +215,7 @@ fn an_accounts_first_open_carries_its_keys_files_the_earlier_key_leading() {
     let config = scratch();
     let keys = vec!["aa01".to_owned(), "bb02".to_owned()];
     let account = located(&config, "dev#01", Seat::Account(15, &keys), "sidebar");
-    let (classical, moved) = (&account.carried[0].1, &account.carried[1].1);
+    let (classical, moved) = (&account.carried[0].former, &account.carried[1].former);
     put(classical, "open/a", Some(b"starred")).unwrap();
     put(classical, "open/b", Some(b"kept")).unwrap();
     put(moved, "open/a", Some(b"refilled")).unwrap();
@@ -350,7 +351,7 @@ fn a_request_reads_the_file_of_the_account_its_props_name() {
     assert!(alice.path.parent().unwrap().ends_with("accounts/15"));
     assert_ne!(alice.path, alice.device);
     assert_eq!(alice.carried.len(), 1);
-    assert_eq!(alice.carried[0].0, "aa01");
+    assert_eq!(alice.carried[0].key, "aa01");
     let moved = ready(&view, "bb02", 15);
     assert_eq!(moved.path, alice.path, "a new key reads its account's file");
     let Whose::Ready(none) = file(&view, &session("", None)).unwrap() else {
@@ -381,7 +382,7 @@ fn a_request_waits_until_the_session_names_its_account() {
     let mut early = Vec::new();
     view.replies.drain_into(&mut early);
     assert!(early.is_empty(), "answered before the account: {early:?}");
-    follow(&mut view, &session("aa01", Some(15)));
+    follow(&mut view, &session("aa01", Some(Some(15))));
     assert!(view.store_waiting.0.is_empty());
     let answered = replies(&mut view, |answered| !answered.is_empty());
     let [wire::Event::Response { id: 1, result, .. }] = answered.as_slice() else {
@@ -391,9 +392,132 @@ fn a_request_waits_until_the_session_names_its_account() {
         wire::decode::<Option<Vec<u8>>>(result.as_ref().unwrap()).unwrap(),
         None
     );
-    if let Whose::Ready(file) = file(&view, &session("aa01", Some(15))).unwrap() {
+    if let Whose::Ready(file) = file(&view, &session("aa01", Some(Some(15)))).unwrap() {
         let _ = std::fs::remove_dir_all(file.device.parent().unwrap());
     }
+}
+
+#[test]
+fn a_request_that_waited_is_answered_once_a_node_says_the_key_holds_no_account() {
+    let mut view = on_chain(&format!("none#{}", rand::random::<u32>()));
+    let get = wire::encode(&"scroll/general".to_owned());
+    let unknown = session("aa01", None);
+    let asked = answer(&mut view, Capability::Store, "get", 1, &get, &unknown);
+    assert!(asked);
+    view.sync_props(&unknown);
+    assert_eq!(view.store_waiting.0.len(), 1);
+    view.sync_props(&session("aa01", Some(None)));
+    let heard = replies(&mut view, |heard| !heard.is_empty());
+    let [wire::Event::Response { id: 1, result, .. }] = heard.as_slice() else {
+        panic!("{heard:?}");
+    };
+    let kept: Option<Vec<u8>> = wire::decode(result.as_ref().unwrap()).unwrap();
+    assert_eq!(kept, None);
+}
+
+#[test]
+fn a_key_that_holds_no_account_keeps_its_own_and_the_account_it_makes_reads_it() {
+    let mut view = on_chain(&format!("joins#{}", rand::random::<u32>()));
+    let ml_dsa = "ab".repeat(1952);
+    let none = session(&ml_dsa, Some(None));
+    let Whose::Ready(keyed) = file(&view, &none).unwrap() else {
+        panic!("a key known to hold no account waits for one");
+    };
+    let Whose::Ready(other) = file(&view, &session("bb02", Some(None))).unwrap() else {
+        panic!("a key known to hold no account waits for one");
+    };
+    assert_ne!(keyed.path, keyed.device);
+    assert_ne!(keyed.path, other.path);
+    put(&keyed.device, "scroll/general", Some(b"the device's")).unwrap();
+    let pair = wire::encode(&("scroll/general".to_owned(), Some(b"7".to_vec())));
+    let get = wire::encode(&"scroll/general".to_owned());
+    answer(&mut view, Capability::Store, "set", 1, &pair, &none);
+    let made = session(&ml_dsa, Some(Some(20)));
+    answer(&mut view, Capability::Store, "get", 2, &get, &made);
+    let heard = replies(&mut view, |heard| heard.len() == 2);
+    let of = |asked: u64| {
+        let answers = heard.iter().find_map(|event| match event {
+            wire::Event::Response { id, result, .. } if *id == asked => Some(result),
+            _ => None,
+        });
+        answers.unwrap().as_ref().unwrap()
+    };
+    assert_eq!(of(1), &wire::encode(&()));
+    let read_back: Option<Vec<u8>> = wire::decode(of(2)).unwrap();
+    assert_eq!(read_back.as_deref(), Some(&b"7"[..]));
+    let _ = std::fs::remove_dir_all(keyed.device.parent().unwrap());
+}
+
+#[test]
+fn a_keys_first_open_carries_what_a_store_kept_per_key_had() {
+    let config = scratch();
+    let keyed = located(&config, "dev#01", Seat::Key("aa01"), "chat");
+    put(&keyed.carried[0].former, "scroll/general", Some(b"7")).unwrap();
+    let got = step(&keyed, &Request::Get("scroll/general".into())).unwrap();
+    assert_eq!(got, wire::encode(&Some(b"7".to_vec())));
+    step(&keyed, &set("scroll/general", Some(b"9"))).unwrap();
+    let keys = vec!["aa01".to_owned()];
+    let account = located(&config, "dev#01", Seat::Account(15, &keys), "chat");
+    let got = step(&account, &Request::Get("scroll/general".into())).unwrap();
+    assert_eq!(got, wire::encode(&Some(b"9".to_vec())));
+    let _ = std::fs::remove_dir_all(config);
+}
+
+#[test]
+fn a_key_longer_than_a_file_name_opens_its_set_beside_another_programs() {
+    let config = scratch();
+    let ml_dsa = "ab".repeat(1952);
+    let another = device(&config, "dev#01", "files");
+    put(&another.path, "sort", Some(b"name")).unwrap();
+    let keys = vec![ml_dsa.clone()];
+    for seat in [Seat::Key(&ml_dsa), Seat::Account(15, &keys)] {
+        let opened = located(&config, "dev#01", seat, "chat");
+        let got = step(&opened, &Request::Get("scroll/general".into())).unwrap();
+        assert_eq!(got, wire::encode(&None::<Vec<u8>>));
+    }
+    let _ = std::fs::remove_dir_all(config);
+}
+
+#[test]
+fn what_a_key_set_last_is_carried_whoever_first_opens_its_accounts_set() {
+    let config = scratch();
+    let keyed = located(&config, "dev#01", Seat::Key("aa01"), "chat");
+    let keys = vec!["aa01".to_owned()];
+    let account = located(&config, "dev#01", Seat::Account(15, &keys), "chat");
+    let (go, held) = std::sync::mpsc::channel();
+    let queue = keyed.device.to_string_lossy().into_owned();
+    crate::runtime::kernel::in_order(&queue, move || held.recv().unwrap());
+    let setting = queued(keyed, set("draft", Some(b"1")), 0);
+    let mut member = std::pin::pin!(value(&account, "draft"));
+    assert_eq!(member.as_mut().now_or_never(), None);
+    go.send(()).unwrap();
+    block_on(setting).unwrap();
+    assert_eq!(block_on(member).unwrap().as_deref(), Some(&b"1"[..]));
+    let _ = std::fs::remove_dir_all(config);
+}
+
+#[test]
+fn what_a_view_leaves_lies_with_whom_its_store_does() {
+    let left = |signer, account| left_beside("dev#01", "chat", &session(signer, account));
+    let store = device_store();
+    let network = store.join(escaped("dev#01"));
+    let kind = crate::runtime::left::THIS_RUN;
+    let name = format!("chat.{kind}");
+    assert_eq!(
+        left_beside("dev#01", "chat", &None),
+        Some(network.join(&name))
+    );
+    assert_eq!(left("aa01", None), None);
+    let of_account = accounts(&network, 15).join(&name);
+    assert_eq!(left("aa01", Some(Some(15))), Some(of_account));
+    let of_key = left("aa01", Some(None)).unwrap();
+    assert_eq!(of_key, keys(&network, "aa01").join(&name));
+
+    let root = scratch();
+    let there = root.join(of_key.strip_prefix(&store).unwrap());
+    std::fs::create_dir_all(&there).unwrap();
+    assert_eq!(left_folders(&root, kind), [there]);
+    let _ = std::fs::remove_dir_all(root);
 }
 
 #[test]
@@ -468,7 +592,7 @@ fn a_set_is_told_only_to_the_same_accounts_instances() {
     other.replies.drain_into(&mut theirs);
     assert!(heard_keys(&theirs, 1).is_empty(), "{theirs:?}");
 
-    follow(&mut other, &session("cc03", Some(15)));
+    follow(&mut other, &session("cc03", Some(Some(15))));
     set_reads(&mut pane, 3, b"2");
     let heard = replies(&mut other, |heard| !heard_keys(heard, 1).is_empty());
     assert_eq!(heard_keys(&heard, 1), ["reads"]);
@@ -556,6 +680,22 @@ fn a_renamed_programs_files_move_to_its_new_id_once() {
         "a file the new id holds is kept"
     );
     let _ = std::fs::remove_dir_all(&config);
+}
+
+#[test]
+fn a_renamed_programs_account_reads_what_its_key_kept_under_the_old_id() {
+    let config = scratch();
+    let keys = vec!["aa01".to_owned()];
+    let keyed = located(&config, "dev#01", Seat::Key("aa01"), "renamed");
+    put(&keyed.path, "draft", Some(b"1")).unwrap();
+    let seat = Seat::Account(15, &keys);
+    let now = File {
+        was: vec![located(&config, "dev#01", seat, "renamed")],
+        ..located(&config, "dev#01", seat, "owner/renamed")
+    };
+    let got = step(&now, &Request::Get("draft".into())).unwrap();
+    assert_eq!(got, wire::encode(&Some(b"1".to_vec())));
+    let _ = std::fs::remove_dir_all(config);
 }
 
 #[test]

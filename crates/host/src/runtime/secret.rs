@@ -1,9 +1,9 @@
 //! `store.secret_get` / `store.secret_set`: a view's window onto the host's secrets (`crate::secrets`),
 //! reaching only the names of its own network, seated key and program.
 
-use super::View;
 use super::kernel::{Answer, in_turn, spawn_reply};
 use super::wire::{self, methods::Capability, methods::refusal};
+use super::{Props, View};
 use crate::contract::KeyRefusal;
 use crate::secrets::Owner;
 
@@ -48,7 +48,7 @@ pub(super) fn answer(
     operation: &str,
     id: u64,
     payload: &[u8],
-    props: &Option<Vec<u8>>,
+    props: &Option<Props>,
 ) -> bool {
     let Some(read) = Request::read(capability, operation, payload) else {
         return false;
@@ -63,7 +63,7 @@ pub(super) fn answer(
 
 fn name_of(
     view: &View,
-    props: &Option<Vec<u8>>,
+    props: &Option<Props>,
     key: &str,
 ) -> Result<(String, Vec<String>), wire::Error> {
     let connection = &view.connection;
@@ -80,9 +80,8 @@ fn name_of(
         ));
     }
     let signer = props
-        .as_deref()
-        .and_then(super::store::signer_of)
-        .unwrap_or_default();
+        .as_ref()
+        .map_or("", |props| props.session().signer.as_str());
     if signer.is_empty() {
         return Err(wire::Error::new(
             refusal::SESSION_LOCKED,
@@ -91,10 +90,10 @@ fn name_of(
     }
     let owner = Owner {
         chain: &connection.chain,
-        signer: &signer,
+        signer,
         program: view.program,
     };
-    let device = super::store::carried_keys(view, &signer);
+    let device = super::store::carried_keys(view, signer);
     let renamed = connection.on.roster().renamed_from(view.program);
     let was = owner.named_before(key, &device, &renamed);
     Ok((owner.named(key), was))

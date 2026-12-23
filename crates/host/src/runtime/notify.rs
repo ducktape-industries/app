@@ -69,7 +69,7 @@ use std::sync::OnceLock;
 use super::kernel::{Reads, in_order, spawn_reads, spawn_reply};
 use super::wire::methods::{self, Capability, Delivery, Method as _, Notification, refusal};
 use super::wire::{self, Error};
-use super::{Intent, View};
+use super::{Intent, Props, View};
 
 mod center;
 mod chain_log;
@@ -298,7 +298,7 @@ pub(super) fn conversation_read(view: &View, conversation: &str, banners: &chain
     }
 }
 
-pub(super) fn session_moved(chain: &str, session: &[u8]) {
+pub(super) fn session_moved(chain: &str, session: &Props) {
     let Some((reader, _)) = reader_in(session).filter(|(_, on)| on == chain) else {
         return;
     };
@@ -541,9 +541,9 @@ pub(super) fn reader_of(view: &View) -> Option<(u64, String)> {
     reader_in(&session)
 }
 
-fn reader_in(session: &[u8]) -> Option<(u64, String)> {
-    let session = wire::decode::<methods::Session>(session).ok()?;
-    Some((session.account?, session.chain_id))
+fn reader_in(props: &Props) -> Option<(u64, String)> {
+    let session = props.session();
+    Some((session.account?, session.chain_id.clone()))
 }
 
 fn redraw_of(view: &View) -> impl Fn() + rt::MaybeSend + 'static {

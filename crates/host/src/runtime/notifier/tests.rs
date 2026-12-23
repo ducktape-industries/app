@@ -678,7 +678,8 @@ fn a_new_key_on_the_session_starts_the_notifier_again_under_it() {
     };
     let code = notifier_asking("Rekey", "notify,store,", vec![posting, keeping]);
     let node = FakeNode::new(Vec::new(), Vec::new(), Vec::new());
-    let session = |key: &str| super::super::props(true, "fake-network#00000000", key, Some(2), "");
+    let session =
+        |key: &str| super::super::props(true, "fake-network#00000000", key, Some(Some(2)), "");
     node.network.set_props(session("ab"));
     let mut heard = node.network.intents();
     let store = crate::backend::dirs().config.join("store");
@@ -688,8 +689,9 @@ fn a_new_key_on_the_session_starts_the_notifier_again_under_it() {
             .join("accounts")
             .join("2")
             .join(format!("{program}.borsh"));
+        let queue = network.join(format!("{program}.borsh"));
         let (tell, told) = std::sync::mpsc::channel();
-        kernel::in_order(&file.to_string_lossy(), move || tell.send(()).unwrap());
+        kernel::in_order(&queue.to_string_lossy(), move || tell.send(()).unwrap());
         told.recv().unwrap();
         file.exists()
     };

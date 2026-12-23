@@ -7,7 +7,7 @@ pub(super) struct Mounted {
     pub(super) instance: u64,
     pub(super) rev: u64,
     pub(super) slot: Slot,
-    pub(super) props: Option<Vec<u8>>,
+    pub(super) props: Option<Props>,
     pub(super) generation: u64,
     pub(super) retry: Option<Retry>,
     pub(super) wake: tokio::sync::watch::Sender<()>,
@@ -249,11 +249,11 @@ impl Mounted {
         self.wake.send_replace(());
     }
 
-    pub(super) fn rekey(&mut self, props: &[u8]) -> bool {
-        if !rekeyed(self.props.as_deref(), Some(props)) {
+    pub(super) fn rekey(&mut self, props: &Props) -> bool {
+        if !rekeyed(self.props.as_ref(), Some(props)) {
             return false;
         }
-        self.props = Some(props.to_vec());
+        self.props = Some(props.clone());
         let Slot::Ready(view) = &mut self.slot else {
             return false;
         };
@@ -291,29 +291,22 @@ impl Mounted {
     }
 }
 
-fn signer(props: Option<&[u8]>) -> Option<String> {
+fn signer(props: Option<&Props>) -> Option<&str> {
     props
-        .and_then(|props| wire::decode::<wire::methods::Session>(props).ok())
-        .map(|session| session.signer)
+        .map(|props| props.session().signer.as_str())
         .filter(|signer| !signer.is_empty())
 }
 
-pub(super) fn rekeyed(was: Option<&[u8]>, now: Option<&[u8]>) -> bool {
-    signer(was).is_some_and(|was| signer(now).as_deref() != Some(was.as_str()))
+pub(super) fn rekeyed(was: Option<&Props>, now: Option<&Props>) -> bool {
+    signer(was).is_some_and(|was| signer(now) != Some(was))
 }
 
 #[cfg(test)]
 mod rekey_tests {
     use super::*;
 
-    fn session(signer: &str) -> Vec<u8> {
-        wire::encode(&wire::methods::Session {
-            connected: true,
-            chain_id: "dev".into(),
-            signer: signer.into(),
-            account: None,
-            endpoint: String::new(),
-        })
+    fn session(signer: &str) -> Props {
+        props(true, "dev", signer, None, "")
     }
 
     #[test]

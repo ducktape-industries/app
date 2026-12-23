@@ -40,8 +40,16 @@ in `Cargo.toml` at the sdk line, and a live shape only grows.
   asked once and its answer, or a transport refusal, is the answer; the
   view decides whether to ask again.
 - **The session.** The facts every view gets on its `host.session`
-  subscription (`wire::methods::Session`: connected, dark, chain id,
-  signer, account, endpoint), built by `runtime::props`.
+  subscription (`wire::methods::Session`: connected, chain id, signer,
+  account, endpoint). A session that names a key and no account does not say
+  whether the key holds none or no node has answered yet, so the host keeps
+  that beside it (`runtime::Props`, built by `runtime::props` from
+  `AccountState::account`). Whose a view's things on this device are, its
+  `store.*` and the state a pane leaves, is read there alone
+  (`roster::reader`): the device's with no key seated, the account's, or the
+  key's own where a node said it holds none. The account such a key comes to
+  hold carries its `store.*` set in, and what its panes left stays with the
+  key. Until a node has said, a `store.*` ask waits.
 
 A view built at another wire level runs all the same: each side reads what
 the other appended, and the host sends a view only the events its level
@@ -481,7 +489,8 @@ none, and starts again for the pane that claims it where a state waits
 account a node last named for this device's key is kept with the network
 (`NetworkRecord::account`, and its `Holder`, the key it was named for and its
 name), and both the key to open and the account it holds stand on it until a node
-names one again. No view starts while that key is still opening
+names one again. A key a node says holds no account leaves its panes' states
+under itself (`store::left_beside`). No view starts while that key is still opening
 (`On::session_past_the_keys_opening`), since until then it could be anyone's.
 
 What a pane left as it closed is there for the next pane at its place, and how

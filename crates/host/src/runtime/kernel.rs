@@ -8,7 +8,7 @@ use std::sync::{Mutex, OnceLock};
 
 use futures::future::LocalBoxFuture;
 
-use super::{Intent, Topic, View, wire};
+use super::{Intent, Props, Topic, View, wire};
 use crate::backend::{self, RpcClient, refused};
 use ducktape_locale::{Tongue, Words};
 use wire::methods::{self, Capability, Method as _, refusal};
@@ -29,11 +29,8 @@ pub(super) fn done() -> Answer {
     Ok(wire::encode(&()))
 }
 
-fn seated_account(props: &Option<Vec<u8>>) -> Option<u64> {
-    props
-        .as_deref()
-        .and_then(|props| wire::decode::<wire::methods::Session>(props).ok())
-        .and_then(|session| session.account)
+fn seated_account(props: &Option<Props>) -> Option<u64> {
+    props.as_ref()?.session().account
 }
 
 pub(super) mod describe;
@@ -123,8 +120,9 @@ pub(super) use rt::task::handle;
 /// Jobs under one name run one after another, in the order they were
 /// queued, each on the blocking pool (an OS call or a file): a view's
 /// banners (`notify`, under its program), so a later banner under a tag
-/// never lands before the one it replaces, a view's store file (`store`, under its
-/// path), so a `get` reads the `set` before it, and the notification log
+/// never lands before the one it replaces, a program's store on this
+/// device (`store`, under its device path whosever set is asked for), so a
+/// `get` reads the `set` before it, and the notification log
 /// (under its path). One task per name on [`handle`] runs them; [`drain`]
 /// waits on every one of them as the app quits.
 pub(super) fn in_order(name: &str, job: impl FnOnce() + Send + 'static) {
@@ -195,7 +193,7 @@ pub(super) fn answer(
     operation: &str,
     id: u64,
     payload: &[u8],
-    props: &Option<Vec<u8>>,
+    props: &Option<Props>,
 ) -> bool {
     let answered_by_its_module = super::clipboard::answer(view, capability, operation, id, payload)
         || super::code::answer(view, capability, operation, id, payload)
@@ -544,11 +542,7 @@ pub(super) fn answer(
         (Capability::Host, "show") => {
             match wire::decode_asked::<methods::Place>(payload) {
                 Ok(methods::Place::Account | methods::Place::AddDevice)
-                    if props
-                        .as_deref()
-                        .and_then(|props| wire::decode::<methods::Session>(props).ok())
-                        .and_then(|session| session.account)
-                        .is_none() =>
+                    if seated_account(props).is_none() =>
                 {
                     view.refuse(
                         id,

@@ -9,10 +9,11 @@ use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 use mls_keys::{Call, Kept, Names, Store, mls_member};
 use rand::RngCore as _;
 
-use super::View;
 use super::kernel::{done, in_turn, spawn_host_subscription, spawn_reply};
+use super::roster::{self, Reader};
 use super::store::{self, File, Whose};
 use super::wire::{self, methods, methods::Capability, methods::refusal};
+use super::{Props, View};
 
 const NAMES: Names = Names {
     device_secret: "seal/device",
@@ -162,7 +163,7 @@ pub(super) fn answer(
     operation: &str,
     id: u64,
     payload: &[u8],
-    props: &Option<Vec<u8>>,
+    props: &Option<Props>,
 ) -> bool {
     let Some(read) = Ask::read(capability, operation, payload) else {
         return false;
@@ -180,7 +181,7 @@ fn its_own(view: &View, asked: &str) -> Option<&'static str> {
     (view.program == asked).then_some(view.program)
 }
 
-fn located(view: &View, props: &Option<Vec<u8>>, asked: &str) -> Result<Disk, wire::Error> {
+fn located(view: &View, props: &Option<Props>, asked: &str) -> Result<Disk, wire::Error> {
     let program = its_own(view, asked).ok_or_else(|| {
         let why = format!("{asked}'s member is kept for its own view alone");
         wire::Error::new("unauthorized", why)
@@ -189,18 +190,14 @@ fn located(view: &View, props: &Option<Vec<u8>>, asked: &str) -> Result<Disk, wi
         Whose::Ready(file) => file,
         Whose::Waiting(_) => return Err(locked()),
     };
-    let session = props
-        .as_deref()
-        .and_then(store::session_of)
-        .unwrap_or_default();
-    let (Some(account), false) = (session.account, session.signer.is_empty()) else {
+    let Reader::Account(account, signer) = roster::reader(props) else {
         return Err(locked());
     };
     Ok(Disk {
         file,
         chain: view.connection.chain.clone(),
-        device: store::carried_keys(view, &session.signer),
-        signer: session.signer,
+        device: store::carried_keys(view, signer),
+        signer: signer.to_owned(),
         program,
         was: view.connection.on.roster().renamed_from(program),
         account,

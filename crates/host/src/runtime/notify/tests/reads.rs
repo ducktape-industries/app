@@ -381,7 +381,7 @@ fn two_instances_over_one_journal_keep_what_each_read_and_whose_it_is() {
 #[test]
 fn a_session_says_who_reads_on_its_chain_only_while_its_log_is_held() {
     const CHAIN: &str = "reads-session-net#00000000";
-    let session = |account| crate::runtime::props(true, CHAIN, "ab", account, "");
+    let session = |account| crate::runtime::props(true, CHAIN, "ab", Some(account), "");
     let reads = |reader| {
         let center = center().lock();
         center.reads_owed(CHAIN, reader, PAGE).is_some()

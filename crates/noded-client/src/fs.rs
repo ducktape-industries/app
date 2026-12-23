@@ -44,6 +44,7 @@ pub type Answer<T> = rt::Fut<'static, std::io::Result<T>>;
 
 /// Asked from any thread, a window's too: each ask returns at once and goes on by itself, so only a task that awaits its
 /// answer waits for the device or for another instance's lock. What one instance asks of a path lands in that order.
+/// A path the device cannot name, one too long for it, keeps nothing and takes nothing.
 pub trait Disk: Send + Sync {
     /// What is kept at `path` as this instance knows it, its own changes on their way included: read as it stands, with
     /// no lock taken and nothing waited for.

@@ -191,7 +191,7 @@ pub(super) struct View {
     pub subscribers: Subscribers,
     /// The props the app last handed the view: its `store.changes` follow
     /// them (`store::follow`) and `host.session` publishes each move.
-    pub props_followed: Option<Vec<u8>>,
+    pub props_followed: Option<Props>,
     pub(in crate::runtime) store_waiting: super::store::Waiting,
     pub key_current: Option<Vec<u8>>,
     pub key_followed: Option<Vec<u8>>,

@@ -7,7 +7,6 @@ use commonware_cryptography::{Signer as _, ed25519};
 use super::{Mirror, Missed, Pieces, SessionItem, StateKeys, rooted, said, wire};
 use crate::backend::live as pipe;
 use crate::runtime::kernel::tests::{Mode, fake_node, view};
-use wire::methods;
 
 struct Unasked;
 
@@ -37,19 +36,13 @@ fn a_watch_is_opened_again_on_the_node_a_reconnect_took_up() {
         };
     let (first, asked_first) = node_heard();
     view.connection = on(&view, &first.node, 0);
-    let session = methods::Session {
-        connected: true,
-        chain_id: "net#1".into(),
-        signer: "ed25519:7".into(),
-        account: Some(7),
-        endpoint: String::new(),
-    };
+    let session = crate::runtime::props(true, "net#1", "ed25519:7", Some(Some(7)), "");
     let watch = wire::Request {
         id: 4,
         kind: "session.watch".into(),
         payload: wire::encode(&"plaza".to_owned()),
     };
-    view.answer(watch, &Some(wire::encode(&session)));
+    view.answer(watch, &Some(session));
     assert_eq!(view.pending, [], "the watch was refused");
     asked_first
         .recv()

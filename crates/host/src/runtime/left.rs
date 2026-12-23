@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use sha2::{Digest, Sha256};
 
-use super::{Connection, lock};
+use super::{Connection, Props, lock};
 
 mod former;
 #[cfg(test)]
@@ -98,7 +98,7 @@ pub(super) fn located(
     connection: &Connection,
     program: &str,
     route: &str,
-    props: &Option<Vec<u8>>,
+    props: &Option<Props>,
 ) -> Option<PathBuf> {
     let kept_on_disk = crate::contract::os().limits().snapshot_to_disk;
     let folder =
@@ -196,7 +196,7 @@ fn opens_on(
     connection: &Connection,
     program: &'static str,
     instance: u64,
-    props: &Option<Vec<u8>>,
+    props: &Option<Props>,
 ) -> Option<PathBuf> {
     let waiting = connection
         .on
@@ -210,7 +210,7 @@ pub(super) fn waits(
     connection: &Connection,
     program: &'static str,
     instance: u64,
-    props: &Option<Vec<u8>>,
+    props: &Option<Props>,
 ) -> bool {
     let Some(path) = opens_on(connection, program, instance, props) else {
         return false;
@@ -222,7 +222,7 @@ pub(super) async fn found(
     connection: &Connection,
     program: &'static str,
     instance: u64,
-    props: &Option<Vec<u8>>,
+    props: &Option<Props>,
 ) -> Option<Left> {
     let path = opens_on(connection, program, instance, props)?;
     if let Some((former, state)) = former::read(&path).await {
@@ -238,7 +238,7 @@ pub(super) fn of_this_run(
     connection: &Connection,
     program: &'static str,
     instance: u64,
-    props: &Option<Vec<u8>>,
+    props: &Option<Props>,
 ) -> Option<(PathBuf, Vec<u8>)> {
     let path = opens_on(connection, program, instance, props)?;
     let (_, state) = left_in_this_run(&path).filter(|_| !former::waits(&path))?;

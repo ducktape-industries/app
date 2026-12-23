@@ -127,7 +127,7 @@ impl View {
     /// frame taken in, [`Self::finish_redraw`], as a seat's turn runs it on
     /// the wasmtime runner. Whether the view is due again at once.
     #[cfg(test)]
-    pub fn redraw(&mut self, props: &Option<Vec<u8>>) -> bool {
+    pub fn redraw(&mut self, props: &Option<Props>) -> bool {
         match self.begin_redraw(props) {
             Redraw::Quiet => false,
             Redraw::Ready => self.finish_redraw(props),
@@ -146,7 +146,7 @@ impl View {
     /// frame lands on the seat's `Landing`, at once or later; the seat
     /// hands it to [`Self::redraw_landed`] and then calls
     /// [`Self::finish_redraw`].
-    pub fn begin_redraw(&mut self, props: &Option<Vec<u8>>) -> Redraw {
+    pub fn begin_redraw(&mut self, props: &Option<Props>) -> Redraw {
         if self.fault.is_some() {
             return Redraw::Quiet;
         }
@@ -204,7 +204,7 @@ impl View {
     /// A redraw's second half, after its tick landed (or none was due):
     /// the frame's requests answered and its cancels retired. Whether the
     /// view is due again at once.
-    pub fn finish_redraw(&mut self, props: &Option<Vec<u8>>) -> bool {
+    pub fn finish_redraw(&mut self, props: &Option<Props>) -> bool {
         for request in std::mem::take(&mut self.frame.requests) {
             self.asked(request, props);
         }
@@ -238,7 +238,7 @@ impl View {
         press.is_some_and(|press| press.spend())
     }
 
-    fn asked(&mut self, request: wire::Request, props: &Option<Vec<u8>>) {
+    fn asked(&mut self, request: wire::Request, props: &Option<Props>) {
         let wire::Request { id, kind, payload } = request;
         let turned = match self.built_before_bodies() {
             true => self.older.asked(id, &kind, &payload),
@@ -254,7 +254,7 @@ impl View {
     /// then the kernel contract (`kernel::answer`), then the three methods
     /// only this side has — `host.widget`, `host.session` answered from the
     /// props the app holds, `host.log` — and anything else is refused.
-    pub fn answer(&mut self, request: wire::Request, props: &Option<Vec<u8>>) {
+    pub fn answer(&mut self, request: wire::Request, props: &Option<Props>) {
         let wire::Request { id, kind, payload } = request;
         self.replies
             .trace_request(self.perf_key(), self.frame_rev, id, &kind, &payload);
@@ -296,7 +296,8 @@ impl View {
             }
             (Capability::Host, "session") => {
                 self.sync_props(props);
-                self.subscribe(super::Topic::Session, id, props.clone());
+                let session = props.as_ref().map(|props| wire::encode(props.session()));
+                self.subscribe(super::Topic::Session, id, session);
             }
             (Capability::Host, "log") => match wire::decode_asked::<String>(&payload) {
                 Ok(line) => {

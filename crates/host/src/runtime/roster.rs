@@ -4,23 +4,63 @@
 use super::*;
 use ducktape_locale::{Phrase, phrase};
 
-/// The session facts every view is handed as its props: the signing key
-/// unlocked in this session as `signer` (hex) and the `account` it holds,
-/// `None` until one is resolved.
+/// What every view is handed: its session, and whether a node has said which account its key holds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Props {
+    session: wire::methods::Session,
+    account_learned: bool,
+}
+
+/// Whose a view's things on this device are.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Reader<'a> {
+    /// The device's: no key is seated.
+    Device,
+    /// Not known yet: no node has said which account the seated key holds.
+    Unlearned,
+    /// The seated key's: a node said it holds no account.
+    Key(&'a str),
+    /// The account's, and the key seated for it.
+    Account(u64, &'a str),
+}
+
+impl Props {
+    pub(super) fn session(&self) -> &wire::methods::Session {
+        &self.session
+    }
+
+    fn reader(&self) -> Reader<'_> {
+        let key = self.session.signer.as_str();
+        match (key.is_empty(), self.session.account) {
+            (true, _) => Reader::Device,
+            (false, Some(number)) => Reader::Account(number, key),
+            (false, None) if self.account_learned => Reader::Key(key),
+            (false, None) => Reader::Unlearned,
+        }
+    }
+}
+
+pub(super) fn reader(props: &Option<Props>) -> Reader<'_> {
+    props.as_ref().map_or(Reader::Device, Props::reader)
+}
+
 pub fn props(
     connected: bool,
     network: &str,
     key: &str,
-    account: Option<u64>,
+    account: Option<Option<u64>>,
     endpoint: &str,
-) -> Vec<u8> {
-    wire::encode(&wire::methods::Session {
-        connected,
-        chain_id: network.into(),
-        signer: key.into(),
-        account,
-        endpoint: endpoint.into(),
-    })
+) -> Props {
+    Props {
+        session: wire::methods::Session {
+            connected,
+            chain_id: network.into(),
+            signer: key.into(),
+            account: account.flatten(),
+            endpoint: endpoint.into(),
+        },
+        account_learned: account.is_some(),
+    }
 }
 
 pub fn key_props(key: Option<&crate::backend::KeySeat>, t: ducktape_locale::Tongue) -> Vec<u8> {
@@ -93,7 +133,7 @@ impl On {
         self.0.upgrade()
     }
 
-    pub(super) async fn session_past_the_keys_opening(&self) -> Option<Vec<u8>> {
+    pub(super) async fn session_past_the_keys_opening(&self) -> Option<Props> {
         let mut key = self.get()?.key.subscribe();
         let opening = wire::encode(&wire::methods::KeyState::Opening);
         let _ = key.wait_for(|key| key.as_ref() != Some(&opening)).await;
@@ -172,7 +212,7 @@ pub struct Network {
     reads: RosterReads,
     checked: std::sync::atomic::AtomicU64,
     opened: Mutex<std::collections::BTreeSet<String>>,
-    pub(super) props: tokio::sync::watch::Sender<Option<Vec<u8>>>,
+    pub(super) props: tokio::sync::watch::Sender<Option<Props>>,
     pub(super) key: tokio::sync::watch::Sender<Option<Vec<u8>>>,
     pub(super) reached: tokio::sync::watch::Sender<Reached>,
     pub(super) said: Mutex<Option<super::notifier::Said>>,

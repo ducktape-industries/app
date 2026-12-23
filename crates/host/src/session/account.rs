@@ -104,6 +104,7 @@ impl AccountState {
         let opening = self.key == backend::KeySeat::Opening;
         match (signs_here, opening, &self.account) {
             (true, _, None) => Standing::Checking,
+            (true, _, Some(None)) if self.guest_signs_with_home_key => Standing::Checking,
             (true, _, Some(None)) => Standing::NoAccount,
             (true, _, Some(Some((number, name)))) => Standing::Account(*number, name.clone()),
             (false, true, _) => Standing::Checking,
@@ -804,15 +805,20 @@ impl Account {
                 .map(|issued| issued.map(|number| (number, visit.label)))
         };
         spawn_on_runtime(cx, work, move |this, issued, cx| match issued {
-            Ok(Some(account)) if this.seat.chain() == chain => {
-                this.resolved(&node, &signer, Some(account), cx);
-            }
-            Ok(_) => {}
+            Ok(_) if this.seat.chain() != chain => {}
+            Ok(Some(account)) => this.resolved(&node, &signer, Some(account), cx),
+            Ok(None) => this.guest_holds_none_yet(cx),
             Err(error) => {
                 tracing::debug!(target: "ducktape::app", error = %error.of(Tongue::English), "guest account not resolved");
             }
         })
         .detach();
+    }
+
+    pub fn guest_holds_none_yet(&mut self, cx: &mut Context<Self>) {
+        if self.unanswered == Some(Unanswered::Guest) {
+            self.edit(|state| state.account = Some(None), cx);
+        }
     }
 
     /// The node's word on `key`'s account, asked of `node`: an answer from
@@ -1881,6 +1887,7 @@ mod tests {
                 Standing::Account(9, "ada@home".into()),
             ),
             (true, None, Standing::Checking),
+            (true, Some(None), Standing::Checking),
             (false, issued, Standing::SignedOut),
             (false, None, Standing::SignedOut),
         ];

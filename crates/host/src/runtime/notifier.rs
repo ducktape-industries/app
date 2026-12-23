@@ -74,7 +74,7 @@ pub(super) struct Notifiers {
 
 impl Network {
     /// Its `Seats` hands the notifiers the session it hands every seat.
-    pub(crate) fn set_props(&self, session: Vec<u8>) {
+    pub(crate) fn set_props(&self, session: Props) {
         if let Some(chain) = self.chain() {
             super::notify::session_moved(chain, &session);
         }
@@ -445,7 +445,7 @@ async fn until_stopped<T>(
 /// A trap ends it, as one ends a view.
 async fn drive(
     mut notifier: View,
-    mut session: tokio::sync::watch::Receiver<Option<Vec<u8>>>,
+    mut session: tokio::sync::watch::Receiver<Option<Props>>,
     mut key: tokio::sync::watch::Receiver<Option<Vec<u8>>>,
 ) {
     if let Err(reason) = notifier
@@ -465,7 +465,7 @@ async fn drive(
         answered.borrow_and_update();
         let key_now = key.borrow_and_update().clone();
         let current = session.borrow_and_update().clone();
-        if super::seat::rekeyed(seated.as_deref(), current.as_deref()) {
+        if super::seat::rekeyed(seated.as_ref(), current.as_ref()) {
             let shown = format!("{} notifier", notifier.program);
             match notifier.restarted(&shown).await {
                 Ok(fresh) => {
@@ -521,7 +521,7 @@ async fn key_moved(key: &mut tokio::sync::watch::Receiver<Option<Vec<u8>>>) {
 /// lands at once where the runner runs calls in place, later on a view's
 /// own thread or JSC): whether it is due again at
 /// once.
-async fn redrawn(notifier: &mut View, props: &Option<Vec<u8>>) -> bool {
+async fn redrawn(notifier: &mut View, props: &Option<Props>) -> bool {
     match notifier.begin_redraw(props) {
         Redraw::Quiet => return false,
         Redraw::Ready => {}

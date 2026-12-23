@@ -810,12 +810,7 @@ fn host_show_brings_up_the_readers_account_on_a_press() {
         payload,
     };
     let account = wire::encode(&methods::Place::Account);
-    let reader = |account| {
-        Some(wire::encode(&methods::Session {
-            account,
-            ..Default::default()
-        }))
-    };
+    let reader = |account| Some(super::super::props(false, "", "", Some(account), ""));
     let mut view = view();
     view.answer(show(1, account.clone()), &reader(Some(5)));
     assert_eq!(refusal_code(&mut view).as_deref(), Some("needs_gesture"));
@@ -847,12 +842,7 @@ fn host_show_brings_up_add_a_device_only_for_a_reader_with_an_account() {
         kind: "host.show".into(),
         payload: wire::encode(&methods::Place::AddDevice),
     };
-    let reader = |account| {
-        Some(wire::encode(&methods::Session {
-            account,
-            ..Default::default()
-        }))
-    };
+    let reader = |account| Some(super::super::props(false, "", "", Some(account), ""));
     let mut view = view();
     view.answer(show(1), &reader(Some(5)));
     assert_eq!(refusal_code(&mut view).as_deref(), Some("needs_gesture"));
@@ -1484,12 +1474,25 @@ fn host_session_is_program_independent_and_tracks_updates() {
     let decoded: methods::Session = wire::decode(&bytes).unwrap();
     assert_eq!(decoded.endpoint, "http://127.0.0.1:19001");
     assert_eq!((decoded.signer.as_str(), decoded.account), ("abcd", None));
+    let holds_none = super::super::props(
+        true,
+        "test-network",
+        "abcd",
+        Some(None),
+        "http://127.0.0.1:19001",
+    );
+    view.sync_props(&Some(holds_none));
+    let told = |event: &wire::Event| matches!(event, wire::Event::Response { id: 22, .. });
+    assert!(
+        !view.pending.iter().any(told),
+        "told of a session no field of moved"
+    );
     // the key's account resolves: the same subscription hears it
     let changed = Some(super::super::props(
         true,
         "test-network",
         "abcd",
-        Some(7),
+        Some(Some(7)),
         "http://127.0.0.1:19001",
     ));
     view.sync_props(&changed);
@@ -2432,7 +2435,7 @@ fn no_namespace_a_persons_key_signs_under_is_prefix_related_to_view_sign() {
     }
 }
 
-fn ask_subscription(view: &mut View, id: u64, kind: &str, props: &Option<Vec<u8>>) {
+fn ask_subscription(view: &mut View, id: u64, kind: &str, props: &Option<Props>) {
     view.answer(
         wire::Request {
             id,
@@ -2457,7 +2460,7 @@ fn subscription_items(view: &mut View) -> Vec<(u64, Vec<u8>)> {
         .collect()
 }
 
-fn cancel_subscription(view: &mut View, id: u64, props: &Option<Vec<u8>>) {
+fn cancel_subscription(view: &mut View, id: u64, props: &Option<Props>) {
     view.frame.cancels.push(id);
     view.finish_redraw(props);
     view.pending.clear();

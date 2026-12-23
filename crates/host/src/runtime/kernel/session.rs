@@ -62,7 +62,7 @@ fn no_session(room: &str) -> wire::Error {
     )
 }
 
-pub(super) fn watch(view: &mut View, id: u64, payload: &[u8], props: &Option<Vec<u8>>) {
+pub(super) fn watch(view: &mut View, id: u64, payload: &[u8], props: &Option<Props>) {
     let room = match wire::decode_asked::<String>(payload) {
         Ok(room) => room,
         Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
@@ -82,10 +82,7 @@ pub(super) fn watch(view: &mut View, id: u64, payload: &[u8], props: &Option<Vec
             "this view already watches the room's session",
         );
     }
-    let session = props
-        .as_deref()
-        .and_then(|props| wire::decode::<methods::Session>(props).ok());
-    let Some(account) = session.and_then(|session| session.account) else {
+    let Some(account) = seated_account(props) else {
         return view.refuse(
             id,
             refusal::SESSION_LOCKED,

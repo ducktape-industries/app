@@ -152,3 +152,12 @@ fn instances_changing_one_file_at_once_each_change_what_the_other_kept() {
     }
     assert_eq!(std::fs::read(&path).unwrap().len(), 200);
 }
+
+#[test]
+fn a_name_the_file_system_cannot_hold_keeps_nothing_and_takes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("k".repeat(256)).join("chat.borsh");
+    assert_eq!(Native.read(&path).unwrap(), None);
+    assert_eq!(block_on(Native.latest(&path)).unwrap(), None);
+    block_on(Native.change(&path, false, whole(b"kept"))).unwrap_err();
+}

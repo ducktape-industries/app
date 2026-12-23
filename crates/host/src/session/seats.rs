@@ -2,8 +2,8 @@
 //! per view pane the shell's windows hold, placed where the shell says
 //! (`place`: its window, and where it sits beyond it), told when it left
 //! every window, and handed the session as
-//! its props (`Session`, `Account` and the appearance, observed here; a
-//! seat turns only when the bytes moved). It routes what a seat asks for:
+//! its props (`Session` and `Account`, observed here; a
+//! seat turns only when they moved). It routes what a seat asks for:
 //! a badge to `Rail`, a notice to `Notifications`, a slot view's trails to
 //! `Trails`; what concerns the shell's windows (a title, a view seated, a
 //! link, a float) is a `SeatsEvent`.
@@ -13,7 +13,7 @@
 //! same session and has what it asks routed as a pane's.
 use super::rail::Opening;
 use super::{Account, Notifications, Rail, Session, Trails};
-use crate::runtime::{Intent, MayEnd, Network, Opener, Placed, Seat, Turn};
+use crate::runtime::{Intent, MayEnd, Network, Opener, Placed, Props, Seat, Turn};
 use futures::StreamExt as _;
 use futures::future::LocalBoxFuture;
 use gpui_kit::{
@@ -75,6 +75,19 @@ pub enum SeatsEvent {
     AnswerUnheard(&'static str, crate::runtime::PickedAnswer),
 }
 
+fn props_of(session: &Entity<Session>, account: &Entity<Account>, cx: &App) -> Props {
+    let session = session.read(cx).get();
+    let held = account.read(cx);
+    let account = held.get().account.as_ref();
+    crate::runtime::props(
+        session.connected,
+        &session.chain,
+        held.signer(),
+        account.map(|holds| holds.as_ref().map(|(number, _)| *number)),
+        &session.connected_rpc,
+    )
+}
+
 pub struct Seats {
     map: BTreeMap<u64, Routed>,
     session: Entity<Session>,
@@ -83,7 +96,7 @@ pub struct Seats {
     notifications: Entity<Notifications>,
     trails: Entity<Trails>,
     network: Arc<Network>,
-    props: Vec<u8>,
+    props: Props,
     key: Vec<u8>,
     _observing: Vec<Subscription>,
     _intents: Task<()>,
@@ -110,7 +123,7 @@ impl Seats {
         });
         let mut this = Self {
             map: BTreeMap::new(),
-            props: Vec::new(),
+            props: props_of(session, account, cx),
             key: Vec::new(),
             _intents,
             _observing: vec![
@@ -128,7 +141,6 @@ impl Seats {
         };
         this.key = this.encode_key(cx);
         this.network.set_key(this.key.clone());
-        this.props = this.encode(cx);
         this.network.set_props(this.props.clone());
         this
     }
@@ -153,21 +165,8 @@ impl Seats {
     }
 
     #[cfg(any(test, feature = "test-support"))]
-    pub fn props(&self) -> &[u8] {
+    pub fn props(&self) -> &Props {
         &self.props
-    }
-
-    fn encode(&self, cx: &App) -> Vec<u8> {
-        let session = self.session.read(cx).get();
-        let held = self.account.read(cx);
-        let account = held.get();
-        crate::runtime::props(
-            session.connected,
-            &session.chain,
-            held.signer(),
-            account.account.clone().flatten().map(|(number, _)| number),
-            &session.connected_rpc,
-        )
     }
 
     fn encode_key(&self, cx: &App) -> Vec<u8> {
@@ -192,7 +191,7 @@ impl Seats {
 
     fn props_moved(&mut self, cx: &mut Context<Self>) {
         self.key_moved(cx);
-        let props = self.encode(cx);
+        let props = props_of(&self.session, &self.account, cx);
         if props == self.props {
             return;
         }
