@@ -68,7 +68,7 @@ impl Playing {
                 let status = match said.as_str() {
                     "live" => Status::Live,
                     "gone" => Status::Gone(Phrase::default()),
-                    _ => Status::Failed(unplayed(&said)),
+                    _ => Status::Failed(unplayed(&Phrase::as_is(said))),
                 };
                 let at_ms = at_ms as u64;
                 tell(Heard { status, at_ms });

@@ -4,6 +4,7 @@
 use ducktape_locale::{Phrase, phrase};
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
@@ -12,8 +13,9 @@ use js_sys::Uint8Array;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::spawn_local;
 
-use super::MovieBytes;
+use super::{MovieBytes, unread};
 use crate::backend::Picture;
+use crate::feed::in_english;
 
 #[wasm_bindgen(module = "/src/movie/web.js")]
 extern "C" {
@@ -55,8 +57,11 @@ struct Played {
     film: Film,
     bytes: Arc<dyn MovieBytes>,
     mime: &'static str,
+    refused: Refused,
     _changed: Closure<dyn FnMut()>,
 }
+
+type Refused = Rc<RefCell<Option<Phrase>>>;
 
 thread_local! {
     static PLAYED: RefCell<HashMap<u64, Played>> = RefCell::default();
@@ -94,6 +99,7 @@ impl Player {
             film,
             bytes,
             mime: mime_of(name),
+            refused: Rc::default(),
             _changed: changed,
         };
         PLAYED.with_borrow_mut(|all| all.insert(id, played));
@@ -126,7 +132,12 @@ impl Player {
     }
 
     pub(super) fn failure(&self) -> Option<Phrase> {
-        self.with(Film::failure).flatten().map(unplayed)
+        PLAYED.with_borrow(|all| {
+            let played = all.get(&self.id)?;
+            let why = played.film.failure()?;
+            let refused = played.refused.borrow();
+            Some(refused.as_ref().map_or_else(|| unplayed(why), unread))
+        })
     }
 
     pub(super) fn ended(&self) -> bool {
@@ -189,36 +200,46 @@ fn mime_of(name: &str) -> &'static str {
 fn asked(id: f64, start: f64, end: f64, port: JsValue) {
     let found = PLAYED.with_borrow(|all| {
         all.get(&(id as u64))
-            .map(|played| (played.bytes.clone(), played.mime))
+            .map(|played| (played.bytes.clone(), played.mime, played.refused.clone()))
     });
-    let Some((bytes, mime)) = found else {
+    let Some((bytes, mime, refused)) = found else {
         return ended_with(&port, Some("No movie plays at this address.".into()));
     };
     let end = (end >= 0.).then_some(end as u64);
-    spawn_local(answered(bytes, mime, start as u64, end, port));
+    spawn_local(answered(bytes, mime, refused, start as u64, end, port));
 }
 
 enum Heard {
     Piece(Vec<u8>),
-    End(Result<(), String>),
+    End(Result<(), Phrase>),
     Cancelled,
 }
 
 async fn answered(
     bytes: Arc<dyn MovieBytes>,
     mime: &'static str,
+    refused: Refused,
     start: u64,
     end: Option<u64>,
     port: JsValue,
 ) {
-    let unread = || "The movie's file stopped being read.".to_owned();
+    let stopped = || {
+        phrase(
+            "The movie's file stopped being read.",
+            "동영상 파일을 읽던 중에 멈췄습니다.",
+        )
+    };
+    let ended = |end: Result<(), Phrase>| {
+        refused.replace(end.clone().err());
+        ended_with(&port, end.err().map(in_english));
+    };
     let (tell, told) = futures_channel::oneshot::channel();
     bytes.length(Box::new(move |length| {
         let _ = tell.send(length);
     }));
-    let length = match told.await.unwrap_or_else(|_| Err(unread())) {
+    let length = match told.await.unwrap_or_else(|_| Err(stopped())) {
         Ok(length) => length,
-        Err(why) => return ended_with(&port, Some(why)),
+        Err(why) => return ended(Err(why)),
     };
     let last = end.unwrap_or(u64::MAX).min(length.saturating_sub(1));
     head(&port, length as f64, start as f64, last as f64, mime);
@@ -246,9 +267,9 @@ async fn answered(
     loop {
         match futures_lite::future::or(cancelled.next(), heard.next()).await {
             Some(Heard::Piece(bytes)) => piece(&port, &bytes),
-            Some(Heard::End(end)) => break ended_with(&port, end.err()),
+            Some(Heard::End(end)) => break ended(end),
             Some(Heard::Cancelled) => break,
-            None => break ended_with(&port, Some(unread())),
+            None => break ended(Err(stopped())),
         }
     }
     drop(reading);

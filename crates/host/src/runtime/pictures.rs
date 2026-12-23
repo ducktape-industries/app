@@ -13,6 +13,7 @@
 //! eviction owes the view `Event::Resync`, which makes it forget what it
 //! sent and send every picture it draws again.
 
+use ducktape_locale::{Both, Phrase, phrase};
 use std::collections::HashMap;
 use std::sync::{Arc, OnceLock};
 use view_wire as wire;
@@ -28,15 +29,15 @@ pub struct PictureBytes {
     pub vector: HashMap<u64, Vector>,
 }
 
-pub type Checked = Result<(), ducktape_locale::Both<&'static str>>;
+pub type Checked = Result<(), Both<&'static str>>;
 
-pub type Read = futures::future::BoxFuture<'static, Result<Vec<u8>, String>>;
+pub type Read = futures::future::BoxFuture<'static, Result<Vec<u8>, Phrase>>;
 
 /// Each blob's body a stream read hands over, in order, as it lands.
 pub type Each = Box<dyn FnMut(Vec<u8>) + Send>;
 
 /// How a stream read ended: every blob handed over, or why not.
-pub type Ended = Box<dyn FnOnce(Result<(), String>) + Send>;
+pub type Ended = Box<dyn FnOnce(Result<(), Phrase>) + Send>;
 
 /// A stream read's task, stopped when dropped.
 pub struct Streaming(rt::task::Task);
@@ -89,7 +90,7 @@ impl NetworkMark {
                     }
                 })
                 .await
-                .map_err(|error| error.to_string())?;
+                .map_err(|fetch| fetch.said())?;
             joined_within(&[bytes], crate::backend::memory_bounds().picture_bytes)
         })
     }
@@ -134,7 +135,7 @@ impl PictureReader {
             stream: Arc::new(move |ids, mut each, end| {
                 let reads = reads.clone();
                 Streaming(rt::task::spawn(async move {
-                    let streamed: Result<(), String> = async {
+                    let streamed: Result<(), Phrase> = async {
                         for id in ids {
                             each(reads(vec![id]).await?);
                         }
@@ -163,8 +164,8 @@ impl PictureReader {
 }
 
 pub(super) fn answered<T: Send + 'static>(
-    work: impl std::future::Future<Output = Result<T, String>> + rt::MaybeSend + 'static,
-) -> futures::future::BoxFuture<'static, Result<T, String>> {
+    work: impl std::future::Future<Output = Result<T, Phrase>> + rt::MaybeSend + 'static,
+) -> futures::future::BoxFuture<'static, Result<T, Phrase>> {
     let (mut tell, heard) = futures::channel::oneshot::channel();
     rt::task::spawn(async move {
         let answer = tokio::select! {
@@ -174,9 +175,12 @@ pub(super) fn answered<T: Send + 'static>(
         let _ = tell.send(answer);
     });
     Box::pin(async move {
-        heard
-            .await
-            .unwrap_or_else(|_| Err("the read stopped before it answered".into()))
+        heard.await.unwrap_or_else(|_| {
+            Err(phrase(
+                "the read stopped before it answered",
+                "답이 오기 전에 읽기가 멈췄습니다",
+            ))
+        })
     })
 }
 
@@ -185,12 +189,10 @@ pub fn blob_id(id: &str) -> Option<abi::BlobId> {
     Some(abi::BlobId::Sha256(digest.try_into().ok()?))
 }
 
-const UNANSWERED: &str = "the blob store answered no read for a blob";
-
-fn client_of(on: &super::roster::On) -> Result<crate::backend::RpcClient, String> {
+fn client_of(on: &super::roster::On) -> Result<crate::backend::RpcClient, Phrase> {
     on.get()
         .and_then(|network| network.connection.lock().expect("views rpc").client.clone())
-        .ok_or_else(|| "the app is on no network".to_owned())
+        .ok_or_else(noded_client::words::no_node)
 }
 
 /// One asked blob's place in a read, in the order it was asked.
@@ -223,9 +225,9 @@ fn next_landed(slots: &mut [Slot], at: usize) -> Option<Result<Blob, Fetch>> {
     }
 }
 
-async fn read_blobs(on: super::roster::On, ids: Vec<abi::BlobId>) -> Result<Vec<u8>, String> {
+async fn read_blobs(on: super::roster::On, ids: Vec<abi::BlobId>) -> Result<Vec<u8>, Phrase> {
     let bodies = on.asked(|client| bodies_of(client, &ids)).await;
-    let bodies = bodies.map_err(|fetch| fetch.to_string())?;
+    let bodies = bodies.map_err(|fetch| fetch.said())?;
     joined_within(&bodies, crate::backend::memory_bounds().picture_bytes)
 }
 
@@ -247,7 +249,7 @@ async fn bodies_of(
     (slots.into_iter())
         .map(|slot| match slot {
             Slot::Landed(answer) => answer,
-            Slot::Waiting | Slot::Handed => Err(Fetch::Refused(UNANSWERED.to_owned())),
+            Slot::Waiting | Slot::Handed => Err(Fetch::NotHeld),
         })
         .collect()
 }
@@ -255,10 +257,13 @@ async fn bodies_of(
 fn joined_within<B: std::ops::Deref<Target = [u8]>>(
     bodies: &[B],
     budget: u64,
-) -> Result<Vec<u8>, String> {
+) -> Result<Vec<u8>, Phrase> {
     let whole: u64 = bodies.iter().map(|body| body.len() as u64).sum();
     if whole > budget {
-        return Err("the picture is past the device's picture memory setting".into());
+        return Err(phrase(
+            "it is larger than the picture memory this device is set to keep",
+            "이 기기에서 그림에 쓰도록 설정한 메모리보다 큽니다",
+        ));
     }
     Ok(bodies
         .iter()
@@ -270,7 +275,7 @@ async fn stream_blobs(
     on: super::roster::On,
     ids: Vec<abi::BlobId>,
     mut each: Each,
-) -> Result<(), String> {
+) -> Result<(), Phrase> {
     if ids.is_empty() {
         return Ok(());
     }
@@ -287,7 +292,7 @@ async fn stream_blobs(
                 handed += 1;
                 match (answer, &failed) {
                     (Ok(body), None) => each(body.to_vec()),
-                    (Err(fetch), None) => failed = Some(fetch.to_string()),
+                    (Err(fetch), None) => failed = Some(fetch.said()),
                     (_, Some(_)) => {}
                 }
             }
@@ -299,7 +304,7 @@ async fn stream_blobs(
     }
     match handed == ids.len() {
         true => Ok(()),
-        false => Err(UNANSWERED.to_owned()),
+        false => Err(Fetch::NotHeld.said()),
     }
 }
 
@@ -472,6 +477,7 @@ fn bytes_of(root: &mut wire::Node) -> PictureBytes {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ducktape_locale::Tongue;
 
     #[test]
     fn a_picture_no_node_answered_for_is_read_off_the_next_node_the_app_is_on() {
@@ -546,7 +552,23 @@ mod tests {
         let bodies = [b"abc".to_vec(), b"de".to_vec()];
         assert_eq!(joined_within(&bodies, 5).unwrap(), b"abcde");
         let refused = joined_within(&bodies, 4).unwrap_err();
-        assert!(refused.contains("picture memory"), "{refused}");
+        assert!(refused.of(Tongue::English).contains("picture memory"));
+        assert!(refused.of(Tongue::Korean).contains("메모리"));
+    }
+
+    #[test]
+    fn a_file_read_on_no_node_says_so_in_both_languages() {
+        let network = super::super::Network::new();
+        let reader = PictureReader::on(&network, "pictures-on-no-node");
+        let (tell, told) = std::sync::mpsc::channel();
+        let _reading = reader.stream(
+            vec![abi::BlobId::Sha256([0x5d; 32])],
+            Box::new(|_| panic!("nothing was read")),
+            Box::new(move |end| tell.send(end).unwrap()),
+        );
+        let refused = told.recv().unwrap().unwrap_err();
+        assert_eq!(refused, noded_client::words::no_node());
+        assert_ne!(refused.of(Tongue::English), refused.of(Tongue::Korean));
     }
 
     #[test]

@@ -26,7 +26,7 @@ use crate::runtime::devices::{self, Device};
 #[cfg(feature = "av")]
 use crate::runtime::revised::Revised;
 #[cfg(feature = "av")]
-use ducktape_locale::Both;
+use ducktape_locale::{Both, Phrase};
 #[cfg(feature = "av")]
 use std::collections::BTreeSet;
 #[cfg(feature = "av")]
@@ -166,9 +166,10 @@ pub async fn sound(
     while let Some(chunk) = chunks.next().await {
         bytes.extend(chunk);
     }
-    let mut sound = ducktape_av::Sound::open(&name, std::io::Cursor::new(bytes)).map_err(fault)?;
+    let unread = |why: Phrase| fault(why.of(Tongue::English).to_string());
+    let mut sound = ducktape_av::Sound::open(&name, std::io::Cursor::new(bytes)).map_err(unread)?;
     let mut samples = Vec::new();
-    while let Some(more) = sound.next_samples().map_err(fault)? {
+    while let Some(more) = sound.next_samples().map_err(unread)? {
         samples.extend(more);
     }
     ducktape_av::play_sound(None, samples, sound.rate())
@@ -186,7 +187,8 @@ pub async fn sound(
     blocking(move || {
         let fault = |error| wire::Error::new(refusal::HOST_FAULT, error);
         let read = ChunksRead::of(futures::StreamExt::map(chunks, Ok));
-        let sound = ducktape_av::Sound::open(&name, read).map_err(fault)?;
+        let sound = ducktape_av::Sound::open(&name, read)
+            .map_err(|why| fault(why.of(Tongue::English).to_string()))?;
         ducktape_av::play_sound_file(None, sound, stopping)
             .map(|()| Vec::new())
             .map_err(fault)
@@ -199,14 +201,14 @@ pub async fn sound(
 /// of the file.
 #[cfg(all(feature = "av", not(feature = "browser")))]
 pub(super) struct ChunksRead {
-    chunks: std::sync::Mutex<futures::stream::BoxStream<'static, Result<Vec<u8>, String>>>,
+    chunks: std::sync::Mutex<futures::stream::BoxStream<'static, Result<Vec<u8>, Phrase>>>,
     held: std::io::Cursor<Vec<u8>>,
 }
 
 #[cfg(all(feature = "av", not(feature = "browser")))]
 impl ChunksRead {
     pub(super) fn of(
-        chunks: impl futures::Stream<Item = Result<Vec<u8>, String>> + Send + 'static,
+        chunks: impl futures::Stream<Item = Result<Vec<u8>, Phrase>> + Send + 'static,
     ) -> Self {
         Self {
             chunks: std::sync::Mutex::new(Box::pin(chunks)),
@@ -228,7 +230,7 @@ impl std::io::Read for ChunksRead {
             let chunks = self.chunks.get_mut().expect("a sound's chunks");
             match futures::executor::block_on(chunks.next()) {
                 Some(Ok(chunk)) => self.held = std::io::Cursor::new(chunk),
-                Some(Err(why)) => return Err(std::io::Error::other(why)),
+                Some(Err(why)) => return Err(std::io::Error::other(ducktape_locale::Told(why))),
                 None => return Ok(0),
             }
         }
@@ -243,6 +245,12 @@ async fn blocking(
         .await
         .unwrap_or_else(|error| Err(wire::Error::new(refusal::HOST_FAULT, error.to_string())))
 }
+
+#[cfg(feature = "av")]
+pub(super) const READS_NO_FILES: Both<&str> = Both::new(
+    "This window reads no files.",
+    "이 창에서는 파일을 읽지 못합니다.",
+);
 
 #[cfg(feature = "av")]
 fn device(found: ducktape_av::Device, t: Tongue) -> (String, String, bool) {

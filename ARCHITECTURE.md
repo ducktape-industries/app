@@ -365,7 +365,9 @@ network and a file, and `ducktape_av::Status::failed` takes a system's error as
 an error, never as a string. What the app itself refuses is in both languages
 inside that sentence too, so an error that can carry it holds a `Phrase`:
 `words::own` takes a system's words in, and an `io::Error` carries the app's as
-`words::Told`.
+`ducktape_locale::Told` (`words::Told`), through a sound's decoder as through a
+file. Where a system's player hands back one language, the film keeps why its
+last read failed beside it (`crates/av/src/movie`).
 
 `noded_client::SignError` and `ducktape_founding::Unanswered` have no `Display`,
 so the compiler refuses one written into a sentence, and its `Phrase` is handed

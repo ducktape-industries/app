@@ -5,11 +5,13 @@
 mod phrase;
 #[cfg(feature = "ui")]
 mod reader;
+mod told;
 mod words;
 
 pub use phrase::{Both, Phrase, phrase};
 #[cfg(feature = "ui")]
 pub use reader::{Languages, languages};
+pub use told::{Told, told};
 pub use words::Words;
 
 /// A text as a language's words are given.

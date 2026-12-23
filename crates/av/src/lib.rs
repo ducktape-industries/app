@@ -165,7 +165,8 @@ pub fn play_sound_file(
     stopping: Stopping,
 ) -> Result<(), String> {
     let rate = sound.rate();
-    speaker::play_streamed(output, rate, move || sound.next_samples(), stopping)
+    let next = move || sound.next_samples().map_err(feed::in_english);
+    speaker::play_streamed(output, rate, next, stopping)
 }
 
 /// A camera, a microphone or a shared screen, as a person is told how to allow it.

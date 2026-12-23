@@ -112,12 +112,6 @@ impl ViewTree {
                 ids: (file.blobs.iter().copied())
                     .map(abi::BlobId::Sha256)
                     .collect(),
-                unread: ducktape_locale::Tongue::of(cx)
-                    .says(
-                        "This window reads no files.",
-                        "이 창에서는 파일을 읽지 못합니다.",
-                    )
-                    .into(),
             };
             let (paused, opened) = (*paused, fit());
             let movie = videos.open(&file.name, std::sync::Arc::new(chunks), paused, opened, cx);
@@ -155,14 +149,13 @@ struct Chunks {
     ids: Vec<abi::BlobId>,
     starts: Vec<u64>,
     length: Option<u64>,
-    unread: String,
 }
 
 #[cfg(feature = "av")]
 impl ducktape_av::MovieBytes for Chunks {
-    fn length(&self, answer: Box<dyn FnOnce(Result<u64, String>) + Send>) {
+    fn length(&self, answer: Box<dyn FnOnce(Result<u64, ducktape_locale::Phrase>) + Send>) {
         let Some(reader) = &self.reader else {
-            return answer(Err(self.unread.clone()));
+            return answer(Err(super::av::READS_NO_FILES.into()));
         };
         if let Some(length) = self.length {
             return answer(Ok(length));
@@ -182,7 +175,7 @@ impl ducktape_av::MovieBytes for Chunks {
         end: ducktape_av::MovieEnd,
     ) -> Box<dyn Send> {
         let Some(reader) = &self.reader else {
-            end(Err(self.unread.clone()));
+            end(Err(super::av::READS_NO_FILES.into()));
             return Box::new(());
         };
         let stop = offset.saturating_add(len);

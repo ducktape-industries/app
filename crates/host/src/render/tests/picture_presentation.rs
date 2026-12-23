@@ -234,7 +234,9 @@ fn png(width: u32, height: u32) -> Vec<u8> {
 
 type Asked = Arc<std::sync::Mutex<Vec<Vec<abi::BlobId>>>>;
 
-fn reading(answer: Result<Vec<u8>, String>) -> (crate::runtime::pictures::PictureReader, Asked) {
+fn reading(
+    answer: Result<Vec<u8>, ducktape_locale::Phrase>,
+) -> (crate::runtime::pictures::PictureReader, Asked) {
     let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
     let heard = asked.clone();
     let reader = crate::runtime::pictures::PictureReader::of(move |ids| {
@@ -427,7 +429,7 @@ fn a_picture_whose_blobs_do_not_read_draws_its_fallback_and_is_not_asked_again(
     cx: &mut gpui_kit::TestAppContext,
 ) {
     cx.update(gpui_kit::init);
-    let (reader, asked) = reading(Err("the node holds no such blob".into()));
+    let (reader, asked) = reading(Err(noded_client::words::no_node()));
     let tree = ViewTree::new(blob_picture(6)).with_reader(reader);
     let (_, mut native) = drawn(tree, cx);
     native.update(crate::render::draw_frame);

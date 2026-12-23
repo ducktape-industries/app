@@ -28,7 +28,7 @@ async fn decoded(decode: Decode, fit: RasterFit) -> Result<RenderImage, String> 
         || "the picture does not decode within the device's picture memory setting".to_owned();
     let bytes = match decode {
         Decode::Held(data) => return decode_image(&data, Some(fit)).ok_or_else(unfit),
-        Decode::Read(read) => read.await?,
+        Decode::Read(read) => (read.await).map_err(|why| why.of(Tongue::English).to_string())?,
     };
     decode_fitted(&bytes, fit).ok_or_else(unfit)
 }

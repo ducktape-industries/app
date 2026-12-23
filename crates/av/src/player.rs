@@ -1,6 +1,6 @@
 //! A sound file played on the app's speaker by a gpui entity: held where it is and gone on with
 //! from there, telling how far it is as it begins, at each second, as it is held and at its end.
-use ducktape_locale::{Phrase, phrase};
+use ducktape_locale::Phrase;
 use gpui_kit::*;
 
 use crate::Status;
@@ -21,15 +21,18 @@ pub struct Heard {
 }
 
 #[cfg(not(target_family = "wasm"))]
-pub type Opens = Box<dyn FnOnce() -> Result<crate::Sound, String> + Send>;
+pub type Opens = Box<dyn FnOnce() -> Result<crate::Sound, Phrase> + Send>;
 #[cfg(target_family = "wasm")]
-pub type Opens = std::pin::Pin<Box<dyn Future<Output = Result<Vec<u8>, String>>>>;
+pub type Opens = std::pin::Pin<Box<dyn Future<Output = Result<Vec<u8>, Phrase>>>>;
 
-fn unplayed(why: &str) -> Phrase {
-    phrase(
-        format!("This sound can't be played: {why}"),
-        format!("이 소리를 재생할 수 없습니다: {why}"),
-    )
+fn unplayed(why: &Phrase) -> Phrase {
+    Phrase::each(|t| {
+        let why = why.of(t);
+        t.says(
+            format!("This sound can't be played: {why}"),
+            format!("이 소리를 재생할 수 없습니다: {why}"),
+        )
+    })
 }
 
 pub struct Player {

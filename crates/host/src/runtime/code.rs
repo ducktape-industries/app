@@ -102,7 +102,7 @@ impl CodeReader {
                 let read = super::pictures::answered(async move {
                     on.asked(|client| crate::code::spans(client, &language, &text))
                         .await
-                        .map_err(|error| error.to_string())
+                        .map_err(|fetch| fetch.said())
                 });
                 Box::pin(async move { read.await.unwrap_or(crate::code::Read::Unread) })
             }),

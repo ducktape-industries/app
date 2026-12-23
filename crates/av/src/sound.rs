@@ -1,8 +1,11 @@
 //! A sound file read as it arrives, with symphonia: WAV, FLAC, Ogg Vorbis, MP3 and, with `call`'s
 //! libopus, Ogg Opus, told apart by their bytes, the name's extension a hint; each packet decoded
-//! on demand into mono samples.
+//! on demand into mono samples. Why its bytes stopped is kept as they do, since a decoder met by it says that the file
+//! is no sound, or that it is over.
 use std::io::{ErrorKind, Read};
+use std::sync::{Arc, Mutex};
 
+use ducktape_locale::{Phrase, phrase, told};
 use symphonia::core::audio::{AudioBufferRef, SampleBuffer};
 use symphonia::core::codecs::{CodecParameters, Decoder, DecoderOptions};
 use symphonia::core::errors::Error;
@@ -17,6 +20,37 @@ pub struct Sound {
     decoder: Decodes,
     track: u32,
     rate: u32,
+    cut: Cut,
+}
+
+#[derive(Clone, Default)]
+struct Cut(Arc<Mutex<Option<Phrase>>>);
+
+impl Cut {
+    fn why(&self) -> Option<Phrase> {
+        self.0.lock().expect("a sound's bytes").clone()
+    }
+}
+
+struct Bytes<R> {
+    from: R,
+    cut: Cut,
+}
+
+impl<R: Read> Read for Bytes<R> {
+    fn read(&mut self, into: &mut [u8]) -> std::io::Result<usize> {
+        let read = self.from.read(into);
+        if let Err(error) = &read {
+            let why = told(error).unwrap_or_else(|| {
+                phrase(
+                    format!("its file stopped being read: {error}"),
+                    format!("파일을 읽던 중에 멈췄습니다: {error}"),
+                )
+            });
+            *self.cut.0.lock().expect("a sound's bytes") = Some(why);
+        }
+        read
+    }
 }
 
 enum Decodes {
@@ -29,18 +63,24 @@ enum Decodes {
 }
 
 impl Decodes {
-    fn of(name: &str, params: &CodecParameters) -> Result<Self, String> {
+    fn of(name: &str, params: &CodecParameters) -> Result<Self, Phrase> {
+        let unread = |error: String| {
+            phrase(
+                format!("this app plays no sound coded as {name} is: {error}"),
+                format!("이 앱은 {name}에 담긴 소리의 형식을 재생하지 못합니다: {error}"),
+            )
+        };
         #[cfg(all(feature = "call", not(target_family = "wasm")))]
         if params.codec == symphonia::core::codecs::CODEC_TYPE_OPUS {
             return Ok(Self::Opus {
-                decoder: crate::codec::AudioDecoder::new()?,
+                decoder: crate::codec::AudioDecoder::new().map_err(unread)?,
                 behind: pre_skip(params.extra_data.as_deref()),
             });
         }
         symphonia::default::get_codecs()
             .make(params, &DecoderOptions::default())
             .map(Self::Read)
-            .map_err(|error| format!("this app plays no sound coded as {name} is: {error}"))
+            .map_err(|error| unread(error.to_string()))
     }
 
     fn mono(&mut self, packet: &Packet) -> Result<Option<Vec<f32>>, Error> {
@@ -84,7 +124,21 @@ fn mixed(decoded: AudioBufferRef<'_>) -> Vec<f32> {
 }
 
 impl Sound {
-    pub fn open(name: &str, bytes: impl Read + Send + Sync + 'static) -> Result<Self, String> {
+    pub fn open(name: &str, bytes: impl Read + Send + Sync + 'static) -> Result<Self, Phrase> {
+        let cut = Cut::default();
+        let bytes = Bytes {
+            from: bytes,
+            cut: cut.clone(),
+        };
+        let opened = Self::told_apart(name, bytes, cut.clone());
+        opened.map_err(|said| cut.why().unwrap_or(said))
+    }
+
+    fn told_apart(
+        name: &str,
+        bytes: impl Read + Send + Sync + 'static,
+        cut: Cut,
+    ) -> Result<Self, Phrase> {
         let mut hint = Hint::new();
         if let Some((_, extension)) = name.rsplit_once('.') {
             hint.with_extension(extension);
@@ -98,16 +152,31 @@ impl Sound {
                 &FormatOptions::default(),
                 &MetadataOptions::default(),
             )
-            .map_err(|error| format!("{name} is no sound this app plays: {error}"))?;
+            .map_err(|error| {
+                phrase(
+                    format!("{name} is no sound this app plays: {error}"),
+                    format!("{name}은(는) 이 앱이 재생하는 소리 파일이 아닙니다: {error}"),
+                )
+            })?;
         let format = probed.format;
         let (track, params) = match format.default_track() {
             Some(track) => (track.id, track.codec_params.clone()),
-            None => return Err(format!("{name} holds no sound")),
+            None => {
+                return Err(phrase(
+                    format!("{name} holds no sound"),
+                    format!("{name}에 소리가 들어 있지 않습니다"),
+                ));
+            }
         };
         let decoder = Decodes::of(name, &params)?;
         let rate = match params.sample_rate {
             Some(rate) if rate > 0 => rate,
-            _ => return Err(format!("{name} names no sample rate")),
+            _ => {
+                return Err(phrase(
+                    format!("{name} names no sample rate"),
+                    format!("{name}에 샘플링 속도가 적혀 있지 않습니다"),
+                ));
+            }
         };
         Ok(Self {
             name: name.to_owned(),
@@ -115,6 +184,7 @@ impl Sound {
             decoder,
             track,
             rate,
+            cut,
         })
     }
 
@@ -122,30 +192,44 @@ impl Sound {
         self.rate
     }
 
-    pub fn next_samples(&mut self) -> Result<Option<Vec<f32>>, String> {
+    pub fn next_samples(&mut self) -> Result<Option<Vec<f32>>, Phrase> {
+        match self.decoded() {
+            Ok(Some(samples)) => Ok(Some(samples)),
+            over => self.cut.why().map_or(over, Err),
+        }
+    }
+
+    fn decoded(&mut self) -> Result<Option<Vec<f32>>, Phrase> {
         loop {
             let packet = match self.format.next_packet() {
                 Ok(packet) => packet,
                 Err(Error::IoError(error)) if error.kind() == ErrorKind::UnexpectedEof => {
                     return Ok(None);
                 }
-                Err(error) => return Err(format!("{}: {error}", self.name)),
+                Err(error) => return Err(self.undecoded(&error)),
             };
             if packet.track_id() != self.track {
                 continue;
             }
-            let samples =
-                (self.decoder.mono(&packet)).map_err(|error| format!("{}: {error}", self.name))?;
+            let samples = match self.decoder.mono(&packet) {
+                Ok(samples) => samples,
+                Err(error) => return Err(self.undecoded(&error)),
+            };
             if samples.is_some() {
                 return Ok(samples);
             }
         }
+    }
+
+    fn undecoded(&self, error: &Error) -> Phrase {
+        Phrase::as_is(format!("{}: {error}", self.name))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::Sound;
+    use ducktape_locale::{Told, Tongue, phrase};
 
     fn wave(channels: u16, rate: u32, samples: &[i16]) -> Vec<u8> {
         let data: Vec<u8> = samples
@@ -207,9 +291,55 @@ mod tests {
         assert_eq!(pieced, whole);
     }
 
+    fn why(opened: Result<Sound, ducktape_locale::Phrase>) -> ducktape_locale::Phrase {
+        let mut sound = match opened {
+            Ok(sound) => sound,
+            Err(why) => return why,
+        };
+        loop {
+            match sound.next_samples() {
+                Ok(Some(_)) => {}
+                Ok(None) => panic!("it was heard to its end"),
+                Err(why) => return why,
+            }
+        }
+    }
+
     #[test]
-    fn bytes_that_are_no_sound_are_refused() {
-        let refused = Sound::open("notes.wav", std::io::Cursor::new(b"not a sound".to_vec()));
-        assert!(refused.is_err());
+    fn bytes_that_are_no_sound_are_refused_in_both_languages() {
+        let notes = std::io::Cursor::new(b"not a sound".to_vec());
+        let why = why(Sound::open("notes.wav", notes));
+        let english = why.of(Tongue::English);
+        assert!(
+            english.starts_with("notes.wav is no sound this app plays: "),
+            "{english}"
+        );
+        let korean = why.of(Tongue::Korean);
+        assert!(
+            korean.starts_with("notes.wav은(는) 이 앱이 재생하는 소리 파일이 아닙니다: "),
+            "{korean}"
+        );
+    }
+
+    struct Cut;
+
+    impl std::io::Read for Cut {
+        fn read(&mut self, _: &mut [u8]) -> std::io::Result<usize> {
+            Err(std::io::Error::other(Told(away())))
+        }
+    }
+
+    fn away() -> ducktape_locale::Phrase {
+        phrase("no node is connected", "연결된 노드가 없습니다")
+    }
+
+    #[test]
+    fn a_file_the_app_stopped_reading_is_refused_as_the_app_said_it() {
+        use std::io::Read as _;
+        assert_eq!(why(Sound::open("a.wav", Cut)), away(), "before it opens");
+        let begun = std::io::Cursor::new(wave(1, 8000, &[100; 200_000])).take(200_000);
+        let sound = Sound::open("a.wav", begun.chain(Cut));
+        assert!(sound.is_ok(), "its head is there");
+        assert_eq!(why(sound), away(), "while it plays");
     }
 }

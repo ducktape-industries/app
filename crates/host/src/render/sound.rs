@@ -86,11 +86,7 @@ impl ViewTree {
         if playing.is_none_or(|playing| playing.file != *file) {
             self.sounds.pieces.remove(&path);
             let (_reading, stopped) = futures::channel::oneshot::channel();
-            let unread = Tongue::of(cx).says(
-                "This window reads no files.",
-                "이 창에서는 파일을 읽지 못합니다.",
-            );
-            let opens = opens(self.reader.clone(), file, unread.into(), stopped);
+            let opens = opens(self.reader.clone(), file, stopped);
             let player = cx.new(|cx| ducktape_av::Player::new(opens, *paused, cx));
             let on_state = std::rc::Rc::new(std::cell::Cell::new(*on_state));
             let heard = on_state.clone();
@@ -127,7 +123,6 @@ impl ViewTree {
 fn opens(
     reader: Option<crate::runtime::pictures::PictureReader>,
     file: &wire::VideoFile,
-    unread: String,
     stopped: futures::channel::oneshot::Receiver<()>,
 ) -> ducktape_av::Opens {
     use futures::StreamExt as _;
@@ -137,11 +132,10 @@ fn opens(
             let read = reader
                 .as_ref()
                 .map(|reader| reader.read(vec![abi::BlobId::Sha256(id)]));
-            let unread = unread.clone();
             async move {
                 match read {
                     Some(read) => read.await,
-                    None => Err(unread),
+                    None => Err(av::READS_NO_FILES.into()),
                 }
             }
         })
@@ -165,6 +159,7 @@ fn opens(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use gpui_kit::px;
 
     fn sound(blob: u8, paused: bool) -> wire::Node {
         wire::Node::Sound {
@@ -192,7 +187,6 @@ mod tests {
     fn a_sound_the_window_cannot_play_says_so_once_and_goes_with_its_node(
         cx: &mut gpui_kit::TestAppContext,
     ) {
-        use gpui_kit::px;
         cx.update(gpui_kit::init);
         let window = cx.open_window(gpui_kit::size(px(400.), px(300.)), |_, _| {
             ViewTree::new(holder(Vec::new()))
@@ -231,5 +225,42 @@ mod tests {
         assert_eq!(show(&mut native, Vec::new()), 0, "gone with its node");
         assert_eq!(show(&mut native, vec![sound(7, false)]), 1);
         assert_eq!(heard(&mut native), first, "placed again, it is told again");
+    }
+
+    #[cfg(all(feature = "av", not(feature = "browser")))]
+    #[gpui_kit::test]
+    fn a_sound_whose_file_does_not_read_says_why_in_the_readers_language(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        cx.update(gpui_kit::init);
+        cx.update(|cx| cx.set_global(ducktape_locale::Languages(vec!["ko".into()])));
+        let reader = crate::runtime::pictures::PictureReader::of(|_| {
+            Box::pin(futures::future::ready(Err(noded_client::words::no_node())))
+        });
+        let window = cx.open_window(gpui_kit::size(px(400.), px(300.)), |_, _| {
+            ViewTree::new(holder(vec![sound(7, false)])).with_reader(reader)
+        });
+        let tree = window.root(cx).unwrap();
+        let (tell, mut told) = futures::channel::mpsc::unbounded();
+        cx.update(|cx| {
+            cx.subscribe(&tree, move |_, event: &wire::Event, _| {
+                let _ = tell.unbounded_send(event.clone());
+            })
+            .detach()
+        });
+        cx.executor().allow_parking();
+        let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        native.update(|window, cx| window.draw(cx).clear(cx));
+        let next = futures::StreamExt::next(&mut told);
+        let Some(wire::Event::Media { handler: 5, state }) =
+            native.foreground_executor().block_test(next)
+        else {
+            panic!("not the sound");
+        };
+        assert_eq!(state.status, wire::MediaStatus::Failed);
+        assert_eq!(
+            state.detail,
+            "이 소리를 재생할 수 없습니다: 연결된 노드가 없습니다"
+        );
     }
 }

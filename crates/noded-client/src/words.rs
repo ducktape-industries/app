@@ -1,6 +1,7 @@
 //! Sentences for the person, off errors the transport produced.
 
 use ducktape_locale::{Phrase, Tongue, phrase};
+pub use ducktape_locale::{Told, told};
 
 /// `program` on `network` answered, but not what it was asked for.
 pub fn misanswered(program: &str, network: &str) -> Phrase {
@@ -72,35 +73,9 @@ pub fn own(error: impl std::fmt::Display) -> Phrase {
     Phrase::as_is(format!("{error}"))
 }
 
-/// Why the app itself refused, on an `io::Error`: a reader gets both languages by [`why`], a log the English.
-#[derive(Debug)]
-pub struct Told(pub Phrase);
-
-impl std::fmt::Display for Told {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(self.0.of(Tongue::English))
-    }
-}
-
-impl std::error::Error for Told {}
-
 /// Why `error` came: as the app says it where it carries [`Told`], else in its own words.
 pub fn why(error: &std::io::Error) -> Phrase {
     told(error).unwrap_or_else(|| own(error))
-}
-
-/// What the app itself refused with, in `error` or what caused it.
-pub fn told(error: &(dyn std::error::Error + 'static)) -> Option<Phrase> {
-    let mut cause = Some(error);
-    while let Some(inner) = cause {
-        let io = inner.downcast_ref::<std::io::Error>();
-        let carried = io.and_then(std::io::Error::get_ref);
-        if let Some(Told(said)) = carried.and_then(|why| why.downcast_ref::<Told>()) {
-            return Some(said.clone());
-        }
-        cause = inner.source();
-    }
-    None
 }
 
 /// A sentence for a connection attempt that did not reach a node at `host`,

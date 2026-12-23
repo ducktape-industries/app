@@ -31,15 +31,26 @@ pub const PLAYS_VIDEO: bool = cfg!(any(
 pub type MoviePiece = Box<dyn FnMut(&[u8]) + Send>;
 
 /// How a [`MovieBytes`] read ended: every byte of its range handed over, or why not.
-pub type MovieEnd = Box<dyn FnOnce(Result<(), String>) + Send>;
+pub type MovieEnd = Box<dyn FnOnce(Result<(), Phrase>) + Send>;
 
 /// A video file's bytes where they are kept, read as the player asks for them.
 pub trait MovieBytes: Send + Sync + 'static {
     /// The file's length, answered once it is known.
-    fn length(&self, answer: Box<dyn FnOnce(Result<u64, String>) + Send>);
+    fn length(&self, answer: Box<dyn FnOnce(Result<u64, Phrase>) + Send>);
     /// The `len` bytes from `offset`, handed to `piece` as they land and then to `end`; dropping
     /// what it returns stops the read.
     fn read(&self, offset: u64, len: u64, piece: MoviePiece, end: MovieEnd) -> Box<dyn Send>;
+}
+
+#[cfg(any(target_os = "macos", target_os = "ios", target_family = "wasm"))]
+fn unread(why: &Phrase) -> Phrase {
+    Phrase::each(|t| {
+        let why = why.of(t);
+        t.says(
+            format!("This video can't be played: {why}"),
+            format!("이 동영상을 재생할 수 없습니다: {why}"),
+        )
+    })
 }
 
 /// One video file, named `name` (its kind is its extension), read from its bytes until dropped:

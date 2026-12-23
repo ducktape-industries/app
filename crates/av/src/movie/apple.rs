@@ -1,6 +1,7 @@
 //! A video file through AVFoundation: an image generator draws its first picture as its poster and
 //! a player, made at each play from the start, decodes it, plays its sound and keeps its time; both
-//! read each range they ask for through a resource loader of ours from the file's `MovieBytes`.
+//! read each range they ask for through a resource loader of ours from the file's `MovieBytes`, which keeps why the
+//! last read failed, since an `NSError` hands back one language.
 use ducktape_locale::{Both, Phrase, phrase};
 use std::collections::HashMap;
 use std::ffi::c_void;
@@ -22,8 +23,9 @@ use objc2_foundation::{
     NSDictionary, NSError, NSNotification, NSNotificationCenter, NSNumber, NSObject, NSString,
 };
 
-use super::MovieBytes;
+use super::{MovieBytes, unread};
 use crate::backend::Picture;
+use crate::feed::in_english;
 
 #[link(name = "CoreFoundation", kind = "framework")]
 unsafe extern "C" {
@@ -113,6 +115,7 @@ impl Player {
             kind: kind(name),
             length: Arc::default(),
             reads: Arc::default(),
+            refused: Arc::default(),
         });
         let address = NSString::from_str(ADDRESS);
         // SAFETY: AVFoundation's documented constructors and setters, each on an object made here;
@@ -205,6 +208,10 @@ impl Player {
             let status: isize = msg_send![&*playing.item, status];
             if status != ITEM_FAILED {
                 return None;
+            }
+            let refused = self.loader.ivars().refused.lock().expect("a movie's reads");
+            if let Some(why) = refused.as_ref() {
+                return Some(unread(why));
             }
             let error: Option<Retained<NSError>> = msg_send![&*playing.item, error];
             Some(match error {
@@ -411,7 +418,10 @@ struct Loading {
     kind: &'static str,
     length: Arc<Mutex<Option<u64>>>,
     reads: Arc<Mutex<HashMap<usize, Box<dyn Send>>>>,
+    refused: Refused,
 }
+
+type Refused = Arc<Mutex<Option<Phrase>>>;
 
 define_class!(
     // SAFETY: NSObject has no subclassing requirements, and `Loader` does not implement `Drop`.
@@ -458,12 +468,14 @@ impl Loader {
             kind,
             length,
             reads,
+            refused,
         } = self.ivars();
         let (reader, kind, known, reads) = (bytes.clone(), *kind, length.clone(), reads.clone());
-        let then = move |length: Result<u64, String>| {
+        let refused = refused.clone();
+        let then = move |length: Result<u64, Phrase>| {
             let length = match length {
                 Ok(length) => length,
-                Err(why) => return asked.fail(&why),
+                Err(why) => return asked.fail(&refused, why),
             };
             *known.lock().expect("movie length") = Some(length);
             asked.describe(kind, length);
@@ -475,13 +487,16 @@ impl Loader {
             let (to, done, open) = (asked.clone(), ended.clone(), reads.clone());
             let piece = Box::new(move |piece: &[u8]| to.respond(piece));
             let to = asked.clone();
-            let end = Box::new(move |result: Result<(), String>| {
+            let end = Box::new(move |result: Result<(), Phrase>| {
                 done.store(true, Ordering::Release);
                 let read = open.lock().expect("movie reads").remove(&key);
                 drop(read);
                 match result {
-                    Ok(()) => to.finish(),
-                    Err(why) => to.fail(&why),
+                    Ok(()) => {
+                        *refused.lock().expect("a movie's reads") = None;
+                        to.finish()
+                    }
+                    Err(why) => to.fail(&refused, why),
                 }
             });
             let read = reader.read(offset, len, piece, end);
@@ -580,12 +595,13 @@ impl Asked {
         }
     }
 
-    fn fail(&self, why: &str) {
+    fn fail(&self, refused: &Refused, why: Phrase) {
         if self.cancelled() {
             return;
         }
+        *refused.lock().expect("a movie's reads") = Some(why.clone());
         let described = NSString::from_str("NSLocalizedDescription");
-        let why = NSString::from_str(why);
+        let why = NSString::from_str(&in_english(why));
         let why: &AnyObject = &why;
         let about = NSDictionary::<NSString, AnyObject>::from_slices(&[&*described], &[why]);
         let domain = NSString::from_str("industries.ducktape.movie");
