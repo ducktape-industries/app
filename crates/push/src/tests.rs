@@ -730,6 +730,19 @@ fn a_person_reads_what_the_phone_refuses_once_and_of_a_network_only_what_is_its_
     });
 }
 
+#[test]
+fn a_list_says_in_a_word_what_keeps_notices_from_coming_and_nothing_while_all_is_well() {
+    for (notices, brief) in [
+        (Notices::On, None),
+        (Notices::Setting, None),
+        (Notices::Waiting, Some("응답하지 않습니다")),
+        (Notices::Off(Off::NoPush), Some("알림이 오지 않습니다")),
+        (Notices::Off(Off::NoAccount), Some("알림이 오지 않습니다")),
+    ] {
+        assert_eq!(notices.brief(Tongue::Korean).as_deref(), brief);
+    }
+}
+
 #[gpui_kit::test]
 fn a_store_that_refuses_is_said_once_of_this_phone_and_never_as_a_network_that_is_silent(
     cx: &mut TestAppContext,

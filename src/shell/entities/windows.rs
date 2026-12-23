@@ -427,7 +427,7 @@ impl Windows {
                 }
                 self.open_held(cx);
             }
-            SessionEvent::NotReached(said) => {
+            SessionEvent::NotReached { said, .. } => {
                 let tried = self.consoles.is_trying(&net);
                 if tried {
                     self.try_nothing(cx);

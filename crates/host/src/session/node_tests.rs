@@ -183,7 +183,7 @@ fn said(heard: &RefCell<Vec<SessionEvent>>) -> String {
 #[cfg(feature = "reach")]
 fn not_reached(heard: &RefCell<Vec<SessionEvent>>) -> Phrase {
     match heard.borrow().last() {
-        Some(SessionEvent::NotReached(said)) => said.clone(),
+        Some(SessionEvent::NotReached { said, .. }) => said.clone(),
         other => panic!("no failure was said: {other:?}"),
     }
 }
@@ -272,7 +272,7 @@ fn a_way_that_opens_while_the_request_is_out_is_asked_over_once_and_nothing_is_s
     });
     cx.run_until_parked();
     assert_eq!(asked.get(), 2, "the way that opened was lost");
-    let failures = |event: &&SessionEvent| matches!(event, SessionEvent::NotReached(_));
+    let failures = |event: &&SessionEvent| matches!(event, SessionEvent::NotReached { .. });
     let said = heard.borrow().iter().filter(failures).count();
     assert_eq!(said, 1, "{:?}", heard.borrow());
 }
@@ -593,7 +593,7 @@ fn a_switch_that_does_not_land_keeps_the_network_in_hand(cx: &mut TestAppContext
     assert!(
         matches!(
             &heard.borrow()[..],
-            [SessionEvent::Reaching, SessionEvent::NotReached(said)] if said.of(Tongue::English).contains("127.0.0.1:2.")
+            [SessionEvent::Reaching, SessionEvent::NotReached { origin, said }] if origin == OTHER && said.of(Tongue::English).contains("127.0.0.1:2.")
         ),
         "{:?}",
         heard.borrow()
@@ -663,6 +663,113 @@ fn disconnecting_leaves_everything_of_the_network(cx: &mut TestAppContext) {
         9,
         "the heads were followed after leaving"
     );
+}
+
+const ELSEWHERE: &str = "http://127.0.0.1:3";
+
+fn knowing_two_networks(cx: &mut TestAppContext) -> Entity<Session> {
+    let session = cx.update(session);
+    let known = session.read_with(cx, |session, _| session.known());
+    let node = |url: &str, network: &str, genesis| crate::backend::RecentEndpoint {
+        url: url.into(),
+        network: network.into(),
+        genesis: Some([genesis; 32]),
+        ..Default::default()
+    };
+    known.update(cx, |known, cx| {
+        for node in [
+            node(ELSEWHERE, "elsewhere", 2),
+            node(OTHER, "session-test", 1),
+            node(ORIGIN, "session-test", 1),
+        ] {
+            known.note(node, None, cx);
+        }
+    });
+    session.update(cx, |session, cx| session.seed(on_node(), cx));
+    session
+}
+
+fn known_nodes(session: &Entity<Session>, cx: &mut TestAppContext) -> Vec<String> {
+    let known = session.read_with(cx, |session, _| session.known());
+    let recent = known.read_with(cx, |known, _| known.get().recent());
+    recent.into_iter().map(|node| node.url).collect()
+}
+
+#[gpui_kit::test]
+fn forgetting_the_network_in_hand_leaves_it_and_takes_every_node_of_it(cx: &mut TestAppContext) {
+    let session = knowing_two_networks(cx);
+    session.update(cx, |session, cx| session.forget_network(OTHER, cx));
+    cx.run_until_parked();
+    assert_eq!(known_nodes(&session, cx), [ELSEWHERE]);
+    let left = state(&session, cx);
+    assert!(!left.connected && left.connected_rpc.is_empty());
+    assert_eq!(screen(&session, cx), Screen::Connect);
+}
+
+fn forgotten_while_it_is_reached_for(
+    meanwhile: fn(&mut Session, &mut gpui_kit::Context<Session>),
+    cx: &mut TestAppContext,
+) {
+    let session = knowing_two_networks(cx);
+    let (reply, receive) = futures::channel::oneshot::channel();
+    let once = RefCell::new(Some(receive));
+    let source: super::StatusSource = Rc::new(move || {
+        let receive = once.borrow_mut().take().unwrap();
+        Box::pin(async move { Ok(receive.await.unwrap()) })
+    });
+    session.update(cx, |session, cx| {
+        session.connect_through(ELSEWHERE.into(), source, cx);
+        meanwhile(session, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(state(&session, cx).reaching, ELSEWHERE);
+    session.update(cx, |session, cx| session.forget_network(ELSEWHERE, cx));
+    cx.run_until_parked();
+    let _ = reply.send(testnet(7));
+    cx.run_until_parked();
+    assert_eq!(known_nodes(&session, cx), [ORIGIN, OTHER]);
+    let kept = state(&session, cx);
+    assert!(kept.connected && !kept.connecting && kept.reaching.is_empty());
+    assert_eq!(
+        (kept.connected_rpc.as_str(), kept.endpoint.as_str()),
+        (ORIGIN, ORIGIN)
+    );
+}
+
+#[gpui_kit::test]
+fn a_network_forgotten_while_it_is_reached_for_does_not_come_back(cx: &mut TestAppContext) {
+    forgotten_while_it_is_reached_for(|_, _| {}, cx);
+}
+
+#[gpui_kit::test]
+fn a_network_forgotten_once_another_address_is_typed_over_its_attempt_does_not_come_back(
+    cx: &mut TestAppContext,
+) {
+    forgotten_while_it_is_reached_for(|session, cx| session.set_endpoint(String::new(), cx), cx);
+}
+
+#[cfg(feature = "reach")]
+#[gpui_kit::test]
+fn a_node_forgotten_while_its_attempt_waits_for_a_way_is_not_asked_once_it_opens(
+    cx: &mut TestAppContext,
+) {
+    use crate::backend::reach::Reaching;
+    let session = knowing_two_networks(cx);
+    let (silent, asked) = source(|_| Err(noded_client::Error::Unreachable(own("no way opened"))));
+    session.update(cx, |session, cx| {
+        session.connect_through(ELSEWHERE.into(), silent, cx);
+        session.waits_for_its_way(true, cx);
+        session.reach_moves(&Reaching::Seeking, cx);
+    });
+    cx.run_until_parked();
+    assert!(!state(&session, cx).connecting);
+    session.update(cx, |session, cx| {
+        session.forget(ELSEWHERE, cx);
+        session.reach_moves(&Reaching::Linked, cx);
+    });
+    cx.run_until_parked();
+    assert_eq!(asked.get(), 1);
+    assert_eq!(known_nodes(&session, cx), [ORIGIN, OTHER]);
 }
 
 #[gpui_kit::test]

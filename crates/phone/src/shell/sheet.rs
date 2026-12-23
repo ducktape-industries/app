@@ -21,7 +21,7 @@ use ducktape_host::a11y::Control as _;
 use ducktape_host::locale::Words;
 use ducktape_host::motion::{self, Tween};
 use gpui_kit::{
-    AnyElement, App, Context, Div, FontWeight, InteractiveElement as _, IntoElement,
+    AnyElement, App, Context, Div, FontWeight, Hsla, InteractiveElement as _, IntoElement,
     ParentElement as _, Pixels, Role, ScrollEvent, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, TouchPhase, canvas, div, px, svg,
 };
@@ -40,9 +40,12 @@ pub enum Sheet {
     /// Add a device, from the Account tab: the code the new device shows,
     /// then its key's fingerprint and this phone's yes.
     AddDevice,
-    /// Switch network, from the Account tab: another node's address, and
-    /// the nodes reached before.
+    /// Add a network, from the Settings tab: another node's address, switched to once it answers.
     Switch,
+    /// The menu of a node not in use, by its address.
+    Node(&'static str),
+    /// Whether to forget a network, by its `network::key`.
+    ForgetNetwork(&'static str),
 }
 
 /// Where a sheet is drawn: the window's bottom inset and the room over it,
@@ -182,13 +185,35 @@ pub fn row(
     hint: Option<Words>,
     palette: Palette,
 ) -> Stateful<Div> {
-    let id = id.into();
+    let inks = (palette.muted(), palette.foreground());
+    inked_row(id.into(), icon, label, hint, inks, palette)
+}
+
+/// A sheet row that forgets something, in danger's ink.
+pub fn danger_row(
+    id: &'static str,
+    icon: &'static str,
+    label: Words,
+    palette: Palette,
+) -> Stateful<Div> {
+    let inks = (palette.danger(), palette.danger());
+    inked_row(id.into(), Some(icon), label, None, inks, palette)
+}
+
+fn inked_row(
+    id: SharedString,
+    icon: Option<&'static str>,
+    label: Words,
+    hint: Option<Words>,
+    (lead, ink): (Hsla, Hsla),
+    palette: Palette,
+) -> Stateful<Div> {
     let icon = match icon {
         Some(icon) => svg()
             .path(icon)
             .size(px(look::ICON_SHEET))
             .flex_none()
-            .text_color(palette.muted())
+            .text_color(lead)
             .into_any_element(),
         None => div()
             .size(px(look::ICON_SHEET))
@@ -207,7 +232,7 @@ pub fn row(
         .active(|style| style.opacity(look::PRESSED))
         .child(icon)
         .child(
-            look::text(look::BODY, FontWeight::NORMAL, palette.foreground())
+            look::text(look::BODY, FontWeight::NORMAL, ink)
                 .flex_1()
                 .min_w_0()
                 .truncate()

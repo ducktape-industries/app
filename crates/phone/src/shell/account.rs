@@ -1,44 +1,23 @@
-//! The Settings tab (board `24-account-b`, the owner's pick of 2026-10-18;
-//! J-922's Settings): one scrolled page of what the shell owns, nothing
-//! pushed over it but the views it opens. Its big title is the account's name
-//! by its avatar, "account N · network" under it; then Account: Profile and
-//! keys, My agents, Policies and invites (the programs role's view, opened at
-//! each route), every view of the group Settings, Add a device (while this
-//! phone holds an account); This phone (the device, its key, where the key is
-//! kept); Networks (every network this phone reached, one row each with its other
-//! nodes: switch, verify, use or forget a node; Add a network…; This node: the validators role's view at `here`);
-//! Appearance (System, Light or Dark, the look and its tune, where web links
-//! open, and debug mode's switch); Memory (View memory, the most one view
-//! may hold, and in debug mode what each open program costs); Camera and microphone (the network's views
-//! allowed them, each with Remove); About (the privacy policy); the app's version at the foot. Add a device and Add a network…
-//! open as sheets over it (`Sheet::AddDevice`, `Sheet::Switch`). The Expo
-//! dev build's Relay section is not here: a phone build is never one.
-//!
-//! It reads the session (the node, the network), the chain (the network's
-//! founding time), the account (its name, this phone's key), the prefs and
-//! what the key store said for the keyring in hand; it writes six prefs,
-//! the appearance, the look, where web links open, debug mode, view
-//! memory and the network's quickchat agent (the Expo build had none: it followed the system).
+//! The Settings tab, one scrolled page under the account's name: Account, This phone, Networks, Appearance, Memory,
+//! Camera and microphone (the network's views allowed them, each with Remove) and About, the version at its foot. A
+//! network's row opens its page (`network`), a view's row the view; Add a device and Add a network… open sheets.
 
 use super::drawn::{AccountDrawn, Heading};
 use super::look::{self, Palette};
-use super::{Root, about, home, join};
+use super::{Root, about, home, join, network, networks, notifications};
 use ducktape_host::a11y::Control as _;
 use ducktape_host::backend::{Appearance, RecoveryWords, Retype, has_address};
 use ducktape_host::contract::{self, KeyLevel, KeyStorage};
 use ducktape_host::locale::{Both, Phrase, Tongue, Words};
-use ducktape_host::runtime::RailRow;
 use ducktape_host::runtime::devices::{self, Allowed};
-use ducktape_host::session::{
-    KnownState, NetworkAction, SessionState, Shared, Surface, networks_of, view_bytes_typed,
-    view_mib,
-};
+use ducktape_host::runtime::{RailRow, intern};
+use ducktape_host::session::{NetworkAction, Shared, networks_of, view_bytes_typed, view_mib};
 use ducktape_host::text_input::TextInput;
 use gpui_kit::base::input::InputMode;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{
-    AnyElement, AppContext as _, Context, Div, Entity, FontWeight, InteractiveElement as _,
+    AnyElement, AppContext as _, Context, Div, Entity, FontWeight, Hsla, InteractiveElement as _,
     IntoElement, ParentElement as _, Role, SharedString, Stateful, StatefulInteractiveElement as _,
     Styled as _, Subscription, Window, div, px, svg,
 };
@@ -130,7 +109,7 @@ fn allowed_about(network: &str, allowed: &[Allowed], palette: Palette, t: Tongue
 fn allowed_view((view, held): &Allowed, palette: Palette, t: Tongue) -> Div {
     let screen = view.screen();
     let remove = join::button(
-        ducktape_host::runtime::intern(&format!("account/devices/{}", view.program)),
+        intern(&format!("account/devices/{}", view.program)),
         t.says("Remove", "제거"),
         join::Kind::Small,
         None,
@@ -273,20 +252,7 @@ pub fn tab(
                         .truncate(),
                 ),
         );
-    let opens = |row: Stateful<Div>, title: Words| {
-        row.control(Role::Button, title)
-            .active(|style| style.opacity(look::PRESSED))
-            .child(chevron(palette))
-    };
-    let roles = drawn.roles.clone();
-    let bound = |role| {
-        roles
-            .as_ref()
-            .and_then(|roles| roles.bound(role).ok().cloned())
-    };
-    let account_view = bound(abi::role::PROGRAMS).and_then(|view| home::row_of(&rows, &view));
-    let node_view = bound(abi::role::VALIDATORS).and_then(|view| home::row_of(&rows, &view));
-    let account_program = account_view.as_ref().map(|shown| shown.program);
+    let account_program = drawn.view_of(abi::role::PROGRAMS, &rows);
     let mut program: Vec<Stateful<Div>> = Vec::new();
     if let Some(view) = account_program {
         let sections = [
@@ -327,7 +293,7 @@ pub fn tab(
                 palette,
             );
             let open = cx.listener(move |root, _, _, cx| root.open_at(view, route, cx));
-            program.push(opens(section, title).on_click(open));
+            program.push(opens(section, title, palette).on_click(open));
         }
     }
     let grouped: Vec<_> = (rows.iter())
@@ -344,25 +310,8 @@ pub fn tab(
         let open = cx.listener(move |root, _, _, cx| {
             root.open(view, cx);
         });
-        program.push(opens(section, title).on_click(open));
+        program.push(opens(section, title, palette).on_click(open));
     }
-    let this_node = node_view.map(|shown| {
-        let view = shown.program;
-        let title = t.says("This node", "이 노드");
-        let said = t.says(
-            "Its storage and traffic, in Nodes.",
-            "저장 공간과 통신량을 노드에서 봅니다.",
-        );
-        let node = row(
-            "account/this-node",
-            "icons/server.svg",
-            title.clone(),
-            Some(caption(said, palette)),
-            palette,
-        );
-        let open = cx.listener(move |root, _, _, cx| root.open_at(view, "here", cx));
-        opens(node, title).on_click(open)
-    });
     let on_an_account = me.is_some();
     let recovery = shared.account.read(cx).get().recovery;
     let retype = shared.account.read(cx).get().retypes_words();
@@ -379,7 +328,8 @@ pub fn tab(
             Some(caption(said, palette)),
             palette,
         );
-        opens(add, title).on_click(cx.listener(|root, _, window, cx| root.show_approve(window, cx)))
+        opens(add, title, palette)
+            .on_click(cx.listener(|root, _, window, cx| root.show_approve(window, cx)))
     });
     let key = noded_client::hex::hex_decode(&drawn.signer_key)
         .ok()
@@ -451,31 +401,17 @@ pub fn tab(
     .control(Role::Button, share)
     .active(|style| style.opacity(look::PRESSED))
     .on_click(cx.listener(|root, _, _, cx| root.share_log(cx)));
-    let provider = shared.rail.read(cx).mark_provider();
-    let networks = managed_networks(
-        &drawn.known,
-        &drawn.networks,
-        drawn.founded,
-        provider,
-        palette,
-        cx,
-    );
     let another = t.says("Add a network…", "네트워크 추가…");
-    let add_network = row(
+    let add_network = row_with_lead(
         "account/add-network",
-        "icons/plus.svg",
-        another.clone(),
-        Some(caption(
-            t.says(
-                "Keeps this phone's key; join the other network by code.",
-                "이 휴대폰의 키는 그대로 두고, 다른 네트워크에 코드로 참여합니다.",
-            ),
-            palette,
-        )),
+        lead("icons/plus.svg", look::SMALL_BUTTON, palette.muted()),
+        named(another.clone(), FontWeight::NORMAL, palette.foreground()),
+        None,
         palette,
-    );
-    let add_network = opens(add_network, another)
-        .on_click(cx.listener(|root, _, window, cx| root.act(NetworkAction::Add, window, cx)));
+    )
+    .control(Role::Button, another)
+    .active(|style| style.opacity(look::PRESSED))
+    .on_click(cx.listener(|root, _, window, cx| root.act(NetworkAction::Add, window, cx)));
     let on = shared.prefs.read(cx).get().debug;
     let debug_mode = t.says("Debug mode", "디버그 모드");
     let debug = row(
@@ -508,7 +444,7 @@ pub fn tab(
         None,
         palette,
     );
-    let privacy = opens(privacy, policy)
+    let privacy = opens(privacy, policy, palette)
         .on_click(|_, _, cx| contract::open_web_page(contract::PRIVACY_POLICY, cx));
     let version = look::text(look::CAPTION, FontWeight::NORMAL, palette.faint())
         .id("account/version")
@@ -550,6 +486,7 @@ pub fn tab(
                     None,
                     palette,
                 ))
+                .children(notifications::refused(palette, cx))
                 .child(phone)
                 .child(storage)
                 .child(share_log)
@@ -558,9 +495,8 @@ pub fn tab(
                     None,
                     palette,
                 ))
-                .children(networks)
+                .children(network_rows(&drawn, palette, cx))
                 .child(add_network)
-                .children(this_node)
                 .child(about::section(t.says("Appearance", "모양"), None, palette))
                 .child(appearance(shared, palette, cx))
                 .child(look_rows(shared, palette, cx))
@@ -918,6 +854,13 @@ fn type_the_recovery_key(
     None
 }
 
+/// `row` pressed for what it opens, named `title`.
+pub(super) fn opens(row: Stateful<Div>, title: Words, palette: Palette) -> Stateful<Div> {
+    row.control(Role::Button, title)
+        .active(|style| style.opacity(look::PRESSED))
+        .child(chevron(palette))
+}
+
 fn chevron(palette: Palette) -> gpui_kit::Svg {
     svg()
         .path("icons/chevron-right.svg")
@@ -926,6 +869,9 @@ fn chevron(palette: Palette) -> gpui_kit::Svg {
         .text_color(palette.faint())
 }
 
+/// How wide the column of a row's icon is.
+pub(super) const LEAD: f32 = 24.;
+
 pub(super) fn row(
     id: &'static str,
     icon: &'static str,
@@ -933,19 +879,35 @@ pub(super) fn row(
     caption: Option<Div>,
     palette: Palette,
 ) -> Stateful<Div> {
-    let lead = div().w(px(24.)).flex_none().flex().justify_center().child(
-        svg()
-            .path(icon)
-            .size(px(look::ICON_ROW))
-            .text_color(palette.muted()),
-    );
+    let lead = lead(icon, LEAD, palette.muted());
+    let title = named(title, FontWeight::NORMAL, palette.foreground());
     row_with_lead(id, lead, title, caption, palette)
 }
 
-fn row_with_lead(
+/// `icon` in the middle of a column `width` wide, so the titles of rows with one width start together.
+pub(super) fn lead(icon: &'static str, width: f32, ink: Hsla) -> Div {
+    div()
+        .w(px(width))
+        .flex_none()
+        .flex()
+        .justify_center()
+        .child(
+            svg()
+                .path(icon)
+                .size(px(look::ICON_ROW))
+                .flex_none()
+                .text_color(ink),
+        )
+}
+
+pub(super) fn named(title: Words, weight: FontWeight, ink: Hsla) -> Div {
+    look::text(look::BODY, weight, ink).truncate().child(title)
+}
+
+pub(super) fn row_with_lead(
     id: &'static str,
     lead: Div,
-    title: Words,
+    title: Div,
     caption: Option<Div>,
     palette: Palette,
 ) -> Stateful<Div> {
@@ -956,11 +918,8 @@ fn row_with_lead(
         .flex()
         .flex_col()
         .gap(px(1.))
-        .child(
-            look::text(look::BODY, FontWeight::NORMAL, palette.foreground())
-                .truncate()
-                .child(title),
-        )
+        .debug_selector(move || format!("{id}/title"))
+        .child(title)
         .children(caption);
     div()
         .id(id)
@@ -977,165 +936,45 @@ fn row_with_lead(
         .child(words)
 }
 
-fn managed_networks(
-    known: &KnownState,
-    session: &SessionState,
-    founded: Option<u64>,
-    provider: Option<&'static str>,
-    palette: Palette,
-    cx: &mut Context<Root>,
-) -> Vec<Stateful<Div>> {
+fn network_rows(drawn: &AccountDrawn, palette: Palette, cx: &Context<Root>) -> Vec<Stateful<Div>> {
     let t = Tongue::of(cx);
     let mut rows = Vec::new();
-    for (at, network) in networks_of(known, session).into_iter().enumerate() {
-        let node = network.node_in_use().clone();
-        let host = has_address(&node.url).then(|| Words::as_is(node.host().to_owned()));
-        let founded = founded.filter(|_| network.current()).map(|founded| {
-            let founded = day(founded, t);
-            t.says(format!("founded {founded}"), format!("{founded}에 만듦"))
-        });
-        let said = Words::joined(host.into_iter().chain(founded), " · ");
-        let said = (!said.is_empty())
-            .then(|| caption(said, palette).font_family(ducktape_host::fonts::FAMILY_MONO));
-        let id = ducktape_host::runtime::intern(&format!("account/network/{at}"));
-        let mut head = row_with_lead(
-            id,
-            super::networks::mark(
-                &network.name,
-                network.mark.as_ref(),
-                look::SMALL_BUTTON,
-                palette,
+    let known = networks_of(&drawn.known, &drawn.networks);
+    for (at, known) in known.iter().enumerate() {
+        let key = network::key(known);
+        let label = known.label();
+        let id = intern(&format!("account/network/{at}"));
+        let trouble =
+            network::trouble(known, &drawn.networks, t).or_else(|| notifications::brief(known, cx));
+        let node = known.node_in_use();
+        let said = match trouble {
+            Some(trouble) => Some(
+                caption(trouble, palette)
+                    .text_color(palette.danger())
+                    .debug_selector(move || format!("{id}/trouble")),
             ),
-            Words::as_is(network.label()),
-            said,
-            palette,
-        );
-        if network.current() {
-            head = head.child(badge(t.says("Current", "현재"), palette));
-        }
-        let mut verification = None;
-        for action in network.offers(Surface::Manager, false) {
-            match action {
-                NetworkAction::Verify(to) => {
-                    verification = Some(verify_row(to, palette, cx));
-                }
-                action => {
-                    head = head
-                        .control(Role::Button, Words::as_is(network.label()))
-                        .active(|style| style.opacity(look::PRESSED))
-                        .on_click(cx.listener(move |root, _, window, cx| {
-                            root.act(action.clone(), window, cx)
-                        }));
-                }
-            }
-        }
-        rows.push(head);
-        if let Some(program) = provider.filter(|_| network.current()) {
-            let logo = row_with_lead(
-                "account/network/logo",
-                div(),
-                t.says("Logo", "로고"),
-                None,
-                palette,
-            )
-            .control(
-                Role::Button,
-                t.says("Open network logo", "네트워크 로고 열기"),
-            )
-            .active(|style| style.opacity(look::PRESSED))
-            .child(chevron(palette))
-            .on_click(cx.listener(move |root, _, _, cx| {
-                root.open(program, cx);
-            }));
-            rows.push(logo);
-        }
-        rows.extend(verification);
-        for node in &network.nodes {
-            let id = ducktape_host::runtime::intern(&format!("account/node/{}", node.url));
-            let mut line = row(
-                id,
-                "icons/server.svg",
-                Words::as_is(node.host().to_owned()),
-                None,
-                palette,
-            );
-            if network.in_hand.as_deref() == Some(node.url.as_str()) {
-                line = line.child(badge(t.says("In use", "사용 중"), palette));
-            }
-            for action in network.node_offers(node) {
-                match action {
-                    NetworkAction::Forget(url) => line = line.child(forget(&url, palette, cx)),
-                    action => {
-                        line = line
-                            .control(
-                                Role::Button,
-                                t.says(
-                                    format!("Use {}", node.host()),
-                                    format!("{} 사용", node.host()),
-                                ),
-                            )
-                            .active(|style| style.opacity(look::PRESSED))
-                            .on_click(cx.listener(move |root, _, window, cx| {
-                                root.act(action.clone(), window, cx)
-                            }));
-                    }
-                }
-            }
-            rows.push(line);
-        }
+            None => has_address(&node.url).then(|| {
+                let host = caption(Words::as_is(node.host().to_owned()), palette);
+                host.debug_selector(move || format!("{id}/host"))
+            }),
+        };
+        let mark = networks::mark(&label, known.mark.as_ref(), look::SMALL_BUTTON, palette);
+        let label = Words::as_is(label);
+        let title = named(label.clone(), FontWeight::MEDIUM, palette.foreground());
+        let row = row_with_lead(id, mark, title, said, palette).when(known.current(), |row| {
+            row.child(badge(t.says("Current", "현재"), palette))
+        });
+        let open = cx.listener(move |root, _, _, cx| root.show_network(key, cx));
+        rows.push(opens(row, label, palette).on_click(open));
     }
     rows
 }
 
-fn verify_row(to: bool, palette: Palette, cx: &mut Context<Root>) -> Stateful<Div> {
-    let t = Tongue::of(cx);
-    let title = t.says("Verify everything", "모두 직접 확인");
-    row(
-        "account/verification",
-        "icons/server.svg",
-        title.clone(),
-        Some(caption(
-            t.says(
-                "On: download and check full programs. Off: trust this node and load views only.",
-                "켜면 프로그램을 통째로 내려받아 직접 확인합니다. 끄면 이 노드를 믿고 화면만 불러옵니다.",
-            ),
-            palette,
-        )),
-        palette,
-    )
-    .control(Role::Switch, title)
-    .aria_toggled((!to).into())
-    .active(|style| style.opacity(look::PRESSED))
-    .child(toggle(!to, palette))
-    .on_click(
-        cx.listener(move |root, _, window, cx| root.act(NetworkAction::Verify(to), window, cx)),
-    )
-}
-
-fn forget(url: &str, palette: Palette, cx: &mut Context<Root>) -> Stateful<Div> {
-    let id = ducktape_host::runtime::intern(&format!("account/forget/{url}"));
-    let action = NetworkAction::Forget(url.to_owned());
-    let t = Tongue::of(cx);
-    look::text(look::CAPTION, FontWeight::MEDIUM, palette.muted())
-        .id(id)
-        .debug_selector(move || id.to_owned())
-        .control(
-            Role::Button,
-            t.says(format!("Forget {url}"), format!("{url} 잊기")),
-        )
-        .flex_none()
-        .child(t.says("Forget", "잊기"))
-        .on_click(cx.listener(move |root, _, window, cx| {
-            cx.stop_propagation();
-            root.act(action.clone(), window, cx)
-        }))
-}
-
-fn caption(text: Words, palette: Palette) -> Div {
+pub(super) fn caption(text: Words, palette: Palette) -> Div {
     look::text(look::CAPTION, FontWeight::NORMAL, palette.muted()).child(text)
 }
 
-fn badge(label: Words, palette: Palette) -> AnyElement {
+pub(super) fn badge(label: Words, palette: Palette) -> AnyElement {
     div()
         .h(px(look::BADGE))
         .flex_none()
@@ -1185,7 +1024,7 @@ fn ok(storage: &KeyStorage) -> bool {
     )
 }
 
-fn day(ms: u64, t: Tongue) -> Words {
+pub(super) fn day(ms: u64, t: Tongue) -> Words {
     let seconds = i64::try_from(ms / 1000).unwrap_or(i64::MAX);
     let local = seconds.saturating_add(ducktape_host::runtime::local_offset(seconds));
     ducktape_host::runtime::day(u64::try_from(local).unwrap_or(0), t)

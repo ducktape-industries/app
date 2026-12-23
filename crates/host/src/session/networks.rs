@@ -51,7 +51,7 @@ pub enum Surface {
     Switcher,
     /// The menu a tile of the desktop's network rail opens.
     Rail,
-    /// Settings › Networks, the phone's settings.
+    /// The desktop's Settings › Networks.
     Manager,
 }
 
@@ -84,11 +84,7 @@ pub fn networks_of(known: &KnownState, state: &SessionState) -> Vec<KnownNetwork
             .genesis
             .and_then(|key| known.marks.get(&key))
             .cloned();
-        let holds_the_node_in_hand = network
-            .nodes
-            .iter()
-            .any(|node| node.url == state.connected_rpc);
-        if holds_the_node_in_hand {
+        if network.holds(&state.connected_rpc) {
             network.in_hand = Some(state.connected_rpc.clone());
             network.verifying = state.connected.then_some(state.verify_everything);
         }
@@ -113,7 +109,7 @@ pub fn nodes_of_chain(records: &[NetworkRecord], chain: &str) -> Vec<String> {
 pub fn chain_of_node(records: &[NetworkRecord], url: &str) -> Option<String> {
     known_networks(records)
         .into_iter()
-        .find(|network| network.nodes.iter().any(|node| node.url == url))
+        .find(|network| network.holds(url))
         .and_then(|network| network.chain())
 }
 
@@ -130,6 +126,11 @@ impl KnownNetwork {
     /// The node a path that wants one node of this network reaches: its most recent.
     pub fn node(&self) -> &str {
         &self.nodes[0].url
+    }
+
+    /// The node at `url` is one of its nodes.
+    pub fn holds(&self, url: &str) -> bool {
+        self.nodes.iter().any(|node| node.url == url)
     }
 
     /// The node of it in hand, else its most recent.
@@ -155,9 +156,11 @@ impl KnownNetwork {
             .is_some_and(|chain| chain.parse::<ducklink::ChainId>().is_ok())
     }
 
-    /// How a list names it: its name, or which chain it is when another row shares the name.
+    /// How a list names it: its name, or which chain it is when another row shares the name; its
+    /// node's host until one of its nodes said a name.
     pub fn label(&self) -> String {
         match (self.shares_its_name, self.chain()) {
+            _ if self.name.is_empty() => self.node_in_use().host().to_owned(),
             (false, _) => self.name.clone(),
             (true, Some(chain)) => chain,
             (true, None) => format!("{} · {}", self.name, self.node_in_use().host()),
@@ -419,9 +422,11 @@ mod tests {
             node("http://a", "twin", 1, Some(3)),
             node("http://b", "twin", 2, Some(2)),
             node("http://c", "twin", 3, None),
+            node("http://d", "", 0, None),
         ];
         let networks = known_networks(&known(recent).networks);
         assert_eq!(networks[0].label(), "home");
+        assert_eq!(networks[4].label(), "d");
         assert_eq!(networks[0].chain_told_apart(), None);
         let first = networks[1].chain().unwrap();
         assert_eq!(networks[1].label(), first);

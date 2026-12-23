@@ -1,6 +1,6 @@
 //! Joining a network over the host's own steps: the node's address, then with no account on this phone's key a new
 //! account by name or by passkey (where the shell runs passkeys), or this phone added by a code or a passkey. On a
-//! network the address screen is Switch network, a sheet over the Account tab.
+//! network the address screen is Add a network, a sheet over the Settings tab.
 
 use super::look::{self, Palette};
 use super::{about, account};
@@ -10,7 +10,7 @@ use ducktape_host::backend::join::JOIN_WAIT;
 use ducktape_host::contract::{Keyboard, SoftKeyboard};
 use ducktape_host::locale::{Both, Phrase, Tongue, Words};
 use ducktape_host::motion::loading_circle;
-use ducktape_host::session::{AccountStep, KEY_MAY_GO, Screen, Session, SessionState, Shared};
+use ducktape_host::session::{AccountStep, KEY_MAY_GO, Screen, SessionState, Shared, Typed};
 use ducktape_host::text_input::TextInput;
 use gpui_kit::base::input::InputMode;
 use gpui_kit::component::input::{Input, InputEvent, InputState};
@@ -74,6 +74,10 @@ const PASSKEY_WAITING: Both<&'static str> = Both::new(
     "브라우저가 패스키를 두 번 묻습니다. 패스키가 다른 기기에 있으면 물을 때 그 기기를 고르세요.",
 );
 
+pub(super) fn reaching(host: &str, t: Tongue) -> Words {
+    t.says(format!("Reaching {host}…"), format!("{host}에 닿는 중…"))
+}
+
 const ADD_A_DEVICE: Both<&'static str> = Both::new("Add a device", "기기 추가");
 
 pub(super) fn host_of(origin: &str) -> &str {
@@ -83,7 +87,7 @@ pub(super) fn host_of(origin: &str) -> &str {
         .unwrap_or(origin)
 }
 
-/// Switch network asked for the node in hand: there is nothing to reach,
+/// Add a network asked for the node in hand: there is nothing to reach,
 /// and the screen goes back where the reader was (Expo: the chain in hand
 /// answered).
 pub struct Stayed;
@@ -190,7 +194,7 @@ impl Join {
             return session.update(cx, |session, cx| session.submit(cx));
         }
         match session.update(cx, |session, cx| session.typed(cx)) {
-            Some(typed) => self.switch(|session, cx| session.switch_typed(typed, cx), cx),
+            Some(typed) => self.switch_to(typed, cx),
             None => {
                 self.refused = Some(session.read(cx).get().endpoint_error.clone());
                 cx.notify();
@@ -202,38 +206,29 @@ impl Join {
         step(*self.shared.screen.read(cx).get()).is_none()
     }
 
-    /// Switch network opened (Expo mounts it afresh): the last node reached
-    /// in the field, the keys in it, nothing refused, scrolled to its top
-    /// (the handle outlives the sheet, and the join's own screen shares it).
-    pub fn open_switch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// The address screen as it first opens: nothing typed or refused, scrolled to its top (the
+    /// handle outlives the sheet, and the join's own screen shares it).
+    pub(super) fn start_over(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.refused = None;
         self.scroll.set_offset(Default::default());
-        let last = self
-            .shared
-            .known
-            .read(cx)
-            .get()
-            .recent()
-            .into_iter()
-            .next()
-            .filter(|entry| has_address(&entry.url))
-            .map(|entry| entry.url)
-            .unwrap_or_default();
-        self.node.update(cx, |node, cx| {
-            node.set_value(last, window, cx);
-            node.focus(window, cx);
-        });
+        self.node
+            .update(cx, |node, cx| node.set_value("", window, cx));
+        self.shared
+            .session
+            .update(cx, |session, cx| session.set_endpoint(String::new(), cx));
         cx.notify();
     }
 
-    fn switch(
-        &mut self,
-        switched: impl FnOnce(&mut Session, &mut Context<Session>) -> bool,
-        cx: &mut Context<Self>,
-    ) {
+    /// Add a network opened: the screen started over, the keys in its field.
+    pub fn open_switch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.start_over(window, cx);
+        self.node.update(cx, |node, cx| node.focus(window, cx));
+    }
+
+    fn switch_to(&mut self, typed: Typed, cx: &mut Context<Self>) {
         self.refused = None;
         let session = self.shared.session.clone();
-        match session.update(cx, switched) {
+        match session.update(cx, |session, cx| session.switch_typed(typed, cx)) {
             true => session.update(cx, |session, cx| session.waits_for_its_way(true, cx)),
             false => cx.emit(Stayed),
         }
@@ -455,7 +450,7 @@ impl Join {
                 .child(under(problem, palette, t)),
             );
         let label = match &reaching {
-            Some(host) => t.says(format!("Reaching {host}…"), format!("{host}에 닿는 중…")),
+            Some(host) => self::reaching(host, t),
             None => t.says("Continue", "계속"),
         };
         let busy = reaching.is_some();
@@ -464,13 +459,16 @@ impl Join {
             connect = connect.on_click(cx.listener(|this, _, _, cx| this.go(cx)));
         }
         let verified = session.join_verify;
+        let typed = self.node.read(cx).value();
+        let at_a_node = noded_client::endpoint::endpoint_origin(&typed).is_some();
+        let settable = at_a_node && !busy;
         let verify = t.says("Verify everything", "모두 직접 확인");
         let switch = div()
             .id("join/verification")
             .control(Role::Switch, verify.clone())
             .aria_toggled(verified.into());
         let verification = ducktape_host::a11y::Patch {
-            disabled: busy,
+            disabled: !settable,
             ..Default::default()
         }
         .on(switch)
@@ -498,7 +496,8 @@ impl Join {
             super::account::toggle(verified, palette)
                 .debug_selector(|| "join/verification/switch".to_owned()),
         )
-        .when(!busy, |row| {
+        .when(!settable, |row| row.opacity(look::PREPARING))
+        .when(settable, |row| {
             row.on_click(cx.listener(move |this, _, _, cx| {
                 this.shared.session.update(cx, |session, cx| {
                     session.set_join_verification(!verified, cx)
@@ -528,7 +527,11 @@ impl Join {
             .overflow_y_scroll()
             .track_scroll(&self.scroll)
             .child(top);
-        if !known.networks.is_empty() {
+        let networks = match switching {
+            true => Vec::new(),
+            false => ducktape_host::session::networks_of(&known, &session),
+        };
+        if !networks.is_empty() {
             body = body.child(
                 div()
                     .min_h(px(40.))
@@ -542,7 +545,6 @@ impl Join {
                     ),
             );
         }
-        let networks = ducktape_host::session::networks_of(&known, &session);
         for (at, network) in networks.iter().enumerate() {
             let node = network.node_in_use();
             body = body.child(self.recent(at, node, &session.connected_rpc, palette, cx));
@@ -647,9 +649,6 @@ impl Join {
             )
             .on_click(cx.listener(move |this, _, _, cx| {
                 let url = url.clone();
-                if this.switching(cx) {
-                    return this.switch(|session, cx| session.switch(url, cx), cx);
-                }
                 this.shared
                     .session
                     .update(cx, |session, cx| session.connect(url, cx));
@@ -1145,6 +1144,7 @@ pub(super) fn notice(id: &'static str, said: Words, palette: Palette) -> Statefu
 
 pub(super) enum Kind {
     Primary,
+    Danger,
     Small,
     Quiet,
 }
@@ -1157,7 +1157,7 @@ pub(super) fn button(
     busy: bool,
     palette: Palette,
 ) -> gpui_kit::Stateful<Div> {
-    let wide = matches!(kind, Kind::Primary);
+    let wide = matches!(kind, Kind::Primary | Kind::Danger);
     let (height, role, weight, tone, ground, edge) = match kind {
         Kind::Primary => (
             look::PRIMARY,
@@ -1166,6 +1166,14 @@ pub(super) fn button(
             palette.primary_foreground(),
             Some(palette.primary()),
             Some(palette.primary()),
+        ),
+        Kind::Danger => (
+            look::PRIMARY,
+            look::BODY,
+            FontWeight::MEDIUM,
+            palette.background(),
+            Some(palette.danger()),
+            Some(palette.danger()),
         ),
         Kind::Small => (
             look::SMALL_BUTTON,

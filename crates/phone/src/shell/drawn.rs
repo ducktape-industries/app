@@ -1,7 +1,7 @@
 //! What Root's render draws from the owners, derived at the top: one compare-first slice per
 //! part, read in render only while its part is on screen, so an owner that moves redraws the
 //! window only when what is on screen changes.
-use super::join;
+use super::{home, join};
 use ducktape_host::locale::Phrase;
 use ducktape_host::runtime::devices::Allowed;
 use ducktape_host::runtime::{ProgramList, RailRow};
@@ -35,19 +35,27 @@ impl Heading {
     }
 }
 
-/// What the Account tab draws beyond its heading and the rail's rows.
+/// What the Settings tab and a network's page draw beyond the heading and the rail's rows.
 #[derive(Clone, Default, PartialEq)]
 pub(super) struct AccountDrawn {
-    /// The session as the Networks rows read it: the one in hand.
+    /// The session as the networks read it: the node in hand, how it answers, the one reached for
+    /// and what its reach says.
     pub(super) networks: SessionState,
     /// The device's known networks and their order.
     pub(super) known: KnownState,
     pub(super) signer_key: String,
     pub(super) keyring: String,
     pub(super) roles: Option<abi::Roles>,
-    pub(super) founded: Option<u64>,
     /// The network's views allowed the camera or microphone.
     pub(super) allowed: Vec<Allowed>,
+}
+
+impl AccountDrawn {
+    /// The program that fills `role`, once the rail lists its view.
+    pub(super) fn view_of(&self, role: &str, rows: &[RailRow]) -> Option<&'static str> {
+        let program = self.roles.as_ref()?.bound(role).ok()?;
+        home::row_of(rows, program).map(|row| row.program)
+    }
 }
 
 /// The slices Root's render reads, each made once with the window.
@@ -170,13 +178,15 @@ fn account(shared: &Shared, reads: &Reads) -> AccountDrawn {
             verify_everything: session.verify_everything,
             network: session.network.clone(),
             chain: session.chain.clone(),
+            link: session.link.clone(),
+            reaching: session.reaching.clone(),
+            unreached: session.unreached.clone(),
             ..SessionState::default()
         },
         known: reads.read(&shared.known).get().clone(),
         signer_key: account.get().signer_key().to_owned(),
         keyring: account.keyring().to_owned(),
         roles: node.map(|node| node.roles.clone()),
-        founded: node.map(|node| node.time),
         allowed: (reads.read(&shared.common.allowed).get().iter())
             .filter(|(view, _)| view.chain == session.chain)
             .cloned()

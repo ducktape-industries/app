@@ -194,8 +194,8 @@ pub enum SessionEvent {
     Reaching,
     /// The node at `origin` answered: the console comes forward.
     Connected { origin: String },
-    /// The node being reached was not, and why: nothing moved.
-    NotReached(Phrase),
+    /// The node at `origin` was reached for and not reached, and why: nothing moved.
+    NotReached { origin: String, said: Phrase },
     /// Something else asked of the network in hand failed, and why.
     Failed(Phrase),
 }
@@ -425,6 +425,11 @@ impl Session {
         self.reach.heads = Rc::new(move |_: &str| heads.clone());
     }
 
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn status_through(&mut self, status: StatusSource) {
+        self.reach.status = Rc::new(move |_: &str| status.clone());
+    }
+
     fn hand_runtime(
         &mut self,
         client: &backend::RpcClient,
@@ -445,7 +450,7 @@ impl Session {
                     ),
                 );
                 self.disconnect(cx);
-                self.connect_failed(said, cx);
+                self.connect_failed(origin, said, cx);
                 return false;
             }
             self.client = Some(client.clone());
@@ -474,16 +479,7 @@ impl Session {
         if self.network.chain().is_none_or(|bound| bound == chain) {
             return false;
         }
-        self.edit(
-            |state| {
-                state.connecting = false;
-                state.reaching.clear();
-                if state.connected {
-                    state.endpoint = addressed(&state.connected_rpc);
-                }
-            },
-            cx,
-        );
+        self.request_over(cx);
         cx.emit(Elsewhere {
             origin: origin.to_owned(),
             chain: chain.to_owned(),
@@ -715,7 +711,7 @@ impl Session {
                 },
                 cx,
             );
-            self.connect_failed(not_kept(), cx);
+            self.connect_failed(origin, not_kept(), cx);
             return false;
         }
         let verified = self.known.read(cx).get().verifies(origin);
@@ -898,17 +894,7 @@ impl Session {
         answer: Result<backend::NodeStatus, noded_client::Error>,
         cx: &mut Context<Self>,
     ) {
-        self.connect = None;
-        self.edit(
-            |state| {
-                state.connecting = false;
-                state.reaching.clear();
-                if state.connected {
-                    state.endpoint = addressed(&state.connected_rpc);
-                }
-            },
-            cx,
-        );
+        self.request_over(cx);
         match answer {
             Ok(status) => {
                 self.let_go(cx);
@@ -931,6 +917,21 @@ impl Session {
     ) {
         self.aim(&origin, &source, false, cx);
         self.connect_answered(origin, source, Ok(status), cx);
+    }
+
+    /// The request out is over, whatever it found; the attempt it was of ends at [`Session::let_go`].
+    fn request_over(&mut self, cx: &mut Context<Self>) {
+        self.connect = None;
+        self.edit(
+            |state| {
+                state.connecting = false;
+                state.reaching.clear();
+                if state.connected {
+                    state.endpoint = addressed(&state.connected_rpc);
+                }
+            },
+            cx,
+        );
     }
 
     fn aim(
@@ -1181,7 +1182,7 @@ impl Session {
         }
         let keyring = match backend::keyring_of(&status.network, status.time, &status.genesis) {
             Ok(keyring) => keyring,
-            Err(error) => return self.connect_failed(error, cx),
+            Err(error) => return self.connect_failed(&origin, error, cx),
         };
         let network = status.network.clone();
         let seat = self.keys.of(&chain, &network);
@@ -1252,7 +1253,7 @@ impl Session {
                 format!("{who}의 답을 이 앱이 읽지 못했습니다: {sentence}"),
             )
         });
-        self.connect_failed(unread, cx);
+        self.connect_failed(&origin, unread, cx);
     }
 
     /// The request of the attempt for the node at `origin` ended with no status: asked once more
@@ -1271,7 +1272,7 @@ impl Session {
         if !goes_on {
             self.let_go(cx);
         }
-        self.connect_failed(said, cx);
+        self.connect_failed(&origin, said, cx);
     }
 
     /// Why the node at `origin`, which has no address, did not answer: what its reach says, or that
@@ -1324,7 +1325,7 @@ impl Session {
         )
     }
 
-    fn connect_failed(&mut self, error: Phrase, cx: &mut Context<Self>) {
+    fn connect_failed(&mut self, origin: &str, error: Phrase, cx: &mut Context<Self>) {
         let said = error.clone();
         self.edit(
             |state| match state.connected {
@@ -1333,7 +1334,10 @@ impl Session {
             },
             cx,
         );
-        cx.emit(SessionEvent::NotReached(said));
+        cx.emit(SessionEvent::NotReached {
+            origin: origin.to_owned(),
+            said,
+        });
     }
 
     /// The poll's answer: a status, or none.
@@ -1731,10 +1735,32 @@ impl Session {
         true
     }
 
-    /// A node taken off the Recent list.
+    /// A node taken off this device, and the attempt to reach it over: its answer does not bring it back.
     pub fn forget(&mut self, url: &str, cx: &mut Context<Self>) {
         let _timed = timed();
+        let in_hand = self.state.connected_rpc == url;
+        let asked = self.state.reaching == url;
+        let tried = self.tried.as_ref().is_some_and(|it| it.origin == url);
+        let reached_for = (asked | tried) & !in_hand;
+        if reached_for {
+            self.request_over(cx);
+            self.let_go(cx);
+        }
         (self.known.clone()).update(cx, |known, cx| known.forget(url, cx));
+    }
+
+    /// The network `node` is of taken off this device with every node of it, left first when it is the one in hand.
+    pub fn forget_network(&mut self, node: &str, cx: &mut Context<Self>) {
+        let networks = super::networks_of(self.known.read(cx).get(), &self.state);
+        let Some(network) = networks.into_iter().find(|network| network.holds(node)) else {
+            return;
+        };
+        if network.current() {
+            self.disconnect(cx);
+        }
+        for node in &network.nodes {
+            self.forget(&node.url, cx);
+        }
     }
 
     /// A failure said under the address field (a window that would not

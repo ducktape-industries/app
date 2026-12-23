@@ -253,8 +253,8 @@ newest Linux archive of each channel.
   a view with its program's notifier beside it, since notices come whether or
   not it was opened, and code packed before its manifest was lifted out. The
   phone starts every view as it connects, so it reads them all.
-  Phone join and Account, and desktop Settings → Networks, offer **Verify
-  everything**. It is saved per chain and node, off for a new node. When on,
+  The phone's join and the page of the network in use (its Settings › Networks),
+  and desktop Settings → Networks, offer **Verify everything**. It is saved per chain and node, off for a new node. When on,
   full framed blobs are hash-checked before sections are extracted; raw
   trusted sections never satisfy that read. Bare view blobs are always
   hash-checked in full. Changing the setting reloads the connection's views

@@ -9,9 +9,9 @@
 //! Notifications, Account) under the tab bar, or the program on top, its
 //! view seated full screen with the shell's back and menu in its title row
 //! ([`running`]); the shell's own pages over either (a program's page, its
-//! capabilities, from the menu's About); a sheet over all (the program's
-//! menu, the Account tab's Add a device and
-//! Switch network, the consent sheet). Each program
+//! capabilities, from the menu's About; a network's, from Settings); a sheet
+//! over all (the program's menu, the Account tab's Add a device and Add a
+//! network, the consent sheet). Each program
 //! opened keeps one seat, placed with the safe body and in front only
 //! while it is on top and the window is: a program left stays warm where
 //! it was (wasm-mobile SPEC §7.1).
@@ -41,8 +41,10 @@ mod group;
 mod home;
 mod join;
 mod look;
+mod network;
 mod networks;
 mod notice;
+mod notifications;
 mod running;
 mod share_log;
 mod sheet;
@@ -61,8 +63,8 @@ use ducktape_host::render::{RowEnds, Uncovers, ViewTree};
 use ducktape_host::runtime::notify::{self, Entry, Opened as Banner, Permission};
 use ducktape_host::runtime::{self, Back, ItemAsked, Placed, consent, create};
 use ducktape_host::session::{
-    AccountEvent, AccountState, Derived, Elsewhere, Opening, Place, Seats, SeatsEvent, Session,
-    SessionEvent, Shared, slot_feed,
+    AccountEvent, AccountState, Derived, Elsewhere, KnownNetwork, Opening, Place, Seats,
+    SeatsEvent, Session, SessionEvent, Shared, slot_feed,
 };
 use ducktape_host::text_input::TextInput;
 use futures::StreamExt as _;
@@ -333,7 +335,7 @@ fn hear_stack(shared: &Shared, stack: &Entity<Stack>, cx: &mut App) {
         move |session, event: &SessionEvent, cx| match event {
             SessionEvent::Connected { .. } => take_up(&session, &taking, cx),
             SessionEvent::LeftNetwork => leave(cx),
-            SessionEvent::Reaching | SessionEvent::NotReached(_) | SessionEvent::Failed(_) => {}
+            SessionEvent::Reaching | SessionEvent::NotReached { .. } | SessionEvent::Failed(_) => {}
         },
     )
     .detach();
@@ -647,13 +649,15 @@ fn serve_door(calls: ducktape_host::ax::Calls, cx: &mut App) -> gpui_kit::Task<(
 }
 
 /// What the stack shows full screen: a tab root, the program on top, or
-/// the shell's own page pushed over them (a program's page).
+/// the shell's own page pushed over them (a program's, a group's, a
+/// network's by its `network::key`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Page {
     Root(Tab),
     Program(&'static str, u64),
     About(&'static str),
     Group(&'static str),
+    Network(&'static str),
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -683,13 +687,16 @@ impl Page {
             Page::Group(group) => {
                 format!("screen::group/{}", ducktape_host::runtime::slug(group)).into()
             }
+            Page::Network(network) => {
+                format!("screen::network/{}", ducktape_host::runtime::slug(network)).into()
+            }
         }
     }
 
     fn instance(self) -> Option<u64> {
         match self {
             Page::Program(_, instance) => Some(instance),
-            Page::Root(_) | Page::About(_) | Page::Group(_) => None,
+            Page::Root(_) | Page::About(_) | Page::Group(_) | Page::Network(_) => None,
         }
     }
 
@@ -703,7 +710,7 @@ impl Page {
 
     /// One of the shell's own pages, pushed over the stack.
     fn pushed(self) -> bool {
-        matches!(self, Page::About(_) | Page::Group(_))
+        matches!(self, Page::About(_) | Page::Group(_) | Page::Network(_))
     }
 }
 
@@ -773,9 +780,12 @@ pub struct Root {
     /// An alert over everything but the consent sheet (Expo `Alert`): its
     /// title and its sentence, dismissed by OK or Back.
     alert: Option<(Phrase, Phrase)>,
-    /// The shell's own pages over the stack, the top last: a program's
-    /// page.
+    /// The shell's own pages over the stack, the top last.
     pages: Vec<Page>,
+    /// The node a network's page switched to that was not reached, and why.
+    unreached: Option<(String, Phrase)>,
+    /// The network last forgotten, for its page to draw as it slides off.
+    network_left: Option<KnownNetwork>,
     /// Where this phone's key is kept, as the store said for the keyring
     /// named (Expo reads it once per keyring): its words, or why the store
     /// did not say.
@@ -912,8 +922,11 @@ impl Root {
                 |root, _, event: &SessionEvent, cx| match event {
                     SessionEvent::LeftNetwork => root.left_network(cx),
                     SessionEvent::Connected { origin } => root.switched(origin, cx),
-                    SessionEvent::NotReached(said) => root.switch_failed(said.clone(), cx),
-                    SessionEvent::Reaching | SessionEvent::Failed(_) => {}
+                    SessionEvent::Reaching => root.reached_anew(cx),
+                    SessionEvent::NotReached { origin, said } => {
+                        root.switch_failed(origin, said.clone(), cx)
+                    }
+                    SessionEvent::Failed(_) => {}
                 },
             ),
             cx.subscribe_in(&search, window, |_, _, event: &InputEvent, _, cx| {
@@ -940,6 +953,7 @@ impl Root {
             }),
         ];
         subscriptions.extend(crate::os::follow(window, cx));
+        subscriptions.extend(notifications::follow(&stack, cx));
         let (code, code_keys, typed) = approve::field(window, cx);
         subscriptions.push(typed);
         let (view_memory, view_memory_keys, typed_memory) =
@@ -960,6 +974,8 @@ impl Root {
             consent: None,
             alert: None,
             pages: Vec::new(),
+            unreached: None,
+            network_left: None,
             storage: None,
             panes: slot::Panes::default(),
             placed: Default::default(),
@@ -1053,7 +1069,7 @@ impl Root {
     fn open_as(&mut self, program: &'static str, arrival: Arrival, cx: &mut Context<Self>) -> u64 {
         self.set_sheet(None, cx);
         let from = self.page(cx);
-        self.pages.clear();
+        self.keep_pages(0, cx);
         let (instance, route) = self.stack.update(cx, |stack, cx| {
             let route = stack.waking(program);
             let instance = stack.push_as(program, arrival);
@@ -1076,7 +1092,7 @@ impl Root {
     fn open_new(&mut self, program: &'static str, cx: &mut Context<Self>) -> u64 {
         self.set_sheet(None, cx);
         let from = self.page(cx);
-        self.pages.clear();
+        self.keep_pages(0, cx);
         let instance = self.stack.update(cx, |stack, cx| {
             let instance = stack.push_new(program);
             cx.notify();
@@ -1096,10 +1112,20 @@ impl Root {
         cx.notify();
     }
 
+    /// Only the first `kept` of the shell's pages stay. A network's page
+    /// going, a switch made on it waits no longer.
+    fn keep_pages(&mut self, kept: usize, cx: &mut Context<Self>) {
+        let gone = self.pages.split_off(kept.min(self.pages.len()));
+        let switches = gone.iter().any(|page| matches!(page, Page::Network(_)));
+        if switches {
+            (self.shared.session).update(cx, |session, cx| session.waits_for_its_way(false, cx));
+        }
+    }
+
     /// The shell's page on top popped.
     fn pop_page(&mut self, cx: &mut Context<Self>) {
         let from = self.page(cx);
-        self.pages.pop();
+        self.keep_pages(self.pages.len().saturating_sub(1), cx);
         self.moved(from, true, cx);
         cx.notify();
     }
@@ -1136,8 +1162,7 @@ impl Root {
         }
     }
 
-    /// Switch network over the Account tab, its field holding the last node
-    /// reached, the keys in it.
+    /// Add a network over the Settings tab, its field empty and the keys in it.
     fn show_switch(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.join
             .update(cx, |join, cx| join.open_switch(window, cx));
@@ -1159,7 +1184,7 @@ impl Root {
     }
 
     /// A switch landed (another node of the chain in hand, the node in hand
-    /// itself, or another chain, which left the network first): Switch
+    /// itself, or another chain, which left the network first): Add a
     /// network goes, before the screen goes where the host sends it (with
     /// no account there, the join, whole). A switch a link of another
     /// network's made: the link opens here, once the network lists its
@@ -1184,17 +1209,27 @@ impl Root {
     }
 
     fn close_switch(&mut self, cx: &mut Context<Self>) {
-        if self.sheet == Some(Sheet::Switch) {
+        let switches = matches!(self.sheet, Some(Sheet::Switch | Sheet::Node(_)));
+        if switches {
             self.close_sheet(cx);
         }
     }
 
-    fn switch_failed(&mut self, said: Phrase, cx: &mut Context<Self>) {
+    fn reached_anew(&mut self, cx: &mut Context<Self>) {
+        self.unreached = None;
+        cx.notify();
+    }
+
+    fn switch_failed(&mut self, origin: &str, said: Phrase, cx: &mut Context<Self>) {
         self.switching = None;
         if self.sheet == Some(Sheet::Switch) {
             self.join
                 .update(cx, |join, cx| join.switch_failed(said, cx));
             return;
+        }
+        if self.tells_of(origin, cx) {
+            self.unreached = Some((origin.to_owned(), said));
+            return cx.notify();
         }
         if self.shared.session.read(cx).get().connected {
             let toast = &self.shared.toast;
@@ -1203,14 +1238,15 @@ impl Root {
     }
 
     /// What the stack shows now: the shell's page on top (a program's page
-    /// while the network lists it), else the program on top, else the
-    /// tab's root.
+    /// while the network lists it, a network's while this phone knows it),
+    /// else the program on top, else the tab's root.
     fn page(&self, cx: &App) -> Page {
         let listed = |page: &&Page| match page {
             Page::About(program) => home::row_of(self.drawn.rows(cx), program).is_some(),
             Page::Group(group) => home::listed(self.drawn.rows(cx))
                 .iter()
                 .any(|row| row.group.as_deref() == Some(*group)),
+            Page::Network(network) => self.known_network(network, cx).is_some(),
             _ => true,
         };
         if let Some(&page) = self.pages.last().filter(listed) {
@@ -1461,7 +1497,7 @@ impl Root {
                 let tree = seat.tree().filter(|_| seat.hears_back())?;
                 return Some(BackMoves::PageInView(tree, Uncovers::Parent));
             }
-            Page::About(_) | Page::Group(_) => return Some(BackMoves::Screen),
+            Page::About(_) | Page::Group(_) | Page::Network(_) => return Some(BackMoves::Screen),
             Page::Program(..) => {}
         }
         let Some(seat) = self.seat_on_screen(cx) else {
@@ -1588,7 +1624,7 @@ impl Root {
         self.paging = None;
         self.drawer = None;
         self.set_sheet(None, cx);
-        self.pages.clear();
+        self.keep_pages(0, cx);
         self.stack.update(cx, |stack, cx| {
             stack.pick(tab, now);
             cx.notify();
@@ -1703,7 +1739,7 @@ impl Root {
     /// a drag down, Cancel, a program or a tab's root opened over it, its
     /// approval, the network left), forgets what it found and drops its
     /// call, as the desktop's dialog closing does; what it showed is kept
-    /// to draw it going. Switch network going, an attempt made on it waits
+    /// to draw it going. Add a network going, an attempt made on it waits
     /// no longer. A finger on the sheet lets go of it.
     fn set_sheet(&mut self, sheet: Option<Sheet>, cx: &mut Context<Self>) {
         if self.sheet == sheet {
@@ -1875,7 +1911,7 @@ impl Root {
         self.set_sheet(None, cx);
         self.alert = None;
         self.panes = slot::Panes::default();
-        self.pages.clear();
+        self.keep_pages(0, cx);
         self.links_waiting_for_the_views.clear();
         // left for no node the link's switch reached (a disconnect, or a
         // switch of the reader's own): that switch is over
@@ -2353,19 +2389,18 @@ impl Root {
                 )
             }
             // the address screen's own scroller shrinks under the room
-            Sheet::Switch => (
-                t.says("Switch network", "네트워크 전환"),
-                div()
+            Sheet::Switch => {
+                let name = t.says("Add a network", "네트워크 추가");
+                let content = div()
                     .min_h_0()
                     .flex()
                     .flex_col()
-                    .child(sheet::title(
-                        t.says("Switch network", "네트워크 전환"),
-                        palette,
-                    ))
-                    .child(self.join.clone())
-                    .into_any_element(),
-            ),
+                    .child(sheet::title(name.clone(), palette))
+                    .child(self.join.clone());
+                (name, content.into_any_element())
+            }
+            Sheet::Node(url) => network::node_sheet(url, palette, cx),
+            Sheet::ForgetNetwork(network) => self.forget_sheet(network, palette, cx)?,
         };
         let close = Self::close_sheet;
         Some(sheet::frame("sheet", name, content, at, close, palette, cx))
@@ -2651,6 +2686,11 @@ impl Root {
                 let badges = self.drawn.badges(cx).clone();
                 let page = group::page(group, &members, &badges, palette, cx);
                 let body = safe().flex().flex_col().pb(edges.bottom).child(page);
+                layer.child(body)
+            }
+            Page::Network(network) => {
+                let page = self.network_page(network, palette, cx);
+                let body = safe().flex().flex_col().pb(edges.bottom).children(page);
                 layer.child(body)
             }
             Page::Program(program, instance) => {
@@ -2954,7 +2994,9 @@ mod tests {
     mod https;
     mod korean;
     mod network_drawer;
+    mod network_page;
     mod notice;
+    mod notifications;
     mod typing;
     use super::*;
     use ducktape_host::runtime::Roster;
@@ -3038,6 +3080,14 @@ mod tests {
         cx.executor().allow_parking();
         cx.update(gpui_kit::init);
         let (shared, stack) = cx.update(seated);
+        shown(shared, stack, cx)
+    }
+
+    fn shown(
+        shared: Shared,
+        stack: Entity<Stack>,
+        cx: &mut TestAppContext,
+    ) -> (Entity<Root>, Entity<Stack>, &mut VisualTestContext) {
         let (root, cx) =
             cx.add_window_view(|window, cx| Root::new(shared.clone(), stack.clone(), window, cx));
         cx.update(|window, _| window.activate_window());
@@ -3069,9 +3119,57 @@ mod tests {
         shared: &Shared,
         cx: &mut gpui_kit::App,
     ) -> (Arc<dyn push::Device>, Entity<push::Registrar>) {
-        let device: Arc<dyn push::Device> = Arc::new(crate::device::Handset);
+        let device: Arc<dyn push::Device> = Arc::new(Unasking);
         let registrar = push::Registrar::start(shared.clone(), device.clone(), cx);
         (device, registrar)
+    }
+
+    /// This phone with a store that never answers. Its registrar asks a node nothing before that read, so what a
+    /// node said of notices is what the test said, and never how fast a real connection was refused.
+    struct Unasking;
+
+    impl wake::Items for Unasking {
+        fn get<'a>(&'a self, _: &'a str) -> rt::Fut<'a, Result<Option<Vec<u8>>, Phrase>> {
+            Box::pin(std::future::pending())
+        }
+
+        fn change<'a>(
+            &'a self,
+            _: &'a str,
+            _: wake::Change<'a>,
+        ) -> rt::Fut<'a, Result<(), Phrase>> {
+            Box::pin(std::future::pending())
+        }
+    }
+
+    impl push::Device for Unasking {
+        fn kind(&self) -> push::Kind {
+            crate::device::Handset.kind()
+        }
+
+        fn address(&self, relay: push::RelayAt) -> rt::Fut<'static, Option<push::Address>> {
+            crate::device::Handset.address(relay)
+        }
+
+        fn allowed(&self) -> push::Allowed {
+            crate::device::Handset.allowed()
+        }
+
+        fn moved(&self) -> async_channel::Receiver<()> {
+            crate::device::Handset.moved()
+        }
+
+        fn items(&self) -> push::Kept {
+            Arc::new(Unasking)
+        }
+
+        fn show(&self, woken: push::Woken) {
+            crate::device::Handset.show(woken);
+        }
+
+        fn allow(&self) -> Option<Box<dyn Fn()>> {
+            crate::device::Handset.allow()
+        }
     }
 
     /// A swipe let go, through the window as the OS's is.
@@ -3386,7 +3484,7 @@ mod tests {
         run_out(cx);
     }
 
-    /// Switch network over the Account tab, as its row opens it.
+    /// Add a network over the Settings tab, as its row opens it.
     fn show_switch(root: &Entity<Root>, cx: &mut VisualTestContext) {
         cx.update(|window, cx| root.update(cx, |root, cx| root.show_switch(window, cx)));
         run_out(cx);
@@ -3468,7 +3566,7 @@ mod tests {
     /// nothing pushed over it, its sections drawn under the big title down
     /// to the version at the foot; Add a device only while this phone holds
     /// an account. Add a device opens its sheet over the tab with nothing
-    /// the last one found, Switch network its own; Back closes each, back
+    /// the last one found, Add a network its own; Back closes each, back
     /// to the tab. A view asking for the reader's account (a header's
     /// avatar) picks the tab too, the program left open where it was.
     #[gpui_kit::test]
@@ -3658,7 +3756,7 @@ mod tests {
         assert_eq!(
             sheet_up(&root, cx),
             (Some(Sheet::Switch), false),
-            "an approval closed Switch network"
+            "an approval closed Add a network"
         );
     }
 
@@ -4891,11 +4989,11 @@ mod tests {
         assert_eq!(shown(cx), (false, false, false, false), "off again");
     }
 
-    /// Back on Switch network closes an alert over it first, then the
+    /// Back on Add a network closes an alert over it first, then the
     /// sheet, back to the screen under it: never the address screen's own
     /// Back, which puts the app behind the others.
     #[gpui_kit::test]
-    fn back_on_switch_network_closes_an_alert_first_then_the_sheet_and_never_leaves_the_app(
+    fn back_on_add_a_network_closes_an_alert_first_then_the_sheet_and_never_leaves_the_app(
         cx: &mut TestAppContext,
     ) {
         let (root, _, cx) = phone(cx);
@@ -4914,13 +5012,13 @@ mod tests {
         );
         run_out(cx);
         root.update(cx, |root, cx| root.back(cx));
-        assert_eq!(sheet(cx), None, "Back did not close Switch network");
+        assert_eq!(sheet(cx), None, "Back did not close Add a network");
         let page = root.read_with(cx, |root, cx| root.page(cx));
         assert_eq!(page, Page::Root(Tab::Home));
     }
 
-    /// On a network, Continue on the node in hand (the field holds it, the
-    /// keys in it, the sheet at its top) closes Switch network at once; a
+    /// On a network, Add a network opens at its top, its field empty and the
+    /// keys in it; Continue on the node in hand, typed, closes it at once; a
     /// switch whose node does not answer says why under the field, not in a
     /// notice over it, and the sheet stays; one that lands closes it.
     #[gpui_kit::test]
@@ -4962,7 +5060,7 @@ mod tests {
             root.update(cx, |root, cx| root.show_switch(window, cx));
             join.read(cx).scroll.offset().y
         });
-        assert_eq!(top, px(0.), "Switch network opened scrolled down");
+        assert_eq!(top, px(0.), "Add a network opened scrolled down");
         run_out(cx);
         let focused = cx.update(|window, cx| {
             join.read(cx)
@@ -4972,6 +5070,12 @@ mod tests {
                 .is_focused(window)
         });
         assert!(focused, "the keys were not in the field");
+        cx.update(|window, cx| {
+            let field = join.read(cx).node.clone();
+            assert_eq!(field.read(cx).value(), "", "an address nobody typed");
+            field.update(cx, |field, cx| field.set_value(ORIGIN, window, cx));
+        });
+        run_out(cx);
         let at = cx.debug_bounds("join/connect").expect("Continue drawn");
         cx.simulate_click(at.center(), gpui_kit::Modifiers::none());
         cx.run_until_parked();
@@ -5039,7 +5143,7 @@ mod tests {
         assert_eq!(paste_over(&search, "pages", cx), "pages", "Home's filter");
         show_switch(&root, cx);
         let access = "🦆abc";
-        assert_eq!(paste_over(&node, access, cx), access, "Switch network");
+        assert_eq!(paste_over(&node, access, cx), access, "Add a network");
         root.update(cx, |root, cx| root.back(cx));
         run_out(cx);
         show_approve(&root, cx);
@@ -5051,7 +5155,7 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn a_way_that_opens_late_is_taken_up_only_while_switch_network_is_up(cx: &mut TestAppContext) {
+    fn a_way_that_opens_late_is_taken_up_only_while_add_a_network_is_up(cx: &mut TestAppContext) {
         use ducktape_host::backend::reach::Reaching;
         use ducktape_host::session::SessionState;
         use ducktape_host::session::tests::source;
@@ -5109,7 +5213,7 @@ mod tests {
     }
 
     #[gpui_kit::test]
-    fn what_switch_network_is_given_is_read_by_the_session_as_the_first_join_is(
+    fn what_add_a_network_is_given_is_read_by_the_session_as_the_first_join_is(
         cx: &mut TestAppContext,
     ) {
         let (root, _, cx) = phone(cx);

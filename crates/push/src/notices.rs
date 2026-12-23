@@ -119,6 +119,16 @@ impl Refusal {
 }
 
 impl Notices {
+    /// What keeps them from coming, or may, in a word, where a list has no room for the sentence.
+    pub fn brief(&self, tongue: Tongue) -> Option<Words> {
+        let (english, korean) = match self {
+            Notices::On | Notices::Setting => return None,
+            Notices::Waiting => ("Not answering", "응답하지 않습니다"),
+            Notices::Unkept(_) | Notices::Off(_) => ("No notifications", "알림이 오지 않습니다"),
+        };
+        Some(tongue.says(english, korean))
+    }
+
     /// Whether it is so whatever this device lets through: a browser that was not allowed has no address either.
     pub(crate) fn stands_alone(&self) -> bool {
         matches!(

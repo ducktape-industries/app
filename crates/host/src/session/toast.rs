@@ -47,7 +47,7 @@ impl Toast {
                 SessionEvent::Failed(said) => this.failed(said.clone(), cx),
                 SessionEvent::LeftNetwork
                 | SessionEvent::Connected { .. }
-                | SessionEvent::NotReached(_) => {}
+                | SessionEvent::NotReached { .. } => {}
             }),
             cx.subscribe(account, |this, _, event: &AccountEvent, cx| {
                 if let AccountEvent::Done(said) = event {
