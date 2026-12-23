@@ -68,6 +68,7 @@ mod send_trace;
 mod sensors;
 mod sheet;
 mod sideways;
+pub use page_motion::Uncovers;
 pub use sideways::SidewaysDrag;
 mod style;
 mod surfaces;
@@ -392,6 +393,7 @@ pub struct ViewTree {
     /// page on top; and the swipe dragging that page off.
     kept: std::collections::BTreeMap<u32, Entity<ViewTree>>,
     finger: Option<page_motion::Finger>,
+    back_queued: bool,
     /// A drawn sheet's detent and drag.
     sheets: HashMap<AuthoredPath, sheet::SheetState>,
     /// The sheet this render built, laid over the root (`sheet.rs`).
@@ -550,6 +552,7 @@ impl ViewTree {
             page_motion: None,
             kept: Default::default(),
             finger: None,
+            back_queued: false,
             leaving: None,
             leaving_at: None,
             body: None,

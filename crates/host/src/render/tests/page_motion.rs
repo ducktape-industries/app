@@ -1,10 +1,4 @@
-//! A view's page change under a finger: a deeper page slides in over the
-//! one it was opened from, a shallower one is uncovered, and both land
-//! at the still layout; a page at the same depth and Reduce Motion slide
-//! nothing, and a pointer window slides by the pointer's own motion. The page going keeps its lists where they
-//! were left and takes no press. The edge swipe drags a page off the page
-//! kept under it, slides it back let go short, and pops it from where the
-//! finger let go when the view answers its Back with the page under.
+//! A view's page change, and the swipe back that drags the page on top off the one Back shows.
 use super::*;
 use std::time::Duration;
 
@@ -287,7 +281,7 @@ fn a_pop_gives_the_page_it_uncovers_its_list_where_it_was_left(cx: &mut gpui_kit
         "the room's list started over"
     );
     later(&tree, &mut native, crate::motion::idiom().push.duration);
-    assert!(tree.update(&mut native, |tree, cx| tree.drag_page(0.3, 0., cx)));
+    assert!(drag(&tree, &mut native, 0.3));
     crate::contract::testing::touch_first_for_test(false);
 }
 
@@ -347,7 +341,19 @@ fn drag_at(
     progress: f32,
     speed: f32,
 ) -> bool {
-    let followed = tree.update(native, |tree, cx| tree.drag_page(progress, speed, cx));
+    drag_off(tree, native, Uncovers::Parent, (progress, speed))
+}
+
+fn drag_off(
+    tree: &Entity<ViewTree>,
+    native: &mut gpui_kit::VisualTestContext,
+    uncovers: Uncovers,
+    (progress, speed): (f32, f32),
+) -> bool {
+    let followed = tree.update(native, |tree, cx| {
+        let held = tree.page_finger().is_some() || tree.hold_page(uncovers, cx);
+        held && tree.drag_page(progress, speed, cx)
+    });
     native.update(crate::render::draw_frame);
     followed
 }
@@ -420,7 +426,7 @@ fn a_swipe_let_go_as_back_pops_from_where_the_finger_left(cx: &mut gpui_kit::Tes
     crate::contract::testing::touch_first_for_test(true);
     let (tree, mut native) = pushed(cx);
     assert!(drag(&tree, &mut native, 0.4));
-    tree.update(&mut native, |tree, _| tree.heard_back());
+    tree.update(&mut native, |tree, _| tree.back_heard());
     assert!(
         !drag(&tree, &mut native, 0.6),
         "a page let go followed again"
@@ -468,7 +474,7 @@ fn a_page_let_go_starts_at_the_fingers_speed(cx: &mut gpui_kit::TestAppContext) 
     later(&tree, &mut native, crate::motion::idiom().push.duration);
 
     assert!(drag_at(&tree, &mut native, 0.2, 3.));
-    tree.update(&mut native, |tree, _| tree.heard_back());
+    tree.update(&mut native, |tree, _| tree.back_heard());
     show(&tree, &mut native, page("rooms", 0));
     assert_eq!(velocity(&native), Some(3.), "popped from still");
     crate::contract::testing::touch_first_for_test(false);
@@ -479,7 +485,7 @@ fn a_back_answered_without_a_pop_slides_the_page_back(cx: &mut gpui_kit::TestApp
     crate::contract::testing::touch_first_for_test(true);
     let (tree, mut native) = pushed(cx);
     assert!(drag(&tree, &mut native, 0.4));
-    tree.update(&mut native, |tree, _| tree.heard_back());
+    tree.update(&mut native, |tree, _| tree.back_heard());
     show(&tree, &mut native, page("room", 1));
     assert_eq!(
         finger(&tree, &native),
@@ -499,23 +505,80 @@ fn a_back_answered_without_a_pop_slides_the_page_back(cx: &mut gpui_kit::TestApp
 }
 
 #[gpui_kit::test]
-fn a_page_with_none_kept_under_it_does_not_follow(cx: &mut gpui_kit::TestAppContext) {
+fn a_page_with_none_kept_under_it_follows_over_a_blank(cx: &mut gpui_kit::TestAppContext) {
     crate::contract::testing::touch_first_for_test(true);
     let (tree, mut native) = open(cx, page("room", 1));
-    assert!(
-        !drag(&tree, &mut native, 0.3),
-        "a page opened straight followed"
-    );
-    assert_eq!(left(&mut native, "room"), 0.);
+    assert!(drag(&tree, &mut native, 0.3), "opened straight, it stayed");
+    near(left(&mut native, "room"), WIDTH * 0.3, "opened straight");
+    tree.update(&mut native, |tree, _| tree.back_heard());
     show(&tree, &mut native, page("rooms", 0));
+    near(left(&mut native, "room"), WIDTH * 0.3, "the pop's start");
     later(&tree, &mut native, crate::motion::idiom().push.duration);
     show(&tree, &mut native, page("member", 2));
     later(&tree, &mut native, crate::motion::idiom().push.duration);
+    assert!(drag(&tree, &mut native, 0.3), "two over the one kept");
     assert!(
-        !drag(&tree, &mut native, 0.3),
-        "a page two over the one kept followed"
+        !drawn(&mut native, "rooms"),
+        "a page that Back does not show is under the finger"
     );
-    assert_eq!(finger(&tree, &native), None);
+    let_go_short(&tree, &mut native);
+    later(&tree, &mut native, crate::motion::idiom().push.duration);
+    assert_eq!(left(&mut native, "member"), 0.);
+    crate::contract::testing::touch_first_for_test(false);
+}
+
+#[gpui_kit::test]
+fn a_swipe_uncovers_the_page_back_shows_and_no_other(cx: &mut gpui_kit::TestAppContext) {
+    crate::contract::testing::touch_first_for_test(true);
+    let (tree, mut native) = pushed(cx);
+    show(&tree, &mut native, page("thread", 2));
+    later(&tree, &mut native, crate::motion::idiom().push.duration);
+    let under = [
+        (Uncovers::Parent, [true, false]),
+        (Uncovers::Root, [false, true]),
+        (Uncovers::Unseen, [false, false]),
+    ];
+    for (uncovers, shown) in under {
+        assert!(drag_off(&tree, &mut native, uncovers, (0.4, 0.)));
+        near(left(&mut native, "thread"), WIDTH * 0.4, "the page on top");
+        assert_eq!(
+            ["room", "rooms"].map(|page| drawn(&mut native, page)),
+            shown,
+            "{uncovers:?}"
+        );
+        let_go_short(&tree, &mut native);
+        later(&tree, &mut native, crate::motion::idiom().push.duration);
+    }
+    crate::contract::testing::touch_first_for_test(false);
+}
+
+#[gpui_kit::test]
+fn a_page_let_go_as_a_return_pops_to_the_place_shown_at_any_depth(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    crate::contract::testing::touch_first_for_test(true);
+    for (place, depth) in [("other", 1), ("thread", 2), ("rooms", 0)] {
+        let (tree, mut native) = pushed(cx);
+        assert!(drag_off(&tree, &mut native, Uncovers::Unseen, (0.4, 0.)));
+        tree.update(&mut native, |tree, _| {
+            tree.back_returned();
+            tree.set_back_queued(true);
+        });
+        show(&tree, &mut native, page("room", 1));
+        assert_eq!(
+            finger(&tree, &native),
+            Some((0.4, true)),
+            "{place}: a frame before the return's let the page go"
+        );
+        tree.update(&mut native, |tree, _| tree.set_back_queued(false));
+        show(&tree, &mut native, page(place, depth));
+        assert_eq!(finger(&tree, &native), None);
+        near(left(&mut native, "room"), WIDTH * 0.4, place);
+        later(&tree, &mut native, crate::motion::idiom().push.duration);
+        assert_eq!(left(&mut native, place), 0.);
+        assert!(!drawn(&mut native, "room"), "{place}: the page left stayed");
+        assert_eq!(frames(&mut native), 0, "{place}: a frame once still");
+    }
     crate::contract::testing::touch_first_for_test(false);
 }
 

@@ -1211,6 +1211,25 @@ impl View {
         self.stream_item(id, payload);
     }
 
+    pub(crate) fn hears_returns(&self) -> bool {
+        self.subscribers.first(super::Topic::Return).is_some()
+    }
+
+    pub(crate) fn back_queued(&self) -> bool {
+        let returns = self.subscribers.of(super::Topic::Return);
+        let mut pending = self.pending.iter();
+        let is_pending = pending.any(|event| match event {
+            wire::Event::Back { .. } => true,
+            wire::Event::Response { id, .. } => returns.contains(id),
+            _ => false,
+        });
+        let network = self.connection.on.get().filter(|_| self.hears_returns());
+        is_pending
+            || network.is_some_and(|network| {
+                crate::runtime::return_waits(&network, self.program, self.instance)
+            })
+    }
+
     pub fn sync_answer(&mut self) {
         let Some(id) = self.subscribers.first(super::Topic::Answered) else {
             return;

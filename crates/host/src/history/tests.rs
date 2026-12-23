@@ -86,7 +86,7 @@ fn a_stacked_window_leaves_its_last_visit_by_its_seats_root_and_then_the_seat() 
     window.arrive(1, Arrival::Front);
     assert!(!window.leads_back());
     window.visit(1, b"room/17".to_vec());
-    assert!(window.leads_back());
+    assert_eq!(window.ahead(), Ahead::SeatRoot(1));
     assert_eq!(window.back(), Return::Restore(1, Vec::new()));
     assert!(!window.leads_back());
     assert_eq!(window.back(), Return::Root);
@@ -127,7 +127,7 @@ fn a_seat_that_named_no_place_stood_on_its_root_and_a_link_s_visit_has_no_root_u
     window.arrive(1, Arrival::Front);
     assert!(!window.leads_back());
     window.visit(1, b"5/stats".to_vec());
-    assert_eq!(window.ahead(), Ahead::Place(1));
+    assert_eq!(window.ahead(), Ahead::SeatRoot(1));
     window.arrive(2, Arrival::Link);
     window.visit(2, b"room/17".to_vec());
     assert_eq!(window.back(), Return::Focus(1));

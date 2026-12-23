@@ -19,8 +19,8 @@
 //! (or its page) pushed slides in from the right over the screen it left,
 //! which moves left under a dim, and a pop is the reverse; iOS's swipe back
 //! (from the left edge, or from anywhere [`swipe`] lets it begin) drags the
-//! screen on top off under the finger (inside a program above its root
-//! page, that page, by the view's own tree), and its release carries the
+//! screen on top off under the finger (where Back stays inside a program,
+//! its page, by the view's own tree), and its release carries the
 //! finger's speed into the rest of the move; a sheet slides up
 //! over a fading scrim and down again, or down under a finger
 //! ([`sheet`]), and so does what failed ([`notice`]); what was done and
@@ -54,7 +54,7 @@ use ducktape_host::contract::{Boot, KeyStorage, OsServices, Signal, SoftKeyboard
 use ducktape_host::history::Arrival;
 use ducktape_host::kept::Keeper;
 use ducktape_host::motion::{self, Shown, Slide, Tween};
-use ducktape_host::render::ViewTree;
+use ducktape_host::render::{Uncovers, ViewTree};
 use ducktape_host::runtime::notify::{self, Entry, Opened as Banner, Permission};
 use ducktape_host::runtime::{Back, Placed, consent};
 use ducktape_host::session::{
@@ -668,6 +668,14 @@ struct Move {
     tween: Tween,
 }
 
+/// What a Back from the screen on top moves.
+enum BackMoves {
+    /// The screen itself, off the one under it.
+    Screen,
+    /// The page of the view on top, inside it, off the one Back shows there.
+    PageInView(Entity<ViewTree>, Uncovers),
+}
+
 /// How far a tab's swipe settles once let go: as UIKit's pop, so it keeps
 /// the finger's speed (`Curve::thrown`), on Android too, whose pager
 /// (`ViewPager`) carries the fling into its settle as well.
@@ -1139,7 +1147,7 @@ impl Root {
             return Some(below.unwrap_or_else(|| top.unwrap_or(root)));
         }
         stack.top()?;
-        if stack.returns_within_its_seat() {
+        if stack.uncovers_within_its_seat().is_some() {
             return None;
         }
         let under = stack
@@ -1180,18 +1188,6 @@ impl Root {
         cx.notify();
     }
 
-    /// iOS's swipe back, `x` points in, moving at `speed` points per second:
-    /// the screen on top follows the finger while a Back would pop it (a
-    /// program's page, or a program on top whose view does not hear Back
-    /// itself) and nothing is over it.
-    /// When the view on top hears Back (a page above its root), its own
-    /// page follows inside it instead, if its tree keeps the page under
-    /// (`ViewTree::drag_page`), and that tree hears the release, whatever is
-    /// on top by then. Under Reduce Motion nothing follows; the
-    /// release is Back as before. A swipe begun while the stack moves does
-    /// not follow either. At a tab root the swipe pages the tabs instead,
-    /// either way, until let go; tabs still settling are caught where they
-    /// are, as a pager's page is.
     fn drag(&mut self, x: f32, speed: f32, cx: &mut Context<Self>) {
         if self.drawer.is_some() {
             return self.drag_networks(x, speed, cx);
@@ -1220,15 +1216,20 @@ impl Root {
             }
             self.swiped = None;
         }
-        let busy = self.sliding(cx);
-        if self.dragged.is_none() && (busy || !self.can_drag(cx)) {
-            if !busy
-                && let Some(tree) = self.view_swiped(cx)
-                && tree.update(cx, |tree, cx| tree.drag_page(progress, shares, cx))
-            {
-                self.swiped = Some(tree.downgrade());
+        if self.dragged.is_none() {
+            let holds_still = self.covered(cx) || self.sliding(cx) || motion::reduced(cx);
+            let follows = self.back_moves(cx).filter(|_| !holds_still);
+            match follows {
+                None => return,
+                Some(BackMoves::PageInView(tree, uncovers)) => {
+                    let held = tree.update(cx, |tree, cx| {
+                        tree.hold_page(uncovers, cx) && tree.drag_page(progress, shares, cx)
+                    });
+                    self.swiped = held.then(|| tree.downgrade());
+                    return;
+                }
+                Some(BackMoves::Screen) => {}
             }
-            return;
         }
         // a move that has ended may not be cleared yet: it is over
         self.moving = None;
@@ -1353,18 +1354,33 @@ impl Root {
             && !self.sliding(cx)
     }
 
-    /// Whether a swipe back beginning now from anywhere on the screen
-    /// drags a screen off one under it ([`swipe`]): nothing of the stack
-    /// moves, no swipe is under way, and the screen on top follows a drag,
-    /// or the view's page on top does inside it.
-    fn swipe_opens(&self, cx: &App) -> bool {
-        if self.sliding(cx) || self.swipe.is_some() {
-            return false;
+    fn back_moves(&self, cx: &App) -> Option<BackMoves> {
+        match self.page(cx) {
+            Page::Root(_) => return None,
+            Page::About(_) | Page::Group(_) => return Some(BackMoves::Screen),
+            Page::Program(..) => {}
         }
-        self.can_drag(cx)
-            || self
-                .view_swiped(cx)
-                .is_some_and(|tree| tree.read(cx).can_drag_page(cx))
+        let Some(seat) = self.top_seat(cx) else {
+            return Some(BackMoves::Screen);
+        };
+        let seat = seat.read(cx);
+        let uncovers = match seat.hears_back() {
+            true => Some(Uncovers::Parent),
+            false => self.stack.read(cx).uncovers_within_its_seat(),
+        };
+        let in_view = seat.tree().zip(uncovers);
+        let in_view = in_view.map(|(tree, uncovers)| BackMoves::PageInView(tree, uncovers));
+        Some(in_view.unwrap_or(BackMoves::Screen))
+    }
+
+    fn swipe_opens(&self, cx: &App) -> bool {
+        let rests = !self.covered(cx) && !self.sliding(cx) && self.swipe.is_none();
+        rests
+            && match self.back_moves(cx) {
+                None => false,
+                Some(BackMoves::Screen) => true,
+                Some(BackMoves::PageInView(tree, _)) => tree.read(cx).page_rests(cx),
+            }
     }
 
     /// What this draw shows a swipe back's start ([`swipe::publish`]), read
@@ -1399,33 +1415,12 @@ impl Root {
         .size_0()
     }
 
-    fn can_drag(&self, cx: &App) -> bool {
-        if self.covered(cx) || motion::reduced(cx) || self.under(cx).is_none() {
-            return false;
-        }
-        self.page(cx).pushed()
-            || self
-                .top_seat(cx)
-                .is_none_or(|seat| !seat.read(cx).hears_back())
-    }
-
     /// Whether the join, or a sheet, the consent sheet or an alert of the
     /// shell's, is over the stack.
     fn covered(&self, cx: &App) -> bool {
         let covered = self.consent.is_some() || self.alert.is_some() || self.sheet.is_some();
         let covered = covered || self.drawer.is_some();
         covered || join::step(*self.shared.screen.read(cx).get()).is_some()
-    }
-
-    /// The tree of the view on top when the edge swipe is the view's own:
-    /// nothing of the shell's over it, and the view hears Back.
-    fn view_swiped(&self, cx: &App) -> Option<Entity<ViewTree>> {
-        if self.covered(cx) || !self.pages.is_empty() {
-            return None;
-        }
-        let seat = self.top_seat(cx)?;
-        let seat = seat.read(cx);
-        seat.hears_back().then(|| seat.tree()).flatten()
     }
 
     /// The swipe let go short of Back: the screen on top slides back into
@@ -1633,6 +1628,9 @@ impl Root {
             Popped::Place(program, instance, place) => {
                 let network = &self.shared.net.network;
                 ducktape_host::runtime::return_to(network, program, instance, place);
+                if let Some(seat) = self.top_seat(cx) {
+                    seat.update(cx, |seat, cx| seat.returned(cx));
+                }
             }
         }
         self.moved(from, true, cx);
@@ -5392,14 +5390,8 @@ mod tests {
         })
     }
 
-    /// A swipe from anywhere begins over the plain part of a view's page
-    /// with a page under it, never over a scroller with room to scroll
-    /// sideways (one whose content fits takes no sideways drag): a swipe
-    /// that starts there is the scroller's, and only the left edge's drags
-    /// the page from there. None begins at Home, while a finger holds the
-    /// page or it slides, or under an alert (one of what covers the screen).
     #[gpui_kit::test]
-    fn a_swipe_from_anywhere_begins_over_plain_content_not_a_sideways_scroller(
+    fn a_swipe_from_anywhere_begins_unless_a_scroller_under_it_scrolls_back(
         cx: &mut TestAppContext,
     ) {
         const SWIPED: &str = "phone-anywhere-test";
@@ -5444,8 +5436,13 @@ mod tests {
         assert_eq!(wide.size.height, px(100.));
         let rightward = point(px(300.), px(40.));
         assert!(
+            swipe::begins_here(wide.center(), rightward),
+            "no swipe began over a scroller at its start"
+        );
+        scroll_sideways(wide.center(), -300., cx);
+        assert!(
             !swipe::begins_here(wide.center(), rightward),
-            "a swipe began over the sideways scroller"
+            "a swipe began over a scroller that scrolls back"
         );
         let above = point(wide.center().x, wide.top() - px(50.));
         assert!(swipe::begins_here(above, rightward), "over plain content");
@@ -5477,6 +5474,194 @@ mod tests {
         run_out(cx);
         assert!(!swipe::published().open, "a swipe began under an alert");
         ducktape_host::contract::testing::touch_first_for_test(false);
+    }
+
+    fn scroll_sideways(at: gpui_kit::Point<gpui_kit::Pixels>, by: f32, cx: &mut VisualTestContext) {
+        use gpui_kit::{ScrollDelta, ScrollEvent, ScrollSource, TouchPhase};
+        let step = |by: f32, touch_phase| ScrollEvent {
+            position: at,
+            delta: ScrollDelta::Pixels(point(px(by), px(0.))),
+            touch_phase,
+            source: ScrollSource::Touch,
+            ..Default::default()
+        };
+        cx.simulate_event(step(0., TouchPhase::Started));
+        cx.simulate_event(step(by, TouchPhase::Moved));
+        cx.simulate_event(step(0., TouchPhase::Ended));
+        run_out(cx);
+    }
+
+    fn page_frame(key: &str, depth: u32, back: bool, busy: bool) -> view_wire::Frame {
+        view_wire::Frame {
+            root: Some(view_page(key, depth, back)),
+            busy,
+            ..Default::default()
+        }
+    }
+
+    fn open_ticking(
+        root: &Entity<Root>,
+        program: &'static str,
+        frames: &[view_wire::Frame],
+        cx: &mut VisualTestContext,
+    ) -> u64 {
+        let network = root.read_with(cx, |root, _| root.shared.net.network.clone());
+        ducktape_host::runtime::seat_ticking_for_test(&network, program, 320, frames);
+        let instance = root.update(cx, |root, cx| root.open_as(program, Arrival::Link, cx));
+        run_out(cx);
+        run_out(cx);
+        instance
+    }
+
+    fn swipe_back_from_the_middle(root: &Entity<Root>, cx: &mut VisualTestContext) -> bool {
+        let width = root.read_with(cx, |root, _| root.width);
+        let start = point(px(width / 2.), px(400.));
+        if !swipe::begins_here(start, point(px(300.), px(20.))) {
+            return false;
+        }
+        root.update(cx, |root, cx| root.drag(width * 0.75, 0., cx));
+        frames(cx);
+        true
+    }
+
+    fn page_left(key: &str, cx: &mut VisualTestContext) -> Option<f32> {
+        cx.update(|window, cx| {
+            ducktape_host::render::draw_frame(window, cx);
+            let page = view_wire::ElementIdWire::Name(key.into());
+            let page = window.try_find(ducktape_host::render::native_id(&page));
+            page.map(|page| f32::from(page.bounds().left()))
+        })
+    }
+
+    #[gpui_kit::test]
+    fn a_swipe_from_anywhere_leaves_the_page_a_link_landed_on(cx: &mut TestAppContext) {
+        const LINKED: &str = "phone-swipe-linked-test";
+        ducktape_host::contract::testing::touch_first_for_test(true);
+        let (root, stack, cx) = phone(cx);
+        let network = root.read_with(cx, |root, _| root.shared.net.network.clone());
+        let rooms = || page_frame("rooms", 0, false, true);
+        let landed = page_frame("room", 1, false, false);
+        let ticks = [rooms(), landed, page_frame("rooms", 0, false, false)];
+        let instance = open_ticking(&root, LINKED, &ticks, cx);
+        ducktape_host::runtime::listen_for_returns_for_test(&network, LINKED, instance);
+        let visit = Navigation::Visit(b"room/9".to_vec());
+        root.update(cx, |root, cx| root.navigated(instance, &visit, cx));
+        run_out(cx);
+
+        assert!(
+            swipe_back_from_the_middle(&root, cx),
+            "Back leads to the view's root, and no swipe began"
+        );
+        let width = root.read_with(cx, |root, _| root.width);
+        let room = page_left("room", cx).expect("the page under the finger");
+        assert!(
+            (room - width * 0.75).abs() < 1.,
+            "it did not follow: {room}"
+        );
+        assert!(page_left("rooms", cx).is_some(), "the root is not under it");
+        let_go(&root, cx);
+        cx.run_until_parked();
+        let room = page_left("room", cx).expect("the page going");
+        assert!((room - width * 0.75).abs() < 1., "it jumped to {room}");
+        run_out(cx);
+        assert_eq!(page_left("room", cx), None, "the page left stayed");
+        assert_eq!(page_left("rooms", cx), Some(0.));
+        assert_eq!(top(&stack, cx), Some(LINKED), "Back left the program");
+        assert!(
+            swipe_back_from_the_middle(&root, cx),
+            "none begins to leave it"
+        );
+        let_go(&root, cx);
+        run_out(cx);
+        assert_eq!(top(&stack, cx), None);
+        ducktape_host::contract::testing::touch_first_for_test(false);
+    }
+
+    #[gpui_kit::test]
+    fn a_swipe_from_anywhere_returns_to_the_place_a_link_was_followed_from(
+        cx: &mut TestAppContext,
+    ) {
+        const LINKED: &str = "phone-swipe-place-test";
+        ducktape_host::contract::testing::touch_first_for_test(true);
+        let (root, stack, cx) = phone(cx);
+        let network = root.read_with(cx, |root, _| root.shared.net.network.clone());
+        let ticks = [
+            page_frame("first", 1, false, true),
+            page_frame("second", 1, false, false),
+            page_frame("first", 1, false, false),
+        ];
+        let instance = open_ticking(&root, LINKED, &ticks, cx);
+        ducktape_host::runtime::listen_for_returns_for_test(&network, LINKED, instance);
+        for place in [b"first", b"other"] {
+            let visit = Navigation::Visit(place.to_vec());
+            root.update(cx, |root, cx| root.navigated(instance, &visit, cx));
+        }
+        run_out(cx);
+
+        assert!(
+            swipe_back_from_the_middle(&root, cx),
+            "Back leads to another place of the view, and no swipe began"
+        );
+        let width = root.read_with(cx, |root, _| root.width);
+        let second = page_left("second", cx).expect("the page under the finger");
+        assert!((second - width * 0.75).abs() < 1., "it did not follow");
+        let_go(&root, cx);
+        cx.run_until_parked();
+        let second = page_left("second", cx).expect("the page going");
+        assert!((second - width * 0.75).abs() < 1., "it jumped to {second}");
+        run_out(cx);
+        assert_eq!(page_left("second", cx), None, "the page left stayed");
+        assert_eq!(page_left("first", cx), Some(0.));
+        assert_eq!(top(&stack, cx), Some(LINKED), "Back left the program");
+        ducktape_host::contract::testing::touch_first_for_test(false);
+    }
+
+    #[gpui_kit::test]
+    fn a_swipe_from_anywhere_pops_a_page_whose_parent_was_never_drawn(cx: &mut TestAppContext) {
+        const DEEP: &str = "phone-swipe-deep-test";
+        ducktape_host::contract::testing::touch_first_for_test(true);
+        let (root, stack, cx) = phone(cx);
+        let ticks = [
+            page_frame("room", 1, true, false),
+            page_frame("rooms", 0, false, false),
+        ];
+        open_ticking(&root, DEEP, &ticks, cx);
+
+        assert!(
+            swipe_back_from_the_middle(&root, cx),
+            "the view hears Back, and no swipe began"
+        );
+        let width = root.read_with(cx, |root, _| root.width);
+        let room = page_left("room", cx).expect("the page under the finger");
+        assert!(
+            (room - width * 0.75).abs() < 1.,
+            "it did not follow: {room}"
+        );
+        let_go(&root, cx);
+        cx.run_until_parked();
+        let room = page_left("room", cx).expect("the page going");
+        assert!((room - width * 0.75).abs() < 1., "it jumped to {room}");
+        run_out(cx);
+        assert_eq!(page_left("room", cx), None, "the page popped stayed");
+        assert_eq!(page_left("rooms", cx), Some(0.));
+        assert_eq!(top(&stack, cx), Some(DEEP), "Back left the program");
+        ducktape_host::contract::testing::touch_first_for_test(false);
+    }
+
+    #[gpui_kit::test]
+    fn a_swipe_from_anywhere_goes_back_under_reduce_motion(cx: &mut TestAppContext) {
+        let (root, stack, cx) = phone(cx);
+        cx.update(|_, cx| cx.set_reduce_motion(true));
+        root.update(cx, |root, cx| root.open(PROGRAM, cx));
+        run_out(cx);
+        assert!(
+            swipe_back_from_the_middle(&root, cx),
+            "no swipe begins under Reduce Motion"
+        );
+        assert_eq!(root.read_with(cx, |root, _| root.dragged), None);
+        let_go(&root, cx);
+        run_out(cx);
+        assert_eq!(top(&stack, cx), None);
     }
 
     /// The tabs' swipe under way: the tab it settles beside, its offset at

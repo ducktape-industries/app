@@ -46,6 +46,8 @@ pub enum Ahead {
     Seat(u64),
     /// Another place of this seat, which stays in front.
     Place(u64),
+    /// This seat's root, which stays in front.
+    SeatRoot(u64),
 }
 
 /// Where Back leads.
@@ -75,8 +77,13 @@ impl History {
         match self.visits.as_slice() {
             [] => Ahead::Root,
             [only] if self.leads_nowhere_from(only) => Ahead::Root,
-            [only] => Ahead::Place(only.seat),
-            [.., before, current] if before.seat == current.seat => Ahead::Place(current.seat),
+            [only] => Ahead::SeatRoot(only.seat),
+            [.., before, current] if before.seat == current.seat => {
+                match self.stands_on_its_root(before) {
+                    true => Ahead::SeatRoot(current.seat),
+                    false => Ahead::Place(current.seat),
+                }
+            }
             [.., before, _] => Ahead::Seat(before.seat),
         }
     }

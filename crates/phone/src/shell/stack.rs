@@ -10,6 +10,7 @@
 //! made again finds the stack and the seats as they were (SPEC §7.5).
 
 use ducktape_host::history::{Ahead, Arrival, History, Return};
+use ducktape_host::render::Uncovers;
 use ducktape_host::runtime::intern;
 use rt::time::Instant;
 use serde::{Deserialize, Serialize};
@@ -146,9 +147,13 @@ impl Stack {
         Some((self.program_of(instance)?, instance))
     }
 
-    /// Whether Back leads to another place of the seat on top, which stays there.
-    pub fn returns_within_its_seat(&self) -> bool {
-        matches!(self.history.ahead(), Ahead::Place(_))
+    /// What Back shows in the seat on top, when it leads to another place of that seat.
+    pub fn uncovers_within_its_seat(&self) -> Option<Uncovers> {
+        match self.history.ahead() {
+            Ahead::Place(_) => Some(Uncovers::Unseen),
+            Ahead::SeatRoot(_) => Some(Uncovers::Root),
+            Ahead::Root | Ahead::Seat(_) => None,
+        }
     }
 
     /// The view in seat `instance` shows `place` now.
@@ -500,7 +505,7 @@ mod tests {
         stack.visit(chat, b"general/9".to_vec());
         assert_eq!(stack.push_as("chat", Arrival::Link), chat);
         stack.visit(chat, b"random/3".to_vec());
-        assert!(stack.returns_within_its_seat());
+        assert_eq!(stack.uncovers_within_its_seat(), Some(Uncovers::Unseen));
         assert_eq!(stack.under_seat(), None);
         assert_eq!(
             stack.back(now),

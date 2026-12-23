@@ -928,6 +928,7 @@ fn a_sideways_scroller_in_a_drawn_frame_takes_a_sideways_drag_over_the_tree_arou
     };
     assert_eq!(code.bounds.origin.y, px(100.));
     assert_eq!(code.bounds.size.height, px(100.));
-    assert!(code.takes(code.bounds.center(), px(300.)));
-    assert!(!code.takes(point(px(150.), px(50.)), px(300.)));
+    assert!(code.takes(code.bounds.center(), px(-300.)));
+    assert!(!code.takes(code.bounds.center(), px(300.)));
+    assert!(!code.takes(point(px(150.), px(50.)), px(-300.)));
 }

@@ -1,25 +1,6 @@
-//! A view's page change, moved as the phone moves a screen. A view draws
-//! only the page on top of its stack, marked with its depth
-//! (`wire::Interactivity::page`, set by the SDK's `design::page`); the
-//! first marked container of a frame is the page it shows. When a frame
-//! shows another page at another depth, the host slides the new page in
-//! over the old (deeper: a push) or the old off the new (shallower: a pop),
-//! by the phone's own motion (`motion::stack`), while the old page is drawn
-//! from the frame that had it, in a tree of its own that nothing hears and
-//! that opens nothing (`placed.rs`: its device, call, video and web pieces empty). A
-//! page at the same depth (a tab, a page put in place of another) is not
-//! moved. Under a pointer only the pages a view marks itself move (the
-//! sidebar's levels: `design::page` marks none there), by the pointer's motion.
-//!
-//! The page a push covered stays kept, at its depth, until a pop reaches
-//! it: iOS's swipe back (the shell routes it here) drags the page on top
-//! off the page kept under it, under the finger, as UIKit's stack does.
-//! Let go short, the page slides back and the view hears nothing. Let go
-//! as a Back the view hears, the page holds where the finger left it until
-//! the view answers: a shallower page pops from there, any other answer
-//! slides it back. Either starts at the speed the finger let go at. The
-//! page under the finger is as it was left; the view's own frame takes its
-//! place on the pop.
+//! A view's page change, moved as the phone moves a screen: a frame whose first marked container
+//! (`wire::Interactivity::page`) is at another depth slides over the page before it, or off it.
+//! iOS's swipe back, routed here by the shell, drags the page on top off the one Back shows.
 use super::*;
 use crate::motion::{self, Motion, Slide, Tween};
 
@@ -45,15 +26,34 @@ pub(super) struct PageMotion {
     slide: Slide,
 }
 
+/// The page a view shows after Back, which a swipe back uncovers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Uncovers {
+    /// The page the one on top was pushed over: the view pops it.
+    Parent,
+    /// The view's root page: the window's history leads there.
+    Root,
+    /// Another place of the view, which no tree holds until the view shows it.
+    Unseen,
+}
+
+/// A Back the page under a finger was let go as, held where it is until the view answers it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum LetGo {
+    /// The view hears it: it pops a page, or stays.
+    Heard,
+    /// The window's history takes it: the view shows the place it is handed, at whatever depth.
+    Returned,
+}
+
 /// iOS's swipe back on the page on top.
-#[derive(Clone, Copy)]
 pub(super) struct Finger {
     /// How far the page is dragged off, a share of the width.
-    pub(super) progress: f32,
+    progress: f32,
     /// How fast it moves off, shares of the width per second.
-    pub(super) speed: f32,
-    /// Let go as a Back the view hears: held there for its answer.
-    pub(super) back: bool,
+    speed: f32,
+    uncovered: Entity<ViewTree>,
+    let_go: Option<LetGo>,
 }
 
 /// The page `root` shows: its first marked container.
@@ -87,13 +87,6 @@ fn page_depth(node: &wire::Node) -> Option<u32> {
 }
 
 impl ViewTree {
-    /// Takes the page the new frame shows (`page`) before the old frame
-    /// goes: when it is at another depth, under a finger, the old page is
-    /// kept to move off or under, with the scroll offsets it was left at;
-    /// a push keeps it at its depth after, for the edge swipe. A pop
-    /// drops what it uncovers and what was deeper, and starts where a
-    /// finger let go. A page put in place at the same depth keeps all of
-    /// it, a finger on it too.
     pub(super) fn turn_page(
         &mut self,
         page: Option<Shown>,
@@ -108,10 +101,12 @@ impl ViewTree {
             return;
         };
         let to = *to;
-        if depth == to {
+        let returned = self.returns_with_this_frame();
+        let put_in_place = depth == to && !returned;
+        if put_in_place {
             return;
         }
-        let pop = to < depth;
+        let pop = to < depth || returned;
         if pop {
             self.take_back_uncovered(to, styles, cx);
         }
@@ -201,102 +196,113 @@ impl ViewTree {
         });
     }
 
-    /// iOS's swipe back, `progress` (a share of the width) in and moving
-    /// at `speed` (shares per second): the page on top follows the finger
-    /// off the page kept under it, and the finger moves it (no frame is
-    /// asked for). A swipe begins only where [`Self::can_drag_page`] says.
-    /// Whether the page follows: else the swipe is the shell's own, and its
-    /// release a Back as ever.
-    pub fn drag_page(&mut self, progress: f32, speed: f32, cx: &mut Context<Self>) -> bool {
-        let progress = progress.clamp(0., 1.);
-        match self.finger {
-            // let go already, waiting for the view's answer
-            Some(Finger { back: true, .. }) => return false,
-            Some(_) => {}
-            None if self.can_follow(cx) => {
-                // a motion that has ended may not be cleared yet: it is over
-                self.page_motion = None;
-            }
-            None => return false,
-        }
-        self.finger = Some(Finger {
-            progress,
-            speed,
-            back: false,
-        });
-        self.touch_page(cx);
-        true
+    fn returns_with_this_frame(&self) -> bool {
+        let returns = |finger: &Finger| finger.let_go == Some(LetGo::Returned);
+        self.finger.as_ref().is_some_and(returns) && !self.back_queued
     }
 
-    /// Whether a swipe back beginning now drags the page on top: no finger
-    /// holds it (one let go is still waiting for the view's answer), and
-    /// the page is still, above the view's root with a page kept under it,
-    /// with no sheet or dialog over it and motion not reduced.
-    pub fn can_drag_page(&self, cx: &App) -> bool {
-        self.finger.is_none() && self.can_follow(cx)
+    pub(crate) fn set_back_queued(&mut self, queued: bool) {
+        self.back_queued = queued;
     }
 
-    fn can_follow(&self, cx: &App) -> bool {
+    pub fn page_rests(&self, cx: &App) -> bool {
         let now = motion::now(cx);
         let still = self
             .page_motion
             .as_ref()
             .is_none_or(|moving| moving.tween.is_some_and(|tween| tween.done(now)));
         let covered = !self.sheets.is_empty() || !self.dialogs.is_empty();
-        still && !covered && !motion::reduced(cx) && self.kept_under().is_some()
+        still && !covered && self.finger.is_none()
     }
 
-    /// The page kept under the one on top.
-    fn kept_under(&self) -> Option<&Entity<ViewTree>> {
-        let (_, depth) = self.page.as_ref()?;
-        self.kept.get(&depth.checked_sub(1)?)
+    pub fn hold_page(&mut self, uncovers: Uncovers, cx: &mut Context<Self>) -> bool {
+        let Some((_, depth)) = self.page else {
+            return false;
+        };
+        let pops_off_the_root = uncovers == Uncovers::Parent && depth == 0;
+        let follows = !pops_off_the_root && self.page_rests(cx) && !motion::reduced(cx);
+        if !follows {
+            return false;
+        }
+        self.page_motion = None;
+        let kept = match uncovers {
+            Uncovers::Parent => self.kept.get(&(depth - 1)),
+            Uncovers::Root => self.kept.get(&0),
+            Uncovers::Unseen => None,
+        };
+        let uncovered = match kept {
+            Some(kept) => kept.clone(),
+            None => {
+                let blank = Tree {
+                    root: wire::Node::empty(),
+                    styles: wire::Styles::default(),
+                };
+                cx.new(|_| ViewTree::new(blank))
+            }
+        };
+        self.finger = Some(Finger {
+            progress: 0.,
+            speed: 0.,
+            uncovered,
+            let_go: None,
+        });
+        true
     }
 
-    /// The swipe let go short of Back, or as a Back the view did not hear:
-    /// the page slides back over the one under it. A finger let go as a
-    /// Back the view heard waits for the view's answer instead.
+    pub fn drag_page(&mut self, progress: f32, speed: f32, cx: &mut Context<Self>) -> bool {
+        let held = self.finger.as_mut().filter(|held| held.let_go.is_none());
+        let Some(finger) = held else {
+            return false;
+        };
+        finger.progress = progress.clamp(0., 1.);
+        finger.speed = speed;
+        self.touch_page(cx);
+        true
+    }
+
     pub fn drag_page_cancelled(&mut self, cx: &mut Context<Self>) {
-        if self.finger.is_some_and(|finger| !finger.back) {
+        let held = (self.finger.as_ref()).is_some_and(|finger| finger.let_go.is_none());
+        if held {
             self.slide_back(cx);
         }
     }
 
-    /// The swipe let go as a Back the view hears: the page holds where the
-    /// finger left it until the view answers.
-    pub(crate) fn heard_back(&mut self) {
+    pub(crate) fn back_heard(&mut self) {
+        self.let_page_go(LetGo::Heard);
+    }
+
+    pub(crate) fn back_returned(&mut self) {
+        self.let_page_go(LetGo::Returned);
+    }
+
+    fn let_page_go(&mut self, as_a: LetGo) {
         if let Some(finger) = &mut self.finger {
-            finger.back = true;
+            finger.let_go = Some(as_a);
         }
     }
 
-    /// The view answered the Back the swipe let go as, and no shallower
-    /// page took the finger (it stayed, or the view drew nothing new): the
-    /// page slides back.
     pub(crate) fn back_answered(&mut self, cx: &mut Context<Self>) {
-        if self.finger.is_some_and(|finger| finger.back) {
+        let waited = (self.finger.as_ref()).is_some_and(|finger| finger.let_go.is_some());
+        if waited {
             self.slide_back(cx);
         }
     }
 
-    /// The page under the finger goes back into place over the one kept
-    /// under it, from where the finger left it and at its speed, as a
-    /// push's rest.
     fn slide_back(&mut self, cx: &mut Context<Self>) {
         let Some(finger) = self.finger.take() else {
             return;
         };
         self.touch_page(cx);
-        // no travel: already in place, nothing to slide back
-        let Some(under) = self.kept_under().filter(|_| finger.progress > 0.) else {
+        let in_place_already = finger.progress <= 0.;
+        if in_place_already {
             return;
-        };
+        }
         let (motion, slide) = motion::stack(false, cx);
         self.page_motion = Some(PageMotion {
-            leaving: under.clone(),
+            leaving: finger.uncovered,
             pop: false,
             motion,
             from: 1. - finger.progress,
-            // back into place is the other way to the finger's
             velocity: -finger.speed,
             tween: None,
             slide,
@@ -336,13 +342,10 @@ impl ViewTree {
             let progress = tween.at(now);
             let placed = moving.slide.at(progress, tween.time(now), moving.pop);
             (placed, moving.leaving.clone(), moving.pop)
-        } else if let Some(finger) = self.finger
-            && let Some(under) = self.kept_under()
-        {
-            // the finger moves it: no frame asked for
+        } else if let Some(finger) = &self.finger {
             let (_, slide) = motion::stack(true, cx);
             let placed = slide.at(finger.progress, finger.progress, true);
-            (placed, under.clone(), false)
+            (placed, finger.uncovered.clone(), false)
         } else {
             return page;
         };
@@ -404,6 +407,6 @@ impl ViewTree {
     /// whether let go as a Back waiting for the view's answer.
     #[cfg(any(test, feature = "test-support"))]
     pub fn page_finger(&self) -> Option<(f32, bool)> {
-        self.finger.map(|finger| (finger.progress, finger.back))
+        (self.finger.as_ref()).map(|finger| (finger.progress, finger.let_go.is_some()))
     }
 }

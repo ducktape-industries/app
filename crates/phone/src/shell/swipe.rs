@@ -1,15 +1,6 @@
-//! iOS's swipe back from anywhere on the screen, as iOS 26's own stacks
-//! take it (`UINavigationController`'s content pop gesture), beside the
-//! left edge's; and on either OS the tabs' swipe at a tab root, a pager's
-//! sideways swipe to the tab beside. The launcher's pan (`phone/ios/App.swift`;
-//! on Android `MainActivity`'s) asks [`begins`] (Android: [`pages`]) the
-//! moment it would start, from inside the OS's touch handling, where
-//! nothing of the app's may be reached; so each draw of the window
-//! publishes what that answer needs ([`publish`]): whether a swipe would
-//! drag a screen off one under it now, whether it would page the tabs, and
-//! where the screen takes a sideways drag itself (`ViewTree::sideways`).
-//! The left edge's swipe asks nothing: it begins over anything, as UIKit's
-//! does. Either one's release is [`crosses`]'s to judge.
+//! Where a swipe from anywhere begins: iOS's swipe back, beside the left edge's, and on either OS the tabs' at a tab root.
+//! The OS asks [`begins`] (Android: [`pages`]) inside its touch handling, where nothing of the app may be reached, so each
+//! draw publishes what the answer needs ([`publish`]). The left edge's asks nothing; [`crosses`] judges either's release.
 
 use gpui_kit::{Pixels, Point, px};
 use std::sync::{Mutex, PoisonError};
@@ -18,8 +9,8 @@ use std::time::Duration;
 /// What the last draw showed, as a swipe's start reads it.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Shown {
-    /// A swipe would drag the screen on top off one under it: there is one
-    /// under, nothing is over the screen, nothing moves, no finger is on it.
+    /// Back leads somewhere from the screen on top, whatever a finger would
+    /// see move; nothing is over it, nothing moves, no finger is on it.
     pub open: bool,
     /// A sideways swipe would page the tabs: a tab root is on screen,
     /// nothing is over it, nothing moves, no finger is on it.

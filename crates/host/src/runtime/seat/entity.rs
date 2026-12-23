@@ -931,10 +931,20 @@ impl Seat {
         view.pending.push(wire::Event::Back { handler });
         drop(locked);
         if let Some(tree) = &self.tree {
-            tree.update(cx, |tree, _| tree.heard_back());
+            tree.update(cx, |tree, _| tree.back_heard());
         }
         self.turn(cx);
         Back::Heard
+    }
+
+    pub fn returned(&mut self, cx: &mut Context<Self>) {
+        let answers = match &lock(&self.mounted).slot {
+            Slot::Ready(view) => view.fault.is_none() && view.hears_returns(),
+            _ => false,
+        };
+        if let Some(tree) = self.tree.as_ref().filter(|_| answers) {
+            tree.update(cx, |tree, _| tree.back_returned());
+        }
     }
 
     /// The linear memory of the view running here, in bytes, as its runner
@@ -1479,11 +1489,7 @@ impl Seat {
             .viewport_sent
             .map(|body| crate::render::zoom::body_in_window_pixels(body, zoom));
         let first_tree = ticks == 0 && view.ticks == 1;
-        // a Back still queued has not been answered by this frame
-        let back_queued = view
-            .pending
-            .iter()
-            .any(|event| matches!(event, wire::Event::Back { .. }));
+        let back_queued = view.back_queued();
         drop(locked);
 
         // a pane draws a placed seat's tree; nothing draws an unplaced or
@@ -1517,6 +1523,7 @@ impl Seat {
                     tree.set_pictures(pictures);
                     tree.set_pressed(pressed);
                     tree.set_trace_frame(rev);
+                    tree.set_back_queued(back_queued);
                     tree.replace_touched(root, &asked, touched, cx)
                 }),
                 (_, adopt) => {

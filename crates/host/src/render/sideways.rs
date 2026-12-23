@@ -1,6 +1,6 @@
 //! What takes a sideways drag itself in a tree's last draw, the frames it drew included, for the
-//! phone's swipe from anywhere: a sideways scroller with room to scroll takes either way, a node
-//! hearing the wheel (a finger's pan) takes the way its `pans` declares, either way when it declares none.
+//! phone's swipe from anywhere: a sideways scroller takes the ways it has room left to scroll, a node
+//! hearing the wheel (a finger's pan) the way its `pans` declares, either way when it declares none.
 use super::*;
 use gpui_kit::Overflow;
 
@@ -18,6 +18,47 @@ impl SidewaysDrag {
             Some(wire::Pans::Right) => moving_x > px(0.),
         };
         goes_its_way && self.bounds.contains(&start)
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Ways {
+    left: bool,
+    right: bool,
+}
+
+impl Ways {
+    fn of_a_pan(only: Option<wire::Pans>) -> Self {
+        Self {
+            left: only != Some(wire::Pans::Right),
+            right: only != Some(wire::Pans::Left),
+        }
+    }
+
+    fn left_to_scroll(handle: &ScrollHandle) -> Self {
+        let offset = f32::from(handle.offset().x);
+        let most = f32::from(handle.max_offset().x);
+        Self {
+            left: offset + most > 0.,
+            right: offset < 0.,
+        }
+    }
+
+    fn or(self, other: Self) -> Self {
+        Self {
+            left: self.left || other.left,
+            right: self.right || other.right,
+        }
+    }
+
+    fn drag_over(self, bounds: Bounds<Pixels>) -> Option<SidewaysDrag> {
+        let only = match (self.left, self.right) {
+            (false, false) => return None,
+            (true, true) => None,
+            (true, false) => Some(wire::Pans::Left),
+            (false, true) => Some(wire::Pans::Right),
+        };
+        Some(SidewaysDrag { bounds, only })
     }
 }
 
@@ -44,24 +85,21 @@ impl ViewTree {
             true => (self.scrolls.get(&self.authored_path)).map(|scroller| scroller.handle.clone()),
             false => None,
         };
-        let only = match sideways {
-            true => None,
-            false => pans,
-        };
+        let panned = wheel.then(|| Ways::of_a_pan(pans));
         let drawn = self.owned().sideways.clone();
         let mark = canvas(
             move |bounds, window, _| {
-                let (bounds, takes) = match &handle {
-                    Some(handle) => (handle.bounds(), wheel || handle.max_offset().x > px(0.)),
-                    None => (bounds, true),
-                };
+                let scrolled = (handle.as_ref())
+                    .filter(|_| sideways)
+                    .map(Ways::left_to_scroll);
+                let bounds = handle.as_ref().map_or(bounds, ScrollHandle::bounds);
                 let shown = bounds.intersect(&window.content_mask().bounds);
-                if takes && shown.size.width > px(0.) && shown.size.height > px(0.) {
-                    drawn.borrow_mut().push(SidewaysDrag {
-                        bounds: shown,
-                        only,
-                    });
-                }
+                let in_sight = shown.size.width > px(0.) && shown.size.height > px(0.);
+                let ways = [panned, scrolled].into_iter().flatten().reduce(Ways::or);
+                let drag = ways
+                    .filter(|_| in_sight)
+                    .and_then(|ways| ways.drag_over(shown));
+                drawn.borrow_mut().extend(drag);
             },
             |_, _, _, _| {},
         )

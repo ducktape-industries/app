@@ -296,6 +296,13 @@ fn route_waiting(network: &Network, program: &'static str, instance: u64) -> Opt
         })
 }
 
+fn return_waits(network: &Network, program: &'static str, instance: u64) -> bool {
+    let program = current_id(network, program);
+    let pending = pending_routes().lock().expect("pending routes");
+    let waiting = pending.get(&(network.id, program, instance));
+    matches!(waiting, Some(Destination::Return(_)))
+}
+
 fn take_destination(
     network: &Network,
     program: &'static str,
@@ -907,6 +914,15 @@ pub fn listen_for_routes_for_test(network: &Network, program: &str, instance: u6
         panic!("{program} is not seated");
     };
     view.subscribers.add(Topic::Route, 99);
+}
+
+#[cfg(any(test, feature = "test-support"))]
+pub fn listen_for_returns_for_test(network: &Network, program: &str, instance: u64) {
+    let registry = network.seats.lock().unwrap();
+    let Slot::Ready(view) = &mut registry[&(program, instance)].lock().unwrap().slot else {
+        panic!("{program} is not seated");
+    };
+    view.subscribers.add(Topic::Return, 97);
 }
 
 #[cfg(any(test, feature = "test-support"))]
