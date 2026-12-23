@@ -338,7 +338,9 @@ and the layer that draws it takes one with `of(t)`, so it follows a language
 chosen later. What no type can hold, the unit tests in `crates/locale/src/bare.rs`
 read out of the sources: gpui's own calls take any text, and so do `as_is` and
 `io::Error::other`, and none is given a sentence in one language or an error
-whole.
+whole. A page's script (`crates/av/src/**/*.js`) answers with a code or the
+browser's own words, never a sentence, and the Rust that called it words the
+code.
 
 A layer that draws takes `Tongue::of(cx)`, and a derived slice
 `locale::read(reads)`, which derives again when the language moves. Where the

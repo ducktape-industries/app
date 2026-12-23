@@ -1,6 +1,6 @@
-//! What no type here holds, read out of the sources: gpui's own calls draw and name an element
-//! with any `&str`, and `as_is` and `io::Error::other` take any text. None is given a sentence in one
-//! language, and an error's own words are never the whole of what a reader gets.
+//! What no type here holds, read out of the sources: gpui's own calls draw and name an element with any `&str`,
+//! `as_is` and `io::Error::other` take any text, and a page's script answers Rust with any string. None gives a
+//! sentence in one language, and an error's own words are never the whole of what a reader gets.
 
 use std::path::Path;
 
@@ -116,7 +116,16 @@ fn lifted(source: &str) -> Vec<&str> {
     LIFTED.into_iter().filter(whole).collect()
 }
 
-fn found_in(roots: &[&str], bare: fn(&str) -> Vec<&str>) -> Vec<String> {
+fn scripted(source: &str) -> Vec<&str> {
+    let code = source
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("//"));
+    code.flat_map(|line| line.split(['"', '\'', '`']))
+        .filter(|text| text.ends_with('.') && is_a_sentence(text))
+        .collect()
+}
+
+fn found_in(roots: &[&str], kind: &str, bare: fn(&str) -> Vec<&str>) -> Vec<String> {
     let mut folders: Vec<_> = roots
         .iter()
         .map(|root| Path::new(env!("CARGO_MANIFEST_DIR")).join(root))
@@ -134,7 +143,7 @@ fn found_in(roots: &[&str], bare: fn(&str) -> Vec<&str>) -> Vec<String> {
                 folders.push(path);
                 continue;
             }
-            if path.extension().is_some_and(|ext| ext == "rs") {
+            if path.extension().is_some_and(|ext| ext == kind) {
                 let source = std::fs::read_to_string(&path).unwrap();
                 let said = bare(&source).into_iter();
                 found.extend(said.map(|said| format!("{}: {said}", path.display())));
@@ -183,13 +192,13 @@ fn a_sentence_is_told_from_a_name_in_the_escape() {
 
 #[test]
 fn no_shell_draws_words_in_one_language() {
-    let found = found_in(&SHELLS, drawn_bare);
+    let found = found_in(&SHELLS, "rs", drawn_bare);
     assert!(found.is_empty(), "{found:#?}");
 }
 
 #[test]
 fn no_sentence_of_the_apps_is_passed_as_no_word_of_its() {
-    let found = found_in(&SPEAKERS, escaped);
+    let found = found_in(&SPEAKERS, "rs", escaped);
     assert!(found.is_empty(), "{found:#?}");
 }
 
@@ -200,7 +209,7 @@ fn an_error_the_app_makes_says_why_in_both_languages() {
         ["the browser gave no lock"]
     );
     assert!(refused("Err(Error::other(Told(phrase(\"No lock.\", \"잠금 없음\"))))").is_empty());
-    let found = found_in(&SPEAKERS, refused);
+    let found = found_in(&SPEAKERS, "rs", refused);
     assert!(found.is_empty(), "{found:#?}");
 }
 
@@ -212,6 +221,23 @@ fn no_error_is_all_a_reader_gets() {
     );
     let said = "phrase(format!(\"It failed: {error}\"), format!(\"실패했습니다: {error}\"))";
     assert!(lifted(said).is_empty());
-    let found = found_in(&SPEAKERS, lifted);
+    let found = found_in(&SPEAKERS, "rs", lifted);
+    assert!(found.is_empty(), "{found:#?}");
+}
+
+#[test]
+fn a_pages_script_answers_with_a_code_and_never_a_sentence() {
+    assert_eq!(
+        scripted("throw new Error(\"No worker runs. Reload the page.\");"),
+        ["No worker runs. Reload the page."]
+    );
+    for coded in [
+        "throw new Error(\"untaken\");",
+        "// No worker runs, so a \"film\" fails. Reload the page.",
+        "const url = new URL(`movie/${id}`, worker.scriptURL).href;",
+    ] {
+        assert!(scripted(coded).is_empty(), "{coded}");
+    }
+    let found = found_in(&SPEAKERS, "js", scripted);
     assert!(found.is_empty(), "{found:#?}");
 }

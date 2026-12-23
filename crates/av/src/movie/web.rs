@@ -156,12 +156,16 @@ impl Drop for Player {
 }
 
 fn unplayed(why: String) -> Phrase {
-    match why.is_empty() {
-        true => phrase(
+    match why.as_str() {
+        "" => phrase(
             "This browser can't play this video.",
             "이 브라우저에서는 이 동영상을 재생할 수 없습니다.",
         ),
-        false => phrase(
+        "untaken" => phrase(
+            "This page's service worker does not run, so it plays no video. Reload the page.",
+            "이 페이지의 서비스 워커가 실행되지 않아 동영상을 재생하지 못합니다. 페이지를 새로고침하세요.",
+        ),
+        _ => phrase(
             format!("This browser can't play this video: {why}"),
             format!("이 브라우저에서는 이 동영상을 재생할 수 없습니다: {why}"),
         ),

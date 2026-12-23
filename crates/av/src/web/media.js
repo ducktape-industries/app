@@ -314,7 +314,7 @@ export class Cam {
 
   static async openScreen(frame, ended, withSound, sound) {
     if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
-      throw new DOMException("This browser shares no screen.", "NotFoundError");
+      throw new DOMException("", "NotFoundError");
     }
     const stream = await navigator.mediaDevices.getDisplayMedia({
       video: true,

@@ -41,7 +41,7 @@ export function on_cancel(port, cancel) {
   };
 }
 
-const UNTAKEN = "This page's service worker does not run, so it plays no video. Reload the page.";
+const UNTAKEN = "untaken";
 
 async function taken(workers) {
   if (workers.controller) return workers.controller;
