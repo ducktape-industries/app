@@ -858,8 +858,7 @@ fn a_nowrap_field_keeps_each_line_whole_inside_its_box(cx: &mut gpui_kit::TestAp
     );
     native.update(|window, cx| {
         tree.update(cx, |tree, cx| {
-            tree.root = rooted(false);
-            cx.notify();
+            tree.replace(rooted(false), &[], cx);
         });
         crate::render::draw_frame(window, cx);
     });
@@ -1490,30 +1489,31 @@ fn a_mention_lands_as_one_span_and_its_space_follows_it(cx: &mut gpui_kit::TestA
     );
 }
 
+fn mention(width: f32) -> wire::Node {
+    let style = div().w(px(240.)).h(px(80.)).style().clone();
+    let mut root = area("doc", None, "hi @Ada @Bo", style);
+    let wire::Node::Field {
+        tokens,
+        drawn_tokens,
+        children,
+        ..
+    } = &mut root
+    else {
+        unreachable!()
+    };
+    let token = |range: std::ops::Range<usize>, id: &str| wire::TextToken {
+        range: range.into(),
+        id: id.into(),
+    };
+    *tokens = vec![token(3..7, "<@7>"), token(8..11, "<@8>")].into();
+    *drawn_tokens = vec!["<@7>".to_owned()].into();
+    let pill = div().w(px(width)).h(px(12.)).style().clone();
+    *children = vec![container_with_style("pill", pill, [])];
+    root
+}
+
 #[gpui_kit::test]
 fn a_token_is_drawn_as_the_child_its_field_gives_for_its_id(cx: &mut gpui_kit::TestAppContext) {
-    let style = div().w(px(240.)).h(px(80.)).style().clone();
-    let mention = |width: f32| {
-        let mut root = area("doc", None, "hi @Ada @Bo", style.clone());
-        let wire::Node::Field {
-            tokens,
-            drawn_tokens,
-            children,
-            ..
-        } = &mut root
-        else {
-            unreachable!()
-        };
-        let token = |range: std::ops::Range<usize>, id: &str| wire::TextToken {
-            range: range.into(),
-            id: id.into(),
-        };
-        *tokens = vec![token(3..7, "<@7>"), token(8..11, "<@8>")].into();
-        *drawn_tokens = vec!["<@7>".to_owned()].into();
-        let pill = div().w(px(width)).h(px(12.)).style().clone();
-        *children = vec![container_with_style("pill", pill, [])];
-        root
-    };
     let (tree, mut native) = mounted(mention(64.), cx);
     let drawn = |native: &mut gpui_kit::VisualTestContext| {
         native.update(|window, _| window.find(crate::render::view_id("pill")).bounds())
@@ -1525,6 +1525,63 @@ fn a_token_is_drawn_as_the_child_its_field_gives_for_its_id(cx: &mut gpui_kit::T
         crate::render::draw_frame(window, cx);
     });
     assert_eq!(drawn(&mut native).size.width, px(90.));
+}
+
+#[gpui_kit::test]
+fn a_field_with_a_drawn_token_leaves_with_its_row(cx: &mut gpui_kit::TestAppContext) {
+    let listed = |field: wire::Node, revision: u64, commands: Vec<wire::ListCommand>| {
+        let row = |key: &str, held: Vec<wire::Node>| {
+            container_with_style(key, div().w_full().h(px(200.)).style().clone(), held)
+        };
+        let rows = vec![
+            row("first", vec![field]),
+            row("second", Vec::new()),
+            row("third", Vec::new()),
+            row("fourth", Vec::new()),
+        ];
+        let list = wire::Node::List {
+            id: named_id("messages"),
+            path: vec![named_id("page"), named_id("messages")],
+            item_count: rows.len(),
+            alignment: wire::ListAlignment::Top,
+            overdraw: 0.,
+            sizing: wire::ListSizingBehavior::Auto,
+            following_tail: false,
+            revision,
+            commands,
+            request_handler: 41,
+            scroll_handler: None,
+            range_start: 0,
+            style: crate::render::test_style(div().w_full().h(px(300.)).style().clone()),
+            interactivity: Default::default(),
+            children: rows,
+        };
+        container_with_style("page", div().size_full().style().clone(), [list])
+    };
+    cx.update(gpui_kit::init);
+    let mut left = Vec::new();
+    let style = div().w(px(240.)).h(px(80.)).style().clone();
+    let plain = area("doc", None, "hi @Ada @Bo", style);
+    for (field, drawn) in [(mention(64.), true), (plain, false)] {
+        let first = listed(field.clone(), 0, Vec::new());
+        let window = cx.open_window(size(px(400.), px(300.)), |_, _| ViewTree::new(first));
+        let tree = window.root(cx).unwrap();
+        let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        native.update(crate::render::draw_frame);
+        let pill = |window: &mut Window, _: &mut App| {
+            window.try_find(crate::render::view_id("pill")).is_some()
+        };
+        assert_eq!(native.update(pill), drawn);
+        let at_the_end = listed(field, 1, vec![wire::ListCommand::ScrollToEnd]);
+        native.update(|_, cx| tree.update(cx, |tree, cx| tree.replace(at_the_end, &[], cx)));
+        for _ in 0..3 {
+            native.update(crate::render::refresh_and_draw);
+            native.run_until_parked();
+        }
+        assert!(!native.update(pill), "the row scrolled away");
+        left.push(tree.read_with(&native, |tree, _| tree.holds().len()));
+    }
+    assert_eq!(left[0], left[1], "its row is still held as drawn");
 }
 
 #[gpui_kit::test]

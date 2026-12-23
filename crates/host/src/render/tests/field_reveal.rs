@@ -167,7 +167,7 @@ fn reveal_floating_line(cx: &mut TestAppContext, root: wire::Node) {
     });
     draw(&mut native);
     draw(&mut native);
-    assert!(tree.read_with(&native, |tree, _| tree.floating.is_some()));
+    assert!(tree.read_with(&native, |tree, _| tree.floating.strong_count() > 0));
     let input = state.read_with(&native, |state, _| state.input_bounds());
     assert!(input.size.height > px(0.));
     assert!(input.top() >= px(0.));

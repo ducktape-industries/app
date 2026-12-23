@@ -1,0 +1,19 @@
+/* the widget as the phone's gallery and its settings name it */
+"At a glance" = "한눈에 보기";
+"What is going on for you on your networks." = "내 네트워크에서 지금 무슨 일이 되고 있는지 보여 줍니다.";
+"Panel" = "패널";
+/* where a panel has nothing to show */
+"Open Ducktape and join a network to see it here." = "Ducktape를 열어 네트워크에 들어가면 여기에 보입니다.";
+"Your networks have nothing to show here yet." = "아직 네트워크에서 보여 줄 것이 없습니다.";
+"Not read yet. Open Ducktape to have it read." = "아직 읽지 못했습니다. Ducktape를 열면 다시 읽습니다.";
+"Nothing right now" = "지금은 없습니다";
+/* how a row stands, as VoiceOver says it */
+"Not started" = "시작 전";
+"Working" = "하는 중";
+"Waiting" = "기다리는 중";
+"Yours to do" = "내가 할 일";
+"Done" = "끝남";
+"Last read earlier" = "전에 읽은 내용";
+/* a card of the lock screen, once its thing is over */
+"%@ finished it" = "%@님이 다 끝냈습니다";
+"Over" = "끝";

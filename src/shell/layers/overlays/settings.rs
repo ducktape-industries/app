@@ -2008,6 +2008,10 @@ mod tests {
             Arc::new(push::Secrets)
         }
 
+        fn reads_unwoken(&self) -> bool {
+            false
+        }
+
         fn show(&self, _: push::Woken) {}
 
         fn allow(&self) -> Option<Box<dyn Fn()>> {

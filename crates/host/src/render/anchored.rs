@@ -27,7 +27,6 @@ impl ViewTree {
         else {
             unreachable!()
         };
-        self.block_floating();
         let shown = self.popup_shown.take();
         let zoom = self.text_scale.unwrap_or(1.);
         let anchor = match anchor {

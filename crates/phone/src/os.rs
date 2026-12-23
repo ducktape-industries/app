@@ -19,6 +19,7 @@ mod sheets;
 #[cfg(target_os = "ios")]
 pub mod ios {
     pub(crate) mod artifact;
+    pub(crate) mod cards;
     pub mod ffi;
     pub(crate) mod haptics;
     pub(crate) mod pages;
@@ -1055,6 +1056,11 @@ impl OsServices for PhoneOs {
         Some(&PhoneFiles)
     }
 
+    #[cfg(target_os = "ios")]
+    fn cards(&self) -> Option<&dyn ducktape_host::contract::Cards> {
+        Some(ios::cards::kept()?)
+    }
+
     fn artifacts(&self) -> Option<&dyn ducktape_host::contract::Artifacts> {
         cfg!(target_os = "ios")
             .then_some(&PhoneArtifacts as &dyn ducktape_host::contract::Artifacts)
@@ -1307,19 +1313,32 @@ const NO_STORE: ducktape_host::locale::Both<&'static str> = ducktape_host::local
     not(any(target_os = "ios", target_os = "android")),
     expect(dead_code, reason = "only a phone's launcher enters")
 )]
-pub(crate) fn start(documents: PathBuf, caches: PathBuf, cx: &mut App) {
+pub(crate) fn opened(documents: PathBuf, caches: PathBuf) -> Arc<dyn OsServices> {
     name_client();
-    #[cfg(target_os = "ios")]
-    ios::pages::install();
-    #[cfg(target_os = "android")]
-    android::pages::install();
     match PhoneOs::open(documents, caches) {
-        Ok(os) => crate::shell::launch(Arc::new(os), cx),
+        Ok(os) => {
+            let os: Arc<dyn OsServices> = Arc::new(os);
+            ducktape_host::contract::install(os.clone());
+            os
+        }
         Err(error) => {
             tracing::error!(target: "ducktape::phone", %error, "the phone could not start");
             std::process::abort();
         }
     }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+#[cfg_attr(
+    not(any(target_os = "ios", target_os = "android")),
+    expect(dead_code, reason = "only a phone's launcher enters")
+)]
+pub(crate) fn start(os: Arc<dyn OsServices>, cx: &mut App) {
+    #[cfg(target_os = "ios")]
+    ios::pages::install();
+    #[cfg(target_os = "android")]
+    android::pages::install();
+    crate::shell::launch(os, cx);
 }
 
 #[cfg(not(target_arch = "wasm32"))]

@@ -13,7 +13,7 @@ scrolling to its own controls.
 ## The checks a change gets
 
 - **Kotlin:** run `make -C phone android-check` (`compileDebugKotlin` alone, no Rust and no NDK) directly in an ordinary build Pod for changes to `android/`, with its JDK, SDK and Gradle home supplied by the build environment.
-- **Swift:** `make -C phone ios-check` type-checks `App.swift`, `Artifact.swift`, `InlinePages.swift`, `DeviceKeyStore.swift`, `WakeStore.swift` and `Woken.swift` against `Phone.h`, with `swiftc -typecheck` (seconds; no Rust, XcodeGen or simulator). Nothing runs it on each change or push. It doesn't link, so an `@_cdecl` or `Phone.h` name Rust lacks shows only at `ios-sim` or the TestFlight archive.
+- **Swift:** `make -C phone ios-check` type-checks the app (`App.swift` and the files beside it against `Phone.h`) and each extension, with `swiftc -typecheck` (seconds; no Rust, XcodeGen or simulator). Nothing runs it on each change or push. It doesn't link, so an `@_cdecl` or `Phone.h` name Rust lacks shows only at `ios-sim` or the TestFlight archive.
 
 - **The iOS key store:** `make -C phone ios-store-test` runs `ios/DeviceKeyStore.swift` against a Keychain, defaults and a container its test (`ios/DeviceKeyStoreTest/main.swift`) plays, on a Mac in seconds. The TestFlight archive runs it first, so no build goes out over a store that fails it.
 - **The Android key store:** `make -C phone android-store-test TINK=<the tink-android jar>` runs the Kotlin `DeviceKeyStore` against a Keystore its test (`android/DeviceKeyStoreTest`) plays, on Linux with `java` and `kotlinc` on `PATH`; no Android SDK. Nothing runs it by itself: run it for a change to that file.
@@ -45,9 +45,42 @@ What a launcher says itself, with no Rust screen up (a ring's notice and its but
 answer), is in English and Korean in the language the app speaks: `OsServices::speaks` hands it over at each choice, iOS
 keeps it in `Spoken` (`ios/App.swift`), Android in `Spoken.kt`, in shared preferences, so a ring that starts the app is
 worded in it too. A push is worded in it with the app closed, iOS's `Wake` extension included: the registrar keeps it
-where the push handlers read (`wake::speaks`). iOS's `AskContent` and `Broadcast` extensions follow the phone's own
-language, and so do the system's permission prompts, whose sentences are
+where the push handlers read (`wake::speaks`). iOS's `AskContent`, `Broadcast` and `Widgets` extensions follow the
+phone's own language, and so do the system's permission prompts, whose sentences are
 `ios/Localized/<language>.lproj/InfoPlist.strings`.
+
+## What shows outside the app
+
+Two iOS extensions show what networks say with the app closed, and read it by themselves through one Rust library
+(`crates/wake-extension` over `crates/wake`), the rows the push registrar keeps in their shared keychain group, and the
+reader key in them, which reads as the account and signs nothing for it:
+
+- **A notice** (`ios/Wake`): the push names it by number, and the extension reads it from its own network. One somebody
+  said is drawn as iOS draws a message: the sender's face, their name, the room, the picture sent. Its words stand
+  first; who said them and each picture are added as they come, for iOS gives the extension some thirty seconds. One
+  that takes an answer has a reply field: the app sends what is typed (`push::answer`, signed with the device's key, so
+  the phone has to be unlocked), with no view of the network open. iOS starts the app for it with no window, so the
+  phone's services are installed as the process starts (`os::opened`) and not with the shell. What the answer is sent
+  as is the network's to say (`NoticeSaid::answer`), so this app names no program. A reply that was not sent is shown
+  as such, with its words.
+- **A panel on the home screen** (`ios/Widgets`, iOS 17): the panels the programs of a network make (`RegisterPanels`
+  of its notifications role), such as what agents do for you and your tasks. The person picks one in the widget's own
+  settings; a pick whose panel is not there shows nothing, never another panel in its place. It is read again when a
+  push comes, when the app goes behind, and every hour; where the network does not answer, what it said last stands
+  with a mark. The registrar keeps the reader key on every network the phone has an account on, pushes or not
+  (`Device::reads_unwoken`), for this.
+- **A card on the lock screen** and in the Dynamic Island (iOS 16.2; `ios/Cards.swift` puts it up,
+  `ios/Widgets/ProgressCard.swift` draws it): how far along one thing is, put up by a person's press in a view
+  (`host.card`), never by a network. ActivityKit's own list is what is up, and all this app needs of a card again is in
+  its attributes (`wake::Card`), so nothing else here keeps which there are. The network that has the thing moves it by
+  pushes sealed to a key the card alone carries: Apple and the relay read the stage's number and no words, and a phone
+  that opens none still shows the stages the card was put up with. The extension draws it from what the card carries
+  alone, for iOS opens no keychain while it draws one. `push::cards` keeps the network's rows to the OS's list each time
+  the registrar looks: a card the person took off is taken off there, and one a push missed is redrawn or ended.
+
+The first two's pictures are files in each extension's own caches (`ios/Pictured.swift`), named by the blobs they are, which
+iOS
+empties when it needs the room.
 
 ## HTTPS links
 
@@ -139,8 +172,8 @@ second dispatch:
    checked to hold none of them), then `make -C phone ios-archive BUILD=<build>`, which builds the phone's library for `aarch64-apple-ios` (its AX door
    opens only while Debug mode is on) and archives the app unsigned. An unsigned archive has no team, and the export
    fills the team's prefix into the entitlements alone, so `ios-archive` passes the prefix itself (`IOS_TEAM`) and
-   fails unless the app and its Wake extension name their shared keychain group (`WakeAccessGroup`) under it: iOS
-   refuses an app any other group, and the phone then enrolls for no notices. The app must link WebKit, and `ios/privacy-scan.sh` fails the run if the binary
+   fails unless the app and its Wake and Widgets extensions name their shared keychain group (`WakeAccessGroup`) under
+   it: iOS refuses an app any other group, and the phone then enrolls for no notices. The app must link WebKit, and `ios/privacy-scan.sh` fails the run if the binary
    reaches a required-reason API that `ios/PrivacyInfo.xcprivacy` does not declare. The only job that runs the
    commit's code; it holds no key. Stable's `publish` and `mirror` do not need it: a failed archive
    holds back TestFlight alone, and the desktop release goes out.

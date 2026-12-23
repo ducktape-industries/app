@@ -82,6 +82,16 @@
 	<!-- the keychain group the wakes are kept in (WakeStore.swift), as the entitlements name it -->
 	<key>WakeAccessGroup</key>
 	<string>$(AppIdentifierPrefix)industries.ducktape.mobile.wake</string>
+	<!-- a notice that shows who sent it (Wake/Message.swift) is one of this intent's -->
+	<key>NSUserActivityTypes</key>
+	<array>
+		<string>INSendMessageIntent</string>
+	</array>
+	<!-- a card of the lock screen (Cards.swift), moved by pushes as often as its thing moves -->
+	<key>NSSupportsLiveActivities</key>
+	<true/>
+	<key>NSSupportsLiveActivitiesFrequentUpdates</key>
+	<true/>
 	<key>UILaunchScreen</key>
 	<dict/>
 	<key>UIRequiresFullScreen</key>

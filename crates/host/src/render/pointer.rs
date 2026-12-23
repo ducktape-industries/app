@@ -1,6 +1,7 @@
 //! The window's pointer router: one listener per pointer event, and what it decides: the text a
 //! left drag selects in the scope it began in (the nearest scroller or overlay, else the view's
 //! pane), which takes the window's keys so Copy reaches it, and which view tooltip is open.
+use super::boundary::Order;
 use super::*;
 use gpui_kit::{
     DispatchPhase, EntityId, Global, Hitbox, HitboxBehavior, InputEvent as _, LongPressEvent,
@@ -115,13 +116,7 @@ pub(super) fn holds_long_press(
     let Some(router) = router(window, cx).filter(|router| !router.borrow().covering) else {
         return;
     };
-    let order = {
-        let mut router = router.borrow_mut();
-        router.tip_order += 1;
-        router.tip_order
-    };
     let fresh = || Hold {
-        order,
         hitbox: hitbox.clone(),
         spans: spans.clone(),
     };
@@ -172,7 +167,7 @@ pub(super) struct TipSpec {
 struct TipSource {
     tree: WeakEntity<ViewTree>,
     spec: TipSpec,
-    order: u64,
+    before_what_it_holds: Hitbox,
     hitbox: Hitbox,
 }
 
@@ -182,7 +177,6 @@ struct Surface {
 }
 
 struct Hold {
-    order: u64,
     hitbox: Hitbox,
     spans: Option<(TextLayout, Vec<Range<usize>>)>,
 }
@@ -205,10 +199,12 @@ impl OpenTip {
 pub(super) struct Participant {
     id: u64,
     scope: Option<ScopeKey>,
-    order: u64,
+    order: Order,
     hitbox: Hitbox,
     text: SharedString,
     layout: TextLayout,
+    view: EntityId,
+    painted: Option<Range<usize>>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -274,7 +270,6 @@ pub struct Router {
     tips: Vec<Weak<RefCell<TipSource>>>,
     surfaces: Vec<Weak<RefCell<Surface>>>,
     holds: Vec<Weak<RefCell<Hold>>>,
-    tip_order: u64,
     covering: bool,
     open: Option<OpenTip>,
     held: bool,
@@ -334,7 +329,7 @@ impl Router {
             .collect();
         rows.sort_by_key(|row| {
             let row = row.borrow();
-            (row.order, row.id)
+            (row.order.now(), row.id)
         });
         rows
     }
@@ -356,7 +351,7 @@ impl Router {
             let at = window.mouse_position();
             let spot = Spot {
                 id: row.id,
-                order: row.order,
+                order: row.order.now(),
                 index: caret(&row.text, &row.layout, at),
             };
             return (row.scope.clone(), Some(spot));
@@ -388,7 +383,7 @@ impl Router {
         let (Some(scope), Some(bounds)) = (scope, bounds) else {
             self.gesture = Gesture::Idle;
             self.selection = None;
-            return changed(&before, &self.selection);
+            return self.views_painted_otherwise_than(&before);
         };
         let rows = self.rows(&scope);
         let cursor = spot_at(clamp(event.position, bounds), &rows);
@@ -421,7 +416,7 @@ impl Router {
         let words_taken = event.click_count > 1 && !self.text().is_empty();
         Effects {
             keys: words_taken,
-            ..changed(&before, &self.selection)
+            ..self.views_painted_otherwise_than(&before)
         }
     }
 
@@ -455,7 +450,7 @@ impl Router {
                 ..selection
             });
         }
-        let mut effects = changed(&before, &self.selection);
+        let mut effects = self.views_painted_otherwise_than(&before);
         let past = at - inside;
         if past != Point::default() {
             effects.scroll = Some((bounds.center(), past));
@@ -476,7 +471,7 @@ impl Router {
         }
         Effects {
             keys: taken,
-            ..changed(&before, &self.selection)
+            ..self.views_painted_otherwise_than(&before)
         }
     }
 
@@ -499,7 +494,7 @@ impl Router {
         self.source_at(window).map(|(_, tip)| tip)
     }
 
-    fn source_at(&mut self, window: &Window) -> Option<(u64, OpenTip)> {
+    fn source_at(&mut self, window: &Window) -> Option<(usize, OpenTip)> {
         self.tips.retain(|source| source.strong_count() > 0);
         let at = window.mouse_position();
         let hovered = self
@@ -521,12 +516,12 @@ impl Router {
                     character,
                     hoverable: source.spec.hoverable,
                 };
-                Some((source.order, tip))
+                Some((window.hitbox_index(source.before_what_it_holds.id)?, tip))
             });
         hovered.max_by_key(|(order, _)| *order)
     }
 
-    fn held_at(&mut self, window: &Window) -> Option<u64> {
+    fn held_at(&mut self, window: &Window) -> Option<usize> {
         self.holds.retain(|hold| hold.strong_count() > 0);
         self.holds
             .iter()
@@ -538,7 +533,7 @@ impl Router {
                     index.is_ok_and(|index| spans.iter().any(|span| span.contains(&index)))
                 });
                 let holds = hold.hitbox.is_hovered(window) && !on_tip_span;
-                holds.then_some(hold.order)
+                holds.then(|| window.hitbox_index(hold.hitbox.id)).flatten()
             })
             .max()
     }
@@ -656,7 +651,7 @@ impl Router {
         rows.iter()
             .filter_map(|row| {
                 let row = row.borrow();
-                covered(start, end, (row.order, row.id), &row.text)
+                covered(start, end, (row.order.now(), row.id), &row.text)
                     .map(|range| row.text[range].to_owned())
             })
             .filter(|text| !text.trim().is_empty())
@@ -670,23 +665,46 @@ impl Router {
         let (start, end) = ends(&selection, &rows)?;
         let row = rows.iter().find(|row| row.borrow().id == participant)?;
         let row = row.borrow();
-        covered(start, end, (row.order, row.id), &row.text)
+        covered(start, end, (row.order.now(), row.id), &row.text)
     }
-}
 
-fn changed(before: &Option<Selection>, after: &Option<Selection>) -> Effects {
-    if before == after {
-        return Effects::default();
+    fn painted(&mut self, participant: u64) -> Option<Range<usize>> {
+        let range = self.range_of(participant);
+        for row in self.live() {
+            let mut row = row.borrow_mut();
+            if row.id == participant {
+                row.painted = range.clone();
+            }
+        }
+        range
     }
-    let mut notify: Vec<EntityId> = before
-        .iter()
-        .chain(after)
-        .map(|held| held.scope.tree())
-        .collect();
-    notify.dedup();
-    Effects {
-        notify,
-        ..Effects::default()
+
+    fn views_painted_otherwise_than(&mut self, before: &Option<Selection>) -> Effects {
+        if *before == self.selection {
+            return Effects::default();
+        }
+        let selection = self.selection.clone();
+        let ends = selection.as_ref().and_then(|selection| {
+            let rows = self.rows(&selection.scope);
+            ends(selection, &rows)
+        });
+        let mut notify = Vec::new();
+        for row in self.live() {
+            let row = row.borrow();
+            let inside = (selection.as_ref())
+                .is_some_and(|selection| row.scope.as_ref() == Some(&selection.scope));
+            let range = ends
+                .filter(|_| inside)
+                .and_then(|(start, end)| covered(start, end, (row.order.now(), row.id), &row.text));
+            let tells = range != row.painted && !notify.contains(&row.view);
+            if tells {
+                notify.push(row.view);
+            }
+        }
+        Effects {
+            notify,
+            ..Effects::default()
+        }
     }
 }
 
@@ -701,7 +719,7 @@ fn clamp(at: Point<Pixels>, bounds: Bounds<Pixels>) -> Point<Pixels> {
 fn spot_at(at: Point<Pixels>, rows: &Rows) -> Option<Spot> {
     let spot = |row: &Participant, index| Spot {
         id: row.id,
-        order: row.order,
+        order: row.order.now(),
         index,
     };
     if let Some(row) = rows
@@ -816,18 +834,18 @@ fn resolve(spot: Spot, other: u64, rows: &Rows) -> Option<At> {
     if let Some(row) = rows.iter().find(|row| row.borrow().id == spot.id) {
         let row = row.borrow();
         return Some((
-            (row.order, row.id),
+            (row.order.now(), row.id),
             row.text.floor_char_boundary(spot.index),
         ));
     }
     match spot.order <= other {
         true => rows.first().map(|row| {
             let row = row.borrow();
-            ((row.order, row.id), 0)
+            ((row.order.now(), row.id), 0)
         }),
         false => rows.last().map(|row| {
             let row = row.borrow();
-            ((row.order, row.id), row.text.len())
+            ((row.order.now(), row.id), row.text.len())
         }),
     }
 }
@@ -956,7 +974,7 @@ fn element_id(mark: Mark, key: &ScopeKey) -> ElementId {
 
 pub(super) fn register(
     paragraph: &ElementId,
-    order: u64,
+    order: &Order,
     hitbox: &Hitbox,
     text: &SharedString,
     layout: &TextLayout,
@@ -965,13 +983,16 @@ pub(super) fn register(
 ) -> Option<u64> {
     let router = router(window, cx).filter(|router| router.borrow().selects)?;
     let scope = router.borrow().stack.last().cloned();
+    let view = window.current_view();
     let made = || Participant {
         id: 0,
         scope: scope.clone(),
-        order,
+        order: order.clone(),
         hitbox: hitbox.clone(),
         text: text.clone(),
         layout: layout.clone(),
+        view,
+        painted: None,
     };
     let (row, new) = kept(paragraph.clone(), window, made);
     let mut router = router.borrow_mut();
@@ -982,7 +1003,8 @@ pub(super) fn register(
         router.participants.push(Rc::downgrade(&row));
     }
     held.scope = scope;
-    held.order = order;
+    held.order = order.clone();
+    held.view = view;
     held.hitbox = hitbox.clone();
     held.text = text.clone();
     held.layout = layout.clone();
@@ -991,6 +1013,13 @@ pub(super) fn register(
 
 pub(super) fn stack(window: &Window, cx: &App) -> Option<Vec<ScopeKey>> {
     router(window, cx).map(|router| router.borrow().stack.clone())
+}
+
+pub(super) fn stack_around(tree: EntityId, window: &Window, cx: &App) -> Option<Vec<ScopeKey>> {
+    let mut stack = stack(window, cx)?;
+    let own = (stack.iter()).position(|scope| *scope == ScopeKey::Pane(tree));
+    stack.truncate(own.unwrap_or(stack.len()));
+    Some(stack)
 }
 
 pub(super) fn within<R>(
@@ -1008,8 +1037,8 @@ pub(super) fn within<R>(
     out
 }
 
-pub(super) fn range_of(participant: u64, window: &Window, cx: &App) -> Option<Range<usize>> {
-    router(window, cx)?.borrow_mut().range_of(participant)
+pub(super) fn painted(participant: u64, window: &Window, cx: &App) -> Option<Range<usize>> {
+    router(window, cx)?.borrow_mut().painted(participant)
 }
 
 pub(super) fn took(window: &Window, cx: &App) -> Option<bool> {
@@ -1038,8 +1067,8 @@ pub fn copy(window: &mut Window, cx: &mut App) {
 }
 
 fn apply(router: &Rc<RefCell<Router>>, effects: Effects, window: &mut Window, cx: &mut App) {
-    for tree in effects.notify {
-        cx.notify(tree);
+    for view in effects.notify {
+        cx.notify(view);
     }
     if let Some((position, past)) = effects.scroll {
         window.defer(cx, move |window, cx| {
@@ -1268,20 +1297,17 @@ impl Element for Tipped {
         cx: &mut App,
     ) {
         let router = router(window, cx).filter(|router| !router.borrow().covering);
-        let order = router.as_ref().map(|router| {
-            let mut router = router.borrow_mut();
-            router.tip_order += 1;
-            router.tip_order
-        });
-        self.child.prepaint(window, cx);
-        let (Some(router), Some(order)) = (router, order) else {
+        let Some(router) = router else {
+            self.child.prepaint(window, cx);
             return;
         };
+        let begins = window.insert_hitbox(Bounds::default(), HitboxBehavior::Normal);
+        self.child.prepaint(window, cx);
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
         let fresh = || TipSource {
             tree: self.tree.clone(),
             spec: self.spec.clone(),
-            order,
+            before_what_it_holds: begins.clone(),
             hitbox: hitbox.clone(),
         };
         let (source, new) = kept(tip_id(&self.key), window, fresh);

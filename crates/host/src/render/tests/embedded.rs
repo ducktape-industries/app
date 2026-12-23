@@ -567,7 +567,13 @@ fn framed(
         crate::render::draw_frame(window, cx);
     });
     native.run_until_parked();
-    native.update(crate::render::draw_frame);
+    for _ in 0..3 {
+        native.update(|window, cx| {
+            window.simulate_next_frame(cx);
+            crate::render::draw_frame(window, cx);
+        });
+        native.run_until_parked();
+    }
     let inner = native
         .update(|_, cx| seat.read(cx).tree())
         .expect("the framed tree");
@@ -622,6 +628,34 @@ fn the_wheel_over_a_framed_list_scrolls_the_list(cx: &mut gpui_kit::TestAppConte
         before, after,
         "the wheel over the list at {list:?} moves it"
     );
+}
+
+#[gpui_kit::test]
+fn a_change_beside_a_frame_leaves_the_framed_view_as_it_was_drawn(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    let network = crate::runtime::Network::new();
+    let (tree, inner, mut native) = framed_place(&network, cx, "frames-beside", 100., 40.);
+    let mut next = page_with_frame(100., 40.);
+    if let wire::Node::Container(page) = &mut next {
+        let blue = div().w_full().flex_none().h(px(100.)).bg(rgb(0x0000ff));
+        page.children[0] = container_with_style("above", { blue }.style().clone(), []);
+    }
+    let renders = |native: &VisualTestContext| inner.read_with(native, |inner, _| inner.renders);
+    let before = renders(&native);
+    native.update(|_, cx| {
+        let above = crate::runtime::Touched::At(vec![vec![0]]);
+        tree.update(cx, |tree, cx| tree.replace_touched(next, &[], above, cx));
+    });
+    native.run_until_parked();
+    let painted = native.update(|window, _| window.painted_quads());
+    let blue = Some(rgb(0x0000ff).into());
+    assert!(
+        painted
+            .iter()
+            .any(|quad| quad.background.as_solid() == blue)
+    );
+    assert_eq!(renders(&native), before);
 }
 
 #[gpui_kit::test]
@@ -683,7 +717,7 @@ fn typing_in_a_framed_field_redraws_the_field_and_neither_tree(cx: &mut gpui_kit
     composer(&inner, vec![named_id("doc")], &mut native);
     key(&mut native, "right");
     assert!(
-        inner.read_with(&native, |inner, _| inner.floating.is_some()),
+        inner.read_with(&native, |inner, _| inner.floating.strong_count() > 0),
         "the focused field inside the frame floats"
     );
     let renders = |native: &mut VisualTestContext| {

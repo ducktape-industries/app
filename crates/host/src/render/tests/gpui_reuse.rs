@@ -1,0 +1,698 @@
+//! Which cached views gpui draws again, and that what it takes from the last frame is what a fresh
+//! drawing would have been: `vendor/gpui-pre`'s own rules, which the owners of a view's tree stand on.
+use gpui_kit::prelude::*;
+use gpui_kit::{
+    AnyElement, AnyView, App, AvailableSpace, Context, Entity, Hsla, Role, SharedString,
+    StyledText, TestAppContext, TextLayout, TextRun, VisualTestContext, Window, black, blue,
+    canvas, deferred, div, green, point, px, red, size,
+};
+use std::cell::{Cell, RefCell};
+use std::rc::{Rc, Weak};
+use std::sync::Arc;
+
+type Draw = Rc<dyn Fn(&mut Window, &mut App) -> AnyElement>;
+
+/// A view that draws what it is told to and counts how often.
+struct Piece {
+    renders: usize,
+    draw: Draw,
+}
+
+impl Render for Piece {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.renders += 1;
+        (self.draw.clone())(window, cx)
+    }
+}
+
+fn piece<E: IntoElement>(
+    cx: &mut TestAppContext,
+    draw: impl Fn(&mut Window, &mut App) -> E + 'static,
+) -> Entity<Piece> {
+    let draw: Draw = Rc::new(move |window, cx| draw(window, cx).into_any_element());
+    cx.update(|cx| cx.new(|_| Piece { renders: 0, draw }))
+}
+
+fn open(root: &Entity<Piece>, cx: &mut TestAppContext) -> VisualTestContext {
+    let root = root.clone();
+    let window = cx.open_window(size(px(400.), px(400.)), move |_, _| Piece {
+        renders: 0,
+        draw: Rc::new(move |_, _| div().size_full().child(root.clone()).into_any_element()),
+    });
+    let native = VisualTestContext::from_window(window.into(), cx);
+    native.run_until_parked();
+    native
+}
+
+fn change(piece: &Entity<Piece>, native: &mut VisualTestContext) {
+    piece.update(native, |_, cx| cx.notify());
+    native.run_until_parked();
+}
+
+fn renders<const N: usize>(pieces: [&Entity<Piece>; N], native: &VisualTestContext) -> [usize; N] {
+    pieces.map(|piece| piece.read_with(native, |piece, _| piece.renders))
+}
+
+fn tops_and_opacities_painted_in(color: Hsla, native: &mut VisualTestContext) -> Vec<(f32, f32)> {
+    native.update(|window, _| {
+        let scale = window.scale_factor();
+        let quads = window.painted_quads().into_iter();
+        let mut tops: Vec<(f32, f32)> = quads
+            .filter_map(|quad| {
+                let solid = quad.background.as_solid()?;
+                let same = Hsla {
+                    a: color.a,
+                    ..solid
+                } == color;
+                same.then_some((quad.bounds.origin.y.0 / scale, solid.a))
+            })
+            .collect();
+        tops.sort_by(|one, other| one.0.total_cmp(&other.0));
+        tops
+    })
+}
+
+fn sized(width: f32, height: f32) -> gpui_kit::StyleRefinement {
+    div().w(px(width)).h(px(height)).style().clone()
+}
+
+fn boxed(width: f32, height: f32) -> gpui_kit::Div {
+    div().w(px(width)).h(px(height)).flex_shrink_0()
+}
+
+fn column() -> gpui_kit::Div {
+    div().flex().flex_col()
+}
+
+#[gpui_kit::test]
+fn a_cached_view_that_draws_keeps_the_unchanged_ones_in_it(cx: &mut TestAppContext) {
+    let inner = piece(cx, |_, _| boxed(10., 10.).bg(red()));
+    let held = inner.clone();
+    let outer = piece(cx, move |_, _| {
+        div().child(AnyView::from(held.clone()).cached(sized(10., 10.)))
+    });
+    let held = outer.clone();
+    let root = piece(cx, move |_, _| {
+        div().child(AnyView::from(held.clone()).cached(sized(50., 50.)))
+    });
+    let mut native = open(&root, cx);
+    for _ in 0..3 {
+        change(&outer, &mut native);
+    }
+    assert_eq!(renders([&root, &outer, &inner], &native), [4, 4, 1]);
+    assert_eq!(
+        tops_and_opacities_painted_in(red(), &mut native),
+        [(0., 1.)]
+    );
+    change(&inner, &mut native);
+    assert_eq!(renders([&root, &outer, &inner], &native), [5, 5, 2]);
+}
+
+#[gpui_kit::test]
+fn a_view_taken_with_the_one_around_it_is_found_where_it_went(cx: &mut TestAppContext) {
+    let row = piece(cx, |_, _| boxed(10., 10.).bg(red()));
+    let dot = piece(cx, |_, _| boxed(5., 5.).bg(blue()));
+    let (held_row, held_dot) = (row.clone(), dot.clone());
+    let holder = piece(cx, move |_, _| {
+        column()
+            .child(held_row.clone().retained())
+            .child(held_dot.clone())
+    });
+    let before = Rc::new(Cell::new(1));
+    let (held, drawn) = (holder.clone(), before.clone());
+    let root = piece(cx, move |_, _| {
+        let first = (0..drawn.get()).map(|_| boxed(100., 1.).absolute().bg(green()));
+        div()
+            .size_full()
+            .children(first)
+            .child(AnyView::from(held.clone()).cached(sized(200., 200.)))
+    });
+    let mut native = open(&root, cx);
+    for (count, counted) in [(4, [2, 1, 1]), (2, [3, 1, 1])] {
+        before.set(count);
+        change(&root, &mut native);
+        assert_eq!(renders([&root, &holder, &row], &native), counted);
+    }
+    change(&dot, &mut native);
+    assert_eq!(renders([&root, &holder, &row], &native), [4, 2, 1]);
+    assert_eq!(
+        tops_and_opacities_painted_in(red(), &mut native),
+        [(0., 1.)]
+    );
+    assert_eq!(
+        tops_and_opacities_painted_in(blue(), &mut native),
+        [(10., 1.)]
+    );
+    assert_eq!(tops_and_opacities_painted_in(green(), &mut native).len(), 2);
+}
+
+#[gpui_kit::test]
+fn a_view_in_a_deferred_element_is_kept_as_the_one_beside_it_draws(cx: &mut TestAppContext) {
+    let near = piece(cx, |_, _| boxed(10., 10.).bg(red()));
+    let far = piece(cx, |_, _| boxed(10., 10.).bg(blue()));
+    let held = [near.clone(), far.clone()];
+    let menus = Rc::new(Cell::new(0));
+    let open_menus = menus.clone();
+    let desk = piece(cx, move |_, _| {
+        let menus = (0..open_menus.get()).map(|_| deferred(boxed(5., 5.).absolute()));
+        let panes = held.iter().enumerate().map(|(at, pane)| {
+            let place = div().absolute().top(px(10. * at as f32));
+            deferred(place.child(pane.clone().retained()))
+        });
+        div().size_full().children(menus).children(panes)
+    });
+    let before = Rc::new(Cell::new(1));
+    let (held, drawn) = (desk.clone(), before.clone());
+    let root = piece(cx, move |_, _| {
+        let first = (0..drawn.get()).map(|_| boxed(100., 1.).absolute().bg(green()));
+        div()
+            .size_full()
+            .children(first)
+            .child(AnyView::from(held.clone()).cached(sized(200., 200.)))
+    });
+    let mut native = open(&root, cx);
+    let drawn = |changed: &Entity<Piece>, native: &mut VisualTestContext| {
+        change(changed, native);
+        let near_and_far = [red(), blue()].map(|of| tops_and_opacities_painted_in(of, native));
+        assert_eq!(near_and_far, [[(0., 1.)], [(10., 1.)]]);
+        renders([&root, &desk, &near, &far], native)
+    };
+    assert_eq!(drawn(&near, &mut native), [2, 2, 2, 1]);
+    menus.set(2);
+    assert_eq!(drawn(&desk, &mut native), [3, 3, 2, 1]);
+    before.set(4);
+    assert_eq!(drawn(&root, &mut native), [4, 3, 2, 1]);
+    assert_eq!(drawn(&far, &mut native), [5, 4, 2, 2]);
+    menus.set(0);
+    assert_eq!(drawn(&desk, &mut native), [6, 5, 2, 2]);
+}
+
+#[gpui_kit::test]
+fn a_change_reaches_a_deferred_element_that_was_taken_whole(cx: &mut TestAppContext) {
+    let field = piece(cx, |_, _| boxed(10., 10.).bg(red()));
+    let held = field.clone();
+    let opener = piece(cx, move |_, _| {
+        div().child(deferred(div().absolute().child(held.clone())))
+    });
+    let held = opener.clone();
+    let root = piece(cx, move |_, _| {
+        div().child(AnyView::from(held.clone()).cached(sized(50., 50.)))
+    });
+    let mut native = open(&root, cx);
+    for _ in 0..2 {
+        change(&root, &mut native);
+    }
+    assert_eq!(renders([&root, &opener, &field], &native), [3, 1, 1]);
+    change(&field, &mut native);
+    assert_eq!(renders([&root, &opener, &field], &native), [4, 2, 2]);
+}
+
+#[gpui_kit::test]
+fn a_retained_view_has_the_size_of_its_contents_and_draws_when_it_or_its_place_changes(
+    cx: &mut TestAppContext,
+) {
+    let lines: [Rc<Cell<usize>>; 3] = Default::default();
+    let rows = [0, 1, 2].map(|at| {
+        let lines = lines[at].clone();
+        piece(cx, move |_, _| {
+            column()
+                .child(boxed(5., 20.).bg(red()))
+                .children((0..lines.get()).map(|_| boxed(5., 10.)))
+        })
+    });
+    let held = rows.clone();
+    let root = piece(cx, move |_, _| {
+        column().children(held.iter().map(|row| row.clone().retained()))
+    });
+    let mut native = open(&root, cx);
+    let counts =
+        |native: &VisualTestContext| renders([&root, &rows[0], &rows[1], &rows[2]], native);
+    assert_eq!(
+        tops_and_opacities_painted_in(red(), &mut native),
+        [(0., 1.), (20., 1.), (40., 1.)]
+    );
+    change(&root, &mut native);
+    assert_eq!(counts(&native), [2, 1, 1, 1]);
+    lines[2].set(2);
+    change(&rows[2], &mut native);
+    assert_eq!(counts(&native), [3, 1, 1, 2]);
+    lines[0].set(1);
+    change(&rows[0], &mut native);
+    assert_eq!(counts(&native), [4, 2, 2, 3]);
+    assert_eq!(
+        tops_and_opacities_painted_in(red(), &mut native),
+        [(0., 1.), (30., 1.), (50., 1.)]
+    );
+}
+
+#[gpui_kit::test]
+fn a_retained_view_only_moved_keeps_the_size_the_view_around_gave_it(cx: &mut TestAppContext) {
+    let (above, width) = (Rc::new(Cell::new(0.)), Rc::new(Cell::new(0.)));
+    let seen = width.clone();
+    let row = piece(cx, move |_, _| {
+        let seen = seen.clone();
+        let measure = canvas(
+            move |bounds, _, _| seen.set(f32::from(bounds.size.width)),
+            |_, _, _, _| {},
+        );
+        div()
+            .h(px(10.))
+            .child(measure.absolute().inset_0())
+            .child("a word")
+    });
+    let (held, height) = (row.clone(), above.clone());
+    let root = piece(cx, move |_, _| {
+        column()
+            .size_full()
+            .child(boxed(5., height.get()))
+            .child(held.clone().retained())
+    });
+    let mut native = open(&root, cx);
+    for top in [20., 40.] {
+        assert_eq!(width.replace(0.), 400.);
+        above.set(top);
+        change(&root, &mut native);
+    }
+    assert_eq!(width.get(), 400.);
+    assert_eq!(renders([&root, &row], &native), [3, 3]);
+}
+
+#[gpui_kit::test]
+fn a_view_retained_at_two_places_draws_at_both(cx: &mut TestAppContext) {
+    let row = piece(cx, |_, _| boxed(10., 10.).bg(red()));
+    let root = piece(cx, move |_, _| {
+        column()
+            .child(div().id("one").child(row.clone().retained()))
+            .child(boxed(5., 30.))
+            .child(div().id("other").child(row.clone().retained()))
+    });
+    let mut native = open(&root, cx);
+    for _ in 0..2 {
+        assert_eq!(
+            tops_and_opacities_painted_in(red(), &mut native),
+            [(0., 1.), (40., 1.)]
+        );
+        change(&root, &mut native);
+    }
+}
+
+#[gpui_kit::test]
+fn a_text_style_or_an_opacity_set_around_a_view_reaches_it_in_the_same_frame(
+    cx: &mut TestAppContext,
+) {
+    let row = piece(cx, |_, _| {
+        div().child("a word").border_t_1().border_color(red())
+    });
+    let mark = piece(cx, |_, _| boxed(10., 10.).bg(red()));
+    let style = Rc::new(Cell::new((10., 1.)));
+    let (row, now) = (row.clone(), style.clone());
+    let held = mark.clone();
+    let root = piece(cx, move |_, _| {
+        let (text_size, opacity) = now.get();
+        column()
+            .text_size(px(text_size))
+            .line_height(px(text_size))
+            .child(row.clone().retained())
+            .child(div().opacity(opacity).child(held.clone().retained()))
+    });
+    let mut native = open(&root, cx);
+    let shown = |native: &mut VisualTestContext| {
+        tops_and_opacities_painted_in(red(), native).last().copied()
+    };
+    assert_eq!(shown(&mut native), Some((11., 1.)));
+    style.set((30., 1.));
+    change(&root, &mut native);
+    assert_eq!(shown(&mut native), Some((31., 1.)));
+    style.set((30., 0.5));
+    change(&root, &mut native);
+    assert_eq!(shown(&mut native), Some((31., 0.5)));
+    assert_eq!(renders([&root, &mark], &native), [3, 3]);
+}
+
+#[gpui_kit::test]
+fn a_change_reaches_the_screen_after_another_view_had_read_it_first(cx: &mut TestAppContext) {
+    let color = Rc::new(Cell::new(red()));
+    let shown = color.clone();
+    let view = piece(cx, move |_, _| boxed(10., 10.).bg(shown.get()));
+    let peeks = Rc::new(Cell::new(true));
+    let (held, peek) = (view.clone(), peeks.clone());
+    let root = piece(cx, move |_, cx| {
+        if peek.get() {
+            held.read(cx);
+        }
+        div().child(AnyView::from(held.clone()).cached(sized(10., 10.)))
+    });
+    let mut native = open(&root, cx);
+    peeks.set(false);
+    change(&root, &mut native);
+    assert_eq!(renders([&root, &view], &native), [2, 1]);
+    color.set(blue());
+    change(&view, &mut native);
+    assert_eq!(
+        tops_and_opacities_painted_in(blue(), &mut native),
+        [(0., 1.)]
+    );
+    assert_eq!(tops_and_opacities_painted_in(red(), &mut native), []);
+}
+
+#[gpui_kit::test]
+fn what_a_view_reads_only_as_it_paints_still_draws_it(cx: &mut TestAppContext) {
+    let model = piece(cx, |_, _| div());
+    let held = model.clone();
+    let view = piece(cx, move |_, _| {
+        let held = held.clone();
+        let reads = canvas(
+            |_, _, _| (),
+            move |_, _, _, cx| {
+                let _ = held.read(cx);
+            },
+        );
+        reads.size(px(10.))
+    });
+    let held = view.clone();
+    let root = piece(cx, move |_, _| {
+        div().child(AnyView::from(held.clone()).cached(sized(10., 10.)))
+    });
+    let mut native = open(&root, cx);
+    change(&root, &mut native);
+    assert_eq!(renders([&root, &view], &native), [2, 1]);
+    change(&model, &mut native);
+    assert_eq!(renders([&root], &native), [3]);
+}
+
+#[gpui_kit::test]
+fn a_view_told_of_a_change_as_the_one_around_it_draws_shows_it_then(cx: &mut TestAppContext) {
+    let inner = piece(cx, |_, _| boxed(10., 10.));
+    let held = inner.clone();
+    let outer = piece(cx, move |_, _| div().child(held.clone().retained()));
+    let tells = Rc::new(Cell::new(false));
+    let (told, held, tell) = (inner.clone(), outer.clone(), tells.clone());
+    let root = piece(cx, move |_, cx| {
+        if tell.take() {
+            told.update(cx, |_, cx| cx.notify());
+        }
+        div().child(held.clone().retained())
+    });
+    let mut native = open(&root, cx);
+    tells.set(true);
+    change(&root, &mut native);
+    assert_eq!(renders([&root, &outer, &inner], &native), [2, 2, 2]);
+    change(&root, &mut native);
+    assert_eq!(renders([&root, &outer, &inner], &native), [3, 2, 2]);
+}
+
+#[gpui_kit::test]
+fn a_view_the_pointer_left_as_something_came_over_it_is_not_shown_hovered(cx: &mut TestAppContext) {
+    let view = piece(cx, |_, _| {
+        div()
+            .id("under")
+            .size(px(50.))
+            .bg(blue())
+            .hover(|style| style.bg(red()))
+    });
+    let covered = Rc::new(Cell::new(false));
+    let (held, cover) = (view.clone(), covered.clone());
+    let root = piece(cx, move |_, _| {
+        let over = (cover.get()).then(|| boxed(50., 50.).absolute().top_0().left_0().occlude());
+        div()
+            .size_full()
+            .child(AnyView::from(held.clone()).cached(sized(50., 50.)))
+            .children(over)
+    });
+    let mut native = open(&root, cx);
+    native.simulate_mouse_move(point(px(20.), px(20.)), None, Default::default());
+    native.run_until_parked();
+    assert_eq!(tops_and_opacities_painted_in(red(), &mut native).len(), 1);
+    covered.set(true);
+    change(&root, &mut native);
+    assert_eq!(tops_and_opacities_painted_in(red(), &mut native).len(), 0);
+    assert_eq!(tops_and_opacities_painted_in(blue(), &mut native).len(), 1);
+    covered.set(false);
+    change(&root, &mut native);
+    assert_eq!(tops_and_opacities_painted_in(red(), &mut native).len(), 1);
+}
+
+#[gpui_kit::test]
+fn a_view_in_a_group_that_was_drawn_again_still_answers_its_hover(cx: &mut TestAppContext) {
+    let view = piece(cx, |_, _| {
+        boxed(10., 10.)
+            .bg(blue())
+            .group_hover("row", |style| style.bg(red()))
+    });
+    let held = view.clone();
+    let root = piece(cx, move |_, _| {
+        div()
+            .group("row")
+            .size(px(50.))
+            .child(AnyView::from(held.clone()).cached(sized(10., 10.)))
+    });
+    let mut native = open(&root, cx);
+    change(&root, &mut native);
+    native.simulate_mouse_move(point(px(40.), px(40.)), None, Default::default());
+    native.run_until_parked();
+    assert_eq!(tops_and_opacities_painted_in(red(), &mut native).len(), 1);
+}
+
+#[gpui_kit::test]
+fn a_view_answers_the_group_that_came_to_be_around_it(cx: &mut TestAppContext) {
+    let view = piece(cx, |_, _| {
+        boxed(10., 10.)
+            .bg(blue())
+            .group_hover("row", |style| style.bg(red()))
+    });
+    let (held, named) = (view.clone(), Rc::new(Cell::new(false)));
+    let names = named.clone();
+    let root = piece(cx, move |_, _| {
+        let row = div()
+            .size(px(50.))
+            .when(names.get(), |row| row.group("row"));
+        row.child(AnyView::from(held.clone()).cached(sized(10., 10.)))
+    });
+    let mut native = open(&root, cx);
+    native.simulate_mouse_move(point(px(60.), px(60.)), None, Default::default());
+    change(&root, &mut native);
+    assert_eq!(renders([&view], &native), [1]);
+    named.set(true);
+    change(&root, &mut native);
+    native.simulate_mouse_move(point(px(40.), px(40.)), None, Default::default());
+    native.run_until_parked();
+    assert_eq!(tops_and_opacities_painted_in(red(), &mut native).len(), 1);
+    named.set(false);
+    change(&root, &mut native);
+    assert_eq!(tops_and_opacities_painted_in(red(), &mut native), []);
+}
+
+#[gpui_kit::test]
+fn the_state_a_view_made_as_it_was_laid_out_outlives_the_frames_that_reuse_it(
+    cx: &mut TestAppContext,
+) {
+    let held = Rc::new(RefCell::new(Vec::new()));
+    let seen = held.clone();
+    let view = piece(cx, move |window, cx| {
+        let state = window.use_keyed_state("kept", cx, |_, _| 0);
+        seen.borrow_mut().push(state.entity_id());
+        boxed(10., 10.)
+    });
+    let kept = view.clone();
+    let root = piece(cx, move |_, _| div().child(kept.clone().retained()));
+    let mut native = open(&root, cx);
+    for _ in 0..3 {
+        change(&root, &mut native);
+    }
+    change(&view, &mut native);
+    let held = held.borrow();
+    assert_eq!(held.len(), 2);
+    assert_eq!(held[0], held[1]);
+}
+
+#[gpui_kit::test]
+fn what_a_view_holds_lasts_as_long_as_its_drawing(cx: &mut TestAppContext) {
+    let (made, shown) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(true)));
+    let lent = Rc::new(RefCell::new(Weak::<()>::new()));
+    let view = piece(cx, |_, _| boxed(10., 10.).bg(red()));
+    let (kept, makes, shows, lends) = (view.clone(), made.clone(), shown.clone(), lent.clone());
+    let around = piece(cx, move |_, _| {
+        let held = lends.borrow().upgrade().unwrap_or_else(|| {
+            makes.set(makes.get() + 1);
+            Rc::new(())
+        });
+        *lends.borrow_mut() = Rc::downgrade(&held);
+        let view = AnyView::from(kept.clone()).retained().holding(held);
+        div().children(shows.get().then_some(view))
+    });
+    let kept = around.clone();
+    let root = piece(cx, move |_, _| {
+        div().child(AnyView::from(kept.clone()).cached(sized(50., 50.)))
+    });
+    let mut native = open(&root, cx);
+    change(&root, &mut native);
+    change(&around, &mut native);
+    change(&view, &mut native);
+    assert_eq!(renders([&root, &around, &view], &native), [4, 3, 2]);
+    assert_eq!(made.get(), 1, "through the frames that reuse it");
+    shown.set(false);
+    change(&around, &mut native);
+    assert!(lent.borrow().upgrade().is_none(), "and gone with it");
+}
+
+#[gpui_kit::test]
+fn a_view_prepainted_and_taken_back_is_drawn_whole(cx: &mut TestAppContext) {
+    let view = piece(cx, |_, _| {
+        div()
+            .id("row")
+            .size(px(10.))
+            .bg(red())
+            .hover(|style| style.bg(blue()))
+    });
+    let held = view.clone();
+    let root = piece(cx, move |_, _| {
+        let held = held.clone();
+        let place = |held: &Entity<Piece>, top: f32, window: &mut Window, cx: &mut App| {
+            let mut element = AnyView::from(held.clone())
+                .cached(sized(10., 10.))
+                .into_any_element();
+            let at = point(px(0.), px(top));
+            element.prepaint_as_root(at, AvailableSpace::min_size(), window, cx);
+            element
+        };
+        canvas(
+            move |_, window, cx| {
+                let undone = window.transact(|window| {
+                    place(&held, 0., window, cx);
+                    Err::<(), ()>(())
+                });
+                assert!(undone.is_err());
+                place(&held, 0., window, cx)
+            },
+            |_, mut element, window, cx| element.paint(window, cx),
+        )
+        .size(px(20.))
+    });
+    let mut native = open(&root, cx);
+    native.simulate_mouse_move(point(px(30.), px(30.)), None, Default::default());
+    for _ in 0..2 {
+        change(&root, &mut native);
+        assert_eq!(
+            tops_and_opacities_painted_in(red(), &mut native),
+            [(0., 1.)]
+        );
+    }
+    native.simulate_mouse_move(point(px(5.), px(5.)), None, Default::default());
+    native.run_until_parked();
+    assert_eq!(
+        tops_and_opacities_painted_in(blue(), &mut native),
+        [(0., 1.)]
+    );
+}
+
+#[gpui_kit::test]
+fn a_retained_text_answers_for_its_glyphs_after_the_view_around_it_narrows(
+    cx: &mut TestAppContext,
+) {
+    let layout: Rc<RefCell<Option<TextLayout>>> = Default::default();
+    let made = layout.clone();
+    let words = piece(cx, move |_, _| {
+        let text = StyledText::new("some words to wrap in a narrow column");
+        *made.borrow_mut() = Some(text.layout().clone());
+        div().child(text)
+    });
+    let width = Rc::new(Cell::new(300.));
+    let (held, now) = (words.clone(), width.clone());
+    let root = piece(cx, move |_, _| {
+        column()
+            .w(px(now.get()))
+            .items_start()
+            .child(held.clone().retained())
+    });
+    let mut native = open(&root, cx);
+    for narrower in [200., 80., 300.] {
+        width.set(narrower);
+        change(&root, &mut native);
+        let bounds = layout.borrow().as_ref().unwrap().bounds();
+        assert!(bounds.size.width <= px(narrower));
+        let first = layout
+            .borrow()
+            .as_ref()
+            .unwrap()
+            .index_for_position(bounds.origin);
+        assert!(matches!(first, Ok(0) | Err(0)), "{first:?}");
+    }
+}
+
+#[gpui_kit::test]
+fn a_line_a_retained_text_shows_is_not_shaped_again(cx: &mut TestAppContext) {
+    let text = SharedString::from("shaped once");
+    let shown = text.clone();
+    let words = piece(cx, move |_, _| div().child(shown.clone()));
+    let root = piece(cx, move |_, _| div().child(words.clone().retained()));
+    let mut native = open(&root, cx);
+    let shaped = |native: &mut VisualTestContext| {
+        native.update(|window, _| {
+            let style = window.text_style();
+            let run = TextRun {
+                color: black(),
+                ..style.to_run(text.len())
+            };
+            let at = style.font_size.to_pixels(window.rem_size());
+            let line = window
+                .text_system()
+                .shape_line(text.clone(), at, &[run], None);
+            Arc::as_ptr(&*line) as usize
+        })
+    };
+    let first = shaped(&mut native);
+    for _ in 0..4 {
+        change(&root, &mut native);
+    }
+    assert_eq!(shaped(&mut native), first);
+}
+
+fn roles_within_roles(native: &mut VisualTestContext) -> Vec<(String, String)> {
+    let json = native
+        .update(|window, _| window.debug_a11y_tree_json())
+        .unwrap();
+    let tree: serde_json::Value = serde_json::from_str(&json).unwrap();
+    let nodes = tree["nodes"].as_object().unwrap();
+    let role = |node: &serde_json::Value| node["aria"]["role"].as_str().unwrap().to_owned();
+    let mut spoken = Vec::new();
+    for node in nodes.values() {
+        for child in node["children"].as_array().into_iter().flatten() {
+            spoken.push((role(node), role(&nodes[child.as_str().unwrap()])));
+        }
+    }
+    spoken.sort();
+    spoken
+}
+
+#[gpui_kit::test]
+fn the_accessibility_tree_holds_a_view_that_was_reused(cx: &mut TestAppContext) {
+    let card = piece(cx, |_, _| {
+        let button = div().id("press").role(Role::Button).size(px(10.));
+        div().id("card").role(Role::Group).child(button)
+    });
+    let over = piece(cx, |_, _| div().id("over").role(Role::Dialog).size(px(10.)));
+    let (held, held_over) = (card.clone(), over.clone());
+    let list = piece(cx, move |_, _| {
+        div()
+            .id("list")
+            .role(Role::List)
+            .child(held.clone().retained())
+            .child(deferred(held_over.clone().retained()))
+    });
+    let held = list.clone();
+    let root = piece(cx, move |_, _| div().child(held.clone().retained()));
+    let mut native = open(&root, cx);
+    native.update(|window, _| window.simulate_a11y());
+    native.run_until_parked();
+    let drawn = roles_within_roles(&mut native);
+    assert_eq!(drawn.len(), 4);
+    let before = renders([&list, &card, &over], &native);
+    change(&root, &mut native);
+    assert_eq!(roles_within_roles(&mut native), drawn);
+    assert_eq!(renders([&list, &card, &over], &native), before);
+    change(&list, &mut native);
+    assert_eq!(roles_within_roles(&mut native), drawn);
+    let [list_before, held @ ..] = before;
+    let [list_now, held_now @ ..] = renders([&list, &card, &over], &native);
+    assert_eq!((list_now, held_now), (list_before + 1, held));
+}

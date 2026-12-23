@@ -291,7 +291,8 @@ pub(super) fn photo(marked: bool) -> wire::Node {
         children: vec![container("base", []), photo],
         style: crate::render::test_style(div().size_full().style().clone()),
     };
-    sized("root", overlay, Some(fill()), Some(fill()))
+    let pane = sized("pane", overlay, Some(fill()), Some(fill()));
+    sized("root", pane, Some(fill()), Some(fill()))
 }
 
 struct Phone(Entity<ViewTree>);
@@ -355,6 +356,13 @@ fn a_photo_marked_the_whole_screen_goes_under_the_clock_and_the_home_bar(
             matches!(event, wire::Event::Pinch { handler: PINCHED, event, .. } if event.delta == 0.5)
         });
         assert!(heard, "marked: {marked}");
+        tree.update(&mut native, |_, cx| cx.notify());
+        native.update(crate::render::draw_frame);
+        let photo =
+            native.update(|window, _| window.find(crate::render::view_id("photo")).bounds());
+        assert_eq!(photo, drawn, "drawn again, its owner unchanged");
+        let mark = tree.read_with(&native, |tree, _| tree.full_bleed());
+        assert_eq!(mark, marked.then_some(wire::FullBleed { dark: true }));
     }
     crate::contract::testing::touch_first_for_test(false);
 }

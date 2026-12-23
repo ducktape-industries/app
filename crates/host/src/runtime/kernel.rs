@@ -55,6 +55,7 @@ pub(super) use node::{Reads, WriteQueue, spawn_reads};
 pub use node::{Sent, artifact, send_landed};
 pub use node::{StandingAnswer, Writes, standing_answer, writes};
 pub mod acts;
+mod cards;
 pub mod create;
 mod framing;
 mod handed;
@@ -650,6 +651,9 @@ pub(super) fn answer(
                 "`host.badge` carries no count",
             ),
         },
+        (Capability::Host, "card") => return cards::raise(view, id, payload),
+        (Capability::Host, "card_lower") => return cards::lower(view, id, payload),
+        (Capability::Host, "cards") => return cards::follow(view, id, payload),
         (Capability::Host, "haptic") => match methods::HostHaptic::decode_request(payload) {
             Ok(haptic) => {
                 if view.visible {

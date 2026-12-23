@@ -68,7 +68,7 @@ pub(super) struct RichParagraph {
     pub(super) active_handle:
         std::rc::Rc<std::cell::RefCell<Option<gpui_kit::base::TextSelectionHandle>>>,
     pub(super) selection: std::rc::Rc<std::cell::RefCell<Option<std::ops::Range<usize>>>>,
-    pub(super) order: u64,
+    pub(super) order: super::boundary::Order,
     pub(super) participant: Option<u64>,
     pub(super) tip_spans: Vec<std::ops::Range<usize>>,
 }
@@ -110,10 +110,9 @@ impl Element for RichParagraph {
         let hitbox = window.insert_hitbox(bounds, HitboxBehavior::Normal);
         self.content.prepaint(window, cx);
         let clip = window.content_mask().bounds;
-        let order = self.order;
         self.participant = super::pointer::register(
             &self.id,
-            order,
+            &self.order,
             &hitbox,
             &self.text,
             &self.layout,
@@ -131,6 +130,7 @@ impl Element for RichParagraph {
         let text = self.text.clone();
         let layout_bounds = self.layout.bounds();
         let active = self.active_handle.clone();
+        let order = self.order.now();
         let registration = || {
             gpui_kit::base::TextSelectionRegistration::new(hitbox.clone(), bounds)
                 .with_text_bounds(vec![layout_bounds])
@@ -168,7 +168,7 @@ impl Element for RichParagraph {
         cx: &mut App,
     ) {
         if let Some(participant) = self.participant {
-            *self.selection.borrow_mut() = super::pointer::range_of(participant, window, cx);
+            *self.selection.borrow_mut() = super::pointer::painted(participant, window, cx);
             self.content.paint(window, cx);
             return;
         }

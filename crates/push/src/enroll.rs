@@ -1,6 +1,6 @@
 //! One network asked to wake this device, or no more: its route read, this device's address sealed to
 //! the relay the route names and the whole enrollment to the sending node, and the row it keeps held
-//! against what this device sealed last.
+//! against what this device sealed last. The cards it moves here follow in the same look (`cards`).
 use abi::open::Open;
 use ducktape_host::backend::{keyring_of, rpc_client, upgrade};
 use ducktape_host::contract::os;
@@ -17,7 +17,7 @@ use sha2::{Digest as _, Sha256};
 use std::sync::Arc;
 use wake::{Network, Sealing};
 
-use crate::{Address, Device, Kept, Off, Reached};
+use crate::{Address, Device, Kept, Off, Reached, cards};
 
 const READER: &str = "notices on this device";
 pub(crate) const NO_KEY: Both<&str> = Both::new(
@@ -27,6 +27,14 @@ pub(crate) const NO_KEY: Both<&str> = Both::new(
 pub(crate) const KEY_MOVED: Both<&str> = Both::new(
     "another key is kept for that network now",
     "이제 그 네트워크에는 다른 키가 보관되어 있습니다",
+);
+pub(crate) const UNKNOWN: Both<&str> = Both::new(
+    "this device no longer knows that network",
+    "이 기기가 그 네트워크를 더 이상 알지 못합니다",
+);
+const ELSEWHERE: Both<&str> = Both::new(
+    "another network answers at that address now",
+    "이제 그 주소에서는 다른 네트워크가 답합니다",
 );
 const NO_NODE: Both<&str> = Both::new(
     "no listed node serves that network",
@@ -45,6 +53,18 @@ pub(crate) struct Want {
     pub key: String,
     pub keyring: String,
     pub leaves: bool,
+}
+
+impl Want {
+    pub(crate) fn of(row: &Network) -> Want {
+        Want {
+            chain: row.chain.clone(),
+            account: row.account,
+            key: row.key.clone(),
+            keyring: row.keyring.clone(),
+            leaves: false,
+        }
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -70,11 +90,17 @@ impl Failed {
     fn is_open(&self) -> bool {
         !matches!(self, Failed::Stopped(_))
     }
+
+    pub(crate) fn said(self) -> Phrase {
+        match self {
+            Failed::Stopped(said) | Failed::Missed(said) | Failed::Device(said) => said,
+        }
+    }
 }
 
 pub(crate) type Settled<T> = Result<T, Failed>;
 
-fn unread() -> Failed {
+pub(crate) fn unread() -> Failed {
     Failed::Stopped(UNREAD.into())
 }
 
@@ -85,7 +111,7 @@ fn unkeyed(why: &str) -> Phrase {
     )
 }
 
-fn unsealed(refused: &delivery::Refused) -> Phrase {
+pub(crate) fn unsealed(refused: &delivery::Refused) -> Phrase {
     phrase(
         format!("this device's address could not be sealed: {refused}"),
         format!("이 기기의 주소를 봉인하지 못했습니다: {refused}"),
@@ -143,7 +169,7 @@ impl Rows {
             .await
     }
 
-    async fn of(&self, chain: &str) -> Settled<Option<Network>> {
+    pub(crate) async fn of(&self, chain: &str) -> Settled<Option<Network>> {
         let rows = self.all().await.map_err(Failed::Device)?;
         Ok(rows.into_iter().find(|row| row.chain == chain))
     }
@@ -222,16 +248,46 @@ pub(crate) async fn signer(want: &Want) -> Settled<Arc<dyn Signer>> {
         .ok_or_else(|| Failed::Stopped(KEY_MOVED.into()))
 }
 
-struct Asking<'a> {
-    client: Client,
+pub(crate) type Route = (Routed, Vec<u8>);
+
+pub(crate) struct Asking<'a> {
+    pub(crate) client: Client,
     status: Status,
-    want: &'a Want,
-    key: Vec<u8>,
+    pub(crate) want: &'a Want,
+    pub(crate) key: Vec<u8>,
 }
 
-impl Asking<'_> {
-    fn network(&self) -> &str {
+impl<'a> Asking<'a> {
+    async fn at(url: String, want: &'a Want) -> Settled<Self> {
+        let client = rpc_client(url);
+        let status = client.status().await.map_err(unreached)?;
+        Ok(Asking {
+            client,
+            status,
+            want,
+            key: hex_decode(&want.key).map_err(|why| Failed::Stopped(unkeyed(&why)))?,
+        })
+    }
+
+    pub(crate) async fn of(row: &Network, want: &'a Want) -> Settled<Self> {
+        let asking = Asking::at(row.url.clone(), want).await?;
+        if ducktape_host::runtime::chain_of(&asking.status) != row.chain {
+            return Err(Failed::Stopped(ELSEWHERE.into()));
+        }
+        Ok(asking)
+    }
+
+    pub(crate) fn network(&self) -> &str {
         &self.status.network
+    }
+
+    pub(crate) fn holder(&self, row: &Network) -> Holder {
+        Holder {
+            network: self.network().as_bytes().to_vec(),
+            account: row.account,
+            key: self.key.clone(),
+            generation: row.generation,
+        }
     }
 
     /// The program that fills `role` there; none where nothing does.
@@ -243,7 +299,7 @@ impl Asking<'_> {
         }
     }
 
-    async fn ask(&self, query: Query) -> Settled<Reply> {
+    pub(crate) async fn ask(&self, query: Query) -> Settled<Reply> {
         let reader = os().reader();
         let network = self.network().as_bytes();
         let answer = self
@@ -272,8 +328,7 @@ impl Asking<'_> {
         }
     }
 
-    /// The network's route, and the network its sender signs from as the relay knows it.
-    async fn route(&self) -> Settled<Option<(Routed, Vec<u8>)>> {
+    async fn route(&self) -> Settled<Option<Route>> {
         let route = match self.ask(Query::Routed).await? {
             Reply::Routed(Some(route)) => route.read().ok_or_else(unread)?,
             Reply::Routed(None) => return Ok(None),
@@ -286,7 +341,23 @@ impl Asking<'_> {
         }
     }
 
-    async fn submit(&self, program: &str, op: Vec<u8>) -> Settled<()> {
+    pub(crate) async fn way(&self) -> Settled<Option<(String, Route)>> {
+        let Some(program) = self.bound(ROLE).await? else {
+            return Ok(None);
+        };
+        let route = self.route().await?;
+        Ok(route.map(|route| (program, route)))
+    }
+
+    async fn address(&self, device: &dyn Device, route: &Route) -> Settled<Option<Address>> {
+        let address = device.address(route.0.relay.clone()).await;
+        if address.is_none() {
+            self.unregister().await?;
+        }
+        Ok(address)
+    }
+
+    pub(crate) async fn submit(&self, program: &str, op: Vec<u8>) -> Settled<()> {
         let signer = signer(self.want).await?;
         let frame = sign(
             &*signer,
@@ -440,7 +511,7 @@ pub(crate) fn stands(held: Option<&Registration>, row: &Network, made_for: &str)
     sealed.made_for == made_for && sealed.digest == digest(&held.sealed)
 }
 
-fn fresh() -> delivery::Seeds {
+pub(crate) fn fresh() -> delivery::Seeds {
     delivery::Seeds {
         ephemeral: rand::random(),
         file_key: rand::random(),
@@ -451,7 +522,7 @@ fn fresh() -> delivery::Seeds {
 fn sealed(
     asking: &Asking,
     program: &str,
-    (route, sending): &(Routed, Vec<u8>),
+    (route, sending): &Route,
     address: Address,
     row: &Network,
 ) -> Result<push_contract::Sealed<Open<Enrollment>>, delivery::Refused> {
@@ -460,17 +531,17 @@ fn sealed(
         address,
     };
     let enrollment = Enrollment::Device(push_contract::Enrolled {
-        holder: Holder {
-            network: asking.network().as_bytes().to_vec(),
-            account: row.account,
-            key: asking.key.clone(),
-            generation: row.generation,
-        },
+        holder: asking.holder(row),
         sender: route.key,
         letters: Reads::new(delivery::Pending::from_seed(row.letters).recipient()),
         token: token.seal(&route.relay.key, &fresh())?,
     });
     enrollment.seal(program, &fresh())
+}
+
+pub(crate) async fn send(row: &Network, program: &str, op: Vec<u8>) -> Settled<()> {
+    let want = Want::of(row);
+    Asking::of(row, &want).await?.submit(program, op).await
 }
 
 /// Brings one network's enrollment to `want`, over `node`, or the node the kept row names. The row is
@@ -483,18 +554,16 @@ pub(crate) async fn settle(
     node: Option<String>,
     tongue: Tongue,
 ) -> Settled<Enrolled> {
+    if want.leaves
+        && let Some(cards) = device.cards()
+    {
+        cards::clear(cards, &want.chain);
+    }
     let kept = rows.of(&want.chain).await?;
     let url = node
         .or_else(|| kept.as_ref().map(|row| row.url.clone()))
         .ok_or_else(|| Failed::Stopped(NO_NODE.into()))?;
-    let client = rpc_client(url.clone());
-    let status = client.status().await.map_err(unreached)?;
-    let asking = Asking {
-        client,
-        status,
-        want,
-        key: hex_decode(&want.key).map_err(|why| Failed::Stopped(unkeyed(&why)))?,
-    };
+    let asking = Asking::at(url.clone(), want).await?;
     if want.leaves {
         let left = match &kept {
             Some(row) => asking.take_back(row).await,
@@ -505,16 +574,17 @@ pub(crate) async fn settle(
         }
         return left.map(|()| Enrolled::Off(Off::NoAccount));
     }
-    let Some(program) = asking.bound(ROLE).await? else {
-        return Ok(Enrolled::Off(Off::NoPush));
+    let way = asking.way().await?;
+    let reached = match &way {
+        Some(way) => match asking.address(device, &way.1).await? {
+            Some(address) => Ok((way, address)),
+            None => Err(Off::NoAddress),
+        },
+        None => Err(Off::NoPush),
     };
-    let Some(route) = asking.route().await? else {
-        return Ok(Enrolled::Off(Off::NoPush));
-    };
-    let Some(address) = device.address(route.0.relay.clone()).await else {
-        asking.unregister().await?;
-        return Ok(Enrolled::Off(Off::NoAddress));
-    };
+    if let (Err(off), false) = (&reached, device.reads_unwoken()) {
+        return Ok(Enrolled::Off(off.clone()));
+    }
     let generation = identity::generation(
         &asking.client,
         asking.network(),
@@ -525,32 +595,58 @@ pub(crate) async fn settle(
     .map_err(Failed::Missed)?;
     let (wanted, network) = (want.clone(), asking.network().to_owned());
     let enrolling = move |kept| row(&wanted, &network, &url, kept, generation);
-    let mut row = rows.keep(&want.chain, enrolling).await?;
+    let row = rows.keep(&want.chain, enrolling).await?;
     asking.reads(&row.reader).await?;
+    let enrolled = match reached {
+        Ok((way, address)) => {
+            enroll(&asking, device, rows, way, address, row.clone(), tongue).await?;
+            Enrolled::On
+        }
+        Err(off) => Enrolled::Off(off),
+    };
+    if let Some(cards) = device.cards()
+        && let Err(error) = cards::settle(cards, &asking, &row, way.as_ref()).await
+    {
+        tracing::info!(target: "ducktape::push", chain = want.chain, ?error,
+            "this device's cards are not settled");
+    }
+    Ok(enrolled)
+}
+
+async fn enroll(
+    asking: &Asking<'_>,
+    device: &dyn Device,
+    rows: &Rows,
+    (program, route): &(String, Route),
+    address: Address,
+    mut row: Network,
+    tongue: Tongue,
+) -> Settled<()> {
+    let chain = asking.want.chain.as_str();
     let made_for = made_for(&route.0, &route.1, &address, &row);
     let held = asking.registration().await?;
     if !stands(held.as_ref(), &row, &made_for) {
-        let sealed = sealed(&asking, &program, &route, address, &row)
+        let sealed = sealed(asking, program, route, address, &row)
             .map_err(|refused| Failed::Stopped(unsealed(&refused)))?;
         row.sealed = Some(Sealing {
             digest: digest(&sealed.bytes),
             made_for,
         });
-        row = rows.keep(&want.chain, move |_| row).await?;
+        row = rows.keep(chain, move |_| row).await?;
         let op = abi::encode(&Op::Enroll {
             sender: route.0.key,
             sealed,
         });
-        asking.submit(&program, op).await?;
+        asking.submit(program, op).await?;
     }
     let items = device.items();
     for woken in wake::read_again(&*items, &row, tongue).await {
         device.show(woken);
     }
-    let through = wake::received(&*items, &want.chain).await;
+    let through = wake::received(&*items, chain).await;
     if let Err(error) = asking.received(through).await {
-        tracing::info!(target: "ducktape::push", chain = want.chain, ?error,
+        tracing::info!(target: "ducktape::push", chain, ?error,
             "this device did not say how far it received its notices");
     }
-    Ok(Enrolled::On)
+    Ok(())
 }

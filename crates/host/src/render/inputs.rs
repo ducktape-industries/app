@@ -8,6 +8,7 @@
 //! view's own text is adopted only on a fresh mount or when its
 //! `generation` moves; every other frame leaves the engine's text alone.
 
+use super::boundary::Standing;
 use super::*;
 use crate::render::native_id;
 use crate::text_input::TextInput;
@@ -452,13 +453,16 @@ impl ViewTree {
             }
         };
         self.colour_field(&path, cx);
-        let floats = self.seated && focused && !self.faded && !self.float_blocked;
+        let measured = self.lowering == super::boundary::Lowering::Measured;
+        let floats = self.fields_may_float && focused && !self.faded && !measured;
+        self.owned().draws_by_fields_that_float |= focused;
         let pixels = self
             .field_pixels(&path, window, cx)
             .expect("field inserted");
-        let (slot, floating) = floating::slot(cx.entity(), path, pixels, floats);
-        if floating.is_some() {
-            self.floating = floating;
+        let slot = floating::slot(cx.entity(), path, pixels, floats);
+        if let Some(floating) = slot.floating() {
+            self.floating = std::rc::Rc::downgrade(&floating);
+            self.owned().floating = Some(floating);
         }
         let keys = div().id(host_id("keys")).size_full();
         let keys = match &engine {
@@ -495,18 +499,21 @@ impl ViewTree {
         };
         let token = (!field.drawn.is_empty()).then(|| {
             let (tree, path) = (cx.entity().downgrade(), path.clone());
-            let (owner, faded) = (self.owner.clone(), self.faded);
+            let standing = self.standing().while_drawn();
             move |token: &InlineTokenContext, window: &mut Window, cx: &mut App| {
                 let id = token.token().id().clone();
-                let drawn = tree.update(cx, |tree, cx| {
-                    tree.drawn_token(&path, &id, (&owner, faded), window, cx)
+                let drawn = standing().and_then(|standing| {
+                    let drawn = tree.update(cx, |tree, cx| {
+                        tree.drawn_token(&path, &id, &standing, window, cx)
+                    });
+                    drawn.ok().flatten()
                 });
                 let as_text = || {
                     div()
                         .child(token.token().label().clone())
                         .into_any_element()
                 };
-                drawn.ok().flatten().unwrap_or_else(as_text)
+                drawn.unwrap_or_else(as_text)
             }
         });
         let pixels = match &engine {
@@ -581,14 +588,14 @@ impl ViewTree {
         &mut self,
         path: &AuthoredPath,
         id: &str,
-        (owner, faded): (&AuthoredPath, bool),
+        standing: &Standing,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
         let drawn = &self.fields.get(path)?.drawn;
         let node = drawn.iter().find(|(token, _)| token == id)?.1.clone();
         let parent = std::mem::replace(&mut self.authored_path, path.clone());
-        let element = self.as_owner(owner, faded, |tree| tree.node(&node, window, cx));
+        let element = self.standing_at(standing, |tree| tree.node(&node, window, cx));
         self.authored_path = parent;
         Some(element)
     }
@@ -678,7 +685,7 @@ impl ViewTree {
         self.colour_field(path, cx);
         let spoken = typed && window.is_a11y_active();
         if spoken {
-            cx.notify();
+            self.touch(path, cx);
         }
         if typed {
             self.activate();

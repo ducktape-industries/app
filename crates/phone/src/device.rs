@@ -40,6 +40,15 @@ impl Device for Handset {
         return Arc::new(push::Secrets);
     }
 
+    fn reads_unwoken(&self) -> bool {
+        cfg!(target_os = "ios")
+    }
+
+    #[cfg(target_os = "ios")]
+    fn cards(&self) -> Option<&dyn push::Cards> {
+        Some(crate::os::ios::cards::kept()?)
+    }
+
     fn show(&self, woken: Woken) {
         crate::os::show(&woken);
     }

@@ -229,6 +229,7 @@ pub(in crate::runtime) fn refusal_code(view: &mut View) -> Option<String> {
 /// only one declared.
 #[test]
 fn a_method_is_reached_only_through_its_declared_capability() {
+    crate::contract::testing::TestCards::kept();
     let network = own_network();
     let _serial = roles_serial();
     let _roles = acl_roles(&network);

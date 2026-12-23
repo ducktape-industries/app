@@ -458,6 +458,7 @@ impl WrappedLineLayout {
 pub(crate) struct LineLayoutCache {
     previous_frame: Mutex<FrameCache>,
     current_frame: RwLock<FrameCache>,
+    held: Mutex<HeldLines>,
     platform_text_system: Arc<dyn PlatformTextSystem>,
     /// Advances when [`TextSystem::add_fonts`] successfully changes the font database.
     font_generation: Arc<AtomicUsize>,
@@ -484,6 +485,28 @@ struct FrameCache {
     used_wrapped_lines_by_hash: Vec<Arc<HashedCacheKey>>,
 }
 
+/// Lines no frame used of late that something still holds: a text whose layout is kept is not
+/// measured again, so nothing but the text itself tells that its lines are on the screen.
+#[derive(Default)]
+struct HeldLines {
+    lines: FxHashMap<Arc<CacheKey>, Arc<LineLayout>>,
+    wrapped_lines: FxHashMap<Arc<CacheKey>, Arc<WrappedLineLayout>>,
+}
+
+impl HeldLines {
+    /// Takes in what the frame before the last leaves, and lets go of what nothing holds when
+    /// something may have been released.
+    fn settle(&mut self, left: &mut FrameCache, layouts_went: bool) {
+        if layouts_went || !left.lines.is_empty() || !left.wrapped_lines.is_empty() {
+            self.wrapped_lines.extend(left.wrapped_lines.drain());
+            self.wrapped_lines
+                .retain(|_, line| Arc::strong_count(line) > 1);
+            self.lines.extend(left.lines.drain());
+            self.lines.retain(|_, line| Arc::strong_count(line) > 1);
+        }
+    }
+}
+
 #[derive(Clone, Default)]
 pub(crate) struct LineLayoutIndex {
     font_generation: usize,
@@ -491,6 +514,30 @@ pub(crate) struct LineLayoutIndex {
     wrapped_lines_index: usize,
     lines_by_hash_index: usize,
     wrapped_lines_by_hash_index: usize,
+}
+
+impl LineLayoutIndex {
+    pub fn since(&self, start: &Self) -> Self {
+        Self {
+            font_generation: self.font_generation,
+            lines_index: self.lines_index - start.lines_index,
+            wrapped_lines_index: self.wrapped_lines_index - start.wrapped_lines_index,
+            lines_by_hash_index: self.lines_by_hash_index - start.lines_by_hash_index,
+            wrapped_lines_by_hash_index: self.wrapped_lines_by_hash_index
+                - start.wrapped_lines_by_hash_index,
+        }
+    }
+
+    pub fn after(&self, start: &Self) -> Self {
+        Self {
+            font_generation: self.font_generation,
+            lines_index: self.lines_index + start.lines_index,
+            wrapped_lines_index: self.wrapped_lines_index + start.wrapped_lines_index,
+            lines_by_hash_index: self.lines_by_hash_index + start.lines_by_hash_index,
+            wrapped_lines_by_hash_index: self.wrapped_lines_by_hash_index
+                + start.wrapped_lines_by_hash_index,
+        }
+    }
 }
 
 impl LineLayoutCache {
@@ -502,6 +549,7 @@ impl LineLayoutCache {
         Self {
             previous_frame: Mutex::default(),
             current_frame: RwLock::default(),
+            held: Mutex::default(),
             platform_text_system,
             font_generation,
             cached_font_generation: AtomicUsize::new(cached_font_generation),
@@ -583,11 +631,12 @@ impl LineLayoutCache {
             .truncate(index.wrapped_lines_by_hash_index);
     }
 
-    pub fn finish_frame(&self) {
+    pub fn finish_frame(&self, layouts_went: bool) {
         let _font_generation = self.clear_if_font_generation_changed();
         let mut curr_frame = self.current_frame.write();
         let mut prev_frame = self.previous_frame.lock();
         std::mem::swap(&mut *prev_frame, &mut *curr_frame);
+        self.held.lock().settle(&mut curr_frame, layouts_went);
         curr_frame.lines.clear();
         curr_frame.wrapped_lines.clear();
         curr_frame.used_lines.clear();
@@ -626,7 +675,9 @@ impl LineLayoutCache {
         }
 
         let previous_frame_entry = self.previous_frame.lock().wrapped_lines.remove_entry(key);
-        if let Some((key, layout)) = previous_frame_entry {
+        let entry =
+            previous_frame_entry.or_else(|| self.held.lock().wrapped_lines.remove_entry(key));
+        if let Some((key, layout)) = entry {
             let mut current_frame = RwLockUpgradableReadGuard::upgrade(current_frame);
             current_frame
                 .wrapped_lines
@@ -691,7 +742,9 @@ impl LineLayoutCache {
         }
 
         let mut current_frame = RwLockUpgradableReadGuard::upgrade(current_frame);
-        if let Some((key, layout)) = self.previous_frame.lock().lines.remove_entry(key) {
+        let previous_frame_entry = self.previous_frame.lock().lines.remove_entry(key);
+        let entry = previous_frame_entry.or_else(|| self.held.lock().lines.remove_entry(key));
+        if let Some((key, layout)) = entry {
             current_frame.lines.insert(key.clone(), layout.clone());
             current_frame.used_lines.push(key);
             layout
@@ -885,6 +938,7 @@ impl LineLayoutCache {
 
         *current_frame = FrameCache::default();
         *self.previous_frame.lock() = FrameCache::default();
+        *self.held.lock() = HeldLines::default();
         self.cached_font_generation
             .store(font_generation, Ordering::Release);
         font_generation

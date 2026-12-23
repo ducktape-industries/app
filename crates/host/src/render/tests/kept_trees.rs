@@ -54,7 +54,10 @@ fn comments_frame(page: &wire::Node) -> AuthoredPath {
 
 fn draw(native: &mut VisualTestContext) {
     native.run_until_parked();
-    native.update(crate::render::draw_frame);
+    native.update(|window, cx| {
+        crate::render::draw_frame(window, cx);
+        window.simulate_next_frame(cx);
+    });
     native.run_until_parked();
 }
 

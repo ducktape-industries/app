@@ -498,8 +498,11 @@ impl Fading {
 
     fn arriving(&mut self) -> Vec<f32> {
         let pane = self.pane.clone();
-        self.native
-            .update(|_, cx| pane.read(cx).tree.read(cx).motions.arriving())
+        self.native.update(|_, cx| {
+            (pane.read(cx).tree.read(cx).holds().iter())
+                .flat_map(|owned| owned.borrow().played.arriving())
+                .collect()
+        })
     }
 }
 

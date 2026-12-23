@@ -34,7 +34,7 @@ IOS_OUT := $(ROOT)/phone/ios/build/rust
 LINK_XCCONFIG = libs="$$(sed -n 's/^note: native-static-libs: //p' $(IOS_OUT)/rustc.log | tail -1)"; \
 	[ -n "$$libs" ] || { echo "no native-static-libs line in $(IOS_OUT)/rustc.log"; exit 1; }; \
 	printf 'RUST_NATIVE_LIBS = %s\n' "$$libs" > $(IOS_OUT)/link.xcconfig
-# The Wake extension's own library (`crates/wake-extension`), its frameworks added to the same xcconfig.
+# The Wake and Widgets extensions' own library (`crates/wake-extension`), its frameworks added to the same xcconfig.
 WAKE_XCCONFIG = libs="$$(sed -n 's/^note: native-static-libs: //p' $(IOS_OUT)/wake-rustc.log | tail -1)"; \
 	[ -n "$$libs" ] || { echo "no native-static-libs line in $(IOS_OUT)/wake-rustc.log"; exit 1; }; \
 	printf 'RUST_WAKE_LIBS = %s\n' "$$libs" >> $(IOS_OUT)/link.xcconfig
@@ -96,17 +96,20 @@ ios-sim:
 		-configuration Debug -destination 'generic/platform=iOS Simulator' -derivedDataPath build/derived -jobs 4 -quiet build
 	@echo $(IOS_APP)
 
-IOS_CHECK := xcrun --sdk iphonesimulator swiftc -typecheck -swift-version 5 -target arm64-apple-ios15.0-simulator \
+IOS_CHECK = xcrun --sdk iphonesimulator swiftc -typecheck -swift-version 5 -target arm64-apple-ios$(1)-simulator \
 	-module-cache-path $(IOS_OUT)/modules
 
 ios-check:
 	mkdir -p $(IOS_OUT)
-	cd $(ROOT)/phone/ios && $(IOS_CHECK) \
-		-import-objc-header Phone.h App.swift Artifact.swift InlinePages.swift DeviceKeyStore.swift WakeStore.swift Woken.swift
-	cd $(ROOT)/phone/ios && $(IOS_CHECK) \
+	cd $(ROOT)/phone/ios && $(call IOS_CHECK,15.0) \
+		-import-objc-header Phone.h App.swift Artifact.swift CardAttributes.swift Cards.swift InlinePages.swift \
+		DeviceKeyStore.swift Pictured.swift WakeStore.swift Woken.swift
+	cd $(ROOT)/phone/ios && $(call IOS_CHECK,15.0) \
 		-parse-as-library AskContent/*.swift
-	cd $(ROOT)/phone/ios && $(IOS_CHECK) \
-		-import-objc-header Wake/Wake.h -parse-as-library Wake/*.swift WakeStore.swift Woken.swift
+	cd $(ROOT)/phone/ios && $(call IOS_CHECK,15.0) \
+		-import-objc-header Wake/Wake.h -parse-as-library Wake/*.swift Pictured.swift WakeStore.swift Woken.swift
+	cd $(ROOT)/phone/ios && $(call IOS_CHECK,16.2) \
+		-import-objc-header Widgets/Widgets.h -parse-as-library Widgets/*.swift CardAttributes.swift Pictured.swift WakeStore.swift
 
 ios-store-test:
 	mkdir -p $(IOS_OUT)
@@ -133,7 +136,8 @@ ios-archive:
 	cd $(ROOT)/phone/ios && xcodebuild -project Ducktape.xcodeproj -scheme Ducktape -sdk iphoneos \
 		-configuration Release -destination 'generic/platform=iOS' -derivedDataPath build/derived -jobs 4 -quiet \
 		archive -archivePath $(IOS_ARCHIVE) CODE_SIGNING_ALLOWED=NO AppIdentifierPrefix=$(IOS_TEAM). CURRENT_PROJECT_VERSION=$(BUILD)
-	for plist in $(IOS_ARCHIVED_APP)/Info.plist $(IOS_ARCHIVED_APP)/PlugIns/Wake.appex/Info.plist; do \
+	for plist in $(IOS_ARCHIVED_APP)/Info.plist $(IOS_ARCHIVED_APP)/PlugIns/Wake.appex/Info.plist \
+		$(IOS_ARCHIVED_APP)/PlugIns/Widgets.appex/Info.plist; do \
 		group="$$(plutil -extract WakeAccessGroup raw "$$plist")" || exit 1; \
 		case "$$group" in $(IOS_TEAM).*) ;; *) \
 			echo "$$plist names the keychain group $$group, which team $(IOS_TEAM) does not sign for"; exit 1;; \
@@ -141,9 +145,11 @@ ios-archive:
 	done
 	# an unsigned archive carries no entitlements, and the export signs the app
 	# with those it carries: Push (the ring's PushKit) travels in an ad-hoc
-	# signature, which needs no identity; the Wake extension, inside the app, is signed first with its keychain group
-	codesign --force --sign - --timestamp=none --entitlements $(ROOT)/phone/ios/Wake/Wake.entitlements \
-		$(IOS_ARCHIVED_APP)/PlugIns/Wake.appex
+	# signature, which needs no identity; the extensions that read the keychain group, inside the app, are signed first with it
+	for name in Wake Widgets; do \
+		codesign --force --sign - --timestamp=none --entitlements $(ROOT)/phone/ios/$$name/$$name.entitlements \
+			$(IOS_ARCHIVED_APP)/PlugIns/$$name.appex || exit 1; \
+	done
 	codesign --force --sign - --timestamp=none --entitlements $(ROOT)/phone/ios/Ducktape.entitlements \
 		$(IOS_ARCHIVED_APP)
 	@echo $(IOS_ARCHIVE)

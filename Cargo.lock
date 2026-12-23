@@ -4300,6 +4300,7 @@ dependencies = [
  "abi",
  "async-channel",
  "delivery",
+ "ducklink",
  "ducktape-host",
  "ducktape-rt",
  "ducktape-wake",
@@ -4310,7 +4311,9 @@ dependencies = [
  "notifications-contract",
  "push-contract",
  "rand 0.8.8",
+ "serde_json",
  "sha2 0.10.9",
+ "store",
  "tokio",
  "tracing",
 ]
@@ -4395,6 +4398,7 @@ name = "ducktape-wake"
 version = "0.1.0"
 dependencies = [
  "abi",
+ "blob",
  "borsh",
  "commonware-utils",
  "delivery",
@@ -4403,11 +4407,14 @@ dependencies = [
  "ducktape-rt",
  "ed25519-dalek",
  "futures",
+ "identity-contract",
  "noded-client",
  "notifications-contract",
  "push-contract",
  "serde",
  "serde_json",
+ "store",
+ "tempfile",
  "tokio",
  "tokio-tungstenite 0.24.0",
  "tracing",
@@ -4420,6 +4427,7 @@ dependencies = [
  "ducktape-locale",
  "ducktape-wake",
  "futures",
+ "serde",
  "serde_json",
  "tokio",
 ]

@@ -705,7 +705,16 @@ impl Center {
 
     pub fn unread(&self, chain: &str) -> usize {
         let rows = self.chains.get(chain).map_or(0, |log| log.rows.unread());
-        rows + self.device.iter().filter(|entry| !entry.read).count()
+        rows + self.device_unread()
+    }
+
+    pub fn unread_everywhere(&self) -> usize {
+        let rows: usize = self.chains.values().map(|log| log.rows.unread()).sum();
+        rows + self.device_unread()
+    }
+
+    fn device_unread(&self) -> usize {
+        self.device.iter().filter(|entry| !entry.read).count()
     }
 
     pub fn unread_items(&self, chain: &str) -> Vec<UnreadItem> {

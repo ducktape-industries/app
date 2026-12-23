@@ -87,7 +87,7 @@ impl ViewTree {
             false => None,
         };
         let panned = wheel.then(|| Ways::of_a_pan(pans));
-        let drawn = self.owned().sideways.clone();
+        let owner = self.standing();
         let mark = canvas(
             move |bounds, window, _| {
                 let scrolled = (handle.as_ref())
@@ -100,7 +100,7 @@ impl ViewTree {
                 let drag = ways
                     .filter(|_| in_sight)
                     .and_then(|ways| ways.drag_over(shown));
-                drawn.borrow_mut().extend(drag);
+                owner.drags_sideways(drag);
             },
             |_, _, _, _| {},
         )
@@ -117,12 +117,12 @@ impl ViewTree {
         if !crate::contract::os().facts().touch_first {
             return element;
         }
-        let drawn = self.owned().pinched.clone();
+        let owner = self.standing();
         let mark = canvas(
             move |bounds, window, _| {
                 let shown = bounds.intersect(&window.content_mask().bounds);
                 let in_sight = shown.size.width > px(0.) && shown.size.height > px(0.);
-                drawn.borrow_mut().extend(in_sight.then_some(shown));
+                owner.hears_pinches(in_sight.then_some(shown));
             },
             |_, _, _, _| {},
         )

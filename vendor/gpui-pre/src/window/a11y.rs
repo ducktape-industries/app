@@ -111,6 +111,7 @@ use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},
 };
+use std::{mem, ops::Range};
 
 /// The fixed AccessKit node ID used for the root of every window's a11y tree.
 pub(crate) const ROOT_NODE_ID: NodeId = NodeId(0);
@@ -158,9 +159,21 @@ pub(crate) struct A11y {
     /// Retains the last tree update (and, in debug builds, per-node provenance)
     /// so it can be dumped via [`crate::Window::debug_a11y_tree_json`].
     debug: debug::A11yDebug,
+    /// Whether the last frame built a tree, start to end.
+    built: bool,
+    last: LastTree,
     /// Maps a view's [`EntityId`] to its `Render` type name
     #[cfg(debug_assertions)]
     pub(crate) view_type_names: FxHashMap<EntityId, &'static str>,
+}
+
+/// What a reused view takes from the last frame's tree, beside its nodes.
+#[derive(Default)]
+struct LastTree {
+    whole: bool,
+    focus_ids: FxHashMap<NodeId, FocusId>,
+    node_bounds: FxHashMap<NodeId, Bounds<Pixels>>,
+    action_listeners: FxHashMap<NodeId, Vec<(Action, A11yActionListener)>>,
 }
 
 impl A11y {
@@ -180,6 +193,8 @@ impl A11y {
             window_title,
             last_focus_without_node: None,
             debug: debug::A11yDebug::default(),
+            built: false,
+            last: LastTree::default(),
             #[cfg(debug_assertions)]
             view_type_names: FxHashMap::default(),
         }
@@ -211,6 +226,11 @@ impl A11y {
     /// for more commentary.
     pub(crate) fn sync_active_flag(&mut self) {
         self.active_this_frame = self.is_enabled() && self.active_flag.load(Ordering::SeqCst);
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn activate(&self) {
+        self.active_flag.store(true, Ordering::SeqCst);
     }
 
     pub(crate) fn is_enabled(&self) -> bool {
@@ -273,10 +293,54 @@ impl A11y {
 
     /// Clear per-frame state and push the root node to start a new frame.
     pub(crate) fn begin_frame(&mut self) {
-        self.focus_ids.clear();
-        self.node_bounds.clear();
-        self.action_listeners.clear();
+        self.last = LastTree {
+            whole: mem::take(&mut self.built),
+            focus_ids: mem::take(&mut self.focus_ids),
+            node_bounds: mem::take(&mut self.node_bounds),
+            action_listeners: mem::take(&mut self.action_listeners),
+        };
         self.nodes.begin_frame(self.window_title.as_ref());
+    }
+
+    /// Notes that this frame builds no tree, so the next has none to take nodes from.
+    pub(crate) fn skip_frame(&mut self) {
+        self.built = false;
+    }
+
+    /// Whether the nodes at `range` of the last frame's tree can stand in this one.
+    pub(crate) fn can_replay(&self, range: Range<usize>) -> bool {
+        !self.is_active()
+            || self.last.whole
+                && (self.debug.nodes(range).iter()).all(|(id, _)| !self.nodes.has_node(*id))
+    }
+
+    /// Takes the nodes at `range` of the last frame's tree, which hold every node under them, as
+    /// children of the current one.
+    pub(crate) fn replay(&mut self, range: Range<usize>) {
+        if !self.is_active() {
+            return;
+        }
+        let nodes = self.debug.take_nodes(range);
+        let under = (nodes.iter())
+            .flat_map(|(_, node)| node.children().iter().copied())
+            .collect::<FxHashSet<_>>();
+        let last = &mut self.last;
+        for (id, node) in nodes {
+            self.focus_ids
+                .extend(last.focus_ids.remove(&id).map(|focus| (id, focus)));
+            self.node_bounds
+                .extend(last.node_bounds.remove(&id).map(|bounds| (id, bounds)));
+            let listeners = last.action_listeners.remove(&id);
+            self.action_listeners
+                .extend(listeners.map(|listeners| (id, listeners)));
+            #[cfg(debug_assertions)]
+            if let Some(info) = self.debug.take_node_info(&id) {
+                self.nodes.record_node_info(id, info);
+            }
+            self.nodes.take_in(id, node, !under.contains(&id));
+        }
+        let (focus, active_descendant) = self.debug.focus();
+        self.nodes.carry_focus(focus, active_descendant);
     }
 
     /// Finalize the tree and produce a [`TreeUpdate`] for the platform adapter.
@@ -291,6 +355,7 @@ impl A11y {
         );
         #[cfg(debug_assertions)]
         self.debug.capture_node_info(&self.nodes.node_info);
+        self.built = true;
         update
     }
 
@@ -387,7 +452,58 @@ pub(crate) struct A11yNodeBuilder {
     node_info: FxHashMap<NodeId, debug::NodeDebugInfo>,
 }
 
+/// How far the tree was built at a point in a frame.
+pub(crate) struct A11yMark {
+    nodes: usize,
+    children: usize,
+    focus: Option<NodeId>,
+    active_descendant: Option<NodeId>,
+}
+
 impl A11yNodeBuilder {
+    /// How many nodes are complete.
+    pub(crate) fn len(&self) -> usize {
+        self.all_nodes.len()
+    }
+
+    pub(crate) fn mark(&self) -> A11yMark {
+        A11yMark {
+            nodes: self.len(),
+            children: (self.nodes_stack.last()).map_or(0, |node| node.children().len()),
+            focus: self.focus,
+            active_descendant: self.active_descendant,
+        }
+    }
+
+    /// Takes back every node made under the current one since `mark`.
+    pub(crate) fn rewind(&mut self, mark: A11yMark) {
+        for (id, _) in self.all_nodes.drain(mark.nodes..) {
+            self.seen_ids.remove(&id);
+        }
+        if let Some(node) = self.nodes_stack.last_mut() {
+            let children = node.children()[..mark.children].to_vec();
+            node.set_children(children);
+        }
+        self.focus = mark.focus;
+        self.active_descendant = mark.active_descendant;
+    }
+
+    /// Adds a node that is complete, with the nodes under it added on their own.
+    fn take_in(&mut self, id: NodeId, node: accesskit::Node, to_current: bool) {
+        self.seen_ids.insert(id);
+        if to_current && let Some(parent) = self.nodes_stack.last_mut() {
+            parent.push_child(id);
+        }
+        self.all_nodes.push((id, node));
+    }
+
+    /// Reports the focus of the last frame's tree where its node was taken in.
+    fn carry_focus(&mut self, focus: Option<NodeId>, active_descendant: Option<NodeId>) {
+        let taken = |id: &NodeId| self.seen_ids.contains(id);
+        self.focus = self.focus.or(focus.filter(taken));
+        self.active_descendant = (self.active_descendant).or(active_descendant.filter(taken));
+    }
+
     fn new() -> Self {
         Self {
             ids_stack: SmallVec::new(),

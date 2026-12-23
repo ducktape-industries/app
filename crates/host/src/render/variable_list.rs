@@ -14,7 +14,7 @@ use super::*;
 
 pub(super) struct VariableList {
     pub(super) state: ListState,
-    pub(super) rows: HashMap<usize, wire::Node>,
+    pub(super) rows: HashMap<usize, std::rc::Rc<wire::Node>>,
     row_offsets: std::rc::Rc<HashMap<usize, u64>>,
     rows_span: u64,
     item_count: usize,
@@ -73,8 +73,7 @@ impl ViewTree {
         let orders = self.rows_walked(row_offsets, rows_span);
         let weak = cx.entity().downgrade();
         let render_key = key.clone();
-        let owner = self.owner.clone();
-        let faded = self.faded;
+        let standing = self.standing();
         let request_route = *request_handler;
         let native = gpui_kit::list(state.clone(), move |index, window, cx| {
             weak.update(cx, |this, cx| {
@@ -84,7 +83,7 @@ impl ViewTree {
                 if let Some(row) = row {
                     let parent = std::mem::replace(&mut this.authored_path, render_key.clone());
                     this.next_row = Some((index + 1, count));
-                    let element = this.as_owner(&owner, faded, |this| {
+                    let element = this.standing_at(&standing, |this| {
                         this.in_row(&orders, index, |this| this.node(&row, window, cx))
                     });
                     this.authored_path = parent;
@@ -123,7 +122,7 @@ impl ViewTree {
             window.on_next_frame(move |_, cx| {
                 let _ = weak.update(cx, |this, cx| {
                     if this.inferred_stale(&stale_key) {
-                        cx.notify();
+                        this.touch(&stale_key, cx);
                     }
                 });
             });
@@ -149,8 +148,14 @@ impl ViewTree {
         if list.reveal.is_some() {
             let weak = cx.entity().downgrade();
             let reveal_key = key.clone();
+            let infers = *sizing == wire::ListSizingBehavior::Infer;
             window.on_next_frame(move |_, cx| {
-                let _ = weak.update(cx, |this, cx| this.reveal_in_list(&reveal_key, cx));
+                let _ = weak.update(cx, |this, cx| {
+                    let height_to_come = infers && this.inferred_stale(&reveal_key);
+                    if !height_to_come {
+                        this.reveal_in_list(&reveal_key, cx);
+                    }
+                });
             });
         }
         let interactivity = interactivity
@@ -213,7 +218,7 @@ impl ViewTree {
         let mut height = px(0.);
         if width > px(0.) {
             let orders = self.row_orders((range_start..).zip(children.iter()));
-            let (owner, faded) = (self.owner.clone(), self.faded);
+            let measured = super::boundary::Lowering::Measured;
             let space = gpui_kit::size(
                 gpui_kit::AvailableSpace::Definite(width),
                 gpui_kit::AvailableSpace::MinContent,
@@ -228,7 +233,7 @@ impl ViewTree {
                     Some(row) => {
                         let parent = std::mem::replace(&mut self.authored_path, key.clone());
                         self.next_row = Some((index + 1, count));
-                        let mut element = self.as_owner(&owner, faded, |this| {
+                        let mut element = self.lowering(measured, |this| {
                             this.in_row(&orders, index, |this| this.node(&row, window, cx))
                         });
                         self.authored_path = parent;
@@ -292,8 +297,8 @@ impl ViewTree {
         let incoming = *range_start..range_start.saturating_add(children.len());
         let mut changed = Vec::new();
         for (index, row) in incoming.clone().zip(children) {
-            if list.rows.get(&index) != Some(row) {
-                list.rows.insert(index, row.clone());
+            if list.rows.get(&index).map(|row| &**row) != Some(row) {
+                list.rows.insert(index, std::rc::Rc::new(row.clone()));
                 changed.push(index);
             }
         }

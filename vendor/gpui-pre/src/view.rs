@@ -1,18 +1,21 @@
 use crate::{
-    AnyElement, AnyEntity, AnyWeakEntity, App, AvailableSpace, Bounds, ContentMask, Context,
-    Element, ElementId, Entity, EntityId, GlobalElementId, InspectorElementId, IntoElement,
-    LayoutId, PaintIndex, Pixels, PrepaintStateIndex, Render, RenderOnce, Size, Style,
-    StyleRefinement, TextStyle, WeakEntity,
+    AnyElement, AnyEntity, AnyWeakEntity, App, AvailableSpace, Bounds, Context, Element, ElementId,
+    Entity, EntityId, GlobalElementId, InspectorElementId, IntoElement, LayoutId, PaintIndex,
+    Pixels, Render, RenderOnce, Size, Style, StyleRefinement, WeakEntity,
 };
-use crate::{Empty, Window};
+use crate::{
+    Empty, Window,
+    taffy::KeptLayout,
+    window::reuse::{LayoutInputs, Painted, PrepaintInputs, Prepainted},
+};
 use anyhow::Result;
 use collections::FxHashSet;
 use refineable::Refineable;
-use std::mem;
 use std::{
-    any::{TypeId, type_name},
+    any::{Any, TypeId, type_name},
     fmt,
     ops::Range,
+    rc::Rc,
 };
 
 /// A dynamically-typed view handle that can be downcast to a specific `Entity<V>`.
@@ -45,6 +48,14 @@ impl AnyView {
     /// (or [Window::refresh] is called, which ignores caching).
     pub fn cached(self, style: StyleRefinement) -> ViewElement<AnyView> {
         self.into_element().cached(style)
+    }
+
+    /// Embed this view as a cached [`ViewElement`] laid out at the size of its contents.
+    ///
+    /// As [`Self::cached`], and its layout is recycled too: an unchanged view neither renders nor
+    /// lays its contents out again. When only its place moved, it renders into the layout it has.
+    pub fn retained(self) -> ViewElement<AnyView> {
+        self.into_element().retained()
     }
 
     /// Convert this to a weak handle.
@@ -258,6 +269,13 @@ impl<T: Render> Entity<T> {
     pub fn cached(self, style: StyleRefinement) -> ViewElement<Entity<T>> {
         ViewElement::with_type_name(self, type_name::<T>()).cached(style)
     }
+
+    /// Embed this entity as a cached [`ViewElement`] laid out at the size of its contents. See
+    /// [`AnyView::retained`].
+    #[track_caller]
+    pub fn retained(self) -> ViewElement<Entity<T>> {
+        ViewElement::with_type_name(self, type_name::<T>()).retained()
+    }
 }
 
 /// The element type for [`View`] implementations. Wraps a `View` and hooks it
@@ -266,11 +284,22 @@ impl<T: Render> Entity<T> {
 pub struct ViewElement<V: View> {
     view: Option<V>,
     entity_id: Option<EntityId>,
-    cached_style: Option<StyleRefinement>,
+    caching: Caching,
+    held: Option<Rc<dyn Any>>,
     #[cfg(feature = "profiler")]
     view_type_name: &'static str,
     #[cfg(debug_assertions)]
     source: &'static core::panic::Location<'static>,
+}
+
+/// What an unchanged view keeps from the last frame.
+enum Caching {
+    /// Nothing: it is drawn whenever what it lies in is.
+    Off,
+    /// Its drawing, in a box of the size its composer gives.
+    Sized(StyleRefinement),
+    /// Its drawing and the layout of its contents, whose size is its own.
+    Retained,
 }
 
 impl<V: View> ViewElement<V> {
@@ -288,7 +317,8 @@ impl<V: View> ViewElement<V> {
         let entity_id = view.entity_id();
         ViewElement {
             entity_id,
-            cached_style: None,
+            caching: Caching::Off,
+            held: None,
             #[cfg(feature = "profiler")]
             view_type_name,
             view: Some(view),
@@ -307,7 +337,21 @@ impl<V: View> ViewElement<V> {
     /// Reach this through [`Entity::cached`] or [`AnyView::cached`], which are
     /// entity-backed by construction.
     pub(crate) fn cached(mut self, style: StyleRefinement) -> Self {
-        self.cached_style = Some(style);
+        self.caching = Caching::Sized(style);
+        self
+    }
+
+    /// Enable caching of this view's rendered subtree and of the layout of its contents. Crate-private
+    /// for the reason [`Self::cached`] is.
+    pub(crate) fn retained(mut self) -> Self {
+        self.caching = Caching::Retained;
+        self
+    }
+
+    /// Holds `held` for as long as this cached view's drawing is kept: through the frames it is
+    /// reused in, and gone with the frame it is no longer in.
+    pub fn holding(mut self, held: Rc<dyn Any>) -> Self {
+        self.held = Some(held);
         self
     }
 }
@@ -320,18 +364,50 @@ impl<V: View> IntoElement for ViewElement<V> {
     }
 }
 
+/// What a cached view keeps from the frame it was last in. A view holds it boxed while it draws the
+/// views in it, since the stack a tree takes grows with its depth.
+#[derive(Default)]
 struct ViewElementState {
-    prepaint_range: Range<PrepaintStateIndex>,
-    paint_range: Range<PaintIndex>,
-    cache_key: ViewElementCacheKey,
-    accessed_entities: FxHashSet<EntityId>,
+    layout: Option<ViewLayout>,
+    prepainted: Option<Prepainted>,
+    painted: Option<Painted>,
+    accessed: FxHashSet<EntityId>,
+    held: Option<Rc<dyn Any>>,
 }
 
-struct ViewElementCacheKey {
-    bounds: Bounds<Pixels>,
-    content_mask: ContentMask<Pixels>,
-    text_style: TextStyle,
+struct ViewLayout {
+    kept: Rc<KeptLayout>,
+    inputs: Box<LayoutInputs>,
 }
+
+/// A view between its layout and its prepaint.
+#[doc(hidden)]
+#[derive(Default)]
+pub struct LaidOutView {
+    element: Option<AnyElement>,
+    /// Set when the view was rendered to be laid out in its contents' size.
+    fresh: Option<FreshLayout>,
+}
+
+struct FreshLayout {
+    layout: ViewLayout,
+    accessed: FxHashSet<EntityId>,
+    element_states: Vec<Range<usize>>,
+}
+
+/// A view between its prepaint and its paint.
+#[doc(hidden)]
+pub enum PrepaintedView {
+    /// Nothing of it is kept for the next frame.
+    Uncached(AnyElement),
+    Drawn(AnyElement),
+    /// Its last drawing stands.
+    Replayed(Option<Box<LastPaint>>),
+}
+
+/// Where a view that stands painted in the last frame, and what it painted by.
+#[doc(hidden)]
+pub struct LastPaint(Range<PaintIndex>, Painted);
 
 #[cfg(not(gpui_hot_reload))]
 #[inline]
@@ -352,8 +428,8 @@ fn render_view<V: View>(view: V, window: &mut Window, cx: &mut App) -> AnyElemen
 }
 
 impl<V: View> Element for ViewElement<V> {
-    type RequestLayoutState = Option<AnyElement>;
-    type PrepaintState = Option<AnyElement>;
+    type RequestLayoutState = LaidOutView;
+    type PrepaintState = PrepaintedView;
 
     fn id(&self) -> Option<ElementId> {
         self.entity_id.map(ElementId::View)
@@ -369,7 +445,7 @@ impl<V: View> Element for ViewElement<V> {
 
     fn request_layout(
         &mut self,
-        _id: Option<&GlobalElementId>,
+        global_id: Option<&GlobalElementId>,
         _inspector_id: Option<&InspectorElementId>,
         window: &mut Window,
         cx: &mut App,
@@ -381,7 +457,8 @@ impl<V: View> Element for ViewElement<V> {
             let view = &mut self.view;
             let layout = request_layout_view(
                 entity_id,
-                self.cached_style.as_ref(),
+                global_id,
+                &self.caching,
                 window,
                 cx,
                 &mut |window, cx| render_view(view.take().unwrap(), window, cx),
@@ -406,10 +483,10 @@ impl<V: View> Element for ViewElement<V> {
         global_id: Option<&GlobalElementId>,
         _inspector_id: Option<&InspectorElementId>,
         bounds: Bounds<Pixels>,
-        element: &mut Self::RequestLayoutState,
+        laid_out: &mut Self::RequestLayoutState,
         window: &mut Window,
         cx: &mut App,
-    ) -> Option<AnyElement> {
+    ) -> PrepaintedView {
         if let Some(entity_id) = self.entity_id {
             // Stateful path.
             #[cfg(feature = "profiler")]
@@ -418,7 +495,8 @@ impl<V: View> Element for ViewElement<V> {
                 entity_id,
                 global_id,
                 bounds,
-                element,
+                laid_out,
+                self.held.take(),
                 window,
                 cx,
                 &mut |window, cx| render_view(self.view.take().unwrap(), window, cx),
@@ -432,7 +510,7 @@ impl<V: View> Element for ViewElement<V> {
             prepainted
         } else {
             // Stateless path: just prepaint the element.
-            prepaint_component(type_name::<V>(), element, window, cx)
+            prepaint_component(type_name::<V>(), laid_out, window, cx)
         }
     }
 
@@ -442,7 +520,7 @@ impl<V: View> Element for ViewElement<V> {
         _inspector_id: Option<&InspectorElementId>,
         _bounds: Bounds<Pixels>,
         _request_layout: &mut Self::RequestLayoutState,
-        element: &mut Self::PrepaintState,
+        prepainted: &mut Self::PrepaintState,
         window: &mut Window,
         cx: &mut App,
     ) {
@@ -450,14 +528,7 @@ impl<V: View> Element for ViewElement<V> {
             // Stateful path.
             #[cfg(feature = "profiler")]
             let start = window.window_profiler.begin_view();
-            paint_view(
-                entity_id,
-                self.cached_style.is_some(),
-                global_id,
-                element,
-                window,
-                cx,
-            );
+            paint_view(entity_id, global_id, prepainted, window, cx);
             #[cfg(feature = "profiler")]
             window.window_profiler.end_view(
                 start,
@@ -466,7 +537,7 @@ impl<V: View> Element for ViewElement<V> {
             );
         } else {
             // Stateless path: just paint the element.
-            paint_component(std::any::type_name::<V>(), element, window, cx);
+            paint_component(std::any::type_name::<V>(), prepainted, window, cx);
         }
     }
 }
@@ -483,27 +554,75 @@ impl Render for EmptyView {
 #[inline(never)]
 fn request_layout_view(
     entity_id: EntityId,
-    cached_style: Option<&StyleRefinement>,
+    global_id: Option<&GlobalElementId>,
+    caching: &Caching,
     window: &mut Window,
     cx: &mut App,
     render: &mut dyn FnMut(&mut Window, &mut App) -> AnyElement,
-) -> (LayoutId, Option<AnyElement>) {
-    window.with_rendered_view(entity_id, |window| {
-        let caching_disabled = window.is_inspector_picking(cx);
-        match cached_style {
-            Some(style) if !caching_disabled => {
-                let mut root_style = Style::default();
-                root_style.refine(style);
-                let layout_id = window.request_layout(root_style, None, cx);
-                (layout_id, None)
-            }
-            _ => {
-                let mut element = render(window, cx);
-                let layout_id = element.request_layout(window, cx);
-                (layout_id, Some(element))
-            }
+) -> (LayoutId, LaidOutView) {
+    window.with_rendered_view(entity_id, |window| match caching {
+        Caching::Sized(style) if !window.is_inspector_picking(cx) => {
+            let mut root_style = Style::default();
+            root_style.refine(style);
+            let layout_id = window.request_layout(root_style, None, cx);
+            (layout_id, LaidOutView::default())
+        }
+        Caching::Retained if !window.is_inspector_picking(cx) => {
+            request_kept_layout(entity_id, global_id.unwrap(), window, cx, render)
+        }
+        _ => {
+            let mut element = render(window, cx);
+            let layout_id = element.request_layout(window, cx);
+            let laid_out = LaidOutView {
+                element: Some(element),
+                fresh: None,
+            };
+            (layout_id, laid_out)
         }
     })
+}
+
+/// Places the layout an unchanged view has, or renders the view and keeps the layout it asks for.
+fn request_kept_layout(
+    entity_id: EntityId,
+    global_id: &GlobalElementId,
+    window: &mut Window,
+    cx: &mut App,
+    render: &mut dyn FnMut(&mut Window, &mut App) -> AnyElement,
+) -> (LayoutId, LaidOutView) {
+    let inputs = window.layout_inputs();
+    let unchanged = !window.must_draw(entity_id);
+    if let Some(state) = window.element_state_mut::<Box<ViewElementState>>(global_id) {
+        let kept = state
+            .layout
+            .take_if(|layout| !unchanged || layout.inputs != inputs);
+        drop(kept);
+        if let Some(layout) = &state.layout {
+            cx.entities.extend_accessed(&state.accessed);
+            let kept = layout.kept.clone();
+            return (window.place_layout(&kept), LaidOutView::default());
+        }
+    }
+
+    window.drawing_now(entity_id);
+    let states = window.begin_layout_states();
+    let began = window.begin_view_layout();
+    let ((element, root), accessed) = cx.detect_accessed_entities(|cx| {
+        let mut element = render(window, cx);
+        let root = element.request_layout(window, cx);
+        (element, root)
+    });
+    let kept = window.end_view_layout(began, root);
+    let fresh = FreshLayout {
+        layout: ViewLayout { kept, inputs },
+        accessed,
+        element_states: window.end_layout_states(states),
+    };
+    let laid_out = LaidOutView {
+        element: Some(element),
+        fresh: Some(fresh),
+    };
+    (root, laid_out)
 }
 
 #[inline(never)]
@@ -512,11 +631,15 @@ fn request_layout_component(
     window: &mut Window,
     cx: &mut App,
     render: &mut dyn FnMut(&mut Window, &mut App) -> AnyElement,
-) -> (LayoutId, Option<AnyElement>) {
+) -> (LayoutId, LaidOutView) {
     window.with_id(ElementId::from(name), |window| {
         let mut element = render(window, cx);
         let layout_id = element.request_layout(window, cx);
-        (layout_id, Some(element))
+        let laid_out = LaidOutView {
+            element: Some(element),
+            fresh: None,
+        };
+        (layout_id, laid_out)
     })
 }
 
@@ -525,131 +648,175 @@ fn prepaint_view(
     entity_id: EntityId,
     global_id: Option<&GlobalElementId>,
     bounds: Bounds<Pixels>,
-    element: &mut Option<AnyElement>,
+    laid_out: &mut LaidOutView,
+    held: Option<Rc<dyn Any>>,
     window: &mut Window,
     cx: &mut App,
     render: &mut dyn FnMut(&mut Window, &mut App) -> AnyElement,
-) -> Option<AnyElement> {
+) -> PrepaintedView {
     window.set_view_id(entity_id);
     window.with_rendered_view(entity_id, |window| {
-        if let Some(mut element) = element.take() {
+        let laid_out = std::mem::take(laid_out);
+        if laid_out.fresh.is_none()
+            && let Some(mut element) = laid_out.element
+        {
             element.prepaint(window, cx);
-            return Some(element);
+            return PrepaintedView::Uncached(element);
         }
 
-        window.with_element_state::<ViewElementState, _>(
+        window.with_element_state::<Box<ViewElementState>, _>(
             global_id.unwrap(),
-            |element_state, window| {
-                let content_mask = window.content_mask();
-                let text_style = window.text_style();
-
-                if let Some(mut element_state) = element_state
-                    && element_state.cache_key.bounds == bounds
-                    && element_state.cache_key.content_mask == content_mask
-                    && element_state.cache_key.text_style == text_style
-                    && !window.dirty_views.contains(&entity_id)
-                    && !window.refreshing
+            |state, window| {
+                let mut state = state.unwrap_or_default();
+                state.held = held;
+                let inputs = window.prepaint_inputs(bounds);
+                let fresh = laid_out.fresh.is_some();
+                let inputs = match replay_or_begin(entity_id, &mut state, inputs, fresh, window, cx)
                 {
-                    let prepaint_start = window.prepaint_index();
-                    window.reuse_prepaint(element_state.prepaint_range.clone());
-                    cx.entities
-                        .extend_accessed(&element_state.accessed_entities);
-                    let prepaint_end = window.prepaint_index();
-                    element_state.prepaint_range = prepaint_start..prepaint_end;
-
-                    return (None, element_state);
-                }
-
-                let refreshing = mem::replace(&mut window.refreshing, true);
-                let prepaint_start = window.prepaint_index();
-                let (element, accessed_entities) = cx.detect_accessed_entities(|cx| {
-                    let mut element = render(window, cx);
-                    element.layout_as_root(Size::<AvailableSpace>::from(bounds.size), window, cx);
-                    element.prepaint_at(bounds.origin, window, cx);
-                    element
-                });
-
-                let prepaint_end = window.prepaint_index();
-                window.refreshing = refreshing;
-
-                (
-                    Some(element),
-                    ViewElementState {
-                        accessed_entities,
-                        prepaint_range: prepaint_start..prepaint_end,
-                        paint_range: PaintIndex::default()..PaintIndex::default(),
-                        cache_key: ViewElementCacheKey {
-                            bounds,
-                            content_mask,
-                            text_style,
-                        },
-                    },
-                )
+                    Ok(last) => return (PrepaintedView::Replayed(Some(last)), state),
+                    Err(inputs) => inputs,
+                };
+                let element = match laid_out.fresh.zip(laid_out.element) {
+                    Some((fresh, mut element)) => {
+                        window.hold_element_states(fresh.element_states);
+                        let (_, accessed) =
+                            cx.detect_accessed_entities(|cx| element.prepaint(window, cx));
+                        state.layout = Some(fresh.layout);
+                        state.accessed = fresh.accessed;
+                        state.accessed.extend(accessed);
+                        element
+                    }
+                    None => {
+                        window.drawing_now(entity_id);
+                        let kept = state.layout.as_ref().map(|layout| layout.kept.clone());
+                        let (element, accessed) = cx.detect_accessed_entities(|cx| {
+                            let element = render(window, cx);
+                            prepaint_rendered(entity_id, element, kept, bounds, window, cx)
+                        });
+                        state.accessed = accessed;
+                        element
+                    }
+                };
+                state.prepainted = Some(window.end_drawing(entity_id, inputs));
+                (PrepaintedView::Drawn(element), state)
             },
         )
     })
 }
 
+/// Takes the view's last drawing where it stands, or gives its inputs back and begins a new one.
+#[inline(never)]
+fn replay_or_begin(
+    entity_id: EntityId,
+    state: &mut ViewElementState,
+    inputs: Box<PrepaintInputs>,
+    fresh: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> Result<Box<LastPaint>, Box<PrepaintInputs>> {
+    let (prepainted, painted) = (state.prepainted.take(), state.painted.take());
+    let mut last = window.last_drawing(entity_id, prepainted, painted);
+    let stands = !fresh
+        && !window.must_draw(entity_id)
+        && !(state.layout.as_ref()).is_some_and(|layout| window.asked_again(&layout.kept))
+        && (last.as_ref()).is_some_and(|last| window.can_replay(last, &inputs));
+
+    if stands && let Some(last) = last.take() {
+        cx.entities.extend_accessed(&state.accessed);
+        state.prepainted = Some(window.replay_prepaint(entity_id, last.prepaint, inputs));
+        return Ok(Box::new(LastPaint(last.paint, last.painted)));
+    }
+
+    window.begin_drawing(entity_id, last.as_ref());
+    Err(inputs)
+}
+
+/// Lays out and prepaints a view rendered only now, where it was given `bounds`: in the layout it
+/// kept, or in one of its own.
+fn prepaint_rendered(
+    entity_id: EntityId,
+    mut element: AnyElement,
+    kept: Option<Rc<KeptLayout>>,
+    bounds: Bounds<Pixels>,
+    window: &mut Window,
+    cx: &mut App,
+) -> AnyElement {
+    if let Some(kept) = kept {
+        let began = window.begin_adoption(kept);
+        let root = element.request_layout(window, cx);
+        if window.end_adoption(began, root, cx) {
+            element.prepaint(window, cx);
+            return element;
+        }
+        window.draw_again(entity_id);
+    }
+    element.layout_as_root(Size::<AvailableSpace>::from(bounds.size), window, cx);
+    element.prepaint_at(bounds.origin, window, cx);
+    element
+}
+
 #[inline(never)]
 fn prepaint_component(
     name: &'static str,
-    element: &mut Option<AnyElement>,
+    laid_out: &mut LaidOutView,
     window: &mut Window,
     cx: &mut App,
-) -> Option<AnyElement> {
+) -> PrepaintedView {
+    let mut element = laid_out.element.take().unwrap();
     window.with_id(ElementId::from(name), |window| {
-        element.as_mut().unwrap().prepaint(window, cx);
+        element.prepaint(window, cx);
     });
-    Some(element.take().unwrap())
+    PrepaintedView::Uncached(element)
 }
 
 #[inline(never)]
 fn paint_view(
     entity_id: EntityId,
-    cached: bool,
     global_id: Option<&GlobalElementId>,
-    element: &mut Option<AnyElement>,
+    prepainted: &mut PrepaintedView,
     window: &mut Window,
     cx: &mut App,
 ) {
     window.with_rendered_view(entity_id, |window| {
-        let caching_disabled = window.is_inspector_picking(cx);
-        if cached && !caching_disabled {
-            window.with_element_state::<ViewElementState, _>(
-                global_id.unwrap(),
-                |element_state, window| {
-                    let mut element_state = element_state.unwrap();
-
-                    let paint_start = window.paint_index();
-
-                    if let Some(element) = element {
-                        let refreshing = mem::replace(&mut window.refreshing, true);
-                        element.paint(window, cx);
-                        window.refreshing = refreshing;
-                    } else {
-                        window.reuse_paint(element_state.paint_range.clone());
-                    }
-
-                    let paint_end = window.paint_index();
-                    element_state.paint_range = paint_start..paint_end;
-
-                    ((), element_state)
-                },
-            )
-        } else {
-            element.as_mut().unwrap().paint(window, cx);
+        if let PrepaintedView::Uncached(element) = prepainted {
+            element.paint(window, cx);
+            return;
         }
+
+        window.with_element_state::<Box<ViewElementState>, _>(
+            global_id.unwrap(),
+            |state, window| {
+                let mut state = state.unwrap_or_default();
+                state.painted = match prepainted {
+                    PrepaintedView::Drawn(element) => {
+                        let began = window.begin_painting(cx);
+                        let ((), accessed) =
+                            cx.detect_accessed_entities(|cx| element.paint(window, cx));
+                        state.accessed.extend(accessed);
+                        Some(window.end_painting(began, cx))
+                    }
+                    PrepaintedView::Replayed(last) => last.take().map(|last| {
+                        let LastPaint(paint, painted) = *last;
+                        window.replay_paint(entity_id, paint, painted, cx)
+                    }),
+                    PrepaintedView::Uncached(_) => None,
+                };
+                ((), state)
+            },
+        )
     });
 }
 
 #[inline(never)]
 fn paint_component(
     name: &'static str,
-    element: &mut Option<AnyElement>,
+    prepainted: &mut PrepaintedView,
     window: &mut Window,
     cx: &mut App,
 ) {
-    window.with_id(ElementId::Name(name.into()), |window| {
-        element.as_mut().unwrap().paint(window, cx);
-    });
+    if let PrepaintedView::Uncached(element) = prepainted {
+        window.with_id(ElementId::Name(name.into()), |window| {
+            element.paint(window, cx);
+        });
+    }
 }

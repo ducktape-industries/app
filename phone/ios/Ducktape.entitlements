@@ -1,8 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!-- The ring (App.swift `Ring`): PushKit's VoIP token and pushes need the App ID's Push Notifications. Export to
-     the App Store turns `development` into `production`. The keychain groups: the app's own first, where an item
-     added without a group lands (the device keys), then the one the wakes are shared in (WakeStore.swift). -->
+     the App Store turns `development` into `production`. A message's notice shows who sent it (Wake/Message.swift): its
+     Communication Notifications. The keychain groups: the app's own first, where an item added without a group lands
+     (the device keys), then the one the wakes are shared in (WakeStore.swift). -->
 <plist version="1.0">
 <dict>
 	<key>com.apple.developer.associated-domains</key>
@@ -11,6 +12,8 @@
 	</array>
 	<key>aps-environment</key>
 	<string>development</string>
+	<key>com.apple.developer.usernotifications.communication</key>
+	<true/>
 	<key>com.apple.developer.usernotifications.time-sensitive</key>
 	<true/>
 	<key>keychain-access-groups</key>

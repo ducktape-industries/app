@@ -52,7 +52,7 @@ fn drawn(native: &mut gpui_kit::VisualTestContext) {
 }
 
 fn floats(tree: &Entity<ViewTree>, native: &mut gpui_kit::VisualTestContext) -> bool {
-    tree.read_with(native, |tree, _| tree.floating.is_some())
+    tree.read_with(native, |tree, _| tree.floating.strong_count() > 0)
 }
 
 fn value(state: &Entity<InputState>, native: &mut gpui_kit::VisualTestContext) -> String {

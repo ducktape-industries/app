@@ -374,7 +374,7 @@ impl Render for Page {
         let page = cx.weak_entity();
         let painted = self.painted.clone();
         window.defer(cx, move |_, cx| {
-            let _ = page.update(cx, |page, _| page.place(painted.take()));
+            let _ = page.update(cx, |page, _| page.place(painted.get()));
         });
         let painted = self.painted.clone();
         canvas(

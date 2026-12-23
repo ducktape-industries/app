@@ -11,6 +11,7 @@ publish = false
 [dependencies]
 abi.workspace = true
 delivery.workspace = true
+ducklink.workspace = true
 ducktape-host = { path = "../host", default-features = false, features = ["ui"] }
 identity.workspace = true
 noded-client = { path = "../noded-client" }
@@ -19,6 +20,7 @@ push-contract.workspace = true
 rand.workspace = true
 rt = { package = "ducktape-rt", path = "../rt" }
 sha2.workspace = true
+store.workspace = true
 tracing.workspace = true
 wake = { package = "ducktape-wake", path = "../wake" }
 async-channel = "2"
@@ -36,4 +38,5 @@ gpui-kit = { version = "=0.8.1", default-features = false, features = ["componen
 ducktape-host = { path = "../host", features = ["test-support"] }
 futures.workspace = true
 gpui-kit = { version = "=0.8.1", features = ["test-support"] }
+serde_json.workspace = true
 tokio = { version = "1", features = ["macros", "rt"] }

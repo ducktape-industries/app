@@ -114,7 +114,7 @@ pub extern "system" fn Java_industries_ducktape_mobile_Native_create<'caller>(
         host::on_open_window(|_, cx| crate::shell::open_window(cx));
         host::wrap_platform(ducktape_host::ax::wrap);
         host::start_with_assets(crate::assets::PhoneAssets, move |cx| {
-            crate::os::start(files, cache, cx);
+            crate::os::start(crate::os::opened(files, cache), cx);
         });
         Ok(())
     })

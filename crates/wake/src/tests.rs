@@ -7,14 +7,15 @@
 use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex};
 
-use abi::ProgramId;
 use abi::open::{Later as Grown, Open};
+use abi::{BlobId, HashKind, ProgramId};
 use ducktape_locale::{Phrase, Words as Spoken};
 use futures::SinkExt as _;
 use noded_client::wire::{self, Ask, Change as Block, Status};
 use notifications_contract::{
-    Actor, Cause, Change, Filed, Kind as Told, Notice, Object, Query, ROLE, Reason, Reply, Source,
-    Strength, Told as Answered, Words, tables::ENDS,
+    Actor, Cause, Change, Filed, Kind as Told, Notice, Object, Panel, PanelMark, PanelRoom,
+    PanelRow, Picture, Query, ROLE, Reason, Reply, Said as Drawn, Source, Strength,
+    Told as Answered, Words, tables::ENDS,
 };
 use push_contract::Holder;
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -24,6 +25,7 @@ use tokio_tungstenite::tungstenite::Message;
 use super::*;
 
 const PROGRAM: &str = "org/notices";
+const IDENTITY: &str = "org/identity";
 const CHAIN: &str = "net#00000001";
 
 #[derive(Default)]
@@ -42,10 +44,25 @@ impl Store for Shelf {
     }
 }
 
+struct Locked;
+
+impl Store for Locked {
+    fn get(&self, _: &str) -> Result<Option<Vec<u8>>, Phrase> {
+        Err(Phrase::as_is("not unlocked yet"))
+    }
+
+    fn set(&self, _: &str, _: &[u8]) -> Result<(), Phrase> {
+        Err(Phrase::as_is("not unlocked yet"))
+    }
+}
+
 /// What the played node answers; `Shut` breaks every connection it holds.
 struct Node {
     url: String,
     told: Mutex<BTreeMap<u64, Open<Answered>>>,
+    accounts: Mutex<BTreeMap<u64, identity::Account>>,
+    blobs: Mutex<BTreeMap<BlobId, Vec<u8>>>,
+    panels: Mutex<Vec<(ProgramId, Open<Panel>)>>,
     head: std::sync::atomic::AtomicU64,
     readers: Mutex<Vec<Vec<u8>>>,
     says: tokio::sync::broadcast::Sender<Said>,
@@ -65,6 +82,9 @@ impl Node {
         let node = Arc::new(Node {
             url: format!("http://{}", listener.local_addr().unwrap()),
             told: Mutex::default(),
+            accounts: Mutex::default(),
+            blobs: Mutex::default(),
+            panels: Mutex::default(),
             head: 0.into(),
             readers: Mutex::default(),
             says: tokio::sync::broadcast::channel(8).0,
@@ -90,12 +110,33 @@ impl Node {
 
     fn goes_down(&self) {
         self.down.store(true, std::sync::atomic::Ordering::SeqCst);
-        self.says.send(Said::Cut).unwrap();
+        self.says.send(Said::Cut).ok();
     }
 
     fn says(&self, change: u64, told: Open<Answered>) {
         self.told.lock().unwrap().insert(change, told);
         self.comes_to(change);
+    }
+
+    fn knows(&self, number: u64, name: &str, control: identity::Control) {
+        let account = identity::Account {
+            number,
+            card: identity::Card {
+                name: name.into(),
+                avatar: Some(self.holds(name.as_bytes())),
+                bio: None,
+                updated_at: 1,
+            },
+            control,
+        };
+        self.accounts.lock().unwrap().insert(number, account);
+    }
+
+    fn holds(&self, body: &[u8]) -> BlobId {
+        let framed = [format!("chunk {}\0", body.len()).as_bytes(), body].concat();
+        let id = blob::id_of(HashKind::Sha256, &framed).unwrap();
+        self.blobs.lock().unwrap().insert(id, framed);
+        id
     }
 
     fn comes_to(&self, change: u64) {
@@ -114,10 +155,17 @@ impl Node {
             return self.follow(stream).await;
         }
         while let Some((path, body)) = request(&mut stream).await {
+            if self.is_down() {
+                return;
+            }
             let answer = match path.as_str() {
                 wire::route::STATUS => abi::encode(&status()),
                 wire::route::CAPABILITIES => abi::encode(&Vec::<String>::new()),
-                wire::route::QUERY => abi::encode(&abi::encode(&self.reply(&body))),
+                wire::route::QUERY => abi::encode(&self.reply(&body)),
+                wire::route::BLOB_GET => {
+                    let id: BlobId = abi::decode(&body).unwrap();
+                    abi::encode(&self.blobs.lock().unwrap().get(&id).cloned())
+                }
                 other => panic!("nothing asks {other}"),
             };
             let head = format!(
@@ -131,7 +179,7 @@ impl Node {
         }
     }
 
-    fn reply(&self, body: &[u8]) -> Reply {
+    fn reply(&self, body: &[u8]) -> Vec<u8> {
         let wire::Query {
             ask: Ask::Signed(frame),
             ..
@@ -141,10 +189,31 @@ impl Node {
         };
         let frame: wire::Frame = abi::decode(&frame).unwrap();
         self.readers.lock().unwrap().push(frame.body.signer.clone());
-        match abi::decode(&frame.body.payload).unwrap() {
+        match frame.body.target.as_str() {
+            PROGRAM => abi::encode(&self.notices(abi::decode(&frame.body.payload).unwrap())),
+            IDENTITY => abi::encode(&self.identity(abi::decode(&frame.body.payload).unwrap())),
+            other => panic!("nothing asks {other}"),
+        }
+    }
+
+    fn notices(&self, query: Query) -> Reply {
+        match query {
             Query::Told { seq } => Reply::Told(self.told.lock().unwrap().get(&seq).cloned()),
             Query::Head => Reply::Head(self.head.load(std::sync::atomic::Ordering::SeqCst)),
+            Query::Panels { of } => {
+                assert_eq!((of.account, of.rows), (18, 3));
+                Reply::Panels(self.panels.lock().unwrap().clone())
+            }
             _ => panic!("more than one notice's words was asked"),
+        }
+    }
+
+    fn identity(&self, query: identity::Query) -> identity::Reply {
+        match query {
+            identity::Query::Get { number } => {
+                identity::Reply::Account(self.accounts.lock().unwrap().get(&number).cloned())
+            }
+            _ => panic!("identity is asked something else"),
         }
     }
 
@@ -206,7 +275,7 @@ fn status() -> Status {
         identity: vec![8; 32],
         contract: wire::NODE_CONTRACT,
         genesis: [9; 32],
-        roles: abi::Roles::from_iter([(ROLE, PROGRAM)]),
+        roles: abi::Roles::from_iter([(ROLE, PROGRAM), (abi::role::IDENTITY, IDENTITY)]),
     }
 }
 
@@ -263,6 +332,12 @@ fn carried(change: u64, what: What) -> String {
 }
 
 fn told(stands: bool, words: Option<Words>) -> Open<Answered> {
+    message(stands, words, None)
+}
+
+const RENAMED: &str = "org/talk-now";
+
+fn message(stands: bool, words: Option<Words>, said: Option<Drawn>) -> Open<Answered> {
     let change = Change {
         seq: 43,
         source: Source {
@@ -287,7 +362,7 @@ fn told(stands: bool, words: Option<Words>) -> Open<Answered> {
         stands,
         ends: None,
         words: words.map(Open::from),
-        said: Grown(None),
+        said: Grown(said.map(|said| (ProgramId::from(RENAMED), Open::from(said)))),
     })
 }
 
@@ -383,6 +458,7 @@ async fn a_notice_shows_the_words_its_network_gives_it_and_is_read_here() {
         title: Spoken::as_is("ada in #design"),
         body: Spoken::as_is("is this ready?"),
         link: "duck://net-00000001/@org/talk/design/7".into(),
+        ..Woken::default()
     };
     assert_eq!(shown, expected);
     assert_eq!(*node.readers.lock().unwrap(), [reader_key(&[29; 32])]);
@@ -636,6 +712,208 @@ async fn a_ring_is_answered_and_left_by_the_links_its_network_gives() {
     let links = links(&row(&node.url), 43).await.unwrap();
     assert_eq!(links.answer, "duck://net-00000001/@org/talk/design/7");
     assert_eq!(links.leave, "duck://net-00000001/@org/talk/design/7/leave");
+}
+
+#[tokio::test]
+async fn a_message_is_drawn_by_who_said_it_where_and_with_what() {
+    let node = Node::started().await;
+    let items = enrolled_at(&node.url).await;
+    let photo = [node.holds(b"half a duck, "), node.holds(b"and the rest")];
+    let said = || Drawn {
+        by: Some(5),
+        room: Some("#design".into()),
+        text: "is this ready?".into(),
+        picture: Some(Picture {
+            content_type: "image/png".into(),
+            size: 25,
+            chunks: photo.to_vec(),
+        }),
+        answer: Some(vec![7, 1]),
+    };
+    let push = carried(43, What::Notice);
+    node.says(43, message(true, Some(words()), Some(said())));
+    let drawn = woken(&items, &push, "en").await;
+    let asked = node.readers.lock().unwrap().len();
+    assert_eq!(asked, 1, "the words waited for more than the notice");
+    assert_eq!(drawn.body, Spoken::as_is("is this ready?"));
+    let made = [&drawn.by, &drawn.room, &drawn.text, &drawn.answers];
+    assert_eq!(made, ["5", "#design", "is this ready?", "yes"]);
+
+    assert_eq!(
+        who(&items, CHAIN, 5).await,
+        None,
+        "its network knows nobody"
+    );
+    let user = identity::Control::User { keys: Vec::new() };
+    node.knows(5, "ada", user);
+    let ada = who(&items, CHAIN, 5).await.unwrap();
+    assert_eq!((ada.name.as_str(), ada.agent), ("ada", false));
+
+    let folder = tempfile::tempdir().unwrap();
+    let read = async |spelled: &str| {
+        let name = picture(&items, CHAIN, spelled, folder.path()).await?;
+        Some(std::fs::read(folder.path().join(name)).unwrap())
+    };
+    assert_eq!(read(&ada.face).await.unwrap(), b"ada");
+    assert_eq!(
+        read(&drawn.picture).await.unwrap(),
+        b"half a duck, and the rest"
+    );
+    node.blobs.lock().unwrap().clear();
+    assert_eq!(read(&ada.face).await.unwrap(), b"ada", "read once more");
+    let gone = pictures::spelled(&[photo[1]]);
+    assert_eq!(read(&gone).await, None);
+    let files = std::fs::read_dir(folder.path()).unwrap().count();
+    assert_eq!(files, 2, "a picture not read whole was left there");
+
+    let to_one = Drawn {
+        room: None,
+        answer: None,
+        picture: None,
+        ..said()
+    };
+    node.says(43, message(true, Some(words()), Some(to_one)));
+    let drawn = woken(&items, &push, "en").await;
+    let made = [&drawn.by, &drawn.room, &drawn.picture, &drawn.answers];
+    assert_eq!(made, ["5", "", "", ""]);
+}
+
+#[tokio::test]
+async fn a_blob_that_is_not_what_its_name_says_is_no_picture() {
+    let node = Node::started().await;
+    let items = enrolled_at(&node.url).await;
+    let asked = node.holds(b"ada");
+    let eve = node.holds(b"eve");
+    let other = node.blobs.lock().unwrap().remove(&eve);
+    node.blobs.lock().unwrap().insert(asked, other.unwrap());
+    let folder = tempfile::tempdir().unwrap();
+    let spelled = pictures::spelled(&[asked]);
+    let read = picture(&items, CHAIN, &spelled, folder.path()).await;
+    assert_eq!(read, None);
+}
+
+#[tokio::test]
+async fn a_typed_answer_is_what_its_notice_asks_with_the_words_last() {
+    let node = Node::started().await;
+    let answered = |answer: Option<Vec<u8>>| {
+        let said = Drawn {
+            by: Some(5),
+            room: None,
+            text: "is this ready?".into(),
+            picture: None,
+            answer,
+        };
+        node.says(43, message(true, Some(words()), Some(said)));
+    };
+    let row = row(&node.url);
+    answered(Some(vec![7, 1]));
+    let (program, op) = answer(&row, 43, "on my way").await.unwrap();
+    assert_eq!(program, RENAMED, "sent to what the program runs as now");
+    let typed = abi::encode(&"on my way".to_owned());
+    assert_eq!(op, [vec![7, 1], typed].concat());
+    answered(None);
+    assert!(answer(&row, 43, "on my way").await.is_err());
+    node.says(43, told(true, Some(words())));
+    assert!(answer(&row, 43, "on my way").await.is_err());
+}
+
+#[tokio::test]
+async fn panels_are_read_from_the_network_asked_and_the_others_stand_as_last_read() {
+    let agent = identity::Control::Program {
+        manager: 18,
+        category: identity::Category::Agent,
+        life: identity::Life::Active { keys: Vec::new() },
+        script: None,
+    };
+    let panel = |text: &str| {
+        let row = |who, mark, link: Option<&str>| {
+            Open::from(PanelRow {
+                who,
+                text: text.into(),
+                mark,
+                link: link.map(str::to_owned),
+            })
+        };
+        let panel = Panel {
+            name: "agents".into(),
+            title: "Agents".into(),
+            room: PanelRoom::Wide,
+            count: Some("2".into()),
+            rows: vec![
+                row(Some(5), PanelMark::Works, Some("@org/work/7")),
+                row(None, PanelMark::Other(99), None),
+            ],
+            link: None,
+        };
+        vec![(ProgramId::from("org/work"), Open::from(panel))]
+    };
+    let (home, away) = (Node::started().await, Node::started().await);
+    let items = enrolled_at(&home.url).await;
+    let elsewhere = Network {
+        chain: "away#00000002".into(),
+        network: "away".into(),
+        ..row(&away.url)
+    };
+    kept(&items, &elsewhere).await;
+    for node in [&home, &away] {
+        node.knows(5, "ada", agent.clone());
+        *node.panels.lock().unwrap() = panel("first");
+    }
+    let folder = tempfile::tempdir().unwrap();
+    let glance = async |asks| glance(&items, folder.path(), asks, 3).await;
+    let texts = |glance: &Glance| {
+        let said = glance.panels.iter();
+        let said = said.map(|panel| (panel.rows[0].text.clone(), panel.earlier));
+        said.collect::<Vec<_>>()
+    };
+    let stands = |text: &str| (text.to_owned(), false);
+
+    let none = glance(Asks::Nobody).await;
+    assert_eq!(none.joined, Joined::Yes);
+    assert_eq!(none.panels, []);
+
+    let first = glance(Asks::Every).await;
+    assert_eq!(texts(&first), [stands("first"), stands("first")]);
+    let shown = &first.panels[0];
+    assert_eq!(shown.id, "net#00000001/org/work/agents");
+    let said = [&shown.network, &shown.title, &shown.room, &shown.count];
+    assert_eq!(said, ["net", "Agents", "wide", "2"]);
+    let [works, unread] = &shown.rows[..] else {
+        panic!("a row of two was lost");
+    };
+    assert_eq!(
+        (works.mark.as_str(), unread.mark.as_str()),
+        ("works", "rests")
+    );
+    assert_eq!(works.link, "duck://net-00000001/@org/work/7");
+    let who = works.who.as_ref().unwrap();
+    assert_eq!((who.name.as_str(), who.agent), ("ada", true));
+    let face = std::fs::read(folder.path().join(&who.picture)).unwrap();
+    assert_eq!(face, b"ada");
+    assert_eq!(unread.who, None);
+
+    for node in [&home, &away] {
+        *node.panels.lock().unwrap() = panel("second");
+    }
+    let one = glance(Asks::One("away#00000002")).await;
+    assert_eq!(texts(&one), [stands("first"), stands("second")]);
+    assert_eq!(glance(Asks::Nobody).await, one);
+
+    home.goes_down();
+    let every = glance(Asks::Every).await;
+    assert_eq!(texts(&every), [("first".into(), true), stands("second")]);
+    assert!(!glance(Asks::Nobody).await.panels[0].earlier);
+}
+
+#[tokio::test]
+async fn networks_that_could_not_be_read_are_not_said_to_be_none() {
+    let glance = async |items: &dyn Items| {
+        let glance = glance(items, Path::new(""), Asks::Every, 3).await;
+        assert_eq!(glance.panels, []);
+        glance.joined
+    };
+    assert_eq!(glance(&OneByOne::new(Locked)).await, Joined::Unread);
+    assert_eq!(glance(&Kept::default()).await, Joined::No);
 }
 
 #[tokio::test]

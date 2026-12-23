@@ -2,7 +2,7 @@
 //! by the seat, outside the pane's cached tree: its keys and its caret redraw the field alone.
 use super::*;
 use gpui_kit::AvailableSpace;
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::rc::Rc;
 
 #[derive(Clone)]
@@ -13,17 +13,10 @@ pub(super) struct Place {
     scopes: Option<Vec<super::pointer::ScopeKey>>,
 }
 
-/// The field this render lets float, where its slot was laid, and whether it still floats.
+/// The field that floats and where its slot was laid, held by the owner whose drawing the slot is in.
 pub(super) struct Floating {
     path: AuthoredPath,
-    floats: Rc<Cell<bool>>,
-    place: Rc<RefCell<Option<Place>>>,
-}
-
-impl Floating {
-    pub(super) fn sink(&self) {
-        self.floats.set(false);
-    }
+    place: RefCell<Option<Place>>,
 }
 
 /// A field's place in its tree: its pixels laid out there, and drawn there unless it floats.
@@ -31,8 +24,7 @@ pub(super) struct Slot {
     tree: Entity<ViewTree>,
     path: AuthoredPath,
     pixels: AnyElement,
-    floats: Rc<Cell<bool>>,
-    place: Rc<RefCell<Option<Place>>>,
+    floating: Option<Rc<Floating>>,
 }
 
 pub(super) fn slot(
@@ -40,20 +32,40 @@ pub(super) fn slot(
     path: AuthoredPath,
     pixels: AnyElement,
     floats: bool,
-) -> (Slot, Option<Floating>) {
-    let slot = Slot {
+) -> Slot {
+    let floating = floats.then(|| {
+        Rc::new(Floating {
+            path: path.clone(),
+            place: RefCell::default(),
+        })
+    });
+    Slot {
         tree,
         path,
         pixels,
-        floats: Rc::new(Cell::new(floats)),
-        place: Rc::default(),
-    };
-    let floating = floats.then(|| Floating {
-        path: slot.path.clone(),
-        floats: slot.floats.clone(),
-        place: slot.place.clone(),
-    });
-    (slot, floating)
+        floating,
+    }
+}
+
+impl Slot {
+    pub(super) fn floating(&self) -> Option<Rc<Floating>> {
+        self.floating.clone()
+    }
+}
+
+impl ViewTree {
+    pub(super) fn seat(&mut self, seated: bool, cx: &mut Context<Self>) {
+        if std::mem::replace(&mut self.seated, seated) != seated {
+            cx.notify();
+        }
+    }
+
+    pub(super) fn let_fields_float(&mut self, covered: bool, cx: &mut Context<Self>) {
+        let may = self.seated && !covered;
+        if std::mem::replace(&mut self.fields_may_float, may) != may {
+            self.touch_owners(cx, |owned| owned.draws_by_fields_that_float);
+        }
+    }
 }
 
 fn text_refinement(style: gpui_kit::TextStyle) -> gpui_kit::TextStyleRefinement {
@@ -102,7 +114,7 @@ impl IntoElement for Slot {
 
 impl Element for Slot {
     type RequestLayoutState = ();
-    type PrepaintState = bool;
+    type PrepaintState = ();
 
     fn id(&self) -> Option<ElementId> {
         None
@@ -129,24 +141,22 @@ impl Element for Slot {
         _request_layout: &mut (),
         window: &mut Window,
         cx: &mut App,
-    ) -> bool {
-        let floats = self.floats.get();
-        match floats {
-            true => {
-                *self.place.borrow_mut() = Some(Place {
+    ) {
+        match &self.floating {
+            Some(floating) => {
+                *floating.place.borrow_mut() = Some(Place {
                     bounds,
                     mask: window.content_mask(),
                     text: text_refinement(window.text_style()),
                     scopes: super::pointer::stack(window, cx),
                 });
             }
-            false => {
+            None => {
                 layout::prepaint_field(&self.tree, &self.path, bounds, window, cx, |window, cx| {
                     self.pixels.prepaint(window, cx);
                 });
             }
         }
-        floats
     }
 
     fn paint(
@@ -155,11 +165,11 @@ impl Element for Slot {
         _inspector_id: Option<&InspectorElementId>,
         _bounds: Bounds<Pixels>,
         _request_layout: &mut (),
-        floated: &mut bool,
+        _prepaint: &mut (),
         window: &mut Window,
         cx: &mut App,
     ) {
-        if !*floated {
+        if self.floating.is_none() {
             self.pixels.paint(window, cx);
         }
     }
@@ -185,7 +195,7 @@ pub fn seated(tree: Entity<ViewTree>) -> Seated {
 
 fn floating_tree(tree: &Entity<ViewTree>, cx: &App) -> Option<Entity<ViewTree>> {
     let drawn = tree.read(cx);
-    if drawn.floating.is_some() {
+    if drawn.floating.strong_count() > 0 {
         return Some(tree.clone());
     }
     (drawn.drawn_frame_trees(cx).iter()).find_map(|inner| floating_tree(inner, cx))
@@ -199,7 +209,7 @@ fn float(
     let tree = &floating_tree(seated, cx)?;
     let (path, place, key) = {
         let drawn = tree.read(cx);
-        let floating = drawn.floating.as_ref()?;
+        let floating = drawn.floating.upgrade()?;
         let place = floating.place.borrow().clone()?;
         (floating.path.clone(), place, drawn.perf_key)
     };
@@ -228,13 +238,6 @@ fn float(
             })
         })
     });
-    let regrown = tree.read(cx).field_regrown(&path, cx);
-    if regrown {
-        let tree = tree.downgrade();
-        cx.defer(move |cx| {
-            let _ = tree.update(cx, |_, cx| cx.notify());
-        });
-    }
     Some((element, place))
 }
 
@@ -263,7 +266,7 @@ impl Element for Seated {
         window: &mut Window,
         cx: &mut App,
     ) -> (LayoutId, ()) {
-        self.tree.update(cx, |tree, _| tree.seated = true);
+        self.tree.update(cx, |tree, cx| tree.seat(true, cx));
         (self.view.request_layout(window, cx), ())
     }
 

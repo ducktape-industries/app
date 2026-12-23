@@ -280,6 +280,7 @@ fn launch(
     follow_visibility(inbound);
     crate::push::tell_of_the_home_screen(&shared, cx);
     crate::update::follow(shared, cx);
+    crate::tab::follow(cx);
     cx.activate(true);
     end_the_loading();
 }

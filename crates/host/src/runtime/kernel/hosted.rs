@@ -4,15 +4,12 @@ use crate::runtime::wire::methods::{self, Method};
 use crate::runtime::wire::{NodeKind, WebCommandKind};
 
 const CATCHES: bool = cfg!(feature = "catch");
-pub(super) const NOT_HOSTED: [&str; 4] = [
-    methods::ChainPack::KIND,
-    methods::RaiseHostCard::KIND,
-    methods::LowerHostCard::KIND,
-    methods::WatchHostCards::KIND,
-];
+pub(super) const NOT_HOSTED: [&str; 1] = [methods::ChainPack::KIND];
 
 pub(super) fn hosted(floats: bool, slotted: bool) -> Vec<String> {
     let floating = ["host.float", "host.unfloat", "host.placement"];
+    let carded = ["host.card", "host.card_lower", "host.cards"];
+    let keeps_cards = crate::contract::os().cards().is_some();
     let captures = [
         "camera.devices",
         "microphone.devices",
@@ -32,6 +29,7 @@ pub(super) fn hosted(floats: bool, slotted: bool) -> Vec<String> {
     methods::ALL
         .iter()
         .filter(|kind| floats || !floating.contains(kind))
+        .filter(|kind| keeps_cards || !carded.contains(kind))
         .filter(|kind| cfg!(feature = "av") || !captures.contains(kind))
         .filter(|kind| cfg!(feature = "call") || !voices.contains(kind))
         .filter(|kind| {

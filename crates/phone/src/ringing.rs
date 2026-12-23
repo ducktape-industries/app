@@ -1,5 +1,6 @@
-//! A push as this phone's launchers hear it: what it says, and a ring it brought followed by its name
-//! until it is over, answered or left. The launchers keep nothing of a ring but that name (`Woken::id`).
+//! A push as this phone's launchers hear it: what it says, a ring it brought followed by its name until
+//! it is over, answered or left, and what a person typed on a notice sent. The launchers keep nothing of
+//! a ring but that name (`Woken::id`).
 use std::collections::BTreeMap;
 use std::sync::{Mutex, PoisonError};
 
@@ -117,6 +118,27 @@ pub(crate) fn left(id: &str) -> Option<String> {
     leaves().remove(id).filter(|link| !link.is_empty())
 }
 
+/// What a launcher shows where the words typed on a notice were not sent: that, and why.
+#[cfg(any(target_os = "ios", test))]
+pub(crate) struct Unsent {
+    pub title: String,
+    pub why: String,
+}
+
+#[cfg(any(target_os = "ios", test))]
+pub(crate) fn sent(items: &dyn Items, id: &str, typed: &str, languages: &str) -> Option<Unsent> {
+    let sent = rt::task::entered(push::answer(items, id, typed));
+    let why = block_on(sent).err()?;
+    let error = why.of(ducktape_host::locale::Tongue::English);
+    tracing::error!(target: "ducktape::phone", id, %error, "an answer typed on a notice was not sent");
+    let tongue = block_on(wake::tongue(items, languages));
+    let title = phrase("Your reply was not sent", "답장을 보내지 못했습니다");
+    Some(Unsent {
+        title: title.of(tongue).to_string(),
+        why: why.of(tongue).to_string(),
+    })
+}
+
 fn followed() -> std::sync::MutexGuard<'static, BTreeMap<String, tokio::sync::oneshot::Sender<()>>>
 {
     FOLLOWED.lock().unwrap_or_else(PoisonError::into_inner)
@@ -210,7 +232,8 @@ mod tests {
     fn handed(woken: Woken) -> serde_json::Value {
         let said = serde_json::to_value(&woken).unwrap();
         for name in [
-            "kind", "id", "chain", "program", "tag", "group", "title", "body", "link",
+            "kind", "id", "chain", "program", "tag", "group", "title", "body", "link", "by",
+            "room", "text", "picture", "answers",
         ] {
             assert!(said[name].is_string(), "{name} is not handed on");
         }
@@ -261,6 +284,16 @@ mod tests {
             assert!(!over(&items, id));
             assert!(answered(&items, id).is_err());
             assert_eq!(left(id), None);
+        }
+    }
+
+    #[test]
+    fn words_typed_on_a_notice_whose_network_does_not_answer_are_said_to_be_unsent() {
+        let items = enrolled();
+        for id in ["net#00000001/43", "gone#00000002/43", "call"] {
+            let unsent = sent(&items, id, "on my way", "ko-KR,en").unwrap();
+            assert_eq!(unsent.title, "답장을 보내지 못했습니다");
+            assert!(!unsent.why.is_empty());
         }
     }
 

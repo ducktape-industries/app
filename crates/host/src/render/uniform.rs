@@ -15,7 +15,7 @@ pub(super) struct UniformListHostState {
     pub(super) route: u32,
     pub(super) revision: Option<u64>,
     pub(super) count: usize,
-    pub(super) rows: HashMap<usize, wire::Node>,
+    pub(super) rows: HashMap<usize, std::rc::Rc<wire::Node>>,
     #[cfg(test)]
     pub(super) replaced: usize,
     pub(super) scroll: gpui_kit::UniformListScrollHandle,
@@ -300,8 +300,10 @@ impl ViewTree {
         let sent = indices.iter().zip(children);
         for (&index, child) in sent.clone() {
             let index = index as usize;
-            if index < count && state.rows.get(&index) != Some(child) {
-                state.rows.insert(index, child.clone());
+            let changed = state.rows.get(&index).map(|row| &**row) != Some(child);
+            let replaces = index < count && changed;
+            if replaces {
+                state.rows.insert(index, std::rc::Rc::new(child.clone()));
                 #[cfg(test)]
                 {
                     state.replaced += 1;
@@ -316,8 +318,7 @@ impl ViewTree {
         let scroll = state.scroll.clone();
 
         let list_path = path.clone();
-        let owner = self.owner.clone();
-        let faded = self.faded;
+        let standing = self.standing();
         let weak = cx.entity().downgrade();
         let mut list =
             gpui_kit::uniform_list(native_id.clone(), count, move |range, window, app| {
@@ -336,7 +337,7 @@ impl ViewTree {
                         })
                         .unwrap_or_default();
                     let parent = std::mem::replace(&mut tree.authored_path, list_path.clone());
-                    let elements = tree.as_owner(&owner, faded, |tree| {
+                    let elements = tree.standing_at(&standing, |tree| {
                         range
                             .clone()
                             .zip(rows)

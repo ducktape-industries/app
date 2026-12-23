@@ -47,11 +47,17 @@ fn part(key: &str, text: &str) -> wire::Node {
 }
 
 fn owners(root: &wire::Node) -> Vec<String> {
-    let mut keys: Vec<String> = (super::super::boundary::places(root).keys())
-        .map(|key| format!("{:?}", key.last()))
-        .collect();
+    let mut keys: Vec<String> = (super::super::boundary::Places::of(root, &Default::default())
+        .owners
+        .keys())
+    .map(|key| format!("{:?}", key.last()))
+    .collect();
     keys.sort();
     keys
+}
+
+fn named<const N: usize>(keys: [&str; N]) -> Vec<String> {
+    keys.map(|key| format!("{:?}", Some(named_id(key)))).into()
 }
 
 fn page(rooms: &str, notes: &str, label: &str) -> wire::Node {
@@ -115,7 +121,7 @@ fn frame(
 }
 
 #[test]
-fn every_sized_list_below_the_root_owns_its_state() {
+fn every_list_and_every_named_box_below_the_root_draws_on_its_own() {
     let root = container_with_style(
         "page",
         div().size_full().flex().flex_col().style().clone(),
@@ -127,13 +133,19 @@ fn every_sized_list_below_the_root_owns_its_state() {
                 vec![line("two", "two")],
             ),
             container_with_style("box", div().h(px(60.)).style().clone(), [line("x", "x")]),
+            wire::Node::Container(view_wire::ContainerNode {
+                id: None,
+                style: crate::render::plain_style(),
+                interactivity: Default::default(),
+                children: vec![line("y", "y")],
+            }),
         ],
     );
-    assert_eq!(owners(&root), [format!("{:?}", Some(named_id("rooms")))]);
+    assert_eq!(owners(&root), named(["box", "inferred", "rooms"]));
 }
 
 #[test]
-fn lists_two_places_share_and_what_holds_a_sheet_own_nothing() {
+fn two_nodes_at_one_path_and_what_a_sheet_holds_are_drawn_by_what_is_around_them() {
     let sheet = wire::Node::Sheet {
         id: named_id("actions"),
         label: None,
@@ -153,7 +165,7 @@ fn lists_two_places_share_and_what_holds_a_sheet_own_nothing() {
         div().size_full().flex().flex_col().style().clone(),
         [part("twice", "three"), part("twice", "four"), holder],
     );
-    assert_eq!(owners(&root), [format!("{:?}", Some(named_id("kept")))]);
+    assert_eq!(owners(&root), named(["holder", "kept"]));
 }
 
 #[test]
@@ -170,7 +182,7 @@ fn an_overlays_base_holds_owners_and_its_open_layer_none() {
         div().size_full().style().clone(),
         [overlay("menus", vec![part("base", "one")])],
     );
-    assert_eq!(owners(&closed), [format!("{:?}", Some(named_id("base")))]);
+    assert_eq!(owners(&closed), named(["base"]));
     let open = container_with_style(
         "root",
         div().size_full().style().clone(),
@@ -179,7 +191,7 @@ fn an_overlays_base_holds_owners_and_its_open_layer_none() {
             vec![part("base", "one"), part("menu", "two")],
         )],
     );
-    assert_eq!(owners(&open), [format!("{:?}", Some(named_id("base")))]);
+    assert_eq!(owners(&open), named(["base"]));
 }
 
 #[gpui_kit::test]

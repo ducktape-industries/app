@@ -6,10 +6,61 @@ drawing while nothing under it moved, and renders it again otherwise. The
 stages here say how often each happened and what a render cost. They land
 under the seat's key once a widget owns the tree. Times are µs.
 
+## The owners of a tree
+
+What a change draws is an owner, not the tree. Each container a view gives an
+id, and each `List` and `UniformList`, is a gpui view of its own
+(`Boundary` in `crates/host/src/render/boundary.rs`), as large as what it
+holds. A change notifies the owner it stands in, gpui marks the owners around
+that one, and those draw; every other keeps its last drawing. So a row that
+changed costs that row and the containers it stands in, each drawn without
+what else it holds, and a motion or a hover inside a row costs the same.
+
+- Whether a node is an owner is decided by the node alone (`owns`), never by
+  what it holds now. gpui files the state of everything inside a view under
+  that view, so an owner that came and went would drop a scroller's place or a
+  running motion each time.
+- The root, two nodes at one path, and what an open layer holds (a sheet, a
+  deferred menu, an anchored card, an overlay's second child) are no owners:
+  their layer is drawn whole with the owner that places it, in each drawing of
+  the tree.
+- What an owner takes from around it is `Inherited`: that nothing in it may be
+  selected, that something around it is faded, its place among its rows where a
+  reader is told of one, and the size a held resize gives it. When one of them
+  moved, its parent notifies it as it places it.
+- What a node draws by something elsewhere in the tree is told to its owner by
+  whatever moves that: the shell's controls going to another title row
+  (`find_title_row`), the pane's box changing under a node whose place eases
+  (`touch_what_slides`), a name taking another node's motion to a path
+  (`owners_below`).
+- State the tree keeps for a node (its links, claims, pictures, motions) is
+  held by the drawing of the owner it stands in (`Owned`), so a row that
+  scrolled away leaves none behind, and one that was kept keeps its own. What
+  outlives a drawing must not hold it: how a field draws its tokens is kept with
+  the field, so it reaches its owner by `Standing::while_drawn`. A node
+  that a name (`Motion::shared`) takes to another path has its motion taken
+  there from the drawing it was in, for the next drawing alone
+  (`Moving::follow`).
+- A framed view is kept the same way: a change beside its frame leaves its
+  drawing. What it puts in a layer of the tree around it (a frame that shares
+  the pane's layer, a control over a scroller outside it) is placed again in
+  each drawing of that tree, which empties the layer.
+- An owner that moved draws again, since listeners and text hold the place
+  they were painted at. A row that grows draws those under it, from the
+  layouts they kept.
+- A theme, a text size and a locale refresh every window, which draws every
+  owner.
+
+A pane whose whole content changed still draws whole, on the one thread every
+pane shares: an owner bounds what a small change costs and nothing else.
+`crates/host/src/render/tests/redraw.rs` holds these rules, against a window
+that is told to draw everything anew.
+
 | Stage | Kind | Where | What it measures |
 |---|---|---|---|
 | `draws` | counter | `seat_element` (`src/shell/layers/panes.rs`) | the pane drawing the seat |
 | `renders`, `render` | counter, samples | `ViewTree::render` | the tree rendered again, and that render's time |
+| `owners` | counter | `ViewTree::draw_boundary` (`crates/host/src/render/boundary.rs`) | owners of the tree drawn |
 | `replace` | samples | `Seat::turn` (`crates/host/src/runtime/seat/entity.rs`) | handing a fresh tree to the `ViewTree` |
 | `tree.arrivals`, `tree.changes` | counter | `crates/host/src/render/rerenders.rs` | trees that reached the renderer, and those that differed from the one before it (its root or an existing style definition; a style table only extended is not a change) |
 | `activations` | counter | `crates/host/src/render/commands.rs` | presses, keys and typing that activated a node |
@@ -19,11 +70,10 @@ under the seat's key once a widget owns the tree. Times are µs.
 ## Hits and misses
 
 A draw the cache answers runs no render and no pass, so a reader derives
-`misses` as `renders` and `hits` as `draws − renders`. gpui reuses a cached
-view's drawing when its bounds, content mask and text style match, the view
-is not dirty and the window is not refreshing (`gpui/src/view.rs`, the
-`AnyView` prepaint reuse). A `window.refresh()` therefore renders every
-cached view in its window again.
+`misses` as `renders` and `hits` as `draws − renders`. A miss draws the tree's
+root and the owners that moved, which `owners` counts. When gpui reuses a
+cached view's drawing is the rule in `vendor/gpui-pre/README.ducktape.md`; a
+`window.refresh()` renders every cached view in its window again.
 
 A seated view at rest is drawn by its window every frame, but its tree
 renders again only for a tick that changed it: at rest `renders ≤ ticks +
@@ -39,19 +89,23 @@ How the shell's layers keep their own caches is in
 
 On a miss gpui runs, in a row, `ViewTree::render`, the tree's layout and
 its prepaint, and paints it later in the frame. `render` holds the first
-alone. The `deferred::Layer` every element of the tree sits under times
-the rest, one timer a pass for the whole tree:
+alone: the root and what stands outside every owner. The `deferred::Layer`
+every element of the tree sits under times the rest, one timer a pass for the
+whole tree:
 
 - `layout.request`: every element's `request_layout`, which resolves its
-  style, reads its element state and makes one layout node. Nothing is
-  solved yet.
+  style, reads its element state and makes one layout node. An owner that
+  moved renders here; one that did not gives the layout node it kept. Nothing
+  is solved yet.
 - `layout.solve`: from that call's return to the tree's prepaint, which is
-  gpui's layout solve of the view's tree with its text measures.
+  gpui's layout solve of the view's tree with its text measures. An owner
+  whose size stood is not solved again.
 - `prepaint`: bounds from the solved layout, element state again,
   hitboxes, and the rows of a list, which gpui builds and lays out as the
-  list prepaints.
+  list prepaints. An owner kept where it was is copied, and one kept but moved
+  renders here.
 - `paint`: element state a third time, quads, text, the frame's listeners
-  and a canvas's commands.
+  and a canvas's commands, and a copy of what was kept.
 
 A view's deferred content and a tooltip are prepainted and painted later in
 the frame, in neither sample.
@@ -67,7 +121,9 @@ included. A focused field with no menu, modal, sheet, tip or fade over it
 leaves its pixels out of the tree and draws them over its slot each frame,
 so typing and the caret draw the field alone while the cached tree hits. Its
 keys, focus and a11y stay at its slot in the tree. A change in the field's
-row count, or the field sinking back, renders the tree once.
+row count draws the owner it stands in and those around it, and so does the
+field sinking back. Whether anything is over the fields is known before the
+tree is drawn, and an owner that holds a field draws again when that changes.
 `a_letter_typed_in_a_programs_field_redraws_the_field_and_not_its_tree`
 (`crates/phone/src/shell/tests/typing.rs`) and
 `typing_in_a_seated_field_redraws_the_field_and_not_its_tree`
@@ -75,9 +131,11 @@ row count, or the field sinking back, renders the tree once.
 
 ## Under a11y
 
-Layers and trees stay cached with a11y on: the gpui fork the app pins
-replays a reused view's accessibility nodes, so an unchanged pane neither
-renders nor lays out again, and its nodes keep their ids and places.
+Layers, trees and owners stay cached with a11y on: gpui replays a reused
+view's accessibility nodes, so an unchanged pane neither renders nor lays out
+again, and its nodes keep their ids and places
+(`a_reader_is_told_of_the_rows_that_were_kept` in
+`crates/host/src/render/tests/redraw.rs`).
 A window with a11y on still builds its accessibility tree on every draw,
 which `/perf` reports as `a11y_on`. The app has no call that turns a11y
 back off, so a measurement that must not carry the door's draws uses the

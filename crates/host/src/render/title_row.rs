@@ -40,19 +40,24 @@ fn first(node: &wire::Node, row: Option<usize>, path: &mut AuthoredPath) -> Opti
 impl ViewTree {
     pub fn set_row_ends(&mut self, ends: Option<RowEnds>, cx: &mut Context<Self>) {
         self.title_row.ends = ends;
-        self.find_title_row();
-        cx.notify();
+        let mut rows = self.find_title_row();
+        rows.extend(self.title_row.at.clone());
+        self.touch_all(&rows, cx);
     }
 
     pub fn holds_row_ends(&self) -> bool {
         self.title_row.at.is_some()
     }
 
-    pub(super) fn find_title_row(&mut self) {
-        self.title_row.at = match self.title_row.ends {
+    pub(super) fn find_title_row(&mut self) -> Vec<AuthoredPath> {
+        let at = match self.title_row.ends {
             Some(_) => first(&self.root, None, &mut Vec::new()),
             None => None,
         };
+        let was = std::mem::replace(&mut self.title_row.at, at.clone());
+        let moved = was != at;
+        let rows = [was, at].into_iter().flatten();
+        rows.filter(|_| moved).collect()
     }
 
     pub(super) fn row_ends(

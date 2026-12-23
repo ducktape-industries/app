@@ -7,7 +7,7 @@ use crate::{
     },
 };
 use collections::{FxHashMap, FxHashSet};
-use std::{fmt::Debug, ops::Range};
+use std::{cell::RefCell, fmt::Debug, mem, ops::Range, rc::Rc};
 use taffy::{
     TaffyTree, TraversePartialTree as _,
     geometry::{Point as TaffyPoint, Rect as TaffyRect, Size as TaffySize},
@@ -25,11 +25,75 @@ type MeasureFn =
     dyn FnMut(Size<Option<Pixels>>, Size<AvailableSpace>, &mut Window, &mut App) -> Size<Pixels>;
 type NodeMeasureFn = StackSafe<Box<MeasureFn>>;
 
+type Asked = (Size<Option<Pixels>>, Size<AvailableSpace>, Size<Pixels>);
+
 struct NodeContext {
     measure: NodeMeasureFn,
+    laid_by: LayoutOwner,
+    /// What the node was last asked to lay itself out in, and the size it answered.
+    settled: Option<Asked>,
 }
+
+/// Whose layout a node belongs to: a kept one's number, or the frame's own.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct LayoutOwner(u64);
+
+impl LayoutOwner {
+    const FRAME: Self = Self(0);
+}
+
+/// The layout nodes of one view, alive as long as its state, or the kept layout around it, holds
+/// them. A view that has not changed gives its root to the tree again instead of rendering.
+pub(crate) struct KeptLayout {
+    owner: LayoutOwner,
+    root: LayoutId,
+    nodes: Vec<NodeId>,
+    within: Vec<Rc<KeptLayout>>,
+    left: Rc<RefCell<Vec<NodeId>>>,
+}
+
+impl Drop for KeptLayout {
+    fn drop(&mut self) {
+        let nodes = mem::take(&mut self.nodes);
+        self.left.borrow_mut().extend(nodes.into_iter().rev());
+    }
+}
+
+/// A kept layout that new elements of its view are taking over, node by node.
+struct Adoption {
+    kept: Rc<KeptLayout>,
+    next: usize,
+    same: bool,
+    measured: Vec<NodeId>,
+}
+
+/// Where the engine stood when it began to lay out one view.
+pub(crate) struct LayingOut {
+    nodes: usize,
+    within: usize,
+    owner: LayoutOwner,
+    adoption: Option<Adoption>,
+}
+
 pub struct TaffyLayoutEngine {
     taffy: TaffyTree<NodeContext>,
+    /// The nodes made for the view being laid out, after those of what it lies in.
+    nodes: Vec<NodeId>,
+    /// The kept layouts placed in the view being laid out, after those of what it lies in.
+    within: Vec<Rc<KeptLayout>>,
+    /// The nodes of kept layouts nothing holds any more, each before the nodes under it.
+    left: Rc<RefCell<Vec<NodeId>>>,
+    owner: LayoutOwner,
+    last_owner: LayoutOwner,
+    adoption: Option<Adoption>,
+    /// The last layout kept before the frame began.
+    kept_before: LayoutOwner,
+    /// The layouts kept before the frame whose measured nodes were asked for a size in it.
+    asked: FxHashSet<LayoutOwner>,
+    /// Whether a kept layout went since the last frame ended.
+    released: bool,
+    /// The roots stretched to fill the window this frame, with the style each had.
+    stretched: Vec<(LayoutId, taffy::style::Style)>,
     absolute_layout_bounds: FxHashMap<LayoutId, Bounds<Pixels>>,
     /// Unrounded absolute border-box top-left per-node coordinate in device pixels.
     absolute_outer_origins: FxHashMap<LayoutId, Point<f32>>,
@@ -45,6 +109,16 @@ impl TaffyLayoutEngine {
         taffy.disable_rounding();
         TaffyLayoutEngine {
             taffy,
+            nodes: Vec::new(),
+            within: Vec::new(),
+            left: Rc::default(),
+            owner: LayoutOwner::FRAME,
+            last_owner: LayoutOwner::FRAME,
+            adoption: None,
+            kept_before: LayoutOwner::FRAME,
+            asked: FxHashSet::default(),
+            released: false,
+            stretched: Vec::new(),
             absolute_layout_bounds: FxHashMap::default(),
             absolute_outer_origins: FxHashMap::default(),
             computed_layouts: FxHashSet::default(),
@@ -52,11 +126,171 @@ impl TaffyLayoutEngine {
         }
     }
 
-    pub fn clear(&mut self) {
-        self.taffy.clear();
+    /// Ends the frame: every node goes but those a kept layout holds. True when a kept layout went
+    /// since the last frame.
+    pub fn clear(&mut self) -> bool {
         self.absolute_layout_bounds.clear();
         self.absolute_outer_origins.clear();
         self.computed_layouts.clear();
+        self.asked.clear();
+        self.kept_before = self.last_owner;
+        for (root, style) in self.stretched.drain(..) {
+            self.taffy.set_style(root.0, style).expect(EXPECT_MESSAGE);
+        }
+        self.within.clear();
+        if self.nodes.len() == self.taffy.total_node_count() {
+            self.nodes.clear();
+            self.taffy.clear();
+        } else {
+            for node in mem::take(&mut self.nodes).into_iter().rev() {
+                self.taffy.remove(node).expect(EXPECT_MESSAGE);
+            }
+            self.remove_left();
+        }
+        mem::take(&mut self.released)
+    }
+
+    fn remove_left(&mut self) {
+        let left = mem::take(&mut *self.left.borrow_mut());
+        self.released |= !left.is_empty();
+        for node in left {
+            self.taffy.remove(node).expect(EXPECT_MESSAGE);
+        }
+    }
+
+    /// Begins the layout of a view whose nodes are to be kept.
+    pub(crate) fn begin_view(&mut self) -> LayingOut {
+        self.remove_left();
+        self.last_owner.0 += 1;
+        let owner = self.last_owner;
+        self.begin(owner, None)
+    }
+
+    pub(crate) fn end_view(&mut self, began: LayingOut, root: LayoutId) -> Rc<KeptLayout> {
+        let kept = Rc::new(KeptLayout {
+            owner: self.owner,
+            root,
+            nodes: self.nodes.split_off(began.nodes),
+            within: self.within.split_off(began.within),
+            left: self.left.clone(),
+        });
+        self.owner = began.owner;
+        self.adoption = began.adoption;
+        self.within.push(kept.clone());
+        kept
+    }
+
+    /// Lays a kept layout where its view is asked for one, and answers its root.
+    pub(crate) fn place(&mut self, kept: &Rc<KeptLayout>) -> LayoutId {
+        self.within.push(kept.clone());
+        self.forget_place(kept.root);
+        kept.root
+    }
+
+    /// Whether a measured node of `kept`, or of a layout kept in it, was asked for a size in this
+    /// frame: what its elements hold of the last answer is then no longer what they were drawn from.
+    pub(crate) fn asked_again(&self, kept: &KeptLayout) -> bool {
+        !self.asked.is_empty()
+            && (self.asked.contains(&kept.owner)
+                || kept.within.iter().any(|within| self.asked_again(within)))
+    }
+
+    /// Begins to hand the nodes of `kept`, whose places are settled, to new elements of its view.
+    pub(crate) fn begin_adoption(&mut self, kept: Rc<KeptLayout>) -> LayingOut {
+        for node in &kept.nodes {
+            self.absolute_layout_bounds.remove(&LayoutId(*node));
+            self.absolute_outer_origins.remove(&LayoutId(*node));
+        }
+        self.begin(
+            LayoutOwner::FRAME,
+            Some(Adoption {
+                kept,
+                next: 0,
+                same: true,
+                measured: Vec::new(),
+            }),
+        )
+    }
+
+    /// Whether the elements asked for the layout as it was kept, node for node, and each measured
+    /// one answers the size it was placed at.
+    pub(crate) fn end_adoption(
+        &mut self,
+        began: LayingOut,
+        root: LayoutId,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        let adoption = mem::replace(&mut self.adoption, began.adoption)
+            .expect("an adoption ends where it began");
+        self.owner = began.owner;
+        adoption.same
+            && adoption.kept.root == root
+            && adoption
+                .measured
+                .into_iter()
+                .all(|node| self.answers_as_settled(node, window, cx))
+    }
+
+    fn answers_as_settled(&mut self, node: NodeId, window: &mut Window, cx: &mut App) -> bool {
+        let Some(NodeContext {
+            measure,
+            settled: Some((known, available, answered)),
+            ..
+        }) = self.taffy.get_node_context_mut(node)
+        else {
+            return true;
+        };
+        measure(*known, *available, window, cx) == *answered
+    }
+
+    fn begin(&mut self, owner: LayoutOwner, adoption: Option<Adoption>) -> LayingOut {
+        LayingOut {
+            nodes: self.nodes.len(),
+            within: self.within.len(),
+            owner: mem::replace(&mut self.owner, owner),
+            adoption: mem::replace(&mut self.adoption, adoption),
+        }
+    }
+
+    fn forget_place(&mut self, id: LayoutId) {
+        self.absolute_layout_bounds.remove(&id);
+        self.absolute_outer_origins.remove(&id);
+    }
+
+    /// The next node of the layout being adopted, when it is the one asked for.
+    fn adopt(
+        &mut self,
+        style: &taffy::style::Style,
+        children: &[LayoutId],
+        measured: bool,
+    ) -> Option<NodeId> {
+        let adoption = self.adoption.as_mut().filter(|adoption| adoption.same)?;
+        let children = LayoutId::to_taffy_slice(children);
+        let node = (adoption.kept.nodes.get(adoption.next).copied()).filter(|node| {
+            self.taffy.style(*node).is_ok_and(|kept| kept == style)
+                && self.taffy.get_node_context(*node).is_some() == measured
+                && self.taffy.child_ids(*node).eq(children.iter().copied())
+        });
+        let Some(node) = node else {
+            adoption.same = false;
+            return None;
+        };
+        adoption.next += 1;
+        if measured {
+            adoption.measured.push(node);
+        }
+        if (children.iter()).any(|child| self.taffy.parent(*child) != Some(node)) {
+            self.taffy
+                .set_children(node, children)
+                .expect(EXPECT_MESSAGE);
+        }
+        Some(node)
+    }
+
+    fn made(&mut self, node: NodeId) -> LayoutId {
+        self.nodes.push(node);
+        node.into()
     }
 
     pub fn request_layout(
@@ -67,19 +301,18 @@ impl TaffyLayoutEngine {
         children: &[LayoutId],
     ) -> LayoutId {
         let taffy_style = style.to_taffy(rem_size, scale_factor);
+        if let Some(node) = self.adopt(&taffy_style, children, false) {
+            return node.into();
+        }
 
-        if children.is_empty() {
-            self.taffy
-                .new_leaf(taffy_style)
-                .expect(EXPECT_MESSAGE)
-                .into()
+        let node = if children.is_empty() {
+            self.taffy.new_leaf(taffy_style)
         } else {
             self.taffy
                 // This is safe because LayoutId is repr(transparent) to taffy::tree::NodeId.
                 .new_with_children(taffy_style, LayoutId::to_taffy_slice(children))
-                .expect(EXPECT_MESSAGE)
-                .into()
-        }
+        };
+        self.made(node.expect(EXPECT_MESSAGE))
     }
 
     pub fn request_measured_layout(
@@ -100,10 +333,19 @@ impl TaffyLayoutEngine {
         #[cfg(feature = "stacker")]
         let measure = StackSafe::new(measure);
 
-        self.taffy
-            .new_leaf_with_context(taffy_style, NodeContext { measure })
-            .expect(EXPECT_MESSAGE)
-            .into()
+        if let Some(node) = self.adopt(&taffy_style, &[], true) {
+            let context = self.taffy.get_node_context_mut(node);
+            context.expect(EXPECT_MESSAGE).measure = measure;
+            return node.into();
+        }
+
+        let context = NodeContext {
+            measure,
+            laid_by: self.owner,
+            settled: None,
+        };
+        let node = self.taffy.new_leaf_with_context(taffy_style, context);
+        self.made(node.expect(EXPECT_MESSAGE))
     }
 
     /// Treats any `auto` dimension of the given node's style as filling `size`.
@@ -125,6 +367,7 @@ impl TaffyLayoutEngine {
             return;
         }
         let mut style = style.clone();
+        self.stretched.push((id, style.clone()));
         if stretch_width {
             style.size.width =
                 taffy::style::Dimension::length(round_to_device_pixel(size.width.0, scale_factor));
@@ -232,11 +475,13 @@ impl TaffyLayoutEngine {
             transform(available_space.height),
         );
 
+        let (asked, kept_before) = (&mut self.asked, self.kept_before);
         self.taffy
             .compute_layout_with_measure(
                 id.into(),
                 available_space.into(),
                 |input, _id, node_context, style| {
+                    let settles = input.run_mode == taffy::RunMode::PerformLayout;
                     taffy::compute_leaf_layout(
                         input,
                         style,
@@ -270,6 +515,15 @@ impl TaffyLayoutEngine {
                                 window,
                                 cx,
                             );
+                            let laid_by = node_context.laid_by;
+                            let kept = LayoutOwner::FRAME.0 + 1..=kept_before.0;
+                            if kept.contains(&laid_by.0) {
+                                asked.insert(laid_by);
+                            }
+                            if settles {
+                                node_context.settled =
+                                    Some((known_dimensions, available_space, measured_size));
+                            }
                             snap_measured_size_to_device_pixels(measured_size, scale_factor).into()
                         },
                     )

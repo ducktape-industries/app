@@ -47,11 +47,13 @@ beside it, under the same window:
 
 ### The cache rule
 
-A gpui view skips its render only when it is cached itself, clean, and no
-cached view around it is rendering again; a cached view that renders again
-renders every cached view inside it again (`gpui/src/view.rs`). So the
-window's root is thin and uncached, and the caches are its layers': an
-uncached parent lets the cached views inside it hit. `Chrome` is as thin:
+A gpui view skips its render when it is cached itself, clean, and what it
+takes from around it (bounds, clip, text style, opacity) stands; whether the
+view around it renders again does not matter (the first rule of
+`vendor/gpui-pre/README.ducktape.md` on views). A view that changed marks
+every view around it, so those render again too and hold the rest as it was.
+The window's root is thin and uncached, and the caches are its layers'.
+`Chrome` is as thin:
 each of its parts (`src/shell/layers/chrome/part.rs`) is a cached view over
 a slice of its own, and the sidebar's program sits beside them, so its
 wakes draw none of them. An open menu is drawn by the tools, under the

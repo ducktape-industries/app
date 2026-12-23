@@ -58,6 +58,10 @@ impl push::Device for Refusing {
         Arc::new(wake::OneByOne::new(Keys(self.locked.clone())))
     }
 
+    fn reads_unwoken(&self) -> bool {
+        false
+    }
+
     fn show(&self, _: Woken) {}
 
     fn allow(&self) -> Option<Box<dyn Fn()>> {

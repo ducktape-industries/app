@@ -235,7 +235,7 @@ impl ViewTree {
         self.tooltips
             .retain(|request, _| tooltip_routes.contains(request));
         self.drags.retain(|key, _| drags.contains(key));
-        self.holding = self.holding.take().filter(|holding| holding.lasts(&drags));
+        let let_go = self.holding.take_if(|holding| !holding.lasts(&drags));
         let opener = &mut self.opener;
         self.dialogs.retain(|key, (entry, was)| {
             let open = dialogs.contains(key);
@@ -252,12 +252,21 @@ impl ViewTree {
         self.calls.retain(&placed);
         self.placed = placed;
         self.sync_lists(&root);
-        self.motions
-            .arrived(&self.root, &root, carried, &self.styles, self.text_scale);
-        let touched = self.arrived(&mut root, &styles, touched);
+        let owners = self.holds();
+        let brought = self.motions.arrived(
+            &self.root,
+            &root,
+            carried,
+            &owners,
+            &self.styles,
+            self.text_scale,
+        );
+        let mut touched = self.arrived(&mut root, &styles, touched);
+        touched.extend(self.owners_below(&brought));
+        touched.extend(let_go.map(super::sensors::Holding::into_path));
         self.root = root;
         self.styles = drawn;
-        self.find_title_row();
+        touched.extend(self.find_title_row());
         self.touch_all(&touched, cx);
     }
 }

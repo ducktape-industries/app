@@ -21,6 +21,9 @@ pub(super) fn prepaint_field(
     if let Some(previous) = previous {
         window.request_autoscroll(previous);
     }
+    if tree.read(cx).field_regrown(path, cx) {
+        tree.update(cx, |tree, cx| tree.touch_next(path.clone(), cx));
+    }
     let Some(row) = request else {
         return;
     };
@@ -253,7 +256,7 @@ impl ViewTree {
             move |bounds, _, cx| {
                 let _ = weak.update(cx, |this, cx| {
                     if this.revealed.insert(route.clone()) && this.reveal(&route, bounds) {
-                        this.touch(&route, cx);
+                        this.touch_next(route, cx);
                     }
                 });
             },
@@ -411,7 +414,7 @@ impl ViewTree {
             move |_, _, cx| {
                 let _ = weak.update(cx, |this, cx| {
                     if this.kept_at_end(&route) {
-                        this.touch(&route, cx);
+                        this.touch_next(route, cx);
                     }
                 });
             },

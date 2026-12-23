@@ -1,22 +1,31 @@
-//! What a push says to this device, whichever shell carries it here. The letter in it is opened with
-//! what the device keeps of each network it enrolled with (`kept`), and a notice's words are read
-//! from that network alone (`read`). No gpui and no host, so the phone, the iOS extension and a
-//! browser's worker say one push alike.
+//! What this device says of its networks where the app is not open, whichever shell shows it. A push's
+//! letter is opened with what the device keeps of each network it enrolled with (`kept`), and what it
+//! told of is read from that network alone (`read`), as what stands there at a glance is (`panels`). A
+//! card of a lock screen is drawn from what the OS keeps with it (`card`).
+//! No gpui and no host, so the phone, its iOS extensions and a browser's worker say one push alike.
+mod card;
 mod kept;
+mod panels;
+mod pictures;
 mod read;
 mod said;
 #[cfg(test)]
 mod tests;
 
+pub use card::{Card, Doer, Drawn, DrawnStage, drawn, face};
 pub use kept::{
     Change, Items, Network, OneByOne, Sealing, Store, enrolled, item_of, keep, received, speaks,
-    unread, without,
+    tongue, unread, without,
 };
-pub use read::{Links, ended, links, reader_key};
+pub use panels::{Asks, Face, Glance, Joined, Row, Shown, glance};
+pub use read::{Links, Who, answer, ended, links, reader_key};
 pub use said::{Kind, Woken};
 
+use std::path::Path;
+
 use ducktape_locale::Tongue;
-use kept::{arrived, read_later, tongue, words_read};
+use kept::{arrived, read_later, words_read};
+use noded_client::Client;
 use push_contract::{Letter, Opened, What};
 
 struct Heard {
@@ -107,4 +116,24 @@ pub async fn read_again(items: &dyn Items, network: &Network, tongue: Tongue) ->
         said.push(Woken::worded(network, change, told.as_ref(), tongue));
     }
     said
+}
+
+async fn enrolled_on(items: &dyn Items, chain: &str) -> Option<Network> {
+    let networks = enrolled(items).await.ok()?;
+    networks.into_iter().find(|network| network.chain == chain)
+}
+
+pub async fn who(items: &dyn Items, chain: &str, account: u64) -> Option<Who> {
+    let network = enrolled_on(items, chain).await?;
+    read::who(&Client::new(network.url.clone()), &network, account).await
+}
+
+pub async fn picture(
+    items: &dyn Items,
+    chain: &str,
+    spelled: &str,
+    folder: &Path,
+) -> Option<String> {
+    let network = enrolled_on(items, chain).await?;
+    pictures::kept(&Client::new(network.url), folder, spelled).await
 }

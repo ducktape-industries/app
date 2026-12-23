@@ -409,8 +409,7 @@ pub struct ViewTree {
     back_queued: bool,
     /// A drawn sheet's detent and drag.
     sheets: HashMap<AuthoredPath, sheet::SheetState>,
-    /// The sheet this render built, laid over the root (`sheet.rs`).
-    sheet_layer: Option<AnyElement>,
+    sheet_portal: deferred::Portal,
     /// Under touch, a sheet the view dropped, going down as it was drawn;
     /// and while it is walked, how far in it is, its height, whether it
     /// slides (`sheet.rs`).
@@ -486,15 +485,17 @@ pub struct ViewTree {
     popup_shown: Option<anchored::Shown>,
     over_window: bool,
     tip: Option<tips::Tip>,
-    boundaries: HashMap<AuthoredPath, Entity<boundary::Boundary>>,
-    places: HashMap<AuthoredPath, boundary::Place>,
-    owned: HashMap<AuthoredPath, boundary::Owned>,
-    owner: AuthoredPath,
-    drawing: Option<AuthoredPath>,
+    places: boundary::Places,
+    owners: Vec<std::rc::Weak<std::cell::RefCell<boundary::Owned>>>,
+    root_owner: boundary::Holds,
+    owner: boundary::Holds,
+    pre: std::rc::Rc<std::cell::Cell<u64>>,
+    entering: bool,
+    lowering: boundary::Lowering,
     unpinned_on_release: Option<gpui_kit::Subscription>,
     seated: bool,
-    floating: Option<floating::Floating>,
-    float_blocked: bool,
+    fields_may_float: bool,
+    floating: std::rc::Weak<floating::Floating>,
     faded: bool,
     motions: moving::Moving,
     #[cfg(test)]
@@ -537,7 +538,8 @@ impl ViewTree {
     pub fn new(tree: impl Into<Tree>) -> Self {
         let Tree { root, styles } = tree.into();
         let page = page_motion::shown(&root);
-        let places = boundary::places(&root);
+        let places = boundary::Places::of(&root, &Default::default());
+        let root_owner = boundary::Holds::default();
         let mut tree = Self {
             activation: Default::default(),
             held: Default::default(),
@@ -548,8 +550,8 @@ impl ViewTree {
             view_focus_targets: HashMap::new(),
             fields: HashMap::new(),
             seated: false,
-            floating: None,
-            float_blocked: false,
+            fields_may_float: false,
+            floating: Default::default(),
             faded: false,
             hears_keys: false,
             links: HashMap::new(),
@@ -569,7 +571,7 @@ impl ViewTree {
             sizing: None,
             light: None,
             sheets: HashMap::new(),
-            sheet_layer: None,
+            sheet_portal: Default::default(),
             page,
             page_motion: None,
             kept: Default::default(),
@@ -620,11 +622,13 @@ impl ViewTree {
             popup_shown: None,
             over_window: false,
             tip: None,
-            boundaries: HashMap::new(),
             places,
-            owned: HashMap::new(),
-            owner: Vec::new(),
-            drawing: None,
+            owners: Vec::new(),
+            owner: root_owner.clone(),
+            root_owner,
+            pre: Default::default(),
+            entering: false,
+            lowering: Default::default(),
             unpinned_on_release: None,
             motions: Default::default(),
             #[cfg(test)]
@@ -634,6 +638,7 @@ impl ViewTree {
         };
         let root = std::mem::replace(&mut tree.root, wire::Node::empty());
         tree.sync_lists(&root);
+        tree.motions.begins_with(&root);
         walk_authored_paths(&root, None, &mut Vec::new(), &mut |node, path| {
             tree.placed.found(node, path);
             tree.webs.hold(node, path);
@@ -736,13 +741,6 @@ impl ViewTree {
         self.view_focus_targets.get(&handle).cloned()
     }
 
-    fn block_floating(&mut self) {
-        self.float_blocked = true;
-        if let Some(floating) = self.floating.take() {
-            floating.sink();
-        }
-    }
-
     /// The style `id` names in the table of the tree being drawn, shared:
     /// the walk borrows the tree for everything else.
     fn style(&self, id: wire::StyleId) -> Arc<gpui_kit::StyleRefinement> {
@@ -786,11 +784,14 @@ impl ViewTree {
             .and_then(|style| self.styles[style].opacity)
             .is_some_and(|opacity| opacity < 1.);
         self.faded |= fades;
-        if let Some(index) = outer_index
-            && let Some(element) = self.embed(index, outer_unselected, outer_faded, cx)
-        {
+        let embedded = outer_index.and_then(|index| {
+            let element = self.embed(node, outer_unselected, outer_faded, window, cx)?;
+            Some((index, element))
+        });
+        if let Some((index, element)) = embedded {
             self.authored_path.pop();
             self.render_index = index;
+            self.faded = outer_faded;
             return element;
         }
         let outer_pressed_at = self.pressed_at.take();
@@ -847,8 +848,10 @@ impl ViewTree {
                 .and_then(|i| i.scroll_overlay)
             {
                 Some(when) => {
-                    self.block_floating();
-                    self.owned().portals = true;
+                    let mut owned = self.owned();
+                    owned.placed_in_an_outer_layer = true;
+                    owned.placed_over_a_scroller = true;
+                    drop(owned);
                     deferred::scroll_overlay(element, when)
                 }
                 None => element,
@@ -971,15 +974,17 @@ impl Render for ViewTree {
         self.authored_path.clear();
         self.render_index = 0;
         self.motions.begin();
-        self.text_scale = crate::session::text_scale(self.text_size, cx);
+        let text_scale = crate::session::text_scale(self.text_size, cx);
+        if std::mem::replace(&mut self.text_scale, text_scale) != text_scale {
+            self.touch_every_owner(cx);
+        }
         let focused = window.focused(cx);
         self.focused = focused;
-        self.floating = None;
-        self.float_blocked = self.page_motion.is_some() || self.finger.is_some();
         self.faded = false;
         if let Some(layer) = &self.layer {
             layer.borrow_mut().clear();
         }
+        self.sheet_portal.borrow_mut().clear();
         self.lent = self.layer.as_ref().and_then(|_| deferred::lent());
         self.portal = match &self.lent {
             Some(lent) => Some(lent.portal.clone()),
@@ -998,44 +1003,33 @@ impl Render for ViewTree {
         if let Some((entry, opener)) = self.opener.take() {
             commands::dialog_exit(&entry, opener, window, cx);
         }
+        let tip = self.tip_element(cx);
+        let moving = self.page_motion.is_some() || self.finger.is_some();
+        let covered = self.places.layered || moving || tip.is_some() || self.sheet_leaves(cx);
+        self.let_fields_float(covered, cx);
         // drawn in place: nothing in the walk reads `self.root`
         let root = std::mem::replace(&mut self.root, wire::Node::empty());
         let node = self.node(&root, window, cx);
         self.root = root;
         let ghosts = self.ghosts(window, cx);
-        let sheet = match self.sheet_layer.take() {
-            Some(sheet) => {
-                self.leaving = None;
-                Some(sheet)
-            }
-            None => self.leaving_sheet(window, cx),
-        };
-        // Carried-over state is for the first frame of a new tree only:
-        // whatever that frame did not claim is dropped. The rows of a list
-        // (variable or uniform) are built after this call returns, when gpui
-        // lays the list out, so it lives to the end of the frame, not of
-        // this call. A deferred node's content is built in this walk.
-        if self.presentation.focused_container.is_some() || !self.presentation.inputs.is_empty() {
+        let left_sheet = self.leaving_sheet(window, cx);
+        let carried_over =
+            self.presentation.focused_container.is_some() || !self.presentation.inputs.is_empty();
+        if carried_over {
             let tree = cx.entity().downgrade();
             cx.defer(move |cx| {
                 let _ = tree.update(cx, |tree, _| tree.presentation = Default::default());
             });
         }
-        let tip = self.tip_element(cx);
-        let covered = sheet.is_some() || tip.is_some();
-        if covered {
-            self.block_floating();
-        }
-        self.frames_seated(cx);
         // Host-owned clip box around the view root (view style never
         // reaches it): the pane's mask, which the view's layer (its
         // tooltips and deferred draws) is fitted and clipped to, unless that
         // layer is drawn over the window (`set_over_window`).
-        let sheet = sheet.map(|sheet| deferred::Layer(sheet, None).into_any_element());
+        let left_sheet = left_sheet.map(|sheet| deferred::Layer(sheet, None).into_any_element());
         let (lifted, layer) = match self.lent.clone() {
             Some(lent) => {
                 let owner = cx.entity_id();
-                let lifted: Vec<AnyElement> = (sheet.into_iter().map(|sheet| (sheet, 0)))
+                let lifted: Vec<AnyElement> = (left_sheet.into_iter().map(|sheet| (sheet, 0)))
                     .chain(tip.map(|tip| (tip, deferred::VIEW_CEILING)))
                     .map(|(drawn, priority)| {
                         deferred::over_layer(pointer::lifted(owner, drawn), priority, &lent.portal)
@@ -1046,7 +1040,8 @@ impl Render for ViewTree {
             }
             None => {
                 let layer = (self.layer.clone()).map(|layer| deferred::Portaled(layer, tip));
-                (sheet.into_iter().collect(), layer)
+                let sheet = deferred::Portaled(self.sheet_portal.clone(), None).into_any_element();
+                (left_sheet.into_iter().chain([sheet]).collect(), layer)
             }
         };
         let (in_pane, over_window) = match self.over_window {
@@ -1064,7 +1059,7 @@ impl Render for ViewTree {
         };
         let pane = whole()
             .overflow_hidden()
-            .child(self.motions.pane_mark())
+            .child(self.motions.pane_mark(cx.entity().downgrade()))
             .child(pointer::pane(
                 cx.entity_id(),
                 deferred::Layer(node, self.perf_key).into_any_element(),

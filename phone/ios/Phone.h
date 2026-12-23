@@ -49,8 +49,22 @@ uint8_t ducktape_phone_notice(const char *payload, double at, uint8_t front, uin
 // answer's key, the words typed with it ("" for none). Main thread.
 uint8_t ducktape_phone_answer(const char *payload, const char *key, const char *text);
 
+// The words `typed` on the notice `id`, one that takes an answer (`Woken`), sent from a thread of Rust's own with no view
+// of its network open; `ducktape_phone_sent` hears what came of it, in the app's language, and until it spoke, in the
+// first of the reader's `languages` it knows. Main thread.
+void ducktape_phone_send(const char *id, const char *typed, const char *languages);
+
 // This device's push token of `kind` ("voip": PushKit's, as hex), for the device registry; "" when withdrawn.
 void ducktape_phone_push_token(const char *kind, const char *token);
+
+// The card asked for under `ticket` (`Cards.swift`): the id iOS gave it and the token that reaches it, as hex; else
+// `error` where iOS refused it, all NULL where the person took it down first. A ticket answered already hears nothing.
+// Any thread.
+void ducktape_phone_card_up(uint64_t ticket, const char *id, const char *token, const char *error);
+
+// The cards that are up changed; `network` 1 where a card's network has to hear it too: one went down, or iOS gave one
+// another token. Any thread.
+void ducktape_phone_cards_moved(uint8_t network);
 
 // CallKit's audio session up (1) or down (0), for the voice the host plays and records. Main thread.
 void ducktape_phone_call_audio(uint8_t active);

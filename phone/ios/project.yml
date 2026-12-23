@@ -1,4 +1,4 @@
-# The phone's iOS launcher (XcodeGen): `App.swift`, `Artifact.swift` and `InlinePages.swift`, the Expo build's
+# The phone's iOS launcher (XcodeGen): `App.swift` and the files beside it, the Expo build's
 # `DeviceKeyStore.swift` as it is, and the Rust library `phone/Makefile`
 # builds into `build/rust/<platform>` with the link flags rustc prints
 # (`build/rust/<platform>/link.xcconfig`). Simulator builds sign ad hoc; the
@@ -17,15 +17,20 @@ targets:
     platform: iOS
     scheme: {}
     dependencies:
-      # a notice's own answers (AskContent), a huddle's shared screen (Broadcast) and a push worded on a locked phone (Wake)
+      # a notice's own answers (AskContent), a huddle's shared screen (Broadcast) and a push worded on a locked phone (Wake),
+      # and what the app shows outside itself (Widgets)
       - target: AskContent
       - target: Broadcast
       - target: Wake
+      - target: Widgets
     sources:
       - App.swift
       - Artifact.swift
+      - CardAttributes.swift
+      - Cards.swift
       - InlinePages.swift
       - DeviceKeyStore.swift
+      - Pictured.swift
       - WakeStore.swift
       - Woken.swift
       # a push's words where the Wake extension never got to it
@@ -96,6 +101,7 @@ targets:
         excludes:
           - Info.plist
           - Wake.entitlements
+      - Pictured.swift
       - WakeStore.swift
       - Woken.swift
     settings:
@@ -106,6 +112,32 @@ targets:
         CURRENT_PROJECT_VERSION: "1"
         SWIFT_VERSION: "5.0"
         SWIFT_OBJC_BRIDGING_HEADER: Wake/Wake.h
+        TARGETED_DEVICE_FAMILY: "1"
+        LIBRARY_SEARCH_PATHS: $(PROJECT_DIR)/build/rust/$(PLATFORM_NAME)
+        OTHER_LDFLAGS: $(inherited) -lducktape_wake_extension $(RUST_WAKE_LIBS)
+        ENABLE_BITCODE: NO
+        "EXCLUDED_ARCHS[sdk=iphonesimulator*]": x86_64
+  # a phone older than its first iOS runs the app without it
+  Widgets:
+    type: app-extension
+    platform: iOS
+    deploymentTarget: "16.2"
+    sources:
+      - path: Widgets
+        excludes:
+          - Info.plist
+          - Widgets.entitlements
+      - CardAttributes.swift
+      - Pictured.swift
+      - WakeStore.swift
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: industries.ducktape.mobile.Widgets
+        INFOPLIST_FILE: Widgets/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Widgets/Widgets.entitlements
+        CURRENT_PROJECT_VERSION: "1"
+        SWIFT_VERSION: "5.0"
+        SWIFT_OBJC_BRIDGING_HEADER: Widgets/Widgets.h
         TARGETED_DEVICE_FAMILY: "1"
         LIBRARY_SEARCH_PATHS: $(PROJECT_DIR)/build/rust/$(PLATFORM_NAME)
         OTHER_LDFLAGS: $(inherited) -lducktape_wake_extension $(RUST_WAKE_LIBS)

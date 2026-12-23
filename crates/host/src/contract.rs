@@ -191,6 +191,11 @@ pub trait OsServices: Send + Sync + 'static {
     fn login_item(&self) -> Option<&dyn LoginItem> {
         None
     }
+    /// The cards on this device's lock screen; `None`, the default, where it keeps none (a computer,
+    /// a browser, an Android phone).
+    fn cards(&self) -> Option<&dyn Cards> {
+        None
+    }
     /// The shell's passkey touch; `None`, the default, where it runs none.
     fn passkeys(&self) -> Option<&dyn Passkeys> {
         None
@@ -242,6 +247,39 @@ pub trait Videos: Send + Sync {
         fit: gpui_kit::ObjectFit,
         cx: &mut gpui_kit::App,
     ) -> gpui_kit::Entity<ducktape_av::Movie>;
+}
+
+/// The one thing a card on the lock screen follows.
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct CardOf {
+    /// The network the thing is on.
+    pub chain: String,
+    /// The thing's duck path there.
+    pub address: String,
+    /// How its program is asked how far along it is: the tags of the query and of its reply.
+    pub asks: [u8; 2],
+}
+
+/// Why a card did not go up, in words for the person who pressed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CardRefused {
+    /// The person lets the app show no cards.
+    NotAllowed(ducktape_locale::Phrase),
+    /// It could not be put up, or its network could not be asked to move it.
+    Failed(ducktape_locale::Phrase),
+}
+
+/// A device's lock screen cards ([`OsServices::cards`]): each goes up at the person's press, is moved
+/// by its network while the app is closed, and is down once its thing is over.
+pub trait Cards: Send + Sync {
+    /// Puts `card` up and enrolls it with its network; one that is up already stays.
+    fn raise(&self, card: CardOf) -> rt::Fut<'static, Result<(), CardRefused>>;
+    /// Takes the card of `address` on `chain` down.
+    fn lower(&self, chain: &str, address: &str);
+    /// The addresses of `chain` whose cards are up.
+    fn up(&self, chain: &str) -> Vec<String>;
+    /// Moves whenever a card goes up or down.
+    fn moved(&self) -> tokio::sync::watch::Receiver<u64>;
 }
 
 /// This computer's halos, one per network: each run inside the app on a thread of its own, with a
@@ -1606,6 +1644,57 @@ pub mod testing {
 
     thread_local! {
         static TEST_COMPUTER: std::cell::Cell<Option<&'static TestComputer>> = const { std::cell::Cell::new(None) };
+        static TEST_CARDS: std::cell::Cell<Option<&'static TestCards>> = const { std::cell::Cell::new(None) };
+    }
+
+    /// A test's lock screen: its cards as they were put up.
+    pub struct TestCards {
+        /// The cards that are up.
+        pub up: std::sync::Mutex<Vec<CardOf>>,
+        /// What the next card is refused with.
+        pub refuses: std::sync::Mutex<Option<CardRefused>>,
+        moved: tokio::sync::watch::Sender<u64>,
+    }
+
+    impl TestCards {
+        /// Gives this test thread's OS a lock screen.
+        pub fn kept() -> &'static TestCards {
+            let cards: &'static TestCards = Box::leak(Box::new(TestCards {
+                up: std::sync::Mutex::default(),
+                refuses: std::sync::Mutex::default(),
+                moved: tokio::sync::watch::channel(0).0,
+            }));
+            TEST_CARDS.set(Some(cards));
+            cards
+        }
+    }
+
+    impl Cards for TestCards {
+        fn raise(&self, card: CardOf) -> rt::Fut<'static, Result<(), CardRefused>> {
+            let refused = self.refuses.lock().expect("the refusal").clone();
+            if refused.is_none() {
+                self.up.lock().expect("the cards").push(card);
+                self.moved.send_modify(|moves| *moves += 1);
+            }
+            Box::pin(std::future::ready(refused.map_or(Ok(()), Err)))
+        }
+
+        fn lower(&self, chain: &str, address: &str) {
+            let mut up = self.up.lock().expect("the cards");
+            up.retain(|card| (card.chain.as_str(), card.address.as_str()) != (chain, address));
+            drop(up);
+            self.moved.send_modify(|moves| *moves += 1);
+        }
+
+        fn up(&self, chain: &str) -> Vec<String> {
+            let up = self.up.lock().expect("the cards");
+            let here = up.iter().filter(|card| card.chain == chain);
+            here.map(|card| card.address.clone()).collect()
+        }
+
+        fn moved(&self) -> tokio::sync::watch::Receiver<u64> {
+            self.moved.subscribe()
+        }
     }
 
     /// A computer whose node workspace, for every chain, is the one a test names, holding the
@@ -1722,6 +1811,11 @@ pub mod testing {
             let computer: &dyn ducktape_teardown::Computer =
                 TEST_COMPUTER.with(std::cell::Cell::get)?;
             Some(computer)
+        }
+
+        fn cards(&self) -> Option<&dyn Cards> {
+            let cards: &dyn Cards = TEST_CARDS.with(std::cell::Cell::get)?;
+            Some(cards)
         }
 
         fn dirs(&self) -> &Dirs {

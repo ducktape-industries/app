@@ -1,14 +1,17 @@
-//! What the device asks a network of one notice, with the reader key it keeps for it: the finished
-//! notice by its number, and when a ring is over.
+//! What the device asks a network with the reader key it keeps for it: the finished notice by its
+//! number, who said it, when a ring is over, and the panels its programs make.
+use abi::ProgramId;
+use abi::open::Open;
 use ducktape_locale::{Both, Phrase};
 use ed25519_dalek::{Signer as _, SigningKey};
 use futures::StreamExt as _;
 use noded_client::wire::Layer;
 use noded_client::{Asked, Client, SignError, Signer};
-use notifications_contract::{Query, ROLE, Reply, Told, tables::ENDS};
+use notifications_contract::{Panel, PanelsFor, Query, ROLE, Reply, Told, tables::ENDS};
+use serde::Serialize;
 
-use crate::Network;
 use crate::said::linked;
+use crate::{Network, pictures};
 
 struct Reader(SigningKey);
 
@@ -50,6 +53,10 @@ const SILENT: Both<&str> = Both::new(
     "the network says nothing of this ring",
     "네트워크에 이 전화에 대한 정보가 없습니다",
 );
+const UNANSWERED: Both<&str> = Both::new(
+    "this notice takes no answer any more",
+    "이 알림에는 더 이상 답장할 수 없습니다",
+);
 
 async fn ask(client: &Client, network: &Network, query: Query) -> Result<Reply, Phrase> {
     let reader = Reader(SigningKey::from_bytes(&network.reader));
@@ -90,6 +97,54 @@ async fn asked(client: &Client, network: &Network, change: u64) -> Result<Option
 
 pub(crate) async fn notice(network: &Network, change: u64) -> Result<Option<Told>, Phrase> {
     asked(&Client::new(network.url.clone()), network, change).await
+}
+
+/// An account as its network names and draws it.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Who {
+    pub name: String,
+    pub face: String,
+    pub agent: bool,
+}
+
+pub(crate) async fn who(client: &Client, network: &Network, account: u64) -> Option<Who> {
+    let reader = Reader(SigningKey::from_bytes(&network.reader));
+    let asked =
+        noded_client::identity::account_by_number(client, &network.network, account, &reader);
+    let found = asked.await.ok()?;
+    let face = found.card.avatar.map(|blob| pictures::spelled(&[blob]));
+    Some(Who {
+        name: found.card.name,
+        face: face.unwrap_or_default(),
+        agent: matches!(found.control, identity::Control::Program { .. }),
+    })
+}
+
+pub(crate) async fn panels(
+    client: &Client,
+    network: &Network,
+    rows: u8,
+) -> Result<Vec<(ProgramId, Open<Panel>)>, Phrase> {
+    let of = PanelsFor {
+        account: network.account,
+        rows,
+    };
+    match ask(client, network, Query::Panels { of }).await? {
+        Reply::Panels(panels) => Ok(panels),
+        _ => Err(UNREAD.into()),
+    }
+}
+
+pub async fn answer(
+    network: &Network,
+    change: u64,
+    typed: &str,
+) -> Result<(ProgramId, Vec<u8>), Phrase> {
+    let told = notice(network, change).await?.ok_or(UNANSWERED)?;
+    let (program, said) = told.said.0.ok_or(UNANSWERED)?;
+    let said = said.read().ok_or(UNREAD)?;
+    let op = said.answer.ok_or(UNANSWERED)?;
+    Ok((program, [op, abi::encode(&typed.to_owned())].concat()))
 }
 
 /// What answers a ring, and what leaves it once answered.

@@ -1,7 +1,9 @@
 //! The iOS launcher's entry. `phone/ios/App.swift`'s `main` calls
 //! [`ducktape_phone_main`] with the app container's Documents and Caches
 //! paths; it never returns: gpui_ios runs `UIApplicationMain` with its own
-//! delegate, and the host starts on the main thread once UIKit is up.
+//! delegate, and the host starts on the main thread once a window comes.
+//! What iOS starts the app for with no window (a push, a reply typed on a
+//! notice) runs without the host, on the services it installs first.
 //!
 //! Foreign functions defined here, called on the main thread:
 //! - `ducktape_phone_main(documents, caches)`, once: two NUL-terminated
@@ -34,6 +36,9 @@
 //!   came in front, whether the OS shows it.
 //! - `ducktape_phone_answer(payload, key, text) -> taken`: an answer the
 //!   person picked on a program's notice, the words typed with it.
+//! - `ducktape_phone_send(id, typed, languages)`: words typed on a notice
+//!   that takes an answer, sent with no view of its network open
+//!   ([`crate::ringing::sent`]); `ducktape_phone_sent` hears what came of it.
 //! - `ducktape_phone_call_audio(active)`: CallKit's audio session up or down.
 //! - `ducktape_phone_picked(ticket, paths, error)`: the launcher's answer to
 //!   the pick `ticket` ([`pick`]): a JSON array of its copies' paths, null
@@ -57,6 +62,9 @@
 //!   thread.
 //! - `ducktape_phone_show(json)`: a push read again (`os::show`), in the
 //!   place of its first words. Any thread.
+//! - `ducktape_phone_sent(id, title, why)`: the words typed on the notice
+//!   `id` were sent, both others null; or were not, and what says so. Any
+//!   thread.
 //! - `ducktape_phone_allow_notices()`: the person pressed to let notices
 //!   show. Any thread.
 //! - `ducktape_phone_banner(json) -> handed`: this phone's own banner of a
@@ -219,6 +227,7 @@ unsafe extern "C" {
     fn ducktape_phone_call_failed(id: *const c_char);
     fn ducktape_phone_withdraw_notice(chain: *const c_char, tag: *const c_char);
     fn ducktape_phone_show(json: *const c_char);
+    fn ducktape_phone_sent(id: *const c_char, title: *const c_char, why: *const c_char);
     fn ducktape_phone_allow_notices();
     fn ducktape_phone_banner(json: *const c_char) -> u8;
 }
@@ -323,13 +332,14 @@ pub unsafe extern "C" fn ducktape_phone_main(documents: *const c_char, caches: *
     }));
     platform.on_remote_notification(Box::new(remote_notification));
     crate::os::ios::hand_edits();
+    let os = crate::os::opened(documents, caches);
     let platform: std::rc::Rc<dyn gpui_kit::Platform> = std::rc::Rc::new(platform);
     let platform = ducktape_host::ax::wrap(platform);
     let app =
         gpui_kit::Application::with_platform(platform).with_assets(crate::assets::PhoneAssets);
     app.on_open_urls(|urls| urls.into_iter().for_each(crate::os::link));
     app.run(move |cx| {
-        crate::os::start(documents, caches, cx);
+        crate::os::start(os, cx);
         crate::shell::open_window(cx);
         cx.activate(true);
     });
@@ -598,6 +608,39 @@ pub unsafe extern "C" fn ducktape_phone_answer(
         }
     };
     u8::from(taken)
+}
+
+/// The words `typed` on the notice `id`, one that takes an answer, sent on
+/// a thread of their own; `ducktape_phone_sent` hears what came of it.
+///
+/// # Safety
+/// `id`, `typed` and `languages` are null or NUL-terminated strings alive
+/// for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ducktape_phone_send(
+    id: *const c_char,
+    typed: *const c_char,
+    languages: *const c_char,
+) {
+    // SAFETY: the caller's contract above.
+    let (id, typed, languages) = unsafe {
+        (
+            text_from_optional_nul_terminated_pointer(id).unwrap_or_default(),
+            text_from_optional_nul_terminated_pointer(typed).unwrap_or_default(),
+            text_from_optional_nul_terminated_pointer(languages).unwrap_or_default(),
+        )
+    };
+    std::thread::spawn(move || {
+        let unsent = crate::ringing::sent(&*crate::device::items(), &id, &typed, &languages);
+        let said = unsent.map(|unsent| (text(&unsent.title), text(&unsent.why)));
+        let (title, why) = said.unwrap_or_default();
+        let handed =
+            |text: &Option<CString>| text.as_ref().map_or(std::ptr::null(), |t| t.as_ptr());
+        if let Some(id) = text(&id) {
+            // SAFETY: a Swift `@_cdecl` entry taking C strings alive for the call, or null, any thread.
+            unsafe { ducktape_phone_sent(id.as_ptr(), handed(&title), handed(&why)) }
+        }
+    });
 }
 
 /// CallKit's audio session up (non-zero) or down, a call answered or ended.

@@ -2,8 +2,9 @@ import Foundation
 import UserNotifications
 
 /// Words a push on its way to the screen (`crates/wake-extension`, which opens its letter with what the app kept in
-/// WakeStore and reads the notice from its own network). The words the letter alone gives stand first, so a notice whose
-/// network does not answer before the system's time runs out still says which network it is of.
+/// WakeStore and reads the notice from its own network). The words the letter alone gives stand first, then the notice's
+/// own, then who said it and each picture as they come, so a network that does not answer before the system's time runs out costs the
+/// notice only what it had not given.
 final class NotificationService: UNNotificationServiceExtension {
   private let lock = NSLock()
   private var handler: ((UNNotificationContent) -> Void)?
@@ -16,16 +17,30 @@ final class NotificationService: UNNotificationServiceExtension {
     let opened = Woken.answered(ducktape_wake_opened(wake, Woken.languages), free: ducktape_wake_free)
     lock.lock()
     handler = contentHandler
-    shown = Self.saying(opened, over: request.content)
+    shown = Message(opened).saying(over: request.content)
     lock.unlock()
     DispatchQueue.global(qos: .userInitiated).async {
-      let woken = Woken.answered(ducktape_wake_woken(wake, Woken.languages), free: ducktape_wake_free)
-      self.finish(Self.saying(woken, over: request.content))
+      var message = Message(Woken.answered(ducktape_wake_woken(wake, Woken.languages), free: ducktape_wake_free))
+      self.stands(message.saying(over: request.content))
+      HomeScreen.reads()
+      message.readSender()
+      self.stands(message.saying(over: request.content))
+      message.readFace()
+      message.tellSystem()
+      self.stands(message.saying(over: request.content))
+      message.readPicture()
+      self.finish(message.saying(over: request.content))
     }
   }
 
   override func serviceExtensionTimeWillExpire() {
     finish(nil)
+  }
+
+  private func stands(_ content: UNNotificationContent) {
+    lock.lock()
+    shown = content
+    lock.unlock()
   }
 
   private func finish(_ content: UNNotificationContent?) {
@@ -36,11 +51,5 @@ final class NotificationService: UNNotificationServiceExtension {
     lock.unlock()
     guard let handler, let shown else { return }
     handler(shown)
-  }
-
-  private static func saying(_ said: Woken?, over pushed: UNNotificationContent) -> UNNotificationContent {
-    guard let said, let content = pushed.mutableCopy() as? UNMutableNotificationContent else { return pushed }
-    said.dress(content)
-    return content
   }
 }

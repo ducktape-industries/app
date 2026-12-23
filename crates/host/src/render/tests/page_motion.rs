@@ -67,8 +67,11 @@ fn show(tree: &Entity<ViewTree>, native: &mut gpui_kit::VisualTestContext, root:
 
 fn later(tree: &Entity<ViewTree>, native: &mut gpui_kit::VisualTestContext, by: Duration) {
     native.executor().advance_clock(by);
-    tree.update(native, |_, cx| cx.notify());
-    native.update(crate::render::draw_frame);
+    native.update(|window, cx| {
+        window.simulate_next_frame(cx);
+    });
+    native.run_until_parked();
+    let _ = tree;
 }
 
 fn bounds(
@@ -505,6 +508,26 @@ fn a_row_that_moves_by_itself_goes_where_its_page_goes(cx: &mut gpui_kit::TestAp
     }
     later(&tree, &mut native, lands);
     assert_eq!(left(&mut native, "rooms-row"), 0.);
+    crate::contract::testing::touch_first_for_test(false);
+}
+
+#[gpui_kit::test]
+fn a_row_under_one_name_in_both_pages_goes_where_its_page_goes(cx: &mut gpui_kit::TestAppContext) {
+    crate::contract::testing::touch_first_for_test(true);
+    let named = |key: &str, depth: u32| {
+        let mut row = moves_by_itself(&format!("{key}-row"));
+        let motion = row.interactivity_mut().and_then(|has| has.motion.as_mut());
+        motion.unwrap().shared = Some("row".into());
+        page_of(key, depth, vec![row])
+    };
+    let (tree, mut native) = open(cx, named("rooms", 0));
+    show(&tree, &mut native, named("room", 1));
+    for _ in 0..3 {
+        later(&tree, &mut native, Duration::from_millis(50));
+        rows_move_with_their_pages(&mut native, "pushed under one name");
+    }
+    later(&tree, &mut native, crate::motion::idiom().push.duration);
+    assert_eq!(left(&mut native, "room-row"), 0.);
     crate::contract::testing::touch_first_for_test(false);
 }
 

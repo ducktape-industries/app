@@ -2468,22 +2468,28 @@ impl Interactivity {
                     }
                 }
 
-                window.with_text_style(style.text_style().cloned(), |window| {
-                    window.with_content_mask(
-                        style.overflow_mask(bounds, window.rem_size()),
-                        |window| {
-                            let hitbox = if self.should_insert_hitbox(&style, window, cx) {
-                                Some(window.insert_hitbox(bounds, self.hitbox_behavior))
-                            } else {
-                                None
-                            };
+                window.with_element_opacity(style.opacity, |window| {
+                    window.with_text_style(style.text_style().cloned(), |window| {
+                        window.with_content_mask(
+                            style.overflow_mask(bounds, window.rem_size()),
+                            |window| {
+                                let hitbox = if self.should_insert_hitbox(&style, window, cx) {
+                                    Some(window.insert_hitbox(bounds, self.hitbox_behavior))
+                                } else {
+                                    None
+                                };
 
-                            let scroll_offset =
-                                self.clamp_scroll_position(bounds, &style, window, cx);
-                            let result = f(&style, scroll_offset, hitbox, window, cx);
-                            (result, element_state)
-                        },
-                    )
+                                let scroll_offset =
+                                    self.clamp_scroll_position(bounds, &style, window, cx);
+                                let group = (self.group.clone())
+                                    .zip(hitbox.as_ref().map(|hitbox| hitbox.id));
+                                let result = window.with_group(group, |window| {
+                                    f(&style, scroll_offset, hitbox, window, cx)
+                                });
+                                (result, element_state)
+                            },
+                        )
+                    })
                 })
             },
         )
@@ -4134,29 +4140,69 @@ fn handle_tooltip_check_visible_and_update(
 }
 
 #[derive(Default)]
-pub(crate) struct GroupHitboxes(HashMap<SharedString, SmallVec<[HitboxId; 1]>>);
+pub(crate) struct GroupHitboxes {
+    around: HashMap<SharedString, SmallVec<[HitboxId; 1]>>,
+    /// The groups elements painted by since the draw began, and which was there, if any. Those a
+    /// cached view painted whole left out.
+    read: Vec<(SharedString, Option<HitboxId>)>,
+}
 
 impl Global for GroupHitboxes {}
 
 impl GroupHitboxes {
     pub fn get(name: &SharedString, cx: &mut App) -> Option<HitboxId> {
-        cx.default_global::<Self>()
-            .0
-            .get(name)
-            .and_then(|bounds_stack| bounds_stack.last())
-            .cloned()
+        let groups = cx.default_global::<Self>();
+        let hitbox_id = groups.innermost(name);
+        groups.read.push((name.clone(), hitbox_id));
+        hitbox_id
     }
 
     pub fn push(name: SharedString, hitbox_id: HitboxId, cx: &mut App) {
         cx.default_global::<Self>()
-            .0
+            .around
             .entry(name)
             .or_default()
             .push(hitbox_id);
     }
 
     pub fn pop(name: &SharedString, cx: &mut App) {
-        cx.default_global::<Self>().0.get_mut(name).unwrap().pop();
+        cx.default_global::<Self>()
+            .around
+            .get_mut(name)
+            .unwrap()
+            .pop();
+    }
+
+    fn innermost(&self, name: &SharedString) -> Option<HitboxId> {
+        self.around.get(name)?.last().copied()
+    }
+
+    pub fn reads(cx: &mut App) -> usize {
+        cx.default_global::<Self>().read.len()
+    }
+
+    /// What the groups read since there were `from` reads are around all that read them.
+    pub fn read_around(from: usize, cx: &mut App) -> Vec<(SharedString, Option<HitboxId>)> {
+        let groups = cx.default_global::<Self>();
+        let mut around: Vec<(SharedString, Option<HitboxId>)> = Vec::new();
+        for (name, hitbox_id) in groups.read.split_off(from) {
+            let known = around.iter().any(|(known, _)| *known == name);
+            if !known && groups.innermost(&name) == hitbox_id {
+                around.push((name, hitbox_id));
+            }
+        }
+        groups.read.extend(around.iter().cloned());
+        around
+    }
+
+    pub fn read_again(read: &[(SharedString, Option<HitboxId>)], cx: &mut App) {
+        if !read.is_empty() {
+            cx.default_global::<Self>().read.extend_from_slice(read);
+        }
+    }
+
+    pub fn forget_reads(cx: &mut App) {
+        cx.default_global::<Self>().read.clear();
     }
 }
 

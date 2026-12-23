@@ -53,6 +53,46 @@ Published sources and the Apache-2.0 license retained.
   until it is measured again. The reach and scrollbar are the sum of every item's real height a
   few frames after the list opens, and no frame lays out more than its view and one view of items
   ahead (the host's List node, when the view sent every row).
+- **A view that draws again keeps the cached views in it that did not change.** The published
+  crate reused a cached view only while nothing around it drew: a view that drew again set the
+  window refreshing for as long as it did, so one changed row laid out and painted its whole pane.
+  The rule now is one for every cached view (`window/reuse.rs`): it draws again when it, or a view
+  in it, was marked, or when what it took from around it moved (its bounds, content mask, text
+  style, rem size, opacity, transform, or the hitbox of a group it asked for, also where there was
+  none), and is taken whole from the last frame otherwise, whatever its parent did.
+  - Its records are kept as ranges from the start of the cached view around it
+    (`Around::Window`, `View`, `Deferred`), so a view replayed whole carries those in it with
+    nothing to move. One found under another view than last frame draws. A deferred element has no
+    identity of its own from frame to frame, so each drawing of one has a number (`DeferredId`),
+    which it keeps while it is taken whole. What lies in it names the drawing it was in, and is
+    found by where the last frame put that one.
+  - `Entity::retained` and `AnyView::retained` are `cached` for a view whose size is its content's
+    own. It keeps its layout nodes too, so the layout around it asks it for a size without a
+    render. A clean one that has to draw anyway, as when it only moved, renders into the nodes it
+    kept, and takes each measured leaf at the size it settled on. `ViewElement::holding` lets a
+    cached view's drawing hold a value for just as long as it is kept.
+  - What cannot be known until a view is painted (a look its hover changed, an autoscroll that
+    took its drawing back) puts it in the window's `again` set, and the window draws once more
+    before it presents. That set only grows, so it ends.
+  - A mark is never lost. `App::notify` finds the windows that hold a view by the entities their
+    last frame touched, and a reused view answers for the ones it touched when it drew, as a
+    deferred element does for its own: those are in no view's, since it is drawn after them. The
+    published `detect_accessed_entities` left out those another view had touched first in that
+    frame, so a view reused a frame later could be missing from the set, and its notify found no
+    window until something refreshed. The set is now whole, paint included. It decides nothing
+    else: a view that only reads an entity is still redrawn by a notify on itself or on a view in
+    it, never by that entity's. A mark made during a draw counts for every view the draw has not
+    reached; one made for a view already drawn, by itself or by one it holds, waits for the next
+    frame and asks for none.
+  - A replayed view's accessibility nodes, their bounds, listeners and focus come with it, when
+    the last frame built its tree whole; the published one dropped them. A drawing that
+    `Window::transact` takes back takes its nodes with it. `Window::simulate_a11y` turns the tree
+    on in a test, and `Window::hitbox_index` is a hitbox's place in the frame shown, by which two
+    listeners over one point tell which lies in front whatever frame each was drawn in.
+  - `Window::refresh` still draws everything. The lines a kept text shows stay shaped through it
+    (`HeldLines`).
+
+  Tests: ducktape's host `render/tests/gpui_reuse.rs`.
 - **Truncated nowrap text is one line.** Two styles say two things. `WhiteSpace::Nowrap` alone says
   "no soft wrap": the text keeps its hard line breaks, as the published crate has it, which is how a
   code block draws its lines in a box that scrolls sideways. `Nowrap` with a `text_overflow`
@@ -62,7 +102,9 @@ Published sources and the Apache-2.0 license retained.
 - **Picture resolution.** `Window::max_image_side` exposes the sprite atlas's tile limit so a picture clipped by a viewport can ask for its actual display resolution without exceeding a device texture.
 - **Paint through a transformation.** `Window::with_element_transform` (paint phase) draws what its
   closure paints through a `TransformationMatrix`, composed with any already in effect; the host
-  scales and turns a box with it. Quads, shadows, underlines and image and emoji sprites carry the
+  scales and turns a box with it. Around its children's prepaint, where nothing is painted, the
+  same call only says how they will be painted, which a cached view among them has to know before
+  it is reused. Quads, shadows, underlines and image and emoji sprites carry the
   matrix (`Quad` grew `transformation` and `pad` to 192 bytes, `Shadow`, `Underline` and
   `PolychromeSprite` grew `transformation`), glyph sprites compose with it, an svg's own matrix
   composes under it and a path's vertices are mapped on the CPU. A content mask pushed inside is

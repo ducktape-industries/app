@@ -108,6 +108,29 @@ fn the_first_marked_row_of_the_screen_holds_the_shells_controls(cx: &mut gpui_ki
 }
 
 #[gpui_kit::test]
+fn the_controls_leave_a_row_nothing_else_changed(cx: &mut gpui_kit::TestAppContext) {
+    let second = marked("second", false);
+    let room_for_a_row = div().h(px(56.)).w_full().style().clone();
+    let blank = container_with_style("blank", room_for_a_row, []);
+    let alone = page("room", 0, vec![blank, second.clone()]);
+    let (tree, mut native) = open(cx, Some(controls()), alone);
+    assert_eq!(words(&mut native, "second"), (52., WIDTH - 52.));
+
+    let after_another = page("room", 0, vec![marked("first", false), second]);
+    let page_alone = crate::runtime::Touched::At(vec![vec![0]]);
+    tree.update(&mut native, |tree, cx| {
+        tree.replace_touched(after_another, &[], page_alone, cx)
+    });
+    native.run_until_parked();
+    assert_eq!(words(&mut native, "first"), (52., WIDTH - 52.));
+    assert_eq!(words(&mut native, "second"), (8., WIDTH - 8.));
+
+    tree.update(&mut native, |tree, cx| tree.set_row_ends(None, cx));
+    native.run_until_parked();
+    assert_eq!(words(&mut native, "first"), (8., WIDTH - 8.));
+}
+
+#[gpui_kit::test]
 fn a_page_sliding_off_keeps_the_controls_it_had(cx: &mut gpui_kit::TestAppContext) {
     crate::contract::testing::touch_first_for_test(true);
     let rooms = page("rooms", 0, vec![marked("rooms-row", false)]);

@@ -1,10 +1,10 @@
 //! What a push says on this device, spelled for its shell: the notice, the ring or the end of either,
 //! its name in the OS's list, and its words. Where no network gives the words, these are the app's.
 use ducktape_locale::{Tongue, Words};
-use notifications_contract::{Object, Source, Told};
+use notifications_contract::{Object, Said, Source, Told};
 use serde::Serialize;
 
-use crate::Network;
+use crate::{Network, pictures};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -35,6 +35,11 @@ pub struct Woken {
     pub title: Words,
     pub body: Words,
     pub link: String,
+    pub by: String,
+    pub room: String,
+    pub text: String,
+    pub picture: String,
+    pub answers: String,
 }
 
 fn about(program: &str, object: &Object) -> String {
@@ -113,7 +118,27 @@ impl Woken {
         let (Some(notice), Some(words)) = (notice.read(), words.read()) else {
             return Self::unread(network, Some(change), tongue);
         };
-        Self::at(network, change, Kind::Notice).with(network, &notice.change.source, &words)
+        let said = told.and_then(|told| told.said.0.as_ref()?.1.read());
+        let plain = Self::at(network, change, Kind::Notice);
+        let worded = plain.with(network, &notice.change.source, &words);
+        match said {
+            Some(said) => worded.drawn(said),
+            None => worded,
+        }
+    }
+
+    fn drawn(self, said: Said) -> Self {
+        let by = said.by.map(|account| account.to_string());
+        let picture = said.picture.map(|sent| pictures::spelled(&sent.chunks));
+        let answers = said.answer.map(|_| "yes".to_owned());
+        Woken {
+            room: said.room.unwrap_or_default(),
+            text: said.text,
+            picture: picture.unwrap_or_default(),
+            answers: answers.unwrap_or_default(),
+            by: by.unwrap_or_default(),
+            ..self
+        }
     }
 
     fn with(

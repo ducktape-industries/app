@@ -7,6 +7,7 @@
 
 use accesskit::{Action, NodeId, TreeUpdate};
 use collections::FxHashMap;
+use std::ops::Range;
 
 use crate::{Pixels, SharedString, Size};
 
@@ -94,6 +95,32 @@ impl A11yDebug {
     #[cfg(debug_assertions)]
     pub(crate) fn capture_node_info(&mut self, node_info: &FxHashMap<NodeId, NodeDebugInfo>) {
         self.last_node_info = node_info.clone();
+    }
+
+    /// The nodes at `range` of the last tree, in the order they were completed.
+    pub(crate) fn nodes(&self, range: Range<usize>) -> &[(NodeId, accesskit::Node)] {
+        (self.last_tree_update.as_ref()).map_or(&[], |update| &update.nodes[range])
+    }
+
+    /// Takes the nodes at `range` out of the last tree, which the frame being built replaces.
+    pub(crate) fn take_nodes(&mut self, range: Range<usize>) -> Vec<(NodeId, accesskit::Node)> {
+        let nodes = (self.last_tree_update.as_mut()).map(|update| &mut update.nodes[range]);
+        (nodes.into_iter().flatten())
+            .map(|(id, node)| {
+                let empty = accesskit::Node::new(accesskit::Role::Unknown);
+                (*id, std::mem::replace(node, empty))
+            })
+            .collect()
+    }
+
+    #[cfg(debug_assertions)]
+    pub(crate) fn take_node_info(&mut self, id: &NodeId) -> Option<NodeDebugInfo> {
+        self.last_node_info.remove(id)
+    }
+
+    /// The node GPUI had focused in the last tree, and the descendant reported in its place.
+    pub(crate) fn focus(&self) -> (Option<NodeId>, Option<NodeId>) {
+        (self.last_gpui_focus, self.last_active_descendant)
     }
 
     /// Serialize the last tree update to a readable JSON string. Node ids are

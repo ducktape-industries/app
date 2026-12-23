@@ -145,7 +145,7 @@ impl ViewTree {
         };
         let (pictures, reader, body) = (self.pictures.clone(), self.reader.clone(), self.body);
         let ends = self.title_row.ends.clone();
-        let leaving = cx.new(|_| {
+        let leaving = cx.new(|cx| {
             let mut tree = ViewTree::new(tree);
             tree.placed = Default::default();
             tree.pictures = pictures;
@@ -154,8 +154,7 @@ impl ViewTree {
             tree.uniform_lists = uniform_lists;
             tree.variable_lists = variable_lists;
             tree.body = body;
-            tree.title_row.ends = ends;
-            tree.find_title_row();
+            tree.set_row_ends(ends, cx);
             tree
         });
         if !pop {
@@ -360,14 +359,16 @@ impl ViewTree {
         };
         let ground = crate::theme::hsla(crate::theme::palette(cx).background);
         let screen = |left: f32, content: AnyElement| {
+            let [on_it, off_it] = self.motions.ground_marks();
             div()
                 .absolute()
                 .top_0()
                 .left(gpui_kit::relative(left))
                 .size_full()
                 .bg(ground)
-                .child(self.motions.ground_mark())
+                .child(on_it)
                 .child(content)
+                .child(off_it)
         };
         div()
             .relative()

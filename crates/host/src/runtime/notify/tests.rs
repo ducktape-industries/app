@@ -2050,6 +2050,23 @@ fn a_notice_into_a_conversation_alerts_under_the_conversation() {
 }
 
 #[test]
+fn what_is_unread_everywhere_is_every_networks_and_the_devices_own_once() {
+    let mut center = Center::default();
+    let silent = settings(Some(Permission::Silent));
+    for (chain, tag) in [(CHAIN, "a"), (CHAIN, "b"), ("away#0b0b0b0b", "a")] {
+        let about = super::center::About::default();
+        center.post_about(chain, &silent, "task", "Task", post("n", tag), about, 5);
+    }
+    center.post_host(Phrase::as_is("a file was saved"), Phrase::default(), "", 6);
+    assert_eq!(center.unread(CHAIN), 3);
+    assert_eq!(center.unread("away#0b0b0b0b"), 2);
+    assert_eq!(center.unread_everywhere(), 4);
+    center.mark_all_read(CHAIN);
+    let device = center.unread(CHAIN);
+    assert_eq!(center.unread_everywhere(), 1 + device);
+}
+
+#[test]
 fn an_items_unread_notices_are_kept_and_its_focused_view_reads_its_own() {
     let mut center = Center::default();
     let silent = settings(Some(Permission::Silent));

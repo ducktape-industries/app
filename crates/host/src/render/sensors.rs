@@ -240,6 +240,10 @@ impl Holding {
         !self.released && drags.contains(&self.path)
     }
 
+    pub(super) fn into_path(self) -> AuthoredPath {
+        self.path
+    }
+
     fn names(&self, handle: &wire::Node, scope: &AuthoredPath) -> bool {
         let mut path = scope.clone();
         enter_scope(handle, None, &mut path);

@@ -57,6 +57,10 @@ impl Device for Browser {
         Arc::new(push::Secrets)
     }
 
+    fn reads_unwoken(&self) -> bool {
+        false
+    }
+
     fn show(&self, woken: Woken) {
         let Some(workers) = workers() else {
             return;

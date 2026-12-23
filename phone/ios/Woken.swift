@@ -1,5 +1,6 @@
 import Foundation
 import UserNotifications
+import WidgetKit
 
 /// What a push says (`crates/wake`'s `Woken`: every field text, empty where there is none), as this app and its `Wake`
 /// extension read it from Rust.
@@ -13,6 +14,14 @@ struct Woken: Decodable {
   let title: String
   let body: String
   let link: String
+  let by: String
+  let room: String
+  let text: String
+  let picture: String
+  let answers: String
+
+  static let answerable = "answerable"
+  static let reply = "reply"
 
   init(kind: String, id: String, chain: String, title: String) {
     self.kind = kind
@@ -24,6 +33,11 @@ struct Woken: Decodable {
     group = ""
     body = ""
     link = ""
+    by = ""
+    room = ""
+    text = ""
+    picture = ""
+    answers = ""
   }
 
   init?(json: String) {
@@ -47,6 +61,8 @@ struct Woken: Decodable {
     return "\(text("chain"))/\(text("group").isEmpty ? text("tag") : text("group"))"
   }
 
+  var stack: String { Woken.thread(["chain": chain, "group": group, "tag": tag]) }
+
   /// `content` made to say this: its words, its stack, and what the app reads of it once it is opened, read or over.
   func dress(_ content: UNMutableNotificationContent) {
     content.title = title
@@ -56,11 +72,17 @@ struct Woken: Decodable {
       "body": body, "link": link,
     ]
     content.userInfo.merge(said) { $1 }
-    content.threadIdentifier = Woken.thread(said)
+    content.threadIdentifier = stack
+    if !answers.isEmpty { content.categoryIdentifier = Woken.answerable }
     // over before it could be read: iOS shows something for every push, so this one asks for nobody's attention
     if kind == "over" {
       content.sound = nil
       content.interruptionLevel = .passive
     }
   }
+}
+
+/// The panels on the home screen (`Widgets`), read again where what they show can have moved.
+enum HomeScreen {
+  static func reads() { WidgetCenter.shared.reloadAllTimelines() }
 }

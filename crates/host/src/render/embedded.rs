@@ -4,7 +4,7 @@
 use super::*;
 use crate::runtime::Framed;
 use gpui_kit::prelude::FluentBuilder as _;
-use std::collections::HashSet;
+use std::rc::{Rc, Weak};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct FramePlaced {
@@ -21,8 +21,7 @@ impl EventEmitter<crate::runtime::Reveal> for ViewTree {}
 pub(super) struct Frames {
     shown: HashMap<AuthoredPath, Framed>,
     told: HashMap<AuthoredPath, ((f32, f32), bool)>,
-    drawn: HashSet<AuthoredPath>,
-    drawn_faded: HashSet<AuthoredPath>,
+    drawn: HashMap<AuthoredPath, Weak<Drawn>>,
     focus: HashMap<AuthoredPath, FocusHandle>,
     seated: HashMap<AuthoredPath, Entity<crate::session::Derived<Seated>>>,
     _seats: Vec<Subscription>,
@@ -30,16 +29,28 @@ pub(super) struct Frames {
 
 type Seated = (Option<Entity<ViewTree>>, bool);
 
+/// Held by the owner whose drawing a frame is in.
+pub(super) struct Drawn;
+
+impl Frames {
+    fn is_drawn(&self, path: &AuthoredPath) -> bool {
+        (self.drawn.get(path)).is_some_and(|drawn| drawn.strong_count() > 0)
+    }
+}
+
 impl ViewTree {
     pub fn set_frames(&mut self, shown: HashMap<AuthoredPath, Framed>, cx: &mut Context<Self>) {
         let was = std::mem::take(&mut self.frames.shown);
+        let mut moved: Vec<AuthoredPath> = (was.keys().chain(shown.keys()))
+            .filter(|path| was.get(*path) != shown.get(*path))
+            .cloned()
+            .collect();
         let frames = &mut self.frames;
         frames
             .told
             .retain(|path, _| was.get(path) == shown.get(path));
         frames.focus.retain(|path, _| shown.contains_key(path));
-        frames.drawn.retain(|path| shown.contains_key(path));
-        frames.drawn_faded.retain(|path| shown.contains_key(path));
+        frames.drawn.retain(|path, _| shown.contains_key(path));
         let seated: HashMap<AuthoredPath, _> = (shown.iter())
             .filter_map(|(path, framed)| match framed {
                 Framed::Seated(seat) => {
@@ -58,17 +69,23 @@ impl ViewTree {
                 Framed::Card(_) | Framed::Asleep => None,
             })
             .collect();
-        frames._seats = (seated.values())
-            .map(|drawn| cx.observe(drawn, |_, _, cx| cx.notify()))
+        let reseated = |(path, now): &(&AuthoredPath, &Entity<crate::session::Derived<Seated>>)| {
+            let was = frames.seated.get(*path).map(|was| was.read(cx).get());
+            was != Some(now.read(cx).get())
+        };
+        moved.extend((seated.iter().filter(reseated)).map(|(path, _)| path.clone()));
+        frames._seats = (seated.iter())
+            .map(|(path, drawn)| {
+                let path = path.clone();
+                cx.observe(drawn, move |tree, _, cx| tree.touch(&path, cx))
+            })
             .collect();
         frames.seated = seated;
         frames.shown = shown;
-        cx.notify();
+        self.touch_all(&moved, cx);
     }
 
     pub(super) fn frames_drawing(&mut self, cx: &mut Context<Self>) {
-        self.frames.drawn.clear();
-        self.frames.drawn_faded.clear();
         if self.frames.told.is_empty() {
             return;
         }
@@ -79,9 +96,8 @@ impl ViewTree {
     }
 
     fn frames_left_unseen(&mut self, cx: &mut Context<Self>) {
-        let drawn = &self.frames.drawn;
         let unseen: Vec<(AuthoredPath, (f32, f32))> = (self.frames.told.iter())
-            .filter(|(path, (_, visible))| *visible && !drawn.contains(*path))
+            .filter(|(path, (_, visible))| *visible && !self.frames.is_drawn(path))
             .map(|(path, (body, _))| (path.clone(), *body))
             .collect();
         for (path, body) in unseen {
@@ -96,7 +112,7 @@ impl ViewTree {
 
     fn drawn_frames(&self, cx: &gpui_kit::App) -> Vec<(AuthoredPath, Entity<ViewTree>)> {
         (self.frames.seated.iter())
-            .filter(|(path, _)| self.frames.drawn.contains(*path))
+            .filter(|(path, _)| self.frames.is_drawn(path))
             .filter_map(|(path, drawn)| Some((path.clone(), drawn.read(cx).get().0.clone()?)))
             .collect()
     }
@@ -107,12 +123,12 @@ impl ViewTree {
             .collect()
     }
 
-    pub(super) fn frames_seated(&self, cx: &mut Context<Self>) {
-        let lets_fields_float = self.seated && !self.float_blocked;
-        for (path, tree) in self.drawn_frames(cx) {
-            let floats_inside = lets_fields_float && !self.frames.drawn_faded.contains(&path);
-            tree.update(cx, |tree, _| tree.seated = floats_inside);
-        }
+    fn frame_drawn(&mut self, path: &AuthoredPath) {
+        let drawn = Rc::new(Drawn);
+        self.frames
+            .drawn
+            .insert(path.clone(), Rc::downgrade(&drawn));
+        self.owned().frames.push(drawn);
     }
 
     pub(super) fn embedded(&mut self, node: &wire::Node, cx: &mut Context<Self>) -> AnyElement {
@@ -136,7 +152,7 @@ impl ViewTree {
         match self.frames.shown.get(&path).cloned() {
             Some(Framed::Seated(_)) => {}
             Some(Framed::Asleep) => {
-                self.frames.drawn.insert(path.clone());
+                self.frame_drawn(&path);
                 let asleep = div().id(native_id(id)).relative().refine_style(&style);
                 return asleep
                     .child(frame_body(*flows))
@@ -153,14 +169,16 @@ impl ViewTree {
                     .into_any_element();
             }
         };
-        self.frames.drawn.insert(path.clone());
-        if self.faded {
-            self.frames.drawn_faded.insert(path.clone());
-        }
+        self.frame_drawn(&path);
+        self.owned().draws_by_fields_that_float = true;
         let (tree, fills) = (self.frames.seated.get(&path))
             .map_or((None, false), |drawn| drawn.read(cx).get().clone());
         if fills {
             style.size.height = cap;
+        }
+        if let Some(tree) = &tree {
+            let floats_inside = self.fields_may_float && !self.faded;
+            tree.update(cx, |tree, cx| tree.seat(floats_inside, cx));
         }
         let focus = (self.frames.focus.entry(path.clone()))
             .or_insert_with(|| cx.focus_handle())
@@ -176,6 +194,7 @@ impl ViewTree {
             }),
             _ => None,
         };
+        self.owned().placed_in_an_outer_layer |= lent.is_some();
         let frame = div().id(native_id(id)).relative().refine_style(&style);
         let viewport = (!flows).then(|| {
             self.scrolls
@@ -195,6 +214,11 @@ impl ViewTree {
         });
         let measure = self.measure(path.clone(), cap, viewport.is_some(), cx);
         let body = frame_body(*flows);
+        let framed = tree.map(gpui_kit::AnyView::from);
+        let framed = framed.map(|tree| match lent {
+            Some(_) => tree.into_any_element(),
+            None => tree.retained().into_any_element(),
+        });
         let frame = frame
             .track_focus(&focus)
             .on_mouse_down(MouseButton::Left, move |_, window, cx| {
@@ -211,8 +235,7 @@ impl ViewTree {
                 }
             })
             .child(super::deferred::Lending(
-                body.children(tree.map(gpui_kit::AnyView::from))
-                    .into_any_element(),
+                body.children(framed).into_any_element(),
                 lent,
             ))
             .when(self.follows.contains_key(&path), |frame| {

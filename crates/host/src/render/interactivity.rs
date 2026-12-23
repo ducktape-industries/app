@@ -505,7 +505,8 @@ impl ViewTree {
     }
 
     fn holding(&self, keystroke: &Keystroke, window: &Window, cx: &App) -> Vec<Consumer> {
-        (self.owned.values().flat_map(|owned| &owned.consumers))
+        (self.holds().iter())
+            .flat_map(|owned| owned.borrow().consumers.clone())
             .filter(|consumer| {
                 let takes_within =
                     takes(&consumer.keys, keystroke) && consumer.focus.contains_focused(window, cx);
@@ -513,7 +514,6 @@ impl ViewTree {
                     && self.holds_the_keyboard(consumer.path.as_ref(), consumer.own, window);
                 takes_within || takes_as_its_own
             })
-            .cloned()
             .collect()
     }
 

@@ -225,11 +225,11 @@ impl ViewTree {
 
     fn claim_counts(&self) -> bool {
         let path = &self.authored_path;
-        let owner = (self.owned.values())
-            .flat_map(|owned| &owned.composites)
+        let owner = (self.holds().iter())
+            .flat_map(|owned| owned.borrow().composites.clone())
             .filter(|(at, _)| path.starts_with(at))
             .max_by_key(|(at, _)| at.len());
-        owner.is_none_or(|(_, handle)| self.focused.as_ref() == Some(handle))
+        owner.is_none_or(|(_, handle)| self.focused == Some(handle))
     }
 }
 

@@ -64,11 +64,10 @@ impl ViewTree {
         else {
             unreachable!()
         };
-        self.block_floating();
         let Some(portal) = self.portal.clone() else {
             return self.node(content, window, cx);
         };
-        self.owned().portals = true;
+        self.owned().placed_in_an_outer_layer = true;
         let content = self.node(content, window, cx);
         let lent = self.lent.as_ref().map(|lent| lent.portal.clone());
         let content = match lent.is_some_and(|lent| Rc::ptr_eq(&lent, &portal)) {
@@ -102,6 +101,14 @@ pub(super) fn over_layer(child: AnyElement, priority: usize, portal: &Portal) ->
     slot(child, priority, Destination::Layer(portal.clone()))
 }
 
+pub(super) fn over_tree(
+    child: AnyElement,
+    tree: gpui_kit::EntityId,
+    portal: &Portal,
+) -> SlotDeferred {
+    slot(child, 0, Destination::Tree(portal.clone(), tree))
+}
+
 pub(super) fn scroll_overlay(child: AnyElement, when: wire::ScrollOverlay) -> AnyElement {
     slot(child, 0, Destination::Page(when)).into_any_element()
 }
@@ -109,7 +116,17 @@ pub(super) fn scroll_overlay(child: AnyElement, when: wire::ScrollOverlay) -> An
 enum Destination {
     Pane(Portal),
     Layer(Portal),
+    Tree(Portal, gpui_kit::EntityId),
     Page(wire::ScrollOverlay),
+}
+
+impl Destination {
+    fn portal(&self) -> Option<&Portal> {
+        match self {
+            Self::Pane(portal) | Self::Layer(portal) | Self::Tree(portal, _) => Some(portal),
+            Self::Page(_) => None,
+        }
+    }
 }
 
 fn slot(child: AnyElement, priority: usize, destination: Destination) -> SlotDeferred {
@@ -163,11 +180,11 @@ impl Element for SlotDeferred {
         cx: &mut App,
     ) -> (LayoutId, bool) {
         let child = self.child.as_mut().expect("deferred child before prepaint");
+        if self.destination.portal().is_some_and(drains) {
+            return (child.request_layout(window, cx), true);
+        }
         let style = match &self.destination {
-            Destination::Pane(portal) | Destination::Layer(portal) if drains(portal) => {
-                return (child.request_layout(window, cx), true);
-            }
-            Destination::Pane(_) | Destination::Layer(_) => filling(),
+            Destination::Pane(_) | Destination::Layer(_) | Destination::Tree(..) => filling(),
             Destination::Page(_) => gpui_kit::Style {
                 position: gpui_kit::Position::Absolute,
                 ..Default::default()
@@ -200,7 +217,7 @@ impl Element for SlotDeferred {
                 }
                 (portal.clone(), Some(bounds))
             }
-            Destination::Layer(portal) => (portal.clone(), None),
+            Destination::Layer(portal) | Destination::Tree(portal, _) => (portal.clone(), None),
             Destination::Page(when) => {
                 let target = PAGE.with_borrow(|page| page.as_ref()?.target(*when));
                 let Some((portal, bounds)) = target else {
@@ -209,7 +226,10 @@ impl Element for SlotDeferred {
                 (portal, Some(bounds))
             }
         };
-        *self.scopes.borrow_mut() = super::pointer::stack(window, cx);
+        *self.scopes.borrow_mut() = match &self.destination {
+            Destination::Tree(_, tree) => super::pointer::stack_around(*tree, window, cx),
+            _ => super::pointer::stack(window, cx),
+        };
         let key = window.with_global_id(ElementId::Name("deferred".into()), |id, _| {
             let mut hasher = std::hash::DefaultHasher::new();
             id.hash(&mut hasher);

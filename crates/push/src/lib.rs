@@ -1,13 +1,16 @@
 //! This device enrolled for pushes with every network it is on (`enroll`), and what a person reads of it
-//! (`notices`): what this device lets through at all, and for each network whether its notices come. It
-//! looks again whenever that can have changed: the list, the account or the device's address moved, the
-//! app came back in front, the route of the network in hand moved, or a person opened the page that
-//! says it.
+//! (`notices`): what this device lets through at all, and for each network whether its notices come. The
+//! cards on its own lock screen move by the same enrollment (`cards`). It looks again whenever that can
+//! have changed: the list, the account or the device's address moved, the app came back in front, the
+//! route of the network in hand moved, or a person opened the page that says it. What a person types on
+//! a notice is sent from here too (`answer`), with no window open.
+mod cards;
 mod enroll;
 mod notices;
 #[cfg(test)]
 mod tests;
 
+pub use cards::{Cards, Last, Shown, Up, lower, raise};
 pub use notices::{Kind, Notices, Off, Refusal};
 pub use push_contract::{Address, RelayAt};
 pub use wake::{Items, Woken};
@@ -43,10 +46,22 @@ pub trait Device: Send + Sync {
     fn moved(&self) -> async_channel::Receiver<()>;
     /// What the device's own push handler reads too.
     fn items(&self) -> Kept;
+    fn reads_unwoken(&self) -> bool;
+    fn cards(&self) -> Option<&dyn Cards> {
+        None
+    }
     /// Shows `woken` in the OS's list where its first words stand, without a sound.
     fn show(&self, woken: Woken);
     /// What takes the person to where they allow notices; none where this device has no such way.
     fn allow(&self) -> Option<Box<dyn Fn()>>;
+}
+
+pub async fn answer(items: &dyn Items, id: &str, typed: &str) -> Result<(), Phrase> {
+    let kept = wake::item_of(items, id).await;
+    let (network, change) = kept.ok_or(enroll::UNKNOWN)?;
+    let (program, op) = wake::answer(&network, change, typed).await?;
+    let sent = enroll::send(&network, &program, op).await;
+    sent.map_err(Failed::said)
 }
 
 const TURN: &str = "push-items.turn";

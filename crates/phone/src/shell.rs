@@ -126,7 +126,6 @@ pub fn launch(os: Arc<dyn OsServices>, cx: &mut App) {
     // launch environment, so `MainActivity` makes one of the
     // `-e DUCKTAPE_PERF 1` extra), and the sampler reads the OS facts, so
     // they are installed first (the instance `start` installs again)
-    ducktape_host::contract::install(os.clone());
     ducktape_host::perf::start();
     gpui_kit::init(cx);
     let faces = ducktape_host::fonts::BUNDLED_FACES
@@ -3249,6 +3248,10 @@ mod tests {
 
         fn items(&self) -> push::Kept {
             Arc::new(Unasking)
+        }
+
+        fn reads_unwoken(&self) -> bool {
+            crate::device::Handset.reads_unwoken()
         }
 
         fn show(&self, woken: push::Woken) {

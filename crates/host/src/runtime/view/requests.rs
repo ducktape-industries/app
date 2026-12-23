@@ -99,7 +99,6 @@ impl View {
         }
     }
 
-    #[cfg(any(feature = "av", feature = "catch"))]
     pub fn tongue(&self) -> ducktape_locale::Tongue {
         ducktape_locale::Tongue::among(self.locale_sent.as_deref().unwrap_or_default())
     }

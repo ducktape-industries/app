@@ -1,60 +1,132 @@
-//! A state owner of a view's tree: each sized list a frame mounts outside an overlay is
-//! its own gpui view, which a patch or a host change under it notifies, as a Zed pane
-//! item is.
+//! The owners of a view's tree: each container the view names and each list below the root, outside
+//! an open layer, is a gpui view of its own. What changes notifies the owner it stands in, and gpui
+//! keeps the drawing of every other.
 
 use super::*;
 use crate::runtime::Touched;
-use gpui_kit::WeakEntity;
-use std::cell::RefCell;
+use gpui_kit::{EntityId, WeakEntity};
+use std::cell::{Cell, RefCell, RefMut};
 use std::collections::HashSet;
-use std::rc::Rc;
+use std::rc::{Rc, Weak};
 
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, Debug)]
 pub(super) struct Place {
     index: Vec<u32>,
-    pre: u64,
+    pre: Rc<Cell<u64>>,
     size: u64,
+    view: Option<Entity<Boundary>>,
 }
 
+/// The owners of a tree by path, and what of it lies over the rest wherever it stands.
+#[derive(Default)]
+pub(super) struct Places {
+    pub(super) owners: HashMap<AuthoredPath, Place>,
+    pub(super) layered: bool,
+    pub(super) sheet: bool,
+}
+
+/// What a node's drawing takes from the nodes around it.
 #[derive(Clone, Default, PartialEq)]
 pub(super) struct Inherited {
     row: Option<(usize, usize)>,
-    index: u64,
     unselected: bool,
     faded: bool,
+    sizing: Option<(wire::HoldAxis, f32)>,
 }
 
+/// What an owner's drawing holds of its tree's state, for as long as gpui keeps the drawing.
 #[derive(Default)]
 pub(super) struct Owned {
+    view: Option<EntityId>,
+    pub(super) played: super::moving::Played,
     pub(super) links: HashSet<AuthoredPath>,
     pub(super) claims: HashSet<AuthoredPath>,
     pub(super) composites: Vec<(AuthoredPath, FocusHandle)>,
     pub(super) consumers: Vec<super::interactivity::Consumer>,
     pub(super) pictures: HashSet<u64>,
     pub(super) code: HashSet<super::code::Key>,
-    pub(super) sideways: Rc<RefCell<Vec<super::SidewaysDrag>>>,
-    pub(super) pinched: Rc<RefCell<Vec<Bounds<Pixels>>>>,
-    pub(super) portals: bool,
+    pub(super) sideways: Vec<super::SidewaysDrag>,
+    pub(super) pinched: Vec<Bounds<Pixels>>,
+    pub(super) frames: Vec<Rc<super::embedded::Drawn>>,
+    pub(super) floating: Option<Rc<super::floating::Floating>>,
+    pub(super) draws_by_fields_that_float: bool,
+    pub(super) placed_in_an_outer_layer: bool,
+    pub(super) placed_over_a_scroller: bool,
+    pub(super) slides: bool,
 }
 
+pub(super) type Holds = Rc<RefCell<Owned>>;
+
 impl Owned {
-    fn clear(&mut self) {
-        self.links.clear();
-        self.claims.clear();
-        self.composites.clear();
-        self.consumers.clear();
-        self.pictures.clear();
-        self.code.clear();
-        self.sideways.borrow_mut().clear();
-        self.pinched.borrow_mut().clear();
-        self.portals = false;
+    fn begin(&mut self) {
+        *self = Self {
+            view: self.view,
+            played: std::mem::take(&mut self.played),
+            ..Default::default()
+        };
+        self.played.begin();
     }
 }
 
+/// Where a node stands in the order its tree is walked, whatever came before its owner since.
+#[derive(Clone)]
+pub(super) struct Order {
+    tree: u64,
+    owner: Rc<Cell<u64>>,
+    at: u64,
+}
+
+impl Order {
+    pub(super) fn now(&self) -> u64 {
+        self.tree | (self.owner.get() + self.at)
+    }
+}
+
+/// Which nodes a walk lowers itself.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) enum Lowering {
+    /// Those down to the next owners, which lower the rest.
+    #[default]
+    ToOwners,
+    /// Every one: a tree the frame no longer holds.
+    Whole,
+    /// Every one, for its size alone.
+    Measured,
+}
+
+/// The owner a row stands in, for a list that builds its rows as gpui lays it out. It keeps that
+/// owner's drawing, so what outlives one takes it by `while_drawn`.
+#[derive(Clone)]
+pub(super) struct Standing {
+    owned: Holds,
+    pre: Rc<Cell<u64>>,
+    faded: bool,
+}
+
+impl Standing {
+    pub(super) fn drags_sideways(&self, drag: Option<super::SidewaysDrag>) {
+        self.owned.borrow_mut().sideways.extend(drag);
+    }
+
+    pub(super) fn hears_pinches(&self, over: Option<Bounds<Pixels>>) {
+        self.owned.borrow_mut().pinched.extend(over);
+    }
+
+    pub(super) fn while_drawn(self) -> impl Fn() -> Option<Self> + use<> {
+        let (owned, pre, faded) = (Rc::downgrade(&self.owned), self.pre, self.faded);
+        move || {
+            let (owned, pre) = (owned.upgrade()?, pre.clone());
+            Some(Self { owned, pre, faded })
+        }
+    }
+}
+
+/// An owner. A node is one by what it is, never by what it holds now: gpui files state under it.
 pub(super) struct Boundary {
     tree: WeakEntity<ViewTree>,
     key: AuthoredPath,
     inherited: Inherited,
+    owned: Weak<RefCell<Owned>>,
     #[cfg(test)]
     pub(super) renders: u64,
 }
@@ -65,28 +137,17 @@ impl Render for Boundary {
         {
             self.renders += 1;
         }
-        let (key, inherited) = (self.key.clone(), self.inherited.clone());
-        self.tree
-            .update(cx, |tree, cx| {
-                tree.draw_boundary(&key, &inherited, window, cx)
-            })
+        let tree = self.tree.clone();
+        tree.update(cx, |tree, cx| tree.draw_boundary(self, window, cx))
             .unwrap_or_else(|_| div().into_any_element())
     }
 }
 
-fn bounds(node: &wire::Node) -> bool {
-    owner_style(node).is_some()
-}
-
-fn owner_style(node: &wire::Node) -> Option<wire::StyleId> {
+fn owns(node: &wire::Node) -> bool {
     match node {
-        wire::Node::List { sizing, style, .. } => {
-            (*sizing != view_wire::ListSizingBehavior::Infer).then_some(*style)
-        }
-        wire::Node::UniformList { sizing, style, .. } => {
-            (*sizing != view_wire::list::UniformListSizing::Infer).then_some(*style)
-        }
-        _ => None,
+        wire::Node::Container(view_wire::ContainerNode { id, .. }) => id.is_some(),
+        wire::Node::List { .. } | wire::Node::UniformList { .. } => true,
+        _ => false,
     }
 }
 
@@ -100,64 +161,73 @@ pub(super) fn floats(node: &wire::Node, child_at: usize) -> bool {
     }
 }
 
-fn couples(node: &wire::Node, child_at: usize) -> bool {
-    let turns = match node {
-        wire::Node::Container(view_wire::ContainerNode {
-            interactivity: Some(interactivity),
-            ..
-        }) => interactivity.page.is_some(),
-        _ => false,
-    };
-    turns || floats(node, child_at)
+fn layers(node: &wire::Node) -> bool {
+    match node {
+        wire::Node::Overlay { children, .. } => children.len() > 1,
+        wire::Node::Sheet { .. } | wire::Node::Deferred { .. } | wire::Node::Anchored { .. } => {
+            true
+        }
+        _ => (node.interactivity())
+            .is_some_and(|interactivity| interactivity.scroll_overlay.is_some()),
+    }
 }
 
-pub(super) fn places(root: &wire::Node) -> HashMap<AuthoredPath, Place> {
-    struct Walk {
-        path: AuthoredPath,
-        index: Vec<u32>,
-        pre: u64,
-        out: HashMap<AuthoredPath, Place>,
-        shared: HashSet<AuthoredPath>,
-    }
-    fn walk(node: &wire::Node, row: Option<usize>, under: bool, at: &mut Walk) -> (u64, bool) {
-        let entered = enter_scope(node, row, &mut at.path);
-        let pre = at.pre;
-        at.pre += 1;
-        let (mut size, mut holds) = (1, false);
-        for (child_at, child) in node.children().iter().enumerate() {
-            at.index.push(child_at as u32);
-            let row = wire::identity::row(node, child_at);
-            let coupled = couples(node, child_at);
-            let (child_size, child_holds) = walk(child, row, under || coupled, at);
-            size += child_size;
-            holds |= coupled || child_holds;
-            at.index.pop();
+impl Places {
+    pub(super) fn of(root: &wire::Node, was: &Self) -> Self {
+        struct Walk<'a> {
+            path: AuthoredPath,
+            index: Vec<u32>,
+            pre: u64,
+            was: &'a Places,
+            found: Places,
+            shared: HashSet<AuthoredPath>,
         }
-        if entered && !under && !holds && !at.index.is_empty() && bounds(node) {
-            let place = Place {
-                index: at.index.clone(),
-                pre,
-                size,
-            };
-            if at.out.insert(at.path.clone(), place).is_some() {
-                at.shared.insert(at.path.clone());
+        fn walk(node: &wire::Node, row: Option<usize>, under: bool, at: &mut Walk) {
+            let entered = enter_scope(node, row, &mut at.path);
+            let pre = at.pre;
+            at.pre += 1;
+            at.found.layered |= layers(node);
+            at.found.sheet |= matches!(node, wire::Node::Sheet { .. });
+            for (child_at, child) in node.children().iter().enumerate() {
+                at.index.push(child_at as u32);
+                let row = wire::identity::row(node, child_at);
+                walk(child, row, under || floats(node, child_at), at);
+                at.index.pop();
+            }
+            let below = !under && !at.index.is_empty();
+            let owner = below && owns(node);
+            if owner {
+                let was = at.was.owners.get(&at.path);
+                let place = Place {
+                    index: at.index.clone(),
+                    pre: was.map(|was| was.pre.clone()).unwrap_or_default(),
+                    size: at.pre - pre,
+                    view: was.and_then(|was| was.view.clone()),
+                };
+                place.pre.set(pre);
+                if at.found.owners.insert(at.path.clone(), place).is_some() {
+                    at.shared.insert(at.path.clone());
+                }
+            }
+            if entered {
+                at.path.pop();
             }
         }
-        if entered {
-            at.path.pop();
-        }
-        (size, holds)
+        let mut at = Walk {
+            path: Vec::new(),
+            index: Vec::new(),
+            pre: 0,
+            was,
+            found: Self::default(),
+            shared: HashSet::new(),
+        };
+        walk(root, None, false, &mut at);
+        let Walk {
+            mut found, shared, ..
+        } = at;
+        found.owners.retain(|key, _| !shared.contains(key));
+        found
     }
-    let mut at = Walk {
-        path: Vec::new(),
-        index: Vec::new(),
-        pre: 0,
-        out: HashMap::new(),
-        shared: HashSet::new(),
-    };
-    walk(root, None, false, &mut at);
-    at.out.retain(|key, _| !at.shared.contains(key));
-    at.out
 }
 
 fn subtree(node: &wire::Node) -> u64 {
@@ -189,7 +259,7 @@ fn at<'a>(root: &'a wire::Node, index: &[u32]) -> Option<&'a wire::Node> {
         .try_fold(root, |node, at| node.children().get(*at as usize))
 }
 
-fn authored_at(root: &wire::Node, index: &[u32]) -> Option<AuthoredPath> {
+fn authored_at<'a>(root: &'a wire::Node, index: &[u32]) -> Option<(AuthoredPath, &'a wire::Node)> {
     let mut path = Vec::new();
     let mut node = root;
     enter_scope(node, None, &mut path);
@@ -199,7 +269,28 @@ fn authored_at(root: &wire::Node, index: &[u32]) -> Option<AuthoredPath> {
         node = child;
         enter_scope(node, row, &mut path);
     }
-    Some(path)
+    Some((path, node))
+}
+
+fn owners_changed_below<'a>(
+    node: &wire::Node,
+    path: &mut AuthoredPath,
+    owners: &HashMap<AuthoredPath, Place>,
+    was: &impl Fn(&AuthoredPath) -> Option<&'a wire::Node>,
+    out: &mut Vec<AuthoredPath>,
+) {
+    for (child_at, child) in node.children().iter().enumerate() {
+        let entered = enter_scope(child, wire::identity::row(node, child_at), path);
+        let owner = entered && owners.contains_key(path);
+        let same = owner && was(path) == Some(child);
+        if !same {
+            out.extend(owner.then(|| path.clone()));
+            owners_changed_below(child, path, owners, was, out);
+        }
+        if entered {
+            path.pop();
+        }
+    }
 }
 
 fn restyled(
@@ -233,39 +324,26 @@ impl ViewTree {
         touched: Touched,
     ) -> Vec<AuthoredPath> {
         let trace = (self.perf_key.filter(|_| self.send_trace)).map(|view| (view, touched.clone()));
-        let places = places(root);
-        let fresh: &wire::Node = root;
-        let redrawn = |key: &AuthoredPath, place: &Place| {
-            let was = (self.places.get(key)).and_then(|was| at(&self.root, &was.index));
-            was.is_none_or(|was| Some(was) != at(fresh, &place.index))
-        };
-        let mut out: Vec<AuthoredPath> = match touched {
-            Touched::At(paths) => {
-                let touched: Vec<AuthoredPath> = paths
-                    .iter()
-                    .filter_map(|index| authored_at(fresh, index))
-                    .collect();
-                let below: Vec<AuthoredPath> = places
-                    .iter()
-                    .filter(|(key, place)| {
-                        let under = (touched.iter())
-                            .any(|above| key.len() > above.len() && key.starts_with(above));
-                        under && redrawn(key, place)
-                    })
-                    .map(|(key, _)| key.clone())
-                    .collect();
-                touched.into_iter().chain(below).collect()
+        let places = Places::of(root, &self.places);
+        let mut out = Vec::new();
+        {
+            let fresh: &wire::Node = root;
+            let was = |key: &AuthoredPath| {
+                let place = self.places.owners.get(key)?;
+                at(&self.root, &place.index)
+            };
+            let from = match touched {
+                Touched::At(paths) => paths,
+                Touched::Whole => vec![Vec::new()],
+            };
+            for index in &from {
+                let Some((mut path, node)) = authored_at(fresh, index) else {
+                    continue;
+                };
+                out.push(path.clone());
+                owners_changed_below(node, &mut path, &places.owners, &was, &mut out);
             }
-            Touched::Whole => {
-                let mut out: Vec<AuthoredPath> = places
-                    .iter()
-                    .filter(|(key, place)| redrawn(key, place))
-                    .map(|(key, _)| key.clone())
-                    .collect();
-                out.push(Vec::new());
-                out
-            }
-        };
+        }
         if !styles.extends(self.styles.wire()) {
             restyled(
                 root,
@@ -276,14 +354,6 @@ impl ViewTree {
                 &mut out,
             );
         }
-        for (key, place) in &places {
-            if self.places.get(key).is_some_and(|was| was.pre != place.pre) {
-                out.push(key.clone());
-            }
-        }
-        self.boundaries.retain(|key, _| places.contains_key(key));
-        self.owned
-            .retain(|key, _| key.is_empty() || places.contains_key(key));
         self.places = places;
         if let Some((view, touched)) = trace {
             tracing::debug!(
@@ -299,25 +369,31 @@ impl ViewTree {
         out
     }
 
-    fn owner_of_path(&self, path: &[wire::ElementIdWire]) -> Option<Entity<Boundary>> {
+    fn owner_of_path(&self, path: &[wire::ElementIdWire]) -> Option<EntityId> {
         (1..=path.len())
             .rev()
-            .find_map(|len| self.boundaries.get(&path[..len]).cloned())
+            .find_map(|len| self.places.owners.get(&path[..len])?.view.as_ref())
+            .map(Entity::entity_id)
     }
 
     pub(super) fn touch(&mut self, path: &[wire::ElementIdWire], cx: &mut Context<Self>) {
         match self.owner_of_path(path) {
-            Some(owner) => owner.update(cx, |_, cx| cx.notify()),
+            Some(owner) => App::notify(cx, owner),
             None => cx.notify(),
         }
     }
 
+    pub(super) fn touch_next(&mut self, path: AuthoredPath, cx: &mut Context<Self>) {
+        let tree = cx.entity().downgrade();
+        cx.defer(move |cx| {
+            let _ = tree.update(cx, |tree, cx| tree.touch(&path, cx));
+        });
+    }
+
     pub(super) fn touch_all(&mut self, paths: &[AuthoredPath], cx: &mut Context<Self>) {
-        let mut tree = false;
         for path in paths {
-            match self.owner_of_path(path) {
-                Some(owner) => owner.update(cx, |_, cx| cx.notify()),
-                None => tree = true,
+            if let Some(owner) = self.owner_of_path(path) {
+                App::notify(cx, owner);
             }
         }
         if let Some(view) = self.perf_key.filter(|_| self.send_trace) {
@@ -328,10 +404,20 @@ impl ViewTree {
                 ?view,
                 revision = self.trace_revision,
                 touched = ?paths,
-                tree,
             );
         }
         cx.notify();
+    }
+
+    pub(super) fn owners_below(&self, paths: &[AuthoredPath]) -> Vec<AuthoredPath> {
+        let below = |owner: &&AuthoredPath| paths.iter().any(|path| owner.starts_with(path));
+        self.places.owners.keys().filter(below).cloned().collect()
+    }
+
+    pub(super) fn touch_every_owner(&mut self, cx: &mut Context<Self>) {
+        for boundary in (self.places.owners.values()).filter_map(|place| place.view.as_ref()) {
+            App::notify(cx, boundary.entity_id());
+        }
     }
 
     pub(super) fn touch_page(&mut self, cx: &mut Context<Self>) {
@@ -342,58 +428,76 @@ impl ViewTree {
     }
 
     pub(super) fn touch_picture(&mut self, hash: u64, cx: &mut Context<Self>) {
-        let owners: Vec<AuthoredPath> = (self.owned.iter())
-            .filter(|(_, owned)| owned.pictures.contains(&hash))
-            .map(|(key, _)| key.clone())
-            .collect();
-        self.touch_all(&owners, cx);
+        self.touch_owners(cx, |owned| owned.pictures.contains(&hash));
     }
 
     pub(super) fn touch_code(&mut self, key: super::code::Key, cx: &mut Context<Self>) {
-        let owners: Vec<AuthoredPath> = (self.owned.iter())
-            .filter(|(_, owned)| owned.code.contains(&key))
-            .map(|(owner, _)| owner.clone())
-            .collect();
-        self.touch_all(&owners, cx);
+        self.touch_owners(cx, |owned| owned.code.contains(&key));
     }
 
-    pub(super) fn owned(&mut self) -> &mut Owned {
-        self.owned.entry(self.owner.clone()).or_default()
+    pub(super) fn touch_owners(&mut self, cx: &mut Context<Self>, which: impl Fn(&Owned) -> bool) {
+        for owned in self.holds() {
+            let owned = owned.borrow();
+            match owned.view.filter(|_| which(&owned)) {
+                Some(view) => App::notify(cx, view),
+                None if which(&owned) => cx.notify(),
+                None => {}
+            }
+        }
     }
 
-    fn own(&mut self, owner: AuthoredPath) {
-        self.owned.entry(owner.clone()).or_default().clear();
-        self.owner = owner;
+    pub(super) fn touch_what_slides(&self, cx: &mut Context<Self>) {
+        for owned in self.holds() {
+            let owned = owned.borrow();
+            if let Some(view) = owned.view.filter(|_| owned.slides) {
+                App::notify(cx, view);
+            }
+        }
+    }
+
+    pub(super) fn owned(&self) -> RefMut<'_, Owned> {
+        self.owner.borrow_mut()
+    }
+
+    pub(super) fn holds(&self) -> Vec<Holds> {
+        let owners = self.owners.iter().filter_map(Weak::upgrade);
+        [self.root_owner.clone()]
+            .into_iter()
+            .chain(owners)
+            .collect()
     }
 
     pub(super) fn sideways_drawn(&self) -> Vec<super::SidewaysDrag> {
-        (self.owned.values())
-            .flat_map(|owned| owned.sideways.borrow().clone())
+        (self.holds().iter())
+            .flat_map(|owned| owned.borrow().sideways.clone())
             .collect()
     }
 
     pub(super) fn pinched_drawn(&self) -> Vec<Bounds<Pixels>> {
-        (self.owned.values())
-            .flat_map(|owned| owned.pinched.borrow().clone())
+        (self.holds().iter())
+            .flat_map(|owned| owned.borrow().pinched.clone())
             .collect()
     }
 
     pub(super) fn settle(&mut self, cx: &mut Context<Self>) {
-        let links: HashSet<&AuthoredPath> =
-            self.owned.values().flat_map(|owned| &owned.links).collect();
+        self.owners.retain(|owned| owned.strong_count() > 0);
+        let mut links = HashSet::new();
+        let mut claims = HashSet::new();
+        let mut pinned = HashSet::new();
+        let mut coloured = HashSet::new();
+        for owned in self.holds() {
+            let owned = owned.borrow();
+            links.extend(owned.links.iter().cloned());
+            claims.extend(owned.claims.iter().cloned());
+            pinned.extend(owned.pictures.iter().copied());
+            coloured.extend(owned.code.iter().copied());
+            if let Some(view) = owned.view.filter(|_| owned.placed_in_an_outer_layer) {
+                App::notify(cx, view);
+            }
+        }
+        self.framed_trees_place_over_scrollers_again(cx);
         self.links.retain(|key, _| links.contains(key));
-        let claims: HashSet<&AuthoredPath> = self
-            .owned
-            .values()
-            .flat_map(|owned| &owned.claims)
-            .collect();
         self.revealed.retain(|path| claims.contains(path));
-        let pinned: HashSet<u64> = (self.owned.values())
-            .flat_map(|owned| owned.pictures.iter().copied())
-            .collect();
-        let coloured: HashSet<super::code::Key> = (self.owned.values())
-            .flat_map(|owned| owned.code.iter().copied())
-            .collect();
         self.code.keep(&coloured);
         let tree = cx.entity_id();
         cx.default_global::<Rasters>().pin(tree, pinned);
@@ -402,62 +506,99 @@ impl ViewTree {
             self.unpinned_on_release = Some(unpin);
         }
         self.walked = 0;
-        self.drawing = None;
-        self.own(Vec::new());
+        self.entering = false;
+        self.pre = Rc::default();
+        self.owner = self.root_owner.clone();
+        self.owned().begin();
+    }
+
+    fn framed_trees_place_over_scrollers_again(&self, cx: &mut Context<Self>) {
+        for framed in self.drawn_frame_trees(cx) {
+            framed.update(cx, |tree, cx| {
+                tree.touch_owners(cx, |owned| owned.placed_over_a_scroller);
+                tree.framed_trees_place_over_scrollers_again(cx);
+            });
+        }
     }
 
     pub(super) fn embed(
         &mut self,
-        index: u64,
+        node: &wire::Node,
         unselected: bool,
         faded: bool,
+        window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let place = self.places.get(&self.authored_path)?;
-        if self.drawing.as_ref() == Some(&self.authored_path) {
-            self.drawing = None;
+        let lowered_here =
+            std::mem::take(&mut self.entering) || self.lowering != Lowering::ToOwners;
+        if lowered_here {
             return None;
         }
-        self.walked = place.pre + place.size;
-        let key = self.authored_path.clone();
+        let place = self.places.owners.get(&self.authored_path)?;
+        let (size, held) = (place.size, place.view.clone());
+        let sizing = self.sizing.filter(|(walk, ..)| *walk == self.walked);
+        self.walked += size - 1;
+        let told = window.is_a11y_active()
+            && (node.interactivity()).is_some_and(|interactivity| interactivity.role.is_some());
         let inherited = Inherited {
-            row: self.row,
-            index,
+            row: self.row.filter(|_| told),
             unselected,
             faded,
+            sizing: sizing.map(|(_, axis, size)| (axis, size)),
         };
-        let boundary = match self.boundaries.get(&key) {
-            Some(boundary) => boundary.clone(),
-            None => {
-                let tree = cx.entity().downgrade();
-                let (made_key, made_inherited) = (key.clone(), inherited.clone());
-                let made = cx.new(|_| Boundary {
-                    tree,
-                    key: made_key,
-                    inherited: made_inherited,
-                    #[cfg(test)]
-                    renders: 0,
-                });
-                self.boundaries.insert(key, made.clone());
-                made
-            }
-        };
-        boundary.update(cx, |boundary, _| {
+        let boundary = held.unwrap_or_else(|| self.make_boundary(inherited.clone(), cx));
+        let view = boundary.entity_id();
+        let (moved, owned) = boundary.update(cx, |boundary, _| {
             let moved = boundary.inherited != inherited;
             boundary.inherited = inherited;
-            moved
+            let owned = boundary.owned.upgrade().unwrap_or_else(|| {
+                let owned = Owned {
+                    view: Some(view),
+                    ..Default::default()
+                };
+                let owned = Rc::new(RefCell::new(owned));
+                boundary.owned = Rc::downgrade(&owned);
+                self.owners.push(Rc::downgrade(&owned));
+                owned
+            });
+            (moved, owned)
         });
-        Some(gpui_kit::AnyView::from(boundary).into_any_element())
+        if moved {
+            App::notify(cx, view);
+        }
+        Some(
+            gpui_kit::AnyView::from(boundary)
+                .retained()
+                .holding(owned)
+                .into_any_element(),
+        )
+    }
+
+    fn make_boundary(&mut self, inherited: Inherited, cx: &mut Context<Self>) -> Entity<Boundary> {
+        let (tree, key) = (cx.entity().downgrade(), self.authored_path.clone());
+        let made = cx.new(|_| Boundary {
+            tree,
+            key,
+            inherited,
+            owned: Weak::new(),
+            #[cfg(test)]
+            renders: 0,
+        });
+        if let Some(place) = self.places.owners.get_mut(&self.authored_path) {
+            place.view = Some(made.clone());
+        }
+        made
     }
 
     fn draw_boundary(
         &mut self,
-        key: &AuthoredPath,
-        inherited: &Inherited,
+        boundary: &mut Boundary,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let Some(place) = self.places.get(key) else {
+        let (key, inherited) = (&boundary.key, &boundary.inherited);
+        let standing = self.places.owners.get(key).zip(boundary.owned.upgrade());
+        let Some((place, owned)) = standing else {
             return div().into_any_element();
         };
         if let Some(view) = self.perf_key.filter(|_| self.send_trace) {
@@ -470,29 +611,40 @@ impl ViewTree {
                 ?key,
             );
         }
-        let (index, pre) = (place.index.clone(), place.pre);
+        if let Some(perf_key) = self.perf_key {
+            crate::perf::count(perf_key, "owners", 1);
+        }
+        let (index, pre) = (place.index.clone(), place.pre.clone());
+        owned.borrow_mut().begin();
         let root = std::mem::replace(&mut self.root, wire::Node::empty());
         let element = match at(&root, &index) {
             Some(node) => {
-                let parent = key[..key.len() - 1].to_vec();
-                let path = std::mem::replace(&mut self.authored_path, parent);
-                let render_index = std::mem::replace(&mut self.render_index, inherited.index);
-                let next_row = std::mem::replace(&mut self.next_row, inherited.row);
-                let unselected = std::mem::replace(&mut self.unselected, inherited.unselected);
-                let faded = std::mem::replace(&mut self.faded, inherited.faded);
-                let owner = self.owner.clone();
-                let walked = std::mem::replace(&mut self.walked, pre);
-                let drawing = self.drawing.replace(key.clone());
-                self.own(key.clone());
-                let element = self.node(node, window, cx);
-                self.authored_path = path;
-                self.render_index = render_index;
-                self.next_row = next_row;
-                self.unselected = unselected;
-                self.faded = faded;
-                self.owner = owner;
-                self.walked = walked;
-                self.drawing = drawing;
+                let mut within = std::mem::take(&mut boundary.key);
+                let own = within.pop();
+                let around = std::mem::replace(&mut self.authored_path, within);
+                let standing = Standing {
+                    owned,
+                    pre,
+                    faded: inherited.faded,
+                };
+                let element = self.standing_at(&standing, |this| {
+                    let render_index = std::mem::take(&mut this.render_index);
+                    let next_row = std::mem::replace(&mut this.next_row, inherited.row);
+                    let unselected = std::mem::replace(&mut this.unselected, inherited.unselected);
+                    let sizing = inherited.sizing.map(|(axis, size)| (1, axis, size));
+                    let sizing = std::mem::replace(&mut this.sizing, sizing);
+                    let walked = std::mem::take(&mut this.walked);
+                    this.entering = true;
+                    let element = this.node(node, window, cx);
+                    this.render_index = render_index;
+                    this.next_row = next_row;
+                    this.unselected = unselected;
+                    this.sizing = sizing;
+                    this.walked = walked;
+                    element
+                });
+                boundary.key = std::mem::replace(&mut self.authored_path, around);
+                boundary.key.extend(own);
                 element
             }
             None => div().into_any_element(),
@@ -501,24 +653,47 @@ impl ViewTree {
         element
     }
 
-    pub(super) fn as_owner<R>(
+    pub(super) fn standing(&self) -> Standing {
+        Standing {
+            owned: self.owner.clone(),
+            pre: self.pre.clone(),
+            faded: self.faded,
+        }
+    }
+
+    pub(super) fn standing_at<R>(
         &mut self,
-        owner: &AuthoredPath,
-        faded: bool,
+        standing: &Standing,
         lower: impl FnOnce(&mut Self) -> R,
     ) -> R {
-        let outer = std::mem::replace(&mut self.owner, owner.clone());
-        let outer_faded = std::mem::replace(&mut self.faded, faded);
-        let drawing = self.drawing.take();
+        let Standing { owned, pre, faded } = standing.clone();
+        let owner = std::mem::replace(&mut self.owner, owned);
+        let pre = std::mem::replace(&mut self.pre, pre);
+        let faded = std::mem::replace(&mut self.faded, faded);
         let lowered = lower(self);
-        self.owner = outer;
-        self.faded = outer_faded;
-        self.drawing = drawing;
+        self.owner = owner;
+        self.pre = pre;
+        self.faded = faded;
         lowered
     }
 
-    pub(super) fn order(&self) -> u64 {
-        self.order_base | self.walked
+    pub(super) fn lowering<R>(
+        &mut self,
+        lowering: Lowering,
+        lower: impl FnOnce(&mut Self) -> R,
+    ) -> R {
+        let around = std::mem::replace(&mut self.lowering, lowering);
+        let lowered = lower(self);
+        self.lowering = around;
+        lowered
+    }
+
+    pub(super) fn order(&self) -> Order {
+        Order {
+            tree: self.order_base,
+            owner: self.pre.clone(),
+            at: self.walked,
+        }
     }
 
     pub(super) fn row_orders<'a>(
@@ -554,10 +729,10 @@ impl ViewTree {
 
     #[cfg(test)]
     pub(super) fn boundary_renders(&self, cx: &App) -> Vec<(AuthoredPath, u64)> {
-        let mut renders: Vec<_> = (self.boundaries.iter())
-            .map(|(key, boundary)| (key.clone(), boundary.read(cx).renders))
+        let mut renders: Vec<_> = (self.places.owners.iter())
+            .filter_map(|(key, place)| Some((key.clone(), place.view.as_ref()?.read(cx).renders)))
             .collect();
-        renders.sort_by_key(|(key, _)| self.places.get(key).map(|place| place.pre));
+        renders.sort_by_key(|(key, _)| self.places.owners.get(key).map(|place| place.pre.get()));
         renders
     }
 }

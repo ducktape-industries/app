@@ -6,8 +6,8 @@
 //! detents it is as tall as its child, at most the body, and its one rest
 //! is there. At a wider body it is a centred modal. Either way it covers the view's whole body,
 //! not the box it sits in: the walk builds it where the node is (its ids,
-//! fields and focus keep their paths) and `ViewTree::render` lays it over
-//! the root. The view owns whether it is open: a dismissal (the scrim, a
+//! fields and focus keep their paths) and it is drawn over the root
+//! (`deferred::over_tree`). The view owns whether it is open: a dismissal (the scrim, a
 //! drag down, Escape) is the view's `on_dismiss`, and the panel stays at
 //! its first detent until the view's next frame drops it, so a sheet the
 //! view keeps (or opens again) is never left half-closed.
@@ -186,12 +186,9 @@ impl ViewTree {
         let palette = crate::theme::palette(cx);
         let moves = compact && crate::contract::os().facts().touch_first;
         let now = motion::now(cx);
-        let from = self
-            .leaving
-            .as_ref()
-            .filter(|leaving| leaving.path == path)
-            .map_or(0., |leaving| leaving.tween.at(now));
         let leaving = self.leaving_at;
+        let left = self.leaving.take_if(|_| leaving.is_none());
+        let from = (left.filter(|left| left.path == path)).map_or(0., |left| left.tween.at(now));
         let mut kept = SheetState::default();
         let state = match leaving {
             Some(_) => &mut kept,
@@ -412,9 +409,11 @@ impl ViewTree {
                     panel.child(div().flex_none().h(px(HANDLE_BAND)))
                 });
         }
+        let [on_it, off_it] = self.motions.ground_marks();
         let panel = panel
-            .child(self.motions.ground_mark())
+            .child(on_it)
             .child(div().flex_1().min_h_0().child(content))
+            .child(off_it)
             .when(leaving.is_some(), |panel| {
                 panel.child(div().absolute().inset_0().occlude())
             });
@@ -458,8 +457,18 @@ impl ViewTree {
                 self.dialog(path, named, nested, layer, dismiss, node, window, cx)
             }
         };
-        self.sheet_layer = Some(layer);
-        div().absolute().into_any_element()
+        self.owned().placed_in_an_outer_layer = true;
+        let tree = cx.entity_id();
+        let portal = match &self.lent {
+            Some(lent) => &lent.portal,
+            None => &self.sheet_portal,
+        };
+        deferred::over_tree(super::pointer::lifted(tree, layer), tree, portal).into_any_element()
+    }
+
+    pub(super) fn sheet_leaves(&self, cx: &App) -> bool {
+        let still_leaves = |leaving: &Leaving| !leaving.tween.done(motion::now(cx));
+        !self.places.sheet && self.leaving.as_ref().is_some_and(still_leaves)
     }
 
     pub(super) fn leaving_sheet(
@@ -467,10 +476,11 @@ impl ViewTree {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let mut leaving = self.leaving.take()?;
-        if self.sheet_layer.is_some() || leaving.tween.done(motion::now(cx)) {
+        if self.places.sheet {
             return None;
         }
+        let leaves = self.sheet_leaves(cx);
+        let mut leaving = self.leaving.take().filter(|_| leaves)?;
         let progress = leaving.tween.frame(window, cx);
         let slides = leaving.tween.motion.slides;
         let mut path = leaving.path.clone();
@@ -481,13 +491,15 @@ impl ViewTree {
         let index = std::mem::take(&mut self.render_index);
         std::mem::swap(&mut self.styles, &mut leaving.styles);
         self.leaving_at = Some((progress, leaving.height, slides));
-        self.node(&leaving.node, window, cx);
+        let drawn = self.lowering(super::boundary::Lowering::Whole, |this| {
+            this.node(&leaving.node, window, cx)
+        });
         self.leaving_at = None;
         std::mem::swap(&mut self.styles, &mut leaving.styles);
         self.render_index = index;
         self.authored_path = path;
         self.leaving = Some(leaving);
-        self.sheet_layer.take()
+        Some(drawn)
     }
 }
 

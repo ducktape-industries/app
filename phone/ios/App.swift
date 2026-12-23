@@ -165,8 +165,9 @@ final class Pinch: NSObject, UIGestureRecognizerDelegate {
 /// delegate hands Rust, and Rust hands on (`ducktape_phone_over`): the ring it names stops, or the notice it names
 /// leaves the list. An app the person force-quit gets no background push.
 ///
-/// A notice comes to the same token as an alert, worded by the `Wake` extension on its way. A tap on it opens its
-/// `link`. Every one the OS shows goes to Rust for the Notifications tab (`ducktape_phone_notice`, its payload as JSON
+/// A notice comes to the same token as an alert, worded by the `Wake` extension on its way, a message with its sender's
+/// face and picture. A tap on it opens its `link`, and one that takes an answer takes it typed there (`reply`). Every
+/// one the OS shows goes to Rust for the Notifications tab (`ducktape_phone_notice`, its payload as JSON
 /// and when the OS showed it): those still in the OS's list at launch and each time the app comes to the front, one
 /// opened from the list (before its link), and one that comes while the app is in front. One the person swiped away
 /// before the app came to the front is not in the list: what the program's notifier here posts when it runs again is
@@ -183,6 +184,7 @@ final class Ring: NSObject, PKPushRegistryDelegate, CXProviderDelegate, UNUserNo
   static let attention = "attention"
   private var observer: NSObjectProtocol?
   private var foreground: NSObjectProtocol?
+  private var behind: NSObjectProtocol?
   private var registry: PKPushRegistry?
   /// Made on first use, which is `start`, after launch.
   private lazy var provider: CXProvider = {
@@ -203,6 +205,13 @@ final class Ring: NSObject, PKPushRegistryDelegate, CXProviderDelegate, UNUserNo
   /// Answers taken in the background from a notice's action, by the payload of the notice they answer: each holds the
   /// app awake until that notice is taken down (the ask closed) or iOS ends the time.
   private static var answering: [(notice: [AnyHashable: Any], awake: UIBackgroundTaskIdentifier)] = []
+  private static var replies: [String: Reply] = [:]
+
+  private struct Reply {
+    let notice: UNNotificationContent
+    let typed: String
+    var awake: UIBackgroundTaskIdentifier
+  }
 
   func follow() {
     // before launch ends: a tap that launched the app is handed to the delegate set by then
@@ -216,6 +225,9 @@ final class Ring: NSObject, PKPushRegistryDelegate, CXProviderDelegate, UNUserNo
       Ring.alerts()
       self?.delivered()
     }
+    behind = NotificationCenter.default.addObserver(
+      forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main
+    ) { _ in HomeScreen.reads() }
   }
 
   private func start() {
@@ -232,11 +244,24 @@ final class Ring: NSObject, PKPushRegistryDelegate, CXProviderDelegate, UNUserNo
     UIApplication.shared.registerForRemoteNotifications()
     Ring.alerts()
     Ring.ask()
-    UNUserNotificationCenter.current().setNotificationCategories([
-      UNNotificationCategory(identifier: Ring.attention, actions: [], intentIdentifiers: [], options: [])
-    ])
+    Ring.categories()
+    if #available(iOS 16.2, *) { Cards.follow() }
     if let mode = ProcessInfo.processInfo.environment["DUCKTAPE_RING_TEST"] { test(mode) }
     delivered()
+  }
+
+  static func categories() {
+    let reply = Spoken.says("Reply", "답장")
+    UNUserNotificationCenter.current().setNotificationCategories([
+      UNNotificationCategory(identifier: Ring.attention, actions: [], intentIdentifiers: [], options: []),
+      UNNotificationCategory(
+        identifier: Woken.answerable,
+        actions: [
+          UNTextInputNotificationAction(
+            identifier: Woken.reply, title: reply, options: [.authenticationRequired],
+            textInputButtonTitle: Spoken.says("Send", "보내기"), textInputPlaceholder: reply)
+        ], intentIdentifiers: ["INSendMessageIntent"], options: []),
+    ])
   }
 
   /// iOS asks the person for this app's alerts, once ever; what they said goes to Rust.
@@ -339,6 +364,43 @@ final class Ring: NSObject, PKPushRegistryDelegate, CXProviderDelegate, UNUserNo
     answering.append((payload, awake))
   }
 
+  private static func reply(_ response: UNNotificationResponse) {
+    let notice = response.notification.request.content
+    let typed = (response as? UNTextInputNotificationResponse)?.userText ?? ""
+    guard let id = notice.userInfo["id"] as? String, !typed.isEmpty else { return }
+    replies[id] = Reply(notice: notice, typed: typed, awake: .invalid)
+    replies[id]?.awake = UIApplication.shared.beginBackgroundTask(withName: "ducktape reply") { rests(id) }
+    ducktape_phone_send(id, typed, Woken.languages)
+  }
+
+  private static func rests(_ id: String) {
+    guard let awake = replies[id]?.awake else { return }
+    replies[id]?.awake = .invalid
+    UIApplication.shared.endBackgroundTask(awake)
+  }
+
+  static func sent(_ id: String, _ unsent: (title: String, why: String)?) {
+    guard let reply = replies[id] else { return }
+    let over = {
+      rests(id)
+      replies[id] = nil
+    }
+    guard let unsent else { return over() }
+    let content = UNMutableNotificationContent()
+    content.title = unsent.title
+    content.body = "\(reply.typed)\n\(unsent.why)"
+    content.userInfo = reply.notice.userInfo
+    content.threadIdentifier = reply.notice.threadIdentifier
+    content.categoryIdentifier = reply.notice.categoryIdentifier
+    content.sound = quack
+    UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: content, trigger: nil)) {
+      if let error = $0 { NSLog("ducktape ring: a reply not sent was not said: \(error)") }
+      DispatchQueue.main.async(execute: over)
+    }
+  }
+
+  private static let quack = UNNotificationSound(named: UNNotificationSoundName(rawValue: "quack.wav"))
+
   /// This phone's own banner of a program's notice (Rust's, the app in front): `payload` as its `userInfo`, so a tap on
   /// it is a pushed one's (`didReceive`) and it is taken down as one (`withdraw`, `over`); stacked with its group's and
   /// under its id (`Notice::os_id`), so the same notice raised again replaces it.
@@ -352,8 +414,7 @@ final class Ring: NSObject, PKPushRegistryDelegate, CXProviderDelegate, UNUserNo
       content.interruptionLevel = .timeSensitive
       content.relevanceScore = 1
     }
-    // the quack (`SOUND`, crates/host/src/runtime/notify.rs), bundled from assets/sounds (project.yml)
-    content.sound = UNNotificationSound(named: UNNotificationSoundName(rawValue: "quack.wav"))
+    content.sound = quack
     content.userInfo = payload
     let id = payload["id"] as? String ?? UUID().uuidString
     UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: id, content: content, trigger: nil)) {
@@ -484,6 +545,8 @@ final class Ring: NSObject, PKPushRegistryDelegate, CXProviderDelegate, UNUserNo
       if !link.isEmpty { ducktape_phone_link(link) }
     case UNNotificationDismissActionIdentifier:
       break
+    case Woken.reply:
+      Ring.reply(response)
     default:
       Ring.answer(response)
     }
@@ -605,7 +668,10 @@ enum Spoken {
 /// The language the app speaks, from Rust (`OsServices::speaks`): 1 for Korean. Any thread.
 @_cdecl("ducktape_phone_speaks")
 public func ducktapePhoneSpeaks(_ korean: UInt8) {
-  DispatchQueue.main.async { Spoken.korean = korean != 0 }
+  DispatchQueue.main.async {
+    Spoken.korean = korean != 0
+    Ring.categories()
+  }
 }
 
 /// `chain`'s notices under `tag` out of the OS's list (Rust: their row read or cleared, or their program saw them), this
@@ -635,6 +701,15 @@ public func ducktapePhoneCallFailed(_ id: UnsafePointer<CChar>) {
 @_cdecl("ducktape_phone_show")
 public func ducktapePhoneShow(_ json: UnsafePointer<CChar>) {
   if let said = Woken(json: String(cString: json)) { Ring.again(said) }
+}
+
+@_cdecl("ducktape_phone_sent")
+public func ducktapePhoneSent(
+  _ id: UnsafePointer<CChar>, _ title: UnsafePointer<CChar>?, _ why: UnsafePointer<CChar>?
+) {
+  let id = String(cString: id)
+  let unsent = title.map { (String(cString: $0), why.map { String(cString: $0) } ?? "") }
+  DispatchQueue.main.async { Ring.sent(id, unsent) }
 }
 
 /// The person pressed for this app's notices (Rust's `os::allow_notices`). Any thread.

@@ -1,17 +1,23 @@
 //! A node this test plays, over the wire the app speaks to one: what its network keeps of this device,
 //! and each op it took.
-use abi::open::Open;
+use abi::open::{Later, Open};
 use noded_client::wire::{self, Ask, Status, Submitted};
 use notifications_contract as notifications;
+use push_contract::cards::Card;
 use push_contract::{Authority, Op, Path, Query, ROLE, Registration, RelayAt, Reply, Routed};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io::{BufRead as _, BufReader, Read as _, Write as _};
 use std::net::{TcpListener, TcpStream};
 use std::sync::{Arc, Mutex};
+use store::PageResponse;
+use store::progress::{LinkProgress, Progress, ProgressAsk, Progresses};
 
 const PUSH: &str = "org/push";
 const IDENTITY: &str = "org/identity";
 const NOTICES: &str = "org/notices";
+const TALK: &str = "org/talk";
+const JOB: &str = "org/job";
+pub(super) const ASKS: ProgressAsk = ProgressAsk { query: 4, reply: 6 };
 /// Ed25519's base point, a public key a letter seals to, which bytes written at random often are not.
 const KEY: [u8; 32] = {
     let mut key = [0x66; 32];
@@ -21,11 +27,15 @@ const KEY: [u8; 32] = {
 
 pub(super) struct Played {
     pub routed: bool,
-    /// Whether it refuses to enroll a device.
     pub refuses: bool,
+    pub refuses_card: Option<String>,
     pub enrolled: Option<Registration>,
     pub readers: BTreeSet<Vec<u8>>,
     pub took: Vec<&'static str>,
+    pub told: Option<notifications::Told>,
+    pub said: Vec<Vec<u8>>,
+    pub cards: BTreeMap<String, Card>,
+    pub progress: Option<Progress>,
 }
 
 pub(super) fn started() -> (String, Arc<Mutex<Played>>) {
@@ -34,9 +44,14 @@ pub(super) fn started() -> (String, Arc<Mutex<Played>>) {
     let network = Arc::new(Mutex::new(Played {
         routed: true,
         refuses: false,
+        refuses_card: None,
         enrolled: None,
         readers: BTreeSet::new(),
         took: Vec::new(),
+        told: None,
+        said: Vec::new(),
+        cards: BTreeMap::new(),
+        progress: None,
     }));
     let played = network.clone();
     std::thread::spawn(move || {
@@ -91,6 +106,45 @@ fn request(reads: &mut BufReader<TcpStream>) -> Option<(String, Vec<u8>)> {
     Some((path, body))
 }
 
+pub(super) fn told(answer: Option<Vec<u8>>) -> notifications::Told {
+    let change = notifications::Change {
+        seq: 43,
+        source: notifications::Source {
+            program: TALK.into(),
+            object: notifications::Object::new("message", "design-7").unwrap(),
+        },
+        revision: 1,
+        recipient: 15,
+        reason: notifications::Reason::Mention,
+        kind: notifications::Kind::Added,
+        detail: Vec::new(),
+        actor: notifications::Actor::Account(5),
+        cause: notifications::Cause::Direct,
+        height: 6,
+    };
+    let notice = notifications::Notice {
+        change,
+        strength: notifications::Strength::Alert,
+    };
+    let said = notifications::Said {
+        by: Some(5),
+        room: None,
+        text: "is this ready?".into(),
+        picture: None,
+        answer,
+    };
+    let worded = notifications::Worded {
+        notice,
+        stands: true,
+        ends: None,
+        words: None,
+    };
+    notifications::Told {
+        said: Later(Some((TALK.into(), Open::from(said)))),
+        ..notifications::Told::from(worded)
+    }
+}
+
 pub(super) fn status() -> Status {
     Status {
         network: "home".into(),
@@ -125,9 +179,22 @@ impl Played {
         match target.as_str() {
             PUSH => abi::encode(&self.push(abi::decode(&payload).unwrap())),
             IDENTITY => abi::encode(&self.identity(abi::decode(&payload).unwrap())),
-            NOTICES => abi::encode(&notifications::Reply::Received(Some(0))),
+            NOTICES => abi::encode(&self.notices(abi::decode(&payload).unwrap())),
+            JOB => self.job(&payload),
             other => panic!("nothing asks {other}"),
         }
+    }
+
+    fn job(&self, asked: &[u8]) -> Vec<u8> {
+        let (query, link): (u8, LinkProgress) = abi::decode(asked).unwrap();
+        assert_eq!(query, ASKS.query);
+        let of = |path| (path, self.progress.clone().map(Open::from));
+        let page: Progresses = PageResponse {
+            height: 4,
+            items: link.paths.into_iter().map(of).collect(),
+            next: None,
+        };
+        abi::encode(&(ASKS.reply, page))
     }
 
     fn push(&self, asked: Query) -> Reply {
@@ -151,7 +218,24 @@ impl Played {
                 };
                 Reply::Routed(self.routed.then(|| Open::from(route)))
             }
+            Query::Cards { page, .. } => {
+                assert_eq!(page.after, None);
+                Reply::Cards(PageResponse {
+                    height: 4,
+                    items: self.cards.values().cloned().map(Open::from).collect(),
+                    next: None,
+                })
+            }
             _ => panic!("push is asked something else"),
+        }
+    }
+
+    fn notices(&self, asked: notifications::Query) -> notifications::Reply {
+        match asked {
+            notifications::Query::Told { .. } => {
+                notifications::Reply::Told(self.told.clone().map(Open::from))
+            }
+            _ => notifications::Reply::Received(Some(0)),
         }
     }
 
@@ -172,6 +256,10 @@ impl Played {
         let took = match target.as_str() {
             PUSH => self.enroll(abi::decode(&payload).unwrap()),
             IDENTITY => self.read_by(abi::decode(&payload).unwrap()),
+            TALK => {
+                self.said.push(payload);
+                Some("say")
+            }
             other => panic!("nothing is sent {other}"),
         };
         let outcome = match took {
@@ -198,7 +286,31 @@ impl Played {
                 self.enrolled = None;
                 Some("unregister")
             }
-            Op::Enroll { .. } if self.refuses => None,
+            Op::Enroll { .. } | Op::RaiseCard { .. } if self.refuses => None,
+            Op::RaiseCard { address, .. } if Some(&address) == self.refuses_card.as_ref() => None,
+            Op::RaiseCard {
+                address,
+                asks,
+                sender,
+                sealed,
+            } => {
+                let card = Card {
+                    account: 15,
+                    key: Vec::new(),
+                    address: address.clone(),
+                    asks,
+                    registration: Registration {
+                        generation: 2,
+                        sender,
+                        order: 1,
+                        sealed: sealed.bytes,
+                    },
+                    stands: true,
+                };
+                self.cards.insert(address, card);
+                Some("raise")
+            }
+            Op::LowerCard { address } => self.cards.remove(&address).map(|_| "lower"),
             Op::Enroll { sender, sealed } => {
                 self.enrolled = Some(Registration {
                     generation: 2,

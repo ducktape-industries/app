@@ -240,7 +240,7 @@ pub async fn speaks(items: &dyn Items, tongue: Tongue) -> Result<(), Phrase> {
     items.change(SPOKEN, Box::new(spoken)).await
 }
 
-pub(crate) async fn tongue(items: &dyn Items, languages: &str) -> Tongue {
+pub async fn tongue(items: &dyn Items, languages: &str) -> Tongue {
     let spoken = items.get(SPOKEN).await.ok().flatten().unwrap_or_default();
     let spoken = std::str::from_utf8(&spoken).unwrap_or_default();
     Tongue::among(std::iter::once(spoken).chain(languages.split(',')))

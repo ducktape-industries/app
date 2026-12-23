@@ -13,6 +13,7 @@ use std::cell::RefCell;
 use std::sync::Mutex;
 use wake::Sealing;
 
+mod cards;
 mod played;
 
 const HOME: &str = "home#0a0a0a0a";
@@ -50,6 +51,8 @@ struct Handset {
     allowed: Mutex<Allowed>,
     moved: (async_channel::Sender<()>, async_channel::Receiver<()>),
     items: Arc<wake::OneByOne<Store>>,
+    reads_unwoken: bool,
+    cards: Option<cards::Shelf>,
 }
 
 impl Default for Handset {
@@ -59,6 +62,8 @@ impl Default for Handset {
             allowed: Mutex::new(Allowed::Yes),
             moved: async_channel::bounded(1),
             items: Arc::default(),
+            reads_unwoken: false,
+            cards: None,
         }
     }
 }
@@ -82,6 +87,14 @@ impl Device for Handset {
 
     fn items(&self) -> Kept {
         self.items.clone()
+    }
+
+    fn reads_unwoken(&self) -> bool {
+        self.reads_unwoken
+    }
+
+    fn cards(&self) -> Option<&dyn Cards> {
+        Some(self.cards.as_ref()?)
     }
 
     fn show(&self, _: Woken) {}
@@ -393,6 +406,83 @@ async fn a_network_keeps_one_reader_key_of_this_device_and_none_once_it_is_left(
     assert_eq!(rows.all().await, Ok(Vec::new()));
     assert_eq!(settle(&leaves).await, left);
     assert_eq!(took(), [""; 0]);
+}
+
+#[tokio::test]
+async fn a_device_that_reads_unwoken_keeps_its_reader_key_where_no_push_reaches_it() {
+    let os = ducktape_host::contract::os();
+    let key = os.make_device_key("push-unwoken").await;
+    let asked = Want {
+        keyring: "push-unwoken".into(),
+        ..want(HOME, 15, &hex_encode(&key.unwrap().public_key()))
+    };
+    for reads_unwoken in [false, true] {
+        let (url, network) = played::started();
+        let device = Handset {
+            reads_unwoken,
+            ..Handset::default()
+        };
+        let rows = Rows::new(device.items());
+        let settle = async || {
+            let (url, tongue) = (Some(url.clone()), Tongue::English);
+            enroll::settle(&device, &rows, &asked, url, tongue).await
+        };
+        let kept = async || rows.all().await.map(|rows| rows.len());
+        let reads = usize::from(reads_unwoken);
+
+        network.lock().unwrap().routed = false;
+        assert_eq!(settle().await, Ok(Enrolled::Off(Off::NoPush)));
+        assert_eq!(kept().await, Ok(reads));
+        network.lock().unwrap().routed = true;
+        let address = device.address.lock().unwrap().take();
+        assert_eq!(settle().await, Ok(Enrolled::Off(Off::NoAddress)));
+        assert_eq!(kept().await, Ok(reads));
+        assert_eq!(network.lock().unwrap().readers.len(), reads);
+        *device.address.lock().unwrap() = address;
+        assert_eq!(settle().await, Ok(Enrolled::On));
+        let took = std::mem::take(&mut network.lock().unwrap().took);
+        assert_eq!(took, ["add reader", "enroll"]);
+    }
+}
+
+#[tokio::test]
+async fn what_is_typed_on_a_notice_is_sent_as_this_account_to_the_program_that_gave_it() {
+    let os = ducktape_host::contract::os();
+    let key = os.make_device_key("push-answers").await;
+    let (url, network) = played::started();
+    let device = Handset::default();
+    let rows = Rows::new(device.items());
+    let chain = ducktape_host::runtime::chain_of(&played::status());
+    let kept = wake::Network {
+        url,
+        keyring: "push-answers".into(),
+        network: "home".into(),
+        ..row(&chain, 15, &hex_encode(&key.unwrap().public_key()))
+    };
+    let made = kept.clone();
+    rows.keep(&chain, |_| made).await.unwrap();
+    let answer = async |chain: &str| {
+        let items = device.items();
+        answer(&*items, &format!("{chain}/43"), "on my way").await
+    };
+
+    network.lock().unwrap().told = Some(played::told(Some(vec![7, 1])));
+    assert_eq!(answer(&chain).await, Ok(()));
+    let typed = [vec![7, 1], abi::encode(&"on my way".to_owned())].concat();
+    let said = std::mem::take(&mut network.lock().unwrap().said);
+    assert_eq!(said, [typed]);
+
+    network.lock().unwrap().told = Some(played::told(None));
+    assert!(answer(&chain).await.is_err(), "it was answered already");
+    assert!(answer(AWAY).await.is_err(), "a network this device left");
+    let elsewhere = wake::Network {
+        chain: FAR.into(),
+        ..kept
+    };
+    rows.keep(FAR, |_| elsewhere).await.unwrap();
+    network.lock().unwrap().told = Some(played::told(Some(vec![7, 1])));
+    assert!(answer(FAR).await.is_err(), "its node serves another");
+    assert!(network.lock().unwrap().said.is_empty());
 }
 
 #[tokio::test]

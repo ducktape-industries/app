@@ -294,13 +294,18 @@ impl ViewTree {
                 let fit = raster_fit(element.style(), image_style.object_fit, window);
                 match self.raster(*hash, data, fit, cx) {
                     Shown::Drawn(image) => {
-                        let arrives = self.motions.picture_arrives(&self.authored_path, *hash);
+                        let arrives = self
+                            .owned()
+                            .played
+                            .picture_arrives(&self.authored_path, *hash);
                         element = with_raster(element, image, image_style, arrives);
                         None
                     }
                     Shown::Pending | Shown::Undecoded => {
                         if *loading {
-                            self.motions.picture_waits(&self.authored_path, *hash);
+                            self.owned()
+                                .played
+                                .picture_waits(&self.authored_path, *hash);
                         }
                         Self::image_state(*loading, *fallback, state_children, false)
                     }

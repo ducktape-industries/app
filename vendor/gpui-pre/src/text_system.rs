@@ -908,8 +908,8 @@ impl WindowTextSystem {
         Ok(lines)
     }
 
-    pub(crate) fn finish_frame(&self) {
-        self.line_layout_cache.finish_frame()
+    pub(crate) fn finish_frame(&self, layouts_went: bool) {
+        self.line_layout_cache.finish_frame(layouts_went)
     }
 
     /// Layout the given line of text, at the given font_size.
