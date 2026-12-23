@@ -132,6 +132,11 @@ frame moves that mark's primitives and presents, and no layer renders. A
 new mark that repeats is played the same way, never by a notify a frame:
 `clippy.toml` refuses gpui's own repeating animation and the kit's marks
 built on it.
+A hot machine or a window behind another spaces those frames, and only
+those: a view whose content changed beside the mark is drawn on the next
+frame of the display
+(`a_frame_limit_holds_what_animates_and_no_change_beside_it`,
+`crates/host/src/render/tests/motion.rs`).
 The text caret is played too, in two steps (`MotionRound::Even`), and a
 moving picture, its frames the steps (`MotionRound::Until`): between them
 the scene has nothing to move, so the window sleeps until the next one is

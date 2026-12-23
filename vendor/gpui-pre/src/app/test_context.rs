@@ -901,6 +901,19 @@ impl VisualTestContext {
         self.cx.test_window(self.window).simulate_scheduled_frame()
     }
 
+    /// Draws only at the frames the display offers, as an app does, where a test otherwise
+    /// draws a changed window as soon as its effects are flushed.
+    pub fn draw_at_display_frames(&self) {
+        self.cx.app.borrow_mut().mode = GpuiMode::Production;
+    }
+
+    /// Offers this window a frame of the display, whether or not it asked for one.
+    pub fn simulate_display_frame(&self) {
+        self.cx
+            .test_window(self.window)
+            .simulate_frame_request(Default::default());
+    }
+
     /// Wait until there are no more pending tasks.
     pub fn run_until_parked(&self) {
         self.cx.background_executor.run_until_parked();

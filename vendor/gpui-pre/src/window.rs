@@ -1829,9 +1829,12 @@ impl Window {
                     .update(&mut cx, |_, _, cx| cx.thermal_state())
                     .log_err();
 
-                // Throttle frame rate based on conditions:
+                // Throttle what animates (next-frame callbacks and motions) based on
+                // conditions:
                 // - Thermal pressure (Serious/Critical): cap to ~60fps
                 // - Inactive window (not focused): cap to ~30fps to save energy
+                // A window whose content changed draws at this frame all the same, and
+                // leaves its callbacks for the frame the cap lets through.
                 let min_frame_interval = if request_frame_options.require_presentation
                     || (!request_frame_options.force_render
                         && next_frame_callbacks.borrow().is_empty()
@@ -1847,43 +1850,51 @@ impl Window {
                 };
 
                 let now = Instant::now();
+                let held = min_frame_interval.filter(|(min_interval, _)| {
+                    last_frame_time
+                        .get()
+                        .is_some_and(|last_frame| now.duration_since(last_frame) < *min_interval)
+                });
                 #[cfg_attr(not(feature = "profiler"), expect(unused_variables))]
-                if let Some((min_interval, limit)) = min_frame_interval {
-                    if let Some(last_frame) = last_frame_time.get()
-                        && now.duration_since(last_frame) < min_interval
-                    {
-                        // Don't lose a pending forced render to throttling.
-                        deferred_force_render |= force_render;
-                        // Deferred by throttling: ask demand-driven platforms to retry.
-                        handle
-                            .update(&mut cx, |_, window, _| {
-                                window.platform_window.schedule_frame();
-                            })
-                            .log_err();
-                        // The demand that entered this branch (a deferred forced
-                        // render or pending next-frame callbacks) is still
-                        // unserved; platforms that stop requesting frames for
-                        // idle windows need a wakeup to deliver the retry.
-                        invalidator.wake_platform();
-                        #[cfg(feature = "profiler")]
-                        profiler::journal::record_frame_skipped(
-                            window_id,
-                            Instant::now(),
-                            match limit {
-                                FrameRateLimit::Inactive => {
-                                    profiler::journal::FrameSkipReason::InactiveFrameRateLimit
-                                }
-                                FrameRateLimit::Thermal => {
-                                    profiler::journal::FrameSkipReason::ThermalFrameRateLimit
-                                }
-                            },
-                        );
-                        return;
-                    }
+                if let Some((_, limit)) = held
+                    && !invalidator.is_dirty()
+                {
+                    // Don't lose a pending forced render to throttling.
+                    deferred_force_render |= force_render;
+                    // Deferred by throttling: ask demand-driven platforms to retry.
+                    handle
+                        .update(&mut cx, |_, window, _| {
+                            window.platform_window.schedule_frame();
+                        })
+                        .log_err();
+                    // The demand that entered this branch (a deferred forced
+                    // render or pending next-frame callbacks) is still
+                    // unserved; platforms that stop requesting frames for
+                    // idle windows need a wakeup to deliver the retry.
+                    invalidator.wake_platform();
+                    #[cfg(feature = "profiler")]
+                    profiler::journal::record_frame_skipped(
+                        window_id,
+                        Instant::now(),
+                        match limit {
+                            FrameRateLimit::Inactive => {
+                                profiler::journal::FrameSkipReason::InactiveFrameRateLimit
+                            }
+                            FrameRateLimit::Thermal => {
+                                profiler::journal::FrameSkipReason::ThermalFrameRateLimit
+                            }
+                        },
+                    );
+                    return;
                 }
-                last_frame_time.set(Some(now));
 
-                let pending_next_frame_callbacks = next_frame_callbacks.take();
+                let pending_next_frame_callbacks = match held {
+                    Some(_) => Vec::new(),
+                    None => {
+                        last_frame_time.set(Some(now));
+                        next_frame_callbacks.take()
+                    }
+                };
                 if !pending_next_frame_callbacks.is_empty() {
                     handle
                         .update(&mut cx, |_, window, cx| {
@@ -8329,19 +8340,20 @@ mod tests {
                             .frame_duration_snapshot()
                             .draw_duration_histogram
                             .len(),
-                        draws_before,
+                        draws_before + u64::from(initially_dirty),
                     );
                 })
                 .expect("inspect deferred frame");
             assert!(!callback_ran.get());
-            assert!(collector.collect_unseen().entries.iter().any(|entry| {
+            let skipped = collector.collect_unseen().entries.iter().any(|entry| {
                 matches!(
                     entry,
                     ForegroundJournalEntry::Boundary(IntervalBoundary::FrameSkipped(skipped))
                         if skipped.window_id == window.window_id()
                             && skipped.reason == FrameSkipReason::InactiveFrameRateLimit
                 )
-            }));
+            });
+            assert_eq!(skipped, !initially_dirty);
             platform_window.simulate_frame_request(RequestFrameOptions {
                 signal_at: Some(Instant::now()),
                 require_presentation: true,
@@ -8354,7 +8366,7 @@ mod tests {
                             .frame_duration_snapshot()
                             .draw_duration_histogram
                             .len(),
-                        draws_before + 1,
+                        draws_before + 1 + u64::from(initially_dirty),
                     );
                 })
                 .expect("inspect presented frame");

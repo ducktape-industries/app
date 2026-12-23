@@ -414,6 +414,71 @@ fn a_repeat_rests_under_reduce_motion(cx: &mut gpui_kit::TestAppContext) {
     assert_eq!(a_second(&tree, &mut native), (0, 0));
 }
 
+fn block(colour: gpui_kit::Hsla) -> wire::Node {
+    wire::Node::Container(view_wire::ContainerNode {
+        id: Some(named_id("block")),
+        style: crate::render::test_style(div().w(px(40.)).h(px(40.)).bg(colour).style().clone()),
+        interactivity: Default::default(),
+        children: Vec::new(),
+    })
+}
+
+#[gpui_kit::test]
+fn a_frame_limit_holds_what_animates_and_no_change_beside_it(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(gpui_kit::init);
+    let dims = || {
+        mark(
+            posed(div().bg(blue()).style().clone()),
+            wire::Curve::default(),
+        )
+    };
+    let (still, moved) = (
+        gpui_kit::rgb(0xffffff).into(),
+        gpui_kit::rgb(0xffff00).into(),
+    );
+    for (name, before, animates) in [
+        ("a repeat", dims(), dims()),
+        ("a change under way", card(red()), card(blue())),
+    ] {
+        let options = gpui_kit::WindowOptions {
+            inactive_frame_interval: Some(std::time::Duration::from_secs(3600)),
+            ..Default::default()
+        };
+        let window = cx
+            .update(|cx| {
+                cx.open_window(options, |_, cx| {
+                    cx.new(|_| ViewTree::new(container("root", [before, block(still)])))
+                })
+            })
+            .unwrap();
+        let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        native.update(|_, cx| cx.set_reduce_motion(false));
+        native.update(|window, _| window.activate_window());
+        native.run_until_parked();
+        native.deactivate_window();
+        native.draw_at_display_frames();
+        let mut show = |colour| {
+            let root = container("root", [animates.clone(), block(colour)]);
+            cx.update(|cx| window.update(cx, |tree, _, cx| tree.replace(root, &[], cx)))
+                .unwrap();
+            native.simulate_display_frame();
+            grounds(&mut native)
+        };
+        show(still);
+        let shown = show(moved);
+        assert!(
+            shown.iter().any(|ground| near(Some(*ground), moved)),
+            "{name} held back a change beside it: {shown:?}"
+        );
+        native
+            .executor()
+            .advance_clock(std::time::Duration::from_millis(100));
+        native.run_until_parked();
+        native.simulate_display_frame();
+        assert_eq!(grounds(&mut native), shown, "{name} moved past the limit");
+    }
+}
+
 fn later(native: &mut gpui_kit::VisualTestContext) {
     native
         .executor()

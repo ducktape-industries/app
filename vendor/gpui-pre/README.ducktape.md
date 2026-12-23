@@ -94,7 +94,7 @@ Published sources and the Apache-2.0 license retained.
   layout, no paint, and no present when nothing moved (a stepped pose between two steps). A
   cached view's replayed paint keeps its motions, every motion shares the app's animation clock
   (so one that appears joins the round under way, and its delay is where in the round it stands),
-  what lies outside its clip plays nothing, the frame limits of an inactive or hot machine hold,
+  what lies outside its clip plays nothing, an inactive window or a hot machine limits its frames,
   and Reduce Motion draws the start of the round of every motion not marked `essential`. Layout
   and hit testing stay at rest, and a surface does not move. A motion that only moves from step to
   step says so (`MotionRound::Even`, or `Until` where each lasts its own time): while everything a window plays is stepped, the window asks for no frame
@@ -104,5 +104,14 @@ Published sources and the Apache-2.0 license retained.
   `Window::draw_clock`, the one time the whole draw is posed at. `Window::simulate_motion` is a display frame in a
   test, and `VisualTestContext::simulate_scheduled_frame` one the window asked for. Test:
   ducktape's host `a_caret_blinks_and_its_view_renders_nothing`.
+- **A frame limit paces what animates, and never a change.** An inactive window and a hot machine
+  space the frames of what animates (`WindowOptions::inactive_frame_interval`, 60 a second under
+  `ThermalState::Serious`). The published window spaced its every frame while a next-frame callback
+  waited, so one moving mark held back whatever else on screen had changed. Now a window whose
+  content changed draws on the frame it is offered, and that draw leaves the callbacks waiting for
+  the frame the limit lets through, so nothing that animates passes the limit by it.
+  `VisualTestContext::draw_at_display_frames` and `simulate_display_frame` put a test through the
+  same request the platform makes. Test: ducktape's host
+  `a_frame_limit_holds_what_animates_and_no_change_beside_it`.
 - **The test platform remembers being asked to quit.** The published one ignores `quit`, so a test
   could not see an app end with its last window; `TestAppContext::quit_asked` says it was.
