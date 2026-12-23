@@ -1,7 +1,7 @@
-//! A node's declared motion, read off gpui's scene: a changed look starts from the look it had and
-//! lands on the new one once gpui's clock passes its time, Reduce Motion draws it at once, a node that
-//! leaves is drawn going out, a box entering turned lands unturned, a press eases into its look, and
-//! a repeat plays in the scene without its pane waking, whatever it changes.
+//! A node's declared motion, read off gpui's scene: a changed look starts from the look it had, or
+//! was drawn in on its way, and lands on the new one in its own time however its place moves, Reduce
+//! Motion draws it at once, a node that leaves is drawn going out, a box entering turned lands
+//! unturned, a press eases into its look, and a repeat plays in the scene without its pane waking.
 use super::*;
 
 fn red() -> gpui_kit::Hsla {
@@ -584,6 +584,129 @@ fn a_changed_look_lands_on_the_new_look_once_its_time_has_passed(
     later(&mut native);
     assert!(painted(&mut native, blue()), "it lands on blue");
     assert!(!painted(&mut native, red()), "red is gone");
+}
+
+#[gpui_kit::test]
+fn a_look_turned_back_on_its_way_starts_from_where_it_is_drawn(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(gpui_kit::init);
+    let window = cx.open_window(size(px(300.), px(200.)), |_, _| {
+        ViewTree::new(container("root", [card(red())]))
+    });
+    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    assert!(painted(&mut native, red()));
+    let turns = |colour, cx: &mut gpui_kit::TestAppContext| {
+        let root = container("root", [card(colour)]);
+        cx.update(|cx| window.update(cx, |tree, _, cx| tree.replace(root, &[], cx)))
+            .unwrap();
+    };
+    turns(blue(), cx);
+    assert!(painted(&mut native, red()));
+    native
+        .executor()
+        .advance_clock(std::time::Duration::from_millis(100));
+    let on_its_way = |ground: &gpui_kit::Hsla| {
+        let ground = gpui_kit::Rgba::from(*ground);
+        ground.g < 0.05 && ground.r > 0.1 && ground.b > 0.1
+    };
+    native.update(crate::render::refresh_and_draw);
+    let there = grounds(&mut native).into_iter().find(on_its_way);
+    let there = there.expect("the card is between its two colours");
+    turns(red(), cx);
+    assert!(painted(&mut native, there), "it turns back from there");
+    assert!(!painted(&mut native, blue()), "and never shows its end");
+    later(&mut native);
+    assert!(painted(&mut native, red()), "it lands on red");
+}
+
+fn below(height: f32, left: f32, colour: gpui_kit::Hsla) -> wire::Node {
+    let above = wire::Node::Container(view_wire::ContainerNode {
+        id: Some(named_id("above")),
+        style: crate::render::test_style(div().h(px(height)).style().clone()),
+        interactivity: None,
+        children: Vec::new(),
+    });
+    let mut card = div().w(px(40.)).h(px(40.)).ml(px(left)).bg(colour);
+    let motion = wire::Motion {
+        layout: moves().change,
+        ..moves()
+    };
+    let card = wire::Node::Container(view_wire::ContainerNode {
+        id: Some(named_id("card")),
+        style: crate::render::test_style(card.style().clone()),
+        interactivity: Some(Box::new(wire::Interactivity {
+            motion: Some(Box::new(motion)),
+            ..Default::default()
+        })),
+        children: Vec::new(),
+    });
+    container("root", [above, card])
+}
+
+fn drawn_card(native: &mut gpui_kit::VisualTestContext) -> (gpui_kit::Rgba, [f32; 2]) {
+    native.update(|window, cx| {
+        crate::render::refresh_and_draw(window, cx);
+        let scale = window.scale_factor();
+        let card = |quad: &gpui_kit::Quad| quad.bounds.size.width.0 == 40. * scale;
+        let quad = window.painted_quads().into_iter().find(card).unwrap();
+        let colour = quad.background.as_solid().unwrap();
+        let at = quad.bounds.origin;
+        (colour.into(), [at.x.0 / scale, at.y.0 / scale])
+    })
+}
+
+fn frames(native: &mut gpui_kit::VisualTestContext, count: usize) {
+    for _ in 0..count {
+        native
+            .executor()
+            .advance_clock(std::time::Duration::from_micros(8334));
+        native.update(crate::render::refresh_and_draw);
+    }
+}
+
+#[gpui_kit::test]
+fn a_look_and_a_place_that_change_together_ease_side_by_side(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(gpui_kit::init);
+    let window = cx.open_window(size(px(300.), px(200.)), |_, _| {
+        ViewTree::new(below(0., 0., red()))
+    });
+    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    let (_, [_, began]) = drawn_card(&mut native);
+    cx.update(|cx| {
+        window.update(cx, |tree, _, cx| {
+            tree.replace(below(100., 0., blue()), &[], cx)
+        })
+    })
+    .unwrap();
+    frames(&mut native, 12);
+    let (colour, [_, at]) = drawn_card(&mut native);
+    assert!(colour.r > 0.1 && colour.b > 0.1, "{colour:?}");
+    assert!(began + 10. < at && at < began + 90., "{began} {at}");
+    frames(&mut native, 20);
+    let (colour, [_, at]) = drawn_card(&mut native);
+    assert!(near(Some(colour.into()), blue()), "{colour:?}");
+    assert_eq!(at, began + 100.);
+}
+
+#[gpui_kit::test]
+fn a_look_whose_easing_moves_its_own_place_lands_in_its_time(cx: &mut gpui_kit::TestAppContext) {
+    cx.update(gpui_kit::init);
+    let window = cx.open_window(size(px(300.), px(200.)), |_, _| {
+        ViewTree::new(below(0., 0., red()))
+    });
+    let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+    let (_, [began, _]) = drawn_card(&mut native);
+    cx.update(|cx| {
+        window.update(cx, |tree, _, cx| {
+            tree.replace(below(0., 80., blue()), &[], cx)
+        })
+    })
+    .unwrap();
+    frames(&mut native, 26);
+    let (colour, _) = drawn_card(&mut native);
+    assert!(near(Some(colour.into()), blue()), "{colour:?}");
+    frames(&mut native, 26);
+    let (_, [at, _]) = drawn_card(&mut native);
+    assert_eq!(at, began + 80.);
 }
 
 #[gpui_kit::test]

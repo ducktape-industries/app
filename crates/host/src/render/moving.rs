@@ -1,13 +1,14 @@
 //! A node's declared motion (`wire::Motion`) played on gpui's own animation: its look, scale and
-//! turn eased from the ones it had as it enters, changes, is pressed, repeats or moves in its
-//! layout, and a node that leaves drawn as an inert ghost going out. The view's state is already
-//! the new one; nothing here is. Only the pressed look is the host's, and it is render-only.
+//! turn eased from the ones it had as it enters, changes, is pressed or repeats, its place eased
+//! beside them as it moves in its layout, and a node that leaves drawn as an inert ghost going out.
+//! The view's state is already the new one; nothing here is. Only the pressed look is the host's.
 use super::*;
 use gpui_kit::{
-    AbsoluteLength, Animation, AnimationExt as _, AnyElement, App, Bounds, DefiniteLength,
-    ElementId, Fill, GlobalElementId, Hsla, InspectorElementId, IntoElement, LayoutId, Length,
-    MotionRound, PaintMotion, PaintPose, Pixels, PlayedExt as _, Point, Refineable as _, Rgba,
-    ScaledPixels, StyleRefinement, Styled, Window, canvas, div, ease_in_out, point, px,
+    AbsoluteLength, Animation, AnimationElement, AnimationExt as _, AnyElement, App, Bounds,
+    DefiniteLength, ElementId, Fill, GlobalElementId, Hsla, InspectorElementId, IntoElement,
+    LayoutId, Length, MotionRound, PaintMotion, PaintPose, Pixels, PlayedExt as _, Point,
+    Refineable as _, Rgba, ScaledPixels, StyleRefinement, Styled, Window, canvas, div, ease_in_out,
+    point, px,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -67,18 +68,34 @@ pub(super) struct Moving {
 
 struct Seen {
     look: Arc<StyleRefinement>,
-    generation: u64,
-    play: Option<Play>,
+    looks: Track<Play>,
+    places: Track<Slide>,
     last: u64,
     pressed: bool,
 }
 
-#[derive(Clone)]
+struct Track<P> {
+    play: Option<P>,
+    generation: u64,
+}
+
+struct Slide {
+    from: Point<Pixels>,
+    timing: wire::Timing,
+}
+
 struct Play {
     from: Arc<StyleRefinement>,
     by: [f32; 2],
     turn: [f32; 2],
     timing: wire::Timing,
+    reached: Rc<Cell<f32>>,
+}
+
+struct Pose {
+    look: Arc<StyleRefinement>,
+    by: [f32; 2],
+    turn: [f32; 2],
 }
 
 #[derive(Clone, Copy)]
@@ -112,6 +129,7 @@ struct Shifted<E> {
     drawn: Option<AnyElement>,
     by: [f32; 2],
     turn: [f32; 2],
+    slid: Point<Pixels>,
     at: Point<Pixels>,
     place: Option<Place>,
     ends: Option<Rc<Cell<bool>>>,
@@ -246,7 +264,63 @@ impl Moving {
     }
 }
 
+impl<P> Track<P> {
+    fn begins(play: Option<P>) -> Self {
+        Self {
+            play,
+            generation: 0,
+        }
+    }
+
+    fn next(self, begins: Option<P>) -> Self {
+        match begins {
+            Some(play) => Self {
+                play: Some(play),
+                generation: self.generation + 1,
+            },
+            None => self,
+        }
+    }
+}
+
+impl Play {
+    fn new(from: Pose, timing: wire::Timing) -> Self {
+        Self {
+            from: from.look,
+            by: from.by,
+            turn: from.turn,
+            timing,
+            reached: Rc::default(),
+        }
+    }
+
+    fn drawn(&self, to: &StyleRefinement) -> Pose {
+        let t = self.reached.get();
+        let mut look = to.clone();
+        ease_into(&mut look, &self.from, to, t);
+        Pose {
+            look: Arc::new(look),
+            by: self.by.map(|by| mix(by, 0., t)),
+            turn: [
+                mix(self.turn[0], UNTURNED[0], t),
+                mix(self.turn[1], UNTURNED[1], t),
+            ],
+        }
+    }
+}
+
 impl Seen {
+    fn drawn(&self) -> Pose {
+        match &self.looks.play {
+            Some(play) => play.drawn(&self.look),
+            None => Pose {
+                look: self.look.clone(),
+                by: [0.; 2],
+                turn: UNTURNED,
+            },
+        }
+    }
+
     fn next(
         self,
         look: &Arc<StyleRefinement>,
@@ -256,36 +330,18 @@ impl Seen {
         pressed: bool,
     ) -> Seen {
         let changed = *self.look != **look;
-        let laid = motion.layout.clone().zip(moved).map(|(timing, by)| Play {
-            from: look.clone(),
-            by: [f32::from(by.x), f32::from(by.y)],
-            turn: UNTURNED,
-            timing,
-        });
+        let slide = (motion.layout.clone().zip(moved)).map(|(timing, from)| Slide { from, timing });
         let timing = match self.pressed != pressed {
             true => motion.press.clone().or_else(|| motion.change.clone()),
             false => motion.change.clone(),
         };
-        let changes = timing.filter(|_| changed).map(|timing| Play {
-            from: self.look.clone(),
-            by: [0.; 2],
-            turn: UNTURNED,
-            timing,
-        });
-        match laid.or(changes) {
-            Some(play) => Seen {
-                look: look.clone(),
-                generation: self.generation + 1,
-                play: Some(play),
-                last: walk,
-                pressed,
-            },
-            None => Seen {
-                look: look.clone(),
-                last: walk,
-                pressed,
-                ..self
-            },
+        let play = (timing.filter(|_| changed)).map(|timing| Play::new(self.drawn(), timing));
+        Seen {
+            look: look.clone(),
+            looks: self.looks.next(play),
+            places: self.places.next(slide),
+            last: walk,
+            pressed,
         }
     }
 }
@@ -335,11 +391,13 @@ impl ViewTree {
             drawn: None,
             by: [0.; 2],
             turn: UNTURNED,
+            slid: Point::default(),
             at: Point::default(),
             place,
             ends: None,
         };
-        let id = ElementId::Integer(motion_key(&path, native_id));
+        let motion_of = motion_key(&path, native_id);
+        let id = ElementId::Integer(motion_of);
         if let Some(painted) = painted {
             return match painted {
                 Some(painted) => shifted
@@ -348,11 +406,13 @@ impl ViewTree {
                 None => shifted.into_any_element(),
             };
         }
-        let entering = motion.enter.as_ref().map(|leg| Play {
-            from: Arc::new(self.posed(look, &leg.pose)),
-            by: leg.pose.translate.unwrap_or_default(),
-            turn: turn_of(&leg.pose),
-            timing: leg.timing.clone(),
+        let entering = motion.enter.as_ref().map(|leg| {
+            let from = Pose {
+                look: Arc::new(self.posed(look, &leg.pose)),
+                by: leg.pose.translate.unwrap_or_default(),
+                turn: turn_of(&leg.pose),
+            };
+            Play::new(from, leg.timing.clone())
         });
         let moved = match identified {
             true => self.motions.take_moved(&path),
@@ -364,14 +424,15 @@ impl ViewTree {
         let seen = match self.motions.seen.remove(&key) {
             None => Seen {
                 look: look.clone(),
-                generation: 0,
-                play: entering.filter(|_| drawn_before),
+                looks: Track::begins(entering.filter(|_| drawn_before)),
+                places: Track::begins(None),
                 last: walk,
                 pressed,
             },
             Some(seen) => seen.next(look, motion, moved, walk, pressed),
         };
-        let element = match &seen.play {
+        let restart = seen.looks.generation;
+        let element = match &seen.looks.play {
             Some(play) => Swing {
                 from: play.from.clone(),
                 to: look.clone(),
@@ -380,7 +441,14 @@ impl ViewTree {
                 turn_from: play.turn,
                 turn_to: UNTURNED,
             }
-            .play(shifted, id, &play.timing, None, seen.generation),
+            .play(
+                shifted,
+                id,
+                &play.timing,
+                play.reached.clone(),
+                None,
+                restart,
+            ),
             None => Swing {
                 from: look.clone(),
                 to: look.clone(),
@@ -389,7 +457,11 @@ impl ViewTree {
                 turn_from: UNTURNED,
                 turn_to: UNTURNED,
             }
-            .play(shifted, id, &STILL, None, seen.generation),
+            .play(shifted, id, &STILL, Rc::default(), None, restart),
+        };
+        let element = match motion.layout {
+            Some(_) => slides(element, motion_of, &seen.places),
+            None => element.into_any_element(),
         };
         self.motions.seen.insert(key, seen);
         element
@@ -430,6 +502,7 @@ impl ViewTree {
                 drawn: None,
                 by: [0.; 2],
                 turn: UNTURNED,
+                slid: Point::default(),
                 at: Point::default(),
                 place: None,
                 ends: None,
@@ -444,7 +517,8 @@ impl ViewTree {
             };
             let ends = Some(ghost.done.clone());
             let id = ElementId::Integer(ghost.id);
-            drawn.push(swing.play(shifted, id, &ghost.timing, ends, 0));
+            let leaving = swing.play(shifted, id, &ghost.timing, Rc::default(), ends, 0);
+            drawn.push(leaving.into_any_element());
         }
         self.motions.ghosts = ghosts;
         drawn
@@ -630,23 +704,11 @@ impl Swing {
         mut shifted: Shifted<E>,
         id: ElementId,
         timing: &wire::Timing,
+        reached: Rc<Cell<f32>>,
         ends: Option<Rc<Cell<bool>>>,
         restart: u64,
-    ) -> AnyElement {
-        let ease = easing(&timing.curve);
-        let length = Duration::from_millis(u64::from(timing.duration_ms.max(1)));
-        let animation = Animation::new(length).with_easing(move |t| ease(t));
-        let animation = match timing.curve.steps.filter(|steps| *steps > 0) {
-            Some(steps) => animation.with_steps(steps),
-            None => animation,
-        };
-        let legs = match timing.delay_ms {
-            0 => vec![animation],
-            delay => vec![
-                Animation::new(Duration::from_millis(u64::from(delay))).with_steps(1),
-                animation,
-            ],
-        };
+    ) -> AnimationElement<Shifted<E>> {
+        let legs = legs(timing);
         let last = legs.len() - 1;
         shifted.ends = ends.clone();
         shifted
@@ -656,6 +718,7 @@ impl Swing {
                     true => 0.,
                     false => t,
                 };
+                reached.set(t);
                 if let Some(child) = shifted.child.as_mut() {
                     ease_into(child.style(), &self.from, &self.to, t);
                 }
@@ -674,25 +737,72 @@ impl Swing {
                 shifted
             })
             .restarting_on(restart)
-            .into_any_element()
+    }
+}
+
+fn slides<E: IntoElement + Styled + 'static>(
+    element: AnimationElement<Shifted<E>>,
+    motion_of: u64,
+    places: &Track<Slide>,
+) -> AnyElement {
+    let (from, timing) = match &places.play {
+        Some(slide) => (slide.from, &slide.timing),
+        None => (Point::default(), &STILL),
+    };
+    let legs = legs(timing);
+    let last = legs.len() - 1;
+    element
+        .with_animations(
+            ElementId::NamedInteger("slides".into(), motion_of),
+            legs,
+            move |element, leg, t| {
+                let left = match leg < last {
+                    true => 1.,
+                    false => 1. - t,
+                };
+                element.map_element(|mut shifted| {
+                    shifted.slid = from.map(|by| by * left);
+                    shifted
+                })
+            },
+        )
+        .restarting_on(places.generation)
+        .into_any_element()
+}
+
+fn legs(timing: &wire::Timing) -> Vec<Animation> {
+    let ease = easing(&timing.curve);
+    let length = Duration::from_millis(u64::from(timing.duration_ms.max(1)));
+    let animation = Animation::new(length).with_easing(move |t| ease(t));
+    let animation = match timing.curve.steps.filter(|steps| *steps > 0) {
+        Some(steps) => animation.with_steps(steps),
+        None => animation,
+    };
+    match timing.delay_ms {
+        0 => vec![animation],
+        delay => vec![
+            Animation::new(Duration::from_millis(u64::from(delay))).with_steps(1),
+            animation,
+        ],
     }
 }
 
 impl<E: IntoElement + 'static> Shifted<E> {
     fn shift(&self, bounds: Bounds<Pixels>, window: &mut Window) -> Point<Pixels> {
         let by = point(px(self.by[0]), px(self.by[1]));
+        let slid = self.slid;
         if self.ends.as_ref().is_some_and(|ends| ends.get()) {
             window.request_animation_frame();
         }
         let Some(place) = &self.place else {
-            return by;
+            return by + slid;
         };
         let laid = bounds.origin - window.element_offset();
         let mut places = place.places.borrow_mut();
         let was = places.get(&place.path).copied();
         let moved = was
             .filter(|was| place.layout && was.laid != laid)
-            .map(|was| was.laid - laid + by);
+            .map(|was| was.laid - laid + slid);
         if moved.is_some() {
             window.request_animation_frame();
         }
@@ -705,7 +815,7 @@ impl<E: IntoElement + 'static> Shifted<E> {
                 moved: moved.or(held),
             },
         );
-        moved.unwrap_or(by)
+        by + moved.unwrap_or(slid)
     }
 }
 
