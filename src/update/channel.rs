@@ -1,51 +1,22 @@
-//! The running app's half of the machine. The boot step arms it
-//! ([`arm`]); the first frame starts it ([`rendered`]): that frame is the
-//! healthy signal that settles a flip, and from then on a thread of its own
-//! checks the channel now, every [`CHECK_INTERVAL`], and at once when the
-//! person picks the other channel in Settings ([`choose`]), flips "Update
-//! automatically" ([`automate`]), presses "Update now" ([`update_now`]) or
-//! "Check now" ([`check_now`]).
-//! With updating automatically off a check only names a newer release
-//! (`Take::Nothing`), and a release the updater took on its own before the
-//! switch went off is dropped (`AutomaticOff`); "Update now" is one check
-//! that takes, as asked (`Take::Asked`).
-//!
-//! What runs here:
-//! - `Fetch`: the chosen channel's one file over HTTPS, its manifest and the
-//!   signature over it, verified under the pinned key and its
-//!   successor, and against the highest sequence the channel has shown this
-//!   install ([`Updater::against_seen`]), answering `ManifestFetched`.
-//!   Unreachable or unpublished is not a refusal: the check did not happen,
-//!   and the next is an interval away.
-//! - `Download`: the archive into `releases/<sha>.partial`, resuming from the
-//!   file's length with an HTTP `Range`, sha256 running over every byte the
-//!   file holds; a mismatch deletes the partial.
-//! - `Verify`: extract into `releases/<sha>/` ([`super::stage`]).
-//! - `Gc`, `Persist`, `PinSuccessor`, `Banner`: the local
-//!   writes, what Settings › Updates shows ([`shown`]), and one desktop
-//!   notice per staged release, with its row in the notification centre;
-//!   the first frame after a flip says what it installed, the same way.
-//!
-//! The flip is the next start's: nothing here qualifies, flips or `exec`s.
-//! "Restart to update" ([`restart`]) only quits into that next start.
-//! Trust is the signature under the pinned key and the monotonic sequence;
-//! what the bucket serves is untrusted bytes until `verify_manifest` says
-//! otherwise.
+//! The running app's half of the machine: one [`Updater`] on a thread of its own, started once this start is up.
+//! It waits for whichever comes first of the person ([`Input`]), the end of its one [`Job`] and a check due; a choice
+//! or a check due drops the job that runs. Nothing here flips: that is the next start's.
 
 use std::collections::BTreeMap;
 use std::io::Write as _;
 use std::os::unix::process::CommandExt as _;
+use std::pin::Pin;
 use std::process::{Command as Process, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use ducktape_updater::layout::Channel;
 use ducktape_updater::{
-    Command, Event, Phase, Platform, RELEASE_KEY, Refusal as ManifestRefusal, RolledBack, Sha,
-    SignedManifest, SuccessorKey, Take, TrustedKeys, UpdateBanner, VerifiedManifest, layout, step,
-    verify_manifest,
+    Command, Event, Handover, Phase, Platform, Refusal as ManifestRefusal, RefusedRelease,
+    RolledBack, Sha, SignedManifest, Take, TrustedKeys, UpdateBanner, VerifiedManifest, layout,
+    step, verify_manifest,
 };
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tracing::{debug, info, warn};
 
 use super::{Layout, TARGET, stage};
@@ -55,19 +26,39 @@ pub(super) const CHECK_INTERVAL: Duration = Duration::from_secs(60 * 60);
 const READY: &str = "update/ready";
 const INSTALLED: &str = "update/installed";
 
-static ARMED: Mutex<Option<Updater>> = Mutex::new(None);
-static HOME: OnceLock<Layout> = OnceLock::new();
-static CHOSEN: Mutex<Option<Channel>> = Mutex::new(None);
-static AUTOMATIC: AtomicBool = AtomicBool::new(true);
-static ASKED: AtomicBool = AtomicBool::new(false);
-static CHECKING: AtomicBool = AtomicBool::new(false);
-static RECEIVED: Mutex<Option<(Sha, u64)>> = Mutex::new(None);
-static WAKE: tokio::sync::Notify = tokio::sync::Notify::const_new();
-static READING: Mutex<Option<Reading>> = Mutex::new(None);
+static DESK: Mutex<Desk> = Mutex::new(Desk {
+    came_up: false,
+    armed: None,
+    inputs: None,
+    standing: Standing::Off,
+    restarting: false,
+});
 static MOVED: OnceLock<fn()> = OnceLock::new();
-static RESTARTING: AtomicBool = AtomicBool::new(false);
-static ELSEWHERE: AtomicBool = AtomicBool::new(false);
-static RENDERED: AtomicBool = AtomicBool::new(false);
+
+struct Desk {
+    came_up: bool,
+    armed: Option<Updater>,
+    inputs: Option<UnboundedSender<Input>>,
+    standing: Standing,
+    restarting: bool,
+}
+
+#[derive(Debug, Clone)]
+enum Standing {
+    Off,
+    Stopped { reason: &'static str },
+    Elsewhere,
+    Here(Box<Reading>),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Input {
+    Choose(Channel),
+    Automate(bool),
+    Update,
+    Check,
+    Received { sha: Sha, have: u64 },
+}
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -77,9 +68,13 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 struct Reading {
     phase: Phase,
     channel: Channel,
+    automatic: bool,
     banner: Option<UpdateBanner>,
     rolled_back: Option<RolledBack>,
     checked: Option<Checked>,
+    received: Option<(Sha, u64)>,
+    checking: bool,
+    switching: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,15 +85,14 @@ struct Checked {
 
 pub(super) fn arm(layout: Layout, phase: Phase) {
     let channel = read_channel(&layout);
-    let keys = trusted_keys(&layout);
-    *lock(&CHOSEN) = Some(channel);
-    AUTOMATIC.store(read_automatic(&layout), Ordering::SeqCst);
-    let _ = HOME.set(layout.clone());
+    let keys = TrustedKeys::published();
     let mut updater = Updater::new(layout, phase, keys, channel, layout::BASE_URL);
     updater.published = true;
     updater.center = crate::runtime::notify::center().clone();
     updater.publish();
-    *lock(&ARMED) = Some(updater);
+    let mut desk = lock(&DESK);
+    desk.inputs = Some(updater.inputs.clone());
+    desk.armed = Some(updater);
 }
 
 pub(super) fn read_channel(layout: &Layout) -> Channel {
@@ -129,19 +123,30 @@ pub(super) fn keep_automatic(layout: &Layout, automatic: bool) -> Result<(), sup
 }
 
 pub(super) fn elsewhere() {
-    ELSEWHERE.store(true, Ordering::SeqCst);
+    lock(&DESK).standing = Standing::Elsewhere;
+    moved();
+}
+
+pub(super) fn stopped(refusal: &super::Refusal) {
+    warn!(target: TARGET, event = "app_update_refused", reason = refusal.reason, detail = %refusal.detail, "going on with the updater stopped");
+    lock(&DESK).standing = Standing::Stopped {
+        reason: refusal.reason,
+    };
+    moved();
 }
 
 #[cfg(test)]
 pub(crate) fn elsewhere_for_test(elsewhere: bool) {
-    ELSEWHERE.store(elsewhere, Ordering::SeqCst);
+    lock(&DESK).standing = match elsewhere {
+        true => Standing::Elsewhere,
+        false => Standing::Off,
+    };
 }
 
 pub(super) fn took_over(layout: Layout, phase: Phase) {
     arm(layout, phase);
-    ELSEWHERE.store(false, Ordering::SeqCst);
-    moved();
-    if RENDERED.load(Ordering::SeqCst) {
+    let came_up = lock(&DESK).came_up;
+    if came_up {
         start_armed();
     }
 }
@@ -150,107 +155,60 @@ pub(crate) fn on_moved(moved: fn()) {
     let _ = MOVED.set(moved);
 }
 
-pub(crate) fn rendered() {
+pub(crate) fn came_up() {
     #[cfg(test)]
-    RENDERED_HERE.with(|count| count.set(count.get() + 1));
-    RENDERED.store(true, Ordering::SeqCst);
+    CAME_UP_HERE.with(|count| count.set(count.get() + 1));
+    lock(&DESK).came_up = true;
     start_armed();
 }
 
 fn start_armed() {
-    let Some(mut updater) = lock(&ARMED).take() else {
+    let Some(updater) = lock(&DESK).armed.take() else {
         return;
     };
     let spawned = std::thread::Builder::new()
         .name("updater".into())
         .spawn(move || {
-            updater.start();
-            let runtime = tokio::runtime::Builder::new_current_thread()
+            tokio::runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
-                .expect("the updater runtime");
-            runtime.block_on(async move {
-                let client = client();
-                loop {
-                    if let Some(chosen) = *lock(&CHOSEN) {
-                        updater.switch(chosen);
-                    }
-                    let automatic = AUTOMATIC.load(Ordering::SeqCst);
-                    if !automatic {
-                        updater.apply(Event::AutomaticOff);
-                    }
-                    let take = match (ASKED.swap(false, Ordering::SeqCst), automatic) {
-                        (true, _) => Take::Asked,
-                        (false, true) => Take::Automatic,
-                        (false, false) => Take::Nothing,
-                    };
-                    CHECKING.store(true, Ordering::SeqCst);
-                    moved();
-                    updater.check(&client, take).await;
-                    CHECKING.store(false, Ordering::SeqCst);
-                    moved();
-                    tokio::select! {
-                        () = tokio::time::sleep(CHECK_INTERVAL) => {}
-                        () = WAKE.notified() => {}
-                    }
-                }
-            });
+                .expect("the updater runtime")
+                .block_on(updater.run());
         });
     if let Err(error) = spawned {
-        warn!(target: TARGET, event = "app_update_disabled", %error, "no updater thread");
+        stopped(&super::Refusal::new("no_thread", error.to_string()));
+    }
+}
+
+fn say(input: Input) {
+    if let Some(inputs) = &lock(&DESK).inputs {
+        let _ = inputs.send(input);
     }
 }
 
 pub(crate) fn choose(channel: Channel) {
-    let Some(layout) = HOME.get() else {
-        return;
-    };
-    if let Err(refusal) = keep_channel(layout, channel) {
-        warn!(target: TARGET, event = "app_update_persist_failed", reason = refusal.reason, detail = %refusal.detail);
-        return;
-    }
-    info!(target: TARGET, event = "app_update_channel", channel = channel.name());
-    *lock(&CHOSEN) = Some(channel);
-    WAKE.notify_one();
-    moved();
+    say(Input::Choose(channel));
 }
 
 pub(crate) fn automate(automatic: bool) {
-    let Some(layout) = HOME.get() else {
-        return;
-    };
-    if let Err(refusal) = keep_automatic(layout, automatic) {
-        warn!(target: TARGET, event = "app_update_persist_failed", reason = refusal.reason, detail = %refusal.detail);
-        return;
-    }
-    info!(target: TARGET, event = "app_update_automatic", automatic);
-    AUTOMATIC.store(automatic, Ordering::SeqCst);
-    WAKE.notify_one();
-    moved();
+    say(Input::Automate(automatic));
 }
 
 pub(crate) fn update_now() {
-    if HOME.get().is_none() {
-        return;
-    }
-    info!(target: TARGET, event = "app_update_asked");
-    ASKED.store(true, Ordering::SeqCst);
-    WAKE.notify_one();
+    say(Input::Update);
 }
 
 pub(crate) fn check_now() {
-    if HOME.get().is_none() || CHECKING.swap(true, Ordering::SeqCst) {
-        return;
-    }
-    info!(target: TARGET, event = "app_update_check_now");
-    WAKE.notify_one();
-    moved();
+    say(Input::Check);
 }
 
 pub(crate) fn restart() -> Result<(), String> {
-    HOME.get().ok_or("the updater is off")?;
     let own = std::env::current_exe().map_err(|error| error.to_string())?;
-    if RESTARTING.swap(true, Ordering::SeqCst) {
+    let mut desk = lock(&DESK);
+    let Standing::Here(_) = desk.standing else {
+        return Err("the updater is off".into());
+    };
+    if desk.restarting {
         return Ok(());
     }
     let waiter = Process::new(own)
@@ -263,11 +221,11 @@ pub(crate) fn restart() -> Result<(), String> {
     match waiter {
         Ok(mut waiter) => {
             std::mem::forget(waiter.stdin.take());
+            desk.restarting = true;
             info!(target: TARGET, event = "app_update_restart");
             Ok(())
         }
         Err(error) => {
-            RESTARTING.store(false, Ordering::SeqCst);
             warn!(target: TARGET, event = "app_update_restart_failed", %error);
             Err(error.to_string())
         }
@@ -318,6 +276,24 @@ pub(super) enum Job {
     Fetch,
     Download { sha: Sha, size: u64, url: String },
     Verify(Sha),
+    Qualify(Sha),
+}
+
+/// A job under way: dropped, it stops, unless it runs to its end.
+struct Running {
+    ended: Pin<Box<dyn Future<Output = Ended> + Send>>,
+    runs_to_its_end: bool,
+}
+
+pub(super) enum Ended {
+    Fetched(Option<Result<SignedManifest, ManifestRefusal>>),
+    Answered(Event),
+}
+
+pub(super) enum Heard {
+    Said(Input),
+    Ended(Ended),
+    Due,
 }
 
 pub(super) struct Updater {
@@ -325,29 +301,36 @@ pub(super) struct Updater {
     phase: Phase,
     keys: TrustedKeys,
     channel: Channel,
+    automatic: bool,
+    asked: bool,
+    switching: bool,
     base: String,
     banner: Option<UpdateBanner>,
     rolled_back: Option<RolledBack>,
     seen: BTreeMap<String, u64>,
     checked: Option<Checked>,
+    received: Option<(Sha, u64)>,
+    inputs: UnboundedSender<Input>,
+    said: UnboundedReceiver<Input>,
+    job: Option<Running>,
     published: bool,
     center: CenterHandle,
 }
 
-fn trusted_keys(layout: &Layout) -> TrustedKeys {
-    let successor = std::fs::read_to_string(layout.successor_path())
-        .ok()
-        .and_then(|text| {
-            let parsed = serde_json::from_str::<SuccessorKey>(&text);
-            if let Err(error) = &parsed {
-                warn!(target: TARGET, event = "app_update_successor_unreadable", %error);
-            }
-            parsed.ok()
+fn walked_before(layout: &Layout, keys: TrustedKeys) -> TrustedKeys {
+    let Ok(text) = std::fs::read_to_string(layout.handovers_path()) else {
+        return keys;
+    };
+    let walked = serde_json::from_str::<Vec<Handover>>(&text)
+        .map_err(|error| error.to_string())
+        .and_then(|handovers| {
+            keys.walked(&handovers)
+                .map_err(|refusal| refusal.to_string())
         });
-    TrustedKeys {
-        pinned: RELEASE_KEY,
-        successor,
-    }
+    walked.unwrap_or_else(|error| {
+        warn!(target: TARGET, event = "app_update_handovers_unreadable", error);
+        keys
+    })
 }
 
 impl Updater {
@@ -365,35 +348,87 @@ impl Updater {
             }),
             Err(_) => BTreeMap::new(),
         };
+        let (inputs, said) = unbounded_channel();
         Updater {
+            automatic: read_automatic(&layout),
+            keys: walked_before(&layout, keys),
             layout,
             phase,
-            keys,
             channel,
+            asked: false,
+            switching: false,
             base: base.to_string(),
             banner: None,
             rolled_back: None,
-            checked: None,
             seen,
+            checked: None,
+            received: None,
+            inputs,
+            said,
+            job: None,
             published: false,
             center: CenterHandle::default(),
         }
     }
 
-    #[cfg(test)]
-    pub(super) fn phase(&self) -> &Phase {
-        &self.phase
+    async fn run(mut self) {
+        let client = client();
+        self.start();
+        let mut due = tokio::time::interval(CHECK_INTERVAL);
+        due.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        loop {
+            let heard = tokio::select! {
+                heard = self.next() => heard,
+                _ = due.tick() => Heard::Due,
+            };
+            self.hear(&client, heard).await;
+        }
     }
 
-    #[cfg(all(test, target_os = "linux"))]
-    pub(super) fn with_center(mut self, center: CenterHandle) -> Self {
-        self.center = center;
-        self
+    async fn next(&mut self) -> Heard {
+        let job = &mut self.job;
+        let ended = async {
+            match job {
+                Some(running) => running.ended.as_mut().await,
+                None => std::future::pending().await,
+            }
+        };
+        tokio::select! {
+            biased;
+            Some(input) = self.said.recv() => Heard::Said(input),
+            ended = ended => Heard::Ended(ended),
+        }
+    }
+
+    async fn hear(&mut self, client: &reqwest::Client, heard: Heard) {
+        match heard {
+            Heard::Due | Heard::Said(Input::Check) => self.check(client).await,
+            Heard::Said(Input::Update) => {
+                info!(target: TARGET, event = "app_update_asked");
+                self.asked = true;
+                self.check(client).await;
+            }
+            Heard::Said(Input::Choose(channel)) => self.choose(client, channel).await,
+            Heard::Said(Input::Automate(automatic)) => self.automate(client, automatic).await,
+            Heard::Said(Input::Received { sha, have }) => {
+                self.received = Some((sha, have));
+                self.publish();
+            }
+            Heard::Ended(ended) => {
+                self.job = None;
+                let event = match ended {
+                    Ended::Answered(event) => Some(event),
+                    Ended::Fetched(file) => self.fetched(file),
+                };
+                let job = event.and_then(|event| self.apply(event));
+                self.begin(client, job);
+            }
+        }
     }
 
     pub(super) fn start(&mut self) {
         let was_pending = matches!(self.phase, Phase::PendingHealthy(_));
-        self.apply(Event::Rendered);
+        self.apply(Event::CameUp);
         let settled = was_pending && matches!(self.phase, Phase::Idle(_));
         if settled {
             info!(target: TARGET, event = "app_update_settled", release = %self.phase.current(), pinned_sequence = self.phase.pinned_sequence());
@@ -408,64 +443,171 @@ impl Updater {
             Phase::Staged(_) => {}
             _ => self.notice(Said::Withdrawn),
         }
+        self.publish();
     }
 
-    pub(super) fn switch(&mut self, channel: Channel) {
+    async fn choose(&mut self, client: &reqwest::Client, channel: Channel) {
         if channel == self.channel {
             return;
         }
+        if let Err(refusal) = keep_channel(&self.layout, channel) {
+            self.not_saved(&refusal);
+            self.publish();
+            return;
+        }
+        info!(target: TARGET, event = "app_update_channel", channel = channel.name());
         self.channel = channel;
+        self.asked = false;
+        self.switching = true;
         self.banner = None;
         self.checked = None;
+        self.publish();
+        self.stop().await;
         self.apply(Event::ChannelChanged);
+        self.check(client).await;
     }
 
-    pub(super) async fn check(&mut self, client: &reqwest::Client, take: Take) {
-        if let Some(answered) = self.jobs(client, take).await {
-            self.checked = Some(Checked {
-                at: crate::runtime::notify::wall(),
-                answered,
-            });
+    async fn automate(&mut self, client: &reqwest::Client, automatic: bool) {
+        if let Err(refusal) = keep_automatic(&self.layout, automatic) {
+            self.not_saved(&refusal);
             self.publish();
+            return;
+        }
+        info!(target: TARGET, event = "app_update_automatic", automatic);
+        self.automatic = automatic;
+        self.publish();
+        self.stop().await;
+        if !automatic {
+            self.apply(Event::AutomaticOff);
+        }
+        self.check(client).await;
+    }
+
+    async fn check(&mut self, client: &reqwest::Client) {
+        self.stop().await;
+        if let Phase::Downloading(downloading) = &self.phase {
+            let asked_here = downloading.asked && downloading.channel == self.channel.name();
+            self.asked |= asked_here;
+        }
+        let job = self.apply(Event::Tick);
+        self.begin(client, job);
+    }
+
+    async fn stop(&mut self) {
+        let stopped = self.job.take();
+        if let Some(running) = stopped.filter(|running| running.runs_to_its_end) {
+            running.ended.await;
         }
     }
 
-    async fn jobs(&mut self, client: &reqwest::Client, take: Take) -> Option<bool> {
-        let asked = self.channel;
-        let mut answered = None;
-        let mut job = self.apply(Event::Tick);
-        while let Some(next) = job.take() {
-            let fetch = next == Job::Fetch;
-            let event = self.run(client, next, take).await;
-            if fetch {
-                answered = Some(event.is_some());
+    fn begin(&mut self, client: &reqwest::Client, job: Option<Job>) {
+        self.job = job.map(|job| self.running(client.clone(), job));
+        self.publish();
+    }
+
+    fn running(&self, client: reqwest::Client, job: Job) -> Running {
+        let layout = self.layout.clone();
+        match job {
+            Job::Fetch => {
+                let (base, channel) = (self.base.clone(), self.channel);
+                Running {
+                    ended: Box::pin(
+                        async move { Ended::Fetched(fetch(&client, &base, channel).await) },
+                    ),
+                    runs_to_its_end: false,
+                }
             }
-            let Some(event) = event else {
-                return answered;
-            };
-            let now = read_channel(&self.layout);
-            if now != asked {
-                info!(target: TARGET, event = "app_update_dropped", asked = asked.name(), now = now.name(), "the channel moved while this check ran");
-                return None;
+            Job::Download { sha, size, url } => {
+                let received = tell_received(self.inputs.clone(), sha, size);
+                Running {
+                    ended: Box::pin(async move {
+                        let landed = download(&client, &url, &layout, sha, size, received).await;
+                        Ended::Answered(match landed {
+                            Ok(()) => Event::DownloadFinished { sha },
+                            Err(reason) => Event::DownloadFailed { sha, reason },
+                        })
+                    }),
+                    runs_to_its_end: false,
+                }
             }
-            if take == Take::Automatic && !read_automatic(&self.layout) {
-                info!(target: TARGET, event = "app_update_dropped", "updating automatically went off while this check ran");
-                return answered;
+            Job::Verify(sha) => {
+                let verified = tokio::task::spawn_blocking(move || verify(&layout, sha));
+                Running {
+                    ended: Box::pin(async move {
+                        Ended::Answered(verified.await.unwrap_or_else(|_| Event::VerifyRefused {
+                            sha,
+                            reason: "verify_failed".into(),
+                        }))
+                    }),
+                    runs_to_its_end: true,
+                }
             }
-            job = self.apply(event);
+            Job::Qualify(sha) => Running {
+                ended: Box::pin(async move { Ended::Answered(stage::qualify(&layout, sha).await) }),
+                runs_to_its_end: false,
+            },
         }
-        answered
+    }
+
+    fn fetched(&mut self, file: Option<Result<SignedManifest, ManifestRefusal>>) -> Option<Event> {
+        self.switching = false;
+        self.checked = Some(Checked {
+            at: crate::runtime::notify::wall(),
+            answered: file.is_some(),
+        });
+        let answer = file?;
+        let asked = std::mem::take(&mut self.asked);
+        let result = answer.and_then(|signed| self.judged(&signed));
+        let take = match (asked, self.automatic) {
+            (true, _) => Take::Asked,
+            (false, true) => Take::Automatic,
+            (false, false) => Take::Nothing,
+        };
+        Some(Event::ManifestFetched { result, take })
+    }
+
+    fn judged(&mut self, signed: &SignedManifest) -> Result<VerifiedManifest, ManifestRefusal> {
+        let walked = self.keys.walked(&signed.handovers)?;
+        if walked != self.keys {
+            info!(target: TARGET, event = "app_update_keys_walked", handovers = walked.handovers().len(), newest = %walked.newest());
+            self.keys = walked;
+            let text = serde_json::to_string_pretty(self.keys.handovers())
+                .expect("the handovers serialize");
+            self.keep(&self.layout.handovers_path(), &text);
+        }
+        let verified = verify_manifest(signed, self.channel.name(), &self.keys)?;
+        self.against_seen(verified)
+    }
+
+    fn keep(&self, path: &std::path::Path, text: &str) {
+        if let Err(refusal) = super::persist(path, text.as_bytes()) {
+            warn!(target: TARGET, event = "app_update_persist_failed", reason = refusal.reason, detail = %refusal.detail);
+        }
     }
 
     pub(super) fn apply(&mut self, event: Event) -> Option<Job> {
-        let (phase, commands) = step(self.phase.clone(), event);
+        let was_staged = matches!(self.phase, Phase::Staged(_));
+        let (_, commands) = step(self.phase.clone(), event);
+        let job = self.perform(commands);
+        let withdrawn = was_staged && !matches!(self.phase, Phase::Staged(_));
+        if withdrawn {
+            self.notice(Said::Withdrawn);
+        }
+        job
+    }
+
+    fn perform(&mut self, commands: Vec<Command>) -> Option<Job> {
         let mut job = None;
         for command in commands {
             match command {
                 Command::Persist(written) => {
                     if let Err(refusal) = super::persist_phase(&self.layout, &written) {
-                        warn!(target: TARGET, event = "app_update_persist_failed", reason = refusal.reason, detail = %refusal.detail);
+                        self.not_saved(&refusal);
+                        return None;
                     }
+                    self.phase = written;
+                    self.banner
+                        .take_if(|said| matches!(said, UpdateBanner::NotSaved { .. }));
                 }
                 Command::Fetch => job = Some(Job::Fetch),
                 Command::Download { sha, size, url } => {
@@ -475,15 +617,7 @@ impl Updater {
                     job = Some(Job::Download { sha, size, url });
                 }
                 Command::Verify(sha) => job = Some(Job::Verify(sha)),
-                Command::PinSuccessor(successor) => {
-                    let text = serde_json::to_string_pretty(&successor).expect("a key serializes");
-                    if let Err(refusal) =
-                        super::persist(&self.layout.successor_path(), text.as_bytes())
-                    {
-                        warn!(target: TARGET, event = "app_update_persist_failed", reason = refusal.reason, detail = %refusal.detail);
-                    }
-                    self.keys.successor = Some(successor);
-                }
+                Command::Qualify(sha) => job = Some(Job::Qualify(sha)),
                 Command::Banner(banner) => {
                     note_banner(&banner);
                     if let UpdateBanner::Ready { display, .. } = &banner {
@@ -492,21 +626,21 @@ impl Updater {
                     self.banner = Some(banner);
                 }
                 Command::Gc { keep } => super::collect(&self.layout, &keep),
-                command @ (Command::Qualify(_)
-                | Command::ResolveSwap { .. }
+                command @ (Command::ResolveSwap { .. }
                 | Command::Flip { .. }
                 | Command::Exec(_)) => {
                     warn!(target: TARGET, event = "app_update_ignored", ?command, "a boot step's command");
                 }
             }
         }
-        let unstaged = matches!(self.phase, Phase::Staged(_)) && !matches!(phase, Phase::Staged(_));
-        self.phase = phase;
-        if unstaged {
-            self.notice(Said::Withdrawn);
-        }
-        self.publish();
         job
+    }
+
+    fn not_saved(&mut self, refusal: &super::Refusal) {
+        warn!(target: TARGET, event = "app_update_persist_failed", reason = refusal.reason, detail = %refusal.detail);
+        self.apply(Event::NotSaved {
+            reason: refusal.reason.into(),
+        });
     }
 
     fn notice(&self, said: Said) {
@@ -551,25 +685,6 @@ impl Updater {
         }
     }
 
-    async fn run(&mut self, client: &reqwest::Client, job: Job, take: Take) -> Option<Event> {
-        match job {
-            Job::Fetch => {
-                let fetched = fetch(client, &self.base, self.channel, &self.keys).await?;
-                Some(Event::ManifestFetched {
-                    result: fetched.and_then(|verified| self.against_seen(verified)),
-                    take,
-                })
-            }
-            Job::Download { sha, size, url } => Some(
-                match download(client, &url, &self.layout, sha, size).await {
-                    Ok(()) => Event::DownloadFinished { sha },
-                    Err(reason) => Event::DownloadFailed { sha, reason },
-                },
-            ),
-            Job::Verify(sha) => Some(verify(&self.layout, sha)),
-        }
-    }
-
     fn against_seen(
         &mut self,
         verified: VerifiedManifest,
@@ -582,9 +697,7 @@ impl Updater {
         if sequence > seen {
             self.seen.insert(channel.to_string(), sequence);
             let text = serde_json::to_string_pretty(&self.seen).expect("the marks serialize");
-            if let Err(refusal) = super::persist(&self.layout.seen_path(), text.as_bytes()) {
-                warn!(target: TARGET, event = "app_update_persist_failed", reason = refusal.reason, detail = %refusal.detail);
-            }
+            self.keep(&self.layout.seen_path(), &text);
         }
         Ok(verified)
     }
@@ -593,26 +706,50 @@ impl Updater {
         Reading {
             phase: self.phase.clone(),
             channel: self.channel,
+            automatic: self.automatic,
             banner: self.banner.clone(),
             rolled_back: self.rolled_back.clone(),
             checked: self.checked,
+            received: self.received,
+            checking: self.job.is_some(),
+            switching: self.switching,
         }
-    }
-
-    #[cfg(test)]
-    pub(super) fn shown(&self) -> Shown {
-        Shown::of(
-            self.channel,
-            read_automatic(&self.layout),
-            &self.reading(),
-            ducktape_host::locale::Tongue::English,
-        )
     }
 
     fn publish(&self) {
         if self.published {
-            *lock(&READING) = Some(self.reading());
+            lock(&DESK).standing = Standing::Here(Box::new(self.reading()));
             moved();
+        }
+    }
+}
+
+#[cfg(test)]
+impl Updater {
+    pub(super) fn phase(&self) -> &Phase {
+        &self.phase
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn with_center(mut self, center: CenterHandle) -> Self {
+        self.center = center;
+        self
+    }
+
+    #[cfg(target_os = "linux")]
+    pub(super) fn inputs(&self) -> UnboundedSender<Input> {
+        self.inputs.clone()
+    }
+
+    pub(super) fn shown(&self) -> Shown {
+        Shown::of(&self.reading(), ducktape_host::locale::Tongue::English)
+    }
+
+    pub(super) async fn through(&mut self, client: &reqwest::Client, heard: Heard) {
+        self.hear(client, heard).await;
+        while self.job.is_some() {
+            let heard = self.next().await;
+            self.hear(client, heard).await;
         }
     }
 }
@@ -644,8 +781,7 @@ pub(super) async fn fetch(
     client: &reqwest::Client,
     base: &str,
     channel: Channel,
-    keys: &TrustedKeys,
-) -> Option<Result<VerifiedManifest, ManifestRefusal>> {
+) -> Option<Result<SignedManifest, ManifestRefusal>> {
     let file = match get_whole(client, &format!("{base}{}", channel.file())).await {
         Ok(file) => file,
         Err(error) => {
@@ -653,10 +789,7 @@ pub(super) async fn fetch(
             return None;
         }
     };
-    Some(
-        SignedManifest::from_file(&file)
-            .and_then(|signed| verify_manifest(&signed, channel.name(), keys)),
-    )
+    Some(SignedManifest::from_file(&file))
 }
 
 async fn get_whole(client: &reqwest::Client, url: &str) -> Result<Vec<u8>, String> {
@@ -676,6 +809,7 @@ pub(super) async fn download(
     layout: &Layout,
     sha: Sha,
     size: u64,
+    mut received: impl FnMut(u64),
 ) -> Result<(), String> {
     use sha2::Digest as _;
     let path = layout.partial_path(sha);
@@ -697,7 +831,7 @@ pub(super) async fn download(
     }
     let mut hasher = sha2::Sha256::new();
     std::io::copy(&mut file, &mut hasher).map_err(|_| "io")?;
-    received(sha, have, size);
+    received(have);
     if have < size {
         let mut request = client.get(url);
         if have > 0 {
@@ -710,7 +844,7 @@ pub(super) async fn download(
                 file.set_len(0).map_err(|_| "io")?;
                 hasher = sha2::Sha256::new();
                 have = 0;
-                received(sha, have, size);
+                received(have);
             }
             status => return Err(format!("http_{status}")),
         }
@@ -724,7 +858,7 @@ pub(super) async fn download(
             }
             file.write_all(&chunk).map_err(|_| "io")?;
             hasher.update(&chunk);
-            received(sha, have, size);
+            received(have);
         }
         if have < size {
             return Err("short_file".into());
@@ -741,11 +875,17 @@ pub(super) async fn download(
     Ok(())
 }
 
-fn received(sha: Sha, have: u64, size: u64) {
-    let percent = |bytes: u64| bytes.saturating_mul(100) / size.max(1);
-    let before = lock(&RECEIVED).replace((sha, have));
-    if before.is_none_or(|(was, had)| was != sha || percent(had) != percent(have)) {
-        moved();
+fn tell_received(
+    inputs: UnboundedSender<Input>,
+    sha: Sha,
+    size: u64,
+) -> impl FnMut(u64) + Send + 'static {
+    let mut told = None;
+    move |have| {
+        let percent = have.saturating_mul(100) / size.max(1);
+        if told.replace(percent) != Some(percent) {
+            let _ = inputs.send(Input::Received { sha, have });
+        }
     }
 }
 
@@ -799,8 +939,11 @@ pub(super) fn note_banner(banner: &UpdateBanner) {
         UpdateBanner::VerifyRefused { target, reason } => {
             warn!(target: TARGET, event = "app_update_refused", stage = "verify", sha = %target, %reason)
         }
-        UpdateBanner::QualifyFailed { staged, reason } => {
-            warn!(target: TARGET, event = "app_update_refused", stage = "qualify", sha = %staged, %reason)
+        UpdateBanner::ReleaseRefused(refused) => {
+            warn!(target: TARGET, event = "app_update_refused", stage = "release", sha = %refused.release, reason = %refused.reason)
+        }
+        UpdateBanner::NotSaved { reason } => {
+            warn!(target: TARGET, event = "app_update_not_saved", %reason)
         }
     }
 }
@@ -808,6 +951,7 @@ pub(super) fn note_banner(banner: &UpdateBanner) {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Updates {
     Off,
+    Stopped(String),
     Elsewhere,
     Here(Shown),
 }
@@ -835,7 +979,7 @@ pub(crate) struct Progress {
 
 #[cfg(test)]
 thread_local! {
-    static RENDERED_HERE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static CAME_UP_HERE: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     static NOTICED_HERE: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
@@ -845,73 +989,82 @@ pub(crate) fn noticed_here() -> Vec<String> {
 }
 
 #[cfg(test)]
-pub(crate) fn rendered_here() -> usize {
-    RENDERED_HERE.with(std::cell::Cell::get)
+pub(crate) fn came_up_here() -> usize {
+    CAME_UP_HERE.with(std::cell::Cell::get)
 }
 
 pub(crate) fn updates(t: ducktape_host::locale::Tongue) -> Updates {
-    match (*lock(&CHOSEN), lock(&READING).clone()) {
-        (Some(chosen), Some(reading)) => Updates::Here(Shown::of(
-            chosen,
-            AUTOMATIC.load(Ordering::SeqCst),
-            &reading,
-            t,
-        )),
-        _ if ELSEWHERE.load(Ordering::SeqCst) => Updates::Elsewhere,
-        _ => Updates::Off,
+    match &lock(&DESK).standing {
+        Standing::Off => Updates::Off,
+        Standing::Stopped { reason } => Updates::Stopped(stopped_words(reason, t)),
+        Standing::Elsewhere => Updates::Elsewhere,
+        Standing::Here(reading) => Updates::Here(Shown::of(reading, t)),
+    }
+}
+
+fn stopped_words(reason: &str, t: ducktape_host::locale::Tongue) -> String {
+    match reason {
+        "install_root_not_writable" => t.says(
+            "Updates are stopped: this account cannot write to the folder Ducktape is in. Move Ducktape to a folder of yours, such as Applications in your home folder, and open it from there",
+            "업데이트가 멈춰 있습니다. 이 계정은 Ducktape가 있는 폴더에 쓸 수 없습니다. 홈 폴더의 응용 프로그램처럼 쓸 수 있는 폴더로 옮겨 거기서 여십시오",
+        )
+        .into(),
+        "another_release_installed" => t.says(
+            "Another version was installed while this one ran: open Ducktape again to use it",
+            "실행하는 동안 다른 버전이 설치됐습니다. Ducktape를 다시 열면 그 버전이 됩니다",
+        )
+        .into(),
+        reason => t.says(
+            format!("Updates are stopped until Ducktape is opened again ({reason})"),
+            format!("Ducktape를 다시 열 때까지 업데이트가 멈춰 있습니다({reason})"),
+        ),
     }
 }
 
 impl Shown {
-    fn of(
-        chosen: Channel,
-        automatic: bool,
-        reading: &Reading,
-        t: ducktape_host::locale::Tongue,
-    ) -> Shown {
-        let restart = matches!(&reading.phase, Phase::Staged(staged) if staged.refused.is_none() && (automatic || staged.asked));
-        let update_now = !automatic
-            && matches!(
-                (&reading.phase, &reading.banner),
-                (Phase::Idle(_), Some(UpdateBanner::Available { .. }))
-            );
+    fn of(reading: &Reading, t: ducktape_host::locale::Tongue) -> Shown {
+        let automatic = reading.automatic;
+        let restart = match &reading.phase {
+            Phase::Staged(staged) => automatic || staged.asked,
+            _ => false,
+        };
+        let update_now = match (&reading.phase, &reading.banner) {
+            (Phase::Idle(_), Some(UpdateBanner::Available { .. })) => !automatic,
+            (Phase::Idle(_), Some(UpdateBanner::ReleaseRefused(_))) => true,
+            (Phase::Idle(idle), None) => idle.refused.is_some(),
+            _ => false,
+        };
         Shown {
-            channel: chosen,
+            channel: reading.channel,
             automatic,
-            status: status(chosen, reading, t),
-            download_size: download_size(chosen, reading),
+            status: status(reading, t),
+            download_size: download_size(reading),
             restart,
             update_now,
-            checked: last_check(chosen, reading, t),
-            checking: CHECKING.load(Ordering::SeqCst),
-            switching: chosen != reading.channel,
-            progress: progress(reading, *lock(&RECEIVED), t),
+            checked: last_check(reading, t),
+            checking: reading.checking,
+            switching: reading.switching,
+            progress: progress(reading, t),
         }
     }
 }
 
-fn download_size(chosen: Channel, reading: &Reading) -> Option<String> {
-    let size = match &reading.phase {
-        Phase::Downloading(downloading) => downloading.size,
-        Phase::Idle(_) if chosen == reading.channel => match &reading.banner {
-            Some(UpdateBanner::Available { size, .. }) => *size,
-            _ => return None,
-        },
+fn download_size(reading: &Reading) -> Option<String> {
+    let size = match (&reading.phase, &reading.banner) {
+        (Phase::Downloading(downloading), _) => downloading.size,
+        (Phase::Idle(_), Some(UpdateBanner::Available { size, .. })) => *size,
         _ => return None,
     };
     Some(bytes(size))
 }
 
-fn progress(
-    reading: &Reading,
-    received: Option<(Sha, u64)>,
-    t: ducktape_host::locale::Tongue,
-) -> Option<Progress> {
+fn progress(reading: &Reading, t: ducktape_host::locale::Tongue) -> Option<Progress> {
     let Phase::Downloading(downloading) = &reading.phase else {
         return None;
     };
     let size = downloading.size;
-    let have = received
+    let have = reading
+        .received
         .filter(|(sha, _)| *sha == downloading.target)
         .map_or(0, |(_, have)| have.min(size));
     Some(Progress {
@@ -948,31 +1101,35 @@ fn title_in(channel: Channel, t: ducktape_host::locale::Tongue) -> &'static str 
     }
 }
 
-fn status(chosen: Channel, reading: &Reading, t: ducktape_host::locale::Tongue) -> String {
+fn refused_words(refused: &RefusedRelease, t: ducktape_host::locale::Tongue) -> String {
+    let RefusedRelease {
+        display, reason, ..
+    } = refused;
+    t.says(
+        format!("{display} was not installed ({reason}): this one keeps running"),
+        format!("{display}을(를) 설치하지 못했습니다({reason}). 지금 버전이 계속 돌아갑니다"),
+    )
+}
+
+fn status(reading: &Reading, t: ducktape_host::locale::Tongue) -> String {
+    if let Some(UpdateBanner::NotSaved { reason }) = &reading.banner {
+        return t.says(
+            format!("The update could not be saved ({reason}): this version keeps running"),
+            format!("업데이트를 저장하지 못했습니다({reason}). 지금 버전이 계속 돌아갑니다"),
+        );
+    }
     match &reading.phase {
         Phase::Staged(staged) => {
-            return match &staged.refused {
-                None => t.says(
-                    format!(
-                        "{} is ready: it takes over at the next start",
-                        staged.display
-                    ),
-                    format!(
-                        "{}이(가) 준비됐습니다. 다음에 시작할 때 바뀝니다",
-                        staged.display
-                    ),
+            return t.says(
+                format!(
+                    "{} is ready: it takes over at the next start",
+                    staged.display
                 ),
-                Some(reason) => t.says(
-                    format!(
-                        "{} did not start ({reason}): this one keeps running",
-                        staged.display
-                    ),
-                    format!(
-                        "{}이(가) 시작하지 못했습니다({reason}). 지금 버전이 계속 돌아갑니다",
-                        staged.display
-                    ),
+                format!(
+                    "{}이(가) 준비됐습니다. 다음에 시작할 때 바뀝니다",
+                    staged.display
                 ),
-            };
+            );
         }
         Phase::Downloading(downloading) => {
             return t.says(
@@ -992,14 +1149,24 @@ fn status(chosen: Channel, reading: &Reading, t: ducktape_host::locale::Tongue) 
             format!("{failed}에서 되돌렸습니다. 끝내 시작되지 않았습니다"),
         );
     }
-    if chosen != reading.channel {
+    if reading.switching {
         return t.says(
-            format!("Checking {}", title(chosen)),
-            format!("{} 확인하는 중", title_in(chosen, t)),
+            format!("Checking {}", title(reading.channel)),
+            format!("{} 확인하는 중", title_in(reading.channel, t)),
         );
     }
+    let refused = match (&reading.banner, &reading.phase) {
+        (Some(UpdateBanner::ReleaseRefused(refused)), _) => Some(refused),
+        (None, Phase::Idle(idle)) => idle.refused.as_ref(),
+        _ => None,
+    };
+    if let Some(refused) = refused {
+        return refused_words(refused, t);
+    }
     match &reading.banner {
-        None => t.says("Not checked yet", "아직 확인하지 않았습니다").into(),
+        None | Some(UpdateBanner::NotSaved { .. } | UpdateBanner::ReleaseRefused(_)) => {
+            t.says("Not checked yet", "아직 확인하지 않았습니다").into()
+        }
         Some(UpdateBanner::UpToDate | UpdateBanner::Ready { .. }) => {
             t.says("Up to date", "최신 버전입니다").into()
         }
@@ -1029,19 +1196,12 @@ fn status(chosen: Channel, reading: &Reading, t: ducktape_host::locale::Tongue) 
             format!("Verification refused: {reason}"),
             format!("검증이 거절됐습니다: {reason}"),
         ),
-        Some(UpdateBanner::QualifyFailed { reason, .. }) => t.says(
-            format!("The new release did not start: {reason}"),
-            format!("새 릴리스가 시작하지 못했습니다: {reason}"),
-        ),
     }
 }
 
-fn last_check(
-    chosen: Channel,
-    reading: &Reading,
-    t: ducktape_host::locale::Tongue,
-) -> Option<String> {
-    if matches!(reading.phase, Phase::Downloading(_)) || chosen != reading.channel {
+fn last_check(reading: &Reading, t: ducktape_host::locale::Tongue) -> Option<String> {
+    let taking = matches!(reading.phase, Phase::Downloading(_));
+    if taking {
         return None;
     }
     let Checked { at, answered } = reading.checked?;

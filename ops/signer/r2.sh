@@ -1,5 +1,5 @@
 # Sourced by the signer's tools that write the R2 mirror dl.ducktape.industries serves: `r2_open` reads its credentials from the keychain (README.md) and `r2 <aws words>` runs aws on the bucket;
-# `record CLIENT N FIELDS` writes contract/<N>/<client>.json, the record core's `ducktape roll` waits on before it stamps contract N (core crates/noded/src/published.rs), naming the client, N, the built commit and FIELDS (a JSON object), after <client>.json.sig, the release key's signature over its bytes (sign-record);
+# `record CLIENT N SEQUENCE FIELDS` writes contract/<N>/<client>.json, the record core's `ducktape roll` waits on before it stamps contract N (core crates/noded/src/published.rs), naming the client, N, the built commit and FIELDS (a JSON object), after <client>.json.sig, the signature over its bytes by the key that signs the release at SEQUENCE (sign-record);
 # `spoken PLAN` prints N, the contract the built commit speaks, as its linux job's plan.json names it.
 publisher=https://dl.ducktape.industries
 r2_keychain=()
@@ -27,12 +27,12 @@ record() {
   local written signature
   [[ -n "${sign_record:-}" ]] || record_signer
   written=$(mktemp "${TMPDIR:-/tmp}/record.XXXXXX")
-  python3 - "$1" "$2" "${SIGNER_COMMIT:?the signer names the built commit}" "$3" > "$written" <<'PY'
+  python3 - "$1" "$2" "${SIGNER_COMMIT:?the signer names the built commit}" "$4" > "$written" <<'PY'
 import json, sys
 client, contract, commit, fields = sys.argv[1:]
 print(json.dumps({"client": client, "contract": int(contract), "commit": commit, **json.loads(fields)}))
 PY
-  signature=$(RELEASE_SIGNING_KEY="$(secret release-signing-key)" "$sign_record" "$written")
+  signature=$(RELEASE_SIGNING_KEY="$(secret release-signing-key)" "$sign_record" "$3" "$written")
   printf '%s\n' "$signature" > "$written.sig"
   r2 s3 cp "$written.sig" "s3://$bucket/contract/$2/$1.json.sig" --cache-control "public, max-age=60" --content-type text/plain
   r2 s3 cp "$written" "s3://$bucket/contract/$2/$1.json" --cache-control "public, max-age=60" --content-type application/json

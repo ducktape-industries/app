@@ -2,7 +2,7 @@
 //! pinned key, never the transport. Whoever serves the bucket can withhold,
 //! replace or replay a manifest; nobody can mint one, move one to another
 //! channel or sequence (both are inside the signed body), or keep an old key
-//! alive past its announced successor. A replay below the highest sequence
+//! alive past the handover that ended it ([`crate::keys`]). A replay below the highest sequence
 //! its channel has shown an install is refused by the app, which keeps that
 //! mark ([`Refusal::SequenceReplayed`]).
 
@@ -10,7 +10,8 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
-use crate::manifest::{Manifest, SCHEMA, SuccessorKey};
+use crate::keys::{Handover, TrustedKeys};
+use crate::manifest::{Manifest, SCHEMA};
 use crate::release::{PublicKey, Signature};
 
 /// Why a manifest, a download or an install was refused. A stable snake_case
@@ -29,9 +30,13 @@ pub enum Refusal {
     ChannelMismatch,
     /// The signature is not the expected key's over these bytes.
     BadSignature,
-    /// Signed by the pinned key at or past the sequence its successor takes
-    /// over from.
+    /// Signed by a key of the chain at or past the sequence the next one
+    /// takes over from.
     KeySuperseded,
+    /// A handover in the channel file is not signed by the key before it.
+    HandoverInvalid,
+    /// The channel file's handovers part from the ones this install walked.
+    HandoverForked,
     /// `release.sha256_id` is not the sha256 of the canonical bytes.
     Sha256IdMismatch,
     /// `sequence` is below the pinned sequence: a downgrade.
@@ -53,6 +58,8 @@ impl fmt::Display for Refusal {
             Refusal::ChannelMismatch => "channel_mismatch",
             Refusal::BadSignature => "bad_signature",
             Refusal::KeySuperseded => "key_superseded",
+            Refusal::HandoverInvalid => "handover_invalid",
+            Refusal::HandoverForked => "handover_forked",
             Refusal::Sha256IdMismatch => "sha256_id_mismatch",
             Refusal::SequenceNotNewer => "sequence_not_newer",
             Refusal::SequenceReplayed => "sequence_replayed",
@@ -64,38 +71,33 @@ impl fmt::Display for Refusal {
 
 impl std::error::Error for Refusal {}
 
-/// The keys an install trusts: the pinned release key ([`crate::RELEASE_KEY`])
-/// and, once a verified manifest announced one, its successor. The executor
-/// persists the successor; [`crate::Command::PinSuccessor`] is how it learns
-/// of one.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct TrustedKeys {
-    pub pinned: PublicKey,
-    pub successor: Option<SuccessorKey>,
-}
-
-/// A channel's manifest and the release key's signature over its bytes.
+/// A channel's manifest, the release key's signature over its bytes, and the
+/// handovers that lead an install to that key.
 /// The bytes are verified as-is, never re-serialized.
 ///
-/// Both travel in ONE file, the channel's (`stable.json`), so a reader
+/// All travel in ONE file, the channel's (`stable.json`), so a reader
 /// never holds one without the other: an upload replaces the object whole,
 /// where two files had a window with a new manifest beside an old
 /// signature. The manifest rides as a JSON string, its bytes exactly the
 /// signed ones:
 ///
 /// ```json
-/// { "manifest": "{\n  \"schema\": 1, …", "signature": "<128 hex>" }
+/// { "manifest": "{\n  \"schema\": 1, …", "signature": "<128 hex>",
+///   "handovers": [{ "from": "<64 hex>", "to": "<64 hex>", "from_sequence": 0, "signature": "<128 hex>" }] }
 /// ```
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SignedManifest {
     pub manifest_bytes: Vec<u8>,
     pub signature: Signature,
+    pub handovers: Vec<Handover>,
 }
 
 #[derive(Serialize, Deserialize)]
 struct ChannelFile {
     manifest: String,
     signature: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    handovers: Vec<Handover>,
 }
 
 impl SignedManifest {
@@ -111,6 +113,7 @@ impl SignedManifest {
         Ok(SignedManifest {
             manifest_bytes: file.manifest.into_bytes(),
             signature,
+            handovers: file.handovers,
         })
     }
 
@@ -123,6 +126,7 @@ impl SignedManifest {
             manifest: String::from_utf8(self.manifest_bytes.clone())
                 .expect("a manifest is JSON text"),
             signature: self.signature.to_string(),
+            handovers: self.handovers.clone(),
         };
         let mut text = serde_json::to_string_pretty(&file).expect("a channel file serializes");
         text.push('\n');
@@ -138,12 +142,6 @@ pub struct VerifiedManifest {
     pub manifest: Manifest,
 }
 
-/// Verify `signed` for `channel` under `keys`.
-///
-/// The body is parsed first because the key that must have signed depends on
-/// its `sequence` (rotation, below). The sequence-vs-pin and platform checks
-/// are not here: they belong to [`crate::step`], which holds the pinned
-/// sequence.
 pub fn verify_manifest(
     signed: &SignedManifest,
     channel: &str,
@@ -159,53 +157,24 @@ pub fn verify_manifest(
     if !names_this_channel {
         return Err(Refusal::ChannelMismatch);
     }
-    check_signature_at_key_takeover_sequence(signed, &manifest, keys)?;
+    let keys = keys.walked(&signed.handovers)?;
+    check_signer(signed, manifest.sequence, &keys)?;
     if !manifest.sha256_id_is_consistent() {
         return Err(Refusal::Sha256IdMismatch);
     }
     Ok(VerifiedManifest { manifest })
 }
 
-fn check_signature_at_key_takeover_sequence(
-    signed: &SignedManifest,
-    manifest: &Manifest,
-    keys: &TrustedKeys,
-) -> Result<(), Refusal> {
-    let took_over = |successor: &SuccessorKey| successor.from_sequence <= manifest.sequence;
-    let recorded_successor_took_over = keys.successor.as_ref().is_some_and(took_over);
-    let expected = match (&keys.successor, recorded_successor_took_over) {
-        (Some(successor), true) => ExpectedSigner::Successor(&successor.pubkey),
-        (Some(_), false) | (None, _) => ExpectedSigner::Pinned(&keys.pinned),
-    };
+fn check_signer(signed: &SignedManifest, sequence: u64, keys: &TrustedKeys) -> Result<(), Refusal> {
     let verifies = |pubkey: &PublicKey| signed.signature.verifies(pubkey, &signed.manifest_bytes);
-    match expected {
-        ExpectedSigner::Successor(pubkey) => {
-            if verifies(pubkey) {
-                return Ok(());
-            }
-            let old_key_still_signing = verifies(&keys.pinned);
-            if old_key_still_signing {
-                return Err(Refusal::KeySuperseded);
-            }
-            Err(Refusal::BadSignature)
-        }
-        ExpectedSigner::Pinned(pubkey) => {
-            if !verifies(pubkey) {
-                return Err(Refusal::BadSignature);
-            }
-            let announced_successor_took_over =
-                manifest.successor_key.as_ref().is_some_and(took_over);
-            if announced_successor_took_over {
-                return Err(Refusal::KeySuperseded);
-            }
-            Ok(())
-        }
+    let (superseded, signer) = keys.keys_until(sequence);
+    if verifies(&signer) {
+        return Ok(());
     }
-}
-
-enum ExpectedSigner<'a> {
-    Pinned(&'a PublicKey),
-    Successor(&'a PublicKey),
+    match superseded.iter().any(verifies) {
+        true => Err(Refusal::KeySuperseded),
+        false => Err(Refusal::BadSignature),
+    }
 }
 
 #[cfg(test)]
@@ -229,6 +198,7 @@ pub(crate) mod testkit {
         SignedManifest {
             manifest_bytes: json.to_vec(),
             signature: Signature::sign(signer, json),
+            handovers: Vec::new(),
         }
     }
 
@@ -237,10 +207,7 @@ pub(crate) mod testkit {
         let json = serde_json::to_vec_pretty(&manifest).unwrap();
         let signed = sign_with(&signer, &json);
         Fixture {
-            keys: TrustedKeys {
-                pinned: PublicKey::of(&signer),
-                successor: None,
-            },
+            keys: TrustedKeys::pinned(PublicKey::of(&signer)),
             signer,
             manifest,
             signed,
@@ -345,61 +312,52 @@ mod tests {
         assert_eq!(error, Refusal::Sha256IdMismatch);
     }
 
-    #[test]
-    fn pinned_key_is_superseded_past_a_recorded_successor() {
-        let successor = key_pair(8);
-        let mut f = fixture(manifest(20));
-        f.keys.successor = Some(SuccessorKey {
-            pubkey: PublicKey::of(&successor),
-            from_sequence: 20,
-        });
-        let error = verify_manifest(&f.signed, CHANNEL, &f.keys).unwrap_err();
-        assert_eq!(error, Refusal::KeySuperseded);
-
-        let earlier = fixture(manifest(19));
-        let mut keys = earlier.keys.clone();
-        keys.successor = f.keys.successor.clone();
-        assert!(verify_manifest(&earlier.signed, CHANNEL, &keys).is_ok());
-
-        let signed = sign_with(&successor, &f.signed.manifest_bytes);
-        assert!(verify_manifest(&signed, CHANNEL, &f.keys).is_ok());
-
-        let early = sign_with(&successor, &earlier.signed.manifest_bytes);
-        assert_eq!(
-            verify_manifest(&early, CHANNEL, &keys).unwrap_err(),
-            Refusal::BadSignature
-        );
-
-        let stranger = sign_with(&key_pair(11), &f.signed.manifest_bytes);
-        assert_eq!(
-            verify_manifest(&stranger, CHANNEL, &f.keys).unwrap_err(),
-            Refusal::BadSignature
-        );
+    fn published(sequence: u64, seed: u8, handovers: &[Handover]) -> SignedManifest {
+        let json = serde_json::to_vec_pretty(&manifest(sequence)).unwrap();
+        SignedManifest {
+            handovers: handovers.to_vec(),
+            ..sign_with(&key_pair(seed), &json)
+        }
     }
 
     #[test]
-    fn pinned_key_is_superseded_by_its_own_announcement() {
-        let successor = key_pair(8);
-        let mut m = manifest(20);
-        m.successor_key = Some(SuccessorKey {
-            pubkey: PublicKey::of(&successor),
-            from_sequence: 20,
-        });
-        let f = fixture(m.sealed());
-        let error = verify_manifest(&f.signed, CHANNEL, &f.keys).unwrap_err();
-        assert_eq!(error, Refusal::KeySuperseded);
+    fn an_install_that_skipped_every_announcing_release_trusts_the_next_key() {
+        let keys = TrustedKeys::pinned(PublicKey::of(&key_pair(7)));
+        let to = |seed| PublicKey::of(&key_pair(seed));
+        let chain = [
+            Handover::signed(&key_pair(7), to(8), 110),
+            Handover::signed(&key_pair(8), to(9), 200),
+        ];
+        let read = |sequence, seed, handovers: &[Handover]| {
+            let file = published(sequence, seed, handovers).file();
+            let signed = SignedManifest::from_file(file.as_bytes()).unwrap();
+            verify_manifest(&signed, CHANNEL, &keys).map(|verified| verified.manifest.sequence)
+        };
+        assert_eq!(read(111, 8, &chain[..1]), Ok(111));
+        assert_eq!(read(111, 8, &[]), Err(Refusal::BadSignature));
+        assert_eq!(read(201, 9, &chain), Ok(201), "two rotations missed");
+        assert_eq!(read(109, 7, &chain), Ok(109), "from before the handover");
+        assert_eq!(read(109, 8, &chain), Err(Refusal::BadSignature));
+        assert_eq!(read(110, 7, &chain), Err(Refusal::KeySuperseded));
+        assert_eq!(read(200, 7, &chain), Err(Refusal::KeySuperseded));
+        assert_eq!(read(200, 11, &chain), Err(Refusal::BadSignature));
+        assert_eq!(read(200, 9, &chain[1..]), Err(Refusal::BadSignature));
+    }
 
-        let mut announcing = manifest(19);
-        announcing.successor_key = Some(SuccessorKey {
-            pubkey: PublicKey::of(&successor),
-            from_sequence: 20,
-        });
-        let f = fixture(announcing.sealed());
-        let verified = verify_manifest(&f.signed, CHANNEL, &f.keys).unwrap();
-        assert_eq!(
-            verified.manifest.successor_key.unwrap().pubkey,
-            PublicKey::of(&successor)
-        );
+    #[derive(Deserialize)]
+    struct ShippedChannelFile {
+        manifest: String,
+        signature: String,
+    }
+
+    #[test]
+    fn an_app_that_reads_no_handovers_reads_the_file_that_carries_them() {
+        let to = PublicKey::of(&key_pair(8));
+        let signed = published(17, 7, &[Handover::signed(&key_pair(7), to, 110)]);
+        let shipped: ShippedChannelFile = serde_json::from_str(&signed.file()).unwrap();
+        assert_eq!(shipped.manifest.as_bytes(), signed.manifest_bytes);
+        assert_eq!(shipped.signature, signed.signature.to_string());
+        assert!(!published(17, 7, &[]).file().contains("handovers"));
     }
 
     #[test]
@@ -411,6 +369,8 @@ mod tests {
             (Refusal::ChannelMismatch, "channel_mismatch"),
             (Refusal::BadSignature, "bad_signature"),
             (Refusal::KeySuperseded, "key_superseded"),
+            (Refusal::HandoverInvalid, "handover_invalid"),
+            (Refusal::HandoverForked, "handover_forked"),
             (Refusal::Sha256IdMismatch, "sha256_id_mismatch"),
             (Refusal::SequenceNotNewer, "sequence_not_newer"),
             (Refusal::SequenceReplayed, "sequence_replayed"),

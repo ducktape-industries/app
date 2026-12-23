@@ -67,8 +67,9 @@ pub struct Artifact {
     pub url: Option<String>,
 }
 
-/// Key rotation, one key at a time: the key signing this manifest announces
-/// its successor, which alone signs from `from_sequence` on.
+/// The next handover as releases before the chain of them ([`crate::Handover`])
+/// read it: one key ahead, and only from a release they download. The chain is
+/// what this crate trusts; the field stays because `sha256_id` covers it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SuccessorKey {
     pub pubkey: PublicKey,

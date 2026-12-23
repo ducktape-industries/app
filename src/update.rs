@@ -1,57 +1,6 @@
-//! The app updates itself. One executable plays both parts of
-//! [`ducktape_updater::step`]'s machine and shares nothing between them but
-//! `state.json`:
-//! - [`boot`], at the very top of `main` before gpui starts: reads the state,
-//!   qualifies a staged release, flips to it (or back from one that never
-//!   came up) and runs the release that should run: on Linux it `exec`s
-//!   it, same PID, argv passed through; on macOS it starts it as a new
-//!   launch of the installed bundle ([`boot`] module);
-//! - the running app ([`channel`]): its first frame is the healthy signal,
-//!   and from then on it checks the chosen channel (stable or development) at
-//!   [`ducktape_updater::layout::BASE_URL`] now and hourly, downloads, verifies
-//!   and stages the next release for the next start, says so in one desktop
-//!   notice, and shows where it is in Settings › Updates. With "Update
-//!   automatically" off it checks all the same and only names what is newer;
-//!   "Update now" then downloads, verifies and stages it once;
-//! - `ducktape-app install` ([`install`]): lays down an install from the
-//!   binary that runs it.
-//!
-//! ON or OFF is an answer on disk: the update machine owns this copy when
-//! `state.json` exists AND the running executable is the installed one
-//! ([`Layout::owns`]). On macOS a bundle running from the install dir with
-//! no state describing it adopts itself at its start ([`install::adopt`]).
-//! `cargo run`, a bare binary out of the tarball, and a copy launched from
-//! anywhere else (a translocated one too) run with the updater off and
-//! touch nothing. Of the processes an install runs at once, one is its
-//! updater: the one holding `<updates>/lock` ([`hold_install`]).
-//!
-//! ```text
-//! Linux  (<data> = $XDG_DATA_HOME, else ~/.local/share):
-//!   <data>/ducktape/releases/<sha>/ducktape-app
-//!   <data>/ducktape/releases/<sha>.partial        a resumable download
-//!   <data>/ducktape/current  -> releases/<sha>    the install path, flipped by rename(2)
-//!   <data>/ducktape/previous -> releases/<sha>
-//!   <data>/applications/dev.ducktape.app.desktop  Exec= current/ducktape-app
-//! macOS  (<install> = $DUCKTAPE_INSTALL_DIR, else /Applications):
-//!   <install>/Ducktape.app                        the CURRENT release, whole
-//!   <updates>/releases.noindex/<sha>/Ducktape.app previous and staged releases
-//!   <updates>/releases.noindex/<sha>.partial
-//!   <updates>/previous -> releases.noindex/<sha>
-//!   <updates>/swap.json                           the bundle swap's journal
-//!   <updates>/executables.json                    each staged release's executable digest
-//! both   (<updates> = <config>/ducktape/updates, the app's config dir):
-//!   <updates>/state.json                          the machine's phase
-//!   <updates>/channel                             the channel picked (stable when absent)
-//!   <updates>/automatic                           `off` when updating automatically is off (on otherwise)
-//!   <updates>/lock                                held by the install's one updater
-//!   <updates>/seen.json                           the highest sequence each channel has shown
-//!   <updates>/keys/successor.json                 a key rotation this install saw
-//! ```
-//! Every path is absolute under those roots, never relative to the running
-//! executable. On macOS the installed bundle is the one app LaunchServices
-//! knows of this install: Spotlight skips `releases.noindex`, a swap
-//! registers the bundle it put in place, and a bundle is unregistered
-//! before it is removed ([`macos::launch_services`]).
+//! The app updates itself: [`boot`], at the top of `main`, flips, rolls back and runs the release that should run,
+//! [`channel`] checks and stages the next one while the app runs, and [`install`] lays down a clean install.
+//! They share only what is on disk; what that is, and the rules all three keep, is `ARCHITECTURE.md`, Updates.
 
 mod boot;
 mod channel;
@@ -63,11 +12,11 @@ mod tests;
 
 pub(crate) use boot::boot;
 pub(crate) use channel::{
-    RESTART_WAITER, Updates, automate, check_now, choose, on_moved, rendered, restart,
+    RESTART_WAITER, Updates, automate, came_up, check_now, choose, on_moved, restart,
     restart_waiter, update_now, updates,
 };
 #[cfg(test)]
-pub(crate) use channel::{elsewhere_for_test, rendered_here};
+pub(crate) use channel::{came_up_here, elsewhere_for_test};
 pub(crate) use ducktape_updater::layout::Channel;
 pub(crate) use install::install_cli;
 
@@ -83,6 +32,7 @@ use ducktape_updater::{Phase, Sha, state};
 const TARGET: &str = "ducktape::update";
 const APP_EXE: &str = "ducktape-app";
 const BUNDLE: &str = "Ducktape.app";
+const PUBLISHED: bool = option_env!("DUCKTAPE_NODE_RELEASE").is_some();
 const PARTIAL_SUFFIX: &str = ".partial";
 const RELEASES: &str = match cfg!(target_os = "macos") {
     true => "releases.noindex",
@@ -106,13 +56,25 @@ pub(crate) struct Layout {
 
 impl Layout {
     pub(crate) fn host() -> Option<Layout> {
+        let own = std::env::current_exe()
+            .and_then(|own| own.canonicalize())
+            .ok();
+        Layout::of(own.as_deref())
+    }
+
+    fn destination() -> Option<Layout> {
+        Layout::of(None)
+    }
+
+    fn of(own: Option<&Path>) -> Option<Layout> {
         let updates = crate::backend::config_dir().ok()?.join("updates");
         let data = crate::backend::data_dir().ok()?;
         let data_home = data.parent()?.to_path_buf();
         let install = match cfg!(target_os = "macos") {
-            true => std::env::var_os("DUCKTAPE_INSTALL_DIR")
-                .filter(|dir| !dir.is_empty())
-                .map_or_else(|| PathBuf::from("/Applications"), PathBuf::from),
+            true => macos::install_root(
+                std::env::var_os("DUCKTAPE_INSTALL_DIR").filter(|dir| !dir.is_empty()),
+                own.filter(|_| PUBLISHED),
+            ),
             false => data,
         };
         Some(Layout {
@@ -138,8 +100,8 @@ impl Layout {
         self.updates.join("seen.json")
     }
 
-    fn successor_path(&self) -> PathBuf {
-        self.updates.join("keys").join("successor.json")
+    fn handovers_path(&self) -> PathBuf {
+        self.updates.join("keys").join("handovers.json")
     }
 
     fn journal_path(&self) -> PathBuf {
@@ -552,8 +514,8 @@ mod layout_tests {
             PathBuf::from("/s/data/applications/dev.ducktape.app.desktop")
         );
         assert_eq!(
-            layout.successor_path(),
-            PathBuf::from("/s/cfg/ducktape/updates/keys/successor.json")
+            layout.handovers_path(),
+            PathBuf::from("/s/cfg/ducktape/updates/keys/handovers.json")
         );
     }
 
@@ -590,6 +552,7 @@ mod layout_tests {
             current: Sha::digest(b"a"),
             previous: None,
             pinned_sequence: 3,
+            refused: None,
         });
         persist(&path, state::encode(&phase).as_bytes()).unwrap();
         assert_eq!(read_state(&path).unwrap(), Some(phase));

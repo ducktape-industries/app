@@ -7,8 +7,9 @@ use std::fmt;
 
 use serde::{Deserialize, Serialize};
 
+use crate::keys::TrustedKeys;
 use crate::sha::Sha;
-use crate::verify::{Refusal, SignedManifest, TrustedKeys, VerifiedManifest, verify_manifest};
+use crate::verify::{Refusal, SignedManifest, VerifiedManifest, verify_manifest};
 
 pub const RECORD: u32 = 1;
 

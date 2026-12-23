@@ -1,36 +1,6 @@
-//! The macOS side: a release is the whole `Ducktape.app`, so a flip swaps
-//! bundles, a copy keeps a bundle whole, and a staged bundle's code signature
-//! is checked before it may run.
-//!
-//! The installed `<install>/Ducktape.app` is swapped whole against the staged
-//! one with `renamex_np(RENAME_SWAP)` (atomic, same volume), and the old
-//! bundle — now sitting at the staged path — is moved to
-//! `releases.noindex/<from>/Ducktape.app`, which `previous` then names. Both paths
-//! hold a bundle before AND after the swap, so the flip first records the
-//! incoming executable's digest in `<updates>/swap.json`; a boot in
-//! `Swapping` hashes the installed executable against it to learn whether the
-//! swap landed, then finishes the bookkeeping.
-//!
-//! A bundle dragged over the installed one (from a DMG, older or newer) is
-//! not the release the state names, and the boot step adopts it
-//! ([`describes`]). It tells by the running executable's digest: a release
-//! laid down by `install` or adopted is named by that digest already; one
-//! staged from an archive is named by the archive's, so its executable's is
-//! recorded as it stages, in `<updates>/executables.json`.
-//!
-//! The installed bundle is the one app of the install LaunchServices knows.
-//! It registers, within seconds, any bundle that appears where Spotlight
-//! looks, and keeps the record by path after the bundle is gone; so the
-//! releases dir is one Spotlight skips, the swap registers the installed
-//! path again for the bundle now there, and a removal unregisters first
-//! ([`launch_services`]).
-//!
-//! The release a flip put in place starts as a new launch of the installed
-//! bundle ([`open_new`]), never by `exec` from the one that flipped.
-//!
-//! Everything here compiles on every platform so the Linux build type-checks
-//! it; only the swap call itself is macOS's, and the boot step reaches this
-//! module on macOS alone.
+//! The macOS side: a release is the whole `Ducktape.app`, so a flip swaps bundles (`renamex_np(RENAME_SWAP)`), a copy
+//! keeps a bundle whole, and a staged bundle's code signature is checked before it may run.
+//! All of it compiles on every platform, so the Linux build type-checks it; only the swap call is macOS's.
 #![cfg_attr(not(target_os = "macos"), allow(dead_code))]
 
 use std::os::unix::fs::MetadataExt as _;
@@ -38,11 +8,11 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
 use std::collections::BTreeMap;
-use std::ffi::OsString;
+use std::ffi::{OsStr, OsString};
 
 use ducktape_updater::{Phase, Sha, SwapState};
 
-use super::{Layout, Refusal};
+use super::{BUNDLE, Layout, Refusal, TARGET};
 
 pub(super) fn verify_bundle(bundle: &Path) -> Result<(), Refusal> {
     let status = Command::new("/usr/bin/codesign")
@@ -63,11 +33,32 @@ pub(super) fn verify_bundle(bundle: &Path) -> Result<(), Refusal> {
 }
 
 pub(super) fn describes(layout: &Layout, phase: &Phase, own: Sha) -> bool {
-    let known = executables(layout);
-    let runs = |release: Sha| known.get(&release).copied().unwrap_or(release) == own;
     match phase {
-        Phase::Swapping(swapping) => runs(swapping.from) || runs(swapping.to),
-        phase => runs(phase.current()),
+        Phase::Swapping(swapping) => {
+            runs(layout, swapping.from, own) || runs(layout, swapping.to, own)
+        }
+        phase => runs(layout, phase.current(), own),
+    }
+}
+
+fn runs(layout: &Layout, release: Sha, executable: Sha) -> bool {
+    executables(layout)
+        .get(&release)
+        .copied()
+        .unwrap_or(release)
+        == executable
+}
+
+pub(super) fn install_root(named: Option<OsString>, own: Option<&Path>) -> PathBuf {
+    let runs_from = own
+        .and_then(|own| own.ancestors().nth(3))
+        .filter(|bundle| bundle.file_name() == Some(OsStr::new(BUNDLE)))
+        .and_then(Path::parent)
+        .filter(|root| super::require_writable(root).is_ok());
+    match (named, runs_from) {
+        (Some(named), _) => PathBuf::from(named),
+        (None, Some(root)) => root.to_path_buf(),
+        (None, None) => PathBuf::from("/Applications"),
     }
 }
 
@@ -162,10 +153,10 @@ pub(super) fn launch_services(bundle: &Path, registered: bool) {
     };
     match registered {
         true => {
-            tracing::warn!(target: super::TARGET, event = "app_update_launch_services_failed", flag, bundle = %bundle.display(), said)
+            tracing::warn!(target: TARGET, event = "app_update_launch_services_failed", flag, bundle = %bundle.display(), said)
         }
         false => {
-            tracing::debug!(target: super::TARGET, event = "app_update_launch_services_failed", flag, bundle = %bundle.display(), said)
+            tracing::debug!(target: TARGET, event = "app_update_launch_services_failed", flag, bundle = %bundle.display(), said)
         }
     }
 }
@@ -189,86 +180,119 @@ pub(super) fn open_new(bundle: &Path, args: &[OsString]) -> Result<(), String> {
 
 #[derive(Debug, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
 struct Journal {
+    #[serde(default)]
+    from: Option<Sha>,
     to: Sha,
     app_digest: Sha,
     swapped_with: PathBuf,
 }
 
-pub(super) fn swap_bundles(layout: &Layout, from: Sha, to: Sha) -> Result<(), Refusal> {
+pub(super) fn flip(layout: &Layout, from: Sha, to: Sha) -> Result<(), Refusal> {
+    finish_standing_swap(layout, None);
+    super::require_release(layout, to)?;
+    verify_bundle(&layout.staged_bundle(to))?;
+    swap_bundles(layout, from, to)
+}
+
+fn swap_bundles(layout: &Layout, from: Sha, to: Sha) -> Result<(), Refusal> {
     let installed = layout.installed_bundle();
     let staged = layout.staged_bundle(to);
-    super::require_release(layout, to)?;
     super::require_writable(&layout.install)?;
-    let park = layout.staged_bundle(from);
-    if std::fs::symlink_metadata(&park).is_ok() {
-        return Err(Refusal::new(
-            "park_slot_occupied",
-            format!("{} already exists; remove it first", park.display()),
-        ));
-    }
+    super::remove_leftover(&layout.release_dir(from))?;
     let source = same_volume_copy(&staged, &layout.install, to)?;
     let journal = Journal {
+        from: Some(from),
         to,
         app_digest: super::digest_file(&super::bundle_exe(&source))?,
         swapped_with: source.clone(),
     };
     let text = serde_json::to_string_pretty(&journal).expect("a Journal serializes");
     super::persist(&layout.journal_path(), text.as_bytes())?;
-    rename_swap(&installed, &source)?;
-    park_outgoing_bundle_and_clear_swap_journal(layout, from, to, &journal)
+    if let Err(refusal) = rename_swap(&installed, &source) {
+        clear_journal(layout);
+        if source != staged {
+            super::remove_leftover(&source)?;
+        }
+        return Err(refusal);
+    }
+    launch_services(&installed, true);
+    finish_standing_swap(layout, None);
+    Ok(())
 }
 
-fn park_outgoing_bundle_and_clear_swap_journal(
-    layout: &Layout,
-    from: Sha,
-    to: Sha,
-    journal: &Journal,
-) -> Result<(), Refusal> {
-    let park = layout.staged_bundle(from);
+pub(super) fn resolve_swap(layout: &Layout, from: Sha, to: Sha) -> Result<SwapState, Refusal> {
+    let installed = super::digest_file(&super::bundle_exe(&layout.installed_bundle()))?;
+    if runs(layout, to, installed) {
+        launch_services(&layout.installed_bundle(), true);
+        finish_standing_swap(layout, Some(from));
+        return Ok(SwapState::Landed);
+    }
+    if runs(layout, from, installed) {
+        clear_journal(layout);
+        return Ok(SwapState::Untouched);
+    }
+    Err(Refusal::new(
+        "install_path_unknown",
+        format!(
+            "{} is neither side of the swap",
+            layout.installed_bundle().display()
+        ),
+    ))
+}
+
+fn finish_standing_swap(layout: &Layout, from: Option<Sha>) {
+    let journal = match standing_journal(layout) {
+        Ok(Some(journal)) => journal,
+        Ok(None) => return,
+        Err(refusal) => {
+            warn_unparked(&refusal);
+            clear_journal(layout);
+            return;
+        }
+    };
+    let parked = match journal.from.or(from) {
+        Some(from) => park(layout, from, &journal),
+        None => Ok(()),
+    };
+    match parked {
+        Ok(()) => clear_journal(layout),
+        Err(refusal) => warn_unparked(&refusal),
+    }
+}
+
+fn standing_journal(layout: &Layout) -> Result<Option<Journal>, Refusal> {
+    let path = layout.journal_path();
+    super::refuse_symlink(&path)?;
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(Refusal::io("journal_unreadable", &path, &error)),
+    };
+    serde_json::from_str(&text)
+        .map(Some)
+        .map_err(|error| Refusal::new("journal_invalid", format!("{}: {error}", path.display())))
+}
+
+fn park(layout: &Layout, from: Sha, journal: &Journal) -> Result<(), Refusal> {
     let old_still_at_swap_path = std::fs::symlink_metadata(&journal.swapped_with).is_ok();
     if old_still_at_swap_path {
         let parent = layout.release_dir(from);
         std::fs::create_dir_all(&parent)
             .map_err(|error| Refusal::io("park_failed", &parent, &error))?;
-        super::move_tree(&journal.swapped_with, &park)?;
+        super::move_tree(&journal.swapped_with, &layout.staged_bundle(from))?;
     }
-    launch_services(&layout.installed_bundle(), true);
-    let _ = std::fs::remove_dir(layout.release_dir(to));
-    super::replace_symlink(&layout.previous_link(), &Layout::link_target(from))?;
-    let path = layout.journal_path();
-    std::fs::remove_file(&path).map_err(|error| Refusal::io("journal_unremovable", &path, &error))
+    super::remove_leftover(&layout.release_dir(journal.to))?;
+    super::replace_symlink(&layout.previous_link(), &Layout::link_target(from))
 }
 
-pub(super) fn resolve_swap(layout: &Layout, from: Sha, to: Sha) -> Result<SwapState, Refusal> {
-    let path = layout.journal_path();
-    super::refuse_symlink(&path)?;
-    let text = match std::fs::read_to_string(&path) {
-        Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok(SwapState::Untouched);
-        }
-        Err(error) => return Err(Refusal::io("journal_unreadable", &path, &error)),
-    };
-    let journal: Journal = serde_json::from_str(&text)
-        .map_err(|error| Refusal::new("journal_invalid", format!("{}: {error}", path.display())))?;
-    if journal.to != to {
-        return Err(Refusal::new(
-            "journal_mismatch",
-            format!("{} names another release", path.display()),
-        ));
+fn clear_journal(layout: &Layout) {
+    if let Err(refusal) = super::remove_leftover(&layout.journal_path()) {
+        warn_unparked(&refusal);
     }
-    let installed = super::digest_file(&super::bundle_exe(&layout.installed_bundle()))?;
-    match installed == journal.app_digest {
-        true => {
-            park_outgoing_bundle_and_clear_swap_journal(layout, from, to, &journal)?;
-            Ok(SwapState::Landed)
-        }
-        false => {
-            std::fs::remove_file(&path)
-                .map_err(|error| Refusal::io("journal_unremovable", &path, &error))?;
-            Ok(SwapState::Untouched)
-        }
-    }
+}
+
+fn warn_unparked(refusal: &Refusal) {
+    tracing::warn!(target: TARGET, event = "app_update_swap_unfinished", reason = refusal.reason, detail = %refusal.detail);
 }
 
 fn same_volume_copy(staged: &Path, install: &Path, sha: Sha) -> Result<PathBuf, Refusal> {
@@ -311,6 +335,109 @@ fn rename_swap(_: &Path, _: &Path) -> Result<(), Refusal> {
         "bundle_swap_needs_macos",
         "a whole-bundle swap is a macOS operation",
     ))
+}
+
+#[cfg(test)]
+mod resolve_tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt as _;
+
+    fn layout(root: &Path) -> Layout {
+        Layout {
+            updates: root.join("updates"),
+            install: root.join("apps"),
+            data_home: root.join("data"),
+        }
+    }
+
+    fn put(bundle: &Path, app: &[u8]) {
+        let exe = super::super::bundle_exe(bundle);
+        std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+        std::fs::write(&exe, app).unwrap();
+        std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+
+    #[test]
+    fn a_flip_parks_what_the_last_one_left_before_it_asks_for_the_release() {
+        let root = tempfile::tempdir().unwrap();
+        let layout = layout(root.path());
+        let (a, b) = (Sha::digest(b"app-a"), Sha::digest(b"app-b"));
+        put(&layout.installed_bundle(), b"app-b");
+        put(&layout.staged_bundle(b), b"app-a");
+        let journal = Journal {
+            from: Some(a),
+            to: b,
+            app_digest: b,
+            swapped_with: layout.staged_bundle(b),
+        };
+        let text = serde_json::to_string(&journal).unwrap();
+        super::super::persist(&layout.journal_path(), text.as_bytes()).unwrap();
+        assert!(flip(&layout, b, a).is_err(), "no bundle here is signed");
+        let parked = super::super::digest_file(&super::super::bundle_exe(&layout.staged_bundle(a)));
+        assert_eq!(parked, Ok(a));
+        assert!(!layout.journal_path().exists());
+    }
+
+    #[test]
+    fn a_swap_whose_journal_is_gone_is_told_by_the_program_installed() {
+        let root = tempfile::tempdir().unwrap();
+        let layout = layout(root.path());
+        let (a, b) = (Sha::digest(b"app-a"), Sha::digest(b"b"));
+        keep_executables(&layout, &BTreeMap::from([(b, Sha::digest(b"app-b"))])).unwrap();
+        for (installed, told) in [
+            (&b"app-b"[..], Ok(SwapState::Landed)),
+            (b"app-a", Ok(SwapState::Untouched)),
+            (b"neither", Err("install_path_unknown")),
+        ] {
+            put(&layout.installed_bundle(), installed);
+            let resolved = resolve_swap(&layout, a, b).map_err(|refusal| refusal.reason);
+            assert_eq!(resolved, told);
+        }
+    }
+
+    #[test]
+    fn a_swap_that_landed_unparked_is_landed_and_parked_by_the_next_start() {
+        let root = tempfile::tempdir().unwrap();
+        let layout = layout(root.path());
+        let (a, b) = (Sha::digest(b"app-a"), Sha::digest(b"app-b"));
+        put(&layout.installed_bundle(), b"app-b");
+        put(&layout.staged_bundle(b), b"app-a");
+        let journal = Journal {
+            from: Some(a),
+            to: b,
+            app_digest: b,
+            swapped_with: layout.staged_bundle(b),
+        };
+        let text = serde_json::to_string(&journal).unwrap();
+        super::super::persist(&layout.journal_path(), text.as_bytes()).unwrap();
+        std::fs::write(layout.release_dir(a), b"in the way").unwrap();
+        assert_eq!(resolve_swap(&layout, a, b), Ok(SwapState::Landed));
+        assert!(layout.journal_path().exists(), "still to be parked");
+
+        std::fs::remove_file(layout.release_dir(a)).unwrap();
+        assert_eq!(resolve_swap(&layout, a, b), Ok(SwapState::Landed));
+        let parked = super::super::digest_file(&super::super::bundle_exe(&layout.staged_bundle(a)));
+        assert_eq!(parked, Ok(a));
+        assert!(!layout.journal_path().exists());
+        assert!(!layout.release_dir(b).exists());
+    }
+
+    #[test]
+    fn the_install_root_is_the_folder_the_bundle_runs_from_when_it_can_be_written() {
+        let root = tempfile::tempdir().unwrap();
+        let own = super::super::bundle_exe(&root.path().join(BUNDLE));
+        let renamed = super::super::bundle_exe(&root.path().join("Ducktape 2.app"));
+        let mounted = super::super::bundle_exe(Path::new("/nowhere/Ducktape.app"));
+        let applications = PathBuf::from("/Applications");
+        assert_eq!(install_root(None, Some(&own)), root.path());
+        assert_eq!(install_root(None, Some(&renamed)), applications);
+        assert_eq!(install_root(None, Some(&mounted)), applications);
+        assert_eq!(install_root(None, None), applications);
+        assert_eq!(
+            install_root(Some("/named".into()), Some(&own)),
+            PathBuf::from("/named")
+        );
+    }
 }
 
 #[cfg(all(test, target_os = "macos"))]
@@ -358,14 +485,14 @@ mod tests {
     }
 
     #[test]
-    fn a_journal_tells_which_side_of_a_crashed_swap_is_live() {
+    fn a_crashed_swap_finishes_from_the_side_the_installed_program_is_on() {
         let root = tempfile::tempdir().unwrap();
         let layout = layout(root.path());
-        let (a, b) = (Sha::digest(b"a"), Sha::digest(b"b"));
-        assert_eq!(resolve_swap(&layout, a, b), Ok(SwapState::Untouched));
+        let (a, b) = (Sha::digest(b"app-a"), Sha::digest(b"app-b"));
         bundle(&layout.installed_bundle(), b"app-a");
         bundle(&layout.staged_bundle(b), b"app-b");
         let journal = Journal {
+            from: None,
             to: b,
             app_digest: Sha::digest(b"app-b"),
             swapped_with: layout.staged_bundle(b),

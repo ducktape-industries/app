@@ -9,9 +9,11 @@ publish = false
 # (`Phase` × `Event` → `Phase` + `Command`s), the signed release-manifest
 # codec + ed25519 signature verification, and the `state.json` codec. No I/O,
 # no clock, no network: `ducktape-app` drives `step` at boot (flip, rollback,
-# exec) and while it runs (fetch, download, verify, stage), and the two share
-# nothing but `state.json`. Its binaries are the signer's: `publish-release`
-# signs a release and `sign-record` a roll's record.
+# exec) and while it runs (fetch, download, verify, try out, stage), and the two share
+# nothing but `state.json`. `release-keys.json` holds the release key's
+# handovers, for the app and the signer alike. Its binaries are the signer's:
+# `publish-release` signs a release, `sign-record` a roll's record, and
+# `hand-over` prints the next `release-keys.json`.
 [dependencies]
 serde = { workspace = true }
 serde_json = { workspace = true }

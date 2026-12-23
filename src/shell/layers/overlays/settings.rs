@@ -1109,6 +1109,10 @@ impl OverlayLayer {
                 ));
                 return rows;
             }
+            Updates::Stopped(said) => {
+                rows.push(status(said, None, false));
+                return rows;
+            }
             Updates::Elsewhere => {
                 rows.push(status(
                     t.says(

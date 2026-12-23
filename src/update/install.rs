@@ -32,7 +32,7 @@ const ICON: &[u8] = include_bytes!("../../assets/icon.svg");
 
 /// `ducktape-app install`, from the command line: the exit status.
 pub(crate) fn install_cli() -> i32 {
-    let installed = match (Layout::host(), std::env::current_exe()) {
+    let installed = match (Layout::destination(), std::env::current_exe()) {
         (Some(layout), Ok(own)) => install(&layout, &own).map(|sha| (layout, sha)),
         _ => Err(Refusal::new(
             "layout_unresolvable",
@@ -86,13 +86,6 @@ pub(super) fn adopt(layout: &Layout, own: &Path) -> Result<Phase, Refusal> {
     Ok(adopted)
 }
 
-/// The state rebuilt from the install on disk, for a `state.json` that does
-/// not parse (the boot step's): with no backward compatibility, any change
-/// to its shape would otherwise switch every install's updater off for good.
-/// macOS adopts the running bundle; Linux keeps the release the install path
-/// names, which must be the image that runs (its sequence is the pin). As
-/// after an install, nothing to go back to and nothing staged; the channel,
-/// the automatic switch, `seen.json` and a successor key stay.
 pub(super) fn rebuild(layout: &Layout, own: &Path) -> Result<Phase, Refusal> {
     if cfg!(target_os = "macos") {
         return adopt(layout, own);
@@ -139,6 +132,7 @@ fn fresh(layout: &Layout, sha: Sha) -> Result<Phase, Refusal> {
         current: sha,
         previous: None,
         pinned_sequence: super::own_sequence(),
+        refused: None,
     });
     super::persist_phase(layout, &fresh)?;
     Ok(fresh)

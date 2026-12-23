@@ -1000,18 +1000,33 @@ fn a_card_follows_its_request_off(cx: &mut TestAppContext) {
     assert_eq!(consent::front(), None);
 }
 
-/// A window's first frame is the self-update's healthy signal: the window
-/// asks for it as it opens, and it is sent once that frame comes round.
 #[gpui_kit::test]
-fn a_windows_first_frame_tells_the_updater_it_rendered(cx: &mut TestAppContext) {
-    let before = crate::update::rendered_here();
+fn a_windows_first_frame_tells_the_updater_it_came_up(cx: &mut TestAppContext) {
+    let before = crate::update::came_up_here();
     let (app, key) = console(cx);
     let handle = app
         .windows
         .read_with(cx, |windows, _| windows.handles()[&key]);
     cx.update_window(handle, |_, window, cx| window.simulate_next_frame(cx))
         .unwrap();
-    assert_eq!(crate::update::rendered_here(), before + 1);
+    assert_eq!(crate::update::came_up_here(), before + 1);
+}
+
+#[gpui_kit::test]
+fn a_start_at_login_tells_the_updater_it_came_up(cx: &mut TestAppContext) {
+    let before = crate::update::came_up_here();
+    let app = cx.update(|cx| {
+        gpui_kit::init(cx);
+        entities(cx)
+    });
+    let launch = crate::shell::Launch {
+        args: vec![crate::shell::AT_LOGIN.into()],
+        ..Default::default()
+    };
+    cx.update(|cx| crate::shell::boot::console(&app, None, launch, cx));
+    cx.run_until_parked();
+    assert_eq!(window_count(&app, cx), 0);
+    assert_eq!(crate::update::came_up_here(), before + 1);
 }
 
 // ---------- Keep on Top ----------

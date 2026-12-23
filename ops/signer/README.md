@@ -20,8 +20,8 @@ phone archive holds back TestFlight alone and the desktop release goes out. `ann
 `mirror` waits on it): it asks the signer to post those notes under the release `publish` signed, in the room the job's env `ROOM`
 names, which the signer's config bounds (`publish.app.announce.rooms`). `r2-mirror` and `testflight`
 use `r2.sh`, which writes `contract/<N>/<client>.json` in R2, the record core's `ducktape roll` waits on for
-each client (desktop-stable, phone) before it stamps N, after `<client>.json.sig`, the release key's
-signature over the record's bytes under its own namespace (`RECORD_NS`, so no record signature is a
+each client (desktop-stable, phone) before it stamps N, after `<client>.json.sig`, the signature over the
+record's bytes by the key that signs the release it names, under its own namespace (`RECORD_NS`, so no record signature is a
 release signature): `r2.sh` builds `sign-record` (crates/updater) from the signer's checkout before it
 reads the key, as `release-manifest` builds `publish-release`. N is the `NODE_CONTRACT` of the commit
 that was built, which its `linux` job writes in `plan.json`; no node is asked for it.
@@ -133,6 +133,47 @@ Application identity (its private key allowing `codesign`), and generic password
 
 `SIGNER_KEYCHAIN` names the keychain that holds them, when it isn't the default search list.
 Nothing a tool prints names a key; what it prints stays in the signer's own log.
+
+### Changing the release key
+
+The app pins one key (`RELEASE_KEY`, `crates/updater/src/release.rs`) and never needs a new pin:
+`crates/updater/release-keys.json` holds the handovers made since, each signed by the key before
+it. The app, `publish-release` and `sign-record` are all built with that file, and every channel file carries
+the whole of it, so an install reaches the newest key at its next check however many releases it
+missed, with updating automatically off too. A handover is only ever added at the end: an install
+refuses a chain that parts from the one it walked (`handover_forked`).
+
+- **To name the next key**, run `RELEASE_SIGNING_KEY=<the newest key's seed> cargo run -p
+  ducktape-updater --bin hand-over -- <the next key, 64 hex> <first sequence | reserve>` and land
+  what it prints as `release-keys.json`. A sequence is a commit's time in unix seconds: the next
+  key signs every release from that one on, and `publish-release` and `sign-record` refuse any other seed.
+  The seed of the key in use is read as these tools read it, in a shell its keychain is unlocked for:
+  `security find-generic-password -s dev.ducktape.signer -a release-signing-key -w "$SIGNER_KEYCHAIN"`.
+- **To keep a spare**, name it with `reserve`: it signs no release, and may sign the next handover.
+  Its seed is for the day the key in use is lost, so it is kept away from this Mac. From then on
+  the spare is the newest key, so it signs every later handover, a planned one too: with every copy
+  of its seed lost, the installs that are out can be led to no other key. Keep two copies apart.
+
+  Any Mac with Xcode's tools makes one, offline, on a USB stick named `SPARE`; a file already
+  there is left as it is, and nothing secret is printed:
+
+  ```sh
+  cd /Volumes/SPARE && swift -e 'import Foundation; import CryptoKit; let seed = Curve25519.Signing.PrivateKey().rawRepresentation; try Data(seed.map { String(format: "%02x", $0) }.joined().utf8).write(to: URL(fileURLWithPath: "ducktape-spare-key.txt"), options: .withoutOverwriting); print("saved")'
+  ```
+
+  This prints the public key of the seed on the stick, which `hand-over` takes. Later it checks a
+  copy: it prints the `to` of the spare's handover in `release-keys.json`, or that copy is no good.
+
+  ```sh
+  cd /Volumes/SPARE && swift -e 'import Foundation; import CryptoKit; let hex = Array(try String(contentsOfFile: "ducktape-spare-key.txt", encoding: .utf8).filter(\.isHexDigit)); let seed = Data(stride(from: 0, to: hex.count, by: 2).compactMap { UInt8(String(hex[$0...$0 + 1]), radix: 16) }); print(try Curve25519.Signing.PrivateKey(rawRepresentation: seed).publicKey.rawRepresentation.map { String(format: "%02x", $0) }.joined())'
+  ```
+- **When the key in use is lost or has leaked**, run `hand-over` with the spare's seed, naming a
+  new key from one past the last release you published. An install that has that release then takes
+  nothing the old key signs. Name a new spare right after, with the new key's seed. Without a
+  spare, a lost key cannot be replaced on the installs that are out.
+- A new chain reaches installs once the checkout these tools run from holds it: move the signer's
+  checkout to that commit, then publish. The keychain's `release-signing-key` changes with the
+  first release the new key signs.
 
 `signer-tools-test.py` runs every tool here over stubs of `security`, the signing scripts,
 `cargo`, `curl`, `aws` and `xcodebuild` (`python3 ops/signer/signer-tools-test.py`, on Linux too).

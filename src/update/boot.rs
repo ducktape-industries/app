@@ -1,42 +1,17 @@
-//! The boot step, at the very top of `main` before gpui starts: read
-//! `state.json`, run [`step`] on [`Event::Boot`], perform the qualify, flip or
-//! rollback it is told, and make sure the image that goes on is the release
-//! the install path names, running it if not. On Linux it is `exec`ed: same
-//! PID, argv passed through untouched (a `duck://` URL rides there), so the
-//! process the session started IS the app. On macOS it starts as a new
-//! launch of the installed bundle and this process exits
-//! ([`super::macos::open_new`]): an `exec`ed image would be judged by the
-//! bundle this process was launched as, the release before. What goes with
-//! this process: a `duck://` link that started an app with a flip pending
-//! (its Apple Event is read only once AppKit runs, after this step), and a
-//! terminal launch's terminal and environment (the new launch is
-//! LaunchServices', with launchd's, as from the Dock).
-//!
-//! The image a flip starts runs this same step first: it finds
-//! `PendingHealthy{boots: 0}`, counts itself (`boots: 1`) and goes on. If it
-//! never renders a frame, the next start finds `boots: 1` and flips back.
-//!
-//! A `state.json` that does not parse is rebuilt from the install on disk
-//! ([`super::install::rebuild`]), as an install would have written it.
-//!
-//! When the update machinery cannot be trusted (a link where a file should
-//! be, a flip that refused, an `exec` or launch that failed) the process
-//! goes on as the app with the updater off and says why under
-//! `ducktape::update`: the boot step's one job is to never strand the user.
+//! The boot step, before gpui starts: it runs [`step`] on [`Event::Boot`], performs the flip or rollback it is told and
+//! makes sure the image that goes on is the release the install path names: `exec` on Linux, a new launch on macOS.
+//! It never strands the user: what it cannot do stops the updater for this start alone, and the app goes on.
 
-use std::io::Read as _;
-use std::os::fd::AsRawFd as _;
 use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
-use std::process::{Command as Process, Stdio};
-use std::time::{Duration, Instant};
+use std::process::Command as Process;
 
 use ducktape_updater::{Command, Event, Phase, Sha, SwapState, step};
 use tracing::{debug, info, warn};
 
 use super::{Layout, Refusal, TARGET};
 
-const STAGED_VERSION_PROBE_TIMEOUT: Duration = Duration::from_secs(10);
+const CONTRADICTED: [&str; 2] = ["install_path_unknown", "install_path_mismatch"];
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Boot {
@@ -50,75 +25,123 @@ pub(crate) fn boot() {
     let (Some(layout), Ok(own)) = (Layout::host(), std::env::current_exe()) else {
         return;
     };
-    match boot_at(&layout, &own) {
-        Ok(Boot::Off) => {
+    let own_id = match super::file_id(&own) {
+        Ok(own_id) => own_id,
+        Err(refusal) => return super::channel::stopped(&refusal),
+    };
+    let booted = match boot_at(&layout, &own) {
+        Ok(Boot::Exec(exe)) => {
+            let refusal = start(&layout, &exe);
+            warn!(target: TARGET, event = "app_update_refused", reason = refusal.reason, detail = %refusal.detail, "the release did not start");
+            match start_refused_at(&layout, own_id) {
+                Ok(Boot::Exec(_)) => Err(refusal),
+                went_back => went_back,
+            }
+        }
+        booted => booted,
+    };
+    match booted {
+        Ok(Boot::Off | Boot::Exec(_)) => {
             debug!(target: TARGET, event = "app_update_off", "not an installed copy: the updater is off");
         }
         Ok(Boot::Elsewhere) => {
             debug!(target: TARGET, event = "app_update_held", "another process runs this install's updater");
             super::channel::elsewhere();
-            take_over(layout, &own);
+            take_over(layout, own, own_id);
         }
         Ok(Boot::Run(phase)) => super::channel::arm(layout, phase),
-        Ok(Boot::Exec(_)) if cfg!(target_os = "macos") => {
-            let bundle = layout.installed_bundle();
-            info!(target: TARGET, event = "app_update_launch", bundle = %bundle.display());
-            super::let_go_install(&layout);
-            let args: Vec<_> = std::env::args_os().skip(1).collect();
-            match super::macos::open_new(&bundle, &args) {
-                Ok(()) => std::process::exit(0),
-                Err(said) => {
-                    warn!(target: TARGET, event = "app_update_refused", reason = "launch_failed", said, "going on as this image with the updater off")
-                }
-            }
-        }
-        Ok(Boot::Exec(exe)) => {
-            info!(target: TARGET, event = "app_update_exec", exe = %exe.display());
-            let error = Process::new(&exe).args(std::env::args_os().skip(1)).exec();
-            warn!(target: TARGET, event = "app_update_refused", reason = "exec_failed", %error, "going on as this image with the updater off");
-        }
-        Err(refusal) => {
-            warn!(target: TARGET, event = "app_update_refused", reason = refusal.reason, detail = %refusal.detail, "going on with the updater off");
-        }
+        Err(refusal) => stop(&layout, &refusal),
     }
 }
 
-fn take_over(layout: Layout, own: &Path) {
-    let own_id = match super::file_id(own) {
-        Ok(own_id) => own_id,
-        Err(refusal) => {
-            warn!(target: TARGET, event = "app_update_refused", reason = refusal.reason, detail = %refusal.detail, "going on with the updater off");
-            return;
-        }
-    };
+fn stop(layout: &Layout, refusal: &Refusal) {
+    super::let_go_install(layout);
+    super::channel::stopped(refusal);
+}
+
+fn start(layout: &Layout, exe: &Path) -> Refusal {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if cfg!(target_os = "macos") {
+        let bundle = layout.installed_bundle();
+        info!(target: TARGET, event = "app_update_launch", bundle = %bundle.display());
+        super::let_go_install(layout);
+        return match super::macos::open_new(&bundle, &args) {
+            Ok(()) => std::process::exit(0),
+            Err(said) => Refusal::new("launch_failed", said),
+        };
+    }
+    info!(target: TARGET, event = "app_update_exec", exe = %exe.display());
+    let error = Process::new(exe).args(args).exec();
+    Refusal::io("exec_failed", exe, &error)
+}
+
+pub(super) fn start_refused_at(layout: &Layout, own_id: (u64, u64)) -> Result<Boot, Refusal> {
+    if !super::hold_install(layout)? {
+        return Ok(Boot::Elsewhere);
+    }
+    let phase = super::read_state(&layout.state_path())?.ok_or_else(|| state_missing(layout))?;
+    settle(layout, own_id, phase, Event::StartRefused)
+}
+
+fn state_missing(layout: &Layout) -> Refusal {
+    Refusal::new(
+        "state_missing",
+        format!("{} does not exist", layout.state_path().display()),
+    )
+}
+
+fn take_over(layout: Layout, own: PathBuf, own_id: (u64, u64)) {
     let waiting = std::thread::Builder::new()
         .name("updater-wait".into())
         .spawn(move || {
-            let taken = super::wait_install(&layout).and_then(|()| takeover_at(&layout, own_id));
+            let taken =
+                super::wait_install(&layout).and_then(|()| takeover_at(&layout, &own, own_id));
             match taken {
                 Ok(Some(phase)) => {
                     info!(target: TARGET, event = "app_update_taken_over");
                     super::channel::took_over(layout, phase);
                 }
-                Ok(None) => {
-                    super::let_go_install(&layout);
-                    info!(target: TARGET, event = "app_update_moved", "the install names another release now: the updater stays off until a restart");
-                }
-                Err(refusal) => {
-                    warn!(target: TARGET, event = "app_update_refused", reason = refusal.reason, detail = %refusal.detail, "going on with the updater off");
-                }
+                Ok(None) => stop(
+                    &layout,
+                    &Refusal::new(
+                        "another_release_installed",
+                        "the install names another release than the one that runs",
+                    ),
+                ),
+                Err(refusal) => stop(&layout, &refusal),
             }
         });
     if let Err(error) = waiting {
-        warn!(target: TARGET, event = "app_update_disabled", %error, "no thread to wait for the updater");
+        super::channel::stopped(&Refusal::new("no_thread", error.to_string()));
     }
 }
 
-pub(super) fn takeover_at(layout: &Layout, own_id: (u64, u64)) -> Result<Option<Phase>, Refusal> {
-    let Some(phase) = super::read_state(&layout.state_path())? else {
+pub(super) fn takeover_at(
+    layout: &Layout,
+    own: &Path,
+    own_id: (u64, u64),
+) -> Result<Option<Phase>, Refusal> {
+    let runs_what_is_installed = super::file_id(&layout.app_exe())? == own_id;
+    if !runs_what_is_installed {
         return Ok(None);
-    };
-    Ok((super::file_id(&layout.app_exe())? == own_id).then_some(phase))
+    }
+    let read = super::read_state(&layout.state_path())?;
+    phase_of_this_install(layout, own, read).map(Some)
+}
+
+fn phase_of_this_install(
+    layout: &Layout,
+    own: &Path,
+    read: Option<Phase>,
+) -> Result<Phase, Refusal> {
+    if cfg!(not(target_os = "macos")) {
+        return read.ok_or_else(|| state_missing(layout));
+    }
+    let running = super::digest_file(own)?;
+    match read.filter(|phase| super::macos::describes(layout, phase, running)) {
+        Some(phase) => Ok(phase),
+        None => super::install::adopt(layout, own),
+    }
 }
 
 pub(super) fn boot_at(layout: &Layout, own: &Path) -> Result<Boot, Refusal> {
@@ -130,28 +153,11 @@ pub(super) fn boot_at(layout: &Layout, own: &Path) -> Result<Boot, Refusal> {
         return Ok(Boot::Elsewhere);
     }
     let own_id = super::file_id(own)?;
-    let phase = match super::read_state(&layout.state_path()) {
-        Err(refusal) if refusal.reason == "state_invalid" => {
-            warn!(target: TARGET, event = "app_update_state_rebuilt", detail = %refusal.detail, "state.json does not parse: rebuilt from the install on disk");
-            Some(super::install::rebuild(layout, own)?)
-        }
+    let read = match super::read_state(&layout.state_path()) {
+        Err(refusal) if refusal.reason == "state_invalid" => Some(rebuilt(layout, own, &refusal)?),
         read => read?,
     };
-    let adopting = cfg!(target_os = "macos")
-        && match &phase {
-            Some(phase) => !super::macos::describes(layout, phase, super::digest_file(own)?),
-            None => true,
-        };
-    let phase = match (phase, adopting) {
-        (_, true) => super::install::adopt(layout, own)?,
-        (Some(phase), false) => phase,
-        (None, false) => {
-            return Err(Refusal::new(
-                "state_missing",
-                format!("{} does not exist", layout.state_path().display()),
-            ));
-        }
-    };
+    let phase = phase_of_this_install(layout, own, read)?;
     let first = match &phase {
         Phase::Staged(staged) if staged.channel != super::channel::read_channel(layout).name() => {
             warn!(target: TARGET, event = "app_update_refused", reason = "other_channel", staged = %staged.staged, channel = %staged.channel, "the device follows another channel now; not flipped");
@@ -163,6 +169,26 @@ pub(super) fn boot_at(layout: &Layout, own: &Path) -> Result<Boot, Refusal> {
         }
         _ => Event::Boot,
     };
+    match settle(layout, own_id, phase, first) {
+        Err(refusal) if CONTRADICTED.contains(&refusal.reason) => {
+            let phase = rebuilt(layout, own, &refusal)?;
+            settle(layout, own_id, phase, Event::Boot)
+        }
+        settled => settled,
+    }
+}
+
+fn rebuilt(layout: &Layout, own: &Path, refusal: &Refusal) -> Result<Phase, Refusal> {
+    warn!(target: TARGET, event = "app_update_state_rebuilt", reason = refusal.reason, detail = %refusal.detail, "rebuilt from the install on disk");
+    super::install::rebuild(layout, own)
+}
+
+fn settle(
+    layout: &Layout,
+    own_id: (u64, u64),
+    phase: Phase,
+    first: Event,
+) -> Result<Boot, Refusal> {
     let phase = drive(layout, phase, first)?;
     if cfg!(not(target_os = "macos")) {
         let points_at = super::read_link(&layout.current_link())?;
@@ -186,52 +212,73 @@ pub(super) fn boot_at(layout: &Layout, own: &Path) -> Result<Boot, Refusal> {
     }
 }
 
-fn drive(layout: &Layout, mut phase: Phase, mut event: Event) -> Result<Phase, Refusal> {
-    loop {
-        let (next, commands) = step(phase, event);
-        phase = next;
-        let mut answer = None;
-        for command in commands {
-            match command {
-                Command::Persist(written) => super::persist_phase(layout, &written)?,
-                Command::Flip { from, to } => {
-                    flip(layout, from, to)?;
-                    info!(target: TARGET, event = "app_update_flipped", %from, %to);
+fn drive(layout: &Layout, mut phase: Phase, first: Event) -> Result<Phase, Refusal> {
+    let mut next = Some(first);
+    while let Some(event) = next.take() {
+        let (_, commands) = step(phase.clone(), event);
+        next = perform(layout, commands, &mut phase)?;
+    }
+    Ok(phase)
+}
+
+fn perform(
+    layout: &Layout,
+    commands: Vec<Command>,
+    phase: &mut Phase,
+) -> Result<Option<Event>, Refusal> {
+    for command in commands {
+        match command {
+            Command::Persist(written) => {
+                super::persist_phase(layout, &written)?;
+                *phase = written;
+            }
+            Command::Flip { from, to } => {
+                if let Err(refusal) = flip(layout, from, to) {
+                    warn!(target: TARGET, event = "app_update_refused", stage = "flip", %to, reason = refusal.reason, detail = %refusal.detail);
+                    return Ok(Some(Event::SwapRefused {
+                        reason: refusal.reason.into(),
+                    }));
                 }
-                Command::ResolveSwap { from, to } => {
-                    answer = Some(Event::SwapResolved(resolve(layout, from, to)?));
-                }
-                Command::Qualify(sha) => answer = Some(qualify(layout, sha)),
-                Command::Exec(sha) => {
-                    debug!(target: TARGET, release = %sha, "the install path names it")
-                }
-                Command::Banner(banner) => super::channel::note_banner(&banner),
-                Command::Gc { keep } => super::collect(layout, &keep),
-                command @ (Command::Fetch
-                | Command::Download { .. }
-                | Command::Verify(_)
-                | Command::PinSuccessor(_)) => {
-                    return Err(Refusal::new(
-                        "app_only_command",
-                        format!("a boot was told to {command:?}; that is the running app's"),
-                    ));
-                }
+                info!(target: TARGET, event = "app_update_flipped", %from, %to);
+            }
+            Command::ResolveSwap { from, to } => {
+                return resolve(layout, from, to).map(|side| Some(Event::SwapResolved(side)));
+            }
+            Command::Exec(sha) => {
+                debug!(target: TARGET, release = %sha, "the install path names it")
+            }
+            Command::Banner(banner) => super::channel::note_banner(&banner),
+            Command::Gc { keep } => super::collect(layout, &keep),
+            command @ (Command::Fetch
+            | Command::Download { .. }
+            | Command::Verify(_)
+            | Command::Qualify(_)) => {
+                return Err(Refusal::new(
+                    "app_only_command",
+                    format!("a boot was told to {command:?}; that is the running app's"),
+                ));
             }
         }
-        match answer {
-            Some(answered) => event = answered,
-            None => return Ok(phase),
-        }
     }
+    Ok(None)
 }
 
 fn flip(layout: &Layout, from: Sha, to: Sha) -> Result<(), Refusal> {
     if cfg!(target_os = "macos") {
-        return super::macos::swap_bundles(layout, from, to);
+        return super::macos::flip(layout, from, to);
     }
     super::require_release(layout, to)?;
-    super::replace_symlink(&layout.previous_link(), &Layout::link_target(from))?;
-    super::replace_symlink(&layout.current_link(), &Layout::link_target(to))
+    super::replace_symlink(&layout.current_link(), &Layout::link_target(to))?;
+    name_previous(layout, from);
+    Ok(())
+}
+
+fn name_previous(layout: &Layout, from: Sha) {
+    if let Err(refusal) =
+        super::replace_symlink(&layout.previous_link(), &Layout::link_target(from))
+    {
+        warn!(target: TARGET, event = "app_update_previous_unnamed", reason = refusal.reason, detail = %refusal.detail);
+    }
 }
 
 fn resolve(layout: &Layout, from: Sha, to: Sha) -> Result<SwapState, Refusal> {
@@ -240,7 +287,7 @@ fn resolve(layout: &Layout, from: Sha, to: Sha) -> Result<SwapState, Refusal> {
     }
     let points_at = super::read_link(&layout.current_link())?;
     if points_at.as_deref() == Some(Layout::link_target(to).as_path()) {
-        super::replace_symlink(&layout.previous_link(), &Layout::link_target(from))?;
+        name_previous(layout, from);
         return Ok(SwapState::Landed);
     }
     if points_at.as_deref() == Some(Layout::link_target(from).as_path()) {
@@ -253,56 +300,4 @@ fn resolve(layout: &Layout, from: Sha, to: Sha) -> Result<SwapState, Refusal> {
             layout.current_link().display()
         ),
     ))
-}
-
-fn qualify(layout: &Layout, sha: Sha) -> Event {
-    let whole =
-        super::require_release(layout, sha).and_then(|()| match cfg!(target_os = "macos") {
-            true => super::macos::verify_bundle(&layout.staged_bundle(sha)),
-            false => Ok(()),
-        });
-    let answered = whole
-        .map_err(|refusal| refusal.reason.to_string())
-        .and_then(|()| answers_version(&layout.release_exe(sha), STAGED_VERSION_PROBE_TIMEOUT));
-    match answered {
-        Ok(()) => Event::QualifyPassed(sha),
-        Err(reason) => {
-            warn!(target: TARGET, event = "app_update_refused", %sha, %reason, "the staged release failed to qualify; staying on the current one");
-            Event::QualifyFailed { sha, reason }
-        }
-    }
-}
-
-pub(super) fn answers_version(exe: &Path, timeout: Duration) -> Result<(), String> {
-    let mut child = Process::new(exe)
-        .arg("--version")
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|_| "qualify_spawn_failed".to_string())?;
-    let deadline = Instant::now() + timeout;
-    let status = loop {
-        match child.try_wait() {
-            Ok(Some(status)) => break status,
-            Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(20)),
-            _ => {
-                let _ = child.kill();
-                let _ = child.wait();
-                return Err("qualify_timeout".into());
-            }
-        }
-    };
-    let mut said = [0u8; 64];
-    let read = child.stdout.take().map_or(0, |mut stdout| {
-        // SAFETY: an open descriptor and flag constants.
-        unsafe { libc::fcntl(stdout.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK) };
-        stdout.read(&mut said).unwrap_or(0)
-    });
-    match (status.code(), said[..read].starts_with(b"ducktape-app ")) {
-        (Some(0), true) => Ok(()),
-        (Some(0), false) => Err("qualify_unrecognized".into()),
-        (Some(code), _) => Err(format!("qualify_exit_{code}")),
-        (None, _) => Err("qualify_killed".into()),
-    }
 }

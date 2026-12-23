@@ -1290,10 +1290,7 @@ impl Windows {
                 window.on_window_should_close(cx, move |window, cx| {
                     lets_close(&closing, key, window, cx)
                 });
-                // the self-update's healthy signal: the window drew, and the
-                // platform's frame loop came round for it
-                #[cfg(not(target_arch = "wasm32"))]
-                window.on_next_frame(|_, _| crate::update::rendered());
+                window.on_next_frame(|_, _| crate::shell::boot::came_up());
                 if launcher
                     && let Err(error) =
                         windows::set_resizable(window, false, Some(windows::traffic_lights(kind)))

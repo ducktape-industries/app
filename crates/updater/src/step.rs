@@ -1,58 +1,13 @@
-//! `step`: the one visible dispatch. Every `(Phase, Event)` pair is routed
-//! by the single `match` in [`step`] to a handler named for the pair; the
-//! pairs that mean nothing in a phase are listed there too and leave the
-//! phase unchanged with no commands. No `_` arm: a new `Event` or `Phase`
-//! variant must fail the build until it is routed (a source-parsing test in
-//! this file holds that shape).
-//!
-//! Handlers DECIDE and return the next phase plus commands; they never
-//! perform an effect. The executor performs the commands in order.
-//!
-//! The flows, as the executor sees them:
-//! - `Idle` + `Tick` → `Fetch`; `ManifestFetched(Ok)` newer than the pin
-//!   with a host artifact that is not `current` → `Downloading` +
-//!   `Download`; equal to the pin → `Banner(UpToDate)`; older →
-//!   `Refused(SequenceNotNewer)`. `DownloadFinished` → `Verify`; `Verified` →
-//!   (`PinSuccessor`) → `Staged` + `Gc` (the partial) + `Banner(Ready)`.
-//! - `Boot` while `Staged` → `Qualify`; `QualifyPassed` → `Persist(Swapping)`
-//!   → `Flip` → `Persist(PendingHealthy{boots: 0})` → `Exec`, the swap
-//!   adopting the staged sequence as the pin; `QualifyFailed` → stay
-//!   `Staged` with the reason persisted as `refused`, `Banner` names it.
-//! - A staged release does not close the channel: `Staged` + `Tick` →
-//!   `Fetch`. A newer sequence discards the staged release (`Persist(Idle)`,
-//!   `Gc`) and is offered as `Idle` offers it. The staged sequence, or a
-//!   lower one, changes nothing and repeats no banner. A discarded release
-//!   never ran, so the pin never took its sequence and it is offered again
-//!   like any newer one.
-//! - `PendingHealthy` + `Rendered` → `Idle` + `Gc`. `Boot` with `boots == 0`
-//!   (the exec'd image's own boot step) → `boots: 1`; `Boot` with
-//!   `boots ≥ 1` (the next start, and nothing rendered) → flip back →
-//!   `RolledBack` → `Exec`. `Boot` while `Swapping` → `ResolveSwap`;
-//!   `SwapResolved` finishes the swap from whichever side landed.
-//!   `pinned_sequence` never lowers, so the release rolled back from is not
-//!   downloaded again: a newer sequence supersedes it. The app reads the
-//!   rollback (`DismissRollbackNotice`) → `Idle` + `Gc`: the failed release
-//!   and whatever the flip left go.
-//! - `ChannelChanged` drops a release the old channel offered: `Downloading`
-//!   or `Staged` → `Persist(Idle)` + `Gc`. What runs and its pin stay, so a
-//!   switch never downgrades: the next check takes the new channel's release
-//!   only when its sequence is newer than the pin. Sequences are one order
-//!   across channels (a release's sequence is its commit's committer time).
-//! - Updating automatically off: a check's `ManifestFetched` with
-//!   `take: Nothing` names a newer release (`Banner(Available)`) and
-//!   downloads nothing; `take: Asked` ("Update now") downloads and stages it
-//!   as `Automatic` does, marked `asked`. A staged release is superseded only
-//!   by a check that takes. `AutomaticOff` drops a release the updater took
-//!   on its own as `ChannelChanged` does; one the person asked for stays, and
-//!   the next start flips to it.
-//! - A boot whose command list carries no `Exec` runs [`Phase::current`].
+//! `step`: the one visible dispatch. A single `match` routes every `(Phase, Event)` pair to a handler named for it, the
+//! pairs that mean nothing in a phase too, with no `_` arm (a test here holds that shape).
+//! Handlers decide and return the next phase and the commands; the executor performs those in order.
 
 use std::cmp::Ordering;
 
 use crate::manifest::Platform;
 use crate::phase::{
-    Command, Downloading, Event, Idle, PendingHealthy, Phase, RollbackReason, RolledBack, Staged,
-    SwapState, Swapping, Take, UpdateBanner,
+    Command, Downloading, Event, Idle, PendingHealthy, Phase, RefusedRelease, RollbackReason,
+    RolledBack, Staged, SwapState, Swapping, Take, UpdateBanner,
 };
 use crate::sha::Sha;
 use crate::verify::{Refusal, VerifiedManifest};
@@ -60,6 +15,10 @@ use crate::verify::{Refusal, VerifiedManifest};
 /// Advance the machine by one event.
 pub fn step(phase: Phase, event: Event) -> (Phase, Vec<Command>) {
     match (phase, event) {
+        (phase, Event::NotSaved { reason }) => {
+            banner_only(phase, UpdateBanner::NotSaved { reason })
+        }
+
         (Phase::Idle(idle), Event::Tick) => idle_tick(idle),
         (Phase::Idle(idle), Event::ManifestFetched { result, take }) => {
             idle_manifest_fetched(idle, result, take)
@@ -68,6 +27,8 @@ pub fn step(phase: Phase, event: Event) -> (Phase, Vec<Command>) {
             phase @ Phase::Idle(_),
             Event::Boot
             | Event::SwapResolved(_)
+            | Event::SwapRefused { .. }
+            | Event::StartRefused
             | Event::DownloadFinished { .. }
             | Event::DownloadFailed { .. }
             | Event::Verified(_)
@@ -75,12 +36,13 @@ pub fn step(phase: Phase, event: Event) -> (Phase, Vec<Command>) {
             | Event::QualifyPassed(_)
             | Event::QualifyFailed { .. }
             | Event::DismissRollbackNotice
-            | Event::Rendered
+            | Event::CameUp
             | Event::ChannelChanged
             | Event::AutomaticOff,
         ) => unchanged(phase),
 
         (Phase::Downloading(downloading), Event::Boot) => downloading_boot(downloading),
+        (Phase::Downloading(downloading), Event::Tick) => downloading_tick(downloading),
         (Phase::Downloading(downloading), Event::DownloadFinished { sha }) => {
             downloading_download_finished(downloading, sha)
         }
@@ -93,6 +55,12 @@ pub fn step(phase: Phase, event: Event) -> (Phase, Vec<Command>) {
         (Phase::Downloading(downloading), Event::VerifyRefused { sha, reason }) => {
             downloading_verify_refused(downloading, sha, reason)
         }
+        (Phase::Downloading(downloading), Event::QualifyPassed(sha)) => {
+            downloading_qualify_passed(downloading, sha)
+        }
+        (Phase::Downloading(downloading), Event::QualifyFailed { sha, reason }) => {
+            downloading_qualify_failed(downloading, sha, reason)
+        }
         (Phase::Downloading(downloading), Event::ChannelChanged) => {
             downloading_channel_changed(downloading)
         }
@@ -102,19 +70,14 @@ pub fn step(phase: Phase, event: Event) -> (Phase, Vec<Command>) {
         (
             phase @ Phase::Downloading(_),
             Event::SwapResolved(_)
+            | Event::SwapRefused { .. }
+            | Event::StartRefused
             | Event::ManifestFetched { .. }
-            | Event::QualifyPassed(_)
-            | Event::QualifyFailed { .. }
             | Event::DismissRollbackNotice
-            | Event::Rendered
-            | Event::Tick,
+            | Event::CameUp,
         ) => unchanged(phase),
 
         (Phase::Staged(staged), Event::Boot) => staged_boot(staged),
-        (Phase::Staged(staged), Event::QualifyPassed(sha)) => staged_qualify_passed(staged, sha),
-        (Phase::Staged(staged), Event::QualifyFailed { sha, reason }) => {
-            staged_qualify_failed(staged, sha, reason)
-        }
         (Phase::Staged(staged), Event::Tick) => staged_tick(staged),
         (Phase::Staged(staged), Event::ManifestFetched { result, take }) => {
             staged_manifest_fetched(staged, result, take)
@@ -124,21 +87,8 @@ pub fn step(phase: Phase, event: Event) -> (Phase, Vec<Command>) {
         (
             phase @ Phase::Staged(_),
             Event::SwapResolved(_)
-            | Event::DownloadFinished { .. }
-            | Event::DownloadFailed { .. }
-            | Event::Verified(_)
-            | Event::VerifyRefused { .. }
-            | Event::DismissRollbackNotice
-            | Event::Rendered,
-        ) => unchanged(phase),
-
-        (Phase::Swapping(swapping), Event::Boot) => swapping_boot(swapping),
-        (Phase::Swapping(swapping), Event::SwapResolved(state)) => {
-            swapping_resolved(swapping, state)
-        }
-        (
-            phase @ Phase::Swapping(_),
-            Event::ManifestFetched { .. }
+            | Event::SwapRefused { .. }
+            | Event::StartRefused
             | Event::DownloadFinished { .. }
             | Event::DownloadFailed { .. }
             | Event::Verified(_)
@@ -146,17 +96,19 @@ pub fn step(phase: Phase, event: Event) -> (Phase, Vec<Command>) {
             | Event::QualifyPassed(_)
             | Event::QualifyFailed { .. }
             | Event::DismissRollbackNotice
-            | Event::Rendered
-            | Event::Tick
-            | Event::ChannelChanged
-            | Event::AutomaticOff,
+            | Event::CameUp,
         ) => unchanged(phase),
 
-        (Phase::PendingHealthy(pending), Event::Boot) => pending_healthy_boot(pending),
-        (Phase::PendingHealthy(pending), Event::Rendered) => pending_healthy_rendered(pending),
+        (Phase::Swapping(swapping), Event::Boot) => swapping_boot(swapping),
+        (Phase::Swapping(swapping), Event::SwapResolved(state)) => {
+            swapping_resolved(swapping, state)
+        }
+        (Phase::Swapping(swapping), Event::SwapRefused { reason }) => {
+            swapping_refused(swapping, reason)
+        }
         (
-            phase @ Phase::PendingHealthy(_),
-            Event::SwapResolved(_)
+            phase @ Phase::Swapping(_),
+            Event::StartRefused
             | Event::ManifestFetched { .. }
             | Event::DownloadFinished { .. }
             | Event::DownloadFailed { .. }
@@ -165,7 +117,28 @@ pub fn step(phase: Phase, event: Event) -> (Phase, Vec<Command>) {
             | Event::QualifyPassed(_)
             | Event::QualifyFailed { .. }
             | Event::DismissRollbackNotice
+            | Event::CameUp
             | Event::Tick
+            | Event::ChannelChanged
+            | Event::AutomaticOff,
+        ) => unchanged(phase),
+
+        (Phase::PendingHealthy(pending), Event::Boot) => pending_healthy_boot(pending),
+        (Phase::PendingHealthy(pending), Event::StartRefused) => pending_healthy_go_back(pending),
+        (Phase::PendingHealthy(pending), Event::CameUp) => pending_healthy_came_up(pending),
+        (Phase::PendingHealthy(pending), Event::Tick) => pending_healthy_tick(pending),
+        (
+            phase @ Phase::PendingHealthy(_),
+            Event::SwapResolved(_)
+            | Event::SwapRefused { .. }
+            | Event::ManifestFetched { .. }
+            | Event::DownloadFinished { .. }
+            | Event::DownloadFailed { .. }
+            | Event::Verified(_)
+            | Event::VerifyRefused { .. }
+            | Event::QualifyPassed(_)
+            | Event::QualifyFailed { .. }
+            | Event::DismissRollbackNotice
             | Event::ChannelChanged
             | Event::AutomaticOff,
         ) => unchanged(phase),
@@ -173,10 +146,13 @@ pub fn step(phase: Phase, event: Event) -> (Phase, Vec<Command>) {
         (Phase::RolledBack(rolled_back), Event::DismissRollbackNotice) => {
             rolled_back_dismiss(rolled_back)
         }
+        (Phase::RolledBack(rolled_back), Event::Tick) => rolled_back_tick(rolled_back),
         (
             phase @ Phase::RolledBack(_),
             Event::Boot
             | Event::SwapResolved(_)
+            | Event::SwapRefused { .. }
+            | Event::StartRefused
             | Event::ManifestFetched { .. }
             | Event::DownloadFinished { .. }
             | Event::DownloadFailed { .. }
@@ -184,8 +160,7 @@ pub fn step(phase: Phase, event: Event) -> (Phase, Vec<Command>) {
             | Event::VerifyRefused { .. }
             | Event::QualifyPassed(_)
             | Event::QualifyFailed { .. }
-            | Event::Rendered
-            | Event::Tick
+            | Event::CameUp
             | Event::ChannelChanged
             | Event::AutomaticOff,
         ) => unchanged(phase),
@@ -238,6 +213,13 @@ fn offer_newer(idle: Idle, verified: VerifiedManifest, take: Take) -> (Phase, Ve
     if already_running {
         return banner_only(Phase::Idle(idle), UpdateBanner::UpToDate);
     }
+    let refused_before = idle
+        .refused
+        .clone()
+        .filter(|refused| refused.release == artifact.sha256);
+    if let (Some(refused), Take::Automatic) = (refused_before, take) {
+        return banner_only(Phase::Idle(idle), UpdateBanner::ReleaseRefused(refused));
+    }
     if take == Take::Nothing {
         let available = UpdateBanner::Available {
             offered: artifact.sha256,
@@ -255,7 +237,6 @@ fn offer_newer(idle: Idle, verified: VerifiedManifest, take: Take) -> (Phase, Ve
         sequence: manifest.sequence,
         display: manifest.release.display.clone(),
         channel: manifest.channel.clone(),
-        successor_key: manifest.successor_key.clone(),
         asked: take == Take::Asked,
     };
     let download = Command::Download {
@@ -267,51 +248,63 @@ fn offer_newer(idle: Idle, verified: VerifiedManifest, take: Take) -> (Phase, Ve
     (phase.clone(), vec![Command::Persist(phase), download])
 }
 
-fn persist_then_flip_and_exec(
-    from: Sha,
-    to: Sha,
-    pinned_sequence: u64,
-    display: String,
-) -> (Phase, Vec<Command>) {
-    let swapping = Phase::Swapping(Swapping {
-        from,
-        to,
-        pinned_sequence,
-        display: display.clone(),
+fn persist_then_flip_and_exec(swapping: Swapping) -> (Phase, Vec<Command>) {
+    let mut commands = vec![Command::Persist(Phase::Swapping(swapping.clone()))];
+    commands.push(Command::Flip {
+        from: swapping.from,
+        to: swapping.to,
     });
-    let (pending, finish) = persist_pending_health_and_exec(from, to, pinned_sequence, display);
-    let mut commands = vec![Command::Persist(swapping), Command::Flip { from, to }];
+    let (flipped, finish) = persist_flipped_and_exec(swapping);
     commands.extend(finish);
-    (pending, commands)
+    (flipped, commands)
 }
 
-fn persist_pending_health_and_exec(
-    from: Sha,
-    to: Sha,
-    pinned_sequence: u64,
-    display: String,
-) -> (Phase, Vec<Command>) {
-    let pending = Phase::PendingHealthy(PendingHealthy {
-        current: to,
-        previous: from,
-        boots: 0,
-        pinned_sequence,
-        display,
-    });
-    (
-        pending.clone(),
-        vec![Command::Persist(pending), Command::Exec(to)],
-    )
+fn persist_flipped_and_exec(swapping: Swapping) -> (Phase, Vec<Command>) {
+    let flipped = if swapping.rolls_back {
+        Phase::RolledBack(RolledBack {
+            current: swapping.to,
+            failed: swapping.from,
+            reason: RollbackReason::NeverRendered,
+            pinned_sequence: swapping.pinned_sequence,
+            display: swapping.display,
+        })
+    } else {
+        Phase::PendingHealthy(PendingHealthy {
+            current: swapping.to,
+            previous: swapping.from,
+            boots: 0,
+            pinned_sequence: swapping
+                .pinned_sequence
+                .max(swapping.sequence.unwrap_or_default()),
+            display: swapping.display,
+        })
+    };
+    let commands = vec![
+        Command::Persist(flipped.clone()),
+        Command::Exec(swapping.to),
+    ];
+    (flipped, commands)
 }
 
 fn downloading_boot(downloading: Downloading) -> (Phase, Vec<Command>) {
-    let idle = Phase::Idle(Idle {
+    let idle = Phase::Idle(before_the_offer(&downloading));
+    (idle.clone(), vec![Command::Persist(idle)])
+}
+
+fn downloading_tick(downloading: Downloading) -> (Phase, Vec<Command>) {
+    let idle = Phase::Idle(before_the_offer(&downloading));
+    (idle.clone(), vec![Command::Persist(idle), Command::Fetch])
+}
+
+fn before_the_offer(downloading: &Downloading) -> Idle {
+    Idle {
         current: downloading.current,
         previous: downloading.previous,
         pinned_sequence: downloading.pinned_sequence,
-    });
-    (idle.clone(), vec![Command::Persist(idle)])
+        refused: None,
+    }
 }
+
 fn downloading_download_finished(downloading: Downloading, sha: Sha) -> (Phase, Vec<Command>) {
     let is_stale = sha != downloading.target;
     if is_stale {
@@ -341,6 +334,14 @@ fn downloading_verified(downloading: Downloading, sha: Sha) -> (Phase, Vec<Comma
     if is_stale {
         return unchanged(Phase::Downloading(downloading));
     }
+    (Phase::Downloading(downloading), vec![Command::Qualify(sha)])
+}
+
+fn downloading_qualify_passed(downloading: Downloading, sha: Sha) -> (Phase, Vec<Command>) {
+    let is_stale = sha != downloading.target;
+    if is_stale {
+        return unchanged(Phase::Downloading(downloading));
+    }
     let staged = Phase::Staged(Staged {
         current: downloading.current,
         previous: downloading.previous,
@@ -349,26 +350,53 @@ fn downloading_verified(downloading: Downloading, sha: Sha) -> (Phase, Vec<Comma
         sequence: downloading.sequence,
         display: downloading.display.clone(),
         channel: downloading.channel.clone(),
-        refused: None,
         asked: downloading.asked,
     });
-    let banner = UpdateBanner::Ready {
-        staged: downloading.target,
-        display: downloading.display,
-    };
-    let mut commands: Vec<Command> = downloading
-        .successor_key
-        .map(Command::PinSuccessor)
-        .into_iter()
-        .collect();
-    commands.push(Command::Persist(staged.clone()));
     let keep = [downloading.current, downloading.target]
         .into_iter()
         .chain(downloading.previous)
         .collect();
-    commands.push(Command::Gc { keep });
-    commands.push(Command::Banner(banner));
+    let banner = UpdateBanner::Ready {
+        staged: downloading.target,
+        display: downloading.display,
+    };
+    let commands = vec![
+        Command::Persist(staged.clone()),
+        Command::Gc { keep },
+        Command::Banner(banner),
+    ];
     (staged, commands)
+}
+
+fn downloading_qualify_failed(
+    downloading: Downloading,
+    sha: Sha,
+    reason: String,
+) -> (Phase, Vec<Command>) {
+    let is_stale = sha != downloading.target;
+    if is_stale {
+        return unchanged(Phase::Downloading(downloading));
+    }
+    let refused = RefusedRelease {
+        release: sha,
+        display: downloading.display.clone(),
+        reason,
+    };
+    stay_without(before_the_offer(&downloading), refused)
+}
+
+fn stay_without(idle: Idle, refused: RefusedRelease) -> (Phase, Vec<Command>) {
+    let keep = std::iter::once(idle.current).chain(idle.previous).collect();
+    let idle = Phase::Idle(Idle {
+        refused: Some(refused.clone()),
+        ..idle
+    });
+    let commands = vec![
+        Command::Persist(idle.clone()),
+        Command::Gc { keep },
+        Command::Banner(UpdateBanner::ReleaseRefused(refused)),
+    ];
+    (idle, commands)
 }
 
 fn downloading_verify_refused(
@@ -388,11 +416,7 @@ fn downloading_verify_refused(
 }
 
 fn downloading_channel_changed(downloading: Downloading) -> (Phase, Vec<Command>) {
-    let idle = Idle {
-        current: downloading.current,
-        previous: downloading.previous,
-        pinned_sequence: downloading.pinned_sequence,
-    };
+    let idle = before_the_offer(&downloading);
     let keep = std::iter::once(idle.current).chain(idle.previous).collect();
     let commands = vec![
         Command::Persist(Phase::Idle(idle.clone())),
@@ -409,11 +433,7 @@ fn downloading_automatic_off(downloading: Downloading) -> (Phase, Vec<Command>) 
 }
 
 fn abandon_download(downloading: Downloading, banner: UpdateBanner) -> (Phase, Vec<Command>) {
-    let idle = Phase::Idle(Idle {
-        current: downloading.current,
-        previous: downloading.previous,
-        pinned_sequence: downloading.pinned_sequence,
-    });
+    let idle = Phase::Idle(before_the_offer(&downloading));
     (
         idle.clone(),
         vec![Command::Persist(idle), Command::Banner(banner)],
@@ -421,36 +441,15 @@ fn abandon_download(downloading: Downloading, banner: UpdateBanner) -> (Phase, V
 }
 
 fn staged_boot(staged: Staged) -> (Phase, Vec<Command>) {
-    let qualify = Command::Qualify(staged.staged);
-    (Phase::Staged(staged), vec![qualify])
-}
-
-fn staged_qualify_passed(staged: Staged, sha: Sha) -> (Phase, Vec<Command>) {
-    let is_stale = sha != staged.staged;
-    if is_stale {
-        return unchanged(Phase::Staged(staged));
-    }
-    let adopted = staged.pinned_sequence.max(staged.sequence);
-    persist_then_flip_and_exec(staged.current, staged.staged, adopted, staged.display)
-}
-
-fn staged_qualify_failed(staged: Staged, sha: Sha, reason: String) -> (Phase, Vec<Command>) {
-    let is_stale = sha != staged.staged;
-    if is_stale {
-        return unchanged(Phase::Staged(staged));
-    }
-    let refused = Phase::Staged(Staged {
-        refused: Some(reason.clone()),
-        ..staged
-    });
-    let banner = UpdateBanner::QualifyFailed {
-        staged: sha,
-        reason,
-    };
-    (
-        refused.clone(),
-        vec![Command::Persist(refused), Command::Banner(banner)],
-    )
+    persist_then_flip_and_exec(Swapping {
+        from: staged.current,
+        to: staged.staged,
+        pinned_sequence: staged.pinned_sequence,
+        previous: staged.previous,
+        sequence: Some(staged.sequence),
+        rolls_back: false,
+        display: staged.display,
+    })
 }
 
 fn staged_tick(staged: Staged) -> (Phase, Vec<Command>) {
@@ -496,6 +495,7 @@ fn persist_idle_before_collecting_staged_release(staged: Staged) -> (Idle, Vec<C
         current: staged.current,
         previous: staged.previous,
         pinned_sequence: staged.pinned_sequence,
+        refused: None,
     };
     let keep = std::iter::once(idle.current).chain(idle.previous).collect();
     let commands = vec![
@@ -514,17 +514,43 @@ fn swapping_boot(swapping: Swapping) -> (Phase, Vec<Command>) {
 }
 
 fn swapping_resolved(swapping: Swapping, state: SwapState) -> (Phase, Vec<Command>) {
-    let (from, to) = (swapping.from, swapping.to);
-    let (pending, finish) =
-        persist_pending_health_and_exec(from, to, swapping.pinned_sequence, swapping.display);
+    let flip = Command::Flip {
+        from: swapping.from,
+        to: swapping.to,
+    };
+    let (flipped, finish) = persist_flipped_and_exec(swapping);
     match state {
-        SwapState::Landed => (pending, finish),
+        SwapState::Landed => (flipped, finish),
         SwapState::Untouched => {
-            let mut commands = vec![Command::Flip { from, to }];
-            commands.extend(finish);
-            (pending, commands)
+            let commands = std::iter::once(flip).chain(finish).collect();
+            (flipped, commands)
         }
     }
+}
+
+fn swapping_refused(swapping: Swapping, reason: String) -> (Phase, Vec<Command>) {
+    if swapping.rolls_back {
+        let pending = Phase::PendingHealthy(PendingHealthy {
+            current: swapping.from,
+            previous: swapping.to,
+            boots: 1,
+            pinned_sequence: swapping.pinned_sequence,
+            display: swapping.display,
+        });
+        return (pending.clone(), vec![Command::Persist(pending)]);
+    }
+    let runs_on = Idle {
+        current: swapping.from,
+        previous: swapping.previous,
+        pinned_sequence: swapping.pinned_sequence,
+        refused: None,
+    };
+    let refused = RefusedRelease {
+        release: swapping.to,
+        display: swapping.display,
+        reason,
+    };
+    stay_without(runs_on, refused)
 }
 
 fn pending_healthy_boot(pending: PendingHealthy) -> (Phase, Vec<Command>) {
@@ -536,36 +562,33 @@ fn pending_healthy_boot(pending: PendingHealthy) -> (Phase, Vec<Command>) {
         });
         return (counted.clone(), vec![Command::Persist(counted)]);
     }
-    let swapping = Phase::Swapping(Swapping {
+    pending_healthy_go_back(pending)
+}
+
+fn pending_healthy_go_back(pending: PendingHealthy) -> (Phase, Vec<Command>) {
+    persist_then_flip_and_exec(Swapping {
         from: pending.current,
         to: pending.previous,
         pinned_sequence: pending.pinned_sequence,
-        display: String::new(),
-    });
-    let rolled_back = Phase::RolledBack(RolledBack {
-        current: pending.previous,
-        failed: pending.current,
-        reason: RollbackReason::NeverRendered,
-        pinned_sequence: pending.pinned_sequence,
+        previous: None,
+        sequence: None,
+        rolls_back: true,
         display: pending.display,
-    });
-    let commands = vec![
-        Command::Persist(swapping),
-        Command::Flip {
-            from: pending.current,
-            to: pending.previous,
-        },
-        Command::Persist(rolled_back.clone()),
-        Command::Exec(pending.previous),
-    ];
-    (rolled_back, commands)
+    })
 }
 
-fn pending_healthy_rendered(pending: PendingHealthy) -> (Phase, Vec<Command>) {
+fn pending_healthy_tick(pending: PendingHealthy) -> (Phase, Vec<Command>) {
+    let (idle, mut commands) = pending_healthy_came_up(pending);
+    commands.push(Command::Fetch);
+    (idle, commands)
+}
+
+fn pending_healthy_came_up(pending: PendingHealthy) -> (Phase, Vec<Command>) {
     let idle = Phase::Idle(Idle {
         current: pending.current,
         previous: Some(pending.previous),
         pinned_sequence: pending.pinned_sequence,
+        refused: None,
     });
     let gc = Command::Gc {
         keep: vec![pending.current, pending.previous],
@@ -573,11 +596,18 @@ fn pending_healthy_rendered(pending: PendingHealthy) -> (Phase, Vec<Command>) {
     (idle.clone(), vec![Command::Persist(idle), gc])
 }
 
+fn rolled_back_tick(rolled_back: RolledBack) -> (Phase, Vec<Command>) {
+    let (idle, mut commands) = rolled_back_dismiss(rolled_back);
+    commands.push(Command::Fetch);
+    (idle, commands)
+}
+
 fn rolled_back_dismiss(rolled_back: RolledBack) -> (Phase, Vec<Command>) {
     let idle = Phase::Idle(Idle {
         current: rolled_back.current,
         previous: None,
         pinned_sequence: rolled_back.pinned_sequence,
+        refused: None,
     });
     let gc = Command::Gc {
         keep: vec![rolled_back.current],
@@ -599,7 +629,25 @@ mod tests {
             current: sha(current),
             previous: previous.map(sha),
             pinned_sequence,
+            refused: None,
         })
+    }
+
+    fn refusing(current: &str, previous: Option<&str>, release: &str, reason: &str) -> Phase {
+        Phase::Idle(Idle {
+            current: sha(current),
+            previous: previous.map(sha),
+            pinned_sequence: 17,
+            refused: Some(refused_release(release, reason)),
+        })
+    }
+
+    fn refused_release(release: &str, reason: &str) -> RefusedRelease {
+        RefusedRelease {
+            release: sha(release),
+            display: "0.1.0+b".into(),
+            reason: reason.into(),
+        }
     }
 
     fn downloading(target: &str, sequence: u64) -> Downloading {
@@ -612,7 +660,6 @@ mod tests {
             sequence,
             display: "0.1.0+b".into(),
             channel: "stable".into(),
-            successor_key: None,
             asked: false,
         }
     }
@@ -626,7 +673,6 @@ mod tests {
             sequence: 18,
             display: "0.1.0+b".into(),
             channel: "stable".into(),
-            refused: None,
             asked: false,
         }
     }
@@ -638,19 +684,27 @@ mod tests {
         })
     }
 
-    fn refused(current: &str, staged_sha: &str, reason: &str) -> Phase {
-        Phase::Staged(Staged {
-            refused: Some(reason.into()),
-            ..staged(current, staged_sha)
-        })
-    }
-
     fn swapping(from: &str, to: &str) -> Swapping {
         Swapping {
             from: sha(from),
             to: sha(to),
-            pinned_sequence: 18,
+            pinned_sequence: 17,
+            previous: Some(sha("z")),
+            sequence: Some(18),
+            rolls_back: false,
             display: format!("0.1.0+{to}"),
+        }
+    }
+
+    fn swapping_back(from: &str, to: &str) -> Swapping {
+        Swapping {
+            from: sha(from),
+            to: sha(to),
+            pinned_sequence: 18,
+            previous: None,
+            sequence: None,
+            rolls_back: true,
+            display: format!("0.1.0+{from}"),
         }
     }
 
@@ -719,29 +773,27 @@ mod tests {
         }
     }
 
-    fn flip_commands(from: &str, to: &str, pinned_sequence: u64) -> (Phase, Vec<Command>) {
-        let pending = Phase::PendingHealthy(PendingHealthy {
-            current: sha(to),
-            previous: sha(from),
-            boots: 0,
-            pinned_sequence,
-            display: format!("0.1.0+{to}"),
-        });
+    fn flip_commands(swapping: Swapping, flipped: Phase) -> (Phase, Vec<Command>) {
+        let (from, to) = (swapping.from, swapping.to);
         let commands = vec![
-            Command::Persist(Phase::Swapping(Swapping {
-                from: sha(from),
-                to: sha(to),
-                pinned_sequence,
-                display: format!("0.1.0+{to}"),
-            })),
-            Command::Flip {
-                from: sha(from),
-                to: sha(to),
-            },
-            Command::Persist(pending.clone()),
-            Command::Exec(sha(to)),
+            Command::Persist(Phase::Swapping(swapping)),
+            Command::Flip { from, to },
+            Command::Persist(flipped.clone()),
+            Command::Exec(to),
         ];
-        (pending, commands)
+        (flipped, commands)
+    }
+
+    fn stays_without(reason: &str) -> (Phase, Vec<Command>) {
+        let idle = refusing("a", Some("z"), "b", reason);
+        let commands = vec![
+            Command::Persist(idle.clone()),
+            Command::Gc {
+                keep: vec![sha("a"), sha("z")],
+            },
+            Command::Banner(UpdateBanner::ReleaseRefused(refused_release("b", reason))),
+        ];
+        (idle, commands)
     }
 
     struct Case {
@@ -764,7 +816,6 @@ mod tests {
             sequence: 18,
             display: "0.1.0+b".into(),
             channel: "stable".into(),
-            refused: None,
             asked: false,
         });
         let accepted = Downloading {
@@ -776,7 +827,6 @@ mod tests {
             sequence: 18,
             display: "0.1.0+9d71b254".into(),
             channel: "stable".into(),
-            successor_key: None,
             asked: false,
         };
         let asked_for = Downloading {
@@ -873,10 +923,53 @@ mod tests {
                 expect: (idle("a", None, 17), vec![]),
             },
             Case {
-                name: "idle rendered is nothing",
+                name: "idle came up is nothing",
                 phase: idle("a", None, 17),
-                event: Event::Rendered,
+                event: Event::CameUp,
                 expect: (idle("a", None, 17), vec![]),
+            },
+            Case {
+                name: "a release refused before is not taken by a check",
+                phase: refusing("a", Some("z"), "b", "qualify_exit_3"),
+                event: automatically_fetched_manifest(18, &host(), "b"),
+                expect: (
+                    refusing("a", Some("z"), "b", "qualify_exit_3"),
+                    vec![Command::Banner(UpdateBanner::ReleaseRefused(
+                        refused_release("b", "qualify_exit_3"),
+                    ))],
+                ),
+            },
+            Case {
+                name: "a release refused before is taken when the person asks",
+                phase: refusing("a", Some("z"), "b", "qualify_exit_3"),
+                event: fetched_taking(Take::Asked, 18, &host(), "b"),
+                expect: (
+                    Phase::Downloading(asked_for.clone()),
+                    vec![
+                        Command::Persist(Phase::Downloading(asked_for.clone())),
+                        Command::Download {
+                            sha: sha("b"),
+                            size: 42,
+                            url: None,
+                        },
+                    ],
+                ),
+            },
+            Case {
+                name: "the release after a refused one is taken",
+                phase: refusing("a", Some("z"), "q", "qualify_exit_3"),
+                event: automatically_fetched_manifest(18, &host(), "b"),
+                expect: (
+                    Phase::Downloading(accepted.clone()),
+                    vec![
+                        Command::Persist(Phase::Downloading(accepted.clone())),
+                        Command::Download {
+                            sha: sha("b"),
+                            size: 42,
+                            url: None,
+                        },
+                    ],
+                ),
             },
             Case {
                 name: "downloading finished verifies",
@@ -912,9 +1005,42 @@ mod tests {
                 ),
             },
             Case {
-                name: "downloading verified stages and collects its partial, the pin kept for the flip",
+                name: "downloading verified tries the release out",
                 phase: Phase::Downloading(downloading("b", 18)),
                 event: Event::Verified(sha("b")),
+                expect: (
+                    Phase::Downloading(downloading("b", 18)),
+                    vec![Command::Qualify(sha("b"))],
+                ),
+            },
+            Case {
+                name: "a downloaded release that fails its self-check is refused, the pin kept",
+                phase: Phase::Downloading(downloading("b", 18)),
+                event: Event::QualifyFailed {
+                    sha: sha("b"),
+                    reason: "qualify_exit_3".into(),
+                },
+                expect: stays_without("qualify_exit_3"),
+            },
+            Case {
+                name: "a self-check of another release is stale",
+                phase: Phase::Downloading(downloading("b", 18)),
+                event: Event::QualifyPassed(sha("q")),
+                expect: (Phase::Downloading(downloading("b", 18)), vec![]),
+            },
+            Case {
+                name: "a failed self-check of another release is stale",
+                phase: Phase::Downloading(downloading("b", 18)),
+                event: Event::QualifyFailed {
+                    sha: sha("q"),
+                    reason: "qualify_exit_3".into(),
+                },
+                expect: (Phase::Downloading(downloading("b", 18)), vec![]),
+            },
+            Case {
+                name: "a downloaded release that answers its self-check is staged, its partial collected, the pin kept for the flip",
+                phase: Phase::Downloading(downloading("b", 18)),
+                event: Event::QualifyPassed(sha("b")),
                 expect: (
                     staged_ready.clone(),
                     vec![
@@ -957,67 +1083,19 @@ mod tests {
                 ),
             },
             Case {
-                name: "downloading tick is nothing",
+                name: "a check due while downloading starts over",
                 phase: Phase::Downloading(downloading("b", 18)),
                 event: Event::Tick,
-                expect: (Phase::Downloading(downloading("b", 18)), vec![]),
+                expect: (
+                    idle("a", Some("z"), 17),
+                    vec![Command::Persist(idle("a", Some("z"), 17)), Command::Fetch],
+                ),
             },
             Case {
-                name: "staged boot qualifies",
+                name: "staged boot flips crash-safely, the pin adopted as it lands",
                 phase: Phase::Staged(staged("a", "b")),
                 event: Event::Boot,
-                expect: (
-                    Phase::Staged(staged("a", "b")),
-                    vec![Command::Qualify(sha("b"))],
-                ),
-            },
-            Case {
-                name: "staged qualify passed flips crash-safely",
-                phase: Phase::Staged(staged("a", "b")),
-                event: Event::QualifyPassed(sha("b")),
-                expect: flip_commands("a", "b", 18),
-            },
-            Case {
-                name: "staged qualify passed for another sha is stale",
-                phase: Phase::Staged(staged("a", "b")),
-                event: Event::QualifyPassed(sha("q")),
-                expect: (Phase::Staged(staged("a", "b")), vec![]),
-            },
-            Case {
-                name: "staged qualify failed stays staged, persists and names the reason",
-                phase: Phase::Staged(staged("a", "b")),
-                event: Event::QualifyFailed {
-                    sha: sha("b"),
-                    reason: "codesign_invalid".into(),
-                },
-                expect: (
-                    refused("a", "b", "codesign_invalid"),
-                    vec![
-                        Command::Persist(refused("a", "b", "codesign_invalid")),
-                        Command::Banner(UpdateBanner::QualifyFailed {
-                            staged: sha("b"),
-                            reason: "codesign_invalid".into(),
-                        }),
-                    ],
-                ),
-            },
-            Case {
-                name: "staged qualify failed for another sha is stale",
-                phase: Phase::Staged(staged("a", "b")),
-                event: Event::QualifyFailed {
-                    sha: sha("q"),
-                    reason: "codesign_invalid".into(),
-                },
-                expect: (Phase::Staged(staged("a", "b")), vec![]),
-            },
-            Case {
-                name: "staged boot of a refused release qualifies it again",
-                phase: refused("a", "b", "codesign_invalid"),
-                event: Event::Boot,
-                expect: (
-                    refused("a", "b", "codesign_invalid"),
-                    vec![Command::Qualify(sha("b"))],
-                ),
+                expect: flip_commands(swapping("a", "b"), pending("b", "a", 0)),
             },
             Case {
                 name: "staged tick fetches",
@@ -1027,7 +1105,7 @@ mod tests {
             },
             Case {
                 name: "staged newer manifest discards the staged release and downloads",
-                phase: refused("a", "b", "codesign_invalid"),
+                phase: Phase::Staged(staged("a", "b")),
                 event: automatically_fetched_manifest(19, &host(), "c"),
                 expect: (
                     Phase::Downloading(Downloading {
@@ -1073,12 +1151,6 @@ mod tests {
                 phase: Phase::Staged(staged("a", "b")),
                 event: automatically_fetched_manifest(18, &host(), "b"),
                 expect: (Phase::Staged(staged("a", "b")), vec![]),
-            },
-            Case {
-                name: "staged same sequence of a refused release repeats no banner",
-                phase: refused("a", "b", "codesign_invalid"),
-                event: automatically_fetched_manifest(18, &host(), "b"),
-                expect: (refused("a", "b", "codesign_invalid"), vec![]),
             },
             Case {
                 name: "staged lower sequence changes nothing and repeats no banner",
@@ -1138,6 +1210,37 @@ mod tests {
                 ),
             },
             Case {
+                name: "a refused flip stays on what runs, the pin not adopted",
+                phase: Phase::Swapping(swapping("a", "b")),
+                event: Event::SwapRefused {
+                    reason: "flip_failed".into(),
+                },
+                expect: stays_without("flip_failed"),
+            },
+            Case {
+                name: "a swap back that landed is the rollback it was",
+                phase: Phase::Swapping(swapping_back("b", "a")),
+                event: Event::SwapResolved(SwapState::Landed),
+                expect: (
+                    rolled_back("a", "b"),
+                    vec![
+                        Command::Persist(rolled_back("a", "b")),
+                        Command::Exec(sha("a")),
+                    ],
+                ),
+            },
+            Case {
+                name: "a refused swap back is tried again at the next start",
+                phase: Phase::Swapping(swapping_back("b", "a")),
+                event: Event::SwapRefused {
+                    reason: "flip_failed".into(),
+                },
+                expect: (
+                    pending("b", "a", 1),
+                    vec![Command::Persist(pending("b", "a", 1))],
+                ),
+            },
+            Case {
                 name: "pending first boot, the exec'd image's own, counts",
                 phase: pending("b", "a", 0),
                 event: Event::Boot,
@@ -1150,26 +1253,18 @@ mod tests {
                 name: "pending boot after that rolls back crash-safely",
                 phase: pending("b", "a", 1),
                 event: Event::Boot,
-                expect: (
-                    rolled_back("a", "b"),
-                    vec![
-                        Command::Persist(Phase::Swapping(Swapping {
-                            display: String::new(),
-                            ..swapping("b", "a")
-                        })),
-                        Command::Flip {
-                            from: sha("b"),
-                            to: sha("a"),
-                        },
-                        Command::Persist(rolled_back("a", "b")),
-                        Command::Exec(sha("a")),
-                    ],
-                ),
+                expect: flip_commands(swapping_back("b", "a"), rolled_back("a", "b")),
             },
             Case {
-                name: "pending rendered is healthy and collects garbage",
+                name: "a flipped release that cannot be started is rolled back at once",
+                phase: pending("b", "a", 0),
+                event: Event::StartRefused,
+                expect: flip_commands(swapping_back("b", "a"), rolled_back("a", "b")),
+            },
+            Case {
+                name: "pending came up is healthy and collects garbage",
                 phase: pending("b", "a", 1),
-                event: Event::Rendered,
+                event: Event::CameUp,
                 expect: (
                     idle("b", Some("a"), 18),
                     vec![
@@ -1181,10 +1276,47 @@ mod tests {
                 ),
             },
             Case {
-                name: "pending tick does not fetch",
-                phase: pending("b", "a", 0),
+                name: "a check of a release that came up settles it, then fetches",
+                phase: pending("b", "a", 1),
                 event: Event::Tick,
-                expect: (pending("b", "a", 0), vec![]),
+                expect: (
+                    idle("b", Some("a"), 18),
+                    vec![
+                        Command::Persist(idle("b", Some("a"), 18)),
+                        Command::Gc {
+                            keep: vec![sha("b"), sha("a")],
+                        },
+                        Command::Fetch,
+                    ],
+                ),
+            },
+            Case {
+                name: "a check settles a rollback nobody dismissed, then fetches",
+                phase: rolled_back("a", "b"),
+                event: Event::Tick,
+                expect: (
+                    idle("a", None, 18),
+                    vec![
+                        Command::Persist(idle("a", None, 18)),
+                        Command::Gc {
+                            keep: vec![sha("a")],
+                        },
+                        Command::Fetch,
+                    ],
+                ),
+            },
+            Case {
+                name: "a phase that was not saved is said and changes nothing",
+                phase: pending("b", "a", 1),
+                event: Event::NotSaved {
+                    reason: "state_write_failed".into(),
+                },
+                expect: (
+                    pending("b", "a", 1),
+                    vec![Command::Banner(UpdateBanner::NotSaved {
+                        reason: "state_write_failed".into(),
+                    })],
+                ),
             },
             Case {
                 name: "rolled back dismiss keeps only what runs and collects the rest",
@@ -1207,9 +1339,9 @@ mod tests {
                 expect: (rolled_back("a", "b"), vec![]),
             },
             Case {
-                name: "rolled back rendered keeps the notice",
+                name: "rolled back came up keeps the notice",
                 phase: rolled_back("a", "b"),
-                event: Event::Rendered,
+                event: Event::CameUp,
                 expect: (rolled_back("a", "b"), vec![]),
             },
             Case {
@@ -1247,21 +1379,7 @@ mod tests {
                 ),
             },
             Case {
-                name: "a switch drops a staged release that failed to qualify too",
-                phase: refused("a", "b", "qualify_exit_1"),
-                event: Event::ChannelChanged,
-                expect: (
-                    idle("a", Some("z"), 17),
-                    vec![
-                        Command::Persist(idle("a", Some("z"), 17)),
-                        Command::Gc {
-                            keep: vec![sha("a"), sha("z")],
-                        },
-                    ],
-                ),
-            },
-            Case {
-                name: "a switch leaves a flip waiting for its first frame alone",
+                name: "a switch leaves a flip that has not come up alone",
                 phase: pending("b", "a", 1),
                 event: Event::ChannelChanged,
                 expect: (pending("b", "a", 1), vec![]),
@@ -1305,12 +1423,12 @@ mod tests {
                 ),
             },
             Case {
-                name: "an asked download verified stages it asked for",
+                name: "an asked download is staged asked for",
                 phase: Phase::Downloading(Downloading {
                     asked: true,
                     ..downloading("b", 18)
                 }),
-                event: Event::Verified(sha("b")),
+                event: Event::QualifyPassed(sha("b")),
                 expect: (
                     asked("a", "b"),
                     vec![
@@ -1389,25 +1507,22 @@ mod tests {
     }
 
     #[test]
-    fn returned_phase_is_the_last_persisted_one() {
+    fn the_phase_is_the_last_one_persisted_or_the_one_before() {
         for case in table() {
+            let before = case.phase.clone();
             let (phase, commands) = step(case.phase, case.event);
             let last_persisted = commands.iter().rev().find_map(|command| match command {
                 Command::Persist(persisted) => Some(persisted),
                 _ => None,
             });
-            if let Some(persisted) = last_persisted {
-                assert_eq!(&phase, persisted, "{}", case.name);
-            }
+            assert_eq!(&phase, last_persisted.unwrap_or(&before), "{}", case.name);
         }
     }
 
     #[test]
-    fn flip_is_followed_by_exec_and_the_pin_never_lowers() {
+    fn flip_is_followed_by_exec() {
         for case in table() {
-            let before = case.phase.pinned_sequence();
-            let (phase, commands) = step(case.phase, case.event);
-            assert!(phase.pinned_sequence() >= before, "{}", case.name);
+            let (_, commands) = step(case.phase, case.event);
             let flip_at = commands
                 .iter()
                 .position(|c| matches!(c, Command::Flip { .. }));
@@ -1421,105 +1536,8 @@ mod tests {
     }
 
     #[test]
-    fn verified_pins_the_announced_successor() {
-        use crate::manifest::SuccessorKey;
-        use crate::release::{PublicKey, testkit::key_pair};
-        let successor = SuccessorKey {
-            pubkey: PublicKey::of(&key_pair(6)),
-            from_sequence: 20,
-        };
-        let mut d = downloading("b", 18);
-        d.successor_key = Some(successor.clone());
-        let (_, commands) = step(Phase::Downloading(d), Event::Verified(sha("b")));
-        assert_eq!(commands[0], Command::PinSuccessor(successor));
-        assert!(matches!(commands[1], Command::Persist(Phase::Staged(_))));
-    }
-
-    #[test]
-    fn a_refused_staged_release_does_not_freeze_the_channel() {
-        let refusal = Event::QualifyFailed {
-            sha: sha("d"),
-            reason: "qualify_exit_3".into(),
-        };
-        let (refused, _) = step(Phase::Staged(staged("a", "d")), refusal);
-
-        let (refused, commands) = step(refused, Event::Tick);
-        assert_eq!(
-            commands,
-            vec![Command::Fetch],
-            "a refused release still checks"
-        );
-
-        let (next, commands) = step(
-            refused.clone(),
-            automatically_fetched_manifest(19, &host(), "e"),
-        );
-        let Phase::Downloading(downloading) = &next else {
-            panic!("a newer sequence is downloaded, not {next:?}");
-        };
-        assert_eq!((downloading.target, downloading.sequence), (sha("e"), 19));
-        let collected = Command::Gc {
-            keep: vec![sha("a"), sha("z")],
-        };
-        assert!(commands.contains(&collected), "{commands:?}");
-        assert_eq!(
-            commands.last(),
-            Some(&Command::Download {
-                sha: sha("e"),
-                size: 42,
-                url: None
-            })
-        );
-
-        let (same, commands) = step(
-            refused.clone(),
-            automatically_fetched_manifest(18, &host(), "d"),
-        );
-        assert_eq!(same, refused);
-        assert_eq!(commands, vec![], "a standing release repeats nothing");
-        let Phase::Staged(standing) = &same else {
-            panic!("staged, not {same:?}");
-        };
-        assert_eq!(standing.refused.as_deref(), Some("qualify_exit_3"));
-    }
-
-    #[test]
-    fn a_qualify_refusal_reaches_the_app_through_state_json() {
-        let (booted, commands) = step(Phase::Staged(staged("a", "d")), Event::Boot);
-        assert_eq!(commands, vec![Command::Qualify(sha("d"))]);
-        let refusal = Event::QualifyFailed {
-            sha: sha("d"),
-            reason: "qualify_exit_3".into(),
-        };
-        let (_, commands) = step(booted, refusal);
-        let Some(Command::Persist(written)) = commands.first() else {
-            panic!("the boot step persists the refusal: {commands:?}");
-        };
-        let banners = commands
-            .iter()
-            .filter(|command| matches!(command, Command::Banner(_)))
-            .count();
-        assert_eq!(banners, 1, "the qualify says it once: {commands:?}");
-
-        let read = crate::state::decode(&crate::state::encode(written)).unwrap();
-        let Phase::Staged(app_sees) = &read else {
-            panic!("the app reads a staged phase, not {read:?}");
-        };
-        assert_eq!(app_sees.refused.as_deref(), Some("qualify_exit_3"));
-
-        let (read, commands) = step(read, Event::Tick);
-        assert_eq!(commands, vec![Command::Fetch]);
-        let (read, commands) = step(read, automatically_fetched_manifest(18, &host(), "d"));
-        assert_eq!(commands, vec![], "the app's check repeats no banner");
-        assert_eq!(read, *written, "and the reason stays readable");
-    }
-
-    #[test]
-    fn a_flipped_release_that_never_renders_is_rolled_back_at_the_next_start() {
-        let (flipped, commands) = step(
-            Phase::Staged(staged("a", "b")),
-            Event::QualifyPassed(sha("b")),
-        );
+    fn a_flipped_release_that_never_comes_up_is_rolled_back_at_the_next_start() {
+        let (flipped, commands) = step(Phase::Staged(staged("a", "b")), Event::Boot);
         assert_eq!(commands.last(), Some(&Command::Exec(sha("b"))));
         let (counted, commands) = step(flipped, Event::Boot);
         assert_eq!(counted, pending("b", "a", 1));
@@ -1534,7 +1552,7 @@ mod tests {
         let (stays, commands) = step(rolled, Event::Boot);
         assert_eq!((stays, commands), (rolled_back("a", "b"), vec![]));
 
-        let (healthy, commands) = step(pending("b", "a", 1), Event::Rendered);
+        let (healthy, commands) = step(pending("b", "a", 1), Event::CameUp);
         assert_eq!(healthy, idle("b", Some("a"), 18));
         assert_eq!(
             commands.last(),
@@ -1551,13 +1569,19 @@ mod tests {
             Phase::Downloading(downloading("b", 18)),
             Phase::Staged(staged("a", "b")),
             asked("a", "b"),
+            refusing("a", Some("z"), "b", "x"),
             Phase::Swapping(swapping("a", "b")),
+            Phase::Swapping(swapping_back("b", "a")),
             pending("b", "a", 0),
             rolled_back("a", "b"),
         ];
         let events = vec![
             Event::Boot,
             Event::SwapResolved(SwapState::Landed),
+            Event::SwapResolved(SwapState::Untouched),
+            Event::SwapRefused { reason: "x".into() },
+            Event::StartRefused,
+            Event::NotSaved { reason: "x".into() },
             refused_manifest(),
             automatically_fetched_manifest(19, &host(), "c"),
             fetched_taking(Take::Nothing, 19, &host(), "c"),
@@ -1578,15 +1602,19 @@ mod tests {
                 reason: "x".into(),
             },
             Event::DismissRollbackNotice,
-            Event::Rendered,
+            Event::CameUp,
             Event::Tick,
             Event::ChannelChanged,
             Event::AutomaticOff,
         ];
         for phase in &phases {
             for event in &events {
-                let (next, _) = step(phase.clone(), event.clone());
+                let (next, commands) = step(phase.clone(), event.clone());
                 assert!(next.pinned_sequence() >= phase.pinned_sequence());
+                assert!(commands.iter().all(|command| match command {
+                    Command::Persist(saved) => saved.pinned_sequence() >= phase.pinned_sequence(),
+                    _ => true,
+                }));
             }
         }
     }

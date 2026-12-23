@@ -74,5 +74,5 @@ if [[ "$mirrored" -lt "$sequence" ]]; then
   r2 s3 cp "$staged/index.html" "s3://$bucket/app/index.html" --cache-control "public, max-age=60" --content-type "text/html; charset=utf-8"
   r2 s3 cp "$staged/$channel.json" "s3://$bucket/app/$channel.json" --cache-control "public, max-age=60"
 fi
-record "desktop-$channel" "$contract" "{\"channel_file\": \"$mirror/$channel.json\", \"sequence\": $sequence}"
+record "desktop-$channel" "$contract" "$sequence" "{\"channel_file\": \"$mirror/$channel.json\", \"sequence\": $sequence}"
 echo "r2-mirror: $mirror/$channel.json publishes $sequence, recorded at $publisher/contract/$contract/desktop-$channel.json"

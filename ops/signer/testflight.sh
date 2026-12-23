@@ -38,6 +38,6 @@ PATH="/usr/bin:$PATH" "$xcodebuild" -exportArchive -archivePath "$archive" -expo
   -allowProvisioningUpdates -authenticationKeyPath "$work/key.p8" -authenticationKeyID "$key_id" \
   -authenticationKeyIssuerID "$issuer"
 r2_open
-record phone "$contract" "{\"build\": $build}"
+record phone "$contract" "$build" "{\"build\": $build}"
 mkdir -p "$out"
 printf '{"tag": {"name": "testflight/%s", "message": "TestFlight build %s of %s", "time": %s}}\n' "$build" "$build" "$SIGNER_COMMIT" "$build" > "$out/publish.json"

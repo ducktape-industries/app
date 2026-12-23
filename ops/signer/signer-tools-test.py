@@ -209,7 +209,7 @@ class Rig:
         self.publish_release = root / "publish-release"
         self.publish_release.write_text(LOGGING + PUBLISH_RELEASE)
         self.sign_record = root / "sign-record"
-        self.sign_record.write_text(LOGGING + "\nlog('sign-record', signed=Path(sys.argv[1]).read_text())\nprint('5a' * 64)\n")
+        self.sign_record.write_text(LOGGING + "\nlog('sign-record', sequence=sys.argv[1], signed=Path(sys.argv[2]).read_text())\nprint('5a' * 64)\n")
         self.log = root / "log"
         self.work = root / "work"
         self.inputs = self.work / "inputs"
@@ -492,6 +492,7 @@ class Mirror(unittest.TestCase):
                                                          "sequence": 1792500000}, "the contract the built commit's plan.json names")
         [signing] = self.rig.entries("sign-record")
         self.assertEqual(signing["signed"], uploads[6]["sent"], "the signature is over the record's bytes as sent")
+        self.assertEqual(signing["sequence"], "1792500000", "by the key that signs the release the record names")
         self.assertEqual(signing["env"], {"RELEASE_SIGNING_KEY": SECRETS["release-signing-key"]})
         self.assertEqual(uploads[5]["sent"], "5a" * 64 + "\n")
         page = uploads[3]["argv"]
@@ -832,6 +833,8 @@ class TestFlight(unittest.TestCase):
         self.assertEqual([entry["argv"][3] for entry in uploads],
                          ["s3://ducktape-bucket/contract/11/phone.json.sig", "s3://ducktape-bucket/contract/11/phone.json"])
         self.assertEqual(json.loads(uploads[1]["sent"]), {"client": "phone", "contract": 11, "commit": commit, "build": 1792500000})
+        [signing] = self.rig.entries("sign-record")
+        self.assertEqual(signing["sequence"], "1792500000", "the build number is the commit's time, as a release's sequence is")
 
     def test_an_archive_without_a_whole_build_number_is_not_uploaded(self):
         ran = self.rig.run("testflight.sh", STUB_BUILD="1.0")

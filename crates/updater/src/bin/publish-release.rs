@@ -1,30 +1,15 @@
-//! `publish-release`: the release job's signer.
-//!
-//! Given one archive per platform, it names each by its own sha256
-//! ([`ducktape_updater::layout::archive_name`]), seals the manifest of
-//! `--channel`, signs it with the seed in `RELEASE_SIGNING_KEY`, writes both
-//! into the channel's one file (`stable.json` or `development.json`) and checks
-//! that file the way the app does before it says done. An `--installer` (the
-//! macOS disk image) is named the same way and signed into the manifest's
-//! `installers`. Everything lands in `--out`, ready to upload: the archives
-//! first, then the installers, then the channel file. `--sequence` is the
-//! built commit's committer time (unix seconds), the order both channels share.
-//!
-//! The seed was stored without a round trip, so BEFORE anything is signed its
-//! public half is derived and compared with the key the app pins
-//! ([`ducktape_updater::RELEASE_KEY`]); a mismatch signs nothing. `--expect-key` is
-//! for a dry run with a throwaway seed only: the release job never passes it.
+//! `publish-release`: the release job's signer. It names each archive and installer by its sha256, signs the channel's
+//! manifest and writes the channel's one file, checked as the app checks it; `--out` is uploaded in that same order.
+//! Nothing is signed by a seed that is not the key for `--sequence`; `--expect-key` is a dry run's, with a throwaway seed.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use ducktape_updater::layout::Channel;
-use ducktape_updater::release::signing_key_from_hex;
 use ducktape_updater::{
-    Artifact, Input, Manifest, PublicKey, RECORD, RELEASE_KEY, RecordedArtifact, Release,
-    ReleaseRecord, SCHEMA, Sha, Signature, SignedManifest, Source, TrustedKeys, layout,
-    verify_manifest, verify_record,
+    Artifact, Input, Manifest, RECORD, RecordedArtifact, Release, ReleaseRecord, SCHEMA, Sha,
+    Signature, SignedManifest, Source, TrustedKeys, layout, verify_manifest, verify_record,
 };
 
 const USAGE: &str = "usage: RELEASE_SIGNING_KEY=<64 hex> publish-release --channel stable|development \
@@ -44,7 +29,7 @@ struct Args {
     out: PathBuf,
     archives: Vec<(String, PathBuf)>,
     installers: Vec<(String, PathBuf)>,
-    expect: PublicKey,
+    keys: TrustedKeys,
     record: Option<String>,
 }
 
@@ -103,7 +88,8 @@ fn extension(path: &Path) -> Option<&str> {
 fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
     let (mut channel, mut sequence, mut display, mut published_at, mut out) =
         (None, None, None, None, None);
-    let (mut notes_url, mut archives, mut expect) = (String::new(), Vec::new(), RELEASE_KEY);
+    let (mut notes_url, mut archives, mut keys) =
+        (String::new(), Vec::new(), TrustedKeys::published());
     let (mut installers, mut record) = (Vec::new(), None);
     let mut args = args.into_iter();
     while let Some(flag) = args.next() {
@@ -136,7 +122,8 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
                 installers.push((platform.to_string(), PathBuf::from(path)));
             }
             "--expect-key" => {
-                expect = value.parse().map_err(|_| "--expect-key takes 64 hex")?;
+                let expected = value.parse().map_err(|_| "--expect-key takes 64 hex")?;
+                keys = TrustedKeys::pinned(expected);
             }
             "--record" => record = Some(value),
             _ => return Err(format!("unknown flag {flag}")),
@@ -154,21 +141,13 @@ fn parse(args: impl IntoIterator<Item = String>) -> Result<Args, String> {
         out: out.ok_or("--out is required")?,
         archives,
         installers,
-        expect,
+        keys,
         record,
     })
 }
 
 fn publish(args: &Args, seed: &str, handed: Option<&Handed>) -> Result<String, String> {
-    let signer = signing_key_from_hex(seed)
-        .ok_or("RELEASE_SIGNING_KEY is not 64 hex characters (a 32-byte ed25519 seed)")?;
-    let derived = PublicKey::of(&signer);
-    if derived != args.expect {
-        return Err(format!(
-            "the seed's public key {derived} is not the pinned {}: nothing was signed",
-            args.expect
-        ));
-    }
+    let signer = args.keys.signing_key_for(seed, args.sequence)?;
     let io = |what: &str, error: std::io::Error| format!("{what}: {error}");
     std::fs::create_dir_all(&args.out).map_err(|error| io("--out", error))?;
     let mut summary = String::new();
@@ -223,7 +202,7 @@ fn publish(args: &Args, seed: &str, handed: Option<&Handed>) -> Result<String, S
         },
         artifacts,
         installers,
-        successor_key: None,
+        successor_key: args.keys.successor_at(args.sequence),
     }
     .sealed();
     let manifest_bytes = serde_json::to_vec_pretty(&manifest).expect("a Manifest serializes");
@@ -231,20 +210,17 @@ fn publish(args: &Args, seed: &str, handed: Option<&Handed>) -> Result<String, S
     let file = SignedManifest {
         manifest_bytes,
         signature,
+        handovers: args.keys.handovers().to_vec(),
     }
     .file();
-    let keys = TrustedKeys {
-        pinned: args.expect,
-        successor: None,
-    };
     SignedManifest::from_file(file.as_bytes())
-        .and_then(|signed| verify_manifest(&signed, args.channel.name(), &keys))
+        .and_then(|signed| verify_manifest(&signed, args.channel.name(), &args.keys))
         .map_err(|refusal| format!("the signed manifest does not verify: {refusal}"))?;
     let name = args.channel.file();
     std::fs::write(args.out.join(&name), &file).map_err(|error| io(&name, error))?;
     summary.push_str(&format!("{name}\n"));
     if let (Some(root), Some(handed)) = (&args.record, handed) {
-        record(args, root, handed, &manifest, file, &keys)?;
+        record(args, root, handed, &manifest, file)?;
     }
     Ok(summary)
 }
@@ -255,7 +231,6 @@ fn record(
     handed: &Handed,
     manifest: &Manifest,
     channel_file: String,
-    keys: &TrustedKeys,
 ) -> Result<(), String> {
     let mut artifacts = BTreeMap::new();
     for (platform, artifact) in &manifest.artifacts {
@@ -288,7 +263,7 @@ fn record(
         },
         inputs: handed.inputs.clone(),
     };
-    verify_record(&record, args.channel.name(), keys)
+    verify_record(&record, args.channel.name(), &args.keys)
         .map_err(|refusal| format!("the record does not verify: {refusal}"))?;
     let mut text = serde_json::to_string_pretty(&record).expect("a record serializes");
     text.push('\n');
@@ -324,9 +299,10 @@ fn record(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ducktape_updater::Platform;
+    use ducktape_updater::release::signing_key_from_hex;
+    use ducktape_updater::{Handover, Platform, PublicKey, RELEASE_KEY};
 
-    fn args(out: PathBuf, archive: PathBuf, expect: PublicKey) -> Args {
+    fn args(out: PathBuf, archive: PathBuf, pinned: PublicKey) -> Args {
         Args {
             channel: Channel::Development,
             sequence: 7,
@@ -336,7 +312,7 @@ mod tests {
             out,
             archives: vec![(Platform::HOST.key(), archive)],
             installers: Vec::new(),
-            expect,
+            keys: TrustedKeys::pinned(pinned),
             record: None,
         }
     }
@@ -363,7 +339,11 @@ mod tests {
             .map(String::from),
         )
         .unwrap();
-        assert_eq!(parsed.expect, RELEASE_KEY, "the pinned key unless told");
+        assert_eq!(
+            parsed.keys,
+            TrustedKeys::published(),
+            "the published keys unless told"
+        );
         assert_eq!(parsed.channel, Channel::Development);
         assert_eq!(
             parsed.archives,
@@ -401,6 +381,35 @@ mod tests {
     }
 
     #[test]
+    fn a_channel_file_carries_the_whole_chain_and_only_the_key_of_its_sequence_signs() {
+        let root = tempfile::tempdir().unwrap();
+        let archive = root.path().join("a.tar.gz");
+        std::fs::write(&archive, b"archive").unwrap();
+        let (old, new) = ("07".repeat(32), "08".repeat(32));
+        let key = |seed: &str| PublicKey::of(&signing_key_from_hex(seed).unwrap());
+        let handover = Handover::signed(&signing_key_from_hex(&old).unwrap(), key(&new), 7);
+        let pinned = TrustedKeys::pinned(key(&old));
+        let mut asked = args(root.path().join("out"), archive, key(&old));
+        asked.keys = pinned.walked(std::slice::from_ref(&handover)).unwrap();
+        let refused = publish(&asked, &old, None).unwrap_err();
+        assert!(refused.contains("nothing was signed"), "{refused}");
+        let read = |asked: &Args| {
+            let file = std::fs::read(asked.out.join("development.json")).unwrap();
+            let signed = SignedManifest::from_file(&file).unwrap();
+            assert_eq!(signed.handovers, std::slice::from_ref(&handover));
+            verify_manifest(&signed, "development", &pinned)
+                .unwrap()
+                .manifest
+        };
+        publish(&asked, &new, None).unwrap();
+        assert_eq!(read(&asked).successor_key, None);
+        asked.sequence = 6;
+        publish(&asked, &old, None).unwrap();
+        let announced = read(&asked).successor_key.unwrap();
+        assert_eq!((announced.pubkey, announced.from_sequence), (key(&new), 7));
+    }
+
+    #[test]
     fn a_publish_writes_an_archive_named_by_its_sha_and_a_pair_the_app_accepts() {
         let root = tempfile::tempdir().unwrap();
         let archive = root.path().join("a.tar.gz");
@@ -415,10 +424,7 @@ mod tests {
         let signed =
             SignedManifest::from_file(&std::fs::read(out.join("development.json")).unwrap())
                 .unwrap();
-        let keys = TrustedKeys {
-            pinned: key,
-            successor: None,
-        };
+        let keys = TrustedKeys::pinned(key);
         assert_eq!(
             verify_manifest(&signed, "stable", &keys).unwrap_err(),
             ducktape_updater::Refusal::ChannelMismatch
@@ -457,10 +463,7 @@ mod tests {
         );
         assert_eq!(std::fs::read(out.join(&image_name)).unwrap(), b"image");
         let file = std::fs::read_to_string(out.join("development.json")).unwrap();
-        let keys = TrustedKeys {
-            pinned: key,
-            successor: None,
-        };
+        let keys = TrustedKeys::pinned(key);
         let verified = verify_manifest(
             &SignedManifest::from_file(file.as_bytes()).unwrap(),
             "development",
@@ -519,11 +522,7 @@ mod tests {
         );
         let text = std::fs::read_to_string(out.join("record.json")).unwrap();
         let record: ReleaseRecord = serde_json::from_str(&text).unwrap();
-        let keys = TrustedKeys {
-            pinned: key,
-            successor: None,
-        };
-        verify_record(&record, "development", &keys).unwrap();
+        verify_record(&record, "development", &TrustedKeys::pinned(key)).unwrap();
         assert_eq!(record.artifacts[&Platform::HOST.key()].blob, input.blob);
         assert_eq!((record.source.check, record.inputs), (1756, vec![input]));
         assert_eq!(

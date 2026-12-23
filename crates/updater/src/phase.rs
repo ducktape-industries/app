@@ -1,16 +1,9 @@
-//! The update state machine's vocabulary: `Phase` (persisted verbatim as
-//! `state.json`), `Event` (every input, one enum) and `Command` (every
-//! effect, executed in order by the executor).
-//!
-//! One binary drives the machine in two roles that never overlap: the boot
-//! step at the top of `main` (flip, rollback, `exec`), then the running app
-//! (check, download, stage, the healthy signal). `state.json` is their whole
-//! contract. Paths are the executor's: every command names a release by its
-//! `Sha` and the executor maps that to `releases/<sha>/` (or `<sha>.partial`).
+//! The update machine's vocabulary: `Phase` (persisted verbatim as `state.json`), `Event` (every input) and `Command`
+//! (every effect; it names a release by its `Sha`, and where that lies on disk is the executor's to know).
+//! Releases read each other's `state.json` ([`crate::state`]), so a field added here has a default and none is ever dropped.
 
 use serde::{Deserialize, Serialize};
 
-use crate::manifest::SuccessorKey;
 use crate::sha::Sha;
 use crate::verify::{Refusal, VerifiedManifest};
 
@@ -31,18 +24,20 @@ pub enum Phase {
     /// Running `current`; `previous` is the one release kept for rollback.
     Idle(Idle),
     /// A newer manifest was accepted; `target` is being downloaded (and then
-    /// verified — the machine stays here until `Verified`/`VerifyRefused`).
+    /// verified and tried out — the machine stays here until it answered its
+    /// own self-check).
     Downloading(Downloading),
-    /// `staged` is verified, extracted and ready to flip.
+    /// `staged` is verified, extracted, answered its self-check and is ready
+    /// to flip.
     /// The channel stays open: a newer release supersedes it.
     Staged(Staged),
     /// The crash-safe swap bit: persisted before `Flip`, replaced after.
     /// A boot that finds it asks the executor which side landed.
     Swapping(Swapping),
-    /// Flipped to `current`; the app has not rendered a frame yet.
+    /// Flipped to `current`; no start of it has come up yet.
     PendingHealthy(PendingHealthy),
-    /// The boot step flipped back to `current` because `failed` never
-    /// rendered. Read once by the app, then `Idle`.
+    /// The boot step flipped back to `current` because `failed` never came
+    /// up. Read once by the app, then `Idle`.
     RolledBack(RolledBack),
 }
 
@@ -51,6 +46,17 @@ pub struct Idle {
     pub current: Sha,
     pub previous: Option<Sha>,
     pub pinned_sequence: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused: Option<RefusedRelease>,
+}
+
+/// A release that did not answer its self-check, or that could not be put at
+/// the install path.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RefusedRelease {
+    pub release: Sha,
+    pub display: String,
+    pub reason: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -64,7 +70,6 @@ pub struct Downloading {
     pub display: String,
     /// The channel that offered it (its manifest's).
     pub channel: String,
-    pub successor_key: Option<SuccessorKey>,
     /// Taken because the person asked ("Update now"), not by the updater on
     /// its own: [`Staged::asked`] once it is verified.
     pub asked: bool,
@@ -81,9 +86,6 @@ pub struct Staged {
     /// The channel that offered it: a boot that finds the device on another
     /// one drops it, never flips to it.
     pub channel: String,
-    /// Why the staged release's own qualify last refused it, if it did. It is
-    /// persisted because the boot step qualifies and the app reports it.
-    pub refused: Option<String>,
     /// Staged because the person asked ("Update now"): a start flips to it
     /// even with updating automatically off, which drops a release the
     /// updater staged on its own (`AutomaticOff`).
@@ -95,14 +97,18 @@ pub struct Swapping {
     pub from: Sha,
     pub to: Sha,
     pub pinned_sequence: u64,
-    /// `to`'s version as the person saw it offered ("" when it was not
-    /// offered: the swap back of a rollback).
+    #[serde(default)]
+    pub previous: Option<Sha>,
+    #[serde(default)]
+    pub sequence: Option<u64>,
+    #[serde(default)]
+    pub rolls_back: bool,
     pub display: String,
 }
 
 /// `boots` counts boot steps since the flip. The image the flip `exec`s
 /// runs its own boot step first (`boots: 1`), so the next boot without
-/// `Rendered` in between means the flipped release never came up.
+/// `CameUp` in between means the flipped release never came up.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct PendingHealthy {
     pub current: Sha,
@@ -179,15 +185,19 @@ impl Phase {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RollbackReason {
-    /// The flipped release booted but never rendered a frame (crash, dyld
-    /// failure, abort) and the next boot found `PendingHealthy` again.
+    /// The flipped release could not be started, or booted and never came up
+    /// (crash, dyld failure, abort) by the next boot.
     NeverRendered,
+    /// A reason a later release wrote.
+    #[serde(other)]
+    Unknown,
 }
 
 impl std::fmt::Display for RollbackReason {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
             RollbackReason::NeverRendered => f.write_str("never_rendered"),
+            RollbackReason::Unknown => f.write_str("unknown"),
         }
     }
 }
@@ -201,6 +211,15 @@ pub enum Event {
     Boot,
     /// Boot step, answering `ResolveSwap`: which side of the swap is live.
     SwapResolved(SwapState),
+    /// Boot step: `Flip` could not be done, and the install path still names
+    /// what it named; `reason` is a stable token.
+    SwapRefused { reason: String },
+    /// Boot step: the release `Exec` names could not be started.
+    StartRefused,
+    /// App: a `Persist` could not be written. The machine is still in the
+    /// phase last saved, and the commands after that `Persist` were not run;
+    /// `reason` is a stable token.
+    NotSaved { reason: String },
     /// App: the channel manifest was fetched and its signature checked;
     /// `take` says what the check does with a newer release it offers.
     ManifestFetched {
@@ -216,16 +235,17 @@ pub enum Event {
     Verified(Sha),
     /// App: any of those checks failed; `reason` is a stable token.
     VerifyRefused { sha: Sha, reason: String },
-    /// Boot step: the staged release answered its own self-check.
+    /// App: the downloaded release answered its own self-check.
     QualifyPassed(Sha),
     /// It did not; `reason` is a stable token.
     QualifyFailed { sha: Sha, reason: String },
     /// App: the `RolledBack` notice was read.
     DismissRollbackNotice,
-    /// The release that was flipped to came up: its first frame. The
-    /// healthy signal, and the only thing that clears `PendingHealthy`.
-    Rendered,
-    /// App: the check cadence; the only time-driven input.
+    /// This start is up, as the shell says once per start: what it was meant
+    /// to show is there, a window or, at login, none. The healthy signal.
+    CameUp,
+    /// App: a check is due: the cadence, the only time-driven input, or the
+    /// person asked. Only an app that came up checks.
     Tick,
     /// App: the person picked the other channel. A release the old channel
     /// offered is dropped; what runs, and its pin, stay.
@@ -259,13 +279,14 @@ pub enum SwapState {
     Untouched,
 }
 
-/// Every effect, in the order the executor performs them. `Persist` carries
+/// Every effect, in the order the executor performs them: one that fails is
+/// answered with its event, and what stood after it is not performed. `Persist` carries
 /// the phase to write; the phase `step` returns equals the last `Persist` of
 /// its command list, so an executor that writes every `Persist` and a test
 /// that reads the return value agree.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
-    /// Write `state.json` (tmp-write + rename).
+    /// Write `state.json` (tmp-write + rename); answer `NotSaved` on failure.
     Persist(Phase),
     /// Read the channel's file, manifest and signature ([`crate::layout`]),
     /// verify, answer with `ManifestFetched`.
@@ -282,15 +303,14 @@ pub enum Command {
     /// sha256 the archive against `sha`, extract into `releases/<sha>/`,
     /// macOS `codesign --verify`; answer with `Verified`/`VerifyRefused`.
     Verify(Sha),
-    /// Record the announced successor key beside the pinned one.
-    PinSuccessor(SuccessorKey),
-    /// Ask the staged release whether it runs; answer with
-    /// `QualifyPassed`/`QualifyFailed`. Boot step only.
+    /// Ask the release in `releases/<sha>/` whether it runs; answer with
+    /// `QualifyPassed`/`QualifyFailed` when it exits.
     Qualify(Sha),
     /// Ask which side of a `Swapping` is live; answer with `SwapResolved`.
     /// Boot step only.
     ResolveSwap { from: Sha, to: Sha },
-    /// Point the install path at `to` (symlink swap / `RENAME_SWAP`).
+    /// Point the install path at `to` (symlink swap / `RENAME_SWAP`); answer
+    /// `SwapRefused` on failure.
     Flip { from: Sha, to: Sha },
     /// Run `sha`: the install path now points at it (a `Flip` earlier in
     /// this list, or one that landed before a crash). A boot with no `Exec`
@@ -329,8 +349,10 @@ pub enum UpdateBanner {
         target: Sha,
         reason: String,
     },
-    QualifyFailed {
-        staged: Sha,
+    /// The channel offers a release this install could not take before.
+    ReleaseRefused(RefusedRelease),
+    /// `state.json` could not be written: what was to be done was not.
+    NotSaved {
         reason: String,
     },
 }

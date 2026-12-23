@@ -206,7 +206,7 @@ ducktape-home.workspace = true
 keystore.workspace = true
 keyring = { package = "keyring-core", version = "1" }
 reqwest.workspace = true
-tokio = { version = "1", features = ["fs", "macros", "net", "rt", "sync", "time"] }
+tokio = { version = "1", features = ["fs", "macros", "net", "process", "rt", "sync", "time"] }
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 rpassword.workspace = true
 libc.workspace = true

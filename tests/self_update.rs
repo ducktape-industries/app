@@ -1,8 +1,8 @@
 //! The real binary's boot step, on a Linux install under a scratch home:
 //! `ducktape-app install` lays the tree; a start that finds a staged release
-//! qualifies it, flips, and `exec`s it in the same process with argv
+//! flips, and `exec`s it in the same process with argv
 //! untouched (a `duck://` link rides there); a start that finds the release
-//! before never rendered flips back and `exec`s the one before it, the same
+//! before never came up flips back and `exec`s the one before it, the same
 //! way. The release on the other side is a script that writes down the
 //! process it ran in and the arguments it got.
 #![cfg(target_os = "linux")]
@@ -161,7 +161,6 @@ fn a_start_with_a_staged_release_execs_it_in_the_same_process_with_its_link() {
         sequence: pin + 1,
         display: "0.0.0+next".into(),
         channel: "stable".into(),
-        refused: None,
         asked: false,
     }));
     let (pid, record) = rig.start(&["duck://garage/chat/dm 1", "--flag"]);
@@ -187,7 +186,7 @@ fn a_start_with_a_staged_release_execs_it_in_the_same_process_with_its_link() {
 }
 
 #[test]
-fn a_start_after_a_release_that_never_rendered_execs_the_one_before() {
+fn a_start_after_a_release_that_never_came_up_execs_the_one_before() {
     let rig = IsolatedInstall::new();
     let (installed, phase) = rig.install();
     let pin = phase.pinned_sequence();

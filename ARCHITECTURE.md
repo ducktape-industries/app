@@ -228,6 +228,82 @@ change. Code that compares a word keeps the English one and translates only
 what it shows. Views hear the same languages as the view wire's
 `Event::Locale`.
 
+## Updates
+
+An installed app replaces itself, so what one release leaves behind another
+reads: a mistake here is one no later release can reach to repair. The
+machine is `crates/updater`, whose `step` is a pure function, and
+`src/update/` performs what it decides. `src/update/boot.rs`, at the very top
+of `main`, flips to a staged release, goes back from one that failed and runs
+the release that should run. `src/update/channel.rs` checks the chosen channel
+at once and hourly while the app runs, and downloads, verifies, tries out and
+stages the next release for the next start. `src/update/install.rs` lays down
+a clean install. The three share only what is on disk.
+
+- **Every step that can fail has an event that says so**, and the machine goes
+  on from the release that runs. A phase that cannot be written was not
+  entered. A state that names no release, or another than the install path
+  does, is rebuilt from the install: only that can say what is installed.
+  Whatever stops the updater, Settings › Updates says why.
+- **`state.json` only grows.** Around a switch one release writes it and
+  another reads it, forward and, on a rollback, back. The tests of
+  `crates/updater/src/state.rs` hold today's code to what the first release
+  wrote, and the first release to what today's writes.
+- **A release is trusted by its signature and its sequence**, never by where
+  it was served from. The key is the last of a chain of signed handovers that
+  each channel file carries whole (`crates/updater/src/keys.rs`,
+  `ops/signer/README.md`), so an install that missed releases still reaches
+  it. A sequence is the built commit's time, one order for both channels. The
+  pin takes it as the flip lands and never goes lower: neither another channel
+  nor a rollback brings an older release, and one rolled back from is not
+  downloaded again.
+- **A release is staged once it answered `--version` here**, and kept once a
+  start of it came up: its first window drew or, at login, where none opens,
+  it started without one. The next start goes back from one that did not.
+- **Nothing is given up because time passed.** The updater waits for whichever
+  comes first of the person, its one job and the next check due. A choice or a
+  check due drops the job that runs, so a silent server holds up nobody.
+  "Update now" asks on the channel it was pressed on, and only an answered
+  check spends it.
+- **One process updates one install.** The updater is on only in the installed
+  copy (`Layout::owns`), and of its processes in the one that holds `lock`. A
+  bare binary, `cargo run` and a copy in a folder this user cannot write
+  leave everything as it is.
+- **On macOS a release is the whole `Ducktape.app`.** The folder the bundle
+  runs from holds the install when this user can write it, since an account
+  that is not an administrator cannot write `/Applications`. The digest of the
+  installed program tells which side a swap landed on, and whether a bundle
+  was dragged over the install, which the next start adopts. A flipped release
+  starts as a new launch, never by `exec`, because an `exec`ed image is judged
+  by the bundle its process was launched as; a `duck://` link that started
+  the flipping process goes with it. The installed bundle is the only one
+  LaunchServices knows: Spotlight skips `releases.noindex`, a swap registers
+  the bundle now in place, and a bundle is unregistered before it is removed.
+
+```text
+Linux  (<data> = $XDG_DATA_HOME, else ~/.local/share):
+  <data>/ducktape/releases/<sha>/ducktape-app
+  <data>/ducktape/releases/<sha>.partial        a resumable download
+  <data>/ducktape/current  -> releases/<sha>    the install path, flipped by rename(2)
+  <data>/ducktape/previous -> releases/<sha>
+  <data>/applications/dev.ducktape.app.desktop  Exec= current/ducktape-app
+macOS  (<install> = $DUCKTAPE_INSTALL_DIR, else the folder Ducktape.app runs
+        from when this user can write it, else /Applications):
+  <install>/Ducktape.app                        the release that runs, whole
+  <updates>/releases.noindex/<sha>/Ducktape.app previous and staged releases
+  <updates>/releases.noindex/<sha>.partial
+  <updates>/previous -> releases.noindex/<sha>
+  <updates>/swap.json                           where a swapped-out bundle has to be parked from
+  <updates>/executables.json                    each staged release's program digest
+both   (<updates> = <config>/ducktape/updates, the app's config dir):
+  <updates>/state.json                          the machine's phase
+  <updates>/channel                             the channel picked (stable when absent)
+  <updates>/automatic                           `off` when updating automatically is off
+  <updates>/lock                                held by the install's one updater
+  <updates>/seen.json                           the highest sequence each channel has shown
+  <updates>/keys/handovers.json                 the handovers this install walked
+```
+
 ## Time
 
 The doctrine's rule holds: no state or logic reacts to time, and motion runs

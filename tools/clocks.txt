@@ -52,5 +52,4 @@
 1 src/shell/layers/chrome.rs Screen: the ages in an open node or notifications menu count up while it is open, and go on counting when the chain stops, which is what they are there to show.
 1 src/shell/spin.rs Screen: how fast a finger or a pointer was moving when it let go, which the throw goes on with.
 3 src/tray.rs Notifications are paused until the time the person chose, and a call rings until the time its notice names.
-1 src/update/boot.rs A new build is asked its version and given up on when it never answers. Still to remove, with the updater's rebuild.
 1 src/update/channel.rs Connection: the periodic check for an app update.

@@ -118,7 +118,10 @@ development, by the urls their `release.json` names). An installed app keeps its
 its channel names; Settings › Updates picks the channel. The node the app installs to found a network on this computer is the `ducktape` release its build names: each release workflow builds with its channel in `DUCKTAPE_CHANNEL`, `build.rs` stamps the node release `ops/node-release.sh` names for it, and a build without one (a local `cargo build`) offers no node on this computer. Each release's `setup-wire` job, and main's gates against stable, fail when the app sends a setup ask that node does not read (`ops/setup-wire-check.sh`).
 Its "Update automatically" switch (on unless turned off) stops that: off,
 the app still checks and says what is newer, but downloads and installs
-nothing until you press Update now there.
+nothing until you press Update now there. A release that does not answer its
+self-check, or that cannot be put in place, is not installed: Updates says
+why, the version that runs stays, and Update now tries it again. When the
+updater itself cannot run, Updates says why too.
 Updates shows the compressed archive's total download size for your platform
 beside an available update and while downloading. This is not the installed
 app's disk footprint or the bytes remaining on a resumed download.
@@ -154,8 +157,11 @@ protection keychain). Its bundle identifier is the iPhone app's,
 `industries.ducktape.mobile`, so macOS takes the two for one app and shows a
 notice once, from the Mac app, instead of also mirroring the iPhone's copy;
 its keychain access group stays `<team>.dev.ducktape.app`, where the device
-key is kept. At its first start from `/Applications` it adopts itself as the
-install the updater owns.
+key is kept. At its first start from a folder you can write, `/Applications`
+or one of your own, it adopts itself as the install the updater owns, and it
+updates itself there. A Mac account that is not an administrator cannot write
+`/Applications`: keep `Ducktape.app` in the Applications folder of your home
+folder instead.
 
 ```bash
 artifact=$(curl -fsS https://dl.ducktape.industries/app/stable.json \
@@ -169,7 +175,7 @@ open /Applications/Ducktape.app
 From a browser, open `https://dl.ducktape.industries/app/index.html`, which
 links the newest stable and development archives with each one's sha256, and
 download the Mac one. Open it, drag `Ducktape.app` to
-`/Applications`, and since a browser download is quarantined, run
+`/Applications` (or a folder of yours, see above), and since a browser download is quarantined, run
 `xattr -dr com.apple.quarantine /Applications/Ducktape.app` once.
 
 **Linux (x86_64).** Needs `jq`, and at runtime `libxcb1`,

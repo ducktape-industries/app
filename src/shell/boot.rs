@@ -58,12 +58,21 @@ pub(crate) fn console(
     cx: &mut gpui_kit::App,
 ) {
     let windows = entities.windows.clone();
+    let at_login = launch.at_login();
     windows.update(cx, |windows, cx| {
-        if !launch.at_login() {
+        if !at_login {
             windows.open(super::WindowKind::Console, None, None, cx);
         }
         windows.started(connect, launch, cx);
     });
+    if at_login {
+        cx.spawn(async |_: &mut AsyncApp| came_up()).detach();
+    }
+}
+
+pub(crate) fn came_up() {
+    #[cfg(not(target_arch = "wasm32"))]
+    crate::update::came_up();
 }
 
 #[cfg(target_arch = "wasm32")]

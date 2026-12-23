@@ -13,11 +13,11 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use ducktape_updater::layout::Channel;
 use ducktape_updater::release::signing_key_from_hex;
 use ducktape_updater::{
-    Artifact, Manifest, Platform, PublicKey, Refusal as ManifestRefusal, Release, SCHEMA, Sha,
-    Signature, SignedManifest, Take, TrustedKeys, layout,
+    Artifact, Handover, Manifest, Platform, PublicKey, Refusal as ManifestRefusal, Release, SCHEMA,
+    Sha, Signature, SignedManifest, TrustedKeys, layout, verify_manifest,
 };
 
-use super::channel::{client, download, fetch};
+use super::channel::{Heard, client, download, fetch};
 use super::stage::tests::{Item, archive_of};
 use super::{APP_EXE, Layout};
 
@@ -31,19 +31,21 @@ fn test_key() -> PublicKey {
 }
 
 fn keys() -> TrustedKeys {
-    TrustedKeys {
-        pinned: test_key(),
-        successor: None,
-    }
+    TrustedKeys::pinned(test_key())
 }
 
 /// A channel's file: `manifest` and the test key's signature over it.
 fn channel_file(manifest: &Manifest) -> Vec<u8> {
+    channel_file_by(&seed(), manifest, Vec::new())
+}
+
+fn channel_file_by(seed: &str, manifest: &Manifest, handovers: Vec<Handover>) -> Vec<u8> {
     let manifest_bytes = serde_json::to_vec_pretty(manifest).unwrap();
-    let signature = Signature::sign(&signing_key_from_hex(&seed()).unwrap(), &manifest_bytes);
+    let signature = Signature::sign(&signing_key_from_hex(seed).unwrap(), &manifest_bytes);
     SignedManifest {
         manifest_bytes,
         signature,
+        handovers,
     }
     .file()
     .into_bytes()
@@ -93,7 +95,13 @@ impl Bucket {
         );
         std::thread::spawn(move || {
             for stream in listener.incoming().flatten() {
-                serve(stream, &files, &asked, &ignore_range, &hooks);
+                let (files, asked, ignore_range, hooks) = (
+                    files.clone(),
+                    asked.clone(),
+                    ignore_range.clone(),
+                    hooks.clone(),
+                );
+                std::thread::spawn(move || serve(stream, &files, &asked, &ignore_range, &hooks));
             }
         });
         bucket
@@ -349,8 +357,12 @@ fn a_channel_file_verifies_and_a_strangers_signature_is_refused() {
     let bucket = Bucket::new();
     let client = client();
     let sequence = |channel| {
-        let fetched = block(fetch(&client, &bucket.base, channel, &keys()));
-        fetched.map(|verified| verified.map(|verified| verified.manifest.sequence))
+        let fetched = block(fetch(&client, &bucket.base, channel));
+        fetched.map(|signed| {
+            signed
+                .and_then(|signed| verify_manifest(&signed, channel.name(), &keys()))
+                .map(|verified| verified.manifest.sequence)
+        })
     };
     publish(&bucket, Channel::Stable, 7, &release_of(script("a")));
     assert_eq!(sequence(Channel::Development), None);
@@ -414,7 +426,7 @@ fn a_large_manifest_is_read_whole() {
     let bucket = Bucket::new();
     bucket.put("stable.json", vec![b' '; 300 * 1024]);
     assert!(matches!(
-        block(fetch(&client(), &bucket.base, Channel::Stable, &keys())),
+        block(fetch(&client(), &bucket.base, Channel::Stable)),
         Some(Err(_))
     ));
 }
@@ -439,7 +451,7 @@ fn a_download_resumes_from_the_partial_with_a_range() {
     std::fs::write(&partial, &archive[..4000]).unwrap();
     let size = archive.len() as u64;
     let url = conventional_url(&bucket, sha);
-    block(download(&client(), &url, &layout, sha, size)).unwrap();
+    block(download(&client(), &url, &layout, sha, size, |_| ())).unwrap();
     assert_eq!(bucket.asked(), vec![(name, Some(4000))]);
     assert_eq!(std::fs::read(&partial).unwrap(), archive);
 }
@@ -462,7 +474,7 @@ fn a_server_that_ignores_the_range_starts_the_file_over() {
     std::fs::write(&partial, &archive[..1000]).unwrap();
     let size = archive.len() as u64;
     let url = conventional_url(&bucket, sha);
-    block(download(&client(), &url, &layout, sha, size)).unwrap();
+    block(download(&client(), &url, &layout, sha, size, |_| ())).unwrap();
     assert_eq!(std::fs::read(&partial).unwrap(), archive);
 }
 
@@ -478,7 +490,7 @@ fn bytes_that_do_not_hash_to_the_sha_are_deleted() {
     bucket.put(&layout::archive_name(&sha, &Platform::HOST.key()), wrong);
     let size = archive.len() as u64;
     let url = conventional_url(&bucket, sha);
-    let failed = block(download(&client(), &url, &layout, sha, size));
+    let failed = block(download(&client(), &url, &layout, sha, size, |_| ()));
     assert_eq!(failed, Err("sha256_mismatch".into()));
     assert!(!layout.partial_path(sha).exists());
 }
@@ -494,21 +506,19 @@ fn a_partial_longer_than_the_artifact_is_dropped_unasked() {
     std::fs::create_dir_all(partial.parent().unwrap()).unwrap();
     std::fs::write(&partial, [0u8; 64]).unwrap();
     let url = conventional_url(&bucket, sha);
-    let failed = block(download(&client(), &url, &layout, sha, 10));
+    let failed = block(download(&client(), &url, &layout, sha, 10, |_| ()));
     assert_eq!(failed, Err("partial_overlong".into()));
     assert!(!partial.exists());
     assert!(bucket.asked().is_empty());
 }
 
-/// The boot step runs before any window: a staged release that never
-/// answers its self-check is refused once its time is up, and one that
-/// answers but leaves a process holding its output is not waited on.
 #[test]
-fn a_self_check_is_never_waited_on_past_its_time() {
+fn a_self_check_nobody_waits_for_is_killed_and_a_lingering_child_is_not_waited_on() {
+    use std::io::BufRead as _;
+    use std::os::unix::ffi::OsStrExt as _;
     use std::os::unix::fs::PermissionsExt as _;
-    use std::time::{Duration, Instant};
 
-    use super::boot::answers_version;
+    use super::stage::answers_version;
     one_at_a_time();
     let root = tempfile::tempdir().unwrap();
     let release = |name: &str, body: &str| {
@@ -517,16 +527,39 @@ fn a_self_check_is_never_waited_on_past_its_time() {
         std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
         exe
     };
-    let hangs = release("hangs", "exec sleep 30");
-    let lingers = release("lingers", "(sleep 30 &)\necho 'ducktape-app 0.0.0+l'");
-    let started = Instant::now();
-    let timeout = Duration::from_millis(500);
-    assert_eq!(
-        answers_version(&hangs, timeout),
-        Err("qualify_timeout".into())
+    let held = root.path().join("held");
+    let name = std::ffi::CString::new(held.as_os_str().as_bytes()).unwrap();
+    // SAFETY: a NUL-terminated path and a mode.
+    assert_eq!(unsafe { libc::mkfifo(name.as_ptr(), 0o600) }, 0);
+    let hangs = release(
+        "hangs",
+        &format!("exec 3>'{}'\necho up >&3\nexec sleep 1000", held.display()),
     );
-    assert_eq!(answers_version(&lingers, Duration::from_secs(10)), Ok(()));
-    assert!(started.elapsed() < Duration::from_secs(10));
+    let (up, came_up) = tokio::sync::oneshot::channel();
+    let reader = std::thread::spawn(move || {
+        let mut held = std::io::BufReader::new(std::fs::File::open(held).unwrap());
+        held.read_line(&mut String::new()).unwrap();
+        up.send(()).unwrap();
+        held.read_line(&mut String::new()).unwrap()
+    });
+    let gone = block(async {
+        tokio::select! {
+            answered = answers_version(&hangs) => panic!("{answered:?}"),
+            up = came_up => up.unwrap(),
+        }
+        tokio::task::spawn_blocking(move || reader.join().unwrap())
+            .await
+            .unwrap()
+    });
+    assert_eq!(gone, 0, "its end of the pipe closed with it");
+
+    let lingers = release("lingers", "(sleep 1000 &)\necho 'ducktape-app 0.0.0+l'");
+    assert_eq!(block(answers_version(&lingers)), Ok(()));
+    let silent = release("silent", "exit 0");
+    assert_eq!(
+        block(answers_version(&silent)),
+        Err("qualify_unrecognized".into())
+    );
 }
 
 /// A `.partial` that is a link is not written through.
@@ -543,7 +576,7 @@ fn a_partial_that_is_a_link_is_not_followed() {
     std::fs::create_dir_all(partial.parent().unwrap()).unwrap();
     std::os::unix::fs::symlink(&elsewhere, &partial).unwrap();
     let url = conventional_url(&bucket, sha);
-    let failed = block(download(&client(), &url, &layout, sha, 1000));
+    let failed = block(download(&client(), &url, &layout, sha, 1000, |_| ()));
     assert_eq!(failed, Err("symlink_refused".into()));
     assert_eq!(std::fs::read(&elsewhere).unwrap(), b"keep");
 }
@@ -562,6 +595,7 @@ fn a_manifest_below_the_highest_its_channel_showed_is_refused() {
         current: Sha::digest(b"a"),
         previous: None,
         pinned_sequence: 1000,
+        refused: None,
     });
     super::persist_phase(&layout, &running).unwrap();
     let updater = |channel| {
@@ -581,7 +615,7 @@ fn a_manifest_below_the_highest_its_channel_showed_is_refused() {
         &[Item::File("README", b"no app".to_vec(), 0o644)],
     );
     let mut first = updater(Channel::Stable);
-    block(first.check(&client(), Take::Automatic));
+    block(first.through(&client(), Heard::Due));
     assert_eq!(
         first.shown().status,
         "Verification refused: release_incomplete"
@@ -589,7 +623,7 @@ fn a_manifest_below_the_highest_its_channel_showed_is_refused() {
     // then an older signed release, still newer than what runs
     let older = publish(&bucket, Channel::Stable, 1005, &release_of(script("o")));
     for mut checking in [first, updater(Channel::Stable)] {
-        block(checking.check(&client(), Take::Automatic));
+        block(checking.through(&client(), Heard::Due));
         assert_eq!(
             checking.shown().status,
             "Last check refused: sequence_replayed"
@@ -609,7 +643,7 @@ fn a_manifest_below_the_highest_its_channel_showed_is_refused() {
     );
     super::channel::keep_channel(&layout, Channel::Development).unwrap();
     let mut development = updater(Channel::Development);
-    block(development.check(&client(), Take::Automatic));
+    block(development.through(&client(), Heard::Due));
     assert_ne!(
         development.shown().status,
         "Last check refused: sequence_replayed"
@@ -622,11 +656,11 @@ fn a_manifest_below_the_highest_its_channel_showed_is_refused() {
 mod linux {
     use std::path::{Path, PathBuf};
 
-    use ducktape_updater::{Event, Idle, Phase};
+    use ducktape_updater::{Idle, Phase};
 
     use super::*;
     use crate::runtime::notify::{CenterHandle, HOST};
-    use crate::update::channel::Updater;
+    use crate::update::channel::{Input, Updater};
     use crate::update::read_state;
 
     fn state(layout: &Layout) -> Phase {
@@ -667,7 +701,7 @@ mod linux {
         );
         let mut updater = updater(&layout, &bucket, Channel::Stable);
         updater.start();
-        block(updater.check(&client(), Take::Automatic));
+        block(updater.through(&client(), Heard::Due));
         let Phase::Staged(staged) = state(&layout) else {
             panic!("not staged: {:?}", state(&layout));
         };
@@ -692,7 +726,7 @@ mod linux {
         let b = publish(&bucket, Channel::Stable, pin + 1, &release_of(script("b")));
         let mut updater = updater(&layout, &bucket, Channel::Stable);
         updater.start();
-        block(updater.check(&client(), Take::Automatic));
+        block(updater.through(&client(), Heard::Due));
         let Phase::Staged(staged) = state(&layout) else {
             panic!("not staged: {:?}", state(&layout));
         };
@@ -740,7 +774,7 @@ mod linux {
             &[Item::File("README", b"no app".to_vec(), 0o644)],
         );
         let mut updater = updater(&layout, &bucket, Channel::Stable);
-        block(updater.check(&client(), Take::Automatic));
+        block(updater.through(&client(), Heard::Due));
         assert_eq!(state(&layout), installed);
         assert!(!layout.release_dir(b).exists());
         assert_eq!(
@@ -764,6 +798,7 @@ mod linux {
             current: a,
             previous: None,
             pinned_sequence: pin,
+            refused: None,
         });
         crate::update::persist_phase(&layout, &installed).unwrap();
         let behind = publish(&bucket, Channel::Stable, pin - 10, &release_of(script("s")));
@@ -773,14 +808,12 @@ mod linux {
             pin + 100,
             &release_of(script("n")),
         );
-        // a pick is the channel file, then the running updater's switch
         let pick = |updater: &mut Updater, channel| {
-            crate::update::channel::keep_channel(&layout, channel).unwrap();
-            updater.switch(channel);
+            block(updater.through(&client(), Heard::Said(Input::Choose(channel))));
         };
         crate::update::channel::keep_channel(&layout, Channel::Development).unwrap();
         let mut updater = updater(&layout, &bucket, Channel::Development);
-        block(updater.check(&client(), Take::Automatic));
+        block(updater.through(&client(), Heard::Due));
         assert!(
             matches!(state(&layout), Phase::Staged(ref staged) if staged.staged == development)
         );
@@ -791,12 +824,13 @@ mod linux {
             Phase::Idle(Idle {
                 current: a,
                 previous: None,
-                pinned_sequence: pin
+                pinned_sequence: pin,
+                refused: None,
             }),
             "the development staged before the switch is dropped"
         );
         assert!(!layout.release_dir(development).exists());
-        block(updater.check(&client(), Take::Automatic));
+        block(updater.through(&client(), Heard::Due));
         assert!(matches!(state(&layout), Phase::Idle(ref idle) if idle.current == a));
         let archive = layout::archive_name(&behind, &Platform::HOST.key());
         assert_eq!(
@@ -814,7 +848,7 @@ mod linux {
             pin + 200,
             &release_of(script("s2")),
         );
-        block(updater.check(&client(), Take::Automatic));
+        block(updater.through(&client(), Heard::Due));
         assert!(matches!(state(&layout), Phase::Staged(ref staged) if staged.staged == stable));
 
         pick(&mut updater, Channel::Development);
@@ -824,7 +858,7 @@ mod linux {
             pin + 300,
             &release_of(script("n2")),
         );
-        block(updater.check(&client(), Take::Automatic));
+        block(updater.through(&client(), Heard::Due));
         assert!(matches!(state(&layout), Phase::Staged(ref staged) if staged.staged == newest));
     }
 
@@ -850,7 +884,7 @@ mod linux {
         noticed_here();
 
         let mut running = updater(&layout, &bucket, Channel::Stable);
-        block(running.check(&client(), Take::Nothing));
+        block(running.through(&client(), Heard::Due));
         let archive = layout::archive_name(&b, &Platform::HOST.key());
         assert_eq!(bucket.asked_for(&archive), 0, "nothing downloaded");
         assert_eq!(state(&layout), installed);
@@ -868,7 +902,7 @@ mod linux {
         );
 
         // "Update now"
-        block(running.check(&client(), Take::Asked));
+        block(running.through(&client(), Heard::Said(Input::Update)));
         let Phase::Staged(staged) = state(&layout) else {
             panic!("not staged: {:?}", state(&layout));
         };
@@ -889,8 +923,7 @@ mod linux {
             installed.pinned_sequence() + 2,
             &release_of(script("c")),
         );
-        running.apply(Event::AutomaticOff);
-        block(running.check(&client(), Take::Nothing));
+        block(running.through(&client(), Heard::Said(Input::Automate(false))));
         assert!(matches!(state(&layout), Phase::Staged(ref waiting) if waiting.staged == b));
         let archive = layout::archive_name(&newer, &Platform::HOST.key());
         assert_eq!(bucket.asked_for(&archive), 0, "nothing newer downloaded");
@@ -928,21 +961,17 @@ mod linux {
         keep_automatic(&layout, false).unwrap();
         let mut running = updater(&layout, &bucket, Channel::Stable);
         assert!(!running.shown().restart, "no restart offered");
-        running.apply(Event::AutomaticOff);
+        block(running.through(&client(), Heard::Said(Input::Automate(false))));
         assert_eq!(state(&layout), installed);
         assert!(!layout.release_dir(b).exists());
-        block(running.check(&client(), Take::Nothing));
         assert_eq!(
             running.shown().status,
             format!("0.1.0+{} is available: it is not installed", b.short())
         );
     }
 
-    /// The switch goes off while a check updating automatically downloads:
-    /// the download's answer is dropped, never staged, and the next turn's
-    /// `AutomaticOff` collects what it left.
     #[test]
-    fn the_switch_going_off_during_a_check_drops_what_it_was_downloading() {
+    fn the_switch_going_off_during_a_download_drops_it() {
         let bucket = Bucket::new();
         let (root, layout) = rig();
         let (_, installed) = install(root.path(), &layout, &script("a"));
@@ -952,21 +981,211 @@ mod linux {
             installed.pinned_sequence() + 1,
             &release_of(script("b")),
         );
-        let off = layout.clone();
-        bucket.when_asked(
-            &layout::archive_name(&b, &Platform::HOST.key()),
-            move || crate::update::channel::keep_automatic(&off, false).unwrap(),
-        );
+        let archive = layout::archive_name(&b, &Platform::HOST.key());
         let mut running = updater(&layout, &bucket, Channel::Stable);
-        block(running.check(&client(), Take::Automatic));
-        assert!(
-            !matches!(state(&layout), Phase::Staged(_)),
-            "{:?}",
-            state(&layout)
-        );
-        running.apply(Event::AutomaticOff);
+        let _silent = says_and_goes_silent(&bucket, &archive, &running, Input::Automate(false));
+        block(running.through(&client(), Heard::Due));
         assert_eq!(state(&layout), installed);
         assert!(!layout.release_dir(b).exists());
+        assert!(!crate::update::channel::read_automatic(&layout));
+        assert_eq!(bucket.asked_for(&archive), 1, "not asked for again");
+        let shown = running.shown();
+        assert!(!shown.automatic && shown.update_now && !shown.checking);
+    }
+
+    fn says_and_goes_silent(
+        bucket: &Bucket,
+        name: &str,
+        updater: &Updater,
+        input: Input,
+    ) -> std::sync::mpsc::Sender<()> {
+        let (silent, until_dropped) = std::sync::mpsc::channel::<()>();
+        let inputs = updater.inputs();
+        bucket.when_asked(name, move || {
+            inputs.send(input).unwrap();
+            let _ = until_dropped.recv();
+        });
+        silent
+    }
+
+    #[test]
+    fn a_silent_server_holds_the_updater_only_until_the_next_check() {
+        let bucket = Bucket::new();
+        let (root, layout) = rig();
+        let (_, installed) = install(root.path(), &layout, &script("a"));
+        let b = publish(
+            &bucket,
+            Channel::Stable,
+            installed.pinned_sequence() + 1,
+            &release_of(script("b")),
+        );
+        let archive = layout::archive_name(&b, &Platform::HOST.key());
+        let mut running = updater(&layout, &bucket, Channel::Stable);
+        let _manifest = says_and_goes_silent(&bucket, "stable.json", &running, Input::Check);
+        let _archive = says_and_goes_silent(&bucket, &archive, &running, Input::Check);
+        block(running.through(&client(), Heard::Due));
+        assert!(matches!(state(&layout), Phase::Staged(ref staged) if staged.staged == b));
+        assert_eq!(bucket.asked_for("stable.json"), 3);
+        assert_eq!(bucket.asked_for(&archive), 2);
+    }
+
+    #[test]
+    fn an_asked_download_started_over_is_still_asked_for() {
+        let bucket = Bucket::new();
+        let (root, layout) = rig();
+        let (_, installed) = install(root.path(), &layout, &script("a"));
+        crate::update::channel::keep_automatic(&layout, false).unwrap();
+        let b = publish(
+            &bucket,
+            Channel::Stable,
+            installed.pinned_sequence() + 1,
+            &release_of(script("b")),
+        );
+        let archive = layout::archive_name(&b, &Platform::HOST.key());
+        let mut running = updater(&layout, &bucket, Channel::Stable);
+        let _silent = says_and_goes_silent(&bucket, &archive, &running, Input::Check);
+        block(running.through(&client(), Heard::Said(Input::Update)));
+        let Phase::Staged(staged) = state(&layout) else {
+            panic!("nothing is staged: {:?}", state(&layout));
+        };
+        assert_eq!((staged.staged, staged.asked), (b, true));
+    }
+
+    #[test]
+    fn an_install_that_takes_nothing_still_learns_the_next_key() {
+        let bucket = Bucket::new();
+        let (root, layout) = rig();
+        let (_, installed) = install(root.path(), &layout, &script("a"));
+        crate::update::channel::keep_automatic(&layout, false).unwrap();
+        let pin = installed.pinned_sequence();
+        let next = "31".repeat(32);
+        let next_key = PublicKey::of(&signing_key_from_hex(&next).unwrap());
+        let handover = Handover::signed(&signing_key_from_hex(&seed()).unwrap(), next_key, pin + 1);
+        let b = publish(&bucket, Channel::Stable, pin + 1, &release_of(script("b")));
+        let signed =
+            SignedManifest::from_file(&bucket.files.lock().unwrap()["stable.json"]).unwrap();
+        let manifest: Manifest = serde_json::from_slice(&signed.manifest_bytes).unwrap();
+        let named = format!("0.1.0+{} is available: it is not installed", b.short());
+        for handovers in [vec![handover], Vec::new()] {
+            let file = channel_file_by(&next, &manifest, handovers);
+            bucket.put("stable.json", file);
+            let mut running = updater(&layout, &bucket, Channel::Stable);
+            block(running.through(&client(), Heard::Due));
+            assert_eq!(running.shown().status, named);
+        }
+    }
+
+    #[test]
+    fn a_state_that_cannot_be_written_is_said_and_tried_again() {
+        let bucket = Bucket::new();
+        let (root, layout) = rig();
+        let (_, installed) = install(root.path(), &layout, &script("a"));
+        let b = publish(
+            &bucket,
+            Channel::Stable,
+            installed.pinned_sequence() + 1,
+            &release_of(script("b")),
+        );
+        let archive = layout::archive_name(&b, &Platform::HOST.key());
+        let in_the_way = crate::update::tmp_name(&layout.state_path());
+        std::fs::create_dir(&in_the_way).unwrap();
+        let mut running = updater(&layout, &bucket, Channel::Stable);
+        block(running.through(&client(), Heard::Due));
+        assert_eq!(running.phase(), &installed);
+        assert_eq!(bucket.asked_for(&archive), 0);
+        assert_eq!(
+            running.shown().status,
+            "The update could not be saved (persist_failed): this version keeps running"
+        );
+        std::fs::remove_dir(&in_the_way).unwrap();
+        block(running.through(&client(), Heard::Due));
+        assert!(matches!(state(&layout), Phase::Staged(ref staged) if staged.staged == b));
+    }
+
+    #[test]
+    fn what_was_asked_for_on_one_channel_is_not_taken_from_another() {
+        let bucket = Bucket::new();
+        let (root, layout) = rig();
+        let (_, installed) = install(root.path(), &layout, &script("a"));
+        crate::update::channel::keep_automatic(&layout, false).unwrap();
+        let pin = installed.pinned_sequence();
+        publish(&bucket, Channel::Stable, pin + 1, &release_of(script("b")));
+        let c = publish(
+            &bucket,
+            Channel::Development,
+            pin + 2,
+            &release_of(script("c")),
+        );
+        let archive = layout::archive_name(&c, &Platform::HOST.key());
+        let mut running = updater(&layout, &bucket, Channel::Stable);
+        let picked = Input::Choose(Channel::Development);
+        let _silent = says_and_goes_silent(&bucket, "stable.json", &running, picked);
+        block(running.through(&client(), Heard::Said(Input::Update)));
+        assert_eq!(state(&layout), installed);
+        assert_eq!(bucket.asked_for(&archive), 0);
+        assert_eq!(
+            running.shown().status,
+            format!("0.1.0+{} is available: it is not installed", c.short())
+        );
+    }
+
+    #[test]
+    fn an_ask_stands_until_a_check_is_answered() {
+        let bucket = Bucket::new();
+        let (root, layout) = rig();
+        let (_, installed) = install(root.path(), &layout, &script("a"));
+        crate::update::channel::keep_automatic(&layout, false).unwrap();
+        let b = publish(
+            &bucket,
+            Channel::Stable,
+            installed.pinned_sequence() + 1,
+            &release_of(script("b")),
+        );
+        let file = bucket.files.lock().unwrap()["stable.json"].clone();
+        let archive = layout::archive_name(&b, &Platform::HOST.key());
+        let mut running = updater(&layout, &bucket, Channel::Stable);
+        let (_silent, until_dropped) = std::sync::mpsc::channel::<()>();
+        let (files, inputs) = (bucket.files.clone(), running.inputs());
+        bucket.when_asked(&archive, move || {
+            files.lock().unwrap().remove("stable.json");
+            inputs.send(Input::Check).unwrap();
+            let _ = until_dropped.recv();
+        });
+        block(running.through(&client(), Heard::Said(Input::Update)));
+        assert_eq!(state(&layout), installed, "the channel did not answer");
+
+        bucket.put("stable.json", file);
+        block(running.through(&client(), Heard::Due));
+        let Phase::Staged(staged) = state(&layout) else {
+            panic!("nothing is staged: {:?}", state(&layout));
+        };
+        assert_eq!((staged.staged, staged.asked), (b, true));
+    }
+
+    #[test]
+    fn a_rollback_that_could_not_be_settled_at_the_start_is_settled_by_the_next_check() {
+        let bucket = Bucket::new();
+        let (root, layout) = rig();
+        let (a, installed) = install(root.path(), &layout, &script("a"));
+        let pin = installed.pinned_sequence();
+        let b = publish(&bucket, Channel::Stable, pin + 1, &release_of(script("b")));
+        let rolled_back = Phase::RolledBack(ducktape_updater::RolledBack {
+            current: a,
+            failed: Sha::digest(b"failed"),
+            reason: ducktape_updater::RollbackReason::NeverRendered,
+            pinned_sequence: pin,
+            display: "0.1.0+failed".into(),
+        });
+        crate::update::persist_phase(&layout, &rolled_back).unwrap();
+        let in_the_way = crate::update::tmp_name(&layout.state_path());
+        std::fs::create_dir(&in_the_way).unwrap();
+        let mut running = updater(&layout, &bucket, Channel::Stable);
+        running.start();
+        assert_eq!(running.phase(), &rolled_back, "it could not be saved");
+
+        std::fs::remove_dir(&in_the_way).unwrap();
+        block(running.through(&client(), Heard::Due));
+        assert!(matches!(state(&layout), Phase::Staged(ref staged) if staged.staged == b));
     }
 
     // ---- the boot step, on a Linux install --------------------------------------
@@ -975,7 +1194,7 @@ mod linux {
     fn stage(layout: &Layout, bucket: &Bucket, sequence: u64, exe: Vec<u8>) -> Sha {
         let sha = publish(bucket, Channel::Stable, sequence, &release_of(exe));
         let mut updater = updater(layout, bucket, Channel::Stable);
-        block(updater.check(&client(), Take::Automatic));
+        block(updater.through(&client(), Heard::Due));
         assert!(matches!(state(layout), Phase::Staged(_)));
         sha
     }
@@ -1000,26 +1219,152 @@ mod linux {
         assert_eq!(state(&layout), installed);
     }
 
-    /// A staged release whose self-check fails never takes the install path:
-    /// the boot runs what it ran, and the refusal is kept for Settings.
     #[test]
-    fn a_staged_release_that_fails_its_self_check_is_never_flipped_to() {
+    fn a_release_that_fails_its_self_check_is_refused_until_it_is_asked_for() {
         use crate::update::boot::{Boot, boot_at};
         let bucket = Bucket::new();
         let (root, layout) = rig();
         let (a, installed) = install(root.path(), &layout, &script("a"));
-        stage(
+        let b = publish(
+            &bucket,
+            Channel::Stable,
+            installed.pinned_sequence() + 1,
+            &release_of(b"#!/bin/sh\nexit 3\n".to_vec()),
+        );
+        let archive = layout::archive_name(&b, &Platform::HOST.key());
+        let said = format!(
+            "0.1.0+{} was not installed (qualify_exit_3): this one keeps running",
+            b.short()
+        );
+        let mut running = updater(&layout, &bucket, Channel::Stable);
+        for _ in 0..2 {
+            block(running.through(&client(), Heard::Due));
+            assert_eq!(running.shown().status, said);
+            assert_eq!(bucket.asked_for(&archive), 1, "not taken again by itself");
+        }
+        assert!(!layout.release_dir(b).exists());
+        let booted = boot_at(&layout, &layout.release_exe(a)).unwrap();
+        assert!(matches!(booted, Boot::Run(Phase::Idle(_))), "{booted:?}");
+        assert_eq!(current(&layout), Layout::link_target(a));
+
+        let mut running = updater(&layout, &bucket, Channel::Stable);
+        let shown = running.shown();
+        assert_eq!(shown.status, said);
+        assert!(shown.update_now);
+        block(running.through(&client(), Heard::Said(Input::Update)));
+        assert_eq!(bucket.asked_for(&archive), 2);
+    }
+
+    #[test]
+    fn a_refused_flip_goes_back_to_the_release_that_runs() {
+        use crate::update::boot::{Boot, boot_at};
+        let bucket = Bucket::new();
+        let (root, layout) = rig();
+        let (a, installed) = install(root.path(), &layout, &script("a"));
+        let b = stage(
             &layout,
             &bucket,
             installed.pinned_sequence() + 1,
-            b"#!/bin/sh\nexit 3\n".to_vec(),
+            script("b"),
         );
-        let booted = boot_at(&layout, &layout.release_exe(a)).unwrap();
-        let Boot::Run(Phase::Staged(staged)) = booted else {
+        let in_the_way = crate::update::tmp_name(&layout.current_link());
+        std::fs::create_dir(&in_the_way).unwrap();
+        for _ in 0..2 {
+            let booted = boot_at(&layout, &layout.release_exe(a)).unwrap();
+            let Boot::Run(Phase::Idle(idle)) = booted else {
+                panic!("{booted:?}");
+            };
+            let refused = idle.refused.unwrap();
+            assert_eq!(
+                (idle.current, refused.release, refused.reason.as_str()),
+                (a, b, "symlink_failed")
+            );
+            assert_eq!(idle.pinned_sequence, installed.pinned_sequence());
+        }
+        std::fs::remove_dir(&in_the_way).unwrap();
+        let mut running = updater(&layout, &bucket, Channel::Stable);
+        block(running.through(&client(), Heard::Said(Input::Update)));
+        assert_eq!(
+            boot_at(&layout, &layout.release_exe(a)).unwrap(),
+            Boot::Exec(layout.app_exe())
+        );
+    }
+
+    #[test]
+    fn a_flip_that_landed_stands_whatever_is_in_the_way_of_its_record() {
+        use crate::update::boot::{Boot, boot_at};
+        let bucket = Bucket::new();
+        let (root, layout) = rig();
+        let (a, installed) = install(root.path(), &layout, &script("a"));
+        let b = stage(
+            &layout,
+            &bucket,
+            installed.pinned_sequence() + 1,
+            script("b"),
+        );
+        std::fs::create_dir_all(layout.previous_link().join("in the way")).unwrap();
+        assert_eq!(
+            boot_at(&layout, &layout.release_exe(a)).unwrap(),
+            Boot::Exec(layout.app_exe())
+        );
+        assert_eq!(current(&layout), Layout::link_target(b));
+    }
+
+    #[test]
+    fn a_flipped_release_that_cannot_be_started_is_gone_back_from_at_once() {
+        use crate::update::boot::{Boot, boot_at, start_refused_at};
+        let bucket = Bucket::new();
+        let (root, layout) = rig();
+        let (a, installed) = install(root.path(), &layout, &script("a"));
+        let b = stage(
+            &layout,
+            &bucket,
+            installed.pinned_sequence() + 1,
+            script("b"),
+        );
+        let own = layout.release_exe(a);
+        assert_eq!(
+            boot_at(&layout, &own).unwrap(),
+            Boot::Exec(layout.app_exe())
+        );
+        let own_id = crate::update::file_id(&own).unwrap();
+        let booted = start_refused_at(&layout, own_id).unwrap();
+        let Boot::Run(Phase::RolledBack(rolled_back)) = booted else {
             panic!("{booted:?}");
         };
-        assert_eq!(staged.refused.as_deref(), Some("qualify_exit_3"));
+        assert_eq!((rolled_back.current, rolled_back.failed), (a, b));
         assert_eq!(current(&layout), Layout::link_target(a));
+    }
+
+    #[test]
+    fn a_state_the_install_path_contradicts_is_rebuilt_from_it() {
+        use crate::update::boot::{Boot, boot_at};
+        let (root, layout) = rig();
+        let (a, installed) = install(root.path(), &layout, &script("a"));
+        let (b, c) = (Sha::digest(b"b"), Sha::digest(b"c"));
+        let elsewhere = Phase::Idle(Idle {
+            current: b,
+            previous: None,
+            pinned_sequence: 3,
+            refused: None,
+        });
+        let swapping = Phase::Swapping(ducktape_updater::Swapping {
+            from: b,
+            to: c,
+            pinned_sequence: 3,
+            previous: None,
+            sequence: Some(4),
+            rolls_back: false,
+            display: "0.1.0+c".into(),
+        });
+        for contradicted in [elsewhere, swapping] {
+            crate::update::persist_phase(&layout, &contradicted).unwrap();
+            assert_eq!(
+                boot_at(&layout, &layout.release_exe(a)).unwrap(),
+                Boot::Run(installed.clone())
+            );
+            assert_eq!(state(&layout), installed);
+        }
     }
 
     /// A staged release directory that became a link is not flipped to.
@@ -1041,10 +1386,10 @@ mod linux {
         crate::update::remove_leftover(&layout.release_dir(b)).unwrap();
         std::os::unix::fs::symlink(&elsewhere, layout.release_dir(b)).unwrap();
         let booted = boot_at(&layout, &layout.release_exe(a)).unwrap();
-        let Boot::Run(Phase::Staged(staged)) = booted else {
+        let Boot::Run(Phase::Idle(idle)) = booted else {
             panic!("{booted:?}");
         };
-        assert_eq!(staged.refused.as_deref(), Some("symlink_refused"));
+        assert_eq!(idle.refused.unwrap().reason, "symlink_refused");
         assert_eq!(current(&layout), Layout::link_target(a));
     }
 
@@ -1094,7 +1439,6 @@ mod linux {
             sequence: 11,
             display: "0.1.0+b".into(),
             channel: "stable".into(),
-            refused: None,
             asked: false,
         });
         crate::update::persist_phase(&layout, &staged).unwrap();
@@ -1139,7 +1483,6 @@ mod linux {
             sequence: 11,
             display: "0.1.0+b".into(),
             channel: "stable".into(),
-            refused: None,
             asked: false,
         });
         crate::update::persist_phase(&layout, &staged).unwrap();
@@ -1148,9 +1491,10 @@ mod linux {
         let own = layout.release_exe(a);
         assert_eq!(boot_at(&layout, &own).unwrap(), Boot::Elsewhere);
         let own_id = crate::update::file_id(&own).unwrap();
-        let waiting = layout.clone();
+        let (waiting, running) = (layout.clone(), own.clone());
         let taken = std::thread::spawn(move || {
-            crate::update::wait_install(&waiting).and_then(|()| takeover_at(&waiting, own_id))
+            crate::update::wait_install(&waiting)
+                .and_then(|()| takeover_at(&waiting, &running, own_id))
         });
         drop(other);
         assert_eq!(taken.join().unwrap().unwrap(), Some(staged.clone()));
@@ -1158,19 +1502,15 @@ mod linux {
         assert!(next.try_lock().is_err(), "this process holds it now");
         crate::update::replace_symlink(&layout.current_link(), &Layout::link_target(b)).unwrap();
         assert_eq!(
-            takeover_at(&layout, own_id).unwrap(),
+            takeover_at(&layout, &own, own_id).unwrap(),
             None,
             "an install that names another release is not taken up"
         );
         assert_eq!(state(&layout), staged);
     }
 
-    /// The person picks development while a stable check is downloading: the
-    /// download's answer is the old channel's, so it is dropped, never
-    /// staged, and the next turn's switch collects what it left. Nothing is
-    /// offered for a restart, and the next start runs what it ran.
     #[test]
-    fn a_pick_during_a_check_drops_what_the_old_channel_was_downloading() {
+    fn a_pick_during_a_download_is_heard_at_once_and_drops_it() {
         use crate::update::boot::{Boot, boot_at};
         let bucket = Bucket::new();
         let (root, layout) = rig();
@@ -1181,23 +1521,18 @@ mod linux {
             installed.pinned_sequence() + 1,
             &release_of(script("b")),
         );
-        let picked = layout.clone();
-        bucket.when_asked(
-            &layout::archive_name(&b, &Platform::HOST.key()),
-            move || crate::update::channel::keep_channel(&picked, Channel::Development).unwrap(),
-        );
+        let archive = layout::archive_name(&b, &Platform::HOST.key());
         let mut updater = updater(&layout, &bucket, Channel::Stable);
         updater.start();
-        block(updater.check(&client(), Take::Automatic));
-        assert!(
-            !matches!(state(&layout), Phase::Staged(_)),
-            "{:?}",
-            state(&layout)
-        );
-        assert!(!updater.shown().restart, "no restart offered");
-        updater.switch(Channel::Development);
+        let pick = Input::Choose(Channel::Development);
+        let _silent = says_and_goes_silent(&bucket, &archive, &updater, pick);
+        block(updater.through(&client(), Heard::Due));
         assert_eq!(state(&layout), installed);
         assert!(!layout.release_dir(b).exists());
+        assert_eq!(bucket.asked_for("development.json"), 1);
+        let shown = updater.shown();
+        assert_eq!(shown.channel, Channel::Development);
+        assert!(!shown.restart && !shown.switching);
         assert_eq!(
             boot_at(&layout, &layout.release_exe(a)).unwrap(),
             Boot::Run(installed)
@@ -1294,7 +1629,10 @@ mod linux {
             let swapping = Phase::Swapping(ducktape_updater::Swapping {
                 from: a,
                 to: b,
-                pinned_sequence: pin + 1,
+                pinned_sequence: pin,
+                previous: None,
+                sequence: Some(pin + 1),
+                rolls_back: false,
                 display: format!("0.1.0+{}", b.short()),
             });
             crate::update::persist_phase(&layout, &swapping).unwrap();
@@ -1345,7 +1683,8 @@ mod linux {
             Phase::Idle(Idle {
                 current: c,
                 previous: None,
-                pinned_sequence: installed.pinned_sequence()
+                pinned_sequence: installed.pinned_sequence(),
+                refused: None,
             })
         );
         let entry = std::fs::read_to_string(layout.desktop_entry()).unwrap();
@@ -1375,10 +1714,8 @@ mod linux {
         assert!(!layout.state_path().exists());
     }
 
-    /// The flip came up: its first frame settles it, keeping what runs and the
-    /// release before it, and collects the rest.
     #[test]
-    fn a_flip_that_renders_settles_and_collects_the_rest() {
+    fn a_flip_that_comes_up_settles_and_collects_the_rest() {
         use crate::update::boot::{Boot, boot_at};
         let bucket = Bucket::new();
         let (root, layout) = rig();
@@ -1407,7 +1744,8 @@ mod linux {
             Phase::Idle(Idle {
                 current: b,
                 previous: Some(a),
-                pinned_sequence: installed.pinned_sequence() + 1
+                pinned_sequence: installed.pinned_sequence() + 1,
+                refused: None,
             })
         );
         assert!(!stray.exists());
@@ -1453,18 +1791,18 @@ mod linux {
             [],
             "a start with nothing staged says nothing"
         );
-        block(running.check(&client(), Take::Automatic));
+        block(running.through(&client(), Heard::Due));
         assert_eq!(noticed_here(), ["withdrawn", ready.as_str()]);
         assert_eq!(rows(&center), ready_row(false), "the staged release's row");
 
-        crate::update::channel::keep_channel(&layout, Channel::Development).unwrap();
-        running.switch(Channel::Development);
+        let pick = Heard::Said(Input::Choose(Channel::Development));
+        block(running.through(&client(), pick));
         assert_eq!(noticed_here(), ["withdrawn"], "the switch dropped it");
         assert_eq!(rows(&center), [], "and its row");
 
         crate::update::channel::keep_channel(&layout, Channel::Stable).unwrap();
         let mut running = updater(&layout, &bucket, Channel::Stable).with_center(center.clone());
-        block(running.check(&client(), Take::Automatic));
+        block(running.through(&client(), Heard::Due));
         assert_eq!(noticed_here(), [ready.as_str()]);
         updater(&layout, &bucket, Channel::Stable)
             .with_center(center.clone())
@@ -1523,7 +1861,7 @@ mod linux {
         block(
             updater(&layout, &bucket, Channel::Stable)
                 .with_center(center.clone())
-                .check(&client(), Take::Automatic),
+                .through(&client(), Heard::Due),
         );
         assert_eq!(
             boot_at(&layout, &layout.release_exe(a)).unwrap(),
@@ -1537,7 +1875,7 @@ mod linux {
                 .with_center(center.clone());
         running.start();
         let c = publish(&bucket, Channel::Stable, pin + 2, &release_of(script("c")));
-        block(running.check(&client(), Take::Automatic));
+        block(running.through(&client(), Heard::Due));
         let installed = (
             HOST.to_owned(),
             format!("Ducktape {} is installed.", crate::update::version()),
@@ -1600,7 +1938,7 @@ mod linux {
         // the minute it ended, read on either side of it
         let check = |running: &mut Updater| {
             let before = clock(crate::runtime::notify::wall());
-            block(running.check(&client(), Take::Automatic));
+            block(running.through(&client(), Heard::Due));
             let after = clock(crate::runtime::notify::wall());
             (running.shown(), [before, after])
         };
@@ -1635,13 +1973,8 @@ mod linux {
         assert!(again.checked.is_some());
     }
 
-    /// The headline. An installed app checks the channel, finds a newer signed
-    /// release and stages it; the next start flips to it and runs it. That
-    /// release never renders a frame: the start after flips back to the one
-    /// before, which runs, reads the rollback, and never downloads the failed
-    /// release again.
     #[test]
-    fn an_installed_app_runs_a_newer_signed_release_next_start_and_one_that_never_renders_is_rolled_back()
+    fn an_installed_app_runs_a_newer_signed_release_next_start_and_one_that_never_comes_up_is_rolled_back()
      {
         use crate::update::boot::{Boot, boot_at};
         let bucket = Bucket::new();
@@ -1656,12 +1989,10 @@ mod linux {
         let center = CenterHandle::default();
         let mut running = updater(&layout, &bucket, Channel::Stable).with_center(center.clone());
         running.start();
-        block(running.check(&client(), Take::Automatic));
+        block(running.through(&client(), Heard::Due));
         assert!(matches!(state(&layout), Phase::Staged(ref staged) if staged.staged == b));
         assert_eq!(rows(&center).len(), 1, "B's ready row");
 
-        // start 2: the session starts the install path's A; its boot step
-        // qualifies B, flips, and hands the process to B
         assert_eq!(
             boot_at(&layout, &own_a).unwrap(),
             Boot::Exec(layout.app_exe())
@@ -1678,7 +2009,6 @@ mod linux {
             (b, a, 1)
         );
         assert_eq!(pending.pinned_sequence, pin + 1);
-        // ... and B never renders a frame
 
         // start 3: the install path names B; its boot step flips back and
         // hands the process to A
@@ -1708,13 +2038,14 @@ mod linux {
             format!("Went back from 0.1.0+{}: it never came up", b.short())
         );
         assert_eq!(rows(&center), [], "B's row went with it");
-        block(running.check(&client(), Take::Automatic));
+        block(running.through(&client(), Heard::Due));
         assert_eq!(
             state(&layout),
             Phase::Idle(Idle {
                 current: a,
                 previous: None,
-                pinned_sequence: pin + 1
+                pinned_sequence: pin + 1,
+                refused: None,
             })
         );
         let archive = layout::archive_name(&b, &Platform::HOST.key());
@@ -1742,7 +2073,7 @@ mod macos {
 
     use super::*;
     use crate::update::boot::{Boot, boot_at};
-    use crate::update::channel::Updater;
+    use crate::update::channel::{Ended, Updater};
     use crate::update::{BUNDLE, bundle_exe, read_state};
 
     fn state(layout: &Layout) -> Phase {
@@ -1795,9 +2126,9 @@ mod macos {
         std::fs::read(archive).unwrap()
     }
 
-    /// `bytes` published as the archive of a release on stable at
-    /// `sequence`; the archive's sha.
-    fn publish_archive(bucket: &Bucket, sequence: u64, bytes: Vec<u8>) -> Sha {
+    const NOWHERE: &str = "http://127.0.0.1:1/";
+
+    fn offered(layout: &Layout, sequence: u64, bytes: Vec<u8>) -> (Sha, SignedManifest) {
         let sha = Sha::digest(&bytes);
         let manifest = Manifest {
             schema: SCHEMA,
@@ -1821,9 +2152,14 @@ mod macos {
             successor_key: None,
         }
         .sealed();
-        bucket.put(&layout::archive_name(&sha, &Platform::HOST.key()), bytes);
-        bucket.put("stable.json", channel_file(&manifest));
-        sha
+        std::fs::create_dir_all(layout.releases_dir()).unwrap();
+        std::fs::write(layout.partial_path(sha), bytes).unwrap();
+        let file = SignedManifest::from_file(&channel_file(&manifest)).unwrap();
+        (sha, file)
+    }
+
+    fn answered(file: &SignedManifest) -> Heard {
+        Heard::Ended(Ended::Fetched(Some(Ok(file.clone()))))
     }
 
     /// What a start adopts: the bundle that runs, nothing to go back to,
@@ -1833,6 +2169,7 @@ mod macos {
             current: crate::update::digest_file(own).unwrap(),
             previous: None,
             pinned_sequence: crate::update::own_sequence(),
+            refused: None,
         })
     }
 
@@ -1862,6 +2199,29 @@ mod macos {
         assert_eq!(state(&layout), adopted(&own));
     }
 
+    #[test]
+    fn a_copy_that_takes_over_the_updater_goes_on_from_itself() {
+        use crate::update::boot::takeover_at;
+        let (_root, layout) = rig();
+        std::fs::create_dir_all(&layout.install).unwrap();
+        let own = bundle_exe(&bundle(&layout.install, "a"));
+        let of_another_copy = Phase::Staged(ducktape_updater::Staged {
+            current: Sha::digest(b"another copy"),
+            previous: None,
+            pinned_sequence: 10,
+            staged: Sha::digest(b"b"),
+            sequence: 11,
+            display: "0.1.0+b".into(),
+            channel: "stable".into(),
+            asked: false,
+        });
+        crate::update::persist_phase(&layout, &of_another_copy).unwrap();
+        let own_id = crate::update::file_id(&own).unwrap();
+        let taken = takeover_at(&layout, &own, own_id).unwrap();
+        assert_eq!(taken, Some(adopted(&own)));
+        assert_eq!(state(&layout), adopted(&own));
+    }
+
     /// A bundle dragged over an installed one (from a DMG, older or newer)
     /// is not the release the state names: the start adopts it, and a
     /// release the old state had staged is dropped, never swapped in over it.
@@ -1883,7 +2243,6 @@ mod macos {
             sequence: crate::update::own_sequence() + 1,
             display: "0.1.0+older".into(),
             channel: "stable".into(),
-            refused: None,
             asked: false,
         });
         crate::update::persist_phase(&layout, &staged).unwrap();
@@ -1907,7 +2266,6 @@ mod macos {
     /// adopted, so the channel's newer releases are offered to it again.
     #[test]
     fn an_older_bundle_dragged_over_an_updated_install_is_adopted() {
-        let bucket = Bucket::new();
         let (root, layout) = rig();
         let download = root.path().join("download");
         std::fs::create_dir_all(&download).unwrap();
@@ -1915,12 +2273,11 @@ mod macos {
         let pin = state(&layout).pinned_sequence();
         let built = root.path().join("built");
         std::fs::create_dir_all(&built).unwrap();
-        let b = publish_archive(&bucket, pin + 1, pack(&bundle(&built, "b")));
-        let updater =
-            |phase| Updater::new(layout.clone(), phase, keys(), Channel::Stable, &bucket.base);
+        let (b, file) = offered(&layout, pin + 1, pack(&bundle(&built, "b")));
+        let updater = |phase| Updater::new(layout.clone(), phase, keys(), Channel::Stable, NOWHERE);
         let mut running = updater(state(&layout));
         running.start();
-        block(running.check(&client(), Take::Automatic));
+        block(running.through(&client(), answered(&file)));
         let own = layout.app_exe();
         assert_eq!(boot_at(&layout, &own).unwrap(), Boot::Exec(own.clone()));
         let booted = boot_at(&layout, &own).unwrap();
@@ -1939,10 +2296,64 @@ mod macos {
         assert_eq!(boot_at(&layout, &own).unwrap(), Boot::Run(adopted(&own)));
     }
 
+    #[test]
+    fn a_swap_back_waits_only_until_the_bundle_it_needs_can_be_parked() {
+        let (root, layout) = rig();
+        let download = root.path().join("download");
+        std::fs::create_dir_all(&download).unwrap();
+        let downloaded = bundle_exe(&bundle(&download, "a"));
+        let a = crate::update::install::install(&layout, &downloaded).unwrap();
+        let pin = state(&layout).pinned_sequence();
+        let b = Sha::digest(b"b");
+        bundle(&layout.release_dir(b), "b");
+        crate::update::macos::record_executable(&layout, b).unwrap();
+        let staged = Phase::Staged(ducktape_updater::Staged {
+            current: a,
+            previous: None,
+            pinned_sequence: pin,
+            staged: b,
+            sequence: pin + 1,
+            display: "0.1.0+b".into(),
+            channel: "stable".into(),
+            asked: false,
+        });
+        crate::update::persist_phase(&layout, &staged).unwrap();
+        let own = layout.app_exe();
+        assert_eq!(boot_at(&layout, &own).unwrap(), Boot::Exec(own.clone()));
+
+        std::fs::create_dir_all(layout.release_dir(b)).unwrap();
+        std::fs::rename(layout.staged_bundle(a), layout.staged_bundle(b)).unwrap();
+        std::fs::remove_dir_all(layout.release_dir(a)).unwrap();
+        std::fs::write(layout.release_dir(a), b"in the way").unwrap();
+        let unparked = serde_json::json!({
+            "from": a, "to": b, "app_digest": b, "swapped_with": layout.staged_bundle(b),
+        });
+        std::fs::write(layout.journal_path(), unparked.to_string()).unwrap();
+        for start in ["the first start", "a swap back with nothing parked"] {
+            let booted = boot_at(&layout, &own).unwrap();
+            assert!(
+                matches!(booted, Boot::Run(Phase::PendingHealthy(ref pending)) if pending.boots == 1),
+                "{start}: {booted:?}"
+            );
+        }
+
+        std::fs::remove_file(layout.release_dir(a)).unwrap();
+        assert_eq!(boot_at(&layout, &own).unwrap(), Boot::Exec(own.clone()));
+        let output = Command::new(&own).arg("--version").output().unwrap();
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout).trim(),
+            "ducktape-app 0.0.0+a"
+        );
+        let Phase::RolledBack(rolled_back) = state(&layout) else {
+            panic!("{:?}", state(&layout));
+        };
+        assert_eq!((rolled_back.current, rolled_back.failed), (a, b));
+    }
+
     /// The headline on macOS: install, stage a newer signed bundle, the next
     /// start swaps it in, it never renders, the start after swaps back.
     #[test]
-    fn an_installed_bundle_runs_a_newer_signed_bundle_next_start_and_one_that_never_renders_is_swapped_back()
+    fn an_installed_bundle_runs_a_newer_signed_bundle_next_start_and_one_that_never_comes_up_is_swapped_back()
      {
         let (root, layout) = rig();
         swap_in_and_back(root.path(), &layout);
@@ -2028,7 +2439,6 @@ mod macos {
     /// renders, and the start after swaps A back in and collects B.
     fn swap_in_and_back(root: &Path, layout: &Layout) {
         let layout = layout.clone();
-        let bucket = Bucket::new();
         let download = root.join("download");
         std::fs::create_dir_all(&download).unwrap();
         let own = bundle_exe(&bundle(&download, "a"));
@@ -2040,25 +2450,24 @@ mod macos {
 
         let built = root.join("built");
         std::fs::create_dir_all(&built).unwrap();
-        let b = publish_archive(&bucket, pin + 1, pack(&bundle(&built, "b")));
+        let (b, file) = offered(&layout, pin + 1, pack(&bundle(&built, "b")));
         let mut running = Updater::new(
             layout.clone(),
             state(&layout),
             keys(),
             Channel::Stable,
-            &bucket.base,
+            NOWHERE,
         );
         running.start();
-        block(running.check(&client(), Take::Automatic));
+        block(running.through(&client(), answered(&file)));
         assert!(
-            matches!(state(&layout), Phase::Staged(ref staged) if staged.staged == b && staged.refused.is_none()),
+            matches!(state(&layout), Phase::Staged(ref staged) if staged.staged == b),
             "{:?}",
             state(&layout)
         );
         assert_eq!(running.phase(), &state(&layout));
         assert!(running.shown().restart, "Settings offers the restart");
 
-        // the next start: A qualifies B, swaps it in, hands over
         assert_eq!(
             boot_at(&layout, &own_a).unwrap(),
             Boot::Exec(layout.app_exe())
@@ -2100,20 +2509,18 @@ mod macos {
         let Boot::Run(phase @ Phase::RolledBack(_)) = booted else {
             panic!("{booted:?}");
         };
-        let mut running =
-            Updater::new(layout.clone(), phase, keys(), Channel::Stable, &bucket.base);
+        let mut running = Updater::new(layout.clone(), phase, keys(), Channel::Stable, NOWHERE);
         running.start();
-        block(running.check(&client(), Take::Automatic));
+        block(running.through(&client(), answered(&file)));
         assert_eq!(
             state(&layout),
             Phase::Idle(Idle {
                 current: a,
                 previous: None,
-                pinned_sequence: pin + 1
+                pinned_sequence: pin + 1,
+                refused: None,
             })
         );
-        let archive = layout::archive_name(&b, &Platform::HOST.key());
-        assert_eq!(bucket.asked_for(&archive), 1, "B was downloaded once");
         // the failed bundle and its partial went: A is installed, and
         // nothing is kept beside it
         assert_eq!(std::fs::read_dir(layout.releases_dir()).unwrap().count(), 0);

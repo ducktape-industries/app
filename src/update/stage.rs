@@ -1,23 +1,52 @@
-//! Staging a downloaded release on disk: the archive out of
-//! `releases/<sha>.partial` into `releases/<sha>/` (the FINAL directory, never
-//! a temp elsewhere — what is verified is what is flipped), the bundle check
-//! that makes it trusted, and the collector that removes what no phase names
-//! any more.
-//!
-//! The archive (`.tar.gz`) holds the release directory's contents at its top
-//! level: Linux `ducktape-app`; macOS `Ducktape.app/…`. Extraction accepts
-//! regular files, directories and symlinks; it refuses absolute paths, `..`,
-//! an entry whose directory is, on disk, outside the release directory
-//! (reached through a link an earlier entry made), a symlink that does not
-//! resolve to something inside it, and hard links. Every refusal is a stable
-//! snake_case token: it is the log's `reason` and what Settings reads.
+//! Staging a downloaded release: the archive out of `releases/<sha>.partial` into `releases/<sha>/`, its final directory,
+//! the bundle check and the self-check ([`qualify`]) that make it trusted, and the collector of what no phase names.
+//! Extraction refuses whatever would land or point outside that directory; a refusal is a stable token Settings reads.
 
+use std::io::Read as _;
+use std::os::fd::AsRawFd as _;
 use std::path::{Component, Path, PathBuf};
+use std::process::Stdio;
 
-use ducktape_updater::Sha;
+use ducktape_updater::{Event, Sha};
 use tracing::{info, warn};
 
-use super::{APP_EXE, BUNDLE, PARTIAL_SUFFIX, TARGET};
+use super::{APP_EXE, BUNDLE, Layout, PARTIAL_SUFFIX, TARGET};
+
+pub(super) async fn qualify(layout: &Layout, sha: Sha) -> Event {
+    let answered = match super::require_release(layout, sha) {
+        Ok(()) => answers_version(&layout.release_exe(sha)).await,
+        Err(refusal) => Err(refusal.reason.to_string()),
+    };
+    match answered {
+        Ok(()) => Event::QualifyPassed(sha),
+        Err(reason) => Event::QualifyFailed { sha, reason },
+    }
+}
+
+pub(super) async fn answers_version(exe: &Path) -> Result<(), String> {
+    let (mut said, says) = std::io::pipe().map_err(|_| "qualify_spawn_failed")?;
+    let status = tokio::process::Command::new(exe)
+        .arg("--version")
+        .stdin(Stdio::null())
+        .stdout(says)
+        .stderr(Stdio::null())
+        .kill_on_drop(true)
+        .spawn()
+        .map_err(|_| "qualify_spawn_failed")?
+        .wait()
+        .await
+        .map_err(|_| "qualify_wait_failed")?;
+    // SAFETY: an open descriptor and flag constants.
+    unsafe { libc::fcntl(said.as_raw_fd(), libc::F_SETFL, libc::O_NONBLOCK) };
+    let mut head = [0u8; 64];
+    let read = said.read(&mut head).unwrap_or(0);
+    match (status.code(), head[..read].starts_with(b"ducktape-app ")) {
+        (Some(0), true) => Ok(()),
+        (Some(0), false) => Err("qualify_unrecognized".into()),
+        (Some(code), _) => Err(format!("qualify_exit_{code}")),
+        (None, _) => Err("qualify_killed".into()),
+    }
+}
 
 pub(super) fn stage(archive: &Path, sha: Sha, release_dir: &Path) -> Result<(), String> {
     let landed = super::digest_file(archive).map_err(|refusal| refusal.reason.to_string())?;

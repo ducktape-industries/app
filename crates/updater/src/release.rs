@@ -1,18 +1,6 @@
-//! The release signature: an ed25519 key signs `RELEASE_NS ‖ manifest
-//! bytes`, and the app verifies the same preimage under the key pinned in
-//! this file ([`RELEASE_KEY`]) or its announced successor.
-//!
-//! The namespace is a fixed prefix, so the preimage is unambiguous and a
-//! release signature means one thing only: the same key's signature over the
-//! same bytes for any other purpose is not a release signature. A channel's
-//! file carries the 64 bytes as 128 hex characters beside the manifest
-//! ([`crate::SignedManifest`]).
-//!
-//! Everything a signature binds is INSIDE the signed body: `channel`,
-//! `sequence` and `successor_key` are manifest fields, so nothing rides
-//! outside the signature. The bucket the files are served from is not
-//! trusted: integrity is the signature plus the monotonic sequence the app
-//! pins, never the transport or the path.
+//! The release signature: an ed25519 key signs `RELEASE_NS ‖ manifest bytes`, so it means a release and nothing else.
+//! All it binds is inside the signed body (`channel` and `sequence` too); where the files are served from is not trusted.
+//! [`RELEASE_KEY`] is never edited: a new key takes over through a signed handover ([`crate::keys`]).
 
 use std::fmt;
 use std::str::FromStr;
@@ -29,10 +17,8 @@ pub const RELEASE_NS: &[u8] = b"ducktape:app-release";
 /// The prefix of every signed contract record: a release signature never verifies as one, nor one as a release.
 pub const RECORD_NS: &[u8] = b"ducktape:contract-record";
 
-/// The release key every install trusts: the public half of the seed in the
-/// `RELEASE_SIGNING_KEY` secret of the repo's `release` environment. A new
-/// key takes over through a signed [`crate::SuccessorKey`], never by editing
-/// this line alone.
+pub const HANDOVER_NS: &[u8] = b"ducktape:release-key-handover";
+
 pub const RELEASE_KEY: PublicKey = PublicKey([
     0x37, 0x21, 0x17, 0x18, 0x04, 0x41, 0x1e, 0x59, 0x32, 0x81, 0x78, 0xff, 0x23, 0x46, 0x8b, 0xd7,
     0x57, 0x3b, 0x9c, 0x15, 0xc8, 0xdb, 0xaf, 0x63, 0x12, 0xb5, 0x46, 0x11, 0x27, 0x73, 0xda, 0x87,
@@ -140,6 +126,14 @@ impl Signature {
         self.verifies_preimage(pubkey, &record_preimage(record_bytes))
     }
 
+    pub(crate) fn sign_handover(signer: &SigningKey, statement: &[u8]) -> Self {
+        Signature(signer.sign(&[HANDOVER_NS, statement].concat()).to_bytes())
+    }
+
+    pub(crate) fn verifies_handover(&self, pubkey: &PublicKey, statement: &[u8]) -> bool {
+        self.verifies_preimage(pubkey, &[HANDOVER_NS, statement].concat())
+    }
+
     fn verifies_preimage(&self, pubkey: &PublicKey, preimage: &[u8]) -> bool {
         let Ok(key) = VerifyingKey::from_bytes(pubkey.as_bytes()) else {
             return false;
@@ -189,6 +183,19 @@ impl FromStr for Signature {
         hex_to_array(text.trim())
             .map(Signature)
             .ok_or(SignatureParseError)
+    }
+}
+
+impl Serialize for Signature {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.collect_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for Signature {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        text.parse().map_err(D::Error::custom)
     }
 }
 
