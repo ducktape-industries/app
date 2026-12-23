@@ -1,5 +1,6 @@
 use super::*;
 use crate::runtime::chain_named;
+use futures::executor::block_on;
 
 const A: [u8; 32] = [1; 32];
 const B: [u8; 32] = [2; 32];
@@ -15,7 +16,7 @@ fn node(url: &str, network: &str, genesis: Option<[u8; 32]>) -> RecentEndpoint {
 }
 
 fn reach(url: &str, network: &str, genesis: [u8; 32]) {
-    assert!(note_endpoint(node(url, network, Some(genesis)), None));
+    note_endpoint(node(url, network, Some(genesis)), None);
 }
 
 fn rail() -> Vec<(String, usize)> {
@@ -115,8 +116,9 @@ fn a_known_network_claims_its_key_directory_ahead_of_one_met_under_its_name() {
             { "url": "http://a", "network": "settled", "founded": 1, "genesis": "01".repeat(32) },
         ]);
     });
-    assert!(add_networks(Vec::new()), "the records were not written");
-    let of = |genesis| keyring_of("settled", 1, genesis).unwrap();
+    let landed = add_networks(Vec::new());
+    assert!(landed.stands(), "the records were not written");
+    let of = |genesis: &[u8; 32]| block_on(keyring_of("settled".into(), 1, *genesis)).unwrap();
     assert_eq!(
         of(&B),
         "settled#02020202",
@@ -130,7 +132,7 @@ fn a_network_with_the_chain_id_of_a_known_one_is_refused_and_never_kept() {
     let twin = std::array::from_fn(|at| if at < 4 { A[at] } else { 9 });
     assert_eq!(chain_named("home", &twin), chain_named("home", &A));
     reach("http://a", "home", A);
-    let refused = keyring_of("home", 1, &twin).unwrap_err();
+    let refused = block_on(keyring_of("home".into(), 1, twin)).unwrap_err();
     let refused = refused.of(Tongue::English);
     assert!(refused.contains("home#01010101"), "{refused}");
     let before = networks();
@@ -165,11 +167,11 @@ fn two_networks_of_one_name_keep_their_own_settings_and_forget_leaves_nothing() 
     reach("http://a", "home", A);
     reach("http://b", "home", B);
     let (a, b) = (chain_named("home", &A), chain_named("home", &B));
-    assert!(save_verification(&a, "http://a", true));
-    assert!(save_halo_on(&a, false));
-    assert!(save_notices(&a, |words| {
+    save_verification(&a, "http://a", true);
+    save_halo_on(&a, false);
+    save_notices(&a, |words| {
         words.insert("chat".into(), "Allow".into());
-    }));
+    });
     note_picture(&A, Some([9; 32]));
     note_account("http://a", Some(eddy()));
     let other = networks().pop().unwrap();
@@ -185,8 +187,9 @@ fn two_networks_of_one_name_keep_their_own_settings_and_forget_leaves_nothing() 
         ..NetworkRecord::default()
     };
     assert_eq!(other, untouched);
+    save_verification(&b, "http://a", true);
     assert!(
-        !save_verification(&b, "http://a", true),
+        !load_verification(&b, "http://a"),
         "a node of another network"
     );
 
@@ -237,7 +240,7 @@ fn every_node_of_a_network_shares_its_account_and_a_reconnect_keeps_it() {
 fn a_node_that_answers_as_another_network_moves_there_without_its_verify_choice() {
     let (a, b) = (chain_named("home", &A), chain_named("home", &B));
     reach("http://a", "home", A);
-    assert!(save_verification(&a, "http://a", true));
+    save_verification(&a, "http://a", true);
     reach("http://a", "home", A);
     assert!(
         load_verification(&a, "http://a"),
@@ -299,7 +302,7 @@ fn another_profiles_networks_stand_after_this_ones_and_a_shared_chain_takes_its_
         node("http://a2", "home", Some(A)),
         node("http://b", "far", Some(B)),
     ]);
-    assert!(add_networks(more));
+    assert!(add_networks(more).stands());
     assert_eq!(rail(), [("home".into(), 2), ("far".into(), 1)]);
     assert_eq!(
         urls()[0],

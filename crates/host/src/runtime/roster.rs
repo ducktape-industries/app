@@ -255,6 +255,7 @@ impl Network {
         &self,
         client: &crate::backend::RpcClient,
         seat: &crate::backend::NetworkSeat,
+        verified: bool,
     ) -> Connection {
         let chain = seat.chain();
         let mut connection = lock(&self.connection);
@@ -275,7 +276,7 @@ impl Network {
         connection.components = Some(Arc::new(crate::backend::views::Components::new(
             client.clone(),
             chain,
-            crate::backend::load_verification(chain, client.endpoint()),
+            verified,
         )));
         self.outbox.reach(client);
         self.reached
@@ -328,12 +329,14 @@ impl Network {
     /// A node of `chain` was connected: bound to `chain` at the first, its
     /// log held in the centre for whoever its session names, its notifiers
     /// stopped and the roster read so every seat is asked again of it and its
-    /// notifiers start on it. A node of another chain than it is bound to is
-    /// refused, and nothing moves.
+    /// notifiers start on it. `verified`: everything it answers is verified.
+    /// A node of another chain than it is bound to is refused, and nothing
+    /// moves.
     pub fn connected(
         self: &Arc<Self>,
         client: &crate::backend::RpcClient,
         seat: &crate::backend::NetworkSeat,
+        verified: bool,
     ) -> Result<(), OtherChain> {
         let chain = seat.chain();
         let bound = self.chain.get_or_init(|| chain.to_owned());
@@ -350,7 +353,7 @@ impl Network {
             super::notify::session_moved(chain, &session);
         }
         self.notifiers.stop_all();
-        let snapshot = self.take(client, seat);
+        let snapshot = self.take(client, seat, verified);
         super::kernel::say_kept(self, &snapshot);
         spawn_roster_read(self.clone(), snapshot, || {});
         Ok(())
@@ -2379,7 +2382,7 @@ mod network_tests {
         assert!(futures::poll!(&mut reading).is_pending(), "still unreached");
         let client = crate::backend::rpc_client("http://127.0.0.1:9");
         let seat = crate::backend::KeySeats::default().of("again#1", "again");
-        network.take(&client, &seat);
+        network.take(&client, &seat, false);
         let answered: Result<(), Fetch> = reading.await;
         assert!(
             matches!(answered, Err(Fetch::NotHeld)),
@@ -2408,8 +2411,16 @@ mod network_tests {
     async fn leaving_one_network_stales_only_its_own_work() {
         let (a, b) = (Network::new(), Network::new());
         let client = crate::backend::rpc_client("http://127.0.0.1:9");
-        let on_a = a.take(&client, &crate::backend::KeySeats::default().of("a#1", "a"));
-        let on_b = b.take(&client, &crate::backend::KeySeats::default().of("b#1", "b"));
+        let on_a = a.take(
+            &client,
+            &crate::backend::KeySeats::default().of("a#1", "a"),
+            false,
+        );
+        let on_b = b.take(
+            &client,
+            &crate::backend::KeySeats::default().of("b#1", "b"),
+            false,
+        );
         assert!(!on_a.stale() && !on_b.stale());
         a.disconnected();
         assert!(on_a.stale(), "a's own work is refused once it left");
@@ -2428,7 +2439,7 @@ mod network_tests {
                 genesis: Some(genesis),
                 ..Default::default()
             };
-            assert!(crate::backend::note_endpoint(node, None));
+            crate::backend::note_endpoint(node, None);
             crate::runtime::chain_named("opened", &genesis)
         });
         let first = Network::new();

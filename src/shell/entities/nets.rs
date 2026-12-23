@@ -86,7 +86,7 @@ impl Nets {
             common,
             held: Vec::new(),
             windows: None,
-            open: OpenNetworks::load(cx),
+            open: OpenNetworks::load(),
             copies: BTreeMap::new(),
             slice,
             asked,
@@ -161,8 +161,8 @@ impl Nets {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn reopen(&mut self, chain: String, node: String, cx: &mut Context<Self>) {
-        self.open.reopen(&chain, node, cx);
+    pub(crate) fn reopen(&mut self, chain: &str, node: String) {
+        self.open.reopen(chain, node);
     }
 
     pub(crate) fn in_front(&self) -> Option<(String, String)> {
@@ -420,14 +420,14 @@ impl Nets {
             let node = node.filter(|node| !node.is_empty());
             if let Some(node) = node {
                 let in_front = net == front;
-                self.open.opened(&chain, node, in_front, cx);
+                self.open.opened(&chain, node, in_front);
             }
             shown_chains.push(chain);
         }
         if let Some(chain) = self.chain_of_net(&front, cx) {
-            self.open.front(&chain, cx);
+            self.open.front(&chain);
         }
-        self.open.close_all_but(&shown_chains, cx);
+        self.open.close_all_but(&shown_chains);
     }
 
     /// The notification centre hears which network the console shows: a banner of another one has

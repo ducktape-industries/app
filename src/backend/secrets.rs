@@ -11,12 +11,28 @@ pub(crate) struct DesktopSecrets;
 
 impl Secrets for DesktopSecrets {
     fn get(&self, name: &str) -> rt::Fut<'static, Result<Option<Vec<u8>>, KeyRefusal>> {
-        Box::pin(std::future::ready(kept(name)))
+        let name = name.to_owned();
+        on_key_store(move || kept(&name))
     }
 
     fn set(&self, name: &str, value: Option<Vec<u8>>) -> rt::Fut<'static, Result<(), KeyRefusal>> {
-        Box::pin(std::future::ready(keep(name, value.as_deref())))
+        let name = name.to_owned();
+        on_key_store(move || keep(&name, value.as_deref()))
     }
+}
+
+fn on_key_store<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, KeyRefusal> + Send + 'static,
+) -> rt::Fut<'static, Result<T, KeyRefusal>> {
+    let worked = rt::task::blocking(work);
+    Box::pin(async move {
+        worked.await.unwrap_or_else(|_| {
+            Err(KeyRefusal::Broken(phrase(
+                "The key store's work did not finish.",
+                "키 저장소가 작업을 마치지 못했습니다.",
+            )))
+        })
+    })
 }
 
 fn kept(name: &str) -> Result<Option<Vec<u8>>, KeyRefusal> {

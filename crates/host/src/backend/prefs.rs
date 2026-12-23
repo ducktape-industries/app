@@ -514,6 +514,7 @@ mod tests {
         let path = dir.path().join("prefs.json");
         std::fs::write(&path, br#"{"appearance": "da"#).unwrap();
         assert_eq!(read_prefs_at(&path).unwrap(), serde_json::json!({}));
+        noded_client::fs::settled();
         assert_eq!(
             std::fs::read(dir.path().join("prefs.json.bad")).unwrap(),
             br#"{"appearance": "da"#
@@ -573,6 +574,30 @@ mod tests {
         assert_eq!(load_open_groups(), ["play", "work"]);
         assert!(save_group_open("play", false).stands());
         assert_eq!(load_open_groups(), ["work"]);
+    }
+
+    #[test]
+    fn a_save_is_made_off_the_callers_thread_and_reads_back_before_the_disk_takes_it() {
+        let (tell, made_on) = std::sync::mpsc::channel();
+        let made = edit_prefs(move |_| {
+            let _ = tell.send(std::thread::current().id());
+        });
+        assert!(made.stands());
+        assert_ne!(made_on.recv().unwrap(), std::thread::current().id());
+
+        let path = prefs_path();
+        let other_instance = crate::contract::os()
+            .disk()
+            .hold(&disk::beside(&path, "lock"));
+        let other_instance = futures::executor::block_on(other_instance).unwrap();
+        let saved = save_appearance(Appearance::Dark);
+        assert_eq!(load_appearance(), Appearance::Dark);
+        assert!(!path.exists(), "written past the instance that holds it");
+        drop(other_instance);
+        assert!(saved.stands());
+        let kept: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+        assert_eq!(kept["appearance"], "dark");
     }
 
     #[test]

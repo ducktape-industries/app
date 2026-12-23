@@ -172,8 +172,9 @@ pub(crate) async fn reach(url: String) -> Settled<Reached> {
     let client = rpc_client(url);
     let status = client.status().await.map_err(unreached)?;
     let chain = ducktape_host::runtime::chain_of(&status);
-    let keyring =
-        keyring_of(&status.network, status.time, &status.genesis).map_err(Failed::Missed)?;
+    let keyring = keyring_of(status.network.clone(), status.time, status.genesis)
+        .await
+        .map_err(Failed::Missed)?;
     let nobody = Reached {
         chain,
         keyring: keyring.clone(),

@@ -230,7 +230,9 @@ passwords, codes and phrases.
 
 ## I/O
 
-- `io.read_prefs`, `io.write_prefs`: `crates/host/src/backend/prefs.rs`.
+- `io.read_prefs`, `io.write_prefs`: `crates/host/src/backend/prefs.rs`. A
+  write is timed as the caller waits for it: until it is asked of the disk,
+  which makes it on a thread of its own (`crates/noded-client/src/fs/native.rs`).
 - `io.store.get`, `io.store.set`, `io.store.list`: one view store request
   each (`crates/host/src/runtime/store.rs`).
 - `io.notify_save`: the notification centre saving

@@ -6,10 +6,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use ducktape_locale::{Phrase, Tongue, phrase};
 use noded_client::endpoint::host_of;
+use noded_client::keyring::bind;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use super::prefs::{edit_prefs, read_prefs};
+use crate::disk::Landing;
 
 mod former;
 
@@ -200,12 +202,20 @@ pub fn without_networks(prefs: &mut Value) {
 }
 
 /// Changes the records and keeps them, less every one with no node left or with the chain id of one
-/// before it. False when the device refused it.
-pub(crate) fn edit_networks(
-    change: impl Fn(&mut Vec<NetworkRecord>) + Send + Sync + 'static,
-) -> bool {
+/// before it. Every reader hears of it now, and again where the device refuses it, when they stand
+/// as they did.
+pub(crate) fn edit_networks(change: impl Fn(&mut Vec<NetworkRecord>) + Send + Sync + 'static) {
+    let landing = changed(change);
+    drop(rt::task::spawn(async move {
+        if landing.await.is_err() {
+            moves::moved();
+        }
+    }));
+}
+
+fn changed(change: impl Fn(&mut Vec<NetworkRecord>) + Send + Sync + 'static) -> Landing {
     let before = networks();
-    let kept = edit_prefs(move |prefs| {
+    let landing = edit_prefs(move |prefs| {
         let mut records = networks_in(prefs);
         change(&mut records);
         records.retain(|record| !record.nodes.is_empty());
@@ -217,26 +227,29 @@ pub(crate) fn edit_networks(
     if networks() != before {
         moves::moved();
     }
-    kept.stands()
+    landing
 }
 
 /// The key folder this device keeps for a network, bound to its genesis on first ask. Every network
 /// known here binds its own first, so one met later under a known name never takes it.
-pub fn keyring_of(network: &str, founded: u64, genesis: &[u8; 32]) -> Result<String, Phrase> {
-    told_apart(network, genesis)?;
+pub async fn keyring_of(
+    network: String,
+    founded: u64,
+    genesis: [u8; 32],
+) -> Result<String, Phrase> {
+    told_apart(&network, &genesis)?;
+    let os = crate::contract::os();
+    let (disk, remotes) = (os.disk(), &os.dirs().remotes);
     for record in networks() {
-        let bound = (record.genesis).map(|genesis| bind(&record.network, record.founded, &genesis));
-        if let Some(Err(error)) = bound {
+        let Some(genesis) = record.genesis else {
+            continue;
+        };
+        if let Err(error) = bind(disk, remotes, &record.network, record.founded, &genesis).await {
             let error = error.of(Tongue::English);
             tracing::warn!(target: "ducktape::app", %error, network = %record.network, "no key folder bound");
         }
     }
-    bind(network, founded, genesis)
-}
-
-fn bind(network: &str, founded: u64, genesis: &[u8; 32]) -> Result<String, Phrase> {
-    let os = crate::contract::os();
-    noded_client::keyring::bind(os.disk(), &os.dirs().remotes, network, founded, genesis)
+    bind(disk, remotes, &network, founded, &genesis).await
 }
 
 /// Refuses a network whose chain id another one known here has: records, notices and links are
@@ -288,8 +301,8 @@ pub fn recent_of(records: &[NetworkRecord]) -> Vec<RecentEndpoint> {
 
 /// `more`'s nodes after the ones this device already knows, each URL once, with what `more` keeps
 /// for a network this device knows none of.
-pub fn add_networks(more: Vec<NetworkRecord>) -> bool {
-    edit_networks(move |records| add(records, more.clone()))
+pub fn add_networks(more: Vec<NetworkRecord>) -> Landing {
+    changed(move |records| add(records, more.clone()))
 }
 
 fn add(records: &mut Vec<NetworkRecord>, more: Vec<NetworkRecord>) {
@@ -326,20 +339,21 @@ fn add(records: &mut Vec<NetworkRecord>, more: Vec<NetworkRecord>) {
 /// A node opened from access info, not reached yet: a record of its own until it answers.
 #[cfg(feature = "reach")]
 pub(super) fn add_unreached(url: &str, network: &str) {
-    add_networks(vec![NetworkRecord {
+    let unreached = NetworkRecord {
         network: network.to_owned(),
         nodes: vec![NodeRecord {
             url: url.to_owned(),
             ..NodeRecord::default()
         }],
         ..NetworkRecord::default()
-    }]);
+    };
+    edit_networks(move |records| add(records, vec![unreached.clone()]));
 }
 
 /// A node answered as one of the network `entry` names: it stands first among the nodes, in the
 /// record of that chain. `verify` is the person's choice for it, when this attempt made one.
-pub fn note_endpoint(entry: RecentEndpoint, verify: Option<bool>) -> bool {
-    edit_networks(move |records| note(records, entry.clone(), verify))
+pub fn note_endpoint(entry: RecentEndpoint, verify: Option<bool>) {
+    edit_networks(move |records| note(records, entry.clone(), verify));
 }
 
 fn note(records: &mut Vec<NetworkRecord>, entry: RecentEndpoint, verify: Option<bool>) {
@@ -448,28 +462,24 @@ pub(crate) fn verified_in(records: &[NetworkRecord], chain: &str, url: &str) -> 
         .any(|node| node.url == url && node.verify)
 }
 
-pub fn save_verification(chain: &str, url: &str, verified: bool) -> bool {
-    let known = networks()
-        .iter()
-        .any(|record| record.is_chain(chain) & record.holds(url));
+pub fn save_verification(chain: &str, url: &str, verified: bool) {
     let url = url.to_owned();
-    let kept = on_chain(chain, move |record| {
+    on_chain(chain, move |record| {
         if let Some(node) = record.node_mut(&url) {
             node.verify = verified;
         }
     });
-    known & kept
 }
 
-pub fn save_halo_on(chain: &str, on: bool) -> bool {
-    on_chain(chain, move |record| record.halo_off = !on)
+pub fn save_halo_on(chain: &str, on: bool) {
+    on_chain(chain, move |record| record.halo_off = !on);
 }
 
 pub(crate) fn save_notices(
     chain: &str,
     change: impl Fn(&mut BTreeMap<String, String>) + Send + Sync + 'static,
-) -> bool {
-    on_chain(chain, move |record| change(&mut record.notices))
+) {
+    on_chain(chain, move |record| change(&mut record.notices));
 }
 
 pub(super) fn named_key(chain: &str) -> Option<String> {
@@ -484,22 +494,20 @@ pub(crate) fn load_opened(chain: &str) -> BTreeSet<String> {
         .unwrap_or_default()
 }
 
-pub(crate) fn save_opened(chain: &str, programs: impl IntoIterator<Item = String>) -> bool {
+pub(crate) fn save_opened(chain: &str, programs: impl IntoIterator<Item = String>) {
     let programs: Vec<String> = programs.into_iter().collect();
     on_chain(chain, move |record| {
         record.opened.extend(programs.iter().cloned())
-    })
+    });
 }
 
-fn on_chain(chain: &str, change: impl Fn(&mut NetworkRecord) + Send + Sync + 'static) -> bool {
-    let known = networks().iter().any(|record| record.is_chain(chain));
+fn on_chain(chain: &str, change: impl Fn(&mut NetworkRecord) + Send + Sync + 'static) {
     let chain = chain.to_owned();
-    let kept = edit_networks(move |records| {
+    edit_networks(move |records| {
         if let Some(record) = records.iter_mut().find(|record| record.is_chain(&chain)) {
             change(record);
         }
     });
-    known & kept
 }
 
 #[cfg(feature = "reach")]

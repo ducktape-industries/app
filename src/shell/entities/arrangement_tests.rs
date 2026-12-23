@@ -846,8 +846,8 @@ fn a_relaunch_opens_the_networks_open_at_quit_never_one_reached_in_the_backgroun
     let (before, console) = launched(SHOWN, cx_a);
     on_node(&before, SHOWN, SHOWN_NODE, cx_a);
     seeded(&before, console, cx_a);
-    before.nets.update(cx_a, |nets, cx| {
-        nets.reopen(NEVER_BACK.into(), NEVER_BACK_NODE.into(), cx)
+    before.nets.update(cx_a, |nets, _| {
+        nets.reopen(NEVER_BACK, NEVER_BACK_NODE.into())
     });
     let background = before.nets.update(cx_a, |nets, cx| {
         nets.kept(NOT_SHOWN.into(), NOT_SHOWN_NODE.into(), cx)
@@ -893,24 +893,18 @@ const ANSWERS_SECOND: &str = "answers-second#2e2e2e2e";
 const STAMPED_NODE: &str = "http://127.0.0.1:24";
 const SECOND_NODE: &str = "http://127.0.0.1:25";
 
-fn kept_open(networks: &[(&str, &str, u64)], cx: &mut TestAppContext) {
-    cx.update(|cx| {
-        let mut kept = ducktape_host::kept::Keeper::<Opened>::load("open.json");
-        for (chain, node, fronted) in networks {
-            let node = (*node).to_owned();
-            let fronted = *fronted;
-            kept.keep(chain, Opened { node, fronted }, cx);
-        }
-        kept.flush();
-    });
+fn kept_open(networks: &[(&str, &str, u64)]) {
+    let mut kept = ducktape_host::kept::Keeper::<Opened>::load("open.json");
+    for (chain, node, fronted) in networks {
+        let node = (*node).to_owned();
+        let fronted = *fronted;
+        kept.keep(chain, Opened { node, fronted });
+    }
 }
 
 #[gpui_kit::test]
 fn a_network_kept_open_behind_comes_back_behind_the_one_in_front(cx: &mut TestAppContext) {
-    kept_open(
-        &[(STAMPED, STAMPED_NODE, 4), (ANSWERS_SECOND, SECOND_NODE, 2)],
-        cx,
-    );
+    kept_open(&[(STAMPED, STAMPED_NODE, 4), (ANSWERS_SECOND, SECOND_NODE, 2)]);
     let app = unconnected(cx);
     app.windows.update(cx, |windows, cx| {
         windows.open(crate::shell::WindowKind::Console, None, None, cx);
@@ -968,10 +962,7 @@ fn started_at_login(
     layout: crate::backend::Layout,
     cx: &mut TestAppContext,
 ) -> (Entities, super::Net) {
-    kept_open(
-        &[(LOGIN, LOGIN_NODE, 4), (LOGIN_BEHIND, LOGIN_BEHIND_NODE, 2)],
-        cx,
-    );
+    kept_open(&[(LOGIN, LOGIN_NODE, 4), (LOGIN_BEHIND, LOGIN_BEHIND_NODE, 2)]);
     cx.executor().allow_parking();
     let app = cx.update(|cx| {
         gpui_kit::init(cx);
@@ -1226,7 +1217,7 @@ fn in_front(app: &Entities, chain: &str, cx: &TestAppContext) -> bool {
 fn a_notice_pressed_at_launch_keeps_the_window_when_the_last_network_connects(
     cx: &mut TestAppContext,
 ) {
-    kept_open(&[(STAMPED, STAMPED_NODE, 4)], cx);
+    kept_open(&[(STAMPED, STAMPED_NODE, 4)]);
     let app = unconnected(cx);
     let known = crate::runtime::chain_named(KNOWN, &[7; 32]);
     let console = pressed_at_launch(&app, &known, cx);
@@ -1244,10 +1235,7 @@ fn a_notice_pressed_at_launch_keeps_the_window_when_the_last_network_connects(
 
 #[gpui_kit::test]
 fn a_notice_pressed_at_launch_opens_in_the_window_its_network_had(cx: &mut TestAppContext) {
-    kept_open(
-        &[(STAMPED, STAMPED_NODE, 4), (ANSWERS_SECOND, SECOND_NODE, 2)],
-        cx,
-    );
+    kept_open(&[(STAMPED, STAMPED_NODE, 4), (ANSWERS_SECOND, SECOND_NODE, 2)]);
     let app = unconnected(cx);
     let console = pressed_at_launch(&app, ANSWERS_SECOND, cx);
     assert!(in_front(&app, ANSWERS_SECOND, cx));

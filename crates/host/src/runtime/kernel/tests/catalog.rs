@@ -29,6 +29,7 @@ async fn the_catalog_answers_its_page_with_each_code_named_as_blob_get_names_it(
     view.connection = network.take(
         &node.client,
         &crate::backend::KeySeats::default().of("catalog-test", &node.network),
+        false,
     );
     let ask = methods::catalog::CatalogAsk {
         after: Some("sessions".into()),

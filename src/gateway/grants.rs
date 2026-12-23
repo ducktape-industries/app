@@ -1,6 +1,8 @@
 //! The grants the person gave outside sessions: which session asked, and the hash of its
 //! token. Each grant runs the app verbs; the one owner of that list, kept whole in the
 //! profile's config directory each time it changes.
+use ducktape_host::contract::os;
+use ducktape_host::disk;
 use ducktape_host::locale::Both;
 use std::path::PathBuf;
 
@@ -28,7 +30,7 @@ pub(crate) struct Grant {
     token: String,
 }
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 struct Kept {
     next: u64,
     grants: Vec<Grant>,
@@ -46,12 +48,12 @@ fn hashed(token: &str) -> String {
 
 impl Grants {
     pub(crate) fn load(file: PathBuf) -> Self {
-        let kept = match std::fs::read(&file) {
-            Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|error| {
+        let kept = match os().disk().read(&file) {
+            Ok(Some(bytes)) => serde_json::from_slice(&bytes).unwrap_or_else(|error| {
                 warn!(target: TARGET, event = "grants_unread", file = %file.display(), %error, "the gateway's grants did not read: every session asks again");
                 Kept::default()
             }),
-            Err(_) => Kept::default(),
+            Ok(None) | Err(_) => Kept::default(),
         };
         Self {
             file: Some(file),
@@ -105,28 +107,11 @@ impl Grants {
         let Some(file) = &self.file else {
             return;
         };
-        let written = serde_json::to_vec(&self.kept)
-            .map_err(std::io::Error::other)
-            .and_then(|bytes| write_private(file, &bytes));
-        if let Err(error) = written {
-            warn!(target: TARGET, event = "grants_unkept", file = %file.display(), %error, "the gateway's grants hold until the app quits");
-        }
+        let kept = self.kept.clone();
+        drop(disk::change_private(file, move |_| {
+            Ok(Some(serde_json::to_vec(&kept)?))
+        }));
     }
-}
-
-fn write_private(file: &std::path::Path, bytes: &[u8]) -> std::io::Result<()> {
-    use std::io::Write as _;
-    use std::os::unix::fs::OpenOptionsExt as _;
-    let next = file.with_extension("json.next");
-    let mut written = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(true)
-        .mode(0o600)
-        .open(&next)?;
-    written.write_all(bytes)?;
-    written.sync_all()?;
-    std::fs::rename(&next, file)
 }
 
 #[cfg(test)]
@@ -150,6 +135,7 @@ mod tests {
         let file = dir.path().join("gateway-grants.json");
         let mut grants = Grants::load(file.clone());
         let (grant, token) = grants.give("aside");
+        noded_client::fs::settled();
         let kept = std::fs::read_to_string(&file).unwrap();
         assert!(!kept.contains(&token), "the file holds no token");
         let mut again = Grants::load(file);

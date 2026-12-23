@@ -62,6 +62,7 @@ async fn storage_dispatch_carries_the_cursor_and_every_observation_field() {
     view.connection = network.take(
         &node.client,
         &crate::backend::KeySeats::default().of("storage-test", &node.network),
+        false,
     );
     let ask = methods::storage::StorageAsk {
         namespace_after: Some("blobs".into()),

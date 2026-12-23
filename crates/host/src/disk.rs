@@ -1,6 +1,6 @@
-//! The device's kept files as the host changes them (`contract::OsServices::disk`): each change starts as it is asked,
-//! and one the device refuses is owed (`owed`): asked again with the path's next change, and once the device takes any
-//! other. Until then it stands (`unkept`), for the shell to say to the person.
+//! The device's kept files as the host changes them (`contract::OsServices::disk`), a window's thread too, which never
+//! waits for them. One the device refuses is owed (`owed`): asked again with the path's next change, and once the device
+//! takes any other. Until then it stands (`unkept`), for the shell to say to the person.
 
 use std::collections::{BTreeMap, HashMap};
 use std::io::Result;
@@ -8,7 +8,6 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
 use ducktape_locale::{Phrase, phrase};
-use futures::FutureExt as _;
 use futures::future::BoxFuture;
 use noded_client::fs::{Answer, Bytes, Change};
 use noded_client::words::Told;
@@ -46,19 +45,11 @@ pub(crate) type Records = serde_json::Map<String, serde_json::Value>;
 /// How a change ends; dropped, the change goes on.
 pub struct Landing(BoxFuture<'static, Result<bool>>);
 
+#[cfg(test)]
 impl Landing {
-    fn at_once(ended: Result<bool>) -> Self {
-        Self(Box::pin(std::future::ready(ended)))
-    }
-
-    /// How it ended, where it has: at once but in a browser.
-    pub fn ended(self) -> Option<Result<bool>> {
-        self.0.now_or_never()
-    }
-
-    /// Whether the device has not refused it.
+    /// Whether the device kept it, waited for.
     pub fn stands(self) -> bool {
-        !matches!(self.ended(), Some(Err(_)))
+        futures::executor::block_on(self.0).is_ok()
     }
 }
 
@@ -127,10 +118,6 @@ pub fn append(path: &Path, bytes: Vec<u8>) -> Landing {
     asked(path, false, Arc::new(after), Some(&bytes))
 }
 
-pub fn rename(from: &Path, to: &Path) -> Landing {
-    landing(crate::contract::os().disk().rename(from, to), |ended| ended)
-}
-
 type Paths = HashMap<PathBuf, Arc<Mutex<Owed>>>;
 
 fn paths() -> MutexGuard<'static, Paths> {
@@ -152,7 +139,8 @@ fn asked(path: &Path, private: bool, change: Change, appended: Option<&[u8]>) ->
         Some(bytes) => disk.append(path, bytes.to_vec()),
         None => disk.change(path, asking.private, ask.change.clone()),
     };
-    followed(path, &owed, asking, ask, answer, ask_again_what_is_refused)
+    drop(asking);
+    followed(path, owed, ask, answer, ask_again_what_is_refused)
 }
 
 /// The device took a change, so it may take what it refused.
@@ -163,60 +151,32 @@ fn ask_again_what_is_refused() {
             continue;
         };
         let mut asking = lock(&owed);
-        if let Some(ask) = asking.asks_again() {
-            let disk = crate::contract::os().disk();
-            let answer = disk.change(&path, asking.private, ask.change.clone());
-            drop(followed(&path, &owed, asking, ask, answer, || ()));
-        }
+        let Some(ask) = asking.asks_again() else {
+            continue;
+        };
+        let disk = crate::contract::os().disk();
+        let answer = disk.change(&path, asking.private, ask.change.clone());
+        drop(asking);
+        drop(followed(&path, owed, ask, answer, || ()));
     }
 }
 
 fn followed(
     path: &Path,
-    owed: &Arc<Mutex<Owed>>,
-    mut asking: MutexGuard<'_, Owed>,
+    owed: Arc<Mutex<Owed>>,
     ask: Ask,
-    mut answer: Answer<bool>,
+    answer: Answer<bool>,
     once_kept: fn(),
 ) -> Landing {
-    if let Some(ended) = (&mut answer).now_or_never() {
-        settled(path, &mut asking, &ask, &ended);
-        drop(asking);
-        if ended.is_ok() {
-            once_kept();
-        }
-        return Landing::at_once(ended);
-    }
-    drop(asking);
-    let (path, owed) = (path.to_owned(), owed.clone());
-    landing(answer, move |ended| {
+    let path = path.to_owned();
+    let (tell, ended) = tokio::sync::oneshot::channel();
+    drop(rt::task::spawn(async move {
+        let ended = answer.await;
         settled(&path, &mut lock(&owed), &ask, &ended);
         if ended.is_ok() {
             once_kept();
         }
-        ended
-    })
-}
-
-fn settled(path: &Path, owed: &mut Owed, ask: &Ask, ended: &Result<bool>) {
-    owed.ended(ask, ended.is_ok());
-    match ended {
-        Ok(_) if owed.refuses() => {}
-        Ok(_) => kept(path),
-        Err(error) => refused(path, error.into()),
-    }
-}
-
-fn landing(
-    mut answer: Answer<bool>,
-    told: impl FnOnce(Result<bool>) -> Result<bool> + Send + 'static,
-) -> Landing {
-    if let Some(ended) = (&mut answer).now_or_never() {
-        return Landing::at_once(told(ended));
-    }
-    let (tell, ended) = tokio::sync::oneshot::channel();
-    drop(rt::task::spawn(async move {
-        let _ = tell.send(told(answer.await));
+        let _ = tell.send(ended);
     }));
     Landing(Box::pin(async move {
         let ended = ended.await;
@@ -227,6 +187,15 @@ fn landing(
             ))))
         })
     }))
+}
+
+fn settled(path: &Path, owed: &mut Owed, ask: &Ask, ended: &Result<bool>) {
+    owed.ended(ask, ended.is_ok());
+    match ended {
+        Ok(_) if owed.refuses() => {}
+        Ok(_) => kept(path),
+        Err(error) => refused(path, error.into()),
+    }
 }
 
 /// The bytes at `path` through `parse`; ones that do not parse are set aside as `<name>.bad` and read as none.

@@ -19,6 +19,7 @@ async fn traffic_dispatch_preserves_independent_pages_and_observations() {
         view.connection = network.take(
             &node.client,
             &crate::backend::KeySeats::default().of("traffic-test", &node.network),
+            false,
         );
         let ask = methods::traffic::Ask {
             halo_after: detailed.then(|| methods::traffic::HaloKey {

@@ -1300,19 +1300,10 @@ impl Record {
 }
 
 async fn kept() -> Result<Option<Record>, Phrase> {
-    let read = rt::task::blocking_on(|| async {
-        match crate::contract::os().secrets() {
-            Some(store) => store.get(RECORD).await,
-            None => Ok(None),
-        }
-    })
-    .await;
-    let read = read.map_err(|_| {
-        phrase(
-            "Reading the founding this device keeps did not finish.",
-            "이 기기에 남은 기록을 끝까지 읽지 못했습니다.",
-        )
-    })?;
+    let Some(store) = crate::contract::os().secrets() else {
+        return Ok(None);
+    };
+    let read = store.get(RECORD).await;
     let Some(bytes) = read.map_err(|refused| refused.sentence())? else {
         return Ok(None);
     };
@@ -1335,19 +1326,10 @@ async fn keep(record: Option<Record>) -> Result<(), Phrase> {
         })?),
         None => None,
     };
-    let kept = rt::task::blocking_on(move || async move {
-        match crate::contract::os().secrets() {
-            Some(store) => store.set(RECORD, bytes).await,
-            None => Ok(()),
-        }
-    })
-    .await;
-    let kept = kept.map_err(|_| {
-        phrase(
-            "Keeping the founding on this device did not finish.",
-            "이 기기에 기록을 끝까지 저장하지 못했습니다.",
-        )
-    })?;
+    let Some(store) = crate::contract::os().secrets() else {
+        return Ok(());
+    };
+    let kept = store.set(RECORD, bytes).await;
     kept.map_err(|refused| refused.sentence())
 }
 

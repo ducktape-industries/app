@@ -198,8 +198,8 @@ fn node_running(
 fn bound_key(key: &ed25519::PrivateKey) {
     use commonware_codec::Encode as _;
     let node = status("test-network", 1);
-    let keyring =
-        ducktape_host::backend::keyring_of(&node.network, node.time, &node.genesis).unwrap();
+    let keyring = ducktape_host::backend::keyring_of(node.network, node.time, node.genesis);
+    let keyring = futures::executor::block_on(keyring).unwrap();
     let seed = zeroize::Zeroizing::new(key.encode().as_ref().try_into().unwrap());
     crate::backend::device_key::save(&keyring, keystore::Kind::Ed25519, seed).unwrap();
 }
@@ -369,14 +369,9 @@ fn a_node_that_does_not_answer_is_named_with_the_bound_ones() {
 #[test]
 fn a_bare_name_whose_node_runs_a_chain_this_device_has_no_key_for_mints_none() {
     let remotes = &crate::backend::dirs().remotes;
-    noded_client::keyring::bind(
-        &noded_client::fs::Native,
-        remotes,
-        "test-network",
-        1,
-        &[1; 32],
-    )
-    .unwrap();
+    let disk = &noded_client::fs::Native;
+    let bound = noded_client::keyring::bind(disk, remotes, "test-network", 1, &[1; 32]);
+    futures::executor::block_on(bound).unwrap();
     let (url, _) = node_running(
         "test-network",
         2,

@@ -716,10 +716,10 @@ impl Windows {
             .windows
             .and_then(|windows| serde_json::from_value::<Arrangement>(windows).ok());
         if let Some(arrangement) = windows {
-            self.kept.keep(&open.chain, arrangement, cx);
+            self.kept.keep(&open.chain, arrangement);
         }
         if let Some(node) = node {
-            (self.nets).update(cx, |nets, cx| nets.reopen(open.chain, node, cx));
+            (self.nets).update(cx, |nets, _| nets.reopen(&open.chain, node));
         }
     }
 
@@ -4399,7 +4399,7 @@ impl Windows {
             return;
         }
         arrangement.keep_lasting_of(self.kept.of(chain));
-        self.kept.keep(chain, arrangement, cx);
+        self.kept.keep(chain, arrangement);
     }
 
     fn last_size(&self, net: &Net, program: &str, cx: &App) -> Option<Size<Pixels>> {
@@ -4419,7 +4419,6 @@ impl Windows {
             self.keep_of(&net, cx);
         }
         self.keeping.clear();
-        self.kept.flush();
         (self.nets).update(cx, |nets, _| nets.quit());
     }
 

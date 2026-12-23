@@ -307,7 +307,13 @@ pub(crate) fn send(ask: &Ask) -> Result<Sent, Failure> {
         .ok_or_else(|| Failure::Unbound(ask.network.clone()))?;
     let client = super::rpc_client(target.url.clone());
     let status = runtime.block_on(reach(&client, &target))?;
-    let keyring = ducktape_host::backend::keyring_of(&status.network, status.time, &status.genesis)
+    let network = status.network.clone();
+    let keyring = runtime
+        .block_on(ducktape_host::backend::keyring_of(
+            network,
+            status.time,
+            status.genesis,
+        ))
         .map_err(|said| Failure::Keyring(printed(said)))?;
     let reader = ducktape_host::contract::os().reader();
     let kept = super::device_key::open_all(&keyring, &super::device_key::Prompt::standing())

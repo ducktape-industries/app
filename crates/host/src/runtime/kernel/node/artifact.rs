@@ -1317,6 +1317,7 @@ mod tests {
         network.take(
             &crate::backend::rpc_client("http://127.0.0.1:9"),
             &crate::backend::KeySeats::default().of("unread-net#1", "unread-net"),
+            false,
         );
         assert_eq!(waiting.await.status, 200);
     }
@@ -1679,6 +1680,7 @@ mod network_tests {
         network.take(
             &client,
             &crate::backend::KeySeats::default().of(&chain.to_string(), "artifact-tests"),
+            false,
         );
         let Ok(node) = on_network(&chain) else {
             panic!("an address on a network the app holds was refused");

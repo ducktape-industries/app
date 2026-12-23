@@ -430,7 +430,7 @@ fn keep(stack: &Entity<Stack>, cx: &mut App) {
     };
     let chain = chain.clone();
     let record = stack.read(cx).kept();
-    cx.update_global::<KeptStack, _>(|kept, cx| kept.keeper.keep(&chain, record, cx));
+    cx.update_global::<KeptStack, _>(|kept, _| kept.keeper.keep(&chain, record));
 }
 
 /// The OS's notices waiting for the chain in hand, logged.
@@ -7303,6 +7303,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("a folder");
         let path = dir.path().join("phone.json");
         let read = |path: &std::path::Path| -> serde_json::Value {
+            noded_client::fs::settled();
             let bytes = std::fs::read(path).expect("phone.json written");
             serde_json::from_slice(&bytes).expect("phone.json reads")
         };
@@ -7440,6 +7441,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("a folder");
         let path = dir.path().join("phone.json");
         let read = |path: &std::path::Path| -> serde_json::Value {
+            noded_client::fs::settled();
             let bytes = std::fs::read(path).expect("phone.json written");
             serde_json::from_slice(&bytes).expect("phone.json reads")
         };

@@ -55,7 +55,8 @@ pub(crate) fn boot(live: Live, entities: &Entities, cx: &mut gpui_kit::App) {
     let seat = (entities.account.read(cx).seat().seats()).of(&chain, &status.network);
     let key = ed25519::PrivateKey::from_seed(live.seed);
     runtime.block_on(seat.seat_key(std::sync::Arc::new(key)));
-    if let Err(other) = entities.net.network.connected(&client, &seat) {
+    let verified = crate::backend::load_verification(&chain, &live.endpoint);
+    if let Err(other) = entities.net.network.connected(&client, &seat, verified) {
         eprintln!(
             "{}: the node is of {}, not {}",
             live.endpoint, other.reached, other.bound

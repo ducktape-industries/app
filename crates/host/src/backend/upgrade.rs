@@ -266,7 +266,7 @@ mod tests {
             genesis: Some(GENESIS),
             signed_in: false,
         };
-        assert!(crate::backend::note_endpoint(node, None));
+        crate::backend::note_endpoint(node, None);
         let chain = crate::runtime::chain_named("home", &GENESIS);
         let seat = crate::backend::KeySeats::default().of(&chain, "home");
         let away = crate::backend::rpc_client("");

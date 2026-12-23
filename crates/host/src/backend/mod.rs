@@ -194,11 +194,10 @@ pub fn connect_error(host: &Phrase, error: &noded_client::Error) -> Phrase {
 }
 
 /// Reads a device file through `parse`. A missing file is `Ok(None)`. A file
-/// that will not parse is not trusted and not deleted: it is renamed to
+/// that will not parse is not trusted and not deleted: it is on its way to
 /// `<name>.bad` (one kept, a newer one replaces it), warned about once with
-/// its path and the error, and answers `Ok(None)` like a missing one, or what
-/// another instance kept in its place meanwhile. Any other read error
-/// (permission, IO) stays an `Err`.
+/// its path and the error, and answers `Ok(None)` like a missing one. Any
+/// other read error (permission, IO) stays an `Err`.
 pub fn read_or_set_aside<T, E: std::fmt::Display>(
     path: &Path,
     parse: impl Fn(&[u8]) -> Result<T, E> + Copy + Send + Sync + 'static,
@@ -210,9 +209,7 @@ pub fn read_or_set_aside<T, E: std::fmt::Display>(
     if let Ok(parsed) = parse(&bytes) {
         return Ok(Some(parsed));
     }
-    if let Some(Err(refused)) = crate::disk::set_aside(path, parse).ended() {
-        return Err(refused);
-    }
+    drop(crate::disk::set_aside(path, parse));
     let now = disk.read(path)?;
     Ok(now.and_then(|bytes| parse(&bytes).ok()))
 }

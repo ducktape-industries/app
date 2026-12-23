@@ -595,7 +595,7 @@ async fn a_guests_write_outlives_the_visited_network_and_ends_from_the_node_its_
     home.bind_for_test(seat.chain());
     let mut asked = asked_of(&home);
     let mut outbox = Outbox::default();
-    home.take(&gone, &seat);
+    home.take(&gone, &seat, false);
     outbox.take(asked.recv().await.unwrap());
     let visited = visited_node();
     let there = Network::new();
@@ -613,7 +613,7 @@ async fn a_guests_write_outlives_the_visited_network_and_ends_from_the_node_its_
     outbox.heard(head(9)).await;
     assert!(futures::poll!(&mut answered).is_pending());
     drop(there);
-    home.take(&moved_to, &seat);
+    home.take(&moved_to, &seat, false);
     outbox.take(asked.recv().await.unwrap());
     *after.packet.lock().unwrap() = Some(crosspond_contract::Status::Done(Ok(vec![5])));
     outbox.heard(head(10)).await;

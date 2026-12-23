@@ -139,12 +139,12 @@ mod tests {
         let network = super::super::Network::new();
         let seat = crate::backend::KeySeats::default().of("code#1", "code");
         let (gone, gone_asked) = hanging_up();
-        rt::task::handle().block_on(async { network.take(&gone, &seat) });
+        rt::task::handle().block_on(async { network.take(&gone, &seat, false) });
         let reading =
             CodeReader::on(&network, Sources::default()).spans("rust".into(), "fn".into());
         asked(&gone_asked, "the node it is on");
         let (next, next_asked) = hanging_up();
-        rt::task::handle().block_on(async { network.take(&next, &seat) });
+        rt::task::handle().block_on(async { network.take(&next, &seat, false) });
         asked(&next_asked, "the node it moved to");
         drop(reading);
     }

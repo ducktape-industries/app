@@ -127,17 +127,17 @@ impl Known {
         &self.state
     }
 
-    /// A node answered as one of `entry`'s network. False when what `verify` chose for it was not
-    /// kept.
+    /// A node answered as one of `entry`'s network. False when it does not stand as `verify` chose.
     pub fn note(
         &mut self,
         entry: backend::RecentEndpoint,
         verify: Option<bool>,
         cx: &mut Context<Self>,
     ) -> bool {
-        let kept = backend::note_endpoint(entry, verify);
+        let url = entry.url.clone();
+        backend::note_endpoint(entry, verify);
         self.reread(cx);
-        kept | verify.is_none()
+        verify.is_none_or(|on| self.state.verifies(&url) == on)
     }
 
     pub fn note_account(
@@ -150,10 +150,11 @@ impl Known {
         self.reread(cx);
     }
 
+    /// False when the node at `url` does not stand as chosen.
     pub fn verify(&mut self, chain: &str, url: &str, on: bool, cx: &mut Context<Self>) -> bool {
-        let kept = backend::save_verification(chain, url, on);
+        backend::save_verification(chain, url, on);
         self.reread(cx);
-        kept
+        self.state.verifies(url) == on
     }
 
     pub fn set_halo_on(&mut self, chain: &str, on: bool, cx: &mut Context<Self>) {

@@ -5,9 +5,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use futures::FutureExt as _;
-
-use crate::fs::Disk;
+use crate::fs::{Answer, Disk};
 use crate::words;
 use ducktape_locale::{Phrase, Tongue, phrase};
 
@@ -18,47 +16,44 @@ const SALT_BYTES: usize = 4;
 
 /// Binds the network whose genesis block is `genesis` to a key directory under `remotes`, and
 /// answers its name: the one marked with that genesis, else the unclaimed one an earlier build kept
-/// for a network of this name and founding time, else `<name>#<salt>`.
-pub fn bind(
+/// for a network of this name and founding time, else `<name>#<salt>`. Only an earlier build's is
+/// waited for, since another instance may be claiming it for a network of its own; the last is
+/// this network's by its name.
+pub async fn bind(
     disk: &dyn Disk,
     remotes: &Path,
     network: &str,
     founded: u64,
     genesis: &[u8; 32],
 ) -> Result<String, Phrase> {
-    let dir = match bound(disk, remotes, network, founded, Some(genesis))? {
-        Some(dir) => dir,
-        None => own_dir(network, genesis)?,
-    };
-    match owner(disk, remotes, &dir)? {
-        Some(owner) if owner == *genesis => return Ok(dir),
-        Some(_) => {
-            return Err(phrase(
-                format!("Another network's keys are in {dir} on this device."),
-                format!("이 기기의 {dir} 폴더에 다른 네트워크의 키가 있습니다."),
-            ));
+    let name = crate::hex::hex_encode(genesis);
+    while let Some(dir) = bound(disk, remotes, network, founded, Some(genesis))? {
+        if owner(disk, remotes, &dir)? == Some(*genesis) {
+            return Ok(dir);
         }
-        None => {}
+        let mark = remotes.join(&dir).join(GENESIS);
+        let claimed = claim(disk, &mark, name.clone()).await;
+        claimed.map_err(|error| failed(&mark, error))?;
     }
-    let mark = remotes.join(&dir).join(GENESIS);
-    claim(disk, &mark, crate::hex::hex_encode(genesis))?;
-    match owner(disk, remotes, &dir)?.is_some_and(|owner| owner != *genesis) {
-        true => bind(disk, remotes, network, founded, genesis),
-        false => Ok(dir),
+    let dir = own_dir(network, genesis)?;
+    if owner(disk, remotes, &dir)?.is_some() {
+        return Err(phrase(
+            format!("Another network's keys are in {dir} on this device."),
+            format!("이 기기의 {dir} 폴더에 다른 네트워크의 키가 있습니다."),
+        ));
     }
+    drop(claim(disk, &remotes.join(&dir).join(GENESIS), name));
+    Ok(dir)
 }
 
 /// `name` in `mark`, unless another claim stands there as this one lands.
-fn claim(disk: &dyn Disk, mark: &Path, name: String) -> Result<(), Phrase> {
+fn claim(disk: &dyn Disk, mark: &Path, name: String) -> Answer<bool> {
     let first = move |kept: Option<&[u8]>| {
         Ok(Some(
             kept.map_or_else(|| name.clone().into_bytes(), <[u8]>::to_vec),
         ))
     };
-    match disk.change(mark, false, Arc::new(first)).now_or_never() {
-        Some(Err(error)) => Err(failed(mark, error)),
-        _ => Ok(()),
-    }
+    disk.change(mark, false, Arc::new(first))
 }
 
 /// The key directory a network has on this device, none bound: `genesis` is `None` for a founding
@@ -90,7 +85,7 @@ pub fn bound(
 
 /// The key directory of a network being founded here at `founded`, before its genesis exists;
 /// [`bind`] claims it once the network's first status names one.
-pub fn founding(
+pub async fn founding(
     disk: &dyn Disk,
     remotes: &Path,
     network: &str,
@@ -101,7 +96,8 @@ pub fn founding(
     }
     let dir = dir_name(network)?;
     let mark = remotes.join(&dir).join(FOUNDED);
-    claim(disk, &mark, founded.to_string())?;
+    let claimed = claim(disk, &mark, founded.to_string()).await;
+    claimed.map_err(|error| failed(&mark, error))?;
     Ok(founded_dir(disk, remotes, network, founded)?.unwrap_or(dir))
 }
 
@@ -215,13 +211,14 @@ fn dir_name(network: &str) -> Result<String, Phrase> {
 #[cfg(all(test, not(target_family = "wasm")))]
 mod tests {
     use super::*;
-    use crate::fs::{Answer, Bytes, Change, Native};
+    use crate::fs::{Bytes, Change, Native};
+    use futures::executor::block_on;
 
     const A: [u8; 32] = [1; 32];
     const B: [u8; 32] = [2; 32];
 
     fn bind_at(remotes: &tempfile::TempDir, founded: u64, genesis: &[u8; 32]) -> String {
-        bind(&Native, remotes.path(), "home", founded, genesis).unwrap()
+        block_on(bind(&Native, remotes.path(), "home", founded, genesis)).unwrap()
     }
 
     fn earlier(remotes: &tempfile::TempDir, dir: &str, founded: u64) {
@@ -275,10 +272,6 @@ mod tests {
             Native.append(path, bytes)
         }
 
-        fn rename(&self, from: &Path, to: &Path) -> Answer<bool> {
-            Native.rename(from, to)
-        }
-
         fn hold(&self, path: &Path) -> Answer<Box<dyn Send>> {
             Native.hold(path)
         }
@@ -288,7 +281,8 @@ mod tests {
     fn a_directory_another_instance_claims_first_stays_its_own() {
         let remotes = tempfile::tempdir().unwrap();
         earlier(&remotes, "home", 100);
-        let second = bind(&Claimed(&remotes), remotes.path(), "home", 100, &B).unwrap();
+        let claimed = Claimed(&remotes);
+        let second = block_on(bind(&claimed, remotes.path(), "home", 100, &B)).unwrap();
         assert_eq!(second, "home#02020202");
         assert_eq!(bind_at(&remotes, 100, &A), "home");
     }
@@ -305,7 +299,7 @@ mod tests {
     #[test]
     fn a_founding_keeps_the_directory_its_network_is_bound_to_once_it_has_a_genesis() {
         let remotes = tempfile::tempdir().unwrap();
-        let founded = |time| founding(&Native, remotes.path(), "home", time).unwrap();
+        let founded = |time| block_on(founding(&Native, remotes.path(), "home", time)).unwrap();
         let held = |time| bound(&Native, remotes.path(), "home", time, None).unwrap();
         assert_eq!(held(100), None);
         assert_eq!(founded(100), "home");
@@ -330,7 +324,7 @@ mod tests {
     fn a_name_that_names_no_directory_is_refused() {
         let remotes = tempfile::tempdir().unwrap();
         for name in ["", ".."] {
-            assert!(bind(&Native, remotes.path(), name, 1, &A).is_err());
+            assert!(block_on(bind(&Native, remotes.path(), name, 1, &A)).is_err());
         }
     }
 
@@ -352,7 +346,7 @@ mod tests {
             earlier(&remotes, "home", 100);
             let mark = remotes.path().join("home").join(file);
             std::fs::write(&mark, damaged).unwrap();
-            let refused = bind(&Native, remotes.path(), "home", 100, &A).unwrap_err();
+            let refused = block_on(bind(&Native, remotes.path(), "home", 100, &A)).unwrap_err();
             let refused = refused.of(ducktape_locale::Tongue::English);
             assert!(refused.contains(file), "{refused}");
             assert_eq!(std::fs::read_to_string(&mark).unwrap(), damaged);

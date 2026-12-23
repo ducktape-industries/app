@@ -227,8 +227,10 @@ impl ducktape_host::contract::Secrets for PhoneSecrets {
         &self,
         name: &str,
     ) -> rt::Fut<'static, Result<Option<Vec<u8>>, ducktape_host::contract::KeyRefusal>> {
-        let kept = store::secret_get(name).map_err(ducktape_host::contract::KeyRefusal::Denied);
-        Box::pin(std::future::ready(kept))
+        let name = name.to_owned();
+        crate::os::on_key_store(move || {
+            store::secret_get(&name).map_err(ducktape_host::contract::KeyRefusal::Denied)
+        })
     }
 
     fn set(
@@ -236,12 +238,14 @@ impl ducktape_host::contract::Secrets for PhoneSecrets {
         name: &str,
         value: Option<Vec<u8>>,
     ) -> rt::Fut<'static, Result<(), ducktape_host::contract::KeyRefusal>> {
-        let done = match &value {
-            Some(value) => store::secret_set(name, value),
-            None => store::secret_remove(name),
-        };
-        let done = done.map_err(ducktape_host::contract::KeyRefusal::Denied);
-        Box::pin(std::future::ready(done))
+        let name = name.to_owned();
+        crate::os::on_key_store(move || {
+            let done = match &value {
+                Some(value) => store::secret_set(&name, value),
+                None => store::secret_remove(&name),
+            };
+            done.map_err(ducktape_host::contract::KeyRefusal::Denied)
+        })
     }
 }
 
@@ -321,7 +325,8 @@ mod tests {
         std::fs::write(remotes.join("testkit/network-founded"), "1").unwrap();
         let bind = |founded, genesis| {
             let disk = &noded_client::fs::Native;
-            noded_client::keyring::bind(disk, &remotes, "testkit", founded, &genesis).unwrap()
+            let bound = noded_client::keyring::bind(disk, &remotes, "testkit", founded, &genesis);
+            futures::executor::block_on(bound).unwrap()
         };
         let first = bind(1, [1; 32]);
         assert_eq!(alias(&first), "ducktape:device-key:testkit");

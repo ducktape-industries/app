@@ -30,27 +30,24 @@ fn read(disk: &WebDisk, path: &Path) -> Bytes {
 #[wasm_bindgen_test]
 async fn changes_land_in_order_and_a_fresh_load_reads_them_back() {
     let disk = a_tab().await;
-    let (first, moved, renamed) = (
+    let (first, removed) = (
         Path::new("/web/config/first"),
-        Path::new("/web/config/moved"),
-        Path::new("/web/data/renamed"),
+        Path::new("/web/config/removed"),
     );
     let one = disk.change(first, false, whole(b"one"));
-    let carried = disk.change(moved, true, whole(b"carried"));
+    let there = disk.change(removed, true, whole(b"there"));
     let two = disk.change(first, false, whole(b"two"));
-    let named = disk.rename(moved, renamed);
+    let gone = disk.change(removed, false, Arc::new(|_| Ok(None)));
     assert_eq!(read(&disk, first), Some(b"two".to_vec()), "read at once");
-    assert_eq!(read(&disk, moved), None);
-    assert_eq!(read(&disk, renamed), Some(b"carried".to_vec()));
-    for landed in [one, carried, two, named] {
+    assert_eq!(read(&disk, removed), None);
+    for landed in [one, there, two, gone] {
         assert!(landed.await.expect("landed"));
     }
     let again = disk.change(first, false, whole(b"two")).await;
     assert!(!again.expect("landed"), "the same bytes moved something");
     let reloaded = a_tab().await;
     assert_eq!(read(&reloaded, first), Some(b"two".to_vec()));
-    assert_eq!(read(&reloaded, moved), None);
-    assert_eq!(read(&reloaded, renamed), Some(b"carried".to_vec()));
+    assert_eq!(read(&reloaded, removed), None);
 }
 
 #[wasm_bindgen_test]

@@ -80,11 +80,12 @@ use view::{Redraw, Topic, View};
 use kernel::handle;
 
 /// The app's quit hook (`shell::launch`, the one every quit path reaches):
-/// every chain's notification log handed over, then a wait on every
-/// in-order queue (store files, the logs, banners), on the live
-/// session's close (`kernel::live::quit`) and on each view's farewell
-/// (`kernel::farewells`), then `kept` dropped. The
-/// returned future is the wait; gpui gives it `SHUTDOWN_TIMEOUT` (200 ms).
+/// every chain's notification log handed over, `kept` dropped, and what this
+/// instance asked of the disk so far waited for on this thread
+/// (`fs::settled`: a setting changed as the app quits is kept). The returned
+/// future waits on every in-order queue (store files, the logs, banners), on
+/// the live session's close (`kernel::live::quit`) and on each view's
+/// farewell (`kernel::farewells`); gpui gives it `SHUTDOWN_TIMEOUT` (200 ms).
 pub fn quitting(
     center: &notify::CenterHandle,
     left: Vec<futures::future::LocalBoxFuture<'static, ()>>,
@@ -95,6 +96,7 @@ pub fn quitting(
     let live = kernel::live::quit();
     let farewells = kernel::farewells();
     drop(kept);
+    noded_client::fs::settled();
     async move {
         let left = async {
             futures::future::join_all(left).await;

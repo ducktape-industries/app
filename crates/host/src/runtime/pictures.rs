@@ -495,11 +495,11 @@ mod tests {
         ];
         for read in reads {
             let (gone, gone_asked) = hanging_up();
-            rt::task::handle().block_on(async { network.take(&gone, &seat) });
+            rt::task::handle().block_on(async { network.take(&gone, &seat, false) });
             let reading = read();
             asked(&gone_asked, "the node it is on");
             let (next, next_asked) = hanging_up();
-            rt::task::handle().block_on(async { network.take(&next, &seat) });
+            rt::task::handle().block_on(async { network.take(&next, &seat, false) });
             asked(&next_asked, "the node it moved to");
             drop(reading);
         }

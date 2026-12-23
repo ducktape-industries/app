@@ -1074,6 +1074,7 @@ async fn a_pieces_tracks_go_on_its_seats_network() {
     network.take(
         &client,
         &crate::backend::KeySeats::default().of("other#1", "other"),
+        false,
     );
     let live = HostLive::new("piece", &network);
     let (_, chain) = live.current().expect("its network's live session");
@@ -1091,6 +1092,7 @@ fn a_close_ends_every_networks_live_session() {
         network.take(
             &client,
             &crate::backend::KeySeats::default().of(&format!("other#{nth}"), "other"),
+            false,
         );
     }
     drop(close(&networks));

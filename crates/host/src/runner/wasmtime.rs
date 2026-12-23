@@ -15,6 +15,12 @@
 //! pages the OS shares and drops. Where the OS will not map a file as code
 //! (a hardened runtime), the file is read into memory instead.
 //!
+//! No code carries native unwind info. A process keeps that of every loaded
+//! function in one table under one lock, and letting a module go searches the
+//! whole table once for each of its functions, which held a pane's lock for
+//! 108 seconds. Traps and panics do not read it, and a native backtrace stops
+//! at a view's frame. Core's engines do the same.
+//!
 //! The wasm side of a view is here and nowhere else in the host: its store,
 //! the panic hook it imports (`ducktape_view.panicked`) and the exports
 //! the bytes cross through (`wire::abi`), entered by the seat's [`Entries`].
@@ -92,6 +98,7 @@ fn engine(signals_based_traps: bool) -> Engine {
     wasm.cranelift_opt_level(OptLevel::Speed);
     wasm.consume_fuel(true);
     wasm.signals_based_traps(signals_based_traps);
+    wasm.native_unwind_info(false);
     Engine::new(&wasm).expect("wasmtime engine")
 }
 
@@ -1339,6 +1346,26 @@ mod tests {
             .prepare(hash, Code::of(&code), PAGE)
             .expect("prepares");
         assert!(matches!(prepared.source, CodeSource::Disk));
+    }
+
+    #[test]
+    fn letting_code_go_leaves_the_processs_unwind_table_alone() {
+        let code = wat::parse_str(
+            r#"(module
+            (memory (export "memory") 1)
+            (func (export "alloc") (param i32) (result i32) i32.const 64))"#,
+        )
+        .expect("parses");
+        let table = b".eh_frame";
+        for signals_based_traps in [true, false] {
+            let compiled = engine(signals_based_traps)
+                .precompile_module(&code)
+                .expect("compiles");
+            assert!(
+                !(compiled.windows(table.len())).any(|bytes| bytes == table),
+                "compiled code brings a native unwind table, which every module let go searches whole"
+            );
+        }
     }
 
     #[test]

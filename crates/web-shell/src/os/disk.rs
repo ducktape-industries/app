@@ -46,7 +46,6 @@ type Rows = Vec<(PathBuf, Bytes)>;
 enum Step {
     Change(PathBuf, Change),
     Append(PathBuf, Vec<u8>),
-    Rename(PathBuf, PathBuf),
 }
 
 struct Heard {
@@ -159,10 +158,6 @@ impl Mirror {
                 Step::Append(path, more) => {
                     kept(path).map(|kept| vec![(path.clone(), Some(appended(kept, more)))])
                 }
-                Step::Rename(from, to) => kept(from).map(|moved| match moved {
-                    Some(moved) => vec![(from.clone(), None), (to.clone(), Some(moved))],
-                    None => Vec::new(),
-                }),
             };
             over.extend(rows.into_iter().flatten());
         }
@@ -190,10 +185,6 @@ impl Disk for WebDisk {
 
     fn append(&self, path: &Path, bytes: Vec<u8>) -> Answer<bool> {
         self.begin(Step::Append(path.to_owned(), bytes))
-    }
-
-    fn rename(&self, from: &Path, to: &Path) -> Answer<bool> {
-        self.begin(Step::Rename(from.to_owned(), to.to_owned()))
     }
 
     fn hold(&self, path: &Path) -> Answer<Box<dyn Send>> {
@@ -343,11 +334,6 @@ async fn rows(store: &IdbObjectStore, step: &Step) -> Result<Rows> {
         Step::Append(path, more) => {
             let kept = kept_in(store, path).await?;
             vec![(path.clone(), Some(appended(kept, more)))]
-        }
-        Step::Rename(from, to) => {
-            let moved = kept_in(store, from).await?;
-            let moved = moved.ok_or_else(|| Error::from(ErrorKind::NotFound))?;
-            vec![(from.clone(), None), (to.clone(), Some(moved))]
         }
     })
 }

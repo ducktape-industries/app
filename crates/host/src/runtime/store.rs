@@ -292,12 +292,14 @@ async fn moved(file: &File) -> Result<(), wire::Error> {
             if taken {
                 continue;
             }
-            match disk::rename(from, to).await {
-                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-                    return Err(fault(error));
-                }
-                _ => {}
-            }
+            let Some(kept) = disk::latest(from).await.map_err(fault)? else {
+                continue;
+            };
+            let first = disk::change(to, move |now| {
+                Ok(Some(now.map_or_else(|| kept.clone(), <[u8]>::to_vec)))
+            });
+            first.await.map_err(fault)?;
+            disk::change(from, |_| Ok(None)).await.map_err(fault)?;
         }
     }
     Ok(())

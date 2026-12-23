@@ -1,6 +1,6 @@
 //! Files written whole or not at all, and the device's kept files as one seat (`Disk`), which other instances of the app
 //! on the device (a process, a browser's tab) keep too: a change is made from the bytes kept as it lands, never from bytes
-//! an instance read before, and answers once the device keeps it. `Native` is the file system's; a browser has its own.
+//! an instance read before. `Native` is the file system's; a browser has its own.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -8,6 +8,10 @@ use std::sync::Arc;
 use ducktape_locale::phrase;
 
 use crate::words::Told;
+
+pub use native::{Native, settled};
+
+mod native;
 
 pub type Bytes = Option<Vec<u8>>;
 
@@ -38,95 +42,21 @@ pub fn made(change: &Change, kept: Option<&[u8]>) -> std::io::Result<Made> {
 /// An answer to come from the device; what was asked goes on where it is dropped.
 pub type Answer<T> = rt::Fut<'static, std::io::Result<T>>;
 
+/// Asked from any thread, a window's too: each ask returns at once and goes on by itself, so only a task that awaits its
+/// answer waits for the device or for another instance's lock. What one instance asks of a path lands in that order.
 pub trait Disk: Send + Sync {
-    /// What is kept at `path` as this instance knows it, its own changes on their way included.
+    /// What is kept at `path` as this instance knows it, its own changes on their way included: read as it stands, with
+    /// no lock taken and nothing waited for.
     fn read(&self, path: &Path) -> std::io::Result<Bytes>;
-    /// What the device keeps at `path`, whichever instance kept it.
+    /// What the device keeps at `path`, whichever instance kept it, once what this one asked there has landed.
     fn latest(&self, path: &Path) -> Answer<Bytes>;
     /// `change` kept at `path`, no other instance's change between what it reads and what it keeps; whether it moved
     /// anything. `private`: only this user reads the file.
     fn change(&self, path: &Path, private: bool, change: Change) -> Answer<bool>;
-    /// `bytes` after what `path` holds, all of them or none.
+    /// `bytes` after what `path` holds, all of them or none; a read may find ones on their way there twice.
     fn append(&self, path: &Path, bytes: Vec<u8>) -> Answer<bool>;
-    fn rename(&self, from: &Path, to: &Path) -> Answer<bool>;
     /// `path` held against every other instance until the answer is dropped.
     fn hold(&self, path: &Path) -> Answer<Box<dyn Send>>;
-}
-
-pub struct Native;
-
-impl Native {
-    fn changed(path: &Path, private: bool, change: &Change) -> std::io::Result<bool> {
-        let _alone = locked(&beside(path, "lock"))?;
-        let mut kept = Self.read(path)?;
-        let Made { next, unread } = made(change, kept.as_deref())?;
-        if let Some(why) = &unread {
-            tracing::warn!(target: "ducktape::app", path = %path.display(), why, "unreadable file set aside as .bad, starting empty");
-            std::fs::rename(path, beside(path, "bad"))?;
-            kept = None;
-        }
-        if next == kept {
-            return Ok(unread.is_some());
-        }
-        match next {
-            Some(bytes) => atomic_write(path, &bytes, private)?,
-            None => std::fs::remove_file(path)?,
-        }
-        Ok(true)
-    }
-
-    fn appended(path: &Path, bytes: &[u8]) -> std::io::Result<bool> {
-        use std::io::Write as _;
-        let _alone = locked(&beside(path, "lock"))?;
-        let mut file = std::fs::OpenOptions::new()
-            .create(true)
-            .append(true)
-            .open(path)?;
-        let held = file.metadata()?.len();
-        let written = file.write_all(bytes).and_then(|()| file.sync_data());
-        if written.is_err() {
-            file.set_len(held)?;
-        }
-        written.map(|()| !bytes.is_empty())
-    }
-}
-
-impl Disk for Native {
-    fn read(&self, path: &Path) -> std::io::Result<Bytes> {
-        match std::fs::read(path) {
-            Ok(bytes) => Ok(Some(bytes)),
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(error) => Err(error),
-        }
-    }
-
-    fn latest(&self, path: &Path) -> Answer<Bytes> {
-        at_once(self.read(path))
-    }
-
-    fn change(&self, path: &Path, private: bool, change: Change) -> Answer<bool> {
-        at_once(Self::changed(path, private, &change))
-    }
-
-    fn append(&self, path: &Path, bytes: Vec<u8>) -> Answer<bool> {
-        at_once(Self::appended(path, &bytes))
-    }
-
-    fn rename(&self, from: &Path, to: &Path) -> Answer<bool> {
-        at_once(
-            folder_of(to)
-                .and_then(|()| std::fs::rename(from, to))
-                .map(|()| true),
-        )
-    }
-
-    fn hold(&self, path: &Path) -> Answer<Box<dyn Send>> {
-        at_once(locked(path).map(|held| Box::new(held) as Box<dyn Send>))
-    }
-}
-
-fn at_once<T: Send + 'static>(answer: std::io::Result<T>) -> Answer<T> {
-    Box::pin(std::future::ready(answer))
 }
 
 fn locked(path: &Path) -> std::io::Result<Held> {
@@ -269,10 +199,6 @@ mod tests {
         assert_eq!(Native.read(&path).unwrap(), None);
         assert!(block_on(Native.change(&path, false, whole(b"one"))).unwrap());
         assert_eq!(Native.read(&path).unwrap().as_deref(), Some(&b"one"[..]));
-        let moved = dir.path().join("c").join("kept.json");
-        block_on(Native.rename(&path, &moved)).unwrap();
-        assert_eq!(Native.read(&path).unwrap(), None);
-        assert_eq!(Native.read(&moved).unwrap().as_deref(), Some(&b"one"[..]));
         assert!(Native.read(dir.path()).is_err(), "a folder read as a file");
     }
 
@@ -294,29 +220,6 @@ mod tests {
         assert!(block_on(Native.change(&path, false, out.clone())).unwrap());
         assert_eq!(Native.read(&path).unwrap(), None);
         assert!(!block_on(Native.change(&path, false, out)).unwrap());
-    }
-
-    #[test]
-    fn instances_changing_one_file_at_once_each_change_what_the_other_kept() {
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("prefs");
-        let instances: Vec<_> = (1..=4u8)
-            .map(|instance| {
-                let path = path.clone();
-                std::thread::spawn(move || {
-                    for _ in 0..50 {
-                        let more: Change = Arc::new(move |kept| {
-                            Ok(Some([kept.unwrap_or_default(), &[instance]].concat()))
-                        });
-                        block_on(Native.change(&path, false, more)).unwrap();
-                    }
-                })
-            })
-            .collect();
-        for instance in instances {
-            instance.join().unwrap();
-        }
-        assert_eq!(Native.read(&path).unwrap().unwrap().len(), 200);
     }
 
     #[test]

@@ -913,14 +913,14 @@ impl ducktape_host::contract::Videos for Movies {
 }
 
 #[cfg(any(target_os = "ios", target_os = "android"))]
-fn on_key_store<T: Send + 'static>(
+pub(crate) fn on_key_store<T: Send + 'static>(
     work: impl FnOnce() -> Result<T, KeyRefusal> + Send + 'static,
 ) -> rt::Fut<'static, Result<T, KeyRefusal>> {
     Box::pin(async move {
         rt::task::blocking(work).await.unwrap_or_else(|_| {
             Err(KeyRefusal::Broken(ducktape_host::locale::phrase(
-                "opening this device's key did not finish",
-                "이 기기의 키 열기를 마치지 못했습니다.",
+                "the key store's work did not finish",
+                "키 저장소가 작업을 마치지 못했습니다.",
             )))
         })
     })

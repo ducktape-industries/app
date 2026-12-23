@@ -1224,6 +1224,7 @@ fn a_swap_keeps_the_network_of_the_view_it_replaces() {
     old.connection = network.take(
         &client,
         &crate::backend::KeySeats::default().of("other#1", "other"),
+        false,
     );
     let (swapped, _) = swap(old, wat_code(&ok(1), &ok(1), Some(&frame)));
     let fresh = swapped.expect("the view is replaced");
@@ -1241,6 +1242,7 @@ fn a_restarted_view_keeps_its_network() {
     view.connection = network.take(
         &client,
         &crate::backend::KeySeats::default().of("other#1", "other"),
+        false,
     );
     let fresh = futures::executor::block_on(view.restarted("restarted")).expect("it starts again");
     assert_eq!(

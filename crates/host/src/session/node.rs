@@ -437,7 +437,8 @@ impl Session {
         cx: &mut Context<Self>,
     ) -> bool {
         if self.hands_runtime {
-            if let Err(other) = self.network.connected(client, seat) {
+            let verified = self.state.verify_everything;
+            if let Err(other) = self.network.connected(client, seat, verified) {
                 let origin = client.endpoint();
                 let said = phrase(
                     format!(
@@ -1049,7 +1050,8 @@ impl Session {
         if self.elsewhere(origin, &chain, None, cx) {
             return;
         }
-        let Ok(keyring) = backend::keyring_of(&saved.network, saved.founded, &genesis) else {
+        let keyring = backend::keyring_of(saved.network.clone(), saved.founded, genesis);
+        let Some(Ok(keyring)) = keyring.now_or_never() else {
             return;
         };
         let network = saved.network.clone();
@@ -1143,14 +1145,7 @@ impl Session {
         cx: &mut Context<Self>,
     ) {
         let _timed = timed();
-        self.connect = None;
-        self.edit(
-            |state| {
-                state.connecting = false;
-                state.reaching.clear();
-            },
-            cx,
-        );
+        self.reached_for(cx);
         let status = match answer {
             Ok(status) => status,
             Err(noded_client::Error::Decode(refusal)) if self.confirming => {
@@ -1180,10 +1175,48 @@ impl Session {
         if self.elsewhere(&origin, &chain, answered, cx) {
             return;
         }
-        let keyring = match backend::keyring_of(&status.network, status.time, &status.genesis) {
+        let keyring = backend::keyring_of(status.network.clone(), status.time, status.genesis);
+        let mut keyring = Box::pin(keyring);
+        if let Some(keyring) = keyring.as_mut().now_or_never() {
+            return self.keyring_bound(origin, source, status, keyring, cx);
+        }
+        self.edit(
+            |state| {
+                state.connecting = true;
+                state.reaching = origin.clone();
+            },
+            cx,
+        );
+        self.connect = Some(spawn_on_runtime(cx, keyring, move |this, keyring, cx| {
+            this.reached_for(cx);
+            this.keyring_bound(origin, source, status, keyring, cx)
+        }));
+    }
+
+    fn reached_for(&mut self, cx: &mut Context<Self>) {
+        self.connect = None;
+        self.edit(
+            |state| {
+                state.connecting = false;
+                state.reaching.clear();
+            },
+            cx,
+        );
+    }
+
+    fn keyring_bound(
+        &mut self,
+        origin: String,
+        source: StatusSource,
+        status: backend::NodeStatus,
+        keyring: Result<String, Phrase>,
+        cx: &mut Context<Self>,
+    ) {
+        let keyring = match keyring {
             Ok(keyring) => keyring,
             Err(error) => return self.connect_failed(&origin, error, cx),
         };
+        let chain = crate::runtime::chain_of(&status);
         let network = status.network.clone();
         let seat = self.keys.of(&chain, &network);
         let client = seat.client(origin.clone());

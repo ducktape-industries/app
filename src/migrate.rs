@@ -191,7 +191,8 @@ fn networks_taken(prefs: &Path) -> Option<String> {
     let networks = ducktape_host::backend::networks_in(&kept);
     let recent = ducktape_host::backend::recent_of(&networks);
     let node = recent.first().map(|endpoint| endpoint.url.clone());
-    if !ducktape_host::backend::add_networks(networks) {
+    let added = ducktape_host::backend::add_networks(networks).into_future();
+    if futures::executor::block_on(added).is_err() {
         return node;
     }
     ducktape_host::backend::without_networks(&mut kept);

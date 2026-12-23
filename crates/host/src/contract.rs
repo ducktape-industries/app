@@ -48,7 +48,9 @@ pub trait OsServices: Send + Sync + 'static {
     /// The device's kept files (prefs, kept records, a view's store, the
     /// notification log, socket approvals, the keyring mark), which every
     /// instance of the app here shares: `noded_client::fs::Native` on a
-    /// desktop and a phone. The host changes them through `crate::disk`.
+    /// desktop and a phone. The host changes them through `crate::disk`, from
+    /// a window's thread too, which only asks: what lands is made elsewhere,
+    /// and a read answers at once with what was asked so far.
     fn disk(&self) -> &dyn noded_client::fs::Disk;
     /// Every key this device keeps for `keyring`, read in one open. A store
     /// that asks the person before a key is read (Touch ID on a Mac) asks
@@ -762,9 +764,10 @@ impl KeyRefusal {
     }
 }
 
-/// The OS's own store of secrets, which keeps a view's (`runtime::secret`):
-/// each call may block on the OS (a prompt, a daemon) and is made off the
-/// window thread, one after another per name.
+/// The OS's own store of secrets, which keeps a view's (`runtime::secret`)
+/// and the host's own, asked from a window's thread too. A store call that
+/// may block or prompt runs on `rt::task::blocking`, never in this call or in
+/// its future itself. The caller asks of one name one after another.
 pub trait Secrets: Send + Sync {
     /// The secret kept under `name`, whichever instance of the app kept it,
     /// or `None` where none is. One that is there and does not open is a

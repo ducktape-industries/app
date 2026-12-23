@@ -19,7 +19,7 @@ ticks sit in one row. Times are µs; `fuel.*` are fuel units.
 | `restore`, `fuel.restore` | samples | `lifecycle.rs`, a swap only | the new view reading that snapshot |
 | `init`, `fuel.init` | samples | `lifecycle.rs` | the view's `init` |
 | `first_frame` | samples | `View::first_frame` (`lifecycle.rs`) | a swapped-in view's first frame |
-| `install.lock_wait`, `install` | samples | `seat::Load::land` (`crates/host/src/runtime/seat.rs`) | waiting for the seat's lock, then installing the view under it; a swap drops the old view there too |
+| `install.lock_wait`, `install` | samples | `seat::Load::land` (`crates/host/src/runtime/seat.rs`) | waiting for the seat's lock, then installing the view under it; a swap drops the old view there too, and a load a later one overtook its code. The rail's refresh, on the window's thread, waits for that lock |
 | `first_tree` | samples | `crates/host/src/runtime/seat/entity.rs` | a fresh view's first tree: from the start of the turn that first finds it seated to its tree mounted |
 | `first_seated.<program>` | startup mark | `crates/host/src/runtime/seat/entity.rs` | ms since launch when the program's first seat was mounted |
 

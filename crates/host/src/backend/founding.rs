@@ -16,7 +16,8 @@ use super::{NetworkSeat, RpcClient, blobs, views};
 
 pub async fn founder_key(network: &str, founded: u64) -> Result<(String, Arc<dyn Signer>), Phrase> {
     let os = crate::contract::os();
-    let keyring = noded_client::keyring::founding(os.disk(), &os.dirs().remotes, network, founded)?;
+    let remotes = &os.dirs().remotes;
+    let keyring = noded_client::keyring::founding(os.disk(), remotes, network, founded).await?;
     match os.make_device_key(&keyring).await {
         Ok(key) => Ok((keyring, key)),
         Err(refused) => Err(refused.sentence()),

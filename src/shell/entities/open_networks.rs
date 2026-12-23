@@ -2,7 +2,6 @@
 //! shows joins once it connects, one no window shows any more leaves, and the launch opens each one
 //! again. A network connected in the background is never one of them.
 use ducktape_host::kept::Keeper;
-use gpui_kit::App;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
 
@@ -37,14 +36,14 @@ pub(crate) struct OpenNetworks {
 }
 
 impl OpenNetworks {
-    pub(crate) fn load(cx: &App) -> Self {
-        Self::of(Keeper::load(OPEN), Keeper::load(WINDOWS), cx)
+    pub(crate) fn load() -> Self {
+        Self::of(Keeper::load(OPEN), Keeper::load(WINDOWS))
     }
 
-    pub(crate) fn of(mut kept: Keeper<Opened>, before: Keeper<Before>, cx: &App) -> Self {
+    pub(crate) fn of(mut kept: Keeper<Opened>, before: Keeper<Before>) -> Self {
         if !kept.found() {
             for (chain, opened) in seeded(before.records()) {
-                kept.keep(&chain, opened, cx);
+                kept.keep(&chain, opened);
             }
         }
         let fronts = (kept.records()).map(|(_, opened)| opened.fronted).max();
@@ -88,28 +87,28 @@ impl OpenNetworks {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn reopen(&mut self, chain: &str, node: String, cx: &App) {
+    pub(crate) fn reopen(&mut self, chain: &str, node: String) {
         if self.quitting {
             return;
         }
         let fronted = self.kept.of(chain).map_or(0, |opened| opened.fronted);
-        self.kept.keep(chain, Opened { node, fronted }, cx);
+        self.kept.keep(chain, Opened { node, fronted });
         self.waiting.insert(chain.to_owned());
     }
 
-    pub(crate) fn opened(&mut self, chain: &str, node: String, in_front: bool, cx: &App) {
+    pub(crate) fn opened(&mut self, chain: &str, node: String, in_front: bool) {
         if self.quitting {
             return;
         }
         self.waiting.remove(chain);
         let fronted = self.kept.of(chain).map_or(0, |opened| opened.fronted);
-        self.kept.keep(chain, Opened { node, fronted }, cx);
+        self.kept.keep(chain, Opened { node, fronted });
         if in_front {
-            self.front(chain, cx);
+            self.front(chain);
         }
     }
 
-    pub(crate) fn front(&mut self, chain: &str, cx: &App) {
+    pub(crate) fn front(&mut self, chain: &str) {
         let Some(opened) = self.kept.of(chain).cloned() else {
             return;
         };
@@ -119,10 +118,10 @@ impl OpenNetworks {
         }
         self.fronts += 1;
         let fronted = self.fronts;
-        self.kept.keep(chain, Opened { fronted, ..opened }, cx);
+        self.kept.keep(chain, Opened { fronted, ..opened });
     }
 
-    pub(crate) fn close_all_but(&mut self, shown: &[String], cx: &App) {
+    pub(crate) fn close_all_but(&mut self, shown: &[String]) {
         if self.quitting {
             return;
         }
@@ -131,13 +130,12 @@ impl OpenNetworks {
             .filter(|chain| !shown.contains(chain) & !self.waiting.contains(chain))
             .collect();
         for chain in closed {
-            self.kept.forget(&chain, cx);
+            self.kept.forget(&chain);
         }
     }
 
     pub(crate) fn quit(&mut self) {
         self.quitting = true;
-        self.kept.flush();
     }
 
     #[cfg(test)]
@@ -173,7 +171,6 @@ pub(crate) fn seeded<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui_kit::TestAppContext;
 
     fn before(open: bool, fronted: u64, node: Option<&str>) -> Before {
         Before {
@@ -218,44 +215,38 @@ mod tests {
         );
     }
 
-    fn open_networks(dir: &std::path::Path, cx: &TestAppContext) -> OpenNetworks {
-        let open = Keeper::at(dir.join(OPEN));
-        let before = Keeper::at(dir.join(WINDOWS));
-        cx.update(|cx| OpenNetworks::of(open, before, cx))
+    fn open_networks(dir: &std::path::Path) -> OpenNetworks {
+        OpenNetworks::of(Keeper::at(dir.join(OPEN)), Keeper::at(dir.join(WINDOWS)))
     }
 
-    #[gpui_kit::test]
-    fn a_launch_reads_back_what_the_person_opened_and_closed_front_first(cx: &mut TestAppContext) {
+    #[test]
+    fn a_launch_reads_back_what_the_person_opened_and_closed_front_first() {
         let dir = tempfile::tempdir().expect("a folder");
-        let mut first = open_networks(dir.path(), cx);
+        let mut first = open_networks(dir.path());
         assert_eq!(first.in_front(), None, "a first launch opened a network");
-        cx.update(|cx| {
-            first.opened("duckpond", "https://duckpond.example".into(), true, cx);
-            first.opened("other", "https://other.example".into(), false, cx);
-            first.opened("third", "https://third.example".into(), true, cx);
-            first.front("duckpond", cx);
-            first.close_all_but(&["duckpond".into(), "other".into()], cx);
-        });
+        first.opened("duckpond", "https://duckpond.example".into(), true);
+        first.opened("other", "https://other.example".into(), false);
+        first.opened("third", "https://third.example".into(), true);
+        first.front("duckpond");
+        first.close_all_but(&["duckpond".into(), "other".into()]);
         first.quit();
-        cx.update(|cx| first.opened("late", "https://late.example".into(), true, cx));
+        first.opened("late", "https://late.example".into(), true);
 
-        let mut second = open_networks(dir.path(), cx);
+        let mut second = open_networks(dir.path());
         assert_eq!(second.in_front_order(), ["duckpond", "other"]);
         assert_eq!(
             second.in_front(),
             Some(("duckpond".into(), "https://duckpond.example".into()))
         );
-        cx.update(|cx| second.close_all_but(&[], cx));
+        second.close_all_but(&[]);
         assert_eq!(
             second.in_front_order(),
             ["duckpond", "other"],
             "one still waiting to connect was closed"
         );
         assert!(second.waits("other"));
-        cx.update(|cx| {
-            second.opened("other", "https://other.example".into(), false, cx);
-            second.close_all_but(&[], cx);
-        });
+        second.opened("other", "https://other.example".into(), false);
+        second.close_all_but(&[]);
         assert!(!second.waits("other"), "one a window showed still waits");
         assert_eq!(
             second.in_front_order(),

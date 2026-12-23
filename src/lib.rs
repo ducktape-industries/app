@@ -64,10 +64,12 @@ pub fn main() {
         }
         Some("send") => {
             let args: Vec<String> = std::env::args().skip(2).collect();
-            std::process::exit(backend::send::cli(&args, || {
+            let sent = backend::send::cli(&args, || {
                 let _ = install_os();
                 install_log();
-            }));
+            });
+            noded_client::fs::settled();
+            std::process::exit(sent);
         }
         // a view's compile, in a child so its memory leaves with it
         Some(ducktape_host::runner::COMPILE_APART) => {

@@ -2425,6 +2425,7 @@ fn a_view_started_on_another_networks_seat_is_on_that_network() {
     let asked_of = other.take(
         &client,
         &crate::backend::KeySeats::default().of("other#1", "other"),
+        false,
     );
     let frame = wire::Frame {
         root: Some(wire::Node::empty()),

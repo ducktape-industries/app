@@ -317,8 +317,8 @@ mod tests {
     use wasm_bindgen_test::wasm_bindgen_test;
 
     async fn seated(os: &WebOs, genesis: [u8; 32]) -> Vec<u8> {
-        let keyring = noded_client::keyring::bind(&os.disk, &os.dirs.remotes, "tabs", 1, &genesis)
-            .expect("bound");
+        let keyring = noded_client::keyring::bind(&os.disk, &os.dirs.remotes, "tabs", 1, &genesis);
+        let keyring = keyring.await.expect("bound");
         let key = os.make_device_key(&keyring).await.expect("a key");
         key.public_key()
     }
