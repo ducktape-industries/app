@@ -3,6 +3,7 @@
 //! of a refused device (System Settings' privacy panes). The permission
 //! and the camera itself are AVFoundation's, shared with iOS
 //! ([`crate::apple`]).
+use ducktape_locale::{Both, Phrase};
 use std::ptr::NonNull;
 
 use objc2::rc::autoreleasepool;
@@ -26,6 +27,7 @@ use objc2_core_audio::{
 };
 
 use crate::backend::{AudioKind, CameraDevice, Device, Facing};
+use crate::feed::in_english;
 
 pub(crate) use crate::apple::{camera_allowed, microphone_allowed, open};
 #[cfg(feature = "call")]
@@ -219,23 +221,26 @@ pub(crate) fn screen_allowed() -> bool {
     allowed
 }
 
-pub(crate) fn allow(kind: crate::Kind) -> &'static str {
+pub(crate) fn allow(kind: crate::Kind) -> Both<&'static str> {
     match kind {
-        crate::Kind::Camera => {
-            "Open System Settings \u{2192} Privacy & Security \u{2192} Camera, turn Ducktape on, then try again."
-        }
-        crate::Kind::Microphone => {
-            "Open System Settings \u{2192} Privacy & Security \u{2192} Microphone, turn Ducktape on, then try again."
-        }
-        crate::Kind::Screen => {
-            "Open System Settings \u{2192} Privacy & Security \u{2192} Screen & System Audio Recording, turn Ducktape on, then reopen Ducktape."
-        }
+        crate::Kind::Camera => Both::new(
+            "Open System Settings \u{2192} Privacy & Security \u{2192} Camera, turn Ducktape on, then try again.",
+            "시스템 설정 \u{2192} 개인정보 보호 및 보안 \u{2192} 카메라에서 Ducktape를 켠 뒤 다시 시도하세요.",
+        ),
+        crate::Kind::Microphone => Both::new(
+            "Open System Settings \u{2192} Privacy & Security \u{2192} Microphone, turn Ducktape on, then try again.",
+            "시스템 설정 \u{2192} 개인정보 보호 및 보안 \u{2192} 마이크에서 Ducktape를 켠 뒤 다시 시도하세요.",
+        ),
+        crate::Kind::Screen => Both::new(
+            "Open System Settings \u{2192} Privacy & Security \u{2192} Screen & System Audio Recording, turn Ducktape on, then reopen Ducktape.",
+            "시스템 설정 \u{2192} 개인정보 보호 및 보안 \u{2192} 화면 및 시스템 오디오 녹음에서 Ducktape를 켠 뒤 Ducktape를 다시 여세요.",
+        ),
     }
 }
 
 pub(crate) fn cameras() -> Result<Vec<CameraDevice>, String> {
     autoreleasepool(|_| {
-        let video = crate::apple::video()?;
+        let video = crate::apple::video().map_err(in_english)?;
         // the one list that is the same from macOS 11 (the app's floor) on;
         // the discovery session's type for external cameras is macOS 14's
         #[allow(deprecated)]
@@ -253,7 +258,7 @@ pub(crate) fn cameras() -> Result<Vec<CameraDevice>, String> {
                 CameraDevice {
                     device: Device {
                         default: default.as_ref() == Some(&id),
-                        name: name.to_string(),
+                        name: Phrase::as_is(name.to_string()),
                         id: id.clone(),
                     },
                     facing: facing_from_capture_device_type(&device),

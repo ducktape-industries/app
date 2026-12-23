@@ -1,7 +1,7 @@
 // The artifact origin's service worker: answers every read under /a/<key>/ through the loader that holds that key, which
-// asks its page, under the policy the desktop's duck: pages carry (crates/artifact-fence, with 'self' for duck:).
+// asks its page, under crates/artifact-fence's policy, filled in as the page is packed.
 
-const POLICY = "default-src 'self' data: blob: 'unsafe-inline'; script-src 'self' data: blob: 'unsafe-inline' 'unsafe-eval' https://cdnjs.cloudflare.com; worker-src 'self' data: blob:; object-src 'none'";
+const POLICY = "/* policy */";
 
 self.addEventListener("install", () => self.skipWaiting());
 self.addEventListener("activate", (event) => event.waitUntil(self.clients.claim()));

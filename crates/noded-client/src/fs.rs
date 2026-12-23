@@ -5,6 +5,10 @@
 use std::path::Path;
 use std::sync::Arc;
 
+use ducktape_locale::phrase;
+
+use crate::words::Told;
+
 pub type Bytes = Option<Vec<u8>>;
 
 /// The bytes a path is to hold (none: no file), made from the bytes kept there as the change lands; run once more for
@@ -192,7 +196,7 @@ pub fn atomic_write(path: &Path, bytes: &[u8], private: bool) -> std::io::Result
     use std::io::Write as _;
     let name = path
         .file_name()
-        .ok_or_else(|| std::io::Error::other("no file name"))?
+        .ok_or_else(|| std::io::Error::other(Told(phrase("no file name", "파일 이름이 없습니다"))))?
         .to_string_lossy();
     let pid = std::process::id().to_string();
     let temp = path.with_file_name(format!(".{name}.{}.tmp", crate::ids::fresh_id(&pid)));

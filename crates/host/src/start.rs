@@ -186,7 +186,7 @@ mod tests {
         assert!(another_test.join().is_ok(), "it woke a task of this test");
         cx.run_until_parked();
         let standing = (host.shared.toast).read_with(cx, |toast, _| toast.standing().clone());
-        assert_eq!(standing, "");
+        assert!(standing.is_empty(), "another test's file was told here");
     }
 
     /// What `start` installs and spawns: a banner click opens through the

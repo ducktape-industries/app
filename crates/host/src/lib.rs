@@ -61,7 +61,6 @@ pub mod history;
 pub mod http1;
 #[cfg(feature = "ui")]
 pub mod kept;
-#[cfg(feature = "ui")]
 pub mod locale;
 pub mod memory;
 pub mod motion;

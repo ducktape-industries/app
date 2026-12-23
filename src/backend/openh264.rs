@@ -49,11 +49,22 @@ static FETCHING: Mutex<()> = Mutex::new(());
 
 fn library() -> Result<PathBuf, String> {
     if !super::load_openh264() {
-        return Err("Cisco's H.264 is turned off in Settings".into());
+        return Err(crate::os::tongue()
+            .says(
+                "Cisco's H.264 is turned off in Settings",
+                "설정에서 Cisco의 H.264가 꺼져 있습니다",
+            )
+            .into());
     }
     let (name, sha256) = BUILD;
     if name.is_empty() {
-        return Err(format!("no Cisco build for {}", std::env::consts::ARCH));
+        let arch = std::env::consts::ARCH;
+        return Err(crate::os::tongue()
+            .says(
+                format!("no Cisco build for {arch}"),
+                format!("Cisco가 {arch}용으로 만든 것이 없습니다"),
+            )
+            .into());
     }
     let dir = super::data_dir()?.join("openh264");
     let path = fetched(&FETCHING, &dir, name, || {

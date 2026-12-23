@@ -7,6 +7,7 @@ use super::layers::tests::{
     set_motion, show, toast, tree_renders,
 };
 use super::*;
+use ducktape_host::locale::Phrase;
 use gpui_kit::{Entity, TestAppContext, VisualTestContext, Window, px, size};
 
 pub(super) fn draw(window: &mut Window, cx: &mut gpui_kit::App) -> serde_json::Value {
@@ -1189,7 +1190,8 @@ fn post_bell_rows(
         let notifications = app.notifications.read(cx);
         let mut center = notifications.center().lock();
         rows.map(|n| {
-            center.post_host(&format!("Row {n}"), "A notice.", &format!("row-{n}"), n);
+            let title = Phrase::as_is(format!("Row {n}"));
+            center.post_host(title, Phrase::as_is("A notice."), &format!("row-{n}"), n);
             center.entries(notifications.chain()).next().unwrap().id
         })
         .collect()
@@ -1362,8 +1364,8 @@ fn a_bell_row_of_the_updater_opens_settings_updates(cx: &mut TestAppContext) {
         let mut center = notifications.center().lock();
         let at = crate::runtime::notify::wall();
         center.post_host(
-            "Ducktape 0.2.0 is ready.",
-            "Restart to update.",
+            Phrase::as_is("Ducktape 0.2.0 is ready."),
+            Phrase::as_is("Restart to update."),
             "update",
             at,
         );

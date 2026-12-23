@@ -6,6 +6,7 @@ use super::{OverlayLayer, card_edge, dialog_fit, scrim};
 use crate::a11y::Control as _;
 use crate::shell::entities::{Overlay, Picked, Spot, SpotlightMode, actions};
 use crate::shell::keys;
+use ducktape_host::locale::{Tongue, Words};
 use gpui_kit::assets::IconName;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -22,7 +23,7 @@ const SECONDARY: &str = "ctrl";
 impl OverlayLayer {
     pub(super) fn spotlight(&mut self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let ink = Ink::of(ducktape_host::theme::chosen(cx), self.dark(cx));
-        let t = ducktape_host::locale::Tongue::of(cx);
+        let t = Tongue::of(cx);
         let input = self.field.clone();
         let field = fields::bare(
             "spotlight",
@@ -98,7 +99,7 @@ impl OverlayLayer {
                             .px(px(design::spacing::BLOCK as f32))
                             .pt(px(design::spacing::SM as f32))
                             .pb(px(design::spacing::XXS as f32))
-                            .child(crate::shell::entities::spotlight_label(head, t)),
+                            .child(head.said(t)),
                     );
                 }
             }
@@ -116,7 +117,7 @@ impl OverlayLayer {
             list = list.child(
                 sans(400, design::type_scale::BODY as f32)
                     .id(SharedString::from(format!("spotlight/{nth}")))
-                    .control(Role::ListBoxOption, SharedString::from(row.title.clone()))
+                    .control(Role::ListBoxOption, row.title.clone())
                     .aria_selected(picked)
                     .when(picked, |row| row.aria_active_descendant())
                     .when_some(chord.clone(), |row, chord| row.aria_keyshortcuts(chord))
@@ -180,13 +181,13 @@ impl OverlayLayer {
                     })
                     .when_some(chord, |line, chord| line.child(keycap(&ink, chord)))
                     .when_some(row.network, |line, network| {
-                        line.child(chip(&ink, network.label))
+                        line.child(chip(&ink, Words::as_is(network.label)))
                     })
                     .child(
                         sans(400, design::type_scale::CAPTION as f32)
                             .flex_none()
                             .text_color(ink.muted)
-                            .child(crate::shell::entities::spotlight_label(&row.kind, t)),
+                            .child(row.kind.of(t).clone()),
                     ),
             );
         }
@@ -390,7 +391,7 @@ fn keycap(ink: &Ink, label: impl Into<SharedString>) -> Div {
 fn footer(
     ink: &Ink,
     network: Option<(String, bool)>,
-    verbs: Vec<(&'static str, Vec<&'static str>)>,
+    verbs: Vec<(Words, Vec<&'static str>)>,
 ) -> Div {
     let mut does = div()
         .flex()
@@ -459,7 +460,7 @@ fn connection(ink: &Ink, network: Option<(String, bool)>) -> Div {
         .child(label)
 }
 
-fn chip(ink: &Ink, label: String) -> Div {
+fn chip(ink: &Ink, label: Words) -> Div {
     sans(400, design::type_scale::CAPTION as f32)
         .flex_none()
         .h(px(design::height::AVATAR as f32))

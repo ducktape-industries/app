@@ -31,7 +31,7 @@ impl Calls {
     }
 
     #[cfg(feature = "av")]
-    pub(super) fn adorn(&self, _: &AuthoredPath, _: &mut wire::MediaState) {}
+    pub(super) fn adorn(&self, _: &AuthoredPath, _: &mut wire::MediaState, _: Tongue) {}
 }
 
 impl ViewTree {
@@ -46,14 +46,15 @@ impl ViewTree {
         #[cfg(feature = "call")]
         let element = element.children(self.remote_piece(node, cx));
         #[cfg(not(feature = "call"))]
-        let element = {
-            let _ = cx;
-            element
-                .flex()
-                .items_center()
-                .justify_center()
-                .child("This build has no calls")
-        };
+        let element = element
+            .flex()
+            .items_center()
+            .justify_center()
+            .child(crate::locale::says(
+                cx,
+                "This build has no calls",
+                "이 앱에는 통화 기능이 없습니다",
+            ));
         element.into_any_element()
     }
 }

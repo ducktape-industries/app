@@ -52,7 +52,10 @@ impl Render for ArtifactPage {
         let shown = self.page.read(cx);
         shown.follow_app_zoom(f64::from(every_window));
         match shows_its_page(shown.unavailable(), shown.state()) {
-            true => div().size_full().bg(ground(cx)).child(self.page.clone()),
+            true => div()
+                .size_full()
+                .bg(ground(cx))
+                .child(unconfined::beside(self.page.clone(), cx)),
             false => unopened(cx),
         }
     }
@@ -135,5 +138,9 @@ fn unopened(cx: &App) -> gpui_kit::Div {
         .items_center()
         .justify_center()
         .text_color(muted)
-        .child("This page could not be opened.")
+        .child(crate::locale::says(
+            cx,
+            "This page could not be opened.",
+            "이 페이지를 열 수 없습니다.",
+        ))
 }

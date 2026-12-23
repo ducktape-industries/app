@@ -18,6 +18,7 @@
 //! has the camera, else Gone with why: `ios::interrupted`); a phone's
 //! pictures are turned upright (`ios::upright`). Dropping a [`Camera`]
 //! stops the session (the light off) and takes it apart.
+use ducktape_locale::{Phrase, phrase};
 use std::ptr::NonNull;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, mpsc};
@@ -92,9 +93,14 @@ pub(crate) fn camera_allowed() -> bool {
     allowed(VIDEO)
 }
 
-pub(crate) fn video() -> Result<&'static NSString, String> {
+pub(crate) fn video() -> Result<&'static NSString, Phrase> {
     // SAFETY: an AVFoundation constant, there since macOS 10.7 and iOS 4
-    unsafe { AVMediaTypeVideo }.ok_or_else(|| "AVFoundation has no video media type".into())
+    unsafe { AVMediaTypeVideo }.ok_or_else(|| {
+        phrase(
+            "This system names no video to take from a camera.",
+            "이 시스템에는 카메라 영상의 종류가 정의되어 있지 않습니다.",
+        )
+    })
 }
 
 #[derive(Default)]
@@ -225,7 +231,7 @@ fn refused(error: &NSError) -> Status {
     } else if code == AVError::DeviceWasDisconnected.0 || code == AVError::DeviceNotConnected.0 {
         Status::NoDevice
     } else {
-        Status::Failed(error.localizedDescription().to_string())
+        Status::failed(error)
     }
 }
 
@@ -284,7 +290,7 @@ pub(crate) fn open(id: &str) -> Result<Camera, Status> {
                     &gone,
                 )
             };
-            let unsaid = |_: &NSNotification| Status::Gone(String::new());
+            let unsaid = |_: &NSNotification| Status::Gone(Phrase::default());
             let observers = vec![
                 observe(AVCaptureDeviceWasDisconnectedNotification, &device, unsaid),
                 observe(AVCaptureSessionRuntimeErrorNotification, &session, unsaid),
@@ -306,9 +312,10 @@ pub(crate) fn open(id: &str) -> Result<Camera, Status> {
                 _queue: queue,
             };
             if !fits {
-                return Err(Status::Failed(
-                    "the camera does not fit a capture session".into(),
-                ));
+                return Err(Status::Failed(phrase(
+                    "The camera can't be opened with the others in use.",
+                    "쓰고 있는 다른 카메라와 함께 이 카메라를 열 수 없습니다.",
+                )));
             }
             camera.session.startRunning();
             Ok(camera)
@@ -323,7 +330,7 @@ impl Source for Camera {
         match self.frames.recv_timeout(wait) {
             Ok(got) => got,
             Err(mpsc::RecvTimeoutError::Timeout) => Ok(Got::Nothing),
-            Err(mpsc::RecvTimeoutError::Disconnected) => Err(Status::Gone(String::new())),
+            Err(mpsc::RecvTimeoutError::Disconnected) => Err(Status::Gone(Phrase::default())),
         }
     }
 }

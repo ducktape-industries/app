@@ -683,7 +683,10 @@ fn a_stage_change_and_a_retry_each_turn_the_seat_once(cx: &mut TestAppContext) {
     let mounted = mounted_of(&seat, &native);
     let turns = turns_of(&seat, &native);
     let words = |native: &TestAppContext| {
-        seat.read_with(native, |seat, _| seat.standin().map(|s| s.words.clone()))
+        seat.read_with(native, |seat, _| {
+            seat.standin()
+                .map(|s| s.words.of(ducktape_locale::Tongue::English).clone())
+        })
     };
     assert_eq!(words(&native).as_deref(), Some("Loading the view…"));
 
@@ -1013,7 +1016,7 @@ fn a_trees_activation_reaches_its_view_on_the_next_turn(cx: &mut TestAppContext)
         let Slot::Ready(view) = &locked.slot else {
             panic!("seated")
         };
-        view.activation
+        view.activation.clone()
     };
     assert!(
         view_activation(&native).is_none(),
@@ -1088,7 +1091,7 @@ fn a_views_own_cursor_command_grants_it_no_activation(cx: &mut TestAppContext) {
     }
     with_view(&native, &mut |view| {
         assert!(view.widget_commands.is_empty(), "SelectAll was never run");
-        activation = view.activation;
+        activation = view.activation.clone();
     });
     assert!(
         activation.is_none(),
@@ -1108,7 +1111,10 @@ fn a_retired_program_shows_no_view(cx: &mut TestAppContext) {
     assert!(seat.read_with(&native, |s, _| s.tree().is_some() && s.standin().is_none()));
     mounted_of(&seat, &native).lock().unwrap().retire();
     native.run_until_parked();
-    let words = seat.read_with(&native, |s, _| s.standin().map(|s| s.words.clone()));
+    let words = seat.read_with(&native, |s, _| {
+        s.standin()
+            .map(|s| s.words.of(ducktape_locale::Tongue::English).clone())
+    });
     assert!(
         words.as_deref().is_some_and(|w| w.contains("has no")),
         "the retired seat still shows its tree: {words:?}"
@@ -1143,9 +1149,10 @@ fn a_load_that_panics_shows_the_failure_with_retry(cx: &mut TestAppContext) {
     native.run_until_parked();
     let standin = seat.read_with(&native, |s, _| s.standin().cloned());
     assert!(
-        standin
-            .as_ref()
-            .is_some_and(|s| s.retry && s.words.contains("a loader bug")),
+        standin.as_ref().is_some_and(|s| s.retry
+            && s.words
+                .of(ducktape_locale::Tongue::English)
+                .contains("a loader bug")),
         "{standin:?}"
     );
 }
@@ -1273,7 +1280,10 @@ fn a_poisoned_seat_still_draws(cx: &mut TestAppContext) {
     assert!(mounted.is_poisoned());
     lock(&mounted).retire();
     native.run_until_parked();
-    let words = seat.read_with(&native, |s, _| s.standin().map(|s| s.words.clone()));
+    let words = seat.read_with(&native, |s, _| {
+        s.standin()
+            .map(|s| s.words.of(ducktape_locale::Tongue::English).clone())
+    });
     assert!(
         words.as_deref().is_some_and(|w| w.contains("has no")),
         "the poisoned seat drew nothing new: {words:?}"
@@ -1333,7 +1343,7 @@ fn a_clipboard_answer_reaches_the_view(cx: &mut TestAppContext) {
         };
         view.listing.capabilities.push(Capability::Clipboard);
         // the read is asked on the first redraw, under a fresh activation
-        view.activation = Some(std::time::Instant::now());
+        view.activation = Some(crate::runtime::view::Press::now());
     }
     let (seat, _, mut native) = open(&network, cx, PROGRAM, false);
     native.run_until_parked();
@@ -2958,10 +2968,7 @@ fn a_view_in_front_hears_the_app_leave_the_front_and_come_back(cx: &mut TestAppC
             _ => None,
         })
         .collect();
-    assert_eq!(
-        heard,
-        [wire::methods::encode(&false), wire::methods::encode(&true)]
-    );
+    assert_eq!(heard, [wire::encode(&false), wire::encode(&true)]);
     assert!(crate::runtime::visible_for_test(&network, PROGRAM));
 }
 
@@ -3008,10 +3015,7 @@ fn a_view_in_front_hears_its_window_stop_being_presented_and_come_back(cx: &mut 
             _ => None,
         })
         .collect();
-    assert_eq!(
-        heard,
-        [wire::methods::encode(&false), wire::methods::encode(&true)]
-    );
+    assert_eq!(heard, [wire::encode(&false), wire::encode(&true)]);
     assert!(crate::runtime::visible_for_test(&network, PROGRAM));
 }
 
@@ -3456,7 +3460,7 @@ fn a_newer_view_that_failed_says_so_over_the_drawn_one_until_one_lands(cx: &mut 
     crate::runtime::seat_for_test(&network, PROGRAM, 320);
     let (seat, _, native) = open(&network, cx, PROGRAM, false);
     let mounted = mounted_of(&seat, &native);
-    let failure = Failure::Refused("the view trapped in init".into());
+    let failure = Failure::Refused(noded_client::words::own("the view trapped in init"));
     {
         let mut locked = lock(&mounted);
         locked.load_failed(
@@ -3516,7 +3520,7 @@ fn a_failed_load_of_the_drawn_code_says_nothing_over_it(cx: &mut TestAppContext)
             Some(code_digest(&blob)),
             Unloaded {
                 hash: None,
-                failure: Failure::Unreachable("no node".into()),
+                failure: Failure::Unreachable(noded_client::words::own("no node")),
             },
         );
         locked.wake.send_replace(());
@@ -3565,7 +3569,7 @@ fn a_crash_ticket_previews_its_message_and_leaves_the_preview_only_by_send_or_ca
         0,
         Slot::Failed(
             Failure::Trapped(Stopped {
-                reason: "unreachable executed".into(),
+                reason: noded_client::words::own("unreachable executed"),
                 vm_dump: "Runner: Wasmtime\nwasm function 7".into(),
             }),
             None,

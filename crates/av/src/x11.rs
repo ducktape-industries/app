@@ -7,6 +7,7 @@ use x11rb::protocol::xproto::{ConnectionExt as _, ImageFormat, Window};
 use x11rb::rust_connection::RustConnection;
 
 use crate::backend::{Got, Source, Status};
+use crate::feed::theirs;
 use crate::screen::{SCREEN_FPS, bgra_of};
 
 pub(crate) struct Screen {
@@ -51,9 +52,9 @@ impl Source for Screen {
         let image = self
             .connection
             .get_image(ImageFormat::Z_PIXMAP, self.root, 0, 0, width, height, !0)
-            .map_err(|error| Status::Failed(error.to_string()))?
+            .map_err(|error| Status::failed(&error))?
             .reply()
-            .map_err(|error| Status::Gone(error.to_string()))?;
+            .map_err(|error| Status::Gone(theirs(&error)))?;
         let picture = bgra_of(u32::from(width), u32::from(height), &image.data);
         Ok(picture.map_or(Got::Frame, Got::Picture))
     }

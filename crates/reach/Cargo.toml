@@ -16,6 +16,7 @@ halo.workspace = true
 halo-lane.workspace = true
 node-seal = { workspace = true, features = ["reach"] }
 noded-client = { path = "../noded-client" }
+ducktape-locale.workspace = true
 commonware-cryptography.workspace = true
 commonware-codec.workspace = true
 commonware-runtime.workspace = true

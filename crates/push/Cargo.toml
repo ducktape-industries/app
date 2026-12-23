@@ -1,0 +1,39 @@
+# ducktape-push — this device enrolled for pushes with each network it is on, over the host's session: the phone and a
+# browser's desk start the same registrar, each handing it where a provider reaches the device (`Device`).
+
+[package]
+name = "ducktape-push"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+abi.workspace = true
+delivery.workspace = true
+ducktape-host = { path = "../host", default-features = false, features = ["ui"] }
+identity.workspace = true
+noded-client = { path = "../noded-client" }
+notifications-contract.workspace = true
+push-contract.workspace = true
+rand.workspace = true
+rt = { package = "ducktape-rt", path = "../rt" }
+sha2.workspace = true
+tracing.workspace = true
+wake = { package = "ducktape-wake", path = "../wake" }
+async-channel = "2"
+
+[features]
+test-support = []
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+gpui-kit = "=0.8.1"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+gpui-kit = { version = "=0.8.1", default-features = false, features = ["component"] }
+
+[dev-dependencies]
+ducktape-host = { path = "../host", features = ["test-support"] }
+futures.workspace = true
+gpui-kit = { version = "=0.8.1", features = ["test-support"] }
+tokio = { version = "1", features = ["macros", "rt"] }

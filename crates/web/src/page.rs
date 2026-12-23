@@ -8,6 +8,8 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use cef::{ImplBrowser as _, ImplBrowserHost as _, ImplFrame as _};
+use ducktape_locale::{Phrase, Tongue, Words, phrase};
+use gpui_kit::component::ActiveTheme as _;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -387,13 +389,16 @@ impl Shared {
 /// The page's downloads across its foot, newest last: each one's name, how far it has got,
 /// and once it ended a way to show it in the file manager and to put its row away.
 fn downloads_bar(rows: &[crate::downloads::Download], cx: &mut Context<Page>) -> AnyElement {
+    let t = Tongue::of(cx);
     let shows_in = match cfg!(target_os = "macos") {
-        true => "Show in Finder",
-        false => "Show in folder",
+        true => t.says("Show in Finder", "Finder에서 보기"),
+        false => t.says("Show in folder", "폴더에서 보기"),
     };
+    let dismisses = t.says("Dismiss", "닫기");
+    let colors = cx.theme().colors;
     let rows = rows.iter().map(|row| {
         let id = u64::from(row.id);
-        let said = row.progress.said();
+        let said = row.progress.said(t);
         let fraction = row.progress.fraction();
         let saved = row.progress == crate::downloads::Progress::Saved;
         let ended = row.progress.ended();
@@ -412,30 +417,30 @@ fn downloads_bar(rows: &[crate::downloads::Download], cx: &mut Context<Page>) ->
                     .w(px(120.))
                     .h(px(4.))
                     .rounded_sm()
-                    .bg(rgb(0xd8d8d8))
+                    .bg(colors.muted)
                     .when_some(fraction, |track, fraction| {
                         track.child(
                             div()
                                 .h_full()
                                 .rounded_sm()
                                 .w(relative(fraction))
-                                .bg(rgb(0x2f6fde)),
+                                .bg(colors.progress_bar),
                         )
                     }),
             )
-            .child(div().text_color(rgb(0x555555)).child(said))
+            .child(div().text_color(colors.muted_foreground).child(said))
             .when(saved, |row| {
                 row.child(
                     div()
                         .id(("web-download-show", id))
                         .role(Role::Button)
-                        .aria_label(shows_in)
+                        .aria_label(shows_in.clone())
                         .cursor_pointer()
-                        .text_color(rgb(0x2f6fde))
+                        .text_color(colors.link)
                         .on_click(
                             cx.listener(move |_, _: &ClickEvent, _, cx| cx.reveal_path(&path)),
                         )
-                        .child(shows_in),
+                        .child(shows_in.clone()),
                 )
             })
             .when(ended, |row| {
@@ -443,7 +448,7 @@ fn downloads_bar(rows: &[crate::downloads::Download], cx: &mut Context<Page>) ->
                     div()
                         .id(("web-download-dismiss", id))
                         .role(Role::Button)
-                        .aria_label("Dismiss")
+                        .aria_label(dismisses.clone())
                         .cursor_pointer()
                         .flex()
                         .items_center()
@@ -456,7 +461,7 @@ fn downloads_bar(rows: &[crate::downloads::Download], cx: &mut Context<Page>) ->
                             svg()
                                 .path("icons/x.svg")
                                 .size(px(14.))
-                                .text_color(rgb(0x555555)),
+                                .text_color(colors.muted_foreground),
                         ),
                 )
             })
@@ -474,10 +479,10 @@ fn downloads_bar(rows: &[crate::downloads::Download], cx: &mut Context<Page>) ->
         .px_2()
         .py_1()
         .text_sm()
-        .bg(rgb(0xf2f2f2))
-        .text_color(rgb(0x222222))
+        .bg(colors.popover)
+        .text_color(colors.popover_foreground)
         .border_t_1()
-        .border_color(rgb(0xd0d0d0))
+        .border_color(colors.border)
         .cursor_default()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -810,20 +815,25 @@ impl Page {
         &self.told
     }
 
-    pub fn notice(&self) -> Option<String> {
+    pub fn notice(&self) -> Option<Phrase> {
         let (url, refusal) = self.shared.refused.borrow().clone()?;
         Some(match refusal {
-            Refusal::Private => {
+            Refusal::Private => phrase(
                 format!(
                     "An artifact reaches no address of this machine or a private network; not {url}"
-                )
-            }
-            Refusal::Unclicked => {
+                ),
+                format!("아티팩트는 이 컴퓨터나 사설 네트워크의 주소에 접속할 수 없습니다: {url}"),
+            ),
+            Refusal::Unclicked => phrase(
                 format!(
                     "An artifact opens another address only when you click a link to it; not {url}"
-                )
-            }
-            Refusal::Unloadable => format!("Only http, https and duck pages open here; not {url}"),
+                ),
+                format!("아티팩트는 링크를 눌렀을 때만 다른 주소를 엽니다: {url}"),
+            ),
+            Refusal::Unloadable => phrase(
+                format!("Only http, https and duck pages open here; not {url}"),
+                format!("여기서는 http, https, duck 페이지만 열립니다: {url}"),
+            ),
         })
     }
 
@@ -1092,10 +1102,12 @@ fn opened_pane(opened: &Opened, cx: &mut Context<Page>) -> AnyElement {
         true => site.clone(),
         false => state.title,
     };
+    let colors = cx.theme().colors;
+    let closes = Tongue::of(cx).says("Close", "닫기");
     let close = div()
         .id("web-opened-close")
         .role(Role::Button)
-        .aria_label("Close")
+        .aria_label(closes.clone())
         .focusable()
         .cursor_pointer()
         .px_2()
@@ -1104,7 +1116,7 @@ fn opened_pane(opened: &Opened, cx: &mut Context<Page>) -> AnyElement {
             this.opened = None;
             cx.notify();
         }))
-        .child("Close");
+        .child(closes);
     let bar = div()
         .flex()
         .items_center()
@@ -1112,10 +1124,10 @@ fn opened_pane(opened: &Opened, cx: &mut Context<Page>) -> AnyElement {
         .px_2()
         .py_1()
         .text_sm()
-        .bg(rgb(0xf2f2f2))
-        .text_color(rgb(0x222222))
+        .bg(colors.popover)
+        .text_color(colors.popover_foreground)
         .border_b_1()
-        .border_color(rgb(0xd0d0d0))
+        .border_color(colors.border)
         .child(div().flex_1().min_w_0().child(site))
         .child(close);
     let drawn = div().min_h_0().child(opened.page.clone());
@@ -1131,9 +1143,9 @@ fn opened_pane(opened: &Opened, cx: &mut Context<Page>) -> AnyElement {
         .flex_col()
         .max_w_full()
         .max_h_full()
-        .bg(rgb(0xffffff))
+        .bg(colors.background)
         .border_1()
-        .border_color(rgb(0xd0d0d0))
+        .border_color(colors.border)
         .shadow_lg()
         .when(opened.size.is_none(), |pane| pane.size_full())
         .child(bar)
@@ -1145,24 +1157,28 @@ fn opened_pane(opened: &Opened, cx: &mut Context<Page>) -> AnyElement {
         .flex()
         .items_center()
         .justify_center()
-        .bg(rgba(0x0000_0033))
+        .bg(colors.overlay)
         .occlude()
         .child(pane)
         .into_any_element()
 }
 
-fn ask_bar(asked: String, cx: &mut Context<Page>) -> AnyElement {
-    let answer = |id: &'static str, label: &'static str, allowed: bool| {
+fn ask_bar(asked: Words, cx: &mut Context<Page>) -> AnyElement {
+    let t = Tongue::of(cx);
+    let colors = cx.theme().colors;
+    let answer = |id: &'static str, label: Words, allowed: bool| {
         div()
             .id(id)
             .role(Role::Button)
-            .aria_label(label)
+            .aria_label(label.clone())
             .focusable()
             .cursor_pointer()
             .px_2()
             .rounded_sm()
             .when(allowed, |answer| {
-                answer.bg(rgb(0x2f6fde)).text_color(rgb(0xffffff))
+                answer
+                    .bg(colors.primary)
+                    .text_color(colors.primary_foreground)
             })
             .on_click(cx.listener(move |this, _: &ClickEvent, _, cx| {
                 this.shared.asks.borrow_mut().answer(allowed);
@@ -1170,8 +1186,8 @@ fn ask_bar(asked: String, cx: &mut Context<Page>) -> AnyElement {
             }))
             .child(label)
     };
-    let block = answer("web-ask-block", "Block", false);
-    let allow = answer("web-ask-allow", "Allow", true);
+    let block = answer("web-ask-block", t.says("Block", "차단"), false);
+    let allow = answer("web-ask-allow", t.says("Allow", "허용"), true);
     div()
         .id("web-ask")
         .role(Role::Status)
@@ -1186,10 +1202,10 @@ fn ask_bar(asked: String, cx: &mut Context<Page>) -> AnyElement {
         .px_2()
         .py_1()
         .text_sm()
-        .bg(rgb(0xf2f2f2))
-        .text_color(rgb(0x222222))
+        .bg(colors.popover)
+        .text_color(colors.popover_foreground)
         .border_b_1()
-        .border_color(rgb(0xd0d0d0))
+        .border_color(colors.border)
         .cursor_default()
         .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
         .on_mouse_up(MouseButton::Left, |_, _, cx| cx.stop_propagation())
@@ -1307,7 +1323,7 @@ impl Render for Page {
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(reason)
+                .child(reason.of(Tongue::of(cx)).clone())
                 .into_any_element();
         }
         // the newest frames in; the ones they replace out of the atlas
@@ -1359,11 +1375,13 @@ impl Render for Page {
         let origin = self.origin.clone();
         let image = self.shown.clone();
         let popup = self.popup_shown.clone().zip(self.shared.popup_rect.get());
-        let notice = self.notice();
+        let t = Tongue::of(cx);
+        let colors = cx.theme().colors;
+        let notice = self.notice().map(|notice| notice.of(t).clone());
         let title = self.shared.state.borrow().title.clone();
         let downloads = self.shared.downloads.borrow().rows().to_vec();
         let download_bar = (!downloads.is_empty()).then(|| downloads_bar(&downloads, cx));
-        let asked = self.shared.asks.borrow().shown();
+        let asked = self.shared.asks.borrow().shown(t);
         let ask_bar = asked.map(|asked| ask_bar(asked, cx));
         // the context menu sits beside the page, not in it: the page's node
         // lists only the page's own tree to assistive technology, and keys
@@ -1461,8 +1479,10 @@ impl Render for Page {
                         .right_0()
                         .px_2()
                         .py_1()
-                        .bg(rgb(0xfff4d6))
-                        .text_color(rgb(0x5c4400))
+                        .border_b_1()
+                        .border_color(colors.warning)
+                        .bg(colors.popover)
+                        .text_color(colors.popover_foreground)
                         .child(notice),
                 )
             })

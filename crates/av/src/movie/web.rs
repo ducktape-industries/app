@@ -1,6 +1,7 @@
 //! The browser's player: a video element no page shows plays the file, its sound and its time, reading its bytes through
 //! the page's service worker (`movie/<id>` ranges), which this page answers from [`MovieBytes`]; its picture is read each frame.
 
+use ducktape_locale::{Phrase, phrase};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -27,6 +28,8 @@ extern "C" {
     fn finish(this: &Film);
     #[wasm_bindgen(method, getter)]
     fn ended(this: &Film) -> bool;
+    #[wasm_bindgen(method, getter)]
+    fn unfed(this: &Film) -> bool;
     #[wasm_bindgen(method, getter)]
     fn failure(this: &Film) -> Option<String>;
     #[wasm_bindgen(method)]
@@ -69,14 +72,17 @@ impl Player {
         name: &str,
         _paused: bool,
         told: Box<dyn Fn() + Send + Sync>,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, Phrase> {
         ASKED.with(listen);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
         let changed = Closure::<dyn FnMut()>::new(told);
         let film = Film::new(id as f64, &changed);
-        if let Some(why) = film.failure() {
+        if film.unfed() {
             film.close();
-            return Err(why);
+            return Err(phrase(
+                "This browser runs no service worker, so this page plays no video.",
+                "이 브라우저는 서비스 워커를 실행하지 않아 이 페이지에서 동영상을 재생하지 못합니다.",
+            ));
         }
         let played = Played {
             film,
@@ -92,7 +98,7 @@ impl Player {
         PLAYED.with_borrow(|all| all.get(&self.id).map(|played| each(&played.film)))
     }
 
-    pub(super) fn play(&mut self) -> Result<(), String> {
+    pub(super) fn play(&mut self) -> Result<(), Phrase> {
         self.with(Film::play);
         Ok(())
     }
@@ -113,8 +119,8 @@ impl Player {
         self.drawn(true)
     }
 
-    pub(super) fn failure(&self) -> Option<String> {
-        self.with(Film::failure).flatten()
+    pub(super) fn failure(&self) -> Option<Phrase> {
+        self.with(Film::failure).flatten().map(unplayed)
     }
 
     pub(super) fn ended(&self) -> bool {
@@ -140,6 +146,19 @@ impl Drop for Player {
         if let Some(played) = PLAYED.with_borrow_mut(|all| all.remove(&self.id)) {
             played.film.close();
         }
+    }
+}
+
+fn unplayed(why: String) -> Phrase {
+    match why.is_empty() {
+        true => phrase(
+            "This browser can't play this video.",
+            "이 브라우저에서는 이 동영상을 재생할 수 없습니다.",
+        ),
+        false => phrase(
+            format!("This browser can't play this video: {why}"),
+            format!("이 브라우저에서는 이 동영상을 재생할 수 없습니다: {why}"),
+        ),
     }
 }
 

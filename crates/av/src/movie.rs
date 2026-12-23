@@ -1,6 +1,7 @@
 //! A video file played in a gpui window: the system's player decodes it, plays its sound and keeps
 //! its time, reading the file's bytes range by range as it needs them ([`MovieBytes`]), and the
 //! picture it holds for the moment is drawn each time the window draws a frame.
+use ducktape_locale::Phrase;
 use std::sync::Arc;
 
 use gpui_kit::*;
@@ -137,7 +138,7 @@ impl Movie {
         &self.told
     }
 
-    fn opened(&mut self, opened: Result<Player, String>, cx: &mut Context<Self>) {
+    fn opened(&mut self, opened: Result<Player, Phrase>, cx: &mut Context<Self>) {
         match opened {
             Ok(player) => {
                 self.player = Some(player);
@@ -156,7 +157,7 @@ impl Movie {
             Some(why) => Some(Status::Failed(why)),
             None if player.ended() => {
                 player.finish();
-                Some(Status::Gone(String::new()))
+                Some(Status::Gone(Phrase::default()))
             }
             None => None,
         };
@@ -219,10 +220,13 @@ impl Player {
         _: &str,
         _: bool,
         _: Box<dyn Fn() + Send + Sync>,
-    ) -> Result<Self, String> {
-        Err("This device plays no videos here yet.".into())
+    ) -> Result<Self, Phrase> {
+        Err(ducktape_locale::phrase(
+            "This device plays no videos here yet.",
+            "이 기기에서는 아직 여기서 동영상을 재생할 수 없습니다.",
+        ))
     }
-    fn play(&mut self) -> Result<(), String> {
+    fn play(&mut self) -> Result<(), Phrase> {
         Ok(())
     }
     fn finish(&mut self) {}
@@ -233,7 +237,7 @@ impl Player {
     fn picture(&self) -> Option<crate::backend::Picture> {
         None
     }
-    fn failure(&self) -> Option<String> {
+    fn failure(&self) -> Option<Phrase> {
         None
     }
     fn ended(&self) -> bool {

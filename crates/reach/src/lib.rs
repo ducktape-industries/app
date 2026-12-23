@@ -12,10 +12,12 @@ use commonware_codec::{Copying, DecodeExt as _};
 use commonware_cryptography::Signer as _;
 use commonware_cryptography::ed25519::{PrivateKey, PublicKey};
 use commonware_runtime::{Runner as _, Supervisor as _, tokio as runtime};
+use ducktape_locale::{Phrase, phrase};
 pub use halo::Unmet;
 use halo::{Class, Halo, Seat};
 use node_seal::reach::{Access, Coordinator};
 use noded_client::ways;
+use noded_client::words::{Told, why};
 use tokio::io::{AsyncRead, AsyncWrite, DuplexStream};
 use tokio::sync::{mpsc, oneshot, watch};
 
@@ -35,7 +37,7 @@ pub enum Reaching {
     Seeking,
     Linked,
     Unmet(Vec<(String, Unmet)>),
-    Unstarted(String),
+    Unstarted(Phrase),
 }
 
 pub struct Reach {
@@ -65,8 +67,8 @@ impl ways::Opener for Ways {
         let (answer, answered) = oneshot::channel();
         let _ = self.0.send(answer);
         Box::pin(async move {
-            let stopped = || io::Error::other("this device's reach has stopped");
-            let stream = answered.await.map_err(|_| stopped())??;
+            let gone = |_| io::Error::other(Told(stopped()));
+            let stream = answered.await.map_err(gone)??;
             Ok(Box::new(stream) as Box<dyn ways::Carried>)
         })
     }
@@ -114,8 +116,7 @@ impl Reach {
         if let Err(mpsc::error::SendError(Asked::Reach(_, report))) =
             self.asked.send(Asked::Reach(Box::new(bound), report))
         {
-            let stopped = "this device's reach has stopped".to_owned();
-            report.send_replace(Reaching::Unstarted(stopped));
+            report.send_replace(Reaching::Unstarted(stopped()));
         }
         reported
     }
@@ -124,6 +125,13 @@ impl Reach {
         ways::let_go(base);
         let _ = self.asked.send(Asked::Release(base.to_owned()));
     }
+}
+
+fn stopped() -> Phrase {
+    phrase(
+        "this device's reach has stopped",
+        "이 기기의 연결 기능이 멈췄습니다",
+    )
 }
 
 fn identity(path: &Path) -> io::Result<PrivateKey> {
@@ -146,8 +154,12 @@ fn made(path: &Path) -> io::Result<PrivateKey> {
 
 fn read(path: &Path, seed: &[u8]) -> io::Result<PrivateKey> {
     PrivateKey::decode(Copying(seed)).map_err(|_| {
-        let said = format!("{} holds no halo key", path.display());
-        io::Error::new(io::ErrorKind::InvalidData, said)
+        let at = path.display();
+        let said = phrase(
+            format!("{at} holds no halo key"),
+            format!("{at}에 halo 키가 없습니다"),
+        );
+        io::Error::new(io::ErrorKind::InvalidData, Told(said))
     })
 }
 
@@ -183,7 +195,7 @@ async fn reaching(
                         held.insert(base, reached);
                     }
                     Err(error) => {
-                        report.send_replace(Reaching::Unstarted(error.to_string()));
+                        report.send_replace(Reaching::Unstarted(why(&error)));
                     }
                 }
             }
@@ -206,8 +218,13 @@ fn reached(
         mut held,
         ..
     } = bound;
-    let key = PublicKey::decode(Copying(node.access.node.as_slice()))
-        .map_err(|_| io::Error::new(io::ErrorKind::InvalidData, "access info names no node key"))?;
+    let key = PublicKey::decode(Copying(node.access.node.as_slice())).map_err(|_| {
+        let said = phrase(
+            "access info names no node key",
+            "접속 정보에 노드 키가 없습니다",
+        );
+        io::Error::new(io::ErrorKind::InvalidData, Told(said))
+    })?;
     let udp = std::net::UdpSocket::bind((Ipv4Addr::UNSPECIFIED, 0))?;
     let config = halo::Config {
         chain: node.access.chain.clone(),
@@ -301,7 +318,10 @@ async fn accepting(mut opened: mpsc::UnboundedReceiver<Opening>, halo: Arc<Halo>
                 () = answer.closed() => return,
             };
             let Some(stream) = opened else {
-                let said = "no stream to the node opened over halo";
+                let said = Told(phrase(
+                    "no stream to the node opened over halo",
+                    "halo로 노드에 연결하지 못했습니다",
+                ));
                 let _ = answer.send(Err(io::Error::new(io::ErrorKind::NotConnected, said)));
                 return;
             };

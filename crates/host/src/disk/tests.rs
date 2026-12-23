@@ -1,25 +1,10 @@
 use super::*;
+use ducktape_locale::phrase;
 use futures::executor::block_on;
+use noded_client::words::{Told, own};
 
 fn scratch() -> PathBuf {
     std::env::temp_dir().join(format!("ducktape-disk-{}", rand::random::<u64>()))
-}
-
-fn records(pairs: &[(&str, u64)]) -> Records {
-    pairs
-        .iter()
-        .map(|(name, record)| ((*name).to_owned(), (*record).into()))
-        .collect()
-}
-
-#[test]
-fn an_instance_puts_in_what_it_changed_and_leaves_every_other_instances_records() {
-    let before = records(&[("read", 1), ("dropped", 1), ("same", 1)]);
-    let now = records(&[("read", 2), ("same", 1), ("made", 1)]);
-    let mut kept = records(&[("read", 1), ("dropped", 1), ("same", 5), ("theirs", 9)]);
-    carry_changes(&mut kept, &before, &now);
-    let whole = records(&[("read", 2), ("same", 5), ("theirs", 9), ("made", 1)]);
-    assert_eq!(kept, whole);
 }
 
 #[test]
@@ -111,7 +96,10 @@ fn a_full_device_is_told_apart_from_what_it_says() {
     let full = std::io::Error::from(std::io::ErrorKind::StorageFull);
     assert_eq!(Why::from(&full), Why::Full);
     let other = std::io::Error::other("no");
-    assert_eq!(Why::from(&other), Why::Said("no".into()));
+    assert_eq!(Why::from(&other), Why::Said(own("no")));
+    let said = phrase("The files are elsewhere.", "파일이 다른 곳에 있습니다.");
+    let told = std::io::Error::other(Told(said.clone()));
+    assert_eq!(Why::from(&told), Why::Said(said), "said in one language");
 }
 
 #[test]

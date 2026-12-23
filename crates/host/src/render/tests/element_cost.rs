@@ -126,7 +126,6 @@ fn a_container_something_reads_keeps_its_id(cx: &mut gpui_kit::TestAppContext) {
                 tooltip: Some(wire::Tooltip {
                     request: 4,
                     hoverable: false,
-                    delay_ms: 10,
                 }),
                 ..none()
             },

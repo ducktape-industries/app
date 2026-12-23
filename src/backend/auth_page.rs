@@ -4,6 +4,7 @@
 use ducktape_host::backend::auth_page;
 use ducktape_host::backend::passkey::{Answer, Touch};
 use ducktape_host::contract::Passkeys;
+use ducktape_host::locale::{Phrase, phrase};
 use noded_client::relay::url_encode;
 
 use super::loopback::Listener;
@@ -12,7 +13,7 @@ use super::loopback::Listener;
 pub(crate) struct AuthPage;
 
 impl Passkeys for AuthPage {
-    fn touch(&self, touch: Touch) -> rt::Fut<'static, Result<Answer, String>> {
+    fn touch(&self, touch: Touch) -> rt::Fut<'static, Result<Answer, Phrase>> {
         Box::pin(ceremony(touch))
     }
 }
@@ -21,22 +22,30 @@ fn request_url(page: &str, touch: &Touch, callback: &str) -> String {
     format!("{page}#{}&cb={}", touch.fragment(), url_encode(callback))
 }
 
-async fn ceremony(touch: Touch) -> Result<Answer, String> {
+async fn ceremony(touch: Touch) -> Result<Answer, Phrase> {
     let page = auth_page();
-    let listener = Listener::bind()
-        .await
-        .map_err(|error| format!("Couldn't listen for the browser: {error}"))?;
+    let listener = Listener::bind().await.map_err(|error| {
+        phrase(
+            format!("Couldn't listen for the browser: {error}"),
+            format!("브라우저의 응답을 받을 준비를 하지 못했습니다: {error}"),
+        )
+    })?;
     open_browser(&request_url(&page, &touch, &listener.callback_url()))?;
     listener.wait().await
 }
 
-fn open_browser(url: &str) -> Result<(), String> {
+fn open_browser(url: &str) -> Result<(), Phrase> {
     match std::env::var_os("DUCKTAPE_BROWSER") {
         Some(command) => std::process::Command::new(command)
             .arg(url)
             .spawn()
             .map(drop)
-            .map_err(|error| format!("Couldn't open the browser: {error}")),
+            .map_err(|error| {
+                phrase(
+                    format!("Couldn't open the browser: {error}"),
+                    format!("브라우저를 열지 못했습니다: {error}"),
+                )
+            }),
         None => match OPEN_URL.get() {
             Some(open) => {
                 open(url.to_owned());

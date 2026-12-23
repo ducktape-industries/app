@@ -1,0 +1,903 @@
+//! What is asked of which network and when, against a device whose answers the test sets, and what a
+//! network this test plays (`played`) keeps of it.
+use super::*;
+use crate::enroll::{KEY_MOVED, NO_KEY, digest, made_for, signer, stands, unasked, unreached};
+use ducktape_host::backend::RecentEndpoint;
+use ducktape_host::contract::KeyKind;
+use ducktape_host::locale::{Both, Tongue};
+use ducktape_host::session::{AccountState, Chain, KnownState, SessionState, known_networks};
+use futures::executor::block_on;
+use gpui_kit::TestAppContext;
+use noded_client::hex::hex_encode;
+use push_contract::{Registration, Routed};
+use std::cell::RefCell;
+use std::sync::Mutex;
+use wake::Sealing;
+
+mod played;
+
+const HOME: &str = "home#0a0a0a0a";
+const AWAY: &str = "away#0b0b0b0b";
+const FAR: &str = "far#0c0c0c0c";
+
+const LOCKED: Both<&str> = Both::new("the phone is locked", "휴대폰이 잠겨 있습니다");
+
+#[derive(Default)]
+struct Store {
+    kept: Mutex<BTreeMap<String, Vec<u8>>>,
+    reads: Mutex<Option<Both<&'static str>>>,
+    writes: Mutex<Option<Both<&'static str>>>,
+}
+
+impl wake::Store for Store {
+    fn get(&self, name: &str) -> Result<Option<Vec<u8>>, Phrase> {
+        match *self.reads.lock().unwrap() {
+            Some(refusal) => Err(refusal.into()),
+            None => Ok(self.kept.lock().unwrap().get(name).cloned()),
+        }
+    }
+
+    fn set(&self, name: &str, value: &[u8]) -> Result<(), Phrase> {
+        if let Some(refusal) = *self.writes.lock().unwrap() {
+            return Err(refusal.into());
+        }
+        self.kept.lock().unwrap().insert(name.into(), value.into());
+        Ok(())
+    }
+}
+
+struct Handset {
+    address: Mutex<Option<Address>>,
+    allowed: Mutex<Allowed>,
+    moved: (async_channel::Sender<()>, async_channel::Receiver<()>),
+    items: Arc<wake::OneByOne<Store>>,
+}
+
+impl Default for Handset {
+    fn default() -> Self {
+        Self {
+            address: Mutex::new(Some(apple("a1"))),
+            allowed: Mutex::new(Allowed::Yes),
+            moved: async_channel::bounded(1),
+            items: Arc::default(),
+        }
+    }
+}
+
+impl Device for Handset {
+    fn kind(&self) -> Kind {
+        Kind::Phone
+    }
+
+    fn address(&self, _: RelayAt) -> rt::Fut<'static, Option<Address>> {
+        Box::pin(std::future::ready(self.address.lock().unwrap().clone()))
+    }
+
+    fn allowed(&self) -> Allowed {
+        *self.allowed.lock().unwrap()
+    }
+
+    fn moved(&self) -> async_channel::Receiver<()> {
+        self.moved.1.clone()
+    }
+
+    fn items(&self) -> Kept {
+        self.items.clone()
+    }
+
+    fn show(&self, _: Woken) {}
+
+    fn allow(&self) -> Option<Box<dyn Fn()>> {
+        Some(Box::new(|| {}))
+    }
+}
+
+fn apple(token: &str) -> Address {
+    Address::Apple {
+        token: token.into(),
+        sandbox: false,
+        voip: Some("v1".into()),
+    }
+}
+
+fn node(url: &str, chain: Option<&str>) -> Listed {
+    Listed {
+        url: url.into(),
+        chain: chain.map(str::to_owned),
+    }
+}
+
+fn on(chain: &str, account: Option<u64>, key: &str) -> Reached {
+    Reached {
+        chain: chain.into(),
+        account,
+        key: key.into(),
+        keyring: format!("{key}-ring"),
+    }
+}
+
+fn want(chain: &str, account: u64, key: &str) -> Want {
+    Want {
+        chain: chain.into(),
+        account,
+        key: key.into(),
+        keyring: format!("{key}-ring"),
+        leaves: false,
+    }
+}
+
+fn row(chain: &str, account: u64, key: &str) -> wake::Network {
+    wake::Network {
+        chain: chain.into(),
+        network: chain.split('#').next().unwrap_or_default().into(),
+        url: "http://127.0.0.1:9".into(),
+        account,
+        key: key.into(),
+        keyring: format!("{key}-ring"),
+        generation: 2,
+        letters: [5; 32],
+        reader: [6; 32],
+        sealed: None,
+    }
+}
+
+fn answered(reached: Reached) -> Node {
+    Node {
+        reached: Some(reached),
+        ..Node::default()
+    }
+}
+
+fn reached<const N: usize>(rows: [(&str, Reached); N]) -> BTreeMap<String, Node> {
+    rows.map(|(url, reached)| (url.to_owned(), answered(reached)))
+        .into()
+}
+
+#[test]
+fn every_listed_network_this_device_has_an_account_on_is_asked_once() {
+    let heard = reached([
+        ("http://a", on(HOME, Some(15), "aa")),
+        ("http://b", on(AWAY, Some(3), "bb")),
+        ("http://b2", on(AWAY, Some(4), "b2")),
+    ]);
+    let listed = [
+        node("http://a", Some(HOME)),
+        node("http://b", Some(AWAY)),
+        node("http://b2", None),
+        node("http://c", Some(FAR)),
+    ];
+    let asked = wants(&listed, &heard, &[]);
+    assert_eq!(asked, [want(HOME, 15, "aa"), want(AWAY, 3, "bb")]);
+    for idle in [on(HOME, Some(15), ""), on(HOME, None, "ab")] {
+        let heard = reached([("http://a", idle)]);
+        let kept = [row(HOME, 15, "ab")];
+        assert_eq!(wants(&listed[..1], &heard, &kept), []);
+    }
+}
+
+#[test]
+fn a_network_off_the_list_is_left_once_every_listed_node_said_its_chain() {
+    let kept = [row(HOME, 15, "aa"), row(AWAY, 3, "bb")];
+    let leaves = Want {
+        leaves: true,
+        ..want(AWAY, 3, "bb")
+    };
+    let unnamed = [node("http://a", Some(HOME)), node("http://b2", None)];
+    assert_eq!(wants(&unnamed[..1], &reached([]), &kept), [leaves]);
+    assert_eq!(wants(&unnamed, &reached([]), &kept), []);
+    let its_own = reached([("http://b2", on(AWAY, None, ""))]);
+    assert_eq!(wants(&unnamed, &its_own, &kept), []);
+}
+
+#[test]
+fn a_node_that_missed_is_asked_again_only_once_something_moved() {
+    let listed = [
+        node("http://a", Some(HOME)),
+        node("http://c", Some(FAR)),
+        node("http://d", None),
+    ];
+    let mut nodes = reached([("http://a", on(HOME, Some(15), "aa"))]);
+    let then = Moves { device: 1, list: 1 };
+    assert_eq!(unheard(&listed, &nodes, then), ["http://c", "http://d"]);
+    let missed = Node {
+        after: then,
+        ..Node::default()
+    };
+    nodes.insert("http://c".into(), missed);
+    let asking = Node {
+        asking: Some(Task::ready(())),
+        ..Node::default()
+    };
+    nodes.insert("http://d".into(), asking);
+    assert_eq!(unheard(&listed, &nodes, then), [""; 0]);
+    for moved in [Moves { device: 2, ..then }, Moves { list: 2, ..then }] {
+        assert_eq!(unheard(&listed, &nodes, moved), ["http://c"]);
+    }
+}
+
+#[test]
+fn an_enrollment_stands_only_as_this_device_sealed_it_and_for_what() {
+    let route = Routed {
+        link: None,
+        key: [7; 32],
+        relay: RelayAt {
+            at: "https://relay.example".into(),
+            key: [8; 32],
+            web: None,
+        },
+    };
+    let address = apple("a1");
+    let plain = row(HOME, 15, "aa");
+    let sealed_for = made_for(&route, b"home", &address, &plain);
+    let row = wake::Network {
+        sealed: Some(Sealing {
+            digest: digest(b"sealed"),
+            made_for: sealed_for.clone(),
+        }),
+        ..plain.clone()
+    };
+    let held = |sealed: &[u8]| Registration {
+        generation: 2,
+        sender: [7; 32],
+        order: 9,
+        sealed: sealed.to_vec(),
+    };
+    assert!(stands(Some(&held(b"sealed")), &row, &sealed_for));
+    assert!(!stands(None, &row, &sealed_for), "a retired one stood");
+    assert!(
+        !stands(Some(&held(b"another")), &row, &sealed_for),
+        "one another device sealed stood"
+    );
+    assert!(
+        !stands(Some(&held(b"sealed")), &plain, &sealed_for),
+        "one this device keeps nothing of stood"
+    );
+
+    let another_relay = RelayAt {
+        key: [9; 32],
+        ..route.relay.clone()
+    };
+    let moved = [
+        made_for(&route, b"home", &apple("a2"), &row),
+        made_for(&route, b"hub", &address, &row),
+        made_for(
+            &Routed {
+                key: [9; 32],
+                ..route.clone()
+            },
+            b"home",
+            &address,
+            &row,
+        ),
+        made_for(
+            &Routed {
+                relay: another_relay,
+                ..route.clone()
+            },
+            b"home",
+            &address,
+            &row,
+        ),
+        made_for(
+            &route,
+            b"home",
+            &address,
+            &wake::Network {
+                generation: 3,
+                ..plain.clone()
+            },
+        ),
+        made_for(
+            &route,
+            b"home",
+            &address,
+            &wake::Network {
+                letters: [4; 32],
+                ..plain.clone()
+            },
+        ),
+    ];
+    for moved in moved {
+        assert!(
+            !stands(Some(&held(b"sealed")), &row, &moved),
+            "one sealed for another token, relay, sender, network, generation or reader stood"
+        );
+    }
+}
+
+#[test]
+fn an_enrollment_is_signed_with_the_kept_key_it_names_or_not_at_all() {
+    let os = ducktape_host::contract::os();
+    let made = |kind| {
+        let key = block_on(os.make_device_key("push-signer", kind));
+        hex_encode(&key.unwrap().unwrap().public_key())
+    };
+    let named = |keyring: &str, key: &str| {
+        let want = Want {
+            keyring: keyring.into(),
+            ..want(HOME, 15, key)
+        };
+        block_on(signer(&want)).map(|key| hex_encode(&key.public_key()))
+    };
+    let classical = made(KeyKind::Ed25519);
+    assert_eq!(named("push-signer", &classical), Ok(classical.clone()));
+    let moved = made(KeyKind::MlDsa65);
+    for key in [&classical, &moved] {
+        assert_eq!(named("push-signer", key).as_ref(), Ok(key));
+    }
+    let stopped = |why: Both<&'static str>| Err(Failed::Stopped(why.into()));
+    assert_eq!(named("push-signer", "ab"), stopped(KEY_MOVED));
+    assert_eq!(named("push-no-key", "ab"), stopped(NO_KEY));
+}
+
+#[test]
+fn a_refusal_stops_a_node_not_reached_is_missed_and_a_key_that_will_not_sign_is_the_device_s() {
+    let refusal = abi::Refusal::new(abi::reason::UNAUTHORIZED, "no");
+    let refused = noded_client::Error::Refused(refusal);
+    assert!(matches!(unreached(refused), Failed::Stopped(_)));
+    let another_page = noded_client::Error::NotANode { status: 403 };
+    assert!(matches!(unreached(another_page), Failed::Missed(_)));
+    let away = noded_client::Error::Unreachable(noded_client::words::own("no route"));
+    let said = away.said();
+    assert_eq!(unreached(away), Failed::Missed(said));
+    let locked = noded_client::SignError(LOCKED.into());
+    let locked = unasked(noded_client::Asked::Unsigned(locked));
+    assert_eq!(locked, Failed::Device(LOCKED.into()));
+}
+
+#[tokio::test]
+async fn a_network_keeps_one_reader_key_of_this_device_and_none_once_it_is_left() {
+    let os = ducktape_host::contract::os();
+    let key = os.make_device_key("push-settles", KeyKind::Ed25519).await;
+    let asked = Want {
+        keyring: "push-settles".into(),
+        ..want(HOME, 15, &hex_encode(&key.unwrap().unwrap().public_key()))
+    };
+    let (url, network) = played::started();
+    let device = Handset::default();
+    let rows = Rows::new(device.items());
+    let settle = async |want: &Want| {
+        let (url, tongue) = (Some(url.clone()), Tongue::English);
+        enroll::settle(&device, &rows, want, url, tongue).await
+    };
+    let took = || std::mem::take(&mut network.lock().unwrap().took);
+
+    network.lock().unwrap().refuses = true;
+    for _ in 0..2 {
+        assert!(matches!(settle(&asked).await, Err(Failed::Stopped(_))));
+    }
+    assert_eq!(took(), ["add reader"], "a refused look left its key behind");
+
+    network.lock().unwrap().refuses = false;
+    assert_eq!(settle(&asked).await, Ok(Enrolled::On));
+    assert_eq!(settle(&asked).await, Ok(Enrolled::On));
+    assert_eq!(took(), ["enroll"]);
+
+    network.lock().unwrap().routed = false;
+    assert_eq!(settle(&asked).await, Ok(Enrolled::Off(Off::NoPush)));
+    network.lock().unwrap().routed = true;
+    assert_eq!(settle(&asked).await, Ok(Enrolled::On));
+    assert_eq!(took(), [""; 0], "a route gone and back enrolled anew");
+
+    let address = device.address.lock().unwrap().take();
+    assert_eq!(settle(&asked).await, Ok(Enrolled::Off(Off::NoAddress)));
+    *device.address.lock().unwrap() = address;
+    assert_eq!(settle(&asked).await, Ok(Enrolled::On));
+    assert_eq!(took(), ["unregister", "enroll"]);
+    assert_eq!(network.lock().unwrap().readers.len(), 1);
+
+    let leaves = Want {
+        leaves: true,
+        ..asked
+    };
+    let left = Ok(Enrolled::Off(Off::NoAccount));
+    assert_eq!(settle(&leaves).await, left);
+    assert_eq!(took(), ["unregister", "remove reader"]);
+    assert_eq!(rows.all().await, Ok(Vec::new()));
+    assert_eq!(settle(&leaves).await, left);
+    assert_eq!(took(), [""; 0]);
+}
+
+#[tokio::test]
+async fn a_network_whose_node_cannot_be_reached_is_left_once_it_can() {
+    let device = Handset::default();
+    let rows = Rows::new(device.items());
+    let kept = row(HOME, 15, "aa");
+    let row = kept.clone();
+    rows.keep(HOME, |_| row).await.unwrap();
+    let leaves = Want {
+        leaves: true,
+        ..want(HOME, 15, "aa")
+    };
+    let missed = enroll::settle(&device, &rows, &leaves, None, Tongue::English).await;
+    assert!(matches!(missed, Err(Failed::Missed(_))), "{missed:?}");
+    assert_eq!(rows.all().await, Ok(vec![kept]));
+}
+
+#[tokio::test]
+async fn a_store_that_refuses_is_what_failed_and_the_network_hears_of_no_key_it_did_not_keep() {
+    let os = ducktape_host::contract::os();
+    let key = os.make_device_key("push-refused", KeyKind::Ed25519).await;
+    let asked = Want {
+        keyring: "push-refused".into(),
+        ..want(HOME, 15, &hex_encode(&key.unwrap().unwrap().public_key()))
+    };
+    let (url, network) = played::started();
+    let device = Handset::default();
+    let rows = Rows::new(device.items());
+    let settle = async || {
+        let (url, tongue) = (Some(url.clone()), Tongue::English);
+        enroll::settle(&device, &rows, &asked, url, tongue).await
+    };
+    let refused = Err(Failed::Device(LOCKED.into()));
+
+    *device.items.store.writes.lock().unwrap() = Some(LOCKED);
+    assert_eq!(settle().await, refused);
+    *device.items.store.reads.lock().unwrap() = Some(LOCKED);
+    assert_eq!(settle().await, refused);
+    assert_eq!(network.lock().unwrap().took, [""; 0]);
+
+    *device.items.store.reads.lock().unwrap() = None;
+    *device.items.store.writes.lock().unwrap() = None;
+    assert_eq!(settle().await, Ok(Enrolled::On));
+}
+
+fn endpoint(url: &str) -> RecentEndpoint {
+    RecentEndpoint {
+        url: url.into(),
+        network: "away".into(),
+        genesis: Some([11; 32]),
+        ..Default::default()
+    }
+}
+
+/// A registrar that keeps nothing and has started what is due for a list of `nodes`, the first one's
+/// network, and its device. No look lands but as the test says.
+fn registrar(
+    nodes: Vec<RecentEndpoint>,
+    cx: &mut TestAppContext,
+) -> (Entity<Registrar>, KnownNetwork, Arc<Handset>) {
+    cx.executor().allow_parking();
+    cx.update(gpui_kit::init);
+    let shared = cx.update(|cx| Shared::for_test(Default::default(), Default::default(), cx));
+    let known = KnownState::reached(nodes);
+    let network = known_networks(&known.networks).remove(0);
+    shared.known.update(cx, |entity, cx| entity.seed(known, cx));
+    let device = Arc::new(Handset::default());
+    let handed = device.clone();
+    let registrar = cx.update(|cx| Registrar::start(shared, handed, cx));
+    registrar.update(cx, |this, cx| this.start_due(&[], cx));
+    (registrar, network, device)
+}
+
+const NODE: &str = "http://127.0.0.1:1";
+const IN_HAND: &str = "http://127.0.0.1:2";
+
+#[gpui_kit::test]
+fn a_refusal_stands_until_something_it_was_asked_for_moves(cx: &mut TestAppContext) {
+    let (registrar, network, _) = registrar(vec![endpoint(NODE)], cx);
+    let refused = want(&network.chain().unwrap(), 3, "bb");
+    registrar.update(cx, |this, cx| {
+        this.settle(refused.clone(), cx);
+        assert_eq!(this.notices(&network), Notices::Setting);
+        this.settled(
+            &refused.chain,
+            Err(Failed::Stopped(Phrase::as_is("no"))),
+            cx,
+        );
+        let said = Notices::Off(Off::Refused(Phrase::as_is("no")));
+        assert_eq!(this.notices(&network), said);
+        assert!(!this.is_due(&refused));
+        let another_key = want(&refused.chain, 3, "cc");
+        assert!(this.is_due(&another_key), "another key and it stood");
+        this.inputs = None;
+        this.sync(cx);
+        assert!(this.is_due(&refused), "the list moved and it stood");
+    });
+}
+
+#[gpui_kit::test]
+fn an_enrollment_stands_until_the_device_moves(cx: &mut TestAppContext) {
+    let (registrar, network, _) = registrar(vec![endpoint(NODE)], cx);
+    let asked = want(&network.chain().unwrap(), 3, "bb");
+    registrar.update(cx, |this, cx| {
+        this.settle(asked.clone(), cx);
+        this.settled(&asked.chain, Ok(Enrolled::On), cx);
+        assert_eq!(this.notices(&network), Notices::On);
+        this.inputs = None;
+        this.sync(cx);
+        assert!(!this.is_due(&asked), "the list moved and it was due");
+        this.look_again(cx);
+        assert!(this.is_due(&asked), "looked again and it was not due");
+    });
+}
+
+#[gpui_kit::test]
+fn a_route_chosen_while_the_app_is_open_is_looked_at_then_and_one_chosen_behind_in_front(
+    cx: &mut TestAppContext,
+) {
+    let (registrar, _, device) = registrar(vec![endpoint(NODE)], cx);
+    *device.items.store.reads.lock().unwrap() = Some(LOCKED);
+    let answering = Rc::new(RefCell::new(None));
+    let asked = answering.clone();
+    let follow = move || {
+        let (tell, answers) = StandingAnswer::played();
+        *asked.borrow_mut() = Some(answers);
+        tell
+    };
+    let routes = follow();
+    let shared = registrar.update(cx, |this, _| {
+        this.answering = Rc::new(move |_, program| {
+            assert_eq!(program, "org/push");
+            answering.borrow_mut().take()
+        });
+        this.shared.clone()
+    });
+    shared.session.update(cx, |session, cx| {
+        let in_hand = SessionState {
+            connected: true,
+            connected_rpc: IN_HAND.into(),
+            chain: HOME.into(),
+            ..SessionState::default()
+        };
+        session.seed(in_hand, cx);
+    });
+    registrar.update(cx, |this, _| {
+        let here = answered(on(HOME, Some(15), "aa"));
+        this.nodes.insert(IN_HAND.into(), here);
+    });
+    shared.chain.update(cx, |chain, cx| {
+        let node = Some(played::status());
+        chain.set(
+            Chain {
+                node,
+                ..Chain::default()
+            },
+            cx,
+        );
+    });
+
+    let home = want(HOME, 15, "aa");
+    let looked = |cx: &mut TestAppContext| {
+        registrar.update(cx, |this, cx| {
+            this.settle(home.clone(), cx);
+            this.settled(HOME, Ok(Enrolled::Off(Off::NoPush)), cx);
+            assert!(!this.is_due(&home), "nothing moved and it was due");
+        });
+    };
+    let due = |cx: &mut TestAppContext| {
+        cx.run_until_parked();
+        registrar.read_with(cx, |this, _| this.is_due(&home))
+    };
+    looked(cx);
+    let none = Some(b"none".to_vec());
+    routes.send_replace(none.clone());
+    assert!(due(cx), "a route chosen before it was heard was missed");
+    looked(cx);
+    routes.send_replace(none.clone());
+    assert!(!due(cx), "the same answer was looked at again");
+    let chosen = Some(b"chosen".to_vec());
+    for moved in [chosen.clone(), None, chosen.clone()] {
+        routes.send_replace(moved);
+        assert!(due(cx), "a moved route was not looked at");
+        looked(cx);
+    }
+
+    cx.update(|cx| cx.set_global(Backgrounded(true)));
+    cx.run_until_parked();
+    assert!(routes.is_closed(), "a route was heard behind");
+    let routes = follow();
+    cx.update(|cx| cx.set_global(Backgrounded(false)));
+    assert!(due(cx), "one chosen behind was not looked at in front");
+    looked(cx);
+    routes.send_replace(chosen);
+    assert!(!due(cx), "what the look in front read was looked at again");
+    routes.send_replace(none);
+    assert!(due(cx), "a route taken back was not looked at");
+}
+
+#[gpui_kit::test]
+async fn a_push_that_comes_with_the_app_closed_speaks_the_language_chosen_in_it(
+    cx: &mut TestAppContext,
+) {
+    let (registrar, _, device) = registrar(vec![endpoint(NODE)], cx);
+    for (chosen, elsewhere) in [("ko", "en"), ("en", "ko")] {
+        cx.update(|cx| ducktape_host::locale::choose(Some(chosen), cx));
+        cx.run_until_parked();
+        let kept = registrar.update(cx, |this, _| {
+            std::mem::replace(&mut this.speaking, Task::ready(()))
+        });
+        kept.await;
+        let spoken = wake::opened(&*device.items, "a letter", elsewhere).await;
+        let unspoken = wake::OneByOne::<Store>::default();
+        let chosen = wake::opened(&unspoken, "a letter", chosen).await;
+        assert_eq!(spoken.body, chosen.body);
+    }
+}
+
+#[gpui_kit::test]
+fn what_moves_during_a_look_is_looked_at_once_it_lands(cx: &mut TestAppContext) {
+    let (registrar, network, _) = registrar(vec![endpoint(NODE)], cx);
+    let asked = want(&network.chain().unwrap(), 3, "bb");
+    registrar.update(cx, |this, cx| {
+        let nodes = |this: &Registrar| {
+            let (listed, _) = this.inputs.clone().unwrap();
+            unheard(&listed, &this.nodes, this.moved)
+        };
+        this.settle(asked.clone(), cx);
+        this.look_again(cx);
+        assert!(!this.is_due(&asked), "two looks at one network at once");
+        assert_eq!(nodes(this), [""; 0], "one node asked twice at once");
+        this.settled(&asked.chain, Ok(Enrolled::On), cx);
+        assert!(this.is_due(&asked), "what moved meanwhile was forgotten");
+        this.heard(NODE, Err(Failed::Missed(Phrase::as_is("no route"))), cx);
+        assert_eq!(nodes(this), [NODE], "what moved meanwhile was forgotten");
+        this.reach(NODE.into(), cx);
+        this.heard(NODE, Err(Failed::Missed(Phrase::as_is("no route"))), cx);
+        assert_eq!(nodes(this), [""; 0]);
+    });
+}
+
+#[gpui_kit::test]
+fn a_network_that_does_not_answer_holds_up_no_other(cx: &mut TestAppContext) {
+    const OTHER: &str = "http://127.0.0.1:2";
+    let other = RecentEndpoint {
+        network: "far".into(),
+        genesis: Some([12; 32]),
+        ..endpoint(OTHER)
+    };
+    let (registrar, _, _) = registrar(vec![endpoint(NODE), other], cx);
+    let kept = [row(HOME, 15, "aa"), row(AWAY, 3, "bb")];
+    registrar.update(cx, |this, cx| {
+        for url in [NODE, OTHER] {
+            assert!(this.nodes[url].asking.is_some(), "{url} waits its turn");
+        }
+        for url in [NODE, OTHER] {
+            this.heard(url, Ok(on(url, None, "")), cx);
+        }
+        this.start_due(&kept, cx);
+        for chain in [HOME, AWAY] {
+            assert!(this.looks.contains_key(chain), "{chain} waits its turn");
+        }
+        this.settled(AWAY, Ok(Enrolled::Off(Off::NoAccount)), cx);
+        assert!(this.looks.contains_key(HOME));
+        assert!(!this.looks.contains_key(AWAY));
+    });
+}
+
+#[gpui_kit::test]
+fn a_person_reads_what_the_phone_refuses_once_and_of_a_network_only_what_is_its_own(
+    cx: &mut TestAppContext,
+) {
+    let (registrar, network, device) = registrar(vec![endpoint(NODE)], cx);
+    let asked = want(&network.chain().unwrap(), 3, "bb");
+    let settled = |notices: Notices| Held {
+        want: asked.clone(),
+        notices,
+        after: Moves::default(),
+        rerouted: false,
+    };
+    let refused = |this: &Registrar| -> Vec<_> {
+        let refused = this.refused(Tongue::Korean).into_iter();
+        let press = |refused: &Refused| Some(refused.press.as_ref()?.0.to_string());
+        let said = refused.map(|refused| (refused.title.to_string(), press(&refused)));
+        said.collect()
+    };
+    registrar.update(cx, |this, _| {
+        assert_eq!(this.own(&network), Some(Notices::Setting));
+        this.nodes.insert(NODE.into(), Node::default());
+        assert_eq!(this.own(&network), Some(Notices::Waiting));
+        this.nodes
+            .insert(NODE.into(), answered(on(&asked.chain, None, "bb")));
+        let no_account = Some(Notices::Off(Off::NoAccount));
+        assert_eq!(this.own(&network), no_account);
+        this.held.insert(asked.chain.clone(), settled(Notices::On));
+        assert_eq!(this.own(&network), Some(Notices::On));
+        assert!(refused(this).is_empty());
+        for (allowed, title, press) in [
+            (
+                Allowed::No,
+                "이 휴대폰에서 Ducktape 알림이 꺼져 있습니다",
+                "휴대폰 설정 열기",
+            ),
+            (
+                Allowed::Unasked,
+                "이 휴대폰이 아직 Ducktape 알림을 허용하지 않았습니다",
+                "허용",
+            ),
+        ] {
+            *device.allowed.lock().unwrap() = allowed;
+            assert_eq!(refused(this), [(title.to_owned(), Some(press.to_owned()))]);
+            for untrue in [
+                Notices::On,
+                Notices::Setting,
+                Notices::Waiting,
+                Notices::Off(Off::NoAddress),
+            ] {
+                this.held
+                    .insert(asked.chain.clone(), settled(untrue.clone()));
+                assert_eq!(
+                    this.own(&network),
+                    None,
+                    "{untrue:?} said of a network this phone hears nothing of"
+                );
+            }
+            let no_push = Notices::Off(Off::NoPush);
+            this.held
+                .insert(asked.chain.clone(), settled(no_push.clone()));
+            assert_eq!(this.own(&network), Some(no_push));
+        }
+    });
+}
+
+#[gpui_kit::test]
+fn a_store_that_refuses_is_said_once_of_this_phone_and_never_as_a_network_that_is_silent(
+    cx: &mut TestAppContext,
+) {
+    let (registrar, network, device) = registrar(vec![endpoint(NODE)], cx);
+    let asked = want(&network.chain().unwrap(), 3, "bb");
+    let locked = || Failed::Device(LOCKED.into());
+    let says = |this: &Registrar| -> Vec<_> {
+        let refused = this.refused(Tongue::English).into_iter();
+        let said = refused.map(|said| (said.title.to_string(), said.body.to_string()));
+        said.collect()
+    };
+    let alone = [(
+        "Notifications could not be set up on this phone".to_owned(),
+        format!(
+            "Ducktape asks this device's secure storage again each time you open it. What it said: {}",
+            LOCKED.said(Tongue::English)
+        ),
+    )];
+    registrar.update(cx, |this, cx| {
+        this.read(Err(LOCKED.into()), cx);
+        assert_eq!((says(this), this.own(&network)), (alone.to_vec(), None));
+        this.read(Ok(Vec::new()), cx);
+        assert!(says(this).is_empty(), "said after the store answered");
+
+        this.heard(NODE, Err(locked()), cx);
+        assert_eq!((says(this), this.own(&network)), (alone.to_vec(), None));
+        this.heard(NODE, Err(Failed::Missed(Phrase::as_is("no route"))), cx);
+        assert!(says(this).is_empty());
+        assert_eq!(this.own(&network), Some(Notices::Waiting));
+
+        this.settle(asked.clone(), cx);
+        this.settled(&asked.chain, Err(locked()), cx);
+        assert_eq!((says(this), this.own(&network)), (alone.to_vec(), None));
+        *device.allowed.lock().unwrap() = Allowed::No;
+        assert_eq!(says(this).len(), 2, "one refusal hid the other");
+        assert!(!this.is_due(&asked));
+        this.look_again(cx);
+        assert!(this.is_due(&asked), "the app came in front and it stood");
+
+        this.settle(asked.clone(), cx);
+        this.settled(&asked.chain, Ok(Enrolled::On), cx);
+        assert_eq!(says(this).len(), 1);
+    });
+}
+
+#[gpui_kit::test]
+fn what_was_said_of_a_network_goes_with_what_is_asked_of_it(cx: &mut TestAppContext) {
+    let (registrar, network, _) = registrar(vec![endpoint(NODE)], cx);
+    let chain = network.chain().unwrap();
+    let asked = want(&chain, 3, "bb");
+    let refusals = |this: &Registrar| this.refused(Tongue::English).len();
+    registrar.update(cx, |this, cx| {
+        let listed = this.inputs.clone();
+        let locked = || Err(Failed::Device(LOCKED.into()));
+        this.heard(NODE, Ok(on(&chain, Some(3), "bb")), cx);
+        this.settle(asked.clone(), cx);
+        this.settled(&chain, locked(), cx);
+        this.start_due(&[], cx);
+        assert_eq!(refusals(this), 1, "a listed network's went");
+        this.inputs = Some((Vec::new(), None));
+        this.start_due(&[], cx);
+        assert_eq!(refusals(this), 0, "a network that was left still says it");
+
+        this.inputs = listed;
+        this.settle(asked.clone(), cx);
+        this.inputs = Some((Vec::new(), None));
+        this.start_due(&[row(&chain, 3, "bb")], cx);
+        assert!(this.held.contains_key(&chain), "one still to be left went");
+        this.start_due(&[], cx);
+        assert!(!this.is_due(&asked), "two looks at one network at once");
+        this.settled(&chain, locked(), cx);
+        assert_eq!(refusals(this), 0, "a look nothing asks for was heard");
+        assert!(this.is_due(&asked));
+    });
+}
+
+#[gpui_kit::test]
+fn a_network_this_device_lost_its_account_on_says_so(cx: &mut TestAppContext) {
+    let (registrar, network, _) = registrar(vec![endpoint(NODE)], cx);
+    let chain = network.chain().unwrap();
+    let on_again = |this: &mut Registrar, cx: &mut Context<Registrar>| {
+        this.heard(NODE, Ok(on(&chain, Some(3), "bb")), cx);
+        this.settle(want(&chain, 3, "bb"), cx);
+        this.settled(&chain, Ok(Enrolled::On), cx);
+        assert_eq!(this.own(&network), Some(Notices::On));
+        this.heard(NODE, Ok(on(&chain, None, "bb")), cx);
+    };
+    registrar.update(cx, |this, cx| {
+        on_again(this, cx);
+        this.read(Ok(Vec::new()), cx);
+        assert_eq!(this.own(&network), Some(Notices::Off(Off::NoAccount)));
+        on_again(this, cx);
+        this.read(Err(LOCKED.into()), cx);
+        assert_eq!(
+            this.own(&network),
+            None,
+            "a store not read kept the old line"
+        );
+    });
+}
+
+#[gpui_kit::test]
+fn an_account_not_read_yet_takes_nothing_from_what_the_node_said(cx: &mut TestAppContext) {
+    let (registrar, network, _) = registrar(vec![endpoint(NODE)], cx);
+    let here = on(&network.chain().unwrap(), Some(3), "bb");
+    let shared = registrar.update(cx, |this, cx| {
+        this.heard(NODE, Ok(here.clone()), cx);
+        this.shared.clone()
+    });
+    shared.session.update(cx, |session, cx| {
+        let in_hand = SessionState {
+            connected: true,
+            connected_rpc: NODE.into(),
+            chain: here.chain.clone(),
+            ..SessionState::default()
+        };
+        session.seed(in_hand, cx);
+    });
+    let said = |cx: &mut TestAppContext| {
+        registrar.read_with(cx, |this, _| this.nodes[NODE].reached.clone())
+    };
+    assert_eq!(said(cx), Some(here));
+    shared.account.update(cx, |account, cx| {
+        let none = AccountState {
+            account: Some(None),
+            ..AccountState::default()
+        };
+        account.seed(none, None, None, cx);
+    });
+    assert_eq!(said(cx).map(|reached| reached.account), Some(None));
+}
+
+#[gpui_kit::test]
+fn a_tap_switches_to_a_node_that_answered(cx: &mut TestAppContext) {
+    let urls = [
+        "http://127.0.0.1:1",
+        "http://127.0.0.1:2",
+        "http://127.0.0.1:3",
+    ];
+    let listed = urls.iter().map(|url| endpoint(url)).collect();
+    let (registrar, network, _) = registrar(listed, cx);
+    let chain = network.chain().unwrap();
+    registrar.update(cx, |this, _| {
+        let likeliest =
+            |this: &Registrar| this.likeliest_to_answer(&chain, urls.map(String::from).to_vec());
+        this.nodes = reached([(urls[2], on(&chain, Some(4), "b3"))]);
+        this.nodes.insert(urls[0].into(), Node::default());
+        assert_eq!(likeliest(this).as_deref(), Some(urls[2]));
+        this.nodes
+            .insert(urls[2].into(), answered(on(HOME, Some(4), "b3")));
+        assert_eq!(likeliest(this).as_deref(), Some(urls[1]));
+        this.nodes.remove(urls[2]);
+        assert_eq!(likeliest(this).as_deref(), Some(urls[1]));
+        assert_eq!(this.likeliest_to_answer(&chain, Vec::new()), None);
+    });
+}
+
+#[gpui_kit::test]
+fn the_device_moves_back_in_front_and_when_the_os_says_so(cx: &mut TestAppContext) {
+    let (registrar, _, device) = registrar(vec![endpoint(NODE)], cx);
+    let moves = |cx: &mut TestAppContext| registrar.read_with(cx, |this, _| this.moved.device);
+    let before = moves(cx);
+    cx.update(|cx| cx.set_global(Backgrounded(true)));
+    assert_eq!(moves(cx), before, "looked again behind");
+    cx.update(|cx| cx.set_global(Backgrounded(false)));
+    assert_eq!(moves(cx), before + 1, "not looked again back in front");
+    device.moved.0.try_send(()).unwrap();
+    cx.run_until_parked();
+    assert_eq!(moves(cx), before + 2, "a moved address was not looked at");
+}

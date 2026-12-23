@@ -156,7 +156,6 @@ fn a_tooltip_and_a_popup_on_a_scrolled_lists_last_row_draw_whole(
         tooltip: Some(wire::Tooltip {
             request: row as u32,
             hoverable: false,
-            delay_ms: 10,
         }),
         ..Default::default()
     };

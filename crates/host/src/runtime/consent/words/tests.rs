@@ -1,0 +1,594 @@
+use super::*;
+use Tongue::{English, Korean};
+use describe::{Description, Value, field, say};
+
+fn signing(program: &str, roles: Option<&abi::Roles>, target: &str, body: &[u8]) -> Signing {
+    Signing {
+        program: program.into(),
+        roles: roles.cloned(),
+        target: target.into(),
+        body: body.to_vec(),
+        own: Some(7),
+    }
+}
+
+fn read(takes: Takes) -> Read {
+    Read {
+        description: None,
+        filled: Vec::new(),
+        takes,
+        keys: Vec::new(),
+        signer: Vec::new(),
+    }
+}
+
+fn described(title: &str) -> Read {
+    Read {
+        description: Some(Description {
+            title: title.into(),
+            fields: Vec::new(),
+        }),
+        ..read(Takes::Nothing)
+    }
+}
+
+/// `account` stops for good, as identity says it.
+fn stops(account: u64) -> Takes {
+    let account = || Value::Account(account);
+    Takes::Away(Description::warning(&[
+        (
+            "en",
+            &[
+                say![account(), " stops for good"],
+                say!["Nothing brings it back."],
+            ],
+        ),
+        (
+            "ko",
+            &[
+                say![account(), " 계정이 영구히 멈춥니다"],
+                say!["되돌릴 수 없습니다."],
+            ],
+        ),
+    ]))
+}
+
+/// The note is gone, in English alone.
+fn gone() -> Takes {
+    let lines = [say!["The note is deleted"], say!["It cannot be undone."]];
+    Takes::Away(Description::warning(&[("en", &lines)]))
+}
+
+fn names() -> Names {
+    Names(BTreeMap::from([(7, "ada".into()), (12, "scout".into())]))
+}
+
+fn facts(words: &Card) -> Vec<(&str, &str)> {
+    (words.facts.iter())
+        .map(|fact| (fact.label.as_str(), fact.value.as_str()))
+        .collect()
+}
+
+fn bound_roles() -> abi::Roles {
+    abi::Roles::from_iter([
+        (abi::role::PROGRAMS, "programs"),
+        (abi::role::VALIDATORS, "valset"),
+        (abi::role::IDENTITY, identity::PROGRAM),
+        (abi::role::BLOBS, "blobs"),
+        (abi::role::EGRESS, "egress"),
+    ])
+}
+
+#[test]
+fn what_an_op_takes_away_leads_the_card_in_its_programs_words() {
+    let words = signing("kanban", None, "identity", &[1]).words(None, &read(stops(12)), &names());
+    let english = words.of(English).clone();
+    assert_eq!(english.head, "scout stops for good");
+    assert_eq!(english.body, "Nothing brings it back.");
+    let source = english.source.as_deref();
+    assert_eq!(source, Some("In the words of the program identity"));
+    assert_eq!(
+        facts(&english),
+        [("Asked by", "kanban"), ("Signs as", "ada")]
+    );
+    assert_eq!((english.verb.as_str(), english.danger), ("Approve", true));
+    let korean = words.of(Korean).clone();
+    assert_eq!(korean.head, "scout 계정이 영구히 멈춥니다");
+    assert_eq!(korean.body, "되돌릴 수 없습니다.");
+    let source = korean.source.as_deref();
+    assert_eq!(source, Some("identity 프로그램의 설명입니다"));
+    assert_eq!(
+        facts(&korean),
+        [("요청한 프로그램", "kanban"), ("서명", "ada")]
+    );
+    assert_eq!((korean.verb.as_str(), korean.danger), ("승인", true));
+}
+
+#[test]
+fn a_program_that_asks_and_describes_is_named_once() {
+    let words = signing("identity", None, "identity", &[1]).words(None, &read(stops(12)), &names());
+    let english = words.of(English).clone();
+    let source = english.source.as_deref();
+    assert_eq!(source, Some("Asked and described by the program identity"));
+    assert_eq!(facts(&english), [("Signs as", "ada")]);
+    let source = words.of(Korean).clone().source;
+    assert_eq!(
+        source.as_deref(),
+        Some("identity 프로그램이 요청하고 설명한 내용입니다")
+    );
+}
+
+#[test]
+fn an_account_without_a_name_is_shown_by_its_number() {
+    let asked = signing("kanban", None, "identity", &[1]);
+    let words = |names: &Names| {
+        asked
+            .words(None, &read(stops(12)), names)
+            .of(English)
+            .clone()
+    };
+    assert_eq!(words(&Names::default()).head, "#12 stops for good");
+    let blank = Names(BTreeMap::from([(12, "\u{202e} ".into())]));
+    assert_eq!(words(&blank).head, "#12 stops for good");
+    assert_eq!(read(stops(12)).accounts(), BTreeSet::from([12]));
+}
+
+#[test]
+fn a_program_that_says_it_in_english_alone_is_still_read() {
+    let words = signing("chat", None, "notes", &[1]).words(None, &read(gone()), &names());
+    assert_eq!(words.of(Korean).clone().head, "The note is deleted");
+}
+
+#[test]
+fn every_account_a_revoke_names_stays_on_its_card() {
+    let accounts: Vec<Value> = (100..400).map(Value::Account).collect();
+    let takes = Takes::Away(Description::warning(&[("en", &[accounts])]));
+    let words = signing("identity", None, "identity", &[1]).words(None, &read(takes), &names());
+    let head = words.of(English).clone().head;
+    assert!(head.starts_with("#100") && head.ends_with("#399"), "{head}");
+}
+
+#[test]
+fn a_warning_nothing_can_be_read_of_says_so_and_shows_the_op() {
+    let blank = [say!["\u{202e}\n"], say!["It cannot be undone."]];
+    let blank = Takes::Away(Description::warning(&[("en", &blank)]));
+    for takes in [Takes::Unread, blank] {
+        let words = signing("chat", None, "notes", &[1]).words(None, &read(takes), &names());
+        let words = words.of(English).clone();
+        assert_eq!(words.head, "The app could not read what this takes away");
+        assert_eq!(words.body, "Approve only if you meant to.");
+        assert_eq!((words.source.as_deref(), words.danger), (None, true));
+        assert_eq!(
+            facts(&words),
+            [
+                ("Operation", "1 bytes the app cannot read"),
+                ("Program", "notes"),
+                ("Asked by", "chat"),
+                ("Signs as", "ada"),
+            ]
+        );
+    }
+}
+
+#[test]
+fn a_view_no_vote_reviewed_asks_for_every_op_to_a_role() {
+    let roles = bound_roles();
+    let op = [1, 2, 3];
+    let role = |program: &str, target: &str| signing(program, Some(&roles), target, &op).role();
+    for (target, ask, head) in [
+        (
+            "valset",
+            RoleAsk::Vote,
+            "chat asks to vote on this network as you",
+        ),
+        (
+            identity::PROGRAM,
+            RoleAsk::Account,
+            "chat asks to change your account",
+        ),
+        (
+            "programs",
+            RoleAsk::Other,
+            "chat asks to act in programs as you",
+        ),
+        ("blobs", RoleAsk::Other, "chat asks to act in blobs as you"),
+        (
+            "egress",
+            RoleAsk::Other,
+            "chat asks to act in egress as you",
+        ),
+    ] {
+        assert_eq!(role("chat", target), Some(ask), "{target}");
+        let asking = signing("chat", Some(&roles), target, &op);
+        let words = asking.words(Some(ask), &described("Set name"), &names());
+        let words = words.of(English).clone();
+        assert_eq!(words.head, head);
+        assert_eq!(words.body, "Approve only if you meant to.");
+        assert!(!words.danger, "a role alone takes nothing away");
+        assert_eq!(
+            facts(&words),
+            [
+                ("Operation", "Set name"),
+                ("Program", target),
+                ("Signs as", "ada")
+            ]
+        );
+        let warned = asking.words(Some(ask), &read(stops(12)), &names());
+        let warned = warned.of(English).clone();
+        assert_eq!(
+            (warned.head.as_str(), warned.danger),
+            ("scout stops for good", true)
+        );
+        for (_, own) in roles.iter() {
+            assert_eq!(role(own, target), None, "{own} to {target}");
+        }
+        assert_eq!(signing("chat", None, target, &op).role(), None, "{target}");
+    }
+    for target in ["chat", "forge"] {
+        assert_eq!(role("chat", target), None, "{target}");
+    }
+}
+
+#[test]
+fn a_views_device_entry_to_identity_asks_no_card() {
+    let roles = abi::Roles::from_iter([(abi::role::IDENTITY, identity::PROGRAM)]);
+    let ops = [
+        identity::Op::PublishDeviceEntry {
+            kind: identity::DeviceKind::Person,
+            program: "chat".into(),
+            agreement_key: [1; 32],
+            mls_signature_key: [2; 32],
+            signature: vec![3; 64],
+        },
+        identity::Op::RetireDeviceEntry {
+            program: "chat".into(),
+        },
+        identity::Op::FoundDeviceGroup {
+            program: "chat".into(),
+            generation: 1,
+            chain: vec![],
+        },
+        identity::Op::CommitDeviceGroup {
+            program: "chat".into(),
+            commit: vec![4],
+            welcome: None,
+            chain: vec![5],
+        },
+        identity::Op::PublishDeviceKeyPackages {
+            program: "chat".into(),
+            key_packages: vec![vec![6]],
+            last_resort: None,
+        },
+        identity::Op::SetAccountMlsKey {
+            program: "chat".into(),
+            generation: 1,
+            epoch: 2,
+            mls_signature_key: [7; 32],
+            sealed: vec![8],
+        },
+        identity::Op::ShareSecret {
+            program: "chat".into(),
+            name: [9; 32],
+            generation: 1,
+            epoch: 2,
+            sealed: vec![10],
+        },
+        identity::Op::SealToRecoveryKey {
+            key: vec![11],
+            program: "chat".into(),
+            generation: 1,
+            epoch: 2,
+            sealed: vec![12],
+        },
+    ];
+    for body in ops.map(|op| abi::encode(&op)) {
+        let role = |program: &str| signing(program, Some(&roles), identity::PROGRAM, &body).role();
+        assert_eq!(role("chat"), None);
+        assert!(role("other").is_some());
+    }
+}
+
+fn operation_of(description: Description) -> Vec<Words> {
+    let read = Read {
+        description: Some(description),
+        ..read(Takes::Nothing)
+    };
+    operation(English, &read, 0, &names())
+}
+
+#[test]
+fn a_description_reads_as_its_title_then_its_fields() {
+    let shown = |value: Value| {
+        let shown = operation_of(Description {
+            title: "Schedule".into(),
+            fields: vec![field("it", value)],
+        });
+        assert_eq!(shown[0], "Schedule");
+        shown[1].strip_prefix("it: ").unwrap().to_owned()
+    };
+    assert_eq!(shown(Value::text("Set")), "Set");
+    assert_eq!(shown(Value::Program("chat".into())), "chat");
+    assert_eq!(shown(Value::Hash(vec![0xab; 32])), "abababab…abab");
+    assert_eq!(shown(Value::Account(7)), "ada");
+    let amount = Value::Amount {
+        value: 12_345,
+        decimals: 2,
+    };
+    assert_eq!(shown(amount), "123.45");
+    assert_eq!(shown(Value::count(3)), "3");
+    let time = Value::Time(1_791_900_000_000);
+    assert_eq!(shown(time.clone()), "13 Oct 2026, 14:00 UTC");
+    let korean = value(&time, Korean, &names());
+    assert_eq!(korean, "2026년 10월 13일 14:00 UTC");
+    let leap = Value::Time(951_782_400_000);
+    assert_eq!(shown(leap), "29 Feb 2000, 00:00 UTC");
+    let bytes = Value::bytes(&[0xcd; 40]);
+    assert_eq!(shown(bytes), "40 bytes · cdcdcdcd…cdcd");
+    assert_eq!(shown(Value::bytes(&[])), "0 bytes");
+    let both = Value::List(vec![Value::Account(7), Value::Account(9)]);
+    assert_eq!(shown(both), "ada, #9");
+    let long = shown(Value::text("x".repeat(400)));
+    assert_eq!(long, format!("{}…", "x".repeat(MAX_VALUE)));
+    let forged = "a\nb\u{202e}c\u{2029}";
+    let said = operation_of(Description {
+        title: forged.into(),
+        fields: vec![field(forged, Value::text(forged))],
+    });
+    assert_eq!(said, ["abc", "abc: abc"]);
+}
+
+#[test]
+fn a_key_leaving_the_persons_own_account_is_named_as_the_account_holds_it() {
+    let key = |key: &[u8], label: Option<&str>, added_at: u64| identity::Key {
+        scheme: abi::Scheme::Ed25519,
+        key: key.to_vec(),
+        label: label.map(str::to_owned),
+        added_at,
+    };
+    let three = [
+        key(&[1], Some("Old laptop"), 1),
+        key(&[2], None, 2),
+        key(&[3], Some("Phone"), 3),
+    ];
+    let removing = |account: u64, removed: &[u8]| {
+        let remove = identity::Op::RemoveKey {
+            account,
+            key: removed.to_vec(),
+        };
+        signing("chat", None, identity::PROGRAM, &abi::encode(&remove))
+    };
+    let asked = |removed: &[u8], keys: &[identity::Key]| {
+        let held = Read {
+            keys: keys.to_vec(),
+            signer: vec![3],
+            ..read(stops(7))
+        };
+        removing(7, removed).words(None, &held, &names())
+    };
+
+    let senior = asked(&[1], &three).of(English).clone();
+    assert_eq!(senior.verb, "Agree");
+    assert_eq!(
+        senior.head,
+        "This device agrees to remove the key Old laptop"
+    );
+    assert!(
+        senior.body.contains("once 2 of your devices agree"),
+        "{}",
+        senior.body
+    );
+
+    let junior = asked(&[2], &three[1..]).of(English).clone();
+    assert_eq!(junior.verb, "Remove");
+    assert_eq!(junior.head, "The key 02 leaves your account");
+    assert_eq!(junior.body, "It can no longer sign as you.");
+    assert_eq!(
+        (junior.source, junior.danger),
+        (None, true),
+        "the app's own words"
+    );
+    let labels: Vec<&str> = (junior.facts.iter()).map(|f| f.label.as_str()).collect();
+    assert_eq!(labels, ["Key", "Added", "Asked by", "Signs as"]);
+
+    let own = asked(&[3], &three).of(Korean).clone();
+    assert_eq!(own.verb, "제거");
+    assert_eq!(own.head, "내 계정에서 이 기기의 키가 빠집니다");
+    assert_eq!(own.body, "이 기기는 로그아웃됩니다.");
+
+    let unheld = asked(&[1], &[]).of(English).clone();
+    assert_eq!(unheld.head, "ada stops for good", "identity's own words");
+    assert_eq!(removing(7, &[1]).removes(), Some(vec![1]));
+    assert_eq!(removing(8, &[1]).removes(), None, "another account's key");
+}
+
+fn relink(policy: &str) -> Description {
+    Description {
+        title: "Relink · files".into(),
+        fields: vec![
+            field("key", Value::text("/shared/agents/rover")),
+            field("policy", Value::text(policy)),
+        ],
+    }
+}
+
+#[test]
+fn the_field_a_fill_writes_shows_as_the_earlier_steps_result() {
+    let high = relink("#18446744073709551615");
+    let shown = relink("#0");
+    assert_eq!(
+        filled_field(&shown, Some(&relink("#0")), Some(&high), 3),
+        Ok(1)
+    );
+    let read = Read {
+        description: Some(shown),
+        filled: vec![(1, 3)],
+        ..read(Takes::Nothing)
+    };
+    let policy = |t: Tongue| operation(t, &read, 0, &names()).remove(2);
+    assert_eq!(policy(English), "policy: the result of step 4");
+    assert_eq!(policy(Korean), "policy: 4단계의 결과");
+}
+
+#[test]
+fn a_fill_the_card_cannot_place_is_refused() {
+    let shown = relink("#0");
+    let placed = |low: Option<&Description>, high: &Description| {
+        filled_field(&shown, low, Some(high), 0).is_ok()
+    };
+    assert!(!placed(None, &relink("#1")));
+    assert!(!placed(Some(&shown), &shown));
+    let mut two_fields = relink("#1");
+    two_fields.fields[0].value = Value::text("/elsewhere");
+    assert!(!placed(Some(&shown), &two_fields));
+}
+
+fn together(steps: &[(&Signing, &Read)]) -> Both<Card> {
+    let steps: Vec<Step> = (steps.iter())
+        .map(|(signing, read)| Step {
+            signing,
+            role: signing.role(),
+            read,
+        })
+        .collect();
+    bulk(steps[0].signing, &steps, &names())
+}
+
+const LAND: &str = "They land together, or none of them does.";
+
+#[test]
+fn one_card_lists_every_step_in_order_and_says_they_land_together() {
+    let roles = bound_roles();
+    let create = signing("settings", Some(&roles), "identity", &[1; 9]);
+    let guard = signing("settings", Some(&roles), "files", &[1; 12]);
+    let both = [
+        (&create, &described("Create agent · rover")),
+        (&guard, &read(Takes::Nothing)),
+    ];
+    let words = together(&both).of(English).clone();
+    assert_eq!(words.head, "settings asks to run 2 operations together");
+    assert_eq!(
+        words.body,
+        format!("Approve only if you meant to. {LAND}").as_str()
+    );
+    assert!(!words.danger);
+    assert_eq!(
+        facts(&words),
+        [
+            ("Step 1", "Create agent · rover (identity)"),
+            ("Step 2", "12 bytes the app cannot read (files)"),
+            ("Signs as", "ada"),
+        ]
+    );
+}
+
+#[test]
+fn a_step_that_takes_something_away_leads_the_whole_card() {
+    let files = signing("settings", None, "files", &[1]);
+    let revoke = signing("settings", None, "identity", &[2]);
+    let words = together(&[
+        (&files, &described("Relink")),
+        (&revoke, &read(stops(12))),
+        (&revoke, &read(stops(12))),
+    ])
+    .of(English)
+    .clone();
+    assert_eq!(words.head, "scout stops for good", "said once");
+    assert_eq!(
+        words.body,
+        format!("Nothing brings it back. {LAND}").as_str()
+    );
+    assert_eq!(
+        words.source.as_deref(),
+        Some("In the words of the program identity")
+    );
+    assert!(words.danger);
+    assert_eq!(facts(&words)[0], ("Step 1", "Relink (files)"));
+    assert_eq!(
+        facts(&words)[1],
+        ("Step 2", "scout stops for good (identity)")
+    );
+}
+
+#[test]
+fn what_follows_from_two_different_losses_stays_with_each_step() {
+    let revoke = signing("settings", None, "identity", &[2]);
+    let delete = signing("settings", None, "notes", &[1]);
+    let words = together(&[(&revoke, &read(stops(12))), (&delete, &read(gone()))])
+        .of(English)
+        .clone();
+    assert_eq!(words.head, "scout stops for good\nThe note is deleted");
+    assert_eq!(words.body, LAND);
+    assert_eq!(
+        facts(&words)[..2],
+        [
+            (
+                "Step 1",
+                "scout stops for good. Nothing brings it back. (identity)"
+            ),
+            (
+                "Step 2",
+                "The note is deleted. It cannot be undone. (notes)"
+            ),
+        ]
+    );
+}
+
+#[test]
+fn a_view_is_let_into_one_role_program_and_never_the_account_or_the_vote() {
+    let roles = bound_roles();
+    let allowed = allowing("chat", Some(&roles), "blobs").unwrap().unwrap();
+    assert_eq!(
+        allowed.of(English).clone().head,
+        "chat asks to act in blobs as you without asking each time"
+    );
+    assert_eq!(allowing("chat", Some(&roles), "notes"), Ok(None));
+    assert_eq!(allowing("programs", Some(&roles), "blobs"), Ok(None));
+    assert_eq!(allowing("chat", None, "blobs"), Ok(None));
+    for target in ["identity", "valset"] {
+        assert!(allowing("chat", Some(&roles), target).is_err(), "{target}");
+    }
+}
+
+#[test]
+fn a_card_is_in_one_language() {
+    let hangul = |text: &str| text.chars().any(|it| ('가'..='힣').contains(&it));
+    let roles = bound_roles();
+    let identity = signing("chat", Some(&roles), "identity", &[1]);
+    let words = |role, read: &Read| identity.words(role, read, &names());
+    let cards = [
+        words(None, &read(stops(12))),
+        words(None, &read(Takes::Unread)),
+        words(Some(RoleAsk::Vote), &described("Set name")),
+        words(Some(RoleAsk::Account), &described("Set name")),
+        words(Some(RoleAsk::Other), &described("Set name")),
+        together(&[
+            (&identity, &described("Set name")),
+            (&identity, &read(stops(12))),
+        ]),
+        allowing("chat", Some(&roles), "blobs").unwrap().unwrap(),
+        outside_grant(
+            "Claude Code",
+            (
+                Both::new("App windows", "앱 창"),
+                Both::new("See them", "창을 봅니다"),
+            ),
+        ),
+    ];
+    for card in cards {
+        let said = |t: Tongue| {
+            let words = card.of(t).clone();
+            let labels = words.facts.into_iter().map(|fact| fact.label);
+            [words.head, words.body, words.verb]
+                .into_iter()
+                .chain(words.source)
+                .chain(labels)
+                .collect::<Vec<_>>()
+        };
+        for line in said(English) {
+            assert!(!hangul(&line), "{line}");
+        }
+        for line in said(Korean) {
+            assert!(hangul(&line), "{line}");
+        }
+    }
+}

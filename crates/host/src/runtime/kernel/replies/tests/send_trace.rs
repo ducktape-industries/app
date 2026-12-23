@@ -7,7 +7,7 @@ const KEY: crate::perf::Key = crate::perf::Key::View {
 };
 
 fn receipt() -> Answer {
-    Ok(methods::encode(&methods::Submitted::Applied {
+    Ok(wire::encode(&methods::Submitted::Applied {
         frame: [9; 32],
         until: noded_client::wire::ANCHOR_WINDOW,
         output: b"private output".to_vec(),

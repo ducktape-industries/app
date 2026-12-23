@@ -1,4 +1,6 @@
 use super::*;
+use ducktape_locale::{Phrase, Tongue, Words, phrase};
+use noded_client::words;
 
 /// Where a replacement's state comes from: in hand (or none), or asked of the drawn view.
 enum Handover {
@@ -70,7 +72,7 @@ impl View {
             logged(None, "Overridden", &reason);
             let shown = path.display().to_string();
             let bytes = std::fs::read(&path).map_err(|error| {
-                before_any_candidate(Failure::Refused(format!("{shown}: {error}")))
+                before_any_candidate(Failure::Refused(words::failed_at(&shown, error)))
             })?;
             list_view(program, &asked_of.chain, &bytes);
             let runner = crate::contract::runner();
@@ -101,16 +103,20 @@ impl View {
             return Self::start(program, code, mounted, asked_of, timing);
         }
         let Some(client) = asked_of.client.as_ref() else {
-            let reason = "not connected to a node yet";
-            logged(None, "Failed", reason);
-            return Err(before_any_candidate(Failure::Unreachable(
-                reason.to_owned(),
-            )));
+            let why = phrase(
+                "not connected to a node yet",
+                "아직 노드에 연결되지 않았습니다",
+            );
+            logged(None, "Failed", why.of(Tongue::English));
+            return Err(before_any_candidate(Failure::Unreachable(why)));
         };
         let Some((blob, bare)) = code else {
-            let reason = format!("this network's roster does not list {program}");
-            logged(None, "Failed", &reason);
-            return Err(before_any_candidate(Failure::NotListed(reason)));
+            let why = phrase(
+                format!("this network's roster does not list {program}"),
+                format!("이 네트워크의 목록에 {program}이(가) 없습니다"),
+            );
+            logged(None, "Failed", why.of(Tongue::English));
+            return Err(before_any_candidate(Failure::NotListed(why)));
         };
         timing.started = Some(Instant::now());
         timing.path = "first";
@@ -142,10 +148,9 @@ impl View {
         let bytes = match bytes {
             Ok(bytes) => bytes,
             Err(error) => {
-                let failure = Failure::of(error);
-                logged(None, "Failed", &failure.to_string());
+                logged(None, "Failed", &error.to_string());
                 timing.outcome = "Failed";
-                return Err(before_any_candidate(failure));
+                return Err(before_any_candidate(Failure::of(error)));
             }
         };
         let Some((view_bytes, from)) = bytes else {
@@ -275,9 +280,10 @@ impl View {
                 _ => {
                     return Err(Unloaded {
                         hash: None,
-                        failure: Failure::Refused(
-                            "the seat moved on before its view started".into(),
-                        ),
+                        failure: Failure::Refused(phrase(
+                            "the seat moved on before its view started",
+                            "화면이 시작되기 전에 자리가 다른 화면으로 넘어갔습니다",
+                        )),
                     });
                 }
             }
@@ -377,7 +383,12 @@ impl View {
         };
         crate::runtime::seat::unless(mounted, moved_on, fresh)
             .await
-            .unwrap_or_else(|| Err(Failure::Refused("the seat moved on".into())))
+            .unwrap_or_else(|| {
+                Err(Failure::Refused(phrase(
+                    "the seat moved on",
+                    "자리가 다른 화면으로 넘어갔습니다",
+                )))
+            })
     }
 
     pub async fn revived(mounted: &Arc<Mutex<Mounted>>, alive: &Arc<()>) -> Result<Self, Failure> {
@@ -444,7 +455,7 @@ impl View {
         self.ticking = false;
         let faulted = matches!(landed, Landed::Fault(_));
         if faulted {
-            self.fault = Some(unexpected(landed));
+            self.end(unexpected(landed));
         }
     }
 
@@ -604,8 +615,13 @@ impl View {
                         false
                     }
                     Ok(Restored::Died(death)) => {
-                        return Err(Failure::Refused(format!(
-                            "{shown}: the replacement's instance died before it took the state up ({death}); its replacement waits"
+                        return Err(Failure::Refused(phrase(
+                            format!(
+                                "{shown}: the replacement's instance died before it took the state up ({death}); its replacement waits"
+                            ),
+                            format!(
+                                "{shown}: 새 버전이 이전 상태를 이어받기 전에 멈췄습니다({death}). 다음에 다시 바꿉니다"
+                            ),
                         )));
                     }
                     Err(trap) => {
@@ -628,7 +644,7 @@ impl View {
     /// to `View` is a compile error until it says whether a sibling
     /// carries it: what `load` set (the seat, the manifest, the deployment)
     /// is carried, and what the instance ran into starts fresh.
-    fn sibling<'s>(&self, shown: &'s str) -> impl Future<Output = Result<Self, String>> + use<'s> {
+    fn sibling<'s>(&self, shown: &'s str) -> impl Future<Output = Result<Self, Phrase>> + use<'s> {
         let Self {
             program,
             instance,
@@ -649,6 +665,7 @@ impl View {
             ticking: _,
             kept: _,
             parked: _,
+            older: _,
             pending: _,
             theme_sent: _,
             touch_sent: _,
@@ -679,7 +696,6 @@ impl View {
             visible: _,
             visibility_change: _,
             on_screen: _,
-            presented: _,
             in_front: _,
             placement: _,
             placement_change: _,
@@ -694,11 +710,10 @@ impl View {
             joints: _,
             carried: _,
             tracks: _,
-            #[cfg(feature = "sockets")]
-                sockets: _,
             #[cfg(feature = "call")]
                 voice_calls: _,
             allowed: _,
+            farewell: _,
             tasks: _,
             clipboard: _,
             code_texts: _,
@@ -748,14 +763,20 @@ impl View {
 
     /// Why the view stopped, as its seat shows it: one built against
     /// another wire than this app's says so beside the reason.
-    pub fn failure(&self, reason: String) -> Failure {
+    pub fn failure(&self, reason: Phrase) -> Failure {
         let vm_dump = self.debug_dump();
-        match foreign_wire(&self.listing.wire).filter(|_| !self.past_memory) {
-            Some(wire) => Failure::Wire(super::super::seat::Stopped {
-                reason: format!("{reason} ({wire})"),
-                vm_dump,
-            }),
-            None => Failure::Trapped(super::super::seat::Stopped { reason, vm_dump }),
+        let stopped = |reason| super::super::seat::Stopped { reason, vm_dump };
+        if self.past_memory {
+            return Failure::Trapped(stopped(phrase(
+                reason.of(Tongue::English).clone(),
+                "이 화면이 이 기기의 뷰 메모리 설정을 넘었습니다",
+            )));
+        }
+        match foreign_wire(&self.listing.wire) {
+            Some(wire) => Failure::Wire(stopped(Phrase::each(|t| {
+                Words::as_is(format!("{} ({})", reason.of(t), wire.of(t)))
+            }))),
+            None => Failure::Trapped(stopped(reason)),
         }
     }
 
@@ -768,7 +789,7 @@ impl View {
     pub(in crate::runtime) fn restarted<'s>(
         &self,
         shown: &'s str,
-    ) -> impl Future<Output = Result<Self, String>> + use<'s> {
+    ) -> impl Future<Output = Result<Self, Phrase>> + use<'s> {
         let sibling = self.sibling(shown);
         async move {
             let mut fresh = sibling.await?;
@@ -819,7 +840,7 @@ impl View {
             Landed::SnapshotRefused(refusal) => Ok(Snapshot::Refused(refusal)),
             other => {
                 let reason = unexpected(other);
-                self.fault = Some(reason.clone());
+                self.end(reason.clone());
                 Err(reason)
             }
         }
@@ -843,13 +864,16 @@ impl View {
     }
 
     /// [`Self::init`], its answer awaited.
-    pub async fn inited(&mut self, shown: &str) -> Result<(), String> {
+    pub async fn inited(&mut self, shown: &str) -> Result<(), Phrase> {
         self.running.begin_init();
         match self.landed().await {
             Landed::Inited => Ok(()),
             // the view's own words, as its panic hook handed them over
-            Landed::Fault(Fault::Panicked(words)) => Err(words),
-            other => Err(format!("{shown}: init trapped: {}", unexpected(other))),
+            Landed::Fault(Fault::Panicked(said)) => Err(words::own(said)),
+            other => Err(words::own(format!(
+                "{shown}: init trapped: {}",
+                unexpected(other)
+            ))),
         }
     }
 
@@ -857,7 +881,7 @@ impl View {
     /// (the resync a picture it names by hash alone may cost it,
     /// `Pictures::adopt`): its whole tree, or it is no replacement. Its
     /// requests wait for the first redraw.
-    pub async fn first_frame(&mut self, shown: &str) -> Result<(), String> {
+    pub async fn first_frame(&mut self, shown: &str) -> Result<(), Phrase> {
         let mut requests = Vec::new();
         let mut cancels = Vec::new();
         loop {
@@ -865,11 +889,12 @@ impl View {
             let landed = self.landed().await;
             self.tick_landed(landed);
             if let Some(fault) = &self.fault {
-                return Err(format!("{shown}: {fault}"));
+                return Err(words::own(format!("{shown}: {fault}")));
             }
             if self.frame.root.is_none() {
-                return Err(format!(
-                    "{shown}: the replacement did not publish a complete tree"
+                return Err(phrase(
+                    format!("{shown}: the replacement did not publish a complete tree"),
+                    format!("{shown}: 새 버전이 화면 전체를 그리지 않았습니다"),
                 ));
             }
             requests.append(&mut self.frame.requests);
@@ -951,7 +976,10 @@ impl View {
         // reaches a seat
         let (manifest, unknown) =
             view_wire::manifest::read_manifest_noting(bytes).ok_or_else(|| {
-                Failure::Refused(format!("{shown}: the view's manifest cannot be read"))
+                Failure::Refused(phrase(
+                    format!("{shown}: the view's manifest cannot be read"),
+                    format!("{shown}: 화면의 매니페스트를 읽지 못했습니다"),
+                ))
             })?;
         if !unknown.is_empty() {
             // a later build's capability grants nothing here: the view runs
@@ -961,12 +989,13 @@ impl View {
         }
         if let Some(wire) = foreign_wire(&manifest.wire_id) {
             // run all the same: what fails names the wire and the node
+            let wire = wire.of(Tongue::English);
             tracing::warn!(target: "ducktape::app", reason = "view_wire_differs", "{shown}: {wire}");
         }
         let prepared = runner
             .prepare(hash, code, Self::view_bytes())
             .await
-            .map_err(|failure| Failure::Refused(format!("{shown}: {failure}")))?;
+            .map_err(|failure| Failure::Refused(words::own(format!("{shown}: {failure}"))))?;
         Ok((hash, prepared))
     }
 
@@ -1012,7 +1041,7 @@ impl View {
         shown: &str,
         connection: Connection,
         notifier: Option<crate::contract::Entries>,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, Phrase> {
         let (land, landing) = match notifier {
             Some(_) => Landing::channel(),
             None => Landing::reading_frames(),
@@ -1025,10 +1054,11 @@ impl View {
         runner.instantiate(code, SeatId(program, instance), entries, land);
         let running = match landing.recv().await {
             Ok(Landed::Seated(running)) => running,
-            Ok(other) => return Err(format!("{shown}: {}", unexpected(other))),
+            Ok(other) => return Err(words::own(format!("{shown}: {}", unexpected(other)))),
             Err(_) => {
-                return Err(format!(
-                    "{shown}: the runner stopped before it seated the view"
+                return Err(phrase(
+                    format!("{shown}: the runner stopped before it seated the view"),
+                    format!("{shown}: 화면을 띄우기 전에 실행기가 멈췄습니다"),
                 ));
             }
         };
@@ -1041,6 +1071,7 @@ impl View {
             #[cfg(feature = "door")]
             call,
             listing,
+            older: Default::default(),
             code: None,
             undeclared_logged: Vec::new(),
             unknown_logged: Vec::new(),
@@ -1081,7 +1112,6 @@ impl View {
             visible: false,
             visibility_change: None,
             on_screen: tokio::sync::watch::channel(false).0,
-            presented: tokio::sync::watch::channel(true).0,
             in_front: kernel::in_front(),
             placement: Default::default(),
             placement_change: None,
@@ -1096,11 +1126,10 @@ impl View {
             joints: Default::default(),
             carried: Default::default(),
             tracks: Default::default(),
-            #[cfg(feature = "sockets")]
-            sockets: Default::default(),
             #[cfg(feature = "call")]
             voice_calls: Default::default(),
             allowed: Default::default(),
+            farewell: None,
             tasks: Vec::new(),
             clipboard: Default::default(),
             code_texts: Default::default(),
@@ -1161,11 +1190,6 @@ impl View {
         self.screen_moved();
     }
 
-    pub fn set_presented(&mut self, presented: bool) {
-        self.presented
-            .send_if_modified(|was| std::mem::replace(was, presented) != presented);
-    }
-
     /// What this view shows, on screen or not, to `host.screen`.
     pub(crate) fn screen_moved(&mut self) {
         let route = self
@@ -1198,8 +1222,8 @@ impl View {
             return;
         };
         let payload = match destination {
-            Destination::Route(route) => wire::methods::encode(&route),
-            Destination::Return(place) => wire::methods::encode(&place),
+            Destination::Route(route) => wire::encode(&route),
+            Destination::Return(place) => wire::encode(&place),
         };
         self.stream_item(id, payload);
     }
@@ -1232,7 +1256,7 @@ impl View {
         };
         if let Some(answered) = crate::runtime::take_answer(&network, self.program, self.instance) {
             tracing::info!(target: "ducktape::app", program = self.program, instance = self.instance, tag = %answered.tag, "a seat's view is handed an answer on its notice");
-            self.stream_item(id, wire::methods::encode(&answered));
+            self.stream_item(id, wire::encode(&answered));
         }
     }
 
@@ -1240,14 +1264,14 @@ impl View {
         let Some(visible) = self.visibility_change.take() else {
             return;
         };
-        self.publish(super::Topic::Visible, wire::methods::encode(&visible));
+        self.publish(super::Topic::Visible, wire::encode(&visible));
     }
 
     pub fn sync_placement(&mut self) {
         let Some(placement) = self.placement_change.take() else {
             return;
         };
-        self.publish(super::Topic::Placement, wire::methods::encode(&placement));
+        self.publish(super::Topic::Placement, wire::encode(&placement));
     }
 
     pub fn sync_debug(&mut self) {
@@ -1255,7 +1279,7 @@ impl View {
             return;
         }
         let on = *self.debug_mode.borrow_and_update();
-        self.publish(super::Topic::Debug, wire::methods::encode(&on));
+        self.publish(super::Topic::Debug, wire::encode(&on));
     }
 }
 
@@ -1306,12 +1330,8 @@ fn state_dropped(program: &str, hash: Option<&[u8; 32]>, reason: &str, refusal: 
 fn drawn<'a>(locked: &'a mut Mounted, alive: &Arc<()>) -> Result<&'a mut View, Failure> {
     match &mut locked.slot {
         Slot::Ready(old) if Arc::ptr_eq(alive, &old.alive) => Ok(old),
-        Slot::Ready(_) => Err(Failure::Refused(
-            "the view changed while its replacement was prepared".into(),
-        )),
-        _ => Err(Failure::Refused(
-            "the view left while its replacement was prepared".into(),
-        )),
+        Slot::Ready(_) => Err(Failure::changed()),
+        _ => Err(Failure::left()),
     }
 }
 
@@ -1320,10 +1340,11 @@ fn drawn<'a>(locked: &'a mut Mounted, alive: &Arc<()>) -> Result<&'a mut View, F
 /// refused here, never waited for. Nothing else seats a view off the seat's
 /// thread (`seat::start_in`).
 #[cfg(any(test, feature = "test-support"))]
-fn now<T>(call: impl std::future::Future<Output = Result<T, String>>) -> Result<T, String> {
+fn now<T>(call: impl std::future::Future<Output = Result<T, Phrase>>) -> Result<T, String> {
     use futures::FutureExt as _;
     call.now_or_never()
-        .unwrap_or_else(|| Err("the runner did not answer at once".into()))
+        .ok_or("the runner did not answer at once")?
+        .map_err(|why| why.of(Tongue::English).to_string())
 }
 
 /// What a call answered that is not its answer, as the sentence it fails

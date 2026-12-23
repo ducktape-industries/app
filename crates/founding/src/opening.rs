@@ -1,6 +1,7 @@
 //! Bind setup consent to the status that identified the node. Only that chain's account can arrive.
 
 use crate::Consent;
+use ducktape_locale::{Phrase, phrase};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Opening {
@@ -11,7 +12,7 @@ pub struct Opening {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Arrival {
     Waiting,
-    Stopped(String),
+    Stopped(Phrase),
     NoAccount,
     Desk,
 }
@@ -20,7 +21,7 @@ pub struct Lookup<'a> {
     pub chain: &'a str,
     pub signer: &'a str,
     pub account: Option<bool>,
-    pub failure: Option<&'a str>,
+    pub failure: Option<&'a Phrase>,
 }
 
 impl Opening {
@@ -30,12 +31,15 @@ impl Opening {
         founded: u64,
         chain: String,
         previous: Option<&Self>,
-    ) -> Result<Self, String> {
+    ) -> Result<Self, Phrase> {
         let consented = network == consent.network && founded == consent.founded;
         let changed = previous.is_some_and(|old| old.chain != chain);
         let wrong = !consented || changed || chain.is_empty();
         if wrong {
-            return Err("This node answered for a different network. Check its address before trying again.".into());
+            return Err(phrase(
+                "This node answered for a different network. Check its address before trying again.",
+                "이 노드는 다른 네트워크로 응답했습니다. 주소를 확인하고 다시 시도하세요.",
+            ));
         }
         Ok(Self {
             chain,
@@ -48,21 +52,25 @@ impl Opening {
             return Arrival::Waiting;
         };
         if chain != self.chain {
-            return Arrival::Stopped("The app is connected to a different network.".into());
+            return Arrival::Stopped(phrase(
+                "The app is connected to a different network.",
+                "앱이 다른 네트워크에 연결돼 있습니다.",
+            ));
         }
         if lookup.chain != self.chain {
             return Arrival::Waiting;
         }
         if let Some(error) = lookup.failure {
-            return Arrival::Stopped(error.into());
+            return Arrival::Stopped(error.clone());
         }
         if lookup.signer.is_empty() {
             return Arrival::Waiting;
         }
         if lookup.signer != self.signer {
-            return Arrival::Stopped(
-                "This device opened a different key from the founder's.".into(),
-            );
+            return Arrival::Stopped(phrase(
+                "This device opened a different key from the founder's.",
+                "이 기기가 창립자 키가 아닌 다른 키를 열었습니다.",
+            ));
         }
         match lookup.account {
             None => Arrival::Waiting,
@@ -115,9 +123,10 @@ mod tests {
             Arrival::Stopped(_)
         ));
         assert_eq!(read("pond-a", "05", None, None), Arrival::Waiting);
+        let offline = Phrase::as_is("offline");
         assert_eq!(
-            read("pond-a", "05", None, Some("offline")),
-            Arrival::Stopped("offline".into())
+            read("pond-a", "05", None, Some(&offline)),
+            Arrival::Stopped(offline.clone())
         );
         assert_eq!(read("pond-a", "05", Some(false), None), Arrival::NoAccount);
         assert_eq!(read("pond-a", "05", Some(true), None), Arrival::Desk);

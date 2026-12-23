@@ -2,6 +2,7 @@
 //! (once past Connect), the failure up, what was done, and the ink they are drawn in; and the room
 //! the first two take from the window's other layers.
 use super::{Prefs, Screen, Session, Slice, Toast};
+use ducktape_host::locale::Phrase;
 use ducktape_host::session::{Derived, Link, Reads};
 use gpui_kit::{App, AppContext as _, Entity};
 use std::cell::Cell;
@@ -24,9 +25,9 @@ impl Stands {
 
 #[derive(Clone, PartialEq)]
 pub(crate) struct ToastDrawn {
-    pub(crate) lost: Option<(String, String)>,
-    pub(crate) standing: String,
-    pub(crate) passing: String,
+    pub(crate) lost: Option<(String, Phrase)>,
+    pub(crate) standing: Phrase,
+    pub(crate) passing: Phrase,
     pub(crate) dark: bool,
     pub(crate) motion: bool,
 }

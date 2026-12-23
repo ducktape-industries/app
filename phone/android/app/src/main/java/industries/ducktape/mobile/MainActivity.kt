@@ -66,7 +66,6 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         intent?.getStringExtra("DUCKTAPE_PERF")?.let { android.system.Os.setenv("DUCKTAPE_PERF", it, true) }
         super.onCreate(state)
         // the key store first: loading its class loads the library and hands Rust the class
-        DeviceKeyStore.sealedDir = File(noBackupFilesDir, "device-keys")
         check(DeviceKeyStore.started)
         Native.create(this, host, filesDir.path, cacheDir.path)
         Devices.listen(applicationContext)
@@ -103,13 +102,14 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         // a call's ring and a notice's row are this app's own word, read only by the entry no other app can start: no
         // other app takes a ring down or writes a row
         val own = intent?.component?.className == Ring.OWN
-        if (!own && (intent?.hasExtra(Ring.TAG) == true || intent?.hasExtra(Ring.PAYLOAD) == true)) {
+        if (!own && (intent?.hasExtra(Ring.RING) == true || intent?.hasExtra(Ring.PAYLOAD) == true)) {
             Log.w("ducktape", "a ring's or a notice's extra on an intent this app did not make: not read")
         }
         // a call's Answer, or a tap on its notification: its ring goes
-        intent?.getStringExtra(Ring.TAG)?.takeIf { own }?.let {
+        intent?.getStringExtra(Ring.RING)?.takeIf { own }?.let {
             Log.i("ducktape", "a call's ring taken down: $it")
-            Ring.withdraw(this, it)
+            Ring.over(this, it)
+            if (intent.action == Ring.ANSWER) Native.ringAnswered(it)
         }
         // a program's notice opened from the shade: its row read, before its link opens
         intent?.getStringExtra(Ring.PAYLOAD)?.takeIf { own }?.let {
@@ -147,6 +147,15 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
 
     /** This phone's own banner of a program's notice (Rust's `Banners::post`, the app in front): [Ring.banner]. */
     fun banner(payload: String): Boolean = Ring.banner(this, payload)
+
+    /** The language the app speaks, from Rust (`jni.rs` `speaks`). */
+    fun speaks(korean: Boolean) = Spoken.chosen(this, korean)
+
+    /** A notice no push could read, read now (Rust's `os::show`): [Ring.again]. Any thread. */
+    fun showAgain(payload: String) = runOnUiThread { Ring.again(this, payload) }
+
+    /** The person pressed for this app's notices (Rust's `os::allow_notices`): [Ring.allow]. Any thread. */
+    fun allowNotices() = runOnUiThread { Ring.allow(this) }
 
     /**
      * The system bars' icons over the app's appearance (Rust `os::system_bars`, from App settings › Appearance or
@@ -193,6 +202,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
         super.onResume()
         Ring.inFront = true
         Native.resumed(host)
+        Ring.alerts(this)
         Ring.shown(this)
     }
 
@@ -237,6 +247,7 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     /** The person's answer, to the instance on screen then (one made again since the ask hears it too). */
     override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, results: IntArray) {
         if (code == ASK) asked?.offer(results.firstOrNull() == PackageManager.PERMISSION_GRANTED)
+        if (code == Ring.ASK_NOTIFY) Ring.alerts(this)
         if (code == Ring.ASK_NOTIFY && results.firstOrNull() == PackageManager.PERMISSION_GRANTED) {
             Ring.askFullScreenOnce(this)
         }
@@ -426,8 +437,8 @@ class MainActivity : Activity(), SurfaceHolder.Callback {
     }
 
 
-    /** The shade's notices under [tag] taken down (Rust: its row read or cleared, or its program saw it). Any thread. */
-    fun withdrawNotice(tag: String) = runOnUiThread { Ring.withdraw(this, tag) }
+    /** The shade's notices of [chain] under [tag] taken down (Rust: read or cleared, or their program saw them). Any thread. */
+    fun withdrawNotice(chain: String, tag: String) = runOnUiThread { Ring.withdraw(this, chain, tag) }
 
     /** The app's own page in Settings, [page] its `package:` URI: where a refused camera or microphone is allowed. */
     fun openSettings(page: String) = runOnUiThread {

@@ -5,6 +5,7 @@ use std::cell::{Cell, RefCell};
 use std::rc::{Rc, Weak};
 use std::sync::atomic::Ordering;
 
+use ducktape_locale::{Phrase, phrase};
 use futures_channel::{mpsc, oneshot};
 use futures_lite::StreamExt as _;
 use js_sys::Promise;
@@ -53,7 +54,7 @@ pub type Held = Rc<Io>;
 
 /// The app's voice I/O while anything holds it.
 pub struct Io {
-    microphone: RefCell<(Status, String)>,
+    microphone: RefCell<(Status, Phrase)>,
     captures: RefCell<Vec<(u64, HearsCapture)>>,
     track: RefCell<Option<(u64, JsValue)>>,
     speaker: RefCell<Speaker>,
@@ -154,7 +155,10 @@ impl Io {
             .take_if(|(_, on)| !listed.contains(on));
         *self.listed.borrow_mut() = listed;
         if let Some((number, _)) = lost {
-            let gone = Status::Gone("The speaker was disconnected.".into());
+            let gone = Status::Gone(phrase(
+                "The speaker was disconnected.",
+                "스피커 연결이 끊어졌습니다.",
+            ));
             self.say(Happened::Speaker(number, gone));
         }
         self.say(Happened::DevicesChanged);
@@ -377,7 +381,7 @@ impl Devices for Served<'_> {
         self.0.listed.borrow().iter().any(|listed| listed == id)
     }
 
-    fn tell_microphone(&self, status: Status, name: String) {
+    fn tell_microphone(&self, status: Status, name: Phrase) {
         *self.0.microphone.borrow_mut() = (status.clone(), name.clone());
         for heard in told(&self.0.captures) {
             heard(Captured::Status(status.clone(), name.clone()));
@@ -416,17 +420,17 @@ async fn capture(
                 io.heard(frame);
             }
         },
-        move || gone(Status::Gone(String::new()), String::new()),
+        move || gone(Status::Gone(Phrase::default()), Phrase::default()),
     );
     let (stream, name) = match opened.await {
         Ok(opened) => opened,
-        Err(status) => return say(status, String::new()),
+        Err(status) => return say(status, Phrase::default()),
     };
     sounded.store(true, Ordering::Relaxed);
     if let Some(io) = io.upgrade() {
         *io.track.borrow_mut() = Some((number, stream.track()));
     }
-    say(Status::Live, name);
+    say(Status::Live, Phrase::as_is(name));
     let _ = let_go.await;
     if let Some(io) = io.upgrade() {
         io.track.borrow_mut().take_if(|(held, _)| *held == number);

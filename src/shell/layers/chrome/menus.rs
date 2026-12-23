@@ -4,11 +4,13 @@
 
 use super::Chrome;
 use crate::a11y::Control as _;
+use crate::backend::Retype;
 use crate::shell::entities::{
     Account, ChromeDrawn, MenuStates, NodeStates, Overlay, Popover, Session,
 };
 use crate::shell::ink::{Ink, mono, sans, words};
 use crate::shell::status_bar::pulse;
+use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::session::{KnownNetwork, Link, NetworkAction, SWITCHER_TAIL, Standing, Surface};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -20,7 +22,7 @@ impl Chrome {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let t = ducktape_host::locale::Tongue::of(cx);
+        let t = Tongue::of(cx);
         let drawn = self.drawn.read(cx).get().clone();
         let Some(MenuStates::Node(states)) = drawn.menu else {
             return div().into_any_element();
@@ -31,7 +33,8 @@ impl Chrome {
         let placed = crate::backend::placed(&states.network, &states.connected_rpc);
         let now = crate::runtime::notify::wall();
         let (block_age, heard_age) = (now - chain.block_seen, now - chain.heard);
-        let row = |key: &'static str, value: String, code: bool| {
+        let row = |key: Fact, value: Words, code: bool| {
+            let id = key.id();
             div()
                 .flex()
                 .justify_between()
@@ -41,7 +44,7 @@ impl Chrome {
                 .child(
                     sans(400, 13.)
                         .text_color(ink.muted)
-                        .child(words(key, fact_label(key, t))),
+                        .child(words(id, key.said(t))),
                 )
                 .child(
                     match code {
@@ -49,14 +52,14 @@ impl Chrome {
                         false => sans(400, 13.),
                     }
                     .text_color(ink.ink)
-                    .child(words(SharedString::from(format!("{key}/value")), value)),
+                    .child(words(SharedString::from(format!("{id}/value")), value)),
                 )
         };
         let mut rows = vec![];
         if let Some(node) = &chain.node {
             for (key, value, code) in node_facts(node, block_age, ok, t) {
                 rows.push(row(key, value, code));
-                if key == "Epoch" {
+                if key == Fact::Epoch {
                     rows.push(
                         div()
                             .mx(px(16.))
@@ -121,7 +124,7 @@ impl Chrome {
                             .child(
                                 mono(400, 12.)
                                     .text_color(ink.muted)
-                                    .child(words("node", placed)),
+                                    .child(words("node", Words::as_is(placed))),
                             ),
                     ),
             )
@@ -163,12 +166,7 @@ impl Chrome {
         self.popover(Popover::Node, 340., body, ink, window, cx)
     }
 
-    fn other_nodes(
-        &self,
-        networks: &[KnownNetwork],
-        ink: &Ink,
-        t: ducktape_host::locale::Tongue,
-    ) -> Vec<Stateful<Div>> {
+    fn other_nodes(&self, networks: &[KnownNetwork], ink: &Ink, t: Tongue) -> Vec<Stateful<Div>> {
         let Some(current) = networks.iter().find(|network| network.current()) else {
             return Vec::new();
         };
@@ -194,10 +192,10 @@ impl Chrome {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let t = ducktape_host::locale::Tongue::of(cx);
+        let t = Tongue::of(cx);
         let ChromeDrawn { bar, menu } = self.drawn.read(cx).get().clone();
         let Some(MenuStates::Account {
-            words_to_move,
+            retype,
             view: account_view,
             others,
         }) = menu
@@ -229,7 +227,7 @@ impl Chrome {
         }));
         for (program, label) in others {
             let id = format!("account-view/{}", crate::runtime::slug(program));
-            rows = rows.child(self.menu_row(id, label, opens(program, None), ink));
+            rows = rows.child(self.menu_row(id, Words::as_is(label), opens(program, None), ink));
         }
         if bar.debug {
             rows = rows.child(self.menu_row(
@@ -267,10 +265,17 @@ impl Chrome {
                 self.closing(menu, self.on_account(Account::recovery_key_make)),
                 ink,
             ));
-        if words_to_move {
+        if let Some(retype) = retype {
+            let label = match retype {
+                Retype::OpenMessages => t.says(
+                    "Open messages with your recovery key…",
+                    "복구 키로 메시지도 열 수 있게 하기…",
+                ),
+                Retype::Move => t.says("Move your recovery key…", "복구 키 옮기기…"),
+            };
             rows = rows.child(self.menu_row(
                 "recovery-key-move",
-                t.says("Move your recovery key…", "복구 키 옮기기…"),
+                label,
                 self.closing(menu, self.on_account(Account::recover_show)),
                 ink,
             ));
@@ -287,7 +292,7 @@ impl Chrome {
                     .pt(px(10.))
                     .px(px(16.))
                     .pb(px(12.))
-                    .child(sans(500, 16.).child(words("name", name)))
+                    .child(sans(500, 16.).child(words("name", Words::as_is(name))))
                     .child(
                         mono(400, 12.)
                             .text_color(ink.muted)
@@ -326,19 +331,19 @@ impl Chrome {
         ink: &Ink,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let t = ducktape_host::locale::Tongue::of(cx);
+        let t = Tongue::of(cx);
         let Some(MenuStates::Networks(networks)) = self.drawn.read(cx).get().menu.clone() else {
             return div().into_any_element();
         };
         let surface = ink.surface;
         let overlays = self.overlays.clone();
-        let item = |id: SharedString, role: Role, name: String, run: Box<dyn Fn(&mut App)>| {
+        let item = |id: SharedString, role: Role, name: Words, run: Box<dyn Fn(&mut App)>| {
             let overlays = overlays.clone();
             let run = std::cell::Cell::new(Some(run));
             crate::a11y::keyboard(
                 div()
                     .id(id)
-                    .control(role, SharedString::from(name))
+                    .control(role, name)
                     .cursor_pointer()
                     .hover(move |style| style.bg(surface))
                     .on_click(move |_, _, cx| {
@@ -358,8 +363,11 @@ impl Chrome {
                 let current = network.current();
                 let node = network.node_in_use();
                 let name = match current {
-                    true => format!("{} (current)", network.label()),
-                    false => network.label(),
+                    true => t.says(
+                        format!("{} (current)", network.label()),
+                        format!("{}(현재)", network.label()),
+                    ),
+                    false => Words::as_is(network.label()),
                 };
                 let picked = network.offers(Surface::Switcher, false).into_iter().next();
                 let run: Box<dyn Fn(&mut App)> = match picked {
@@ -406,11 +414,11 @@ impl Chrome {
                         .text_color(ink.muted)
                         .child(node.host().to_owned()),
                 )
-                .child(mono(400, 12.).text_color(ink.muted).child(if current {
-                    t.says("Current", "현재")
-                } else {
-                    ""
-                }))
+                .child(
+                    mono(400, 12.)
+                        .text_color(ink.muted)
+                        .children(current.then(|| t.says("Current", "현재"))),
+                )
             })
             .collect();
         let tail = SWITCHER_TAIL.map(|action| {
@@ -427,7 +435,7 @@ impl Chrome {
             item(
                 id.into(),
                 Role::MenuItem,
-                label.into(),
+                label.clone(),
                 Box::new(self.on_network(action)),
             )
             .child(
@@ -506,36 +514,98 @@ fn short_hex(bytes: &[u8]) -> String {
     }
 }
 
+/// What the node popover tells of a node, one row each.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Fact {
+    Height,
+    LastBlock,
+    BlockTime,
+    Epoch,
+    Tip,
+    StateRoot,
+    NodeIdentity,
+    ContractVersion,
+    ChainFounded,
+}
+
+impl Fact {
+    fn id(self) -> &'static str {
+        match self {
+            Fact::Height => "height",
+            Fact::LastBlock => "last-block",
+            Fact::BlockTime => "block-time",
+            Fact::Epoch => "epoch",
+            Fact::Tip => "tip",
+            Fact::StateRoot => "state-root",
+            Fact::NodeIdentity => "node-identity",
+            Fact::ContractVersion => "contract-version",
+            Fact::ChainFounded => "chain-founded",
+        }
+    }
+
+    fn said(self, t: Tongue) -> Words {
+        match self {
+            Fact::Height => t.says("Height", "높이"),
+            Fact::LastBlock => t.says("Last block", "마지막 블록"),
+            Fact::BlockTime => t.says("Block time", "블록 시간"),
+            Fact::Epoch => t.says("Epoch", "에포크"),
+            Fact::Tip => t.says("Tip", "최신 블록"),
+            Fact::StateRoot => t.says("State root", "상태 루트"),
+            Fact::NodeIdentity => t.says("Node identity", "노드 식별자"),
+            Fact::ContractVersion => t.says("Contract version", "계약 버전"),
+            Fact::ChainFounded => t.says("Chain founded", "체인 시작일"),
+        }
+    }
+}
+
 fn node_facts(
     node: &crate::backend::NodeStatus,
     block_age: i64,
     answering: bool,
-    t: ducktape_host::locale::Tongue,
-) -> Vec<(&'static str, String, bool)> {
-    let mut facts = vec![("Height", comma_grouped_count(node.height), true)];
+    t: Tongue,
+) -> Vec<(Fact, Words, bool)> {
+    let mut facts = vec![(
+        Fact::Height,
+        Words::as_is(comma_grouped_count(node.height)),
+        true,
+    )];
     if answering {
         let last = match block_age {
-            ..=0 => t.says("just now", "방금").to_owned(),
+            ..=0 => t.says("just now", "방금"),
             age => t.says(
                 format!("{} ago", ago(age, t)),
                 format!("{} 전", ago(age, t)),
             ),
         };
-        facts.push(("Last block", last, false));
+        facts.push((Fact::LastBlock, last, false));
     }
+    let seconds = format!("{:.1}", node.block_time_ms as f64 / 1000.);
     facts.push((
-        "Block time",
-        format!("{:.1} s", node.block_time_ms as f64 / 1000.),
+        Fact::BlockTime,
+        t.says(format!("{seconds} s"), format!("{seconds}초")),
         false,
     ));
     let (into, of) = epoch_into(node);
+    let epoch = format!("{} · {into} / {of}", node.epoch);
     facts.extend([
-        ("Epoch", format!("{} · {into} / {of}", node.epoch), true),
-        ("Tip", short_hex(&node.tip), true),
-        ("State root", short_hex(&node.root.0), true),
-        ("Node identity", short_hex(&node.identity), true),
-        ("Contract version", node.contract.to_string(), true),
-        ("Chain founded", founding_timestamp_as_day(node.time), false),
+        (Fact::Epoch, Words::as_is(epoch), true),
+        (Fact::Tip, Words::as_is(short_hex(&node.tip)), true),
+        (Fact::StateRoot, Words::as_is(short_hex(&node.root.0)), true),
+        (
+            Fact::NodeIdentity,
+            Words::as_is(short_hex(&node.identity)),
+            true,
+        ),
+        (
+            Fact::ContractVersion,
+            Words::as_is(node.contract.to_string()),
+            true,
+        ),
+        (
+            Fact::ChainFounded,
+            founding_timestamp_as_day(node.time, t),
+            false,
+        ),
     ]);
     facts
 }
@@ -554,7 +624,7 @@ fn epoch_share(node: &crate::backend::NodeStatus) -> f32 {
     }
 }
 
-fn last_heard(height: u64, heard_age: i64, t: ducktape_host::locale::Tongue) -> String {
+fn last_heard(height: u64, heard_age: i64, t: Tongue) -> Words {
     let (height, age) = (comma_grouped_count(height), ago(heard_age, t));
     t.says(
         format!(
@@ -566,23 +636,7 @@ fn last_heard(height: u64, heard_age: i64, t: ducktape_host::locale::Tongue) -> 
     )
 }
 
-fn fact_label(key: &'static str, t: ducktape_host::locale::Tongue) -> &'static str {
-    let korean = match key {
-        "Height" => "높이",
-        "Last block" => "마지막 블록",
-        "Block time" => "블록 시간",
-        "Epoch" => "에포크",
-        "Tip" => "최신 블록",
-        "State root" => "상태 루트",
-        "Node identity" => "노드 식별자",
-        "Contract version" => "계약 버전",
-        "Chain founded" => "체인 시작일",
-        _ => key,
-    };
-    t.says(key, korean)
-}
-
-fn ago(seconds: i64, t: ducktape_host::locale::Tongue) -> String {
+fn ago(seconds: i64, t: Tongue) -> String {
     let (count, unit) = match seconds.max(0) {
         seconds @ ..60 => (seconds, t.says("s", "초")),
         seconds @ 60..3_600 => (seconds / 60, t.says("m", "분")),
@@ -611,19 +665,23 @@ fn ago_stands_for(seconds: i64) -> i64 {
     }
 }
 
-fn founding_timestamp_as_day(time: u64) -> String {
-    crate::runtime::day(match time > 100_000_000_000 {
-        true => time / 1000,
-        false => time,
-    })
+fn founding_timestamp_as_day(time: u64, t: Tongue) -> Words {
+    crate::runtime::day(
+        match time > 100_000_000_000 {
+            true => time / 1000,
+            false => time,
+        },
+        t,
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        ago, ago_stands_for, comma_grouped_count, epoch_into, founding_timestamp_as_day,
+        Fact, ago, ago_stands_for, comma_grouped_count, epoch_into, founding_timestamp_as_day,
         last_heard, node_facts, short_hex,
     };
+    use ducktape_host::locale::{Tongue, Words};
 
     #[test]
     fn an_age_stands_until_its_words_are_due_to_change() {
@@ -644,9 +702,15 @@ mod tests {
         assert_eq!(comma_grouped_count(1_000_000), "1,000,000");
         assert_eq!(short_hex(&[0xab; 32]), "abababab…abab");
         assert_eq!(short_hex(&[1, 2]), "0102");
-        assert_eq!(founding_timestamp_as_day(0), "1 Jan 1970");
-        assert_eq!(founding_timestamp_as_day(1_790_121_600), "23 Sep 2026");
-        assert_eq!(founding_timestamp_as_day(1_790_121_600_000), "23 Sep 2026");
+        assert_eq!(founding_timestamp_as_day(0, Tongue::English), "1 Jan 1970");
+        assert_eq!(
+            founding_timestamp_as_day(1_790_121_600, Tongue::English),
+            "23 Sep 2026"
+        );
+        assert_eq!(
+            founding_timestamp_as_day(1_790_121_600_000, Tongue::English),
+            "23 Sep 2026"
+        );
     }
 
     fn node() -> crate::backend::NodeStatus {
@@ -666,29 +730,32 @@ mod tests {
         }
     }
 
+    fn told(facts: Vec<(Fact, Words, bool)>) -> Vec<(Fact, String)> {
+        let told = facts.into_iter();
+        told.map(|(fact, value, _)| (fact, value.to_string()))
+            .collect()
+    }
+
     #[test]
     fn the_popover_says_what_nodes_says() {
-        let facts: Vec<(&str, String)> =
-            node_facts(&node(), 0, true, ducktape_host::locale::Tongue::English)
-                .into_iter()
-                .map(|(key, value, _)| (key, value))
-                .collect();
         let expected = [
-            ("Height", "4,295"),
-            ("Last block", "just now"),
-            ("Block time", "1.0 s"),
-            ("Epoch", "67 · 8 / 64"),
-            ("Tip", "b2b2b2b2…b2b2"),
-            ("State root", "41414141…4141"),
-            ("Node identity", "24242424…2424"),
-            ("Contract version", "1"),
-            ("Chain founded", "23 Sep 2026"),
+            (Fact::Height, "4,295"),
+            (Fact::LastBlock, "just now"),
+            (Fact::BlockTime, "1.0 s"),
+            (Fact::Epoch, "67 · 8 / 64"),
+            (Fact::Tip, "b2b2b2b2…b2b2"),
+            (Fact::StateRoot, "41414141…4141"),
+            (Fact::NodeIdentity, "24242424…2424"),
+            (Fact::ContractVersion, "1"),
+            (Fact::ChainFounded, "23 Sep 2026"),
         ];
-        let expected: Vec<(&str, String)> = expected
-            .iter()
-            .map(|(key, value)| (*key, value.to_string()))
-            .collect();
+        let expected = expected.map(|(fact, value)| (fact, value.to_owned()));
+        let facts = told(node_facts(&node(), 0, true, Tongue::English));
         assert_eq!(facts, expected);
+        let korean = told(node_facts(&node(), 0, true, Tongue::Korean));
+        assert_eq!(korean[1], (Fact::LastBlock, "방금".to_owned()));
+        assert_eq!(korean[2], (Fact::BlockTime, "1.0초".to_owned()));
+        assert_eq!(Fact::Height.said(Tongue::Korean), "높이");
         let closed = crate::backend::NodeStatus {
             height: 4351,
             epoch: 68,
@@ -699,24 +766,20 @@ mod tests {
 
     #[test]
     fn a_node_not_answering_says_when_it_was_last_heard() {
-        let keys: Vec<&str> =
-            node_facts(&node(), 38, false, ducktape_host::locale::Tongue::English)
-                .into_iter()
-                .map(|(key, _, _)| key)
-                .collect();
-        assert!(!keys.contains(&"Last block"), "{keys:?}");
+        let facts = told(node_facts(&node(), 38, false, Tongue::English));
+        assert!(facts.iter().all(|(fact, _)| *fact != Fact::LastBlock));
         assert_eq!(
-            last_heard(4295, 38, ducktape_host::locale::Tongue::English),
+            last_heard(4295, 38, Tongue::English),
             "Last heard at block 4,295, 38s ago. The numbers below are what it said then."
         );
         assert_eq!(
-            node_facts(&node(), 13, true, ducktape_host::locale::Tongue::English)[1].1,
+            node_facts(&node(), 13, true, Tongue::English)[1].1,
             "13s ago"
         );
         assert!(
-            last_heard(4295, 150, ducktape_host::locale::Tongue::English)
+            last_heard(4295, 150, Tongue::English)
                 .starts_with("Last heard at block 4,295, 2m ago.")
         );
-        assert_eq!(ago(-1, ducktape_host::locale::Tongue::English), "0s");
+        assert_eq!(ago(-1, Tongue::English), "0s");
     }
 }

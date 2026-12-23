@@ -21,7 +21,7 @@ fn add(center: &mut Center, seq: u64, thread: Option<u64>, at: i64) {
         About {
             item: "r1".into(),
             thread,
-            attributed: true,
+            change: Some(61),
             ..About::default()
         },
         at,

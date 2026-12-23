@@ -2,16 +2,19 @@
 //! picture encoded and decoded by the system's codec, the voice by Opus.
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use ducktape_av::codec::{AudioEncoder, FRAME, VideoDecoder, VideoEncoder};
 use ducktape_av::{CameraFeed, Status};
+use ducktape_locale::{Both, phrase};
 use futures::channel::oneshot;
 
-use super::pieces::{News, Teller, VOICE_BITRATE, Woke, woke};
+use super::pieces::{
+    News, PICTURE, Teller, VOICE_BITRATE, Woke, a_newer_app_sent_it, no_picture_shown, unsent, woke,
+};
 use crate::backend::live::media::{
-    AudioNumbering, Chunker, FRESH, Frame, GOP, Ladder, Pace, PictureKind, Reassembler, Received,
-    Rung, Sent, VoiceRate,
+    AudioNumbering, Chunker, Frame, Ladder, Pace, PictureKind, Reassembler, Received, Rung, Sent,
+    Viewers, VoiceRate,
 };
 use crate::backend::live::{Data, Object, Outbox, Pushed};
 use crate::runtime::{HostPublication, HostSubscription, Subscribed, TrackHeard};
@@ -28,8 +31,9 @@ pub(super) fn run<F: Future<Output = ()>>(
         .spawn(move || futures::executor::block_on(body()));
     if let Err(error) = started {
         tracing::error!(target: "ducktape::call", %error, "{name} thread did not start");
-        teller.say(News::Unsupported(format!(
-            "the call did not start: {error}"
+        teller.say(News::Unsupported(phrase(
+            format!("the call did not start: {error}"),
+            format!("통화를 시작하지 못했습니다: {error}"),
         )));
     }
 }
@@ -43,7 +47,7 @@ pub(super) struct VoiceOut {
 }
 
 impl VoiceOut {
-    pub(super) fn new(objects: Arc<Outbox>, _: &Teller, _: &str) -> Result<Self, String> {
+    pub(super) fn new(objects: Arc<Outbox>, _: &Teller, _: Both<&str>) -> Result<Self, String> {
         Ok(Self {
             objects,
             encoder: AudioEncoder::new(VOICE_BITRATE)?,
@@ -99,20 +103,25 @@ impl Pictures {
         let started = Instant::now();
         let mut ladder = Ladder::new(started, kind);
         let mut encoder = encoder_at(ladder.rung())
-            .map_err(|why| teller.say(News::Unsupported(format!("no picture sent: {why}"))))
+            .map_err(|why| teller.say(News::Unsupported(unsent(PICTURE, &why))))
             .ok();
         let mut pictures = feed.listen_as_encoder();
         feed.tapped.store(encoder.is_some(), Ordering::Relaxed);
         let mut chunker = Chunker::default();
-        let mut subscribers = 0u32;
-        let mut up = false;
+        let mut viewers = Viewers::default();
         let mut want_key = false;
         let mut pace = Pace::default();
         let mut last: Option<ducktape_av::Picture> = None;
+        let mut newest_sent = false;
+        let mut left_out = false;
         let mut shape = (0u32, 0u32);
         let mut counted = Sent::default();
         loop {
-            match woke(&mut ended, &mut publication, &mut pictures).await {
+            let woke = match std::mem::take(&mut left_out) {
+                true => Woke::Asked(()),
+                false => woke(&mut ended, &mut publication, &mut pictures).await,
+            };
+            match woke {
                 Woke::Ended => break,
                 Woke::Asked(()) => {}
                 Woke::Heard(heard) => {
@@ -120,19 +129,13 @@ impl Pictures {
                         TrackHeard::Up { subscribers } => Some(*subscribers),
                         TrackHeard::Waiting | TrackHeard::Ended { .. } | TrackHeard::None => None,
                     };
-                    if up && watched.is_none() {
+                    if viewers.up() && watched.is_none() {
                         told_sent(&track, "call_video_sent", &counted);
                     }
-                    if let Some(now_watch) = watched {
-                        if !up {
-                            chunker.cut();
-                        }
-                        let stale = chunker.age(Instant::now()).is_none_or(|age| age > FRESH);
-                        let someone_new_waits = now_watch > subscribers && stale;
-                        want_key |= !up || someone_new_waits;
-                        subscribers = now_watch;
+                    if !viewers.up() {
+                        chunker.cut();
                     }
-                    up = watched.is_some();
+                    want_key |= viewers.heard(watched);
                     teller.say(News::Track(heard));
                 }
             }
@@ -149,15 +152,17 @@ impl Pictures {
                     picture.flip_horizontal();
                 }
                 last = Some(picture);
+                newest_sent = false;
             }
             let (Some(encoder), Some(picture)) = (&mut encoder, &last) else {
                 continue;
             };
-            if !up || subscribers == 0 {
+            if !viewers.watching() {
                 continue;
             }
             let paced = fresh && pace.admits(now, ladder.rung().fps);
-            let sends = paced || want_key;
+            let replayed = chunker.replays_the_newest(newest_sent);
+            let sends = paced || (want_key && !replayed);
             if !sends {
                 continue;
             }
@@ -169,11 +174,12 @@ impl Pictures {
                 counted.size_refused += 1;
                 continue;
             }
-            if want_key || chunker.age(now).is_some_and(|age| age > GOP) {
+            if want_key || chunker.pictures() >= rung.group() {
                 encoder.keyframe();
                 want_key = false;
             }
-            let packet = match encoder.encode(picture, now - started) {
+            let at = Duration::from_millis((now - started).as_millis() as u64);
+            let packet = match encoder.encode(picture, at) {
                 Ok(Some(packet)) => packet,
                 Ok(None) => {
                     counted.skipped += 1;
@@ -188,11 +194,17 @@ impl Pictures {
             counted.frames += 1;
             counted.keyframes += u64::from(packet.keyframe);
             let frame = Frame {
-                ts_ms: (now - started).as_millis() as u32,
+                ts_ms: packet.at.as_millis() as u32,
                 keyframe: packet.keyframe,
                 data: packet.data,
             };
-            for object in chunker.push(&frame, now) {
+            let packed = chunker.push(&frame);
+            newest_sent = packet.at == at && !packed.full;
+            if packed.full {
+                want_key = true;
+                left_out = !frame.keyframe;
+            }
+            for object in packed.objects {
                 let pushed = publication.push(object);
                 counted.pushed(&pushed);
                 match pushed {
@@ -248,10 +260,9 @@ pub(super) async fn pictures_played(
     teller: Teller,
     track: String,
 ) {
-    let unsupported = |why| teller.say(News::Unsupported(format!("no picture shown: {why}")));
+    let unsupported = |why: String| teller.say(News::Unsupported(no_picture_shown(&why)));
     let mut decoder = VideoDecoder::new().map_err(unsupported).ok();
     let mut frames = Reassembler::default();
-    let mut showing = false;
     let mut live = false;
     let mut received = Received::default();
     while let Some(item) = subscription.recv().await {
@@ -260,7 +271,6 @@ pub(super) async fn pictures_played(
                 live &= !matches!(heard, TrackHeard::Ended { .. });
                 if matches!(heard, TrackHeard::Up { .. }) {
                     frames.reset();
-                    showing = false;
                     decoder = decoder.and_then(|_| VideoDecoder::new().map_err(unsupported).ok());
                 }
                 teller.say(News::Track(heard));
@@ -280,26 +290,19 @@ pub(super) async fn pictures_played(
             told(&track, "call_video_group_cut", &received);
         }
         let frame = frames.push(data);
-        let lost_its_place = showing && !frames.armed();
-        if lost_its_place {
-            showing = false;
-            received.rejoins += 1;
-            told(&track, "call_video_lost_place", &received);
-            subscription.rejoin();
-            continue;
+        if frames.is_of_a_later_format() {
+            teller.say(News::Unsupported(a_newer_app_sent_it()));
+            break;
         }
-        let Some(frame) = frame else {
-            continue;
+        received.frames += u64::from(frame.is_some());
+        let decoded = match (&frame, &mut decoder) {
+            (Some(frame), Some(decoder)) => decoder.decode(&frame.data),
+            _ => Ok(None),
         };
-        received.frames += 1;
-        let Some(decoder) = &mut decoder else {
-            continue;
-        };
-        match decoder.decode(&frame.data) {
+        match decoded {
             Ok(Some(picture)) => {
                 received.decoded += 1;
-                if !showing {
-                    showing = true;
+                if frames.shown() {
                     told(&track, "call_video_showing", &received);
                 }
                 feed.show(picture);
@@ -312,8 +315,13 @@ pub(super) async fn pictures_played(
             Ok(None) => {}
             Err(_) => {
                 received.undecodable += 1;
-                frames.reset();
+                frames.broke();
             }
+        }
+        if frames.lost_its_place() {
+            received.rejoins += 1;
+            told(&track, "call_video_lost_place", &received);
+            subscription.rejoin();
         }
     }
     told(&track, "call_video_ended", &received);

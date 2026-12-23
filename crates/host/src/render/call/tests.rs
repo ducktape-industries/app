@@ -92,23 +92,42 @@ fn heard_live() -> Standing {
 fn what_is_wrong_with_the_speaker_is_said_while_it_holds_and_never_as_the_voices_own() {
     let mut standing = heard_live();
     standing.heard(News::Speaking(true));
-    assert!(standing.played().speaking);
+    assert!(standing.played(Tongue::English).speaking);
     let speaker = |status, instead| News::Speaker(voice::Speaker { status, instead });
     standing.heard(speaker(Status::Starting, true));
-    let told = standing.played();
+    let told = standing.played(Tongue::English);
     assert!(!told.speaker_problem.is_empty(), "from the first moment");
     assert!(!told.speaking, "nothing sounds yet");
     standing.heard(speaker(Status::Live, true));
-    let elsewhere = standing.played();
+    let elsewhere = standing.played(Tongue::English);
     assert_eq!(elsewhere.speaker_problem, told.speaker_problem);
     assert!(elsewhere.speaking);
     standing.heard(speaker(Status::NoDevice, true));
-    let told = standing.played();
+    let told = standing.played(Tongue::English);
     assert_eq!(told.speaker_problem, "No speaker found.");
     assert_eq!(told.status, wire::MediaStatus::Live, "the voice arrives");
     assert_eq!(told.detail, "");
     standing.heard(speaker(Status::Live, false));
-    assert_eq!(standing.played().speaker_problem, "");
+    assert_eq!(standing.played(Tongue::English).speaker_problem, "");
+}
+
+#[test]
+fn what_a_call_says_is_said_in_the_readers_language() {
+    let mut standing = heard_live();
+    standing.heard(News::Detail(LESS_PICTURE.into()));
+    assert_eq!(
+        standing.played(Tongue::Korean).detail,
+        "화질을 낮춰 보내는 중"
+    );
+    standing.heard(News::Unsupported(unsent(VOICE, "no encoder")));
+    assert_eq!(
+        standing.played(Tongue::Korean).detail,
+        "음성을 보내지 못했습니다: no encoder"
+    );
+    assert_eq!(
+        standing.played(Tongue::English).detail,
+        "no voice sent: no encoder"
+    );
 }
 
 #[test]
@@ -116,9 +135,12 @@ fn a_voice_whose_track_came_back_is_no_longer_gone_before_it_is_heard() {
     let mut standing = heard_live();
     let code = "publisher_gone".into();
     standing.heard(News::Track(TrackHeard::Ended { code }));
-    assert_eq!(standing.played().status, wire::MediaStatus::Gone);
+    assert_eq!(
+        standing.played(Tongue::English).status,
+        wire::MediaStatus::Gone
+    );
     standing.heard(News::Track(TrackHeard::Up { subscribers: 0 }));
-    let told = standing.played();
+    let told = standing.played(Tongue::English);
     assert_eq!(told.status, wire::MediaStatus::Starting);
     assert_eq!(told.detail, "");
 }

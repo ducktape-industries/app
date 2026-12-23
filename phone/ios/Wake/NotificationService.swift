@@ -1,23 +1,26 @@
 import Foundation
 import UserNotifications
 
-/// Words a push's wake as the notice it names (`crates/wake-extension`, which reads the records and moves that network's
-/// shown mark in WakeStore itself); the push's own placeholder stays when nothing can be worded or the system's time runs out.
+/// Words a push on its way to the screen (`crates/wake-extension`, which opens its letter with what the app kept in
+/// WakeStore and reads the notice from its own network). The words the letter alone gives stand first, so a notice whose
+/// network does not answer before the system's time runs out still says which network it is of.
 final class NotificationService: UNNotificationServiceExtension {
   private let lock = NSLock()
   private var handler: ((UNNotificationContent) -> Void)?
-  private var placeholder: UNNotificationContent?
+  private var shown: UNNotificationContent?
 
   override func didReceive(
     _ request: UNNotificationRequest, withContentHandler contentHandler: @escaping (UNNotificationContent) -> Void
   ) {
+    let wake = request.content.userInfo["wake"] as? String ?? ""
+    let opened = Woken.answered(ducktape_wake_opened(wake, Woken.languages), free: ducktape_wake_free)
     lock.lock()
     handler = contentHandler
-    placeholder = request.content
+    shown = Self.saying(opened, over: request.content)
     lock.unlock()
-    guard let wake = request.content.userInfo["wake"] as? String else { return finish(nil) }
     DispatchQueue.global(qos: .userInitiated).async {
-      self.finish(Self.worded(request.content, wake))
+      let woken = Woken.answered(ducktape_wake_woken(wake, Woken.languages), free: ducktape_wake_free)
+      self.finish(Self.saying(woken, over: request.content))
     }
   }
 
@@ -28,34 +31,16 @@ final class NotificationService: UNNotificationServiceExtension {
   private func finish(_ content: UNNotificationContent?) {
     lock.lock()
     let handler = self.handler
-    let shown = content ?? placeholder
+    let shown = content ?? self.shown
     self.handler = nil
     lock.unlock()
     guard let handler, let shown else { return }
     handler(shown)
   }
 
-  private static func worded(_ pushed: UNNotificationContent, _ wake: String) -> UNNotificationContent? {
-    guard let text = ducktape_wake_compose(wake) else { return nil }
-    defer { ducktape_wake_free(text) }
-    guard let shown = try? JSONDecoder().decode(Shown.self, from: Data(String(cString: text).utf8)) else { return nil }
-    guard let content = pushed.mutableCopy() as? UNMutableNotificationContent else { return nil }
-    content.title = shown.title
-    content.body = shown.body
-    if let thread = shown.thread { content.threadIdentifier = thread }
-    var info = content.userInfo
-    if let link = shown.link { info["link"] = link }
-    if let tag = shown.tag { info["tag"] = tag }
-    content.userInfo = info
+  private static func saying(_ said: Woken?, over pushed: UNNotificationContent) -> UNNotificationContent {
+    guard let said, let content = pushed.mutableCopy() as? UNMutableNotificationContent else { return pushed }
+    said.dress(content)
     return content
   }
-}
-
-/// What `ducktape_wake_compose` answers as JSON: the notice worded.
-private struct Shown: Decodable {
-  let title: String
-  let body: String
-  let link: String?
-  let tag: String?
-  let thread: String?
 }

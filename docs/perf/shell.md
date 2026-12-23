@@ -108,9 +108,10 @@ and `a_derived_slice_notifies_only_when_what_it_derives_moves` and
 No clock beats for the whole app. Each timer belongs to the entity whose
 value it moves, and a layer draws only for the entities it observes:
 
-- The node's height reaches the app on `Session`'s follow of the node's
-  `/v1/heads` (`head_heard`, `crates/host/src/session/node.rs`), not on a
-  timer: each head it hears is written to `Chain` (`Chain::set`).
+- The node's height reaches the app as the heads of the one session it keeps
+  to that node (`crates/noded-client/src/session.rs`; `/v1/heads` on a node that
+  names no `session_follows`), not on a timer: each head it hears (`head_heard`,
+  `crates/host/src/session/node.rs`) is written to `Chain` (`Chain::set`).
 - A notice of something done takes itself down on its own timer (`Toast::done`,
   `crates/host/src/session/toast.rs`).
 - An open node or bell menu draws again when the first of its shown ages is

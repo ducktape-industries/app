@@ -91,7 +91,7 @@ fn downs(up: &Up) -> Vec<Answer> {
     std::mem::take(&mut *lock(up))
         .into_iter()
         .map(|gone| {
-            Ok(methods::encode(&Watching::Announce(LiveAnnounce {
+            Ok(wire::encode(&Watching::Announce(LiveAnnounce {
                 up: false,
                 ..gone
             })))
@@ -204,7 +204,7 @@ fn live_mode(mode: Mode) -> LiveMode {
 }
 
 pub(super) fn publish(view: &mut View, id: u64, payload: &[u8]) {
-    let ask = match methods::decode::<LivePublish>(payload) {
+    let ask = match wire::decode_asked::<LivePublish>(payload) {
         Ok(ask) => ask,
         Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
     };
@@ -323,12 +323,12 @@ async fn publishing(
                     crate::perf::count(key, "live.tracks", 1);
                     continue;
                 }
-                Heard::Subscribers(count) => Ok(methods::encode(&Publishing::Subscribers(count))),
+                Heard::Subscribers(count) => Ok(wire::encode(&Publishing::Subscribers(count))),
                 Heard::Dropped(code) => Err(wire::Error::new(
                     code.as_str(),
                     "the node dropped an object of this track",
                 )),
-                Heard::Waiting => Ok(methods::encode(&Publishing::Waiting)),
+                Heard::Waiting => Ok(wire::encode(&Publishing::Waiting)),
                 Heard::Closed(refusal) => return items.last(refusal),
                 Heard::Subscribed { .. } | Heard::Announce { .. } => continue,
             };
@@ -340,7 +340,7 @@ async fn publishing(
 }
 
 pub(super) fn send(view: &mut View, id: u64, payload: &[u8]) {
-    let send = match methods::decode::<LiveSend>(payload) {
+    let send = match wire::decode_asked::<LiveSend>(payload) {
         Ok(send) => send,
         Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
     };
@@ -375,7 +375,7 @@ pub(super) fn send(view: &mut View, id: u64, payload: &[u8]) {
             crate::perf::count(view.perf_key(), "live.objects_out", 1)
         }
         Pushed::Cut(group) => {
-            let cut = methods::encode(&Publishing::Cut { group });
+            let cut = wire::encode(&Publishing::Cut { group });
             view.replies.item(publication_id, Ok(cut), false);
         }
         Pushed::Dropped => {}
@@ -391,7 +391,7 @@ pub(super) fn send(view: &mut View, id: u64, payload: &[u8]) {
 }
 
 pub(super) fn subscribe(view: &mut View, id: u64, payload: &[u8]) {
-    let ask = match methods::decode::<LiveSubscribe>(payload) {
+    let ask = match wire::decode_asked::<LiveSubscribe>(payload) {
         Ok(ask) => ask,
         Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
     };
@@ -469,7 +469,7 @@ async fn subscribing(
             if matches!(item, LiveItem::Object { .. }) {
                 crate::perf::count(key, "live.objects_in", 1);
             }
-            if !items.send(Ok(methods::encode(&item))).await {
+            if !items.send(Ok(wire::encode(&item))).await {
                 return;
             }
         }
@@ -493,7 +493,7 @@ fn live_item(data: Data) -> LiveItem {
 }
 
 pub(super) fn tracks(view: &mut View, id: u64, payload: &[u8]) {
-    let room = match methods::decode::<String>(payload) {
+    let room = match wire::decode_asked::<String>(payload) {
         Ok(room) => room,
         Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
     };
@@ -539,7 +539,7 @@ async fn watching(session: Arc<dyn Session>, namespace: String, up: Up, mut item
                     up,
                 },
                 Heard::Waiting => {
-                    if !items.send(Ok(methods::encode(&Watching::Waiting))).await {
+                    if !items.send(Ok(wire::encode(&Watching::Waiting))).await {
                         return;
                     }
                     continue;
@@ -558,7 +558,7 @@ async fn watching(session: Arc<dyn Session>, namespace: String, up: Up, mut item
                 }
             }
             if !items
-                .send(Ok(methods::encode(&Watching::Announce(announce))))
+                .send(Ok(wire::encode(&Watching::Announce(announce))))
                 .await
             {
                 return;
@@ -673,7 +673,7 @@ impl HostSubscription {
         self.items.recv().await
     }
 
-    #[cfg_attr(any(not(feature = "call"), feature = "browser"), allow(dead_code))]
+    #[cfg_attr(not(feature = "call"), allow(dead_code))]
     pub(crate) fn rejoin(&self) {
         let _ = self.rejoin.send(());
     }

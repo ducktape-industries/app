@@ -2,7 +2,7 @@
 //! each reads what the other kept, and a change that did not land is answered so and read by no one.
 
 use super::WebDisk;
-use crate::idb;
+use ducktape_web_store::idb;
 use noded_client::fs::{Bytes, Change, Disk as _};
 use std::path::Path;
 use std::sync::Arc;

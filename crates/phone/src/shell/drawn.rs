@@ -2,6 +2,7 @@
 //! part, read in render only while its part is on screen, so an owner that moves redraws the
 //! window only when what is on screen changes.
 use super::join;
+use ducktape_host::locale::Phrase;
 use ducktape_host::runtime::RailRow;
 use ducktape_host::session::{Derived, KnownState, Link, Reads, SessionState, Shared};
 use gpui_kit::{App, AppContext as _, Entity};
@@ -18,7 +19,7 @@ pub(super) struct Heading {
     pub(super) connecting: bool,
     pub(super) link: Link,
     pub(super) reaching: String,
-    pub(super) error: String,
+    pub(super) error: Phrase,
 }
 
 /// What the Account tab draws beyond its heading and the rail's rows.

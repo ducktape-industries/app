@@ -3,12 +3,14 @@
 //! access info is held, and how far each has come. A test's nodes are its own thread's, as its
 //! records are.
 
+use ducktape_locale::{Phrase, Tongue, Words};
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, OnceLock};
 
 pub use ducktape_reach::Reaching;
 use ducktape_reach::{Node, Reach, Unmet};
 use node_seal::reach::{Pass, Proof, VOUCHED};
+use noded_client::words::because;
 use tokio::sync::watch;
 
 use super::HeldAccess;
@@ -136,37 +138,55 @@ pub async fn vouched(signer: &dyn noded_client::Signer, node: &[u8; 32]) -> Opti
 
 /// What a person reads of `reaching`: each coordinator's step that failed, and only what that
 /// coordinator said (spec page 1795990001); nothing while the node is sought or linked.
-pub fn unreached(reaching: &Reaching) -> String {
+pub fn unreached(reaching: &Reaching) -> Phrase {
     match reaching {
-        Reaching::Seeking | Reaching::Linked => String::new(),
-        Reaching::Unstarted(why) => {
-            format!("This device could not start reaching nodes from anywhere: {why}.")
-        }
-        Reaching::Unmet(steps) => {
+        Reaching::Seeking | Reaching::Linked => Phrase::default(),
+        Reaching::Unstarted(why) => because(
+            "This device could not start reaching nodes from anywhere",
+            "이 기기가 어디서나 노드에 연결하는 기능을 시작하지 못했습니다",
+            why,
+        ),
+        Reaching::Unmet(steps) => Phrase::each(|tongue| {
             let said = steps.iter().map(|(at, unmet)| match unmet {
-                Unmet::Unreached => format!("Could not reach {at}."),
-                Unmet::Unlinked => {
-                    format!("{at} answered, but this node's key is not linked to it now.")
-                }
+                Unmet::Unreached => tongue.says(
+                    format!("Could not reach {at}."),
+                    format!("{at}에 연결하지 못했습니다."),
+                ),
+                Unmet::Unlinked => tongue.says(
+                    format!("{at} answered, but this node's key is not linked to it now."),
+                    format!("{at}이(가) 응답했지만 지금 이 노드의 키가 연결돼 있지 않습니다."),
+                ),
                 Unmet::Undialed { inside } => {
-                    let why = shut(*inside);
-                    format!("{at} introduced this device, but no direct link opened. {why}")
+                    let why = shut(*inside, tongue);
+                    tongue.says(
+                        format!("{at} introduced this device, but no direct link opened. {why}"),
+                        format!(
+                            "{at}이(가) 이 기기를 소개했지만 직접 연결이 열리지 않았습니다. {why}"
+                        ),
+                    )
                 }
             });
-            said.collect::<Vec<_>>().join(" ")
-        }
+            Words::joined(said, " ")
+        }),
     }
 }
 
 /// What may keep a direct link shut: this app's own permission where an address `inside` this
 /// device's network was dialed and the system asks for one, else either end's network.
-fn shut(inside: bool) -> String {
+fn shut(inside: bool, tongue: Tongue) -> Words {
     let facts = crate::contract::os().facts();
-    match facts.local_network_page.filter(|_| inside) {
-        Some(page) => format!("If Local Network is off for Ducktape, turn it on in {page}."),
-        None => format!(
-            "This {}'s network or the node's may not allow one.",
-            facts.device_noun
+    let device = facts.device_noun.of(tongue);
+    let asked = facts.local_network_page.filter(|_| inside);
+    match asked.as_ref().map(|page| page.of(tongue)) {
+        Some(page) => tongue.says(
+            format!("If Local Network is off for Ducktape, turn it on in {page}."),
+            format!("Ducktape의 로컬 네트워크 접근이 꺼져 있다면 {page}에서 켜 주세요."),
+        ),
+        None => tongue.says(
+            format!("This {device}'s network or the node's may not allow one."),
+            format!(
+                "이 {device}의 네트워크나 노드의 네트워크가 직접 연결을 막고 있을 수 있습니다."
+            ),
         ),
     }
 }

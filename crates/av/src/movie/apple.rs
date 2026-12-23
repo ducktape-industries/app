@@ -1,6 +1,7 @@
 //! A video file through AVFoundation: an image generator draws its first picture as its poster and
 //! a player, made at each play from the start, decodes it, plays its sound and keeps its time; both
 //! read each range they ask for through a resource loader of ours from the file's `MovieBytes`.
+use ducktape_locale::{Both, Phrase, phrase};
 use std::collections::HashMap;
 use std::ffi::c_void;
 use std::ptr::NonNull;
@@ -88,14 +89,24 @@ struct Playing {
 // one thread at a time
 unsafe impl Send for Player {}
 
+const UNPLAYED: Both<&str> = Both::new(
+    "The system can't play this video.",
+    "시스템이 이 동영상을 재생하지 못합니다.",
+);
+
 impl Player {
     pub(super) fn open(
         bytes: Arc<dyn MovieBytes>,
         name: &str,
         poster: bool,
         heard: Box<dyn Fn() + Send + Sync>,
-    ) -> Result<Self, String> {
-        let unopened = || "The system can't open this video.".to_owned();
+    ) -> Result<Self, Phrase> {
+        let unopened = || {
+            phrase(
+                "The system can't open this video.",
+                "시스템이 이 동영상을 열지 못합니다.",
+            )
+        };
         let queue = DispatchQueue::new("industries.ducktape.movie", None);
         let loader = Loader::new(Loading {
             bytes,
@@ -138,7 +149,7 @@ impl Player {
         })
     }
 
-    pub(super) fn play(&mut self) -> Result<(), String> {
+    pub(super) fn play(&mut self) -> Result<(), Phrase> {
         if self.playing.is_none() {
             self.ended.store(false, Ordering::Relaxed);
             self.playing = Some(self.playing()?);
@@ -187,7 +198,7 @@ impl Player {
         }
     }
 
-    pub(super) fn failure(&self) -> Option<String> {
+    pub(super) fn failure(&self) -> Option<Phrase> {
         let playing = self.playing.as_ref()?;
         // SAFETY: AVPlayerItem's documented `status` and `error`
         unsafe {
@@ -197,8 +208,8 @@ impl Player {
             }
             let error: Option<Retained<NSError>> = msg_send![&*playing.item, error];
             Some(match error {
-                Some(error) => error.localizedDescription().to_string(),
-                None => "The system can't play this video.".to_owned(),
+                Some(error) => crate::feed::theirs(&*error),
+                None => UNPLAYED.into(),
             })
         }
     }
@@ -207,14 +218,17 @@ impl Player {
         self.ended.load(Ordering::Relaxed)
     }
 
-    fn playing(&self) -> Result<Playing, String> {
+    fn playing(&self) -> Result<Playing, Phrase> {
         #[cfg(target_os = "ios")]
         let _sound = crate::ios::activate(crate::backend::Holds::Speaker(Arc::new(|_| {})))
             .map_err(|status| match status {
                 crate::Status::Failed(why) => why,
-                _ => "The phone's sound is taken by something else.".to_owned(),
+                _ => phrase(
+                    "The phone's sound is taken by something else.",
+                    "다른 앱이 휴대폰의 소리를 쓰고 있습니다.",
+                ),
             })?;
-        let unplayed = || "The system can't play this video.".to_owned();
+        let unplayed = || Phrase::from(UNPLAYED);
         let asset = &*self.asset;
         // SAFETY: AVFoundation's documented constructors and setters, each on an object made here
         let (player, item, output) = unsafe {

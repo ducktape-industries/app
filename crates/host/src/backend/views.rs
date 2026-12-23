@@ -212,7 +212,7 @@ async fn asked(
 
 fn asked_error(asked: noded_client::Asked) -> Fetch {
     match asked {
-        noded_client::Asked::Unsigned(refusal) => Fetch::Refused(refusal.0),
+        noded_client::Asked::Unsigned(refusal) => Fetch::Unsigned(refusal.0),
         noded_client::Asked::Node(error) => fetch_error(error),
     }
 }

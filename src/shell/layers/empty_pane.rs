@@ -14,6 +14,7 @@ use super::super::spin::{FigureStage, Spin};
 use super::super::{WindowKey, WindowKind, WindowRoot, chord_label};
 use crate::a11y::Control as _;
 use crate::runtime::{RailRow, Ships};
+use ducktape_host::locale::{Tongue, Words};
 use gpui_kit::component::input::{Input, InputEvent, InputState};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -34,11 +35,13 @@ fn matching(rows: Vec<RailRow>, query: &str) -> Vec<RailRow> {
         .collect()
 }
 
-fn empty_panes_message(rail: &[RailRow], t: ducktape_host::locale::Tongue) -> Option<&'static str> {
-    (rail.iter().all(|row| row.ships == Ships::Nothing)).then_some(t.says(
-        "This network runs no program with a view.",
-        "이 네트워크에는 화면이 있는 프로그램이 없습니다.",
-    ))
+fn empty_panes_message(rail: &[RailRow], t: Tongue) -> Option<Words> {
+    (rail.iter().all(|row| row.ships == Ships::Nothing)).then(|| {
+        t.says(
+            "This network runs no program with a view.",
+            "이 네트워크에는 화면이 있는 프로그램이 없습니다.",
+        )
+    })
 }
 
 enum Place {
@@ -115,7 +118,7 @@ impl EmptyPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let t = ducktape_host::locale::Tongue::of(cx);
+        let t = Tongue::of(cx);
         let field = cx.new(|cx| {
             InputState::new(window, cx).placeholder(t.says("Open a program", "프로그램 열기"))
         });
@@ -251,12 +254,7 @@ impl EmptyPane {
         self.on_desk(cx, |desk, cx| desk.open_here(index, program, window, cx));
     }
 
-    fn desk_body(
-        stage: &FigureStage,
-        rail: &[RailRow],
-        ink: &Ink,
-        t: ducktape_host::locale::Tongue,
-    ) -> AnyElement {
+    fn desk_body(stage: &FigureStage, rail: &[RailRow], ink: &Ink, t: Tongue) -> AnyElement {
         div()
             .size_full()
             .flex()
@@ -307,7 +305,7 @@ impl EmptyPane {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let t = ducktape_host::locale::Tongue::of(cx);
+        let t = Tongue::of(cx);
         use ink::*;
         let (rail, badges) = {
             let programs = self.programs.read(cx).get();
@@ -358,16 +356,15 @@ impl EmptyPane {
             let program = row.program;
             let picked = focused && nth == pick;
             let name = super::tab_label(row);
-            let note = match badges.get(program).copied().unwrap_or(0) {
-                0 => String::new(),
-                count => format!("{count} unread"),
-            };
+            let unread = badges.get(program).copied().filter(|count| *count > 0);
+            let note = unread
+                .map(|count| t.says(format!("{count} unread"), format!("읽지 않음 {count}개")));
             sans(400, 15.)
                 .id(SharedString::from(format!(
                     "empty/{}",
                     crate::runtime::slug(program)
                 )))
-                .control(Role::ListBoxOption, SharedString::from(name.clone()))
+                .control(Role::ListBoxOption, name.clone())
                 .aria_selected(picked)
                 .when(picked, |row| row.aria_active_descendant())
                 .flex()
@@ -387,7 +384,7 @@ impl EmptyPane {
                         .min_w_0()
                         .truncate()
                         .text_color(ink.muted)
-                        .child(note),
+                        .children(note),
                 )
                 .child(
                     mono(400, 12.)
@@ -397,13 +394,9 @@ impl EmptyPane {
         });
         let found = !programs.is_empty();
         let hints = [
-            ducktape_host::locale::Tongue::of(cx)
-                .says("↑↓ pick", "↑↓ 고르기")
-                .to_owned(),
-            ducktape_host::locale::Tongue::of(cx)
-                .says("↵ open", "↵ 열기")
-                .to_owned(),
-            ducktape_host::locale::Tongue::of(cx).says(
+            Tongue::of(cx).says("↑↓ pick", "↑↓ 고르기"),
+            Tongue::of(cx).says("↵ open", "↵ 열기"),
+            Tongue::of(cx).says(
                 format!("{} search everything", chord_label("K")),
                 format!("{} 전체 검색", chord_label("K")),
             ),
@@ -515,12 +508,7 @@ impl Render for EmptyPane {
         let programs = self.programs.read(cx).get().clone();
         let ink = Ink::of(ducktape_host::theme::chosen(cx), programs.dark);
         if let Place::Desk { stage, .. } = &self.place {
-            return Self::desk_body(
-                stage,
-                &programs.rows,
-                &ink,
-                ducktape_host::locale::Tongue::of(cx),
-            );
+            return Self::desk_body(stage, &programs.rows, &ink, Tongue::of(cx));
         }
         let at = (self.pane.as_ref())
             .map(|pane| pane.read(cx).get())
@@ -536,7 +524,7 @@ impl Render for EmptyPane {
 fn desk_button(
     id: &'static str,
     key: &str,
-    name: &'static str,
+    name: Words,
     ink: &Ink,
     action: fn() -> Box<dyn Action>,
 ) -> AnyElement {
@@ -544,7 +532,7 @@ fn desk_button(
     let hover = ink.surface;
     let button = sans(500, 14.)
         .id(id)
-        .control(Role::Button, SharedString::from(name))
+        .control(Role::Button, name.clone())
         .h(px(tall(34.)))
         .px(px(12.))
         .flex()
@@ -590,7 +578,7 @@ fn command_field(field: &Entity<InputState>, cx: &mut App) -> AnyElement {
 
 #[cfg(test)]
 mod tests {
-    use super::{empty_panes_message, matching};
+    use super::{Tongue, Words, empty_panes_message, matching};
     use crate::runtime::RailRow;
 
     fn row(program: &'static str, label: &str, empty: bool) -> RailRow {
@@ -636,21 +624,18 @@ mod tests {
     #[test]
     fn names_the_network_only_when_the_rail_itself_is_empty() {
         assert_eq!(
-            empty_panes_message(&[], ducktape_host::locale::Tongue::English),
-            Some("This network runs no program with a view.")
+            empty_panes_message(&[], Tongue::English),
+            Some(Words::as_is("This network runs no program with a view."))
         );
         assert_eq!(
-            empty_panes_message(
-                &[row("chat", "Chat", true)],
-                ducktape_host::locale::Tongue::English
-            ),
-            Some("This network runs no program with a view."),
+            empty_panes_message(&[row("chat", "Chat", true)], Tongue::English),
+            Some(Words::as_is("This network runs no program with a view.")),
             "a rail of empty-slot rows still has nothing to open"
         );
         assert_eq!(
             empty_panes_message(
                 &[row("chat", "Chat", true), row("chat", "Chat", false)],
-                ducktape_host::locale::Tongue::English,
+                Tongue::English,
             ),
             None
         );

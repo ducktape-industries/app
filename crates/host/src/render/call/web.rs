@@ -3,15 +3,18 @@
 use std::cell::RefCell;
 use std::sync::Arc;
 
-use ducktape_av::web::call::{VideoReceiver, VideoSender, VoiceSender};
+use ducktape_av::web::call::{Decoded, VideoReceiver, VideoSender, VoiceSender};
 use ducktape_av::{CameraFeed, SOUND_FRAME, Status};
-use futures::StreamExt as _;
+use ducktape_locale::Both;
 use futures::channel::{mpsc, oneshot};
+use futures::{FutureExt as _, StreamExt as _};
 use rt::time::Instant;
 
-use super::pieces::{News, Teller, VOICE_BITRATE, Woke, woke};
+use super::pieces::{
+    News, PICTURE, Teller, VOICE_BITRATE, Woke, a_newer_app_sent_it, no_picture_shown, unsent, woke,
+};
 use crate::backend::live::media::{
-    AudioNumbering, Chunker, FRESH, Frame, GOP, Ladder, PictureKind, Reassembler, Rung,
+    AudioNumbering, Chunker, Frame, Ladder, PictureKind, Reassembler, Rung, Viewers,
 };
 use crate::backend::live::{Object, Outbox, Pushed};
 use crate::runtime::{HostPublication, HostSubscription, Subscribed, TrackHeard};
@@ -24,7 +27,11 @@ pub(super) fn run<F: Future<Output = ()> + 'static>(_: &str, _: &Teller, body: i
 pub(super) struct VoiceOut(VoiceSender);
 
 impl VoiceOut {
-    pub(super) fn new(objects: Arc<Outbox>, teller: &Teller, sends: &str) -> Result<Self, String> {
+    pub(super) fn new(
+        objects: Arc<Outbox>,
+        teller: &Teller,
+        sends: Both<&'static str>,
+    ) -> Result<Self, String> {
         let numbering = RefCell::new(AudioNumbering::default());
         let packet = move |body| {
             let (group, object) = numbering.borrow_mut().next();
@@ -35,8 +42,8 @@ impl VoiceOut {
                 end: false,
             });
         };
-        let (teller, sends) = (teller.clone(), sends.to_owned());
-        let failed = move |why| teller.say(News::Unsupported(format!("no {sends} sent: {why}")));
+        let teller = teller.clone();
+        let failed = move |why: String| teller.say(News::Unsupported(unsent(sends, &why)));
         VoiceSender::new(VOICE_BITRATE, packet, failed).map(Self)
     }
 
@@ -73,8 +80,7 @@ impl Pictures {
         let mut sender = opened(&feed, &tell);
         let mut chunker = Chunker::default();
         let mut ladder = Ladder::new(Instant::now(), kind);
-        let mut subscribers = 0u32;
-        let mut up = false;
+        let mut viewers = Viewers::default();
         let mut unsupported = false;
         if let Some(sender) = &sender {
             apply(sender, ladder.rung());
@@ -83,6 +89,7 @@ impl Pictures {
             let woke = woke(&mut ended, &mut publication, &mut made).await;
             let now = Instant::now();
             let mut want_key = false;
+            let mut at_once = true;
             match woke {
                 Woke::Ended => break,
                 Woke::Heard(heard) => {
@@ -90,16 +97,10 @@ impl Pictures {
                         TrackHeard::Up { subscribers } => Some(*subscribers),
                         TrackHeard::Waiting | TrackHeard::Ended { .. } | TrackHeard::None => None,
                     };
-                    if let Some(now_watch) = watched {
-                        if !up {
-                            chunker.cut();
-                        }
-                        let stale = chunker.age(now).is_none_or(|age| age > FRESH);
-                        let someone_new_waits = now_watch > subscribers && stale;
-                        want_key = !up || someone_new_waits;
-                        subscribers = now_watch;
+                    if !viewers.up() {
+                        chunker.cut();
                     }
-                    up = watched.is_some();
+                    want_key = viewers.heard(watched);
                     teller.say(News::Track(heard));
                 }
                 Woke::Asked(Made::Camera) => {
@@ -113,10 +114,15 @@ impl Pictures {
                 Woke::Asked(Made::Failed(why)) => {
                     sender = None;
                     unsupported = true;
-                    teller.say(News::Unsupported(format!("no picture sent: {why}")));
+                    teller.say(News::Unsupported(unsent(PICTURE, &why)));
                 }
                 Woke::Asked(Made::Frame(frame)) => {
-                    for object in chunker.push(&frame, now) {
+                    let packed = chunker.push(&frame);
+                    if packed.full {
+                        want_key = true;
+                        at_once = !frame.keyframe;
+                    }
+                    for object in packed.objects {
                         match publication.push(object) {
                             Pushed::Queued { .. } | Pushed::Replaced | Pushed::Dropped => {}
                             Pushed::Cut(_) => {
@@ -136,13 +142,14 @@ impl Pictures {
             let Some(sender) = &sender else {
                 continue;
             };
-            sender.sending(up && subscribers > 0);
+            sender.sending(viewers.watching());
             if let Some(rung) = ladder.tick(now) {
                 apply(sender, rung);
                 teller.say_ladder(&ladder);
             }
             if want_key {
-                sender.keyframe();
+                let replayed = chunker.replays_the_newest(sender.newest_sent());
+                sender.keyframe(at_once && !replayed);
             }
         }
     }
@@ -152,7 +159,6 @@ fn opened(feed: &Arc<CameraFeed>, tell: &mpsc::UnboundedSender<Made>) -> Option<
     let (made, failed) = (tell.clone(), tell.clone());
     let sender = VideoSender::of(
         feed,
-        GOP.as_millis() as u32,
         move |data, keyframe, ts_ms| {
             let _ = made.unbounded_send(Made::Frame(Frame {
                 ts_ms,
@@ -171,7 +177,18 @@ fn opened(feed: &Arc<CameraFeed>, tell: &mpsc::UnboundedSender<Made>) -> Option<
 }
 
 fn apply(sender: &VideoSender, rung: Rung) {
-    sender.at(rung.width, rung.height, rung.bitrate, rung.fps);
+    sender.at(
+        rung.width,
+        rung.height,
+        rung.bitrate,
+        rung.fps,
+        rung.group(),
+    );
+}
+
+enum Next {
+    Decoder(Decoded),
+    Track(Subscribed),
 }
 
 pub(super) async fn pictures_played(
@@ -180,34 +197,60 @@ pub(super) async fn pictures_played(
     teller: Teller,
     _: String,
 ) {
-    let says = teller.clone();
-    let failed = move |why: String| says.say(News::Unsupported(format!("no picture shown: {why}")));
-    let receiver = match VideoReceiver::new(feed, failed.clone()) {
+    let failed = |why: String| teller.say(News::Unsupported(no_picture_shown(&why)));
+    let (tell, mut decoded) = mpsc::unbounded();
+    let told = move |said| {
+        let _ = tell.unbounded_send(said);
+    };
+    let receiver = match VideoReceiver::new(feed, told) {
         Ok(receiver) => receiver,
         Err(why) => return failed(why),
     };
     let mut frames = Reassembler::default();
     let mut live = false;
-    while let Some(item) = subscription.recv().await {
-        match item {
-            Subscribed::Heard(heard) => {
+    loop {
+        let next = {
+            let item = subscription.recv().fuse();
+            futures::pin_mut!(item);
+            futures::select_biased! {
+                said = decoded.select_next_some() => Next::Decoder(said),
+                item = item => match item {
+                    Some(item) => Next::Track(item),
+                    None => return,
+                },
+            }
+        };
+        match next {
+            Next::Decoder(Decoded::Shown) => {
+                frames.shown();
+            }
+            Next::Decoder(Decoded::Broke) => frames.broke(),
+            Next::Decoder(Decoded::Failed(why)) => failed(why),
+            Next::Track(Subscribed::Heard(heard)) => {
                 live &= !matches!(heard, TrackHeard::Ended { .. });
                 if matches!(heard, TrackHeard::Up { .. }) {
                     frames.reset();
-                    receiver.lost();
+                    receiver.restart();
                 }
                 teller.say(News::Track(heard));
             }
-            Subscribed::Data(data) => {
-                let Some(frame) = frames.push(data) else {
-                    continue;
-                };
-                receiver.push(&frame.data, frame.keyframe, frame.ts_ms);
-                if !live {
-                    live = true;
-                    teller.say(News::Status(Status::Live));
+            Next::Track(Subscribed::Data(data)) => {
+                let frame = frames.push(data);
+                if frames.is_of_a_later_format() {
+                    return teller.say(News::Unsupported(a_newer_app_sent_it()));
+                }
+                if let Some(frame) = frame {
+                    receiver.push(&frame.data, frame.keyframe, frame.ts_ms);
+                    if !live {
+                        live = true;
+                        teller.say(News::Status(Status::Live));
+                    }
                 }
             }
+        }
+        if frames.lost_its_place() {
+            receiver.restart();
+            subscription.rejoin();
         }
     }
 }

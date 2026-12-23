@@ -4,6 +4,8 @@
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, Weak, mpsc};
 
+use ducktape_locale::Phrase;
+
 use crate::backend::{self, Hears, MicFeed, Status};
 use crate::changes;
 use crate::choice::Pick;
@@ -27,7 +29,7 @@ type HearsVoice = Arc<dyn Fn(Played) + Send + Sync>;
 pub type Held = Arc<Io>;
 
 struct Microphone {
-    status: (Status, String),
+    status: (Status, Phrase),
     captures: Vec<(u64, HearsCapture)>,
 }
 
@@ -94,8 +96,8 @@ pub fn hold(pick: Pick) -> Arc<Io> {
             }
         }
         Err(error) => {
-            let failed = Status::Failed(error.to_string());
-            io.set_microphone(failed.clone(), String::new());
+            let failed = Status::failed(&error);
+            io.set_microphone(failed.clone(), Phrase::default());
             io.set_speaker(Speaker {
                 status: failed,
                 instead: false,
@@ -239,7 +241,7 @@ impl Io {
         }
     }
 
-    fn set_microphone(&self, status: Status, name: String) {
+    fn set_microphone(&self, status: Status, name: Phrase) {
         let mut microphone = lock(&self.microphone);
         microphone.status = (status.clone(), name.clone());
         for (_, heard) in &microphone.captures {
@@ -348,7 +350,7 @@ impl Devices for Served<'_> {
         (self.system.lists_speaker)(id)
     }
 
-    fn tell_microphone(&self, status: Status, name: String) {
+    fn tell_microphone(&self, status: Status, name: Phrase) {
         self.io.set_microphone(status, name);
     }
 
@@ -411,9 +413,9 @@ impl Heard {
 }
 
 impl Sink for Heard {
-    fn told(&self, status: &Status, device: &str) {
-        self.feed.set_status(status.clone(), device.into());
-        let told = Happened::Microphone(self.opening.number, status.clone(), device.into());
+    fn told(&self, status: &Status, device: &Phrase) {
+        self.feed.set_status(status.clone(), device.clone());
+        let told = Happened::Microphone(self.opening.number, status.clone(), device.clone());
         let _ = self.tell.send(told);
     }
 }
@@ -494,7 +496,7 @@ impl Playing {
 }
 
 impl Sink for Playing {
-    fn told(&self, status: &Status, _: &str) {
+    fn told(&self, status: &Status, _: &Phrase) {
         let _ = self
             .tell
             .send(Happened::Speaker(self.opening.number, status.clone()));
@@ -603,7 +605,7 @@ mod tests {
         }
         while owner.wants(device) {
             if let Ok(Told::Lost) = told.recv() {
-                return Some(Status::Gone("The speaker was disconnected.".into()));
+                return Some(Status::Gone(Phrase::as_is("The speaker was disconnected.")));
             }
         }
         None

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The signer's ducktape-mirror tool: `ducktape-mirror.sh <inputs> <out>` uploads a ducktape release to the R2 mirror under ducktape/ or ducktape/development/ for CHANNEL: what core's release-ducktape workflows build (the programs pack, and the web pack with each node, halo and ducktape-found binary and its .sha256), the download page (download-page.py), and release.json last.
-# The pack advances with what it was made from, the programs, the anchors and the app its page was built from, and takes the web archive holding that page with it; the binaries advance with core and app. Stable advances both together; development may leave the pack or the binaries as they are. Read the current release from the bucket and the R2 credentials from the keychain (README.md).
+# The pack advances with what it was made from, the programs, the anchors and, when core's release.json names one, the page's app; the binaries advance with core and app. The web archive goes with the half that names it: the pack that holds its page, or else the binaries, built to fetch it. Stable advances both together; development may leave the pack or the binaries as they are. Read the current release from the bucket and the R2 credentials from the keychain (README.md).
 ((BASH_VERSINFO[0] >= 5)) || { echo "ducktape-mirror: runs under bash 5 or later, as its tests do; this is bash $BASH_VERSION (ops/signer/README.md, Installing)" >&2; exit 1; }
 set -euo pipefail
 inputs=${1:?the inputs folder the signer hands over}
@@ -36,7 +36,8 @@ handed = {"record": json.loads((inputs / "programs" / "release.json").read_text(
 pack = packed("programs")
 if pack != handed["record"]["pack"]:
     sys.exit("ducktape-mirror: release.json does not name the programs pack handed over")
-handed["pack"] += [pack, packed("web")]
+handed["pack"].append(pack)
+handed["pack" if "page" in handed["record"] else "binaries"].append(packed("web"))
 app = (inputs / "web" / "app.commit").read_text().strip()
 app_time = int((inputs / "web" / "app.time").read_text())
 if not app:
@@ -103,8 +104,11 @@ def advance(source, stamp):
     return 1 if date > previous else -1
 
 stable = folder == "ducktape"
-pack = advance("programs", "programs_time"), advance("anchors", "anchors_time"), advance("page", "page_time")
-node = advance("commit", "time"), advance("app", "app_time")
+made_from = {"programs": "programs_time", "anchors": "anchors_time"}
+if "page" in record:
+    made_from["page"] = "page_time"
+pack = [advance(source, stamp) for source, stamp in made_from.items()]
+node = [advance("commit", "time"), advance("app", "app_time")]
 if stable and min(pack + node) < 0:
     if max(pack + node) > 0:
         sys.exit("ducktape-mirror: stable cannot advance one input while rolling back another")
@@ -112,9 +116,11 @@ if stable and min(pack + node) < 0:
 merged = dict(held)
 order, times = [], []
 if min(pack) >= 0 and max(pack) > 0:
-    merged.update({key: record[key] for key in ("programs", "programs_time", "anchors", "anchors_time", "page", "page_time", "pack")})
+    for key in ("page", "page_time"):
+        merged.pop(key, None)
+    merged.update({key: record[key] for key in ("pack", *made_from, *made_from.values())})
     order += handed["pack"]
-    times.extend((int(record["programs_time"]), int(record["anchors_time"]), int(record["page_time"])))
+    times.extend(int(record[stamp]) for stamp in made_from.values())
 if min(node) >= 0 and max(node) > 0:
     merged.update({key: record[key] for key in ("commit", "time", "app", "app_time")})
     merged.update(handed["listed"])

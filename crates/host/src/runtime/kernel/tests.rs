@@ -70,8 +70,8 @@ pub(in crate::runtime) fn read_request(stream: &mut std::net::TcpStream) -> (Str
     let mut length = 0;
     loop {
         line.clear();
-        reader.read_line(&mut line).unwrap();
-        if line == "\r\n" {
+        let hung_up = reader.read_line(&mut line).unwrap() == 0;
+        if hung_up || line == "\r\n" {
             break;
         }
         if let Some((name, value)) = line.split_once(':')
@@ -170,6 +170,9 @@ fn serve(mut stream: std::net::TcpStream, routes: &[(&'static str, Mode)]) {
     use std::io::{Read as _, Write as _};
     let (line, _) = read_request(&mut stream);
     let path = line.split(' ').nth(1).unwrap_or_default();
+    if path == noded_client::wire::route::CAPABILITIES {
+        return respond(&mut stream, "404 Not Found", b"");
+    }
     let Some((_, mode)) = routes.iter().find(|(route, _)| path.starts_with(route)) else {
         panic!("no route for {line:?}");
     };
@@ -204,7 +207,7 @@ fn refused_with(declared: &[Capability], kind: &str) -> Option<String> {
     let mut view = view();
     view.program = "acl-programs";
     view.listing.capabilities = declared.to_vec();
-    let payload = methods::encode(&methods::Call {
+    let payload = wire::encode(&methods::Call {
         target: "programs".into(),
         body: Vec::new(),
     });
@@ -228,7 +231,7 @@ fn refused_with(declared: &[Capability], kind: &str) -> Option<String> {
 
 /// The code the view's last pending event refuses with; `None` if that
 /// event is not a refusal.
-fn refusal_code(view: &mut View) -> Option<String> {
+pub(in crate::runtime) fn refusal_code(view: &mut View) -> Option<String> {
     match view.pending.pop() {
         Some(wire::Event::Response {
             result: Err(refusal),
@@ -276,15 +279,6 @@ fn a_method_is_reached_only_through_its_declared_capability() {
             );
             continue;
         }
-        let unbuilt_socket = family == Capability::Socket && !cfg!(feature = "sockets");
-        if unbuilt_socket {
-            assert_eq!(
-                refused_with(&[family], kind).as_deref(),
-                Some(refusal::UNKNOWN_REQUEST),
-                "{kind} without sockets"
-            );
-            continue;
-        }
         let unbuilt_voice = family == Capability::Voice && !cfg!(feature = "call");
         if unbuilt_voice {
             assert_eq!(
@@ -301,11 +295,22 @@ fn a_method_is_reached_only_through_its_declared_capability() {
                 | "notify.titles"
                 | "notify.endings"
                 | "notify.items_of"
+                | "host.reads_owed"
+                | "host.reads_taken"
+                | "host.reads_told"
         ) {
             assert_eq!(
                 refused_with(&[family], kind).as_deref(),
                 Some(refusal::UNKNOWN_REQUEST),
                 "{kind} to a view that is no notifier"
+            );
+            continue;
+        }
+        if hosted::NOT_HOSTED.contains(kind) {
+            assert_eq!(
+                refused_with(&[family], kind).as_deref(),
+                Some(refusal::UNKNOWN_REQUEST),
+                "{kind} is not hosted"
             );
             continue;
         }
@@ -337,14 +342,6 @@ fn a_method_is_reached_only_through_its_declared_capability() {
             );
             continue;
         }
-        if unhosted(kind) {
-            assert_eq!(
-                refused_with(&[family], kind).as_deref(),
-                Some(refusal::UNKNOWN_REQUEST),
-                "{kind} is not hosted"
-            );
-            continue;
-        }
         assert!(
             !matches!(
                 refused_with(&[family], kind).as_deref(),
@@ -372,7 +369,7 @@ fn every_view_asks_what_this_host_answers() {
         let asked = wire::Request {
             id: 1,
             kind: "host.methods".into(),
-            payload: methods::encode(&()),
+            payload: methods::HostMethods::encode_request(&()),
         };
         view.answer(asked, &None);
         let Some(wire::Event::Response {
@@ -383,19 +380,27 @@ fn every_view_asks_what_this_host_answers() {
         else {
             panic!("host.methods answers once");
         };
-        let hosted: methods::Hosted = methods::decode(&bytes).unwrap();
+        let hosted = methods::HostMethods::decode_reply(&bytes).unwrap();
         assert_eq!(hosted.level, wire::WIRE_LEVEL);
         assert!(hosted.has("link.window") && hosted.has("host.methods"));
         assert_eq!(hosted.has("host.float"), floats);
         assert!(!hosted.has("recipient.list") && !hosted.has("recipient.call"));
         assert_eq!(hosted.has("camera.devices"), cfg!(feature = "av"));
-        assert_eq!(hosted.has("socket.open"), cfg!(feature = "sockets"));
+        assert!(hosted.draws(wire::NodeKind::Container));
         assert!(
-            hosted
-                .kinds
-                .iter()
-                .all(|kind| methods::ALL.contains(&kind.as_str()))
+            !hosted.draws(wire::NodeKind::Video),
+            "this shell plays none"
         );
+        assert_eq!(hosted.draws(wire::NodeKind::Web), cfg!(feature = "web"));
+        assert!(!hosted.draws(wire::NodeKind::Unknown));
+        assert_eq!(
+            hosted.carries_out(wire::WebCommandKind::Back),
+            cfg!(feature = "web")
+        );
+        assert!(hosted.kinds.iter().all(|kind| {
+            let listed = kind.starts_with("node/") | kind.starts_with("web/");
+            listed | methods::ALL.contains(&kind.as_str())
+        }));
     }
 }
 
@@ -505,7 +510,7 @@ fn acl_roles(network: &std::sync::Arc<crate::runtime::Network>) -> AclRoles {
 fn invite_create_is_a_role_views_own() {
     let network = own_network();
     let _serial = roles_serial();
-    let mint = methods::encode(&methods::CreateInvite { ttl_days: 7 });
+    let mint = wire::encode(&methods::CreateInvite { ttl_days: 7 });
     let refused = |program: &'static str| {
         let mut view = view();
         view.program = program;
@@ -551,7 +556,7 @@ fn invite_create_is_a_role_views_own() {
 /// is refused before the node, as an undeclared capability is.
 #[test]
 fn node_methods_answer_for_the_missing_node_first() {
-    let to_programs = methods::encode(&methods::Call {
+    let to_programs = wire::encode(&methods::Call {
         target: "programs".into(),
         body: b"not borsh".to_vec(),
     });
@@ -575,12 +580,12 @@ fn node_methods_answer_for_the_missing_node_first() {
 fn open_link_refuses_any_scheme_but_duck_and_https() {
     let open = |link: &str| {
         let mut view = view();
-        view.activation = Some(Instant::now());
+        view.activation = Some(crate::runtime::view::Press::now());
         view.answer(
             wire::Request {
                 id: 5,
                 kind: "link.open".into(),
-                payload: methods::encode(&link.to_owned()),
+                payload: wire::encode(&link.to_owned()),
             },
             &None,
         );
@@ -626,7 +631,7 @@ fn host_title_is_cleaned_and_anything_but_a_string_refused() {
         );
         (view.pending.pop(), std::mem::take(&mut view.intents))
     };
-    let named = |raw: &str| match title(methods::encode(&raw.to_owned())) {
+    let named = |raw: &str| match title(wire::encode(&raw.to_owned())) {
         (
             Some(wire::Event::Response {
                 id: 3,
@@ -635,7 +640,7 @@ fn host_title_is_cleaned_and_anything_but_a_string_refused() {
             }),
             intents,
         ) => {
-            assert_eq!(reply, methods::encode(&()), "{raw:?}: replied ()");
+            assert_eq!(reply, wire::encode(&()), "{raw:?}: replied ()");
             match intents.as_slice() {
                 [Intent::Title(title)] => title.clone(),
                 other => panic!("{raw:?}: {other:?}"),
@@ -653,7 +658,7 @@ fn host_title_is_cleaned_and_anything_but_a_string_refused() {
     assert_eq!(named(&long), long, "a long title is kept whole");
     assert_eq!(named(""), "");
     // a length past its bytes; one byte that is no UTF-8
-    for payload in [vec![0xff; 4], methods::encode(&vec![0xffu8])] {
+    for payload in [vec![0xff; 4], wire::encode(&vec![0xffu8])] {
         match title(payload) {
             (
                 Some(wire::Event::Response {
@@ -675,7 +680,7 @@ fn link_request(id: u64, link: &str) -> wire::Request {
     wire::Request {
         id,
         kind: "link.open".into(),
-        payload: methods::encode(&link.to_owned()),
+        payload: wire::encode(&link.to_owned()),
     }
 }
 
@@ -683,7 +688,7 @@ fn catch_request(id: u64, url: &str, back: &str) -> wire::Request {
     wire::Request {
         id,
         kind: "link.catch".into(),
-        payload: methods::encode(&methods::CatchAsk {
+        payload: wire::encode(&methods::CatchAsk {
             url: url.into(),
             back: back.into(),
         }),
@@ -695,7 +700,7 @@ fn catch_request(id: u64, url: &str, back: &str) -> wire::Request {
 fn link_catch_opens_an_https_page_back_to_a_loopback_port_and_only_at_a_press() {
     let mut view = view();
     let back = "http://127.0.0.1:1455/auth/callback";
-    view.activation = Some(Instant::now());
+    view.activation = Some(crate::runtime::view::Press::now());
     view.answer(catch_request(1, "http://example.com/a", back), &None);
     let malformed = Some(refusal::MALFORMED_REQUEST);
     assert_eq!(refusal_code(&mut view).as_deref(), malformed);
@@ -736,7 +741,7 @@ fn link_open_needs_an_activation_and_takes_it() {
     view.answer(link_request(3, "duck://request-test/tx/1"), &None);
     assert_eq!(refusal_code(&mut view).as_deref(), Some("needs_gesture"));
     assert!(view.intents.is_empty(), "a link opened with no activation");
-    view.activation = Some(Instant::now());
+    view.activation = Some(crate::runtime::view::Press::now());
     view.answer(link_request(4, "https://example.com/a"), &None);
     assert_eq!(refusal_code(&mut view), None);
     view.answer(link_request(5, "https://example.com/b"), &None);
@@ -753,13 +758,13 @@ fn back_needs_a_press_and_a_place_named_needs_none() {
     let navigate = |step: methods::Navigation, pressed: bool| {
         let mut view = view();
         if pressed {
-            view.activation = Some(Instant::now());
+            view.activation = Some(crate::runtime::view::Press::now());
         }
         view.answer(
             wire::Request {
                 id: 1,
                 kind: "host.navigate".into(),
-                payload: methods::encode(&step),
+                payload: wire::encode(&step),
             },
             &None,
         );
@@ -798,12 +803,12 @@ fn a_place_returned_to_is_handed_to_the_return_subscriber_and_a_route_to_the_rou
     let place = b"room/7".to_vec();
     crate::runtime::return_to(&network, PROGRAM, view.instance, place.clone());
     view.sync_route();
-    assert_eq!(handed(&mut view), Some((2, methods::encode(&place))));
+    assert_eq!(handed(&mut view), Some((2, wire::encode(&place))));
     view.sync_route();
     assert_eq!(handed(&mut view), None, "a place is handed once");
     crate::runtime::route_to(&network, PROGRAM, view.instance, "tx/1".into());
     view.sync_route();
-    let route = methods::encode(&"tx/1".to_owned());
+    let route = wire::encode(&"tx/1".to_owned());
     assert_eq!(handed(&mut view), Some((1, route)));
 }
 
@@ -819,9 +824,9 @@ fn host_show_brings_up_the_readers_account_on_a_press() {
         kind: "host.show".into(),
         payload,
     };
-    let account = methods::encode(&methods::Place::Account);
+    let account = wire::encode(&methods::Place::Account);
     let reader = |account| {
-        Some(methods::encode(&methods::Session {
+        Some(wire::encode(&methods::Session {
             account,
             ..Default::default()
         }))
@@ -829,7 +834,7 @@ fn host_show_brings_up_the_readers_account_on_a_press() {
     let mut view = view();
     view.answer(show(1, account.clone()), &reader(Some(5)));
     assert_eq!(refusal_code(&mut view).as_deref(), Some("needs_gesture"));
-    view.activation = Some(Instant::now());
+    view.activation = Some(crate::runtime::view::Press::now());
     view.answer(show(2, account.clone()), &reader(None));
     assert_eq!(refusal_code(&mut view).as_deref(), Some("unknown_request"));
     // past the places this wire knows (the account, the two settings pages)
@@ -855,10 +860,10 @@ fn host_show_brings_up_add_a_device_only_for_a_reader_with_an_account() {
     let show = |id| wire::Request {
         id,
         kind: "host.show".into(),
-        payload: methods::encode(&methods::Place::AddDevice),
+        payload: wire::encode(&methods::Place::AddDevice),
     };
     let reader = |account| {
-        Some(methods::encode(&methods::Session {
+        Some(wire::encode(&methods::Session {
             account,
             ..Default::default()
         }))
@@ -866,7 +871,7 @@ fn host_show_brings_up_add_a_device_only_for_a_reader_with_an_account() {
     let mut view = view();
     view.answer(show(1), &reader(Some(5)));
     assert_eq!(refusal_code(&mut view).as_deref(), Some("needs_gesture"));
-    view.activation = Some(Instant::now());
+    view.activation = Some(crate::runtime::view::Press::now());
     view.answer(show(2), &reader(None));
     assert_eq!(refusal_code(&mut view).as_deref(), Some("unknown_request"));
     view.answer(show(3), &reader(Some(5)));
@@ -883,13 +888,13 @@ fn a_settings_place_is_shown_at_a_press_where_the_host_has_it() {
     let show = |place: methods::Place, pressed: bool| {
         let mut view = view();
         if pressed {
-            view.activation = Some(Instant::now());
+            view.activation = Some(crate::runtime::view::Press::now());
         }
         view.answer(
             wire::Request {
                 id: 1,
                 kind: "host.show".into(),
-                payload: methods::encode(&place),
+                payload: wire::encode(&place),
             },
             &None,
         );
@@ -927,7 +932,7 @@ fn the_chime_needs_a_press() {
         wire::Request {
             id: 1,
             kind: "microphone.chime".into(),
-            payload: methods::encode(&None::<String>),
+            payload: wire::encode(&None::<String>),
         },
         &None,
     );
@@ -949,7 +954,7 @@ fn a_sound_needs_a_press() {
         wire::Request {
             id: 1,
             kind: "sound.play".into(),
-            payload: methods::encode(&sound),
+            payload: wire::encode(&sound),
         },
         &None,
     );
@@ -984,7 +989,7 @@ fn float_request(id: u64, float: methods::Float) -> wire::Request {
     wire::Request {
         id,
         kind: "host.float".into(),
-        payload: methods::encode(&float),
+        payload: wire::encode(&float),
     }
 }
 
@@ -998,11 +1003,11 @@ const FLOAT: methods::Float = methods::Float {
 };
 
 /// The answer `view` was last handed, as a `T`; it panics on a refusal.
-fn answered<T: borsh::BorshDeserialize>(view: &mut View) -> T {
+fn answered<T: serde::de::DeserializeOwned>(view: &mut View) -> T {
     match view.pending.pop() {
         Some(wire::Event::Response {
             result: Ok(bytes), ..
-        }) => methods::decode(&bytes).unwrap(),
+        }) => wire::decode(&bytes).unwrap(),
         other => panic!("no answer: {other:?}"),
     }
 }
@@ -1018,7 +1023,7 @@ fn a_float_needs_a_press_and_says_what_the_platform_can() {
     view.answer(float_request(1, FLOAT), &None);
     assert_eq!(refusal_code(&mut view).as_deref(), Some("needs_gesture"));
     assert!(view.intents.is_empty(), "floated with no press");
-    view.activation = Some(Instant::now());
+    view.activation = Some(crate::runtime::view::Press::now());
     view.answer(float_request(2, FLOAT), &None);
     let placement: methods::Placement = answered(&mut view);
     assert_eq!(
@@ -1036,7 +1041,7 @@ fn a_float_needs_a_press_and_says_what_the_platform_can() {
         "a second float on the same press"
     );
     // the pin off is a float too, and asks nothing of the platform
-    view.activation = Some(Instant::now());
+    view.activation = Some(crate::runtime::view::Press::now());
     let off = methods::Float {
         on_top: false,
         ..FLOAT
@@ -1045,7 +1050,7 @@ fn a_float_needs_a_press_and_says_what_the_platform_can() {
     assert!(!answered::<methods::Placement>(&mut view).on_top);
     // Wayland: the window floats, nothing keeps it on top
     view.keeps_above = false;
-    view.activation = Some(Instant::now());
+    view.activation = Some(crate::runtime::view::Press::now());
     view.answer(float_request(5, FLOAT), &None);
     assert_eq!(
         answered::<methods::Placement>(&mut view),
@@ -1076,7 +1081,7 @@ fn a_float_of_no_size_is_refused() {
             ..FLOAT
         },
     ] {
-        view.activation = Some(Instant::now());
+        view.activation = Some(crate::runtime::view::Press::now());
         view.answer(float_request(1, float), &None);
         assert_eq!(
             refusal_code(&mut view).as_deref(),
@@ -1111,11 +1116,11 @@ fn a_host_that_floats_nothing_knows_no_float_method() {
     let mut view = view();
     view.floats = false;
     for (id, kind, payload) in [
-        (1, "host.float", methods::encode(&FLOAT)),
+        (1, "host.float", wire::encode(&FLOAT)),
         (2, "host.unfloat", Vec::new()),
         (3, "host.placement", Vec::new()),
     ] {
-        view.activation = Some(Instant::now());
+        view.activation = Some(crate::runtime::view::Press::now());
         view.answer(
             wire::Request {
                 id,
@@ -1165,7 +1170,7 @@ fn the_placement_is_told_at_subscribe_and_on_each_change() {
                     id: 7,
                     result: Ok(bytes),
                     done: false,
-                } => methods::decode(&bytes).unwrap(),
+                } => wire::decode(&bytes).unwrap(),
                 other => panic!("not a placement item: {other:?}"),
             })
             .collect();
@@ -1186,7 +1191,7 @@ fn a_link_pressed_holding_the_secondary_key_opens_in_a_new_pane() {
     let open = |id, kind: &str| wire::Request {
         id,
         kind: kind.into(),
-        payload: methods::encode(&room.to_owned()),
+        payload: wire::encode(&room.to_owned()),
     };
     let secondary = crate::runtime::Holding {
         secondary: true,
@@ -1207,7 +1212,7 @@ fn a_link_pressed_holding_the_secondary_key_opens_in_a_new_pane() {
         ),
         (4, Default::default(), "link.pane"),
     ] {
-        view.activation = Some(Instant::now());
+        view.activation = Some(crate::runtime::view::Press::now());
         view.held = held;
         view.answer(open(id, kind), &None);
         assert_eq!(refusal_code(&mut view), None, "{kind} {id}");
@@ -1234,10 +1239,10 @@ fn a_pressed_link_opens_a_pane_under_the_secondary_key_and_is_left_to_preview_ot
     let press = |id| wire::Request {
         id,
         kind: "link.press".into(),
-        payload: methods::encode(&room.to_owned()),
+        payload: wire::encode(&room.to_owned()),
     };
     let mut view = view();
-    view.activation = Some(Instant::now());
+    view.activation = Some(crate::runtime::view::Press::now());
     view.held = crate::runtime::Holding {
         at: Some((12., 34.)),
         ..Default::default()
@@ -1251,7 +1256,7 @@ fn a_pressed_link_opens_a_pane_under_the_secondary_key_and_is_left_to_preview_ot
         }
     );
     assert!(view.intents.is_empty(), "a plain press opens nothing");
-    view.activation = Some(Instant::now());
+    view.activation = Some(crate::runtime::view::Press::now());
     view.held = crate::runtime::Holding {
         secondary: true,
         ..Default::default()
@@ -1272,7 +1277,7 @@ fn link_window_asks_for_a_window_on_a_press_and_is_refused_without_one() {
     let window = |id, link: &str| wire::Request {
         id,
         kind: "link.window".into(),
-        payload: methods::encode(&link.to_owned()),
+        payload: wire::encode(&link.to_owned()),
     };
     let room = "duck://chat/room/7";
     let mut view = view();
@@ -1282,7 +1287,7 @@ fn link_window_asks_for_a_window_on_a_press_and_is_refused_without_one() {
         Some(refusal::NEEDS_GESTURE)
     );
     assert!(view.intents.is_empty(), "a window opened with no press");
-    view.activation = Some(Instant::now());
+    view.activation = Some(crate::runtime::view::Press::now());
     view.answer(window(2, room), &None);
     assert_eq!(refusal_code(&mut view), None);
     assert_eq!(view.intents, [Intent::OpenWindow(room.into())]);
@@ -1293,7 +1298,7 @@ fn link_window_asks_for_a_window_on_a_press_and_is_refused_without_one() {
         "a second window on the same press"
     );
     for link in ["http://example.com", "javascript:alert(1)", "duck://", ""] {
-        view.activation = Some(Instant::now());
+        view.activation = Some(crate::runtime::view::Press::now());
         view.answer(window(4, link), &None);
         assert_eq!(
             refusal_code(&mut view).as_deref(),
@@ -1301,7 +1306,7 @@ fn link_window_asks_for_a_window_on_a_press_and_is_refused_without_one() {
             "{link}"
         );
     }
-    view.activation = Some(Instant::now());
+    view.activation = Some(crate::runtime::view::Press::now());
     view.answer(window(5, "https://example.com/a"), &None);
     assert_eq!(refusal_code(&mut view), None);
     assert_eq!(
@@ -1318,7 +1323,7 @@ fn link_window_asks_for_a_window_on_a_press_and_is_refused_without_one() {
 fn link_open_admits_every_link_on_its_own_activation() {
     let mut view = view();
     for id in 1..=8 {
-        view.activation = Some(Instant::now());
+        view.activation = Some(crate::runtime::view::Press::now());
         view.answer(link_request(id, "https://example.com/"), &None);
         assert_eq!(refusal_code(&mut view), None, "link {id}");
     }
@@ -1332,7 +1337,7 @@ fn one_activation_admits_one_gated_call_and_a_stale_one_none() {
     let write = |id: u64| wire::Request {
         id,
         kind: "clipboard.write".into(),
-        payload: methods::encode(&"copied".to_owned()),
+        payload: wire::encode(&"copied".to_owned()),
     };
     let mut view = view();
     assert_eq!(
@@ -1341,7 +1346,7 @@ fn one_activation_admits_one_gated_call_and_a_stale_one_none() {
     );
     view.answer(write(2), &None);
     assert_eq!(refusal_code(&mut view).as_deref(), Some("needs_gesture"));
-    view.activation = Some(Instant::now());
+    view.activation = Some(crate::runtime::view::Press::now());
     assert_eq!(clipboard_read(&mut view, 3), None, "the read is admitted");
     view.answer(write(4), &None);
     assert_eq!(
@@ -1349,13 +1354,13 @@ fn one_activation_admits_one_gated_call_and_a_stale_one_none() {
         Some("needs_gesture"),
         "the read took the activation"
     );
-    view.activation = Some(Instant::now());
+    view.activation = Some(crate::runtime::view::Press::now());
     view.answer(write(5), &None);
     assert_eq!(refusal_code(&mut view), None, "the write is admitted");
     view.answer(link_request(6, "https://example.com/"), &None);
     assert_eq!(refusal_code(&mut view).as_deref(), Some("needs_gesture"));
-    view.activation =
-        Some(Instant::now() - crate::runtime::view::ACTIVATION_EXPIRY - Duration::from_secs(1));
+    let expired = crate::runtime::view::ACTIVATION_EXPIRY + Duration::from_secs(1);
+    view.activation = Some(crate::runtime::view::Press::at(Instant::now() - expired));
     assert_eq!(
         clipboard_read(&mut view, 7).as_deref(),
         Some("needs_gesture"),
@@ -1371,12 +1376,12 @@ fn file_pick_needs_an_activation_and_takes_it() {
     let pick = |id| wire::Request {
         id,
         kind: "file.pick".into(),
-        payload: methods::encode(&methods::Pick { multiple: true }),
+        payload: wire::encode(&methods::Pick { multiple: true }),
     };
     let mut view = view();
     view.answer(pick(1), &None);
     assert_eq!(refusal_code(&mut view).as_deref(), Some("needs_gesture"));
-    view.activation = Some(Instant::now());
+    view.activation = Some(crate::runtime::view::Press::now());
     view.answer(pick(2), &None);
     assert_eq!(
         refusal_code(&mut view),
@@ -1406,7 +1411,7 @@ fn file_pick_needs_an_activation_and_takes_it() {
         wire::Request {
             id: 5,
             kind: "op.put".into(),
-            payload: methods::encode(&methods::PutBlobs {
+            payload: wire::encode(&methods::PutBlobs {
                 blobs: vec![methods::NewBlob {
                     kind: "chunk".into(),
                     body: methods::BlobBody::Picked {
@@ -1435,7 +1440,7 @@ fn file_read_answers_a_range_of_a_held_file_off_the_window_thread() {
     let read = |id, file, offset, len| wire::Request {
         id,
         kind: "file.read".into(),
-        payload: methods::encode(&methods::ReadFile { file, offset, len }),
+        payload: wire::encode(&methods::ReadFile { file, offset, len }),
     };
     let refused = [(1, file + 1, 0, 1), (2, file, 4, 5), (3, file, u64::MAX, 2)];
     for (id, file, offset, len) in refused {
@@ -1461,7 +1466,7 @@ fn file_read_answers_a_range_of_a_held_file_off_the_window_thread() {
     else {
         panic!("{answered:?}");
     };
-    assert_eq!(methods::decode::<Vec<u8>>(bytes).unwrap(), b"rtra");
+    assert_eq!(wire::decode::<Vec<u8>>(bytes).unwrap(), b"rtra");
 }
 
 #[test]
@@ -1491,7 +1496,7 @@ fn host_session_is_program_independent_and_tracks_updates() {
     else {
         panic!("props must stay live")
     };
-    let decoded: methods::Session = methods::decode(&bytes).unwrap();
+    let decoded: methods::Session = wire::decode(&bytes).unwrap();
     assert_eq!(decoded.endpoint, "http://127.0.0.1:19001");
     assert_eq!((decoded.signer.as_str(), decoded.account), ("abcd", None));
     // the key's account resolves: the same subscription hears it
@@ -1511,7 +1516,7 @@ fn host_session_is_program_independent_and_tracks_updates() {
     else {
         panic!("a changed session is pushed")
     };
-    let decoded: methods::Session = methods::decode(&bytes).unwrap();
+    let decoded: methods::Session = wire::decode(&bytes).unwrap();
     assert_eq!(decoded.account, Some(7));
 }
 
@@ -1580,7 +1585,7 @@ fn the_readers_languages_cross_once_and_again_when_they_move() {
 }
 
 /// `host.id` replies a borsh `String` like every other method
-/// (`HostId::decode_reply` is `methods::decode::<String>`): raw UTF-8 with
+/// (`HostId::decode_reply` is `wire::decode::<String>`): raw UTF-8 with
 /// no length prefix builds fine here and fails only in the view's decode.
 #[test]
 fn host_id_answers_a_borsh_string_a_view_can_decode() {
@@ -1589,7 +1594,7 @@ fn host_id_answers_a_borsh_string_a_view_can_decode() {
         wire::Request {
             id: 9,
             kind: "host.id".into(),
-            payload: methods::encode(&"channel".to_string()),
+            payload: wire::encode(&"channel".to_string()),
         },
         &None,
     );
@@ -1602,7 +1607,7 @@ fn host_id_answers_a_borsh_string_a_view_can_decode() {
         panic!("host.id must answer once");
     };
     let minted: String =
-        methods::decode(&bytes).expect("a view decodes `host.id`'s reply as one borsh String");
+        wire::decode(&bytes).expect("a view decodes `host.id`'s reply as one borsh String");
     assert!(minted.starts_with("channel-"), "{minted}");
 }
 
@@ -1632,7 +1637,7 @@ fn the_routed_kinds_are_exactly_the_methods() {
         methods::ALL.iter().map(|kind| (*kind).to_owned()).collect();
     let unserved: Vec<_> = all
         .difference(&served)
-        .filter(|kind| !unhosted(kind))
+        .filter(|kind| !hosted::NOT_HOSTED.contains(&kind.as_str()))
         .collect();
     let unknown: Vec<_> = served.difference(&all).collect();
     assert!(
@@ -1661,12 +1666,12 @@ fn routed_kind(line: &str) -> Option<String> {
 fn a_node_method_reaches_any_program() {
     let _serial = roles_serial();
     let call = |target: &str| {
-        methods::encode(&methods::Call {
+        wire::encode(&methods::Call {
             target: target.into(),
             body: Vec::new(),
         })
     };
-    let named = |program: &str| methods::encode(&program.to_owned());
+    let named = |program: &str| wire::encode(&program.to_owned());
     for (kind, to_any, to_none) in [
         ("op.submit", call("anything"), call("")),
         ("program.query", call("anything"), call("")),
@@ -1693,7 +1698,7 @@ fn a_node_method_reaches_any_program() {
     }
 }
 
-fn awaited(view: &mut View) -> Option<wire::Event> {
+pub(in crate::runtime) fn awaited(view: &mut View) -> Option<wire::Event> {
     let mut changes = view.replies.changes();
     loop {
         let mut events = Vec::new();
@@ -1705,60 +1710,30 @@ fn awaited(view: &mut View) -> Option<wire::Event> {
     }
 }
 
-fn asked() -> (u64, super::super::consent::Words) {
-    super::super::consent::queued_front()
+fn asked() -> (u64, super::super::consent::Card) {
+    let (ask, words) = super::super::consent::queued_front();
+    (ask, words.of(crate::locale::Tongue::English).clone())
 }
 
-/// An `op.submit` of an identity op that removes a key waits for the
-/// person: nothing is signed or sent until they approve on the console,
-/// Cancel refuses it `consent_refused`, a second ask while one waits is
-/// refused, and with no key seated it is refused `session_locked`
-/// before anyone is asked.
-#[test]
-fn an_identity_key_op_waits_for_the_person_and_cancel_refuses_it() {
-    let network = own_network();
-    use super::super::consent;
-    use commonware_codec::DecodeExt as _;
-    let _serial = roles_serial();
-    let remove = methods::encode(&methods::Call {
-        target: identity::PROGRAM.into(),
-        body: abi::encode(&identity::Op::RemoveKey {
-            account: 7,
-            key: vec![1, 2, 3],
-        }),
-    });
-    let request = |id| wire::Request {
-        id,
-        kind: "op.submit".into(),
-        payload: remove.clone(),
-    };
-    let mut view = view();
-    // the card names the program, never the manifest's own word for itself
-    view.listing.name = "Chat".into();
-    let seat = crate::backend::KeySeats::default().of("test-network#1", "test-network");
-    // no press behind it: refused before anything is asked, even locked
-    view.answer(request(1), &None);
-    assert_eq!(
-        refusal_code(&mut view).as_deref(),
-        Some(refusal::NEEDS_GESTURE)
-    );
-    // locked: refused before anything is asked
-    view.activation = Some(Instant::now());
-    view.answer(request(1), &None);
-    assert_eq!(
-        refusal_code(&mut view).as_deref(),
-        Some(refusal::SESSION_LOCKED)
-    );
-    assert!(consent::front().is_none());
-    // seated and connected: the ask waits, nothing reaches the node
-    let key = commonware_cryptography::ed25519::PrivateKey::decode(commonware_codec::Copying(
-        [7u8; 32].as_slice(),
-    ))
-    .unwrap();
-    handle().block_on(seat.seat_key(std::sync::Arc::new(key)));
-    // an approved write's outbox asks this view's own connection for heads
+/// The code of the view's next answer, and the request it answers.
+pub(in crate::runtime) fn outcome(view: &mut View) -> (u64, Option<String>) {
+    match awaited(view) {
+        Some(wire::Event::Response { id, result, .. }) => {
+            (id, result.err().map(|error| error.code))
+        }
+        other => panic!("{other:?}"),
+    }
+}
+
+/// `network` reached through a node that tells when it is asked for its heads, which an op that goes
+/// on to be signed asks first, with `seat` holding the device key.
+fn seated_view(
+    network: &std::sync::Arc<crate::runtime::Network>,
+    seat: &crate::backend::NetworkSeat,
+) -> (View, std::sync::mpsc::Receiver<()>, FakeNode) {
     let (told, heads) = std::sync::mpsc::channel();
     let node = fake_node(vec![(noded_client::wire::route::HEADS, Mode::Told(told))]);
+    let mut view = view();
     view.connection = {
         let mut connection = network.connection.lock().unwrap();
         connection.seat = Some(seat.clone());
@@ -1767,71 +1742,95 @@ fn an_identity_key_op_waits_for_the_person_and_cancel_refuses_it() {
         connection.chain = "test-network#1".into();
         connection.clone()
     };
-    // the props say the seated key holds account 7, the one the op names
-    let props = Some(super::super::props(true, "test-network#1", "", Some(7), ""));
-    view.activation = Some(Instant::now());
-    view.answer(request(2), &props);
-    assert_eq!(refusal_code(&mut view), None, "the request waits");
-    let (first, words) = asked();
-    assert!(
-        words
-            .said
-            .starts_with("Program request-test asks to remove a key from your account"),
-        "{words:?}"
-    );
-    // a second ask while the first waits
-    view.activation = Some(Instant::now());
-    view.answer(request(3), &None);
-    match awaited(&mut view) {
-        Some(wire::Event::Response {
-            id: 3,
-            result: Err(refusal),
-            ..
-        }) => assert_eq!(refusal.code, refusal::CONSENT_REFUSED),
-        other => panic!("{other:?}"),
-    }
-    // Cancel: refused, and the node was never asked
-    assert!(!consent::answer(first, false), "nothing waits behind it");
-    match awaited(&mut view) {
-        Some(wire::Event::Response {
-            id: 2,
-            result: Err(refusal),
-            ..
-        }) => assert_eq!(refusal.code, refusal::CONSENT_REFUSED),
-        other => panic!("{other:?}"),
-    }
-    assert!(heads.try_recv().is_err(), "the node was never asked");
-    // resubmitted after Cancel with no new press: no second card
-    view.answer(request(5), &None);
+    (view, heads, node)
+}
+
+fn device_key() -> std::sync::Arc<commonware_cryptography::ed25519::PrivateKey> {
+    use commonware_codec::DecodeExt as _;
+    let key = commonware_cryptography::ed25519::PrivateKey::decode(commonware_codec::Copying(
+        [7u8; 32].as_slice(),
+    ));
+    std::sync::Arc::new(key.unwrap())
+}
+
+fn press(view: &mut View) {
+    view.activation = Some(crate::runtime::view::Press::now());
+}
+
+fn submitted(view: &mut View, id: u64, target: &str) {
+    sent(view, id, target, vec![1, 2, 3]);
+}
+
+fn sent(view: &mut View, id: u64, target: &str, body: Vec<u8>) {
+    let payload = wire::encode(&methods::Call {
+        target: target.into(),
+        body,
+    });
+    let request = wire::Request {
+        id,
+        kind: "op.submit".into(),
+        payload,
+    };
+    view.answer(request, &None);
+}
+
+/// An `op.submit` its own program says takes something away waits for the person, whoever asks:
+/// nothing is signed or sent until they approve, Cancel refuses it `consent_refused`, a second ask
+/// while one waits is refused, and with no press or no key it is refused before anyone is asked.
+#[test]
+fn an_op_its_program_marks_waits_for_the_person_and_cancel_refuses_it() {
+    use super::super::consent;
+    use super::describe::tests::{HI, list_marking, warns};
+    let network = own_network();
+    let _serial = roles_serial();
+    let _roles = acl_roles(&network);
+    list_marking(&network, "marks-hi", 0xa3, false, Some(HI), Some(&warns()));
+    let seat = crate::backend::KeySeats::default().of("test-network#1", "test-network");
+    let (mut view, heads, _node) = seated_view(&network, &seat);
+    view.listing.name = "Chat".into();
+    view.program = "acl-programs";
+    submitted(&mut view, 1, "marks-hi");
+    assert_eq!(outcome(&mut view), (1, Some(refusal::NEEDS_GESTURE.into())));
+    press(&mut view);
+    submitted(&mut view, 2, "marks-hi");
     assert_eq!(
-        refusal_code(&mut view).as_deref(),
-        Some(refusal::NEEDS_GESTURE)
+        outcome(&mut view),
+        (2, Some(refusal::SESSION_LOCKED.into()))
     );
+    assert!(consent::front().is_none());
+    handle().block_on(seat.seat_key(device_key()));
+    press(&mut view);
+    submitted(&mut view, 3, "marks-hi");
+    let (first, words) = asked();
+    assert_eq!(words.head, "The note is deleted");
+    assert_eq!(
+        words.source.as_deref(),
+        Some("In the words of the program marks-hi")
+    );
+    assert!(words.danger);
+    press(&mut view);
+    submitted(&mut view, 4, "marks-hi");
+    assert_eq!(
+        outcome(&mut view),
+        (4, Some(refusal::CONSENT_REFUSED.into()))
+    );
+    assert!(!consent::answer(first, false), "nothing waits behind it");
+    assert_eq!(
+        outcome(&mut view),
+        (3, Some(refusal::CONSENT_REFUSED.into()))
+    );
+    assert!(heads.try_recv().is_err(), "the node was never asked");
+    submitted(&mut view, 5, "marks-hi");
+    assert_eq!(outcome(&mut view), (5, Some(refusal::NEEDS_GESTURE.into())));
     assert!(consent::front().is_none(), "nothing asked");
-    // with no account resolved the card does not call it the person's own
-    view.activation = Some(Instant::now());
-    view.answer(request(4), &None);
-    let (second, words) = asked();
+    press(&mut view);
+    submitted(&mut view, 6, "marks-hi");
+    let (second, _) = asked();
     assert_ne!(first, second);
-    assert!(
-        words
-            .said
-            .starts_with("Program request-test asks to remove a key from agent #7"),
-        "{words:?}"
-    );
-    assert!(
-        words
-            .shown
-            .as_deref()
-            .is_some_and(|shown| shown.starts_with("#7 · ")),
-        "{words:?}"
-    );
     assert!(!consent::answer(second, true));
     heads.recv().unwrap();
-    // the view torn down with an ask waiting: the ask goes with it (its
-    // task, aborted, lets go of the ask on the runtime's next turn)
-    view.activation = Some(Instant::now());
-    view.answer(request(7), &None);
+    press(&mut view);
+    submitted(&mut view, 7, "marks-hi");
     asked();
     drop(view);
     let gone = (0..200).any(|_| {
@@ -1839,6 +1838,191 @@ fn an_identity_key_op_waits_for_the_person_and_cancel_refuses_it() {
         consent::front().is_none()
     });
     assert!(gone, "the ask is withdrawn with its view");
+}
+
+/// An identity that ships no warning module says nothing of what a revoke takes away, so the person is asked, its own
+/// view's ops too. A view's own device entry still asks nothing, with no press.
+#[test]
+fn an_identity_that_marks_nothing_never_loses_the_question() {
+    use super::super::consent;
+    use super::describe::tests::{HI, list_marking};
+    let network = own_network();
+    let _serial = roles_serial();
+    let _roles = acl_roles(&network);
+    list_marking(&network, "acl-identity", 0xa7, false, Some(HI), None);
+    let seat = crate::backend::KeySeats::default().of("test-network#1", "test-network");
+    handle().block_on(seat.seat_key(device_key()));
+    let (mut view, heads, _node) = seated_view(&network, &seat);
+    view.program = "acl-identity";
+    let revoke = abi::encode(&identity::Op::Revoke { account: 12 });
+    sent(&mut view, 1, "acl-identity", revoke.clone());
+    assert_eq!(outcome(&mut view), (1, Some(refusal::NEEDS_GESTURE.into())));
+    press(&mut view);
+    sent(&mut view, 2, "acl-identity", revoke);
+    let (ask, words) = asked();
+    assert_eq!(words.head, "The app could not read what this takes away");
+    assert!(words.danger);
+    assert!(!consent::answer(ask, false));
+    assert_eq!(
+        outcome(&mut view),
+        (2, Some(refusal::CONSENT_REFUSED.into()))
+    );
+    assert!(heads.try_recv().is_err(), "nothing was signed");
+    view.activation = None;
+    let own = identity::Op::RetireDeviceEntry {
+        program: "acl-identity".into(),
+    };
+    sent(&mut view, 3, "acl-identity", abi::encode(&own));
+    heads.recv().unwrap();
+    assert!(consent::front().is_none());
+}
+
+/// The kernel takes an op to a name a program had before to the program that has it now, so the card is that program's,
+/// and what is signed names it.
+#[test]
+fn an_op_to_a_programs_old_name_asks_what_that_program_asks() {
+    use super::super::consent;
+    use super::describe::tests::{HI, list_marking, list_program, warns};
+    let network = own_network();
+    let _serial = roles_serial();
+    let _roles = acl_roles(&network);
+    list_program(&network, "acl-valset", 0xa1, false, Some(HI));
+    list_marking(&network, "marks-gone", 0xa6, false, None, Some(&warns()));
+    network.roster.renamed(vec![
+        ("marks-before".into(), "marks-gone".into()),
+        ("valset-before".into(), "acl-valset".into()),
+    ]);
+    let seat = crate::backend::KeySeats::default().of("test-network#1", "test-network");
+    handle().block_on(seat.seat_key(device_key()));
+    let (mut view, heads, _node) = seated_view(&network, &seat);
+    let step = |target: &str| methods::BulkStep {
+        target: target.into(),
+        body: vec![1, 2, 3],
+        fills: vec![],
+    };
+    for (id, target, head) in [
+        (1, "marks-before", "The note is deleted"),
+        (
+            2,
+            "valset-before",
+            "request-test asks to vote on this network as you",
+        ),
+    ] {
+        press(&mut view);
+        submitted(&mut view, id, target);
+        let (alone, words) = asked();
+        assert_eq!(words.head, head);
+        assert!(!consent::answer(alone, false));
+        assert_eq!(
+            outcome(&mut view),
+            (id, Some(refusal::CONSENT_REFUSED.into()))
+        );
+    }
+    press(&mut view);
+    let request = wire::Request {
+        id: 3,
+        kind: "op.bulk".into(),
+        payload: wire::encode(&vec![step("marks-before")]),
+    };
+    view.answer(request, &None);
+    let (together, words) = asked();
+    assert_eq!(words.head, "The note is deleted");
+    assert!(words.facts[0].value.ends_with("(marks-gone)"), "{words:?}");
+    assert!(!consent::answer(together, false));
+    assert_eq!(
+        outcome(&mut view),
+        (3, Some(refusal::CONSENT_REFUSED.into()))
+    );
+    let request = wire::Request {
+        id: 4,
+        kind: "op.allow".into(),
+        payload: wire::encode(&"valset-before"),
+    };
+    view.answer(request, &None);
+    assert_eq!(
+        refusal_code(&mut view).as_deref(),
+        Some(refusal::MALFORMED_REQUEST),
+        "the vote is asked for one by one, whatever it is called"
+    );
+    assert!(heads.try_recv().is_err(), "nothing was signed");
+    network.roster.renamed(Vec::new());
+}
+
+/// One press puts up one card: of two marked ops sent on it one asks and the other is refused, and
+/// an op that takes nothing away is signed with no card and leaves the press for the next.
+#[test]
+fn one_press_opens_one_card_and_a_harmless_op_leaves_it() {
+    use super::super::consent;
+    use super::describe::tests::{HI, NOTHING, list_marking};
+    let network = own_network();
+    let _serial = roles_serial();
+    list_marking(&network, "marks-hi", 0xa3, false, None, Some(HI));
+    list_marking(&network, "marks-nothing", 0xa4, false, None, Some(NOTHING));
+    let seat = crate::backend::KeySeats::default().of("test-network#1", "test-network");
+    handle().block_on(seat.seat_key(device_key()));
+    let (mut view, heads, _node) = seated_view(&network, &seat);
+    press(&mut view);
+    submitted(&mut view, 1, "marks-nothing");
+    heads.recv().unwrap();
+    assert!(view.activation.as_ref().is_some_and(|press| press.fresh()));
+    submitted(&mut view, 2, "marks-hi");
+    let (front, _) = asked();
+    submitted(&mut view, 3, "marks-hi");
+    assert_eq!(outcome(&mut view), (3, Some(refusal::NEEDS_GESTURE.into())));
+    assert!(!consent::answer(front, false));
+    assert_eq!(
+        outcome(&mut view),
+        (2, Some(refusal::CONSENT_REFUSED.into()))
+    );
+}
+
+/// A bulk with a marked step asks once for all of them, and one whose marked step an earlier step
+/// fills in is refused: its card could not show what it takes away.
+#[test]
+fn a_bulk_with_a_marked_step_asks_in_its_programs_words() {
+    use super::super::consent;
+    use super::describe::tests::{list_marking, warns};
+    let network = own_network();
+    let _serial = roles_serial();
+    list_marking(&network, "marks-hi", 0xa3, false, None, Some(&warns()));
+    list_marking(&network, "marks-none", 0xa5, false, None, None);
+    let seat = crate::backend::KeySeats::default().of("test-network#1", "test-network");
+    handle().block_on(seat.seat_key(device_key()));
+    let (mut view, _heads, _node) = seated_view(&network, &seat);
+    let bulk = |view: &mut View, id: u64, fills: Vec<methods::BulkFill>| {
+        let step = |target: &str, fills| methods::BulkStep {
+            target: target.into(),
+            body: vec![0; 8],
+            fills,
+        };
+        press(view);
+        let request = wire::Request {
+            id,
+            kind: "op.bulk".into(),
+            payload: wire::encode(&vec![step("marks-none", vec![]), step("marks-hi", fills)]),
+        };
+        view.answer(request, &None);
+    };
+    bulk(&mut view, 1, vec![]);
+    let (front, words) = asked();
+    assert_eq!(words.head, "The note is deleted");
+    assert!(words.danger);
+    assert!(!consent::answer(front, false));
+    assert_eq!(
+        outcome(&mut view),
+        (1, Some(refusal::CONSENT_REFUSED.into()))
+    );
+    let fill = methods::BulkFill {
+        step: 0,
+        len: 8,
+        at: 0,
+    };
+    bulk(&mut view, 2, vec![fill]);
+    assert_eq!(
+        outcome(&mut view),
+        (2, Some(refusal::MALFORMED_REQUEST.into()))
+    );
+    assert!(consent::front().is_none());
 }
 
 /// A view whose program is bound to no role asks the person before its op
@@ -1880,12 +2064,12 @@ fn a_views_op_to_a_role_waits_for_the_targets_own_words() {
         connection.clone()
     };
     let submit = |view: &mut View, id: u64, target: &str| {
-        view.activation = Some(Instant::now());
+        view.activation = Some(crate::runtime::view::Press::now());
         view.answer(
             wire::Request {
                 id,
                 kind: "op.submit".into(),
-                payload: methods::encode(&methods::Call {
+                payload: wire::encode(&methods::Call {
                     target: target.into(),
                     body: vec![1, 2, 3],
                 }),
@@ -1894,30 +2078,24 @@ fn a_views_op_to_a_role_waits_for_the_targets_own_words() {
         );
         assert_eq!(refusal_code(view), None, "the request waits");
     };
-    for (id, target, title, what, shown) in [
+    for (id, target, head, shown) in [
         (
             1,
             "acl-valset",
-            consent::NETWORK,
-            "vote in the validators' program",
+            "request-test asks to vote on this network as you",
             "hi",
         ),
         (
             2,
             "acl-programs",
-            consent::NETWORK,
-            "sign an op on the programs role",
-            "3 bytes this app cannot read",
+            "request-test asks to act in acl-programs as you",
+            "3 bytes the app cannot read",
         ),
     ] {
         submit(&mut view, id, target);
         let (ask, words) = asked();
-        assert_eq!(words.title, title);
-        assert_eq!(
-            words.said,
-            format!("Program request-test asks your key to {what}. Approve only if you meant to.")
-        );
-        assert_eq!(words.shown.as_deref(), Some(shown));
+        assert_eq!(words.head, head);
+        assert_eq!(words.facts[0].value, shown);
         assert!(!consent::answer(ask, false));
         match awaited(&mut view) {
             Some(wire::Event::Response {
@@ -1947,7 +2125,7 @@ fn what_a_view_shows_goes_to_its_pane() {
         wire::Request {
             id: 1,
             kind: "host.showing".into(),
-            payload: methods::encode(&"general".to_owned()),
+            payload: wire::encode(&"general".to_owned()),
         },
         &None,
     );
@@ -1978,7 +2156,7 @@ fn debug_mode_is_told_at_subscribe_and_on_each_change() {
                     id: 9,
                     result: Ok(bytes),
                     done: false,
-                } => methods::decode(&bytes).unwrap(),
+                } => wire::decode(&bytes).unwrap(),
                 other => panic!("not a debug item: {other:?}"),
             })
             .collect()
@@ -2099,7 +2277,7 @@ async fn perf_page(view: &mut View, after: Option<methods::Seat>, limit: u32) ->
         wire::Request {
             id: 6,
             kind: methods::PerfViews::KIND.into(),
-            payload: methods::encode(&methods::PerfAsk { after, limit }),
+            payload: wire::encode(&methods::PerfAsk { after, limit }),
         },
         &None,
     );
@@ -2117,28 +2295,6 @@ async fn perf_page(view: &mut View, after: Option<methods::Seat>, limit: u32) ->
 }
 
 #[test]
-fn notify_needs_is_refused_as_unknown_and_not_listed_as_hosted() {
-    let mut view = view();
-    view.answer(
-        wire::Request {
-            id: 1,
-            kind: methods::NotifyNeeds::KIND.into(),
-            payload: methods::encode(&methods::Needs { items: Vec::new() }),
-        },
-        &None,
-    );
-    assert_eq!(
-        refusal_code(&mut view).as_deref(),
-        Some(refusal::UNKNOWN_REQUEST)
-    );
-    assert!(
-        !hosted(true, false)
-            .iter()
-            .any(|kind| kind == methods::NotifyNeeds::KIND)
-    );
-}
-
-#[test]
 fn key_sign_signs_the_views_own_statement_under_view_sign_only_at_a_press_with_a_key_seated() {
     use commonware_codec::DecodeExt as _;
     let signing = methods::Signing {
@@ -2148,7 +2304,7 @@ fn key_sign_signs_the_views_own_statement_under_view_sign_only_at_a_press_with_a
     let request = |id| wire::Request {
         id,
         kind: methods::KeySign::KIND.into(),
-        payload: methods::encode(&signing),
+        payload: wire::encode(&signing),
     };
     let mut view = view();
     let seat = crate::backend::KeySeats::default().of("test-network#1", "test-network");
@@ -2159,7 +2315,7 @@ fn key_sign_signs_the_views_own_statement_under_view_sign_only_at_a_press_with_a
         refusal_code(&mut view).as_deref(),
         Some(refusal::NEEDS_GESTURE)
     );
-    view.activation = Some(Instant::now());
+    view.activation = Some(crate::runtime::view::Press::now());
     view.answer(request(2), &None);
     assert_eq!(
         refusal_code(&mut view).as_deref(),
@@ -2176,7 +2332,7 @@ fn key_sign_signs_the_views_own_statement_under_view_sign_only_at_a_press_with_a
         refusal_code(&mut view).as_deref(),
         Some(refusal::NEEDS_GESTURE)
     );
-    view.activation = Some(Instant::now());
+    view.activation = Some(crate::runtime::view::Press::now());
     view.answer(request(4), &None);
     let proof = match awaited(&mut view) {
         Some(wire::Event::Response {
@@ -2283,31 +2439,31 @@ fn two_subscribers_hear_each_move(
 #[test]
 fn every_subscriber_of_the_hosts_state_hears_each_move() {
     let shown = view();
-    let at = methods::encode(&shown.visible);
+    let at = wire::encode(&shown.visible);
     two_subscribers_hear_each_move(shown, "host.visible", at, |view, _| {
         let visible = !view.visible;
         view.set_visible(visible);
         view.sync_visibility();
-        methods::encode(&visible)
+        wire::encode(&visible)
     });
     let placement = |floating: bool| methods::Placement {
         floating,
         on_top: floating,
     };
-    let at = methods::encode(&placement(false));
+    let at = wire::encode(&placement(false));
     two_subscribers_hear_each_move(view(), "host.placement", at, |view, floating| {
         view.set_placement(placement(floating));
         view.sync_placement();
-        methods::encode(&placement(floating))
+        wire::encode(&placement(floating))
     });
     let (debug, heard) = tokio::sync::watch::channel(false);
     let mut debugging = view();
     debugging.debug_mode = heard;
-    let at = methods::encode(&false);
+    let at = wire::encode(&false);
     two_subscribers_hear_each_move(debugging, "host.debug", at, |view, on| {
         debug.send_replace(on);
         view.sync_debug();
-        methods::encode(&on)
+        wire::encode(&on)
     });
     let framing = |hears: bool| methods::Framing {
         given: vec![u8::from(hears)],
@@ -2329,7 +2485,7 @@ fn every_subscriber_of_the_hosts_state_hears_each_move() {
 fn signers_heard(items: Vec<(u64, Vec<u8>)>) -> Vec<(u64, String)> {
     (items.into_iter())
         .filter_map(|(id, bytes)| {
-            let session: methods::Session = methods::decode(&bytes).ok()?;
+            let session: methods::Session = wire::decode(&bytes).ok()?;
             Some((id, session.signer))
         })
         .collect()
@@ -2370,7 +2526,7 @@ fn every_session_subscriber_hears_the_key_open() {
 
 fn keys_heard(items: Vec<(u64, Vec<u8>)>) -> Vec<(u64, methods::KeyState)> {
     (items.into_iter())
-        .filter_map(|(id, bytes)| Some((id, methods::decode(&bytes).ok()?)))
+        .filter_map(|(id, bytes)| Some((id, wire::decode(&bytes).ok()?)))
         .collect()
 }
 
@@ -2381,7 +2537,10 @@ fn every_key_subscriber_hears_the_key_open() {
     use crate::backend::KeySeat;
     let mut view = view();
     view.pending.clear();
-    view.set_key(Some(super::super::key_props(Some(&KeySeat::Opening))));
+    view.set_key(Some(super::super::key_props(
+        Some(&KeySeat::Opening),
+        ducktape_locale::Tongue::English,
+    )));
     ask_subscription(&mut view, 41, "host.key", &None);
     ask_subscription(&mut view, 42, "host.key", &None);
     assert_eq!(
@@ -2391,9 +2550,10 @@ fn every_key_subscriber_hears_the_key_open() {
             (42, methods::KeyState::Opening)
         ]
     );
-    view.set_key(Some(super::super::key_props(Some(&KeySeat::Open(
-        "abcd".into(),
-    )))));
+    view.set_key(Some(super::super::key_props(
+        Some(&KeySeat::Open("abcd".into())),
+        ducktape_locale::Tongue::English,
+    )));
     view.sync_key();
     let open = methods::KeyState::Open("abcd".into());
     assert_eq!(
@@ -2401,13 +2561,19 @@ fn every_key_subscriber_hears_the_key_open() {
         [(41, open.clone()), (42, open)]
     );
     cancel_subscription(&mut view, 41, &None);
-    view.set_key(Some(super::super::key_props(Some(&KeySeat::Locked))));
+    view.set_key(Some(super::super::key_props(
+        Some(&KeySeat::Locked),
+        ducktape_locale::Tongue::English,
+    )));
     view.sync_key();
     assert_eq!(
         keys_heard(subscription_items(&mut view)),
         [(42, methods::KeyState::Locked)]
     );
-    view.set_key(Some(super::super::key_props(None)));
+    view.set_key(Some(super::super::key_props(
+        None,
+        ducktape_locale::Tongue::English,
+    )));
     view.sync_key();
     assert_eq!(
         keys_heard(subscription_items(&mut view)),
@@ -2425,13 +2591,17 @@ fn the_key_item_comes_before_the_session_item_of_the_same_move() {
     view.pending.clear();
     let locked = Some(super::super::props(true, "test-network", "", None, ""));
     let open = Some(super::super::props(true, "test-network", "abcd", None, ""));
-    view.set_key(Some(super::super::key_props(Some(&KeySeat::Opening))));
+    view.set_key(Some(super::super::key_props(
+        Some(&KeySeat::Opening),
+        ducktape_locale::Tongue::English,
+    )));
     ask_subscription(&mut view, 61, "host.session", &locked);
     ask_subscription(&mut view, 62, "host.key", &locked);
     subscription_items(&mut view);
-    view.set_key(Some(super::super::key_props(Some(&KeySeat::Open(
-        "abcd".into(),
-    )))));
+    view.set_key(Some(super::super::key_props(
+        Some(&KeySeat::Open("abcd".into())),
+        ducktape_locale::Tongue::English,
+    )));
     view.sync_session(&open);
     let order: Vec<u64> = (subscription_items(&mut view).into_iter())
         .map(|(id, _)| id)
@@ -2470,7 +2640,7 @@ fn a_network_mark_comes_from_the_role_on_the_calling_connection() {
             Capability::Host,
             "network_mark",
             1,
-            &methods::encode(&picture),
+            &wire::encode(&picture),
             &None
         ));
         refusal_code(view)

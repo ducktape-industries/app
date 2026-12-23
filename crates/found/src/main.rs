@@ -1,6 +1,7 @@
 //! ducktape-found: the founding a node runs, answered from a terminal or by an agent through the
 //! library the app answers it with, from its first question to the team's greeting.
 
+use ducktape_locale::{Phrase, Tongue};
 use std::io::{IsTerminal as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -125,7 +126,8 @@ async fn found(args: Args) -> Result<Ended, String> {
         Some(dir) => dir.clone(),
         None => ducktape_home::root()?,
     };
-    let code = founding::code(&setup_code(args.code_file.as_deref(), terminal)?)?;
+    let code =
+        founding::code(&setup_code(args.code_file.as_deref(), terminal)?).map_err(english)?;
     let mut given = given(&args)?;
     let run = Run {
         client: Client::new(args.node.clone()),
@@ -142,7 +144,9 @@ async fn found(args: Args) -> Result<Ended, String> {
         founding: 0,
         seen: 0,
     };
-    let mut heard = founding::watch(&run.client, &run.code, first).await?;
+    let mut heard = founding::watch(&run.client, &run.code, first)
+        .await
+        .map_err(english)?;
     loop {
         let setup = match heard {
             Heard::Over => {
@@ -171,7 +175,11 @@ async fn found(args: Args) -> Result<Ended, String> {
                     founding: at.founding,
                     seen: at.seen,
                 };
-                Then::Heard(founding::watch(&run.client, &run.code, watching).await?)
+                Then::Heard(
+                    founding::watch(&run.client, &run.code, watching)
+                        .await
+                        .map_err(english)?,
+                )
             }
             Step::Reply(reply) => Then::Heard(run.tell(Said::Reply(reply)).await?),
             Step::OpenDesk => Then::Opening,
@@ -186,7 +194,7 @@ async fn found(args: Args) -> Result<Ended, String> {
                 let signing = kept.iter().find(|kept| kept.consent() == *consent);
                 let signing = signing.ok_or("the founder key's record went away")?;
                 let key = consent::signer(&run.workspace, signing, password)?;
-                let said = founding::signed(&key, body).await?;
+                let said = founding::signed(&key, body).await.map_err(english)?;
                 Then::Heard(run.tell(said).await?)
             }
             Step::Restart => Then::Restarting,
@@ -236,7 +244,9 @@ async fn found(args: Args) -> Result<Ended, String> {
 
 impl Run {
     async fn tell(&self, said: Said) -> Result<Heard, String> {
-        founding::tell(&self.client, &self.code, said).await
+        founding::tell(&self.client, &self.code, said)
+            .await
+            .map_err(english)
     }
 
     fn print_waiting(&self, waits: &Shown<'_>, at: At) {
@@ -458,10 +468,14 @@ fn print_progress(setup: &Setup, printed: &mut Vec<(String, String, Progress)>) 
         .collect();
 }
 
+fn english(why: Phrase) -> String {
+    why.of(Tongue::English).to_string()
+}
+
 fn over(used: Option<&Consent>) -> Ended {
     match founding::over(used) {
         Ok(_) => Ended::Done,
-        Err(why) => Ended::Stopped(why.to_owned()),
+        Err(why) => Ended::Stopped(english(why)),
     }
 }
 

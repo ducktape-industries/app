@@ -55,7 +55,12 @@ impl ViewTree {
         else {
             unreachable!()
         };
-        let style = self.style(*style);
+        let mut style = self.style(*style);
+        let title_row = interactivity.as_ref().and_then(|i| i.title_row);
+        if title_row.is_some() {
+            let left = style.padding.left;
+            Arc::make_mut(&mut style).padding.right = left;
+        }
         let mut element = div();
         *element.style() = (*style).clone();
         crate::fonts::refine_fallbacks(element.style());
@@ -141,6 +146,8 @@ impl ViewTree {
             };
             element = element.child(super::interactivity::long_press(handler, follows, cx));
         }
+        let [back, more] = self.row_ends(title_row, cx);
+        element = element.children(back);
         for (index, child) in children.iter().enumerate() {
             self.sizing = self.held_beside(children, index);
             let page_slot = scrolls
@@ -153,6 +160,7 @@ impl ViewTree {
                 false => element.child(child),
             };
         }
+        element = element.children(more);
         self.sizing = None;
         let mut viewport = None;
         if let Some(axis) = bar_axis(&style).filter(|_| id.is_some()) {

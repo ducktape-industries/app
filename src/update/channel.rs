@@ -10,6 +10,7 @@ use std::process::{Command as Process, Stdio};
 use std::sync::{Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
+use ducktape_host::locale::{Phrase, Tongue, Words, phrase};
 use ducktape_updater::layout::Channel;
 use ducktape_updater::{
     Command, Event, Handover, Phase, Platform, Refusal as ManifestRefusal, RefusedRelease,
@@ -655,23 +656,29 @@ impl Updater {
         let (tag, title, body) = match said {
             Said::Ready(display) => (
                 READY,
-                format!("Ducktape {display} is ready."),
-                "Restart to update.",
+                phrase(
+                    format!("Ducktape {display} is ready."),
+                    format!("Ducktape {display} 준비가 끝났습니다."),
+                ),
+                phrase("Restart to update.", "다시 시작하면 업데이트됩니다."),
             ),
             Said::Installed(version) => {
                 self.withdraw();
                 (
                     INSTALLED,
-                    format!("Ducktape {version} is installed."),
-                    "It runs from now on.",
+                    phrase(
+                        format!("Ducktape {version} is installed."),
+                        format!("Ducktape {version}을(를) 설치했습니다."),
+                    ),
+                    phrase("It runs from now on.", "이제부터 이 버전으로 실행됩니다."),
                 )
             }
             Said::Withdrawn => return self.withdraw(),
         };
         let wall = crate::runtime::notify::wall();
-        self.center.lock().post_host(&title, body, tag, wall);
+        (self.center.lock()).post_host(title.clone(), body.clone(), tag, wall);
         if self.published {
-            raise(tag, title, body);
+            raise(tag, &title, &body);
             moved();
         }
     }
@@ -767,10 +774,11 @@ enum Said<'a> {
     Withdrawn,
 }
 
-fn raise(tag: &str, title: String, body: &str) {
+fn raise(tag: &str, title: &Phrase, body: &Phrase) {
+    let t = crate::os::tongue();
     let notice = crate::runtime::notify::Notice {
-        title,
-        body: body.into(),
+        title: title.of(t).to_string(),
+        body: body.of(t).to_string(),
         tag: format!("{HOST}/{tag}"),
         ..Default::default()
     };
@@ -951,7 +959,7 @@ pub(super) fn note_banner(banner: &UpdateBanner) {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Updates {
     Off,
-    Stopped(String),
+    Stopped(Words),
     Elsewhere,
     Here(Shown),
 }
@@ -960,11 +968,11 @@ pub(crate) enum Updates {
 pub(crate) struct Shown {
     pub(crate) channel: Channel,
     pub(crate) automatic: bool,
-    pub(crate) status: String,
+    pub(crate) status: Words,
     pub(crate) download_size: Option<String>,
     pub(crate) restart: bool,
     pub(crate) update_now: bool,
-    pub(crate) checked: Option<String>,
+    pub(crate) checked: Option<Words>,
     pub(crate) checking: bool,
     pub(crate) switching: bool,
     pub(crate) progress: Option<Progress>,
@@ -974,7 +982,7 @@ pub(crate) struct Shown {
 pub(crate) struct Progress {
     pub(crate) have: u64,
     pub(crate) size: u64,
-    pub(crate) said: String,
+    pub(crate) said: Words,
 }
 
 #[cfg(test)]
@@ -993,7 +1001,7 @@ pub(crate) fn came_up_here() -> usize {
     CAME_UP_HERE.with(std::cell::Cell::get)
 }
 
-pub(crate) fn updates(t: ducktape_host::locale::Tongue) -> Updates {
+pub(crate) fn updates(t: Tongue) -> Updates {
     match &lock(&DESK).standing {
         Standing::Off => Updates::Off,
         Standing::Stopped { reason } => Updates::Stopped(stopped_words(reason, t)),
@@ -1002,18 +1010,16 @@ pub(crate) fn updates(t: ducktape_host::locale::Tongue) -> Updates {
     }
 }
 
-fn stopped_words(reason: &str, t: ducktape_host::locale::Tongue) -> String {
+fn stopped_words(reason: &str, t: Tongue) -> Words {
     match reason {
         "install_root_not_writable" => t.says(
             "Updates are stopped: this account cannot write to the folder Ducktape is in. Move Ducktape to a folder of yours, such as Applications in your home folder, and open it from there",
             "업데이트가 멈춰 있습니다. 이 계정은 Ducktape가 있는 폴더에 쓸 수 없습니다. 홈 폴더의 응용 프로그램처럼 쓸 수 있는 폴더로 옮겨 거기서 여십시오",
-        )
-        .into(),
+        ),
         "another_release_installed" => t.says(
             "Another version was installed while this one ran: open Ducktape again to use it",
             "실행하는 동안 다른 버전이 설치됐습니다. Ducktape를 다시 열면 그 버전이 됩니다",
-        )
-        .into(),
+        ),
         reason => t.says(
             format!("Updates are stopped until Ducktape is opened again ({reason})"),
             format!("Ducktape를 다시 열 때까지 업데이트가 멈춰 있습니다({reason})"),
@@ -1022,7 +1028,7 @@ fn stopped_words(reason: &str, t: ducktape_host::locale::Tongue) -> String {
 }
 
 impl Shown {
-    fn of(reading: &Reading, t: ducktape_host::locale::Tongue) -> Shown {
+    fn of(reading: &Reading, t: Tongue) -> Shown {
         let automatic = reading.automatic;
         let restart = match &reading.phase {
             Phase::Staged(staged) => automatic || staged.asked,
@@ -1058,7 +1064,7 @@ fn download_size(reading: &Reading) -> Option<String> {
     Some(bytes(size))
 }
 
-fn progress(reading: &Reading, t: ducktape_host::locale::Tongue) -> Option<Progress> {
+fn progress(reading: &Reading, t: Tongue) -> Option<Progress> {
     let Phase::Downloading(downloading) = &reading.phase else {
         return None;
     };
@@ -1094,14 +1100,14 @@ fn title(channel: Channel) -> &'static str {
     }
 }
 
-fn title_in(channel: Channel, t: ducktape_host::locale::Tongue) -> &'static str {
+fn title_in(channel: Channel, t: Tongue) -> Words {
     match channel {
         Channel::Stable => t.says(title(channel), "안정"),
         Channel::Development => t.says(title(channel), "개발"),
     }
 }
 
-fn refused_words(refused: &RefusedRelease, t: ducktape_host::locale::Tongue) -> String {
+fn refused_words(refused: &RefusedRelease, t: Tongue) -> Words {
     let RefusedRelease {
         display, reason, ..
     } = refused;
@@ -1111,7 +1117,7 @@ fn refused_words(refused: &RefusedRelease, t: ducktape_host::locale::Tongue) -> 
     )
 }
 
-fn status(reading: &Reading, t: ducktape_host::locale::Tongue) -> String {
+fn status(reading: &Reading, t: Tongue) -> Words {
     if let Some(UpdateBanner::NotSaved { reason }) = &reading.banner {
         return t.says(
             format!("The update could not be saved ({reason}): this version keeps running"),
@@ -1165,10 +1171,10 @@ fn status(reading: &Reading, t: ducktape_host::locale::Tongue) -> String {
     }
     match &reading.banner {
         None | Some(UpdateBanner::NotSaved { .. } | UpdateBanner::ReleaseRefused(_)) => {
-            t.says("Not checked yet", "아직 확인하지 않았습니다").into()
+            t.says("Not checked yet", "아직 확인하지 않았습니다")
         }
         Some(UpdateBanner::UpToDate | UpdateBanner::Ready { .. }) => {
-            t.says("Up to date", "최신 버전입니다").into()
+            t.says("Up to date", "최신 버전입니다")
         }
         Some(UpdateBanner::Available { display, .. }) => t.says(
             format!("{display} is available: it is not installed"),
@@ -1199,7 +1205,7 @@ fn status(reading: &Reading, t: ducktape_host::locale::Tongue) -> String {
     }
 }
 
-fn last_check(reading: &Reading, t: ducktape_host::locale::Tongue) -> Option<String> {
+fn last_check(reading: &Reading, t: Tongue) -> Option<Words> {
     let taking = matches!(reading.phase, Phase::Downloading(_));
     if taking {
         return None;

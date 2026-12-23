@@ -10,7 +10,7 @@ use mls_keys::{Call, Kept, Names, Store, mls_member};
 use rand::RngCore as _;
 
 use super::View;
-use super::kernel::{in_turn, spawn_host_subscription, spawn_reply};
+use super::kernel::{done, in_turn, spawn_host_subscription, spawn_reply};
 use super::store::{self, File, Whose};
 use super::wire::{self, methods, methods::Capability, methods::refusal};
 
@@ -33,9 +33,9 @@ impl Ask {
         payload: &[u8],
     ) -> Option<Result<Self, wire::Error>> {
         let read = match (capability, operation) {
-            (Capability::Key, "mls") => methods::decode::<methods::KeysAsk>(payload)
+            (Capability::Key, "mls") => wire::decode_asked::<methods::KeysAsk>(payload)
                 .map(|asked| Self::Call(asked.program, asked.call)),
-            (Capability::Key, "mls_turn") => methods::decode::<String>(payload).map(Self::Turn),
+            (Capability::Key, "mls_turn") => wire::decode_asked::<String>(payload).map(Self::Turn),
             _ => return None,
         };
         Some(read.map_err(|error| wire::Error::new(refusal::MALFORMED_REQUEST, error.to_string())))
@@ -229,7 +229,7 @@ fn call_on(view: &mut View, id: u64, disk: Disk, call: Vec<u8>) {
     let member = disk.member();
     in_turn(&disk.queue(), move || async move {
         let answered = called(&member, &disk, asker, &call).await;
-        let _ = tell.send(answered.map(|answer| methods::encode(&answer)));
+        let _ = tell.send(answered.map(|answer| wire::encode(&answer)));
     });
 }
 
@@ -285,7 +285,7 @@ fn turn(view: &mut View, id: u64, disk: Disk) {
             device: Some(device),
             alone: Some(alone),
         };
-        if items.send(Ok(methods::encode(&()))).await {
+        if items.send(done()).await {
             std::future::pending::<()>().await;
         }
     });

@@ -13,7 +13,7 @@ pub(in crate::runtime::kernel) fn slow_blocks(node: Node, ask: Vec<u8>) -> Answe
             })
             .await
             .map_err(refused)?;
-        Ok(methods::encode(&methods::SlowBlocksPage {
+        Ok(wire::encode(&methods::SlowBlocksPage {
             observed_at_ms: page.observed_at_ms,
             node_started_at_ms: page.node_started_at_ms,
             node_started_at_height: page.node_started_at_height,

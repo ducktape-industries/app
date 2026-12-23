@@ -69,7 +69,7 @@ impl Picked for WebPicked {
             .ok_or_else(|| format!("{name} is no longer held"))
             .and_then(|file| {
                 slice_reader(&file, offset, len)
-                    .map_err(|error| format!("{name}: {}", super::said(&error)))
+                    .map_err(|error| format!("{name}: {}", super::logged(&error)))
             });
         match reader {
             Ok(reader) => Box::pin(futures::stream::unfold(Some(reader), move |reader| {
@@ -79,7 +79,9 @@ impl Picked for WebPicked {
                     match next_part(&reader).await {
                         Ok(Some(part)) => Some((Ok(part), Some(reader))),
                         Ok(None) => None,
-                        Err(error) => Some((Err(format!("{name}: {}", super::said(&error))), None)),
+                        Err(error) => {
+                            Some((Err(format!("{name}: {}", super::logged(&error))), None))
+                        }
                     }
                 }
             })),
@@ -250,15 +252,15 @@ pub async fn kept(
     if (&mut unkeep_heard).now_or_never().is_some() {
         return Ok(false);
     }
-    let blob = blob_of(bytes).map_err(|error| super::said(&error))?;
-    download(name, &blob).map_err(|error| super::said(&error))?;
+    let blob = blob_of(bytes).map_err(|error| super::logged(&error))?;
+    download(name, &blob).map_err(|error| super::logged(&error))?;
     Ok(true)
 }
 
 impl Files for WebFiles {
     fn pick(&self, multiple: bool, done: PickDone) {
         if let Err((done, error)) = pick(multiple, done) {
-            done(Err(super::said(&error)));
+            done(Err(super::logged(&error)));
         }
     }
 
@@ -461,7 +463,9 @@ mod tests {
     #[wasm_bindgen_test]
     async fn the_browsers_services_answer_its_file_dialogs() {
         use ducktape_host::contract::OsServices as _;
-        crate::idb::open().await.expect("IndexedDB opens");
+        ducktape_web_store::idb::open()
+            .await
+            .expect("IndexedDB opens");
         let disk = super::super::disk::WebDisk::load().await.expect("a mirror");
         assert!(super::super::WebOs::new(disk).files().is_some());
     }

@@ -8,22 +8,48 @@ use gpui_kit::{EntityId, Task};
 use ducktape_av::choice::Named;
 use ducktape_av::voice::{self, Captured, Played};
 use ducktape_av::{MicFeed, SOUND_FRAME, Status};
+use ducktape_locale::{Both, Phrase, phrase};
 use view_wire::methods::LiveTrack;
 
 use super::super::placed::{Opens, Placed};
 use super::super::*;
 use super::system::{self, VoiceOut};
-use crate::backend::live::media::{
-    AUDIO_GROUP, Ladder, PictureKind, VIDEO_PRIORITY, VOICE_PRIORITY,
-};
+use crate::backend::live::media::{Ladder, PictureKind, VIDEO_PRIORITY, VOICE_PRIORITY};
 use crate::backend::live::{Data, Mode, Start};
 use crate::runtime::{
     HostLive, HostPublication, HostSubscription, Subscribed, TrackHeard, wire_line,
 };
 
 pub(super) const VOICE_BITRATE: u32 = 32_000;
-const LESS_PICTURE: &str = "sending less picture";
-const NO_NETWORK: &str = "This window is on no network, so it plays no one.";
+const LESS_PICTURE: Both<&str> = Both::new("sending less picture", "화질을 낮춰 보내는 중");
+const NO_NETWORK: Both<&str> = Both::new(
+    "This window is on no network, so it plays no one.",
+    "이 창은 네트워크에 연결되어 있지 않아 다른 사람의 영상과 음성이 나오지 않습니다.",
+);
+pub(super) const PICTURE: Both<&str> = Both::new("picture", "영상을");
+const VOICE: Both<&str> = Both::new("voice", "음성을");
+const SOUND: Both<&str> = Both::new("sound", "소리를");
+
+pub(super) fn unsent(sends: Both<&str>, why: &str) -> Phrase {
+    phrase(
+        format!("no {} sent: {why}", sends.of(Tongue::English)),
+        format!("{} 보내지 못했습니다: {why}", sends.of(Tongue::Korean)),
+    )
+}
+
+pub(super) fn no_picture_shown(why: &str) -> Phrase {
+    phrase(
+        format!("no picture shown: {why}"),
+        format!("영상을 보여 주지 못했습니다: {why}"),
+    )
+}
+
+pub(super) fn a_newer_app_sent_it() -> Phrase {
+    phrase(
+        "no picture shown: a newer app sent it",
+        "더 새로운 앱에서 보낸 영상이라 보여 주지 못했습니다",
+    )
+}
 
 /// What a running piece says of itself.
 pub(super) enum News {
@@ -31,9 +57,9 @@ pub(super) enum News {
     /// the track of a shared screen's sound
     Sound(TrackHeard),
     Status(Status),
-    Detail(String),
+    Detail(Phrase),
     /// this build cannot send or play it: why, in a line
-    Unsupported(String),
+    Unsupported(Phrase),
     Speaker(voice::Speaker),
     Speaking(bool),
 }
@@ -53,7 +79,7 @@ impl Teller {
     pub(super) fn say_ladder(&self, ladder: &Ladder) {
         self.say(News::Detail(match ladder.lowered() {
             true => LESS_PICTURE.into(),
-            false => String::new(),
+            false => Phrase::default(),
         }));
     }
 }
@@ -63,8 +89,8 @@ struct Standing {
     status: Status,
     track: wire::TrackState,
     sound: wire::TrackState,
-    detail: String,
-    unsupported: Option<String>,
+    detail: Phrase,
+    unsupported: Option<Phrase>,
     speaker: voice::Speaker,
     speaking: bool,
 }
@@ -74,7 +100,9 @@ impl Standing {
         match news {
             News::Track(track) => {
                 match &track {
-                    TrackHeard::Ended { code } => self.status = Status::Gone(code.clone()),
+                    TrackHeard::Ended { code } => {
+                        self.status = Status::Gone(Phrase::as_is(code.clone()));
+                    }
                     _ if matches!(self.status, Status::Gone(_)) => self.status = Status::Starting,
                     _ => {}
                 }
@@ -89,27 +117,27 @@ impl Standing {
         }
     }
 
-    fn adorn(&self, state: &mut wire::MediaState) {
+    fn adorn(&self, state: &mut wire::MediaState, t: Tongue) {
         state.audio = self.sound.clone();
         state.track = self.track.clone();
         if !self.detail.is_empty() {
-            state.detail = self.detail.clone();
+            state.detail = self.detail.of(t).to_string();
         }
         if let Some(why) = &self.unsupported {
             state.status = wire::MediaStatus::Unsupported;
-            state.detail = why.clone();
+            state.detail = why.of(t).to_string();
         }
     }
 
-    fn played(&self) -> wire::MediaState {
+    fn played(&self, t: Tongue) -> wire::MediaState {
         let status = self.status.clone();
         let device = ducktape_av::State {
             status,
             ..Default::default()
         };
-        let mut state = av::told(&device, ducktape_av::Kind::Camera);
-        self.adorn(&mut state);
-        state.speaker_problem = wire_line(&self.speaker.problem());
+        let mut state = av::told(&device, ducktape_av::Kind::Camera, t);
+        self.adorn(&mut state, t);
+        state.speaker_problem = wire_line(self.speaker.problem().of(t));
         let sounds = state.status == wire::MediaStatus::Live && self.speaker.status == Status::Live;
         state.speaking = self.speaking && sounds;
         state
@@ -172,7 +200,7 @@ enum Plays {
 
 enum Mic {
     Frame(Box<[f32; SOUND_FRAME]>, f32),
-    Status(Status, String),
+    Status(Status, Phrase),
     Muted(bool),
 }
 
@@ -196,9 +224,14 @@ impl Calls {
         self.publishers.len() + self.remotes.len()
     }
 
-    pub(in crate::render) fn adorn(&self, path: &AuthoredPath, state: &mut wire::MediaState) {
+    pub(in crate::render) fn adorn(
+        &self,
+        path: &AuthoredPath,
+        state: &mut wire::MediaState,
+        t: Tongue,
+    ) {
         if let Some(publisher) = self.publishers.get(path) {
-            publisher.standing.adorn(state);
+            publisher.standing.adorn(state, t);
         }
     }
 
@@ -533,7 +566,7 @@ impl ViewTree {
                 return;
             }
             if let Some((handler, mut state)) = self.media.last_told(path) {
-                publisher.standing.adorn(&mut state);
+                publisher.standing.adorn(&mut state, Tongue::of(cx));
                 cx.emit(wire::Event::Media { handler, state });
             }
             return;
@@ -543,7 +576,7 @@ impl ViewTree {
             return;
         };
         remote.standing.heard(news);
-        let state = remote.standing.played();
+        let state = remote.standing.played(Tongue::of(cx));
         if remote.told.as_ref() == Some(&state) {
             return;
         }
@@ -554,8 +587,11 @@ impl ViewTree {
     }
 }
 
-fn no_voice_played(why: &str) -> String {
-    format!("no voice played: {why}")
+fn no_voice_played(why: &str) -> Phrase {
+    phrase(
+        format!("no voice played: {why}"),
+        format!("음성을 재생하지 못했습니다: {why}"),
+    )
 }
 
 /// What woke a task that publishes.
@@ -582,9 +618,13 @@ pub(super) async fn woke<T>(
     }
 }
 
-fn voice_out(publication: &HostPublication, teller: &Teller, sends: &str) -> Option<VoiceOut> {
+fn voice_out(
+    publication: &HostPublication,
+    teller: &Teller,
+    sends: Both<&'static str>,
+) -> Option<VoiceOut> {
     VoiceOut::new(publication.objects(), teller, sends)
-        .map_err(|why| teller.say(News::Unsupported(format!("no {sends} sent: {why}"))))
+        .map_err(|why| teller.say(News::Unsupported(unsent(sends, &why))))
         .ok()
 }
 
@@ -613,7 +653,7 @@ impl Microphone {
         mut asked: mpsc::UnboundedReceiver<Mic>,
         mut ended: oneshot::Receiver<()>,
     ) {
-        let mut out = voice_out(&self.publication, &self.teller, "voice");
+        let mut out = voice_out(&self.publication, &self.teller, VOICE);
         let mut capture = (!self.muted).then(|| self.captures());
         let mut up = false;
         loop {
@@ -649,7 +689,7 @@ async fn sound_sent(
     teller: Teller,
     mut ended: oneshot::Receiver<()>,
 ) {
-    let mut out = voice_out(&publication, &teller, "sound");
+    let mut out = voice_out(&publication, &teller, SOUND);
     let mut up = false;
     loop {
         match woke(&mut ended, &mut publication, &mut heard).await {
@@ -681,7 +721,8 @@ async fn voice_played(mut subscription: HostSubscription, voice: voice::Voice, t
                 object,
                 body,
             }) => {
-                voice.push(group * u64::from(AUDIO_GROUP) + u64::from(object), body);
+                let at = group * u64::from(wire::track::VOICE_PACKETS_A_GROUP) + u64::from(object);
+                voice.push(at, body);
                 if !live {
                     live = true;
                     teller.say(News::Status(Status::Live));

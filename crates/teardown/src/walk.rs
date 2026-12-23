@@ -4,6 +4,8 @@
 
 use std::path::{Path, PathBuf};
 
+use ducktape_locale::{Phrase, phrase};
+
 use crate::chain::{self, Epochs};
 use crate::{Computer, Ended, Link, Model, Node, OnChain, Plan, What, Why, Workspace};
 
@@ -371,7 +373,7 @@ pub async fn run(
     step: &Step,
     walk: &Walk,
     computer: &dyn Computer,
-    reach: Result<&Reach<'_>, String>,
+    reach: Result<&Reach<'_>, Phrase>,
 ) -> State {
     match step {
         Step::Link(link) => match on_chain(&walk.plan, reach) {
@@ -391,7 +393,7 @@ async fn done(
     step: &Step,
     walk: &Walk,
     computer: &dyn Computer,
-    reach: Result<&Reach<'_>, String>,
+    reach: Result<&Reach<'_>, Phrase>,
 ) -> Result<Ended, Why> {
     let plan = &walk.plan;
     match (step, &plan.node) {
@@ -421,7 +423,7 @@ async fn done(
 
 fn on_chain<'a, 'b>(
     plan: &'a Plan,
-    reach: Result<&'a Reach<'b>, String>,
+    reach: Result<&'a Reach<'b>, Phrase>,
 ) -> Result<(&'a crate::Standing, &'a Reach<'b>), Why> {
     let reach = reach?;
     match &plan.chain {
@@ -435,7 +437,12 @@ fn on_chain<'a, 'b>(
 pub async fn unfounded(computer: &dyn Computer, workspace: Option<PathBuf>) -> Result<(), Why> {
     let mut walk = Walk::new(Plan::unfounded(workspace));
     walk.confirm();
-    let unasked = || Err("This node holds no chain.".to_owned());
+    let unasked = || {
+        Err(phrase(
+            "This node holds no chain.",
+            "이 노드에는 체인이 없습니다.",
+        ))
+    };
     while let Next::Run(at) = walk.next() {
         let Some(step) = walk.started(at) else {
             break;

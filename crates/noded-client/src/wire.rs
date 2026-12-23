@@ -3,55 +3,11 @@
 pub use abi::Receipt;
 pub use abi::chain::{
     ANCHOR_WINDOW, Body, FRAME_NAMESPACE, Frame, Layer, Preconfirm, QUERY_NAMESPACE,
-    READ_NAMESPACE, RECENT, Tip,
+    READ_NAMESPACE, Tip,
 };
-pub use ahead::*;
 pub use node_wire::*;
 
 use crate::{SignError, Signer};
-
-pub mod route {
-    pub use super::ahead::route::*;
-    pub use node_wire::route::*;
-}
-
-pub mod capabilities {
-    pub use super::ahead::capabilities::*;
-    pub use node_wire::capabilities::*;
-}
-
-/// What a node says and the pinned `node-wire` does not yet. A pin that says it too makes these
-/// names ambiguous and stops the build: this module and its words in `ARCHITECTURE.md` go then.
-mod ahead {
-    use borsh::{BorshDeserialize, BorshSerialize};
-    use node_wire::Located;
-
-    pub mod route {
-        pub const TX_FIND: &str = "/v1/tx/find";
-    }
-
-    pub mod capabilities {
-        pub const TX_FIND: &str = "tx_find";
-    }
-
-    #[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
-    pub struct TxFind {
-        pub hash: [u8; 32],
-        pub most: u32,
-    }
-
-    #[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
-    pub struct TxFound {
-        pub located: Option<Located>,
-        pub covers: Option<Covers>,
-    }
-
-    #[derive(Clone, Copy, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
-    pub struct Covers {
-        pub from: u64,
-        pub through: u64,
-    }
-}
 
 pub fn salt() -> u64 {
     rand::random()

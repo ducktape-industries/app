@@ -16,9 +16,9 @@
 #   cargo clippy --locked --workspace --all-targets --no-deps --features web -- -D warnings
 #   cargo test --locked --workspace --features web
 #   cargo build --locked --features web
-# The first build downloads CEF (about 300 MiB). On Linux CEF runs without
-# its sandbox unless a root-owned setuid `chrome-sandbox` sits beside the
-# binary; a macOS bundle's children are the helper apps of `ducktape-web-helper`.
+# The first build downloads CEF (about 300 MiB). On Linux CEF runs in its
+# sandbox where the system lets a process make namespaces of its own, or a
+# root-owned setuid `chrome-sandbox` sits beside the binary; a macOS bundle's children are the helper apps of `ducktape-web-helper`.
 
 [package]
 name = "ducktape-web"
@@ -30,6 +30,8 @@ publish = false
 [features]
 cef = [
     "dep:cef",
+    "dep:ducktape-locale",
+    "ducktape-locale/ui",
     "dep:gpui-kit",
     "gpui-kit/default",
     "dep:futures",
@@ -40,6 +42,7 @@ cef = [
     "dep:serde_json",
     "dep:accesskit",
     "dep:gpui_linux",
+    "dep:libc",
     "dep:cef-dll-sys",
     "dep:objc2",
     "dep:objc2-app-kit",
@@ -49,7 +52,6 @@ cef = [
     "dep:objc2-io-surface",
     "dep:objc2-metal",
     "dep:gpui_wgpu",
-    "dep:libc",
     "dep:log",
 ]
 native = ["dep:gpui-kit", "dep:futures", "dep:url"]
@@ -72,6 +74,7 @@ image = { version = "0.25", default-features = false, optional = true }
 # the WHATWG parser: an address read the way Chromium reads it
 url = { workspace = true, optional = true }
 ducktape-artifact-fence = { workspace = true, optional = true }
+ducktape-locale = { workspace = true, optional = true }
 # Chromium's accessibility tree arrives as a CEF value, read as JSON
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
@@ -90,7 +93,8 @@ gpui_linux = { package = "ducktape-gpui-linux", path = "../../vendor/gpui-linux"
 # a page's frames arrive as dmabufs, copied into the renderer's textures (`src/frame/dmabuf.rs`)
 gpui_wgpu = { package = "gpui-pre-wgpu", version = "=0.3.10", optional = true }
 log = { version = "0.4", optional = true }
-# the wait for what glib's context waits for (`src/engine/linux.rs`)
+# the wait for what glib's context waits for (`src/engine/linux.rs`), and whether the system lets
+# Chromium confine a page (`src/confined.rs`)
 libc = { workspace = true, optional = true }
 
 # macOS: CEF is a framework loaded at run time, not linked; `build.rs` reads

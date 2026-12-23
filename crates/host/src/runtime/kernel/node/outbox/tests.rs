@@ -242,7 +242,7 @@ fn located(id: [u8; 32], outcome: abi::Outcome) -> noded::Located {
 }
 
 fn submitted(answer: Answer) -> methods::Submitted {
-    methods::decode(&answer.expect("a carried write answers")).unwrap()
+    wire::decode(&answer.expect("a carried write answers")).unwrap()
 }
 
 #[tokio::test]
@@ -576,7 +576,7 @@ fn asked_of(network: &Network) -> mpsc::UnboundedReceiver<Ask> {
 
 fn head(height: u64) -> Answer {
     let tip = tip(height);
-    Ok(methods::encode(&methods::Head {
+    Ok(wire::encode(&methods::Head {
         height,
         time: 0,
         id: tip.id,

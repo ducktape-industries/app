@@ -34,6 +34,27 @@ pub fn permission() -> Option<NotificationPermission> {
         .then(Notification::permission)
 }
 
+/// Whether the page raised a banner of `chain` about `tag`, and nothing withdrew it since.
+pub fn bannered(chain: &str, tag: &str) -> bool {
+    STANDING.with(|standing| {
+        let standing = standing.borrow();
+        standing
+            .values()
+            .any(|kept| kept.chain == chain && kept.tag == tag)
+    })
+}
+
+/// Has the browser ask the person whether notices show, and tells the registrar's device they answered.
+pub fn ask() {
+    let Ok(answered) = Notification::request_permission() else {
+        return;
+    };
+    wasm_bindgen_futures::spawn_local(async move {
+        let _answered = wasm_bindgen_futures::JsFuture::from(answered).await;
+        crate::push::permission_moved();
+    });
+}
+
 pub fn ask_on_first_gesture() {
     if permission() != Some(NotificationPermission::Default) {
         return;
@@ -46,16 +67,9 @@ pub fn ask_on_first_gesture() {
         if asked.replace(true) {
             return;
         }
-        if permission() != Some(NotificationPermission::Default) {
-            return;
+        if permission() == Some(NotificationPermission::Default) {
+            ask();
         }
-        let Ok(answered) = Notification::request_permission() else {
-            return;
-        };
-        wasm_bindgen_futures::spawn_local(async move {
-            let _ = wasm_bindgen_futures::JsFuture::from(answered).await;
-            crate::push::subscribe_as_allowed();
-        });
     });
     for gesture in ["click", "keydown"] {
         let listened = document.add_event_listener_with_callback_and_bool(
@@ -102,6 +116,7 @@ impl Banners for WebBanners {
             _clicked: clicked,
         };
         STANDING.with(|kept| kept.borrow_mut().insert(tag, standing));
+        crate::push::withdraw(&notice.chain, &notice.tag);
         true
     }
 

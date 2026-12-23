@@ -1,18 +1,23 @@
 //! Wall-clock words the shell shows: local midnight, a notice's short age, a time of day.
 
+use ducktape_host::locale::{Tongue, Words};
+
 pub(crate) fn local_midnight(wall: i64) -> i64 {
     let offset = crate::runtime::local_offset(wall);
     (wall + offset).div_euclid(86_400) * 86_400 - offset
 }
 
-pub(crate) fn compact_notification_age(at: i64, now: i64) -> String {
+pub(crate) fn compact_notification_age(at: i64, now: i64, t: Tongue) -> Words {
     let seconds = (now - at).max(0);
+    let counted = |count: i64, english: &str, korean: &str| {
+        t.says(format!("{count}{english}"), format!("{count}{korean}"))
+    };
     match seconds {
-        ..60 => "now".into(),
-        60..3_600 => format!("{}m", seconds / 60),
-        _ if at >= local_midnight(now) => format!("{}h", seconds / 3_600),
-        _ if at >= local_midnight(now) - 86_400 => "Yesterday".into(),
-        _ => format!("{}d", seconds / 86_400),
+        ..60 => t.says("now", "방금"),
+        60..3_600 => counted(seconds / 60, "m", "분"),
+        _ if at >= local_midnight(now) => counted(seconds / 3_600, "h", "시간"),
+        _ if at >= local_midnight(now) - 86_400 => t.says("Yesterday", "어제"),
+        _ => counted(seconds / 86_400, "d", "일"),
     }
 }
 
@@ -60,18 +65,37 @@ fn local_civil(wall: i64) -> (i64, i64, i64) {
 #[cfg(test)]
 mod tests {
     use super::{
-        compact_notification_age, compact_notification_age_stands_for, day_and_second, local_day,
-        local_midnight, second_of_day, time_of_day,
+        Tongue, compact_notification_age, compact_notification_age_stands_for, day_and_second,
+        local_day, local_midnight, second_of_day, time_of_day,
     };
 
     #[test]
     fn times_read_short() {
         let now = local_midnight(1_790_121_600) + 12 * 3_600;
-        assert_eq!(compact_notification_age(now - 5, now), "now");
-        assert_eq!(compact_notification_age(now - 14 * 60, now), "14m");
-        assert_eq!(compact_notification_age(now - 2 * 3_600, now), "2h");
-        assert_eq!(compact_notification_age(now - 20 * 3_600, now), "Yesterday");
-        assert_eq!(compact_notification_age(now - 4 * 86_400, now), "4d");
+        assert_eq!(
+            compact_notification_age(now - 5, now, Tongue::English),
+            "now"
+        );
+        assert_eq!(
+            compact_notification_age(now - 14 * 60, now, Tongue::English),
+            "14m"
+        );
+        assert_eq!(
+            compact_notification_age(now - 2 * 3_600, now, Tongue::English),
+            "2h"
+        );
+        assert_eq!(
+            compact_notification_age(now - 20 * 3_600, now, Tongue::English),
+            "Yesterday"
+        );
+        assert_eq!(
+            compact_notification_age(now - 4 * 86_400, now, Tongue::English),
+            "4d"
+        );
+        let korean = |ago: i64| compact_notification_age(now - ago, now, Tongue::Korean);
+        assert_eq!(korean(5), "방금");
+        assert_eq!(korean(14 * 60), "14분");
+        assert_eq!(korean(20 * 3_600), "어제");
         assert_eq!(time_of_day(now + 3 * 60), "12:03");
         assert_eq!(second_of_day(now + 3 * 60 + 7), "12:03:07");
         assert_eq!(
@@ -98,8 +122,8 @@ mod tests {
                 "{ago}"
             );
             assert_eq!(
-                compact_notification_age(at, now),
-                compact_notification_age(at, now + stands - 1),
+                compact_notification_age(at, now, Tongue::English),
+                compact_notification_age(at, now + stands - 1, Tongue::English),
                 "{ago}: the words changed while they were to stand"
             );
         }

@@ -2,6 +2,7 @@
 use super::{NOTIFY_SECTION, RpcClient, VIEW_SECTION};
 use crate::backend::blobs::{self, Blob, Fetch};
 use abi::BlobId;
+use ducktape_locale::phrase;
 use programs::{PageRequest, Query, Reply, SectionLayout};
 use std::{collections::BTreeMap, path::PathBuf, sync::Mutex};
 use view_wire::manifest::{MANIFEST_SECTION, NOTIFIER_MANIFEST_SECTION};
@@ -56,13 +57,34 @@ impl Components {
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = layouts;
         Ok(())
     }
+
+    /// The section index holds `code`, read now where it does not: a connection just made has none
+    /// until its roster is read.
+    pub async fn indexed(
+        &self,
+        code: &BlobId,
+        network: &str,
+        signer: &dyn noded_client::Signer,
+    ) -> Result<(), Fetch> {
+        let held = self
+            .layouts
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .contains_key(code);
+        match self.verified || held {
+            true => Ok(()),
+            false => self.refresh(network, signer).await,
+        }
+    }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum Component {
     View,
     Notifier,
     Schema,
+    Describe,
+    Warning,
     Face,
 }
 
@@ -77,6 +99,8 @@ impl Component {
             Self::View => VIEW_SECTION,
             Self::Notifier => NOTIFY_SECTION,
             Self::Schema => program::schema::SECTION,
+            Self::Describe => describe::SECTION,
+            Self::Warning => describe::WARNING_SECTION,
             Self::Face => MANIFEST_SECTION,
         }
     }
@@ -84,7 +108,7 @@ impl Component {
     fn of(self, blob: Blob, bare: bool) -> Option<Blob> {
         match (self, bare) {
             (Self::View, true) => Some(blob),
-            (Self::Notifier | Self::Schema | Self::Face, true) => None,
+            (_, true) => None,
             _ => blob.part(|body| super::section(body, self.name())),
         }
     }
@@ -294,9 +318,10 @@ async fn read_ranges(
             told = Some(tell);
             Box::pin(async move {
                 heard.await.unwrap_or_else(|_| {
-                    Ok(Err(Fetch::Unreachable(
-                        "the component stream stopped".into(),
-                    )))
+                    Ok(Err(Fetch::Unreachable(phrase(
+                        "the component stream stopped",
+                        "구성 요소를 받던 연결이 멈췄습니다",
+                    ))))
                 })
             }) as blobs::Pending
         });

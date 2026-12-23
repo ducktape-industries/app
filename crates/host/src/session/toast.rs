@@ -3,6 +3,7 @@
 //! failure comes, or it is no longer so: a node not reached, once one is reached for again; a thing
 //! still failing, once whoever said so says it is mended.
 use super::{Account, AccountEvent, Session, SessionEvent};
+use crate::locale::Phrase;
 use gpui_kit::{Context, Entity, Subscription, Task, WeakEntity};
 use std::time::Duration;
 
@@ -20,9 +21,9 @@ enum GoesBy {
 
 #[derive(Default)]
 pub struct Toast {
-    standing: String,
+    standing: Phrase,
     goes_by: GoesBy,
-    passing: String,
+    passing: Phrase,
     passed: Option<Task<()>>,
     followed: Vec<(WeakEntity<Session>, [Subscription; 2])>,
 }
@@ -58,37 +59,37 @@ impl Toast {
     }
 
     /// The failure up until it is dismissed; empty when none.
-    pub fn standing(&self) -> &String {
+    pub fn standing(&self) -> &Phrase {
         &self.standing
     }
 
     /// What was done, or news that stands elsewhere, up for its time; empty when none.
-    pub fn passing(&self) -> &String {
+    pub fn passing(&self) -> &Phrase {
         &self.passing
     }
 
     /// `said`, of something done: up for `SHOWN_FOR`.
-    pub fn done(&mut self, said: String, cx: &mut Context<Self>) {
+    pub fn done(&mut self, said: Phrase, cx: &mut Context<Self>) {
         let _timed = timed();
         self.pass(said, cx);
         self.passed = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SHOWN_FOR).await;
-            let _ = this.update(cx, |this, cx| this.pass(String::new(), cx));
+            let _ = this.update(cx, |this, cx| this.pass(Phrase::default(), cx));
         }));
     }
 
     /// `said`, of something that failed: up until it is dismissed.
-    pub fn failed(&mut self, said: String, cx: &mut Context<Self>) {
+    pub fn failed(&mut self, said: Phrase, cx: &mut Context<Self>) {
         self.stand(said, GoesBy::Nothing, cx);
     }
 
     /// `said`, of a node that was not reached: up until it is dismissed or a node is reached for.
-    pub fn unreached(&mut self, said: String, cx: &mut Context<Self>) {
+    pub fn unreached(&mut self, said: Phrase, cx: &mut Context<Self>) {
         self.stand(said, GoesBy::TheNextReach, cx);
     }
 
     /// `said`, of `what`, failing still: up until it is dismissed or `what` is `mended`.
-    pub fn failing(&mut self, what: &'static str, said: String, cx: &mut Context<Self>) {
+    pub fn failing(&mut self, what: &'static str, said: Phrase, cx: &mut Context<Self>) {
         self.stand(said, GoesBy::Mending(what), cx);
     }
 
@@ -101,7 +102,7 @@ impl Toast {
 
     /// The failure down.
     pub fn dismiss(&mut self, cx: &mut Context<Self>) {
-        self.stand(String::new(), GoesBy::Nothing, cx);
+        self.stand(Phrase::default(), GoesBy::Nothing, cx);
     }
 
     fn reaching(&mut self, cx: &mut Context<Self>) {
@@ -110,7 +111,7 @@ impl Toast {
         }
     }
 
-    fn stand(&mut self, said: String, goes_by: GoesBy, cx: &mut Context<Self>) {
+    fn stand(&mut self, said: Phrase, goes_by: GoesBy, cx: &mut Context<Self>) {
         let _timed = timed();
         self.goes_by = goes_by;
         if self.standing != said {
@@ -119,7 +120,7 @@ impl Toast {
         }
     }
 
-    fn pass(&mut self, said: String, cx: &mut Context<Self>) {
+    fn pass(&mut self, said: Phrase, cx: &mut Context<Self>) {
         if self.passing != said {
             self.passing = said;
             cx.notify();

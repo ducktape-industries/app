@@ -7,16 +7,18 @@ use super::super::super::ink::{self, *};
 use super::super::fields::TextField;
 use super::{Footer, LauncherLayer, LauncherScreen, closing, row, step_rows};
 use crate::a11y::Control as _;
+use ducktape_host::locale::{Both, Tongue, Words};
+use ducktape_host::session::KEY_MAY_GO;
 use gpui_kit::*;
 
-const LINK_WAITING: &str = "On a device already signed in, open the account menu, choose \"Add a device…\" and type the code. Approve there only if it shows the same four-and-four. The code lasts five minutes.";
-const LINK_WAITING_KO: &str = "이미 로그인된 기기에서 계정 메뉴를 열고 \"기기 추가…\"를 고른 뒤 코드를 입력하세요. 같은 네 자리·네 자리가 보일 때만 그 기기에서 승인하세요. 코드는 5분 동안 쓸 수 있습니다.";
-const KEY_MAY_GO: &str = "This browser may clear this account's key along with its other data. With a passkey you can always sign in again; without one, write down a recovery key next.";
-const KEY_MAY_GO_KO: &str = "이 브라우저가 저장한 데이터를 지우면 이 계정의 키도 함께 사라질 수 있습니다. 패스키로 만들면 언제든 다시 로그인할 수 있고, 패스키 없이 만들면 다음 화면에서 복구 키를 적어 두세요.";
+const LINK_WAITING: Both<&str> = Both::new(
+    "On a device already signed in, open the account menu, choose \"Add a device…\" and type the code. Approve there only if it shows the same four-and-four. The code lasts five minutes.",
+    "이미 로그인된 기기에서 계정 메뉴를 열고 \"기기 추가…\"를 고른 뒤 코드를 입력하세요. 같은 네 자리·네 자리가 보일 때만 그 기기에서 승인하세요. 코드는 5분 동안 쓸 수 있습니다.",
+);
 
 impl LauncherLayer {
     pub(super) fn account_step(&self, window: &mut Window, cx: &App) -> AnyElement {
-        let t = ducktape_host::locale::Tongue::of(cx);
+        let t = Tongue::of(cx);
         let account = self.account.read(cx).get();
         if account.passkey_waiting {
             return self.passkey_waiting(window, cx);
@@ -31,9 +33,9 @@ impl LauncherLayer {
         let name = self.fields.name.input(
             "create-account-name",
             TextField {
-                label: t.says("Account name", "계정 이름").into(),
+                label: t.says("Account name", "계정 이름"),
                 private: false,
-                error: (!account.error.is_empty()).then(|| account.error.clone()),
+                error: (!account.error.is_empty()).then(|| account.error.of(t).clone()),
                 size: 22.,
             },
             cx,
@@ -44,7 +46,7 @@ impl LauncherLayer {
             true => ink::note(
                 "account-name-note",
                 match passkey_first {
-                    true => t.says(KEY_MAY_GO, KEY_MAY_GO_KO),
+                    true => KEY_MAY_GO.said(t),
                     false => t.says(
                         "The account number is given when it's created.",
                         "계정 번호는 만들 때 정해집니다.",
@@ -53,7 +55,7 @@ impl LauncherLayer {
                 ink.muted,
             )
             .into_any_element(),
-            false => alert("create-account-error", account.error.clone(), &ink),
+            false => alert("create-account-error", account.error.of(t).clone(), &ink),
         };
         let busy = account.busy;
         let typed = self.fields.name.state.read(cx).value().trim().to_owned();
@@ -146,20 +148,20 @@ impl LauncherLayer {
                         .gap(px(5.))
                         .child(ink::note(
                             "join-or-use",
-                            t.says("Or use", "또는"),
+                            t.says("Or use", "다른 방법:"),
                             ink.muted,
                         ))
                         .child(link_running(
                             "passkey-sign-in",
-                            "a passkey",
+                            t.says("a passkey", "패스키"),
                             self.on_account(Account::passkey_sign_in),
                             true,
                             &ink,
                         ))
-                        .child(ink::note("join-or", "or", ink.muted))
+                        .child(ink::note("join-or", t.says("or", "또는"), ink.muted))
                         .child(link_running(
                             "recover",
-                            "a recovery key",
+                            t.says("a recovery key", "복구 키"),
                             self.on_account(Account::recover_show),
                             true,
                             &ink,
@@ -189,8 +191,8 @@ impl LauncherLayer {
                     },
                     ..Footer::default()
                 },
-                label: t.says("Account", "계정").into(),
-                headline: t.says("What should people call you?", "사람들이 나를 뭐라고 부를까요?").into(),
+                label: t.says("Account", "계정"),
+                headline: t.says("What should people call you?", "사람들이 나를 뭐라고 부를까요?"),
                 lead: Some({
                     let network = &self.session.read(cx).get().network;
                     t.says(
@@ -206,7 +208,7 @@ impl LauncherLayer {
     }
 
     fn passkey_waiting(&self, window: &mut Window, cx: &App) -> AnyElement {
-        let t = ducktape_host::locale::Tongue::of(cx);
+        let t = Tongue::of(cx);
         let ink = Ink::of(
             ducktape_host::theme::chosen(cx),
             self.prefs.read(cx).get().dark(),
@@ -223,21 +225,20 @@ impl LauncherLayer {
             LauncherScreen {
                 id: "passkey-waiting",
                 caption: self.node_caption(cx),
-                now: Some(t.says("Passkey, in your browser", "브라우저의 패스키").into()),
+                now: Some(t.says("Passkey, in your browser", "브라우저의 패스키")),
                 footer: Footer {
                     back: Some((
                         "passkey-cancel",
                         t.says("Cancel", "취소"),
                         Box::new(self.on_account(Account::passkey_cancel)),
                     )),
-                    nudge: Some(t.says("Closed the browser? Cancel, then choose the passkey again.", "브라우저를 닫았나요? 취소한 뒤 패스키를 다시 고르세요.").into()),
+                    nudge: Some(t.says("Closed the browser? Cancel, then choose the passkey again.", "브라우저를 닫았나요? 취소한 뒤 패스키를 다시 고르세요.")),
                     ..Footer::default()
                 },
-                label: t.says("Account · passkey", "계정 · 패스키").into(),
-                headline: t.says("Continue in your browser", "브라우저에서 계속하세요").into(),
+                label: t.says("Account · passkey", "계정 · 패스키"),
+                headline: t.says("Continue in your browser", "브라우저에서 계속하세요"),
                 lead: Some(
-                    t.says("Your browser asks for your passkey twice. If it is on your phone, choose the phone in that window.", "브라우저가 패스키를 두 번 묻습니다. 패스키가 휴대폰에 있으면 그 창에서 휴대폰을 고르세요.")
-                        .into(),
+                    t.says("Your browser asks for your passkey twice. If it is on your phone, choose the phone in that window.", "브라우저가 패스키를 두 번 묻습니다. 패스키가 휴대폰에 있으면 그 창에서 휴대폰을 고르세요."),
                 ),
                 body: step_rows(&passkey, &ink).collect(),
             },
@@ -247,7 +248,7 @@ impl LauncherLayer {
     }
 
     fn link_waiting(&self, window: &mut Window, cx: &App) -> AnyElement {
-        let t = ducktape_host::locale::Tongue::of(cx);
+        let t = Tongue::of(cx);
         let account = self.account.read(cx).get();
         let ink = Ink::of(
             ducktape_host::theme::chosen(cx),
@@ -256,7 +257,7 @@ impl LauncherLayer {
         let fingerprint = noded_client::hex::hex_decode(account.signer_key())
             .map(|key| noded_client::join::fingerprint(&key))
             .unwrap_or_default();
-        let big = |id: &'static str, name: &'static str, text: String| {
+        let big = |id: &'static str, name: Words, text: String| {
             div()
                 .flex()
                 .flex_col()
@@ -265,7 +266,7 @@ impl LauncherLayer {
                 .child(crate::a11y::whole(
                     mono(400, 28.)
                         .id(id)
-                        .control(Role::Label, text.clone())
+                        .control(Role::Label, Words::as_is(text.clone()))
                         .child(text),
                 ))
         };
@@ -317,9 +318,9 @@ impl LauncherLayer {
                     .id("link-waiting-status"),
                 Role::Status,
                 accesskit::Live::Polite,
-                t.says(LINK_WAITING, LINK_WAITING_KO),
+                LINK_WAITING.said(t),
             )
-            .child(t.says(LINK_WAITING, LINK_WAITING_KO))
+            .child(LINK_WAITING.said(t))
             .into_any_element(),
             div()
                 .flex()
@@ -327,7 +328,7 @@ impl LauncherLayer {
                 .gap(px(16.))
                 .children(
                     (!account.error.is_empty())
-                        .then(|| alert("link-error", account.error.clone(), &ink)),
+                        .then(|| alert("link-error", account.error.of(t).clone(), &ink)),
                 )
                 .into_any_element(),
         ];
@@ -335,26 +336,21 @@ impl LauncherLayer {
             LauncherScreen {
                 id: "link-waiting",
                 caption: self.node_caption(cx),
-                now: Some(t.says("Waiting for approval", "승인을 기다리는 중").into()),
+                now: Some(t.says("Waiting for approval", "승인을 기다리는 중")),
                 footer: Footer {
                     back: Some((
                         "link-back",
                         t.says("Back", "뒤로"),
                         Box::new(self.on_account(Account::link_cancel)),
                     )),
-                    nudge: Some(
-                        t.says(
-                            "Moves on by itself once approved.",
-                            "승인되면 저절로 넘어갑니다.",
-                        )
-                        .into(),
-                    ),
+                    nudge: Some(t.says(
+                        "Moves on by itself once approved.",
+                        "승인되면 저절로 넘어갑니다.",
+                    )),
                     ..Footer::default()
                 },
-                label: t
-                    .says("Account · another device", "계정 · 다른 기기")
-                    .into(),
-                headline: t.says("Approve this device", "이 기기 승인").into(),
+                label: t.says("Account · another device", "계정 · 다른 기기"),
+                headline: t.says("Approve this device", "이 기기 승인"),
                 lead: None,
                 body,
             },

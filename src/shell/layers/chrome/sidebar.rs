@@ -12,6 +12,7 @@ use crate::a11y::Control as _;
 use crate::runtime::Seat;
 use crate::shell::ink::{Ink, sans};
 use crate::shell::{layout, theme};
+use ducktape_host::locale::Words;
 use gpui_kit::*;
 
 impl Chrome {
@@ -25,7 +26,7 @@ impl Chrome {
         };
         div()
             .id("sidebar")
-            .control(Role::MenuBar, "Ducktape")
+            .control(Role::MenuBar, Words::as_is("Ducktape"))
             .aria_orientation(accesskit::Orientation::Vertical)
             .size_full()
             .flex()

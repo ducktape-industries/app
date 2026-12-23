@@ -102,7 +102,7 @@ fn words(ns: &NSMenuItem, row: &Row, mtm: MainThreadMarker) {
     let badged = sonoma();
     let title = match (row.trailing.is_empty(), badged) {
         (false, false) => format!("{}  {}", row.label, row.trailing),
-        _ => row.label.clone(),
+        _ => row.label.to_string(),
     };
     unsafe {
         ns.setTitle(&NSString::from_str(&title));

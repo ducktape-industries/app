@@ -1,0 +1,4 @@
+"NSCameraUsageDescription" = "Ducktape shows your camera in the views you open that use it.";
+"NSMicrophoneUsageDescription" = "Ducktape listens to your microphone in the views you open that use it.";
+"NSBluetoothAlwaysUsageDescription" = "Ducktape uses Bluetooth when a page you open signs in with a passkey from a nearby phone or security key.";
+"NSLocalNetworkUsageDescription" = "Ducktape connects to networks hosted on other devices on your local network.";

@@ -1,6 +1,7 @@
 //! What a seat says over the view it draws: a newer version of it that
 //! did not load, and a view drawn from the developer's override.
 use super::*;
+use ducktape_locale::Tongue;
 
 /// What the pane says over its drawn view: why a newer version of it is
 /// not drawn, and the developer's file it was drawn from.
@@ -35,6 +36,7 @@ impl Notice {
         let network = seat.network();
         let program = seat.program();
         let instance = seat.instance();
+        let t = Tongue::of(cx);
         let palette = crate::theme::palette(cx);
         let ground = crate::theme::hsla(palette.warning_soft);
         let ink = crate::theme::hsla(palette.foreground);
@@ -54,11 +56,16 @@ impl Notice {
         };
         let outdated = self.outdated.as_ref().map(|outdated| {
             const RETRY: &str = "view-update-retry";
-            let said = format!("A newer version of this view didn't load: {outdated}");
-            let verb = "Retry";
+            let said = noded_client::words::because(
+                "A newer version of this view didn't load",
+                "이 화면의 새 버전을 불러오지 못했습니다",
+                outdated.said(),
+            );
+            let said = said.of(t).clone();
+            let verb = super::standin::RETRY_VERB.said(t);
             let button = Button::new(RETRY)
                 .accessibility_id(crate::render::in_view(program, RETRY.to_owned()))
-                .label(verb)
+                .label(verb.clone())
                 .outline()
                 .on_click(move |_, _, cx| {
                     cx.stop_propagation();
@@ -79,13 +86,14 @@ impl Notice {
             )
             .child(crate::a11y::inspected(
                 div().id(RETRY).child(button),
-                move || super::standin::pressed(verb),
+                move || super::standin::pressed(verb.clone()),
             ))
         });
         let overridden = self.from_file.as_ref().map(|path| {
-            let said = format!(
-                "This view runs {} from DUCKTAPE_VIEWS_DIR, not this network's code.",
-                path.display()
+            let path = path.display();
+            let said = t.says(
+                format!("This view runs {path} from DUCKTAPE_VIEWS_DIR, not this network's code."),
+                format!("이 화면은 네트워크의 코드가 아니라 DUCKTAPE_VIEWS_DIR의 {path}에서 실행 중입니다."),
             );
             bar("view-override")
                 .child(crate::a11y::words("view-override-file", said).in_view(program))

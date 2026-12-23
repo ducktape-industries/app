@@ -26,19 +26,10 @@ impl HelpPane {
 impl Render for HelpPane {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         crate::perf::count(crate::perf::Key::Window(self.key), "renders.help", 1);
-        let HelpDrawn {
-            welcome,
-            dark,
-            layout,
-            asks,
-        } = self.drawn.read(cx).get().clone();
         let on_top = super::super::windows::can_keep_above(cx);
         help::help_view(
-            welcome,
+            self.drawn.read(cx).get().clone(),
             ducktape_host::theme::chosen(cx),
-            dark,
-            layout,
-            asks,
             on_top,
             ducktape_host::locale::Tongue::of(cx),
         )

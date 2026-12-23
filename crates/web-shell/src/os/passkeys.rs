@@ -3,6 +3,7 @@
 
 use ducktape_host::backend::passkey::{Answer, Touch, refusal};
 use ducktape_host::contract::Passkeys;
+use ducktape_host::locale::{Phrase, phrase};
 use futures::channel::oneshot;
 use js_sys::{Array, Function, Object, Promise, Reflect, Uint8Array};
 use std::cell::RefCell;
@@ -17,11 +18,15 @@ thread_local! {
 pub struct WebPasskeys;
 
 impl Passkeys for WebPasskeys {
-    fn touch(&self, touch: Touch) -> rt::Fut<'static, Result<Answer, String>> {
+    fn touch(&self, touch: Touch) -> rt::Fut<'static, Result<Answer, Phrase>> {
         Box::pin(async move {
             let auth_page = ducktape_host::backend::auth_page();
-            let auth = web_sys::Url::new(&auth_page)
-                .map_err(|_| format!("{auth_page} isn't an address passkeys can use."))?;
+            let auth = web_sys::Url::new(&auth_page).map_err(|_| {
+                phrase(
+                    format!("{auth_page} isn't an address passkeys can use."),
+                    format!("{auth_page}은(는) 패스키를 쓸 수 있는 주소가 아닙니다."),
+                )
+            })?;
             match takes_related_origins().await {
                 true => in_this_page(&touch, &auth.hostname()).await,
                 false => in_the_auth_window(&touch, &auth_page, &auth.origin()).await,
@@ -46,7 +51,7 @@ async fn takes_related_origins() -> bool {
         .unwrap_or(false)
 }
 
-async fn in_this_page(touch: &Touch, rp_id: &str) -> Result<Answer, String> {
+async fn in_this_page(touch: &Touch, rp_id: &str) -> Result<Answer, Phrase> {
     let options = fields(&[("publicKey", public_key_options(touch, rp_id).into())]);
     let credentials =
         Reflect::get(&crate::node::page().navigator(), &"credentials".into()).map_err(refused)?;
@@ -125,11 +130,13 @@ async fn in_the_auth_window(
     touch: &Touch,
     auth_page: &str,
     auth_origin: &str,
-) -> Result<Answer, String> {
-    let origin = crate::node::page()
-        .location()
-        .origin()
-        .map_err(|_| "This page has no origin for the passkey to answer.".to_string())?;
+) -> Result<Answer, Phrase> {
+    let origin = crate::node::page().location().origin().map_err(|_| {
+        phrase(
+            "This page has no origin for the passkey to answer.",
+            "이 페이지에는 패스키가 응답할 origin이 없습니다.",
+        )
+    })?;
     let url = format!(
         "{auth_page}#{}&cb={}",
         touch.fragment(),
@@ -146,15 +153,17 @@ async fn in_the_auth_window(
     answer
 }
 
-fn auth_window(url: &str) -> Result<web_sys::Window, String> {
+fn auth_window(url: &str) -> Result<web_sys::Window, Phrase> {
     let open = AUTH_WINDOW
         .with(|held| held.borrow().clone())
         .filter(|window| !window.closed().unwrap_or(true));
     if let Some(window) = open {
-        window
-            .location()
-            .set_href(url)
-            .map_err(|_| "The passkey window didn't move on. Try again.".to_string())?;
+        window.location().set_href(url).map_err(|_| {
+            phrase(
+                "The passkey window didn't move on. Try again.",
+                "패스키 창이 다음으로 넘어가지 않았습니다. 다시 시도하세요.",
+            )
+        })?;
         return Ok(window);
     }
     let opened = crate::node::page()
@@ -165,9 +174,12 @@ fn auth_window(url: &str) -> Result<web_sys::Window, String> {
         )
         .ok()
         .flatten()
-        .ok_or(
-            "The browser blocked the passkey window. Allow pop-ups for this page and try again.",
-        )?;
+        .ok_or_else(|| {
+            phrase(
+                "The browser blocked the passkey window. Allow pop-ups for this page and try again.",
+                "브라우저가 패스키 창을 막았습니다. 이 페이지의 팝업을 허용한 뒤 다시 시도하세요.",
+            )
+        })?;
     AUTH_WINDOW.with(|held| held.replace(Some(opened.clone())));
     Ok(opened)
 }
@@ -179,7 +191,7 @@ struct Hearing {
 }
 
 impl Hearing {
-    fn from(auth_origin: &str) -> Result<Hearing, String> {
+    fn from(auth_origin: &str) -> Result<Hearing, Phrase> {
         let (answer, answered) = oneshot::channel();
         let mut answer = Some(answer);
         let auth_origin = auth_origin.to_owned();
@@ -197,18 +209,27 @@ impl Hearing {
         );
         crate::node::page()
             .add_event_listener_with_callback("message", on_message.as_ref().unchecked_ref())
-            .map_err(|_| "This page can't hear the passkey window.".to_string())?;
+            .map_err(|_| {
+                phrase(
+                    "This page can't hear the passkey window.",
+                    "이 페이지가 패스키 창의 응답을 들을 수 없습니다.",
+                )
+            })?;
         Ok(Hearing {
             answered,
             on_message,
         })
     }
 
-    async fn answer(mut self) -> Result<Answer, String> {
+    async fn answer(mut self) -> Result<Answer, Phrase> {
         let heard = (&mut self.answered).await;
         drop(self);
-        let json =
-            heard.map_err(|_| "The passkey window stopped answering. Try again.".to_string())?;
+        let json = heard.map_err(|_| {
+            phrase(
+                "The passkey window stopped answering. Try again.",
+                "패스키 창이 응답을 멈췄습니다. 다시 시도하세요.",
+            )
+        })?;
         Answer::of_page(&json)
     }
 }
@@ -242,7 +263,7 @@ fn bytes_of(buffer: &JsValue) -> Vec<u8> {
     Uint8Array::new(buffer).to_vec()
 }
 
-fn refused(error: JsValue) -> String {
+fn refused(error: JsValue) -> Phrase {
     let name = Reflect::get(&error, &"name".into())
         .ok()
         .and_then(|name| name.as_string())

@@ -57,22 +57,14 @@ ring = "0.17"
 async-channel = "2"
 # the host's consent queue wakes the shell on a futures channel
 futures.workspace = true
-# a program's own link, for the capsule's Copy link
+# a program's own link, for its menu's Copy link
 ducklink.workspace = true
 # the host's places a view asks for (`SeatsEvent::Show`)
 view-wire.workspace = true
-# the push program's ops, queries and sealed enrollment (`push`), sealed with
-# core's age delivery
-push.workspace = true
-# what this phone tells the notifications record: how far it received its notices (`push`)
-notifications-contract.workspace = true
-delivery.workspace = true
-# a seal's randomness and the wake secrets' (`push`)
-rand.workspace = true
-# the wake records the registrar keeps for the OS's notification handlers
+# this device enrolled for pushes with each network it is on (`device`)
+push = { package = "ducktape-push", path = "../push" }
+# what a push says, for the OS's own push handlers (`ringing`)
 wake = { package = "ducktape-wake", path = "../wake" }
-# a browser subscription's keys, base64url (`push`)
-base64.workspace = true
 # debug mode reads the host's perf registry as `GET /perf` serves it
 serde_json.workspace = true
 serde.workspace = true
@@ -113,6 +105,8 @@ ducktape-host = { path = "../host", features = ["wasmtime", "door"] }
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 gpui-kit = "=0.8.1"
+# a push read from its network, and a ring followed, on the OS's own threads (`ringing`)
+tokio = { version = "1", features = ["macros", "rt", "sync"] }
 ducktape-host = { path = "../host", default-features = false, features = ["live-client", "sockets"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
@@ -125,8 +119,6 @@ ducktape-host = { path = "../host", default-features = false, features = ["ui"] 
 gpui-pre-mobile = { workspace = true, features = ["device_info"] }
 # gpui-mobile's own JNI and NDK versions: one of each in the graph
 jni = "0.22"
-# a wake's notice read from its network while Firebase's thread waits (`push::woken`)
-tokio = { version = "1", features = ["rt"] }
 # gm's NativeActivity glue, which names `android_main` (os/android/jni.rs)
 android-activity = "0.6"
 tracing = { workspace = true, features = ["log-always"] }
@@ -141,7 +133,11 @@ ducktape-av = { path = "../av", features = ["capture"] }
 ndk-context = "0.1"
 
 [dev-dependencies]
+# a sealed letter as a network sends it (`ringing`)
+delivery.workspace = true
+push-contract.workspace = true
 ducktape-host = { path = "../host", features = ["test-support"] }
+push = { package = "ducktape-push", path = "../push", features = ["test-support"] }
 gpui-kit = { version = "=0.8.1", features = ["test-support"] }
 ducktape-a11y-platform = { path = "../a11y-platform", features = ["test-support"] }
 tempfile.workspace = true

@@ -1,31 +1,47 @@
-//! `program.describe`: an op as its program says a person reads it. The
-//! program's CURRENT code blob (the roster the app already holds) carries a
-//! wasm module in its `ducktape.describe` section; it is read out once per
-//! code id (`::describe::section`, written so since this module
-//! shadows the crate's name) and run by the view runner
-//! (`Describer`: a fresh, import-free, fuel- and memory-bounded
-//! instance for each op), its answers kept per (code id, op hash). Both are
-//! kept while a network lists the code ([`keep_listed`]).
-//! The section is anyone's bytes: every failure is `None`, and the view
-//! shows the op's bytes instead.
+//! What a program says of an op: `program.describe`, as a person reads it, and [`takes`], what it
+//! takes away. The program's CURRENT code (the roster the app already holds) carries a wasm module
+//! for each, in its `ducktape.describe` and `ducktape.warning` sections; each is read once per code
+//! id, by its range (`backend::views::Components`), and run by the view runner (`Describer`: a
+//! fresh, import-free, fuel- and memory-bounded instance for each op), the descriptions kept per
+//! (code id, op hash). Both are kept while a network lists the code ([`keep_listed`]). A section is
+//! anyone's bytes: a failure of the first is `None`, and the view shows the op's bytes instead; a
+//! failure of the second is [`Takes::Unread`], and the person is asked.
 use std::collections::HashMap;
 use std::sync::Arc;
 
 use sha2::Digest as _;
 use tokio::sync::OnceCell;
 
+use super::super::consent::{Signing, Takes};
 use super::node::{Answered, Node};
 use super::*;
-use crate::backend::blobs::{self, Fetch};
+use crate::backend::blobs::Fetch;
+use crate::backend::views::Component;
 use crate::contract::Describer;
 
 type Description = Option<methods::Description>;
 
-type Module = Option<Arc<dyn Describer>>;
+type Module = Option<Shipped>;
 type Compiled = Arc<OnceCell<Module>>;
 
-fn modules() -> &'static Mutex<HashMap<abi::BlobId, Compiled>> {
-    static MODULES: OnceLock<Mutex<HashMap<abi::BlobId, Compiled>>> = OnceLock::new();
+/// The module a program ships for one of the two, with none to run where its bytes are no module a runner takes.
+#[derive(Clone)]
+struct Shipped(Option<Arc<dyn Describer>>);
+
+impl Shipped {
+    async fn read(hash: [u8; 32], code: crate::contract::Code<'_>) -> Shipped {
+        Shipped(crate::contract::runner().describer(hash, code).await)
+    }
+
+    async fn run(&self, op: Vec<u8>) -> Description {
+        self.0.as_ref()?.describe(op).await
+    }
+}
+
+type Modules = Mutex<HashMap<(abi::BlobId, Component), Compiled>>;
+
+fn modules() -> &'static Modules {
+    static MODULES: OnceLock<Modules> = OnceLock::new();
     MODULES.get_or_init(Mutex::default)
 }
 
@@ -45,7 +61,7 @@ pub(in crate::runtime) fn keep_listed() {
     modules()
         .lock()
         .expect("describe modules")
-        .retain(|code, _| listed.contains(code));
+        .retain(|(code, _), _| listed.contains(code));
     answers()
         .lock()
         .expect("describe answers")
@@ -54,8 +70,8 @@ pub(in crate::runtime) fn keep_listed() {
 
 pub(super) fn describe(node: Node, ask: Vec<u8>) -> Answered {
     Box::pin(async move {
-        let (program, op): (String, Vec<u8>) = methods::decode(&ask).map_err(malformed)?;
-        Ok(methods::encode(&described(&node, &program, op).await?))
+        let (program, op): (String, Vec<u8>) = wire::decode_asked(&ask).map_err(malformed)?;
+        Ok(wire::encode(&described(&node, &program, op).await?))
     })
 }
 
@@ -71,10 +87,17 @@ pub(super) async fn described(
     if let Some(kept) = answers().lock().expect("describe answers").get(&key) {
         return Ok(kept.clone());
     }
-    let Some(module) = module(node, code).await? else {
+    let module = match module(node, code, Component::Describe).await {
+        Ok(module) => module,
+        Err(unreached @ Fetch::Unreachable(_)) => {
+            return Err(wire::Error::new(refusal::RPC_CLIENT, unreached.to_string()));
+        }
+        Err(_) => None,
+    };
+    let Some(module) = module else {
         return Ok(None);
     };
-    let described = module.describe(op).await;
+    let described = module.run(op).await;
     answers()
         .lock()
         .expect("describe answers")
@@ -82,40 +105,71 @@ pub(super) async fn described(
     Ok(described)
 }
 
-async fn module(node: &Node, code: abi::BlobId) -> Result<Module, wire::Error> {
+/// What an op takes away, asked of the program it goes to, whose module is believed wherever it ships one. A program
+/// that ships none marks nothing, save the one that fills the identity role: accounts and keys are lost there, so its
+/// silence is not an answer, but for the view's own device entry. Refused only where the node cannot be reached for
+/// a module the program is known to ship.
+pub(super) async fn takes(node: &Node, signing: &Signing) -> Result<Takes, wire::Error> {
+    use crate::runtime::roster::ProgramListing;
+    let roster = node.roster();
+    let code = match roster.code(&signing.target) {
+        Some((code, false)) => code,
+        Some((_, true)) => return Ok(Takes::Nothing),
+        None => {
+            return Ok(match roster.program_listing(&signing.target) {
+                ProgramListing::NotRead => Takes::Unread,
+                _ => Takes::Nothing,
+            });
+        }
+    };
+    let module = match module(node, code, Component::Warning).await {
+        Ok(Some(module)) => module,
+        Ok(None) => {
+            let identity = signing.identity() == signing.target;
+            return Ok(match identity && !signing.keeps_its_own_device() {
+                true => Takes::Unread,
+                false => Takes::Nothing,
+            });
+        }
+        Err(unreached @ Fetch::Unreachable(_)) => {
+            return Err(wire::Error::new(refusal::RPC_CLIENT, unreached.to_string()));
+        }
+        Err(_) => return Ok(Takes::Unread),
+    };
+    Ok(match module.run(signing.body.clone()).await {
+        None => Takes::Unread,
+        Some(said) if said == methods::Description::default() => Takes::Nothing,
+        Some(said) => Takes::Away(said),
+    })
+}
+
+async fn module(node: &Node, code: abi::BlobId, kind: Component) -> Result<Module, Fetch> {
     let compiled = modules()
         .lock()
         .expect("describe modules")
-        .entry(code)
+        .entry((code, kind))
         .or_default()
         .clone();
-    let kept = compiled
-        .get_or_try_init(|| async {
-            let blob = match blobs::kept_bytes(&node.client, &code).await {
-                Ok((blob, _)) => blob,
-                Err(Fetch::Unreachable(reason)) => {
-                    return Err(Some(wire::Error::new(refusal::RPC_CLIENT, reason)));
-                }
-                Err(_) => return Err(None),
-            };
-            let read = rt::task::blocking(move || {
-                let section = blob.part(|code| ::describe::section(code, ::describe::SECTION))?;
-                let hash: [u8; 32] = sha2::Sha256::digest(section.code().bytes).into();
-                Some((hash, section))
-            });
-            let Some((hash, section)) = read.await.ok().flatten() else {
-                return Ok(None);
-            };
-            Ok(crate::contract::runner()
-                .describer(hash, section.code())
-                .await)
-        })
-        .await;
-    match kept {
-        Ok(module) => Ok(module.clone()),
-        Err(Some(refused)) => Err(refused),
-        Err(None) => Ok(None),
-    }
+    let read = || async {
+        let components = (node.on.get())
+            .and_then(|network| network.components())
+            .ok_or_else(|| Fetch::Unreadable("no node is connected".into()))?;
+        components
+            .indexed(&code, &node.network, &*node.signer())
+            .await?;
+        let Some((section, _)) = components.one(code, false, kind, |_| {}).await? else {
+            return Ok(None);
+        };
+        let read = rt::task::blocking(move || {
+            let hash: [u8; 32] = sha2::Sha256::digest(section.code().bytes).into();
+            (hash, section)
+        });
+        let (hash, section) = read
+            .await
+            .map_err(|error| Fetch::Unreadable(error.to_string()))?;
+        Ok(Some(Shipped::read(hash, section.code()).await))
+    };
+    compiled.get_or_try_init(read).await.cloned()
 }
 
 #[cfg(test)]
@@ -139,26 +193,64 @@ pub(super) mod tests {
         bare: bool,
         wat: Option<&str>,
     ) {
-        let code = abi::BlobId::Sha256([seed; 32]);
-        network.roster.lock().push(crate::backend::views::Program {
-            name: program.into(),
-            code,
-            bare,
-        });
-        let module = wat.map(|wat| {
-            let bytes = wat::parse_str(wat).unwrap();
-            prepared(&bytes)
-        });
-        modules()
-            .lock()
-            .unwrap()
-            .insert(code, kept(module.flatten()));
+        list_marking(network, program, seed, bare, wat, None);
     }
 
-    fn prepared(bytes: &[u8]) -> Module {
+    pub(in crate::runtime) fn list_marking(
+        network: &Network,
+        program: &str,
+        seed: u8,
+        bare: bool,
+        describe: Option<&str>,
+        warning: Option<&str>,
+    ) {
+        let code = abi::BlobId::Sha256([seed; 32]);
+        network
+            .roster
+            .list_for_test(crate::backend::views::Program {
+                name: program.into(),
+                code,
+                bare,
+            });
+        for (kind, wat) in [
+            (Component::Describe, describe),
+            (Component::Warning, warning),
+        ] {
+            let module = wat.map(|wat| shipped(&wat::parse_str(wat).unwrap()));
+            modules().lock().unwrap().insert((code, kind), kept(module));
+        }
+    }
+
+    /// Listed with nothing it takes away, which is known only once the sender sends.
+    pub(in crate::runtime) fn list_known_later(
+        network: &Network,
+        program: &str,
+        seed: u8,
+    ) -> std::sync::mpsc::Sender<()> {
+        list_program(network, program, seed, false, None);
+        let later = Compiled::default();
+        let code = abi::BlobId::Sha256([seed; 32]);
+        let known = (code, Component::Warning);
+        modules().lock().unwrap().insert(known, later.clone());
+        let (tell, told) = std::sync::mpsc::channel();
+        let (begun, beginning) = std::sync::mpsc::channel();
+        let read = move || async move {
+            begun.send(()).unwrap();
+            rt::task::blocking(move || told.recv().unwrap())
+                .await
+                .unwrap();
+            None
+        };
+        handle().spawn(async move {
+            later.get_or_init(read).await;
+        });
+        beginning.recv().unwrap();
+        tell
+    }
+
+    fn shipped(bytes: &[u8]) -> Shipped {
         let hash: [u8; 32] = sha2::Sha256::digest(bytes).into();
-        let code = crate::contract::Code::of(bytes);
-        futures::executor::block_on(crate::contract::runner().describer(hash, code))
+        futures::executor::block_on(Shipped::read(hash, crate::contract::Code::of(bytes)))
     }
 
     fn kept(module: Module) -> Compiled {
@@ -182,10 +274,10 @@ pub(super) mod tests {
         list_program(&network, "describe-good", 0xd1, false, Some(HI));
         let first = described(&node(&network), "describe-good", vec![1, 2]).await;
         assert_eq!(first.unwrap().unwrap().title, "hi");
-        modules()
-            .lock()
-            .unwrap()
-            .insert(abi::BlobId::Sha256([0xd1; 32]), kept(None));
+        modules().lock().unwrap().insert(
+            (abi::BlobId::Sha256([0xd1; 32]), Component::Describe),
+            kept(None),
+        );
         let kept = described(&node(&network), "describe-good", vec![1, 2]).await;
         assert_eq!(kept.unwrap().unwrap().title, "hi");
         assert_eq!(
@@ -233,15 +325,31 @@ pub(super) mod tests {
             .join(abi::hex(code.digest()));
         let _ = std::fs::remove_file(&cached);
         let node = fake_node(vec![(
-            noded_client::wire::route::BLOB_GET,
-            Mode::Answer(abi::encode(&Some(framed))),
+            noded_client::wire::route::BLOBS,
+            Mode::Answer(abi::encode(&vec![Some(framed)])),
         )]);
-        let asks = futures::future::join_all((0..8).map(|_| module(&node.node, code))).await;
+        let network = Network::new();
+        network.connection.lock().unwrap().components =
+            Some(Arc::new(crate::backend::views::Components::new(
+                node.node.client.clone(),
+                "test-network#1",
+                true,
+            )));
+        let asking = Node {
+            on: On::of(&network),
+            ..node.node.clone()
+        };
+        let asked = (0..8).map(|_| module(&asking, code, Component::Describe));
+        let asks = futures::future::join_all(asked).await;
         let _ = std::fs::remove_file(&cached);
         let first = asks[0].clone().unwrap().expect("the section is read");
+        let first = first.0.expect("the section is a module");
+        let same = |module: &Module| {
+            let kept = module.as_ref().and_then(|shipped| shipped.0.as_ref());
+            kept.is_some_and(|kept| Arc::ptr_eq(kept, &first))
+        };
         assert!(
-            asks.iter()
-                .all(|ask| matches!(ask, Ok(Some(module)) if Arc::ptr_eq(module, &first))),
+            asks.iter().all(|ask| ask.as_ref().is_ok_and(same)),
             "each ask read a section of its own"
         );
         assert_eq!(
@@ -249,6 +357,94 @@ pub(super) mod tests {
             1,
             "each ask fetched the code"
         );
+    }
+
+    /// Answers the empty description: an op that takes nothing away.
+    fn warning() -> methods::Description {
+        let lines = [
+            ::describe::say!["The note is deleted"],
+            ::describe::say!["It cannot be undone."],
+        ];
+        methods::Description::warning(&[("en", &lines)])
+    }
+
+    /// A warning module that says the note is deleted, whatever op it is asked of.
+    pub(in crate::runtime) fn warns() -> String {
+        let said = abi::encode(&warning());
+        let data: String = said.iter().map(|byte| format!("\\{byte:02x}")).collect();
+        let answer = (1024u64 << 32) | said.len() as u64;
+        format!(
+            r#"(module
+        (memory (export "memory") 1)
+        (data (i32.const 1024) "{data}")
+        (func (export "alloc") (param i32) (result i32) i32.const 0)
+        (func (export "describe") (param i32 i32) (result i64) i64.const {answer}))"#
+        )
+    }
+
+    pub(in crate::runtime) const NOTHING: &str = r#"(module
+        (memory (export "memory") 1)
+        (func (export "alloc") (param i32) (result i32) i32.const 0)
+        (func (export "describe") (param i32 i32) (result i64) i64.const 0x40000000008))"#;
+
+    fn signing(target: &str, body: Vec<u8>) -> Signing {
+        Signing {
+            program: "asks".into(),
+            roles: None,
+            target: target.into(),
+            body,
+            own: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn what_an_op_takes_away_is_its_programs_to_say() {
+        let network = Network::new();
+        let unread = takes(&node(&network), &signing("takes-unlisted", vec![1])).await;
+        assert_eq!(unread, Ok(Takes::Unread), "no roster read says what runs");
+        let warns = warns();
+        for (program, seed, bare, warning) in [
+            ("takes-away", 0xe1, false, Some(warns.as_str())),
+            ("takes-nothing", 0xe2, false, Some(NOTHING)),
+            ("takes-loops", 0xe3, false, Some(LOOPS)),
+            ("takes-unmarked", 0xe4, false, None),
+            (identity::PROGRAM, 0xe6, false, None),
+            ("takes-view", 0xe5, true, Some(HI)),
+        ] {
+            list_marking(&network, program, seed, bare, None, warning);
+        }
+        for (program, expected) in [
+            ("takes-away", Takes::Away(warning())),
+            ("takes-nothing", Takes::Nothing),
+            ("takes-loops", Takes::Unread),
+            ("takes-unmarked", Takes::Nothing),
+            (identity::PROGRAM, Takes::Unread),
+            ("takes-view", Takes::Nothing),
+            ("takes-unlisted", Takes::Nothing),
+        ] {
+            let read = takes(&node(&network), &signing(program, vec![1])).await;
+            assert_eq!(read, Ok(expected), "{program}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_views_own_device_entry_asks_what_identity_says_of_it() {
+        let own = identity::Op::RetireDeviceEntry {
+            program: "asks".into(),
+        };
+        let own = signing(identity::PROGRAM, abi::encode(&own));
+        let warns = warns();
+        for (seed, warning, expected) in [
+            (0xe7, None, Takes::Nothing),
+            (0xe8, Some(NOTHING), Takes::Nothing),
+            (0xe9, Some(warns.as_str()), Takes::Away(warning())),
+            (0xea, Some(LOOPS), Takes::Unread),
+        ] {
+            let network = Network::new();
+            list_marking(&network, identity::PROGRAM, seed, false, None, warning);
+            let read = takes(&node(&network), &own).await;
+            assert_eq!(read, Ok(expected), "{seed:x}");
+        }
     }
 
     #[tokio::test]
@@ -277,7 +473,7 @@ pub(super) mod tests {
         let read = runtime.block_on(described(&node(&network), program, vec![7]));
         assert!(read.unwrap().is_some());
         let holds = || {
-            let module = modules().lock().unwrap().contains_key(&code);
+            let module = modules().lock().unwrap().keys().any(|(of, _)| *of == code);
             let answer = answers().lock().unwrap().keys().any(|(of, _)| *of == code);
             (module, answer)
         };
@@ -297,9 +493,9 @@ pub(super) mod tests {
             .block_on(describe(node(&network), vec![9]))
             .unwrap_err();
         assert_eq!(refused.code, refusal::MALFORMED_REQUEST);
-        let ask = methods::encode(&("unlisted".to_owned(), vec![1u8]));
+        let ask = wire::encode(&("unlisted".to_owned(), vec![1u8]));
         let answer = runtime.block_on(describe(node(&network), ask)).unwrap();
-        assert_eq!(methods::decode::<Description>(&answer), Ok(None));
+        assert_eq!(wire::decode::<Description>(&answer), Ok(None));
     }
 }
 

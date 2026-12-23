@@ -10,6 +10,7 @@ use crate::shell::layers::tests::{
 use crate::shell::panes_tests::window_count;
 use crate::shell::{PaneMessage, WindowKey, WindowRoot};
 use crate::ui::layout;
+use ducktape_host::locale::Phrase;
 use gpui_kit::{AppContext as _, Entity, TestAppContext, VisualTestContext};
 
 const VIEW: &str = "still-view";
@@ -105,9 +106,12 @@ fn badge(app: &Entities, count: i64, native: &mut VisualTestContext) {
 fn notice(app: &Entities, tag: &str, native: &mut VisualTestContext) {
     let at = crate::runtime::notify::wall();
     app.notifications.update(native, |it, cx| {
-        it.center()
-            .lock()
-            .post_host("A notice.", "Read it.", tag, at);
+        it.center().lock().post_host(
+            Phrase::as_is("A notice."),
+            Phrase::as_is("Read it."),
+            tag,
+            at,
+        );
         let _ = it.refresh(cx);
     });
     native.run_until_parked();
@@ -186,7 +190,7 @@ fn a_view_waking_under_a_standing_failure_leaves_it_alone(cx: &mut TestAppContex
     let _on = crate::perf::on_for_test();
     let (app, key, view, mut native) = desk(Layout::MenuBar, cx);
     app.toast.update(&mut native, |toast, cx| {
-        toast.failed("Not saved".into(), cx)
+        toast.failed(Phrase::as_is("Not saved"), cx)
     });
     settle(&mut native);
     let woken = instance_of(&view, OTHER, &mut native);

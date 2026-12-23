@@ -11,6 +11,7 @@ use cef::{
     ImplMediaAccessCallback as _, ImplPermissionPromptCallback as _, MediaAccessCallback,
     PermissionPromptCallback, PermissionRequestResult,
 };
+use ducktape_locale::{Both, Tongue, Words};
 
 const ANSWERS: &str = "site-permissions.json";
 
@@ -44,15 +45,15 @@ impl Kind {
         }
     }
 
-    fn said(self) -> &'static str {
+    fn said(self) -> Both<&'static str> {
         match self {
-            Kind::Camera => "camera",
-            Kind::Microphone => "microphone",
-            Kind::Screen => "screen",
-            Kind::Location => "location",
-            Kind::Notifications => "notifications",
-            Kind::Clipboard => "clipboard",
-            Kind::Other(_) => "another permission",
+            Kind::Camera => Both::new("camera", "카메라"),
+            Kind::Microphone => Both::new("microphone", "마이크"),
+            Kind::Screen => Both::new("screen", "화면"),
+            Kind::Location => Both::new("location", "위치"),
+            Kind::Notifications => Both::new("notifications", "알림"),
+            Kind::Clipboard => Both::new("clipboard", "클립보드"),
+            Kind::Other(_) => Both::new("another permission", "다른 권한"),
         }
     }
 }
@@ -192,17 +193,22 @@ impl<H: Hears> Asks<H> {
         }
     }
 
-    pub(crate) fn shown(&self) -> Option<String> {
+    pub(crate) fn shown(&self, t: Tongue) -> Option<Words> {
         let ask = self.waiting.first()?;
-        let words: Vec<&str> = ask.kinds.iter().map(|kind| kind.said()).collect();
-        let words = match words.split_last() {
-            Some((last, [])) => (*last).to_owned(),
-            Some((last, rest)) => format!("{} and {last}", rest.join(", ")),
-            None => "a permission".to_owned(),
+        let words: Vec<&str> = (ask.kinds.iter())
+            .map(|kind| kind.said())
+            .map(|said| *said.of(t))
+            .collect();
+        let words = match (words.split_last(), t) {
+            (Some((last, [])), _) => (*last).to_owned(),
+            (Some((last, rest)), Tongue::English) => format!("{} and {last}", rest.join(", ")),
+            (Some(_), Tongue::Korean) => words.join(", "),
+            (None, _) => t.says("a permission", "권한").to_string(),
         };
-        Some(format!(
-            "{} asks to use your {words}",
-            shown_site(&ask.site)
+        let site = shown_site(&ask.site);
+        Some(t.says(
+            format!("{site} asks to use your {words}"),
+            format!("{site}에서 {words} 사용을 요청합니다"),
         ))
     }
 
@@ -286,13 +292,17 @@ mod tests {
         tab.ask(site.into(), vec![Kind::Camera], Heard(heard.clone()));
         tab.answer(true);
         assert_eq!(*heard.borrow(), [true, true]);
-        assert_eq!(tab.shown(), None);
+        assert_eq!(tab.shown(Tongue::English), None);
         other_tab.ask(site.into(), vec![Kind::Camera], Heard(heard.clone()));
         assert_eq!(*heard.borrow(), [true, true, true]);
         tab.ask(site.into(), vec![Kind::Screen], Heard(heard.clone()));
         tab.answer(true);
         tab.ask(site.into(), vec![Kind::Screen], Heard(heard.clone()));
-        assert!(tab.shown().is_some(), "a screen share is asked each time");
+        assert_eq!(
+            tab.shown(Tongue::Korean)
+                .expect("a screen share is asked each time"),
+            "meet.example에서 화면 사용을 요청합니다"
+        );
     }
 
     #[test]

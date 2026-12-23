@@ -27,7 +27,7 @@ fn file(center: &mut Center, thread: Option<u64>) -> Option<Notice> {
                 item: "r1".into(),
                 title: "room".into(),
                 thread,
-                attributed: true,
+                change: Some(61),
                 ..About::default()
             },
             100,

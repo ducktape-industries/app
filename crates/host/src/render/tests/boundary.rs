@@ -141,6 +141,7 @@ fn lists_two_places_share_and_what_holds_a_sheet_own_nothing() {
         detents: Vec::new(),
         on_dismiss: None,
         child: Box::new(part("inside", "one")),
+        docks_below: None,
     };
     let holder = container_with_style(
         "holder",

@@ -302,15 +302,16 @@ async fn described(module: &WebAssembly::Module, op: &[u8]) -> Option<describe::
     let exports = instance.exports();
     let memory: WebAssembly::Memory = export(&exports, "memory")?;
     let alloc: Function = export(&exports, "alloc")?;
-    let describe: Function = export(&exports, "describe")?;
+    let (tells, read) = describe::ANSWERS.iter().find_map(|(name, read)| {
+        let tells: Function = export(&exports, name)?;
+        Some((tells, read))
+    })?;
     let gas: WebAssembly::Global = export(&exports, view_meter::GAS)?;
     gas.set_value(&BigInt::from(crate::DESCRIBE_FUEL).into());
     let (ptr, len) = give(&alloc, &memory, op).ok()?;
-    let packed = describe
-        .call2(&JsValue::NULL, &ptr.into(), &len.into())
-        .ok()?;
+    let packed = tells.call2(&JsValue::NULL, &ptr.into(), &len.into()).ok()?;
     let bytes = answer(&memory, packed).ok()??;
-    describe::Description::decode(&bytes)
+    read(&bytes)
 }
 
 type Instance = (Object, WebAssembly::Memory, Function);

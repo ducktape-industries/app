@@ -8,17 +8,19 @@ use crate::shell::entities::{DialogShown, NetworksShown, Overlays, Phase, Sessio
 use crate::shell::ink::{self, Ink, sans, words};
 use crate::shell::layers::teardown;
 use ducktape_host::backend::RecentEndpoint;
-use ducktape_host::locale::Tongue;
+use ducktape_host::locale::{Both, Tongue, Words};
 use ducktape_host::session::{KnownNetwork, NetworkAction, Surface};
 use gpui_kit::*;
 use std::rc::Rc;
 
-const INTRO: &str =
-    "The networks this computer has joined. Choose one to see its nodes and settings.";
-const VERIFY_HINT: &str = "On: Ducktape downloads every program in full and checks it itself. Off: it trusts the node and loads only what it shows you.";
-const INTRO_KO: &str =
-    "이 컴퓨터가 참여한 네트워크입니다. 하나를 고르면 그 네트워크의 노드와 설정을 봅니다.";
-const VERIFY_HINT_KO: &str = "켜면 Ducktape가 모든 프로그램을 통째로 내려받아 직접 확인합니다. 끄면 노드를 믿고 노드가 보여 주는 것만 불러옵니다.";
+const INTRO: Both<&str> = Both::new(
+    "The networks this computer has joined. Choose one to see its nodes and settings.",
+    "이 컴퓨터가 참여한 네트워크입니다. 하나를 고르면 그 네트워크의 노드와 설정을 봅니다.",
+);
+const VERIFY_HINT: Both<&str> = Both::new(
+    "On: Ducktape downloads every program in full and checks it itself. Off: it trusts the node and loads only what it shows you.",
+    "켜면 Ducktape가 모든 프로그램을 통째로 내려받아 직접 확인합니다. 끄면 노드를 믿고 노드가 보여 주는 것만 불러옵니다.",
+);
 
 #[derive(Clone)]
 struct Acts {
@@ -78,7 +80,7 @@ impl OverlayLayer {
                 .child(eyebrow(t.says("Every network", "모든 네트워크"), ink))
                 .child(login)
         });
-        let intro = ink::note("networks-intro", t.says(INTRO, INTRO_KO), ink.muted)
+        let intro = ink::note("networks-intro", INTRO.said(t), ink.muted)
             .pb(px(16.))
             .border_b_1()
             .border_color(ink.line);
@@ -108,7 +110,7 @@ impl OverlayLayer {
                     .id("settings/networks/back")
                     .control(
                         Role::Button,
-                        SharedString::from(t.says("Back to Networks", "네트워크 목록으로")),
+                        t.says("Back to Networks", "네트워크 목록으로"),
                     )
                     .cursor_pointer()
                     .text_color(ink.muted)
@@ -169,7 +171,7 @@ impl OverlayLayer {
                         .id("settings/network/logo")
                         .control(
                             Role::Button,
-                            SharedString::from(t.says("Open network logo", "네트워크 로고 열기")),
+                            t.says("Open network logo", "네트워크 로고 열기"),
                         )
                         .cursor_pointer()
                         .flex()
@@ -205,8 +207,8 @@ impl OverlayLayer {
         let checking = verify.map(|to| {
             let flip = Rc::new(acts.of(NetworkAction::Verify(to)));
             let verify = t.says("Verify everything", "모두 직접 확인");
-            let switch = self.switch("settings/verification", verify, !to, flip, ink);
-            let row = setting(verify, t.says(VERIFY_HINT, VERIFY_HINT_KO), switch, ink);
+            let switch = self.switch("settings/verification", verify.clone(), !to, flip, ink);
+            let row = setting(verify, VERIFY_HINT.said(t), switch, ink);
             section(t.says("Checking", "확인"), [row], ink)
         });
         let halo = (network.current() && ducktape_host::session::Halo::here()).then(|| {
@@ -297,7 +299,7 @@ fn listed(
             format!("Node on this computer · {host}"),
             format!("이 컴퓨터의 노드 · {host}"),
         ),
-        false => host,
+        false => Words::as_is(host),
     };
     let open: Rc<dyn Fn(&mut App)> = {
         let (overlays, place) = (overlays.clone(), network.place());
@@ -327,7 +329,7 @@ fn listed(
                 .id(SharedString::from(format!("settings/network/{key}")))
                 .control(
                     Role::Button,
-                    SharedString::from(t.says(format!("Open {label}"), format!("{label} 열기"))),
+                    t.says(format!("Open {label}"), format!("{label} 열기")),
                 )
                 .flex_1()
                 .min_w_0()
@@ -459,7 +461,7 @@ fn titled(label: String, current: bool, size: f32, weight: u16, ink: &Ink, t: To
         .children(mark)
 }
 
-fn section(title: &'static str, rows: impl IntoIterator<Item = Div>, ink: &Ink) -> Div {
+fn section(title: Words, rows: impl IntoIterator<Item = Div>, ink: &Ink) -> Div {
     div()
         .flex()
         .flex_col()
@@ -467,12 +469,15 @@ fn section(title: &'static str, rows: impl IntoIterator<Item = Div>, ink: &Ink) 
         .children(rows)
 }
 
-pub(super) fn eyebrow(title: &'static str, ink: &Ink) -> Div {
+pub(super) fn eyebrow(title: Words, ink: &Ink) -> Div {
     sans(600, 11.)
         .text_color(ink.muted)
         .pt(px(24.))
         .pb(px(8.))
         .border_b_1()
         .border_color(ink.line)
-        .child(words(title, title.to_uppercase()))
+        .child(words(
+            SharedString::from(title.clone()),
+            Words::as_is(title.to_uppercase()),
+        ))
 }

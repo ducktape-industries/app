@@ -1,5 +1,6 @@
 //! This computer's nodes as the app keeps them: each workspace's node started apart from the app,
 //! watched to its end, and started again or left stopped by why it ended.
+use ducktape_locale::{Both, Phrase, Tongue};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -32,14 +33,14 @@ pub enum NodeRun {
     /// Running at `address`; `refused` says why the last stop was refused.
     Running {
         address: String,
-        refused: Option<String>,
+        refused: Option<Phrase>,
     },
     /// Asked to stop, for `why`; `address` where it was heard running, none where it was not.
     Stopping { address: Option<String>, why: Why },
     /// Stopped by the person; it stays stopped until they start it.
     Stopped,
     /// Ended on an error, said here, with the log the node wrote.
-    Failed { said: String, log: Option<PathBuf> },
+    Failed { said: Phrase, log: Option<PathBuf> },
     /// Stopped for the release's node, which it starts on once that is placed.
     Updating,
 }
@@ -50,7 +51,7 @@ pub struct LocalNodesShown {
     /// Each node whose workspace holds a network, by that network's name and founding time.
     pub of_network: BTreeMap<(String, u64), (PathBuf, NodeRun)>,
     /// Whether the OS opens the app at login, as last read or set.
-    pub login: Option<Result<bool, String>>,
+    pub login: Option<Result<bool, Phrase>>,
 }
 
 /// What moves a workspace's node.
@@ -61,11 +62,11 @@ pub enum Event {
     /// A founding asks for the release's node to run there.
     Run,
     /// `start` answered.
-    Started(Result<Started, String>),
+    Started(Result<Started, Phrase>),
     /// `watch` answered: the node ended.
-    Ended(Result<NodeEnd, String>),
+    Ended(Result<NodeEnd, Phrase>),
     /// `stop` answered: the node has ended, or why it was not stopped.
-    StopAnswered(Result<(), String>),
+    StopAnswered(Result<(), Phrase>),
     /// The person stops it.
     Stop,
     /// The person starts it again.
@@ -92,11 +93,11 @@ pub enum Command {
     /// Keep the person's stop across launches, or forget it.
     KeepStopped(bool),
     /// Tell whoever asked it to run how its start went.
-    Tell(Result<Started, String>),
+    Tell(Result<Started, Phrase>),
     /// Tell whoever removes it that it is gone, or why not.
-    Removed(Result<(), String>),
+    Removed(Result<(), Phrase>),
     /// Leave the release's node unplaced: a node still runs the one in place, said here.
-    Unplaced(String),
+    Unplaced(Phrase),
 }
 
 type Next = (Option<NodeRun>, Vec<Command>);
@@ -155,7 +156,7 @@ fn asked_to_run(run: Option<&NodeRun>, placing: bool) -> Next {
         Some(NodeRun::Running { .. }) => (Some(NodeRun::Starting), vec![Command::Start]),
         Some(NodeRun::Stopping {
             why: Why::Remove, ..
-        }) => (run.cloned(), vec![Command::Tell(Err(REMOVING.to_owned()))]),
+        }) => (run.cloned(), vec![Command::Tell(Err(REMOVING.into()))]),
         Some(NodeRun::Stopping {
             address,
             why: Why::User,
@@ -170,7 +171,7 @@ fn asked_to_run(run: Option<&NodeRun>, placing: bool) -> Next {
     }
 }
 
-fn started_with(run: Option<&NodeRun>, started: Result<Started, String>, placing: bool) -> Next {
+fn started_with(run: Option<&NodeRun>, started: Result<Started, Phrase>, placing: bool) -> Next {
     if matches!(
         run,
         Some(NodeRun::Stopping {
@@ -213,7 +214,7 @@ fn started_with(run: Option<&NodeRun>, started: Result<Started, String>, placing
     }
 }
 
-fn ended(run: Option<&NodeRun>, end: Result<NodeEnd, String>, placing: bool) -> Next {
+fn ended(run: Option<&NodeRun>, end: Result<NodeEnd, Phrase>, placing: bool) -> Next {
     match run {
         Some(NodeRun::Running { .. }) => ended_unasked(end, placing),
         None
@@ -225,14 +226,14 @@ fn ended(run: Option<&NodeRun>, end: Result<NodeEnd, String>, placing: bool) -> 
     }
 }
 
-fn ended_unasked(end: Result<NodeEnd, String>, placing: bool) -> Next {
+fn ended_unasked(end: Result<NodeEnd, Phrase>, placing: bool) -> Next {
     match end {
         Ok(NodeEnd::Crashed) => starting(false, placing),
         Ok(NodeEnd::Outdated { .. }) => starting(false, placing),
         Ok(NodeEnd::Asked) => (Some(NodeRun::Stopped), vec![Command::KeepStopped(true)]),
         Ok(NodeEnd::Failed { said, log }) => {
             let failed = NodeRun::Failed {
-                said,
+                said: Phrase::as_is(said),
                 log: Some(log),
             };
             (Some(failed), Vec::new())
@@ -249,7 +250,7 @@ fn ended_as_asked(why: Why, placing: bool) -> Next {
     }
 }
 
-fn stop_answered(run: Option<&NodeRun>, answer: Result<(), String>, placing: bool) -> Next {
+fn stop_answered(run: Option<&NodeRun>, answer: Result<(), Phrase>, placing: bool) -> Next {
     let Some(NodeRun::Stopping { address, why }) = run else {
         return unmoved(run);
     };
@@ -310,7 +311,7 @@ fn asked_to_remove(run: Option<&NodeRun>) -> Next {
                 why: Why::Remove,
             };
             let commands = match why {
-                Why::Update => vec![Command::Tell(Err(REMOVING.to_owned()))],
+                Why::Update => vec![Command::Tell(Err(REMOVING.into()))],
                 Why::User | Why::Restart | Why::Remove => Vec::new(),
             };
             (Some(removing), commands)
@@ -320,7 +321,7 @@ fn asked_to_remove(run: Option<&NodeRun>) -> Next {
                 address: None,
                 why: Why::Remove,
             }),
-            vec![Command::Tell(Err(REMOVING.to_owned()))],
+            vec![Command::Tell(Err(REMOVING.into()))],
         ),
     }
 }
@@ -356,14 +357,17 @@ fn placing_waits_on(run: &NodeRun) -> bool {
     }
 }
 
-const REMOVING: &str = "its network is being removed from this computer";
+const REMOVING: Both<&str> = Both::new(
+    "Its network is being removed from this computer.",
+    "이 컴퓨터에서 네트워크를 제거하는 중입니다.",
+);
 
 /// What is asked of a workspace's node from outside the app's entities.
 enum Removal {
     /// It ends, and who asked hears that it did.
     End {
         workspace: PathBuf,
-        done: oneshot::Sender<Result<(), String>>,
+        done: oneshot::Sender<Result<(), Phrase>>,
     },
     /// Its workspace was deleted.
     Gone(PathBuf),
@@ -371,17 +375,15 @@ enum Removal {
 
 static REMOVALS: OnceLock<mpsc::UnboundedSender<Removal>> = OnceLock::new();
 
-pub async fn removed(workspace: PathBuf) -> Result<(), String> {
+pub async fn removed(workspace: PathBuf) -> Result<(), Phrase> {
     let Some(removals) = REMOVALS.get() else {
-        return Err("this app keeps no nodes".to_owned());
+        return Err(NO_LOCAL_NODE.into());
     };
     let (done, hearing) = oneshot::channel();
     let removal = Removal::End { workspace, done };
     let sent = removals.unbounded_send(removal);
-    sent.map_err(|_| "the app's nodes are gone".to_owned())?;
-    hearing
-        .await
-        .map_err(|_| "the app's nodes are gone".to_owned())?
+    sent.map_err(|_| Phrase::from(NODES_GONE))?;
+    hearing.await.map_err(|_| Phrase::from(NODES_GONE))?
 }
 
 /// Tells the app that `workspace` was deleted, so it starts no node there again.
@@ -395,7 +397,7 @@ struct NodesOfThisApp(Entity<LocalNodes>);
 
 impl Global for NodesOfThisApp {}
 
-type Waiters = Vec<oneshot::Sender<Result<(), String>>>;
+type Waiters = Vec<oneshot::Sender<Result<(), Phrase>>>;
 
 /// How far the release's node is on its way to where nodes run from.
 enum Current {
@@ -410,12 +412,12 @@ enum Current {
 pub struct LocalNodes {
     local: Option<&'static dyn LocalNode>,
     runs: BTreeMap<PathBuf, NodeRun>,
-    telling: BTreeMap<PathBuf, Vec<oneshot::Sender<Result<Started, String>>>>,
-    removing: BTreeMap<PathBuf, Vec<oneshot::Sender<Result<(), String>>>>,
+    telling: BTreeMap<PathBuf, Vec<oneshot::Sender<Result<Started, Phrase>>>>,
+    removing: BTreeMap<PathBuf, Vec<oneshot::Sender<Result<(), Phrase>>>>,
     watching: BTreeMap<PathBuf, Task<()>>,
     calls: BTreeMap<PathBuf, Task<()>>,
     networks: BTreeMap<PathBuf, (String, u64)>,
-    login: Option<Result<bool, String>>,
+    login: Option<Result<bool, Phrase>>,
     login_call: Option<Task<()>>,
     rereading: Option<Task<()>>,
     prefs: Entity<Slice<Prefs>>,
@@ -508,7 +510,7 @@ impl LocalNodes {
         &mut self,
         workspace: PathBuf,
         cx: &mut Context<Self>,
-    ) -> oneshot::Receiver<Result<Started, String>> {
+    ) -> oneshot::Receiver<Result<Started, Phrase>> {
         let (told, hearing) = oneshot::channel();
         self.telling
             .entry(workspace.clone())
@@ -522,10 +524,10 @@ impl LocalNodes {
         &mut self,
         fetching: Fetched,
         cx: &mut Context<Self>,
-    ) -> oneshot::Receiver<Result<(), String>> {
+    ) -> oneshot::Receiver<Result<(), Phrase>> {
         let (told, hearing) = oneshot::channel();
         let Some(local) = self.local else {
-            let _ = told.send(Err(NO_LOCAL_NODE.to_owned()));
+            let _ = told.send(Err(NO_LOCAL_NODE.into()));
             return hearing;
         };
         let waiting = match &mut self.current {
@@ -563,7 +565,7 @@ impl LocalNodes {
         cx.notify();
     }
 
-    pub fn login(&self) -> Option<&Result<bool, String>> {
+    pub fn login(&self) -> Option<&Result<bool, Phrase>> {
         self.login.as_ref()
     }
 
@@ -632,7 +634,7 @@ impl LocalNodes {
     fn found(&mut self, launched: Launched, cx: &mut Context<Self>) {
         let (fetched, kept) = launched;
         if let Err(said) = &fetched {
-            tracing::warn!(target: "ducktape::nodes", "the release's node was not fetched: {said}");
+            tracing::warn!(target: "ducktape::nodes", "the release's node was not fetched: {}", said.of(Tongue::English));
         }
         self.took_release(fetched, cx);
         let kept = match kept {
@@ -647,7 +649,7 @@ impl LocalNodes {
         self.place_once_none_runs(cx);
     }
 
-    fn took_release(&mut self, fetched: Result<Release, String>, cx: &mut Context<Self>) {
+    fn took_release(&mut self, fetched: Result<Release, Phrase>, cx: &mut Context<Self>) {
         let current = std::mem::replace(&mut self.current, Current::Idle);
         let Current::Fetching(waiters) = current else {
             self.current = current;
@@ -687,7 +689,7 @@ impl LocalNodes {
         self.current_call = Some(spawn_on_runtime(cx, placed, Self::replaced));
     }
 
-    fn replaced(&mut self, outcome: Result<(), String>, cx: &mut Context<Self>) {
+    fn replaced(&mut self, outcome: Result<(), Phrase>, cx: &mut Context<Self>) {
         let current = std::mem::replace(&mut self.current, Current::Idle);
         let Current::Replacing { waiters, .. } = current else {
             self.current = current;
@@ -786,14 +788,14 @@ impl LocalNodes {
         spawn_on_runtime(cx, keeping, |_, _, _| {}).detach();
     }
 
-    fn tell(&mut self, workspace: &Path, started: Result<Started, String>) {
+    fn tell(&mut self, workspace: &Path, started: Result<Started, Phrase>) {
         let tellers = self.telling.remove(workspace).unwrap_or_default();
         for told in tellers {
             let _ = told.send(started.clone());
         }
     }
 
-    fn answer_removal(&mut self, workspace: &Path, removed: Result<(), String>) {
+    fn answer_removal(&mut self, workspace: &Path, removed: Result<(), Phrase>) {
         let removers = self.removing.remove(workspace).unwrap_or_default();
         for done in removers {
             let _ = done.send(removed.clone());
@@ -801,9 +803,17 @@ impl LocalNodes {
     }
 }
 
-const NO_LOCAL_NODE: &str = "this app runs no node on this computer";
+const NO_LOCAL_NODE: Both<&str> = Both::new(
+    "This app runs no node on this computer.",
+    "이 앱은 이 컴퓨터에서 노드를 돌리지 않습니다.",
+);
 
-type Launched = (Result<Release, String>, Result<Vec<Kept>, String>);
+const NODES_GONE: Both<&str> = Both::new(
+    "The app stopped looking after its nodes.",
+    "앱이 더 이상 노드를 돌보지 않습니다.",
+);
+
+type Launched = (Result<Release, Phrase>, Result<Vec<Kept>, Phrase>);
 
 async fn launched(local: &'static dyn LocalNode) -> Launched {
     let unheard: Fetched = std::sync::Arc::new(|_| {});
@@ -811,7 +821,7 @@ async fn launched(local: &'static dyn LocalNode) -> Launched {
     (fetched, local.workspaces().await)
 }
 
-fn answer(waiters: Waiters, outcome: Result<(), String>) {
+fn answer(waiters: Waiters, outcome: Result<(), Phrase>) {
     for told in waiters {
         let _ = told.send(outcome.clone());
     }
@@ -831,6 +841,7 @@ mod tests {
 
     use super::{Command, Event, Next, NodeRun, Why, placing_waits_on};
     use crate::contract::{NodeEnd, Started};
+    use ducktape_locale::Phrase;
 
     fn step(run: Option<&NodeRun>, event: Event) -> Next {
         super::step(run, event, false)
@@ -888,9 +899,9 @@ mod tests {
         let (run, commands) = step(Some(&NodeRun::Starting), Event::Started(Ok(started())));
         assert_eq!(run, Some(running()));
         assert_eq!(commands, vec![Command::Watch, Command::Tell(Ok(started()))]);
-        let refused = Err("no ducktape start".to_owned());
+        let refused = Err(Phrase::as_is("no ducktape start"));
         let (run, commands) = step(Some(&NodeRun::Starting), Event::Started(refused.clone()));
-        let said = "no ducktape start".to_owned();
+        let said = Phrase::as_is("no ducktape start");
         assert_eq!(run, Some(NodeRun::Failed { said, log: None }));
         assert_eq!(commands, vec![Command::Tell(refused)]);
     }
@@ -903,7 +914,7 @@ mod tests {
         let adopted = step(Some(&running()), outdated);
         assert_eq!(adopted, (Some(NodeRun::Starting), vec![Command::Start]));
         let (run, commands) = step(Some(&running()), Event::Ended(Ok(failed())));
-        let said = "past the roll height".to_owned();
+        let said = Phrase::as_is("past the roll height");
         let log = Some(PathBuf::from("/w/service.log"));
         assert_eq!(run, Some(NodeRun::Failed { said, log }));
         assert_eq!(commands, vec![]);
@@ -941,7 +952,7 @@ mod tests {
         let commands = vec![Command::KeepStopped(false), Command::Start];
         assert_eq!(again, (Some(NodeRun::Starting), commands));
         let failed_run = NodeRun::Failed {
-            said: "refused".to_owned(),
+            said: Phrase::as_is("refused"),
             log: None,
         };
         let stop_failed = step(Some(&failed_run), Event::Stop);
@@ -950,7 +961,7 @@ mod tests {
 
     #[test]
     fn a_refused_stop_leaves_the_node_as_heard_and_answers_whoever_waits_on_it() {
-        let said = "roll keeps this workspace".to_owned();
+        let said = Phrase::as_is("roll keeps this workspace");
         let refused = || Event::StopAnswered(Err(said.clone()));
         let (run, commands) = step(Some(&stopping(Why::User)), refused());
         let address = started().address;
@@ -999,7 +1010,7 @@ mod tests {
             (Some(stopping(Why::Remove)), vec![Command::Stop])
         );
         let failed_run = NodeRun::Failed {
-            said: "refused".to_owned(),
+            said: Phrase::as_is("refused"),
             log: None,
         };
         for run in [None, Some(&NodeRun::Stopped), Some(&failed_run)] {
@@ -1013,7 +1024,7 @@ mod tests {
         let (run, commands) = step(Some(&NodeRun::Starting), Event::Remove);
         assert_eq!(run, Some(unheard(Why::Remove)));
         assert!(matches!(commands.as_slice(), [Command::Tell(Err(_))]));
-        for answer in [Ok(started()), Err("could not read setup".to_owned())] {
+        for answer in [Ok(started()), Err(Phrase::as_is("could not read setup"))] {
             let (stopping, commands) = step(run.as_ref(), Event::Started(answer));
             assert_eq!(commands, [Command::Stop]);
             let removed = step(stopping.as_ref(), Event::StopAnswered(Ok(())));
@@ -1025,7 +1036,7 @@ mod tests {
     fn a_node_whose_workspace_was_deleted_is_kept_no_more_and_never_started_again() {
         let unstopped = NodeRun::Running {
             address: started().address,
-            refused: Some("still running".to_owned()),
+            refused: Some(Phrase::as_is("still running")),
         };
         for run in [Some(unstopped), Some(stopping(Why::Remove)), None] {
             assert_eq!(step(run.as_ref(), Event::Gone), (None, vec![]));
@@ -1078,7 +1089,7 @@ mod tests {
 
     #[test]
     fn a_stop_for_the_release_refused_leaves_it_unplaced_and_one_ended_after_starts_again() {
-        let said = "roll keeps this workspace".to_owned();
+        let said = Phrase::as_is("roll keeps this workspace");
         let refused = Event::StopAnswered(Err(said.clone()));
         let (run, commands) = placing(Some(&stopping(Why::Update)), refused);
         let address = started().address;
@@ -1115,7 +1126,7 @@ mod tests {
         let waited = [running(), NodeRun::Starting, stopping(Why::User)];
         assert!(waited.iter().all(placing_waits_on));
         let failed_run = NodeRun::Failed {
-            said: "refused".to_owned(),
+            said: Phrase::as_is("refused"),
             log: None,
         };
         let not_waited = [NodeRun::Stopped, failed_run, NodeRun::Updating];

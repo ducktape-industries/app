@@ -120,7 +120,7 @@ pub(super) fn answer(
 }
 
 fn pick(view: &mut View, id: u64, payload: &[u8]) {
-    match methods::decode::<methods::Pick>(payload) {
+    match wire::decode_asked::<methods::Pick>(payload) {
         Ok(_) if !view.take_activation() => view.refuse(
             id,
             refusal::NEEDS_GESTURE,
@@ -132,7 +132,7 @@ fn pick(view: &mut View, id: u64, payload: &[u8]) {
 }
 
 fn read_file(view: &mut View, id: u64, payload: &[u8]) {
-    let ask = match methods::decode::<methods::ReadFile>(payload) {
+    let ask = match wire::decode_asked::<methods::ReadFile>(payload) {
         Ok(ask) => ask,
         Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
     };
@@ -153,7 +153,7 @@ fn read_file(view: &mut View, id: u64, payload: &[u8]) {
     }
     kernel::spawn_reply(view, id, async move {
         let bytes = read_whole(&*picked, ask.offset, ask.len).await?;
-        Ok(methods::encode(&bytes))
+        Ok(wire::encode(&bytes))
     });
 }
 
@@ -168,17 +168,17 @@ async fn read_whole(picked: &dyn Picked, offset: u64, len: u64) -> Result<Vec<u8
 }
 
 fn release(view: &mut View, id: u64, payload: &[u8]) {
-    match methods::decode::<Vec<u64>>(payload) {
+    match wire::decode_asked::<Vec<u64>>(payload) {
         Ok(handles) => {
             view.picker.held.release(&handles);
-            view.reply(id, Ok(methods::encode(&())));
+            view.done(id);
         }
         Err(error) => view.refuse(id, refusal::MALFORMED_REQUEST, error),
     }
 }
 
 fn preview_request(view: &mut View, id: u64, payload: &[u8]) {
-    let ask = match methods::decode::<methods::PreviewFiles>(payload) {
+    let ask = match wire::decode_asked::<methods::PreviewFiles>(payload) {
         Ok(ask) => ask,
         Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
     };
@@ -200,7 +200,7 @@ fn preview_request(view: &mut View, id: u64, payload: &[u8]) {
 }
 
 fn save(view: &mut View, id: u64, payload: &[u8]) {
-    match methods::decode::<methods::SaveFile>(payload) {
+    match wire::decode_asked::<methods::SaveFile>(payload) {
         Ok(_) if !view.take_activation() => view.refuse(
             id,
             refusal::NEEDS_GESTURE,
@@ -233,7 +233,7 @@ pub(super) fn mount(view: &mut View, cx: &mut Context<Seat>) {
             let held = view.picker.held.clone();
             kernel::spawn_reply(view, id, async move {
                 let files = picked.await?;
-                Ok(methods::encode(&held.hold(files)))
+                Ok(wire::encode(&held.hold(files)))
             });
             continue;
         }
@@ -253,7 +253,7 @@ pub(super) fn mount(view: &mut View, cx: &mut Context<Seat>) {
             let files = rt::task::blocking(move || open_paths(paths))
                 .await
                 .unwrap_or_else(|error| Err(fault(error.to_string())))?;
-            Ok(methods::encode(&held.hold(files)))
+            Ok(wire::encode(&held.hold(files)))
         });
     }
     for (id, save) in std::mem::take(&mut view.picker.saves) {
@@ -368,8 +368,8 @@ pub(in crate::runtime) async fn preview(
     );
     let _unkept_on_drop = UnkeptOnDrop(Some(unkeep));
     match answer.await {
-        Err(_) => Ok(methods::encode(&false)),
-        Ok(Ok(done)) => Ok(methods::encode(&done)),
+        Err(_) => Ok(wire::encode(&false)),
+        Ok(Ok(done)) => Ok(wire::encode(&done)),
         Ok(Err(error)) => Err(fault(error)),
     }
 }
@@ -391,8 +391,8 @@ pub(in crate::runtime) async fn keep(
     );
     let _unkept_on_drop = UnkeptOnDrop(Some(unkeep));
     match answer.await {
-        Err(_) => Ok(methods::encode(&false)),
-        Ok(Ok(done)) => Ok(methods::encode(&done)),
+        Err(_) => Ok(wire::encode(&false)),
+        Ok(Ok(done)) => Ok(wire::encode(&done)),
         Ok(Err(error)) => {
             let refusal = failed.lock().expect("a keep's refusal").take();
             Err(refusal.unwrap_or_else(|| fault(error)))
@@ -566,9 +566,9 @@ mod tests {
         let parts = || parts_of(vec![Ok(b"ke".to_vec()), Ok(b"pt".to_vec())]);
         let unfailed = || Arc::new(Mutex::new(None));
         let kept = run(keep(&keeping(b"kept"), "tape.txt", parts(), unfailed())).unwrap();
-        assert_eq!(kept, methods::encode(&true));
+        assert_eq!(kept, wire::encode(&true));
         let other = run(keep(&keeping(b"other"), "tape.txt", parts(), unfailed())).unwrap();
-        assert_eq!(other, methods::encode(&false));
+        assert_eq!(other, wire::encode(&false));
     }
 
     #[test]
@@ -664,7 +664,7 @@ mod tests {
             shell.done.lock().unwrap().take().unwrap()(answer.clone());
             let result = run(shown);
             match answer {
-                Ok(done) => assert_eq!(result.unwrap(), methods::encode(&done)),
+                Ok(done) => assert_eq!(result.unwrap(), wire::encode(&done)),
                 Err(error) => assert_eq!(result.unwrap_err().message, error),
             }
         }
@@ -701,15 +701,15 @@ mod tests {
             } => error.code,
             other => panic!("{other:?}"),
         };
-        preview_request(&mut view, 1, &methods::encode(&request));
+        preview_request(&mut view, 1, &wire::encode(&request));
         assert_eq!(refusal_code(&mut view), refusal::NEEDS_GESTURE);
-        view.activation = Some(rt::time::Instant::now());
+        view.activation = Some(crate::runtime::view::Press::now());
         let invalid = methods::PreviewFiles::new(Vec::new(), 0);
-        preview_request(&mut view, 2, &methods::encode(&invalid));
+        preview_request(&mut view, 2, &wire::encode(&invalid));
         assert_eq!(refusal_code(&mut view), refusal::MALFORMED_REQUEST);
-        preview_request(&mut view, 3, &methods::encode(&request));
+        preview_request(&mut view, 3, &wire::encode(&request));
         assert_eq!(view.picker.previews, [(3, request.clone())]);
-        preview_request(&mut view, 4, &methods::encode(&request));
+        preview_request(&mut view, 4, &wire::encode(&request));
         assert_eq!(refusal_code(&mut view), refusal::NEEDS_GESTURE);
         view.picker.cancel(3);
         assert!(view.picker.previews.is_empty());

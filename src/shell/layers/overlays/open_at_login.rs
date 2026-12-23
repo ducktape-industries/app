@@ -3,17 +3,22 @@
 use super::OverlayLayer;
 use crate::a11y::Control as _;
 use crate::shell::ink::{self, Ink, sans};
+use ducktape_host::locale::{Both, Tongue};
 use ducktape_host::session::LocalNodes;
 use gpui_kit::*;
 
-const TITLE: &str = "Open Ducktape when you log in?";
-const TITLE_KO: &str = "로그인할 때 Ducktape를 열까요?";
-const SAID: &str = "Your node runs apart from Ducktape. When you log in, Ducktape opens without a window and starts the node again if it stopped. You can change this in Settings › Networks.";
-const SAID_KO: &str = "노드는 Ducktape와 따로 돌아갑니다. 로그인하면 Ducktape가 창 없이 열리고, 노드가 멈춰 있으면 다시 시작합니다. 설정 › 네트워크에서 바꿀 수 있습니다.";
+const TITLE: Both<&str> = Both::new(
+    "Open Ducktape when you log in?",
+    "로그인할 때 Ducktape를 열까요?",
+);
+const SAID: Both<&str> = Both::new(
+    "Your node runs apart from Ducktape. When you log in, Ducktape opens without a window and starts the node again if it stopped. You can change this in Settings › Networks.",
+    "노드는 Ducktape와 따로 돌아갑니다. 로그인하면 Ducktape가 창 없이 열리고, 노드가 멈춰 있으면 다시 시작합니다. 설정 › 네트워크에서 바꿀 수 있습니다.",
+);
 
 impl OverlayLayer {
     pub(super) fn open_at_login(&self, cx: &App) -> AnyElement {
-        let t = ducktape_host::locale::Tongue::of(cx);
+        let t = Tongue::of(cx);
         let dark = self.dark(cx);
         let ink = Ink::of(ducktape_host::theme::chosen(cx), dark);
         let answer = |open_at_login: bool| {
@@ -41,7 +46,7 @@ impl OverlayLayer {
         );
         let card = div()
             .id("open-at-login")
-            .control(Role::Dialog, t.says(TITLE, TITLE_KO))
+            .control(Role::Dialog, TITLE.said(t))
             .occlude()
             .flex()
             .flex_col()
@@ -54,12 +59,12 @@ impl OverlayLayer {
             .border_1()
             .border_color(ink.line)
             .rounded(px(10.))
-            .child(sans(600, 16.).child(t.says(TITLE, TITLE_KO)))
+            .child(sans(600, 16.).child(TITLE.said(t)))
             .child(
                 sans(400, 13.)
                     .line_height(px(13. * 1.5))
                     .text_color(ink.muted)
-                    .child(t.says(SAID, SAID_KO)),
+                    .child(SAID.said(t)),
             )
             .child(
                 div()

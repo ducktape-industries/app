@@ -1,6 +1,9 @@
 //! This computer's halo on one network: the run the shell keeps for it, as its steps tell it, and
 //! what its owner rules for it on chain, read back after each switch the owner's op sends.
 
+use ducktape_founding::Unanswered;
+use ducktape_locale::{Phrase, phrase};
+
 use futures::StreamExt as _;
 use futures::channel::mpsc;
 use gpui_kit::{Context, Entity, Subscription, Task};
@@ -41,6 +44,7 @@ pub struct Ruled {
     pub attached: bool,
     pub allowed: Vec<String>,
     pub programs: Vec<Hosted>,
+    pub no_account: Option<String>,
 }
 
 impl Ruled {
@@ -71,9 +75,9 @@ pub enum Switch {
 pub struct HaloState {
     pub run: Run,
     pub key: Option<String>,
-    pub ruled: Option<Result<Ruled, String>>,
+    pub ruled: Option<Result<Ruled, Phrase>>,
     pub sending: bool,
-    pub refused: Option<String>,
+    pub refused: Option<Phrase>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -137,7 +141,7 @@ impl HaloState {
         self.refused = None;
     }
 
-    pub fn switched(&mut self, ruled: Result<Ruled, String>) {
+    pub fn switched(&mut self, ruled: Result<Ruled, Phrase>) {
         self.sending = false;
         match ruled {
             Ok(ruled) => {
@@ -363,12 +367,12 @@ impl Halo {
         self.call = Some(spawn_on_runtime(cx, job, Self::landed));
     }
 
-    fn landed(&mut self, ruled: Result<Ruled, String>, cx: &mut Context<Self>) {
+    fn landed(&mut self, ruled: Result<Ruled, Phrase>, cx: &mut Context<Self>) {
         self.call = None;
         self.edit(|state| state.ruled = Some(ruled), cx);
     }
 
-    fn switched(&mut self, ruled: Result<Ruled, String>, cx: &mut Context<Self>) {
+    fn switched(&mut self, ruled: Result<Ruled, Phrase>, cx: &mut Context<Self>) {
         self.call = None;
         self.edit(|state| state.switched(ruled), cx);
     }
@@ -393,7 +397,7 @@ impl Halo {
         }
     }
 
-    fn seated(&self, cx: &Context<Self>) -> Option<(Result<Seat, String>, String, u64)> {
+    fn seated(&self, cx: &Context<Self>) -> Option<(Result<Seat, Phrase>, String, u64)> {
         let key = self.state.key.clone()?;
         let me = self.me(cx)?;
         let account = self.account.read(cx);
@@ -421,25 +425,28 @@ fn said(error: impl std::fmt::Display) -> String {
     error.to_string()
 }
 
-async fn asked(seat: &Seat, query: Value) -> Result<Value, String> {
+async fn asked(seat: &Seat, query: Value) -> Result<Value, Phrase> {
     let node = seat.node();
-    (node.host.ask(HALO, query).await).map_err(|refusal| refusal.sentence)
+    (node.host.ask(HALO, query).await).map_err(Unanswered::said)
 }
 
-async fn sent(seat: &Seat, op: Value) -> Result<(), String> {
+async fn sent(seat: &Seat, op: Value) -> Result<(), Phrase> {
     let node = seat.node();
     (node.host.send(HALO, op).await)
         .map(drop)
-        .map_err(|refusal| refusal.sentence)
+        .map_err(Unanswered::said)
 }
 
-async fn ruled_of(seat: &Seat, key: &str, me: u64) -> Result<Ruled, String> {
+async fn ruled_of(seat: &Seat, key: &str, me: u64) -> Result<Ruled, Phrase> {
     let listed = asked(seat, json!({"node": {"key": key}})).await?;
     match claim_of(&listed["node"], me) {
         Claim::Owned => {}
         Claim::Asked => sent(seat, json!({"claim": {"node": key}})).await?,
         Claim::Other => {
-            return Err("The chain lists this halo for another account.".to_owned());
+            return Err(phrase(
+                "The chain lists this halo for another account.",
+                "체인에는 이 halo가 다른 계정의 것으로 올라 있습니다.",
+            ));
         }
     }
     let hosting = asked(seat, json!({"hosting": {"key": key}})).await?;
@@ -466,7 +473,15 @@ async fn ruled_of(seat: &Seat, key: &str, me: u64) -> Result<Ruled, String> {
             break;
         }
     }
-    Ok(ruled_from(&hosting["hosting"], &placements, &granted, me))
+    let writes = asked(seat, json!({"writes": {"key": key}})).await;
+    Ok(Ruled {
+        no_account: writes.ok().and_then(|reply| no_account(&reply["writes"])),
+        ..ruled_from(&hosting["hosting"], &placements, &granted, me)
+    })
+}
+
+fn no_account(writes: &Value) -> Option<String> {
+    writes["why"].as_str().map(str::to_owned)
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -512,6 +527,7 @@ fn ruled_from(hosting: &Value, placements: &[Value], granted: &[Value], me: u64)
         attached: hosting["chain_places"].as_bool().unwrap_or(false),
         allowed: words(&hosting["allowed"]),
         programs,
+        no_account: None,
     }
 }
 
@@ -641,6 +657,15 @@ mod tests {
     }
 
     #[test]
+    fn a_node_that_got_no_account_says_why_and_one_that_writes_says_nothing() {
+        let why = "this key only reads as account 15";
+        let without = json!({"account": null, "why": why});
+        assert_eq!(no_account(&without).as_deref(), Some(why));
+        assert_eq!(no_account(&json!({"account": 40, "why": null})), None);
+        assert_eq!(no_account(&Value::Null), None);
+    }
+
+    #[test]
     fn each_switch_sends_the_owners_op_over_what_the_chain_last_answered() {
         let ruled = Ruled {
             attached: false,
@@ -652,6 +677,7 @@ mod tests {
                     by_owner: true,
                 }),
             }],
+            no_account: None,
         };
         let state = listed_with(ruled);
         let attach = state.op_of(&Switch::Attach(true));
@@ -684,10 +710,13 @@ mod tests {
         };
         let mut state = listed_with(ruled.clone());
         state.sending = true;
-        state.switched(Err("not the owner".to_owned()));
+        state.switched(Err(ducktape_locale::Phrase::as_is("not the owner")));
         assert!(!state.sending);
         assert_eq!(state.ruled, Some(Ok(ruled)));
-        assert_eq!(state.refused.as_deref(), Some("not the owner"));
+        assert_eq!(
+            state.refused,
+            Some(ducktape_locale::Phrase::as_is("not the owner"))
+        );
         state.sending = true;
         state.switched(Ok(Ruled::default()));
         assert_eq!(state.ruled, Some(Ok(Ruled::default())));

@@ -9,7 +9,7 @@ use crate::a11y::Control as _;
 use crate::shell::entities::{
     DialogShown, DialogStates, Overlay, Overlays, Prefs, SettingsPage, Slice,
 };
-use ducktape_host::locale::Tongue;
+use ducktape_host::locale::{Tongue, Words};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::{App, Context, Window};
 use std::cell::Cell;
@@ -335,7 +335,6 @@ impl OverlayLayer {
     ) -> Vec<gpui_kit::Div> {
         use design::look::{Accent, Contrast, Emphasis, Greys, Preset};
         use ducktape_host::theme::hsla;
-        use gpui_kit::SharedString;
         let dark = gpui_kit::component::Theme::global(cx).is_dark();
         let t = Tongue::of(cx);
         let presets = [
@@ -347,7 +346,7 @@ impl OverlayLayer {
         ];
         let preset_choices = presets.map(|preset| {
             (
-                SharedString::from(preset_name(preset, t)),
+                preset_name(preset, t),
                 look.preset == preset,
                 self.pick_look(design::Look { preset, ..look }),
             )
@@ -372,7 +371,7 @@ impl OverlayLayer {
         ];
         let preset_accent = look.preset.palette(dark).accent;
         let ink_accent = look.palette(dark).foreground;
-        let accent_swatches = accents.map(|(_, accent)| {
+        let accent_swatches = accents.each_ref().map(|(_, accent)| {
             let colour = match accent {
                 Accent::Preset => preset_accent,
                 Accent::Ink => ink_accent,
@@ -382,7 +381,7 @@ impl OverlayLayer {
         });
         let accent_choices = accents.map(|(label, accent)| {
             (
-                SharedString::from(label),
+                label,
                 look.accent == accent,
                 self.pick_look(design::Look { accent, ..look }),
             )
@@ -402,7 +401,7 @@ impl OverlayLayer {
         ]
         .map(|(label, greys)| {
             (
-                SharedString::from(label),
+                label,
                 look.greys == greys,
                 self.pick_look(design::Look { greys, ..look }),
             )
@@ -415,7 +414,7 @@ impl OverlayLayer {
         ]
         .map(|(label, contrast)| {
             (
-                SharedString::from(label),
+                label,
                 look.contrast == contrast,
                 self.pick_look(design::Look { contrast, ..look }),
             )
@@ -433,7 +432,7 @@ impl OverlayLayer {
         ]
         .map(|(label, emphasis)| {
             (
-                SharedString::from(label),
+                label,
                 look.emphasis == emphasis,
                 self.pick_look(design::Look { emphasis, ..look }),
             )
@@ -553,9 +552,9 @@ impl OverlayLayer {
         let input = self.view_memory.input(
             "view-memory",
             TextField {
-                label: ducktape_host::locale::says(cx, "View memory, MiB", "뷰 메모리, MiB").into(),
+                label: ducktape_host::locale::says(cx, "View memory, MiB", "뷰 메모리, MiB"),
                 private: false,
-                error: refused.map(str::to_owned),
+                error: refused.map(|refused| refused.said(Tongue::of(cx))),
                 size: 13.,
             },
             cx,
@@ -574,9 +573,9 @@ impl OverlayLayer {
                 ink::field_box(input, focused, border, 32., ink)
                     .font_family(super::super::super::theme::FAMILY_MONO),
             )
-            .children(
-                refused.map(|refused| ink::alert("view-memory-refused", refused.to_owned(), ink)),
-            )
+            .children(refused.map(|refused| {
+                ink::alert("view-memory-refused", refused.said(Tongue::of(cx)), ink)
+            }))
     }
 
     fn launcher_shortcut_field(
@@ -586,11 +585,13 @@ impl OverlayLayer {
         cx: &gpui_kit::App,
     ) -> gpui_kit::Div {
         use gpui_kit::*;
-        let refused = self.launcher_shortcut_refused.clone();
+        let t = Tongue::of(cx);
+        let refused =
+            (self.launcher_shortcut_refused.as_ref()).map(|refused| refused.of(t).clone());
         let input = self.launcher_shortcut.input(
             "launcher-shortcut",
             TextField {
-                label: ducktape_host::locale::says(cx, "Launcher shortcut", "런처 단축키").into(),
+                label: t.says("Launcher shortcut", "런처 단축키"),
                 private: false,
                 error: refused.clone(),
                 size: 13.,
@@ -644,12 +645,12 @@ impl OverlayLayer {
             says("Language", "언어"),
             [
                 (says("System", "시스템"), None),
-                ("한국어", Some("ko")),
-                ("English", Some("en")),
+                (Words::as_is("한국어"), Some("ko")),
+                (Words::as_is("English"), Some("en")),
             ]
             .map(|(label, tag)| {
                 (
-                    label.into(),
+                    label,
                     chosen_language.as_deref() == tag,
                     self.on_prefs(move |prefs, cx| prefs.set_language(tag.map(str::to_owned), cx)),
                 )
@@ -669,7 +670,7 @@ impl OverlayLayer {
             ]
             .map(|(label, mode)| {
                 (
-                    label.into(),
+                    label,
                     appearance == mode,
                     self.on_prefs(move |prefs, cx| prefs.set_appearance(mode, cx)),
                 )
@@ -682,7 +683,7 @@ impl OverlayLayer {
             says("Layout", "배치"),
             crate::shell::layouts::LAYOUTS.map(|pick| {
                 (
-                    crate::shell::layouts::name(pick, Tongue::of(cx)).into(),
+                    crate::shell::layouts::name(pick, Tongue::of(cx)),
                     layout == pick,
                     self.on_prefs(move |prefs, cx| prefs.set_layout(pick, cx)),
                 )
@@ -696,7 +697,7 @@ impl OverlayLayer {
             ducktape_host::session::DYNAMIC_TYPE_BODY.map(|points| {
                 let size = ducktape_host::session::TextSize::of_points(Some(points));
                 (
-                    points.to_string().into(),
+                    Words::as_is(points.to_string()),
                     size == every_window,
                     self.on_prefs(move |prefs, cx| prefs.set_text_size(size, cx)),
                 )
@@ -822,7 +823,7 @@ impl OverlayLayer {
             ]
             .map(|(label, show)| {
                 (
-                    label.into(),
+                    label,
                     settings.in_front == show,
                     self.on_prefs(move |prefs, cx| prefs.set_notify_in_front(show, cx)),
                 )
@@ -837,12 +838,12 @@ impl OverlayLayer {
                 let at = crate::runtime::slug(program);
                 let name = super::super::tab_label(&row);
                 let hint = match week {
-                    0 => t.says("None yet", "아직 없음").to_owned(),
+                    0 => t.says("None yet", "아직 없음"),
                     week => t.says(format!("{week} this week"), format!("이번 주 {week}개")),
                 };
                 let control = self.segmented(
                     &format!("notify/view/{at}"),
-                    &t.says(format!("{name} notifications"), format!("{name} 알림")),
+                    t.says(format!("{name} notifications"), format!("{name} 알림")),
                     Permission::ALL.map(|permission| {
                         let (notifications, prefs) =
                             (self.notifications.clone(), self.prefs.clone());
@@ -855,11 +856,7 @@ impl OverlayLayer {
                                 cx,
                             )
                         });
-                        (
-                            permission_word(permission, t).into(),
-                            chosen == Some(permission),
-                            pick,
-                        )
+                        (permission.said(t), chosen == Some(permission), pick)
                     }),
                     &ink,
                     cx,
@@ -890,6 +887,51 @@ impl OverlayLayer {
                     .child(div().flex_shrink_0().child(control))
             })
             .collect();
+        let section = |id: &'static str, title: Words| {
+            mono(400, 12.)
+                .text_color(ink.muted)
+                .pt(px(24.))
+                .pb(px(8.))
+                .border_b_1()
+                .border_color(ink.line)
+                .child(words(id, title))
+        };
+        let mut while_closed = Vec::new();
+        if let Some(registrar) = push::Registered::of(cx) {
+            let registrar = registrar.read(cx);
+            for refused in registrar.refused(t) {
+                let press = refused.press.map(|(label, press)| {
+                    let run = move |_: &mut App| press();
+                    ink::button(
+                        "notify/closed/allow",
+                        label,
+                        ink::Kind::Small,
+                        run,
+                        false,
+                        &ink,
+                    )
+                });
+                while_closed.push(setting(
+                    refused.title,
+                    refused.body,
+                    div().children(press),
+                    &ink,
+                ));
+            }
+            for said in registrar.said(cx) {
+                let network = Words::as_is(said.network);
+                while_closed.push(setting(network, said.notices.says(t), div(), &ink));
+            }
+        }
+        let while_closed = (!while_closed.is_empty())
+            .then(|| {
+                section(
+                    "while-closed",
+                    t.says("While Ducktape is closed", "Ducktape가 닫혀 있을 때"),
+                )
+            })
+            .into_iter()
+            .chain(while_closed);
         [
             heading(t.says("Notifications", "알림"), &ink),
             ink::note(
@@ -921,15 +963,10 @@ impl OverlayLayer {
                 front,
                 &ink,
             ),
-            mono(400, 12.)
-                .text_color(ink.muted)
-                .pt(px(24.))
-                .pb(px(8.))
-                .border_b_1()
-                .border_color(ink.line)
-                .child(words("views", t.says("Views", "뷰"))),
         ]
         .into_iter()
+        .chain(while_closed)
+        .chain([section("views", t.says("Views", "뷰"))])
         .chain(views)
         .collect()
     }
@@ -937,7 +974,7 @@ impl OverlayLayer {
     fn switch(
         &self,
         id: &'static str,
-        name: &'static str,
+        name: Words,
         on: bool,
         flip: Pick,
         ink: &Ink,
@@ -948,8 +985,8 @@ impl OverlayLayer {
     fn segmented<const N: usize>(
         &mut self,
         id: &str,
-        name: &str,
-        choices: [(gpui_kit::SharedString, bool, Pick); N],
+        name: Words,
+        choices: [(Words, bool, Pick); N],
         ink: &Ink,
         cx: &gpui_kit::App,
     ) -> gpui_kit::Stateful<gpui_kit::Div> {
@@ -959,8 +996,8 @@ impl OverlayLayer {
     fn segmented_with<const N: usize>(
         &mut self,
         id: &str,
-        name: &str,
-        choices: [(gpui_kit::SharedString, bool, Pick); N],
+        name: Words,
+        choices: [(Words, bool, Pick); N],
         swatches: [Option<gpui_kit::Hsla>; N],
         ink: &Ink,
         cx: &gpui_kit::App,
@@ -983,7 +1020,7 @@ impl OverlayLayer {
         crate::a11y::roving(
             div()
                 .id(SharedString::from(id.to_owned()))
-                .control(Role::RadioGroup, SharedString::from(name.to_owned())),
+                .control(Role::RadioGroup, name),
             &stop,
             accesskit::Orientation::Horizontal,
             [chosen, N],
@@ -1035,9 +1072,13 @@ impl OverlayLayer {
         let t = Tongue::of(cx);
         let mut rows = vec![
             heading(t.says("Updates", "업데이트"), ink),
-            line(t.says("Version", "버전"), crate::update::version(), ink),
+            line(
+                t.says("Version", "버전"),
+                Words::as_is(crate::update::version()),
+                ink,
+            ),
         ];
-        let status = |said: String, bar: Option<(f32, String)>, waits: bool| {
+        let status = |said: Words, bar: Option<(f32, Words)>, waits: bool| {
             div()
                 .flex()
                 .items_center()
@@ -1097,8 +1138,7 @@ impl OverlayLayer {
                     t.says(
                         "Off: this copy is not an installed one",
                         "꺼짐: 설치된 사본이 아닙니다",
-                    )
-                    .into(),
+                    ),
                     None,
                     false,
                 ));
@@ -1113,8 +1153,7 @@ impl OverlayLayer {
                     t.says(
                         "Another running Ducktape updates this install",
                         "실행 중인 다른 Ducktape가 이 설치본을 업데이트합니다",
-                    )
-                    .into(),
+                    ),
                     None,
                     false,
                 ));
@@ -1130,7 +1169,7 @@ impl OverlayLayer {
                     Channel::Development => t.says("Development", "개발"),
                 };
                 let pick: Pick = Rc::new(move |_| crate::update::choose(channel));
-                (label.into(), shown.channel == channel, pick)
+                (label, shown.channel == channel, pick)
             }),
             ink,
             cx,
@@ -1143,10 +1182,10 @@ impl OverlayLayer {
             Rc::new(move |_| crate::update::automate(!on)),
             ink,
         );
-        let button = |id: &'static str, label: &'static str| {
+        let button = |id: &'static str, label: Words| {
             sans(500, 14.)
                 .id(id)
-                .control(Role::Button, label)
+                .control(Role::Button, label.clone())
                 .px(px(12.))
                 .py(px(6.))
                 .border_1()
@@ -1192,7 +1231,7 @@ impl OverlayLayer {
             ),
         };
         let said = match shown.checked {
-            Some(checked) => format!("{} · {checked}", shown.status),
+            Some(checked) => Words::as_is(format!("{} · {checked}", shown.status)),
             None => shown.status,
         };
         let bar = shown.progress.as_ref().map(|progress| {
@@ -1233,22 +1272,17 @@ impl OverlayLayer {
             ink,
         ));
         if let Some(size) = shown.download_size {
-            rows.push(line(t.says("Download size", "내려받을 크기"), size, ink));
+            rows.push(line(
+                t.says("Download size", "내려받을 크기"),
+                Words::as_is(size),
+                ink,
+            ));
         }
         rows
     }
 }
 
-fn permission_word(permission: crate::runtime::notify::Permission, t: Tongue) -> &'static str {
-    use crate::runtime::notify::Permission;
-    match permission {
-        Permission::Allow => t.says("Allow", "허용"),
-        Permission::Silent => t.says("Silent", "조용히"),
-        Permission::Block => t.says("Block", "차단"),
-    }
-}
-
-fn preset_name(preset: design::look::Preset, t: Tongue) -> &'static str {
+fn preset_name(preset: design::look::Preset, t: Tongue) -> Words {
     use design::look::Preset;
     match preset {
         Preset::Original => t.says("Original", "기본"),
@@ -1259,12 +1293,12 @@ fn preset_name(preset: design::look::Preset, t: Tongue) -> &'static str {
     }
 }
 
-fn heading(text: &'static str, ink: &Ink) -> gpui_kit::Div {
+fn heading(text: Words, ink: &Ink) -> gpui_kit::Div {
     use gpui_kit::*;
     sans(600, 20.)
         .text_color(ink.ink)
         .pb(px(8.))
-        .child(words(text, text))
+        .child(words(SharedString::from(text.clone()), text))
 }
 
 #[cfg(not(any(target_os = "macos", target_arch = "wasm32")))]
@@ -1307,17 +1341,17 @@ fn launch_command(ink: &Ink, t: Tongue) -> gpui_kit::Div {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn subheading(text: &'static str, ink: &Ink) -> gpui_kit::Div {
+fn subheading(text: Words, ink: &Ink) -> gpui_kit::Div {
     use gpui_kit::*;
     sans(600, 15.)
         .text_color(ink.ink)
         .pt(px(8.))
         .pb(px(4.))
-        .child(words(text, text))
+        .child(words(SharedString::from(text.clone()), text))
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-fn copyable(id: &'static str, text: String, label: &'static str, ink: &Ink) -> gpui_kit::Div {
+fn copyable(id: &'static str, text: String, label: Words, ink: &Ink) -> gpui_kit::Div {
     use gpui_kit::*;
     let copied = text.clone();
     div()
@@ -1338,52 +1372,51 @@ fn copyable(id: &'static str, text: String, label: &'static str, ink: &Ink) -> g
         .child(ink::copy_button(format!("{id}/copy"), label, copied, ink))
 }
 
-fn pages(t: Tongue) -> Vec<(gpui_kit::SharedString, gpui_kit::SharedString, SettingsPage)> {
+fn pages(t: Tongue) -> Vec<(gpui_kit::SharedString, Words, SettingsPage)> {
     let mut pages = vec![
         (
             "settings/appearance".into(),
-            t.says("Appearance", "모양").into(),
+            t.says("Appearance", "모양"),
             SettingsPage::Appearance,
         ),
         (
             "settings/notifications".into(),
-            t.says("Notifications", "알림").into(),
+            t.says("Notifications", "알림"),
             SettingsPage::Notifications,
         ),
     ];
     #[cfg(not(target_arch = "wasm32"))]
     pages.push((
         "settings/updates".into(),
-        t.says("Updates", "업데이트").into(),
+        t.says("Updates", "업데이트"),
         SettingsPage::Updates,
     ));
     #[cfg(not(target_arch = "wasm32"))]
     pages.push((
         "settings/sessions".into(),
-        t.says("Outside sessions", "외부 세션").into(),
+        t.says("Outside sessions", "외부 세션"),
         SettingsPage::Sessions,
     ));
     pages.push((
         "settings/networks".into(),
-        t.says("Networks", "네트워크").into(),
+        t.says("Networks", "네트워크"),
         SettingsPage::Networks,
     ));
     pages.push((
         "settings/about".into(),
-        t.says("About", "정보").into(),
+        t.says("About", "정보"),
         SettingsPage::About,
     ));
     pages
 }
 
 fn setting(
-    label: impl Into<gpui_kit::SharedString>,
-    hint: impl Into<gpui_kit::SharedString>,
+    label: Words,
+    hint: Words,
     control: impl gpui_kit::IntoElement,
     ink: &Ink,
 ) -> gpui_kit::Div {
     use gpui_kit::*;
-    let label: SharedString = label.into();
     div()
         .flex()
         .items_center()
@@ -1398,7 +1431,9 @@ fn setting(
                 .flex()
                 .flex_col()
                 .gap(px(4.))
-                .child(sans(500, 14.).child(words(label.clone(), label.clone())))
+                .child(
+                    sans(500, 14.).child(words(SharedString::from(label.clone()), label.clone())),
+                )
                 .child(
                     sans(400, 13.)
                         .line_height(px(13. * 1.5))
@@ -1410,8 +1445,8 @@ fn setting(
 }
 
 fn setting_below(
-    label: &'static str,
-    hint: &'static str,
+    label: Words,
+    hint: Words,
     control: impl gpui_kit::IntoElement,
     ink: &Ink,
 ) -> gpui_kit::Div {
@@ -1428,7 +1463,9 @@ fn setting_below(
                 .flex()
                 .flex_col()
                 .gap(px(4.))
-                .child(sans(500, 14.).child(words(label, label)))
+                .child(
+                    sans(500, 14.).child(words(SharedString::from(label.clone()), label.clone())),
+                )
                 .child(
                     sans(400, 13.)
                         .line_height(px(13. * 1.5))
@@ -1439,7 +1476,7 @@ fn setting_below(
         .child(div().w_full().child(control))
 }
 
-fn line(key: &'static str, value: String, ink: &Ink) -> gpui_kit::Div {
+fn line(key: Words, value: Words, ink: &Ink) -> gpui_kit::Div {
     use gpui_kit::*;
     div()
         .flex()
@@ -1449,7 +1486,7 @@ fn line(key: &'static str, value: String, ink: &Ink) -> gpui_kit::Div {
             sans(400, 14.)
                 .w(px(120.))
                 .text_color(ink.muted)
-                .child(words(key, key)),
+                .child(words(SharedString::from(key.clone()), key.clone())),
         )
         .child(
             mono(400, 13.)
@@ -1502,10 +1539,10 @@ impl OverlayLayer {
                                     .id(SharedString::from(format!("settings/revoke/{id}")))
                                     .control(
                                         Role::Button,
-                                        SharedString::from(t.says(
+                                        t.says(
                                             format!("Revoke {}", grant.session),
                                             format!("{} 취소", grant.session),
-                                        )),
+                                        ),
                                     )
                                     .underline()
                                     .cursor_pointer()
@@ -1547,14 +1584,19 @@ impl OverlayLayer {
             ],
             Err(error) => vec![ink::note(
                 "sessions/socket",
-                t.says(
-                    format!("The app could not name its gateway's socket: {error}"),
-                    format!("앱이 게이트웨이 소켓 위치를 정하지 못했습니다: {error}"),
-                ),
+                noded_client::words::because(
+                    "The app could not name its gateway's socket",
+                    "앱이 게이트웨이 소켓 위치를 정하지 못했습니다",
+                    &error,
+                )
+                .of(t)
+                .clone(),
                 muted,
             )],
         };
         let (name, said) = read.right(t);
+        let id = |part: &str| SharedString::from(format!("{name}{part}"));
+        let (named, said_under) = (id(""), id("/said"));
         let offered = {
             div()
                 .flex()
@@ -1564,14 +1606,14 @@ impl OverlayLayer {
                     sans(500, 14.)
                         .w(px(160.))
                         .flex_shrink_0()
-                        .child(words(name, name)),
+                        .child(words(named, name)),
                 )
                 .child(
                     sans(400, 13.)
                         .flex_1()
                         .min_w_0()
                         .text_color(muted)
-                        .child(words(SharedString::from(format!("{name}/said")), said)),
+                        .child(words(said_under, said)),
                 )
         };
         let allowed = match rows.is_empty() {
@@ -1620,24 +1662,24 @@ impl OverlayLayer {
         use gpui_kit::*;
         #[cfg(not(target_arch = "wasm32"))]
         let log = crate::backend::app_log_path()
-            .map(|path| path.display().to_string())
+            .map(|path| Words::as_is(path.display().to_string()))
             .unwrap_or_default();
         #[cfg(target_arch = "wasm32")]
-        let log = String::from(ducktape_host::locale::says(
-            cx,
-            "the browser's console",
-            "브라우저 콘솔",
-        ));
+        let log = ducktape_host::locale::says(cx, "the browser's console", "브라우저 콘솔");
         let t = Tongue::of(cx);
         let rows = vec![
             heading(t.says("About", "정보"), ink),
             sans(400, 22.)
                 .pb(px(12.))
-                .child(words("product", "Ducktape")),
-            line(t.says("Version", "버전"), crate::version(), ink),
+                .child(words("product", Words::as_is("Ducktape"))),
+            line(
+                t.says("Version", "버전"),
+                Words::as_is(crate::version()),
+                ink,
+            ),
             line(
                 t.says("Node contract", "노드 계약"),
-                format!("v{}", noded_client::wire::NODE_CONTRACT),
+                Words::as_is(format!("v{}", noded_client::wire::NODE_CONTRACT)),
                 ink,
             ),
             line(t.says("Log", "로그"), log, ink),
@@ -1673,7 +1715,7 @@ impl OverlayLayer {
             );
             rows.push(setting(
                 t.says("Video calls with H.264", "H.264 영상 통화"),
-                openh264::ATTRIBUTION,
+                Words::as_is(openh264::ATTRIBUTION),
                 switch,
                 ink,
             ));
@@ -1691,7 +1733,7 @@ impl OverlayLayer {
             );
             rows.push(line(
                 t.says("H.264 licence", "H.264 라이선스"),
-                openh264::license_path(),
+                Words::as_is(openh264::license_path()),
                 ink,
             ));
             rows
@@ -1702,7 +1744,12 @@ impl OverlayLayer {
 
 #[cfg(all(test, any(target_os = "macos", target_os = "linux")))]
 mod tests {
+    use crate::shell::entities::{Overlay, SettingsPage};
+    use ducktape_host::backend::RecentEndpoint;
+    use ducktape_host::session::{KnownState, Shared};
     use gpui_kit::{TestAppContext, VisualTestContext};
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
 
     #[cfg(target_os = "linux")]
     #[test]
@@ -1799,5 +1846,101 @@ mod tests {
             ducktape_host::backend::view_bytes(),
             ducktape_host::backend::device_view_bytes()
         );
+    }
+
+    /// A device whose person was never asked, and how often a press asked them.
+    #[derive(Default)]
+    struct Unasked(Arc<AtomicUsize>);
+
+    impl push::Device for Unasked {
+        fn kind(&self) -> push::Kind {
+            push::Kind::Browser
+        }
+
+        fn address(&self, _: push::RelayAt) -> rt::Fut<'static, Option<push::Address>> {
+            Box::pin(std::future::ready(None))
+        }
+
+        fn allowed(&self) -> push::Allowed {
+            push::Allowed::Unasked
+        }
+
+        fn moved(&self) -> async_channel::Receiver<()> {
+            async_channel::bounded(1).1
+        }
+
+        fn items(&self) -> push::Kept {
+            Arc::new(push::Secrets)
+        }
+
+        fn show(&self, _: push::Woken) {}
+
+        fn allow(&self) -> Option<Box<dyn Fn()>> {
+            let asked = self.0.clone();
+            Some(Box::new(move || {
+                asked.fetch_add(1, Ordering::Relaxed);
+            }))
+        }
+    }
+
+    #[gpui_kit::test]
+    fn the_notifications_page_says_once_that_a_browser_allows_none_and_asks_from_there(
+        cx: &mut TestAppContext,
+    ) {
+        cx.executor().allow_parking();
+        let (app, _, view, mut native) = crate::shell::panes_tests::console(cx);
+        let page = Overlay::Settings(SettingsPage::Notifications);
+        let drawn = |native: &mut VisualTestContext| {
+            let nodes = native.update(crate::shell::panes_tests::draw);
+            nodes.as_array().unwrap().clone()
+        };
+        let said = |nodes: &[serde_json::Value], id: &str| {
+            let id = format!("console:{id}");
+            let node = nodes.iter().find(|node| node["id"] == *id)?;
+            let words = node.get("value").unwrap_or(&node["name"]);
+            words.as_str().map(str::to_owned)
+        };
+        crate::shell::layers::tests::show(&view, Some(page), &mut native);
+        assert_eq!(
+            said(&drawn(&mut native), "while-closed"),
+            None,
+            "a desk that takes no pushes says something of them"
+        );
+        crate::shell::layers::tests::show(&view, None, &mut native);
+
+        let device = Unasked::default();
+        let asked = device.0.clone();
+        let known = KnownState::reached(vec![RecentEndpoint {
+            url: "http://127.0.0.1:1".into(),
+            network: "away".into(),
+            genesis: Some([11; 32]),
+            ..RecentEndpoint::default()
+        }]);
+        native.update(|_, cx| {
+            app.known.update(cx, |entity, cx| entity.seed(known, cx));
+            let shared = Shared::clone(&app);
+            let registrar = push::Registrar::start(shared, Arc::new(device), cx);
+            cx.set_global(push::Registered(registrar));
+        });
+        crate::shell::layers::tests::show(&view, Some(page), &mut native);
+        let nodes = drawn(&mut native);
+        assert_eq!(
+            said(&nodes, "while-closed").as_deref(),
+            Some("While Ducktape is closed")
+        );
+        let title = "This browser has not allowed Ducktape notifications yet";
+        assert_eq!(said(&nodes, title).as_deref(), Some(title));
+        assert_eq!(
+            said(&nodes, "away"),
+            None,
+            "a network says of itself what the browser refuses"
+        );
+        native.update(|window, cx| {
+            let press = "notify/closed/allow";
+            let press = crate::shell::layers::tests::native(None, press, window, cx);
+            ducktape_host::ax::natives::press(&press, "click", window, cx)
+                .unwrap_or_else(|(_, why)| panic!("{why}"));
+        });
+        assert_eq!(asked.load(Ordering::Relaxed), 1);
     }
 }

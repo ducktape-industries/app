@@ -618,6 +618,7 @@ fn a_sheet_over_the_page_or_reduce_motion_holds_it_still(cx: &mut gpui_kit::Test
         detents: vec![0.5, 1.],
         on_dismiss: Some(7),
         child: Box::new(text("copy", "Copy text")),
+        docks_below: None,
     };
     show(
         &tree,

@@ -23,6 +23,7 @@
 //! seat's waits for the landing and finishes the turn (`landed`), and a
 //! turn asked for meanwhile runs after it, as one asked for during a hold
 //! runs after the draw.
+use ducktape_locale::{Both, Phrase, Tongue, phrase};
 #[cfg(any(test, feature = "test-support"))]
 mod test_support;
 
@@ -30,6 +31,11 @@ use super::notice::Notice;
 use super::standin::{Standin, stage_words};
 use super::*;
 use gpui_kit::{AnyWindowHandle, App, Context, Entity, EventEmitter, Subscription};
+
+const NOT_CONNECTED: Both<&str> = Both::new(
+    "The node is not connected.",
+    "노드에 연결되어 있지 않습니다.",
+);
 
 /// The app is in the background (`Signal::Lifecycle`, SPEC §4.3): no seat
 /// turns, so no call into a view is begun; replies and clock items wait in
@@ -189,6 +195,7 @@ pub struct Seat {
     /// Every focus-moving widget command is judged by it as it runs, and
     /// the tree mirrors it for a dialog's auto-focus (`keys_grant`).
     keys_free: bool,
+    row_ends: Option<crate::render::RowEnds>,
     /// `MIN_WINDOW_WIDTH` of the seated view; the pane lays out from it.
     min_width: f32,
     fills: bool,
@@ -322,6 +329,7 @@ impl Seat {
             props: None,
             key: None,
             keys_free: false,
+            row_ends: None,
             min_width: 0.,
             fills: false,
             standin: None,
@@ -414,14 +422,16 @@ impl Seat {
         }
         let connection = lock(&self.network.connection).clone();
         if connection.network != ticket.network {
-            ticket.progress =
-                Progress::Failed("Return to the network where this view stopped.".into());
+            ticket.progress = Progress::Failed(phrase(
+                "Return to the network where this view stopped.",
+                "이 화면이 멈춘 네트워크로 돌아가 주세요.",
+            ));
             cx.notify();
             return;
         }
         let signer = (connection.seat.as_ref())
-            .ok_or_else(|| "The node is not connected.".to_owned())
-            .and_then(|seat| seat.seated_signer().map_err(|error| error.to_string()));
+            .ok_or_else(|| Phrase::from(NOT_CONNECTED))
+            .and_then(|seat| seat.seated_signer().map_err(|refusal| refusal.0));
         let signer = match signer {
             Ok(signer) => Arc::new(signer),
             Err(error) => {
@@ -431,7 +441,7 @@ impl Seat {
             }
         };
         let Some(client) = connection.client else {
-            ticket.progress = Progress::Failed("The node is not connected.".into());
+            ticket.progress = Progress::Failed(NOT_CONNECTED.into());
             cx.notify();
             return;
         };
@@ -621,7 +631,6 @@ impl Seat {
         let mut passed = Vec::new();
         for intent in intents {
             match intent {
-                Intent::LinkShows(id, links) => self.answer_link_shows(id, &links, cx),
                 Intent::MeasureText(id, runs) => self.answer_text_measure(id, &runs, cx),
                 Intent::FrameAnswer(ask, body) => self.frames.answer(ask, Some(body), cx),
                 other => passed.push(other),
@@ -651,17 +660,6 @@ impl Seat {
                 Some(sizes) => view.text_measured(id, sizes),
                 None => view.text_unmeasured(id),
             }
-        }
-        self.wake(cx);
-    }
-
-    fn answer_link_shows(&mut self, id: u64, links: &[String], cx: &mut Context<Self>) {
-        let parent = self.frame_parent();
-        let shows = (links.iter())
-            .map(|link| super::frames::shows(link, &parent, cx))
-            .collect();
-        if let Slot::Ready(view) = &mut lock(&self.mounted).slot {
-            view.link_shows_answered(id, shows);
         }
         self.wake(cx);
     }
@@ -843,6 +841,17 @@ impl Seat {
         self.frames.set_keys_free(keys_free, cx);
         if let Some(tree) = &self.tree {
             tree.update(cx, |tree, _| tree.set_keys_grant(keys_free));
+        }
+    }
+
+    pub fn set_row_ends(&mut self, ends: &crate::render::RowEnds, cx: &mut Context<Self>) {
+        let held = self.row_ends.as_ref();
+        if held.is_some_and(|held| std::rc::Rc::ptr_eq(held, ends)) {
+            return;
+        }
+        self.row_ends = Some(ends.clone());
+        if let Some(tree) = &self.tree {
+            tree.update(cx, |tree, cx| tree.set_row_ends(Some(ends.clone()), cx));
         }
     }
 
@@ -1161,8 +1170,13 @@ impl Seat {
             Slot::Ready(view) => view,
             Slot::Empty => {
                 drop(locked);
-                let words = format!(
-                    "This network has no {program} view. An admin can activate a deployment that ships one."
+                let words = phrase(
+                    format!(
+                        "This network has no {program} view. An admin can activate a deployment that ships one."
+                    ),
+                    format!(
+                        "이 네트워크에는 {program} 화면이 없습니다. 관리자가 화면이 든 배포를 켜면 나타납니다."
+                    ),
                 );
                 return self.show_standin(words.into(), cx);
             }
@@ -1250,14 +1264,13 @@ impl Seat {
         if let Some(tree) = &self.tree
             && let Some(at) = tree.read(cx).take_activation()
         {
-            view.activation = Some(at);
+            view.activation = Some(view::Press::at(at));
             view.held = tree.read(cx).take_held();
         }
         *props = self.props.clone();
         view.set_key(self.key.clone());
         let ticks = view.ticks;
         view.set_visible(self.on_screen(cx));
-        view.set_presented(!self.placed.hidden);
         view.keeps_above = self.placed.keeps_above;
         view.sync_framed(&self.framed);
         view.set_placement(wire::methods::Placement {
@@ -1435,7 +1448,7 @@ impl Seat {
         let wants_animation_frame = view.frame.animation_frame;
         let next_tick = kernel::next_tick(&view.clocks);
         if let Some(fault) = &view.fault {
-            let standin = Standin::from(&view.failure(fault.clone()));
+            let standin = Standin::from(&view.failure(noded_client::words::own(fault)));
             drop(locked);
             return self.show_standin(standin, cx);
         }
@@ -1671,12 +1684,12 @@ impl Seat {
                         "View crash: {}\nApp: {app}\nNetwork: {}\nError: {}",
                         self.program(),
                         connection.chain,
-                        standin.words,
+                        standin.words.of(Tongue::English),
                     ),
                     diagnostics.clone(),
                 )
             });
-            let stopped = (!standin.loading).then(|| standin.words.clone());
+            let stopped = (!standin.loading).then(|| standin.words.of(Tongue::of(cx)).to_string());
             self.standin = Some(standin);
             cx.notify();
             if let Some(words) = stopped {
@@ -1744,8 +1757,10 @@ impl Seat {
         let web_in_sight = self.web_in_sight();
         let text_size = self.placed.text_size;
         let over_window = self.placed.over_window;
+        let row_ends = self.row_ends.clone();
         tree.update(cx, |tree, cx| {
             tree.set_pictures(pictures);
+            tree.set_row_ends(row_ends, cx);
             tree.set_web_in_sight(web_in_sight, cx);
             tree.set_text_size(text_size, cx);
             tree.set_over_window(over_window, cx);

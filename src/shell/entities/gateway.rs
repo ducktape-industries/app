@@ -1,5 +1,6 @@
 //! The app gateway's verbs in the shell: each runs here through the very functions the
 //! person's own clicks run, and answers its outcome. Dialogs are no session's to touch.
+use ducktape_host::locale::Tongue;
 use std::collections::BTreeMap;
 
 use futures::channel::oneshot;
@@ -71,7 +72,7 @@ fn ran(
     cx.spawn(async move |_: &mut AsyncApp| {
         let acted = match super::actions::act(spot).await {
             Ran::Done(said) => Acted::Done(said),
-            Ran::Refused(reason) => Acted::Refused(reason),
+            Ran::Refused(reason) => Acted::Refused(reason.of(Tongue::English).to_string()),
             Ran::Cancelled => Acted::Cancelled,
             Ran::Unconfirmed => Acted::Unconfirmed,
         };
@@ -204,9 +205,9 @@ fn action(row: SpotRow) -> Action {
     Action {
         network: network_of(&row),
         key: row.spot.key(),
-        kind: row.kind,
-        title: row.title,
-        meta: row.meta,
+        kind: row.kind.of(Tongue::English).to_string(),
+        title: row.title.to_string(),
+        meta: row.meta.to_string(),
         inputs,
     }
 }

@@ -3,6 +3,7 @@
 //! each desktop answers through its own daemon. Pure Rust, and no new
 //! dependency — zbus is already in this binary's graph.
 
+use ducktape_host::locale::Tongue;
 use ducktape_host::runtime::notify::{Click, Notice, NoticeKind, SOUND};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -489,8 +490,9 @@ fn request(
     notice: &Notice,
     clickable: bool,
     sound: Option<String>,
+    t: Tongue,
 ) -> (
-    Vec<&'static str>,
+    Vec<String>,
     HashMap<&'static str, zbus::zvariant::Value<'static>>,
     i32,
 ) {
@@ -509,11 +511,16 @@ fn request(
     }
     let actions = match (clickable, call) {
         (true, true) => vec![
-            "default", "Answer", "answer", "Answer", "decline", "Decline",
+            ("default", t.says("Answer", "받기")),
+            ("answer", t.says("Answer", "받기")),
+            ("decline", t.says("Decline", "거절")),
         ],
-        (true, false) => vec!["default", "Open"],
+        (true, false) => vec![("default", t.says("Open", "열기"))],
         (false, _) => Vec::new(),
     };
+    let actions = (actions.into_iter())
+        .flat_map(|(key, said)| [key.to_owned(), said.to_string()])
+        .collect();
     (actions, hints, if call { 0 } else { -1 })
 }
 
@@ -529,7 +536,7 @@ fn notify(
     let daemon_sounds = capabilities.iter().any(|capability| capability == "sound");
     let sounding = sounding(notice.kind, daemon_sounds || !cfg!(feature = "av"));
     let sound = (sounding == Sounding::Hint).then(sound_file).flatten();
-    let (actions, hints, timeout) = request(notice, clickable, sound);
+    let (actions, hints, timeout) = request(notice, clickable, sound, super::tongue());
     let body = markup_escaped(&notice.body);
     let reply = bus.call_method(
         Some("org.freedesktop.Notifications"),
@@ -600,7 +607,7 @@ fn a_calls_banner_answers_declines_and_stays() {
         ..Notice::default()
     };
     let quack = Some("/run/quack.wav".to_owned());
-    let (actions, hints, timeout) = request(&call, true, quack);
+    let (actions, hints, timeout) = request(&call, true, quack, Tongue::English);
     assert_eq!(
         actions,
         [
@@ -615,12 +622,12 @@ fn a_calls_banner_answers_declines_and_stays() {
     assert_eq!(timeout, 0);
     assert!(!hints.contains_key("sound-file"), "a call quacked");
     let plain = Notice::default();
-    let (actions, hints, timeout) = request(&plain, true, None);
+    let (actions, hints, timeout) = request(&plain, true, None, Tongue::Korean);
     assert_eq!(
         (actions, hints.len(), timeout),
-        (vec!["default", "Open"], 1, -1)
+        (vec!["default".to_owned(), "열기".to_owned()], 1, -1)
     );
-    assert!(request(&plain, false, None).0.is_empty());
+    assert!(request(&plain, false, None, Tongue::English).0.is_empty());
 }
 
 #[cfg(test)]
@@ -629,7 +636,12 @@ fn a_calls_banner_answers_declines_and_stays() {
 #[test]
 fn a_notice_quacks_and_a_call_keeps_its_ring() {
     let quack = "/home/ada/.cache/ducktape/sounds/quack.wav".to_owned();
-    let (_, hints, _) = request(&Notice::default(), false, Some(quack.clone()));
+    let (_, hints, _) = request(
+        &Notice::default(),
+        false,
+        Some(quack.clone()),
+        Tongue::English,
+    );
     assert_eq!(
         hints["sound-file"],
         zbus::zvariant::Value::from(quack.clone())
@@ -639,7 +651,7 @@ fn a_notice_quacks_and_a_call_keeps_its_ring() {
         kind: NoticeKind::Call,
         ..Notice::default()
     };
-    let (_, hints, _) = request(&call, false, Some(quack));
+    let (_, hints, _) = request(&call, false, Some(quack), Tongue::English);
     let ring = zbus::zvariant::Value::from("phone-incoming-call");
     assert_eq!(hints["sound-name"], ring);
     assert!(!hints.contains_key("sound-file"));

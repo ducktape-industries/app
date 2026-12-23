@@ -1,12 +1,15 @@
 //! The app's OS windows: each one open with its own entities, the consoles among them, which one is in
 //! front, and where what a person asks for opens. A press in a window is told with that window's network
-//! (`on`); the network in front stands in only where no window was pressed.
+//! (`on`); the network in front stands in only where no window was pressed. A network the console
+//! leaves in its own window keeps its desk and sidebar beneath the one shown (`Covered`), its views
+//! open, until the console comes back to it, that window closes, the network is left or forgotten, or
+//! every view gets a window of its own.
 use super::arrangement::{self, Arrangement, Placement, Seen};
 use super::consoles::{Console, Consoles, Form, Trying};
 use super::spotlight::{ASK, Mode as SpotlightMode};
 use super::{
     AccountEvent, Common, Desk, DeskSeats, Entities, Front, Listed, Net, Nets, NetsEvent, Overlay,
-    Overlays, Popped, Session, SessionEvent, SettingsPage, Shared, Slice, Spotlight,
+    Overlays, Popped, Session, SessionEvent, SettingsPage, Shared, SidebarSlot, Slice, Spotlight,
     WindowEntities, spawn_on_runtime,
 };
 use crate::runtime::notify::{CenterHandle, Entry};
@@ -20,6 +23,7 @@ use ducktape_host::backend::quickchat::{self as asking, Asked};
 use ducktape_host::backend::search;
 use ducktape_host::contract::NewWindow;
 use ducktape_host::history::Arrival;
+use ducktape_host::locale::{Phrase, phrase};
 use ducktape_host::runtime::Link;
 use ducktape_host::session::{Elsewhere, Identified, Opening, StatusSource};
 use futures::StreamExt as _;
@@ -85,6 +89,7 @@ pub(crate) struct Windows {
     /// dropped as it closes.
     by_window: BTreeMap<WindowKey, WindowEntities>,
     followed: BTreeMap<WindowKey, [Subscription; 2]>,
+    covered: Vec<Covered>,
     /// The OS window in front, when it is one of ours.
     front: Option<WindowKey>,
     last_window_in_front: Option<WindowKey>,
@@ -162,6 +167,56 @@ struct HeldLink {
     opens: Opens,
 }
 
+fn not_kept_here(chain: &str) -> Phrase {
+    phrase(
+        format!("{chain} is not a network this device keeps."),
+        format!("{chain}은(는) 이 기기에 있는 네트워크가 아닙니다."),
+    )
+}
+
+fn sign_in_first(home: &str) -> Phrase {
+    phrase(
+        format!("Sign in to {home} first."),
+        format!("먼저 {home}에 로그인하세요."),
+    )
+}
+
+#[derive(Clone)]
+pub(crate) struct Seating {
+    pub(crate) key: WindowKey,
+    pub(crate) kind: WindowKind,
+    pub(crate) net: Net,
+    pub(crate) desk: Entity<Desk>,
+    pub(crate) sidebar: Entity<SidebarSlot>,
+    pub(crate) covered: bool,
+}
+
+impl Seating {
+    fn of(key: WindowKey, own: &WindowEntities) -> Self {
+        Self {
+            key,
+            kind: own.kind,
+            net: own.net.clone(),
+            desk: own.desk.clone(),
+            sidebar: own.sidebar.clone(),
+            covered: false,
+        }
+    }
+
+    pub(crate) fn holds(&self, instance: u64, cx: &App) -> bool {
+        let layout = self.desk.read(cx).get();
+        let on_desk = layout.panes.iter().any(|pane| pane.instance == instance);
+        let hosted = self.sidebar.read(cx).hosted();
+        on_desk | hosted.is_some_and(|hosted| hosted.instance == instance)
+    }
+}
+
+struct Covered {
+    seating: Seating,
+    taken_up: Option<String>,
+    last_shown: Option<&'static str>,
+}
+
 fn ready(net: &Net, cx: &App) -> bool {
     let session = net.session.read(cx).get();
     let settled = session.connected && !session.connecting;
@@ -231,6 +286,7 @@ impl Windows {
             handles: BTreeMap::new(),
             by_window: BTreeMap::new(),
             followed: BTreeMap::new(),
+            covered: Vec::new(),
             front: None,
             last_window_in_front: None,
             spotlight: cx.new(|_| Spotlight::default()),
@@ -337,6 +393,7 @@ impl Windows {
             NetsEvent::Dropped(net) => {
                 self.heard.remove(&net.session.entity_id());
                 self.let_go(net);
+                self.covered.retain(|covered| covered.seating.net != *net);
                 self.held.retain(|held| held.on.as_ref() != Some(net));
                 self.links_asking_their_item.retain(|_, (on, ..)| on != net);
                 cx.notify();
@@ -404,7 +461,10 @@ impl Windows {
         let origin = self.common.known.read(cx).get().named(&there.origin);
         let chain = &there.chain;
         self.unreached(
-            format!("{origin} is a node of {chain}, not of this network."),
+            phrase(
+                format!("{origin} is a node of {chain}, not of this network."),
+                format!("{origin}은(는) 이 네트워크가 아니라 {chain}의 노드입니다."),
+            ),
             cx,
         );
     }
@@ -487,6 +547,10 @@ impl Windows {
         let consoleless = !self.headless() && at_its_desk && self.console().is_none();
         if consoleless {
             self.raise_console(cx);
+        }
+        if self.headless() {
+            self.covered.clear();
+            cx.notify();
         }
         let shown: Vec<Net> = (self.consoles.all())
             .map(|console| console.net.clone())
@@ -663,16 +727,20 @@ impl Windows {
                 ..crate::shell::Launch::default()
             };
             let handed = cx.background_executor().spawn(async move {
-                let socket = socket.ok_or_else(|| "it has no socket".to_owned())?;
+                let socket = socket.ok_or_else(|| phrase("it has no socket", "소켓이 없습니다"))?;
                 crate::profile::hand_over(&socket, &launch)
             });
             cx.spawn(async move |this, cx| {
                 let Err(reason) = handed.await else {
                     return;
                 };
+                let reason = reason.of(ducktape_host::locale::Tongue::English);
                 tracing::warn!(target: "ducktape::app", event = "copy_unhanded", %reason, "the copy an earlier release opened separately took nothing");
-                let said = "This network is held by an old window. Close that window and it opens here.";
-                let _ = this.update(cx, |this, cx| this.refused(said.to_owned(), cx));
+                let said = phrase(
+                    "This network is held by an old window. Close that window and it opens here.",
+                    "예전 창이 이 네트워크를 쓰고 있습니다. 그 창을 닫으면 여기서 열립니다.",
+                );
+                let _ = this.update(cx, |this, cx| this.refused(said, cx));
             })
             .detach();
         }
@@ -761,7 +829,7 @@ impl Windows {
             return self.hand_to_copy(socket, vec![link.to_owned()], cx);
         }
         let Some(net) = self.net_of_chain(&chain, cx) else {
-            return self.refused(format!("{chain} is not a network this device keeps."), cx);
+            return self.refused(not_kept_here(&chain), cx);
         };
         self.front_console(&net, cx);
         self.held.push(HeldLink {
@@ -883,6 +951,12 @@ impl Windows {
         &self.by_window
     }
 
+    pub(crate) fn seatings(&self) -> Vec<Seating> {
+        let shown = (self.by_window.iter()).map(|(key, own)| Seating::of(*key, own));
+        let covered = self.covered.iter().map(|covered| covered.seating.clone());
+        shown.chain(covered).collect()
+    }
+
     pub(crate) fn handles(&self) -> &BTreeMap<WindowKey, AnyWindowHandle> {
         &self.handles
     }
@@ -947,11 +1021,15 @@ impl Windows {
     ) -> WindowKey {
         let _timed = timed();
         let key = WindowKey::unique();
-        self.make_own(key, kind, net, cx);
-        if kind == WindowKind::Console {
-            self.consoles.front.key = Some(key);
-            self.consoles.front.form = Form::of(net, cx);
-        }
+        let back = match kind {
+            WindowKind::Console => {
+                self.consoles.front.key = Some(key);
+                self.consoles.front.form = Form::of(net, cx);
+                self.uncover(net)
+            }
+            _ => None,
+        };
+        self.make_own(key, kind, net, back, cx);
         self.open_window(key, kind, at, min, cx);
         cx.notify();
         key
@@ -972,16 +1050,28 @@ impl Windows {
     /// program in front and the notification centre follow its desk;
     /// anything opening over the desk lets go of the keyboard's hold, and
     /// "Add a device…" closing, however it did, forgets what it found.
-    fn make_own(&mut self, key: WindowKey, kind: WindowKind, net: &Net, cx: &mut Context<Self>) {
+    fn make_own(
+        &mut self,
+        key: WindowKey,
+        kind: WindowKind,
+        net: &Net,
+        back: Option<Seating>,
+        cx: &mut Context<Self>,
+    ) {
         net.account.update(cx, |account, cx| account.ask_key(cx));
-        let network = net.network.clone();
-        let desk = cx.new(|_| Desk::new(Layout::default(), network));
+        let (desk, sidebar) = match back {
+            Some(seating) => (seating.desk, seating.sidebar),
+            None => {
+                let network = net.network.clone();
+                let desk = cx.new(|_| Desk::new(Layout::default(), network));
+                (desk, cx.new(|_| SidebarSlot::default()))
+            }
+        };
         let session = net.session.clone();
         let (front, overlays) = (
             Front::of_desk(&desk, cx),
             cx.new(|cx| Overlays::new(&session, cx)),
         );
-        let sidebar = cx.new(|_| super::SidebarSlot::default());
         let is_settings = kind
             == WindowKind::View {
                 program: layout::SETTINGS,
@@ -1176,6 +1266,7 @@ impl Windows {
         });
         self.followed.insert(key, [desk_moved, overlays_moved]);
         self.by_window.insert(key, own);
+        self.set_front(key, cx);
     }
 
     /// Opens the OS window for `key` (deferred: the caller is mid-update)
@@ -1201,8 +1292,8 @@ impl Windows {
             .map_or_else(|| self.home().clone(), |own| own.net.clone());
         let t = ducktape_host::locale::Tongue::of(cx);
         let title = match kind {
-            WindowKind::Console => "Ducktape".to_owned(),
-            WindowKind::Dialog(overlay) => overlay.title(t).to_owned(),
+            WindowKind::Console => ducktape_host::locale::Words::as_is("Ducktape"),
+            WindowKind::Dialog(overlay) => overlay.title(t),
             WindowKind::View { program } => {
                 crate::shell::panes::label(net.rail.read(cx).rows(), program, t)
             }
@@ -1325,7 +1416,10 @@ impl Windows {
                 Err(error) => {
                     tracing::error!(target: "ducktape::app", reason = "native_window_open_failed", %error, "window could not be opened");
                     this.update(cx, |this, cx| {
-                        let error = format!("The window could not be opened: {error}");
+                        let error = phrase(
+                            format!("The window could not be opened: {error}"),
+                            format!("창을 열지 못했습니다: {error}"),
+                        );
                         entities
                             .session
                             .update(cx, |session, cx| session.note_error(error, cx));
@@ -1727,7 +1821,7 @@ impl Windows {
         };
         let Some(signs) = signs else {
             let home = visits_from.map_or_else(String::new, |(_, network)| network);
-            return self.refused(format!("Sign in to {home} first."), cx);
+            return self.refused(sign_in_first(&home), cx);
         };
         if signs != *self.home() {
             self.front_console(&signs, cx);
@@ -1760,7 +1854,7 @@ impl Windows {
     }
 
     #[cfg(not(target_arch = "wasm32"))]
-    pub(crate) fn titled(&self, cx: &App) -> Vec<(u64, String)> {
+    pub(crate) fn titled(&self, cx: &App) -> Vec<(u64, ducktape_host::locale::Words)> {
         let t = ducktape_host::locale::Tongue::of(cx);
         self.by_window
             .iter()
@@ -2084,6 +2178,7 @@ impl Windows {
         self.handles.remove(&key);
         self.by_window.remove(&key);
         self.followed.remove(&key);
+        self.covered.retain(|covered| covered.seating.key != key);
         self.on_top.remove(&key);
         self.pending_on_top.remove(&key);
         self.floats.remove(&key);
@@ -2466,51 +2561,6 @@ impl Windows {
         Some((chain, instance))
     }
 
-    pub(crate) fn open_to_act(
-        &mut self,
-        asker: u64,
-        program: &'static str,
-        item: &str,
-        link: &str,
-        cx: &mut Context<Self>,
-    ) -> Option<(String, u64)> {
-        let (key, on) = self.by_window.iter().find_map(|(key, own)| {
-            let hosted = own.sidebar.read(cx).hosted()?;
-            (hosted.instance == asker).then(|| (*key, own.net.clone()))
-        })?;
-        let chain = on.session.read(cx).get().chain.clone();
-        let Opening::Seat {
-            program: opened,
-            route: Some(route),
-            ..
-        } = on.rail.read(cx).opening(link, &chain, cx)
-        else {
-            return None;
-        };
-        let its_program = opened == program;
-        if !its_program {
-            return None;
-        }
-        let desk = self.by_window.get(&key)?.desk.clone();
-        let shown = (desk.read(cx).get().panes.iter())
-            .enumerate()
-            .find(|(_, pane)| (pane.program == program) & (pane.item.as_deref() == Some(item)))
-            .map(|(index, pane)| (index, pane.instance));
-        let instance = match shown {
-            Some((index, instance)) => {
-                desk.update(cx, |desk, cx| desk.focus(index, cx));
-                instance
-            }
-            None => {
-                let instance = desk.update(cx, |desk, cx| desk.open_new(program, None, true, cx));
-                crate::runtime::route_to(&on.network, program, instance, route);
-                instance
-            }
-        };
-        self.raise(key, cx);
-        Some((chain, instance))
-    }
-
     /// Pop-out `key`'s pane back onto the console's desk; its window goes.
     pub(crate) fn pop_in(&mut self, key: WindowKey, cx: &mut Context<Self>) {
         let _timed = timed();
@@ -2520,8 +2570,10 @@ impl Windows {
                 .get(&key)
                 .map(|own| own.net.session.read(cx).get().network.clone())
                 .unwrap_or_default();
-            let said =
-                format!("This window is on {network}, not the console's network, so it stays out.");
+            let said = phrase(
+                format!("This window is on {network}, not the console's network, so it stays out."),
+                format!("이 창은 기본 창과 다른 네트워크({network})의 것이라 따로 둡니다."),
+            );
             return self.refused(said, cx);
         }
         if self.send_home(key, cx) {
@@ -2959,11 +3011,20 @@ impl Windows {
         }
         let label = &chain.label;
         if !on.rail.read(cx).lists(program) {
-            return self.refused(format!("That link is to {label}, not this network."), cx);
+            return self.refused(
+                phrase(
+                    format!("That link is to {label}, not this network."),
+                    format!("이 링크는 이 네트워크가 아니라 {label}의 것입니다."),
+                ),
+                cx,
+            );
         }
         self.seat_opens(on, crate::runtime::intern(program), None, opens, cx);
         self.refused(
-            format!("That link is to {label}, not this network; opened {program}."),
+            phrase(
+                format!("That link is to {label}, not this network; opened {program}."),
+                format!("이 링크는 이 네트워크가 아니라 {label}의 것이라 {program}만 열었습니다."),
+            ),
             cx,
         );
     }
@@ -3014,7 +3075,7 @@ impl Windows {
         let home = guest.home_seat.network().to_owned();
         let ducktape_host::backend::KeySeat::Open(signer) = guest.home_seat.key_seat() else {
             self.try_nothing(cx);
-            return self.refused(format!("Sign in to {home} first."), cx);
+            return self.refused(sign_in_first(&home), cx);
         };
         let visit = ducktape_host::session::Visit {
             link: guest.peer,
@@ -3059,7 +3120,7 @@ impl Windows {
             false => self.net_of_chain(chain, cx),
         };
         let Some(net) = net else {
-            return self.refused(format!("{chain} is not a network this device keeps."), cx);
+            return self.refused(not_kept_here(chain), cx);
         };
         self.front_console(&net, cx);
         let wanted = ducktape_host::session::Account::recovery_key_wanted;
@@ -3369,13 +3430,13 @@ impl Windows {
             .is_some_and(|desk| desk.read(cx).holds(program))
     }
 
-    fn unreached(&self, said: String, cx: &mut App) {
+    fn unreached(&self, said: Phrase, cx: &mut App) {
         self.common
             .toast
             .update(cx, |toast, cx| toast.unreached(said, cx));
     }
 
-    fn refused(&self, said: String, cx: &mut App) {
+    fn refused(&self, said: Phrase, cx: &mut App) {
         self.common
             .toast
             .update(cx, |toast, cx| toast.failed(said, cx));
@@ -3383,6 +3444,12 @@ impl Windows {
 
     fn left_network(&mut self, id: EntityId, cx: &mut Context<Self>) {
         let _timed = timed();
+        let covered =
+            (self.covered.iter()).position(|covered| covered.seating.net.session.entity_id() == id);
+        if let Some(at) = covered {
+            self.covered.remove(at);
+            cx.notify();
+        }
         let left: Vec<Net> = (self.keeping.iter())
             .filter(|(net, _)| net.session.entity_id() == id)
             .map(|(net, _)| net.clone())
@@ -3538,7 +3605,12 @@ impl Windows {
                 let at_the_launcher = Form::of(self.home(), cx) == Form::Launcher;
                 let spent = self.console().filter(|_| at_the_launcher && unbound);
                 self.front_console(net, cx);
-                if let Some(key) = spent {
+                if let Some((key, front)) = spent.zip(self.console()) {
+                    for covered in &mut self.covered {
+                        if covered.seating.key == key {
+                            covered.seating.key = front;
+                        }
+                    }
                     self.remove(key, cx);
                 }
             }
@@ -3633,8 +3705,10 @@ impl Windows {
 
     pub(crate) fn leave(&mut self, cx: &mut Context<Self>) {
         self.try_nothing(cx);
+        let left = self.home().clone();
         let net = self.ask_net(None, cx);
         self.move_console(net, cx);
+        self.covered.retain(|covered| covered.seating.net != left);
         self.raise_console(cx);
     }
 
@@ -3676,6 +3750,7 @@ impl Windows {
 
     fn move_console(&mut self, net: Net, cx: &mut Context<Self>) {
         let _timed = timed();
+        self.cover_console(&net, cx);
         let form = Form::of(&net, cx);
         let front = &mut self.consoles.front;
         front.net = net.clone();
@@ -3684,11 +3759,12 @@ impl Windows {
         let crossed = std::mem::replace(&mut front.form, form) != form;
         self.fronted(&net, cx);
         if let Some(console) = self.console() {
+            let back = self.uncover(&net);
             let kind = self
                 .by_window
                 .get(&console)
                 .map_or(WindowKind::Console, |own| own.kind);
-            self.make_own(console, kind, &net, cx);
+            self.make_own(console, kind, &net, back, cx);
         }
         let console_placed = form == Form::Desk && self.take_up(cx);
         let console_moves = crossed || console_placed;
@@ -3697,6 +3773,43 @@ impl Windows {
         }
         self.open_held(cx);
         cx.notify();
+    }
+
+    fn cover_console(&mut self, next: &Net, cx: &mut Context<Self>) {
+        let front = &self.consoles.front;
+        let own = front
+            .key
+            .and_then(|key| Some((key, self.by_window.get(&key)?)));
+        let Some((key, own)) = own.filter(|(_, own)| own.net != *next) else {
+            return;
+        };
+        let layout = own.desk.read(cx).get();
+        let (panes, held) = (!layout.panes.is_empty(), layout.held.is_some());
+        let nothing_open = !panes & own.sidebar.read(cx).hosted().is_none();
+        if nothing_open {
+            return;
+        }
+        let covered = Covered {
+            seating: Seating {
+                covered: true,
+                ..Seating::of(key, own)
+            },
+            taken_up: front.taken_up.clone(),
+            last_shown: front.last_shown,
+        };
+        if held {
+            let desk = covered.seating.desk.clone();
+            desk.update(cx, |desk, cx| desk.release(true, cx));
+        }
+        self.covered.push(covered);
+    }
+
+    fn uncover(&mut self, net: &Net) -> Option<Seating> {
+        let at = (self.covered.iter()).position(|covered| covered.seating.net == *net)?;
+        let covered = self.covered.remove(at);
+        self.consoles.front.taken_up = covered.taken_up;
+        self.consoles.front.last_shown = covered.last_shown;
+        Some(covered.seating)
     }
 
     fn settings_follow_the_console(&mut self, net: &Net, cx: &mut Context<Self>) {
@@ -3709,7 +3822,7 @@ impl Windows {
             .map(|(key, _)| *key)
             .collect();
         for key in elsewhere {
-            self.make_own(key, settings, net, cx);
+            self.make_own(key, settings, net, None, cx);
             self.by_window[&key]
                 .desk
                 .update(cx, |desk, cx| desk.popin(Pane::new(layout::SETTINGS), cx));

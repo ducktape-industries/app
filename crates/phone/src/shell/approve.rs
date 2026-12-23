@@ -13,6 +13,7 @@ use super::join::{self, Kind};
 use super::look::{self, Palette};
 use super::{Root, sheet};
 use ducktape_host::a11y::Control as _;
+use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::session::{AccountState, Shared};
 use ducktape_host::text_input::TextInput;
 use gpui_kit::base::input::InputMode;
@@ -76,9 +77,10 @@ pub fn content(
     palette: Palette,
     cx: &mut Context<Root>,
 ) -> Div {
+    let t = Tongue::of(cx);
     let busy = account.busy;
-    let problem = (!account.error.is_empty()).then(|| account.error.clone());
-    let said = |words: &'static str| {
+    let problem = (!account.error.is_empty()).then(|| account.error.of(t).clone());
+    let said = |words: Words| {
         look::text(look::SECONDARY, FontWeight::NORMAL, palette.muted()).child(words)
     };
     let body = div()
@@ -92,7 +94,7 @@ pub fn content(
         None => {
             let mut next = join::button(
                 "approve/next",
-                "Next".to_owned(),
+                t.says("Next", "다음"),
                 Kind::Primary,
                 None,
                 busy,
@@ -110,16 +112,18 @@ pub fn content(
                     .debug_selector(|| "approve/problem".to_owned())
                     .child(problem)
             });
-            body.child(said(
+            body.child(said(t.says(
                 "On the new device, choose \"Add this device from another device\" (on a phone, \
                  \"Add this phone from another device\"). Type the code it shows.",
-            ))
+                "새 기기에서 \"다른 기기에서 이 기기 추가\"(휴대폰에서는 \"다른 기기에서 이 휴대폰 추가\")를 \
+                 고르고, 거기 나온 코드를 입력하세요.",
+            )))
             .child(
                 join::field(
                     code,
                     Default::default(),
                     "approve/code",
-                    "Code",
+                    t.says("Code", "코드"),
                     true,
                     focused,
                     problem.is_some(),
@@ -132,7 +136,7 @@ pub fn content(
         Some(fingerprint) => {
             let mut approve = join::button(
                 "approve/confirm",
-                "Approve".to_owned(),
+                t.says("Approve", "승인"),
                 Kind::Primary,
                 None,
                 busy,
@@ -154,20 +158,21 @@ pub fn content(
                 .child(
                     look::text(look::EYEBROW, FontWeight::MEDIUM, palette.muted())
                         .font_family(ducktape_host::fonts::FAMILY_MONO)
-                        .child("KEY FINGERPRINT"),
+                        .child(t.says("KEY FINGERPRINT", "키 지문")),
                 )
                 .child(
                     look::text(look::DISPLAY, FontWeight::MEDIUM, palette.foreground())
                         .id("approve/fingerprint")
-                        .control(Role::Label, fingerprint.clone())
+                        .control(Role::Label, Words::as_is(fingerprint.clone()))
                         .debug_selector(|| "approve/fingerprint".to_owned())
                         .font_family(ducktape_host::fonts::FAMILY_MONO)
                         .child(fingerprint),
                 );
-            body.child(said(
+            body.child(said(t.says(
                 "Approve only if the new device shows these same characters. It can then write \
                  as your account.",
-            ))
+                "새 기기에 똑같은 글자가 보일 때만 승인하세요. 승인하면 그 기기가 내 계정으로 쓸 수 있습니다.",
+            )))
             .child(boxed)
             .children(problem.map(|problem| join::notice("approve/failure", problem, palette)))
             .child(approve.w_full())
@@ -175,7 +180,7 @@ pub fn content(
     };
     let cancel = join::button(
         "approve/cancel",
-        "Cancel".to_owned(),
+        t.says("Cancel", "취소"),
         Kind::Quiet,
         None,
         false,
@@ -185,6 +190,6 @@ pub fn content(
     div()
         .flex()
         .flex_col()
-        .child(sheet::title("Add a device", palette))
+        .child(sheet::title(t.says("Add a device", "기기 추가"), palette))
         .child(body.child(div().flex().justify_center().child(cancel)))
 }

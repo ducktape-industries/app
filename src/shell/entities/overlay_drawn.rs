@@ -8,6 +8,7 @@ use super::{
 };
 use crate::runtime::notify::Permission;
 use crate::runtime::{RailRow, Ships};
+use ducktape_host::locale::{Phrase, Words};
 use ducktape_host::session::{
     AccountState, Derived, KnownNetwork, KnownState, Reads, Standing, TeardownState, networks_of,
 };
@@ -183,7 +184,7 @@ impl OverlaySources {
             #[cfg(not(target_arch = "wasm32"))]
             Overlay::Settings(SettingsPage::Updates) => {
                 reads.global::<UpdaterMoved>();
-                let t = ducktape_host::locale::Tongue::read(reads);
+                let t = ducktape_host::locale::read(reads);
                 DialogShown::Updates(Box::new(crate::update::updates(t)))
             }
             #[cfg(not(target_arch = "wasm32"))]
@@ -215,9 +216,9 @@ impl OverlaySources {
         if let Some(act) = spotlight.filling() {
             let about = act.asked().map(|(_, about)| about.clone());
             let filled = SpotRow {
-                kind: String::new(),
-                title: act.title.clone(),
-                meta: about.unwrap_or_default(),
+                kind: Phrase::default(),
+                title: Words::as_is(act.title.clone()),
+                meta: about.map(Words::as_is).unwrap_or_default(),
                 spot: Spot::Act(act.clone()),
                 held: false,
                 section: None,
@@ -230,7 +231,7 @@ impl OverlaySources {
         let known = reads.read(&self.known).get();
         let held = reads.read(&self.held_nets).get();
         let networks = spot_networks(windows, held, known, prefs, reads);
-        let t = ducktape_host::locale::Tongue::read(reads);
+        let t = ducktape_host::locale::read(reads);
         let offered = offered_on(&networks, windows, prefs, self.keeps_above, framed, t);
         let chain_in_front = windows.chain_in_front(reads);
         let mut rows = spotlight.found(offered, &prefs.spotlight_recent, &chain_in_front);

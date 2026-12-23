@@ -669,7 +669,7 @@ struct Run {
     current: &'static str,
     told: String,
     visual: Option<VisualTestContext>,
-    refusal: Option<String>,
+    refusal: Option<ducktape_locale::Phrase>,
     moves: moves::Moves,
 }
 

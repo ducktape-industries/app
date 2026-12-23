@@ -4,6 +4,8 @@
 use std::path::{Path, PathBuf};
 
 use ducktape_host::contract::LoginItem;
+use ducktape_host::locale::{Phrase, phrase};
+use noded_client::words::failed_at;
 
 use crate::shell::AT_LOGIN;
 
@@ -12,53 +14,74 @@ pub struct AtLogin;
 pub static AT_LOGIN_ITEM: AtLogin = AtLogin;
 
 impl LoginItem for AtLogin {
-    fn registered(&self) -> rt::Fut<'static, Result<bool, String>> {
+    fn registered(&self) -> rt::Fut<'static, Result<bool, Phrase>> {
         Box::pin(async move {
             let entry = entry_path()?;
             rt::task::blocking(move || registered_at(&entry))
                 .await
-                .map_err(|_| "reading the login item did not finish".to_owned())?
+                .map_err(|_| {
+                    phrase(
+                        "reading the login item did not finish",
+                        "로그인 항목 읽기를 마치지 못했습니다.",
+                    )
+                })?
         })
     }
 
-    fn register(&self, open_at_login: bool) -> rt::Fut<'static, Result<(), String>> {
+    fn register(&self, open_at_login: bool) -> rt::Fut<'static, Result<(), Phrase>> {
         Box::pin(async move {
             let entry = entry_path()?;
             let launch = launch()?;
             rt::task::blocking(move || registered_as(&entry, &launch, open_at_login))
                 .await
-                .map_err(|_| "writing the login item did not finish".to_owned())?
+                .map_err(|_| {
+                    phrase(
+                        "writing the login item did not finish",
+                        "로그인 항목 쓰기를 마치지 못했습니다.",
+                    )
+                })?
         })
     }
 }
 
-fn home() -> Result<PathBuf, String> {
+fn home() -> Result<PathBuf, Phrase> {
     let home = std::env::var_os("HOME").filter(|home| !home.is_empty());
-    home.map(PathBuf::from)
-        .ok_or_else(|| "the login item goes under $HOME, which is not set".to_owned())
+    home.map(PathBuf::from).ok_or_else(|| {
+        phrase(
+            "the login item goes under $HOME, which is not set",
+            "로그인 항목은 $HOME 아래에 두는데, $HOME이 설정되어 있지 않습니다.",
+        )
+    })
 }
 
-fn launch() -> Result<Vec<String>, String> {
-    let exe = std::env::current_exe().map_err(|error| error.to_string())?;
+fn launch() -> Result<Vec<String>, Phrase> {
+    let exe = std::env::current_exe().map_err(|error| {
+        phrase(
+            format!("Where the app itself is could not be read: {error}"),
+            format!("앱이 있는 위치를 읽지 못했습니다: {error}"),
+        )
+    })?;
     Ok(launched_as(&exe))
 }
 
-fn written(path: &Path, text: &str) -> Result<(), String> {
+fn written(path: &Path, text: &str) -> Result<(), Phrase> {
     let made = path.parent().map_or(Ok(()), std::fs::create_dir_all);
     made.and_then(|()| std::fs::write(path, text))
-        .map_err(|error| format!("{}: {error}", path.display()))
+        .map_err(|error| failed_at(path.display(), error))
 }
 
-fn removed(path: &Path) -> Result<(), String> {
+fn removed(path: &Path) -> Result<(), Phrase> {
     match std::fs::remove_file(path) {
         Ok(()) => Ok(()),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(error) => Err(format!("{}: {error}", path.display())),
+        Err(error) => Err(failed_at(path.display(), error)),
     }
 }
 
 #[cfg(any(target_os = "macos", test))]
 mod launchd {
+    use ducktape_host::locale::Phrase;
+    use noded_client::words::failed_at;
     use std::path::{Path, PathBuf};
 
     pub(super) const LABEL: &str = "industries.ducktape.app.at-login";
@@ -133,7 +156,7 @@ mod launchd {
         home: &Path,
         earlier_turned_off: bool,
         entry: &str,
-    ) -> Result<bool, String> {
+    ) -> Result<bool, Phrase> {
         let stays_on = !earlier_turned_off;
         if stays_on {
             super::written(&entry_path(home, LABEL), entry)?;
@@ -142,12 +165,12 @@ mod launchd {
         Ok(stays_on)
     }
 
-    pub(super) fn refreshed(home: &Path, launch: &[String], entry: &str) -> Result<bool, String> {
+    pub(super) fn refreshed(home: &Path, launch: &[String], entry: &str) -> Result<bool, Phrase> {
         let current = entry_path(home, LABEL);
         let kept = match std::fs::read_to_string(&current) {
             Ok(kept) => kept,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-            Err(error) => return Err(format!("{}: {error}", current.display())),
+            Err(error) => return Err(failed_at(current.display(), error)),
         };
         let launches_this_app = kept.contains(&arguments(launch));
         let written_by_another_build = kept != entry;
@@ -160,7 +183,7 @@ mod launchd {
 }
 
 #[cfg(target_os = "macos")]
-fn entry_path() -> Result<PathBuf, String> {
+fn entry_path() -> Result<PathBuf, Phrase> {
     Ok(launchd::entry_path(&home()?, launchd::LABEL))
 }
 
@@ -177,7 +200,7 @@ fn bundle_identifier() -> Option<String> {
 }
 
 #[cfg(target_os = "macos")]
-fn registered_at(entry: &Path) -> Result<bool, String> {
+fn registered_at(entry: &Path) -> Result<bool, Phrase> {
     let written = entry.exists();
     if !written {
         return Ok(false);
@@ -186,13 +209,13 @@ fn registered_at(entry: &Path) -> Result<bool, String> {
 }
 
 #[cfg(target_os = "macos")]
-fn turned_off_in_system_settings(label: &str) -> Result<bool, String> {
+fn turned_off_in_system_settings(label: &str) -> Result<bool, Phrase> {
     let printed = launchctl(&["print-disabled", &domain()?])?;
     Ok(launchd::disabled_in(&printed, label))
 }
 
 #[cfg(target_os = "macos")]
-fn registered_as(at: &Path, launch: &[String], open_at_login: bool) -> Result<(), String> {
+fn registered_as(at: &Path, launch: &[String], open_at_login: bool) -> Result<(), Phrase> {
     match open_at_login {
         true => {
             written(at, &launchd::entry(launch, bundle_identifier().as_deref()))?;
@@ -203,7 +226,7 @@ fn registered_as(at: &Path, launch: &[String], open_at_login: bool) -> Result<()
 }
 
 #[cfg(target_os = "macos")]
-fn enabled() -> Result<(), String> {
+fn enabled() -> Result<(), Phrase> {
     let service = format!("{}/{}", domain()?, launchd::LABEL);
     launchctl(&["enable", &service]).map(drop)
 }
@@ -212,12 +235,13 @@ fn enabled() -> Result<(), String> {
 pub(crate) fn carry_over() {
     let carried = earlier_carried_over().and_then(|()| current_refreshed());
     if let Err(error) = carried {
+        let error = error.of(ducktape_host::locale::Tongue::English);
         tracing::warn!(target: "ducktape::app", event = "login_item_not_carried_over", %error, "the earlier release's login item stays as it was");
     }
 }
 
 #[cfg(target_os = "macos")]
-fn earlier_carried_over() -> Result<(), String> {
+fn earlier_carried_over() -> Result<(), Phrase> {
     let home = home()?;
     let earlier_written = launchd::entry_path(&home, launchd::EARLIER_LABEL).exists();
     if !earlier_written {
@@ -232,33 +256,36 @@ fn earlier_carried_over() -> Result<(), String> {
 }
 
 #[cfg(target_os = "macos")]
-fn current_refreshed() -> Result<(), String> {
+fn current_refreshed() -> Result<(), Phrase> {
     let launch = launch()?;
     let entry = launchd::entry(&launch, bundle_identifier().as_deref());
     launchd::refreshed(&home()?, &launch, &entry).map(drop)
 }
 
 #[cfg(target_os = "macos")]
-fn domain() -> Result<String, String> {
+fn domain() -> Result<String, Phrase> {
     // SAFETY: getuid reads this process's user id and cannot fail
     let user = unsafe { libc::getuid() };
     Ok(format!("gui/{user}"))
 }
 
 #[cfg(target_os = "macos")]
-fn launchctl(arguments: &[&str]) -> Result<String, String> {
+fn launchctl(arguments: &[&str]) -> Result<String, Phrase> {
     let output = std::process::Command::new("launchctl")
         .args(arguments)
         .output()
-        .map_err(|error| format!("launchctl: {error}"))?;
+        .map_err(|error| failed_at("launchctl", error))?;
     match output.status.success() {
         true => Ok(String::from_utf8_lossy(&output.stdout).into_owned()),
-        false => Err(String::from_utf8_lossy(&output.stderr).trim().to_owned()),
+        false => Err(failed_at(
+            "launchctl",
+            String::from_utf8_lossy(&output.stderr).trim(),
+        )),
     }
 }
 
 #[cfg(not(target_os = "macos"))]
-fn entry_path() -> Result<PathBuf, String> {
+fn entry_path() -> Result<PathBuf, Phrase> {
     let config = std::env::var_os("XDG_CONFIG_HOME").filter(|config| !config.is_empty());
     let config = match config {
         Some(config) => PathBuf::from(config),
@@ -295,11 +322,11 @@ fn quoted(word: &str) -> String {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn registered_at(entry: &Path) -> Result<bool, String> {
+fn registered_at(entry: &Path) -> Result<bool, Phrase> {
     let text = match std::fs::read_to_string(entry) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-        Err(error) => return Err(format!("{}: {error}", entry.display())),
+        Err(error) => return Err(failed_at(entry.display(), error)),
     };
     Ok(!turned_off_in(&text))
 }
@@ -315,7 +342,7 @@ fn turned_off_in(text: &str) -> bool {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn registered_as(at: &Path, launch: &[String], open_at_login: bool) -> Result<(), String> {
+fn registered_as(at: &Path, launch: &[String], open_at_login: bool) -> Result<(), Phrase> {
     match open_at_login {
         true => written(at, &entry(launch)),
         false => removed(at),

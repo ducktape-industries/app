@@ -13,7 +13,7 @@ scrolling to its own controls.
 ## The checks a change gets
 
 - **Kotlin:** run `make -C phone android-check` (`compileDebugKotlin` alone, no Rust and no NDK) directly in an ordinary build Pod for changes to `android/`, with its JDK, SDK and Gradle home supplied by the build environment.
-- **Swift:** `make -C phone ios-check` type-checks `App.swift`, `Artifact.swift`, `InlinePages.swift`, `DeviceKeyStore.swift` and `WakeStore.swift` against `Phone.h`, with `swiftc -typecheck` (seconds; no Rust, XcodeGen or simulator). Nothing runs it on each change or push. It doesn't link, so an `@_cdecl` or `Phone.h` name Rust lacks shows only at `ios-sim` or the TestFlight archive.
+- **Swift:** `make -C phone ios-check` type-checks `App.swift`, `Artifact.swift`, `InlinePages.swift`, `DeviceKeyStore.swift`, `WakeStore.swift` and `Woken.swift` against `Phone.h`, with `swiftc -typecheck` (seconds; no Rust, XcodeGen or simulator). Nothing runs it on each change or push. It doesn't link, so an `@_cdecl` or `Phone.h` name Rust lacks shows only at `ios-sim` or the TestFlight archive.
 
 - **The iOS key store:** `make -C phone ios-store-test` runs `ios/DeviceKeyStore.swift` against a Keychain, defaults and a container its test (`ios/DeviceKeyStoreTest/main.swift`) plays, on a Mac in seconds. The TestFlight archive runs it first, so no build goes out over a store that fails it.
 - **The Android key store:** `make -C phone android-store-test TINK=<the tink-android jar>` runs the Kotlin `DeviceKeyStore` against a Keystore its test (`android/DeviceKeyStoreTest`) plays, on Linux with `java` and `kotlinc` on `PATH`; no Android SDK. Nothing runs it by itself: run it for a change to that file.
@@ -35,6 +35,16 @@ the store make a key or delete one; anything else refuses that one ask, changes 
 - **Android:** Keystore's `getCertificate` and `containsAlias` answer none for any failure, and generating under an alias replaces its
   key, so a key is made only once `getKey` says there is none. Before Android 12 `getKey` can say so wrongly too, so the
   key that seals the seeds and the views' secrets is made only while nothing is sealed.
+
+## The launchers' own words
+
+What a launcher says itself, with no Rust screen up (a ring's notice and its buttons, a page's bar, a saved picture's
+answer), is in English and Korean in the language the app speaks: `OsServices::speaks` hands it over at each choice, iOS
+keeps it in `Spoken` (`ios/App.swift`), Android in `Spoken.kt`, in shared preferences, so a ring that starts the app is
+worded in it too. A push is worded in it with the app closed, iOS's `Wake` extension included: the registrar keeps it
+where the push handlers read (`wake::speaks`). iOS's `AskContent` and `Broadcast` extensions follow the phone's own
+language, and so do the system's permission prompts, whose sentences are
+`ios/Localized/<language>.lproj/InfoPlist.strings`.
 
 ## HTTPS links
 

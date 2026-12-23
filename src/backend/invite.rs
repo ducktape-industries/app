@@ -8,19 +8,21 @@ use commonware_codec::{Copying, DecodeExt as _};
 use commonware_cryptography::{Signer as _, ed25519};
 use view_wire::methods::refusal;
 
+use ducktape_host::locale::{Phrase, phrase};
 use noded_client::hex::{hex_decode, hex_encode};
 use noded_client::wire::Layer;
+use noded_client::words::failed_at;
 
 use super::{RpcClient, refused, signed_query};
 
 const NODE_KEY: &str = "identity.key";
 const DAY_MS: u64 = 24 * 60 * 60 * 1000;
 
-pub(crate) fn node_keys() -> Result<Vec<ed25519::PrivateKey>, String> {
+pub(crate) fn node_keys() -> Result<Vec<ed25519::PrivateKey>, Phrase> {
     keys_of(&super::local_node::workspaces()?)
 }
 
-fn keys_of(workspaces: &[PathBuf]) -> Result<Vec<ed25519::PrivateKey>, String> {
+fn keys_of(workspaces: &[PathBuf]) -> Result<Vec<ed25519::PrivateKey>, Phrase> {
     let keys = workspaces.iter().map(|workspace| node_key(workspace));
     Ok(keys
         .collect::<Result<Vec<_>, _>>()?
@@ -29,22 +31,28 @@ fn keys_of(workspaces: &[PathBuf]) -> Result<Vec<ed25519::PrivateKey>, String> {
         .collect())
 }
 
-pub(crate) fn public_key_in(workspace: &Path) -> Result<Vec<u8>, String> {
+pub(crate) fn public_key_in(workspace: &Path) -> Result<Vec<u8>, Phrase> {
     let key = node_key(workspace)?;
-    let absent = || format!("{} holds no node key.", workspace.display());
+    let absent = || {
+        let place = workspace.display();
+        phrase(
+            format!("{place} holds no node key."),
+            format!("{place}에 노드 키가 없습니다."),
+        )
+    };
     Ok(key.ok_or_else(absent)?.public_key().as_ref().to_vec())
 }
 
-fn node_key(workspace: &Path) -> Result<Option<ed25519::PrivateKey>, String> {
+fn node_key(workspace: &Path) -> Result<Option<ed25519::PrivateKey>, Phrase> {
     let path = workspace.join(NODE_KEY);
     let text = match std::fs::read_to_string(&path) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(format!("{}: {error}", path.display())),
+        Err(error) => return Err(failed_at(path.display(), error)),
     };
-    let seed = hex_decode(text.trim()).map_err(|error| format!("{}: {error}", path.display()))?;
+    let seed = hex_decode(text.trim()).map_err(|error| failed_at(path.display(), error))?;
     let key = ed25519::PrivateKey::decode(Copying(seed.as_slice()))
-        .map_err(|error| format!("{}: {error}", path.display()))?;
+        .map_err(|error| failed_at(path.display(), error))?;
     Ok(Some(key))
 }
 
@@ -60,7 +68,10 @@ pub(crate) async fn mint(
     let Some(key) = keys.into_iter().find(runs_this_node) else {
         return Err(view_wire::Error::new(
             refusal::INVITE_UNSUPPORTED,
-            "Only the machine running this node can mint its invites.",
+            crate::os::tongue().says(
+                "Only the machine running this node can mint its invites.",
+                "이 노드를 실행하는 컴퓨터에서만 초대장을 만들 수 있습니다.",
+            ),
         ));
     };
     let role = status
@@ -72,7 +83,10 @@ pub(crate) async fn mint(
     if !validates {
         return Err(view_wire::Error::new(
             refusal::INVITE_UNSUPPORTED,
-            "Only a validator's node can mint invites, and this node is a resident.",
+            crate::os::tongue().says(
+                "Only a validator's node can mint invites, and this node is a resident.",
+                "검증자의 노드만 초대장을 만들 수 있는데, 이 노드는 레지던트입니다.",
+            ),
         ));
     }
     let grant = Grant {

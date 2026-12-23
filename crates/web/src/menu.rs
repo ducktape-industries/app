@@ -16,6 +16,7 @@ use cef::{
     ImplRunContextMenuCallback as _, MenuItemType, MenuModel, RunContextMenuCallback,
     WrapContextMenuHandler,
 };
+use ducktape_locale::{Both, Tongue};
 use gpui_kit::component::menu::{PopupMenu, PopupMenuItem};
 use gpui_kit::{
     AnyElement, App, ClipboardItem, Context, DismissEvent, Entity, Focusable as _,
@@ -25,15 +26,18 @@ use gpui_kit::{
 
 use crate::page::{Page, Shared};
 
-const KEPT: [cef::sys::cef_menu_id_t; 8] = [
-    MENU_ID_BACK,
-    MENU_ID_FORWARD,
-    MENU_ID_RELOAD,
-    MENU_ID_PRINT,
-    MENU_ID_CUT,
-    MENU_ID_COPY,
-    MENU_ID_PASTE,
-    MENU_ID_SELECT_ALL,
+const RELOAD: Both<&'static str> = Both::new("Reload", "새로 고침");
+
+/// The commands kept, each in the app's own words: CEF names them in one language.
+const KEPT: [(cef::sys::cef_menu_id_t, Both<&'static str>); 8] = [
+    (MENU_ID_BACK, Both::new("Back", "뒤로")),
+    (MENU_ID_FORWARD, Both::new("Forward", "앞으로")),
+    (MENU_ID_RELOAD, RELOAD),
+    (MENU_ID_PRINT, Both::new("Print…", "인쇄…")),
+    (MENU_ID_CUT, Both::new("Cut", "잘라내기")),
+    (MENU_ID_COPY, Both::new("Copy", "복사")),
+    (MENU_ID_PASTE, Both::new("Paste", "붙여넣기")),
+    (MENU_ID_SELECT_ALL, Both::new("Select all", "모두 선택")),
 ];
 
 #[derive(Debug, PartialEq)]
@@ -41,7 +45,7 @@ enum Row {
     Separator,
     Command {
         id: c_int,
-        label: String,
+        label: Both<&'static str>,
         enabled: bool,
     },
     Reload,
@@ -49,13 +53,17 @@ enum Row {
 }
 
 #[derive(Clone, Copy, PartialEq)]
-enum Entry<'a> {
+enum Entry {
     Separator,
-    Command(c_int, &'a str, bool),
+    Command(c_int, bool),
 }
 
 fn rows(model: &[Entry], link: &str) -> Vec<Row> {
-    let kept = |id: c_int| KEPT.iter().any(|&kept| kept as c_int == id);
+    let word = |id: c_int| {
+        (KEPT.iter())
+            .find(|(kept, _)| *kept as c_int == id)
+            .map(|(_, word)| *word)
+    };
     let reload = !model
         .iter()
         .any(|entry| matches!(entry, Entry::Command(id, ..) if *id == MENU_ID_RELOAD as c_int));
@@ -66,20 +74,15 @@ fn rows(model: &[Entry], link: &str) -> Vec<Row> {
     for &entry in model {
         match entry {
             Entry::Separator => rows.push(Row::Separator),
-            Entry::Command(id, label, enabled) if kept(id) => {
-                rows.push(Row::Command {
-                    id,
-                    label: label
-                        .replace("&&", "\0")
-                        .replace('&', "")
-                        .replace('\0', "&"),
-                    enabled,
-                });
+            Entry::Command(id, enabled) => {
+                let Some(label) = word(id) else {
+                    continue;
+                };
+                rows.push(Row::Command { id, label, enabled });
                 if reload && id == MENU_ID_FORWARD as c_int {
                     rows.push(Row::Reload);
                 }
             }
-            Entry::Command(..) => {}
         }
     }
     let mut tidy: Vec<Row> = Vec::with_capacity(rows.len());
@@ -161,26 +164,31 @@ pub(crate) fn open(
     cx: &mut Context<Page>,
 ) -> Open {
     let Asked { at, rows, answer } = asked;
+    let t = Tongue::of(cx);
     let menu = PopupMenu::build(window, cx, |mut menu, _, _| {
         for row in rows {
             let (answer, shared) = (answer.clone(), shared.clone());
             menu = match row {
                 Row::Separator => menu.separator(),
                 Row::Command { id, label, enabled } => menu.item(
-                    PopupMenuItem::new(label)
+                    PopupMenuItem::new(label.said(t))
                         .disabled(!enabled)
                         .on_click(move |_, _, _| answer.choose(id)),
                 ),
-                Row::Reload => menu.item(PopupMenuItem::new("Reload").on_click(move |_, _, _| {
-                    if let Some(browser) = shared.browser.borrow().as_ref() {
-                        browser.reload();
-                    }
-                })),
-                Row::CopyLink(link) => menu.item(PopupMenuItem::new("Copy link address").on_click(
-                    move |_, _, cx| {
-                        cx.write_to_clipboard(ClipboardItem::new_string(link.clone()));
-                    },
-                )),
+                Row::Reload => {
+                    menu.item(PopupMenuItem::new(RELOAD.said(t)).on_click(move |_, _, _| {
+                        if let Some(browser) = shared.browser.borrow().as_ref() {
+                            browser.reload();
+                        }
+                    }))
+                }
+                Row::CopyLink(link) => menu.item(
+                    PopupMenuItem::new(t.says("Copy link address", "링크 주소 복사")).on_click(
+                        move |_, _, cx| {
+                            cx.write_to_clipboard(ClipboardItem::new_string(link.clone()));
+                        },
+                    ),
+                ),
             };
         }
         menu
@@ -213,15 +221,11 @@ cef::wrap_context_menu_handler! {
             let (Some(params), Some(model), Some(callback)) = (params, model, callback) else {
                 return 0;
             };
-            let labels: Vec<String> = (0..model.count())
-                .map(|index| CefString::from(&model.label_at(index)).to_string())
-                .collect();
             let entries: Vec<Entry> = (0..model.count())
                 .map(|index| match model.type_at(index) == MenuItemType::SEPARATOR {
                     true => Entry::Separator,
                     false => Entry::Command(
                         model.command_id_at(index),
-                        &labels[index],
                         model.is_enabled_at(index) == 1,
                     ),
                 })
@@ -249,25 +253,26 @@ cef::wrap_context_menu_handler! {
 mod tests {
     use super::{Entry, Row, rows};
     use cef::sys::cef_menu_id_t::*;
+    use ducktape_locale::{Both, Tongue};
     use std::os::raw::c_int;
 
-    fn command(id: cef::sys::cef_menu_id_t, label: &str) -> Entry<'_> {
-        Entry::Command(id as c_int, label, true)
+    fn command(id: cef::sys::cef_menu_id_t) -> Entry {
+        Entry::Command(id as c_int, true)
     }
 
     #[test]
     fn a_page_menu_keeps_what_the_app_allows() {
         let page = [
-            command(MENU_ID_BACK, "&Back"),
-            command(MENU_ID_FORWARD, "&Forward"),
+            command(MENU_ID_BACK),
+            command(MENU_ID_FORWARD),
             Entry::Separator,
-            command(MENU_ID_PRINT, "&Print..."),
-            command(MENU_ID_VIEW_SOURCE, "View s&ource"),
+            command(MENU_ID_PRINT),
+            command(MENU_ID_VIEW_SOURCE),
         ];
         let shown = rows(&page, "https://example.com/");
-        let label = |id: cef::sys::cef_menu_id_t, label: &str| Row::Command {
+        let label = |id: cef::sys::cef_menu_id_t, english, korean| Row::Command {
             id: id as c_int,
-            label: label.into(),
+            label: Both::new(english, korean),
             enabled: true,
         };
         assert_eq!(
@@ -275,36 +280,36 @@ mod tests {
             [
                 Row::CopyLink("https://example.com/".into()),
                 Row::Separator,
-                label(MENU_ID_BACK, "Back"),
-                label(MENU_ID_FORWARD, "Forward"),
+                label(MENU_ID_BACK, "Back", "뒤로"),
+                label(MENU_ID_FORWARD, "Forward", "앞으로"),
                 Row::Reload,
                 Row::Separator,
-                label(MENU_ID_PRINT, "Print..."),
+                label(MENU_ID_PRINT, "Print…", "인쇄…"),
             ]
         );
         let field = [
-            command(MENU_ID_UNDO, "&Undo"),
-            command(MENU_ID_REDO, "&Redo"),
+            command(MENU_ID_UNDO),
+            command(MENU_ID_REDO),
             Entry::Separator,
-            command(MENU_ID_CUT, "Cu&t"),
-            command(MENU_ID_COPY, "&Copy"),
-            command(MENU_ID_PASTE, "&Paste"),
-            command(MENU_ID_DELETE, "&Delete"),
+            command(MENU_ID_CUT),
+            command(MENU_ID_COPY),
+            command(MENU_ID_PASTE),
+            command(MENU_ID_DELETE),
             Entry::Separator,
-            command(MENU_ID_SELECT_ALL, "Select &all"),
+            command(MENU_ID_SELECT_ALL),
             Entry::Separator,
-            command(MENU_ID_SPELLCHECK_SUGGESTION_0, "fox"),
+            command(MENU_ID_SPELLCHECK_SUGGESTION_0),
         ];
         let shown = rows(&field, "");
         let labels: Vec<_> = shown
             .iter()
             .map(|row| match row {
-                Row::Command { label, .. } => label.as_str(),
+                Row::Command { label, .. } => *label.of(Tongue::Korean),
                 Row::Separator => "-",
                 _ => "?",
             })
             .collect();
-        assert_eq!(labels, ["Cut", "Copy", "Paste", "-", "Select all"]);
-        assert!(rows(&[command(MENU_ID_VIEW_SOURCE, "View s&ource")], "").is_empty());
+        assert_eq!(labels, ["잘라내기", "복사", "붙여넣기", "-", "모두 선택"]);
+        assert!(rows(&[command(MENU_ID_VIEW_SOURCE)], "").is_empty());
     }
 }

@@ -5,9 +5,12 @@
 #[cfg(feature = "ui")]
 use super::Seat;
 use super::View;
-use super::wire::methods::{self, Capability, refusal};
+use super::wire::{
+    self,
+    methods::{self, Capability, refusal},
+};
 #[cfg(feature = "ui")]
-use super::{kernel, picker, wire};
+use super::{kernel, picker};
 #[cfg(feature = "ui")]
 use gpui_kit::{ClipboardEntry, Context};
 
@@ -37,10 +40,14 @@ pub(super) fn answer(
 ) -> bool {
     let request = match (capability, operation) {
         (Capability::Clipboard, "read") => Ok(Request::Read),
-        (Capability::Clipboard, "write") => methods::decode::<String>(payload).map(Request::Write),
-        (Capability::Clipboard, "files") => methods::decode::<()>(payload).map(|()| Request::Files),
+        (Capability::Clipboard, "write") => {
+            wire::decode_asked::<String>(payload).map(Request::Write)
+        }
+        (Capability::Clipboard, "files") => {
+            wire::decode_asked::<()>(payload).map(|()| Request::Files)
+        }
         (Capability::Clipboard, "image") => {
-            methods::decode::<methods::SaveFile>(payload).map(Request::Image)
+            wire::decode_asked::<methods::SaveFile>(payload).map(Request::Image)
         }
         _ => return false,
     };
@@ -69,11 +76,11 @@ pub(super) fn mount(view: &mut View, cx: &mut Context<Seat>) {
                         }
                     }
                 }
-                view.reply(id, Ok(methods::encode(&methods::Clipboard { text })));
+                view.reply(id, Ok(wire::encode(&methods::Clipboard { text })));
             }
             Request::Write(text) => {
                 cx.write_to_clipboard(gpui_kit::ClipboardItem::new_string(text));
-                view.reply(id, Ok(Vec::new()));
+                view.done(id);
             }
             Request::Files => files(view, id, cx),
             Request::Image(picture) => image(view, id, picture, cx),
@@ -115,7 +122,7 @@ fn image(view: &mut View, id: u64, picture: methods::SaveFile, cx: &mut Context<
                 let item =
                     gpui_kit::ClipboardItem::new_image(&gpui_kit::Image::from_bytes(format, bytes));
                 cx.update(|cx| cx.write_to_clipboard(item));
-                Ok(methods::encode(&()))
+                kernel::done()
             }
             None => Err(wire::Error::new(
                 refusal::MALFORMED_REQUEST,
@@ -161,7 +168,7 @@ fn files(view: &mut View, id: u64, cx: &mut Context<Seat>) {
             .await
             .unwrap_or_else(|error| Err(picker::fault(error.to_string())))?;
         let files = held.hold(files);
-        Ok(methods::encode(&methods::Pasted { files, text }))
+        Ok(wire::encode(&methods::Pasted { files, text }))
     });
 }
 

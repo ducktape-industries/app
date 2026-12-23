@@ -5,6 +5,7 @@
 //! call it directly. A device that came to the node by an invite (`access`)
 //! binds its key with the invited op, which uses the invite up.
 
+use ducktape_locale::{Phrase, phrase};
 use identity::Op;
 use noded_client::identity::{Invited, node_error, rejected};
 use noded_client::landing::{Landed, Landing, land};
@@ -20,8 +21,8 @@ pub async fn create_plain_account(
     client: &RpcClient,
     seat: &NetworkSeat,
     name: &str,
-) -> Result<(u64, String), String> {
-    let scheme = seat.seated_scheme().map_err(|refusal| refusal.message)?;
+) -> Result<(u64, String), Phrase> {
+    let scheme = seat.seated_scheme().map_err(|refusal| refusal.0)?;
     let invite = standing_invite(client, seat, scheme).await;
     let spends = invite.is_some();
     let seat = super::founding::Seat::new(client.clone(), seat)?;
@@ -36,13 +37,13 @@ pub async fn create_seated(
     client: &RpcClient,
     seat: &NetworkSeat,
     name: &str,
-) -> Result<u64, String> {
+) -> Result<u64, Phrase> {
     let create = Op::Create {
         name: name.to_owned(),
-        scheme: seat.seated_scheme().map_err(|refusal| refusal.message)?,
+        scheme: seat.seated_scheme().map_err(|refusal| refusal.0)?,
     };
     let output = submit_seated(client, seat, &create).await?;
-    abi::decode::<u64>(&output).map_err(|refusal| refusal.sentence)
+    abi::decode::<u64>(&output).map_err(|refusal| noded_client::words::unread(&refusal.sentence))
 }
 
 /// `noded_client::identity::account_of_key`, asked in a frame the seated
@@ -51,7 +52,7 @@ pub async fn account_of_key(
     client: &RpcClient,
     seat: &NetworkSeat,
     key: Vec<u8>,
-) -> Result<Option<(u64, String)>, String> {
+) -> Result<Option<(u64, String)>, Phrase> {
     let (network, signer) = (seat.network(), seat.query_signer());
     noded_client::identity::account_of_key(client, network, key, &*signer).await
 }
@@ -60,7 +61,7 @@ pub async fn keys_held(
     client: &RpcClient,
     seat: &NetworkSeat,
     account: u64,
-) -> Result<usize, String> {
+) -> Result<usize, Phrase> {
     let (network, signer) = (seat.network(), seat.query_signer());
     let held = noded_client::identity::account_by_number(client, network, account, &*signer);
     Ok(held.await?.keys().len())
@@ -71,14 +72,26 @@ pub async fn foreign(
     seat: &NetworkSeat,
     link: u64,
     account: u64,
-) -> Result<Option<u64>, String> {
+) -> Result<Option<u64>, Phrase> {
     let asked = identity::Query::OfForeign { link, account };
     let (network, signer) = (seat.network(), seat.query_signer());
     match noded_client::identity::ask(client, network, asked, &*signer).await? {
         identity::Reply::Number(number) => Ok(number),
-        _ => Err(format!(
-            "identity on {network} answered OfForeign with another reply"
-        )),
+        _ => Err(noded_client::words::misanswered("identity", network)),
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(super) enum Unlanded {
+    Refused(Phrase),
+    Unknown(Phrase),
+}
+
+impl Unlanded {
+    pub(super) fn said(self) -> Phrase {
+        match self {
+            Self::Refused(said) | Self::Unknown(said) => said,
+        }
     }
 }
 
@@ -86,10 +99,22 @@ pub async fn submit_seated(
     client: &RpcClient,
     seat: &NetworkSeat,
     op: &Op,
-) -> Result<Vec<u8>, String> {
-    let signer = seat.seated_signer().map_err(|refusal| refusal.message)?;
+) -> Result<Vec<u8>, Phrase> {
+    settled_seated(client, seat, op)
+        .await
+        .map_err(Unlanded::said)
+}
+
+pub(super) async fn settled_seated(
+    client: &RpcClient,
+    seat: &NetworkSeat,
+    op: &Op,
+) -> Result<Vec<u8>, Unlanded> {
+    let signer = seat
+        .seated_signer()
+        .map_err(|refusal| Unlanded::Refused(refusal.0))?;
     let (op, spends) = invited_op(client, seat, op.clone()).await;
-    let output = landed(client, seat.network(), &signer, &op).await?;
+    let output = settled(client, seat.network(), &signer, &op).await?;
     if spends {
         invite_spent(client);
     }
@@ -159,28 +184,42 @@ pub(super) async fn landed(
     network: &str,
     signer: &dyn noded_client::Signer,
     op: &Op,
-) -> Result<Vec<u8>, String> {
+) -> Result<Vec<u8>, Phrase> {
+    settled(client, network, signer, op)
+        .await
+        .map_err(Unlanded::said)
+}
+
+async fn settled(
+    client: &RpcClient,
+    network: &str,
+    signer: &dyn noded_client::Signer,
+    op: &Op,
+) -> Result<Vec<u8>, Unlanded> {
     let target = client
         .bound(abi::role::IDENTITY)
         .await
-        .map_err(|error| node_error(error.to_string()))?;
+        .map_err(|error| Unlanded::Refused(node_error(&error)))?;
     let landing = Landing::new(network.as_bytes(), &target, abi::encode(op));
     let landed = land(client, signer, landing)
         .await
-        .map_err(|error| node_error(error.to_string()))?;
+        .map_err(|error| Unlanded::Unknown(node_error(&error)))?;
     match landed {
         Landed::Carried { located, .. } => {
             match located.tx.receipt.map(|receipt| receipt.outcome) {
                 Some(abi::Outcome::Applied { output }) => Ok(output),
-                Some(abi::Outcome::Rejected(refusal)) => Err(rejected(refusal)),
-                None => Err("A block carried the op, but its node keeps no receipt.".into()),
+                Some(abi::Outcome::Rejected(refusal)) => Err(Unlanded::Refused(rejected(refusal))),
+                None => Err(Unlanded::Unknown(phrase(
+                    "A block carried the op, but its node keeps no receipt.",
+                    "블록에는 실렸지만 노드가 그 결과를 갖고 있지 않습니다.",
+                ))),
             }
         }
-        Landed::Refused { refusal, .. } => Err(rejected(refusal)),
-        Landed::Unknown { .. } => Err(
-            "The network's answer went missing, so this may already be done. Look before you try it again."
-                .into(),
-        ),
-        Landed::Unsigned(unsigned) => Err(unsigned.0),
+        Landed::Refused { refusal, .. } => Err(Unlanded::Refused(rejected(refusal))),
+        Landed::Unknown { .. } => Err(Unlanded::Unknown(phrase(
+            "The network's answer went missing, so this may already be done. Look before you try it again.",
+            "네트워크의 답이 돌아오지 않아 이미 처리됐을 수도 있습니다. 다시 시도하기 전에 확인해 주세요.",
+        ))),
+        Landed::Unsigned(unsigned) => Err(Unlanded::Refused(unsigned.0)),
     }
 }

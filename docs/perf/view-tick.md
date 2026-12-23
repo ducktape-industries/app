@@ -38,7 +38,6 @@ says how much it encoded.
 | Stage | Kind | Where | What it measures |
 |---|---|---|---|
 | `host_call.<capability>.<operation>` | samples | `crates/host/src/runtime/kernel/node.rs` | one host call, from the ask to its answer, named as `crates/host/src/runtime/kernel.rs` routes it (`host_call.program.query`, `host_call.chain.status`, …); a call the view cancels records nothing |
-| `socket.received_bytes`, `socket.sent_bytes` | counter | `crates/host/src/runtime/kernel/socket.rs` | each message's body as a socket hears and sends it, under the seat that opened the socket |
 | `live.tracks` | counter | `crates/host/src/runtime/kernel/live.rs` | publications a view's live request heard |
 | `live.objects_out`, `live.objects_in` | counter | same | objects sent and received |
 | `live.dropped_behind` | counter | same | objects a subscriber dropped for falling behind the latest |

@@ -3,7 +3,7 @@
 use super::*;
 
 fn call(target: &str, body: &[u8]) -> Vec<u8> {
-    methods::encode(&methods::Call {
+    wire::encode(&methods::Call {
         target: target.into(),
         body: body.to_vec(),
     })
@@ -183,7 +183,7 @@ async fn system_status_preserves_borsh_and_refusals() {
         vec![("200 OK", abi::encode(&expected))],
     );
     let answer = status(node.clone(), Vec::new()).await.unwrap();
-    let decoded: methods::NodeStatus = methods::decode(&answer).unwrap();
+    let decoded: methods::NodeStatus = wire::decode(&answer).unwrap();
     assert_eq!(
         (
             decoded.chain_id.as_str(),
@@ -261,13 +261,13 @@ async fn a_block_s_receipts_carry_refusals_as_errors() {
         "POST /v1/block HTTP/1.1",
         vec![("200 OK", abi::encode(&Some(finalized)))],
     );
-    let ask = methods::encode(&methods::BlockAsk {
+    let ask = wire::encode(&methods::BlockAsk {
         by: methods::BlockRef::Height(9),
         most: u32::MAX,
     });
     let answer = block(node, ask).await.unwrap();
     server.join().unwrap();
-    let block = methods::decode::<Option<methods::Block>>(&answer)
+    let block = wire::decode::<Option<methods::Block>>(&answer)
         .unwrap()
         .unwrap();
     let receipts: Vec<_> = block.txs.into_iter().map(|tx| tx.receipt).collect();
@@ -347,13 +347,13 @@ async fn block_methods_carry_the_archive_s_blocks_as_method_types() {
         "POST /v1/blocks HTTP/1.1",
         vec![("200 OK", abi::encode(&listed))],
     );
-    let page = methods::encode(&methods::BlockPage {
+    let page = wire::encode(&methods::BlockPage {
         before: Some(10),
         limit: 1,
         most: 16,
     });
     let answer = blocks(node, page).await.unwrap();
-    let decoded: methods::BlockList = methods::decode(&answer).unwrap();
+    let decoded: methods::BlockList = wire::decode(&answer).unwrap();
     assert_eq!(
         decoded,
         methods::BlockList {
@@ -387,7 +387,7 @@ async fn block_methods_carry_the_archive_s_blocks_as_method_types() {
         "POST /v1/tx HTTP/1.1",
         vec![("200 OK", abi::encode(&Some(located)))],
     );
-    let ask = methods::encode(&methods::TxAsk {
+    let ask = wire::encode(&methods::TxAsk {
         tx: methods::TxRef::At {
             height: 9,
             position: 0,
@@ -396,7 +396,7 @@ async fn block_methods_carry_the_archive_s_blocks_as_method_types() {
     });
     let answer = tx(node.clone(), ask).await.unwrap();
     assert_eq!(
-        methods::decode::<Option<methods::Located>>(&answer).unwrap(),
+        wire::decode::<Option<methods::Located>>(&answer).unwrap(),
         Some(methods::Located {
             height: 9,
             position: 0,
@@ -419,7 +419,7 @@ async fn block_methods_carry_the_archive_s_blocks_as_method_types() {
     );
     let answer = block(
         node.clone(),
-        methods::encode(&methods::BlockAsk {
+        wire::encode(&methods::BlockAsk {
             by: methods::BlockRef::Id([8; 32]),
             most: 32,
         }),
@@ -427,7 +427,7 @@ async fn block_methods_carry_the_archive_s_blocks_as_method_types() {
     .await
     .unwrap();
     assert_eq!(
-        methods::decode::<Option<methods::Block>>(&answer).unwrap(),
+        wire::decode::<Option<methods::Block>>(&answer).unwrap(),
         None
     );
     let asked = server.join().unwrap();
@@ -460,13 +460,13 @@ async fn range_methods_carry_facts_and_summaries_as_method_types() {
         "POST /v1/blocks/facts HTTP/1.1",
         vec![("200 OK", abi::encode(&listed))],
     );
-    let ask = methods::encode(&methods::FactsAsk {
+    let ask = wire::encode(&methods::FactsAsk {
         before: Some(10),
         limit: 1,
     });
     let answer = facts(node.clone(), ask).await.unwrap();
     assert_eq!(
-        methods::decode::<methods::FactsPage>(&answer).unwrap(),
+        wire::decode::<methods::FactsPage>(&answer).unwrap(),
         methods::FactsPage {
             blocks: vec![methods::Facts {
                 height: 9,
@@ -515,7 +515,7 @@ async fn range_methods_carry_facts_and_summaries_as_method_types() {
         "POST /v1/txs HTTP/1.1",
         vec![("200 OK", abi::encode(&page))],
     );
-    let range = methods::encode(&methods::TxRange {
+    let range = wire::encode(&methods::TxRange {
         before: Some(methods::TxPlace {
             height: 9,
             position: 39_999,
@@ -526,7 +526,7 @@ async fn range_methods_carry_facts_and_summaries_as_method_types() {
     });
     let answer = txs(node.clone(), range).await.unwrap();
     assert_eq!(
-        methods::decode::<methods::TxPage>(&answer).unwrap(),
+        wire::decode::<methods::TxPage>(&answer).unwrap(),
         methods::TxPage {
             txs: vec![methods::TxSummary {
                 height: 9,
@@ -576,7 +576,7 @@ async fn blob_get_reads_a_blob_from_the_node_once_and_from_disk_after() {
     let kept = crate::backend::blobs::kept_path(&id);
     let _ = std::fs::remove_file(&kept);
     let ask = |id: &abi::BlobId| {
-        methods::encode(&format!(
+        wire::encode(&format!(
             "sha256:{}",
             noded_client::hex::hex_encode(id.digest())
         ))
@@ -587,7 +587,7 @@ async fn blob_get_reads_a_blob_from_the_node_once_and_from_disk_after() {
     )]);
     for _ in 0..2 {
         let answer = blob_get(held.node.clone(), ask(&id)).await.unwrap();
-        let decoded: Option<Vec<u8>> = methods::decode(&answer).unwrap();
+        let decoded: Option<Vec<u8>> = wire::decode(&answer).unwrap();
         assert_eq!(decoded.as_deref(), Some(&body[..]));
     }
     assert_eq!(
@@ -603,7 +603,7 @@ async fn blob_get_reads_a_blob_from_the_node_once_and_from_disk_after() {
         Mode::Answer(abi::encode(&None::<Vec<u8>>)),
     )]);
     let answer = blob_get(absent.node.clone(), ask(&unheld)).await.unwrap();
-    assert_eq!(methods::decode::<Option<Vec<u8>>>(&answer).unwrap(), None);
+    assert_eq!(wire::decode::<Option<Vec<u8>>>(&answer).unwrap(), None);
 }
 
 fn module(sections: &[(&str, &[u8])]) -> Vec<u8> {
@@ -658,10 +658,10 @@ async fn blob_manifest_answers_what_the_view_in_a_blob_declares() {
             noded_client::wire::route::BLOB_GET,
             Mode::Answer(abi::encode(&Some(framed))),
         )]);
-        let ask = methods::encode(&format!("sha256:{}", noded_client::hex::hex_encode(&id)));
+        let ask = wire::encode(&format!("sha256:{}", noded_client::hex::hex_encode(&id)));
         async move {
             let answer = blob_manifest(held.node.clone(), ask).await.unwrap();
-            methods::decode::<Option<methods::Manifested>>(&answer).unwrap()
+            wire::decode::<Option<methods::Manifested>>(&answer).unwrap()
         }
     };
     assert_eq!(
@@ -715,10 +715,10 @@ async fn blob_manifest_answers_what_the_view_in_a_blob_declares() {
         noded_client::wire::route::BLOB_GET,
         Mode::Answer(abi::encode(&None::<Vec<u8>>)),
     )]);
-    let ask = methods::encode(&format!("sha256:{}", "00".repeat(32)));
+    let ask = wire::encode(&format!("sha256:{}", "00".repeat(32)));
     let answer = blob_manifest(absent.node.clone(), ask).await.unwrap();
     assert_eq!(
-        methods::decode::<Option<methods::Manifested>>(&answer).unwrap(),
+        wire::decode::<Option<methods::Manifested>>(&answer).unwrap(),
         None
     );
 }
@@ -737,12 +737,12 @@ async fn blob_section_answers_the_named_section_of_a_blob() {
         noded_client::hex::hex_encode(&sha2::Sha256::digest(&framed))
     );
     let ask = |name: &str| {
-        methods::encode(&methods::SectionAsk {
+        wire::encode(&methods::SectionAsk {
             id: id.clone(),
             name: name.into(),
         })
     };
-    let read = |answer: Vec<u8>| methods::decode::<Option<methods::Sectioned>>(&answer).unwrap();
+    let read = |answer: Vec<u8>| wire::decode::<Option<methods::Sectioned>>(&answer).unwrap();
     let held = fake_node(vec![(
         noded_client::wire::route::BLOB_GET,
         Mode::Answer(abi::encode(&Some(framed.clone()))),
@@ -775,7 +775,7 @@ async fn blob_section_answers_the_named_section_of_a_blob() {
         .await
         .unwrap();
     assert_eq!(read(answer), None, "a blob the node holds none of");
-    let refusal = blob_section(held.node.clone(), methods::encode(&"sha256:00".to_string()))
+    let refusal = blob_section(held.node.clone(), wire::encode(&"sha256:00".to_string()))
         .await
         .unwrap_err();
     assert_eq!(refusal.code, refusal::MALFORMED_REQUEST);
@@ -791,12 +791,12 @@ async fn blob_manifest_reads_any_blob_once_and_answers_it_from_disk_after() {
     let id = abi::BlobId::Sha256(sha2::Sha256::digest(&framed).into());
     let kept = crate::backend::blobs::kept_path(&id);
     let _ = std::fs::remove_file(&kept);
-    let ask = methods::encode(&format!(
+    let ask = wire::encode(&format!(
         "sha256:{}",
         noded_client::hex::hex_encode(id.digest())
     ));
     let size = |answer: Vec<u8>| {
-        methods::decode::<Option<methods::Manifested>>(&answer)
+        wire::decode::<Option<methods::Manifested>>(&answer)
             .unwrap()
             .map(|blob| blob.size)
     };
@@ -825,7 +825,7 @@ async fn blob_get_refuses_a_signed_hex_spelling() {
         noded_client::wire::route::BLOB_GET,
         Mode::Answer(abi::encode(&Some(b"sha256\0body".to_vec()))),
     )]);
-    let ask = methods::encode(&format!("sha256:{}", "+f".repeat(32)));
+    let ask = wire::encode(&format!("sha256:{}", "+f".repeat(32)));
     let refusal = blob_get(held.node.clone(), ask).await.unwrap_err();
     assert_eq!(refusal.code, refusal::MALFORMED_REQUEST);
     assert_eq!(held.accepted.load(std::sync::atomic::Ordering::SeqCst), 0);
@@ -834,7 +834,7 @@ async fn blob_get_refuses_a_signed_hex_spelling() {
 #[tokio::test]
 async fn invite_refuses_a_ttl_it_cannot_mint_before_asking_the_node() {
     let held = fake_node(Vec::new());
-    let mint = |ttl_days| methods::encode(&methods::CreateInvite { ttl_days });
+    let mint = |ttl_days| wire::encode(&methods::CreateInvite { ttl_days });
     for ask in [Vec::new(), mint(0), b"7".to_vec()] {
         assert_eq!(
             invite(held.node.clone(), ask).await.unwrap_err().code,
@@ -862,7 +862,6 @@ fn an_old_manifest_naming_targets_still_loads() {
             width: None,
             height: None,
             capabilities: vec![methods::Capability::Op, methods::Capability::Program],
-            hosts: Vec::new(),
             wire: "0123abcd".into(),
         }
     );
@@ -877,18 +876,6 @@ fn a_manifest_names_the_group_the_app_lists_it_in() {
     let ungrouped = text.strip_suffix("\nMonitor").unwrap();
     let view = module(&[("ducktape.view.manifest", ungrouped.as_bytes())]);
     assert_eq!(crate::runtime::manifest_of(&view).group, None);
-}
-
-#[test]
-fn a_manifest_lists_the_hosts_its_sockets_reach() {
-    let text = "ducktape.view.manifest\nTelegram\n\nsocket,\n480\n4\n\n\nblue\n\nvenus.web.telegram.org,flora.web.telegram.org,";
-    let view = module(&[("ducktape.view.manifest", text.as_bytes())]);
-    let listing = crate::runtime::manifest_of(&view);
-    assert_eq!(listing.capabilities, [methods::Capability::Socket]);
-    assert_eq!(
-        listing.hosts,
-        ["venus.web.telegram.org", "flora.web.telegram.org"]
-    );
 }
 
 #[tokio::test]
@@ -945,13 +932,13 @@ async fn slow_blocks_read_the_existing_json_endpoint_and_preserve_observation_me
             ),
         ],
     );
-    let ask = methods::encode(&methods::SlowBlocksAsk {
+    let ask = wire::encode(&methods::SlowBlocksAsk {
         since: 4,
         before: Some(10),
         limit: 1,
     });
     let answer = node::slow_blocks(node.clone(), ask.clone()).await.unwrap();
-    let page: methods::SlowBlocksPage = methods::decode(&answer).unwrap();
+    let page: methods::SlowBlocksPage = wire::decode(&answer).unwrap();
     assert_eq!(page.blocks, [expected]);
     assert_eq!(page.observed_at_ms, 2000);
     assert_eq!(page.node_started_at_ms, 1000);

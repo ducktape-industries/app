@@ -1,7 +1,7 @@
 //! A program's page (the shell boards' 21, wasm-mobile SPEC §7.2): what it
 //! does and what it may do, before or while it runs. Its glyph, name and
 //! the description its manifest gives, Open, then each capability its
-//! manifest declares in the Expo app's words (`runtime::allows`), the
+//! manifest declares, in the contract's words for it (`Capability::allows`), the
 //! narrowest pointer window it takes and the programs it talks to. A page
 //! pushed over the stack: the header's back arrow (or Back) leaves it, its
 //! link icon copies the program's link.
@@ -9,9 +9,10 @@
 use super::look::{self, Palette};
 use super::{Root, home};
 use ducktape_host::a11y::Control as _;
-use ducktape_host::runtime::{self, Listing, RailRow};
+use ducktape_host::locale::{Tongue, Words};
+use ducktape_host::runtime::{Listing, RailRow};
 use gpui_kit::{
-    Context, Div, FontWeight, InteractiveElement as _, ParentElement as _, Role, SharedString,
+    Context, Div, FontWeight, InteractiveElement as _, ParentElement as _, Role,
     StatefulInteractiveElement as _, Styled as _, div, px, svg,
 };
 
@@ -23,14 +24,15 @@ pub fn page(
     palette: Palette,
     cx: &mut Context<Root>,
 ) -> Div {
+    let t = Tongue::of(cx);
     let program = row.program;
     let back = cx.listener(|root, _, _, cx| root.pop_page(cx));
-    let header = look::header("about/back", back, palette)
+    let header = look::header("about/back", back, palette, t)
         .justify_between()
         .child(
             div()
                 .id("about/copy-link")
-                .control(Role::Button, "Copy link")
+                .control(Role::Button, t.says("Copy link", "링크 복사"))
                 .size(px(look::HIT))
                 .flex_none()
                 .flex()
@@ -72,7 +74,7 @@ pub fn page(
         .child(words);
     let open = div()
         .id("about/open")
-        .control(Role::Button, "Open")
+        .control(Role::Button, t.says("Open", "열기"))
         .mx(px(look::GUTTER))
         .mb(px(look::GUTTER))
         .h(px(look::PRIMARY))
@@ -81,7 +83,8 @@ pub fn page(
         .justify_center()
         .bg(palette.primary())
         .child(
-            look::text(look::BODY, FontWeight::MEDIUM, palette.primary_foreground()).child("Open"),
+            look::text(look::BODY, FontWeight::MEDIUM, palette.primary_foreground())
+                .child(t.says("Open", "열기")),
         )
         .on_click(cx.listener(move |root, _, _, cx| {
             root.pop_page(cx);
@@ -98,25 +101,32 @@ pub fn page(
     if let Some(listing) = listing {
         let count = listing.capabilities.len();
         let counted = match count {
-            1 => "1 capability".to_owned(),
-            count => format!("{count} capabilities"),
+            1 => t.says("1 capability", "권한 1개"),
+            count => t.says(format!("{count} capabilities"), format!("권한 {count}개")),
         };
         body = body
-            .child(section("Capabilities", Some(counted), palette))
+            .child(section(
+                t.says("Capabilities", "권한"),
+                Some(counted),
+                palette,
+            ))
             .children(listing.capabilities.iter().map(|capability| {
+                let allows = capability.allows();
                 fact(
-                    capability.as_str(),
-                    runtime::allows(*capability),
+                    Words::as_is(capability.as_str()),
+                    t.says(allows.english, allows.korean),
                     false,
                     palette,
                 )
             }));
-        body = body.child(section("About", None, palette)).child(fact(
-            "Min width",
-            &format!("{} px", listing.min_width),
-            false,
-            palette,
-        ));
+        body = body
+            .child(section(t.says("About", "정보"), None, palette))
+            .child(fact(
+                t.says("Min width", "최소 너비"),
+                Words::as_is(format!("{} px", listing.min_width)),
+                false,
+                palette,
+            ));
     }
     div()
         .flex_1()
@@ -127,11 +137,7 @@ pub fn page(
         .child(body)
 }
 
-pub(super) fn section(
-    label: impl Into<SharedString>,
-    count: Option<String>,
-    palette: Palette,
-) -> Div {
+pub(super) fn section(label: Words, count: Option<Words>, palette: Palette) -> Div {
     div()
         .min_h(px(40.))
         .flex()
@@ -140,13 +146,13 @@ pub(super) fn section(
         .pt(px(look::gap::LG))
         .pb(px(look::gap::XXS))
         .px(px(look::GUTTER))
-        .child(look::text(look::CAPTION, FontWeight::MEDIUM, palette.muted()).child(label.into()))
+        .child(look::text(look::CAPTION, FontWeight::MEDIUM, palette.muted()).child(label))
         .children(count.map(|count| {
             look::text(look::CAPTION, FontWeight::NORMAL, palette.muted()).child(count)
         }))
 }
 
-fn fact(label: &str, value: &str, mono: bool, palette: Palette) -> Div {
+fn fact(label: Words, value: Words, mono: bool, palette: Palette) -> Div {
     let mut shown = look::text(look::SMALL, FontWeight::NORMAL, palette.foreground())
         .flex_1()
         .min_w_0();
@@ -166,7 +172,7 @@ fn fact(label: &str, value: &str, mono: bool, palette: Palette) -> Div {
             look::text(look::SMALL, FontWeight::NORMAL, palette.muted())
                 .w(px(96.))
                 .flex_none()
-                .child(SharedString::from(label.to_owned())),
+                .child(label),
         )
-        .child(shown.child(SharedString::from(value.to_owned())))
+        .child(shown.child(value))
 }

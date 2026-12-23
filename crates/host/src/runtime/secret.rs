@@ -3,7 +3,7 @@
 
 use super::View;
 use super::kernel::{Answer, in_turn, spawn_reply};
-use super::wire::{self, methods, methods::Capability, methods::refusal};
+use super::wire::{self, methods::Capability, methods::refusal};
 use crate::contract::KeyRefusal;
 use crate::secrets::Owner;
 
@@ -20,8 +20,8 @@ impl Request {
         payload: &[u8],
     ) -> Option<Result<Self, wire::Error>> {
         let read = match (capability, operation) {
-            (Capability::Store, "secret_get") => methods::decode(payload).map(Self::Get),
-            (Capability::Store, "secret_set") => methods::decode(payload)
+            (Capability::Store, "secret_get") => wire::decode_asked(payload).map(Self::Get),
+            (Capability::Store, "secret_set") => wire::decode_asked(payload)
                 .map(|(key, value): (String, Option<Vec<u8>>)| Self::Set(key, value)),
             _ => return None,
         };
@@ -121,11 +121,11 @@ async fn kept(name: &str, was: &[String], request: Request) -> Answer {
     let answered = match request {
         Request::Get(_) => {
             let value = crate::secrets::read(name).await;
-            value.map(|value| methods::encode(&value))
+            value.map(|value| wire::encode(&value))
         }
         Request::Set(_, value) => {
             let kept = crate::secrets::keep(name, value).await;
-            kept.map(|()| methods::encode(&()))
+            kept.map(|()| wire::encode(&()))
         }
     };
     answered.map_err(refused)
@@ -136,7 +136,11 @@ pub(super) fn refused(why: KeyRefusal) -> wire::Error {
         KeyRefusal::NoStore(_) => refusal::NO_SECRET_STORE,
         KeyRefusal::Denied(_) | KeyRefusal::Broken(_) => refusal::SECRET_STORE_REFUSED,
     };
-    wire::Error::new(code, why.sentence())
+    let said = why
+        .sentence()
+        .of(ducktape_locale::Tongue::English)
+        .to_string();
+    wire::Error::new(code, said)
 }
 
 fn malformed(error: impl std::fmt::Display) -> wire::Error {

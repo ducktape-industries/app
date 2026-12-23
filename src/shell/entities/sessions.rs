@@ -31,7 +31,7 @@ impl Sessions {
             .collect()
     }
 
-    pub(crate) fn connect(&self) -> Result<Connect, String> {
+    pub(crate) fn connect(&self) -> Result<Connect, ducktape_host::locale::Phrase> {
         let socket = crate::profile::gateway_socket()?;
         Ok(Connect {
             guide: crate::gateway::guide(&socket),
@@ -39,8 +39,12 @@ impl Sessions {
         })
     }
 
-    pub(crate) fn right(&self, t: ducktape_host::locale::Tongue) -> (&'static str, &'static str) {
-        t.says(crate::gateway::RIGHT, crate::gateway::RIGHT_KO)
+    pub(crate) fn right(
+        &self,
+        t: ducktape_host::locale::Tongue,
+    ) -> (ducktape_host::locale::Words, ducktape_host::locale::Words) {
+        let (reads, acts) = crate::gateway::RIGHT;
+        (reads.said(t), acts.said(t))
     }
 
     pub(crate) fn changed(&mut self, cx: &mut Context<Self>) {

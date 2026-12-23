@@ -2,6 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
+use ducktape_locale::Phrase;
 use futures::executor::block_on;
 use serde_json::{Value, json};
 
@@ -105,7 +106,7 @@ fn a_member_beside_others_leaves_and_hands_over_before_its_node_stops_and_goes()
 
 #[test]
 fn a_refused_step_stops_the_walk_and_nothing_after_it_is_touched() {
-    let refused = || Some("refused".to_owned());
+    let refused = || Some(Phrase::as_is("refused"));
     let desk = Desk::default();
     let mut walk = confirmed(OnChain::Read(with_a_model(Seat::Member)));
     let unremoved = left().refusing("ducktape-industries/model remove", "unauthorized");
@@ -240,7 +241,7 @@ fn a_node_no_founder_key_was_made_for_goes_even_where_it_does_not_stop() {
     let place = What::Workspace(PathBuf::from(NODE));
     let done = vec![format!("stop {NODE}"), format!("remove {place:?}")];
     let running = Desk {
-        stop_refused: Some("still running".to_owned()),
+        stop_refused: Some(Phrase::as_is("still running")),
         ..Desk::default()
     };
     for desk in [Desk::default(), running] {
@@ -346,7 +347,7 @@ fn no_step_keeps_the_node_from_the_person_whatever_it_answers_or_never_does() {
 #[test]
 fn a_node_that_does_not_stop_either_is_passed_by_a_second_press() {
     let desk = Desk {
-        stop_refused: Some("still running".to_owned()),
+        stop_refused: Some(Phrase::as_is("still running")),
         ..Desk::default()
     };
     let silent = Fake::default();
@@ -411,7 +412,7 @@ fn a_workspace_that_says_no_network_may_be_the_one_the_network_counts_on() {
     assert!(!walk.let_go(), "the network was never asked about it");
     walk.confirm();
     let desk = Desk {
-        stop_refused: Some("still running".to_owned()),
+        stop_refused: Some(Phrase::as_is("still running")),
         ..Desk::default()
     };
     walked(&mut walk, &desk, &Fake::default(), &Told::default());

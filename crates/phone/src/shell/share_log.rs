@@ -4,6 +4,7 @@
 use super::Root;
 use ducktape_host::backend::app_log::Launches;
 use ducktape_host::contract::{KeepDone, Unkeep};
+use ducktape_host::locale::phrase;
 use gpui_kit::Context;
 use rt::time::{SystemTime, UNIX_EPOCH};
 use std::path::{Path, PathBuf};
@@ -15,7 +16,13 @@ impl Root {
     pub(super) fn share_log(&mut self, cx: &mut Context<Self>) {
         let os = ducktape_host::contract::os();
         let (Some(log), true) = (crate::os::app_log(), os.files().is_some()) else {
-            self.refused("This build keeps no log to share.".to_owned(), cx);
+            self.refused(
+                phrase(
+                    "This build keeps no log to share.",
+                    "이 빌드에는 공유할 로그가 없습니다.",
+                ),
+                cx,
+            );
             return;
         };
         let seconds = SystemTime::now()
@@ -43,7 +50,10 @@ impl Root {
                 Err(error) => Err(error.to_string()),
             };
             if let Err(error) = answer {
-                let said = format!("The log was not shared: {error}");
+                let said = phrase(
+                    format!("The log was not shared: {error}"),
+                    format!("로그를 공유하지 못했습니다: {error}"),
+                );
                 cx.update(|cx| toast.update(cx, |toast, cx| toast.failed(said, cx)));
             }
         })
@@ -103,7 +113,7 @@ fn removed(folder: &Path) {
 }
 
 fn name(phone: &str, seconds: u64) -> String {
-    let day = ducktape_host::runtime::day(seconds);
+    let day = ducktape_host::runtime::day(seconds, ducktape_host::locale::Tongue::English);
     let minute = seconds % 86_400 / 60;
     format!(
         "ducktape-{}-{}-{:02}{:02}Z.log",

@@ -46,13 +46,10 @@ mod view;
 #[cfg(feature = "call")]
 pub(crate) use kernel::live::Subscribed;
 pub use kernel::live::{HostLive, HostPublication, HostSubscription, TrackHeard};
-pub use kernel::{
-    Answered, Sent, artifact, civil, day, local_offset, send_landed, set_debug, set_in_front,
-};
-pub use kernel::{Writes, writes};
+pub use kernel::{Sent, artifact, civil, day, local_offset, send_landed, set_debug, set_in_front};
+pub use kernel::{StandingAnswer, Writes, standing_answer, writes};
 // the web view cleans a page's title as a window's (render/web.rs), the
 // av pieces a device's name (render/av.rs)
-pub use kernel::act;
 pub use kernel::acts;
 pub use kernel::create;
 #[cfg(any(feature = "web", feature = "av"))]
@@ -60,7 +57,7 @@ pub use kernel::shown_title;
 pub use kernel::slot;
 #[cfg(feature = "av")]
 pub use kernel::wire_line;
-pub use roster::{Door, Link, Prep, RailRow, Ships, key_props, props, valid_route};
+pub use roster::{Door, Link, Note, Prep, RailRow, Ships, key_props, props, valid_route};
 pub use roster::{
     Guest, Network, OpenNetwork, OtherChain, Roster, chain_named, chain_of, changes_channel, named,
     open_network, slug, visit,
@@ -83,16 +80,18 @@ use kernel::handle;
 
 /// The app's quit hook (`shell::launch`, the one every quit path reaches):
 /// every chain's notification log handed over, then a wait on every
-/// in-order queue (store files, the logs, banners) and on the live
-/// session's close (`kernel::live::quit`), then `kept` dropped. The
+/// in-order queue (store files, the logs, banners), on the live
+/// session's close (`kernel::live::quit`) and on each view's farewell
+/// (`kernel::farewells`), then `kept` dropped. The
 /// returned future is the wait; gpui gives it `SHUTDOWN_TIMEOUT` (200 ms).
 pub fn quitting(center: &notify::CenterHandle, kept: impl Sized) -> impl Future<Output = ()> {
     center.lock().flush();
     let drained = kernel::drain();
     let live = kernel::live::quit();
+    let farewells = kernel::farewells();
     drop(kept);
     async move {
-        futures::future::join(drained, live).await;
+        futures::future::join3(drained, live, farewells).await;
     }
 }
 
@@ -183,11 +182,8 @@ pub enum Intent {
     Trails(Vec<view_wire::methods::Trail>),
     FrameAsk(Option<u64>, String, Vec<u8>),
     FrameAnswer(u64, Vec<u8>),
-    /// `link.shows`: the links a view asked how each shows in a frame, answered by its seat.
-    LinkShows(u64, Vec<String>),
     /// `slot.create`: a pane of this program to open for the numbered ask, handed back with `create::hand`.
     Create(u64, String),
-    Act(u64, String, String, String),
     OpenLinkFrom(String, u64),
     MeasureText(u64, Vec<view_wire::methods::TextRun>),
     Stopped(String),
@@ -433,7 +429,6 @@ pub struct Listing {
     pub width: Option<u32>,
     pub height: Option<u32>,
     pub capabilities: Vec<Capability>,
-    pub hosts: Vec<String>,
     pub wire: String,
 }
 
@@ -459,7 +454,6 @@ fn said_by(text: &str) -> Listing {
             width: manifest.width,
             height: view_wire::manifest::height(text),
             capabilities: manifest.capabilities,
-            hosts: view_wire::manifest::hosts(text),
             group: view_wire::manifest::group(text),
             order: view_wire::manifest::order(text),
             doorless: view_wire::manifest::doorless(text),
@@ -475,12 +469,7 @@ fn list_view(program: &'static str, chain: &str, bytes: &[u8]) -> Listing {
 fn list_face(program: &'static str, chain: &str, text: &str) -> Listing {
     use view_wire::manifest;
     let listing = said_by(text);
-    opens::seen(
-        chain,
-        program,
-        manifest::opens(text),
-        manifest::stills(text),
-    );
+    opens::seen(chain, program, manifest::opens(text));
     opens::takes(
         chain,
         program,
@@ -488,7 +477,6 @@ fn list_face(program: &'static str, chain: &str, text: &str) -> Listing {
         view::level(&listing.wire),
     );
     create::seen(chain, program, manifest::creates(text));
-    act::seen(chain, program, manifest::acts(text));
     listing
 }
 
@@ -508,69 +496,6 @@ pub fn listing(network: &Network, program: &str) -> Option<Listing> {
             Slot::Failed(..) => None,
             read => read.listing().cloned(),
         })
-}
-
-/// What `capability` lets a view do, in a line a person reads: the Expo
-/// app's words (mobile `src/network/words.ts` `ALLOWS`, explorer-view's
-/// program page). Every capability is worded here, so a new one is
-/// worded before it ships.
-pub fn allows(capability: Capability) -> &'static str {
-    match capability {
-        Capability::Chain => "reads the chain: blocks, transactions and the node's status",
-        Capability::Program => "asks programs questions and follows what they change",
-        Capability::Op => "sends operations to the chain in your name",
-        Capability::Invite => "mints invites with the node's key",
-        Capability::Link => "opens links in a view or the browser; reads duck links as you",
-        Capability::Blob => "reads blobs the node holds",
-        Capability::Host => "knows the session: who you are, which chain, when it is on screen",
-        Capability::Clock => "wakes on a timer",
-        Capability::Clipboard => "reads and writes the clipboard",
-        Capability::Notify => "posts notifications",
-        Capability::Store => "keeps its own data on this device",
-        Capability::Web => "shows web pages",
-        Capability::Browse => "asks for web links, which this app opens in your browser instead",
-        Capability::Live => {
-            "sends and hears live streams in its program's rooms, as the program grants"
-        }
-        Capability::Camera => {
-            "shows your camera's picture: the app draws it, the view never sees it"
-        }
-        Capability::Microphone => {
-            "uses your microphone and speakers: the app records and plays, the view never hears it"
-        }
-        Capability::File => {
-            "lets you pick files on this device: it sees their names and sizes, never where they are"
-        }
-        Capability::Socket => {
-            "connects from this device to the hosts it names, once you said yes: nothing passes through the network"
-        }
-        Capability::Artifact => "shows pages kept on the network, which the app draws",
-        Capability::Key => "signs messages with your key for its program",
-        Capability::Voice => {
-            "makes voice calls with your microphone and speakers: the app records and plays, the view never hears it"
-        }
-        Capability::Sound => "plays sound files on your speakers",
-        Capability::Perf => {
-            "sees what every open view costs this device: memory, work, bytes and calls"
-        }
-        Capability::Screen => {
-            "shares your screen when you ask it to: the app captures and sends it, the view never sees it"
-        }
-        Capability::Text => "measures how big its text draws in the app's faces",
-        Capability::Recipient => {
-            "asks to tell several accounts their notices, which this app never answers"
-        }
-        Capability::Session => {
-            "reads its rooms' live sessions and sends them what you do there, through the node"
-        }
-        Capability::Code => "hands the app texts to colour as code, a line at a time",
-        Capability::Lane => {
-            "asks a node directly over its program's lanes, through your node: nothing it asks or hears lands on the chain"
-        }
-        Capability::Slot => {
-            "fills the sidebar: sees which items your windows show and your notices name, and opens them"
-        }
-    }
 }
 
 static HOST_CLOCK_ORIGIN: std::sync::OnceLock<rt::time::Instant> = std::sync::OnceLock::new();
@@ -955,7 +880,7 @@ pub fn routes_for_test(network: &Network, program: &str, instance: u64) -> Vec<S
             id,
             result: Ok(item),
             ..
-        } if view.subscribers.of(Topic::Route).contains(id) => wire::methods::decode(item).ok(),
+        } if view.subscribers.of(Topic::Route).contains(id) => wire::decode(item).ok(),
         _ => None,
     };
     view.ticked_with
@@ -1010,7 +935,7 @@ pub fn declare_for_test(network: &Network, program: &str, capabilities: &[Capabi
 pub fn outdated_for_test(network: &Network, program: &str, instance: u64, reason: &str) {
     let registry = network.seats.lock().unwrap();
     let mut locked = registry[&(program, instance)].lock().unwrap();
-    locked.outdated = Some(Failure::Refused(reason.into()));
+    locked.outdated = Some(Failure::Refused(noded_client::words::own(reason)));
     locked.wake.send_replace(());
 }
 

@@ -6,6 +6,7 @@
 //! every OS builds it for its tests (they run on Linux); `android` hands
 //! it what Camera2 and cpal's AAudio host say.
 use crate::backend::{AudioDevice, AudioKind, Device, Facing, Picture, nameable};
+use ducktape_locale::{Both, Phrase, Words, phrase};
 
 pub(crate) const YUV: i32 = 0x23;
 
@@ -36,11 +37,11 @@ pub(crate) fn facing_of(lens: Option<u8>) -> Facing {
     }
 }
 
-pub(crate) fn names(facings: &[Facing]) -> Vec<String> {
+pub(crate) fn names(facings: &[Facing]) -> Vec<Phrase> {
     let word = |facing| match facing {
-        Facing::Front => "Front camera",
-        Facing::Back => "Back camera",
-        Facing::External => "Camera",
+        Facing::Front => Both::new("Front camera", "전면 카메라"),
+        Facing::Back => Both::new("Back camera", "후면 카메라"),
+        Facing::External => Both::new("Camera", "카메라"),
     };
     facings
         .iter()
@@ -53,11 +54,15 @@ pub(crate) fn names(facings: &[Facing]) -> Vec<String> {
                 .count()
                 + 1;
             match same {
-                1 => word(facing).to_owned(),
-                _ => format!("{} {nth}", word(facing)),
+                1 => word(facing).into(),
+                _ => numbered(word(facing), nth),
             }
         })
         .collect()
+}
+
+pub(crate) fn numbered(called: Both<&str>, nth: usize) -> Phrase {
+    Phrase::each(|t| Words::as_is(format!("{} {nth}", called.of(t))))
 }
 
 pub(crate) fn upright(sensor: u32, display: u32, front: bool) -> u32 {
@@ -183,24 +188,33 @@ pub(crate) fn bgra_to_yuv(
     }
 }
 
-pub(crate) fn route(description: &cpal::DeviceDescription) -> Option<(AudioKind, String)> {
+pub(crate) fn route(description: &cpal::DeviceDescription) -> Option<(AudioKind, Phrase)> {
     use cpal::{DeviceType as Type, InterfaceType as Via};
     let kind = description.device_type();
     let suffix = format!(" ({kind})");
     let product = || {
         let name = description.name();
-        name.strip_suffix(&suffix).unwrap_or(name).to_owned()
+        Phrase::as_is(name.strip_suffix(&suffix).unwrap_or(name).to_owned())
     };
     Some(match (kind, description.interface_type()) {
-        (Type::Speaker, Via::BuiltIn) => (AudioKind::Speaker, "Speaker".into()),
+        (Type::Speaker, Via::BuiltIn) => (AudioKind::Speaker, phrase("Speaker", "스피커")),
         (Type::Speaker, _) | (Type::Unknown, Via::Hdmi) => (AudioKind::Speaker, product()),
-        (Type::Earpiece, _) => (AudioKind::Earpiece, "Earpiece".into()),
-        (Type::Microphone, _) => (AudioKind::Other, "Phone microphone".into()),
-        (Type::Headphones, _) => (AudioKind::Headphones, "Wired headphones".into()),
+        (Type::Earpiece, _) => (AudioKind::Earpiece, phrase("Earpiece", "수화부")),
+        (Type::Microphone, _) => (
+            AudioKind::Other,
+            phrase("Phone microphone", "휴대폰 마이크"),
+        ),
+        (Type::Headphones, _) => (
+            AudioKind::Headphones,
+            phrase("Wired headphones", "유선 헤드폰"),
+        ),
         (Type::Headset, Via::Bluetooth | Via::Usb) | (Type::HearingAid, _) => {
             (AudioKind::Headphones, product())
         }
-        (Type::Headset, _) => (AudioKind::Headphones, "Wired headset".into()),
+        (Type::Headset, _) => (
+            AudioKind::Headphones,
+            phrase("Wired headset", "유선 헤드셋"),
+        ),
         (Type::Unknown, Via::Bluetooth) => (AudioKind::Headphones, product()),
         (Type::Unknown, Via::Usb) => (AudioKind::Other, product()),
         _ => return None,
@@ -428,11 +442,19 @@ mod tests {
     fn cameras_are_named_by_which_way_they_look() {
         assert_eq!(
             names(&[Facing::Front, Facing::Back]),
-            ["Front camera", "Back camera"]
+            [
+                phrase("Front camera", "전면 카메라"),
+                phrase("Back camera", "후면 카메라")
+            ]
         );
         assert_eq!(
             names(&[Facing::Front, Facing::Back, Facing::Back, Facing::External]),
-            ["Front camera", "Back camera 1", "Back camera 2", "Camera"]
+            [
+                phrase("Front camera", "전면 카메라"),
+                phrase("Back camera 1", "후면 카메라 1"),
+                phrase("Back camera 2", "후면 카메라 2"),
+                phrase("Camera", "카메라")
+            ]
         );
         assert_eq!(facing_of(Some(0)), Facing::Front);
         assert_eq!(facing_of(Some(1)), Facing::Back);
@@ -456,17 +478,35 @@ mod tests {
         use cpal::{DeviceType as Type, InterfaceType as Via};
         let route_of = |name: &str, kind, via| route(&described(name, kind, via));
         let speaker = route_of("Pixel 7 (Speaker)", Type::Speaker, Via::BuiltIn);
-        assert_eq!(speaker, Some((AudioKind::Speaker, "Speaker".into())));
+        assert_eq!(
+            speaker,
+            Some((AudioKind::Speaker, phrase("Speaker", "스피커")))
+        );
         let earpiece = route_of("Pixel 7 (Earpiece)", Type::Earpiece, Via::BuiltIn);
-        assert_eq!(earpiece, Some((AudioKind::Earpiece, "Earpiece".into())));
+        assert_eq!(
+            earpiece,
+            Some((AudioKind::Earpiece, phrase("Earpiece", "수화부")))
+        );
         let mic = route_of("Pixel 7 (Microphone)", Type::Microphone, Via::BuiltIn);
-        assert_eq!(mic, Some((AudioKind::Other, "Phone microphone".into())));
+        assert_eq!(
+            mic,
+            Some((
+                AudioKind::Other,
+                phrase("Phone microphone", "휴대폰 마이크")
+            ))
+        );
         let buds = route_of("Buds (Headset)", Type::Headset, Via::Bluetooth);
-        assert_eq!(buds, Some((AudioKind::Headphones, "Buds".into())));
+        assert_eq!(buds, Some((AudioKind::Headphones, Phrase::as_is("Buds"))));
         let stereo = route_of("Buds", Type::Unknown, Via::Bluetooth);
-        assert_eq!(stereo, Some((AudioKind::Headphones, "Buds".into())));
+        assert_eq!(stereo, Some((AudioKind::Headphones, Phrase::as_is("Buds"))));
         let wired = route_of("Pixel 7 (Headset)", Type::Headset, Via::Unknown);
-        assert_eq!(wired, Some((AudioKind::Headphones, "Wired headset".into())));
+        assert_eq!(
+            wired,
+            Some((
+                AudioKind::Headphones,
+                phrase("Wired headset", "유선 헤드셋")
+            ))
+        );
         for (kind, via) in [
             (Type::Unknown, Via::Unknown),
             (Type::Virtual, Via::Virtual),
@@ -508,9 +548,9 @@ mod tests {
         assert_eq!(
             kept,
             [
-                ("Speaker".into(), false, 0),
-                ("Earpiece".into(), false, 2),
-                ("Buds".into(), true, 5),
+                (phrase("Speaker", "스피커"), false, 0),
+                (phrase("Earpiece", "수화부"), false, 2),
+                (Phrase::as_is("Buds"), true, 5),
             ]
         );
         let inputs = [
@@ -528,7 +568,10 @@ mod tests {
             .into_iter()
             .map(|(row, at)| (row.device.name, row.device.default, at))
             .collect();
-        assert_eq!(kept, [("Phone microphone".into(), true, 0)]);
+        assert_eq!(
+            kept,
+            [(phrase("Phone microphone", "휴대폰 마이크"), true, 0)]
+        );
     }
 
     #[test]
@@ -553,7 +596,7 @@ mod tests {
         let row = |id: &str, kind, default| AudioDevice {
             device: Device {
                 id: id.into(),
-                name: id.into(),
+                name: Phrase::as_is(id.to_owned()),
                 default,
             },
             kind,

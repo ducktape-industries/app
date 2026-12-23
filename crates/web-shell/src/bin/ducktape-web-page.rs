@@ -1,9 +1,13 @@
-//! Prints the page's index.html: `www/index.html` with the design tokens and the page's words filled in, as
+//! Prints one written file of the page, named by its path in it (`ducktape_web_shell::document::packed`), as
 //! `ops/web/build.sh` packs it.
 
 fn main() {
-    print!(
-        "{}",
-        ducktape_web_shell::document::index(include_str!("../../www/index.html"))
-    );
+    let path = std::env::args().nth(1).unwrap_or_default();
+    match ducktape_web_shell::document::packed(&path) {
+        Some(file) => print!("{file}"),
+        None => {
+            eprintln!("the page holds no written file at {path:?}");
+            std::process::exit(2);
+        }
+    }
 }

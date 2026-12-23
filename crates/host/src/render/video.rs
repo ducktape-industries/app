@@ -107,9 +107,17 @@ impl ViewTree {
             self.videos.pieces.remove(&path);
             let chunks = Chunks {
                 reader: self.reader.clone(),
+                starts: file.starts(),
+                length: file.length(),
                 ids: (file.blobs.iter().copied())
                     .map(abi::BlobId::Sha256)
                     .collect(),
+                unread: ducktape_locale::Tongue::of(cx)
+                    .says(
+                        "This window reads no files.",
+                        "이 창에서는 파일을 읽지 못합니다.",
+                    )
+                    .into(),
             };
             let (paused, opened) = (*paused, fit());
             let movie = videos.open(&file.name, std::sync::Arc::new(chunks), paused, opened, cx);
@@ -117,7 +125,8 @@ impl ViewTree {
             let heard = on_state.clone();
             let _state = cx.subscribe(&movie, move |_, _, state, cx| {
                 if let Some(handler) = heard.get() {
-                    let state = super::av::told(state, ducktape_av::Kind::Camera);
+                    let t = ducktape_locale::Tongue::of(cx);
+                    let state = super::av::told(state, ducktape_av::Kind::Camera, t);
                     cx.emit(wire::Event::Media { handler, state });
                 }
             });
@@ -144,21 +153,23 @@ impl ViewTree {
 struct Chunks {
     reader: Option<crate::runtime::pictures::PictureReader>,
     ids: Vec<abi::BlobId>,
+    starts: Vec<u64>,
+    length: Option<u64>,
+    unread: String,
 }
-
-#[cfg(feature = "av")]
-const UNREAD: &str = "This window reads no files.";
 
 #[cfg(feature = "av")]
 impl ducktape_av::MovieBytes for Chunks {
     fn length(&self, answer: Box<dyn FnOnce(Result<u64, String>) + Send>) {
         let Some(reader) = &self.reader else {
-            return answer(Err(UNREAD.into()));
+            return answer(Err(self.unread.clone()));
         };
-        let Some(last) = self.ids.last() else {
+        if let Some(length) = self.length {
+            return answer(Ok(length));
+        }
+        let (Some(last), Some(before)) = (self.ids.last(), self.starts.last().copied()) else {
             return answer(Ok(0));
         };
-        let before = (self.ids.len() as u64 - 1) * files::CHUNK_SIZE;
         let read = reader.read(vec![*last]);
         rt::task::spawn(async move { answer(read.await.map(|body| before + body.len() as u64)) });
     }
@@ -171,17 +182,21 @@ impl ducktape_av::MovieBytes for Chunks {
         end: ducktape_av::MovieEnd,
     ) -> Box<dyn Send> {
         let Some(reader) = &self.reader else {
-            end(Err(UNREAD.into()));
+            end(Err(self.unread.clone()));
             return Box::new(());
         };
         let stop = offset.saturating_add(len);
-        let first = offset / files::CHUNK_SIZE;
-        let last = (stop.saturating_sub(1) / files::CHUNK_SIZE).max(first);
+        let holding = |byte: u64| {
+            let after = self.starts.partition_point(|start| *start <= byte);
+            after.saturating_sub(1)
+        };
+        let first = holding(offset);
+        let last = holding(stop.saturating_sub(1)).max(first);
         let ids = (self.ids.iter().copied())
-            .skip(first as usize)
-            .take((last - first + 1) as usize)
+            .skip(first)
+            .take(last - first + 1)
             .collect();
-        let mut at = first * files::CHUNK_SIZE;
+        let mut at = self.starts.get(first).copied().unwrap_or(0);
         let each = Box::new(move |body: Vec<u8>| {
             let size = body.len() as u64;
             let from = offset.saturating_sub(at).min(size) as usize;
@@ -206,6 +221,7 @@ mod tests {
             file: wire::VideoFile {
                 name: "IMG_1369.mov".into(),
                 blobs: vec![[7; 32]],
+                lengths: vec![1],
             },
             object_fit: wire::ImageObjectFit::Contain,
             paused: false,

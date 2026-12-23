@@ -5,6 +5,7 @@
 use super::super::layers::tests::open_now;
 use super::*;
 use crate::runtime::consent;
+use ducktape_host::locale::{Both, Words};
 use gpui_kit::{Pixels, Role};
 
 fn focus_inside(window: &mut Window, cx: &mut gpui_kit::App, role: Role, name: &str) -> bool {
@@ -515,18 +516,22 @@ fn ask(
     program: &'static str,
     said: &str,
 ) -> consent::Told {
-    let words = consent::Words {
-        title: consent::ACCOUNT,
-        said: said.into(),
-        id: None,
-        shown: None,
-        described: false,
-        card: Default::default(),
-        removal: None,
-    };
-    let told = consent::queue(program, 0, words).expect("queued");
+    let told = consent::queue(program, 0, saying(said)).expect("queued");
     sync(view, native);
     told
+}
+
+/// A card whose first line is `said`.
+fn saying(said: &str) -> Both<consent::Card> {
+    Both::each(|t| consent::Card {
+        head: Words::as_is(said.to_owned()),
+        verb: t.says("Approve", "승인"),
+        ..Default::default()
+    })
+}
+
+fn fronts(said: &str) -> bool {
+    consent::front().is_some_and(|(_, words)| words == saying(said))
 }
 
 /// The console's card synced to the consent queue (`Windows::sync_consent`),
@@ -550,6 +555,16 @@ fn shows(native: &mut VisualTestContext, said: &str) -> bool {
         .unwrap()
         .iter()
         .any(|node| node["name"] == said)
+}
+
+/// Tab from the card itself: Cancel, then Approve.
+fn to_approve(native: &mut VisualTestContext) {
+    for name in ["Cancel", "Approve"] {
+        native.simulate_keystrokes("tab");
+        native.update(draw);
+        let focused = native.update(focused_node);
+        assert_eq!(focused, Some((Role::Button, name.to_owned())));
+    }
 }
 
 fn approved(told: &mut consent::Told) -> bool {
@@ -604,15 +619,7 @@ fn headless_approve_in_the_cards_own_window_answers_it(cx: &mut TestAppContext) 
         prefs.set_layout(crate::backend::Layout::Headless, cx)
     });
     native.run_until_parked();
-    let words = consent::Words {
-        title: consent::ACCOUNT,
-        said: "chat asks to suspend agent #11.".into(),
-        id: None,
-        shown: None,
-        described: false,
-        card: Default::default(),
-        removal: None,
-    };
+    let words = saying("chat asks to suspend agent #11.");
     let mut told = consent::queue("chat", 0, words).expect("queued");
     app.windows
         .update(&mut native, |windows, cx| windows.sync_consent(cx));
@@ -703,7 +710,7 @@ fn enter_held_from_before_the_card_opened_does_not_approve_it(cx: &mut TestAppCo
     native.update(|window, cx| {
         assert_eq!(
             focused_node(window, cx),
-            Some((Role::Dialog, consent::ACCOUNT.to_owned())),
+            Some((Role::Dialog, "chat asks to suspend agent #3.".to_owned())),
             "the card took the keys"
         );
     });
@@ -719,15 +726,7 @@ fn enter_held_from_before_the_card_opened_does_not_approve_it(cx: &mut TestAppCo
         consent::front().is_some(),
         "an Enter on the card itself answered it"
     );
-    native.simulate_keystrokes("tab");
-    native.update(draw);
-    native.update(|window, cx| {
-        assert_eq!(
-            focused_node(window, cx),
-            Some((Role::Button, "Approve".to_owned())),
-            "Tab reaches Approve"
-        );
-    });
+    to_approve(&mut native);
     key(&mut native, true, false);
     key(&mut native, false, false);
     assert!(approved(&mut told), "an Enter on Approve approves it");
@@ -738,20 +737,7 @@ fn approve_takes_no_click_that_carries_on_a_count_or_enter_on_the_card(cx: &mut 
     let (view, mut native) = open(seeds::desk(), cx);
     super::activate(&mut native);
     let said = "Program chat asks your key to vote in the validators' program.";
-    let mut told = consent::queue(
-        "chat",
-        0,
-        consent::Words {
-            title: consent::NETWORK,
-            said: said.into(),
-            id: None,
-            shown: None,
-            described: true,
-            card: Default::default(),
-            removal: None,
-        },
-    )
-    .expect("queued");
+    let mut told = consent::queue("chat", 0, saying(said)).expect("queued");
     sync(&view, &mut native);
     assert!(shows(&mut native, said));
     let at = bar_button(&mut native, "consent-approve");
@@ -772,55 +758,21 @@ fn approve_stays_on_screen_under_a_long_description(cx: &mut TestAppContext) {
     let (view, mut native) = open(seeds::desk(), cx);
     native.simulate_resize(size(px(1280.), px(400.)));
     super::activate(&mut native);
-    let fields: Vec<String> = (0..6)
-        .map(|n| format!("field{n} {}", "x".repeat(150)))
-        .collect();
-    let _told = consent::queue(
-        "chat",
-        0,
-        consent::Words {
-            title: consent::ACCOUNT,
-            said: "Program chat asks your key to sign an identity operation.".into(),
-            id: None,
-            shown: Some(format!("Add key\n{}", fields.join(" · "))),
-            described: true,
-            card: Default::default(),
-            removal: None,
-        },
-    )
-    .expect("queued");
+    let field = |n: usize| consent::Fact {
+        label: Words::as_is(format!("field{n}")),
+        value: Words::as_is("x".repeat(150)),
+        mono: false,
+    };
+    let words = Both::each(|t| consent::Card {
+        head: Words::as_is("chat asks to change your account"),
+        facts: (0..6).map(field).collect(),
+        verb: t.says("Approve", "승인"),
+        ..Default::default()
+    });
+    let _told = consent::queue("chat", 0, words).expect("queued");
     sync(&view, &mut native);
     let at = bar_button(&mut native, "consent-approve");
     assert!(at.y < px(400. - 22.), "Approve below the window: {at:?}");
-}
-
-#[gpui_kit::test]
-fn a_card_for_the_network_says_so_and_shows_the_description(cx: &mut TestAppContext) {
-    let (view, mut native) = open(seeds::desk(), cx);
-    super::activate(&mut native);
-    let shown = "Schedule · chat\nchange Set · height 2442";
-    let told = consent::queue(
-        "explorer",
-        0,
-        consent::Words {
-            title: consent::NETWORK,
-            said: "Program explorer asks your key to sign an op on the programs role. \
-                   Approve only if you meant to."
-                .into(),
-            id: Some(8..16),
-            shown: Some(shown.into()),
-            described: true,
-            card: Default::default(),
-            removal: None,
-        },
-    )
-    .expect("queued");
-    sync(&view, &mut native);
-    assert!(shows(&mut native, consent::NETWORK), "the network's title");
-    assert!(!shows(&mut native, consent::ACCOUNT));
-    assert!(shows(&mut native, shown), "the description");
-    drop(told);
-    sync(&view, &mut native);
 }
 
 #[gpui_kit::test]
@@ -871,25 +823,18 @@ fn a_withdrawn_asks_card_gives_way_to_a_new_card(cx: &mut TestAppContext) {
     native.simulate_mouse_up(at, gpui_kit::MouseButton::Left, none);
     native.update(draw);
     assert!(
-        consent::front().is_some_and(|(_, words)| words.said == second),
+        fronts(second),
         "a click begun on the old card answered the new one"
     );
 
-    native.simulate_keystrokes("tab");
-    native.update(draw);
-    native.update(|window, cx| {
-        assert_eq!(
-            focused_node(window, cx),
-            Some((Role::Button, "Approve".to_owned()))
-        );
-    });
+    to_approve(&mut native);
     key(&mut native, true, false);
     drop(second_told);
     sync(&view, &mut native);
     assert!(shows(&mut native, third), "the next ask's card");
     key(&mut native, false, false);
     assert!(
-        consent::front().is_some_and(|(_, words)| words.said == third),
+        fronts(third),
         "an Enter begun on the old card answered the new one"
     );
 
@@ -897,41 +842,107 @@ fn a_withdrawn_asks_card_gives_way_to_a_new_card(cx: &mut TestAppContext) {
     assert!(approved(&mut third_told), "a click on the card approves it");
 }
 
-/// Under touch the card is the phone's confirm sheet (mobile
-/// `src/kit/Confirm.tsx`): docked to the window's bottom, the ask's title
-/// as its eyebrow, "Suspend: agent #12", the program, the agent and who
-/// signs, what it takes away, Cancel and Suspend. A second click of a count
-/// is no yes, as on the desktop card; Cancel refuses it.
+/// scout stops for good, as identity says it and `chat` asks it.
+fn stops() -> Both<consent::Card> {
+    use describe::{Value, say};
+    let signing = consent::Signing {
+        program: "chat".into(),
+        roles: None,
+        target: "identity".into(),
+        body: vec![1],
+        own: Some(7),
+    };
+    let scout = || Value::Account(12);
+    let takes = consent::Takes::Away(describe::Description::warning(&[
+        (
+            "en",
+            &[
+                say![scout(), " stops for good"],
+                say!["Nothing brings it back."],
+            ],
+        ),
+        (
+            "ko",
+            &[
+                say![scout(), " 계정이 영구히 멈춥니다"],
+                say!["되돌릴 수 없습니다."],
+            ],
+        ),
+    ]));
+    let read = consent::Read {
+        description: None,
+        filled: Vec::new(),
+        takes,
+        keys: Vec::new(),
+        signer: Vec::new(),
+    };
+    let names = consent::Names([(7, "ada".into()), (12, "scout".into())].into());
+    signing.words(None, &read, &names)
+}
+
+const STOPS: [&str; 9] = [
+    "scout stops for good",
+    "Nothing brings it back.",
+    "In the words of the program identity",
+    "Asked by",
+    "chat",
+    "Signs as",
+    "ada",
+    "Cancel",
+    "Approve",
+];
+
+/// The dialog and the phone's sheet say the same words in the same order, and change language with the app while they
+/// are up.
 #[gpui_kit::test]
-fn under_touch_the_card_is_the_phones_confirm_sheet(cx: &mut TestAppContext) {
+fn a_card_says_the_same_on_every_device_and_in_the_apps_language(cx: &mut TestAppContext) {
+    for touch in [false, true] {
+        ducktape_host::contract::testing::touch_first_for_test(touch);
+        let (view, mut native) = open(seeds::desk(), cx);
+        super::activate(&mut native);
+        native.update(|_, cx| ducktape_host::locale::choose(Some("en"), cx));
+        let told = consent::queue("chat", 0, stops()).expect("queued");
+        sync(&view, &mut native);
+        let nodes = native.update(|window, cx| {
+            draw(window, cx);
+            crate::shell::layers::tests::natives("shell", window, cx)
+        });
+        let mut on_card: Vec<(i64, i64, &str)> = (nodes.as_array().unwrap().iter())
+            .filter(|node| node["role"] != "Dialog")
+            .filter(|node| node["id"].as_str().unwrap().starts_with("shell:consent-"))
+            .map(|node| {
+                let at = |n: usize| node["bounds"][n].as_i64().unwrap();
+                (at(1), at(0), node["name"].as_str().unwrap())
+            })
+            .filter(|(_, _, name)| !name.is_empty())
+            .collect();
+        on_card.sort_unstable();
+        let read: Vec<&str> = on_card.into_iter().map(|(_, _, name)| name).collect();
+        assert_eq!(read, STOPS, "touch {touch}");
+        native.update(|_, cx| ducktape_host::locale::choose(Some("ko"), cx));
+        native.run_until_parked();
+        for said in ["scout 계정이 영구히 멈춥니다", "요청한 프로그램", "승인"] {
+            assert!(shows(&mut native, said), "touch {touch}: {said}");
+        }
+        drop(told);
+        sync(&view, &mut native);
+    }
+}
+
+/// Under touch the card is a sheet docked to the window's bottom. A second click of a count is no yes, as on the
+/// desktop; Cancel refuses it.
+#[gpui_kit::test]
+fn under_touch_the_card_is_a_sheet_at_the_foot(cx: &mut TestAppContext) {
     ducktape_host::contract::testing::touch_first_for_test(true);
     let (view, mut native) = open(seeds::desk(), cx);
     super::activate(&mut native);
-    let suspend = abi::encode(&identity::Op::Suspend { account: 12 });
-    let words = consent::needed("chat", None, identity::PROGRAM, &suspend, Some(7)).unwrap();
-    let mut told = consent::queue("chat", 0, words).expect("queued");
+    let mut told = consent::queue("chat", 0, stops()).expect("queued");
     sync(&view, &mut native);
-    for said in [
-        "Suspend: agent #12",
-        "Program",
-        "identity",
-        "Agent",
-        "#12",
-        "Signs",
-        "account 7",
-        "Agent #12 stops acting until it is resumed.",
-        "Suspend",
-        "Cancel",
-    ] {
-        assert!(shows(&mut native, said), "{said}");
-    }
     let nodes = native.update(|window, cx| {
         draw(window, cx);
         crate::shell::layers::tests::natives("shell", window, cx)
     });
-    assert!(shows(&mut native, consent::ACCOUNT));
-    assert!(!shows(&mut native, &consent::ACCOUNT.to_uppercase()));
-    let card = find(&nodes, "Dialog", consent::ACCOUNT);
+    let card = find(&nodes, "Dialog", STOPS[0]);
     let high = native.update(|window, _| f32::from(window.viewport_size().height));
     assert_eq!(
         card["bounds"][3].as_f64().unwrap() as f32,

@@ -15,7 +15,15 @@
 //!   `ducktape_phone_swipe_let_go()`: let go, the shell judges whether it
 //!   goes back, or which tab it lands on; `ducktape_phone_swipe_cancel()`:
 //!   ended without going on.
-//! - `ducktape_phone_link(url)`: a call's Answer (CallKit), its link.
+//! - `ducktape_phone_link(url)`: a notice's link, tapped.
+//! - `ducktape_phone_wake(wake, languages) -> json`: what a VoIP push says,
+//!   no network asked ([`crate::ringing::opened`]); let go with
+//!   `ducktape_phone_text_free(text)`.
+//! - `ducktape_phone_ring_follow(id)`, `ducktape_phone_ring_settled(id)`,
+//!   `ducktape_phone_ring_answered(id)`, `ducktape_phone_ring_left(id)`: a
+//!   ring CallKit shows, followed until it is over, no longer ringing here,
+//!   answered, or hung up ([`crate::ringing`]).
+//! - `ducktape_phone_alerts(allowed)`: whether the person lets alerts show.
 //! - `ducktape_phone_push_token(kind, token)`: PushKit's token, as hex.
 //! - `ducktape_phone_notice(payload, at, front, opened) -> shows`: a
 //!   program's notice the OS showed, delivered or opened; for one that
@@ -34,12 +42,19 @@
 //! - `ducktape_phone_call_voice(active)`: the call's voice I/O made or gone
 //!   (`ducktape_av::voice`): CallKit's answered call ends with it. Any
 //!   thread.
-//! - `ducktape_phone_remote_notification(json) -> taken`: a background push
-//!   the app delegate (gpui_ios) handed over, its payload as JSON: a
-//!   withdrawn call's ring stops. Main thread.
-//! - `ducktape_phone_withdraw_notice(tag)`: the OS's notices under the push
-//!   server's `tag` out of its list, this phone's own banners with them.
+//! - `ducktape_phone_over(id, tag)`: the ring or the notice `id` is over, as
+//!   a background push the app delegate (gpui_ios) handed over said, or its
+//!   network. Main thread for a push, which is answered as it returns; any
+//!   thread else.
+//! - `ducktape_phone_call_failed(id)`: the ring answered here did not open.
 //!   Any thread.
+//! - `ducktape_phone_withdraw_notice(chain, tag)`: `chain`'s notices under
+//!   `tag` out of the OS's list, this phone's own banners with them. Any
+//!   thread.
+//! - `ducktape_phone_show(json)`: a push read again (`os::show`), in the
+//!   place of its first words. Any thread.
+//! - `ducktape_phone_allow_notices()`: the person pressed to let notices
+//!   show. Any thread.
 //! - `ducktape_phone_banner(json) -> handed`: this phone's own banner of a
 //!   notice, its payload as JSON (`os::banner_payload`). Any thread (the
 //!   host's banner queue's).
@@ -48,8 +63,8 @@
 //!   a file to keep, a picture in Quick Look, any other in the share sheet
 //!   (`Files.keep`). Any thread (they hand on to the main queue).
 //!
-//! The regular remote-notification token (kind `apns`, the one a withdraw
-//! is pushed to) comes through gpui_ios's delegate hooks, set on the
+//! The regular remote-notification token (kind `apns`, the one notices and
+//! ends are pushed to) comes through gpui_ios's delegate hooks, set on the
 //! platform before UIKit runs; the launcher asks UIKit to register.
 //!
 //! No `catch_unwind`: the phone profile builds with `panic = "abort"`
@@ -127,6 +142,16 @@ pub(crate) fn keep(path: &Path, done: KeepDone) -> Unkeep {
     Box::new(move || KEEPS.unkeep(ticket))
 }
 
+unsafe extern "C" {
+    fn ducktape_phone_speaks(korean: u8);
+}
+
+/// The language the shell speaks, for the launcher's own words (its pickers, its pages).
+pub(crate) fn speaks(korean: bool) {
+    // SAFETY: a Swift `@_cdecl` entry taking a byte, any thread (it hands on to the main queue).
+    unsafe { ducktape_phone_speaks(u8::from(korean)) }
+}
+
 /// The launcher's answer to the pick `ticket`: `paths` a JSON array of the
 /// paths of its copies, null when the person cancelled; `error` what went
 /// wrong, else null. Main thread.
@@ -187,18 +212,46 @@ pub extern "C" fn ducktape_phone_keep_shows(ticket: u64) -> u8 {
 }
 
 unsafe extern "C" {
-    fn ducktape_phone_remote_notification(json: *const c_char) -> u8;
-    fn ducktape_phone_withdraw_notice(tag: *const c_char);
+    fn ducktape_phone_over(id: *const c_char, tag: *const c_char);
+    fn ducktape_phone_call_failed(id: *const c_char);
+    fn ducktape_phone_withdraw_notice(chain: *const c_char, tag: *const c_char);
+    fn ducktape_phone_show(json: *const c_char);
+    fn ducktape_phone_allow_notices();
     fn ducktape_phone_banner(json: *const c_char) -> u8;
 }
 
-pub(crate) fn withdraw_notice(tag: &str) {
-    match std::ffi::CString::new(tag) {
-        // SAFETY: a Swift `@_cdecl` entry taking a C string alive for the
-        // call; any thread (it hands on to the main queue).
-        Ok(tag) => unsafe { ducktape_phone_withdraw_notice(tag.as_ptr()) },
-        Err(_) => tracing::error!(target: "ducktape::phone", "a notice's tag held a NUL"),
+fn text(text: &str) -> Option<CString> {
+    let text = CString::new(text);
+    if text.is_err() {
+        tracing::error!(target: "ducktape::phone", "a notice's words held a NUL");
     }
+    text.ok()
+}
+
+fn over(id: &str, tag: &str) {
+    if let (Some(id), Some(tag)) = (text(id), text(tag)) {
+        // SAFETY: a Swift `@_cdecl` entry taking C strings alive for the call, any thread.
+        unsafe { ducktape_phone_over(id.as_ptr(), tag.as_ptr()) }
+    }
+}
+
+pub(crate) fn withdraw_notice(chain: &str, tag: &str) {
+    if let (Some(chain), Some(tag)) = (text(chain), text(tag)) {
+        // SAFETY: a Swift `@_cdecl` entry taking C strings alive for the call, any thread.
+        unsafe { ducktape_phone_withdraw_notice(chain.as_ptr(), tag.as_ptr()) }
+    }
+}
+
+pub(crate) fn show(json: &str) {
+    if let Some(json) = text(json) {
+        // SAFETY: a Swift `@_cdecl` entry taking a C string alive for the call, any thread.
+        unsafe { ducktape_phone_show(json.as_ptr()) }
+    }
+}
+
+pub(crate) fn allow_notices() {
+    // SAFETY: a Swift `@_cdecl` entry taking nothing, any thread.
+    unsafe { ducktape_phone_allow_notices() }
 }
 
 pub(crate) fn banner(json: &str) -> bool {
@@ -213,16 +266,18 @@ pub(crate) fn banner(json: &str) -> bool {
     }
 }
 
+/// A background push, its payload as JSON: the end it says is told before this returns, for iOS may
+/// suspend the app then.
 fn remote_notification(json: String) -> bool {
-    match std::ffi::CString::new(json) {
-        // SAFETY: a Swift `@_cdecl` entry taking a C string alive for the
-        // call, on the main thread (where UIKit delivers the push).
-        Ok(json) => unsafe { ducktape_phone_remote_notification(json.as_ptr()) != 0 },
-        Err(_) => {
-            tracing::error!(target: "ducktape::phone", "a push's payload held a NUL");
-            false
-        }
+    let payload: serde_json::Value = serde_json::from_str(&json).unwrap_or_default();
+    let carried = payload["wake"].as_str().unwrap_or_default();
+    let said = crate::ringing::opened(&*crate::device::items(), carried, "");
+    if said.kind != wake::Kind::Over {
+        tracing::warn!(target: "ducktape::phone", kind = ?said.kind, "a background push that ends nothing");
+        return false;
     }
+    over(&said.id, &said.tag);
+    true
 }
 
 #[cfg(feature = "call")]
@@ -324,8 +379,8 @@ pub extern "C" fn ducktape_phone_swipe_cancel() {
     crate::os::send(ducktape_host::contract::Signal::SwipeCancelled);
 }
 
-/// A call answered in CallKit (`App.swift` `Ring`): its `duck://` link,
-/// opened as a link the OS hands over is.
+/// A notice tapped (`App.swift` `Ring`): its `duck://` link, opened as a
+/// link the OS hands over is.
 ///
 /// # Safety
 /// `url` is null or a NUL-terminated string alive for the call.
@@ -333,12 +388,118 @@ pub extern "C" fn ducktape_phone_swipe_cancel() {
 pub unsafe extern "C" fn ducktape_phone_link(url: *const c_char) {
     // SAFETY: the caller's contract above.
     match unsafe { text_from_optional_nul_terminated_pointer(url) } {
-        Some(url) => {
-            tracing::info!(target: "ducktape::phone", %url, "a call was answered: its link opens");
-            crate::os::link(url);
-        }
-        None => tracing::error!(target: "ducktape::phone", "a call's link was not UTF-8"),
+        Some(url) => crate::os::link(url),
+        None => tracing::error!(target: "ducktape::phone", "a notice's link was not UTF-8"),
     }
+}
+
+/// What a VoIP push's `wake` says to a reader of `languages`, as JSON; the
+/// caller frees it ([`ducktape_phone_text_free`]).
+///
+/// # Safety
+/// `wake` and `languages` are null or NUL-terminated strings alive for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ducktape_phone_wake(
+    wake: *const c_char,
+    languages: *const c_char,
+) -> *mut c_char {
+    // SAFETY: the caller's contract above.
+    let (wake, languages) = unsafe {
+        (
+            text_from_optional_nul_terminated_pointer(wake),
+            text_from_optional_nul_terminated_pointer(languages),
+        )
+    };
+    let said = crate::ringing::opened(
+        &*crate::device::items(),
+        &wake.unwrap_or_default(),
+        &languages.unwrap_or_default(),
+    );
+    let said = serde_json::to_string(&said).unwrap_or_default();
+    text(&said).map_or(std::ptr::null_mut(), CString::into_raw)
+}
+
+/// Frees what [`ducktape_phone_wake`] answered.
+///
+/// # Safety
+/// `text` is null or came from [`ducktape_phone_wake`], and is freed once.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ducktape_phone_text_free(text: *mut c_char) {
+    if !text.is_null() {
+        // SAFETY: the caller's contract above.
+        drop(unsafe { CString::from_raw(text) });
+    }
+}
+
+/// CallKit rings `id`: its end is heard from its network, on a thread that
+/// waits for it, and told to `ducktape_phone_over`.
+///
+/// # Safety
+/// `id` is null or a NUL-terminated string alive for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ducktape_phone_ring_follow(id: *const c_char) {
+    // SAFETY: the caller's contract above.
+    let Some(id) = (unsafe { text_from_optional_nul_terminated_pointer(id) }) else {
+        return;
+    };
+    std::thread::spawn(move || {
+        if crate::ringing::over(&*crate::device::items(), &id) {
+            over(&id, "");
+        }
+    });
+}
+
+/// The ring `id` rings here no more.
+///
+/// # Safety
+/// `id` is null or a NUL-terminated string alive for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ducktape_phone_ring_settled(id: *const c_char) {
+    // SAFETY: the caller's contract above.
+    if let Some(id) = unsafe { text_from_optional_nul_terminated_pointer(id) } {
+        crate::ringing::settled(&id);
+    }
+}
+
+/// The ring `id` answered in CallKit: what answers it opens; where nothing
+/// does, `ducktape_phone_call_failed` hears it.
+///
+/// # Safety
+/// `id` is null or a NUL-terminated string alive for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ducktape_phone_ring_answered(id: *const c_char) {
+    // SAFETY: the caller's contract above.
+    let Some(id) = (unsafe { text_from_optional_nul_terminated_pointer(id) }) else {
+        return;
+    };
+    let failed = text(&id);
+    crate::ringing::answer(id, move || {
+        if let Some(id) = failed {
+            // SAFETY: a Swift `@_cdecl` entry taking a C string alive for the call, any thread.
+            unsafe { ducktape_phone_call_failed(id.as_ptr()) }
+        }
+    });
+}
+
+/// The ring `id`, answered here, hung up in CallKit's own screen: what
+/// leaves it opens.
+///
+/// # Safety
+/// `id` is null or a NUL-terminated string alive for the call.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn ducktape_phone_ring_left(id: *const c_char) {
+    // SAFETY: the caller's contract above.
+    let id = unsafe { text_from_optional_nul_terminated_pointer(id) };
+    if let Some(leave) = id.and_then(|id| crate::ringing::left(&id)) {
+        crate::os::link(leave);
+    }
+}
+
+/// Whether the person lets this app's alerts show: 1 yes, 0 nobody asked
+/// yet, 2 no.
+#[unsafe(no_mangle)]
+pub extern "C" fn ducktape_phone_alerts(allowed: u8) {
+    crate::os::alerts_are(allowed.into());
 }
 
 /// This device's push token of `kind` (`voip`: PushKit's, as hex), for the

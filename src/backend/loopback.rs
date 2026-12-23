@@ -11,6 +11,7 @@ use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _, Buf
 use tokio::net::{TcpListener, TcpStream};
 
 use ducktape_host::backend::passkey::Answer;
+use ducktape_host::locale::{Both, Phrase, Tongue, phrase};
 
 pub(super) struct Listener {
     listener: TcpListener,
@@ -33,14 +34,17 @@ impl Listener {
         format!("http://127.0.0.1:{port}{}", self.path)
     }
 
-    pub(super) async fn wait(self) -> Result<Answer, String> {
+    pub(super) async fn wait(self) -> Result<Answer, Phrase> {
         let callback = Arc::new(Callback { path: self.path });
         let mut reading = tokio::task::JoinSet::new();
         loop {
             tokio::select! {
                 accepted = self.listener.accept() => {
                     let (stream, _) = accepted
-                        .map_err(|error| format!("Lost the browser's connection: {error}"))?;
+                        .map_err(|error| phrase(
+                            format!("Lost the browser's connection: {error}"),
+                            format!("브라우저와의 연결이 끊겼습니다: {error}"),
+                        ))?;
                     reading.spawn(callback.clone().answer(stream));
                 }
                 Some(joined) = reading.join_next() => {
@@ -58,36 +62,43 @@ struct Callback {
 }
 
 struct LastPage {
-    title: &'static str,
-    what: &'static str,
+    title: Both<&'static str>,
+    what: Both<&'static str>,
 }
 
 impl LastPage {
     const DONE: LastPage = LastPage {
-        title: "Done",
-        what: "Go back to Ducktape. If there is another step, it shows you where.",
+        title: Both::new("Done", "완료"),
+        what: Both::new(
+            "Go back to Ducktape. If there is another step, it shows you where.",
+            "Ducktape로 돌아가세요. 다음 단계가 있으면 거기서 안내합니다.",
+        ),
     };
     const FAILED: LastPage = LastPage {
-        title: "That didn't finish",
-        what: "Ducktape has the details. Go back to it to try again.",
+        title: Both::new("That didn't finish", "끝내지 못했습니다"),
+        what: Both::new(
+            "Ducktape has the details. Go back to it to try again.",
+            "자세한 내용은 Ducktape에 있습니다. 돌아가서 다시 시도하세요.",
+        ),
     };
 
-    fn html(&self) -> String {
-        let LastPage { title, what } = self;
+    fn html(&self, t: Tongue) -> String {
+        let (title, what) = (self.title.of(t), self.what.of(t));
+        let (lang, passkey) = (t.tag(), t.says("Passkey", "패스키"));
         format!(
-            "<!doctype html><html lang=\"en\"><meta charset=\"utf-8\">\
+            "<!doctype html><html lang=\"{lang}\"><meta charset=\"utf-8\">\
              <meta name=\"viewport\" content=\"width=device-width\">\
              <meta name=\"color-scheme\" content=\"light dark\">\
              <title>{title} · Ducktape</title>\
              <body style=\"font:16px/1.5 system-ui,sans-serif;max-width:32rem;margin:15vh auto;padding:0 1.5rem\">\
-             <p style=\"opacity:.6;margin:0\">Passkey</p>\
+             <p style=\"opacity:.6;margin:0\">{passkey}</p>\
              <h1 style=\"margin:.25rem 0 1rem\">{title}</h1><p>{what}</p></body></html>"
         )
     }
 }
 
 impl Callback {
-    async fn answer(self: Arc<Self>, mut stream: TcpStream) -> Option<Result<Answer, String>> {
+    async fn answer(self: Arc<Self>, mut stream: TcpStream) -> Option<Result<Answer, Phrase>> {
         let (method, path, body) = read_request(&mut stream).await.ok()?;
         let result = (path == self.path && method == "POST")
             .then(|| form_field(&body, "result"))
@@ -101,7 +112,7 @@ impl Callback {
             Ok(_) => LastPage::DONE,
             Err(_) => LastPage::FAILED,
         };
-        reply_and_close(&mut stream, "200 OK", &last_page.html()).await;
+        reply_and_close(&mut stream, "200 OK", &last_page.html(crate::os::tongue())).await;
         Some(outcome)
     }
 }

@@ -1,14 +1,10 @@
 //! The process's runtime where targets differ: the futures and streams a client hands on, time, where a task runs,
-//! what the process knows of itself, natively a TCP socket's unsent bound and a browser's loopback return and with `tls` a client's TLS, in a browser
-//! a WebSocket to any host, and with `http` an HTTP client held to an address rule. Natively `Send`, tokio's and libc's; in a browser the page's.
+//! what the process knows of itself, natively a TCP socket's unsent bound and a browser's loopback return and with `tls` a client's TLS.
+//! Natively `Send`, tokio's and libc's; in a browser the page's.
 
-#[cfg(feature = "http")]
-pub mod http;
 #[cfg(not(target_family = "wasm"))]
 pub mod net;
 pub mod process;
-#[cfg(target_family = "wasm")]
-pub mod socket;
 pub mod task;
 pub mod time;
 #[cfg(all(feature = "tls", not(target_family = "wasm")))]

@@ -67,13 +67,14 @@ async fn storage_dispatch_carries_the_cursor_and_every_observation_field() {
         namespace_after: Some("blobs".into()),
         namespace_limit: 2,
     };
+    let to_node = methods::encode(&ask);
     let payload = methods::ChainStorage::encode_request(&ask);
     let mut changed = view.replies.changes();
     view.answer(
         wire::Request {
             id: 7,
             kind: methods::ChainStorage::KIND.into(),
-            payload: payload.clone(),
+            payload,
         },
         &None,
     );
@@ -91,12 +92,13 @@ async fn storage_dispatch_carries_the_cursor_and_every_observation_field() {
         methods::ChainStorage::decode_reply(&result).unwrap(),
         expected
     );
-    assert_eq!(server.join().unwrap(), vec![payload]);
+    assert_eq!(server.join().unwrap(), vec![to_node]);
 }
 
 #[tokio::test]
 async fn storage_unavailability_and_bad_replies_remain_errors() {
-    let ask = methods::ChainStorage::encode_request(&Default::default());
+    let asked = methods::storage::StorageAsk::default();
+    let ask = methods::ChainStorage::encode_request(&asked);
     for (status, body, code) in [
         ("404 Not Found", vec![], refusal::UNKNOWN_REQUEST),
         ("503 Service Unavailable", vec![], refusal::NODE_FAILED),
@@ -108,7 +110,7 @@ async fn storage_unavailability_and_bad_replies_remain_errors() {
             node::storage(node, ask.clone()).await.unwrap_err().code,
             code
         );
-        assert_eq!(server.join().unwrap(), vec![ask.clone()]);
+        assert_eq!(server.join().unwrap(), vec![methods::encode(&asked)]);
     }
     let node = node::Node {
         client: RpcClient::new("http://127.0.0.1:1"),

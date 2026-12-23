@@ -43,7 +43,7 @@ fn the_launcher_size_agrees_with_the_screen_drawn(cx: &mut TestAppContext) {
             },
             "recovery-check",
         ),
-        (Screen::Recover, "recover"),
+        (Screen::Recover { retype: None }, "recover"),
         (
             Screen::Account {
                 step: AccountStep::Name,
@@ -79,7 +79,9 @@ fn the_launcher_size_agrees_with_the_screen_drawn(cx: &mut TestAppContext) {
                 2 => ducktape_host::backend::KeySeat::Locked,
                 3 => ducktape_host::backend::KeySeat::Password,
                 4 => ducktape_host::backend::KeySeat::Opening,
-                _ => ducktape_host::backend::KeySeat::Failed("no".into()),
+                _ => ducktape_host::backend::KeySeat::Failed(ducktape_host::locale::Phrase::as_is(
+                    "no",
+                )),
             };
             let launcher = *screen != Screen::Desk;
             let (_view, mut native) = open(seed, cx);

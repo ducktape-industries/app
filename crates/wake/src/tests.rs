@@ -1,0 +1,755 @@
+//! Pushes as a device hears them, against a node this test plays: what each says, what it leaves kept,
+//! and when a ring is over.
+#![expect(
+    clippy::unwrap_used,
+    reason = "a test fails where one of these is none"
+)]
+use std::collections::{BTreeMap, HashMap};
+use std::sync::{Arc, Mutex};
+
+use abi::ProgramId;
+use abi::open::Open;
+use ducktape_locale::{Phrase, Words as Spoken};
+use futures::SinkExt as _;
+use noded_client::wire::{self, Ask, Change as Block, Status};
+use notifications_contract::{
+    Actor, Cause, Change, Filed, Kind as Told, Notice, Object, Query, ROLE, Reason, Reply, Source,
+    Strength, Told as Answered, Words, tables::ENDS,
+};
+use push_contract::Holder;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+use tokio::net::{TcpListener, TcpStream};
+use tokio_tungstenite::tungstenite::Message;
+
+use super::*;
+
+const PROGRAM: &str = "org/notices";
+const CHAIN: &str = "net#00000001";
+
+#[derive(Default)]
+struct Shelf(Mutex<HashMap<String, Vec<u8>>>);
+
+type Kept = OneByOne<Shelf>;
+
+impl Store for Shelf {
+    fn get(&self, name: &str) -> Result<Option<Vec<u8>>, Phrase> {
+        Ok(self.0.lock().unwrap().get(name).cloned())
+    }
+
+    fn set(&self, name: &str, value: &[u8]) -> Result<(), Phrase> {
+        self.0.lock().unwrap().insert(name.into(), value.to_vec());
+        Ok(())
+    }
+}
+
+/// What the played node answers; `Shut` breaks every connection it holds.
+struct Node {
+    url: String,
+    told: Mutex<BTreeMap<u64, Open<Answered>>>,
+    head: std::sync::atomic::AtomicU64,
+    readers: Mutex<Vec<Vec<u8>>>,
+    says: tokio::sync::broadcast::Sender<Said>,
+    follows: tokio::sync::Semaphore,
+    down: std::sync::atomic::AtomicBool,
+}
+
+#[derive(Clone, Debug)]
+enum Said {
+    Wrote(Vec<u8>),
+    Cut,
+}
+
+impl Node {
+    async fn started() -> Arc<Node> {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let node = Arc::new(Node {
+            url: format!("http://{}", listener.local_addr().unwrap()),
+            told: Mutex::default(),
+            head: 0.into(),
+            readers: Mutex::default(),
+            says: tokio::sync::broadcast::channel(8).0,
+            follows: tokio::sync::Semaphore::new(0),
+            down: false.into(),
+        });
+        let answering = node.clone();
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                if answering.is_down() {
+                    continue;
+                }
+                let node = answering.clone();
+                tokio::spawn(async move { node.answer(stream).await });
+            }
+        });
+        node
+    }
+
+    fn is_down(&self) -> bool {
+        self.down.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
+    fn goes_down(&self) {
+        self.down.store(true, std::sync::atomic::Ordering::SeqCst);
+        self.says.send(Said::Cut).unwrap();
+    }
+
+    fn says(&self, change: u64, told: Open<Answered>) {
+        self.told.lock().unwrap().insert(change, told);
+        self.comes_to(change);
+    }
+
+    fn comes_to(&self, change: u64) {
+        self.head
+            .fetch_max(change, std::sync::atomic::Ordering::SeqCst);
+    }
+
+    async fn followed(&self) {
+        self.follows.acquire().await.unwrap().forget();
+    }
+
+    async fn answer(&self, mut stream: TcpStream) {
+        let mut opening = [0; 32];
+        let read = stream.peek(&mut opening).await.unwrap_or_default();
+        if opening[..read].starts_with(b"GET /v1/changes") {
+            return self.follow(stream).await;
+        }
+        while let Some((path, body)) = request(&mut stream).await {
+            let answer = match path.as_str() {
+                wire::route::STATUS => abi::encode(&status()),
+                wire::route::CAPABILITIES => abi::encode(&Vec::<String>::new()),
+                wire::route::QUERY => abi::encode(&abi::encode(&self.reply(&body))),
+                other => panic!("nothing asks {other}"),
+            };
+            let head = format!(
+                "HTTP/1.1 200 OK\r\ncontent-length: {}\r\n\r\n",
+                answer.len()
+            );
+            let answer = [head.as_bytes(), &answer].concat();
+            if stream.write_all(&answer).await.is_err() {
+                return;
+            }
+        }
+    }
+
+    fn reply(&self, body: &[u8]) -> Reply {
+        let wire::Query {
+            ask: Ask::Signed(frame),
+            ..
+        } = abi::decode(body).unwrap()
+        else {
+            panic!("a notice was asked for with no key");
+        };
+        let frame: wire::Frame = abi::decode(&frame).unwrap();
+        self.readers.lock().unwrap().push(frame.body.signer.clone());
+        match abi::decode(&frame.body.payload).unwrap() {
+            Query::Told { seq } => Reply::Told(self.told.lock().unwrap().get(&seq).cloned()),
+            Query::Head => Reply::Head(self.head.load(std::sync::atomic::Ordering::SeqCst)),
+            _ => panic!("more than one notice's words was asked"),
+        }
+    }
+
+    async fn follow(&self, stream: TcpStream) {
+        let mut told = self.says.subscribe();
+        let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
+        self.follows.add_permits(1);
+        while let Ok(Said::Wrote(key)) = told.recv().await {
+            let block = Block {
+                height: 9,
+                root: abi::Root([0; 32]),
+                writes: vec![(key, None)],
+            };
+            let said = Message::Binary(abi::encode(&block));
+            socket.send(said).await.unwrap();
+        }
+    }
+}
+
+async fn request(stream: &mut TcpStream) -> Option<(String, Vec<u8>)> {
+    let mut read = Vec::new();
+    let head = loop {
+        if let Some(end) = read.windows(4).position(|end| end == b"\r\n\r\n") {
+            break end + 4;
+        }
+        let mut more = [0; 4096];
+        match stream.read(&mut more).await {
+            Ok(0) | Err(_) => return None,
+            Ok(count) => read.extend_from_slice(&more[..count]),
+        }
+    };
+    let said = String::from_utf8_lossy(&read[..head]).to_lowercase();
+    let length = said
+        .lines()
+        .find_map(|line| line.strip_prefix("content-length: ")?.trim().parse().ok())
+        .unwrap_or(0);
+    let mut body = read[head..].to_vec();
+    while body.len() < length {
+        let mut more = [0; 4096];
+        match stream.read(&mut more).await {
+            Ok(0) | Err(_) => return None,
+            Ok(count) => body.extend_from_slice(&more[..count]),
+        }
+    }
+    let path = said.split(' ').nth(1)?.split('?').next()?.to_owned();
+    Some((path, body))
+}
+
+fn status() -> Status {
+    Status {
+        network: "net".into(),
+        time: 1,
+        block_time_ms: 2,
+        epoch_length: 3,
+        height: 4,
+        tip: [5; 32],
+        root: abi::Root([6; 32]),
+        epoch: 7,
+        identity: vec![8; 32],
+        contract: wire::NODE_CONTRACT,
+        genesis: [9; 32],
+        roles: abi::Roles::from_iter([(ROLE, PROGRAM)]),
+    }
+}
+
+fn row(url: &str) -> Network {
+    Network {
+        chain: CHAIN.into(),
+        network: "net".into(),
+        url: url.into(),
+        account: 18,
+        key: "03".repeat(32),
+        keyring: "net".into(),
+        generation: 7,
+        letters: [19; 32],
+        reader: [29; 32],
+        sealed: None,
+    }
+}
+
+async fn kept(items: &dyn Items, row: &Network) {
+    let row = row.clone();
+    let chain = row.chain.clone();
+    keep(items, &chain, |_| row).await.unwrap();
+}
+
+async fn enrolled_at(url: &str) -> Kept {
+    let items = Kept::default();
+    kept(&items, &row(url)).await;
+    items
+}
+
+fn carried_to(letters: [u8; 32], plain: &[u8]) -> String {
+    let random = delivery::Seeds {
+        ephemeral: [1; delivery::KEY],
+        file_key: [2; delivery::FILE_KEY],
+        nonce: [3; delivery::PAYLOAD_NONCE],
+    };
+    let to = delivery::Pending::from_seed(letters).recipient();
+    push_contract::carried(&delivery::seal(to, &random, plain).unwrap())
+}
+
+fn carried(change: u64, what: What) -> String {
+    let holder = Holder {
+        network: b"net".to_vec(),
+        account: 18,
+        key: vec![3; 32],
+        generation: 7,
+    };
+    let letter = Letter::Told(push_contract::Told {
+        holder,
+        change,
+        what,
+    });
+    carried_to([19; 32], &letter.written())
+}
+
+fn told(stands: bool, words: Option<Words>) -> Open<Answered> {
+    let change = Change {
+        seq: 43,
+        source: Source {
+            program: ProgramId::from("org/talk"),
+            object: Object::new("message", "design-7").unwrap(),
+        },
+        revision: 1,
+        recipient: 18,
+        reason: Reason::Mention,
+        kind: Told::Added,
+        detail: Vec::new(),
+        actor: Actor::Account(5),
+        cause: Cause::Direct,
+        height: 6,
+    };
+    let notice = Notice {
+        change,
+        strength: Strength::Alert,
+    };
+    Open::from(Answered {
+        notice: Open::from(notice),
+        stands,
+        ends: None,
+        words: words.map(Open::from),
+    })
+}
+
+fn words() -> Words {
+    Words {
+        title: "ada in #design".into(),
+        body: "is this ready?".into(),
+        link: Some("@org/talk/design/7".into()),
+        filed: Some(Filed {
+            program: ProgramId::from("org/talk"),
+            item: "design/7".into(),
+            title: "#design".into(),
+            conversation: Some("chat/design".into()),
+        }),
+        leave: Some("@org/talk/design/7/leave".into()),
+        waits: false,
+    }
+}
+
+#[tokio::test]
+async fn a_ring_names_its_caller_and_an_end_what_it_ends_with_no_network_asked() {
+    let items = enrolled_at("http://127.0.0.1:1").await;
+    let by = async |by: Option<&str>, languages| {
+        let ring = What::Ring {
+            by: by.map(str::to_owned),
+        };
+        opened(&items, &carried(43, ring), languages).await
+    };
+    let ring = by(Some("ada"), "en").await;
+    assert_eq!((ring.kind, ring.title.as_str()), (Kind::Ring, "ada"));
+    assert_eq!(
+        (ring.id.as_str(), ring.body.as_str()),
+        ("net#00000001/43", "net")
+    );
+    assert_eq!(by(None, "fr,ko-KR").await.title, "전화가 왔습니다");
+    let end = opened(&items, &carried(51, What::Over { added: 43 }), "en").await;
+    assert_eq!((end.kind, end.id), (Kind::Over, ring.id));
+    let notice = opened(&items, &carried(43, What::Notice), "en").await;
+    assert_eq!((notice.kind, notice.title.as_str()), (Kind::Unread, "net"));
+    assert!(!notice.body.is_empty());
+}
+
+fn located(chain: &str) -> serde_json::Value {
+    serde_json::json!({
+        "url": "http://127.0.0.1:1",
+        "network": "net",
+        "chain": chain,
+        "account": 18,
+        "key": vec![3u8; 32],
+        "generation": 7,
+        "locator": vec![19u8; 32],
+        "reader": vec![29u8; 32],
+    })
+}
+
+#[tokio::test]
+async fn what_an_app_that_knew_no_letter_enrolled_goes_on_with_its_seeds() {
+    let items = Kept::default();
+    let before = serde_json::json!([located(CHAIN), located("other#00000002")]);
+    let before = before.to_string();
+    items.store.set("push-wakes", before.as_bytes()).unwrap();
+    let adopted = Network {
+        keyring: String::new(),
+        ..row("http://127.0.0.1:1")
+    };
+    assert_eq!(enrolled(&items).await.unwrap()[0], adopted);
+    let locator = carried_to([19; 32], b"a change's number, as that app read it");
+    let said = opened(&items, &locator, "en").await;
+    assert_eq!((said.kind, said.title.as_str()), (Kind::Unread, "net"));
+
+    kept(&items, &row("http://127.0.0.1:2")).await;
+    let chains: Vec<String> = (enrolled(&items).await.unwrap().into_iter())
+        .map(|network| network.chain)
+        .collect();
+    assert_eq!(chains, ["other#00000002", CHAIN]);
+    let left = items.store.get("push-wakes").unwrap();
+    assert_eq!(left.as_deref(), Some(&b"[]"[..]), "one row holds a seed");
+}
+
+#[tokio::test]
+async fn a_notice_shows_the_words_its_network_gives_it_and_is_read_here() {
+    let node = Node::started().await;
+    let items = enrolled_at(&node.url).await;
+    node.says(43, told(true, Some(words())));
+    let shown = woken(&items, &carried(43, What::Notice), "en").await;
+    let expected = Woken {
+        kind: Kind::Notice,
+        id: "net#00000001/43".into(),
+        chain: CHAIN.into(),
+        program: "org/talk".into(),
+        tag: "org/talk/message/design-7".into(),
+        group: "org/talk/chat/design".into(),
+        title: Spoken::as_is("ada in #design"),
+        body: Spoken::as_is("is this ready?"),
+        link: "duck://net-00000001/@org/talk/design/7".into(),
+    };
+    assert_eq!(shown, expected);
+    assert_eq!(*node.readers.lock().unwrap(), [reader_key(&[29; 32])]);
+    assert_eq!(
+        (
+            received(&items, CHAIN).await,
+            unread(&items, CHAIN).await.len()
+        ),
+        (43, 0)
+    );
+}
+
+#[tokio::test]
+async fn a_message_of_a_programs_room_opens_as_a_link_of_its_own_network() {
+    let room = ["@ducktape-industries", "chat", "room", "general", "7"];
+    let program = "ducktape-industries/conversations";
+    let node = Node::started().await;
+    let items = enrolled_at(&node.url).await;
+    let said_there = Words {
+        link: ducklink::path(program, &room),
+        ..words()
+    };
+    assert_eq!(
+        said_there.link.as_deref(),
+        Some("@ducktape-industries/conversations/%40ducktape-industries/chat/room/general/7")
+    );
+    node.says(43, told(true, Some(said_there)));
+    let shown = woken(&items, &carried(43, What::Notice), "en").await;
+    let opened = ducklink::Link::parse(&shown.link).unwrap();
+    assert_eq!(opened.chain.to_string(), CHAIN);
+    assert_eq!(
+        (opened.program.as_str(), opened.tail),
+        (program, room.map(str::to_owned).to_vec())
+    );
+}
+
+fn later<T: borsh::BorshSerialize>(value: &T) -> Open<T> {
+    Open::carried([abi::encode(value), b"a field of a later program".to_vec()].concat())
+}
+
+#[tokio::test]
+async fn a_notice_a_later_program_says_more_of_reads_as_it_did() {
+    let node = Node::started().await;
+    let items = enrolled_at(&node.url).await;
+    let told = told(true, Some(words())).read().unwrap();
+    let grown = Answered {
+        notice: later(&told.notice.read().unwrap()),
+        words: Some(later(&words())),
+        ..told
+    };
+    node.says(43, later(&grown));
+    let shown = woken(&items, &carried(43, What::Notice), "en").await;
+    assert_eq!(
+        (shown.kind, shown.title.as_str(), shown.body.as_str()),
+        (Kind::Notice, "ada in #design", "is this ready?")
+    );
+}
+
+#[tokio::test]
+async fn a_notice_for_a_reason_a_later_program_adds_still_says_one_came_and_holds_up_no_other() {
+    let node = Node::started().await;
+    let items = enrolled_at(&node.url).await;
+    let told = told(true, Some(words())).read().unwrap();
+    let unknown = Answered {
+        notice: Open::carried(vec![0xff; 64]),
+        ..told
+    };
+    node.says(43, Open::from(unknown));
+    let shown = woken(&items, &carried(43, What::Notice), "en").await;
+    assert_eq!(
+        (shown.kind, shown.id.as_str()),
+        (Kind::Unread, "net#00000001/43")
+    );
+    assert_eq!(received(&items, CHAIN).await, 43);
+}
+
+#[tokio::test]
+async fn a_notice_filed_nowhere_is_the_program_that_reported_its() {
+    let node = Node::started().await;
+    let items = enrolled_at(&node.url).await;
+    let nowhere = Words {
+        filed: None,
+        ..words()
+    };
+    node.says(43, told(true, Some(nowhere)));
+    let shown = woken(&items, &carried(43, What::Notice), "en").await;
+    assert_eq!(
+        (shown.kind, shown.title.as_str()),
+        (Kind::Notice, "ada in #design")
+    );
+    assert_eq!(
+        (shown.program.as_str(), shown.group.as_str()),
+        ("org/talk", "")
+    );
+    assert_eq!(shown.tag, "org/talk/message/design-7");
+}
+
+#[tokio::test]
+async fn a_notice_its_program_has_nothing_left_to_say_of_is_over() {
+    let node = Node::started().await;
+    let items = enrolled_at(&node.url).await;
+    node.says(43, told(true, None));
+    let shown = woken(&items, &carried(43, What::Notice), "en").await;
+    assert_eq!(
+        (shown.kind, shown.id.as_str()),
+        (Kind::Over, "net#00000001/43")
+    );
+}
+
+#[tokio::test]
+async fn a_notice_already_taken_back_is_over() {
+    let node = Node::started().await;
+    let items = enrolled_at(&node.url).await;
+    node.says(43, told(false, Some(words())));
+    let shown = woken(&items, &carried(43, What::Notice), "en").await;
+    assert_eq!(
+        (shown.kind, shown.id.as_str()),
+        (Kind::Over, "net#00000001/43")
+    );
+    assert_eq!(received(&items, CHAIN).await, 43);
+}
+
+#[tokio::test]
+async fn a_notice_whose_network_is_silent_is_shown_as_unread_and_is_not_received() {
+    let node = Node::started().await;
+    let items = enrolled_at("http://127.0.0.1:1").await;
+    let shown = woken(&items, &carried(43, What::Notice), "en").await;
+    assert_eq!(
+        (shown.kind, shown.id.as_str()),
+        (Kind::Unread, "net#00000001/43")
+    );
+    assert_eq!(shown.link, "");
+    kept(&items, &row(&node.url)).await;
+    node.says(45, told(true, Some(words())));
+    woken(&items, &carried(45, What::Notice), "en").await;
+    assert_eq!(
+        received(&items, CHAIN).await,
+        42,
+        "45 was read, and 43 was not"
+    );
+
+    let silent = read_again(&items, &row("http://127.0.0.1:1"), Tongue::English).await;
+    assert_eq!((silent.len(), received(&items, CHAIN).await), (0, 42));
+    node.says(43, told(true, Some(words())));
+    let read = read_again(&items, &row(&node.url), Tongue::English).await;
+    assert_eq!((read.len(), read[0].kind), (1, Kind::Notice));
+    assert_eq!(read[0].id, "net#00000001/43");
+    assert_eq!(received(&items, CHAIN).await, 45);
+
+    node.says(46, told(true, None));
+    woken(&items, &carried(46, What::Notice), "en").await;
+    assert_eq!(
+        (
+            received(&items, CHAIN).await,
+            unread(&items, CHAIN).await.len()
+        ),
+        (46, 0)
+    );
+}
+
+#[tokio::test]
+async fn a_node_behind_the_notice_takes_nothing_down_and_reads_nothing() {
+    let node = Node::started().await;
+    let items = enrolled_at(&node.url).await;
+    node.comes_to(42);
+    let shown = woken(&items, &carried(43, What::Notice), "en").await;
+    assert_eq!(
+        (shown.kind, shown.id.as_str()),
+        (Kind::Unread, "net#00000001/43")
+    );
+    assert_eq!(received(&items, CHAIN).await, 42, "43 was counted as read");
+    let network = row(&node.url);
+    assert!(links(&network, 43).await.is_err());
+    let behind = read_again(&items, &network, Tongue::English).await;
+    assert_eq!((behind.len(), unread(&items, CHAIN).await.len()), (0, 1));
+
+    node.comes_to(43);
+    let gone = read_again(&items, &network, Tongue::English).await;
+    assert_eq!((gone.len(), gone[0].kind), (1, Kind::Over));
+    assert_eq!(received(&items, CHAIN).await, 43);
+}
+
+#[tokio::test]
+async fn a_letter_this_app_does_not_read_is_still_shown() {
+    let items = enrolled_at("http://127.0.0.1:1").await;
+    for (letters, named) in [([19; 32], "net"), ([20; 32], "Ducktape")] {
+        let later = carried_to(letters, &[250, 1, 2]);
+        let shown = woken(&items, &later, "en").await;
+        assert_eq!((shown.kind, shown.title.as_str()), (Kind::Unread, named));
+        assert!(!shown.body.is_empty());
+    }
+    let nothing = woken(&items, "not a letter", "ko").await;
+    assert_eq!(nothing.title, "Ducktape");
+    assert_eq!(received(&items, CHAIN).await, 0);
+}
+
+#[tokio::test]
+async fn a_ring_ends_with_the_write_that_ends_it_and_not_with_another() {
+    let node = Node::started().await;
+    node.says(43, told(true, Some(words())));
+    let network = row(&node.url);
+    let following = tokio::spawn(async move { ended(&network, 43).await });
+    node.followed().await;
+    let ends = |change: u64| {
+        let key = ENDS.key(&change);
+        node.says.send(Said::Wrote(key)).map(drop).unwrap();
+    };
+    let asked = |node: &Node| node.readers.lock().unwrap().len();
+    while asked(&node) == 0 {
+        tokio::task::yield_now().await;
+    }
+    node.says
+        .send(Said::Wrote(b"change/51".to_vec()))
+        .map(drop)
+        .unwrap();
+    ends(52);
+    while asked(&node) == 1 {
+        tokio::task::yield_now().await;
+    }
+    assert!(
+        !following.is_finished(),
+        "another ring's end ended this one"
+    );
+    node.says(43, told(false, None));
+    ends(53);
+    assert!(following.await.unwrap());
+    assert_eq!(asked(&node), 3, "a write that ends nothing was asked about");
+}
+
+#[tokio::test]
+async fn a_ring_rings_on_while_its_node_is_behind_and_once_its_network_is_lost() {
+    let node = Node::started().await;
+    node.comes_to(42);
+    let network = row(&node.url);
+    let following = tokio::spawn(async move { ended(&network, 43).await });
+    node.followed().await;
+    while node.readers.lock().unwrap().len() < 2 {
+        tokio::task::yield_now().await;
+    }
+    assert!(!following.is_finished(), "a node behind the ring ended it");
+    node.says(43, told(true, Some(words())));
+    node.goes_down();
+    assert!(!following.await.unwrap(), "a lost network ended the ring");
+    assert!(!ended(&row("http://127.0.0.1:1"), 43).await);
+}
+
+#[tokio::test]
+async fn a_ring_is_answered_and_left_by_the_links_its_network_gives() {
+    let node = Node::started().await;
+    node.says(43, told(true, Some(words())));
+    let links = links(&row(&node.url), 43).await.unwrap();
+    assert_eq!(links.answer, "duck://net-00000001/@org/talk/design/7");
+    assert_eq!(links.leave, "duck://net-00000001/@org/talk/design/7/leave");
+}
+
+#[tokio::test]
+async fn a_row_this_app_does_not_read_hides_no_other() {
+    let items = enrolled_at("http://a.invalid").await;
+    let bytes = items.store.get("push-networks").unwrap().unwrap();
+    let mut rows: Vec<serde_json::Value> = serde_json::from_slice(&bytes).unwrap();
+    let mut later = rows[0].clone();
+    later["letters"] = "another spelling".into();
+    rows.insert(0, later);
+    rows[1].as_object_mut().unwrap().remove("sealed");
+    let rows = serde_json::to_vec(&rows).unwrap();
+    items.store.set("push-networks", &rows).unwrap();
+    assert_eq!(enrolled(&items).await.unwrap(), [row("http://a.invalid")]);
+    let (network, change) = item_of(&items, "net#00000001/43").await.unwrap();
+    assert_eq!((network.chain.as_str(), change), (CHAIN, 43));
+    without(&items, CHAIN).await.unwrap();
+    assert_eq!(enrolled(&items).await.unwrap(), []);
+}
+
+/// A store whose every answer comes later, as a browser's does.
+#[derive(Default)]
+struct Later {
+    shelf: Shelf,
+    turn: tokio::sync::Mutex<()>,
+}
+
+impl Items for Later {
+    fn get<'a>(&'a self, name: &'a str) -> rt::Fut<'a, Result<Option<Vec<u8>>, Phrase>> {
+        Box::pin(async move {
+            tokio::task::yield_now().await;
+            self.shelf.get(name)
+        })
+    }
+
+    fn change<'a>(
+        &'a self,
+        name: &'a str,
+        change: super::Change<'a>,
+    ) -> rt::Fut<'a, Result<(), Phrase>> {
+        Box::pin(async move {
+            let _turn = self.turn.lock().await;
+            let next = change(self.get(name).await?)?;
+            tokio::task::yield_now().await;
+            next.map_or(Ok(()), |next| self.shelf.set(name, &next))
+        })
+    }
+}
+
+#[tokio::test]
+async fn two_pushes_heard_at_once_are_both_marked() {
+    let node = Node::started().await;
+    let items = Later::default();
+    kept(&items, &row(&node.url)).await;
+    for change in [43, 45] {
+        node.says(change, told(true, Some(words())));
+    }
+    let heard = async |change| {
+        let push = carried(change, What::Notice);
+        woken(&items, &push, "en").await.kind
+    };
+    let both = futures::join!(heard(43), heard(45));
+    assert_eq!(both, (Kind::Notice, Kind::Notice));
+    assert_eq!(unread(&items, CHAIN).await.len(), 0);
+    assert_eq!(received(&items, CHAIN).await, 45);
+}
+
+#[tokio::test]
+async fn two_tabs_enrolling_at_once_go_on_with_one_tab_s_seeds() {
+    let items = Later::default();
+    let enrolls = |letters: u8| {
+        keep(&items, CHAIN, move |kept| {
+            kept.unwrap_or_else(|| Network {
+                letters: [letters; 32],
+                ..row("http://a.invalid")
+            })
+        })
+    };
+    let (first, second) = futures::join!(enrolls(1), enrolls(2));
+    assert_eq!(first, second);
+    assert_eq!(enrolled(&items).await.unwrap(), [first.unwrap()]);
+}
+
+#[tokio::test]
+async fn a_notice_another_tab_read_stays_read_until_the_handler_took_it_in() {
+    let items = Kept::default();
+    for change in [43, 45] {
+        arrived(&items, CHAIN, change).await.unwrap();
+        read_later(&items, CHAIN, change).await.unwrap();
+    }
+    assert_eq!(received(&items, CHAIN).await, 45);
+    arrived(&items, CHAIN, 46).await.unwrap();
+    assert_eq!(received(&items, CHAIN).await, 45);
+    read_later(&items, CHAIN, 46).await.unwrap();
+    let read = items.store.get("push-read:net#00000001").unwrap();
+    assert_eq!(read.as_deref(), Some(&b"[46]"[..]));
+    assert_eq!(received(&items, CHAIN).await, 46);
+}
+
+#[tokio::test]
+async fn a_push_speaks_the_language_the_app_does_and_the_readers_until_it_spoke() {
+    let items = enrolled_at("http://127.0.0.1:1").await;
+    let notice = carried(43, What::Notice);
+    let says = async |languages: &str| {
+        let alone = opened(&items, &notice, languages).await.body;
+        assert_eq!(woken(&items, &notice, languages).await.body, alone);
+        alone
+    };
+    let (english, korean) = (says("en").await, says("ko").await);
+    assert_ne!(english, korean);
+    assert_eq!(says("fr-FR,ko-KR,en").await, korean);
+    for (tongue, spoken) in [(Tongue::Korean, &korean), (Tongue::English, &english)] {
+        speaks(&items, tongue).await.unwrap();
+        for languages in ["en", "ko-KR", ""] {
+            assert_eq!(&says(languages).await, spoken, "{languages}");
+        }
+    }
+}

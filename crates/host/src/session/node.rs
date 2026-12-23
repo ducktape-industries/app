@@ -1,10 +1,11 @@
-//! The node in hand: reached, followed through its heads socket, switched, left. `Session`
+//! The node in hand: reached, followed through its heads, switched, left. `Session`
 //! holds what the shell draws of it and owns the work that moves it, each a task dropped with
 //! the attempt it belongs to; it writes `Chain` from each head and each status answered.
 
 use super::{Account, Chain, Known, KnownState, Screen, Slice, on_runtime, spawn_on_runtime};
 use crate::backend;
 use crate::runtime::{Roster, notify};
+use ducktape_locale::{Both, Phrase, phrase};
 use futures::future::LocalBoxFuture;
 use futures::stream::LocalBoxStream;
 use futures::{FutureExt as _, StreamExt as _};
@@ -40,17 +41,17 @@ pub struct SessionState {
     /// The node address being typed or tried.
     pub endpoint: String,
     /// The typed address refused before it was tried ([`noded_client::endpoint::ENDPOINT_REFUSAL`]).
-    pub endpoint_error: String,
+    pub endpoint_error: Phrase,
     /// The network shares its name with another this device knows: its keys
     /// are its own, and the sign-in screen says so.
     pub other_chain: bool,
     /// The last connect attempt's failure, drawn under the address field;
     /// cleared by the next keystroke or try. shell/windows.rs also parks a
     /// pop-out that would not open here, so it is only seen on that screen.
-    pub error: String,
+    pub error: Phrase,
     /// Why this device has not reached the node it reaches for from anywhere: each coordinator's
     /// failed step (`backend::reach::unreached`); empty while that is under way or done.
-    pub unreached: String,
+    pub unreached: Phrase,
 }
 
 /// How the node in hand answers, as the shell says it.
@@ -62,21 +63,28 @@ pub enum Link {
     /// It went away as a restart, a refused connection or another page in its place does: reached for again.
     Reconnecting,
     /// It refuses this app, this device is offline, or nothing reaches for it until Retry: why.
-    Disconnected(String),
+    Disconnected(Phrase),
 }
 
-const OFFLINE: &str = "this device is offline";
+const OFFLINE: Both<&str> = Both::new("this device is offline", "이 기기가 오프라인입니다");
 
-const STOPPED: &str = "it stopped answering";
+const STOPPED: Both<&str> = Both::new("it stopped answering", "응답이 멈췄습니다");
 
 impl Link {
     pub fn after(error: &noded_client::Error) -> Self {
         match error {
             noded_client::Error::Offline(_) => Self::Disconnected(OFFLINE.into()),
-            error if error.refused_by_the_node() => Self::Disconnected(error.to_string()),
+            error if error.refused_by_the_node() => Self::Disconnected(error.said()),
             _ => Self::Reconnecting,
         }
     }
+}
+
+fn not_kept() -> Phrase {
+    phrase(
+        "Could not save verification setting",
+        "검증 설정을 저장하지 못했습니다",
+    )
 }
 
 impl SessionState {
@@ -142,9 +150,9 @@ pub enum SessionEvent {
     /// The node at `origin` answered: the console comes forward.
     Connected { origin: String },
     /// The node being reached was not, and why: nothing moved.
-    NotReached(String),
+    NotReached(Phrase),
     /// Something else asked of the network in hand failed, and why.
-    Failed(String),
+    Failed(Phrase),
 }
 
 /// The node at `origin` serves `chain`, another chain than this session's network is bound to:
@@ -169,7 +177,7 @@ pub struct Identified {
 pub type StatusSource =
     Rc<dyn Fn() -> LocalBoxFuture<'static, Result<backend::NodeStatus, noded_client::Error>>>;
 
-/// Where heads come from: the node's heads socket, or a test's feed. An error is the node lost
+/// Where heads come from: the node's own, or a test's feed. An error is the node lost
 /// while the source reaches for it again; its end, lost until an event starts it again.
 pub type HeadsSource =
     Rc<dyn Fn() -> LocalBoxStream<'static, Result<noded_client::wire::Head, noded_client::Error>>>;
@@ -199,7 +207,7 @@ pub struct Nodes {
 }
 
 impl Reach {
-    /// The node's own `/v1/status` and heads socket.
+    /// The node's own `/v1/status` and heads.
     pub fn nodes() -> Self {
         Self {
             status: Rc::new(Session::status_source),
@@ -374,10 +382,19 @@ impl Session {
     ) -> bool {
         if self.hands_runtime {
             if let Err(other) = self.network.connected(client, seat) {
-                let origin = client.endpoint().to_owned();
-                let said = format!("it is a node of {}, not of {}", other.reached, other.bound);
+                let origin = client.endpoint();
+                let said = phrase(
+                    format!(
+                        "{origin} is a node of {}, not of {}.",
+                        other.reached, other.bound
+                    ),
+                    format!(
+                        "{origin}은(는) {}이(가) 아니라 {}의 노드입니다.",
+                        other.bound, other.reached
+                    ),
+                );
                 self.disconnect(cx);
-                self.connect_failed(origin, said, cx);
+                self.connect_failed(said, cx);
                 return false;
             }
             self.client = Some(client.clone());
@@ -557,7 +574,10 @@ impl Session {
                                     return;
                                 }
                             }
-                            noded_client::Error::Transport("the heads socket closed".into())
+                            noded_client::Error::Transport(phrase(
+                                "the heads socket closed",
+                                "새 블록을 받던 연결이 닫혔습니다",
+                            ))
                         }
                         Err(error) => error,
                     };
@@ -612,9 +632,7 @@ impl Session {
         let kept = (self.known.clone())
             .update(cx, |known, cx| known.verify(&chain, &origin, verified, cx));
         if !kept {
-            cx.emit(SessionEvent::Failed(
-                "Could not save verification setting".into(),
-            ));
+            cx.emit(SessionEvent::Failed(not_kept()));
             return;
         }
         match &mut self.join_choice {
@@ -646,11 +664,7 @@ impl Session {
                 },
                 cx,
             );
-            self.connect_failed(
-                origin.to_owned(),
-                "Could not save verification setting".into(),
-                cx,
-            );
+            self.connect_failed(not_kept(), cx);
             return false;
         }
         let verified = self.known.read(cx).get().verifies(origin);
@@ -714,7 +728,7 @@ impl Session {
     pub fn typed(&mut self, cx: &mut Context<Self>) -> Option<Typed> {
         let typed = noded_client::endpoint::endpoint_origin(&self.state.endpoint)
             .map(Typed::Address)
-            .ok_or_else(|| noded_client::endpoint::ENDPOINT_REFUSAL.to_owned())
+            .ok_or_else(|| noded_client::endpoint::ENDPOINT_REFUSAL.into())
             .or_else(|refusal| self.opened_access(refusal, cx).map(Typed::Node));
         match typed {
             Ok(typed) => Some(typed),
@@ -732,11 +746,16 @@ impl Session {
     }
 
     #[cfg(feature = "reach")]
-    fn opened_access(&mut self, refusal: String, cx: &mut Context<Self>) -> Result<String, String> {
+    fn opened_access(&mut self, refusal: Phrase, cx: &mut Context<Self>) -> Result<String, Phrase> {
         let pass = match backend::access_pasted(&self.state.endpoint) {
             Some(Ok(pass)) => pass,
             None => return Err(refusal),
-            Some(Err(unread)) => return Err(format!("This access info does not open: {unread}.")),
+            Some(Err(unread)) => {
+                return Err(phrase(
+                    format!("This access info does not open: {unread}."),
+                    format!("이 접속 정보를 열 수 없습니다: {unread}."),
+                ));
+            }
         };
         let origin = backend::open_access(pass);
         self.known.update(cx, |known, cx| known.reread(cx));
@@ -744,7 +763,7 @@ impl Session {
     }
 
     #[cfg(not(feature = "reach"))]
-    fn opened_access(&mut self, refusal: String, _: &mut Context<Self>) -> Result<String, String> {
+    fn opened_access(&mut self, refusal: Phrase, _: &mut Context<Self>) -> Result<String, Phrase> {
         Err(refusal)
     }
 
@@ -1111,7 +1130,7 @@ impl Session {
         }
         let keyring = match backend::keyring_of(&status.network, status.time, &status.genesis) {
             Ok(keyring) => keyring,
-            Err(error) => return self.connect_failed(origin, error, cx),
+            Err(error) => return self.connect_failed(error, cx),
         };
         let network = status.network.clone();
         let seat = self.keys.of(&chain, &network);
@@ -1175,7 +1194,11 @@ impl Session {
     fn unreadable(&mut self, origin: String, sentence: String, cx: &mut Context<Self>) {
         self.disconnect(cx);
         let who = self.who(&origin, cx);
-        self.connect_failed(origin, format!("{who}: {sentence}"), cx);
+        let unread = phrase(
+            format!("{who} answered in a way this app does not read: {sentence}"),
+            format!("{who}의 답을 이 앱이 읽지 못했습니다: {sentence}"),
+        );
+        self.connect_failed(unread, cx);
     }
 
     /// The request of the attempt for the node at `origin` ended with no status: asked once more
@@ -1188,31 +1211,44 @@ impl Session {
         }
         let said = match silent & !backend::has_address(&origin) {
             true => self.missed(&origin, cx),
-            false => error.to_string(),
+            false => backend::connect_error(&self.who(&origin, cx), &error),
         };
         let goes_on = silent && self.tried.as_ref().is_some_and(Tried::goes_on);
         if !goes_on {
             self.let_go(cx);
         }
-        self.connect_failed(origin, said, cx);
+        self.connect_failed(said, cx);
     }
 
     /// Why the node at `origin`, which has no address, did not answer: what its reach says, or that
     /// nothing has while it is still under way.
-    fn missed(&self, origin: &str, cx: &gpui_kit::App) -> String {
+    fn missed(&self, origin: &str, cx: &gpui_kit::App) -> Phrase {
         if !self.state.unreached.is_empty() {
             return self.state.unreached.clone();
         }
         let who = self.who(origin, cx);
-        let goes_on = (self.tried.as_ref())
+        let device = (self.tried.as_ref())
             .is_some_and(|tried| tried.goes_on() && tried.way == Way::Shut)
-            .then(|| crate::contract::os().facts().device_noun)
-            .map(|device| format!(" This {device} keeps trying while this screen is open."))
-            .unwrap_or_default();
-        format!(
-            "{who} has not answered yet.{goes_on} An invite that was already used or withdrawn gets \
-             no answer: make a new one on a device that is signed in there."
-        )
+            .then(|| crate::contract::os().facts().device_noun);
+        Phrase::each(|tongue| {
+            let goes_on = (device.as_ref().map(|device| device.of(tongue))).map(|device| {
+                tongue.says(
+                    format!(" This {device} keeps trying while this screen is open."),
+                    format!(" 이 화면이 열려 있는 동안 이 {device}에서 계속 시도합니다."),
+                )
+            });
+            let goes_on = goes_on.unwrap_or_default();
+            tongue.says(
+                format!(
+                    "{who} has not answered yet.{goes_on} An invite that was already used or \
+                     withdrawn gets no answer: make a new one on a device that is signed in there."
+                ),
+                format!(
+                    "{who}에서 아직 응답이 없습니다.{goes_on} 이미 쓰였거나 철회된 초대에는 응답이 \
+                     오지 않습니다. 그곳에 로그인된 기기에서 새 초대를 만들어 주세요."
+                ),
+            )
+        })
     }
 
     fn who(&self, origin: &str, cx: &gpui_kit::App) -> String {
@@ -1231,8 +1267,7 @@ impl Session {
             )
     }
 
-    fn connect_failed(&mut self, origin: String, error: String, cx: &mut Context<Self>) {
-        let error = backend::connect_error(&self.who(&origin, cx), error);
+    fn connect_failed(&mut self, error: Phrase, cx: &mut Context<Self>) {
         let said = error.clone();
         self.edit(
             |state| match state.connected {
@@ -1456,7 +1491,7 @@ impl Session {
     fn heads_ended(&mut self, cx: &mut Context<Self>) {
         let why = match &self.state.link {
             Link::Disconnected(why) => why.clone(),
-            _ => STOPPED.to_owned(),
+            _ => STOPPED.into(),
         };
         self.lost(Link::Disconnected(why), cx);
     }
@@ -1647,7 +1682,7 @@ impl Session {
 
     /// A failure said under the address field (a window that would not
     /// open, `shell/windows.rs`).
-    pub fn note_error(&mut self, error: String, cx: &mut Context<Self>) {
+    pub fn note_error(&mut self, error: Phrase, cx: &mut Context<Self>) {
         self.edit(|state| state.error = error, cx);
     }
 
@@ -1752,7 +1787,9 @@ mod verification_tests {
         let origin = "http://127.0.0.1:1";
         let other = "http://127.0.0.1:2";
         let (source, _) = super::super::tests::source(|_| {
-            Err(noded_client::Error::Unreachable("test status".into()))
+            Err(noded_client::Error::Unreachable(noded_client::words::own(
+                "test status",
+            )))
         });
         session.update(cx, |session, cx| {
             session.set_endpoint(origin.into(), cx);

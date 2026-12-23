@@ -1,8 +1,12 @@
 #!/bin/sh
 # Builds the web page from this tree into $1 (default target/web/page), and $1.sha256 listing every file it holds: the
-# shell with the `web` profile for wasm32, wasm-bindgen's page glue (the lock's version, installed when missing), wasm-opt
-# -Oz, the page (its index printed by the crate's ducktape-web-page, the design tokens and its words filled in), its service worker, manifest and icon, the artifact origin's loader and worker (artifact/), and a brotli
-# and a gzip copy beside each file. commit.txt names the commit it was built from and contract.txt the node contract it speaks. It compiles on a build node; `ops/web/pack.sh` packs it for a network to serve.
+# shell and, built apart so it stays small, what the push worker reads a push with (crates/wake-web), each with the `web`
+# profile for wasm32, wasm-bindgen's glue (the lock's version, installed when missing), wasm-opt -Oz, the page (its index
+# printed by the crate's ducktape-web-page, the design tokens and its words filled in), its service workers, manifest and
+# icon, the artifact origin's loader, worker and policy (artifact/, the last two printed the same way; the node sends the
+# policy with every answer of that origin), and a brotli and a gzip copy beside each file. commit.txt names the commit it
+# was built from and contract.txt the node contract it speaks. It compiles on a build node; `ops/web/pack.sh` packs it for
+# a network to serve.
 set -eu
 PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
 export PATH
@@ -15,26 +19,38 @@ if [ "$(wasm-bindgen --version 2>/dev/null)" != "wasm-bindgen $bindgen" ]; then
   cargo install --locked wasm-bindgen-cli --version "$bindgen"
 fi
 command -v brotli > /dev/null || { apt-get update && apt-get install -y --no-install-recommends brotli; } > /dev/null
-cargo build --locked --profile web --target wasm32-unknown-unknown -p ducktape-web-shell --lib
 rm -rf "$out"
 mkdir -p "$out"
-wasm-bindgen --target web --no-typescript --out-dir "$out" \
-  "$target/wasm32-unknown-unknown/web/ducktape_web_shell.wasm"
-wasm-opt -Oz \
-  --enable-bulk-memory --enable-mutable-globals --enable-nontrapping-float-to-int \
-  --enable-sign-ext --enable-multivalue --enable-reference-types \
-  "$out/ducktape_web_shell_bg.wasm" -o "$out/ducktape_web_shell_bg.wasm"
-wasm=ducktape_web_shell_bg.$(sha256sum "$out/ducktape_web_shell_bg.wasm" | cut -c1-16).wasm
-mv "$out/ducktape_web_shell_bg.wasm" "$out/$wasm"
-sed -i "s#ducktape_web_shell_bg\.wasm#$wasm#g" "$out/ducktape_web_shell.js"
-script=ducktape_web_shell.$(sha256sum "$out/ducktape_web_shell.js" | cut -c1-16).js
-mv "$out/ducktape_web_shell.js" "$out/$script"
-cargo run --locked --quiet -p ducktape-web-shell --bin ducktape-web-page | sed "s#/ducktape_web_shell\.js#/$script#" > "$out/index.html"
+
+# packed <crate> <lib> <wasm-bindgen target>: leaves its script and its wasm in $out, each named by its content in $script and $wasm
+packed() {
+  cargo build --locked --profile web --target wasm32-unknown-unknown -p "$1" --lib
+  wasm-bindgen --target "$3" --no-typescript --out-dir "$out" "$target/wasm32-unknown-unknown/web/$2.wasm"
+  wasm-opt -Oz \
+    --enable-bulk-memory --enable-mutable-globals --enable-nontrapping-float-to-int \
+    --enable-sign-ext --enable-multivalue --enable-reference-types \
+    "$out/$2_bg.wasm" -o "$out/$2_bg.wasm"
+  wasm=$2_bg.$(sha256sum "$out/$2_bg.wasm" | cut -c1-16).wasm
+  mv "$out/$2_bg.wasm" "$out/$wasm"
+  sed -i "s#$2_bg\.wasm#$wasm#g" "$out/$2.js"
+  script=$2.$(sha256sum "$out/$2.js" | cut -c1-16).js
+  mv "$out/$2.js" "$out/$script"
+}
+
+packed ducktape-web-shell ducktape_web_shell web
+grep -q "$wasm" "$out/$script"
+written() { cargo run --locked --quiet -p ducktape-web-shell --bin ducktape-web-page "$1"; }
+written index.html | sed "s#/ducktape_web_shell\.js#/$script#" > "$out/index.html"
 grep -q "/$script" "$out/index.html"
+packed ducktape-wake-web ducktape_wake_web no-modules
+sed "s#ducktape_wake_web\.js#$script#; s#ducktape_wake_web_bg\.wasm#$wasm#" crates/web-shell/www/push.js > "$out/push.js"
+grep -q "\"$script\"" "$out/push.js"
+grep -q "\"$wasm\"" "$out/push.js"
 cp crates/web-shell/www/sw.js crates/web-shell/www/manifest.json assets/icon.svg "$out/"
 mkdir "$out/artifact"
-cp crates/web-shell/www/artifact/index.html crates/web-shell/www/artifact/sw.js "$out/artifact/"
-grep -q "$wasm" "$out/$script"
+cp crates/web-shell/www/artifact/index.html "$out/artifact/"
+written artifact/sw.js > "$out/artifact/sw.js"
+written artifact/policy > "$out/artifact/policy"
 git rev-parse HEAD > "$out/commit.txt"
 cargo run --locked --quiet -p noded-client --example node-contract > "$out/contract.txt"
 grep -qx '[0-9][0-9]*' "$out/contract.txt"

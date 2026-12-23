@@ -4,6 +4,7 @@
 //! screen is ported from its board by reading the DOM and writing these.
 
 use crate::a11y::Control as _;
+use ducktape_host::locale::Words;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -114,23 +115,18 @@ pub(super) fn mono(weight: u16, size: f32) -> Div {
 /// Words assistive technology reads: a `Label` whose value is `text`, as
 /// gpui's own `Text` has it. `id` is explicit: the `text!` macro derives
 /// one from its call site, and text mapped over a list would share it.
-pub(super) fn words(id: impl Into<ElementId>, text: impl Into<SharedString>) -> crate::a11y::Words {
+pub(super) fn words(id: impl Into<ElementId>, text: Words) -> crate::a11y::Words {
     crate::a11y::words(id, text)
 }
 
 /// `<h1>`: `400 32px/1.18`; the screen's one `Heading`, level 1, its words
 /// its name and its value, as the presenter's headings carry them. One
 /// node: a `Text` inside would be a second one reading the same words.
-pub(super) fn h1(
-    id: impl Into<ElementId>,
-    text: impl Into<SharedString>,
-    ink: &Ink,
-) -> Stateful<Div> {
-    let text = text.into();
+pub(super) fn h1(id: impl Into<ElementId>, text: Words, ink: &Ink) -> Stateful<Div> {
     sans(400, 32.)
         .id(id)
         .control(Role::Heading, text.clone())
-        .aria_value(text.clone())
+        .aria_value(SharedString::from(text.clone()))
         .aria_level(1)
         .line_height(px(fit(32.) * 1.18))
         .text_color(ink.ink)
@@ -138,7 +134,7 @@ pub(super) fn h1(
 }
 
 /// The lead under a headline: `400 16px/1.65`, in ink.
-pub(super) fn lead(id: impl Into<ElementId>, text: impl Into<SharedString>, ink: &Ink) -> Div {
+pub(super) fn lead(id: impl Into<ElementId>, text: Words, ink: &Ink) -> Div {
     sans(400, 16.)
         .line_height(px(fit(16.) * 1.65))
         .text_color(ink.ink)
@@ -146,7 +142,7 @@ pub(super) fn lead(id: impl Into<ElementId>, text: impl Into<SharedString>, ink:
 }
 
 /// A small muted note: `400 13px/1.55`.
-pub(super) fn note(id: impl Into<ElementId>, text: impl Into<SharedString>, color: Hsla) -> Div {
+pub(super) fn note(id: impl Into<ElementId>, text: Words, color: Hsla) -> Div {
     sans(400, 13.)
         .line_height(px(13. * 1.55))
         .text_color(color)
@@ -154,12 +150,12 @@ pub(super) fn note(id: impl Into<ElementId>, text: impl Into<SharedString>, colo
 }
 
 /// A step label or caption: `400 12px MONO`, muted.
-pub(super) fn tag(id: impl Into<ElementId>, text: impl Into<SharedString>, ink: &Ink) -> Div {
+pub(super) fn tag(id: impl Into<ElementId>, text: Words, ink: &Ink) -> Div {
     mono(400, 12.).text_color(ink.muted).child(words(id, text))
 }
 
 /// A field's `<label>`: `500 14px`.
-pub(super) fn label(id: impl Into<ElementId>, text: impl Into<SharedString>, ink: &Ink) -> Div {
+pub(super) fn label(id: impl Into<ElementId>, text: Words, ink: &Ink) -> Div {
     sans(500, 14.).text_color(ink.ink).child(words(id, text))
 }
 
@@ -167,7 +163,7 @@ pub(super) fn label(id: impl Into<ElementId>, text: impl Into<SharedString>, ink
 /// the label's.
 pub(super) fn field(
     id: impl Into<ElementId>,
-    text: impl Into<SharedString>,
+    text: Words,
     control: AnyElement,
     below: Option<AnyElement>,
     ink: &Ink,
@@ -227,7 +223,7 @@ pub(super) enum Kind {
 /// it runs `run`.
 pub(super) fn button(
     id: impl Into<ElementId>,
-    text: impl Into<SharedString>,
+    text: Words,
     kind: Kind,
     run: impl Fn(&mut App) + 'static,
     press: impl Into<Press>,
@@ -238,34 +234,25 @@ pub(super) fn button(
 
 pub(super) fn button_on(
     id: impl Into<ElementId>,
-    text: impl Into<SharedString>,
+    text: Words,
     kind: Kind,
     run: impl Fn(&ClickEvent, &mut App) + 'static,
     press: impl Into<Press>,
     ink: &Ink,
 ) -> AnyElement {
-    let text = text.into();
     drawn(id.into(), text.clone(), text, kind, run, press.into(), ink)
 }
 
 pub(super) fn button_named(
     id: impl Into<ElementId>,
-    text: impl Into<SharedString>,
-    name: impl Into<SharedString>,
+    text: Words,
+    name: Words,
     kind: Kind,
     run: impl Fn(&mut App) + 'static,
     ink: &Ink,
 ) -> AnyElement {
     let run = move |_: &ClickEvent, cx: &mut App| run(cx);
-    drawn(
-        id.into(),
-        text.into(),
-        name.into(),
-        kind,
-        run,
-        Press::Ready,
-        ink,
-    )
+    drawn(id.into(), text, name, kind, run, Press::Ready, ink)
 }
 
 pub(super) fn radio_mark(picked: bool) -> &'static str {
@@ -277,12 +264,11 @@ pub(super) fn radio_mark(picked: bool) -> &'static str {
 
 pub(super) fn radio_button(
     id: impl Into<ElementId>,
-    text: impl Into<SharedString>,
+    text: Words,
     picked: bool,
     pick: impl Fn(&mut App) + 'static,
     ink: &Ink,
 ) -> AnyElement {
-    let text = text.into();
     let button = sans(500, 15.)
         .id(id)
         .control(Role::RadioButton, text.clone())
@@ -313,7 +299,7 @@ impl Global for Copied {}
 #[derive(IntoElement)]
 pub(super) struct CopyButton {
     id: SharedString,
-    label: SharedString,
+    label: Words,
     mark: SharedString,
     text: Box<dyn Fn(&App) -> String>,
     ink: Ink,
@@ -322,7 +308,7 @@ pub(super) struct CopyButton {
 /// A copy button whose text is made as it is pressed; it says Copied until something else is.
 pub(super) fn copy_button_of(
     id: impl Into<SharedString>,
-    label: impl Into<SharedString>,
+    label: Words,
     text: impl Fn(&App) -> String + 'static,
     ink: &Ink,
 ) -> CopyButton {
@@ -330,7 +316,7 @@ pub(super) fn copy_button_of(
     CopyButton {
         mark: id.clone(),
         id,
-        label: label.into(),
+        label,
         text: Box::new(text),
         ink: *ink,
     }
@@ -338,14 +324,14 @@ pub(super) fn copy_button_of(
 
 pub(super) fn copy_button(
     id: impl Into<SharedString>,
-    label: impl Into<SharedString>,
+    label: Words,
     text: impl Into<SharedString>,
     ink: &Ink,
 ) -> CopyButton {
     let text = text.into();
     CopyButton {
         id: id.into(),
-        label: label.into(),
+        label,
         mark: text.clone(),
         text: Box::new(move |_| text.to_string()),
         ink: *ink,
@@ -353,12 +339,12 @@ pub(super) fn copy_button(
 }
 
 impl CopyButton {
-    fn said(&self, cx: &App) -> SharedString {
+    fn said(&self, cx: &App) -> Words {
         let copied = cx
             .try_global::<Copied>()
             .and_then(|copied| copied.0.as_ref());
         match copied == Some(&(self.id.clone(), self.mark.clone())) {
-            true => ducktape_host::locale::says(cx, "Copied", "복사됨").into(),
+            true => ducktape_host::locale::says(cx, "Copied", "복사됨"),
             false => self.label.clone(),
         }
     }
@@ -387,8 +373,8 @@ impl RenderOnce for CopyButton {
 
 fn drawn(
     id: ElementId,
-    text: SharedString,
-    name: SharedString,
+    text: Words,
+    name: Words,
     kind: Kind,
     run: impl Fn(&ClickEvent, &mut App) + 'static,
     press: Press,
@@ -439,7 +425,7 @@ fn drawn(
 
 pub(super) fn switch(
     id: impl Into<ElementId>,
-    name: impl Into<SharedString>,
+    name: Words,
     on: bool,
     flip: impl Fn(&mut App) + 'static,
     ink: &Ink,
@@ -475,7 +461,7 @@ pub(super) fn switch(
 
 /// `<span role=alert>`: `400 13px/1.5` in danger, read out at once as it
 /// shows.
-pub(super) fn alert(id: &'static str, said: String, ink: &Ink) -> AnyElement {
+pub(super) fn alert(id: &'static str, said: Words, ink: &Ink) -> AnyElement {
     let alert = sans(400, 13.)
         .line_height(px(13. * 1.5))
         .id(id)
@@ -489,7 +475,7 @@ pub(super) fn alert(id: &'static str, said: String, ink: &Ink) -> AnyElement {
 /// `13px` muted. Pressed, it runs `run`.
 pub(super) fn link_running(
     id: &'static str,
-    text: impl Into<SharedString>,
+    text: Words,
     run: impl Fn(&mut App) + 'static,
     small: bool,
     ink: &Ink,
@@ -501,13 +487,12 @@ pub(super) fn link_running(
 /// 0.3; busy, the loading circle turns after its words.
 pub(super) fn link_pressed(
     id: &'static str,
-    text: impl Into<SharedString>,
+    text: Words,
     run: impl Fn(&mut App) + 'static,
     small: bool,
     press: Press,
     ink: &Ink,
 ) -> AnyElement {
-    let text = text.into();
     let disabled = press != Press::Ready;
     let (size, color) = match small {
         true => (13., ink.muted),
@@ -602,7 +587,7 @@ pub(super) fn field_box(
 
 #[cfg(test)]
 mod tests {
-    use super::Ink;
+    use super::{Ink, Words};
     use gpui_kit::{Hsla, IntoElement as _, Rgba, Styled as _};
 
     /// A focused field's box wears the field mark, its border in the ring's
@@ -637,13 +622,13 @@ mod tests {
                 .flex_col()
                 .child(super::copy_button(
                     "socket",
-                    "Copy",
+                    Words::as_is("Copy"),
                     "/run/ducktape.sock",
                     &ink,
                 ))
                 .child(super::copy_button(
                     "guide",
-                    "Copy instructions",
+                    Words::as_is("Copy instructions"),
                     "Run the agent",
                     &ink,
                 ))
@@ -657,9 +642,9 @@ mod tests {
         let window = cx.open_window(gpui_kit::size(px(400.), px(200.)), |_, _| Copies);
         let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
         let ink = Ink::of(design::Look::default(), false);
-        let said = |native: &mut gpui_kit::VisualTestContext, id, label, text| {
+        let said = |native: &mut gpui_kit::VisualTestContext, id, label: &'static str, text| {
             native.update(|_, cx| {
-                super::copy_button(id, label, text, &ink)
+                super::copy_button(id, Words::as_is(label), text, &ink)
                     .said(cx)
                     .to_string()
             })
@@ -808,7 +793,8 @@ mod tests {
                         let mut both = Vec::new();
                         for (nth, kind) in [Kind::Secondary, Kind::Primary].into_iter().enumerate()
                         {
-                            let mut button = button(nth, "Go", kind, |_| {}, Press::Ready, &ink);
+                            let mut button =
+                                button(nth, Words::as_is("Go"), kind, |_| {}, Press::Ready, &ink);
                             let button = button
                                 .downcast_mut::<Stateful<Div>>()
                                 .expect("a shell button is a Stateful<Div>");

@@ -19,7 +19,7 @@ use super::live::{HostLive, HostPublication, LEND_ENDED, Lender, Subscribed, Tra
 use super::node::spawn_host_subscription;
 use super::voice::{Hears, Mic, Speaks, VOICE_BITRATE};
 use super::*;
-use crate::backend::live::media::{AUDIO_GROUP, AudioNumbering, VOICE_PRIORITY};
+use crate::backend::live::media::{AudioNumbering, VOICE_PRIORITY};
 use crate::backend::live::{Data, Mode, Object, Start};
 
 const PACKET: Duration = Duration::from_millis(20);
@@ -117,7 +117,7 @@ fn lend_room(
 }
 
 pub(super) fn lend(view: &mut View, id: u64, payload: &[u8]) {
-    let ask = match methods::decode::<VoiceLend>(payload) {
+    let ask = match wire::decode_asked::<VoiceLend>(payload) {
         Ok(ask) => ask,
         Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
     };
@@ -155,7 +155,7 @@ pub(super) fn lend(view: &mut View, id: u64, payload: &[u8]) {
     spawn_host_subscription(view, id, move |mut items| async move {
         let _lending = lending;
         while let Some(lent) = hearing.recv().await {
-            let bytes = Ok(methods::encode(&lent));
+            let bytes = Ok(wire::encode(&lent));
             if matches!(lent, VoiceLent::Ended { .. }) {
                 return items.end(bytes);
             }
@@ -220,7 +220,7 @@ fn claim(key: &str, program: &str, room: &str) -> Result<Claimed, String> {
 }
 
 pub(super) fn join(view: &mut View, id: u64, payload: &[u8]) {
-    let ask = match methods::decode::<VoiceJoin>(payload) {
+    let ask = match wire::decode_asked::<VoiceJoin>(payload) {
         Ok(ask) => ask,
         Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
     };
@@ -417,7 +417,10 @@ impl Reading {
                     body,
                 }) = item
                 {
-                    source.push(group * u64::from(AUDIO_GROUP) + u64::from(object), body);
+                    source.push(
+                        group * u64::from(wire::track::VOICE_PACKETS_A_GROUP) + u64::from(object),
+                        body,
+                    );
                 }
             }
         }))

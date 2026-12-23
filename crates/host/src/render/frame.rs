@@ -255,6 +255,7 @@ impl ViewTree {
         let touched = self.arrived(&mut root, &styles, touched);
         self.root = root;
         self.styles = drawn;
+        self.find_title_row();
         self.touch_all(&touched, cx);
     }
 }

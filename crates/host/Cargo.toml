@@ -30,6 +30,7 @@ wasmtime = ["dep:wasmtime", "describe/host"]
 # the notifiers, the store and the notification centre, the backend.
 ui = [
     "dep:gpui-kit",
+    "ducktape-locale/ui",
     "gpui-kit/component",
     "dep:gpui-base",
     "dep:image",
@@ -46,10 +47,8 @@ live-client = [
     "dep:webpki",
     "dep:tokio-tungstenite",
 ]
-# `socket.open` and `socket.send`: a view's websocket to a host its manifest lists, natively over
-# tungstenite and with `browser` over the page's own WebSocket (`rt::socket`). Without it the host
-# answers neither.
-sockets = ["dep:tokio-tungstenite"]
+# the store files held across processes (`runtime/store`). With `browser` on it does not.
+sockets = []
 # the AX door (`src/ax`): the windows' trees through the wrapped platform, served while Debug mode
 # is on. Every shell that can listen on a port turns it on, the desktop and the phone; a browser
 # page cannot
@@ -74,9 +73,10 @@ call = ["av", "ducktape-av/call", "dep:ducktape-voice-call"]
 # sounds and calls the page's media (`crates/av`'s `web`)
 browser = []
 # `link.catch`: a page opened in the person's browser and its one request back to a loopback port
-# on this computer caught (`src/browser.rs`, `rt::net`). The desktop turns it on; a phone or a
-# browser page has no loopback the person's browser comes back to
-catch = []
+# on this computer caught (`src/browser.rs`, `rt::net`), which answers a page in the reader's
+# language. The desktop turns it on; a phone or a browser page has no loopback the person's browser
+# comes back to
+catch = ["ui"]
 # a passkey makes or joins an account (`backend/passkey.rs`), keyscheme reading its answer and
 # checking the frame it signs: the desktop and the web shell, which offer passkeys. Off by
 # default, so the host stays key-blind (tools/dep-gate.sh row 1)
@@ -95,6 +95,7 @@ recovery = ["dep:keystore", "dep:commonware-cryptography", "dep:commonware-codec
 test-support = ["ui", "door", "catch", "gpui-kit/test-support", "wasmtime", "dep:wat", "dep:libc", "ducktape-a11y-platform?/test-support"]
 
 [dependencies]
+ducktape-locale.workspace = true
 # without gpui-kit's `multithreaded`, which a browser build cannot take on stable; the app and
 # the phone name gpui-kit with it
 gpui-kit = { version = "=0.8.1", optional = true, default-features = false }
@@ -147,12 +148,10 @@ gif = { version = "0.14", optional = true }
 tokio = { version = "1", features = ["io-util", "macros", "rt", "sync", "time"] }
 # the live lane's wire (`backend/live/client.rs`): its types from core's leaf crate
 live-wire.workspace = true
-# the node address's host, which the QUIC dial resolves: reqwest's own parser, already in the graph
+# the node address's host, which the QUIC dial resolves: the node client's own parser, already in the graph
 url = "2"
 # the OS's preferred languages, most wanted first (`locale.rs`): cosmic-text's own, already in the graph
 sys-locale = "0.3"
-# `link.read`'s http(s) links, fetched from this machine (`runtime/kernel/node/link.rs`): the node client's own, already in the graph
-reqwest = { workspace = true, features = ["stream"] }
 tracing.workspace = true
 # whether app.log still names the file a log writer holds (`backend/app_log.rs`), already in the graph
 same-file = "1"
@@ -191,7 +190,7 @@ node-seal.workspace = true
 # a secret on its way to a node: an age file sealed to the one-time recipient the node hands out
 delivery.workspace = true
 borsh-json.workspace = true
-rt = { package = "ducktape-rt", path = "../rt", features = ["http", "tls"] }
+rt = { package = "ducktape-rt", path = "../rt", features = ["tls"] }
 view-runner = { path = "../view-runner" }
 # an artifact's file read and followed (`runtime/kernel/node/artifact.rs`): the files program's own query and reply
 files.workspace = true

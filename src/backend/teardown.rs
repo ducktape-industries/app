@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
+use ducktape_host::locale::{Phrase, phrase};
 use ducktape_teardown::{Chain, Computer, Ended, Found, Place, What, Why};
 
 pub(crate) struct ThisComputer;
@@ -10,16 +11,19 @@ pub(crate) struct ThisComputer;
 pub(crate) static THIS_COMPUTER: ThisComputer = ThisComputer;
 
 impl Computer for ThisComputer {
-    fn workspace(&self, chain: &Chain) -> rt::Fut<'static, Result<Found, String>> {
+    fn workspace(&self, chain: &Chain) -> rt::Fut<'static, Result<Found, Phrase>> {
         let chain = chain.clone();
         Box::pin(async move {
             let reading = move || {
                 let kept = super::local_node::workspaces();
                 kept.map(|kept| workspace_of(kept, &chain))
             };
-            rt::task::blocking(reading)
-                .await
-                .map_err(|_| "reading the node workspaces did not finish".to_owned())?
+            rt::task::blocking(reading).await.map_err(|_| {
+                phrase(
+                    "reading the node workspaces did not finish",
+                    "노드 작업 폴더 읽기를 마치지 못했습니다.",
+                )
+            })?
         })
     }
 
@@ -30,15 +34,20 @@ impl Computer for ThisComputer {
         })
     }
 
-    fn node_key(&self, workspace: PathBuf) -> rt::Fut<'static, Result<Vec<u8>, String>> {
+    fn node_key(&self, workspace: PathBuf) -> rt::Fut<'static, Result<Vec<u8>, Phrase>> {
         Box::pin(async move {
             rt::task::blocking(move || super::invite::public_key_in(&workspace))
                 .await
-                .map_err(|_| "reading the node's key did not finish".to_owned())?
+                .map_err(|_| {
+                    phrase(
+                        "reading the node's key did not finish",
+                        "노드 키 읽기를 마치지 못했습니다.",
+                    )
+                })?
         })
     }
 
-    fn places(&self, chain: &Chain) -> rt::Fut<'static, Vec<Result<Place, String>>> {
+    fn places(&self, chain: &Chain) -> rt::Fut<'static, Vec<Result<Place, Phrase>>> {
         let chain = chain.clone();
         Box::pin(async move {
             let os = ducktape_host::contract::os();
@@ -50,7 +59,7 @@ impl Computer for ThisComputer {
                 chain.founded,
                 chain.genesis.as_ref(),
             );
-            let halo = super::halos::folder_of(&chain.name, chain.founded);
+            let halo = super::halos::folder_of(&chain.name, chain.founded).map_err(super::no_home);
             let looked = rt::task::blocking(move || {
                 let mut places = Vec::new();
                 match keys {
@@ -72,18 +81,19 @@ impl Computer for ThisComputer {
                 }
                 places
             });
-            let unread = "reading this network's folders did not finish";
-            looked
-                .await
-                .unwrap_or_else(|_| vec![Err(unread.to_owned())])
+            let unread = phrase(
+                "reading this network's folders did not finish",
+                "이 네트워크의 폴더 읽기를 마치지 못했습니다.",
+            );
+            looked.await.unwrap_or_else(|_| vec![Err(unread)])
         })
     }
 
-    fn leave(&self, workspace: PathBuf) -> rt::Fut<'static, Result<(), String>> {
+    fn leave(&self, workspace: PathBuf) -> rt::Fut<'static, Result<(), Phrase>> {
         Box::pin(async move { super::local_node::left(workspace).await })
     }
 
-    fn stop_node(&self, workspace: PathBuf) -> rt::Fut<'static, Result<(), String>> {
+    fn stop_node(&self, workspace: PathBuf) -> rt::Fut<'static, Result<(), Phrase>> {
         Box::pin(async move { super::local_node::taken_off(workspace).await })
     }
 
@@ -233,6 +243,7 @@ mod tests {
         };
         let (path, why) = &unsaid[0];
         assert_eq!(*path, broken);
+        let why = why.of(ducktape_host::locale::Tongue::English);
         let descriptor = broken.join(DESCRIPTOR).display().to_string();
         assert!(why.contains(&descriptor), "{why}");
     }

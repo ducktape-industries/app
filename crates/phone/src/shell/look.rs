@@ -2,14 +2,15 @@
 //! roles, fixed sizes and palette (mobile `src/design/theme.ts`,
 //! `src/design/tokens.gen.ts`, dev 6f23151; the palette is the `design`
 //! crate's, which the Expo tokens are generated from). Screens the Expo app
-//! has are ported to these numbers exactly; screens it lacks (Home, the
-//! capsule, Open) are drawn with them (design `fidelity/TARGET.md`).
+//! has are ported to these numbers exactly; screens it lacks (Home, Open,
+//! a program's title row) are drawn with them (design `fidelity/TARGET.md`).
 
 use ducktape_host::a11y::Control as _;
 use ducktape_host::fonts::FAMILY_UI;
+use ducktape_host::locale::{Tongue, Words};
 use gpui_kit::{
     App, ClickEvent, Div, FontWeight, Hsla, InteractiveElement as _, ParentElement as _, Rgba,
-    StatefulInteractiveElement as _, Styled as _, Window, div, px, rgb, svg,
+    Stateful, StatefulInteractiveElement as _, Styled as _, Window, div, px, rgb, svg,
 };
 use view_wire::manifest::Tint;
 
@@ -157,23 +158,19 @@ pub fn header(
     id: &'static str,
     back: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
     palette: Palette,
+    t: Tongue,
 ) -> Div {
-    let back = div()
-        .id(id)
-        .control(gpui_kit::Role::Button, "Back")
-        .size(px(HIT))
-        .flex_none()
-        .flex()
-        .items_center()
-        .justify_center()
-        .active(|style| style.opacity(PRESSED))
-        .child(
-            svg()
-                .path("icons/arrow-left.svg")
-                .size(px(ICON_HIT))
-                .text_color(palette.foreground()),
-        )
-        .on_click(back);
+    bar(palette).child(hit(
+        id,
+        t.says("Back", "뒤로"),
+        "icons/arrow-left.svg",
+        back,
+        palette,
+    ))
+}
+
+/// A title row, empty: [`header`]'s, and the one over a view that has none.
+pub fn bar(palette: Palette) -> Div {
     div()
         .h(px(HEADER))
         .flex_none()
@@ -184,7 +181,33 @@ pub fn header(
         .border_b_1()
         .border_color(palette.border())
         .bg(palette.background())
-        .child(back)
+}
+
+/// A control in a title row: its icon in the 44 a finger takes.
+pub fn hit(
+    id: &'static str,
+    name: Words,
+    icon: &'static str,
+    press: impl Fn(&ClickEvent, &mut Window, &mut App) + 'static,
+    palette: Palette,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .control(gpui_kit::Role::Button, name)
+        .debug_selector(move || id.to_owned())
+        .size(px(HIT))
+        .flex_none()
+        .flex()
+        .items_center()
+        .justify_center()
+        .active(|style| style.opacity(PRESSED))
+        .child(
+            svg()
+                .path(icon)
+                .size(px(ICON_HIT))
+                .text_color(palette.foreground()),
+        )
+        .on_click(press)
 }
 
 /// The palette of the kit theme's mode: the appearance the Account tab chose,

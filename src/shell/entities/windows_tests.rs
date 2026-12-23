@@ -7,9 +7,14 @@ use crate::runtime::WindowKey;
 use crate::shell::WindowKind;
 use crate::ui::layout::{EMPTY, Frame};
 use ducktape_host::contract::testing::{TestHost, host_for_test, windows_asked_for_test};
+use ducktape_host::locale::{Both, Phrase, Tongue};
 use gpui_kit::{AppContext as _, Bounds, TestAppContext, VisualTestContext, point, px, size};
 
 const DESK: (f32, f32) = (1280., 764.);
+
+fn english(said: &Phrase) -> String {
+    said.of(Tongue::English).to_string()
+}
 
 /// The app's entities with a console open on a measured desk showing
 /// "chat", its OS window on the test platform; a window that closes is
@@ -215,7 +220,10 @@ fn a_link_opens_the_seat_and_a_bad_one_toasts(cx: &mut TestAppContext) {
         session.seed(state, cx);
     });
     listed(&app, &["link-test-here", "link-test-away"], cx);
-    let toast = |cx: &TestAppContext| app.toast.read_with(cx, |toast, _| toast.standing().clone());
+    let toast = |cx: &TestAppContext| {
+        app.toast
+            .read_with(cx, |toast, _| english(toast.standing()))
+    };
     let open = |link: &str, cx: &mut TestAppContext| {
         app.windows.update(cx, |windows, cx| {
             windows.open_link(&windows.home().clone(), link, None, cx)
@@ -317,8 +325,8 @@ fn an_update_notices_row_reaches_the_bell_and_opens_updates(cx: &mut TestAppCont
     app.notifications.read_with(cx, |notifications, _| {
         let at = crate::runtime::notify::wall();
         notifications.center().lock().post_host(
-            "Ducktape 0.2.0 is ready.",
-            "Restart to update.",
+            Phrase::as_is("Ducktape 0.2.0 is ready."),
+            Phrase::as_is("Restart to update."),
             "update",
             at,
         )
@@ -621,7 +629,10 @@ fn a_bad_links_notice_stays_and_the_same_one_again_is_no_news(cx: &mut TestAppCo
     });
     listed(&app, &["notice-test"], cx);
     let (seen, _seen) = notifies(&app.toast, cx);
-    let toast = |cx: &TestAppContext| app.toast.read_with(cx, |toast, _| toast.standing().clone());
+    let toast = |cx: &TestAppContext| {
+        app.toast
+            .read_with(cx, |toast, _| english(toast.standing()))
+    };
     let open = |cx: &mut TestAppContext| {
         app.windows.update(cx, |windows, cx| {
             windows.open_link(
@@ -715,10 +726,10 @@ fn opening_a_view_keeps_its_badge_until_the_view_clears_it(cx: &mut TestAppConte
 fn what_was_done_is_said_for_3_6_s_with_two_notifies(cx: &mut TestAppContext) {
     let app = cx.update(entities);
     let (seen, _seen) = notifies(&app.toast, cx);
-    let up = |cx: &TestAppContext| app.toast.read_with(cx, |toast, _| toast.passing().clone());
+    let up = |cx: &TestAppContext| app.toast.read_with(cx, |toast, _| english(toast.passing()));
     let say = |cx: &mut TestAppContext| {
         app.toast
-            .update(cx, |toast, cx| toast.done("Saved.".into(), cx))
+            .update(cx, |toast, cx| toast.done(Phrase::as_is("Saved."), cx))
     };
     say(cx);
     assert_eq!(up(cx), "Saved.");
@@ -745,18 +756,21 @@ fn what_was_done_is_said_for_3_6_s_with_two_notifies(cx: &mut TestAppContext) {
 fn a_failure_stays_until_it_is_dismissed_or_no_longer_so(cx: &mut TestAppContext) {
     use ducktape_host::session::{SHOWN_FOR, SessionEvent};
     let app = cx.update(entities);
-    let up = |cx: &TestAppContext| app.toast.read_with(cx, |toast, _| toast.standing().clone());
+    let up = |cx: &TestAppContext| {
+        app.toast
+            .read_with(cx, |toast, _| english(toast.standing()))
+    };
     let say = |event: SessionEvent, cx: &mut TestAppContext| {
         app.session.update(cx, |_, cx| cx.emit(event));
         cx.run_until_parked();
     };
     let long_after = |cx: &mut TestAppContext| {
         app.toast
-            .update(cx, |toast, cx| toast.done("Copied".into(), cx));
+            .update(cx, |toast, cx| toast.done(Phrase::as_is("Copied"), cx));
         cx.executor().advance_clock(SHOWN_FOR * 10);
         cx.run_until_parked();
     };
-    say(SessionEvent::Failed("Not saved.".into()), cx);
+    say(SessionEvent::Failed(Phrase::as_is("Not saved.")), cx);
     long_after(cx);
     assert_eq!(up(cx), "Not saved.");
     say(SessionEvent::Reaching, cx);
@@ -766,7 +780,7 @@ fn a_failure_stays_until_it_is_dismissed_or_no_longer_so(cx: &mut TestAppContext
 
     let missed = "Nothing answered.";
     app.toast
-        .update(cx, |toast, cx| toast.unreached(missed.into(), cx));
+        .update(cx, |toast, cx| toast.unreached(Phrase::as_is(missed), cx));
     long_after(cx);
     assert_eq!(up(cx), "Nothing answered.");
     say(SessionEvent::Reaching, cx);
@@ -1008,7 +1022,7 @@ fn the_windows_follow_what_opens_over_a_desk(cx: &mut TestAppContext) {
         .account
         .read_with(cx, |account, _| account.get().approve.clone());
     assert_eq!(found, None, "Approve closed and kept what it found");
-    let toast = app.toast.read_with(cx, |toast, _| toast.passing().clone());
+    let toast = app.toast.read_with(cx, |toast, _| english(toast.passing()));
     assert!(toast.starts_with("Approved."), "{toast:?}");
 }
 
@@ -1025,15 +1039,7 @@ fn a_views_ask_never_replaces_an_open_dialog(cx: &mut TestAppContext) {
         .windows
         .read_with(cx, |windows, _| windows.own(key).unwrap().overlays.clone());
     let open = |cx: &TestAppContext| overlays.read_with(cx, |it, _| *it.get());
-    let words = consent::Words {
-        title: consent::ACCOUNT,
-        said: "chat asks to suspend agent #3.".into(),
-        id: None,
-        shown: Some("#3".into()),
-        described: false,
-        card: Default::default(),
-        removal: None,
-    };
+    let words = Both::<consent::Card>::default();
     overlays.update(cx, |it, cx| it.open(Overlay::Approve, cx));
     let _told = consent::queue("chat", 0, words.clone()).expect("queued");
     app.windows
@@ -1075,20 +1081,7 @@ fn a_card_follows_its_request_off(cx: &mut TestAppContext) {
     let overlays = app
         .windows
         .read_with(cx, |windows, _| windows.own(key).unwrap().overlays.clone());
-    let told = consent::queue(
-        "chat",
-        0,
-        consent::Words {
-            title: consent::ACCOUNT,
-            said: "chat asks to suspend agent #3.".into(),
-            id: None,
-            shown: Some("#3".into()),
-            described: false,
-            card: Default::default(),
-            removal: None,
-        },
-    )
-    .expect("queued");
+    let told = consent::queue("chat", 0, Default::default()).expect("queued");
     let (asked, _) = consent::front().unwrap();
     app.windows
         .update(cx, |windows, cx| windows.sync_consent(cx));
@@ -3290,8 +3283,8 @@ fn a_launch_handed_a_notice_row_opens_that_row(cx: &mut TestAppContext) {
     app.notifications.read_with(cx, |notifications, _| {
         let at = crate::runtime::notify::wall();
         notifications.center().lock().post_host(
-            "Ducktape 0.2.0 is ready.",
-            "Restart to update.",
+            Phrase::as_is("Ducktape 0.2.0 is ready."),
+            Phrase::as_is("Restart to update."),
             "update",
             at,
         )

@@ -6,6 +6,7 @@
 //! `Intent::Badge` (`Seats`), and go when the network is left.
 use super::{Session, SessionEvent};
 use crate::runtime::{Link, Network, RailRow, Roster};
+use ducktape_locale::{Phrase, phrase};
 use futures::StreamExt as _;
 use futures::channel::mpsc::UnboundedReceiver;
 use gpui_kit::{App, AssetSource, Context, Entity, Subscription, Task, WeakEntity};
@@ -219,7 +220,7 @@ pub enum Opening {
     Seat {
         program: &'static str,
         route: Option<String>,
-        notice: Option<String>,
+        notice: Option<Phrase>,
     },
     /// A chain link to `program` on another chain, `chain`: not
     /// this chain's page to show, read before anything this network lists.
@@ -232,7 +233,7 @@ pub enum Opening {
     /// An address for the system browser.
     Browser(String),
     /// Nothing opens; the notice says why.
-    Nothing(String),
+    Nothing(Phrase),
     /// A link asked before what picks its view, or this network's chain, is read.
     Waiting,
 }
@@ -309,6 +310,13 @@ fn taken(
     })
 }
 
+fn unknown_link() -> Phrase {
+    phrase(
+        "This link is not one this app opens.",
+        "이 앱이 여는 링크가 아닙니다.",
+    )
+}
+
 fn opening(
     parsed: Link,
     lists: impl Fn(&str) -> bool,
@@ -333,9 +341,10 @@ fn opening(
     }
     match parsed {
         Link::View { program, route } => seat(program, route, None),
-        Link::Chain(parsed) if !lists(&parsed.program) => {
-            Opening::Nothing(format!("No view here opens {} links.", parsed.program))
-        }
+        Link::Chain(parsed) if !lists(&parsed.program) => Opening::Nothing(phrase(
+            format!("No view here opens {} links.", parsed.program),
+            format!("{} 링크를 여는 화면이 없습니다.", parsed.program),
+        )),
         Link::Chain(parsed) => {
             let program = crate::runtime::intern(&parsed.program);
             let route = parsed.tail.join("/");
@@ -343,12 +352,15 @@ fn opening(
             if opens_there {
                 seat(program, (!route.is_empty()).then_some(route), None)
             } else {
-                let said = format!("{program} can't open that part of the link.");
+                let said = phrase(
+                    format!("{program} can't open that part of the link."),
+                    format!("{program}에서 링크의 그 부분을 열 수 없습니다."),
+                );
                 seat(program, None, Some(said))
             }
         }
         Link::Web(url) => Opening::Browser(url),
-        Link::Unknown => Opening::Nothing("This link is not one this app opens.".into()),
+        Link::Unknown => Opening::Nothing(unknown_link()),
     }
 }
 
@@ -591,11 +603,14 @@ mod tests {
         assert_eq!(super::elsewhere(&home, here), None);
         assert_eq!(
             opening(Link::Chain(link(here, "forge", &[])), lists),
-            Opening::Nothing("No view here opens forge links.".into())
+            Opening::Nothing(phrase(
+                "No view here opens forge links.",
+                "forge 링크를 여는 화면이 없습니다."
+            ))
         );
         assert_eq!(
             opening(Link::Unknown, lists),
-            Opening::Nothing("This link is not one this app opens.".into())
+            Opening::Nothing(unknown_link())
         );
         assert_eq!(
             opening(Link::Web("https://ducktape.dev".into()), lists),
@@ -683,7 +698,7 @@ mod tests {
         let (_send, changes) = futures::channel::mpsc::unbounded();
         let session = cx.update(crate::session::tests::session);
         let rail = cx.new(|cx| Rail::new(network, roster, changes, &session, cx));
-        crate::runtime::opens::seen(here, CANVAS, vec!["grida".into()], false);
+        crate::runtime::opens::seen(here, CANVAS, vec!["grida".into()]);
         let tail = ["shared", "design", "box.grida", "desktop-light"];
         let canvas = Opening::Seat {
             program: CANVAS,
@@ -698,7 +713,7 @@ mod tests {
             assert_eq!(opened, canvas, "{link}");
             assert_eq!(framed, canvas, "{link}");
         }
-        crate::runtime::opens::seen(here, CANVAS, Vec::new(), false);
+        crate::runtime::opens::seen(here, CANVAS, Vec::new());
     }
 
     #[test]
@@ -740,7 +755,7 @@ mod tests {
         let rail = cx.new(|cx| Rail::new(network.clone(), roster.clone(), changes, &session, cx));
         let (seen, _observing) = crate::session::tests::notifies(&rail, cx);
         let note = |cx: &mut TestAppContext| rail.read_with(cx, |rail, _| rail.rows()[0].note);
-        assert_eq!(note(cx), Some("Loading"));
+        assert_eq!(note(cx), Some(crate::runtime::Note::Loading));
 
         crate::runtime::seat_for_test(&network, PROGRAM, 400);
         send.unbounded_send(()).unwrap();

@@ -5,9 +5,10 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, mpsc};
 
 use cpal::traits::{DeviceTrait as _, StreamTrait as _};
+use ducktape_locale::{Phrase, phrase};
 
 use crate::backend::{self, StreamEvent};
-use crate::feed::{Lease, Status, speaker_problem};
+use crate::feed::{Lease, Status, in_english, speaker_problem};
 use crate::owner::{Owner, Sink};
 use crate::platform;
 
@@ -42,7 +43,7 @@ fn serve(owner: &'static Owner<dyn Plays>, device: &Option<String>) -> Option<St
     };
     let stream = match opened(owner, &speaker, device, move |why| ends(why)) {
         Ok(stream) => stream,
-        Err(error) => return Some(backend::refused(&error)),
+        Err(status) => return Some(status),
     };
     owner.on_change(device, move || {
         let _ = tell.send(Woke::Leases);
@@ -65,8 +66,9 @@ fn opened(
     speaker: &cpal::Device,
     device: &Option<String>,
     ends: impl Fn(Status) + Send + 'static,
-) -> Result<cpal::Stream, cpal::Error> {
-    let config = speaker.default_output_config()?;
+) -> Result<cpal::Stream, Status> {
+    let refused = |error| backend::refused(&error);
+    let config = speaker.default_output_config().map_err(refused)?;
     let channels = usize::from(config.channels()).max(1);
     let rate = config.sample_rate();
     let mut sum = Sum {
@@ -78,7 +80,7 @@ fn opened(
     };
     let on_error = move |error: cpal::Error| {
         if let StreamEvent::Ended(why) =
-            backend::stream_event(&error, platform::ROUTED_IN_PLACE, "speaker")
+            backend::stream_event(&error, platform::ROUTED_IN_PLACE, backend::SPEAKER)
         {
             ends(why);
         }
@@ -95,7 +97,7 @@ fn opened(
                 },
                 on_error,
                 None,
-            )?
+            )
         };
     }
     let stream = match config.sample_format() {
@@ -104,13 +106,14 @@ fn opened(
         cpal::SampleFormat::I32 => typed!(i32),
         cpal::SampleFormat::U16 => typed!(u16),
         other => {
-            return Err(cpal::Error::with_message(
-                cpal::ErrorKind::UnsupportedConfig,
-                format!("the speaker takes {other}"),
-            ));
+            return Err(Status::Failed(phrase(
+                format!("The speaker takes only {other} sound, which the app does not make."),
+                format!("스피커가 앱이 만들지 못하는 {other} 형식의 소리만 받습니다."),
+            )));
         }
-    };
-    stream.play()?;
+    }
+    .map_err(refused)?;
+    stream.play().map_err(refused)?;
     Ok(stream)
 }
 
@@ -250,7 +253,7 @@ impl Queued {
 }
 
 impl Sink for Queued {
-    fn told(&self, status: &Status, _: &str) {
+    fn told(&self, status: &Status, _: &Phrase) {
         if !matches!(status, Status::Starting | Status::Live) {
             (self.tell)(Told::Ended(status.clone()));
         }
@@ -354,7 +357,7 @@ fn played(
     loop {
         match told.recv() {
             Ok(Told::Low) => fill()?,
-            Ok(Told::Ended(status)) => return Err(speaker_problem(&status)),
+            Ok(Told::Ended(status)) => return Err(in_english(speaker_problem(&status))),
             Ok(Told::Played | Told::Stopped) | Err(_) => return Ok(()),
         }
     }
@@ -404,8 +407,9 @@ mod tests {
         let queued = Queued::whole(1000, vec![0.; 10], move |news| {
             let _ = tell.send(news);
         });
-        queued.told(&Status::Live, "");
-        queued.told(&Status::Gone("The speaker was disconnected.".into()), "");
+        queued.told(&Status::Live, &Phrase::default());
+        let gone = Status::Gone(Phrase::as_is("The speaker was disconnected."));
+        queued.told(&gone, &Phrase::default());
         assert_eq!(
             played(&told, || Ok(())),
             Err("The speaker was disconnected.".into())

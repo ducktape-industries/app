@@ -508,14 +508,19 @@ impl Describer for JscDescriber {
     fn describe(&self, op: Vec<u8>) -> rt::Fut<'static, Option<view_wire::methods::Description>> {
         let code = self.code.clone();
         Box::pin(async move {
-            let arg = base64::engine::general_purpose::STANDARD.encode(&op);
+            let answers = &describe::ANSWERS;
+            let exports: Vec<&str> = answers.iter().map(|(name, _)| *name).collect();
+            let op = base64::engine::general_purpose::STANDARD.encode(&op);
+            let arg = format!("{}:{op}", exports.join(","));
             let mut answered = ask(&code, &arg).await?;
             if matches!(&answered, Err(why) if why == DEAD) {
                 answered = ask(&code, &arg).await?;
             }
             let text = answered.ok()?;
             let bytes = answer::read(&text).outcome.ok()?;
-            view_wire::methods::Description::decode(&bytes)
+            let (told_by, description) = bytes.split_first()?;
+            let (_, read) = answers.get(usize::from(*told_by))?;
+            read(description)
         })
     }
 }

@@ -25,6 +25,7 @@ pub mod landing;
 mod net;
 pub mod oauth;
 pub mod relay;
+mod session;
 #[cfg(not(target_family = "wasm"))]
 pub mod ways;
 pub mod wire;
@@ -33,6 +34,7 @@ pub mod words;
 use abi::{BlobId, Refusal};
 use borsh::{BorshDeserialize, BorshSerialize};
 use bytes::Bytes;
+use ducktape_locale::{Phrase, Tongue, phrase};
 use futures::{Stream, StreamExt as _};
 use std::time::Duration;
 
@@ -59,17 +61,10 @@ pub trait Signer: Send + Sync {
     ) -> rt::Fut<'a, std::result::Result<Vec<u8>, SignError>>;
 }
 
-/// Why a [`Signer`] did not sign, in words for the person.
+/// Why a [`Signer`] did not sign, in words for the person: it is no `Display`, whose text would be
+/// one language's.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SignError(pub String);
-
-impl std::fmt::Display for SignError {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for SignError {}
+pub struct SignError(pub Phrase);
 
 /// Feature `commonware`: commonware-cryptography links aws-lc-rs on
 /// x86_64 and aarch64 whatever its features, which an Android build cannot
@@ -139,13 +134,13 @@ pub enum Error {
     /// what answered at the node's address is not the node: its body is someone else's page
     NotANode { status: u16 },
     /// no connection was made: nothing reached the node
-    Unreachable(String),
+    Unreachable(Phrase),
     /// the transport failed after the request may have gone out: whether
     /// the node acted on it is not known
-    Transport(String),
+    Transport(Phrase),
     /// no connection was made because this device found no way out: no
     /// network, no route, or no name lookup
-    Offline(String),
+    Offline(Phrase),
     /// the body did not decode as the type asked for
     Decode(Refusal),
 }
@@ -158,16 +153,36 @@ impl std::fmt::Display for Error {
             }
             Error::Failed { status, sentence } => write!(f, "node answered {status}: {sentence}"),
             Error::NotANode { status } => write!(f, "node answered {status}: {NOT_A_NODE}"),
-            Error::Unreachable(sentence)
-            | Error::Transport(sentence)
-            | Error::Offline(sentence) => {
-                write!(f, "{sentence}")
+            Error::Unreachable(why) | Error::Transport(why) | Error::Offline(why) => {
+                f.write_str(why.of(Tongue::English))
             }
         }
     }
 }
 
 impl Error {
+    /// What went wrong, to the person: the app's sentence, around the fault's own words.
+    pub fn said(&self) -> Phrase {
+        match self {
+            Error::Refused(refusal) => words::refused(&refusal.sentence),
+            Error::Decode(refusal) => words::unread(&refusal.sentence),
+            Error::NotANode { .. } => phrase(
+                "What answered is not a ducktape node. Check the address.",
+                "응답한 것이 ducktape 노드가 아닙니다. 주소를 확인하세요.",
+            ),
+            Error::Failed { status, sentence } => phrase(
+                format!("The node answered {status}: {sentence}"),
+                format!("노드가 {status}(으)로 답했습니다: {sentence}"),
+            ),
+            Error::Unreachable(why) | Error::Offline(why) => words::unreached(why),
+            Error::Transport(why) => words::because(
+                "The node's answer did not come back",
+                "노드의 답이 돌아오지 않았습니다",
+                why,
+            ),
+        }
+    }
+
     pub fn refused_by_the_node(&self) -> bool {
         matches!(self, Error::Refused(_))
     }
@@ -181,12 +196,18 @@ pub enum Asked {
     Node(Error),
 }
 
-impl std::fmt::Display for Asked {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl Asked {
+    /// Why nothing was answered, to the person.
+    pub fn said(self) -> Phrase {
         match self {
-            Asked::Unsigned(refused) => refused.fmt(f),
-            Asked::Node(error) => error.fmt(f),
+            Asked::Unsigned(refused) => refused.0,
+            Asked::Node(error) => identity::node_error(&error),
         }
+    }
+
+    /// Why nothing was answered, to a log.
+    pub fn logged(self) -> String {
+        self.said().of(Tongue::English).to_string()
     }
 }
 
@@ -204,6 +225,7 @@ pub struct Client {
     readers: Option<Readers>,
     network: std::sync::Arc<std::sync::Mutex<Option<String>>>,
     pass: std::sync::Arc<std::sync::Mutex<Option<(Tip, String)>>>,
+    session: std::sync::Arc<session::Session>,
 }
 
 impl Client {
@@ -211,20 +233,27 @@ impl Client {
         let base = base.into().trim_end_matches('/').to_owned();
         let http = net::of(None, &base);
         let reads = net::of(Some((READ_CONNECT, READ_IDLE)), &base);
-        Client::over(base, http, reads)
+        let session = session::of(&base);
+        Client::over(base, http, reads, session)
     }
 
     pub fn at(address: impl Into<String>) -> Client {
         let base = address.into().trim_end_matches('/').to_owned();
         let http = net::Net::new(None);
         let reads = net::Net::new(Some((READ_CONNECT, READ_IDLE)));
-        Client::over(base, http, reads)
+        Client::over(base, http, reads, Default::default())
     }
 
-    fn over(base: String, http: net::Net, reads: net::Net) -> Client {
+    fn over(
+        base: String,
+        http: net::Net,
+        reads: net::Net,
+        session: std::sync::Arc<session::Session>,
+    ) -> Client {
         Client {
             http,
             reads,
+            session,
             base,
             newest: Default::default(),
             block_time: Default::default(),
@@ -519,7 +548,8 @@ impl Client {
     }
 
     pub async fn tx_find(&self, ask: &TxFind) -> Result<TxFound> {
-        if self.serves(capabilities::TX_FIND).await? {
+        let capabilities = self.known_capabilities().await?;
+        if capabilities.serves(capabilities::TX_FIND) {
             return self.read_post(route::TX_FIND, ask).await;
         }
         let located = self
@@ -543,30 +573,59 @@ impl Client {
     }
 
     /// Each block's writes to `program`, values and all.
-    pub async fn changes(
-        &self,
-        program: &str,
-    ) -> Result<impl Stream<Item = Result<Change>> + Unpin> {
-        self.follow::<Change>(format!("{}/{program}", route::CHANGES))
-            .await
+    pub async fn changes(&self, program: &str) -> Result<rt::BoxStream<'static, Result<Change>>> {
+        self.writes(wire::Follow {
+            keys: false,
+            ..wire::Follow::keys(program)
+        })
+        .await
     }
 
-    /// Each block's writes to `program`, the keys alone (`?keys`): every
-    /// value `None`.
+    /// Each block's writes to `program`, the keys alone: every value `None`.
     pub async fn changed_keys(
         &self,
         program: &str,
-    ) -> Result<impl Stream<Item = Result<Change>> + Unpin> {
-        self.follow::<Change>(format!("{}/{program}?keys", route::CHANGES))
-            .await
+    ) -> Result<rt::BoxStream<'static, Result<Change>>> {
+        self.writes(wire::Follow::keys(program)).await
     }
 
+    /// The writes `follow` is told: on the one session the node's follows share, where it serves them, else
+    /// on a `/v1/changes` socket.
+    async fn writes(&self, follow: wire::Follow) -> Result<rt::BoxStream<'static, Result<Change>>> {
+        let following = match self.on_session(|_| follow.clone()).await? {
+            session::On::Session(following) => following,
+            session::On::Socket(_) => {
+                let keys = match follow.keys {
+                    true => "?keys",
+                    false => "",
+                };
+                let path = format!("{}/{}{keys}", route::CHANGES, follow.program.as_str());
+                return self.follow::<Change>(path).await;
+            }
+        };
+        let pushed = session::pushes(self.session.clone(), following);
+        Ok(Box::pin(pushed.filter_map(|pushed| {
+            std::future::ready(pushed.map(changed).transpose())
+        })))
+    }
+
+    /// A follow of the `writes` it names of `program`'s changes and of the queries `Watching` asks on it: on
+    /// the one session the node's follows share, where it serves them, else on a socket of its own.
     pub async fn watch(
         &self,
         program: &str,
-        capabilities: &capabilities::Capabilities,
-    ) -> Result<(Watching, impl Stream<Item = Result<Pushed>> + Unpin + use<>)> {
-        let path = format!("{}/{program}{}", route::WATCH, capabilities.watch_query());
+        writes: wire::Writes,
+    ) -> Result<(Watching, rt::BoxStream<'static, Result<Pushed>>)> {
+        let named = |serves: &capabilities::Capabilities| serves.follow(program, writes.clone());
+        let follow = match self.on_session(named).await? {
+            session::On::Session(following) => {
+                let watching = Watching(Way::Session(following.watching()));
+                let pushed = session::pushes(self.session.clone(), following);
+                return Ok((watching, Box::pin(pushed)));
+            }
+            session::On::Socket(serves) => named(&serves),
+        };
+        let path = follow.socket();
         let (sending, socket) = self
             .read(
                 &path,
@@ -575,7 +634,29 @@ impl Client {
             .await?;
         let pushed = socket
             .map(|message| message.and_then(|bytes| abi::decode(&bytes).map_err(Error::Decode)));
-        Ok((Watching(sending), pushed))
+        Ok((Watching(Way::Socket(sending)), Box::pin(pushed)))
+    }
+
+    /// The follow `asks` of what the node serves, once the node took it on the session.
+    async fn on_session(
+        &self,
+        asks: impl Fn(&capabilities::Capabilities) -> wire::Follow,
+    ) -> Result<session::On<wire::follows::Following>> {
+        self.passing(|pass| {
+            let asks = &asks;
+            async move {
+                let asked = |follows: &wire::follows::Follows,
+                             serves: &capabilities::Capabilities| {
+                    follows.follow(pass.clone(), asks(serves))
+                };
+                let on = self.session.on(self, asked).await?;
+                if let session::On::Session(following) = &on {
+                    following.opened().await.map_err(session::ended)?;
+                }
+                Ok(on)
+            }
+        })
+        .await
     }
 
     /// The live session's websocket: its binary messages each way, ending only when the
@@ -594,21 +675,28 @@ impl Client {
         self.http.duplex(&url).await
     }
 
-    pub async fn heads_kept(&self) -> Result<impl Stream<Item = Result<Head>> + Unpin> {
-        let url = format!("{}{}", self.base.replacen("http", "ws", 1), route::HEADS);
-        let socket = self.http.socket_kept(&url).await?;
+    pub async fn heads_kept(&self) -> Result<rt::BoxStream<'static, Result<Head>>> {
+        let heads = self.heads_opened().await?;
         let heard = self.clone();
-        let heads = socket.map(|message| {
-            message.and_then(|bytes| abi::decode::<Head>(&bytes).map_err(Error::Decode))
-        });
-        Ok(heads.inspect(move |head| {
+        Ok(Box::pin(heads.inspect(move |head| {
             if let Ok(head) = head {
                 heard.heard(Tip {
                     height: head.height,
                     id: head.id,
                 });
             }
-        }))
+        })))
+    }
+
+    async fn heads_opened(&self) -> Result<rt::BoxStream<'static, Result<Head>>> {
+        let on = self.session.on(self, |follows, _| follows.heads()).await?;
+        if let session::On::Session(heads) = on {
+            return Ok(Box::pin(session::heads(self.session.clone(), heads)));
+        }
+        let socket = self.http.socket_kept(&ws(&self.url(route::HEADS))).await?;
+        Ok(Box::pin(socket.map(|message| {
+            message.and_then(|bytes| abi::decode::<Head>(&bytes).map_err(Error::Decode))
+        })))
     }
 
     pub async fn answering(
@@ -628,7 +716,13 @@ impl Client {
                 }
             }
         }
-        Err(missed.unwrap_or_else(|| Error::Transport("no status was asked".into())))
+        let unasked = || {
+            Error::Transport(phrase(
+                "no status was asked",
+                "노드의 상태를 묻지 않았습니다",
+            ))
+        };
+        Err(missed.unwrap_or_else(unasked))
     }
 
     pub fn tries_until_answered(
@@ -651,17 +745,18 @@ impl Client {
         })
     }
 
-    async fn follow<T: BorshDeserialize>(
+    async fn follow<T: BorshDeserialize + 'static>(
         &self,
         path: String,
-    ) -> Result<impl Stream<Item = Result<T>> + Unpin> {
+    ) -> Result<rt::BoxStream<'static, Result<T>>> {
         let socket = self
             .read(&path, |url| async move {
                 self.http.socket_kept(&ws(&url)).await
             })
             .await?;
-        Ok(socket
-            .map(|message| message.and_then(|bytes| abi::decode(&bytes).map_err(Error::Decode))))
+        let told = socket
+            .map(|message| message.and_then(|bytes| abi::decode(&bytes).map_err(Error::Decode)));
+        Ok(Box::pin(told))
     }
 
     pub async fn setup(&self, closed: Vec<u8>) -> Result<Vec<u8>> {
@@ -733,13 +828,23 @@ impl Client {
         F: Fn(String) -> Answer,
         Answer: std::future::Future<Output = Result<T>>,
     {
+        self.passing(|pass| ask(self.passed(path, pass.as_deref())))
+            .await
+    }
+
+    async fn passing<T, F, Answer>(&self, ask: F) -> Result<T>
+    where
+        F: Fn(Option<String>) -> Answer,
+        Answer: std::future::Future<Output = Result<T>>,
+    {
         let sent = self.pass().await;
-        let answer = ask(self.passed(path, sent.as_deref())).await;
+        let passed = sent.is_some();
+        let answer = ask(sent).await;
         let anchor_refused = matches!(
             &answer,
             Err(Error::Refused(refusal)) if refusal.reason == abi::reason::ANCHOR
         );
-        let pass_aged_out = anchor_refused && sent.is_some();
+        let pass_aged_out = anchor_refused && passed;
         if !pass_aged_out {
             return answer;
         }
@@ -748,8 +853,7 @@ impl Client {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = None;
         self.status().await?;
-        let fresh = self.pass().await;
-        ask(self.passed(path, fresh.as_deref())).await
+        ask(self.pass().await).await
     }
 
     fn passed(&self, path: &str, pass: Option<&str>) -> String {
@@ -798,11 +902,39 @@ impl Client {
     }
 }
 
-pub struct Watching(futures::channel::mpsc::UnboundedSender<Vec<u8>>);
+/// The writes of a block a follow is told, as `/v1/changes` tells them.
+fn changed(pushed: Pushed) -> Option<Change> {
+    match pushed {
+        Pushed::Block {
+            height,
+            root,
+            writes,
+            ..
+        } => Some(Change {
+            height,
+            root,
+            writes,
+        }),
+        Pushed::Flushed { .. }
+        | Pushed::Answer { .. }
+        | Pushed::Seed { .. }
+        | Pushed::Seeded { .. } => None,
+    }
+}
+
+pub struct Watching(Way);
+
+enum Way {
+    Socket(futures::channel::mpsc::UnboundedSender<Vec<u8>>),
+    Session(wire::follows::Watching),
+}
 
 impl Watching {
-    pub fn send(&self, watch: &Watch) -> bool {
-        self.0.unbounded_send(abi::encode(watch)).is_ok()
+    pub fn send(&self, watch: Watch) -> bool {
+        match &self.0 {
+            Way::Socket(socket) => socket.unbounded_send(abi::encode(&watch)).is_ok(),
+            Way::Session(session) => session.send(watch),
+        }
     }
 }
 
@@ -1186,6 +1318,7 @@ mod tests {
             roles: abi::Roles::from_iter([(abi::role::IDENTITY, "identity")]),
         };
         let answers = [
+            ("404 Not Found", Vec::new()),
             (
                 "400 Bad Request",
                 abi::encode(&Refusal::new(abi::reason::ANCHOR, "aged")),
@@ -1208,7 +1341,7 @@ mod tests {
                     line.clear();
                 }
                 let head = format!(
-                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\n\r\n",
+                    "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                     body.len()
                 );
                 stream.write_all(head.as_bytes()).await.unwrap();
@@ -1217,10 +1350,11 @@ mod tests {
             }
             asked
         });
-        let watched = client
-            .watch("speech", &capabilities::Capabilities::default())
-            .await;
-        let refused = watched.err().unwrap();
+        let refused = client
+            .watch("speech", wire::Writes::Every)
+            .await
+            .err()
+            .unwrap();
         assert!(
             matches!(&refused, Error::Refused(refusal) if refusal.reason == abi::reason::PROTOCOL),
             "{refused}"
@@ -1234,9 +1368,10 @@ mod tests {
             let frame: Frame = abi::decode(&hex::hex_decode(pass).unwrap()).unwrap();
             frame.body.anchor
         };
-        assert_eq!(anchor_of(&asked[0]), slept);
-        assert!(asked[1].starts_with(&format!("GET {} ", route::STATUS)));
-        assert_eq!(anchor_of(&asked[2]), fresh.anchor());
+        assert!(asked[0].starts_with(&format!("GET {} ", route::CAPABILITIES)));
+        assert_eq!(anchor_of(&asked[1]), slept);
+        assert!(asked[2].starts_with(&format!("GET {} ", route::STATUS)));
+        assert_eq!(anchor_of(&asked[3]), fresh.anchor());
     }
 
     #[tokio::test]
@@ -1305,9 +1440,10 @@ mod tests {
         })
         .await;
         let read = client.blob(BlobId::Sha256([0; 32])).await;
-        let Err(Error::Transport(sentence)) = read else {
+        let Err(Error::Transport(why)) = read else {
             panic!("{read:?}");
         };
+        let sentence = why.of(Tongue::English);
         let step = "error decoding response body: ";
         assert!(sentence.starts_with(step), "{sentence}");
         assert!(sentence.len() > step.len(), "{sentence}");
@@ -1536,7 +1672,23 @@ mod tests {
             outcome: wire::Outcome::Answered(vec![7]),
         };
         let sent = pushed.clone();
+        async fn names_flushed(listener: &tokio::net::TcpListener) {
+            let (mut stream, _) = listener.accept().await.unwrap();
+            let (mut asked, mut byte) = (Vec::new(), [0; 1]);
+            while !asked.ends_with(b"\r\n\r\n") {
+                stream.read_exact(&mut byte).await.unwrap();
+                asked.push(byte[0]);
+            }
+            let names = abi::encode(&vec![capabilities::FLUSHED.to_owned()]);
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                names.len()
+            );
+            stream.write_all(head.as_bytes()).await.unwrap();
+            stream.write_all(&names).await.unwrap();
+        }
         let served = tokio::spawn(async move {
+            names_flushed(&listener).await;
             let (stream, _) = listener.accept().await.unwrap();
             let mut peeked = [0; 512];
             let line = loop {
@@ -1555,6 +1707,7 @@ mod tests {
             socket.close(None).await.unwrap();
             while socket.next().await.is_some() {}
             drop(socket);
+            names_flushed(&listener).await;
             let (mut stream, _) = listener.accept().await.unwrap();
             let mut head = Vec::new();
             let mut byte = [0; 1];
@@ -1566,16 +1719,15 @@ mod tests {
             stream.write_all(refused).await.unwrap();
             (line, asked)
         });
-        let flushed = capabilities::Capabilities::named(vec![capabilities::FLUSHED.into()]);
-        let (watching, mut heard) = client.watch("chat", &flushed).await.unwrap();
+        let (watching, mut heard) = client.watch("chat", wire::Writes::Every).await.unwrap();
         let ask = Watch::Ask {
             id: 1,
             frame: vec![9],
         };
-        assert!(watching.send(&ask));
+        assert!(watching.send(ask.clone()));
         assert_eq!(heard.next().await.unwrap().unwrap(), pushed);
         assert!(heard.next().await.is_none(), "the node's close ends it");
-        let refused = client.watch("chat", &flushed).await.err();
+        let refused = client.watch("chat", wire::Writes::Every).await.err();
         assert!(
             matches!(refused, Some(Error::Failed { status: 404, .. })),
             "{refused:?}"

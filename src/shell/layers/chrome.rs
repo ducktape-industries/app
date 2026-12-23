@@ -34,6 +34,7 @@ use super::super::{
     PaneMessage, WindowKey, WindowRoot, chord_label, keys, pane_hold, screens, theme,
 };
 use crate::a11y::Control as _;
+use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::session::{Link, Standing};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -324,12 +325,12 @@ impl Chrome {
     fn menu_row(
         &self,
         id: impl Into<SharedString>,
-        label: impl Into<SharedString>,
+        label: Words,
         run: impl Fn(&mut App) + 'static,
         ink: &Ink,
     ) -> Stateful<Div> {
         let surface = ink.surface;
-        let (id, label): (SharedString, SharedString) = (id.into(), label.into());
+        let id: SharedString = id.into();
         crate::a11y::keyboard(
             sans(400, 14.)
                 .id(id)
@@ -372,7 +373,7 @@ impl Chrome {
         &self,
         id: &'static str,
         role: Role,
-        name: &'static str,
+        name: Words,
         body: impl IntoElement,
         ink: &Ink,
     ) -> AnyElement {
@@ -435,7 +436,7 @@ impl Chrome {
         &self,
         id: &'static str,
         role: Role,
-        name: &'static str,
+        name: Words,
         hang: Hang,
         width: f32,
         body: impl IntoElement,
@@ -539,12 +540,12 @@ impl Chrome {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let t = ducktape_host::locale::Tongue::of(cx);
+        let t = Tongue::of(cx);
         let (id, name) = match which {
             Popover::Node => ("node-status", t.says("Node status", "노드 상태")),
             Popover::Account => ("account-menu", t.says("Account", "계정")),
             Popover::Notifications => ("notifications", t.says("Notifications", "알림")),
-            Popover::Group(group) => ("group-menu", group),
+            Popover::Group(group) => ("group-menu", Words::as_is(group)),
             Popover::NetworkTile(_) => ("network-tile-menu", t.says("Network", "네트워크")),
         };
         if self.alone(cx) {
@@ -571,7 +572,7 @@ impl Chrome {
 
 fn item(
     id: &'static str,
-    name: SharedString,
+    name: Words,
     open: bool,
     popup: Option<accesskit::HasPopup>,
     run: Box<dyn Fn(&mut App)>,
@@ -623,11 +624,11 @@ fn drag_handle(id: &'static str, titlebar: Option<f32>) -> Stateful<Div> {
 fn accessible_program_name_with_status_and_unread(
     row: &crate::runtime::RailRow,
     badge: i64,
-    t: ducktape_host::locale::Tongue,
-) -> String {
+    t: Tongue,
+) -> Words {
     let shown = tab_label(row);
     let name = match row.note {
-        Some(note) => format!("{shown} · {note}"),
+        Some(note) => Words::joined([shown, note.said(t)], " · "),
         None => shown,
     };
     match badge {
@@ -654,11 +655,11 @@ impl Chrome {
         let open = bar.open == Some(Overlay::Network);
         let button = item(
             "network-switcher",
-            SharedString::from(ducktape_host::locale::says(
+            ducktape_host::locale::says(
                 cx,
                 format!("Network: {}", bar.network),
                 format!("네트워크: {}", bar.network),
-            )),
+            ),
             open,
             Some(accesskit::HasPopup::Menu),
             self.toggle(Overlay::Network),
@@ -670,11 +671,11 @@ impl Chrome {
         (button, open.then(|| self.network_menu(narrow, ink, cx)))
     }
 
-    fn search(&self, narrow: bool, ink: &Ink, t: ducktape_host::locale::Tongue) -> Stateful<Div> {
+    fn search(&self, narrow: bool, ink: &Ink, t: Tongue) -> Stateful<Div> {
         let chord = chord_label("K");
         item(
             "rail-search",
-            t.says("Search", "검색").into(),
+            t.says("Search", "검색"),
             false,
             Some(accesskit::HasPopup::Dialog),
             Box::new(self.overlaying(|overlays, cx| overlays.open(Overlay::Spotlight, cx))),
@@ -706,14 +707,14 @@ impl Chrome {
         let open = bar.open == Some(Overlay::Menu(Popover::Notifications));
         let button = item(
             "rail-notifications",
-            SharedString::from(match unread {
-                0 => ducktape_host::locale::says(cx, "Notifications", "알림").to_owned(),
+            match unread {
+                0 => ducktape_host::locale::says(cx, "Notifications", "알림"),
                 count => ducktape_host::locale::says(
                     cx,
                     format!("Notifications, {count} unread"),
                     format!("알림, 읽지 않음 {count}개"),
                 ),
-            }),
+            },
             open,
             Some(accesskit::HasPopup::Dialog),
             self.toggle(Overlay::Menu(Popover::Notifications)),
@@ -736,7 +737,7 @@ impl Chrome {
                             mono(500, 9.).id("rail-unread"),
                             Role::Status,
                             accesskit::Live::Polite,
-                            ducktape_host::locale::Tongue::of(cx).says(
+                            Tongue::of(cx).says(
                                 format!("{unread} unread notifications"),
                                 format!("읽지 않은 알림 {unread}개"),
                             ),
@@ -808,7 +809,7 @@ impl Chrome {
         };
         let button = item(
             "rail-connection",
-            said.into(),
+            said,
             open,
             Some(accesskit::HasPopup::Dialog),
             self.toggle(Overlay::Menu(Popover::Node)),
@@ -828,13 +829,13 @@ impl Chrome {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> Option<(Stateful<Div>, Option<AnyElement>)> {
-        let t = ducktape_host::locale::Tongue::of(cx);
+        let t = Tongue::of(cx);
         match &bar.standing {
             Standing::Checking => None,
             Standing::SignedOut => Some((
                 item(
                     "sign-in",
-                    t.says("Sign in", "로그인").into(),
+                    t.says("Sign in", "로그인"),
                     false,
                     None,
                     Box::new(self.on_account(Account::sign_in)),
@@ -846,7 +847,7 @@ impl Chrome {
             Standing::NoAccount => Some((
                 item(
                     "rail-account",
-                    t.says("Create account", "계정 만들기").into(),
+                    t.says("Create account", "계정 만들기"),
                     false,
                     None,
                     Box::new(self.on_account(Account::create_account)),
@@ -867,7 +868,7 @@ impl Chrome {
                 let open = bar.open == Some(Overlay::Menu(Popover::Account));
                 let button = item(
                     "rail-account",
-                    SharedString::from(t.says(format!("Account: {name}"), format!("계정: {name}"))),
+                    t.says(format!("Account: {name}"), format!("계정: {name}")),
                     open,
                     Some(accesskit::HasPopup::Dialog),
                     self.toggle(Overlay::Menu(Popover::Account)),
@@ -880,10 +881,10 @@ impl Chrome {
         }
     }
 
-    fn gear(&self, ink: &Ink, t: ducktape_host::locale::Tongue) -> Stateful<Div> {
+    fn gear(&self, ink: &Ink, t: Tongue) -> Stateful<Div> {
         item(
             "settings",
-            t.says("Ducktape settings", "Ducktape 설정").into(),
+            t.says("Ducktape settings", "Ducktape 설정"),
             false,
             Some(accesskit::HasPopup::Dialog),
             Box::new(self.on_windows(|windows, cx| windows.open_settings(None, cx))),
@@ -916,12 +917,7 @@ impl Chrome {
         }
     }
 
-    fn opening(
-        &self,
-        row: Stateful<Div>,
-        program: &'static str,
-        t: ducktape_host::locale::Tongue,
-    ) -> Stateful<Div> {
+    fn opening(&self, row: Stateful<Div>, program: &'static str, t: Tongue) -> Stateful<Div> {
         let (click, keys) = (self.window.clone(), self.window.clone());
         let key = pane_hold::keep_key();
         row.aria_description(t.says(
@@ -1017,7 +1013,7 @@ impl Chrome {
     ) -> AnyElement {
         div()
             .id("window-tools")
-            .control(Role::Group, "Ducktape")
+            .control(Role::Group, Words::as_is("Ducktape"))
             .flex()
             .items_center()
             .flex_shrink_0()
@@ -1037,7 +1033,7 @@ impl Chrome {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let t = ducktape_host::locale::Tongue::of(cx);
+        let t = Tongue::of(cx);
         let made_of = {
             use std::hash::{Hash as _, Hasher as _};
             let mut hasher = std::collections::hash_map::DefaultHasher::new();
@@ -1107,11 +1103,8 @@ impl Chrome {
                 let selected = bar.tabs.focused == Some(program);
                 let badge = bar.tabs.badge(program);
                 let shown = tab_label(row);
-                let name = accessible_program_name_with_status_and_unread(
-                    row,
-                    badge,
-                    ducktape_host::locale::Tongue::of(cx),
-                );
+                let name =
+                    accessible_program_name_with_status_and_unread(row, badge, Tongue::of(cx));
                 let icon = narrow.then(|| folded_icon(row)).flatten();
                 let shown: AnyElement = match (narrow, icon) {
                     (false, _) => shown.into_any_element(),
@@ -1136,7 +1129,7 @@ impl Chrome {
                     (n == active).then_some(&stop),
                     ink.ink,
                 )
-                .control(Role::Tab, SharedString::from(name))
+                .control(Role::Tab, name)
                 .aria_selected(selected)
                 .h(px(BAR))
                 .flex_shrink_0()
@@ -1159,7 +1152,7 @@ impl Chrome {
                                 .build(window, cx)
                         })
                     })
-                    .when(row.note == Some("Failed"), |tab| {
+                    .when(row.note == Some(crate::runtime::Note::Failed), |tab| {
                         tab.child(div().size(px(5.)).rounded_full().bg(ink.danger))
                     })
                     .when(badge > 0, |tab| {
@@ -1188,7 +1181,7 @@ impl Chrome {
         };
         div()
             .id("menubar")
-            .control(Role::MenuBar, "Ducktape")
+            .control(Role::MenuBar, Words::as_is("Ducktape"))
             .h(px(BAR))
             .w_full()
             .flex_shrink_0()
@@ -1285,8 +1278,8 @@ impl Chrome {
             .any(|row| (bar.tabs.listed.iter()).any(|it| it.program == row.program));
         let filled = selected || open;
         let name = match badge {
-            ..=0 => group.to_owned(),
-            count => ducktape_host::locale::Tongue::of(cx).says(
+            ..=0 => Words::as_is(group),
+            count => Tongue::of(cx).says(
                 format!("{group}, {count} unread"),
                 format!("{group}, 읽지 않음 {count}개"),
             ),
@@ -1307,7 +1300,7 @@ impl Chrome {
                 roving,
                 ink.ink,
             )
-            .control(Role::Tab, SharedString::from(name))
+            .control(Role::Tab, name)
             .aria_selected(selected)
             .aria_expanded(open)
             .h(px(BAR))
@@ -1357,7 +1350,7 @@ impl Chrome {
                             "group-menu/{}",
                             crate::runtime::slug(program)
                         )))
-                        .control(Role::MenuItem, SharedString::from(label.clone()))
+                        .control(Role::MenuItem, label.clone())
                         .h(px(36.))
                         .px(px(16.))
                         .flex()
@@ -1382,7 +1375,7 @@ impl Chrome {
         self.hanging(
             "group-menu",
             Role::Menu,
-            group,
+            Words::as_is(group),
             Hang::From(Anchor::TopLeft),
             240.,
             div().py(px(4.)).children(rows),
@@ -1440,11 +1433,11 @@ fn folded_icon(row: &crate::runtime::RailRow) -> Option<SharedString> {
     (!row.icon.is_empty()).then(|| row.icon.clone().into())
 }
 
-pub(in crate::shell) fn tab_label(row: &crate::runtime::RailRow) -> String {
-    match row.note {
+pub(in crate::shell) fn tab_label(row: &crate::runtime::RailRow) -> Words {
+    Words::as_is(match row.note {
         Some(_) => screens::prettify(&row.label),
         None => row.label.clone(),
-    }
+    })
 }
 
 #[cfg(test)]

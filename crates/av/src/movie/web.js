@@ -44,10 +44,8 @@ export class Film {
     this.closed = false;
     this.video = document.createElement("video");
     const workers = navigator.serviceWorker;
-    if (!workers) {
-      this.failure = "This browser runs no service worker, so this page plays no video.";
-      return;
-    }
+    this.unfed = !workers;
+    if (this.unfed) return;
     this.video.preload = "auto";
     this.video.playsInline = true;
     for (const name of ["loadeddata", "playing", "pause", "ended", "seeked"]) {
@@ -68,7 +66,7 @@ export class Film {
   }
 
   failed(error) {
-    this.failure = (error && error.message) || "This browser can't play this video.";
+    this.failure = (error && error.message) || "";
     this.changed();
   }
 

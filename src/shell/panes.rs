@@ -6,34 +6,36 @@
 //! `entities::Seats`'.
 use super::*;
 use ducktape_host::history::Arrival;
+use ducktape_host::locale::Words;
 use gpui_kit::{Context, Window};
 
 pub(in crate::shell) fn label(
     rail: &[crate::runtime::RailRow],
     program: &str,
     t: ducktape_host::locale::Tongue,
-) -> String {
+) -> Words {
     if program == layout::EMPTY {
-        return t.says("Empty", "빈 창").to_owned();
+        return t.says("Empty", "빈 창");
     }
     if program == layout::HELP {
-        return t.says("Help", "도움말").to_owned();
+        return t.says("Help", "도움말");
     }
     if program == layout::MEMORY {
-        return t.says("Memory", "메모리").to_owned();
+        return t.says("Memory", "메모리");
     }
     if program == layout::ARTIFACT {
-        return t.says("Artifact", "아티팩트").to_owned();
+        return t.says("Artifact", "아티팩트");
     }
     if program == layout::SETTINGS {
-        return t.says("Settings", "설정").to_owned();
+        return t.says("Settings", "설정");
     }
     if program == layout::HALO_LOG {
-        return t.says("Halo log", "halo 로그").to_owned();
+        return t.says("Halo log", "halo 로그");
     }
-    rail.iter()
-        .find(|row| row.program == program)
-        .map_or_else(|| program.to_owned(), |row| row.label.clone())
+    rail.iter().find(|row| row.program == program).map_or_else(
+        || Words::as_is(program.to_owned()),
+        |row| Words::as_is(row.label.clone()),
+    )
 }
 
 impl WindowRoot {

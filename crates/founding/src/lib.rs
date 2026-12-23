@@ -8,7 +8,8 @@ pub mod opening;
 mod setup;
 
 use abi::Refusal;
-use noded_client::{Client, Signer};
+use ducktape_locale::{Phrase, Tongue, phrase};
+use noded_client::{Asked, Client, Error, SignError, Signer, words};
 use serde_json::Value;
 
 pub use account::account;
@@ -23,15 +24,88 @@ pub struct Node<'a> {
     pub host: &'a dyn Host,
 }
 
-/// The reason a send is refused with once its op may have run and nothing tells whether it did.
-pub const IN_DOUBT: &str = "in_doubt";
+/// Why a step got nothing from a program.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Unanswered {
+    /// The network refused it: its reason, and the program's own words.
+    Refused(Refusal),
+    /// The network runs no program of this name.
+    Absent(String),
+    /// The op was sent, and nothing tells whether it ran.
+    InDoubt,
+    /// It never got there or its answer does not read, as the app says it.
+    Unasked(Phrase),
+}
+
+impl Unanswered {
+    /// The refusal's token; none where the network refused nothing.
+    pub fn reason(&self) -> Option<&str> {
+        match self {
+            Unanswered::Refused(refusal) => Some(&refusal.reason),
+            Unanswered::Absent(_) => Some(abi::reason::UNKNOWN_PROGRAM),
+            Unanswered::InDoubt | Unanswered::Unasked(_) => None,
+        }
+    }
+
+    /// Why, to the person.
+    pub fn said(self) -> Phrase {
+        match self {
+            Unanswered::Refused(refusal) => words::refused(&refusal.sentence),
+            Unanswered::Absent(program) => phrase(
+                format!("The network runs no {program}."),
+                format!("네트워크에 {program}이(가) 없습니다."),
+            ),
+            Unanswered::InDoubt => phrase(
+                "Sent, but there was no word on whether it went through.",
+                "보냈지만 반영됐는지 확인하지 못했습니다.",
+            ),
+            Unanswered::Unasked(said) => said,
+        }
+    }
+
+    /// Why, to the log: a refusal in the program's own words alone.
+    pub fn logged(self) -> String {
+        match self {
+            Unanswered::Refused(refusal) => refusal.sentence,
+            other => other.said().of(Tongue::English).to_string(),
+        }
+    }
+}
+
+impl From<Error> for Unanswered {
+    fn from(error: Error) -> Self {
+        match error {
+            Error::Refused(refusal) => Unanswered::Refused(refusal),
+            error => Unanswered::Unasked(error.said()),
+        }
+    }
+}
+
+impl From<SignError> for Unanswered {
+    fn from(refused: SignError) -> Self {
+        Unanswered::Unasked(refused.0)
+    }
+}
+
+impl From<Asked> for Unanswered {
+    fn from(asked: Asked) -> Self {
+        match asked {
+            Asked::Unsigned(refused) => refused.into(),
+            Asked::Node(error) => error.into(),
+        }
+    }
+}
 
 /// What the app does for a step: a program asked and sent ops in its own JSON, by the interface its
 /// code publishes. Each answer is what a block holds, never what the node asked predicts.
 pub trait Host: Send + Sync {
-    fn ask<'a>(&'a self, program: &'a str, query: Value) -> rt::Fut<'a, Result<Value, Refusal>>;
-    fn encode<'a>(&'a self, program: &'a str, op: Value) -> rt::Fut<'a, Result<Vec<u8>, Refusal>>;
-    fn send<'a>(&'a self, program: &'a str, op: Value) -> rt::Fut<'a, Result<Vec<u8>, Refusal>>;
+    fn ask<'a>(&'a self, program: &'a str, query: Value) -> rt::Fut<'a, Result<Value, Unanswered>>;
+    fn encode<'a>(
+        &'a self,
+        program: &'a str,
+        op: Value,
+    ) -> rt::Fut<'a, Result<Vec<u8>, Unanswered>>;
+    fn send<'a>(&'a self, program: &'a str, op: Value) -> rt::Fut<'a, Result<Vec<u8>, Unanswered>>;
 }
 
 pub(crate) fn hex(bytes: &[u8]) -> String {
@@ -41,6 +115,35 @@ pub(crate) fn hex(bytes: &[u8]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_locked_key_and_a_refusal_are_told_apart_and_both_said_in_korean() {
+        let locked = phrase("The key is locked.", "키가 잠겨 있습니다.");
+        let unsigned = Unanswered::from(Asked::Unsigned(SignError(locked.clone())));
+        assert_eq!(unsigned.reason(), None);
+        assert_eq!(unsigned.said(), locked);
+        let refusal = Refusal::new(abi::reason::UNKNOWN_PROGRAM, "no program runs there");
+        let refused = Unanswered::from(Error::Refused(refusal));
+        assert_eq!(refused.reason(), Some(abi::reason::UNKNOWN_PROGRAM));
+        assert_eq!(
+            refused.said().of(Tongue::Korean),
+            &"네트워크가 거절했습니다: no program runs there"
+        );
+    }
+
+    #[test]
+    fn a_program_the_network_does_not_run_and_a_send_in_doubt_are_told_apart() {
+        let absent = Unanswered::Absent("model".to_owned());
+        assert_eq!(absent.reason(), Some(abi::reason::UNKNOWN_PROGRAM));
+        assert_eq!(
+            absent.said().of(Tongue::Korean),
+            &"네트워크에 model이(가) 없습니다."
+        );
+        assert_eq!(Unanswered::InDoubt.reason(), None);
+        let unsent = Unanswered::Unasked(phrase("The node is away.", "노드가 없습니다."));
+        assert_ne!(Unanswered::InDoubt, unsent);
+        assert_eq!(unsent.logged(), "The node is away.");
+    }
 
     #[test]
     fn bytes_go_out_as_the_hex_they_come_back_as() {

@@ -6,6 +6,7 @@ use super::{
     Account, Chain, Front, Known, Listed, Net, Notifications, Overlay, Overlays, Popover, Popped,
     Prefs, Rail, Seats, Session, SidebarSlot, Slice,
 };
+use crate::backend::Retype;
 use crate::runtime::notify::EntriesRev;
 use crate::runtime::{Door, RailRow, Seat, Ships};
 use crate::shell::WindowKind;
@@ -70,7 +71,7 @@ pub(crate) struct NodeStates {
 pub(crate) enum MenuStates {
     Node(Box<NodeStates>),
     Account {
-        words_to_move: bool,
+        retype: Option<Retype>,
         view: Option<&'static str>,
         others: Vec<(&'static str, String)>,
     },
@@ -197,7 +198,7 @@ impl ChromeSources {
                     in_settings & ships_a_view & (Some(row.program) != view)
                 });
                 MenuStates::Account {
-                    words_to_move: reads.read(&self.account).get().recovery_to_move,
+                    retype: reads.read(&self.account).get().retypes_words(),
                     view,
                     others: others.map(|row| (row.program, row.label.clone())).collect(),
                 }

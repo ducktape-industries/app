@@ -3,6 +3,7 @@
 //! Without feature `capture` the crate is empty (`Cargo.toml` says why).
 #![cfg(feature = "capture")]
 
+use ducktape_locale::Phrase;
 #[cfg(not(any(
     target_os = "linux",
     target_os = "macos",
@@ -116,14 +117,17 @@ pub use sound::Sound;
 pub use speaker::{Stopper, Stopping, play_chime, play_sound, stopping};
 
 #[cfg(any(target_os = "ios", target_os = "android"))]
-const MICROPHONE_TAKEN: &str = "A call, another app or the background took the microphone.";
+const MICROPHONE_TAKEN: ducktape_locale::Both<&str> = ducktape_locale::Both::new(
+    "A call, another app or the background took the microphone.",
+    "통화나 다른 앱이 마이크를 가져갔거나, 앱이 백그라운드로 가서 마이크가 꺼졌습니다.",
+);
 
 /// What a piece emits whenever any of it changes.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct State {
     pub status: Status,
     /// The opened device's name; empty while none is.
-    pub device: String,
+    pub device: Phrase,
     pub playback: Playback,
     /// A microphone's: the person is speaking ([`meter`]'s hysteresis).
     pub speaking: bool,
@@ -166,7 +170,7 @@ pub enum Kind {
 /// How a person allows `kind` once this system refused it
 /// ([`Status::Denied`]), in one line.
 #[cfg(not(target_family = "wasm"))]
-pub fn allow(kind: Kind) -> &'static str {
+pub fn allow(kind: Kind) -> ducktape_locale::Both<&'static str> {
     platform::allow(kind)
 }
 

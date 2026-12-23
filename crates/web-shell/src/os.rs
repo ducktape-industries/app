@@ -9,19 +9,28 @@ mod keeping;
 mod key;
 mod passkeys;
 pub mod secrets;
-mod turns;
 
-pub use banners::{ask_on_first_gesture, hear, permission};
+pub use banners::{ask, ask_on_first_gesture, bannered, hear, permission};
 use ducktape_host::contract::{
     ArtifactFrames, Artifacts, Banners, Dirs, Files, KeyKind, KeyLevel, KeyRefusal, KeyStorage,
-    Limits, MintInvite, NetworkKeys, NewWindow, OsFacts, OsServices, Passkeys, Preload, Secrets,
-    Videos,
+    Limits, MintInvite, Minted, NetworkKeys, NewWindow, OsFacts, OsServices, Passkeys, Preload,
+    Secrets, Videos,
 };
+use ducktape_host::locale::{Both, Phrase, Tongue, phrase};
 use ducktape_host::memory::{Figure, OsMemory};
-use ducktape_host::runtime::Answered;
+use ducktape_web_store::{idb, turns::UNGRANTED};
 use std::path::PathBuf;
 use std::sync::Arc;
 use wasm_bindgen::{JsCast as _, JsValue};
+
+thread_local! {
+    static TONGUE: std::cell::Cell<Tongue> = const { std::cell::Cell::new(Tongue::English) };
+}
+
+/// The language the shell speaks, for what the page says in elements of its own.
+pub(crate) fn tongue() -> Tongue {
+    TONGUE.get()
+}
 
 pub struct WebOs {
     dirs: Dirs,
@@ -58,17 +67,37 @@ fn reader_key() -> commonware_cryptography::ed25519::PrivateKey {
 
 /// Whether the browser says it has no storage left.
 pub(crate) fn is_full(error: &JsValue) -> bool {
-    crate::idb::name_of(error) == "QuotaExceededError"
+    idb::name_of(error) == "QuotaExceededError"
 }
 
-pub(crate) fn said(error: &JsValue) -> String {
-    if is_full(error) {
-        return crate::page::words().full.to_owned();
+/// One of the document's sentences, as the shell says it once it runs.
+pub(crate) fn both(sentence: fn(&crate::document::Words) -> &'static str) -> Phrase {
+    phrase(
+        sentence(&crate::document::ENGLISH),
+        sentence(&crate::document::KOREAN),
+    )
+}
+
+/// Why the browser refused: in the shell's words where it has them, else in the browser's own.
+pub(crate) fn said(error: &JsValue) -> Phrase {
+    match idb::name_of(error).as_str() {
+        _ if is_full(error) => both(|words| words.full),
+        idb::OUTDATED => both(|words| words.outdated),
+        UNGRANTED => phrase(
+            "the browser ended a lock it did not grant",
+            "브라우저가 내주지 않은 잠금을 끝냈습니다",
+        ),
+        _ => Phrase::as_is(ducktape_web_store::said(error)),
     }
-    js_sys::Reflect::get(error, &JsValue::from_str("message"))
-        .ok()
-        .and_then(|message| message.as_string())
-        .unwrap_or_else(|| format!("{error:?}"))
+}
+
+/// [`said`], to a log.
+pub(crate) fn logged(error: &JsValue) -> String {
+    said(error).of(Tongue::English).to_string()
+}
+
+fn faulted(english: &str, korean: &str, error: &JsValue) -> Phrase {
+    noded_client::words::because(english, korean, &said(error))
 }
 
 pub(crate) fn touch_is_the_primary_pointer() -> bool {
@@ -82,9 +111,13 @@ pub(crate) fn touch_is_the_primary_pointer() -> bool {
 impl WebOs {
     fn chain_of(&self, keyring: &str) -> Result<String, KeyRefusal> {
         noded_client::keyring::chain(&self.disk, &self.dirs.remotes, keyring).map_err(|error| {
-            KeyRefusal::Broken(format!(
-                "This browser can't tell which network its key is for: {error}"
-            ))
+            KeyRefusal::Broken(Phrase::each(|t| {
+                let error = error.of(t);
+                t.says(
+                    format!("This browser can't tell which network its key is for: {error}"),
+                    format!("이 브라우저가 어느 네트워크의 키인지 알 수 없습니다: {error}"),
+                )
+            }))
         })
     }
 }
@@ -208,6 +241,20 @@ impl OsServices for WebOs {
         (bytes >= 1.0).then_some(bytes as u64)
     }
 
+    fn speaks(&self, tongue: Tongue) {
+        TONGUE.set(tongue);
+        let root = crate::node::page()
+            .document()
+            .and_then(|document| document.document_element());
+        if let Some(root) = root {
+            let _ = root.set_attribute("lang", tongue.tag());
+        }
+    }
+
+    fn tongue(&self) -> Tongue {
+        tongue()
+    }
+
     fn facts(&self) -> OsFacts {
         OsFacts {
             mac_modifiers: false,
@@ -215,13 +262,13 @@ impl OsServices for WebOs {
             touch_first: touch_is_the_primary_pointer(),
             os_edits_touched_text: false,
             device_label: "Browser",
-            device_noun: "browser",
+            device_noun: Both::new("browser", "브라우저"),
             local_network_page: None,
             one_layout: touch_is_the_primary_pointer(),
             floats: false,
             motion: ducktape_host::motion::IOS,
             os_asks_notices: true,
-            feeds_follow_screen: false,
+            feeds_wait_for_screen: false,
         }
     }
 
@@ -238,7 +285,7 @@ impl OsServices for WebOs {
         None
     }
 
-    fn mint_invite(&self, _: MintInvite) -> Option<Answered> {
+    fn mint_invite(&self, _: MintInvite) -> Option<Minted> {
         None
     }
 }
@@ -283,14 +330,22 @@ mod tests {
     }
 
     #[wasm_bindgen_test]
-    fn a_browser_with_no_storage_left_is_said_in_the_shells_words() {
-        let full = web_sys::DomException::new_with_message_and_name("commit", "QuotaExceededError");
-        assert_eq!(said(&full.unwrap()), crate::page::words().full);
+    fn a_full_browser_and_a_newer_tab_are_said_in_the_shells_words() {
+        let named = |name| web_sys::DomException::new_with_message_and_name("commit", name);
+        let full = said(&named("QuotaExceededError").unwrap());
+        assert_eq!(full.of(Tongue::Korean), crate::document::KOREAN.full);
+        let outdated = said(&idb::outdated());
+        assert_eq!(
+            outdated.of(Tongue::Korean),
+            crate::document::KOREAN.outdated
+        );
+        let ungranted = said(&named(UNGRANTED).unwrap());
+        assert_ne!(ungranted.of(Tongue::Korean), "commit");
     }
 
     #[wasm_bindgen_test]
     async fn two_tabs_binding_one_name_to_two_chains_seat_two_keys() {
-        crate::idb::open().await.expect("IndexedDB opens");
+        idb::open().await.expect("IndexedDB opens");
         let first_tab = WebOs::new(disk::WebDisk::load().await.expect("a mirror"));
         let second_tab = WebOs::new(disk::WebDisk::load().await.expect("a mirror"));
         let first = seated(&first_tab, [1; 32]).await;

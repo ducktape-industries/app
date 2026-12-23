@@ -1,0 +1,2 @@
+/* a push the Wake extension never got to (`loc-key`, services' pushd) */
+"NOTIFICATION" = "새 알림이 왔습니다. Ducktape를 열어 확인하세요.";

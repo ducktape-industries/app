@@ -2,11 +2,15 @@
 //! window, is the windows' desks' to say. `DeskSeats` follows `Windows`,
 //! every window's `Desk` and the Nets `Nets` holds, tells the shared `Seats` where each pane's
 //! seat is placed (`Seats::place`: its window, floated by its view or
-//! not, kept on top or not), and answers what a seat asks of the
+//! not, kept on top or not; hidden while its network is covered in that
+//! window by another), and answers what a seat asks of the
 //! windows (`SeatsEvent`): a title to the desk holding its pane, a view
-//! seated to the desks holding it, a link or a float to `Windows`.
+//! seated to the desks holding it, a link or a float to `Windows`. What a
+//! covered network's view asks to have opened is not opened: nothing of its
+//! comes over the network in front.
+use super::windows::Seating;
 use super::{Desk, Hosted, Nets, Seats, Windows};
-use crate::runtime::{ItemAsked, Placed, WindowKey, act, create, slot};
+use crate::runtime::{ItemAsked, Placed, create, slot};
 use crate::shell::WindowKind;
 use crate::shell::layers::view_body;
 use crate::ui::layout::Layout;
@@ -55,16 +59,10 @@ impl DeskSeats {
     }
 
     fn windows_moved(&mut self, windows: &Entity<Windows>, cx: &mut Context<Self>) {
-        let owned: Vec<_> = windows
-            .read(cx)
-            .by_window()
-            .values()
-            .map(|own| (own.desk.clone(), own.sidebar.clone()))
-            .collect();
         let mut followed = HashMap::new();
-        for (desk, sidebar) in owned {
-            self.follow(&desk, &mut followed, cx);
-            self.follow(&sidebar, &mut followed, cx);
+        for seating in windows.read(cx).seatings() {
+            self.follow(&seating.desk, &mut followed, cx);
+            self.follow(&seating.sidebar, &mut followed, cx);
         }
         self.followed = followed;
         let held = self.nets.read(cx).held();
@@ -103,26 +101,29 @@ impl DeskSeats {
         let keeps_above = crate::shell::windows::can_keep_above(cx);
         let (layouts, handles, front, nets) = {
             let windows = windows.read(cx);
-            type Held = (Layout, bool, Placed, Entity<Seats>, Option<Hosted>, String);
-            let layouts: BTreeMap<WindowKey, Held> = windows
-                .by_window()
-                .iter()
-                .map(|(key, own)| {
-                    let on_desk = own.kind == WindowKind::Console;
+            type Held = (
+                Seating,
+                Layout,
+                Placed,
+                Entity<Seats>,
+                Option<Hosted>,
+                String,
+            );
+            let layouts: Vec<Held> = (windows.seatings().into_iter())
+                .map(|seating| {
                     let placed = Placed {
-                        float_min: windows.float_min(*key),
-                        on_top: windows.on_top(*key),
+                        float_min: windows.float_min(seating.key),
+                        on_top: windows.on_top(seating.key),
                         keeps_above,
-                        hidden: !windows.presented(*key),
+                        hidden: seating.covered || !windows.presented(seating.key),
                         text_size: None,
                         over_window: false,
                     };
-                    let layout = own.desk.read(cx).get().clone();
-                    let sidebar = own.sidebar.read(cx).hosted();
-                    let chain = own.net.session.read(cx).get().chain.clone();
-                    let seats = own.net.seats.clone();
-                    let held = (layout, on_desk, placed, seats, sidebar, chain);
-                    (*key, held)
+                    let layout = seating.desk.read(cx).get().clone();
+                    let sidebar = seating.sidebar.read(cx).hosted();
+                    let chain = seating.net.session.read(cx).get().chain.clone();
+                    let seats = seating.net.seats.clone();
+                    (seating, layout, placed, seats, sidebar, chain)
                 })
                 .collect();
             let held = self.nets.read(cx).held();
@@ -134,21 +135,22 @@ impl DeskSeats {
             .into_iter()
             .map(|seats| (seats, BTreeMap::new()))
             .collect();
-        for (key, (layout, on_desk, placed, seats, sidebar, chain)) in &layouts {
+        for (seating, layout, placed, seats, sidebar, chain) in &layouts {
+            let (key, on_desk) = (seating.key, seating.kind == WindowKind::Console);
             let Some((_, places)) = wanted.iter_mut().find(|(held, _)| held == seats) else {
                 continue;
             };
-            let window = handles.get(key).copied();
-            let in_front = front == Some(*key);
+            let window = handles.get(&key).copied();
+            let in_front = front == Some(key) && !seating.covered;
             let views = layout
                 .panes
                 .iter()
                 .enumerate()
                 .filter(|(_, pane)| pane.is_view());
             for (index, pane) in views {
-                let body = view_body(*on_desk, layout, index);
+                let body = view_body(on_desk, layout, index);
                 let window = window.map(|window| (window, body, in_front));
-                let covered = layout.covered(index, *on_desk);
+                let covered = layout.covered(index, on_desk);
                 let placed = Placed {
                     hidden: placed.hidden || covered,
                     text_size: pane.text_size,
@@ -196,6 +198,13 @@ impl DeskSeats {
             return;
         };
         match event {
+            SeatsEvent::OpenLink(_, instance, _)
+            | SeatsEvent::OpenLinkFrom(_, instance, ..)
+            | SeatsEvent::OpenWindow(_, instance, _)
+            | SeatsEvent::OpenPane(_, instance, ..)
+            | SeatsEvent::OpenArtifact(_, instance, _)
+            | SeatsEvent::Show(_, instance, _)
+                if is_covered(&windows, *instance, cx) => {}
             SeatsEvent::Title(instance, title) => {
                 if let Some(desk) = holding(&windows, *instance, cx) {
                     self.turning_from(&windows, *instance, cx);
@@ -254,11 +263,8 @@ impl DeskSeats {
                 }
             }
             SeatsEvent::Seated(program) => {
-                let desks: Vec<_> = windows
-                    .read(cx)
-                    .by_window()
-                    .values()
-                    .map(|own| own.desk.clone())
+                let desks: Vec<_> = (windows.read(cx).seatings().into_iter())
+                    .map(|seating| seating.desk)
                     .filter(|desk| desk.read(cx).holds(program))
                     .collect();
                 for desk in desks {
@@ -274,15 +280,6 @@ impl DeskSeats {
                 windows.update(cx, |windows, cx| {
                     windows.open_link_from(&on, link, Some((program, *instance)), *origin, cx)
                 });
-            }
-            SeatsEvent::Act(asker, ask, program, item, link) => {
-                let opened = windows.update(cx, |windows, cx| {
-                    windows.open_to_act(*asker, program, item, link, cx)
-                });
-                match opened {
-                    Some((chain, instance)) => act::hand(&chain, *ask, instance),
-                    None => act::end(*ask),
-                }
             }
             SeatsEvent::OpenWindow(program, instance, link) => {
                 windows.update(cx, |windows, cx| {
@@ -338,11 +335,11 @@ impl DeskSeats {
 type Named = Option<(u32, String, &'static str, Option<String>, Option<String>)>;
 
 fn named(windows: &Entity<Windows>, instance: u64, cx: &App) -> Named {
-    windows.read(cx).by_window().iter().find_map(|(key, own)| {
-        let layout = own.desk.read(cx).get();
+    (windows.read(cx).seatings().iter()).find_map(|seating| {
+        let layout = seating.desk.read(cx).get();
         let pane = layout.panes.iter().find(|pane| pane.instance == instance)?;
-        let chain = own.net.session.read(cx).get().chain.clone();
-        let window = u32::try_from(key.0).unwrap_or(u32::MAX);
+        let chain = seating.net.session.read(cx).get().chain.clone();
+        let window = u32::try_from(seating.key.0).unwrap_or(u32::MAX);
         Some((
             window,
             chain,
@@ -397,12 +394,14 @@ fn opening(
     }
 }
 
+fn is_covered(windows: &Entity<Windows>, instance: u64, cx: &App) -> bool {
+    (windows.read(cx).seatings().iter())
+        .any(|seating| seating.covered && seating.holds(instance, cx))
+}
+
 fn holding(windows: &Entity<Windows>, instance: u64, cx: &App) -> Option<Entity<Desk>> {
-    windows
-        .read(cx)
-        .by_window()
-        .values()
-        .map(|own| own.desk.clone())
+    (windows.read(cx).seatings().into_iter())
+        .map(|seating| seating.desk)
         .find(|desk| {
             desk.read(cx)
                 .get()

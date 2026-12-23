@@ -9,7 +9,7 @@ use super::super::entities::{
 use super::super::ink::{Ink, Kind, Press, button, sans, tall};
 use super::super::status_bar::pulse;
 use super::{TITLE, WindowRoot};
-use ducktape_host::locale::Tongue;
+use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::session::Link;
 use gpui_kit::*;
 
@@ -69,7 +69,7 @@ impl Notices {
     pub(in crate::shell) fn passing(&self, cx: &App) -> Option<Div> {
         let drawn = self.drawn.read(cx).get();
         let ink = Ink::of(ducktape_host::theme::chosen(cx), drawn.dark);
-        (!drawn.passing.is_empty()).then(|| passing(drawn.passing.clone(), &ink))
+        (!drawn.passing.is_empty()).then(|| passing(drawn.passing.of(Tongue::of(cx)).clone(), &ink))
     }
 }
 
@@ -141,11 +141,12 @@ impl Standing {
                 .border_b(px(EDGE))
                 .border_color(ink.ink)
         };
-        let text = |said: String| sans(400, 14.).flex_1().min_w_0().child(said);
+        let text = |said: Words| sans(400, 14.).flex_1().min_w_0().child(said);
         let lost = lost.map(|(network, why)| {
+            let why_said = why.of(t);
             let said = t.says(
-                format!("{network} is disconnected: {why}. What you write stays here."),
-                format!("{network} 연결이 끊겼습니다: {why}. 쓴 내용은 여기 남아 있습니다."),
+                format!("{network} is disconnected: {why_said}. What you write stays here."),
+                format!("{network} 연결이 끊겼습니다: {why_said}. 쓴 내용은 여기 남아 있습니다."),
             );
             crate::a11y::live(
                 row("disconnected"),
@@ -168,6 +169,7 @@ impl Standing {
             ))
         });
         let failed = (!standing.is_empty()).then(|| {
+            let standing = standing.of(t).clone();
             crate::a11y::live(
                 row("toast"),
                 Role::Status,
@@ -207,7 +209,7 @@ impl Render for Standing {
     }
 }
 
-pub(super) fn passing(said: String, ink: &Ink) -> Div {
+pub(super) fn passing(said: Words, ink: &Ink) -> Div {
     let card = crate::a11y::live(
         div().id("toast-passing"),
         Role::Status,

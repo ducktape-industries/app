@@ -4,9 +4,11 @@
 //! Every answer is asked for in brotli and read as the bytes it was before, whichever of them brought it.
 
 use crate::ways::{Carried, Held, Opener, Route};
+use crate::words::{own, told};
 use crate::{Error, Result, refusal};
 use async_compression::tokio::bufread::BrotliDecoder;
 use bytes::{Bytes, BytesMut};
+use ducktape_locale::phrase;
 use futures::channel::mpsc;
 use futures::{Stream, StreamExt as _, TryStreamExt as _};
 use hyper_util::client::legacy::Client as WayClient;
@@ -256,7 +258,7 @@ impl Net {
         base.and_then(crate::ways::of)
     }
 
-    fn lost(&self, url: &str) {
+    pub(crate) fn lost(&self, url: &str) {
         if let Some(held) = self.held(url) {
             held.unsettle();
         }
@@ -342,8 +344,13 @@ async fn raced(address: &reqwest::Client, base: &str, way: &Way) -> Result<Route
         (AtTheAddress::TheNode, false) => Route::Address,
         (AtTheAddress::Nothing, false) => Route::Undecided,
         (AtTheAddress::AnythingElse, false) => {
-            return Err(Error::Unreachable(format!(
-                "what answers at {base} is not the node, and no other way to the node opened"
+            return Err(Error::Unreachable(phrase(
+                format!(
+                    "what answers at {base} is not the node, and no other way to the node opened"
+                ),
+                format!(
+                    "{base}에서 응답한 것은 이 노드가 아니고, 노드로 가는 다른 길도 열리지 않았습니다"
+                ),
             )));
         }
     };
@@ -356,7 +363,12 @@ const TCP_KEEPALIVE_IDLE_AND_INTERVAL: Duration = Duration::from_secs(45);
 async fn reached(uri: &Uri) -> Result<tokio::net::TcpStream> {
     let host = uri
         .host()
-        .ok_or_else(|| Error::Transport(format!("{uri} names no host")))?
+        .ok_or_else(|| {
+            Error::Transport(phrase(
+                format!("{uri} names no host"),
+                format!("{uri}에 호스트가 없습니다"),
+            ))
+        })?
         .trim_start_matches('[')
         .trim_end_matches(']');
     let default_port = match uri.scheme_str() {
@@ -389,7 +401,7 @@ fn kept(
         .map(Ok)
         .forward(sink);
     let failed = futures::stream::once(sent).filter_map(|sent| {
-        let failed = sent.err().map(|error| Error::Transport(error.to_string()));
+        let failed = sent.err().map(|error| Error::Transport(own(error)));
         futures::future::ready(failed.map(|error| Some(Err(error))))
     });
     let heard = binaries(read)
@@ -409,7 +421,7 @@ fn binaries(
             match read.next().await? {
                 Ok(Message::Binary(bytes)) => return Some((Ok(bytes), Some(read))),
                 Ok(_) => {}
-                Err(error) => return Some((Err(Error::Transport(error.to_string())), None)),
+                Err(error) => return Some((Err(Error::Transport(own(error))), None)),
             }
         }
     })
@@ -446,8 +458,10 @@ impl Answer {
             None => Box::pin(pieces.map_err(Error::from)),
             Some(coding) if coding == CODING => Box::pin(decoded(pieces)),
             Some(coding) => {
-                let sentence = format!("the answer came in {coding:?}, a coding nobody asked for");
-                let unread = Err(Error::Transport(sentence));
+                let unread = Err(Error::Transport(phrase(
+                    format!("the answer came in {coding:?}, a coding nobody asked for"),
+                    format!("요청하지 않은 인코딩({coding:?})으로 답이 왔습니다"),
+                )));
                 Box::pin(futures::stream::once(std::future::ready(unread)))
             }
         }
@@ -461,7 +475,7 @@ fn decoded(
     let mut decoder = BrotliDecoder::new(coded);
     decoder.multiple_members(true);
     ReaderStream::with_capacity(decoder, HTTP2_DEFAULT_FRAME)
-        .map_err(|error| Error::Transport(with_causes(&error)))
+        .map_err(|error| Error::Transport(own(with_causes(&error))))
 }
 
 fn plain(headers: &reqwest::header::HeaderMap) -> bool {
@@ -474,9 +488,9 @@ fn plain(headers: &reqwest::header::HeaderMap) -> bool {
 impl From<reqwest::Error> for Error {
     fn from(error: reqwest::Error) -> Self {
         match (error.is_connect(), no_way_out(&error)) {
-            (true, true) => Error::Offline(error.to_string()),
-            (true, false) => Error::Unreachable(error.to_string()),
-            (false, _) => Error::Transport(with_causes(&error)),
+            (true, true) => Error::Offline(own(error)),
+            (true, false) => Error::Unreachable(own(error)),
+            (false, _) => Error::Transport(own(with_causes(&error))),
         }
     }
 }
@@ -524,7 +538,7 @@ impl Way {
 }
 
 fn way_failed(error: hyper_util::client::legacy::Error) -> Error {
-    let said = with_causes(&error);
+    let said = told(&error).unwrap_or_else(|| own(with_causes(&error)));
     match error.is_connect() {
         true => Error::Unreachable(said),
         false => Error::Transport(said),
@@ -647,7 +661,7 @@ fn not_opened(error: WsError) -> Error {
             let body = answer.body().as_deref().unwrap_or_default();
             refusal(answer.status().as_u16(), plain(answer.headers()), body)
         }
-        error => Error::Transport(error.to_string()),
+        error => Error::Transport(own(error)),
     }
 }
 

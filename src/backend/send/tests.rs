@@ -605,7 +605,8 @@ fn a_seat_answers_what_a_block_holds_and_never_what_its_node_predicts() {
     let runtime = rt::task::handle();
     let name = serde_json::json!({"set_name": {"account": 12, "name": "chat"}});
     let sent = runtime.block_on(host.send("identity", name));
-    assert_eq!(sent, Err(refusal), "the node predicted it applies");
+    let refused = ducktape_teardown::Unanswered::Refused(refusal);
+    assert_eq!(sent, Err(refused), "the node predicted it applies");
     let of_key = serde_json::json!({"of_key": {"key": "07".repeat(32)}});
     let _ = runtime.block_on(host.ask("identity", of_key));
     let read_at = |body: &Vec<u8>| {

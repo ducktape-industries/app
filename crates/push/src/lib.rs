@@ -1,0 +1,719 @@
+//! This device enrolled for pushes with every network it is on (`enroll`), and what a person reads of it
+//! (`notices`): what this device lets through at all, and for each network whether its notices come. It
+//! looks again whenever that can have changed: the list, the account or the device's address moved, the
+//! app came back in front, the route of the network in hand moved, or a person opened the page that
+//! says it.
+mod enroll;
+mod notices;
+#[cfg(test)]
+mod tests;
+
+pub use notices::{Kind, Notices, Off, Refusal};
+pub use push_contract::{Address, RelayAt};
+pub use wake::{Items, Woken};
+
+use ducktape_host::locale::{Languages, Phrase, Tongue, Words};
+use ducktape_host::runtime::{self, Backgrounded, Network, StandingAnswer};
+use ducktape_host::session::{KnownNetwork, Shared, networks_of, on_runtime};
+use enroll::{Enrolled, Failed, Rows, Settled, Want};
+use gpui_kit::{App, AppContext as _, Context, Entity, Global, Subscription, Task};
+use push_contract::{Query, ROLE};
+use std::collections::{BTreeMap, BTreeSet};
+use std::rc::Rc;
+use std::sync::Arc;
+
+pub type Kept = Arc<dyn Items>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Allowed {
+    Yes,
+    No,
+    /// Nobody asked the person yet.
+    Unasked,
+}
+
+/// The device a shell runs on, as the registrar needs it.
+pub trait Device: Send + Sync {
+    fn kind(&self) -> Kind;
+    /// Where a provider reaches this device through `relay`; none while it has no such address.
+    fn address(&self, relay: RelayAt) -> rt::Fut<'static, Option<Address>>;
+    /// Whether the person lets this device show notices.
+    fn allowed(&self) -> Allowed;
+    /// Wakes once per move of either.
+    fn moved(&self) -> async_channel::Receiver<()>;
+    /// What the device's own push handler reads too.
+    fn items(&self) -> Kept;
+    /// Shows `woken` in the OS's list where its first words stand, without a sound.
+    fn show(&self, woken: Woken);
+    /// What takes the person to where they allow notices; none where this device has no such way.
+    fn allow(&self) -> Option<Box<dyn Fn()>>;
+}
+
+const TURN: &str = "push-items.turn";
+
+/// This device's secrets, where its push handler reads the same store. A change holds a turn against
+/// every other tab and window of the app.
+pub struct Secrets;
+
+impl Items for Secrets {
+    fn get<'a>(&'a self, name: &'a str) -> rt::Fut<'a, Result<Option<Vec<u8>>, Phrase>> {
+        Box::pin(async move {
+            let read = ducktape_host::secrets::read(name).await;
+            read.map_err(|refused| refused.sentence())
+        })
+    }
+
+    fn change<'a>(
+        &'a self,
+        name: &'a str,
+        change: wake::Change<'a>,
+    ) -> rt::Fut<'a, Result<(), Phrase>> {
+        Box::pin(async move {
+            let os = ducktape_host::contract::os();
+            let turn = os.disk().hold(&os.dirs().config.join(TURN)).await;
+            let _turn = turn.map_err(unturned)?;
+            let Some(next) = change(self.get(name).await?)? else {
+                return Ok(());
+            };
+            let kept = ducktape_host::secrets::keep(name, Some(next)).await;
+            kept.map_err(|refused| refused.sentence())
+        })
+    }
+}
+
+fn unturned(error: std::io::Error) -> Phrase {
+    noded_client::words::because(
+        "this device could not take its turn to keep what notices need",
+        "이 기기가 알림에 필요한 정보를 보관할 차례를 얻지 못했습니다",
+        &noded_client::words::why(&error),
+    )
+}
+
+/// A listed node as it answered: the chain it serves, and who this device is there.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Reached {
+    chain: String,
+    account: Option<u64>,
+    key: String,
+    keyring: String,
+}
+
+/// How often what a look stands on moved: the device or the account, or a person asked, and the list.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Moves {
+    device: u64,
+    list: u64,
+}
+
+/// One network this device asks something of, and how its last look ended.
+struct Held {
+    want: Want,
+    notices: Notices,
+    /// The moves its newest look came after.
+    after: Moves,
+    /// Its route was chosen, changed or taken back since that look began.
+    rerouted: bool,
+}
+
+impl Held {
+    /// Whether something moved since its newest look began.
+    fn is_due(&self, want: &Want, moved: Moves) -> bool {
+        let device_moved = self.after.device < moved.device;
+        let list_moved = self.after.list < moved.list && self.notices != Notices::On;
+        &self.want != want || device_moved || list_moved || self.rerouted
+    }
+}
+
+/// A node in the shells' list: who this device is there once it said, and the asking under way.
+#[derive(Default)]
+struct Node {
+    reached: Option<Reached>,
+    after: Moves,
+    asking: Option<Task<()>>,
+    /// What this device said when it was asked for its key there and refused.
+    unkept: Option<Phrase>,
+}
+
+impl Node {
+    fn missed(&self) -> bool {
+        self.reached.is_none() && self.asking.is_none()
+    }
+}
+
+/// A network in the shells' list: its node in use, and its chain once one of its nodes said it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Listed {
+    url: String,
+    chain: Option<String>,
+}
+
+type Inputs = (Vec<Listed>, Option<u64>);
+
+/// The route of the network in hand as it last answered, heard from `node` while the app is in front.
+struct Followed {
+    node: String,
+    /// The program its push role names.
+    program: String,
+    route: Option<Vec<u8>>,
+    hearing: Option<Task<()>>,
+}
+
+type Answering = Rc<dyn Fn(&Network, &str) -> Option<StandingAnswer>>;
+
+pub struct Registrar {
+    shared: Shared,
+    device: Arc<dyn Device>,
+    rows: Rows,
+    /// What this device's store said when it last refused the rows.
+    unread: Option<Phrase>,
+    moved: Moves,
+    inputs: Option<Inputs>,
+    held: BTreeMap<String, Held>,
+    /// The look under way at each network, so one that does not answer holds up no other. It ends by itself
+    /// where nothing is asked of the network any more, and its answer then goes unread.
+    looks: BTreeMap<String, Task<()>>,
+    nodes: BTreeMap<String, Node>,
+    followed: Option<Followed>,
+    answering: Answering,
+    reading: Task<()>,
+    speaking: Task<()>,
+    _moving: Task<()>,
+    _observing: Vec<Subscription>,
+}
+
+/// The registrar of a desk whose device takes pushes, for the page that says whether notices come; an
+/// installed desktop starts none.
+pub struct Registered(pub Entity<Registrar>);
+
+impl Global for Registered {}
+
+impl Registered {
+    pub fn of(cx: &App) -> Option<Entity<Registrar>> {
+        cx.try_global::<Self>()
+            .map(|registered| registered.0.clone())
+    }
+}
+
+/// What this device does not let through, for the page that says whether notices come.
+pub struct Refused {
+    pub title: Words,
+    pub body: Words,
+    /// What the person presses here to let them; none where nothing here would.
+    pub press: Option<Press>,
+}
+
+/// One network's own line on that page.
+pub struct Said {
+    pub network: String,
+    pub notices: Notices,
+}
+
+/// The words of a press, and what it does.
+pub type Press = (Words, Box<dyn Fn()>);
+
+impl Registrar {
+    pub fn start(shared: Shared, device: Arc<dyn Device>, cx: &mut App) -> Entity<Self> {
+        let registrar = cx.new(|cx: &mut Context<Self>| {
+            let moved = device.moved();
+            let moving = cx.spawn(async move |this, cx| {
+                while moved.recv().await.is_ok() {
+                    if this.update(cx, |this, cx| this.look_again(cx)).is_err() {
+                        return;
+                    }
+                }
+            });
+            let observing = vec![
+                cx.observe(&shared.session, |this: &mut Self, _, cx| {
+                    this.sync(cx);
+                    this.follow(cx);
+                }),
+                cx.observe(&shared.chain, |this: &mut Self, _, cx| this.follow(cx)),
+                cx.observe(&shared.known, |this: &mut Self, _, cx| this.sync(cx)),
+                cx.observe(&shared.account, |this: &mut Self, _, cx| this.sync(cx)),
+                cx.observe_global::<Backgrounded>(|this: &mut Self, cx| {
+                    if !cx.global::<Backgrounded>().0 {
+                        this.look_again(cx);
+                    }
+                    this.follow(cx);
+                }),
+                cx.observe_global::<Languages>(|this: &mut Self, cx| this.speak(cx)),
+            ];
+            Self {
+                shared,
+                rows: Rows::new(device.items()),
+                unread: None,
+                device,
+                moved: Moves::default(),
+                inputs: None,
+                held: BTreeMap::new(),
+                looks: BTreeMap::new(),
+                nodes: BTreeMap::new(),
+                followed: None,
+                answering: Rc::new(|network, program| {
+                    runtime::standing_answer(network, program, &abi::encode(&Query::Routed))
+                }),
+                reading: Task::ready(()),
+                speaking: Task::ready(()),
+                _moving: moving,
+                _observing: observing,
+            }
+        });
+        registrar.update(cx, |this, cx| {
+            this.speak(cx);
+            this.sync(cx);
+            this.follow(cx);
+        });
+        registrar
+    }
+
+    /// Keeps the language the app speaks now, for the pushes this device's handler says while it is closed:
+    /// one after another, so the last one chosen is the one kept.
+    fn speak(&mut self, cx: &mut Context<Self>) {
+        let (rows, tongue) = (self.rows.clone(), Tongue::of(cx));
+        let before = std::mem::replace(&mut self.speaking, Task::ready(()));
+        self.speaking = cx.spawn(async move |_, _| {
+            before.await;
+            if let Err(error) = on_runtime(rows.speak(tongue)).await {
+                let error = error.of(Tongue::English);
+                tracing::warn!(target: "ducktape::push", %error, "pushes do not speak the app's language yet");
+            }
+        });
+    }
+
+    /// Looks at every network again: a person opened the page that says whether notices come.
+    pub fn look_again(&mut self, cx: &mut Context<Self>) {
+        self.moved.device += 1;
+        self.sync(cx);
+        self.look(cx);
+        cx.notify();
+    }
+
+    /// What this device lets through of no network's, and that it did not keep what notices need: each said once,
+    /// whichever network it stopped.
+    pub fn refused(&self, tongue: Tongue) -> Vec<Refused> {
+        let kind = self.device.kind();
+        let refusal = match self.device.allowed() {
+            Allowed::Yes => None,
+            Allowed::No => Some(Refusal::Off),
+            Allowed::Unasked => Some(Refusal::Unasked),
+        };
+        let alerts = refusal.map(|refusal| {
+            let [title, body, press] = refusal.says(kind, tongue);
+            Refused {
+                title,
+                body,
+                press: self.device.allow().map(|allow| (press, allow)),
+            }
+        });
+        let unkept = self.unkept().map(|said| Refused {
+            title: kind.kept_nothing(tongue),
+            body: Notices::Unkept(said.clone()).says(tongue),
+            press: None,
+        });
+        alerts.into_iter().chain(unkept).collect()
+    }
+
+    /// What this device's own store or key said when it last refused.
+    fn unkept(&self) -> Option<&Phrase> {
+        let looks = self.held.values().find_map(|held| match &held.notices {
+            Notices::Unkept(said) => Some(said),
+            _ => None,
+        });
+        let keys = self.nodes.values().find_map(|node| node.unkept.as_ref());
+        self.unread.as_ref().or(looks).or(keys)
+    }
+
+    /// What `network` has of its own to say; none where this device refuses and nothing of the network's is in the way.
+    pub fn own(&self, network: &KnownNetwork) -> Option<Notices> {
+        let notices = self.notices(network);
+        let of_the_network = !matches!(notices, Notices::Unkept(_));
+        let said = self.device.allowed() == Allowed::Yes || notices.stands_alone();
+        (of_the_network && said).then_some(notices)
+    }
+
+    /// Every network this device knows that has its own to say, in the order the shells list them.
+    pub fn said(&self, cx: &App) -> Vec<Said> {
+        let known = self.shared.known.read(cx).get();
+        let session = self.shared.session.read(cx).get();
+        let networks = networks_of(known, session);
+        let said = networks.iter().filter_map(|network| {
+            Some(Said {
+                network: network.label(),
+                notices: self.own(network)?,
+            })
+        });
+        said.collect()
+    }
+
+    fn notices(&self, network: &KnownNetwork) -> Notices {
+        let chain = self.chain_of(network);
+        if let Some(held) = chain.and_then(|chain| self.held.get(&chain)) {
+            return held.notices.clone();
+        }
+        if let Some(said) = &self.unread {
+            return Notices::Unkept(said.clone());
+        }
+        let Some(node) = self.nodes.get(&network.node_in_use().url) else {
+            return Notices::Setting;
+        };
+        match &node.reached {
+            Some(reached) if reached.account.is_none() => Notices::Off(Off::NoAccount),
+            None if node.missed() => match &node.unkept {
+                Some(said) => Notices::Unkept(said.clone()),
+                None => Notices::Waiting,
+            },
+            _ => Notices::Setting,
+        }
+    }
+
+    /// Which of `chain`'s `nodes` a tapped notice of it switches to: one that answered this run as
+    /// that chain first, then one not tried yet, then one that missed; the first among each.
+    pub fn likeliest_to_answer(&self, chain: &str, nodes: Vec<String>) -> Option<String> {
+        nodes.into_iter().min_by_key(|url| {
+            let node = self.nodes.get(url);
+            let reached = node.and_then(|node| node.reached.as_ref());
+            let answered = reached.is_some_and(|reached| reached.chain == chain);
+            (!answered, node.is_some_and(Node::missed))
+        })
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn missed_for_test(&mut self, url: &str) {
+        self.reading = Task::ready(());
+        let missed = Node {
+            after: self.moved,
+            ..Node::default()
+        };
+        self.nodes.insert(url.into(), missed);
+    }
+
+    fn chain_of(&self, network: &KnownNetwork) -> Option<String> {
+        let reached = network
+            .nodes
+            .iter()
+            .find_map(|node| self.nodes.get(&node.url)?.reached.as_ref());
+        reached
+            .map(|reached| reached.chain.clone())
+            .or_else(|| network.chain())
+    }
+
+    /// Takes in the list, and who this device is on the network in hand once its account was read; looks
+    /// where either moved.
+    fn sync(&mut self, cx: &mut Context<Self>) {
+        let session = self.shared.session.read(cx).get().clone();
+        let account = self.shared.account.read(cx);
+        let found = account.get().account.as_ref();
+        let here = found.map(|found| found.as_ref().map(|(number, _)| *number));
+        let known = self.shared.known.read(cx).get().clone();
+        let mut listed: Vec<Listed> = networks_of(&known, &session)
+            .iter()
+            .map(|network| Listed {
+                url: network.node_in_use().url.clone(),
+                chain: network.chain(),
+            })
+            .collect();
+        let mut moved = false;
+        let unlisted = listed.iter().all(|node| node.url != session.connected_rpc);
+        if unlisted && !session.chain.is_empty() {
+            let in_hand = Listed {
+                url: session.connected_rpc.clone(),
+                chain: Some(session.chain.clone()),
+            };
+            listed.insert(0, in_hand);
+        }
+        if let Some(here) = here.filter(|_| !session.chain.is_empty()) {
+            let reached = Some(Reached {
+                chain: session.chain.clone(),
+                account: here,
+                key: account.get().signer_key().to_owned(),
+                keyring: account.keyring().to_owned(),
+            });
+            let node = self.nodes.entry(session.connected_rpc.clone()).or_default();
+            node.asking = None;
+            node.unkept = None;
+            moved = node.reached != reached;
+            node.reached = reached;
+        }
+        self.nodes
+            .retain(|url, _| listed.iter().any(|node| &node.url == url));
+        let inputs = Some((listed, here.flatten()));
+        if self.inputs != inputs {
+            self.moved.list += 1;
+            self.inputs = inputs;
+            moved = true;
+        }
+        if moved {
+            self.look(cx);
+        }
+    }
+
+    /// Hears the route of the network in hand while the app is in front, so one chosen while a person
+    /// has the app open is not missed until they come back to it. Every other network's route is read
+    /// as the app comes in front: a connection is kept to the network in hand alone.
+    fn follow(&mut self, cx: &mut Context<Self>) {
+        let behind = cx
+            .try_global::<Backgrounded>()
+            .is_some_and(|behind| behind.0);
+        let session = self.shared.session.read(cx).get();
+        let chain = self.shared.chain.read(cx);
+        let roles = chain.node.as_ref().map(|node| &node.roles);
+        let program = roles.and_then(|roles| roles.bound(ROLE).ok());
+        let Some(program) = program.filter(|_| session.connected) else {
+            self.followed = None;
+            return;
+        };
+        let node = &session.connected_rpc;
+        let same = |followed: &Followed| &followed.node == node && &followed.program == program;
+        if !self.followed.as_ref().is_some_and(same) {
+            self.followed = Some(Followed {
+                node: node.clone(),
+                program: program.clone(),
+                route: None,
+                hearing: None,
+            });
+        }
+        let Some(followed) = &mut self.followed else {
+            return;
+        };
+        if behind {
+            followed.hearing = None;
+        } else if followed.hearing.is_none() {
+            let answers = (self.answering)(&self.shared.net.network, program);
+            followed.hearing = answers.map(|mut answers| {
+                cx.spawn(async move |this, cx| {
+                    while let Some(route) = answers.next().await {
+                        if this.update(cx, |this, cx| this.routed(route, cx)).is_err() {
+                            return;
+                        }
+                    }
+                })
+            });
+        }
+    }
+
+    /// The network in hand answered `route`; none where it moved and is still to be read.
+    fn routed(&mut self, route: Option<Vec<u8>>, cx: &mut Context<Self>) {
+        let Some(followed) = &mut self.followed else {
+            return;
+        };
+        let stands = route.is_some() && followed.route == route;
+        followed.route = route;
+        let chain = &self.shared.session.read(cx).get().chain;
+        if let Some(held) = self.held.get_mut(chain).filter(|_| !stands) {
+            held.rerouted = true;
+            self.look(cx);
+        }
+    }
+
+    /// Starts every look and every asking that is due, over the rows this device keeps now.
+    fn look(&mut self, cx: &mut Context<Self>) {
+        let rows = self.rows.clone();
+        self.reading = cx.spawn(async move |this, cx| {
+            let read = on_runtime(rows.all()).await;
+            this.update(cx, |this, cx| this.read(read, cx)).ok();
+        });
+    }
+
+    /// The rows as this device's store answered them.
+    fn read(&mut self, read: Result<Vec<wake::Network>, Phrase>, cx: &mut Context<Self>) {
+        let unread = match read {
+            Ok(kept) => {
+                self.start_due(&kept, cx);
+                None
+            }
+            Err(error) => {
+                let said = error.of(Tongue::English);
+                tracing::warn!(target: "ducktape::push", error = %said, "this device's push enrollments were not read");
+                self.wanted(&[], cx);
+                Some(error)
+            }
+        };
+        if self.unread != unread {
+            self.unread = unread;
+            cx.notify();
+        }
+    }
+
+    fn start_due(&mut self, kept: &[wake::Network], cx: &mut Context<Self>) {
+        let Some((listed, _)) = self.inputs.clone() else {
+            return;
+        };
+        for want in self.wanted(kept, cx) {
+            if self.is_due(&want) {
+                self.settle(want, cx);
+            }
+        }
+        for url in unheard(&listed, &self.nodes, self.moved) {
+            self.reach(url, cx);
+        }
+    }
+
+    /// What each network should keep of this device now. What was said of any other goes, so a person reads
+    /// what they would had the app just started.
+    fn wanted(&mut self, kept: &[wake::Network], cx: &mut Context<Self>) -> Vec<Want> {
+        let Some((listed, _)) = &self.inputs else {
+            return Vec::new();
+        };
+        let wants = wants(listed, &self.nodes, kept);
+        let said = self.held.len();
+        self.held
+            .retain(|chain, _| wants.iter().any(|want| &want.chain == chain));
+        if self.held.len() != said {
+            cx.notify();
+        }
+        wants
+    }
+
+    /// Whether `want` is looked at now: a look under way there ends first, and what moved since is then due.
+    fn is_due(&self, want: &Want) -> bool {
+        let held = self.held.get(&want.chain);
+        let moved = held.is_none_or(|held| held.is_due(want, self.moved));
+        moved && !self.looks.contains_key(&want.chain)
+    }
+
+    fn settle(&mut self, want: Want, cx: &mut Context<Self>) {
+        let served = self.nodes.iter().find(|(_, node)| {
+            let reached = node.reached.as_ref();
+            reached.is_some_and(|reached| {
+                (reached.chain == want.chain) & (reached.account == Some(want.account))
+            })
+        });
+        let node = served.map(|(url, _)| url.clone());
+        let (device, rows, tongue) = (self.device.clone(), self.rows.clone(), Tongue::of(cx));
+        let asked = want.clone();
+        let look = cx.spawn(async move |this, cx| {
+            let settling = enroll::settle(&*device, &rows, &asked, node, tongue);
+            let settled = on_runtime(settling).await;
+            this.update(cx, |this, cx| this.settled(&asked.chain, settled, cx))
+                .ok();
+        });
+        self.looks.insert(want.chain.clone(), look);
+        let held = self.held.entry(want.chain.clone()).or_insert_with(|| Held {
+            want: want.clone(),
+            notices: Notices::Setting,
+            after: self.moved,
+            rerouted: false,
+        });
+        held.want = want;
+        held.after = self.moved;
+        held.rerouted = false;
+    }
+
+    fn settled(&mut self, chain: &str, settled: Settled<Enrolled>, cx: &mut Context<Self>) {
+        let notices = match settled {
+            Ok(Enrolled::On) => Notices::On,
+            Ok(Enrolled::Off(off)) => Notices::Off(off),
+            Err(Failed::Stopped(error)) => {
+                let said = error.of(Tongue::English);
+                tracing::warn!(target: "ducktape::push", chain, error = %said, "not enrolled for pushes");
+                Notices::Off(Off::Refused(error))
+            }
+            Err(Failed::Missed(error)) => {
+                let error = error.of(Tongue::English);
+                tracing::info!(target: "ducktape::push", chain, %error, "a push enrollment not settled yet");
+                Notices::Waiting
+            }
+            Err(Failed::Device(error)) => {
+                let said = error.of(Tongue::English);
+                tracing::warn!(target: "ducktape::push", chain, error = %said, "this device refused what a push enrollment needs");
+                Notices::Unkept(error)
+            }
+        };
+        self.looks.remove(chain);
+        if let Some(held) = self.held.get_mut(chain) {
+            held.notices = notices;
+        }
+        cx.notify();
+        self.look(cx);
+    }
+
+    fn reach(&mut self, url: String, cx: &mut Context<Self>) {
+        let asked = url.clone();
+        let asking = cx.spawn(async move |this, cx| {
+            let heard = on_runtime(enroll::reach(asked.clone())).await;
+            this.update(cx, |this, cx| this.heard(&asked, heard, cx))
+                .ok();
+        });
+        let node = self.nodes.entry(url).or_default();
+        node.after = self.moved;
+        node.asking = Some(asking);
+    }
+
+    fn heard(&mut self, url: &str, heard: Settled<Reached>, cx: &mut Context<Self>) {
+        let (reached, unkept) = match heard {
+            Ok(reached) => (Some(reached), None),
+            Err(Failed::Device(error)) => {
+                let said = error.of(Tongue::English);
+                tracing::warn!(target: "ducktape::push", url, error = %said, "this device did not say its key there");
+                (None, Some(error))
+            }
+            Err(error) => {
+                tracing::debug!(target: "ducktape::push", url, ?error, "a listed node not reached");
+                (None, None)
+            }
+        };
+        if let Some(node) = self.nodes.get_mut(url) {
+            node.reached = reached;
+            node.unkept = unkept;
+            node.asking = None;
+        }
+        cx.notify();
+        self.look(cx);
+    }
+}
+
+/// What each network should keep of this device: an enrollment for every listed network it has an
+/// account on, and none for one that left the list. While a listed node has not said its chain, no
+/// network is taken as gone, for it may be that node's.
+fn wants(listed: &[Listed], nodes: &BTreeMap<String, Node>, kept: &[wake::Network]) -> Vec<Want> {
+    let mut wants: Vec<Want> = Vec::new();
+    let mut chains = BTreeSet::new();
+    let mut all_known = true;
+    for node in listed {
+        let heard = nodes.get(&node.url).and_then(|node| node.reached.as_ref());
+        let chain = heard.map(|heard| &heard.chain).or(node.chain.as_ref());
+        match chain {
+            Some(chain) => chains.insert(chain.as_str()),
+            None => {
+                all_known = false;
+                continue;
+            }
+        };
+        let Some((heard, account)) = heard.and_then(|heard| Some((heard, heard.account?))) else {
+            continue;
+        };
+        let asked = wants.iter().any(|want| want.chain == heard.chain);
+        if !asked && !heard.key.is_empty() {
+            wants.push(Want {
+                chain: heard.chain.clone(),
+                account,
+                key: heard.key.clone(),
+                keyring: heard.keyring.clone(),
+                leaves: false,
+            });
+        }
+    }
+    let left = kept
+        .iter()
+        .filter(|row| all_known && !chains.contains(row.chain.as_str()));
+    wants.extend(left.map(|row| Want {
+        chain: row.chain.clone(),
+        account: row.account,
+        key: row.key.clone(),
+        keyring: row.keyring.clone(),
+        leaves: true,
+    }));
+    wants
+}
+
+/// The listed nodes to ask who this device is: those not asked yet, and those that missed before
+/// something moved.
+fn unheard(listed: &[Listed], nodes: &BTreeMap<String, Node>, moved: Moves) -> Vec<String> {
+    let due = |url: &String| {
+        nodes
+            .get(url)
+            .is_none_or(|node| node.missed() && node.after != moved)
+    };
+    let urls: BTreeSet<&String> = listed.iter().map(|node| &node.url).collect();
+    urls.into_iter().filter(|url| due(url)).cloned().collect()
+}

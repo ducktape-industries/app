@@ -6,6 +6,7 @@ use super::{Chrome, Hang, NetworksDrawn};
 use crate::a11y::Control as _;
 use crate::shell::entities::{NetworkTile, Overlay, Popover};
 use crate::shell::ink::{Ink, mono, sans};
+use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::render::network_mark;
 use ducktape_host::runtime::pictures::NetworkMark;
 use ducktape_host::session::{NetworkAction, SWITCHER_TAIL, Surface};
@@ -91,7 +92,7 @@ impl Chrome {
                 let action = NetworkAction::Move(dragged.node.clone(), last);
                 windows.update(cx, |windows, cx| windows.act(action, &from, cx));
             });
-        let t = ducktape_host::locale::Tongue::of(cx);
+        let t = Tongue::of(cx);
         let tail: Vec<Stateful<Div>> = SWITCHER_TAIL
             .into_iter()
             .map(|action| self.tail_tile(action, ink, t).mx(px(GAP)))
@@ -154,15 +155,15 @@ impl Chrome {
             .then_some(tile.unread)
             .filter(|unread| *unread > 0);
         let name = match (current, unread) {
-            (true, _) => ducktape_host::locale::Tongue::of(cx).says(
+            (true, _) => Tongue::of(cx).says(
                 format!("{label}, current network"),
                 format!("{label}, 지금 네트워크"),
             ),
-            (false, Some(unread)) => ducktape_host::locale::Tongue::of(cx).says(
+            (false, Some(unread)) => Tongue::of(cx).says(
                 format!("{label}, {unread} unread"),
                 format!("{label}, 읽지 않음 {unread}개"),
             ),
-            (false, None) => label.clone(),
+            (false, None) => Words::as_is(label.clone()),
         };
         let (fill, glyph) = match (current, tile.connecting) {
             (true, _) => (ink.ink, ink.bg),
@@ -191,7 +192,7 @@ impl Chrome {
         let face = crate::a11y::keyboard(
             sans(500, 13.)
                 .id(SharedString::from(format!("network-rail/{node}")))
-                .control(Role::Button, SharedString::from(name))
+                .control(Role::Button, name)
                 .aria_expanded(open)
                 .size(px(TILE))
                 .flex_shrink_0()
@@ -319,12 +320,7 @@ impl Chrome {
             .into_any_element()
     }
 
-    fn tail_tile(
-        &self,
-        action: NetworkAction,
-        ink: &Ink,
-        t: ducktape_host::locale::Tongue,
-    ) -> Stateful<Div> {
+    fn tail_tile(&self, action: NetworkAction, ink: &Ink, t: Tongue) -> Stateful<Div> {
         let (id, name, glyph) = match &action {
             NetworkAction::Add => (
                 "network-rail/add",
@@ -370,24 +366,25 @@ impl Chrome {
         ink: &Ink,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let t = ducktape_host::locale::Tongue::of(cx);
+        let t = Tongue::of(cx);
         let separable = cfg!(not(target_arch = "wasm32"));
         let surface = ink.surface;
         let label = tile.network.label();
         let rows: Vec<Stateful<Div>> = (tile.network.offers(Surface::Rail, separable).into_iter())
             .filter_map(|action| {
                 let (id, words) = match &action {
-                    NetworkAction::Switch(_) => ("switch", format!("Switch to {label}")),
-                    NetworkAction::Apart(_) => {
-                        ("apart", t.says("Open separately", "따로 열기").to_owned())
-                    }
+                    NetworkAction::Switch(_) => (
+                        "switch",
+                        t.says(format!("Switch to {label}"), format!("{label}(으)로 전환")),
+                    ),
+                    NetworkAction::Apart(_) => ("apart", t.says("Open separately", "따로 열기")),
                     _ => return None,
                 };
                 let run = self.on_network(action);
                 let overlays = self.overlays.clone();
                 let row = sans(400, 13.)
                     .id(SharedString::from(format!("network-tile-menu/{id}")))
-                    .control(Role::MenuItem, SharedString::from(words.clone()))
+                    .control(Role::MenuItem, words.clone())
                     .h(px(MENU_ROW))
                     .px(px(10.))
                     .flex()

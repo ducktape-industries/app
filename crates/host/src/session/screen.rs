@@ -1,6 +1,8 @@
 //! Which screen the console shows: a launcher step, or the desk. Written
 //! by `Session`'s and `Account`'s methods.
 
+use crate::backend::Retype;
+
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Screen {
     #[default]
@@ -13,7 +15,9 @@ pub enum Screen {
     Phrase {
         quiz: Option<[usize; 3]>,
     },
-    Recover,
+    Recover {
+        retype: Option<Retype>,
+    },
     /// A new network founded from this app: each of its screens drawn from the founding's stage.
     Founding,
     Account {

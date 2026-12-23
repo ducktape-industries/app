@@ -88,11 +88,11 @@ impl Encoder {
         at: Duration,
     ) -> Result<Option<VideoPacket>, String> {
         self.yuv.read_bgra8(BgraSliceU8::new(bgra, self.size));
-        let at =
+        let taken =
             openh264::Timestamp::from_millis(u64::try_from(at.as_millis()).unwrap_or(u64::MAX));
         let stream = self
             .session
-            .encode_at(&self.yuv, at)
+            .encode_at(&self.yuv, taken)
             .map_err(|error| format!("openh264: {error}"))?;
         self.fresh = false;
         match stream.frame_type() {
@@ -100,6 +100,7 @@ impl Encoder {
             kind => Ok(Some(VideoPacket {
                 data: stream.to_vec(),
                 keyframe: kind == FrameType::IDR,
+                at,
             })),
         }
     }

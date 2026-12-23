@@ -2,6 +2,7 @@
 //! roster, seats and notifiers; the rail rows drawn from a roster, the loads a connect or a new
 //! block starts, and the reading of a `duck://` link against a roster.
 use super::*;
+use ducktape_locale::{Phrase, phrase};
 
 /// The session facts every view is handed as its props: the signing key
 /// unlocked in this session as `signer` (hex) and the `account` it holds,
@@ -13,7 +14,7 @@ pub fn props(
     account: Option<u64>,
     endpoint: &str,
 ) -> Vec<u8> {
-    wire::methods::encode(&wire::methods::Session {
+    wire::encode(&wire::methods::Session {
         connected,
         chain_id: network.into(),
         signer: key.into(),
@@ -22,19 +23,19 @@ pub fn props(
     })
 }
 
-pub fn key_props(key: Option<&crate::backend::KeySeat>) -> Vec<u8> {
+pub fn key_props(key: Option<&crate::backend::KeySeat>, t: ducktape_locale::Tongue) -> Vec<u8> {
     use crate::backend::KeySeat;
     use wire::methods::KeyState;
     let Some(key) = key else {
-        return wire::methods::encode(&KeyState::Absent);
+        return wire::encode(&KeyState::Absent);
     };
-    wire::methods::encode(&match key {
+    wire::encode(&match key {
         KeySeat::Closed => KeyState::Closed,
         KeySeat::Opening => KeyState::Opening,
         KeySeat::Open(public) => KeyState::Open(public.clone()),
         KeySeat::Password => KeyState::Password,
         KeySeat::Locked => KeyState::Locked,
-        KeySeat::Failed(sentence) => KeyState::Failed(sentence.clone()),
+        KeySeat::Failed(sentence) => KeyState::Failed(sentence.of(t).to_string()),
     })
 }
 
@@ -229,6 +230,10 @@ impl Network {
         *lock(&self.guest) = Some(guest);
     }
 
+    pub(super) fn components(&self) -> Option<Arc<crate::backend::views::Components>> {
+        lock(&self.connection).components.clone()
+    }
+
     pub(crate) fn still_connected(&self, rev: u64) -> bool {
         let connection = lock(&self.connection);
         connection.rev == rev && connection.client.is_some()
@@ -241,13 +246,12 @@ impl Network {
         Some((connection.client.clone()?, connection.seat.clone()?))
     }
 
-    /// Its node, handed to `act` while no other can take its place.
+    /// The node it is on, if on one, handed to `act` while no other can take its place.
     pub(super) fn with_client<T>(
         &self,
-        act: impl FnOnce(&crate::backend::RpcClient) -> T,
-    ) -> Option<T> {
-        let connection = lock(&self.connection);
-        connection.client.as_ref().map(act)
+        act: impl FnOnce(Option<&crate::backend::RpcClient>) -> T,
+    ) -> T {
+        act(lock(&self.connection).client.as_ref())
     }
 
     /// The seat of the network it is on now: its key, under its chain.
@@ -265,9 +269,10 @@ impl Network {
     }
 
     /// A node of `chain` was connected: bound to `chain` at the first, its
-    /// log held in the centre, its notifiers stopped and the roster read so
-    /// every seat is asked again of it and its notifiers start on it. A node
-    /// of another chain than it is bound to is refused, and nothing moves.
+    /// log held in the centre for whoever its session names, its notifiers
+    /// stopped and the roster read so every seat is asked again of it and its
+    /// notifiers start on it. A node of another chain than it is bound to is
+    /// refused, and nothing moves.
     pub fn connected(
         self: &Arc<Self>,
         client: &crate::backend::RpcClient,
@@ -283,6 +288,10 @@ impl Network {
         }
         self.recall_opened(chain);
         super::notify::center().lock().hold(chain);
+        let session = self.props.borrow().clone();
+        if let Some(session) = session {
+            super::notify::session_moved(chain, &session);
+        }
         self.notifiers.stop_all();
         let snapshot = self.take(client, seat);
         spawn_roster_read(self.clone(), snapshot, || {});
@@ -471,11 +480,14 @@ pub async fn visit(
     home: (crate::backend::RpcClient, crate::backend::NetworkSeat),
     to: [u8; 32],
     account: u64,
-) -> Result<Guest, String> {
+) -> Result<Guest, Phrase> {
     let (home, home_seat) = home;
     let Some((link, peer)) = open_link(&home, &home_seat, to).await? else {
         let home_network = home_seat.network();
-        return Err(format!("{home_network} has no open link to that network"));
+        return Err(phrase(
+            format!("{home_network} has no open link to that network."),
+            format!("{home_network}에는 그 네트워크로 열린 링크가 없습니다."),
+        ));
     };
     Ok(Guest {
         home_seat,
@@ -490,7 +502,7 @@ async fn open_link(
     home: &crate::backend::RpcClient,
     seat: &crate::backend::NetworkSeat,
     to: abi::NetworkId,
-) -> Result<Option<(crosspond_contract::LinkId, crosspond_contract::LinkId)>, String> {
+) -> Result<Option<(crosspond_contract::LinkId, crosspond_contract::LinkId)>, Phrase> {
     use crosspond_contract::{Query, Reply};
     let (network, layer) = (seat.network(), noded_client::wire::Layer::Preconfirmed);
     let mut after = None;
@@ -501,9 +513,7 @@ async fn open_link(
             limit: None,
         };
         let Reply::Linked { links, next } = crosspond(home, seat, layer, &asked).await? else {
-            return Err(format!(
-                "crosspond on {network} answered To with another reply"
-            ));
+            return Err(noded_client::words::misanswered("crosspond", network));
         };
         for link in links {
             let row = crosspond(home, seat, layer, &Query::Link { link }).await?;
@@ -530,7 +540,7 @@ pub(super) async fn crosspond(
     seat: &crate::backend::NetworkSeat,
     layer: noded_client::wire::Layer,
     query: &crosspond_contract::Query,
-) -> Result<crosspond_contract::Reply, String> {
+) -> Result<crosspond_contract::Reply, Phrase> {
     let (network, signer) = (seat.network(), seat.query_signer());
     let answer = home
         .role_query(
@@ -541,11 +551,8 @@ pub(super) async fn crosspond(
             abi::encode(query),
         )
         .await
-        .map_err(|asked| match asked {
-            noded_client::Asked::Unsigned(refusal) => refusal.0,
-            noded_client::Asked::Node(error) => error.to_string(),
-        })?;
-    abi::decode(&answer).map_err(|refusal| refusal.sentence)
+        .map_err(noded_client::Asked::said)?;
+    abi::decode(&answer).map_err(|refusal| noded_client::words::unread(&refusal.sentence))
 }
 
 impl Connection {
@@ -939,6 +946,22 @@ pub(super) fn code_digest(code: &abi::BlobId) -> [u8; 32] {
     digest
 }
 
+/// Why a listed program's view is not drawn yet.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Note {
+    Loading,
+    Failed,
+}
+
+impl Note {
+    pub fn said(self, t: ducktape_locale::Tongue) -> ducktape_locale::Words {
+        match self {
+            Note::Loading => t.says("Loading", "불러오는 중"),
+            Note::Failed => t.says("Failed", "실패"),
+        }
+    }
+}
+
 /// The programs the rail lists, in the rail's order (the views no group
 /// holds, by their manifest's `order` and then the roster's; then each
 /// group by name, its members the same way), with the name each one's
@@ -961,7 +984,7 @@ pub struct RailRow {
     /// until the manifest is read.
     pub description: String,
     /// `Some` while the seat is on its way or failed; `None` once drawn.
-    pub note: Option<&'static str>,
+    pub note: Option<Note>,
     pub ships: Ships,
     /// How far its code has come on this device (its readiest seat's):
     /// what a count of the programs being prepared reads.
@@ -1076,8 +1099,8 @@ impl Roster {
                 };
                 let note = match slot {
                     Some(Slot::Ready(_) | Slot::Compiled(_) | Slot::Faced(_) | Slot::Empty) => None,
-                    Some(Slot::Failed(..)) => Some("Failed"),
-                    _ => Some("Loading"),
+                    Some(Slot::Failed(..)) => Some(Note::Failed),
+                    _ => Some(Note::Loading),
                 };
                 let label = listing
                     .map(|listing| listing.name.as_str())
@@ -1517,7 +1540,7 @@ mod local_link_tests {
         assert_eq!(local_seat("duck://preferences", &rows), None);
         rows[1].ships = Ships::Nothing;
         assert_eq!(local_seat("duck://preferences", &rows), Some("catalog"));
-        rows[0].note = Some("Loading");
+        rows[0].note = Some(Note::Loading);
         assert_eq!(local_seat("duck://preferences", &rows), None);
     }
 
@@ -1530,7 +1553,7 @@ mod local_link_tests {
             tint: Tint::None,
             group: None,
             description: String::new(),
-            note: Some("Loading"),
+            note: Some(Note::Loading),
             ships: Ships::View,
             prep: Prep::Reading,
             door: Door::Rail,
@@ -1694,7 +1717,7 @@ mod rail_tests {
             .find(|row| row.program == program)
             .expect("listed program appears in the rail");
         assert_eq!(row.label, program);
-        assert_eq!(row.note, Some("Loading"));
+        assert_eq!(row.note, Some(Note::Loading));
         assert_eq!(
             row.ships,
             Ships::Unknown,
@@ -1782,7 +1805,7 @@ mod rail_tests {
             .find(|row| row.program == program)
             .expect("listed program appears in the rail");
         assert_eq!(row.label, "owner-named");
-        assert_eq!(row.note, Some("Loading"));
+        assert_eq!(row.note, Some(Note::Loading));
     }
 
     #[test]
@@ -1816,7 +1839,7 @@ mod rail_tests {
             received: 1,
             total: Some(2),
         };
-        let loading = Some("Loading");
+        let loading = Some(Note::Loading);
         assert_eq!(
             row(&seat, fetching),
             (Ships::Unknown, loading, Prep::Reading)
@@ -1830,8 +1853,8 @@ mod rail_tests {
             row(&seat, Slot::Empty),
             (Ships::Nothing, None, Prep::Settled)
         );
-        let unread = Slot::Failed(Failure::Refused("x".into()), None);
-        let failed = Some("Failed");
+        let unread = Slot::Failed(Failure::Refused(noded_client::words::own("x")), None);
+        let failed = Some(Note::Failed);
         assert_eq!(row(&seat, unread), (Ships::Unknown, failed, Prep::Settled));
         let listing = Listing {
             name: "Forge".into(),
@@ -1839,7 +1862,10 @@ mod rail_tests {
         };
         let listed = Slot::Listed(Box::new(listing.clone()));
         assert_eq!(row(&seat, listed), (Ships::View, loading, Prep::Waiting));
-        let since = Slot::Failed(Failure::Refused("x".into()), Some(Box::new(listing)));
+        let since = Slot::Failed(
+            Failure::Refused(noded_client::words::own("x")),
+            Some(Box::new(listing)),
+        );
         assert_eq!(row(&seat, since), (Ships::View, failed, Prep::Settled));
         let label = network.rail(&Roster::listing(&[program])).remove(0).label;
         assert_eq!(
@@ -1937,7 +1963,7 @@ mod rail_tests {
                     "What it does"
                 )
             );
-            assert_eq!(row.note, Some("Loading"));
+            assert_eq!(row.note, Some(Note::Loading));
         }
     }
 

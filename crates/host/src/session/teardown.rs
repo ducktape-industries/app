@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
+use ducktape_locale::{Phrase, phrase};
 use ducktape_teardown::{self as teardown, Ended, Ending, Next, OnChain, State, Step, Walk, Why};
 use gpui_kit::{Context, Entity, EventEmitter, Subscription, Task};
 use noded_client::Signer;
@@ -40,7 +41,7 @@ pub enum Phase {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Here {
     pub chain: teardown::Chain,
-    pub answered: Option<Result<Ending, String>>,
+    pub answered: Option<Result<Ending, Phrase>>,
 }
 
 /// What the teardown screen draws.
@@ -146,7 +147,7 @@ pub struct GivenUp {
 pub struct Teardown {
     state: TeardownState,
     founding: Option<GivenUp>,
-    seat: Result<Arc<Seat>, String>,
+    seat: Result<Arc<Seat>, Phrase>,
     account: Entity<Account>,
     call: Option<Task<()>>,
     offering: Option<Task<()>>,
@@ -170,7 +171,7 @@ impl Teardown {
         Self {
             state: TeardownState::default(),
             founding: None,
-            seat: Err(String::new()),
+            seat: Err(Phrase::default()),
             account,
             call: None,
             offering: None,
@@ -309,7 +310,7 @@ impl Teardown {
     pub fn close(&mut self, cx: &mut Context<Self>) {
         self.call = None;
         self.founding = None;
-        self.seat = Err(String::new());
+        self.seat = Err(Phrase::default());
         let left = self.state.ends.is_some() && !self.state.all_gone();
         self.edit(
             |state| {
@@ -371,7 +372,7 @@ impl Teardown {
     }
 
     fn let_go_of_the_key(&mut self, cx: &Context<Self>) {
-        self.seat = Err("The key is being deleted.".to_owned());
+        self.seat = Err(phrase("The key is being deleted.", "키를 지우는 중입니다."));
         let in_hand = self.state.here.as_ref().map(|here| &here.chain);
         let in_hand = in_hand.map(NetworkPlace::from);
         let ends = self.state.ends.as_ref().map(NetworkPlace::from);
@@ -462,7 +463,7 @@ impl Teardown {
     }
 }
 
-async fn founder_seat(founding: GivenUp, chain: &teardown::Chain) -> Result<Seat, String> {
+async fn founder_seat(founding: GivenUp, chain: &teardown::Chain) -> Result<Seat, Phrase> {
     let signer = match founding.signer {
         Some(signer) => signer,
         None => {

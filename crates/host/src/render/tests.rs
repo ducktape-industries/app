@@ -316,6 +316,7 @@ mod sheet;
 #[cfg(target_os = "linux")]
 mod snap;
 mod svg_real;
+mod title_row;
 mod uniform_list;
 mod variable_list;
 

@@ -10,6 +10,7 @@ use crate::shell::PaneMessage;
 use crate::shell::entities::tests::{source, status};
 use crate::shell::entities::{Overlay, Popover, Screen};
 use crate::shell::panes_tests::{console, draw, ids, settle, window_count};
+use ducktape_host::locale::{Phrase, Words};
 use gpui_kit::{TestAppContext, VisualTestContext};
 
 #[gpui_kit::test]
@@ -160,8 +161,9 @@ fn a_failure_up_leaves_the_bar_and_the_panes_still(cx: &mut TestAppContext) {
     let (still, shown) = (counts(), window_count(key, "renders.toast"));
     assert!(still.0 > 0 && still.1 > 0 && shown > 0, "every layer drew");
     toast(&app, "Not sent", &mut native);
-    app.toast
-        .update(&mut native, |toast, cx| toast.done("Copied".into(), cx));
+    app.toast.update(&mut native, |toast, cx| {
+        toast.done(Phrase::as_is("Copied"), cx)
+    });
     for _ in 0..3 {
         frame(&mut native);
     }
@@ -326,7 +328,8 @@ fn a_full_badge_clears_bell_and_status_in_every_layout_and_the_headless_dot_keep
         let mut center = notifications.center().lock();
         let at = crate::runtime::notify::wall();
         for n in 0..100 {
-            center.post_host("A notice.", "Read it.", &format!("notice-{n}"), at);
+            let (title, body) = (Phrase::as_is("A notice."), Phrase::as_is("Read it."));
+            center.post_host(title, body, &format!("notice-{n}"), at);
         }
     });
     app.notifications.update(&mut native, |notifications, cx| {
@@ -693,8 +696,9 @@ fn what_was_done_moves_nothing(cx: &mut TestAppContext) {
         native.update(draw).as_array().unwrap().clone()
     };
     let before = drawn(&mut native);
-    app.toast
-        .update(&mut native, |toast, cx| toast.done("Copied".into(), cx));
+    app.toast.update(&mut native, |toast, cx| {
+        toast.done(Phrase::as_is("Copied"), cx)
+    });
     let after = drawn(&mut native);
     let passing = |node: &&serde_json::Value| node["id"] == "console:toast-passing";
     assert_eq!(after.iter().filter(passing).count(), 1, "{after:?}");
@@ -723,7 +727,7 @@ fn what_was_done_takes_no_press(cx: &mut TestAppContext) {
                 .id("page")
                 .size_full()
                 .on_click(move |_, _, _| pressed.set(pressed.get() + 1))
-                .child(super::toast::passing("Copied".into(), &ink))
+                .child(super::toast::passing(Words::as_is("Copied"), &ink))
         }
     }
     cx.update(gpui_kit::init);
@@ -1131,7 +1135,6 @@ fn a_dialogs_scrim_over_a_views_tooltip_source_closes_the_tooltip(cx: &mut TestA
                 tooltip: Some(wire::Tooltip {
                     request: 7,
                     hoverable,
-                    delay_ms: 10,
                 }),
                 ..Default::default()
             })),
@@ -1538,7 +1541,6 @@ fn a_back_windows_tooltip_stays_under_the_front_window(cx: &mut TestAppContext) 
             tooltip: Some(wire::Tooltip {
                 request: 7,
                 hoverable: true,
-                delay_ms: 10,
             }),
             ..Default::default()
         })),

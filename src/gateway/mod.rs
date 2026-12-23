@@ -10,7 +10,7 @@ mod tests;
 
 use std::path::PathBuf;
 
-pub(crate) use grants::{Grant, RIGHT, RIGHT_KO};
+pub(crate) use grants::{Grant, RIGHT};
 pub(crate) use routes::guide;
 pub(crate) use shell::{
     Acted, Action, ActionInput, AppAnswer, AppVerb, Asked, Opens, Shown, WindowRow,
@@ -24,7 +24,7 @@ pub(crate) fn serve(
     listener: std::os::unix::net::UnixListener,
     grants: PathBuf,
     shell: futures::channel::mpsc::UnboundedSender<Asked>,
-) -> Result<(), String> {
+) -> Result<(), ducktape_host::locale::Phrase> {
     server::serve(listener, grants::Grants::load(grants), shell)
 }
 

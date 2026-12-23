@@ -189,10 +189,11 @@ names some of these with `t64`). `ducktape-app install` puts the binary and
 CEF's files under `~/.local/share/ducktape/` and registers a desktop entry;
 the extracted copy can be deleted after.
 
-On Linux the web view runs **without Chromium's sandbox**: releases ship no
-`chrome-sandbox`, since its setuid-root helper can't live in a folder you own.
-A page's renderer then runs with your user's rights, so a flaw in Chromium
-that a page exploits can read and write what you can. A web page's own
+On Linux the web view runs in Chromium's sandbox where your system lets a
+program make namespaces of its own (most do), which needs no root. Some, such as
+Ubuntu from 24.04, refuse it, and Chromium itself refuses it to an app run as
+root. There a page's renderer runs with **your user's rights**, so a flaw in Chromium that a page exploits can read and write what you
+can, and the page says so across its foot until you press OK. A web page's own
 requests and frames reach any https site, and simple POSTs get through even
 where CORS blocks reading the answers. An artifact (a page from `duck://`) is
 fenced off this machine and private networks: the app cancels every request
@@ -218,8 +219,8 @@ private address (CEF has no hook at the resolver); WebRTC, whose connections are
 sends a TLS hello there but no bytes the page chooses; a link on the page,
 which Chromium may connect to ahead of a click, sending nothing; and a
 `dns-prefetch`, which only sends a name to the system resolver. A root-owned setuid
-`chrome-sandbox` placed beside the installed binary turns the sandbox back
-on. macOS runs every CEF child in its own sandbox.
+`chrome-sandbox` placed beside the installed binary turns the sandbox on there
+too. macOS runs every CEF child in its own sandbox.
 
 ```bash
 artifact=$(curl -fsS https://dl.ducktape.industries/app/stable.json \
@@ -261,25 +262,35 @@ newest Linux archive of each channel.
   support must be active on the node; unavailable metadata is an error,
   not a silent full-program download in trust mode.
 - **Relay.** A view asks through the kernel contract (`crates/host/src/runtime/kernel.rs`),
-  every method a borsh type in `view_wire::methods`, named `<capability>.<op>`:
+  every method a type in `view_wire::methods`, written in the wire's own codec (MessagePack; a view
+  built below `BODIES_LEVEL` writes borsh, turned at the host's edge, and `host.methods` is borsh for
+  every view), named `<capability>.<op>`:
   `program.query`/`op.submit`/`program.watch` `Call{target, body}` (`program.watch`: a standing
   query the node answers again with each block that moves it, until its end, which every view
   still holding it hears, however late it joined), `program.changes <program>`,
+  each of these follows beginning when its view is opened and ending when it is closed or a phone's
+  app is behind another (a covered view goes on hearing, so it is current when it shows), and a view
+  with standing queries alone being sent no key,
   `op.bulk` (several ops signed as one `$bulk` frame that lands whole or not at all; each step is
-  asked as `op.submit` asks it, and the steps that ask share one card), `program.describe`,
+  asked as `op.submit` asks it, and the steps that ask share one card), `op.farewell` (the one op a
+  view leaves to be sent as it goes: its pane or window closed, the view stopped, the app quit;
+  code that replaces the view's takes it over; one the person would confirm is refused, and it is
+  dropped once the key it was left under is seated no more; `crates/host/src/runtime/kernel/node/outbox/farewell.rs`),
+  `op.submit` itself asking
+  the person first in two cases (`runtime/consent.rs`): the program it goes to says the op takes
+  something away (its `ducktape.warning` section, whose words the card shows; an identity that
+  ships none is asked about before each of its ops), or a view whose
+  program is bound to no role writes to a role's, `program.describe`,
   `chain.status`/`block`/`blocks`/`heads`, `invite.create`,
   `invite.device` (with feature `reach`: this node's signed access info carrying a fresh invite
   secret for one more device, begun with 🦆 as every access info a person copies and pastes is,
   which the view then registers with identity `Invite`),
-  `blob.get` (a blob's body, kept on disk by its id once read), `blob.manifest`, `blob.section` (one custom section of a blob), each read through the host's blob store, `link.open`, `link.catch` (an `https://` page opened in the system browser at a press, answered with the whole address of the one request it makes back to a loopback port on this computer; the desktop only, host feature `catch`, `crates/host/src/browser.rs`; one catch per port: a newer one refuses the older, and a view's catches end with it), `link.window`, `link.pane` (a new pane beside the view, a window of its own in the headless layout; a phone's goes over it), `link.read` (what a link holds, a range at a time: a `duck://` file or blob off the node its chain names, or an `http(s)` link at a public address, fetched from this machine), `host.widget` (the one MessagePack method: a tree
+  `blob.get` (a blob's body, kept on disk by its id once read), `blob.manifest`, `blob.section` (one custom section of a blob), each read through the host's blob store, `link.open`, `link.catch` (an `https://` page opened in the system browser at a press, answered with the whole address of the one request it makes back to a loopback port on this computer; the desktop only, host feature `catch`, `crates/host/src/browser.rs`; one catch per port: a newer one refuses the older, and a view's catches end with it), `link.window`, `link.pane` (a new pane beside the view, a window of its own in the headless layout; a phone's goes over it), `link.read` (what a `duck://` file or blob holds, a range at a time, off the node its chain names), `host.widget` (a tree
   command), `live.*` (`publish`/`send`/`subscribe`/`tracks`: a view's live
   tracks through the node's relay, off consensus, on one QUIC or websocket
   session per connection, `crates/host/src/backend/live.rs`), and the app's own
-  (`host.*`, `clock.ticks`, `clipboard.*`, `notify.*`, `store.*`), and
-  `socket.open`/`socket.send` (a WebSocket from this device to a `wss://`
-  host the view's manifest lists, once the person allowed exactly those
-  hosts on a card, asked again whenever an update changes the list;
-  `crates/host/src/runtime/kernel/socket.rs`) with `host.random`, `voice.open`/`voice.answer`/
+  (`host.*`, `clock.ticks`, `clipboard.*`, `notify.*`, `store.*`), with
+  `host.random`, and `voice.open`/
   `voice.seal`/`voice.accept`/`voice.send`/`voice.mute`/`voice.output` (with feature `call`: a
   WebRTC voice call on the app's one voice I/O, Opus both ways and one text data channel, its
   offer and answer relayed by the view's program; a call that names no device leaves the app's
@@ -429,9 +440,10 @@ tracking are [docs/ax.md](docs/ax.md) and [docs/perf/](docs/perf/README.md).
 
 | Path | What |
 |---|---|
-| `crates/noded-client` | a client of the node's `/v1`, whose messages and signed frame are core's `node-wire` and `abi` crates themselves, and the flows onto an account; shared with the phone; its transport (`crates/noded-client/src/net/`) is reqwest and tokio-tungstenite in a process, where each answer is asked for in brotli and decoded as it streams (a browser decodes its own), its sockets on the TLS `crates/rt/src/tls.rs` decides, the page's fetch and WebSocket in a browser, tested there against `crates/noded-client/tests/web_node.py` (`crates/noded-client/src/net/web/tests.rs`); natively a base may also have a way, a stream the shell opens to the node in this process through `crates/reach` (`crates/noded-client/src/ways.rs`: the first to answer `/v1/status` carries the base, the address only where its answer names the node key the held access info does, and the two race again once a request over the way fails, the address takes no connection, or a socket opens, ends or is dropped; `Client::at` asks an address itself, whoever answers there, as founding does) |
+| `crates/noded-client` | a client of the node's `/v1`, whose messages and signed frame are core's `node-wire` and `abi` crates themselves, and the flows onto an account; shared with the phone; its transport (`crates/noded-client/src/net/`) is reqwest and tokio-tungstenite in a process, where each answer is asked for in brotli and decoded as it streams (a browser decodes its own), its sockets on the TLS `crates/rt/src/tls.rs` decides, the page's fetch and WebSocket in a browser, tested there against `crates/noded-client/tests/web_node.py` (`crates/noded-client/src/net/web/tests.rs`); every follow of a node's programs and every reader of its heads shares one session of this process (`crates/noded-client/src/session.rs`), or a socket each where the node names no `session_follows`; natively a base may also have a way, a stream the shell opens to the node in this process through `crates/reach` (`crates/noded-client/src/ways.rs`: the first to answer `/v1/status` carries the base, the address only where its answer names the node key the held access info does, and the two race again once a request over the way fails, the address takes no connection, or a socket opens (the session, before it asks what the node serves), ends or is dropped; `Client::at` asks an address itself, whoever answers there, as founding does) |
 | `crates/reach` | Unix only, behind host feature `reach` (the desktop on macOS and Linux, the iPhone): this device as a halo endpoint, one per node it tends, introduced to the node by a coordinator its signed access info names (`node_seal::reach`), with no relay; each node's link is a way the client opens in this process, with no socket file, and `Reaching` says which step failed when none opens |
 | `crates/rt` | the runtime where targets differ, the one place a runtime target cfg lives: `Fut`, `BoxStream`, `MaybeSend`, time (`sleep`, `timeout`, `Instant`), where a task runs (`task`: `spawn` on the I/O loop as a `Task`, `worker`, `blocking`; natively the `views-kernel` runtime, `handle`) and the process's own facts (`process`: the local offset, pages, resident memory); with `tls`, natively, the TLS every client socket speaks (`crates/rt/src/tls.rs`: rustls on ring with the webpki roots, whatever providers rustls was built with); tested natively and in headless Chrome (`crates/rt/src/task/tests.rs`) |
+| `crates/locale` | the app's own words in every language it speaks (`Tongue`, `Words`, `Phrase`, `Both`), below every crate that says something to a person, so that a sentence in one language does not compile; `crates/locale/src/bare.rs` reads out of the sources what no type can hold |
 | `crates/host` | the blind host core the desktop shell and the phone shell share; `crates/host/src/contract.rs` is the one interface a shell implements (directories, the reader key, banners, OS facts, invite minting) |
 | `crates/founding` | The desktop and terminal share the setup transitions. Found names the network and its founder (`Said::Name`) and nothing else: the node's pack asks everything after that, the team's model account included, through its generic questions (text, a choice, a page to open whose loopback return the app catches, a secret), so the app holds no provider's facts. WatchAt names the level of the setup channel this app reads (`node_wire::setup::LEVEL`), never the pack's: a pack can move without the app. On request, make the founder key only when the node asks, then sign only for that network and key. The node's pack builds the network and team and waits for chief's greeting. |
 | `crates/found` | `ducktape-found` answers the node in a terminal or one answer per run. Begin with `--found <network> --user <your-name>`; then answer each question at the `--at` it printed with `--answer`, `--answer-env <VARIABLE>` for a secret such as an API key, or `--choose`. A page to open is printed, and in a terminal its loopback return is caught on this computer or its code pasted. The founder's key stays in the workspace's wallet. A recoverable stop offers `--restart`, or `--at` with `--open-desk` to leave the greeting behind. |

@@ -11,8 +11,8 @@ use gpui_kit::{
 /// A clickable element as assistive technology meets it: in the tree as
 /// `role`, called `name`; the inspector reads it so too ([`inspected`]).
 pub trait Control: StatefulInteractiveElement + ParentElement {
-    fn control(self, role: Role, name: impl Into<SharedString>) -> Self {
-        let name = name.into();
+    fn control(self, role: Role, name: crate::locale::Words) -> Self {
+        let name = SharedString::from(name);
         let native = || Native {
             role: Some(role),
             label: Some(name.clone()),
@@ -46,9 +46,9 @@ pub struct Words {
     author: Option<String>,
 }
 
-pub fn words(id: impl Into<ElementId>, text: impl Into<SharedString>) -> Words {
+pub fn words(id: impl Into<ElementId>, text: crate::locale::Words) -> Words {
     let id = id.into();
-    let said = text.into();
+    let said = SharedString::from(text);
     Words {
         author: segment(&id),
         text: gpui_kit::Text::new(id, said.clone()),
@@ -496,12 +496,11 @@ pub fn live<E: StatefulInteractiveElement + ParentElement>(
     element: E,
     role: Role,
     live: Live,
-    words: impl Into<SharedString>,
+    words: crate::locale::Words,
 ) -> E {
-    let words = words.into();
-    Patch::default()
-        .live(live)
-        .on(element.control(role, words.clone()).aria_value(words))
+    Patch::default().live(live).on(element
+        .control(role, words.clone())
+        .aria_value(SharedString::from(words)))
 }
 
 /// An element's accessibility properties, reached through its interactivity.

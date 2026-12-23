@@ -13,6 +13,7 @@ fn page(open: bool) -> wire::Node {
             style: crate::render::plain_style(),
             detents: vec![0.5, 1.],
             on_dismiss: Some(DISMISS),
+            docks_below: None,
             child: Box::new(container("rows", [button("copy", "Copy text")])),
         });
     }
@@ -191,6 +192,7 @@ fn fitted(rows: f32) -> wire::Node {
         style: crate::render::plain_style(),
         detents: Vec::new(),
         on_dismiss: Some(DISMISS),
+        docks_below: None,
         child: Box::new(sized(
             "rows",
             button("rename", "Rename"),

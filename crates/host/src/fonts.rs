@@ -1,10 +1,6 @@
 //! The app's faces and their fallback chains, for the shell's own
 //! screens and a view's text alike.
 
-/// The app draws with these two. The shared `design` crate still names
-/// Inter and JetBrains Mono, which are not bundled; [`app_family`] swaps
-/// those names for these everywhere the app draws, so a view asking
-/// for a design-crate face gets the app's.
 pub const FAMILY_UI: &str = "Instrument Sans";
 pub const FAMILY_MONO: &str = "IBM Plex Mono";
 
@@ -60,12 +56,10 @@ fn chain_led_by(hangul: &str) -> gpui_kit::FontFallbacks {
     )
 }
 
-/// The face the app draws for `family`: a view names the design crate's
-/// faces, and the app's own stand in for them.
 pub fn app_family(family: &gpui_kit::SharedString) -> gpui_kit::SharedString {
     match family.as_ref() {
-        design::fonts::FAMILY_UI => FAMILY_UI.into(),
-        design::fonts::FAMILY_MONO => FAMILY_MONO.into(),
+        design::fonts::FAMILY_UI | design::fonts::EARLIER_UI => FAMILY_UI.into(),
+        design::fonts::FAMILY_MONO | design::fonts::EARLIER_MONO => FAMILY_MONO.into(),
         _ => family.clone(),
     }
 }

@@ -183,7 +183,7 @@ export class Sounding {
   async look() {
     const listed = await navigator.mediaDevices.enumerateDevices();
     if (listed.some((device) => device.kind === "audiooutput" && device.deviceId === this.output)) return;
-    this.lost(new Error("The speaker was disconnected."));
+    this.lost("gone");
     this.stop();
   }
 
@@ -432,11 +432,13 @@ export class VoiceRecv {
 const AVC = "avc1.42E01F";
 
 export class VideoSend {
-  constructor(cam, gop, chunk, failed) {
+  constructor(cam, chunk, failed) {
     this.cam = cam;
-    this.gop = gop;
     this.last = -Infinity;
-    this.keyed = -Infinity;
+    this.due = true;
+    this.pictures = 0;
+    this.current = false;
+    this.owed = false;
     this.canvas = new OffscreenCanvas(1, 1);
     this.paint = this.canvas.getContext("2d");
     this.encoder = new VideoEncoder({
@@ -444,6 +446,7 @@ export class VideoSend {
         const data = new Uint8Array(encoded.byteLength);
         encoded.copyTo(data);
         chunk(data, encoded.type === "key", Math.floor(encoded.timestamp / 1000));
+        if (this.owed) this.offer(this.cam.video);
       },
       error: (error) => failed(said(error)),
     });
@@ -456,15 +459,21 @@ export class VideoSend {
     this.sending = on;
   }
 
-  key() {
-    this.keyed = -Infinity;
+  newest() {
+    return this.current;
+  }
+
+  key(at_once) {
+    this.due = true;
+    if (!at_once) return;
+    this.owed = true;
     this.last = -Infinity;
     this.offer(this.cam.video);
   }
 
-  at(width, height, bitrate, fps) {
+  at(width, height, bitrate, fps, group) {
     if (this.encoder.state === "closed") return false;
-    this.box = { width, height, bitrate, fps };
+    this.box = { width, height, bitrate, fps, group };
     this.configure(this.size(this.cam.width(), this.cam.height()));
     return true;
   }
@@ -493,10 +502,12 @@ export class VideoSend {
       latencyMode: "realtime",
       avc: { format: "annexb" },
     });
-    this.keyed = -Infinity;
+    this.due = true;
+    this.pictures = 0;
   }
 
   offer(video) {
+    this.current = false;
     if (this.rung && this.cam.fit && this.encoder.state === "configured") {
       const wanted = this.size(video.videoWidth, video.videoHeight);
       if (wanted.width !== this.rung.width || wanted.height !== this.rung.height) this.configure(wanted);
@@ -508,9 +519,12 @@ export class VideoSend {
     this.last = now;
     this.paint.drawImage(video, 0, 0, rung.width, rung.height);
     const frame = new VideoFrame(this.canvas, { timestamp: Math.floor(now * 1000) });
-    const keyFrame = now - this.keyed >= this.gop;
-    if (keyFrame) this.keyed = now;
+    const keyFrame = this.due || this.pictures >= this.box.group;
+    this.due = false;
+    this.owed = false;
+    this.pictures = keyFrame ? 1 : this.pictures + 1;
     this.encoder.encode(frame, { keyFrame });
+    this.current = true;
     frame.close();
   }
 
@@ -521,7 +535,8 @@ export class VideoSend {
 }
 
 export class VideoRecv {
-  constructor(picture, failed) {
+  constructor(picture, broke, failed) {
+    this.broke = broke;
     this.fail = failed;
     this.canvas = new OffscreenCanvas(1, 1);
     this.paint = this.canvas.getContext("2d", { willReadFrequently: true });
@@ -533,32 +548,30 @@ export class VideoRecv {
   }
 
   start() {
-    this.keyed = false;
-    this.decoder = new VideoDecoder({
+    if (this.decoder && this.decoder.state !== "closed") this.decoder.close();
+    const decoder = new VideoDecoder({
       output: (frame) => {
-        this.shown = true;
+        if (decoder !== this.decoder) return frame.close();
+        this.works = true;
         if (this.frame) this.frame.close();
         this.frame = frame;
         this.picture();
       },
       error: (error) => {
-        if (this.shown) this.start();
-        else this.fail(said(error));
+        if (decoder !== this.decoder) return;
+        if (!this.works) return this.fail(said(error));
+        this.start();
+        this.broke();
       },
     });
-    this.decoder.configure({ codec: AVC, optimizeForLatency: true });
+    this.decoder = decoder;
+    decoder.configure({ codec: AVC, optimizeForLatency: true });
   }
 
   push(data, key, ms) {
     if (this.decoder.state !== "configured") return;
-    if (!key && !this.keyed) return;
-    this.keyed = true;
     const type = key ? "key" : "delta";
     this.decoder.decode(new EncodedVideoChunk({ type, timestamp: ms * 1000, data }));
-  }
-
-  lost() {
-    this.keyed = false;
   }
 
   read() {

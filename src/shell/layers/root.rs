@@ -451,7 +451,10 @@ fn key_opening(
                 .child(t.says("Opening this device's key", "이 기기의 키를 여는 중"))
                 .child(ink::spinner("key-opening/mark", ink.muted)),
         )
-        .child("If the system shows no prompt, Unlock asks again.")
+        .child(t.says(
+            "If the system shows no prompt, Unlock asks again.",
+            "시스템이 확인 창을 띄우지 않으면 잠금 해제를 눌러 다시 요청하세요.",
+        ))
         .child(ink::button(
             "unlock",
             t.says("Unlock", "잠금 해제"),

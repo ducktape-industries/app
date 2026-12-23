@@ -2,6 +2,7 @@
 //! [`KeySeats`] alone under its chain, and the frames an open key signs. Every write a view
 //! submits is signed here — a view never sees a private key or a password.
 
+use ducktape_locale::{Both, Phrase, Tongue};
 use futures::future::Either;
 use noded_client::SignError;
 use noded_client::hex::hex_encode;
@@ -23,7 +24,7 @@ pub enum KeySeat {
     Open(String),
     Password,
     Locked,
-    Failed(String),
+    Failed(Phrase),
 }
 
 #[derive(Default)]
@@ -37,7 +38,7 @@ enum Phase {
     Open(Arc<dyn noded_client::Signer>),
     Password,
     Locked,
-    Failed(String),
+    Failed(Phrase),
 }
 
 impl Phase {
@@ -78,10 +79,21 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-const LOCKED: &str = "this device's key is locked; unlock it first";
+const LOCKED: Both<&str> = Both::new(
+    "This device's key is locked. Unlock it first.",
+    "이 기기의 키가 잠겨 있습니다. 먼저 잠금을 해제하세요.",
+);
 
-fn locked_seat() -> Error {
-    Error::new(refusal::SESSION_LOCKED, LOCKED)
+fn locked_seat() -> SignError {
+    SignError(LOCKED.into())
+}
+
+/// Why a seat signed nothing, as a view hears it: by its code, beside the sentence in English.
+pub fn unsigned(refusal: SignError) -> Error {
+    Error::new(
+        refusal::SESSION_LOCKED,
+        refusal.0.of(Tongue::English).to_string(),
+    )
 }
 
 impl KeySeats {
@@ -130,7 +142,7 @@ impl KeySeats {
         held
     }
 
-    fn seated_holding(&self, key: &[u8]) -> Result<Arc<dyn noded_client::Signer>, Error> {
+    fn seated_holding(&self, key: &[u8]) -> Result<Arc<dyn noded_client::Signer>, SignError> {
         self.seats()
             .values()
             .find_map(|seat| match &seat.phase {
@@ -146,12 +158,9 @@ impl KeySeats {
         key: &[u8],
         namespace: &[u8],
         message: &[u8],
-    ) -> Result<Vec<u8>, Error> {
+    ) -> Result<Vec<u8>, SignError> {
         let signer = self.seated_holding(key)?;
-        signer
-            .sign(namespace, message)
-            .await
-            .map_err(|refusal| Error::new(refusal::SESSION_LOCKED, refusal.0))
+        signer.sign(namespace, message).await
     }
 }
 
@@ -198,7 +207,7 @@ pub fn test_seat(network: &str) -> NetworkSeat {
     test_seats().of(network, network)
 }
 
-pub type Opened = Result<Option<Arc<dyn noded_client::Signer>>, String>;
+pub type Opened = Result<Option<Arc<dyn noded_client::Signer>>, Phrase>;
 
 impl NetworkSeat {
     pub fn network(&self) -> &str {
@@ -393,7 +402,7 @@ impl NetworkSeat {
     }
 
     /// The signer for the key seated now; locked, none.
-    pub fn seated_signer(&self) -> Result<Seated, Error> {
+    pub fn seated_signer(&self) -> Result<Seated, SignError> {
         let key = self.open().ok_or_else(locked_seat)?;
         Ok(Seated {
             seat: self.clone(),
@@ -402,7 +411,7 @@ impl NetworkSeat {
         })
     }
 
-    pub fn seated_scheme(&self) -> Result<abi::Scheme, Error> {
+    pub fn seated_scheme(&self) -> Result<abi::Scheme, SignError> {
         Ok(self.open().ok_or_else(locked_seat)?.scheme())
     }
 
@@ -413,7 +422,7 @@ impl NetworkSeat {
         target: &str,
         payload: Vec<u8>,
     ) -> Result<Frame, Error> {
-        let key = self.open().ok_or_else(locked_seat)?;
+        let key = self.open().ok_or_else(|| unsigned(locked_seat()))?;
         let anchor = anchor(client).await?;
         let frame = sign(
             &*key,
@@ -424,7 +433,7 @@ impl NetworkSeat {
             payload,
         )
         .await;
-        frame.map_err(|refusal| Error::new(refusal::SESSION_LOCKED, refusal.0))
+        frame.map_err(unsigned)
     }
 
     pub async fn seated_role_frame(
@@ -433,7 +442,7 @@ impl NetworkSeat {
         role: &str,
         payload: Vec<u8>,
     ) -> Result<Frame, Error> {
-        let key = self.open().ok_or_else(locked_seat)?;
+        let key = self.open().ok_or_else(|| unsigned(locked_seat()))?;
         let anchor = anchor(client).await?;
         let target = client.bound(role).await.map_err(refused)?;
         let frame = sign(
@@ -445,11 +454,11 @@ impl NetworkSeat {
             payload,
         )
         .await;
-        frame.map_err(|refusal| Error::new(refusal::SESSION_LOCKED, refusal.0))
+        frame.map_err(unsigned)
     }
 
     /// The seated key's public half.
-    pub async fn seated_key(&self) -> Result<Vec<u8>, Error> {
+    pub async fn seated_key(&self) -> Result<Vec<u8>, SignError> {
         let key = self.open().ok_or_else(locked_seat)?;
         Ok(key.public_key())
     }
@@ -491,13 +500,13 @@ impl noded_client::Signer for Seated {
         Box::pin(async move {
             match key {
                 Some(key) => key.sign(namespace, message).await,
-                None => Err(SignError(LOCKED.into())),
+                None => Err(locked_seat()),
             }
         })
     }
 }
 
-pub async fn anchor(client: &RpcClient) -> Result<Tip, Error> {
+async fn anchor(client: &RpcClient) -> Result<Tip, Error> {
     Ok(client.status().await.map_err(refused)?.anchor())
 }
 
@@ -515,9 +524,7 @@ pub async fn signed_query(
         .query(layer, signer, network.as_bytes(), target, payload)
         .await
         .map_err(|asked| match asked {
-            noded_client::Asked::Unsigned(refusal) => {
-                Error::new(refusal::SESSION_LOCKED, refusal.0)
-            }
+            noded_client::Asked::Unsigned(refusal) => unsigned(refusal),
             noded_client::Asked::Node(error) => refused(error),
         })
 }
@@ -543,10 +550,10 @@ mod tests {
         let seated = a.seated_signer().unwrap();
         assert!(sign(&seated).await.is_ok());
         seats.lock_signer();
-        assert_eq!(sign(&seated).await, Err(SignError(LOCKED.into())));
+        assert_eq!(sign(&seated).await, Err(locked_seat()));
         a.seat_key(Arc::new(ed25519::PrivateKey::from_seed(4)))
             .await;
-        assert_eq!(sign(&seated).await, Err(SignError(LOCKED.into())));
+        assert_eq!(sign(&seated).await, Err(locked_seat()));
         seats.lock_signer();
         assert!(a.seated_signer().is_err());
     }

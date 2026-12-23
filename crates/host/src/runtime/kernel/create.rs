@@ -153,7 +153,7 @@ pub(super) fn follow_creatables(view: &mut View, id: u64) {
     spawn_host_subscription(view, id, move |mut items| async move {
         loop {
             let now = creatables.borrow_and_update().clone();
-            if !items.send(Ok(methods::encode(&now))).await {
+            if !items.send(Ok(wire::encode(&now))).await {
                 return;
             }
             if creatables.changed().await.is_err() {
@@ -182,7 +182,7 @@ pub(super) fn create(view: &mut View, id: u64, payload: &[u8]) {
 }
 
 pub(super) fn follow_asks(view: &mut View, id: u64, payload: &[u8]) {
-    if !payload.is_empty() {
+    if wire::decode_asked::<()>(payload).is_err() {
         return view.refuse(
             id,
             refusal::MALFORMED_REQUEST,

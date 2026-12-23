@@ -10,9 +10,12 @@ takes back, forward, reload, stop, find, zoom and print. Nothing here knows of v
   the app starts.
 - CEF starts on the first page, not at app start: the page asks for it, and `engine/` brings it up
   on the loop that turns it. A page opened before then is blank until its browser is made, and one
-  CEF refuses to start for is told as a load that failed. On Linux it runs in its setuid sandbox when
-  `chrome-sandbox` beside the binary is root's and setuid, and without one otherwise: releases
-  ship no helper. Where an X display exists (`DISPLAY`, XWayland on a Wayland desktop) Chromium
+  CEF refuses to start for is told as a load that failed. On Linux it runs in Chromium's sandbox
+  where this system lets a process make namespaces of its own, which needs no root, or where a
+  root-owned setuid `chrome-sandbox` sits beside the binary (releases ship none); `src/confined.rs`
+  asks before CEF starts, since Chromium ends the app when told to confine and it cannot, or when
+  told to as root. Where neither works, and for root, a page runs with the person's own rights, and its owner says so beside it until
+  they have read it (`owes_unconfined`, `read_unconfined`). Where an X display exists (`DISPLAY`, XWayland on a Wayland desktop) Chromium
   runs on X11 Ozone, whose clipboard is the desktop's: a windowless browser on Wayland Ozone
   never gets the input serial a Wayland selection needs. macOS: CEF's framework sits beside the binary (`build.rs` links it there) or in
   the bundle's `Frameworks/` beside its helper apps, the app loads it before any CEF call
@@ -74,6 +77,8 @@ takes back, forward, reload, stop, find, zoom and print. Nothing here knows of v
   drop); the page's icon is downloaded through CEF and handed on as PNG in `PageState`; a page
   asking for fullscreen (a video's) fills only the area it is drawn in, never the app window, until
   the page leaves it or Escape is pressed: window fullscreen is the app's alone.
+- What it draws itself (the permission bar, the download line, a popup's frame, a refusal) is said in
+  the app's language (`ducktape-locale`) and drawn in the kit theme's colours.
 - A `duck://` address is answered by what the app hands `serve` (`scheme.rs`), never by the web.
 - `shutdown` after gpui returns: browsers closed, CEF turned until each has, then CEF. On macOS
   AppKit ends the process inside gpui's run, so nothing is left to shut down.

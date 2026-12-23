@@ -2,13 +2,17 @@
 //! profile: listed while it plays music, the headset profile asked for while its microphone
 //! is open, the profile it had put back once it closes.
 
+use ducktape_locale::{Both, Phrase, Tongue, phrase};
 use pulseaudio::protocol;
 use std::ffi::CString;
 use std::io::BufReader;
 use std::os::unix::net::UnixStream;
 
+use crate::feed::theirs;
+
 pub(crate) const CARD: &str = "pulseaudio-card:";
-pub(crate) const HEADSET_GONE: &str = "the headset went away";
+pub(crate) const HEADSET_GONE: Both<&str> =
+    Both::new("The headset is gone.", "헤드셋 연결이 끊어졌습니다.");
 
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct Card {
@@ -36,10 +40,10 @@ pub(crate) struct Source {
 }
 
 pub(crate) trait Server {
-    fn cards(&mut self) -> Result<Vec<Card>, String>;
-    fn sources(&mut self) -> Result<Vec<Source>, String>;
-    fn set_profile(&mut self, card: &str, profile: &str) -> Result<(), String>;
-    fn moved(&mut self) -> Result<(), String>;
+    fn cards(&mut self) -> Result<Vec<Card>, Phrase>;
+    fn sources(&mut self) -> Result<Vec<Source>, Phrase>;
+    fn set_profile(&mut self, card: &str, profile: &str) -> Result<(), Phrase>;
+    fn moved(&mut self) -> Result<(), Phrase>;
 }
 
 pub(crate) fn headset(card: &Card) -> Option<&str> {
@@ -71,8 +75,8 @@ pub(crate) struct Switched {
     pub back: Option<(String, String)>,
 }
 
-pub(crate) fn switch(server: &mut impl Server, id: &str) -> Result<Switched, String> {
-    let name = id.strip_prefix(CARD).ok_or("not a headset")?;
+pub(crate) fn switch(server: &mut impl Server, id: &str) -> Result<Switched, Phrase> {
+    let name = id.strip_prefix(CARD).ok_or(HEADSET_GONE)?;
     let card = server
         .cards()?
         .into_iter()
@@ -81,10 +85,24 @@ pub(crate) fn switch(server: &mut impl Server, id: &str) -> Result<Switched, Str
     if let Some(source) = source_of(&card, &server.sources()?) {
         return Ok(Switched { source, back: None });
     }
-    let profile = headset(&card).ok_or("the headset offers no microphone")?;
-    server
-        .set_profile(&card.name, profile)
-        .map_err(|error| format!("the headset didn't switch to its microphone: {error}"))?;
+    let profile = headset(&card).ok_or_else(|| {
+        phrase(
+            "The headset offers no microphone.",
+            "이 헤드셋에는 쓸 수 있는 마이크가 없습니다.",
+        )
+    })?;
+    server.set_profile(&card.name, profile).map_err(|error| {
+        phrase(
+            format!(
+                "The headset didn't switch to its microphone: {}",
+                error.of(Tongue::English)
+            ),
+            format!(
+                "헤드셋을 마이크로 전환하지 못했습니다: {}",
+                error.of(Tongue::Korean)
+            ),
+        )
+    })?;
     let back = card
         .active
         .clone()
@@ -92,7 +110,7 @@ pub(crate) fn switch(server: &mut impl Server, id: &str) -> Result<Switched, Str
     let found = loop {
         match server.cards() {
             Ok(cards) if !cards.iter().any(|listed| listed.index == card.index) => {
-                break Err(HEADSET_GONE.to_owned());
+                break Err(HEADSET_GONE.into());
             }
             Ok(_) => {}
             Err(error) => break Err(error),
@@ -124,10 +142,14 @@ pub(crate) struct Pulse {
     seq: u32,
 }
 
-fn connected() -> Result<(BufReader<UnixStream>, u16), String> {
-    let said = |error: &dyn std::fmt::Display| error.to_string();
-    let path = pulseaudio::socket_path_from_env().ok_or("no sound server")?;
-    let mut socket = BufReader::new(UnixStream::connect(path).map_err(|error| said(&error))?);
+fn connected() -> Result<(BufReader<UnixStream>, u16), Phrase> {
+    let path = pulseaudio::socket_path_from_env().ok_or_else(|| {
+        phrase(
+            "This computer runs no sound server.",
+            "이 컴퓨터에 소리 서버가 없습니다.",
+        )
+    })?;
+    let mut socket = BufReader::new(UnixStream::connect(path).map_err(|error| theirs(&error))?);
     let cookie = pulseaudio::cookie_path_from_env()
         .and_then(|path| std::fs::read(path).ok())
         .unwrap_or_default();
@@ -139,10 +161,10 @@ fn connected() -> Result<(BufReader<UnixStream>, u16), String> {
     };
     let auth = protocol::Command::Auth(auth);
     protocol::write_command_message(socket.get_mut(), 0, &auth, protocol::MAX_VERSION)
-        .map_err(|error| said(&error))?;
+        .map_err(|error| theirs(&error))?;
     let (_, reply) =
         protocol::read_reply_message::<protocol::AuthReply>(&mut socket, protocol::MAX_VERSION)
-            .map_err(|error| said(&error))?;
+            .map_err(|error| theirs(&error))?;
     let version = protocol::MAX_VERSION.min(reply.version);
     let mut props = protocol::Props::new();
     props.set(
@@ -151,9 +173,9 @@ fn connected() -> Result<(BufReader<UnixStream>, u16), String> {
     );
     let name = protocol::Command::SetClientName(props);
     protocol::write_command_message(socket.get_mut(), 1, &name, version)
-        .map_err(|error| said(&error))?;
+        .map_err(|error| theirs(&error))?;
     protocol::read_reply_message::<protocol::SetClientNameReply>(&mut socket, version)
-        .map_err(|error| said(&error))?;
+        .map_err(|error| theirs(&error))?;
     Ok((socket, version))
 }
 
@@ -162,7 +184,7 @@ fn text(bytes: &[u8]) -> String {
 }
 
 impl Pulse {
-    pub(crate) fn connect() -> Result<Self, String> {
+    pub(crate) fn connect() -> Result<Self, Phrase> {
         let (commands, version) = connected()?;
         Ok(Self {
             commands,
@@ -172,18 +194,18 @@ impl Pulse {
         })
     }
 
-    fn ask<R: protocol::CommandReply>(&mut self, command: protocol::Command) -> Result<R, String> {
+    fn ask<R: protocol::CommandReply>(&mut self, command: protocol::Command) -> Result<R, Phrase> {
         self.seq += 1;
         protocol::write_command_message(self.commands.get_mut(), self.seq, &command, self.version)
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| theirs(&error))?;
         protocol::read_reply_message::<R>(&mut self.commands, self.version)
             .map(|(_, reply)| reply)
-            .map_err(|error| error.to_string())
+            .map_err(|error| theirs(&error))
     }
 }
 
 impl Server for Pulse {
-    fn cards(&mut self) -> Result<Vec<Card>, String> {
+    fn cards(&mut self) -> Result<Vec<Card>, Phrase> {
         let cards = self.ask::<protocol::CardInfoList>(protocol::Command::GetCardInfoList)?;
         Ok(cards
             .into_iter()
@@ -215,7 +237,7 @@ impl Server for Pulse {
             .collect())
     }
 
-    fn sources(&mut self) -> Result<Vec<Source>, String> {
+    fn sources(&mut self) -> Result<Vec<Source>, Phrase> {
         let sources = self.ask::<protocol::SourceInfoList>(protocol::Command::GetSourceInfoList)?;
         Ok(sources
             .into_iter()
@@ -227,11 +249,11 @@ impl Server for Pulse {
             .collect())
     }
 
-    fn set_profile(&mut self, card: &str, profile: &str) -> Result<(), String> {
+    fn set_profile(&mut self, card: &str, profile: &str) -> Result<(), Phrase> {
         if self.events.is_none() {
             self.events = Some(Events::subscribed()?);
         }
-        let named = |text: &str| CString::new(text).map_err(|error| error.to_string());
+        let named = |text: &str| CString::new(text).map_err(|error| theirs(&error));
         let set = protocol::Command::SetCardProfile(protocol::SetCardProfileParams {
             card_index: None,
             card_name: Some(named(card)?),
@@ -239,16 +261,16 @@ impl Server for Pulse {
         });
         self.seq += 1;
         protocol::write_command_message(self.commands.get_mut(), self.seq, &set, self.version)
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| theirs(&error))?;
         protocol::read_ack_message(&mut self.commands)
             .map(|_| ())
-            .map_err(|error| error.to_string())
+            .map_err(|error| theirs(&error))
     }
 
-    fn moved(&mut self) -> Result<(), String> {
+    fn moved(&mut self) -> Result<(), Phrase> {
         use protocol::SubscriptionEventFacility as Facility;
         use protocol::SubscriptionEventType as Type;
-        let events = self.events.as_mut().ok_or("not listening")?;
+        let events = self.events.as_mut().ok_or(HEADSET_GONE)?;
         loop {
             let moves = matches!(
                 events.next()?,
@@ -275,15 +297,15 @@ type Event = (
 );
 
 impl Events {
-    pub(crate) fn subscribed() -> Result<Self, String> {
+    pub(crate) fn subscribed() -> Result<Self, Phrase> {
         let (mut socket, version) = connected()?;
         let every = protocol::SubscriptionMask::SINK
             | protocol::SubscriptionMask::SOURCE
             | protocol::SubscriptionMask::CARD;
         let subscribe = protocol::Command::Subscribe(every);
         protocol::write_command_message(socket.get_mut(), 2, &subscribe, version)
-            .map_err(|error| error.to_string())?;
-        protocol::read_ack_message(&mut socket).map_err(|error| error.to_string())?;
+            .map_err(|error| theirs(&error))?;
+        protocol::read_ack_message(&mut socket).map_err(|error| theirs(&error))?;
         Ok(Self { socket, version })
     }
 
@@ -291,9 +313,9 @@ impl Events {
         !self.socket.buffer().is_empty()
     }
 
-    fn next(&mut self) -> Result<Option<Event>, String> {
+    fn next(&mut self) -> Result<Option<Event>, Phrase> {
         let (_, event) = protocol::read_command_message(&mut self.socket, self.version)
-            .map_err(|error| error.to_string())?;
+            .map_err(|error| theirs(&error))?;
         Ok(match event {
             protocol::Command::SubscribeEvent(event) => {
                 Some((event.event_facility, event.event_type))
@@ -302,7 +324,7 @@ impl Events {
         })
     }
 
-    pub(crate) fn came_or_went(&mut self) -> Result<bool, String> {
+    pub(crate) fn came_or_went(&mut self) -> Result<bool, Phrase> {
         use protocol::SubscriptionEventType as Type;
         let event = self.next()?;
         Ok(matches!(event, Some((_, Type::New | Type::Removed))))
@@ -332,18 +354,18 @@ mod tests {
     }
 
     impl Server for Graph {
-        fn cards(&mut self) -> Result<Vec<Card>, String> {
+        fn cards(&mut self) -> Result<Vec<Card>, Phrase> {
             Ok(self.cards.clone())
         }
 
-        fn sources(&mut self) -> Result<Vec<Source>, String> {
+        fn sources(&mut self) -> Result<Vec<Source>, Phrase> {
             Ok(self.sources.clone())
         }
 
-        fn set_profile(&mut self, card: &str, profile: &str) -> Result<(), String> {
+        fn set_profile(&mut self, card: &str, profile: &str) -> Result<(), Phrase> {
             self.asked.push((card.to_owned(), profile.to_owned()));
             if self.refuse {
-                return Err("NoEntity".into());
+                return Err(Phrase::as_is("NoEntity"));
             }
             for listed in &mut self.cards {
                 if listed.name == card {
@@ -353,7 +375,7 @@ mod tests {
             Ok(())
         }
 
-        fn moved(&mut self) -> Result<(), String> {
+        fn moved(&mut self) -> Result<(), Phrase> {
             if self.leaves {
                 self.cards.retain(|card| !card.bluetooth);
                 self.sources.retain(|source| source.card != Some(7));
@@ -459,7 +481,7 @@ mod tests {
         let mut graph = music_headset(false);
         graph.leaves = true;
         let gone = switch(&mut graph, "pulseaudio-card:bluez_card.AA_BB_CC_DD_EE_FF");
-        assert_eq!(gone.err().as_deref(), Some("the headset went away"));
+        assert_eq!(gone.err(), Some(HEADSET_GONE.into()));
         let card = || "bluez_card.AA_BB_CC_DD_EE_FF".to_owned();
         assert_eq!(
             graph.asked,
@@ -476,8 +498,11 @@ mod tests {
         let mut graph = music_headset(true);
         let refused = switch(&mut graph, "pulseaudio-card:bluez_card.AA_BB_CC_DD_EE_FF");
         assert_eq!(
-            refused.err().as_deref(),
-            Some("the headset didn't switch to its microphone: NoEntity")
+            refused.err(),
+            Some(phrase(
+                "The headset didn't switch to its microphone: NoEntity",
+                "헤드셋을 마이크로 전환하지 못했습니다: NoEntity",
+            ))
         );
         let mut graph = music_headset(false);
         for id in [

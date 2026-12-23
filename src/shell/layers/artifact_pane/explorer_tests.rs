@@ -1,4 +1,5 @@
 use super::explorer::*;
+use ducktape_host::locale::{Phrase, Words};
 use ducktape_host::runtime::artifact::{Entry, Listed};
 
 const DESIGN: &str = "duck://duckpond-725bcad1/files/shared/design";
@@ -30,7 +31,7 @@ fn folder(path: &str) -> Entry {
     }
 }
 
-fn listed(entries: Vec<Entry>, next: Option<Vec<u8>>) -> Result<Listed, String> {
+fn listed(entries: Vec<Entry>, next: Option<Vec<u8>>) -> Result<Listed, Phrase> {
     Ok(Listed { entries, next })
 }
 
@@ -55,7 +56,7 @@ fn the_first_page_roots_the_tree_at_its_folder_and_asks_it_once() {
             ducktape_host::locale::Tongue::English
         ),
         vec![
-            Row::Head("Opened".into()),
+            Row::Head(Words::as_is("Opened")),
             Row::Opened {
                 link: link("/system.html"),
                 name: "system.html".into(),
@@ -66,7 +67,7 @@ fn the_first_page_roots_the_tree_at_its_folder_and_asks_it_once() {
                 name: "telegram.html".into(),
                 current: false,
             },
-            Row::Head("/shared/design".into()),
+            Row::Head(Words::as_is("/shared/design")),
             Row::Asking { depth: 0 },
         ]
     );
@@ -80,7 +81,7 @@ fn a_page_in_no_files_folder_is_opened_but_roots_no_tree() {
     assert_eq!(
         explorer.rows(Some(blob), ducktape_host::locale::Tongue::English),
         vec![
-            Row::Head("Opened".into()),
+            Row::Head(Words::as_is("Opened")),
             Row::Opened {
                 link: blob.into(),
                 name: "00ff".into(),
@@ -207,20 +208,20 @@ fn more_asks_the_next_page_once_and_adds_it_in_order() {
 fn a_failed_listing_says_why_and_is_asked_again() {
     let mut explorer = Explorer::default();
     show(&mut explorer, &link("/b.html"));
-    explorer.answered(&ask(DESIGN), Err("the app is on no network".into()));
+    explorer.answered(&ask(DESIGN), Err(Phrase::as_is("the app is on no network")));
     assert_eq!(
         explorer
             .rows(None, ducktape_host::locale::Tongue::English)
             .last(),
         Some(&Row::Failed {
             folder: DESIGN.into(),
-            words: "the app is on no network".into(),
+            words: Phrase::as_is("the app is on no network"),
             depth: 0,
         })
     );
     assert_eq!(explorer.retry(DESIGN), Some(ask(DESIGN)));
     assert_eq!(explorer.retry(DESIGN), None);
-    explorer.answered(&ask(DESIGN), Err("502".into()));
+    explorer.answered(&ask(DESIGN), Err(Phrase::as_is("502")));
     assert_eq!(show(&mut explorer, &link("/c.html")), vec![ask(DESIGN)]);
 }
 
@@ -249,8 +250,8 @@ fn find_lists_the_listed_files_whose_name_holds_it_by_their_path_under_the_root(
     assert_eq!(
         explorer.rows(None, ducktape_host::locale::Tongue::English),
         vec![
-            Row::Head("Opened".into()),
-            Row::Head("/shared/design".into()),
+            Row::Head(Words::as_is("Opened")),
+            Row::Head(Words::as_is("/shared/design")),
             Row::File {
                 link: link("/telegram/room.html"),
                 name: "telegram/room.html".into(),

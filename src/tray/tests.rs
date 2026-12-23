@@ -24,11 +24,12 @@ fn asked(id: u64, at: i64) -> Entry {
     }
 }
 
-fn ringing(id: u64, at: i64, ring_until: u64) -> Entry {
+fn ringing(id: u64, at: i64, until: u64) -> Entry {
     Entry {
         title: "orthory is calling".into(),
         body: "Huddle".into(),
-        ring_until,
+        rings: true,
+        until,
         ..entry(id, "chat", &format!("call/{id}"), at)
     }
 }
@@ -166,6 +167,26 @@ fn a_call_leaves_the_menu_once_its_ring_is_over() {
 }
 
 #[test]
+fn a_call_with_no_until_stays_in_the_menu_until_it_is_read_or_declined() {
+    let needs_you = |call: Entry| {
+        labels(&snapshot(&[call], 0, 1_000_000).items).contains(&"orthory is calling")
+    };
+    let standing = ringing(7, 60, 0);
+    assert!(needs_you(standing.clone()));
+    let read = Entry {
+        read: true,
+        ..standing.clone()
+    };
+    assert!(!needs_you(read));
+    let declined = Entry {
+        rings: false,
+        read: true,
+        ..standing
+    };
+    assert!(!needs_you(declined));
+}
+
+#[test]
 fn unread_names_each_place_once_newest_first_with_threads_folded_into_their_room() {
     let entries = [
         said_in(1, "#j-738", 10),
@@ -235,11 +256,11 @@ fn do_not_disturb_checks_the_pause() {
         let on = choices
             .iter()
             .filter_map(|choice| match choice {
-                Item::Row(row) if row.checked => Some(row.label.clone()),
+                Item::Row(row) if row.checked => Some(row.label.to_string()),
                 _ => None,
             })
             .collect();
-        (head.trailing.clone(), on)
+        (head.trailing.to_string(), on)
     };
     assert_eq!(checked(0), (String::new(), vec!["Off".to_owned()]));
     assert_eq!(
@@ -290,7 +311,7 @@ fn headless_offers_open_and_the_open_windows_in_place_of_open_ducktape() {
         network: "dognet".into(),
         ..SessionState::default()
     };
-    let windows = [(4, "Chat".to_owned())];
+    let windows = [(4, Words::as_is("Chat"))];
     let menu = Snapshot::of(&Seen {
         session: &session,
         known: &crate::shell::entities::KnownState::default(),

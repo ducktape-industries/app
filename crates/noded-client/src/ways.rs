@@ -1,6 +1,7 @@
 //! The way to a node other than its address: a stream the shell opens to the node for its base in this
 //! process, and which of the two the base takes now, settled by racing one status read, which the address
-//! wins only as the node the way leads to. Each socket races anew as it opens and as it ends.
+//! wins only as the node the way leads to. Each socket races anew as it opens and as it ends, the session
+//! before it asks what the node serves.
 use std::collections::HashMap;
 use std::io;
 use std::pin::Pin;

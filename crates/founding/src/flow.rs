@@ -1,5 +1,6 @@
 //! Founding navigation. A setup answer is the node's state, not an app-side copy of its progress.
 
+use ducktape_locale::{Both, Phrase, Tongue};
 use noded_client::wire::setup::{InputKind, Progress, Step};
 use noded_client::wire::{Setup, Waiting, Watching};
 
@@ -21,7 +22,7 @@ pub enum Stage {
     Where,
     Address,
     Details,
-    Installing(Vec<Step>),
+    Installing(Both<Vec<Step>>),
     Attached(Attached),
     Opening(Founded),
 }
@@ -32,8 +33,8 @@ pub struct Attached {
     pub network: Option<String>,
     pub heard: Option<Setup>,
     pub chosen: Vec<String>,
-    pub stopped: Option<String>,
-    pub refused: Option<String>,
+    pub stopped: Option<Phrase>,
+    pub refused: Option<Phrase>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -41,7 +42,7 @@ pub struct Founded {
     pub network: String,
     pub endpoint: String,
     pub steps: Vec<Step>,
-    pub stopped: Option<String>,
+    pub stopped: Option<Phrase>,
     pub missing: bool,
 }
 
@@ -90,7 +91,8 @@ impl Stage {
             Self::Closed => return actions,
             Self::Where | Self::Address | Self::Details => {}
             Self::Installing(steps) => {
-                if steps.iter().any(|step| step.progress == Progress::Failed) {
+                if (steps.of(Tongue::English).iter()).any(|step| step.progress == Progress::Failed)
+                {
                     actions.push(TryAgain);
                 }
             }

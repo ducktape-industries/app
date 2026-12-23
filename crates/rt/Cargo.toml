@@ -1,9 +1,8 @@
 # ducktape-rt: the process's runtime where targets differ, the one place a runtime target cfg lives:
 # the future and stream a client hands on (`Fut`, `BoxStream`, `MaybeSend`), time (`time`), where a task
 # runs (`task`) and the process's own facts (`process`): tokio's and libc's natively, the page's in a browser;
-# natively a TCP socket's unsent bound and a loopback address a browser comes back to (`net`); and in a browser a WebSocket to any host (`socket`), which
-# natively a caller opens with tungstenite; with `tls` natively the TLS a client connection speaks (`tls`); and
-# with `http` an HTTP client held to an address rule (`http`).
+# natively a TCP socket's unsent bound and a loopback address a browser comes back to (`net`);
+# and with `tls` natively the TLS a client connection speaks (`tls`).
 
 [package]
 name = "ducktape-rt"
@@ -13,12 +12,10 @@ license.workspace = true
 publish = false
 
 [features]
-http = ["dep:reqwest"]
 tls = ["dep:rustls", "dep:webpki-roots"]
 
 [dependencies]
 futures.workspace = true
-reqwest = { workspace = true, optional = true }
 
 [target.'cfg(not(target_family = "wasm"))'.dependencies]
 tokio = { version = "1", features = ["io-util", "net", "rt", "time"] }
@@ -33,7 +30,6 @@ gloo-timers = { version = "0.3", features = ["futures"] }
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
-web-sys = { version = "0.3", features = ["BinaryType", "CloseEvent", "MessageEvent", "WebSocket"] }
 
 [target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
 tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "test-util"] }

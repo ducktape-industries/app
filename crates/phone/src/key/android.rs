@@ -17,6 +17,7 @@
 #![allow(unsafe_code, reason = "the JNI entry the Kotlin key store calls")]
 
 use super::KeyResult;
+use ducktape_host::locale::{Phrase, phrase};
 use jni::objects::{JByteArray, JClass, JObject, JString, JValue};
 use jni::refs::Global;
 use jni::{Env, EnvUnowned, JavaVM, jni_sig, jni_str};
@@ -61,7 +62,7 @@ pub(super) fn public_key(alias: &str) -> KeyResult<[u8; 32]> {
     })?;
     bytes
         .try_into()
-        .map_err(|bytes: Vec<u8>| format!("Keystore answered a {}-byte public key", bytes.len()))
+        .map_err(|bytes: Vec<u8>| misanswered("public key", "공개 키", bytes.len()))
 }
 
 pub(super) fn exists(alias: &str) -> KeyResult<bool> {
@@ -93,7 +94,7 @@ pub(super) fn seed(alias: &str) -> KeyResult<zeroize::Zeroizing<[u8; 32]>> {
     let seed: [u8; 32] = bytes
         .as_slice()
         .try_into()
-        .map_err(|_| format!("Keystore answered a {}-byte seed", bytes.len()))?;
+        .map_err(|_| misanswered("seed", "시드", bytes.len()))?;
     Ok(zeroize::Zeroizing::new(seed))
 }
 
@@ -113,7 +114,7 @@ pub(super) fn sign(alias: &str, message: &[u8]) -> KeyResult<[u8; 64]> {
     })?;
     bytes
         .try_into()
-        .map_err(|bytes: Vec<u8>| format!("Keystore answered a {}-byte signature", bytes.len()))
+        .map_err(|bytes: Vec<u8>| misanswered("signature", "서명", bytes.len()))
 }
 
 pub(super) fn storage(alias: &str) -> KeyResult<(bool, String)> {
@@ -202,12 +203,22 @@ fn bytes_of(env: &mut Env<'_>, answer: JObject<'_>) -> jni::errors::Result<Vec<u
     env.convert_byte_array(&array)
 }
 
+fn misanswered(english: &str, korean: &str, length: usize) -> Phrase {
+    phrase(
+        format!("The key store answered a {english} of {length} bytes."),
+        format!("키 저장소가 {length}바이트짜리 {korean}을(를) 돌려주었습니다."),
+    )
+}
+
 fn ask<T>(
     call: impl FnOnce(&mut Env<'_>, &JClass<'static>) -> jni::errors::Result<T>,
 ) -> KeyResult<T> {
-    let store = STORE
-        .get()
-        .ok_or("This device's key store has not started yet.")?;
+    let store = STORE.get().ok_or_else(|| {
+        phrase(
+            "This device's key store has not started yet.",
+            "이 기기의 키 저장소가 아직 시작되지 않았습니다.",
+        )
+    })?;
     store
         .vm
         .attach_current_thread(|env| call(env, &store.class))
@@ -215,6 +226,6 @@ fn ask<T>(
             jni::errors::Error::CaughtJavaException { name, msg, .. } => {
                 super::java_refusal(&name, &msg)
             }
-            other => other.to_string(),
+            other => super::refused(&other.to_string()),
         })
 }

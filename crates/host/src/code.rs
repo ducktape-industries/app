@@ -220,7 +220,7 @@ mod tests {
         };
         assert!(matches!(ask(Err(Fetch::NotHeld)), Err(Read::Plain)));
         assert!(matches!(
-            ask(Err(Fetch::Unreachable("down".into()))),
+            ask(Err(Fetch::Unreachable(noded_client::words::own("down")))),
             Err(Read::Unreached)
         ));
         assert!(matches!(ask(Ok(b"not wasm".to_vec())), Err(Read::Plain)));

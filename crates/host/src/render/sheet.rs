@@ -1,6 +1,6 @@
 //! The Sheet node: a panel over a scrim, the view's one child inside it.
-//! Under a Compact body (`design::width::COMPACT_BELOW`, the class the
-//! view itself reads off `Event::Viewport`) it docks to the bottom edge at
+//! Under a body narrower than the view says (`docks_below`; a view built before
+//! wire level 95 says none and means `design::width::COMPACT_BELOW`) it docks to the bottom edge at
 //! its first detent, is dragged by its handle between its detents, and a
 //! release nearer the bottom than the first detent dismisses it; with no
 //! detents it is as tall as its child, at most the body, and its one rest
@@ -162,6 +162,7 @@ impl ViewTree {
             label,
             style,
             detents,
+            docks_below,
             on_dismiss,
             child,
         } = node
@@ -180,7 +181,8 @@ impl ViewTree {
             f32::from(body.height),
             self.text_scale,
         );
-        let compact = f64::from(body_width_in_view_pixels) < design::width::COMPACT_BELOW;
+        let docks_below = docks_below.map_or(design::width::COMPACT_BELOW, f64::from);
+        let compact = f64::from(body_width_in_view_pixels) < docks_below;
         let palette = crate::theme::palette(cx);
         let moves = compact && crate::contract::os().facts().touch_first;
         let now = motion::now(cx);
@@ -427,7 +429,7 @@ impl ViewTree {
                 false => SCRIM.0 * faded,
             })
             .role(gpui_kit::Role::Button)
-            .aria_label("Close")
+            .aria_label(crate::locale::says(cx, "Close", "닫기"))
             .when_some(dismiss, |scrim, message| {
                 scrim.on_click(cx.listener(move |this, _, _, cx| {
                     this.activate();

@@ -4,16 +4,16 @@
 use super::networks::eyebrow;
 use super::setting;
 use crate::shell::ink::{self, Ink, sans};
-use ducktape_host::locale::Tongue;
+use ducktape_host::locale::{Both, Tongue, Words};
 use ducktape_host::session::{LocalNodes, LocalNodesShown, NodeRun, StopWhy};
 use gpui_kit::*;
 use std::path::{Path, PathBuf};
 
-const LOGIN: &str = "Open Ducktape at login";
-const LOGIN_HINT: &str = "Opens Ducktape without a window when you log in, so a node that stopped while it was closed runs again.";
-const LOGIN_KO: &str = "로그인할 때 Ducktape 열기";
-const LOGIN_HINT_KO: &str =
-    "로그인하면 창 없이 Ducktape를 열어, 앱이 닫혀 있는 동안 멈춘 노드가 다시 돌아가게 합니다.";
+const LOGIN: Both<&str> = Both::new("Open Ducktape at login", "로그인할 때 Ducktape 열기");
+const LOGIN_HINT: Both<&str> = Both::new(
+    "Opens Ducktape without a window when you log in, so a node that stopped while it was closed runs again.",
+    "로그인하면 창 없이 Ducktape를 열어, 앱이 닫혀 있는 동안 멈춘 노드가 다시 돌아가게 합니다.",
+);
 
 type Act = fn(&mut LocalNodes, PathBuf, &mut Context<LocalNodes>);
 
@@ -22,7 +22,7 @@ pub(super) fn login(shown: &LocalNodesShown, ink: &Ink, t: Tongue) -> Option<Div
     let on = matches!(shown.login, Some(Ok(true)));
     let switch = ink::switch(
         "settings/login",
-        t.says(LOGIN, LOGIN_KO),
+        LOGIN.said(t),
         on,
         sent(move |nodes, cx| nodes.set_login(!on, cx)),
         ink,
@@ -32,8 +32,8 @@ pub(super) fn login(shown: &LocalNodesShown, ink: &Ink, t: Tongue) -> Option<Div
             ink::note(
                 "settings/login/refused",
                 t.says(
-                    format!("Not done: {why}"),
-                    format!("하지 못했습니다: {why}"),
+                    format!("Not done: {}", why.of(t)),
+                    format!("하지 못했습니다: {}", why.of(t)),
                 ),
                 ink.danger,
             )
@@ -41,12 +41,7 @@ pub(super) fn login(shown: &LocalNodesShown, ink: &Ink, t: Tongue) -> Option<Div
         ),
         _ => None,
     };
-    let row = setting(
-        t.says(LOGIN, LOGIN_KO),
-        t.says(LOGIN_HINT, LOGIN_HINT_KO),
-        switch,
-        ink,
-    );
+    let row = setting(LOGIN.said(t), LOGIN_HINT.said(t), switch, ink);
     Some(div().flex().flex_col().child(row).children(unread))
 }
 
@@ -91,8 +86,8 @@ pub(super) fn section(workspace: &Path, run: &NodeRun, ink: &Ink, t: Tongue) -> 
             ink::note(
                 "settings/node/refused",
                 t.says(
-                    format!("Not stopped: {why}"),
-                    format!("멈추지 못했습니다: {why}"),
+                    format!("Not stopped: {}", why.of(t)),
+                    format!("멈추지 못했습니다: {}", why.of(t)),
                 ),
                 ink.danger,
             )
@@ -112,14 +107,14 @@ pub(super) fn section(workspace: &Path, run: &NodeRun, ink: &Ink, t: Tongue) -> 
     div().flex().flex_col().children(rows)
 }
 
-fn state(run: &NodeRun, ink: &Ink, t: Tongue) -> (String, Option<String>, Hsla) {
-    let plain = |said: &str, color: Hsla| (said.to_owned(), None, color);
+fn state(run: &NodeRun, ink: &Ink, t: Tongue) -> (Words, Option<Words>, Hsla) {
+    let plain = |said: Words, color: Hsla| (said, None, color);
     match run {
         NodeRun::Starting => plain(t.says("Starting", "시작하는 중"), ink.muted),
         NodeRun::Running { address, .. } => {
             let at = address.trim_start_matches("http://");
             (
-                t.says("Running", "실행 중").to_owned(),
+                t.says("Running", "실행 중"),
                 Some(t.says(format!("Answers at {at}"), format!("{at}에서 응답"))),
                 ink.ink,
             )
@@ -138,43 +133,44 @@ fn state(run: &NodeRun, ink: &Ink, t: Tongue) -> (String, Option<String>, Hsla) 
         ),
         NodeRun::Stopping { .. } => plain(t.says("Stopping", "멈추는 중"), ink.muted),
         NodeRun::Stopped => (
-            t.says("Stopped by you", "내가 멈춤").to_owned(),
-            Some(
-                t.says(
-                    "It stays stopped until you start it.",
-                    "다시 시작할 때까지 멈춰 있습니다.",
-                )
-                .to_owned(),
-            ),
+            t.says("Stopped by you", "내가 멈춤"),
+            Some(t.says(
+                "It stays stopped until you start it.",
+                "다시 시작할 때까지 멈춰 있습니다.",
+            )),
             ink.ink,
         ),
         NodeRun::Failed { said, .. } => (
-            t.says("Failed", "실패").to_owned(),
-            Some(said.clone()),
+            t.says("Failed", "실패"),
+            Some(said.of(t).clone()),
             ink.danger,
         ),
     }
 }
 
 fn actions(workspace: &Path, run: &NodeRun, ink: &Ink, t: Tongue) -> Vec<AnyElement> {
-    let offered: Vec<(&'static str, Act)> = match run {
+    let offered: Vec<(Both<&'static str>, Act)> = match run {
         NodeRun::Running { .. } => vec![
-            ("Stop", LocalNodes::stop as Act),
-            ("Restart", LocalNodes::restart as Act),
+            (Both::new("Stop", "멈춤"), LocalNodes::stop as Act),
+            (
+                Both::new("Restart", "다시 시작"),
+                LocalNodes::restart as Act,
+            ),
         ],
-        NodeRun::Stopped | NodeRun::Failed { .. } => vec![("Start", LocalNodes::restart as Act)],
+        NodeRun::Stopped | NodeRun::Failed { .. } => {
+            vec![(Both::new("Start", "시작"), LocalNodes::restart as Act)]
+        }
         NodeRun::Starting | NodeRun::Stopping { .. } | NodeRun::Updating => Vec::new(),
     };
-    let button = |(label, act): (&'static str, Act)| {
+    let button = |(label, act): (Both<&'static str>, Act)| {
         let workspace = workspace.to_path_buf();
-        let id = SharedString::from(format!("settings/node/{label}/{}", workspace.display()));
+        let id = SharedString::from(format!(
+            "settings/node/{}/{}",
+            label.of(Tongue::English),
+            workspace.display()
+        ));
         let press = sent(move |nodes, cx| act(nodes, workspace.clone(), cx));
-        let shown = match label {
-            "Stop" => t.says("Stop", "멈춤"),
-            "Restart" => t.says("Restart", "다시 시작"),
-            _ => t.says("Start", "시작"),
-        };
-        ink::button(id, shown, ink::Kind::Small, press, false, ink)
+        ink::button(id, label.said(t), ink::Kind::Small, press, false, ink)
     };
     offered.into_iter().map(button).collect()
 }

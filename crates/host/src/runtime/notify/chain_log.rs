@@ -1,5 +1,5 @@
 //! One chain's notification log: its rows in the order they came, found by id and by the
-//! conversation each links to, the reader's places there, and the copies pushes carried here,
+//! conversation each links to, how far the reader read, and the copies pushes carried here,
 //! kept on disk as a journal (`<chain>.jsonl`) that takes each change as a record of its own, from
 //! every instance of the app that has the chain open: what a record names, it names as any other would.
 
@@ -7,18 +7,25 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 
 use conversations::ReadPosition;
-use view_wire::methods::{Notification, PartRead, ReadPart, ReadStart, SlotItem};
+use view_wire::methods::{
+    NoticeKind, Notification, PartRead, ReadMark, ReadPart, ReadPlace, ReadStart, ReadsTaken,
+    SlotItem,
+};
 
 use crate::disk;
 
 use super::center::{
     About, CARRIED_KEPT, DEVICE_ROW_ID_BIT, Entry, Filing, Notice, UnreadItem, WEEK,
-    notifications_dir, ringing_until,
+    notifications_dir, rings,
 };
+use super::reads::{Joined, Passed, Reads, Subject};
 
 pub(super) const READ_KEPT_FOR: i64 = WEEK;
 
-/// One line of a chain's journal: a row, a read place or a carried copy as it now stands, or gone.
+/// Banners by the program and the tag each stands under.
+pub(super) type Banners = BTreeSet<(String, String)>;
+
+/// One line of a chain's journal: a row, a read mark or a carried copy as it now stands, or gone.
 #[derive(serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum Record {
@@ -33,11 +40,22 @@ enum Record {
         #[serde(default)]
         last: Option<Seen>,
     },
-    /// Where the reader has read a conversation to.
+    /// Where the reader has read a conversation to, and whether their account's record holds it.
     Place {
         conversation: String,
         position: ReadPosition,
+        #[serde(default)]
+        told: bool,
     },
+    /// How far the reader read anything else, and whether their account's record holds it.
+    Read {
+        mark: ReadMark,
+        told: bool,
+    },
+    /// The account whose reading the records after it say.
+    Reader(u64),
+    /// The last of the reads that account's record holds which is taken in here, with all before it.
+    Taken(u64),
     Display {
         conversation: String,
         after: u64,
@@ -90,7 +108,7 @@ fn joined(kept: (u64, Entry), more: (u64, Entry)) -> (u64, Entry) {
         entry.waiting &= other.waiting || !other.attention;
         if other.read {
             entry.read = true;
-            entry.ring_until = entry.ring_until.min(other.ring_until);
+            entry.rings &= other.rings;
         }
     }
     (arrival, entry)
@@ -103,13 +121,16 @@ pub(super) struct Rows {
     by_arrival: BTreeMap<(i64, u64), Entry>,
     key_of: HashMap<u64, (i64, u64)>,
     by_message: HashMap<(String, String, String), u64>,
-    by_item: HashMap<(String, String), BTreeSet<u64>>,
+    by_item: Named,
+    by_tag: Named,
+    newest: Option<u64>,
     arrivals: u64,
     changed: BTreeSet<u64>,
     removed: BTreeMap<u64, Seen>,
     unread: Unread,
 }
 
+type Named = HashMap<(String, String), BTreeSet<u64>>;
 type ByPart = HashMap<Option<u64>, BTreeSet<(u64, u64)>>;
 type ByItem = HashMap<(String, String), BTreeSet<(i64, u64, u64)>>;
 
@@ -117,7 +138,7 @@ type ByItem = HashMap<(String, String), BTreeSet<(i64, u64, u64)>>;
 struct Unread {
     parts: HashMap<String, ByPart>,
     destinations: ByItem,
-    total: usize,
+    rows: BTreeSet<(Option<u64>, u64)>,
     in_conversation: BTreeMap<(String, String), u32>,
     items: BTreeMap<(String, String), UnreadItem>,
     moved: BTreeSet<(u64, String, String)>,
@@ -142,10 +163,11 @@ fn linked(entry: &Entry) -> Option<(String, u64)> {
 
 impl Unread {
     fn tally(&mut self, entry: &Entry, arrival: u64, up: bool) {
+        let row = (entry.change, entry.id);
         match up {
-            true => self.total += 1,
-            false => self.total -= 1,
-        }
+            true => self.rows.insert(row),
+            false => self.rows.remove(&row),
+        };
         self.tally_item(entry, arrival, up);
         let Some((conversation, seq)) = linked(entry) else {
             return;
@@ -287,7 +309,7 @@ impl Rows {
     }
 
     pub(super) fn unread(&self) -> usize {
-        self.unread.total
+        self.unread.rows.len()
     }
 
     pub(super) fn unread_items(&self) -> Vec<UnreadItem> {
@@ -308,18 +330,26 @@ impl Rows {
             let Some(entry) = self.get(id).filter(|entry| !entry.read || entry.waiting) else {
                 continue;
             };
-            if !entry.tag.is_empty() {
-                taken.insert((entry.program.clone(), entry.tag.clone()));
-            }
-            if let Some((conversation, _)) = message_of(&entry.link) {
-                taken.insert((entry.program.clone(), conversation));
-            }
+            taken.extend(banners_it_may_stand_under(entry));
             self.change(id, |entry| {
                 entry.read = true;
                 entry.waiting = false;
             });
         }
         taken.into_iter().collect()
+    }
+
+    pub(super) fn newest_change(
+        &self,
+        (program, item): (&str, &str),
+        counts: impl Fn(&Entry) -> bool,
+    ) -> Option<u64> {
+        let key = (program.to_owned(), item.to_owned());
+        let rows = self.by_item.get(&key).into_iter().flatten();
+        rows.filter_map(|id| self.get(*id))
+            .filter(|row| counts(row))
+            .filter_map(|row| row.change)
+            .max()
     }
 
     pub(super) fn read_item(&mut self, program: &str, item: &str) -> bool {
@@ -438,15 +468,26 @@ impl Rows {
         }
     }
 
+    fn indexes(&mut self, entry: &Entry) -> impl Iterator<Item = (&mut Named, (String, String))> {
+        let program = entry.program.clone();
+        let named = [
+            (&mut self.by_item, entry.item.clone()),
+            (&mut self.by_tag, entry.tag.clone()),
+        ];
+        (named.into_iter())
+            .filter(|(_, name)| !name.is_empty())
+            .map(move |(index, name)| (index, (program.clone(), name)))
+    }
+
     fn place(&mut self, arrival: u64, entry: Entry) {
         self.take(entry.id);
         if !entry.read {
             self.unread.tally(&entry, arrival, true);
         }
-        if !entry.item.is_empty() {
-            let key = (entry.program.clone(), entry.item.clone());
-            self.by_item.entry(key).or_default().insert(entry.id);
+        for (index, named) in self.indexes(&entry) {
+            index.entry(named).or_default().insert(entry.id);
         }
+        self.newest = self.newest.max(entry.change);
         if let Some(key) = message_key(&entry) {
             self.by_message.insert(key, entry.id);
         }
@@ -464,13 +505,14 @@ impl Rows {
         if !entry.read {
             self.unread.tally(&entry, key.1, false);
         }
-        let key = (entry.program.clone(), entry.item.clone());
-        let emptied = self.by_item.get_mut(&key).is_some_and(|ids| {
-            ids.remove(&id);
-            ids.is_empty()
-        });
-        if emptied {
-            self.by_item.remove(&key);
+        for (index, named) in self.indexes(&entry) {
+            let emptied = index.get_mut(&named).is_some_and(|ids| {
+                ids.remove(&id);
+                ids.is_empty()
+            });
+            if emptied {
+                index.remove(&named);
+            }
         }
         if let Some(key) = message_key(&entry) {
             self.by_message.remove(&key);
@@ -484,9 +526,9 @@ impl Rows {
         Some(self.get(id)?.link.clone())
     }
 
-    fn passed(&mut self, conversation: &str, told: &ReadPosition, moved_since: bool) -> bool {
+    fn unread_to(&self, conversation: &str, told: &ReadPosition, moved_since: bool) -> Vec<u64> {
         let Some(parts) = self.unread.parts.get(conversation) else {
-            return false;
+            return Vec::new();
         };
         let mut passed = Vec::new();
         let mut through = |thread| {
@@ -501,11 +543,43 @@ impl Rows {
             through(None);
             told.threads.keys().copied().map(Some).for_each(through);
         }
-        let read = !passed.is_empty();
-        for id in passed {
+        passed
+    }
+
+    fn about(&self, mark: &ReadMark) -> Vec<u64> {
+        let under = |index: &Named, program: &String, name: &String| {
+            let ids = index.get(&(program.clone(), name.clone()));
+            ids.into_iter().flatten().copied().collect()
+        };
+        match mark {
+            ReadMark::Conversation(_) => Vec::new(),
+            ReadMark::Item { program, item, .. } => under(&self.by_item, program, item),
+            ReadMark::Notice { program, tag, .. } => under(&self.by_tag, program, tag),
+            ReadMark::Everything { through } => {
+                let filed = (Some(0), 0)..=(Some(*through), u64::MAX);
+                (self.unread.rows.range(filed)).map(|&(_, id)| id).collect()
+            }
+        }
+    }
+
+    fn pass(&mut self, id: u64, passed: Passed) -> Option<Entry> {
+        let row = self.get(id)?;
+        let moves = (passed.read && !row.read) || (passed.done && row.waiting);
+        if !moves {
+            return None;
+        }
+        self.change(id, |row| {
+            row.read = true;
+            row.waiting &= !passed.done;
+        })
+    }
+
+    pub(super) fn read_all(&mut self) -> Option<u64> {
+        let unread: Vec<u64> = self.unread.rows.iter().map(|&(_, id)| id).collect();
+        for id in unread {
             self.change(id, |entry| entry.read = true);
         }
-        read
+        self.newest
     }
 
     fn record(&self, id: u64) -> Option<Record> {
@@ -526,6 +600,17 @@ impl Rows {
         let standing = changed.into_iter().filter_map(|id| self.record(id));
         gone.chain(standing).collect()
     }
+}
+
+fn own_banner(entry: &Entry) -> Option<(String, String)> {
+    let tagged = !entry.tag.is_empty();
+    tagged.then(|| (entry.program.clone(), entry.tag.clone()))
+}
+
+fn banners_it_may_stand_under(entry: &Entry) -> impl Iterator<Item = (String, String)> {
+    let conversation = message_of(&entry.link).map(|(conversation, _)| conversation);
+    let its_group = conversation.map(|conversation| (entry.program.clone(), conversation));
+    own_banner(entry).into_iter().chain(its_group)
 }
 
 /// The copies pushes carried here, each by its own name, oldest first, at most [`CARRIED_KEPT`] of them.
@@ -629,17 +714,18 @@ fn whole_after(path: &Path, records: Vec<u8>) -> disk::Landing {
     })
 }
 
-/// One chain's log: its rows, the reader's places, the copies pushes carried here, the
+/// One chain's log: its rows, how far the reader read, the copies pushes carried here, the
 /// banners standing under each tag, and its journal.
 #[derive(Default)]
 pub(crate) struct Log {
     journal: Option<Journal>,
     pub(super) rows: Rows,
     carried: Carried,
-    pub(super) places: BTreeMap<String, ReadPosition>,
-    places_changed: BTreeSet<String>,
+    pub(super) reads: Reads,
+    others: BTreeMap<u64, Reads>,
     starts: BTreeMap<String, u64>,
     starts_changed: BTreeSet<String>,
+    /// The banners that come down by themselves or are a call, by tag, each with its `until`.
     pub(super) until: HashMap<String, u64>,
     pub(super) calls: HashMap<String, String>,
     pub(super) place_moves: BTreeMap<String, u64>,
@@ -678,6 +764,9 @@ impl Log {
         }
         log.rows.changed.clear();
         log.carried.changed.clear();
+        for reads in log.everyones_reads() {
+            reads.take_changed();
+        }
         log
     }
 
@@ -722,7 +811,10 @@ impl Log {
         }
         match old_file::<BTreeMap<String, ReadPosition>>(&places_path) {
             Ok(places) => {
-                log.places = places.unwrap_or_default();
+                for (conversation, position) in places.unwrap_or_default() {
+                    let place = place_of(&conversation, &position);
+                    log.reads.join(&ReadMark::Conversation(place), false);
+                }
                 moved_from.push(places_path);
             }
             Err(error) => left_in_place(&places_path, &error),
@@ -746,9 +838,18 @@ impl Log {
             Record::Place {
                 conversation,
                 position,
+                told,
             } => {
-                self.places.entry(conversation).or_default().join(&position);
+                let place = ReadMark::Conversation(place_of(&conversation, &position));
+                self.reads.join(&place, told);
             }
+            Record::Read { mark, told } => {
+                self.reads.join(&mark, told);
+            }
+            Record::Reader(reader) => {
+                self.follow_record_of(reader);
+            }
+            Record::Taken(through) => self.reads.take_through(through),
             Record::Display {
                 conversation,
                 after,
@@ -760,16 +861,20 @@ impl Log {
         }
     }
 
-    pub(super) fn moved_at(mut self, moves: u64) -> Self {
-        self.place_moves = (self.places.keys()).map(|at| (at.clone(), moves)).collect();
-        self.moved_places = (self.places.keys()).map(|at| (moves, at.clone())).collect();
-        self
+    pub(super) fn moved_at(&mut self, moves: u64) {
+        let places = || self.reads.places.keys().cloned();
+        self.place_moves = places().map(|at| (at, moves)).collect();
+        self.moved_places = places().map(|at| (moves, at)).collect();
+    }
+
+    fn everyones_reads(&mut self) -> impl Iterator<Item = &mut Reads> {
+        self.others.values_mut().chain([&mut self.reads])
     }
 
     pub(super) fn unsaved(&mut self) -> Option<Save> {
         let changes = self.changes();
-        let live =
-            self.rows.len() + self.places.len() + self.starts.len() + self.carried.copies.len();
+        let read: usize = self.everyones_reads().map(|reads| reads.records()).sum();
+        let live = self.rows.len() + read + self.starts.len() + self.carried.copies.len();
         let journal = self.journal.as_ref()?;
         let nothing_to_write = changes.is_empty() && !journal.whole_next;
         if nothing_to_write {
@@ -803,12 +908,9 @@ impl Log {
 
     fn changes(&mut self) -> Vec<Record> {
         let mut records = self.rows.changes();
-        for conversation in std::mem::take(&mut self.places_changed) {
-            if let Some(position) = self.places.get(&conversation).cloned() {
-                records.push(Record::Place {
-                    conversation,
-                    position,
-                });
+        for reads in self.everyones_reads() {
+            if let Some(changed) = reads.take_changed() {
+                records.extend(read_records(reads, changed));
             }
         }
         for conversation in std::mem::take(&mut self.starts_changed) {
@@ -836,10 +938,8 @@ impl Log {
             arrival,
             entry: entry.clone(),
         });
-        let places = (self.places.iter()).map(|(conversation, position)| Record::Place {
-            conversation: conversation.clone(),
-            position: position.clone(),
-        });
+        let everyones = self.others.values().chain([&self.reads]);
+        let read = everyones.flat_map(|reads| read_records(reads, reads.subjects()));
         let carried = (self.carried.copies.iter()).map(|(key, entry)| Record::Carried {
             key: *key,
             entry: entry.clone(),
@@ -851,7 +951,7 @@ impl Log {
                 conversation: conversation.clone(),
                 after,
             });
-        rows.chain(places).chain(starts).chain(carried).collect()
+        rows.chain(read).chain(starts).chain(carried).collect()
     }
 
     pub(super) fn expire(&mut self, now: i64) {
@@ -870,7 +970,7 @@ impl Log {
 
     pub(super) fn start_display(&mut self, start: ReadStart) -> bool {
         let name = start.conversation;
-        if self.places.get(&name).is_some_and(|p| p.since != 0) {
+        if self.reads.places.get(&name).is_some_and(|p| p.since != 0) {
             return false;
         }
         let std::collections::btree_map::Entry::Vacant(slot) = self.starts.entry(name.clone())
@@ -883,7 +983,7 @@ impl Log {
     }
 
     pub(super) fn part_read(&self, part: &ReadPart) -> PartRead {
-        let position = self.places.get(&part.conversation);
+        let position = self.reads.places.get(&part.conversation);
         let read_to = position
             .map(|p| p.cursor(part.thread))
             .filter(|to| *to != 0);
@@ -905,36 +1005,115 @@ impl Log {
         }
     }
 
-    pub(super) fn shown(
-        &mut self,
-        conversation: &str,
-        told: &ReadPosition,
-        moves: &mut u64,
-    ) -> bool {
-        let place = self.places.entry(conversation.to_owned()).or_default();
-        let before = place.clone();
-        place.join(told);
-        let moved = *place != before;
-        let moved_since = place.since > before.since;
-        if moved {
+    fn join(&mut self, mark: &ReadMark, record_holds_it: bool, moves: &mut u64) -> Joined {
+        let joined = self.reads.join(mark, record_holds_it);
+        if let (true, ReadMark::Conversation(place)) = (joined.moved, mark) {
             *moves += 1;
-            if let Some(was) = (self.place_moves).insert(conversation.to_owned(), *moves) {
-                self.moved_places.remove(&(was, conversation.to_owned()));
+            let at = place.conversation.clone();
+            if let Some(was) = self.place_moves.insert(at.clone(), *moves) {
+                self.moved_places.remove(&(was, at.clone()));
             }
-            self.moved_places.insert((*moves, conversation.to_owned()));
-            self.places_changed.insert(conversation.to_owned());
+            self.moved_places.insert((*moves, at));
         }
-        let read = self.rows.passed(conversation, told, moved_since);
-        moved || read
+        joined
+    }
+
+    fn read_by(&mut self, mark: &ReadMark, joined: Joined) -> Vec<Entry> {
+        let passed: Vec<(u64, Passed)> = match mark {
+            ReadMark::Conversation(place) => {
+                let read = Passed {
+                    read: true,
+                    done: false,
+                };
+                let told = position_of(place);
+                let ids = (self.rows).unread_to(&place.conversation, &told, joined.moved_since);
+                ids.into_iter().map(|id| (id, read)).collect()
+            }
+            _ => (self.rows.about(mark).into_iter())
+                .filter_map(|id| Some((id, self.reads.passed(self.rows.get(id)?))))
+                .collect(),
+        };
+        (passed.into_iter())
+            .filter_map(|(id, passed)| self.rows.pass(id, passed))
+            .collect()
+    }
+
+    fn banners_of(&mut self, read: &[Entry]) -> Banners {
+        let banners: Banners = read.iter().filter_map(own_banner).collect();
+        for (program, tag) in &banners {
+            self.until.remove(&format!("{program}/{tag}"));
+        }
+        banners
+    }
+
+    pub(super) fn shown(&mut self, place: &ReadPlace, moves: &mut u64) -> Option<Banners> {
+        let mark = ReadMark::Conversation(place.clone());
+        let joined = self.join(&mark, false, moves);
+        let read = self.read_by(&mark, joined);
+        let changed = joined.moved || !read.is_empty();
+        changed.then(|| self.banners_of(&read))
+    }
+
+    pub(super) fn read_here(&mut self, mark: &ReadMark) {
+        self.reads.join(mark, false);
+    }
+
+    pub(super) fn mark_all_read(&mut self) {
+        if let Some(through) = self.rows.read_all() {
+            self.read_here(&ReadMark::Everything { through });
+        }
+    }
+
+    pub(super) fn passed(&self, program: &str, post: &Notification, about: &About) -> Passed {
+        self.reads.passed(&Entry {
+            program: program.to_owned(),
+            item: about.item.clone(),
+            tag: post.tag.clone(),
+            link: post.link.clone(),
+            change: about.change,
+            ..Entry::default()
+        })
+    }
+
+    pub(super) fn follow_record_of(&mut self, reader: u64) -> bool {
+        let follows = self.reads.follows();
+        if follows.is_some_and(|follows| follows.reader == reader) {
+            return false;
+        }
+        if let Some(follows) = follows {
+            let theirs = self.others.remove(&reader).unwrap_or_default();
+            let left = std::mem::replace(&mut self.reads, theirs);
+            self.others.insert(follows.reader, left);
+        }
+        if self.reads.follows().is_none() {
+            self.reads.follow(reader);
+        }
+        true
+    }
+
+    pub(super) fn recorded(&mut self, marks: &[ReadMark]) {
+        for mark in marks {
+            self.reads.join(mark, true);
+        }
+    }
+
+    pub(super) fn take_in(&mut self, taken: &ReadsTaken, moves: &mut u64) -> Banners {
+        let mut read = Vec::new();
+        for mark in &taken.marks {
+            let joined = self.join(mark, true, moves);
+            read.extend(self.read_by(mark, joined));
+        }
+        self.reads.take_through(taken.through);
+        self.banners_of(&read)
     }
 
     pub(super) fn raised(&mut self, notice: &Notice) {
         if notice.tag.is_empty() {
             return;
         }
-        match notice.until {
-            0 => self.until.remove(&notice.tag),
-            until => self.until.insert(notice.tag.clone(), until),
+        match notice.kind == NoticeKind::Call || notice.until != 0 {
+            true => self.until.insert(notice.tag.clone(), notice.until),
+            false => self.until.remove(&notice.tag),
         };
     }
 
@@ -947,7 +1126,7 @@ impl Log {
         wall: i64,
     ) -> bool {
         self.expire(wall);
-        let ring_until = ringing_until(&post);
+        let rings = rings(&post);
         let filing = about.filing();
         let message = message_of(&post.link).is_some();
         let pending = match (message, filing) {
@@ -972,6 +1151,7 @@ impl Log {
         };
         let carried = self.carried.take(is_twin);
         let already_logged = carried || pending.is_some();
+        let waiting = post.attention && !about.done;
         if already_logged {
             self.logged = match message {
                 true => pending,
@@ -980,18 +1160,28 @@ impl Log {
                     .last(|row| row.filing() == Filing::Posted && is_twin(row)),
             };
             if let Some(id) = self.logged {
+                let opened = self.rows.get(id).is_some_and(|row| row.read) && !message;
+                if let (true, Some(seen)) = (opened, about.change) {
+                    self.read_here(&ReadMark::Notice {
+                        program: program.to_owned(),
+                        tag: post.tag.clone(),
+                        seen,
+                    });
+                }
                 self.rows.refile(id, |row| {
                     row.pending_message = false;
                     row.read |= about.read;
-                    row.attributed = about.attributed;
+                    row.attributed = about.change.is_some();
+                    row.change = about.change;
                     row.item = about.item;
                     row.item_title = about.title;
                     row.thread = about.thread;
                     row.view = view.to_owned();
                     row.body = post.body;
                     row.title = post.title;
-                    row.ring_until = ring_until;
-                    row.waiting = post.attention;
+                    row.rings = rings;
+                    row.until = post.until;
+                    row.waiting = waiting;
                     row.attention = post.attention;
                     row.answers = post.answers;
                 });
@@ -1016,10 +1206,12 @@ impl Log {
                 entry.link = post.link;
                 entry.view = view.to_owned();
                 entry.at = wall;
-                entry.ring_until = ring_until;
-                entry.waiting = post.attention;
+                entry.rings = rings;
+                entry.until = post.until;
+                entry.waiting = waiting;
                 entry.attention = post.attention;
                 entry.answers = post.answers;
+                entry.change = about.change;
                 entry.item = about.item;
                 entry.item_title = about.title;
                 entry
@@ -1030,6 +1222,7 @@ impl Log {
                 view: view.to_owned(),
                 title: post.title,
                 body: post.body,
+                own: None,
                 tag: post.tag,
                 link: post.link,
                 at: wall,
@@ -1037,11 +1230,13 @@ impl Log {
                 read: about.read,
                 thread: about.thread,
                 pending_message: false,
-                attributed: about.attributed,
+                attributed: about.change.is_some(),
+                change: about.change,
                 attention: post.attention,
                 answers: post.answers,
-                waiting: post.attention,
-                ring_until,
+                waiting,
+                rings,
+                until: post.until,
                 item: about.item,
                 item_title: about.title,
             },
@@ -1051,6 +1246,24 @@ impl Log {
         self.rows.add(entry);
         false
     }
+}
+
+fn read_records(reads: &Reads, subjects: BTreeSet<Subject>) -> Vec<Record> {
+    let follows = reads.follows();
+    let whose = follows.map(|follows| Record::Reader(follows.reader));
+    let taken = follows.map(|follows| Record::Taken(follows.taken));
+    let read = subjects.iter().filter_map(|subject| {
+        let told = !reads.owes(subject);
+        Some(match reads.mark(subject)? {
+            ReadMark::Conversation(place) => Record::Place {
+                position: position_of(&place),
+                conversation: place.conversation,
+                told,
+            },
+            mark => Record::Read { mark, told },
+        })
+    });
+    whose.into_iter().chain(read).chain(taken).collect()
 }
 
 fn encoded(records: &[Record]) -> Vec<u8> {
@@ -1115,6 +1328,25 @@ pub(super) fn read_at(
 ) -> bool {
     message_of(link)
         .is_some_and(|(at, seq)| (places.get(&at)).is_some_and(|place| seq <= place.cursor(thread)))
+}
+
+pub(super) fn position_of(place: &ReadPlace) -> ReadPosition {
+    ReadPosition {
+        since: place.since,
+        timeline: place.read_to,
+        threads: place.threads.iter().copied().collect(),
+    }
+}
+
+pub(super) fn place_of(conversation: &str, position: &ReadPosition) -> ReadPlace {
+    ReadPlace {
+        conversation: conversation.to_owned(),
+        read_to: position.timeline,
+        threads: (position.threads.iter())
+            .map(|(root, to)| (*root, *to))
+            .collect(),
+        since: position.since,
+    }
 }
 
 pub(super) fn program_of(conversation: &str) -> Option<String> {

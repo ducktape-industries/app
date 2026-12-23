@@ -9,6 +9,7 @@ use crate::shell::entities::{
     MenuStates, Net, Notifications, Overlay, Overlays, Popover, SettingsPage, Windows,
 };
 use crate::shell::ink::{Ink, mono, sans, tall};
+use ducktape_host::locale::{Tongue, Words};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
@@ -85,7 +86,7 @@ impl Chrome {
         window: &Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let t = ducktape_host::locale::Tongue::of(cx);
+        let t = Tongue::of(cx);
         const WIDTH: f32 = 400.;
         let viewport = window.viewport_size();
         let wide = f32::from(viewport.width);
@@ -96,7 +97,7 @@ impl Chrome {
             return div().into_any_element();
         };
         let (unread, count) = (drawn.bar.unread, rows.ids.len());
-        let small_link = |id: &'static str, text: &'static str, run: Box<dyn Fn(&mut App)>| {
+        let small_link = |id: &'static str, text: Words, run: Box<dyn Fn(&mut App)>| {
             let hover = ink.ink;
             crate::a11y::keyboard(
                 sans(400, 13.)
@@ -126,7 +127,7 @@ impl Chrome {
                 mono(400, 12.)
                     .flex_1()
                     .text_color(ink.muted)
-                    .child(format!("{unread} unread")),
+                    .child(t.says(format!("{unread} unread"), format!("읽지 않음 {unread}개"))),
             )
             .when(unread > 0, |header| {
                 header.child(
@@ -242,7 +243,7 @@ impl Chrome {
 }
 
 fn row(ix: usize, drawn: &Drawn, cx: &App) -> AnyElement {
-    let t = ducktape_host::locale::Tongue::of(cx);
+    let t = Tongue::of(cx);
     let Some((entry, above)) = drawn.notifications.read(cx).row_at(ix) else {
         return div().into_any_element();
     };
@@ -263,7 +264,8 @@ fn row(ix: usize, drawn: &Drawn, cx: &App) -> AnyElement {
             .size(px(14.))
             .into_any_element(),
         None => entry
-            .title
+            .said(t)
+            .0
             .chars()
             .next()
             .into_iter()
@@ -271,20 +273,20 @@ fn row(ix: usize, drawn: &Drawn, cx: &App) -> AnyElement {
             .collect::<String>()
             .into_any_element(),
     };
+    let (title, body) = entry.said(t);
     let source = match entry.tag.is_empty() {
         true => entry.program.clone(),
         false => format!("{} · {}", entry.program, entry.tag),
     };
-    let said = format!(
-        "{}{}: {}",
-        if entry.read {
-            ""
-        } else {
-            t.says("Unread. ", "읽지 않음. ")
-        },
-        entry.title,
-        entry.body
+    let unread = match entry.read {
+        true => Words::default(),
+        false => t.says("Unread. ", "읽지 않음. "),
+    };
+    let said = Words::joined(
+        [unread, Words::joined([title.clone(), body.clone()], ": ")],
+        "",
     );
+    let age = compact_notification_age(entry.at, now, t);
     let line = |text: String, color: Hsla| {
         sans(400, 13.)
             .text_color(color)
@@ -292,11 +294,11 @@ fn row(ix: usize, drawn: &Drawn, cx: &App) -> AnyElement {
             .truncate()
             .child(text)
     };
-    let about = format!("{} · {source}", compact_notification_age(entry.at, now));
+    let about = format!("{age} · {source}");
     let shown = crate::a11y::keyboard(
         div()
             .id(SharedString::from(format!("notif/{id}")))
-            .control(Role::MenuItem, SharedString::from(said))
+            .control(Role::MenuItem, said)
             .aria_description(about)
             .flex()
             .gap(px(10.))
@@ -363,7 +365,7 @@ fn row(ix: usize, drawn: &Drawn, cx: &App) -> AnyElement {
                                         true => ink.muted,
                                         false => ink.ink,
                                     })
-                                    .child(entry.title.clone()),
+                                    .child(title),
                             )
                             .when(entry.count > 1, |row| {
                                 row.child(
@@ -380,12 +382,12 @@ fn row(ix: usize, drawn: &Drawn, cx: &App) -> AnyElement {
                                 mono(400, 12.)
                                     .flex_shrink_0()
                                     .text_color(ink.muted)
-                                    .child(compact_notification_age(entry.at, now)),
+                                    .child(age),
                             ),
                     )
-                    .when(!entry.body.is_empty(), |text| {
+                    .when(!body.is_empty(), |text| {
                         text.child(line(
-                            entry.body.replace('\n', " "),
+                            body.replace('\n', " "),
                             match entry.read {
                                 true => ink.muted,
                                 false => ink.figure,

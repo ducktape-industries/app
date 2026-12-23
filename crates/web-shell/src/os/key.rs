@@ -1,8 +1,10 @@
 //! This browser's device key: an Ed25519 pair WebCrypto made with its private half not extractable, kept in IndexedDB's
 //! `keys` store under its chain (`<name>+<founded>`), signing commonware's `union_unique(namespace, message)` as the node checks it.
 
-use crate::idb;
+use super::faulted;
 use ducktape_host::contract::KeyRefusal;
+use ducktape_host::locale::{Both, phrase};
+use ducktape_web_store::idb;
 use js_sys::{Array, Object, Reflect, Uint8Array};
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -12,6 +14,15 @@ use wasm_bindgen_futures::JsFuture;
 use web_sys::{CryptoKey, CryptoKeyPair, SubtleCrypto};
 
 const ALGORITHM: &str = "Ed25519";
+
+const NOT_KEPT: Both<&'static str> = Both::new(
+    "This browser's key store did not keep the key it was given.",
+    "이 브라우저의 키 저장소가 받은 키를 보관하지 않았습니다.",
+);
+const NOT_OPEN: Both<&'static str> = Both::new(
+    "This browser's key isn't open.",
+    "이 브라우저의 키가 열려 있지 않습니다.",
+);
 
 thread_local! {
     static PRIVATE_HALVES: RefCell<HashMap<String, CryptoKey>> = RefCell::new(HashMap::new());
@@ -52,9 +63,10 @@ async fn seated(
     pair: CryptoKeyPair,
 ) -> Result<Arc<dyn noded_client::Signer>, KeyRefusal> {
     let public = public_half(&pair).await.map_err(|error| {
-        KeyRefusal::Broken(format!(
-            "This browser's key has no public half it can read: {}",
-            super::said(&error)
+        KeyRefusal::Broken(faulted(
+            "This browser's key has no public half it can read",
+            "이 브라우저의 키에서 공개 키를 읽지 못했습니다",
+            &error,
         ))
     })?;
     PRIVATE_HALVES.with(|halves| {
@@ -95,24 +107,28 @@ fn subtle() -> Result<SubtleCrypto, JsValue> {
     Ok(crate::node::page().crypto()?.subtle())
 }
 
+/// What did not work, and under it what the browser said of it, in its own words.
 fn store_refused(error: JsValue) -> KeyRefusal {
-    KeyRefusal::Denied(format!(
-        "This browser's key store refused: {}",
-        super::said(&error)
+    KeyRefusal::Denied(faulted(
+        "This browser's key store refused",
+        "이 브라우저의 키 저장소가 거부했습니다",
+        &error,
     ))
 }
 
 fn no_ed25519(error: JsValue) -> KeyRefusal {
-    KeyRefusal::NoStore(format!(
-        "This browser can't make an Ed25519 key in WebCrypto, so it can't keep one to sign in with: {}",
-        super::said(&error)
+    KeyRefusal::NoStore(faulted(
+        "This browser can't make an Ed25519 key in WebCrypto, so it can't keep one to sign in with",
+        "이 브라우저는 WebCrypto로 Ed25519 키를 만들 수 없어, 로그인에 쓸 키를 보관할 수 없습니다",
+        &error,
     ))
 }
 
 fn sign_refused(error: JsValue) -> noded_client::SignError {
-    noded_client::SignError(format!(
-        "This browser's key did not sign: {}",
-        super::said(&error)
+    noded_client::SignError(faulted(
+        "This browser's key did not sign",
+        "이 브라우저의 키로 서명하지 못했습니다",
+        &error,
     ))
 }
 
@@ -134,8 +150,7 @@ impl noded_client::Signer for BrowserKey {
             Uint8Array::from(commonware_utils::union_unique(namespace, message).as_slice());
         let private = PRIVATE_HALVES.with(|halves| halves.borrow().get(&self.keyring).cloned());
         Box::pin(async move {
-            let private = private
-                .ok_or_else(|| noded_client::SignError("This browser's key isn't open.".into()))?;
+            let private = private.ok_or_else(|| noded_client::SignError(NOT_OPEN.into()))?;
             let signing = subtle()
                 .and_then(|subtle| {
                     subtle.sign_with_str_and_buffer_source(ALGORITHM, &private, &signed)
@@ -145,8 +160,9 @@ impl noded_client::Signer for BrowserKey {
             let signature = Uint8Array::new(&signature).to_vec();
             match signature.len() {
                 64 => Ok(signature),
-                length => Err(noded_client::SignError(format!(
-                    "The browser signed {length} bytes, not 64."
+                length => Err(noded_client::SignError(phrase(
+                    format!("The browser signed {length} bytes, not 64."),
+                    format!("브라우저의 서명이 64바이트가 아니라 {length}바이트입니다."),
                 ))),
             }
         })
@@ -210,9 +226,10 @@ pub async fn open_moved(
         }
     };
     let seed = opened_with(&seal, &sealed).await.map_err(|error| {
-        KeyRefusal::Broken(format!(
-            "This browser's key would not open: {}",
-            super::said(&error)
+        KeyRefusal::Broken(faulted(
+            "This browser's key would not open",
+            "이 브라우저의 키를 열지 못했습니다",
+            &error,
         ))
     })?;
     let public = mldsa::SigningKey::from_seed(&seed).public_key();
@@ -226,9 +243,8 @@ pub async fn open_moved(
 
 async fn kept_first(name: &str, value: &JsValue) -> Result<JsValue, KeyRefusal> {
     let kept = idb::first(idb::KEYS, name, value).await;
-    kept.map_err(store_refused)?.ok_or_else(|| {
-        KeyRefusal::Broken("This browser's key store did not keep the key it was given.".into())
-    })
+    kept.map_err(store_refused)?
+        .ok_or_else(|| KeyRefusal::Broken(NOT_KEPT.into()))
 }
 
 fn seal_params(iv: Option<&[u8]>) -> Result<Object, JsValue> {
@@ -282,9 +298,10 @@ async fn opened_with(
 }
 
 fn no_seal(error: JsValue) -> KeyRefusal {
-    KeyRefusal::NoStore(format!(
-        "This browser can't seal a key in WebCrypto, so it can't keep one to sign in with: {}",
-        super::said(&error)
+    KeyRefusal::NoStore(faulted(
+        "This browser can't seal a key in WebCrypto, so it can't keep one to sign in with",
+        "이 브라우저는 WebCrypto로 키를 봉인할 수 없어, 로그인에 쓸 키를 보관할 수 없습니다",
+        &error,
     ))
 }
 
@@ -304,8 +321,7 @@ impl noded_client::Signer for MovedKey {
     ) -> rt::Fut<'a, Result<Vec<u8>, noded_client::SignError>> {
         let seal = SEALS.with(|seals| seals.borrow().get(&self.keyring).cloned());
         Box::pin(async move {
-            let seal = seal
-                .ok_or_else(|| noded_client::SignError("This browser's key isn't open.".into()))?;
+            let seal = seal.ok_or_else(|| noded_client::SignError(NOT_OPEN.into()))?;
             let seed = opened_with(&seal, &self.sealed)
                 .await
                 .map_err(sign_refused)?;
@@ -321,7 +337,9 @@ mod tests {
 
     #[wasm_bindgen_test]
     async fn a_kept_key_reopens_and_signs_what_commonware_verifies() {
-        crate::idb::open().await.expect("IndexedDB opens");
+        ducktape_web_store::idb::open()
+            .await
+            .expect("IndexedDB opens");
         assert!(
             super::open("held-tests", super::KeyOpen::Held)
                 .await

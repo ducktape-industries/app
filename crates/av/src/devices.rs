@@ -4,6 +4,7 @@
 //! these as its share of the seam; iOS routes its one audio session
 //! instead (`ios`).
 use cpal::traits::{DeviceTrait as _, HostTrait as _};
+use ducktape_locale::Phrase;
 
 use crate::backend::{AudioDevice, Device, Holds, Status, nameable};
 
@@ -44,7 +45,7 @@ fn with_headsets(host: &cpal::Host, mut inputs: Vec<AudioDevice>) -> Vec<AudioDe
         .map(|(id, name)| AudioDevice {
             device: Device {
                 id,
-                name,
+                name: Phrase::as_is(name),
                 default: false,
             },
             kind: crate::backend::AudioKind::Headphones,
@@ -71,7 +72,7 @@ pub(crate) fn prepare(device: Option<&str>) -> Result<Prepared, Status> {
     if let Some(id) = device.filter(|id| id.starts_with(crate::pulse::CARD)) {
         let switched = crate::pulse::Pulse::connect()
             .and_then(|mut pulse| crate::pulse::switch(&mut pulse, id))
-            .map_err(|error| match error == crate::pulse::HEADSET_GONE {
+            .map_err(|error| match error == crate::pulse::HEADSET_GONE.into() {
                 true => Status::NoDevice,
                 false => Status::Failed(error),
             })?;
@@ -97,7 +98,7 @@ impl Drop for Prepared {
             let put_back = crate::pulse::Pulse::connect()
                 .and_then(|mut pulse| pulse.set_profile(&card, &profile));
             if let Err(error) = put_back {
-                tracing::warn!(target: "ducktape::av", %error, %card, %profile, "the headset's profile was not put back");
+                tracing::warn!(target: "ducktape::av", error = %error.of(ducktape_locale::Tongue::English), %card, %profile, "the headset's profile was not put back");
             }
         }
     }
@@ -125,10 +126,12 @@ fn listed(host: &cpal::Host, input: bool) -> Result<Vec<(Device, cpal::Device)>,
         .filter_map(|device| {
             let id = id(&device)?;
             let row = Device {
-                name: device
-                    .description()
-                    .map(|d| d.name().to_owned())
-                    .unwrap_or_else(|_| id.clone()),
+                name: Phrase::as_is(
+                    device
+                        .description()
+                        .map(|d| d.name().to_owned())
+                        .unwrap_or_else(|_| id.clone()),
+                ),
                 default: default.as_ref() == Some(&id),
                 id,
             };
@@ -137,6 +140,10 @@ fn listed(host: &cpal::Host, input: bool) -> Result<Vec<(Device, cpal::Device)>,
         .collect();
     Ok(recognizable(rows))
 }
+
+#[cfg(target_os = "linux")]
+const SYSTEM_DEFAULT: ducktape_locale::Both<&str> =
+    ducktape_locale::Both::new("System default", "시스템 기본값");
 
 #[cfg(target_os = "linux")]
 fn recognizable<T>(devices: Vec<(Device, T)>) -> Vec<(Device, T)> {
@@ -149,7 +156,7 @@ fn recognizable<T>(devices: Vec<(Device, T)>) -> Vec<(Device, T)> {
             }
             let pcm = device.id.strip_prefix("alsa:").unwrap_or(&device.id);
             if pcm == "default" {
-                device.name = "System default".into();
+                device.name = SYSTEM_DEFAULT.into();
                 return Some((device, found));
             }
             let dev = pcm.strip_prefix("plughw:")?.split("DEV=").nth(1)?;
@@ -179,10 +186,10 @@ fn picked<T>(listed: Vec<(Device, T)>, id: &str) -> Option<T> {
         .map(|(_, found)| found)
 }
 
-pub(crate) fn input_name(input: &cpal::Device) -> String {
+pub(crate) fn input_name(input: &cpal::Device) -> Phrase {
     let name = input
         .description()
-        .map(|d| d.name().to_owned())
+        .map(|d| Phrase::as_is(d.name().to_owned()))
         .unwrap_or_default();
     let Ok(id) = input.id() else {
         return name;
@@ -221,9 +228,9 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn alsa_names_come_down_to_one_row_a_device() {
-        let device = |id: &str, name: &str| Device {
+        let device = |id: &str, name: &'static str| Device {
             id: format!("alsa:{id}"),
-            name: name.into(),
+            name: Phrase::as_is(name),
             default: id == "default",
         };
         let card = "Loopback, Loopback PCM";
@@ -256,12 +263,20 @@ mod tests {
         assert_eq!(
             kept,
             [
-                ("alsa:default".into(), "System default".into(), true),
-                ("alsa:plughw:CARD=Loopback,DEV=0".into(), card.into(), false),
-                ("alsa:plughw:CARD=Loopback,DEV=1".into(), card.into(), false),
+                ("alsa:default".into(), SYSTEM_DEFAULT.into(), true),
+                (
+                    "alsa:plughw:CARD=Loopback,DEV=0".into(),
+                    Phrase::as_is(card),
+                    false
+                ),
+                (
+                    "alsa:plughw:CARD=Loopback,DEV=1".into(),
+                    Phrase::as_is(card),
+                    false
+                ),
                 (
                     "alsa:plughw:CARD=1,DEV=0".into(),
-                    "USB Audio, USB Audio".into(),
+                    Phrase::as_is("USB Audio, USB Audio"),
                     false
                 ),
             ]
@@ -271,9 +286,9 @@ mod tests {
     #[cfg(target_os = "linux")]
     #[test]
     fn a_sound_servers_nodes_are_listed_by_name_and_its_monitors_are_not() {
-        let node = |id: &str, name: &str| Device {
+        let node = |id: &str, name: &'static str| Device {
             id: format!("pulseaudio:{id}"),
-            name: name.into(),
+            name: Phrase::as_is(name),
             default: false,
         };
         let listed = vec![
@@ -289,13 +304,13 @@ mod tests {
             ),
         ];
         let listed = listed.into_iter().map(|device| (device, ())).collect();
-        let kept: Vec<String> = recognizable(listed)
+        let kept: Vec<Phrase> = recognizable(listed)
             .into_iter()
             .map(|(device, ())| device.name)
             .collect();
         assert_eq!(
             kept,
-            ["Built-in Audio Analog Stereo", "WH-1000XM4", "WH-1000XM4"]
+            ["Built-in Audio Analog Stereo", "WH-1000XM4", "WH-1000XM4"].map(Phrase::as_is)
         );
     }
 
@@ -303,7 +318,7 @@ mod tests {
     #[test]
     fn the_default_microphone_is_named_as_listed() {
         let input = find(&cpal::default_host(), None, true).expect("ALSA's default");
-        assert_eq!(input_name(&input), "System default");
+        assert_eq!(input_name(&input), SYSTEM_DEFAULT.into());
     }
 
     #[test]
@@ -311,7 +326,7 @@ mod tests {
         let row = |id: &str| {
             let device = Device {
                 id: id.into(),
-                name: "Card".into(),
+                name: Phrase::as_is("Card"),
                 default: false,
             };
             (device, id.to_owned())

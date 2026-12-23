@@ -64,7 +64,8 @@ fn a_letter_typed_in_a_programs_field_redraws_the_field_and_not_its_tree(cx: &mu
     let field = view_tree(&root, cx)
         .read_with(cx, |tree, _| tree.first_input_for_test())
         .expect("the composer");
-    cx.simulate_click(point(px(40.), px(24.)), gpui_kit::Modifiers::none());
+    let over = point(px(40.), px(look::HEADER + 24.));
+    cx.simulate_click(over, gpui_kit::Modifiers::none());
     run_out(cx);
     let focused = cx.update(|window, cx| field.read(cx).focus_handle(cx).is_focused(window));
     assert!(focused, "a tap on the composer gave it the keys");

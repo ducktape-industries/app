@@ -35,11 +35,11 @@ fn put(path: &Path, key: &str, value: Option<&[u8]>) -> Answer {
 }
 
 fn read(path: &Path, key: &str) -> Option<Vec<u8>> {
-    methods::decode(&answered(path, &Request::Get(key.to_owned())).unwrap()).unwrap()
+    wire::decode(&answered(path, &Request::Get(key.to_owned())).unwrap()).unwrap()
 }
 
 fn listed(path: &Path, prefix: &str) -> Vec<String> {
-    methods::decode(&answered(path, &Request::List(prefix.to_owned())).unwrap()).unwrap()
+    wire::decode(&answered(path, &Request::List(prefix.to_owned())).unwrap()).unwrap()
 }
 
 fn refused(operation: &str, payload: &[u8]) -> String {
@@ -95,7 +95,7 @@ fn heard_keys(events: &[wire::Event], id: u64) -> Vec<String> {
                 id: heard,
                 result: Ok(key),
                 done: false,
-            } if *heard == id => Some(methods::decode::<String>(key).unwrap()),
+            } if *heard == id => Some(wire::decode::<String>(key).unwrap()),
             _ => None,
         })
         .collect()
@@ -103,8 +103,8 @@ fn heard_keys(events: &[wire::Event], id: u64) -> Vec<String> {
 
 #[test]
 fn asks_read_as_their_requests() {
-    let key = methods::encode(&"reads".to_owned());
-    let pair = methods::encode(&("reads".to_owned(), Some(b"1".to_vec())));
+    let key = wire::encode(&"reads".to_owned());
+    let pair = wire::encode(&("reads".to_owned(), Some(b"1".to_vec())));
     let file = |request| Some(Ok(Ask::File(request)));
     assert_eq!(
         Ask::read(Capability::Store, "get", &key),
@@ -124,9 +124,9 @@ fn asks_read_as_their_requests() {
     );
     assert_eq!(Ask::read(Capability::Store, "open", &key), None);
     let malformed = methods::refusal::MALFORMED_REQUEST;
-    let empty = methods::encode(&String::new());
+    let empty = wire::encode(&String::new());
     assert_eq!(refused("get", &empty), malformed);
-    let unnamed = methods::encode(&(String::new(), Some(b"x".to_vec())));
+    let unnamed = wire::encode(&(String::new(), Some(b"x".to_vec())));
     assert_eq!(refused("set", &unnamed), malformed);
     assert_eq!(refused("list", &[1]), malformed);
     assert_eq!(refused("changes", &key), malformed);
@@ -136,7 +136,7 @@ fn asks_read_as_their_requests() {
 fn a_request_is_applied_to_the_map_alone() {
     let kept = Kept::from([("a".to_owned(), b"1".to_vec())]);
     let (answer, changed) = applied(kept.clone(), &set("b", Some(b"2")));
-    assert_eq!(answer, methods::encode(&()));
+    assert_eq!(answer, wire::encode(&()));
     let both = Kept::from([
         ("a".to_owned(), b"1".to_vec()),
         ("b".to_owned(), b"2".to_vec()),
@@ -148,12 +148,12 @@ fn a_request_is_applied_to_the_map_alone() {
     let (answer, changed) = applied(kept.clone(), &Request::Get("a".into()));
     assert_eq!(
         (answer, changed),
-        (methods::encode(&Some(b"1".to_vec())), None)
+        (wire::encode(&Some(b"1".to_vec())), None)
     );
     let (answer, changed) = applied(kept, &Request::List(String::new()));
     assert_eq!(
         (answer, changed),
-        (methods::encode(&vec!["a".to_owned()]), None)
+        (wire::encode(&vec!["a".to_owned()]), None)
     );
 }
 
@@ -192,7 +192,7 @@ fn accounts_keep_apart_and_a_key_names_no_path() {
         "{}",
         alice.path.display()
     );
-    let nothing = methods::encode(&None::<Vec<u8>>);
+    let nothing = wire::encode(&None::<Vec<u8>>);
     assert_eq!(
         step(&alice, &Request::Get("rooms/collapsed".into())).unwrap(),
         nothing,
@@ -201,7 +201,7 @@ fn accounts_keep_apart_and_a_key_names_no_path() {
     put(&alice.path, "rooms/collapsed", Some(b"work")).unwrap();
     assert_eq!(
         step(&alice, &Request::Get("rooms/collapsed".into())).unwrap(),
-        methods::encode(&Some(b"work".to_vec())),
+        wire::encode(&Some(b"work".to_vec())),
         "an account whose key is too long for a file name reads back what it put"
     );
     assert_eq!(read(&bob.path, "rooms/collapsed"), None);
@@ -330,7 +330,7 @@ fn a_get_behind_a_set_reads_it_off_the_window_thread() {
         .into_iter()
         .filter_map(|event| match event {
             wire::Event::Response { id, result, .. } if id % 2 == 1 => {
-                Some((id, methods::decode(&result.unwrap()).unwrap()))
+                Some((id, wire::decode(&result.unwrap()).unwrap()))
             }
             _ => None,
         })
@@ -367,7 +367,7 @@ fn a_request_reads_the_file_of_the_account_its_props_name() {
 #[test]
 fn a_request_waits_until_the_session_names_its_account() {
     let mut view = on_chain(&format!("waits#{}", rand::random::<u32>()));
-    let get = methods::encode(&"rows".to_owned());
+    let get = wire::encode(&"rows".to_owned());
     let unknown = session("aa01", None);
     assert!(answer(
         &mut view,
@@ -388,7 +388,7 @@ fn a_request_waits_until_the_session_names_its_account() {
         panic!("{answered:?}");
     };
     assert_eq!(
-        methods::decode::<Option<Vec<u8>>>(result.as_ref().unwrap()).unwrap(),
+        wire::decode::<Option<Vec<u8>>>(result.as_ref().unwrap()).unwrap(),
         None
     );
     if let Whose::Ready(file) = file(&view, &session("aa01", Some(15))).unwrap() {
@@ -417,7 +417,7 @@ fn a_set_is_told_to_the_programs_other_instances() {
     else {
         panic!("{heard:?}");
     };
-    assert_eq!(methods::decode::<String>(key).unwrap(), "reads");
+    assert_eq!(wire::decode::<String>(key).unwrap(), "reads");
     assert_eq!(load(&kept.path)["reads"], b"3", "told once kept");
     let mut own = Vec::new();
     pane.replies.drain_into(&mut own);

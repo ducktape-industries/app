@@ -6,7 +6,7 @@ use super::setting;
 use crate::shell::halo_log::drawn::show_file;
 use crate::shell::ink::{self, Ink, sans};
 use ducktape_host::contract::HaloStop;
-use ducktape_host::locale::Tongue;
+use ducktape_host::locale::{Phrase, Tongue, Words};
 use ducktape_host::session::{Halo, HaloRun, HaloState, Hosted, Ruled, Switch};
 use gpui_kit::*;
 
@@ -23,7 +23,7 @@ pub(super) fn section(
 ) -> Div {
     let run_here = t.says("Run a halo here", "여기서 halo 실행");
     let run = setting(
-        run_here,
+        run_here.clone(),
         t.says(
             format!("While the app is open, this computer serves {network} as a halo node. Off stops it."),
             format!("앱이 열려 있는 동안 이 컴퓨터가 {network}의 halo 노드로 일합니다. 끄면 멈춥니다."),
@@ -45,12 +45,12 @@ pub(super) fn section(
         rows.push(running(halo, state, network, ink, t));
         rows.push(log_row(&state.run, open_log, ink, t));
         rows.extend(state.key.as_deref().map(|key| key_row(key, ink, t)));
-        rows.extend(state.refused.as_deref().map(|why| {
+        rows.extend(state.refused.as_ref().map(|why| {
             ink::note(
                 "settings/halo/refused",
                 t.says(
-                    format!("Not done: {why}"),
-                    format!("하지 못했습니다: {why}"),
+                    format!("Not done: {}", why.of(t)),
+                    format!("하지 못했습니다: {}", why.of(t)),
                 ),
                 ink.danger,
             )
@@ -62,14 +62,27 @@ pub(super) fn section(
                 ink::note(
                     "settings/halo/unread",
                     t.says(
-                        format!("What you rule here could not be read: {why}"),
-                        format!("여기서 정한 설정을 읽지 못했습니다: {why}"),
+                        format!("What you rule here could not be read: {}", why.of(t)),
+                        format!("여기서 정한 설정을 읽지 못했습니다: {}", why.of(t)),
                     ),
                     ink.danger,
                 )
                 .py(px(8.)),
             ),
-            Some(Ok(ruled)) => rows.extend(ruled_rows(halo, ruled, network, ink, t)),
+            Some(Ok(ruled)) => {
+                rows.extend(ruled.no_account.as_deref().map(|why| {
+                    ink::note(
+                        "settings/halo/no-account",
+                        t.says(
+                            format!("This computer cannot write to {network}: {why}"),
+                            format!("이 컴퓨터는 {network}에 아무것도 쓸 수 없습니다: {why}"),
+                        ),
+                        ink.danger,
+                    )
+                    .py(px(8.))
+                }));
+                rows.extend(ruled_rows(halo, ruled, network, ink, t))
+            }
         }
     }
     div().flex().flex_col().children(rows)
@@ -86,7 +99,7 @@ fn sent(
 fn running(halo: &Entity<Halo>, state: &HaloState, network: &str, ink: &Ink, t: Tongue) -> Div {
     let muted = ink.muted;
     let waits = matches!(state.run, HaloRun::Off | HaloRun::Starting);
-    let said = |title: String, color: Hsla, detail: Option<String>| {
+    let said = |title: Words, color: Hsla, detail: Option<Words>| {
         div()
             .flex()
             .flex_col()
@@ -111,13 +124,11 @@ fn running(halo: &Entity<Halo>, state: &HaloState, network: &str, ink: &Ink, t: 
         .border_b_1()
         .border_color(ink.line);
     match &state.run {
-        HaloRun::Off | HaloRun::Starting => row.child(said(
-            t.says("Starting", "시작하는 중").to_owned(),
-            ink.ink,
-            None,
-        )),
+        HaloRun::Off | HaloRun::Starting => {
+            row.child(said(t.says("Starting", "시작하는 중"), ink.ink, None))
+        }
         HaloRun::Listed => row.child(said(
-            t.says("Running", "실행 중").to_owned(),
+            t.says("Running", "실행 중"),
             ink.ink,
             Some(t.says(
                 format!("Listed on {network}"),
@@ -140,36 +151,33 @@ fn running(halo: &Entity<Halo>, state: &HaloState, network: &str, ink: &Ink, t: 
     }
 }
 
-fn stopped(stop: &HaloStop, network: &str, t: Tongue) -> (String, String) {
+fn stopped(stop: &HaloStop, network: &str, t: Tongue) -> (Words, Words) {
     match stop {
         HaloStop::Unstarted(why) => (
-            t.says("Couldn't start", "시작하지 못했습니다").to_owned(),
-            why.clone(),
+            t.says("Couldn't start", "시작하지 못했습니다"),
+            Words::as_is(why.clone()),
         ),
         HaloStop::Failed(said) => (
-            t.says("Stopped on an error", "오류로 멈췄습니다")
-                .to_owned(),
-            said.clone(),
+            t.says("Stopped on an error", "오류로 멈췄습니다"),
+            Words::as_is(said.clone()),
         ),
         HaloStop::Crashed(said) => (
-            t.says("The halo crashed", "halo가 비정상 종료했습니다")
-                .to_owned(),
-            said.clone(),
+            t.says("The halo crashed", "halo가 비정상 종료했습니다"),
+            Words::as_is(said.clone()),
         ),
         HaloStop::Ended => (
-            t.says("Stopped by itself", "스스로 멈췄습니다").to_owned(),
+            t.says("Stopped by itself", "스스로 멈췄습니다"),
             t.says(
                 "It ended without being asked to and without an error. Start runs it again.",
                 "요청도 오류도 없이 끝났습니다. 시작을 누르면 다시 돕니다.",
-            )
-            .to_owned(),
+            ),
         ),
         HaloStop::Unlisted(why) => (
             t.says(
                 format!("Stopped: {network} hasn't listed it"),
                 format!("멈춤: {network}이(가) 올려 주지 않았습니다"),
             ),
-            why.clone(),
+            Words::as_is(why.clone()),
         ),
     }
 }
@@ -177,7 +185,7 @@ fn stopped(stop: &HaloStop, network: &str, t: Tongue) -> (String, String) {
 fn log_row(run: &HaloRun, open_log: impl Fn(&mut App) + 'static, ink: &Ink, t: Tongue) -> Div {
     let title = t.says("Halo log", "halo 로그");
     let halos = ducktape_host::contract::os().halos();
-    let log = halos.map_or_else(|| Err(String::new()), |halos| halos.log());
+    let log = halos.map_or_else(|| Err(Phrase::default()), |halos| halos.log());
     let row = div()
         .flex()
         .flex_col()
@@ -191,8 +199,8 @@ fn log_row(run: &HaloRun, open_log: impl Fn(&mut App) + 'static, ink: &Ink, t: T
             return row.child(sans(500, 14.).child(title)).child(ink::note(
                 "settings/halo/no-log",
                 t.says(
-                    format!("The log could not be opened: {why}"),
-                    format!("로그를 열지 못했습니다: {why}"),
+                    format!("The log could not be opened: {}", why.of(t)),
+                    format!("로그를 열지 못했습니다: {}", why.of(t)),
                 ),
                 ink.danger,
             ));
@@ -320,12 +328,12 @@ fn ruled_rows(halo: &Entity<Halo>, ruled: &Ruled, network: &str, ink: &Ink, t: T
 fn program_row(halo: &Entity<Halo>, hosted: &Hosted, network: &str, ink: &Ink, t: Tongue) -> Div {
     let placed = hosted.slot.is_some();
     let by = match hosted.slot {
-        Some(slot) if slot.by_owner => t.says("placed by you", "내가 배치함").to_owned(),
+        Some(slot) if slot.by_owner => t.says("placed by you", "내가 배치함"),
         Some(_) => t.says(
             format!("placed by {network}"),
             format!("{network}이(가) 배치함"),
         ),
-        None => String::new(),
+        None => Words::default(),
     };
     let program = hosted.program.clone();
     let flip = sent(halo, move |halo, cx| {
@@ -354,7 +362,7 @@ fn program_row(halo: &Entity<Halo>, hosted: &Hosted, network: &str, ink: &Ink, t
         )
         .child(ink::switch(
             SharedString::from(format!("settings/halo/program/{}", hosted.program)),
-            hosted.program.clone(),
+            Words::as_is(hosted.program.clone()),
             placed,
             flip,
             ink,

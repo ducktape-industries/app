@@ -2,10 +2,13 @@
 //! quickchat's Ask opening a quickchat with the person's first message in one op, and what
 //! became of it as the node answered.
 
-use super::{NetworkSeat, RpcClient, refused, signed_query};
+use super::{NetworkSeat, RpcClient, signed_query};
+use ducktape_locale::{Phrase, phrase};
 use harness::{PageRequest, PageResponse};
+use noded_client::identity::node_error;
 use noded_client::landing::{Landed, Landing, land};
 use noded_client::wire::Layer;
+use noded_client::words;
 
 pub use harness::AskableAgent;
 pub use quickchat::PROGRAM;
@@ -16,9 +19,9 @@ pub enum Asked {
     /// The quickchat it opened, by number.
     Opened(u64),
     /// Refused, or never sent: no quickchat was opened.
-    Refused(String),
+    Refused(Phrase),
     /// Sent, and its answer went missing: the quickchat may be open.
-    Unknown(String),
+    Unknown(Phrase),
 }
 
 /// A message id no other message on the network holds.
@@ -64,23 +67,23 @@ pub async fn askable(
     client: &RpcClient,
     seat: &NetworkSeat,
     account: u64,
-) -> Result<Vec<AskableAgent>, String> {
+) -> Result<Vec<AskableAgent>, Phrase> {
     let (network, signer) = (seat.network(), seat.query_signer());
     let mut agents = Vec::new();
     let mut after = None;
     loop {
         let page = PageRequest { after, limit: None };
         let asked = harness::Query::Askable { account, page };
-        let answer = signed_query(
-            client,
-            Layer::Preconfirmed,
-            &*signer,
-            network,
-            harness::PROGRAM,
-            abi::encode(&asked),
-        )
-        .await
-        .map_err(|error| error.message)?;
+        let answer = client
+            .query(
+                Layer::Preconfirmed,
+                &*signer,
+                network.as_bytes(),
+                harness::PROGRAM,
+                abi::encode(&asked),
+            )
+            .await
+            .map_err(noded_client::Asked::said)?;
         let read = askable_page(network, &answer)?;
         agents.extend(read.items);
         match read.next {
@@ -90,15 +93,10 @@ pub async fn askable(
     }
 }
 
-fn askable_page(network: &str, answer: &[u8]) -> Result<PageResponse<AskableAgent>, String> {
+fn askable_page(network: &str, answer: &[u8]) -> Result<PageResponse<AskableAgent>, Phrase> {
     match abi::decode::<harness::Reply>(answer) {
         Ok(harness::Reply::Askable(page)) => Ok(page),
-        Ok(_) => Err(format!(
-            "harness on {network} answered Askable with another reply"
-        )),
-        Err(_) => Err(format!(
-            "harness on {network} answered Askable in a shape this app does not read"
-        )),
+        _ => Err(words::misanswered("harness", network)),
     }
 }
 
@@ -106,48 +104,60 @@ pub async fn ask(client: &RpcClient, seat: &NetworkSeat, op: quickchat::Op) -> A
     let network = seat.network();
     let signer = match seat.seated_signer() {
         Ok(signer) => signer,
-        Err(refusal) => return Asked::Refused(refusal.message),
+        Err(refusal) => return Asked::Refused(refusal.0),
     };
     let landing = Landing::new(network.as_bytes(), quickchat::PROGRAM, abi::encode(&op));
     let landed = match land(client, &signer, landing).await {
         Ok(landed) => landed,
-        Err(error) => return Asked::Refused(refused(error).message),
+        Err(error) => return Asked::Refused(node_error(&error)),
     };
     let receipt = match landed {
         Landed::Carried { located, .. } => located.tx.receipt,
         Landed::Refused { refusal, .. } => return Asked::Refused(said(refusal)),
         Landed::Unknown { .. } => {
-            return Asked::Unknown("The network's answer to the ask went missing.".into());
+            return Asked::Unknown(phrase(
+                "The network's answer to the ask went missing.",
+                "질문에 대한 네트워크의 답이 돌아오지 않았습니다.",
+            ));
         }
-        Landed::Unsigned(unsigned) => return Asked::Refused(unsigned.0),
+        Landed::Unsigned(refusal) => return Asked::Refused(refusal.0),
     };
     let Some(receipt) = receipt else {
-        return Asked::Unknown("A block carried the ask, but its node keeps no receipt.".into());
+        return Asked::Unknown(phrase(
+            "The question was sent, but this node keeps no record of what came of it.",
+            "질문은 전송되었지만, 이 노드에 처리 결과가 남아 있지 않습니다.",
+        ));
     };
     let already_posted = |reason: &str| reason == "already_exists";
     match (receipt.outcome, op) {
         (abi::Outcome::Applied { output }, _) => match abi::decode::<u64>(&output) {
             Ok(quickchat) => Asked::Opened(quickchat),
-            Err(_) => Asked::Unknown("The node's answer did not name a quickchat.".into()),
+            Err(_) => Asked::Unknown(phrase(
+                "The question was sent, but the node's answer did not say where the chat is.",
+                "질문은 전송되었지만, 노드의 답에 대화가 어디에 열렸는지 나와 있지 않습니다.",
+            )),
         },
         (abi::Outcome::Rejected(refusal), quickchat::Op::Ask { message_id, .. })
             if already_posted(&refusal.reason) =>
         {
-            posted(client, seat, &message_id, refusal.sentence).await
+            posted(client, seat, &message_id, words::refused(&refusal.sentence)).await
         }
         (abi::Outcome::Rejected(refusal), _) => Asked::Refused(said(refusal)),
     }
 }
 
-fn said(refusal: abi::Refusal) -> String {
+fn said(refusal: abi::Refusal) -> Phrase {
     let missing = refusal.reason == abi::reason::UNKNOWN_PROGRAM;
     match missing & program::is_id(&refusal.sentence) {
-        true => format!("This network runs no program called {}.", refusal.sentence),
-        false => refusal.sentence,
+        true => phrase(
+            format!("This network runs no program called {}.", refusal.sentence),
+            format!("이 네트워크에는 {} 프로그램이 없습니다.", refusal.sentence),
+        ),
+        false => words::refused(&refusal.sentence),
     }
 }
 
-async fn posted(client: &RpcClient, seat: &NetworkSeat, message_id: &str, said: String) -> Asked {
+async fn posted(client: &RpcClient, seat: &NetworkSeat, message_id: &str, said: Phrase) -> Asked {
     let asked = conversations::Query::MessageById {
         message_id: message_id.to_owned(),
     };
@@ -178,14 +188,17 @@ mod tests {
     #[test]
     fn a_refusal_that_is_only_a_missing_programs_name_is_said_in_full() {
         let missing = abi::Refusal::new(abi::reason::UNKNOWN_PROGRAM, PROGRAM);
-        let words = format!("This network runs no program called {PROGRAM}.");
-        assert_eq!(said(missing), words);
+        let named = phrase(
+            format!("This network runs no program called {PROGRAM}."),
+            format!("이 네트워크에는 {PROGRAM} 프로그램이 없습니다."),
+        );
+        assert_eq!(said(missing), named);
         let words =
             format!("{PROGRAM} is on the roster at code 0a but does not run: trap: no fuel");
         let stopped = abi::Refusal::new(abi::reason::UNKNOWN_PROGRAM, words.clone());
-        assert_eq!(said(stopped), words);
+        assert_eq!(said(stopped), words::refused(&words));
         let other = abi::Refusal::new("unauthorized", "Not your agent.");
-        assert_eq!(said(other), "Not your agent.");
+        assert_eq!(said(other), words::refused("Not your agent."));
     }
 
     #[test]

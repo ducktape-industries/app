@@ -69,7 +69,6 @@ pub enum SeatsEvent {
     CloseItem(u64, view_wire::methods::SlotItem),
     /// From the slot's view `instance`: a pane of this program to open for the numbered ask to make one thing.
     Create(u64, u64, &'static str),
-    Act(u64, u64, &'static str, String, String),
     Turned(u64),
 }
 
@@ -114,6 +113,7 @@ impl Seats {
             _observing: vec![
                 cx.observe(session, |this, _, cx| this.props_moved(cx)),
                 cx.observe(account, |this, _, cx| this.props_moved(cx)),
+                cx.observe_global::<crate::locale::Languages>(|this, cx| this.key_moved(cx)),
             ],
             session: session.clone(),
             account: account.clone(),
@@ -152,7 +152,10 @@ impl Seats {
     }
 
     fn encode_key(&self, cx: &App) -> Vec<u8> {
-        crate::runtime::key_props(self.account.read(cx).key().as_ref())
+        crate::runtime::key_props(
+            self.account.read(cx).key().as_ref(),
+            ducktape_locale::Tongue::of(cx),
+        )
     }
 
     fn key_moved(&mut self, cx: &mut Context<Self>) {
@@ -230,7 +233,6 @@ impl Seats {
         let chain = self.session.read(cx).get().chain.clone();
         for instance in gone {
             crate::runtime::create::gone(&chain, instance);
-            crate::runtime::act::gone(&chain, instance);
             crate::runtime::acts::gone(&chain, instance);
             let Some(routed) = self.map.remove(&instance) else {
                 continue;
@@ -347,18 +349,8 @@ impl Seats {
                     None => crate::runtime::create::end(ask),
                 }
             }
-            Intent::Act(ask, taken_by, item, link) => {
-                let listed = (self.rail.read(cx).rows().iter())
-                    .find(|row| row.program == taken_by)
-                    .map(|row| row.program);
-                match listed {
-                    Some(taken_by) => cx.emit(SeatsEvent::Act(instance, ask, taken_by, item, link)),
-                    None => crate::runtime::act::end(ask),
-                }
-            }
             Intent::FrameAsk(..)
             | Intent::FrameAnswer(..)
-            | Intent::LinkShows(..)
             | Intent::MeasureText(..)
             | Intent::Stopped(_)
             | Intent::Reveal(_) => {}
@@ -405,7 +397,11 @@ impl Seats {
             .values()
             .filter_map(|routed| {
                 let seat = routed.seat.read(cx);
-                let words = seat.standin()?.words.clone();
+                let words = seat
+                    .standin()?
+                    .words
+                    .of(ducktape_locale::Tongue::of(cx))
+                    .to_string();
                 Some((seat.window()?, seat.program(), words))
             })
             .collect()

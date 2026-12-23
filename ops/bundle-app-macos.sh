@@ -58,6 +58,11 @@ contents="$app/Contents"
 mkdir -p "$contents/MacOS" "$contents/Resources"
 install -m 0755 "$release_bin/ducktape-app" "$contents/MacOS/ducktape-app"
 install -m 0644 "$repo/packaging/Info.plist" "$contents/Info.plist"
+# its sentences in each language the app speaks: macOS says them in the Mac's own
+for language in en ko; do
+  mkdir "$contents/Resources/$language.lproj"
+  install -m 0644 "$repo/packaging/$language.lproj/InfoPlist.strings" "$contents/Resources/$language.lproj/InfoPlist.strings"
+done
 # a notice's sound: the notification centre finds it by name in Resources
 install -m 0644 "$repo/assets/sounds/quack.wav" "$contents/Resources/quack.wav"
 /usr/libexec/PlistBuddy -c "Add :CFBundleShortVersionString string $version" "$contents/Info.plist"

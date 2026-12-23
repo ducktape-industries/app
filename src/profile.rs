@@ -11,6 +11,8 @@ use std::os::unix::net::{UnixListener, UnixStream};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, PoisonError};
 
+use ducktape_host::locale::{Phrase, Tongue, Words, phrase};
+use noded_client::words::{self, Told};
 use tracing::{info, warn};
 
 const TARGET: &str = "ducktape::app";
@@ -36,14 +38,14 @@ pub(crate) enum Start {
 }
 
 pub(crate) struct Busy {
-    reason: String,
+    reason: Phrase,
     activation: Option<String>,
     lock: File,
     socket: PathBuf,
 }
 
 impl Busy {
-    pub(crate) fn reason(&self) -> &str {
+    pub(crate) fn reason(&self) -> &Phrase {
         &self.reason
     }
 
@@ -60,8 +62,8 @@ impl Busy {
 
 pub(crate) struct Profile {
     lock: File,
-    listener: Result<UnixListener, String>,
-    gateway: Result<UnixListener, String>,
+    listener: Result<UnixListener, Phrase>,
+    gateway: Result<UnixListener, Phrase>,
 }
 
 pub(crate) use crate::shell::Launch;
@@ -99,7 +101,7 @@ pub(crate) fn launch() -> Launch {
 
 pub(crate) fn claim(launch: &Launch) -> Result<Claim, String> {
     let config = crate::backend::config_dir()?;
-    let sockets = sockets_dir()?;
+    let sockets = sockets_dir().map_err(|why| why.of(Tongue::English).to_string())?;
     claim_at(&config, &sockets, launch).map_err(|error| format!("{}: {error}", config.display()))
 }
 
@@ -139,14 +141,17 @@ fn tell(pipe: Option<File>, bound: bool) {
     }
 }
 
-fn sockets_dir() -> Result<PathBuf, String> {
+fn sockets_dir() -> Result<PathBuf, Phrase> {
     if let Some(runtime) = std::env::var_os("XDG_RUNTIME_DIR").filter(|dir| !dir.is_empty()) {
         return Ok(PathBuf::from(runtime));
     }
     // SAFETY: getuid(2) takes nothing and cannot fail.
     let uid = unsafe { libc::getuid() };
     let dir = std::env::temp_dir().join(format!("ducktape-{uid}"));
-    own_private(&dir, uid).map_err(|error| format!("{}: {error}", dir.display()))?;
+    own_private(&dir, uid).map_err(|error| {
+        let why = words::why(&error);
+        Phrase::each(|t| Words::as_is(format!("{}: {}", dir.display(), why.of(t))))
+    })?;
     Ok(dir)
 }
 
@@ -156,9 +161,10 @@ fn own_private(dir: &Path, uid: u32) -> std::io::Result<()> {
     let meta = std::fs::symlink_metadata(dir)?;
     match meta.is_dir() && meta.uid() == uid && meta.permissions().mode() & 0o777 == 0o700 {
         true => Ok(()),
-        false => Err(std::io::Error::other(
+        false => Err(std::io::Error::other(Told(phrase(
             "not a directory of this user's alone",
-        )),
+            "이 사용자만 쓰는 폴더가 아닙니다",
+        )))),
     }
 }
 
@@ -168,8 +174,9 @@ fn kept_sticky(socket: &Path) -> std::io::Result<()> {
     std::fs::set_permissions(socket, std::fs::Permissions::from_mode(mode | 0o1000))
 }
 
-pub(crate) fn gateway_socket() -> Result<PathBuf, String> {
-    let socket = socket_of(&crate::backend::config_dir()?, &sockets_dir()?);
+pub(crate) fn gateway_socket() -> Result<PathBuf, Phrase> {
+    let config = crate::backend::config_dir().map_err(crate::backend::no_home)?;
+    let socket = socket_of(&config, &sockets_dir()?);
     Ok(gateway_of(&socket))
 }
 
@@ -205,7 +212,7 @@ pub(crate) fn claim_at(config: &Path, sockets: &Path, launch: &Launch) -> std::i
             Ok(Claim::HandedOver)
         }
         Err(reason) => {
-            warn!(target: TARGET, event = "profile_busy", socket = %socket.display(), %reason, "another copy holds this profile and took nothing: this launch waits for it to quit");
+            warn!(target: TARGET, event = "profile_busy", socket = %socket.display(), reason = %reason.of(Tongue::English), "another copy holds this profile and took nothing: this launch waits for it to quit");
             Ok(Claim::Busy(Busy {
                 reason,
                 activation: launch.activation.clone(),
@@ -216,26 +223,29 @@ pub(crate) fn claim_at(config: &Path, sockets: &Path, launch: &Launch) -> std::i
     }
 }
 
-pub(crate) fn hand_over(socket: &Path, launch: &Launch) -> Result<(), String> {
+pub(crate) fn hand_over(socket: &Path, launch: &Launch) -> Result<(), Phrase> {
     let said = match ask(socket, launch)? {
         said if said == TAKEN => ask(socket, &launch.args)?,
         said => said,
     };
     match said == TAKEN || said == TAKEN_WHOLE {
         true => Ok(()),
-        false => Err("it did not take this launch".into()),
+        false => Err(phrase(
+            "it did not take this launch",
+            "이번 실행을 받지 않았습니다",
+        )),
     }
 }
 
-fn ask(socket: &Path, asked: &impl serde::Serialize) -> Result<Vec<u8>, String> {
-    let mut stream = UnixStream::connect(socket).map_err(|error| error.to_string())?;
-    let asked = serde_json::to_vec(asked).map_err(|error| error.to_string())?;
+fn ask(socket: &Path, asked: &impl serde::Serialize) -> Result<Vec<u8>, Phrase> {
+    let mut stream = UnixStream::connect(socket).map_err(|error| words::why(&error))?;
+    let asked = serde_json::to_vec(asked).map_err(|error| words::why(&error.into()))?;
     let mut said = Vec::new();
     stream
         .write_all(&asked)
         .and_then(|()| stream.shutdown(Shutdown::Write))
         .and_then(|()| stream.read_to_end(&mut said))
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| words::why(&error))?;
     Ok(said)
 }
 
@@ -254,13 +264,13 @@ fn read_launch(asked: &[u8]) -> Option<(Launch, &'static [u8])> {
     ))
 }
 
-fn listen(socket: &Path) -> Result<UnixListener, String> {
+fn listen(socket: &Path) -> Result<UnixListener, Phrase> {
     let listener = match std::fs::remove_file(socket) {
         Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error),
         _ => Ok(()),
     }
     .and_then(|()| UnixListener::bind(socket))
-    .map_err(|error| format!("{}: {error}", socket.display()))?;
+    .map_err(|error| words::own(format!("{}: {error}", socket.display())))?;
     if let Err(error) = kept_sticky(socket) {
         warn!(target: TARGET, event = "profile_socket_unsticky", socket = %socket.display(), %error, "a runtime-dir cleanup may remove this copy's socket");
     }
@@ -276,7 +286,7 @@ impl Profile {
             .take();
         tell(pipe, listener.is_ok());
         if let Err(error) = &listener {
-            warn!(target: TARGET, event = "profile_unbound", %error, "a later launch of this profile can't hand over to this copy");
+            warn!(target: TARGET, event = "profile_unbound", error = %error.of(Tongue::English), "a later launch of this profile can't hand over to this copy");
         }
         Self {
             lock,
@@ -285,14 +295,14 @@ impl Profile {
         }
     }
 
-    pub(crate) fn unbound(&self) -> Option<&str> {
-        self.listener.as_ref().err().map(String::as_str)
+    pub(crate) fn unbound(&self) -> Option<&Phrase> {
+        self.listener.as_ref().err()
     }
 
     pub(crate) fn serve(
         self,
         deliver: impl Fn(Launch) -> bool + Send + 'static,
-    ) -> Result<UnixListener, String> {
+    ) -> Result<UnixListener, Phrase> {
         let Self {
             lock,
             listener,
@@ -346,7 +356,7 @@ mod tests {
         match claim {
             Claim::Held(profile) => profile,
             Claim::HandedOver => panic!("handed over"),
-            Claim::Busy(busy) => panic!("busy: {}", busy.reason),
+            Claim::Busy(busy) => panic!("busy: {:?}", busy.reason),
         }
     }
 
@@ -545,7 +555,11 @@ mod tests {
         own_private(&dir, uid).unwrap();
         let mode = std::fs::metadata(&dir).unwrap().permissions().mode();
         assert_eq!(mode & 0o777, 0o700);
-        assert!(own_private(&dir, uid + 1).is_err(), "another user's");
+        let anothers = own_private(&dir, uid + 1).unwrap_err();
+        assert_eq!(
+            *words::why(&anothers).of(Tongue::Korean),
+            "이 사용자만 쓰는 폴더가 아닙니다"
+        );
         let file = root.path().join("file");
         std::fs::write(&file, b"").unwrap();
         assert!(own_private(&file, uid).is_err());

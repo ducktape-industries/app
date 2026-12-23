@@ -6,10 +6,12 @@ use std::os::unix::net::UnixListener;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use ducktape_host::http1;
-use ducktape_host::runtime::consent::{self, Words};
+use ducktape_host::locale::{Both, Phrase};
+use ducktape_host::runtime::consent::{self, Card};
 use futures::FutureExt as _;
 use futures::channel::{mpsc, oneshot};
 use futures::future::BoxFuture;
+use noded_client::words::{because, own};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tracing::warn;
@@ -68,7 +70,7 @@ impl Failure {
 }
 
 /// How the gateway asks the person a card's yes.
-pub(super) type AskPerson = Arc<dyn Fn(Words) -> BoxFuture<'static, bool> + Send + Sync>;
+pub(super) type AskPerson = Arc<dyn Fn(Both<Card>) -> BoxFuture<'static, bool> + Send + Sync>;
 
 fn through_consent() -> AskPerson {
     Arc::new(|words| {
@@ -97,7 +99,7 @@ pub(super) fn serve(
     listener: UnixListener,
     grants: Grants,
     shell: mpsc::UnboundedSender<Asked>,
-) -> Result<(), String> {
+) -> Result<(), Phrase> {
     let runtime = rt::task::handle();
     let gateway =
         SERVED.get_or_init(|| Arc::new(Gateway::new(grants, through_consent(), shell, runtime)));
@@ -119,7 +121,13 @@ pub(super) fn serve(
             }
         })
         .map(|_| ())
-        .map_err(|error| format!("the gateway found no thread: {error}"))
+        .map_err(|error| {
+            because(
+                "the gateway found no thread",
+                "게이트웨이가 쓸 스레드를 얻지 못했습니다",
+                &own(error),
+            )
+        })
 }
 
 pub(super) fn granted() -> Vec<Grant> {
@@ -329,7 +337,7 @@ impl Gateway {
     }
 
     fn grant(&self, ask: GrantAsk) -> Result<Value, Failure> {
-        let words = consent::outside_grant(&ask.session, RIGHT.0);
+        let words = consent::outside_grant(&ask.session, RIGHT);
         if !self.runtime.block_on((self.ask_person)(words)) {
             return Err(Failure::Denied);
         }

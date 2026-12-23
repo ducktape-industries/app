@@ -82,11 +82,13 @@ object Screen {
         override fun onStartCommand(intent: Intent?, flags: Int, id: Int): Int {
             val manager = getSystemService(NotificationManager::class.java)
             manager.createNotificationChannel(
-                NotificationChannel(CHANNEL, "Screen sharing", NotificationManager.IMPORTANCE_LOW),
+                NotificationChannel(
+                    CHANNEL, Spoken.says(this, "Screen sharing", "화면 공유"), NotificationManager.IMPORTANCE_LOW,
+                ),
             )
             val shown = Notification.Builder(this, CHANNEL)
                 .setSmallIcon(android.R.drawable.ic_menu_slideshow)
-                .setContentTitle("Sharing your screen")
+                .setContentTitle(Spoken.says(this, "Sharing your screen", "화면을 공유하는 중"))
                 .setOngoing(true)
                 .build()
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {

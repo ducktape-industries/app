@@ -1,15 +1,22 @@
-//! A recovery key: an extra key on the account whose only copy is its 24 words on paper. The words hold an ML-DSA-65
-//! key and, from before, an ed25519 one; made from a device on the account, typed on a new device to consent to its
-//! key, or typed once on a moved device to move the account's words to their ML-DSA-65 key.
+//! A recovery key: an extra key on the account whose only copy is its words on paper. They are made from a device on
+//! the account, typed on a new device to consent to its key and open the account's old messages, or typed once more
+//! on a device of the account for what words made earlier do not do yet (`Retype`).
 
 use commonware_codec::{Copying, DecodeExt as _};
 use commonware_cryptography::ed25519;
-use identity::{CONSENT_NAMESPACE, Consent, Key, Op, Query, Reply};
-use noded_client::Signer;
-use noded_client::identity::{account_by_number, admission, ask};
+use ducktape_locale::{Phrase, Tongue, phrase};
+use std::collections::BTreeMap;
 
-use super::identity::{landed, submit_seated};
-use super::{NetworkSeat, RpcClient};
+use identity::{CONSENT_NAMESPACE, Consent, Key, Op, Query, RecoveryKey, Reply};
+use mls_view::recovery::{Opened, SCHEME, SECRET};
+use noded_client::Signer;
+use noded_client::hex::hex_encode;
+use noded_client::identity::{account_by_number, admission, ask, recovery_keys, recovery_seals};
+
+use super::identity::{Unlanded, landed, settled_seated};
+use super::{NetworkSeat, RecoveryWords, Retype, RpcClient};
+use crate::contract::KeyRefusal;
+use crate::secrets::{self, Owner};
 
 const LABEL: &str = "Recovery key";
 
@@ -21,25 +28,37 @@ pub fn is_a_recovery_phrase(phrase: &str) -> bool {
     keystore::userkey::seed_of_mnemonic(phrase).is_ok()
 }
 
-/// The two keys one phrase holds: the ML-DSA-65 key it makes now, and the ed25519 key it made before.
+pub fn not_a_recovery_phrase() -> Phrase {
+    phrase(
+        "Those words aren't a recovery key — check each one.",
+        "복구 키의 단어가 아닙니다. 하나씩 확인하세요.",
+    )
+}
+
+fn no_key() -> Phrase {
+    phrase(
+        "Those words make no key.",
+        "그 단어들로는 키가 만들어지지 않습니다.",
+    )
+}
+
+/// The keys one phrase holds: the ML-DSA-65 key it makes now, the ed25519 key it made before, and the one that opens
+/// what the account's devices sealed to it.
 struct Words {
     moved: mldsa::SigningKey,
     classical: ed25519::PrivateKey,
+    opens: mls_view::recovery::Words,
 }
 
-fn words_of_phrase(phrase: &str) -> Result<Words, String> {
+fn words_of_phrase(phrase: &str) -> Result<Words, Phrase> {
     let seed = zeroize::Zeroizing::new(
-        keystore::userkey::seed_of_mnemonic(phrase)
-            .map_err(|_| "Those words aren't a recovery key — check each one.".to_string())?,
+        keystore::userkey::seed_of_mnemonic(phrase).map_err(|_| not_a_recovery_phrase())?,
     );
-    let seed: &[u8; 32] = seed
-        .as_slice()
-        .try_into()
-        .map_err(|_| "Those words make no key.".to_string())?;
-    let classical = ed25519::PrivateKey::decode(Copying(seed.as_slice()))
-        .map_err(|_| "Those words make no key.".to_string())?;
+    let seed: &[u8; 32] = seed.as_slice().try_into().map_err(|_| no_key())?;
+    let classical = ed25519::PrivateKey::decode(Copying(seed.as_slice())).map_err(|_| no_key())?;
     Ok(Words {
         moved: mldsa::SigningKey::from_seed(seed),
+        opens: mls_view::recovery::Words::of(seed),
         classical,
     })
 }
@@ -48,7 +67,7 @@ async fn account_of(
     client: &RpcClient,
     seat: &NetworkSeat,
     key: Vec<u8>,
-) -> Result<Option<u64>, String> {
+) -> Result<Option<u64>, Phrase> {
     match ask(
         client,
         seat.network(),
@@ -58,68 +77,169 @@ async fn account_of(
     .await?
     {
         Reply::Number(number) => Ok(number),
-        _ => Err("identity answered something other than an account number".into()),
+        _ => Err(noded_client::words::misanswered("identity", seat.network())),
     }
 }
 
-pub fn holds_classical_words(keys: &[Key]) -> bool {
-    keys.iter()
-        .any(|key| key.scheme == abi::Scheme::Ed25519 && key.label.as_deref() == Some(LABEL))
+fn left_to_do(keys: &[Key], opening: Option<&[RecoveryKey]>, moved: bool) -> Option<Retype> {
+    let mut words = keys
+        .iter()
+        .filter(|key| key.label.as_deref() == Some(LABEL));
+    let Some(opening) = opening else {
+        let classical = words.any(|key| key.scheme == abi::Scheme::Ed25519);
+        return (moved && classical).then_some(Retype::Move);
+    };
+    let closed = words.any(|key| !opening.iter().any(|published| published.key == key.key));
+    closed.then_some(Retype::OpenMessages)
 }
 
-pub async fn classical_words_held(
+fn is_moved(seat: &NetworkSeat) -> Result<bool, Phrase> {
+    let scheme = seat.seated_scheme().map_err(|refusal| refusal.0)?;
+    Ok(scheme == abi::Scheme::MlDsa65)
+}
+
+pub async fn recovery_words(
     client: &RpcClient,
     seat: &NetworkSeat,
     account: u64,
-) -> Result<bool, String> {
-    let signer = seat.query_signer();
-    let held = account_by_number(client, seat.network(), account, &*signer).await?;
-    Ok(holds_classical_words(held.keys()))
+) -> Result<RecoveryWords, Phrase> {
+    let (network, signer) = (seat.network(), seat.query_signer());
+    let held = account_by_number(client, network, account, &*signer).await?;
+    let opening = recovery_keys(client, network, account, &*signer).await?;
+    Ok(RecoveryWords {
+        open_messages: opening.is_some(),
+        retype: left_to_do(held.keys(), opening.as_deref(), is_moved(seat)?),
+    })
 }
 
-async fn device_account(client: &RpcClient, seat: &NetworkSeat) -> Result<(Vec<u8>, u64), String> {
-    let device = seat.seated_key().await.map_err(|refusal| refusal.message)?;
+async fn device_account(client: &RpcClient, seat: &NetworkSeat) -> Result<(Vec<u8>, u64), Phrase> {
+    let device = seat.seated_key().await.map_err(|refusal| refusal.0)?;
     let account = account_of(client, seat, device.clone())
         .await?
-        .ok_or("This device's key holds no account yet.")?;
+        .ok_or_else(|| {
+            phrase(
+                "This device's key holds no account yet.",
+                "이 기기의 키에는 아직 계정이 없습니다.",
+            )
+        })?;
     Ok((device, account))
+}
+
+struct Seated {
+    moved: Option<u64>,
+    classical: Option<u64>,
+}
+
+impl Seated {
+    async fn read(client: &RpcClient, seat: &NetworkSeat, words: &Words) -> Result<Self, Phrase> {
+        Ok(Self {
+            moved: account_of(client, seat, Signer::public_key(&words.moved)).await?,
+            classical: account_of(client, seat, Signer::public_key(&words.classical)).await?,
+        })
+    }
+
+    fn on(&self, account: u64) -> bool {
+        [self.moved, self.classical].contains(&Some(account))
+    }
 }
 
 pub async fn add_recovery_key(
     client: &RpcClient,
     seat: &NetworkSeat,
     phrase: &str,
-) -> Result<(), String> {
+) -> Result<(), Phrase> {
     let words = words_of_phrase(phrase)?;
     let (device, account) = device_account(client, seat).await?;
-    let device_moved =
-        seat.seated_scheme().map_err(|refusal| refusal.message)? == abi::Scheme::MlDsa65;
-    let recovery: &dyn Signer = match device_moved {
-        true => &words.moved,
-        false => &words.classical,
-    };
-    add_words(client, seat, device, account, recovery).await
+    let seated = Seated::read(client, seat, &words).await?;
+    settle(client, seat, (device, account), &words, seated).await
 }
 
-pub async fn move_recovery_key(
+pub async fn retype_recovery_key(
     client: &RpcClient,
     seat: &NetworkSeat,
     phrase: &str,
-) -> Result<(), String> {
+) -> Result<(), Phrase> {
     let words = words_of_phrase(phrase)?;
     let (device, account) = device_account(client, seat).await?;
-    let classical = Signer::public_key(&words.classical);
-    if account_of(client, seat, classical.clone()).await? != Some(account) {
-        return Err("Those aren't the words of this account's recovery key.".into());
+    let seated = Seated::read(client, seat, &words).await?;
+    if !seated.on(account) {
+        return Err(ducktape_locale::phrase(
+            "Those aren't the words of this account's recovery key.",
+            "이 계정의 복구 키 단어가 아닙니다.",
+        ));
     }
-    if account_of(client, seat, Signer::public_key(&words.moved)).await? != Some(account) {
-        add_words(client, seat, device, account, &words.moved).await?;
+    settle(client, seat, (device, account), &words, seated).await
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct Steps {
+    adds: Option<abi::Scheme>,
+    removes_classical: bool,
+}
+
+fn steps(seated: &Seated, account: u64, opens_messages: bool, device_moved: bool) -> Steps {
+    let (moved, classical) = (
+        seated.moved == Some(account),
+        seated.classical == Some(account),
+    );
+    if moved || opens_messages || device_moved {
+        return Steps {
+            adds: (!moved).then_some(abi::Scheme::MlDsa65),
+            removes_classical: classical,
+        };
     }
-    let remove = Op::RemoveKey {
-        account,
-        key: classical,
+    Steps {
+        adds: (!classical).then_some(abi::Scheme::Ed25519),
+        removes_classical: false,
+    }
+}
+
+async fn settle(
+    client: &RpcClient,
+    seat: &NetworkSeat,
+    (device, account): (Vec<u8>, u64),
+    words: &Words,
+    seated: Seated,
+) -> Result<(), Phrase> {
+    let network = seat.network();
+    let opening = recovery_keys(client, network, account, &*seat.query_signer()).await?;
+    let steps = steps(&seated, account, opening.is_some(), is_moved(seat)?);
+    match steps.adds {
+        Some(abi::Scheme::MlDsa65) => {
+            add_words(client, seat, device, account, &words.moved).await?;
+        }
+        Some(_) => add_words(client, seat, device, account, &words.classical).await?,
+        None => {}
+    }
+    if steps.removes_classical {
+        let remove = Op::RemoveKey {
+            account,
+            key: Signer::public_key(&words.classical),
+        };
+        landed(client, network, &words.classical, &remove).await?;
+    }
+    match opening {
+        Some(known) => publish(client, network, words, &known).await,
+        None => Ok(()),
+    }
+}
+
+async fn publish(
+    client: &RpcClient,
+    network: &str,
+    words: &Words,
+    known: &[RecoveryKey],
+) -> Result<(), Phrase> {
+    let (key, sealing_key) = (Signer::public_key(&words.moved), words.opens.sealing_key());
+    let mut known = known.iter();
+    if known.any(|published| published.key == key && published.sealing_key == sealing_key) {
+        return Ok(());
+    }
+    let publish = Op::PublishRecoveryKey {
+        scheme: SCHEME.into(),
+        sealing_key,
     };
-    landed(client, seat.network(), &words.classical, &remove)
+    landed(client, network, &words.moved, &publish)
         .await
         .map(drop)
 }
@@ -130,7 +250,7 @@ async fn add_words(
     device: Vec<u8>,
     account: u64,
     recovery: &dyn Signer,
-) -> Result<(), String> {
+) -> Result<(), Phrase> {
     let admitted = admission(
         client,
         seat.network(),
@@ -143,7 +263,7 @@ async fn add_words(
     let proof = (seat.seats())
         .seated_sign(&device, CONSENT_NAMESPACE, &admitted.preimage())
         .await
-        .map_err(|refusal| refusal.message)?;
+        .map_err(|refusal| refusal.0)?;
     let add = Op::AddKey {
         scheme: recovery.scheme(),
         label: Some(LABEL.into()),
@@ -163,35 +283,82 @@ pub async fn join_with_recovery_key(
     client: &RpcClient,
     seat: &NetworkSeat,
     phrase: &str,
-) -> Result<(), String> {
+) -> Result<(), Phrase> {
     let words = words_of_phrase(phrase)?;
     let network = seat.network();
-    let moved_account = account_of(client, seat, Signer::public_key(&words.moved)).await?;
-    let classical_account = account_of(client, seat, Signer::public_key(&words.classical)).await?;
-    let (recovery, account): (&dyn Signer, u64) = match (moved_account, classical_account) {
+    let seated = Seated::read(client, seat, &words).await?;
+    let (recovery, account): (&dyn Signer, u64) = match (seated.moved, seated.classical) {
         (Some(account), _) => (&words.moved, account),
         (None, Some(account)) => (&words.classical, account),
         (None, None) => {
-            return Err(format!(
-                "That recovery key isn't on an account on {network}."
+            return Err(ducktape_locale::phrase(
+                format!("That recovery key isn't on an account on {network}."),
+                format!("그 복구 키가 속한 계정이 {network}에 없습니다."),
             ));
         }
     };
-    let device = seat.seated_key().await.map_err(|refusal| refusal.message)?;
-    let scheme = seat.seated_scheme().map_err(|refusal| refusal.message)?;
-    let admitted = admission(
+    let device = seat.seated_key().await.map_err(|refusal| refusal.0)?;
+    let on = account_of(client, seat, device.clone()).await?;
+    if on.is_some_and(|on| on != account) {
+        return Err(ducktape_locale::phrase(
+            format!("This device is on another account on {network} already."),
+            format!("이 기기는 이미 {network}의 다른 계정에 있습니다."),
+        ));
+    }
+    let seals = recovery_seals(
         client,
         network,
+        recovery.public_key(),
+        &*seat.query_signer(),
+    )
+    .await?;
+    let opened = words.opens.open(seat.chain(), account, &seals);
+    let signer = hex_encode(&device);
+    keep_opened(seat.chain(), &signer, &opened).await?;
+    if on.is_none()
+        && let Err(unlanded) = add_device(client, seat, device.clone(), account, recovery).await
+    {
+        let on = account_of(client, seat, device.clone()).await;
+        match ended(&unlanded, &on, account) {
+            Ended::Joined => {}
+            Ended::Refused => {
+                forget_opened(seat.chain(), &signer, &opened).await;
+                return Err(unlanded.said());
+            }
+            Ended::Unknown => return Err(unlanded.said()),
+        }
+    }
+    if let Err(error) = settle(client, seat, (device, account), &words, seated).await {
+        let error = error.of(Tongue::English);
+        tracing::info!(target: "ducktape::app", %error, "the recovery key typed opens no later messages yet");
+    }
+    Ok(())
+}
+
+async fn add_device(
+    client: &RpcClient,
+    seat: &NetworkSeat,
+    device: Vec<u8>,
+    account: u64,
+    recovery: &dyn Signer,
+) -> Result<(), Unlanded> {
+    let scheme = seat
+        .seated_scheme()
+        .map_err(|refusal| Unlanded::Refused(refusal.0))?;
+    let admitted = admission(
+        client,
+        seat.network(),
         scheme,
         device,
         account,
         &*seat.query_signer(),
     )
-    .await?;
+    .await
+    .map_err(Unlanded::Refused)?;
     let proof = recovery
         .sign(CONSENT_NAMESPACE, &admitted.preimage())
         .await
-        .map_err(|refused| refused.0)?;
+        .map_err(|refused| Unlanded::Refused(refused.0))?;
     let add = Op::AddKey {
         scheme,
         label: Some(crate::contract::os().facts().device_label.into()),
@@ -202,7 +369,60 @@ pub async fn join_with_recovery_key(
             proof,
         },
     };
-    submit_seated(client, seat, &add).await.map(drop)
+    settled_seated(client, seat, &add).await.map(drop)
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Ended {
+    Joined,
+    Refused,
+    Unknown,
+}
+
+fn ended(unlanded: &Unlanded, on: &Result<Option<u64>, Phrase>, account: u64) -> Ended {
+    match (unlanded, on) {
+        (_, Ok(Some(on))) if *on == account => Ended::Joined,
+        (Unlanded::Refused(_), Ok(_)) => Ended::Refused,
+        (Unlanded::Refused(_) | Unlanded::Unknown(_), _) => Ended::Unknown,
+    }
+}
+
+fn slot(chain: &str, signer: &str, program: &str) -> String {
+    Owner {
+        chain,
+        signer,
+        program,
+    }
+    .named(SECRET)
+}
+
+async fn keep_opened(
+    chain: &str,
+    signer: &str,
+    opened: &BTreeMap<String, Vec<Opened>>,
+) -> Result<(), Phrase> {
+    for (program, keys) in opened {
+        match secrets::keep(&slot(chain, signer, program), Some(abi::encode(keys))).await {
+            Ok(()) => {}
+            Err(KeyRefusal::NoStore(why)) => {
+                let why = why.of(Tongue::English);
+                tracing::info!(target: "ducktape::app", %why, "old messages stay closed here");
+                return Ok(());
+            }
+            Err(refused) => return Err(refused.sentence()),
+        }
+    }
+    Ok(())
+}
+
+async fn forget_opened(chain: &str, signer: &str, opened: &BTreeMap<String, Vec<Opened>>) {
+    for program in opened.keys() {
+        if let Err(refused) = secrets::keep(&slot(chain, signer, program), None).await {
+            let why = refused.sentence();
+            let why = why.of(Tongue::English);
+            tracing::info!(target: "ducktape::app", %why, "opened keys of a refused join stay");
+        }
+    }
 }
 
 #[cfg(test)]
@@ -232,19 +452,152 @@ mod tests {
     }
 
     #[test]
-    fn only_classical_words_are_left_to_move() {
-        let key = |scheme, label: Option<&str>| Key {
+    fn what_an_accounts_devices_sealed_to_a_phrase_opens_by_typing_it_on_its_network_alone() {
+        let phrase = new_recovery_phrase();
+        let words = words_of_phrase(&phrase).unwrap().opens;
+        let archive = Opened {
+            generation: 1,
+            epoch: 4,
+            key: [9; 32],
+        };
+        let random = [3; mls_view::recovery::RANDOM];
+        let sealed = mls_view::recovery::seal(
+            &words.sealing_key(),
+            b"duckpond",
+            7,
+            "chat",
+            &archive,
+            random,
+        );
+        let seals = [identity::RecoverySeal {
+            program: "chat".into(),
+            generation: 1,
+            epoch: 4,
+            sealed: sealed.unwrap(),
+        }];
+        let typed = words_of_phrase(&phrase).unwrap().opens;
+        let opened = BTreeMap::from([("chat".to_owned(), vec![archive])]);
+        assert_eq!(typed.open("duckpond-725bcad1", 7, &seals), opened);
+        assert!(typed.open("elsewhere-725bcad1", 7, &seals).is_empty());
+        let others = words_of_phrase(&new_recovery_phrase()).unwrap().opens;
+        assert!(others.open("duckpond-725bcad1", 7, &seals).is_empty());
+    }
+
+    #[test]
+    fn what_the_words_opened_is_kept_before_a_join_goes_on_and_a_store_that_refuses_ends_it() {
+        use crate::contract::testing::{refuse_secrets, secrets_kept};
+        use futures::executor::block_on;
+        let archive = Opened {
+            generation: 1,
+            epoch: 4,
+            key: [9; 32],
+        };
+        let opened = BTreeMap::from([("chat".to_owned(), vec![archive])]);
+        let (keeps, refuses) = ("words-keep-725bcad1", "words-refuse-725bcad1");
+        let named = slot(keeps, "aa01", "chat");
+        assert_eq!(block_on(keep_opened(keeps, "aa01", &opened)), Ok(()));
+        assert_eq!(
+            secrets_kept().get(&named),
+            Some(&abi::encode(&opened["chat"]))
+        );
+        block_on(forget_opened(keeps, "aa01", &opened));
+        assert_eq!(secrets_kept().get(&named), None);
+        let full = phrase(
+            "This browser has no room left.",
+            "이 브라우저에 남은 공간이 없습니다.",
+        );
+        refuse_secrets(
+            &slot(refuses, "aa01", "chat"),
+            KeyRefusal::Denied(full.clone()),
+        );
+        assert_eq!(block_on(keep_opened(refuses, "aa01", &opened)), Err(full));
+    }
+
+    #[test]
+    fn words_are_typed_again_only_for_what_they_do_not_do_yet() {
+        let key = |scheme, byte: u8, label: Option<&str>| Key {
             scheme,
-            key: vec![1; 32],
+            key: vec![byte; 32],
             label: label.map(Into::into),
             added_at: 0,
         };
-        let device = key(abi::Scheme::MlDsa65, Some("Laptop"));
-        let classical = key(abi::Scheme::Ed25519, Some(LABEL));
-        let moved = key(abi::Scheme::MlDsa65, Some(LABEL));
-        let other_device = key(abi::Scheme::Ed25519, Some("Phone"));
-        assert!(holds_classical_words(&[device.clone(), classical]));
-        assert!(!holds_classical_words(&[device.clone(), moved]));
-        assert!(!holds_classical_words(&[device, other_device]));
+        let device = key(abi::Scheme::MlDsa65, 1, Some("Laptop"));
+        let old_device = key(abi::Scheme::Ed25519, 2, Some("Phone"));
+        let classical = key(abi::Scheme::Ed25519, 3, Some(LABEL));
+        let moved = key(abi::Scheme::MlDsa65, 4, Some(LABEL));
+        let opens = |byte: u8| RecoveryKey {
+            key: vec![byte; 32],
+            scheme: SCHEME.into(),
+            sealing_key: vec![0; 4],
+            published_at: 0,
+        };
+        let before = |words: &Key, moved_device| {
+            left_to_do(&[device.clone(), words.clone()], None, moved_device)
+        };
+        assert_eq!(before(&classical, true), Some(Retype::Move));
+        assert_eq!(before(&classical, false), None, "a device not moved yet");
+        assert_eq!(before(&moved, true), None);
+        let now = |words: &Key, known: &[RecoveryKey]| {
+            left_to_do(&[device.clone(), words.clone()], Some(known), true)
+        };
+        assert_eq!(now(&moved, &[]), Some(Retype::OpenMessages));
+        assert_eq!(now(&classical, &[]), Some(Retype::OpenMessages));
+        assert_eq!(now(&moved, &[opens(4)]), None);
+        assert_eq!(now(&old_device, &[]), None, "no words are on the account");
+        let papers = [
+            device.clone(),
+            moved.clone(),
+            key(abi::Scheme::MlDsa65, 5, Some(LABEL)),
+        ];
+        let one_typed = left_to_do(&papers, Some(&[opens(4)]), true);
+        assert_eq!(
+            one_typed,
+            Some(Retype::OpenMessages),
+            "a second paper is still asked for"
+        );
+    }
+
+    #[test]
+    fn words_that_open_messages_never_do_it_by_the_key_a_move_removes() {
+        let on = |moved: bool, classical: bool| Seated {
+            moved: moved.then_some(7),
+            classical: classical.then_some(7),
+        };
+        let does = |adds, removes_classical| Steps {
+            adds,
+            removes_classical,
+        };
+        let (post_quantum, classical) = (abi::Scheme::MlDsa65, abi::Scheme::Ed25519);
+        for device_moved in [false, true] {
+            let steps = |seated| steps(&seated, 7, true, device_moved);
+            assert_eq!(steps(on(false, false)), does(Some(post_quantum), false));
+            assert_eq!(steps(on(false, true)), does(Some(post_quantum), true));
+            assert_eq!(steps(on(true, true)), does(None, true));
+            assert_eq!(steps(on(true, false)), does(None, false));
+        }
+        let older = |seated, device_moved| steps(&seated, 7, false, device_moved);
+        assert_eq!(older(on(false, false), false), does(Some(classical), false));
+        assert_eq!(older(on(false, true), false), does(None, false));
+        assert_eq!(
+            older(on(false, false), true),
+            does(Some(post_quantum), false)
+        );
+        assert_eq!(older(on(false, true), true), does(Some(post_quantum), true));
+    }
+
+    #[test]
+    fn a_join_lets_go_of_the_opened_keys_only_once_it_is_known_not_to_have_landed() {
+        let refused = Unlanded::Refused(Phrase::as_is("that key is on an account"));
+        let unknown = Unlanded::Unknown(Phrase::as_is("the node stopped answering"));
+        for unlanded in [&refused, &unknown] {
+            assert_eq!(ended(unlanded, &Ok(Some(7)), 7), Ended::Joined);
+            assert_eq!(
+                ended(unlanded, &Err(Phrase::as_is("away")), 7),
+                Ended::Unknown
+            );
+        }
+        assert_eq!(ended(&refused, &Ok(None), 7), Ended::Refused);
+        assert_eq!(ended(&refused, &Ok(Some(8)), 7), Ended::Refused);
+        assert_eq!(ended(&unknown, &Ok(None), 7), Ended::Unknown);
     }
 }

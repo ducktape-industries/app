@@ -30,7 +30,8 @@ mod trails;
 mod wakes;
 
 pub use account::{
-    Account, AccountEvent, AccountState, AskableAgents, KeysKept, Secret, Standing, Visit,
+    Account, AccountEvent, AccountState, AskableAgents, KEY_MAY_GO, KeysKept, Secret, Standing,
+    Visit,
 };
 pub use chain::Chain;
 pub use founding::{
@@ -399,7 +400,9 @@ pub mod tests {
         }
 
         pub fn lose(&self) {
-            self.fail(noded_client::Error::Transport("the socket closed".into()));
+            self.fail(noded_client::Error::Transport(noded_client::words::own(
+                "the socket closed",
+            )));
         }
 
         pub fn fail(&self, error: noded_client::Error) {

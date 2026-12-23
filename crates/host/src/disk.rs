@@ -7,9 +7,11 @@ use std::io::Result;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 
+use ducktape_locale::{Phrase, phrase};
 use futures::FutureExt as _;
 use futures::future::BoxFuture;
 use noded_client::fs::{Answer, Bytes, Change};
+use noded_client::words::Told;
 use tokio::sync::watch;
 
 use owed::{Ask, Owed};
@@ -25,20 +27,21 @@ pub type Unkept = BTreeMap<PathBuf, Why>;
 pub enum Why {
     /// It has no storage left.
     Full,
-    Said(String),
+    /// As the shell says it, else in the device's own words (`noded_client::words::why`).
+    Said(Phrase),
 }
 
 impl From<&std::io::Error> for Why {
     fn from(error: &std::io::Error) -> Self {
         match error.kind() {
             std::io::ErrorKind::StorageFull | std::io::ErrorKind::QuotaExceeded => Self::Full,
-            _ => Self::Said(error.to_string()),
+            _ => Self::Said(noded_client::words::why(error)),
         }
     }
 }
 
 /// Records by name, as a JSON file keeps them.
-pub type Records = serde_json::Map<String, serde_json::Value>;
+pub(crate) type Records = serde_json::Map<String, serde_json::Value>;
 
 /// How a change ends; dropped, the change goes on.
 pub struct Landing(BoxFuture<'static, Result<bool>>);
@@ -217,7 +220,12 @@ fn landing(
     }));
     Landing(Box::pin(async move {
         let ended = ended.await;
-        ended.unwrap_or_else(|_| Err(std::io::Error::other("the change ended unanswered")))
+        ended.unwrap_or_else(|_| {
+            Err(std::io::Error::other(Told(phrase(
+                "the change ended unanswered",
+                "바꾸던 일이 답 없이 끝났습니다",
+            ))))
+        })
     }))
 }
 
@@ -246,16 +254,6 @@ pub(crate) fn set_aside<T, E: std::fmt::Display>(
         Some(Err(error)) => Err(unreadable(error)),
         _ => Ok(kept.map(<[u8]>::to_vec)),
     })
-}
-
-/// What an instance changed in its records from `before` to `now`, made in the ones `kept` now holds.
-pub fn carry_changes(kept: &mut Records, before: &Records, now: &Records) {
-    kept.retain(|name, _| !before.contains_key(name) || now.contains_key(name));
-    for (name, record) in now {
-        if before.get(name) != Some(record) {
-            kept.insert(name.clone(), record.clone());
-        }
-    }
 }
 
 /// What a change answers where it cannot read the bytes it is made from.

@@ -39,7 +39,7 @@ impl Overlay {
         )
     }
 
-    pub(crate) fn title(self, t: ducktape_host::locale::Tongue) -> &'static str {
+    pub(crate) fn title(self, t: ducktape_host::locale::Tongue) -> ducktape_host::locale::Words {
         match self {
             Self::Settings(_) => t.says("Settings", "설정"),
             Self::Approve => t.says("Add a device", "기기 추가"),
@@ -47,7 +47,7 @@ impl Overlay {
             Self::Menu(Popover::Account) => t.says("Account", "계정"),
             Self::Menu(Popover::Notifications) => t.says("Notifications", "알림"),
             Self::Network => t.says("Networks", "네트워크"),
-            _ => "Ducktape",
+            _ => ducktape_host::locale::Words::as_is("Ducktape"),
         }
     }
 }
@@ -172,12 +172,12 @@ impl Spot {
 /// part of the list it sits in when nothing is typed (`section`), and its network.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct SpotRow {
-    pub(crate) kind: String,
-    pub(crate) title: String,
-    pub(crate) meta: String,
+    pub(crate) kind: ducktape_host::locale::Phrase,
+    pub(crate) title: ducktape_host::locale::Words,
+    pub(crate) meta: ducktape_host::locale::Words,
     pub(crate) spot: Spot,
     pub(crate) held: bool,
-    pub(crate) section: Option<&'static str>,
+    pub(crate) section: Option<ducktape_host::locale::Both<&'static str>>,
     pub(crate) network: Option<RowNetwork>,
 }
 
@@ -282,6 +282,11 @@ impl Overlays {
         let nodes = ducktape_host::session::LocalNodes::of(cx).filter(|_| opens_networks);
         if let Some(nodes) = nodes {
             nodes.update(cx, |nodes, cx| nodes.reread(cx));
+        }
+        let opens_notices = open == Some(Overlay::Settings(SettingsPage::Notifications));
+        let registrar = push::Registered::of(cx).filter(|_| opens_notices);
+        if let Some(registrar) = registrar {
+            registrar.update(cx, |registrar, cx| registrar.look_again(cx));
         }
         if let Some(Overlay::Settings(page)) = open {
             self.page = page;

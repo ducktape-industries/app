@@ -8,7 +8,7 @@ use super::fields::{NativeInput, TextField};
 use crate::a11y::Control as _;
 use crate::clock::{day_and_second, local_day, second_of_day};
 use ducktape_host::contract::{HaloLine, HaloLog, HaloLogLine};
-use ducktape_host::locale::Tongue;
+use ducktape_host::locale::{Phrase, Tongue, Words, phrase};
 use ducktape_host::session::Halo;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -20,7 +20,7 @@ const EDGE: f32 = 16.;
 pub(in crate::shell) struct HaloLogPane {
     halo: Entity<Halo>,
     dark: Observed<Derived<bool>>,
-    open: Result<Open, String>,
+    open: Result<Open, Phrase>,
     _halo: Subscription,
 }
 
@@ -41,7 +41,10 @@ impl HaloLogPane {
     ) -> Self {
         let log = match ducktape_host::contract::os().halos() {
             Some(halos) => halos.log(),
-            None => Err("no halo runs on this computer".to_owned()),
+            None => Err(phrase(
+                "No halo runs on this computer.",
+                "이 컴퓨터에서는 halo가 돌지 않습니다.",
+            )),
         };
         Self::of(app.net.halo.clone(), dark, log, window, cx)
     }
@@ -49,7 +52,7 @@ impl HaloLogPane {
     fn of(
         halo: Entity<Halo>,
         dark: &Entity<Derived<bool>>,
-        log: Result<Arc<dyn HaloLog>, String>,
+        log: Result<Arc<dyn HaloLog>, Phrase>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -128,8 +131,8 @@ impl Render for HaloLogPane {
                 sans(400, 13.).text_color(ink.muted).child(words(
                     "halo-log/unopened",
                     t.says(
-                        format!("The log could not be opened: {why}"),
-                        format!("로그를 열지 못했습니다: {why}"),
+                        format!("The log could not be opened: {}", why.of(t)),
+                        format!("로그를 열지 못했습니다: {}", why.of(t)),
                     ),
                 )),
             ),
@@ -150,7 +153,7 @@ impl HaloLogPane {
         let search = open.search.input(
             "halo-log/find",
             TextField {
-                label: find.into(),
+                label: find,
                 private: false,
                 error: None,
                 size: 13.,
@@ -182,7 +185,7 @@ impl HaloLogPane {
             crate::a11y::keyboard(
                 sans(500, 12.)
                     .id(id)
-                    .control(Role::RadioButton, said)
+                    .control(Role::RadioButton, said.clone())
                     .aria_toggled(on.into()),
                 ink.ring(on),
             )
@@ -330,7 +333,7 @@ fn row(
     crate::a11y::keyboard(
         mono(400, 12.)
             .id(("halo-log/line", place))
-            .control(Role::Button, named)
+            .control(Role::Button, Words::as_is(named))
             .aria_expanded(opened),
         ink.ink,
     )
@@ -372,7 +375,7 @@ fn row(
 fn whole(shown: &HaloLogLine, reader: &Entity<Reader>, ink: &Ink, t: Tongue) -> Div {
     let HaloLogLine { place, line } = shown;
     let Tint { edge, ground, .. } = Tint::of(line.level, ink);
-    let own = |name: &str, value: String| (SharedString::from(name.to_owned()), value);
+    let own = |name: Words, value: String| (name, value);
     let when = format!("{} {}", local_day(line.at), second_of_day(line.at));
     let told = [
         own(t.says("Said", "말"), line.message.clone()),
@@ -380,7 +383,8 @@ fn whole(shown: &HaloLogLine, reader: &Entity<Reader>, ink: &Ink, t: Tongue) -> 
         own(t.says("Level", "수준"), line.level.to_string()),
         own(t.says("Module", "모듈"), line.target.clone()),
     ];
-    let named = (line.fields.iter()).map(|(name, value)| own(name, value.clone()));
+    let named =
+        (line.fields.iter()).map(|(name, value)| own(Words::as_is(name.clone()), value.clone()));
     let rows = (told.into_iter().chain(named).enumerate()).map(|(n, (name, value))| {
         div()
             .flex()
@@ -396,7 +400,7 @@ fn whole(shown: &HaloLogLine, reader: &Entity<Reader>, ink: &Ink, t: Tongue) -> 
                 mono(400, 12.)
                     .flex_1()
                     .min_w_0()
-                    .child(words(("halo-log/value", n), value)),
+                    .child(words(("halo-log/value", n), Words::as_is(value))),
             )
     });
     let (around, place) = (reader.clone(), *place);
@@ -408,7 +412,7 @@ fn whole(shown: &HaloLogLine, reader: &Entity<Reader>, ink: &Ink, t: Tongue) -> 
         .pt(px(8.))
         .child(ink::button_named(
             "halo-log/around",
-            around_said,
+            around_said.clone(),
             around_said,
             ink::Kind::Small,
             move |cx| around.update(cx, |reader, cx| reader.around(place, cx)),

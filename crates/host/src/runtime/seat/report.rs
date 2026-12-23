@@ -1,7 +1,9 @@
-use crate::backend::{self, Layer, RpcClient};
+use crate::backend::{Layer, RpcClient};
+use ducktape_locale::{Both, Phrase, phrase};
 use futures::StreamExt as _;
-use noded_client::Signer;
+use noded_client::identity::node_error;
 use noded_client::wire::{ANCHOR_WINDOW, salt, sign};
+use noded_client::{Asked, Signer, words};
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -16,7 +18,7 @@ pub(super) enum Progress {
     Confirming,
     Sending,
     Reported(Destination),
-    Failed(String),
+    Failed(Phrase),
 }
 
 impl Progress {
@@ -24,14 +26,16 @@ impl Progress {
         matches!(self, Self::Ready | Self::Confirming | Self::Failed(_))
     }
 
-    pub(super) fn label(&self) -> &'static str {
+    pub(super) fn label(&self) -> Both<&'static str> {
         match self {
-            Self::Ready => "Submit ticket",
-            Self::Confirming => "Send",
-            Self::Sending => "Sending…",
-            Self::Reported(Destination::Qa) => "Reported to #qa",
-            Self::Reported(Destination::Duckpond) => "Reported to duckpond",
-            Self::Failed(_) => "Retry ticket",
+            Self::Ready => Both::new("Submit ticket", "오류 신고"),
+            Self::Confirming => Both::new("Send", "보내기"),
+            Self::Sending => Both::new("Sending…", "보내는 중…"),
+            Self::Reported(Destination::Qa) => Both::new("Reported to #qa", "#qa에 신고했습니다"),
+            Self::Reported(Destination::Duckpond) => {
+                Both::new("Reported to duckpond", "duckpond에 신고했습니다")
+            }
+            Self::Failed(_) => Both::new("Retry ticket", "다시 신고"),
         }
     }
 }
@@ -106,18 +110,13 @@ async fn query<Q: borsh::BorshSerialize, R: borsh::BorshDeserialize>(
     network: &str,
     program: &str,
     query: Q,
-) -> Result<R, String> {
-    let bytes = backend::signed_query(
-        client,
-        Layer::Confirmed,
-        signer,
-        network,
-        program,
-        abi::encode(&query),
-    )
-    .await
-    .map_err(|error| error.to_string())?;
-    abi::decode(&bytes).map_err(|error| error.to_string())
+) -> Result<R, Phrase> {
+    let query = abi::encode(&query);
+    let bytes = client
+        .query(Layer::Confirmed, signer, network.as_bytes(), program, query)
+        .await
+        .map_err(Asked::said)?;
+    abi::decode(&bytes).map_err(|refusal| words::unread(&refusal.sentence))
 }
 
 async fn reported(
@@ -125,13 +124,13 @@ async fn reported(
     signer: &dyn Signer,
     network: &str,
     id: &str,
-) -> Result<bool, String> {
+) -> Result<bool, Phrase> {
     let asked = conversations::Query::MessageById {
         message_id: id.to_owned(),
     };
     match query(client, signer, network, conversations::PROGRAM, asked).await? {
         conversations::Reply::Message(message) => Ok(message.is_some()),
-        _ => Err("Conversations did not answer the ticket lookup.".into()),
+        _ => Err(words::misanswered("conversations", network)),
     }
 }
 
@@ -150,14 +149,14 @@ async fn ponds(
     signer: &dyn Signer,
     network: &str,
     channels: &[chat::ChannelInfo],
-) -> Result<Vec<(String, crosspond_contract::Link)>, String> {
+) -> Result<Vec<(String, crosspond_contract::Link)>, Phrase> {
     let mut ponds = Vec::new();
     for (room, link) in pond_rooms(channels) {
         let asked = crosspond_contract::Query::Link { link };
         match query(client, signer, network, crosspond_contract::PROGRAM, asked).await? {
             crosspond_contract::Reply::Link(Some(row)) => ponds.push((room, row)),
             crosspond_contract::Reply::Link(None) => {}
-            _ => return Err("Crosspond did not answer the link lookup.".into()),
+            _ => return Err(words::misanswered("crosspond", network)),
         }
     }
     Ok(ponds)
@@ -170,24 +169,30 @@ fn to_duckpond(link: &crosspond_contract::Link) -> bool {
 fn destination(
     channels: Vec<chat::ChannelInfo>,
     ponds: Vec<(String, crosspond_contract::Link)>,
-) -> Result<(String, Destination), String> {
+) -> Result<(String, Destination), Phrase> {
     match ponds.into_iter().find(|(_, link)| to_duckpond(link)) {
         Some((pond, _)) => Ok((pond, Destination::Duckpond)),
         None => Ok((qa_channel(channels)?, Destination::Qa)),
     }
 }
 
-fn qa_channel(channels: impl IntoIterator<Item = chat::ChannelInfo>) -> Result<String, String> {
+fn qa_channel(channels: impl IntoIterator<Item = chat::ChannelInfo>) -> Result<String, Phrase> {
     let mut matches = channels
         .into_iter()
         .map(|info| info.channel)
         .filter(|channel| channel.name.rsplit('/').next() == Some("qa") && !channel.archived);
-    let first = matches
-        .next()
-        .ok_or("This network has no open #qa channel.")?;
+    let first = matches.next().ok_or_else(|| {
+        phrase(
+            "This network has no open #qa channel.",
+            "이 네트워크에 열린 #qa 채널이 없습니다.",
+        )
+    })?;
     match matches.next() {
         None => Ok(first.id),
-        Some(_) => Err("This network has more than one open #qa channel.".into()),
+        Some(_) => Err(phrase(
+            "This network has more than one open #qa channel.",
+            "이 네트워크에 열린 #qa 채널이 둘 이상입니다.",
+        )),
     }
 }
 
@@ -197,7 +202,7 @@ pub(super) async fn send(
     network: String,
     id: String,
     blocks: Vec<conversations::Block>,
-) -> Result<Destination, String> {
+) -> Result<Destination, Phrase> {
     let mut cursor = None;
     let mut channels = Vec::new();
     loop {
@@ -215,7 +220,7 @@ pub(super) async fn send(
         )
         .await?;
         let chat::Reply::Channels(page) = reply else {
-            return Err("Chat did not answer the channel lookup.".into());
+            return Err(words::misanswered("chat", &network));
         };
         channels.extend(page.items);
         match page.next {
@@ -228,11 +233,11 @@ pub(super) async fn send(
     if reported(&client, &*signer, &network, &id).await? {
         return Ok(reached);
     }
-    let status = client.status().await.map_err(|error| error.to_string())?;
+    let status = client.status().await.map_err(|error| node_error(&error))?;
     let mut heads = client
         .heads_kept()
         .await
-        .map_err(|error| error.to_string())?;
+        .map_err(|error| node_error(&error))?;
     let frame = sign(
         &*signer,
         network.as_bytes(),
@@ -247,14 +252,14 @@ pub(super) async fn send(
         }),
     )
     .await
-    .map_err(|error| error.to_string())?;
+    .map_err(|refused| refused.0)?;
     let submitted = client.preconfirm(abi::encode(&frame)).await;
     let failure = match submitted {
         Ok(receipt) => match receipt.outcome {
             abi::Outcome::Applied { .. } => None,
-            abi::Outcome::Rejected(error) => Some(error.to_string()),
+            abi::Outcome::Rejected(refusal) => Some(words::refused(&refusal.sentence)),
         },
-        Err(error) => Some(error.to_string()),
+        Err(error) => Some(node_error(&error)),
     };
     if reported(&client, &*signer, &network, &id).await? {
         return Ok(reached);
@@ -263,15 +268,21 @@ pub(super) async fn send(
         return Err(error);
     }
     while let Some(head) = heads.next().await {
-        let head = head.map_err(|error| error.to_string())?;
+        let head = head.map_err(|error| node_error(&error))?;
         if reported(&client, &*signer, &network, &id).await? {
             return Ok(reached);
         }
         if head.height > status.height.saturating_add(ANCHOR_WINDOW) {
-            return Err("The ticket was not confirmed before its transaction expired.".into());
+            return Err(phrase(
+                "The ticket was not confirmed before its transaction expired.",
+                "신고가 확정되기 전에 트랜잭션이 만료되었습니다.",
+            ));
         }
     }
-    Err("The connection closed before the ticket was confirmed. Retry to check it.".into())
+    Err(phrase(
+        "The connection closed before the ticket was confirmed. Retry to check it.",
+        "신고가 확정되기 전에 연결이 끊어졌습니다. 다시 신고를 눌러 확인하세요.",
+    ))
 }
 
 #[cfg(test)]
@@ -409,7 +420,7 @@ mod tests {
         ticket.progress = Progress::Sending;
         assert_eq!(ticket.press(), Press::Ignored);
         assert!(!ticket.cancel());
-        ticket.progress = Progress::Failed("lost".into());
+        ticket.progress = Progress::Failed(Phrase::as_is("lost"));
         assert_eq!(
             ticket.press(),
             Press::Send,
@@ -464,6 +475,7 @@ mod tests {
                     let route = line.split_whitespace().nth(1).unwrap();
                     let body = match route {
                         rpc::route::STATUS => abi::encode(&crate::session::tests::status(7)),
+                        rpc::route::CAPABILITIES => abi::encode(&Vec::<String>::new()),
                         rpc::route::QUERY => {
                             let asked: rpc::Query = abi::decode(&bytes).unwrap();
                             assert_eq!(asked.layer, Layer::Confirmed);

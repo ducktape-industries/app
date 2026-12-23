@@ -307,10 +307,10 @@ pub(crate) fn send(ask: &Ask) -> Result<Sent, Failure> {
     let client = super::rpc_client(target.url.clone());
     let status = runtime.block_on(reach(&client, &target))?;
     let keyring = ducktape_host::backend::keyring_of(&status.network, status.time, &status.genesis)
-        .map_err(Failure::Keyring)?;
+        .map_err(|said| Failure::Keyring(printed(said)))?;
     let reader = ducktape_host::contract::os().reader();
     let kept = super::device_key::open_all(&keyring, &super::device_key::Prompt::standing())
-        .map_err(Failure::Key)?;
+        .map_err(|said| Failure::Key(printed(said)))?;
     let moved = runtime
         .block_on(ducktape_host::backend::upgrade::moved_key(
             &client,
@@ -318,7 +318,7 @@ pub(crate) fn send(ask: &Ask) -> Result<Sent, Failure> {
             kept.moved,
             &*reader,
         ))
-        .map_err(Failure::Key)?;
+        .map_err(|said| Failure::Key(printed(said)))?;
     let key = match moved {
         Some(key) => key,
         None => open_key(kept.classical, &keyring, &target.url, &status)?,
@@ -356,13 +356,17 @@ fn open_key(
     }
 }
 
+fn printed(said: ducktape_host::locale::Phrase) -> String {
+    said.of(ducktape_host::locale::Tongue::English).to_string()
+}
+
 fn unlock(keyring: &str) -> Result<Arc<dyn noded_client::Signer>, Failure> {
     let password = zeroize::Zeroizing::new(
         rpassword::prompt_password("This device's key is locked with a password. Password: ")
             .map_err(Failure::Password)?,
     );
     let key = super::open_password_locked(keyring, &password)
-        .map_err(|error| Failure::Key(super::user_error(error)))?;
+        .map_err(|said| Failure::Key(printed(said)))?;
     Ok(Arc::new(key))
 }
 

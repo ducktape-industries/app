@@ -2,11 +2,12 @@
 //! with A's network, a notice of A's opens A's own console beside B's, whose window stays on B
 //! (D2), the console seats each network's sidebar on it, and each network keeps its own windows,
 //! open no more once none of them shows it.
+//! A network the console left in its window keeps its views open beneath the one shown.
 use super::tests::{desk_of, entities, source, status};
 use super::{Entities, Net, Screen, Windows};
 use crate::runtime::{WindowKey, slot};
 use crate::shell::WindowKind;
-use gpui_kit::{Bounds, TestAppContext, VisualTestContext, point, px, size};
+use gpui_kit::{Bounds, Entity, TestAppContext, VisualTestContext, point, px, size};
 
 const A: &str = "http://127.0.0.1:1";
 const B: &str = "http://127.0.0.1:2";
@@ -838,6 +839,244 @@ fn switching_away_keeps_the_network_left_connected_and_switching_back_takes_up_i
     assert_eq!(nets_held(&app, cx), nets, "switching back made another Net");
 }
 
+const LEFT_SIDEBAR: &str = "nets-left-sidebar";
+
+struct Left {
+    app: Entities,
+    console: WindowKey,
+    a: Net,
+    pane: u64,
+    slotted: u64,
+    seats: [Option<Entity<crate::runtime::Seat>>; 2],
+}
+
+fn hosted(app: &Entities, console: WindowKey, cx: &TestAppContext) -> Option<u64> {
+    app.windows.read_with(cx, |windows, cx| {
+        let sidebar = &windows.own(console).expect("the console").sidebar;
+        sidebar.read(cx).hosted().map(|hosted| hosted.instance)
+    })
+}
+
+fn seat_of(net: &Net, instance: u64, cx: &TestAppContext) -> Option<Entity<crate::runtime::Seat>> {
+    net.seats.read_with(cx, |seats, _| seats.seat(instance))
+}
+
+fn hidden(net: &Net, instance: u64, cx: &TestAppContext) -> bool {
+    let seat = seat_of(net, instance, cx).expect("its seat");
+    seat.read_with(cx, |seat, _| seat.placed().hidden)
+}
+
+fn left_in_place(program: &'static str, cx: &mut TestAppContext) -> Left {
+    let (app, console, a) = on_a(program, cx);
+    app.prefs.update(cx, |prefs, cx| {
+        prefs.set_layout(crate::backend::Layout::Sidebar, cx)
+    });
+    bind_the_sidebar(&a, LEFT_SIDEBAR, cx);
+    cx.run_until_parked();
+    let pane = desk_of(&app, console, cx).read_with(cx, |desk, _| desk.get().panes[0].instance);
+    let slotted = hosted(&app, console, cx).expect("A's sidebar in the slot");
+    let seats = [pane, slotted].map(|instance| seat_of(&a, instance, cx));
+    assert!(
+        seats.iter().all(Option::is_some),
+        "A's views were not seated"
+    );
+    to_b(&app, console, cx);
+    Left {
+        app,
+        console,
+        a,
+        pane,
+        slotted,
+        seats,
+    }
+}
+
+fn assert_nothing_is_beneath(left: &Left, cx: &TestAppContext) {
+    for instance in [left.pane, left.slotted] {
+        assert!(
+            seat_of(&left.a, instance, cx).is_none(),
+            "a view of A outlived what held it"
+        );
+    }
+    let beneath = (left.app.windows).read_with(cx, |windows, _| {
+        windows.seatings().iter().any(|seating| seating.covered)
+    });
+    assert!(!beneath, "A is still held beneath a window");
+}
+
+fn back_to_a(left: &Left, cx: &mut TestAppContext) {
+    let on_a = source(|_| Ok(node("nets-a", 1))).0;
+    left.app
+        .windows
+        .update(cx, |windows, cx| windows.switch_through(A.into(), on_a, cx));
+    cx.run_until_parked();
+}
+
+#[gpui_kit::test]
+fn a_network_left_in_its_window_keeps_its_views_open_and_comes_back_as_it_was(
+    cx: &mut TestAppContext,
+) {
+    use ducktape_host::session::SeatsEvent;
+    let left = left_in_place("nets-left-open", cx);
+    let instances = [left.pane, left.slotted];
+    let seats = |cx: &TestAppContext| instances.map(|instance| seat_of(&left.a, instance, cx));
+    assert!(
+        seats(cx) == left.seats,
+        "A's views were closed as the console went to B"
+    );
+    assert!(
+        instances
+            .iter()
+            .all(|instance| hidden(&left.a, *instance, cx)),
+        "A's views are drawn over B"
+    );
+    let slotted = slot::seated_instances().contains(&(LEFT_SIDEBAR, left.slotted));
+    assert!(slotted, "A's sidebar left its slot");
+    left.a.seats.update(cx, |_, cx| {
+        cx.emit(SeatsEvent::Title(left.pane, "Renamed meanwhile".into()))
+    });
+    cx.run_until_parked();
+
+    back_to_a(&left, cx);
+    let (pane, title) = desk_of(&left.app, left.console, cx).read_with(cx, |desk, _| {
+        let pane = &desk.get().panes[0];
+        (pane.instance, pane.title.clone())
+    });
+    assert_eq!(pane, left.pane, "A came back with another pane");
+    assert_eq!(hosted(&left.app, left.console, cx), Some(left.slotted));
+    assert_eq!(title.as_deref(), Some("Renamed meanwhile"));
+    assert!(seats(cx) == left.seats, "A's views were opened again");
+    assert!(
+        instances
+            .iter()
+            .all(|instance| !hidden(&left.a, *instance, cx)),
+        "A's views stayed hidden"
+    );
+    let active = (left.app.windows).read_with(cx, |windows, _| windows.active());
+    assert_eq!(active, Some("nets-left-open"));
+}
+
+#[gpui_kit::test]
+fn a_network_back_in_its_window_is_the_one_in_front_to_the_notification_centre(
+    cx: &mut TestAppContext,
+) {
+    use crate::runtime::notify::{Permission, Settings};
+    use view_wire::methods::{Delivery, Notification};
+    const PROGRAM: &str = "nets-left-front";
+    let left = left_in_place(PROGRAM, cx);
+    let handle = (left.app.windows).read_with(cx, |windows, _| windows.handles()[&left.console]);
+    cx.update(|cx| handle.update(cx, |_, window, _| window.activate_window()))
+        .unwrap();
+    cx.run_until_parked();
+    let chain = chain_of(&left.a, cx);
+    let settings = Settings {
+        banners: true,
+        in_front: false,
+        views: Default::default(),
+        unasked: Some(Permission::Allow),
+    };
+    let center = left.app.common.center.clone();
+    let posted = |title: &str| {
+        let post = Notification {
+            title: title.into(),
+            body: "b".into(),
+            ..Default::default()
+        };
+        (center.lock())
+            .post(&chain, &settings, PROGRAM, "Left", post, 0)
+            .0
+    };
+    assert_eq!(
+        posted("while B is shown"),
+        Delivery::Banner,
+        "A was taken for the network in front beneath B"
+    );
+    back_to_a(&left, cx);
+    assert_eq!(
+        posted("once A is back"),
+        Delivery::Logged,
+        "a banner came over the view of A it is about"
+    );
+}
+
+#[gpui_kit::test]
+fn closing_the_window_ends_the_views_left_beneath(cx: &mut TestAppContext) {
+    let left = left_in_place("nets-left-closed", cx);
+    let handle = (left.app.windows).read_with(cx, |windows, _| windows.handles()[&left.console]);
+    cx.update(|cx| handle.update(cx, |_, window, _| window.remove_window()))
+        .unwrap();
+    cx.run_until_parked();
+    assert_nothing_is_beneath(&left, cx);
+}
+
+#[gpui_kit::test]
+fn forgetting_a_network_ends_its_views_left_beneath(cx: &mut TestAppContext) {
+    let left = left_in_place("nets-left-forgotten", cx);
+    (left.app.windows).update(cx, |windows, cx| windows.forget_every_network(cx));
+    cx.run_until_parked();
+    assert_nothing_is_beneath(&left, cx);
+}
+
+#[gpui_kit::test]
+fn leaving_a_network_ends_its_views_left_beneath(cx: &mut TestAppContext) {
+    let left = left_in_place("nets-left-disconnected", cx);
+    let session = left.a.session.clone();
+    session.update(cx, |session, cx| session.disconnect(cx));
+    cx.run_until_parked();
+    assert_nothing_is_beneath(&left, cx);
+}
+
+#[gpui_kit::test]
+fn a_window_for_each_view_leaves_no_network_beneath_another(cx: &mut TestAppContext) {
+    let left = left_in_place("nets-left-separate", cx);
+    left.app.prefs.update(cx, |prefs, cx| {
+        prefs.set_layout(crate::backend::Layout::Headless, cx)
+    });
+    cx.run_until_parked();
+    assert_nothing_is_beneath(&left, cx);
+}
+
+#[gpui_kit::test]
+fn a_network_left_beneath_another_moves_whole_into_a_window_of_its_own(cx: &mut TestAppContext) {
+    let left = left_in_place("nets-left-apart", cx);
+    left.app
+        .windows
+        .update(cx, |windows, cx| windows.open_apart(A.into(), cx));
+    cx.run_until_parked();
+    let own = (left.app.windows)
+        .read_with(cx, |windows, _| windows.console())
+        .expect("a console in front");
+    assert_ne!(own, left.console, "B's window was taken for A");
+    assert_eq!(holder(&left.app, left.pane, cx), own);
+    assert_eq!(hosted(&left.app, own, cx), Some(left.slotted));
+    for (instance, before) in [left.pane, left.slotted].into_iter().zip(&left.seats) {
+        assert!(
+            seat_of(&left.a, instance, cx) == *before,
+            "a view of A was opened again"
+        );
+        assert!(!hidden(&left.a, instance, cx), "a view of A stayed hidden");
+    }
+}
+
+#[gpui_kit::test]
+fn a_view_left_beneath_another_network_opens_nothing_over_it(cx: &mut TestAppContext) {
+    use ducktape_host::session::SeatsEvent;
+    let left = left_in_place("nets-left-asks", cx);
+    let link = format!("duck://{}/chat/general", chain_of(&left.a, cx));
+    let windows = keys(&left.app, cx);
+    left.a.seats.update(cx, |_, cx| {
+        cx.emit(SeatsEvent::OpenLink("nets-left-asks", left.pane, link))
+    });
+    cx.run_until_parked();
+    assert_eq!(keys(&left.app, cx), windows, "a window of A's opened");
+    let front = (left.app.windows).read_with(cx, |windows, _| windows.console());
+    assert_eq!(front, Some(left.console), "B's console lost the front");
+    assert!(
+        net_of(&left.app, left.console, cx) != left.a,
+        "B's console went to A"
+    );
+}
+
 #[gpui_kit::test]
 fn a_network_the_device_forgets_lets_its_net_go(cx: &mut TestAppContext) {
     let (app, console, a) = on_a("nets-forget", cx);
@@ -1077,7 +1316,10 @@ fn a_link_only_the_asking_network_lists_opens_there(cx: &mut TestAppContext) {
     let on_a = (showing(&two.app, LINKED, cx).iter()).any(|(_, on, _)| *on == two.a);
     assert!(on_a, "the link opened nothing");
     let said = (two.app.toast).read_with(cx, |toast, _| toast.standing().clone());
-    assert_eq!(said, "", "the link was refused by the network in front");
+    assert!(
+        said.is_empty(),
+        "the link was refused by the network in front"
+    );
 }
 
 #[gpui_kit::test]
@@ -1220,7 +1462,12 @@ fn a_visit_that_fails_ends_with_its_link(cx: &mut TestAppContext) {
     list(&two.b, &[LINKED], cx);
     let held = nets_held(&two.app, cx);
     let visit = visiting(&two, &link_to_c(), cx);
-    let down = source(|_| Err(noded_client::Error::Transport("down".into()))).0;
+    let down = source(|_| {
+        Err(noded_client::Error::Transport(noded_client::words::own(
+            "down",
+        )))
+    })
+    .0;
     (visit.session).update(cx, |session, cx| {
         session.connect_through("http://127.0.0.1:6".into(), down, cx)
     });
@@ -1235,9 +1482,8 @@ fn a_visit_that_fails_ends_with_its_link(cx: &mut TestAppContext) {
     );
     toast.update(cx, |toast, cx| toast.dismiss(cx));
     unread_on_b(&two, cx);
-    assert_eq!(
-        toast.read_with(cx, |toast, _| toast.standing().clone()),
-        "",
+    assert!(
+        toast.read_with(cx, |toast, _| toast.standing().is_empty()),
         "an unread message took the visit's link up again"
     );
     assert!(showing(&two.app, LINKED, cx).is_empty());

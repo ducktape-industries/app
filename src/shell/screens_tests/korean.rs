@@ -1,0 +1,132 @@
+//! The shell's screens with Korean chosen: none of them holds words left in English. A name, an
+//! address, a key's label (`AS_IS`), a path, this build's version and the codec's credit line are
+//! the same in either language.
+use super::*;
+use ducktape_host::backend::{KeySeat, Retype};
+
+const AS_IS: [&str; 24] = [
+    "Ducktape", "testkit", "far", "ada", "http", "https", "English", "canoe", "pond", "forest",
+    "ABCD", "EFGH", "Ctrl", "Alt", "Shift", "Enter", "Tab", "Esc", "MiB", "KiB", "wasm", "halo",
+    "stable", "dev",
+];
+const CREDIT: &str = "OpenH264 Video Codec provided by Cisco Systems, Inc.";
+
+fn left_in_english(native: &mut VisualTestContext) -> Vec<String> {
+    native.update(draw);
+    let version = crate::version();
+    let mut left = native.update(|_, cx| ducktape_host::locale::left_in_english(&AS_IS, cx));
+    left.retain(|said| !said.starts_with('/') & (*said != version) & (said != CREDIT));
+    left
+}
+
+fn open_in_korean(
+    scene: impl Into<Scene>,
+    cx: &mut TestAppContext,
+) -> (Entity<WindowRoot>, VisualTestContext) {
+    let (view, mut native) = open(scene, cx);
+    native.update(|_, cx| ducktape_host::locale::choose(Some("ko"), cx));
+    native.run_until_parked();
+    (view, native)
+}
+
+fn launcher(screen: Screen, key: KeySeat) -> Seed {
+    let mut seed = Seed::boot();
+    seed.known.networks.clear();
+    seed.screen = screen;
+    seed.account.key = key;
+    seed.phrase = Some(super::entities::Secret::from(String::from(
+        "canoe pond forest",
+    )));
+    if matches!(
+        screen,
+        Screen::Account {
+            step: AccountStep::Link
+        }
+    ) {
+        seed.account.link_code = "ABCD-EFGH".into();
+    }
+    seed
+}
+
+#[gpui_kit::test]
+fn every_launcher_screen_speaks_korean(cx: &mut TestAppContext) {
+    let step = |step| Screen::Account { step };
+    let screens = [
+        Screen::Connect,
+        Screen::Unlock { awaiting: false },
+        Screen::Unlock { awaiting: true },
+        Screen::Phrase { quiz: None },
+        Screen::Phrase {
+            quiz: Some([0, 1, 2]),
+        },
+        Screen::Recover { retype: None },
+        Screen::Recover {
+            retype: Some(Retype::OpenMessages),
+        },
+        Screen::Recover {
+            retype: Some(Retype::Move),
+        },
+        step(AccountStep::Name),
+        step(AccountStep::Link),
+        Screen::Founding,
+        Screen::Layout,
+    ];
+    let mut left = Vec::new();
+    for screen in screens {
+        for key in [
+            KeySeat::Closed,
+            KeySeat::Open("ab".into()),
+            KeySeat::Locked,
+            KeySeat::Password,
+            KeySeat::Opening,
+        ] {
+            let (_view, mut native) = open_in_korean(launcher(screen, key), cx);
+            left.extend(
+                left_in_english(&mut native)
+                    .into_iter()
+                    .map(|said| format!("{screen:?}: {said}")),
+            );
+        }
+    }
+    left.dedup();
+    assert!(left.is_empty(), "{left:#?}");
+}
+
+#[gpui_kit::test]
+fn the_desk_and_what_opens_over_it_speak_korean(cx: &mut TestAppContext) {
+    let overlays = [
+        None,
+        Some(Overlay::Spotlight),
+        Some(Overlay::Approve),
+        Some(Overlay::Network),
+        Some(Overlay::Menu(Popover::Account)),
+        Some(Overlay::Menu(Popover::Notifications)),
+        Some(Overlay::Menu(Popover::Node)),
+        Some(Overlay::Settings(SettingsPage::Appearance)),
+        Some(Overlay::Settings(SettingsPage::Notifications)),
+        Some(Overlay::Settings(SettingsPage::Networks)),
+        Some(Overlay::Settings(SettingsPage::Updates)),
+        Some(Overlay::Settings(SettingsPage::Sessions)),
+        Some(Overlay::Settings(SettingsPage::About)),
+    ];
+    let mut left = Vec::new();
+    for overlay in overlays {
+        let scene = Scene(seeds::with_another(seeds::desk()), overlay);
+        let (_view, mut native) = open_in_korean(scene, cx);
+        left.extend(
+            left_in_english(&mut native)
+                .into_iter()
+                .map(|said| format!("{overlay:?}: {said}")),
+        );
+    }
+    assert!(left.is_empty(), "{left:#?}");
+}
+
+#[gpui_kit::test]
+fn help_speaks_korean(cx: &mut TestAppContext) {
+    let (view, mut native) = open_in_korean(seeds::desk(), cx);
+    let app = entities(&view, &mut native);
+    super::layers::tests::open_help(&app, &mut native);
+    let left = left_in_english(&mut native);
+    assert!(left.is_empty(), "{left:#?}");
+}

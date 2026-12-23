@@ -1,0 +1,4 @@
+"NSCameraUsageDescription" = "열어 둔 뷰가 카메라를 쓸 때, Ducktape가 그 뷰에 카메라를 보여 줍니다.";
+"NSMicrophoneUsageDescription" = "열어 둔 뷰가 마이크를 쓸 때, Ducktape가 그 뷰를 위해 마이크를 듣습니다.";
+"NSBluetoothAlwaysUsageDescription" = "열어 둔 페이지가 가까이 있는 휴대폰이나 보안 키의 패스키로 로그인할 때 Ducktape가 블루투스를 씁니다.";
+"NSLocalNetworkUsageDescription" = "Ducktape가 로컬 네트워크에 있는 다른 기기의 네트워크에 연결합니다.";

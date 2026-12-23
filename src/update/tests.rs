@@ -892,7 +892,7 @@ mod linux {
         assert_eq!(noticed_here(), Vec::<String>::new(), "no notice");
         let shown = running.shown();
         assert_eq!(
-            shown.status,
+            *shown.status,
             format!("0.1.0+{} is available: it is not installed", b.short())
         );
         assert!(!shown.automatic && shown.update_now && !shown.restart);
@@ -965,7 +965,7 @@ mod linux {
         assert_eq!(state(&layout), installed);
         assert!(!layout.release_dir(b).exists());
         assert_eq!(
-            running.shown().status,
+            *running.shown().status,
             format!("0.1.0+{} is available: it is not installed", b.short())
         );
     }
@@ -1071,7 +1071,7 @@ mod linux {
             bucket.put("stable.json", file);
             let mut running = updater(&layout, &bucket, Channel::Stable);
             block(running.through(&client(), Heard::Due));
-            assert_eq!(running.shown().status, named);
+            assert_eq!(running.shown().status, named.as_str());
         }
     }
 
@@ -1125,7 +1125,7 @@ mod linux {
         assert_eq!(bucket.asked_for(&archive), 0);
         assert_eq!(
             running.shown().status,
-            format!("0.1.0+{} is available: it is not installed", c.short())
+            format!("0.1.0+{} is available: it is not installed", c.short()).as_str()
         );
     }
 
@@ -1239,7 +1239,7 @@ mod linux {
         let mut running = updater(&layout, &bucket, Channel::Stable);
         for _ in 0..2 {
             block(running.through(&client(), Heard::Due));
-            assert_eq!(running.shown().status, said);
+            assert_eq!(running.shown().status, said.as_str());
             assert_eq!(bucket.asked_for(&archive), 1, "not taken again by itself");
         }
         assert!(!layout.release_dir(b).exists());
@@ -1249,7 +1249,7 @@ mod linux {
 
         let mut running = updater(&layout, &bucket, Channel::Stable);
         let shown = running.shown();
-        assert_eq!(shown.status, said);
+        assert_eq!(shown.status, said.as_str());
         assert!(shown.update_now);
         block(running.through(&client(), Heard::Said(Input::Update)));
         assert_eq!(bucket.asked_for(&archive), 2);
@@ -1949,7 +1949,7 @@ mod linux {
         let checked = shown.checked.unwrap();
         assert!(
             at.iter()
-                .any(|at| checked == format!("Stable did not answer at {at}")),
+                .any(|at| *checked == *format!("Stable did not answer at {at}")),
             "{checked}"
         );
 
@@ -1964,7 +1964,7 @@ mod linux {
         assert_eq!(shown.status, "Up to date");
         let checked = shown.checked.unwrap();
         assert!(
-            at.iter().any(|at| checked == format!("checked at {at}")),
+            at.iter().any(|at| *checked == *format!("checked at {at}")),
             "{checked}"
         );
         let status = shown.status;
@@ -2034,7 +2034,7 @@ mod linux {
                 .with_center(center.clone());
         running.start();
         assert_eq!(
-            running.shown().status,
+            *running.shown().status,
             format!("Went back from 0.1.0+{}: it never came up", b.short())
         );
         assert_eq!(rows(&center), [], "B's row went with it");

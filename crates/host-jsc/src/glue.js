@@ -138,17 +138,25 @@ const dt = (() => {
         return written(answered);
     }
 
-    // a describe module on `op`, in an instance of its own
-    async function describe(name, op) {
+    // a describe module in an instance of its own: `arg` is "<exports, the one to ask first
+    // leading>:<base64 op>", and the answer leads with the place of the export that gave it
+    async function describe(name, arg) {
+        const at = arg.indexOf(":");
+        const exports = arg.slice(0, at).split(","), op = fromBase64(arg.slice(at + 1));
         const module = await compiled(name);
         const pause = () => {
             throw new Error("the module used all the fuel a describe has");
         };
         const e = new WebAssembly.Instance(module, { ducktape_meter: { pause } }).exports;
+        const teller = exports.findIndex((exported) => typeof e[exported] === "function");
+        if (teller < 0) return "F the module describes nothing";
         e.gas_left.value = describeFuel;
-        const bytes = answer(e, e.describe(give(e, op), op.length));
+        const bytes = answer(e, e[exports[teller]](give(e, op), op.length));
         if (bytes === null) return "F the module answered outside its memory";
-        return `R 0 ${e.memory.buffer.byteLength} ${toBase64(bytes)}`;
+        const told = new Uint8Array(bytes.length + 1);
+        told[0] = teller;
+        told.set(bytes, 1);
+        return `R 0 ${e.memory.buffer.byteLength} ${toBase64(told)}`;
     }
 
     async function call(a) {
@@ -163,7 +171,7 @@ const dt = (() => {
                 case "seat":
                     return await seatView(id, name, arg);
                 case "describe":
-                    return await describe(name, fromBase64(arg));
+                    return await describe(name, arg);
                 case "forget":
                     modules.delete(name);
                     return "R 0 0 ";

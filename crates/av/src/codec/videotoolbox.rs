@@ -41,9 +41,14 @@ const INVALID_SESSION: i32 = -12903;
 const CONSTRAINED_BASELINE: &str = "H264_ConstrainedBaseline_AutoLevel";
 const BASELINE: &str = "H264_Baseline_AutoLevel";
 
+struct Sample {
+    data: Vec<u8>,
+    keyframe: bool,
+}
+
 #[derive(Default)]
 struct Encoded {
-    packets: Vec<VideoPacket>,
+    packets: Vec<Sample>,
     error: Option<(i32, String)>,
 }
 
@@ -168,11 +173,11 @@ impl Encoder {
         });
         // SAFETY: a BGRA buffer of the session's size; the options are
         // VideoToolbox's own
-        let at = unsafe { CMTime::new(at.as_millis() as i64, MILLISECOND_TIMESCALE) };
+        let taken = unsafe { CMTime::new(at.as_millis() as i64, MILLISECOND_TIMESCALE) };
         let frame = unsafe {
             self.session.encode_frame(
                 &image,
-                at,
+                taken,
                 kCMTimeInvalid,
                 options.as_deref().map(CFDictionary::as_opaque),
                 std::ptr::null_mut(),
@@ -204,11 +209,12 @@ impl Encoder {
             }
             return Err(error);
         }
-        let packet = lock(unsafe { &*self.out }).packets.drain(..).next_back();
-        if packet.as_ref().is_some_and(|packet| packet.keyframe) {
-            self.force_key = false;
-        }
-        Ok(packet)
+        let sample = lock(unsafe { &*self.out }).packets.drain(..).next_back();
+        let Some(Sample { data, keyframe }) = sample else {
+            return Ok(None);
+        };
+        self.force_key &= !keyframe;
+        Ok(Some(VideoPacket { data, keyframe, at }))
     }
 
     unsafe fn set_compression_property(
@@ -267,7 +273,7 @@ unsafe extern "C-unwind" fn encoded(
 
 unsafe fn annex_b_packet_from_h264_sample(
     sample: &CMSampleBuffer,
-) -> Result<Option<VideoPacket>, String> {
+) -> Result<Option<Sample>, String> {
     // SAFETY: the sample's own attachments, read only
     let keyframe = unsafe {
         let attachments = sample.sample_attachments_array(false);
@@ -329,7 +335,7 @@ unsafe fn annex_b_packet_from_h264_sample(
             rest = &rest[len..];
         }
     }
-    Ok(Some(VideoPacket { data, keyframe }))
+    Ok(Some(Sample { data, keyframe }))
 }
 
 fn pixel_buffer(bgra: &[u8], width: u32, height: u32) -> Result<CFRetained<CVPixelBuffer>, String> {

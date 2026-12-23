@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use ducktape_founding::IN_DOUBT;
+use ducktape_founding::Unanswered;
 use futures::StreamExt as _;
 use noded_client::wire::Network;
 use serde_json::{Value, json};
@@ -103,8 +103,8 @@ async fn account_of(node: &Node<'_>, identity: &str) -> Result<Option<u64>, Stri
     let of_key = json!({"of_key": {"key": hex(&node.signer.public_key())}});
     match node.host.ask(identity, of_key).await {
         Ok(reply) => Ok(reply.get("number").and_then(Value::as_u64)),
-        Err(refusal) if refusal.reason == abi::reason::UNAUTHORIZED => Ok(None),
-        Err(refusal) => Err(refusal.sentence),
+        Err(refused) if refused.reason() == Some(abi::reason::UNAUTHORIZED) => Ok(None),
+        Err(refused) => Err(refused.logged()),
     }
 }
 
@@ -278,8 +278,10 @@ async fn models(
         let page = json!({"accounts": {"page": {"after": after, "limit": MODELS_PAGE}}});
         let page = match node.host.ask(model::PROGRAM, page).await {
             Ok(page) => page,
-            Err(refusal) if refusal.reason == abi::reason::UNKNOWN_PROGRAM => return Ok(mine),
-            Err(refusal) => return Err(refusal.sentence.into()),
+            Err(refused) if refused.reason() == Some(abi::reason::UNKNOWN_PROGRAM) => {
+                return Ok(mine);
+            }
+            Err(refused) => return Err(refused.into()),
         };
         let rows = page.pointer("/accounts/items").and_then(Value::as_array);
         for row in rows.into_iter().flatten() {
@@ -330,9 +332,9 @@ async fn ask_peer(node: &Node<'_>, reached: &Reached, link: &Link) -> Result<Str
     let post = json!({"post_text": {"at": at, "message_id": id, "text": REQUEST}});
     match node.host.send(conversations::PROGRAM, post).await {
         Ok(_) => Ok(id),
-        Err(refusal) if refusal.reason == abi::reason::ALREADY_EXISTS => Ok(id),
-        Err(refusal) if refusal.reason == IN_DOUBT => Ok(id),
-        Err(refusal) => Err(refusal.sentence),
+        Err(Unanswered::InDoubt) => Ok(id),
+        Err(refused) if refused.reason() == Some(abi::reason::ALREADY_EXISTS) => Ok(id),
+        Err(refused) => Err(refused.logged()),
     }
 }
 
@@ -409,13 +411,13 @@ async fn closed(node: &Node<'_>, reached: &Reached, link: u64) -> Result<Ended, 
         true => node.host.send(crosspond, close).await,
         false => {
             let op = node.host.encode(crosspond, close).await;
-            let op = op.map_err(|refusal| refusal.sentence)?;
+            let op = op.map_err(Unanswered::logged)?;
             let vote = json!({"vote": {"role": {"role": CROSSPOND, "op": hex(&op)}}});
             node.host.send(&reached.valset, vote).await
         }
     };
-    if let Err(refusal) = sent {
-        return Ok(Ended::Refused(refusal.into()));
+    if let Err(refused) = sent {
+        return Ok(Ended::Refused(refused.into()));
     }
     let row = read().await?;
     let closed = row.pointer("/link/closed").and_then(Value::as_bool) == Some(true);
@@ -429,8 +431,8 @@ pub(crate) async fn remove_model(node: &Node<'_>, model: &Model) -> Ended {
     let remove = json!({"remove": {"provider": model.provider, "name": model.name}});
     match node.host.send(model::PROGRAM, remove).await {
         Ok(_) => Ended::Done,
-        Err(refusal) if refusal.reason == NOT_FOUND => Ended::Gone,
-        Err(refusal) => Ended::Refused(refusal.into()),
+        Err(refused) if refused.reason() == Some(NOT_FOUND) => Ended::Gone,
+        Err(refused) => Ended::Refused(refused.into()),
     }
 }
 
@@ -440,7 +442,7 @@ fn pond_room(link: u64) -> String {
 
 async fn ask(node: &Node<'_>, program: &str, query: Value) -> Result<Value, String> {
     let asked = node.host.ask(program, query).await;
-    asked.map_err(|refusal| refusal.sentence)
+    asked.map_err(Unanswered::logged)
 }
 
 fn hex(bytes: &[u8]) -> String {

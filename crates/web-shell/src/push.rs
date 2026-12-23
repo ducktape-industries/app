@@ -1,90 +1,172 @@
-//! Web Push: through the service worker the page registered (`www/sw.js`), the browser's push subscription made with
-//! the push relay's VAPID key once banners are allowed, handed to the registrar as this device's `web` token; a pushed
-//! notice taken down with the page's own; a click heard back as its link; on an iPhone's tab, how to get pushes.
+//! This page as the registrar's device (`push::Device`): Web Push through a push worker (`www/push.js`) registered for
+//! each relay's web key, since a browser's subscription is bound to the key it was made with; what those workers showed
+//! taken down with the page's own banners; a pressed one's link; on an iPhone's tab, how to get pushes.
 
 use ducktape_host::contract::{Inbound, Signal};
+use ducktape_host::locale::{Both, phrase};
 use ducktape_host::runtime::notify::Click;
 use ducktape_host::session::Shared;
 use gpui_kit::App;
+use noded_client::hex::hex_encode;
+use push::{Address, Allowed, Device, Kept, Kind, RelayAt, Woken};
+use std::sync::{Arc, OnceLock};
 use wasm_bindgen::JsCast as _;
 use wasm_bindgen::prelude::*;
 use wasm_bindgen_futures::JsFuture;
-use web_sys::{NotificationPermission, ServiceWorkerContainer, ServiceWorkerRegistration};
+use web_sys::{
+    Notification, NotificationPermission, PushEncryptionKeyName, PushSubscription,
+    ServiceWorkerContainer, ServiceWorkerRegistration, ServiceWorkerState,
+};
 
-const VAPID_PUBLIC: &str =
-    "BOnlxSHLhc80ehmJXC_d0XVawFVvIL6nIDiNY2kUCJ04GIIVb4guBHPEpeNvSuy2-41cKTuG29MDHaUrV_rCbN0";
+pub struct Browser;
 
-const KIND: &str = "web";
+impl Device for Browser {
+    fn kind(&self) -> Kind {
+        Kind::Browser
+    }
 
+    fn address(&self, relay: RelayAt) -> rt::Fut<'static, Option<Address>> {
+        Box::pin(async move {
+            let workers = workers()?;
+            let allowed = crate::os::permission() == Some(NotificationPermission::Granted);
+            let key = relay.web.filter(|_| allowed)?;
+            match subscribed(&workers, &key).await {
+                Ok(address) => Some(address),
+                Err(error) => {
+                    web_sys::console::error_2(&"this page takes no pushes".into(), &error);
+                    None
+                }
+            }
+        })
+    }
+
+    /// Yes too where the browser has no notices to allow: there it has no address either.
+    fn allowed(&self) -> Allowed {
+        match crate::os::permission() {
+            Some(NotificationPermission::Denied) => Allowed::No,
+            Some(NotificationPermission::Default) => Allowed::Unasked,
+            _ => Allowed::Yes,
+        }
+    }
+
+    fn moved(&self) -> async_channel::Receiver<()> {
+        moves().1.clone()
+    }
+
+    fn items(&self) -> Kept {
+        Arc::new(push::Secrets)
+    }
+
+    fn show(&self, woken: Woken) {
+        let Some(workers) = workers() else {
+            return;
+        };
+        wasm_bindgen_futures::spawn_local(async move {
+            if let Err(error) = shown_again(&workers, &woken).await {
+                web_sys::console::error_2(&"a pushed notice keeps its first words".into(), &error);
+            }
+        });
+    }
+
+    /// None once the person said no: a browser lets no page ask again, or open its settings.
+    fn allow(&self) -> Option<Box<dyn Fn()>> {
+        let unasked = self.allowed() == Allowed::Unasked;
+        unasked.then(|| Box::new(crate::os::ask) as Box<dyn Fn()>)
+    }
+}
+
+type Moves = (async_channel::Sender<()>, async_channel::Receiver<()>);
+
+fn moves() -> &'static Moves {
+    static MOVES: OnceLock<Moves> = OnceLock::new();
+    MOVES.get_or_init(|| async_channel::bounded(1))
+}
+
+/// The person answered whether notices show.
+pub fn permission_moved() {
+    moves().0.try_send(()).ok();
+}
+
+/// Hears what the push workers say to this page: the link of a pressed notice, and what one showed, which goes where
+/// this page bannered it itself.
 pub fn follow(inbound: Inbound) {
     let Some(workers) = workers() else {
         return;
     };
     let heard =
         Closure::<dyn Fn(web_sys::MessageEvent)>::new(move |said: web_sys::MessageEvent| {
-            let link = js_sys::Reflect::get(&said.data(), &"link".into()).ok();
-            if let Some(link) = link.and_then(|link| link.as_string()) {
+            let said = said.data();
+            if let Some(link) = text(&said, "link") {
                 inbound.send(Signal::BannerClick(Click::Link(link), None));
+            }
+            if let (Some(chain), Some(tag)) = (text(&said, "chain"), text(&said, "tag"))
+                && crate::os::bannered(&chain, &tag)
+            {
+                withdraw(&chain, &tag);
             }
         });
     workers.set_onmessage(Some(heard.as_ref().unchecked_ref()));
     heard.forget();
-    subscribe_as_allowed();
 }
 
-pub fn withdraw(chain: &str, group: &str) {
+/// Takes down what a push worker showed of `chain` about `tag`, a notice's own or its place's.
+pub fn withdraw(chain: &str, tag: &str) {
     let Some(workers) = workers() else {
         return;
     };
-    let (chain, group) = (chain.to_owned(), group.to_owned());
+    let (chain, tag) = (chain.to_owned(), tag.to_owned());
     wasm_bindgen_futures::spawn_local(async move {
-        if let Err(error) = withdrawn(&workers, &chain, &group).await {
+        if let Err(error) = withdrawn(&workers, &chain, &tag).await {
             web_sys::console::error_2(&"a pushed notice stays up".into(), &error);
         }
     });
 }
 
-fn of_network(tag: &str, chain: &str) -> bool {
-    tag.strip_prefix(chain)
-        .is_some_and(|rest| rest.starts_with('/'))
-}
-
 async fn withdrawn(
     workers: &ServiceWorkerContainer,
     chain: &str,
-    group: &str,
+    tag: &str,
 ) -> Result<(), JsValue> {
-    let ready: ServiceWorkerRegistration = JsFuture::from(workers.ready()?).await?.unchecked_into();
-    let shown = JsFuture::from(ready.get_notifications()?).await?;
-    for standing in js_sys::Array::from(&shown).iter() {
-        let standing: web_sys::Notification = standing.unchecked_into();
-        let of = js_sys::Reflect::get(&standing.data(), &"group".into())?;
-        let in_group = of.as_string().as_deref() == Some(group);
-        let of_its_network = standing.tag().is_some_and(|tag| of_network(&tag, chain));
-        if in_group & of_its_network {
-            standing.close();
+    for registered in registrations(workers).await? {
+        let shown = JsFuture::from(registered.get_notifications()?).await?;
+        for standing in js_sys::Array::from(&shown).iter() {
+            let standing: Notification = standing.unchecked_into();
+            if is_about(&standing.data(), chain, tag) {
+                standing.close();
+            }
         }
     }
     Ok(())
 }
 
-pub fn subscribe_as_allowed() {
-    let Some(workers) = workers() else {
-        return;
-    };
-    match crate::os::permission() {
-        Some(NotificationPermission::Granted) => {}
-        Some(NotificationPermission::Denied) => {
-            return ducktape_phone::os::push_token(KIND, String::new());
+fn is_about(shown: &JsValue, chain: &str, tag: &str) -> bool {
+    let is = |name: &str, value: &str| text(shown, name).as_deref() == Some(value);
+    is("chain", chain) && !tag.is_empty() && (is("tag", tag) || is("group", tag))
+}
+
+fn text(of: &JsValue, name: &str) -> Option<String> {
+    let value = js_sys::Reflect::get(of, &name.into()).ok()?;
+    value.as_string().filter(|text| !text.is_empty())
+}
+
+async fn registrations(
+    workers: &ServiceWorkerContainer,
+) -> Result<Vec<ServiceWorkerRegistration>, JsValue> {
+    let all = JsFuture::from(workers.get_registrations()).await?;
+    let all = js_sys::Array::from(&all);
+    Ok(all.iter().map(JsCast::unchecked_into).collect())
+}
+
+/// Hands `woken` to the workers, of which the one that showed its first words shows it in their place.
+async fn shown_again(workers: &ServiceWorkerContainer, woken: &Woken) -> Result<(), JsValue> {
+    let said = serde_json::to_string(woken).map_err(|error| error.to_string())?;
+    let said = js_sys::JSON::parse(&said)?;
+    for registered in registrations(workers).await? {
+        if let Some(worker) = registered.active() {
+            worker.post_message(&said)?;
         }
-        _ => return,
     }
-    wasm_bindgen_futures::spawn_local(async move {
-        match subscription(&workers).await {
-            Ok(token) => ducktape_phone::os::push_token(KIND, token),
-            Err(error) => web_sys::console::error_2(&"this page takes no pushes".into(), &error),
-        }
-    });
+    Ok(())
 }
 
 fn workers() -> Option<ServiceWorkerContainer> {
@@ -96,52 +178,82 @@ fn workers() -> Option<ServiceWorkerContainer> {
     (pushes & workers).then(|| navigator.service_worker())
 }
 
-async fn subscription(workers: &ServiceWorkerContainer) -> Result<String, JsValue> {
-    let ready: ServiceWorkerRegistration = JsFuture::from(workers.ready()?).await?.unchecked_into();
-    let manager = ready.push_manager()?;
+/// Where the relay whose web key is `key` reaches this browser: the subscription its own worker holds, made if none.
+async fn subscribed(workers: &ServiceWorkerContainer, key: &[u8]) -> Result<Address, JsValue> {
+    let options = web_sys::RegistrationOptions::new();
+    let page = crate::page::PAGE_PATH;
+    options.set_scope(&format!("{page}/push/{}/", hex_encode(key)));
+    let registering = workers.register_with_options(&format!("{page}/push.js"), &options);
+    let registered: ServiceWorkerRegistration = JsFuture::from(registering).await?.unchecked_into();
+    active(&registered).await?;
+    let manager = registered.push_manager()?;
     let kept = JsFuture::from(manager.get_subscription()?).await?;
-    let subscription = match kept.is_null() {
+    let subscription: PushSubscription = match kept.is_null() {
         false => kept,
         true => {
             let options = web_sys::PushSubscriptionOptionsInit::new();
             options.set_user_visible_only(true);
-            let key = server_key()?;
-            options.set_application_server_key(&key);
+            options.set_application_server_key(&js_sys::Uint8Array::from(key));
             JsFuture::from(manager.subscribe_with_options(&options)?).await?
         }
+    }
+    .unchecked_into();
+    let sealed_to = |name| {
+        let key = subscription.get_key(name)?;
+        let key = key.ok_or("the browser gave its subscription no key")?;
+        Ok::<_, JsValue>(js_sys::Uint8Array::new(&key).to_vec())
     };
-    js_sys::JSON::stringify(&subscription)?
-        .as_string()
-        .ok_or_else(|| "the subscription has no JSON".into())
+    Ok(Address::Web {
+        endpoint: subscription.endpoint(),
+        p256dh: sealed_to(PushEncryptionKeyName::P256dh)?,
+        auth: sealed_to(PushEncryptionKeyName::Auth)?,
+    })
 }
 
-fn server_key() -> Result<js_sys::Uint8Array, JsValue> {
-    let standard: String = VAPID_PUBLIC
-        .chars()
-        .map(|said| match said {
-            '-' => '+',
-            '_' => '/',
-            said => said,
-        })
-        .collect();
-    let padded = format!("{standard}{}", "=".repeat((4 - standard.len() % 4) % 4));
-    let binary = crate::node::page().atob(&padded)?;
-    let bytes: Vec<u8> = binary.chars().map(|byte| byte as u8).collect();
-    Ok(js_sys::Uint8Array::from(bytes.as_slice()))
+/// Waits until the worker of `registered` runs: a browser subscribes through no other.
+async fn active(registered: &ServiceWorkerRegistration) -> Result<(), JsValue> {
+    if registered.active().is_some() {
+        return Ok(());
+    }
+    let coming = registered.installing().or_else(|| registered.waiting());
+    let coming = coming.ok_or("the push worker is not registered")?;
+    let runs = js_sys::Promise::new(&mut |resolve, reject| {
+        let watched = coming.clone();
+        let moved = Closure::<dyn Fn()>::new(move || {
+            let told = match watched.state() {
+                ServiceWorkerState::Activated => resolve.call0(&JsValue::NULL),
+                ServiceWorkerState::Redundant => {
+                    reject.call1(&JsValue::NULL, &"the push worker did not install".into())
+                }
+                _ => return,
+            };
+            if let Err(error) = told {
+                web_sys::console::error_1(&error);
+            }
+        });
+        coming.set_onstatechange(Some(moved.as_ref().unchecked_ref()));
+        moved.forget();
+    });
+    JsFuture::from(runs).await.map(drop)
 }
 
-pub(crate) const HOME_SCREEN: &str =
-    "In Safari, tap Share, then Add to Home Screen, and open Ducktape from there.";
+pub(crate) const HOME_SCREEN: Both<&'static str> = Both::new(
+    "In Safari, tap Share, then Add to Home Screen, and open Ducktape from there.",
+    "Safari에서 공유를 누르고 홈 화면에 추가를 고른 뒤, 거기서 Ducktape를 여세요.",
+);
 
 pub fn tell_of_the_home_screen(shared: &Shared, cx: &mut App) {
     let Some(device) = an_apple_tab() else {
         return;
     };
     let at = ducktape_host::runtime::notify::wall();
-    let title = format!("Get notices on this {device}");
+    let title = phrase(
+        format!("Get notices on this {device}"),
+        format!("이 {device}에서 알림 받기"),
+    );
     ducktape_host::runtime::notify::center().lock().post_host(
-        &title,
-        HOME_SCREEN,
+        title,
+        HOME_SCREEN.into(),
         "home-screen",
         at,
     );
@@ -171,12 +283,24 @@ fn an_apple_tab() -> Option<&'static str> {
 
 #[cfg(test)]
 mod tests {
+    use wasm_bindgen::JsValue;
     use wasm_bindgen_test::wasm_bindgen_test;
 
+    fn shown(said: &str) -> JsValue {
+        js_sys::JSON::parse(said).expect("JSON")
+    }
+
     #[wasm_bindgen_test]
-    fn a_pushed_notice_is_taken_down_on_its_own_network_alone() {
-        assert!(super::of_network("garage#0a1b2c3d/7", "garage#0a1b2c3d"));
-        assert!(!super::of_network("studio#0a1b2c3d/7", "garage#0a1b2c3d"));
-        assert!(!super::of_network("garage#0a1b2c3d4/7", "garage#0a1b2c3d"));
+    fn one_network_s_withdrawal_takes_down_its_own_notice_or_its_place_s() {
+        let pushed = shown(
+            r#"{"chain":"net#1","tag":"chat/message/7","group":"chat/room","id":"net#1/61"}"#,
+        );
+        assert!(super::is_about(&pushed, "net#1", "chat/message/7"));
+        assert!(super::is_about(&pushed, "net#1", "chat/room"));
+        assert!(!super::is_about(&pushed, "net#1", "chat/message/8"));
+        assert!(!super::is_about(&pushed, "other#2", "chat/message/7"));
+        let ring = shown(r#"{"chain":"net#1","tag":"","group":"","id":"net#1/62"}"#);
+        assert!(!super::is_about(&ring, "net#1", ""));
+        assert!(!super::is_about(&JsValue::NULL, "net#1", "chat/room"));
     }
 }

@@ -1,10 +1,10 @@
 //! The reader's languages, most wanted first: the one chosen in Settings, else the OS's. Views hear
-//! them as `Event::Locale`, and the shell picks its own words from them by `view_wire::locale::pick`.
+//! them as `Event::Locale`, and the shell says its own words in the one of them it speaks
+//! (`ducktape_locale::Tongue::among`).
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Languages(pub Vec<String>);
-
-impl gpui_kit::Global for Languages {}
+pub use ducktape_locale::{Both, Phrase, Text, Tongue, Words, phrase};
+#[cfg(feature = "ui")]
+pub use ducktape_locale::{Languages, languages};
 
 pub fn of_reader(chosen: Option<&str>) -> Vec<String> {
     match chosen {
@@ -13,50 +13,39 @@ pub fn of_reader(chosen: Option<&str>) -> Vec<String> {
     }
 }
 
-pub fn languages(cx: &gpui_kit::App) -> Vec<String> {
-    cx.try_global::<Languages>()
-        .map(|languages| languages.0.clone())
-        .unwrap_or_default()
+/// The language a derived slice speaks, derived again once the reader chooses another.
+#[cfg(feature = "ui")]
+pub fn read(reads: &crate::session::Reads) -> Tongue {
+    let languages = reads.global::<Languages>();
+    Tongue::among(languages.map_or(&[][..], |languages| languages.0.as_slice()))
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Tongue {
-    English,
-    Korean,
-}
-
-impl Tongue {
-    pub fn of(cx: &gpui_kit::App) -> Self {
-        Self::of_languages(&languages(cx))
-    }
-
-    pub fn read(reads: &crate::session::Reads) -> Self {
-        let languages = reads.global::<Languages>();
-        Self::of_languages(languages.map_or(&[], |languages| languages.0.as_slice()))
-    }
-
-    fn of_languages(wanted: &[String]) -> Self {
-        match view_wire::locale::pick(wanted, "en", &["ko"]) {
-            "ko" => Tongue::Korean,
-            _ => Tongue::English,
-        }
-    }
-
-    pub fn says<T>(self, english: T, korean: T) -> T {
-        match self {
-            Tongue::English => english,
-            Tongue::Korean => korean,
-        }
-    }
-}
-
-pub fn says<T>(cx: &gpui_kit::App, english: T, korean: T) -> T {
+#[cfg(feature = "ui")]
+pub fn says(cx: &gpui_kit::App, english: impl Into<Text>, korean: impl Into<Text>) -> Words {
     Tongue::of(cx).says(english, korean)
 }
 
+#[cfg(feature = "ui")]
 pub fn choose(chosen: Option<&str>, cx: &mut gpui_kit::App) {
     cx.set_global(Languages(of_reader(chosen)));
+    crate::contract::os().speaks(Tongue::of(cx));
     cx.refresh_windows();
+}
+
+/// What the windows last named with words of no Korean, save the words `as_is` in any language.
+#[cfg(all(feature = "ui", any(test, feature = "test-support")))]
+pub fn left_in_english(as_is: &[&str], cx: &gpui_kit::App) -> Vec<String> {
+    let korean = |said: &str| said.chars().any(|c| ('가'..='힣').contains(&c));
+    let words = |said: &str| {
+        said.split(|c: char| !c.is_ascii_alphabetic())
+            .any(|word| word.len() > 1 && !as_is.contains(&word))
+    };
+    let named = crate::ax::natives::drawn(cx)
+        .into_iter()
+        .filter_map(|drawn| Some(drawn.borrow().native.label.as_ref()?.to_string()));
+    let left: std::collections::BTreeSet<String> =
+        named.filter(|said| !korean(said) && words(said)).collect();
+    left.into_iter().collect()
 }
 
 #[cfg(test)]
@@ -83,7 +72,7 @@ mod tests {
 
     #[gpui_kit::test]
     fn a_derived_slice_speaks_again_once_a_language_is_chosen(cx: &mut gpui_kit::TestAppContext) {
-        let slice = cx.new(|cx| crate::session::Derived::new(super::Tongue::read, cx));
+        let slice = cx.new(|cx| crate::session::Derived::new(super::read, cx));
         let tongue = |cx: &mut gpui_kit::TestAppContext| cx.read(|cx| *slice.read(cx).get());
         assert_eq!(tongue(cx), super::Tongue::English);
         cx.update(|cx| super::choose(Some("ko"), cx));

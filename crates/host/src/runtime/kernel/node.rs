@@ -1,8 +1,11 @@
 //! The node-backed methods and how a view request becomes a task ([`NodeTask`], answering through its [`Claim`]):
 //! a read asks the node once and a transport failure is its answer, a write waits in its network's outbox until a
-//! block carries it ([`outbox`]), and a subscription is one long task writing items.
-use super::super::{consent, picker};
+//! block carries it ([`outbox`]), once its own program has said what it takes away ([`asking`]): refused where the
+//! node cannot be reached for that program's word the first time, since nobody could be told what they sign. A
+//! subscription is one long task writing items.
+use super::super::picker;
 use super::*;
+use ducktape_locale::Phrase;
 use noded_client::wire as noded;
 use view_wire::methods::Method as _;
 
@@ -20,10 +23,16 @@ pub(super) use processing::slow_blocks;
 pub(super) use storage::storage;
 pub(super) use traffic::traffic;
 mod outbox;
-pub(in crate::runtime) use outbox::WriteQueue;
+pub(super) use outbox::leave as leave_farewell;
+pub(in crate::runtime) use outbox::{Farewell, WriteQueue, farewells};
 mod standing;
+use standing::Hears;
 pub(in crate::runtime) use standing::{Carried, carried};
+pub use standing::{StandingAnswer, standing_answer};
+mod asking;
 mod bulk;
+use asking::{Admitted, Asker, Asking};
+pub(super) use asking::{allow, spawn_submit};
 pub(super) use bulk::spawn_bulk;
 
 pub type Answered = rt::Fut<'static, Answer>;
@@ -32,7 +41,8 @@ pub type Answered = rt::Fut<'static, Answer>;
 /// `op.submit`'s envelope.
 type NodeMethod = fn(Node, Vec<u8>) -> Answered;
 
-pub(in crate::runtime) type Joints = HashMap<(String, String), std::sync::Weak<standing::Joint>>;
+pub(in crate::runtime) type Joints =
+    HashMap<(String, String, standing::Hears), std::sync::Weak<standing::Joint>>;
 
 /// The node a view's request goes to, and the network its frames name.
 #[derive(Clone)]
@@ -95,14 +105,8 @@ pub(super) fn spawn_asked(
     spawn_method(view, id, payload, asked, stage, None, None);
 }
 
-pub(super) fn spawn_submit(view: &mut View, id: u64, payload: &[u8]) {
-    let write = submit(view.program);
-    let stage = "host_call.op.submit";
-    spawn_method(view, id, payload, write, stage, None, Some(Follow::Write));
-}
-
 pub(super) fn held(view: &mut View, id: u64, payload: &[u8]) {
-    if !payload.is_empty() {
+    if wire::decode_asked::<()>(payload).is_err() {
         view.refuse(id, refusal::MALFORMED_REQUEST, "`op.held` takes no payload");
         return;
     }
@@ -118,178 +122,6 @@ pub(super) fn held(view: &mut View, id: u64, payload: &[u8]) {
     spawn_host_subscription(view, id, move |items| {
         outbox::hear(seat, asks, asker, items)
     });
-}
-
-/// `op.submit` of an op the person confirms first (`consent::needed`):
-/// only the person's activation opens the dialog, taken here at the press
-/// as `link.open` takes it (a view resubmitting after Cancel, or asking on
-/// a clock, gets `needs_gesture` and no second card); refused
-/// `session_locked` at once with no key to sign it (no dialog that cannot
-/// lead to a signature); else its task asks the person ([`Asking`]) and
-/// runs it as [`spawn_asked`] once they approve, refused
-/// `consent_refused` otherwise.
-pub(super) fn spawn_consented(
-    view: &mut View,
-    id: u64,
-    payload: &[u8],
-    call: methods::Call,
-    words: consent::Words,
-) {
-    if !may_ask(view, id) {
-        return;
-    }
-    let asking = Asking {
-        waiting: consent::waiting(),
-        program: view.program,
-        instance: view.instance,
-        words,
-        call: Some(call),
-    };
-    let write = submit(view.program);
-    spawn_method(
-        view,
-        id,
-        payload,
-        write,
-        "host_call.op.submit",
-        Some(asking),
-        Some(Follow::Write),
-    );
-}
-
-pub(super) fn allow(view: &mut View, id: u64, payload: &[u8], own: Option<u64>) {
-    let target = match methods::decode::<String>(payload) {
-        Ok(target) => target.trim().to_owned(),
-        Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
-    };
-    if target.is_empty() {
-        return view.refuse(
-            id,
-            refusal::MALFORMED_REQUEST,
-            "`op.allow` names no program",
-        );
-    }
-    let roles = view.connection.on.roster().roles();
-    let words = match consent::allowing(view.program, roles.as_ref(), &target, own) {
-        Ok(Some(words)) if !view.allowed.holds(&target) => words,
-        Ok(_) => return view.reply(id, Ok(Vec::new())),
-        Err(why) => return view.refuse(id, refusal::MALFORMED_REQUEST, why),
-    };
-    if !may_ask(view, id) {
-        return;
-    }
-    let asking = Asking {
-        waiting: consent::waiting(),
-        program: view.program,
-        instance: view.instance,
-        words,
-        call: None,
-    };
-    let allowed = view.allowed.clone();
-    let given = move |_: Node, _: Vec<u8>, _: Claim| -> Answered {
-        Box::pin(async move {
-            allowed.give(target);
-            Ok(Vec::new())
-        })
-    };
-    let stage = "host_call.op.allow";
-    spawn_method(view, id, payload, given, stage, Some(asking), None);
-}
-
-fn may_ask(view: &mut View, id: u64) -> bool {
-    if !view.take_activation() {
-        view.refuse(
-            id,
-            refusal::NEEDS_GESTURE,
-            "this op asks the person and needs a press or key",
-        );
-        return false;
-    }
-    if !(view.connection.seat.as_ref()).is_some_and(backend::NetworkSeat::seated) {
-        view.refuse(
-            id,
-            refusal::SESSION_LOCKED,
-            "this device's key is locked; unlock it first",
-        );
-        return false;
-    }
-    connected(view, id).is_some()
-}
-
-/// A consented op's ask, made by its task: the card goes up only once its
-/// words are whole, and goes with the task (aborted with its view, the ask
-/// is never queued or is withdrawn).
-struct Asking {
-    /// the queue the request came in on (`consent::queue_in`)
-    waiting: &'static consent::Queue,
-    program: &'static str,
-    instance: u64,
-    words: consent::Words,
-    call: Option<methods::Call>,
-}
-
-impl Asking {
-    /// The person's yes: the op described into the words where they show
-    /// the target's own description (its size when the target's describe
-    /// program reads nothing or fails), the ask queued and
-    /// the shell woken, and its answer. `consent_refused` for anything but
-    /// Approve, and while another ask of this view waits.
-    async fn yes(self, node: &Node) -> Result<(), wire::Error> {
-        let Asking {
-            waiting,
-            program,
-            instance,
-            mut words,
-            call,
-        } = self;
-        if let Some(removal) = words.removal.clone()
-            && let Some(call) = &call
-        {
-            let keys = held_keys(node, &call.target, removal.account).await;
-            words.removing(&keys, &node.signer().public_key());
-        }
-        if words.described
-            && let Some(call) = call
-        {
-            let len = call.body.len();
-            let described = super::describe::described(node, &call.target, call.body)
-                .await
-                .ok()
-                .flatten();
-            words.describe(described.as_ref(), len);
-        }
-        let refused = |message: &str| wire::Error::new(refusal::CONSENT_REFUSED, message);
-        let Some(mut told) = consent::queue_in(waiting, program, instance, words) else {
-            return Err(refused(
-                "another confirmation for this view is still waiting",
-            ));
-        };
-        consent::moved();
-        match told.answer().await {
-            Some(true) => Ok(()),
-            _ => Err(refused("the person did not confirm")),
-        }
-    }
-}
-
-async fn held_keys(node: &Node, target: &str, account: u64) -> Vec<identity::Key> {
-    let ask = abi::encode(&identity::Query::Get { number: account });
-    let answer = backend::signed_query(
-        &node.client,
-        backend::Layer::Confirmed,
-        &*node.signer(),
-        &node.network,
-        target,
-        ask,
-    )
-    .await;
-    match answer
-        .ok()
-        .and_then(|bytes| abi::decode::<identity::Reply>(&bytes).ok())
-    {
-        Some(identity::Reply::Account(Some(account))) => account.keys().to_vec(),
-        _ => Vec::new(),
-    }
 }
 
 /// `stage` names the call in the perf registry (`host_call.<kind>`): its
@@ -514,7 +346,7 @@ pub(in crate::runtime) fn reconnected(view: &mut View, connection: &super::super
         match (follows, node_on(connection)) {
             (Some(Follow::Changes(program)), Some(node)) => {
                 view.replies
-                    .item(id, Ok(methods::encode(&None::<methods::Change>)), false);
+                    .item(id, Ok(wire::encode(&None::<methods::Change>)), false);
                 follow_changes(view, id, node, program);
             }
             (Some(Follow::Heads), Some(node)) => follow_heads(view, id, node),
@@ -528,7 +360,7 @@ pub(in crate::runtime) fn reconnected(view: &mut View, connection: &super::super
 /// `program.changes <program>`: one item per block that wrote to the program,
 /// carrying the keys it wrote.
 pub(super) fn changes(view: &mut View, id: u64, payload: &[u8]) {
-    let program = methods::decode::<String>(payload)
+    let program = wire::decode_asked::<String>(payload)
         .unwrap_or_default()
         .trim()
         .to_owned();
@@ -548,7 +380,7 @@ pub(super) fn changes(view: &mut View, id: u64, payload: &[u8]) {
 
 enum Heard {
     Back,
-    /// It is no longer wanted: it lets go of the feed, and the last
+    /// Its app is behind another: it lets go of the feed, and the last
     /// follower gone, the socket closes.
     Away,
     /// The feed's next item for the view.
@@ -577,7 +409,7 @@ fn follow(view: &mut View, id: u64, node: Node) {
     let replies = view.replies.clone();
     let mut wanted = Wanted::of(view);
     // joined before the socket can send anything, where it may join now
-    let mut joined = wanted.now().then(|| heads_feed(&node.client));
+    let mut joined = wanted.begins().then(|| heads_feed(&node.client));
     let claim = Claim::default();
     let held = claim.clone();
     start(view, id, Some(Follow::Heads), claim, async move {
@@ -585,12 +417,12 @@ fn follow(view: &mut View, id: u64, node: Node) {
         loop {
             let heard = match &joined {
                 None => {
-                    wanted.until(true).await;
+                    wanted.begin().await;
                     Heard::Back
                 }
                 Some((_, slot)) => tokio::select! {
                     item = slot.take() => Heard::Item(item),
-                    () = wanted.until(false) => Heard::Away,
+                    () = wanted.end() => Heard::Away,
                 },
             };
             let item = match heard {
@@ -613,7 +445,7 @@ fn follow(view: &mut View, id: u64, node: Node) {
             // holds no socket while it does not
             let told = tokio::select! {
                 told = replies.subscription_item(&mut drained, &held, id, item) => told,
-                () = wanted.until(false) => {
+                () = wanted.end() => {
                     joined = None;
                     continue;
                 }
@@ -627,62 +459,48 @@ fn follow(view: &mut View, id: u64, node: Node) {
 
 /// `program.changes`' word to re-read everything (`None`).
 fn reread() -> Vec<u8> {
-    methods::encode(&None::<methods::Change>)
+    wire::encode(&None::<methods::Change>)
 }
 
-/// When a view's node subscription holds its socket ([`wanted`]), as
-/// its app and its screen move. A phone behind another
-/// app, or on a tab whose panes are seated but not shown, asks the node
-/// nothing for them: its notices come by push. A desktop pane keeps its
-/// feeds while it is presented, focused or not.
+/// When a view's node subscriptions begin (opened, and on a phone first shown) and end (its app behind
+/// another); being covered moves neither, so a covered view is current when it shows.
 struct Wanted {
     front: tokio::sync::watch::Receiver<bool>,
-    /// the view's screen, where it gates the feeds
-    /// (`OsFacts::feeds_follow_screen`; never a notifier's)
     on_screen: Option<tokio::sync::watch::Receiver<bool>>,
-    presented: Option<tokio::sync::watch::Receiver<bool>>,
 }
 
 impl Wanted {
     fn of(view: &View) -> Self {
-        let gated = crate::contract::os().facts().feeds_follow_screen && view.notifier.is_none();
+        let waits = crate::contract::os().facts().feeds_wait_for_screen && view.notifier.is_none();
         Self {
             front: view.in_front.clone(),
-            on_screen: gated.then(|| view.on_screen.subscribe()),
-            presented: view.notifier.is_none().then(|| view.presented.subscribe()),
+            on_screen: waits.then(|| view.on_screen.subscribe()),
         }
     }
 
-    fn now(&self) -> bool {
-        let shown = self.on_screen.as_ref().map(|shown| *shown.borrow());
-        let presented = self.presented.as_ref().map(|presented| *presented.borrow());
-        wanted(*self.front.borrow(), shown, presented)
+    fn begins(&self) -> bool {
+        let shown = self.on_screen.as_ref().is_none_or(|shown| *shown.borrow());
+        shown && *self.front.borrow()
     }
 
-    /// Once it is wanted (`true`), or once it no longer is.
-    async fn until(&mut self, wanted: bool) {
-        while self.now() != wanted {
-            let Self {
-                front,
-                on_screen,
-                presented,
-            } = self;
-            // a value whose sender is gone moves no more
-            let front = async {
-                if front.changed().await.is_err() {
-                    std::future::pending::<()>().await;
-                }
-            };
+    async fn begin(&mut self) {
+        while !self.begins() {
+            let Self { front, on_screen } = self;
             tokio::select! {
-                () = front => {}
-                () = moved(on_screen) => {}
-                () = moved(presented) => {}
+                () = moved(Some(front)) => {}
+                () = moved(on_screen.as_mut()) => {}
             }
+        }
+    }
+
+    async fn end(&mut self) {
+        while *self.front.borrow() {
+            moved(Some(&mut self.front)).await;
         }
     }
 }
 
-async fn moved(watched: &mut Option<tokio::sync::watch::Receiver<bool>>) {
+async fn moved(watched: Option<&mut tokio::sync::watch::Receiver<bool>>) {
     let moved = match watched {
         Some(watched) => watched.changed().await.is_ok(),
         None => false,
@@ -690,12 +508,6 @@ async fn moved(watched: &mut Option<tokio::sync::watch::Receiver<bool>>) {
     if !moved {
         std::future::pending::<()>().await;
     }
-}
-
-/// Whether a view's node subscription is wanted now: while the app is in
-/// front, where the view's screen gates it while that is on screen, and while it is presented.
-fn wanted(in_front: bool, on_screen: Option<bool>, presented: Option<bool>) -> bool {
-    in_front && on_screen.unwrap_or(true) && presented.unwrap_or(true)
 }
 
 struct Feed<T> {
@@ -852,7 +664,7 @@ impl Drop for Writes {
 
 pub fn writes(client: &RpcClient, program: &str) -> Writes {
     let (tell, heard) = tokio::sync::mpsc::channel(1);
-    let (feed, slot) = changes_feed(client, program);
+    let (feed, slot) = changes_feed(client, program, Hears::Every);
     let follower = rt::task::spawn(async move {
         let _feed = feed;
         loop {
@@ -877,14 +689,16 @@ type Changes = (
 
 type Heads = (std::sync::Arc<Feed<Answer>>, std::sync::Arc<Slot<Answer>>);
 
-fn changes_feed(client: &RpcClient, program: &str) -> Changes {
-    type Kept = Feeds<(String, String), standing::Delivery>;
+fn changes_feed(client: &RpcClient, program: &str, hears: Hears) -> Changes {
+    type Kept = Feeds<(String, String, Hears), standing::Delivery>;
     static FEEDS: OnceLock<Mutex<Kept>> = OnceLock::new();
-    let key = (client.endpoint().to_owned(), program.to_owned());
+    let key = (client.endpoint().to_owned(), program.to_owned(), hears);
     let open = |followers| {
-        let standings = standings_of(client, program);
-        let socket = standing::socket(client.clone(), program.to_owned(), followers, standings);
-        rt::task::spawn(socket)
+        let standings = standings_of(client, program, hears);
+        let (client, program) = (client.clone(), program.to_owned());
+        rt::task::spawn(standing::socket(
+            client, program, hears, followers, standings,
+        ))
     };
     joined(
         FEEDS.get_or_init(Mutex::default),
@@ -894,14 +708,18 @@ fn changes_feed(client: &RpcClient, program: &str) -> Changes {
     )
 }
 
-fn standings_of(client: &RpcClient, program: &str) -> std::sync::Arc<standing::Standings> {
-    type Kept = HashMap<(String, String), std::sync::Weak<standing::Standings>>;
+fn standings_of(
+    client: &RpcClient,
+    program: &str,
+    hears: Hears,
+) -> std::sync::Arc<standing::Standings> {
+    type Kept = HashMap<(String, String, Hears), std::sync::Weak<standing::Standings>>;
     static KEPT: OnceLock<Mutex<Kept>> = OnceLock::new();
     let mut kept = KEPT
         .get_or_init(Mutex::default)
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let key = (client.endpoint().to_owned(), program.to_owned());
+    let key = (client.endpoint().to_owned(), program.to_owned(), hears);
     if let Some(standings) = kept.get(&key).and_then(std::sync::Weak::upgrade) {
         return standings;
     }
@@ -964,7 +782,7 @@ fn joined<K: std::hash::Hash + Eq, T: Clone>(
 }
 
 pub(super) fn heads(view: &mut View, id: u64, payload: &[u8]) {
-    if !payload.is_empty() {
+    if wire::decode_asked::<()>(payload).is_err() {
         view.refuse(
             id,
             refusal::MALFORMED_REQUEST,
@@ -991,7 +809,7 @@ fn end<T: Clone>(followers: &Followers<T>, item: T) {
 }
 
 fn tell_newest(followers: &Followers<Answer>, head: noded::Head) {
-    let item = Ok(methods::encode(&methods::Head {
+    let item = Ok(wire::encode(&methods::Head {
         height: head.height,
         time: head.time,
         id: head.id,
@@ -1088,7 +906,10 @@ impl Drop for NodeTask {
 }
 
 fn call_of(ask: &[u8]) -> Result<methods::Call, wire::Error> {
-    let call: methods::Call = methods::decode(ask).map_err(malformed)?;
+    named(wire::decode_asked(ask).map_err(malformed)?)
+}
+
+fn named(call: methods::Call) -> Result<methods::Call, wire::Error> {
     let target = call.target.trim();
     match program::is_id(target) {
         true => Ok(methods::Call {
@@ -1118,10 +939,10 @@ pub(super) fn enveloped(view: &mut View, id: u64, payload: &[u8]) -> Option<meth
 pub(super) fn query(node: Node, ask: Vec<u8>) -> Answered {
     Box::pin(async move {
         let call = call_of(&ask)?;
-        let layer = node.client.known_capabilities().await.read_layer();
+        let capabilities = node.client.known_capabilities().await.map_err(refused)?;
         backend::signed_query(
             &node.client,
-            layer,
+            capabilities.read_layer(),
             &*node.signer(),
             &node.network,
             &call.target,
@@ -1137,7 +958,7 @@ pub(in crate::runtime) struct Reads(Node);
 
 impl Reads {
     pub(in crate::runtime) async fn read(&self, target: &str, body: Vec<u8>) -> Answer {
-        let ask = methods::encode(&methods::Call {
+        let ask = wire::encode(&methods::Call {
             target: target.to_owned(),
             body,
         });
@@ -1152,8 +973,35 @@ pub(in crate::runtime) fn spawn_reads(
     stage: &'static str,
     then: impl FnOnce(Reads) -> Answered + rt::MaybeSend + 'static,
 ) {
-    let read = move |node: Node, _: Vec<u8>, _: Claim| -> Answered { then(Reads(node)) };
-    spawn_method(view, id, &[], read, stage, None, None);
+    spawn_on(view, id, stage, move |node| then(Reads(node)));
+}
+
+pub(super) fn spawn_on(
+    view: &mut View,
+    id: u64,
+    stage: &'static str,
+    then: impl FnOnce(Node) -> Answered + rt::MaybeSend + 'static,
+) {
+    let on = move |node: Node, _: Vec<u8>, _: Claim| -> Answered { then(node) };
+    spawn_method(view, id, &[], on, stage, None, None);
+}
+
+pub(super) async fn land_unasked(node: &Node, role: &str, op: Vec<u8>) -> Result<(), wire::Error> {
+    let target = node.client.bound(role).await.map_err(refused)?;
+    let sent = send_landed(node.client.clone(), node.seat()?, target, op).await?;
+    match sent {
+        Sent::Landed { outcome, .. } => match outcome {
+            abi::Outcome::Applied { .. } => Ok(()),
+            abi::Outcome::Rejected(refusal) => {
+                Err(wire::Error::new(refusal.reason, refusal.sentence))
+            }
+        },
+        Sent::Refused { refusal, .. } => Err(refusal),
+        Sent::InDoubt { .. } => Err(wire::Error::new(
+            refusal::NODE_FAILED,
+            "the op may be with the node, and nothing here can tell how it ended",
+        )),
+    }
 }
 
 /// `call` as this device signs it: identity's `Create` or `AddKey` in its invited form while the
@@ -1193,7 +1041,7 @@ fn submit(
             let client = node.client.clone();
             let held = outbox::hold(node, program, call).await;
             let applied = matches!(
-                held.as_deref().map(methods::decode::<methods::Submitted>),
+                held.as_deref().map(wire::decode::<methods::Submitted>),
                 Ok(Ok(methods::Submitted::Applied { .. }))
             );
             let spent = spends && applied;
@@ -1230,7 +1078,7 @@ pub async fn send_landed(
     target: String,
     payload: Vec<u8>,
 ) -> Result<Sent, wire::Error> {
-    let signer = seat.seated_signer()?;
+    let signer = seat.seated_signer().map_err(backend::unsigned)?;
     let landing = noded_client::landing::Landing::new(seat.network().as_bytes(), &target, payload);
     let landed = noded_client::landing::land(&client, &signer, landing)
         .await
@@ -1261,7 +1109,7 @@ fn landed_as_sent(landed: noded_client::landing::Landed) -> Result<Sent, wire::E
             until: frame.body.until(),
             refusal: wire::Error::new(refusal.reason, refusal.sentence),
         }),
-        Landed::Unsigned(unsigned) => Err(wire::Error::new(refusal::SESSION_LOCKED, unsigned.0)),
+        Landed::Unsigned(refused) => Err(backend::unsigned(refused)),
     }
 }
 
@@ -1323,7 +1171,7 @@ impl Blob {
 /// not take, or a slice of no file the view holds (or past its end) is
 /// `malformed_request`.
 fn blobs_of(view: &View, payload: &[u8]) -> Result<Vec<Blob>, wire::Error> {
-    let put: methods::PutBlobs = methods::decode(payload).map_err(malformed)?;
+    let put: methods::PutBlobs = wire::decode_asked(payload).map_err(malformed)?;
     if put.blobs.is_empty() {
         return Err(malformed("`op.put` names no blob"));
     }
@@ -1372,7 +1220,7 @@ pub(super) fn spawn_put(view: &mut View, id: u64, payload: &[u8]) {
     let replies = view.replies.clone();
     let putting = move |node, _, held: Claim| -> Answered {
         let sent = move |bytes| {
-            let item = methods::encode(&methods::Putting::Sent(bytes));
+            let item = wire::encode(&methods::Putting::Sent(bytes));
             replies.answer(&held, id, Ok(item), false);
         };
         Box::pin(put(node, blobs, sent))
@@ -1609,7 +1457,7 @@ async fn saved(
     chosen: impl std::future::Future<Output = Result<Option<std::path::PathBuf>, wire::Error>>,
 ) -> Answer {
     let Some(path) = chosen.await? else {
-        return Ok(methods::encode(&false));
+        return Ok(wire::encode(&false));
     };
     let methods::SaveFile { name, blobs } = save;
     let named = move |error: std::io::Error| host_fault(format!("{name}: {error}"));
@@ -1636,7 +1484,7 @@ async fn saved(
         .await
         .map_err(host_fault)?
         .map_err(|persisting| named(persisting.error))?;
-    Ok(methods::encode(&true))
+    Ok(wire::encode(&true))
 }
 
 /// A new file in `folder` for a save to write, made as `File::create`
@@ -1717,7 +1565,7 @@ pub(super) async fn put(
         .seated_frame(&node.client, &target, abi::encode(&op))
         .await?;
     // both followed from before the upload, so nothing between is missed
-    let mut blocks = node.client.changes(noded::RECENT).await.map_err(refused)?;
+    let mut blocks = node.client.heads_kept().await.map_err(refused)?;
     let mut bundles = node.client.changes(&target).await.map_err(refused)?;
     let total: u64 = blobs.iter().map(Blob::len).sum();
     let sent: SentBytes = std::sync::Arc::new(sent);
@@ -1748,7 +1596,7 @@ pub(super) async fn put(
     .await?;
     drop(blocks);
     bundle_held(&mut bundles, bundle).await?;
-    Ok(methods::encode(&methods::Putting::Held(ids)))
+    Ok(wire::encode(&methods::Putting::Held(ids)))
 }
 
 type SentBytes = std::sync::Arc<dyn Fn(u64) + Send + Sync>;
@@ -1799,7 +1647,7 @@ async fn upload(
     }
 }
 
-fn stalled(held: u64, cut: Option<String>) -> wire::Error {
+fn stalled(held: u64, cut: Option<Phrase>) -> wire::Error {
     match cut {
         Some(cut) => refused(noded_client::Error::Transport(cut)),
         None => wire::Error::new(
@@ -1883,7 +1731,7 @@ async fn bundle_held(
 
 async fn lapsed(
     node: &Node,
-    blocks: &mut (impl futures::Stream<Item = noded_client::Result<noded::Change>> + Unpin),
+    blocks: &mut (impl futures::Stream<Item = noded_client::Result<noded::Head>> + Unpin),
     id: [u8; 32],
     until: u64,
     heard: &mut Option<u64>,
@@ -1893,9 +1741,9 @@ async fn lapsed(
         tx: noded::TxRef::Hash(id),
         most: 0,
     };
-    while let Some(change) = blocks.next().await {
-        let height = match change {
-            Ok(change) => change.height,
+    while let Some(head) = blocks.next().await {
+        let height = match head {
+            Ok(head) => head.height,
             Err(error) => return refused(error),
         };
         *heard = Some(height);
@@ -1922,13 +1770,13 @@ async fn lapsed(
     )
 }
 
-/// The bundle the block that carries frame `id` put, read off `blocks` (a
-/// change a block): the program's refusal where it rejected the put, and
+/// The bundle the block that carries frame `id` put, read off `blocks` (the
+/// node's heads): the program's refusal where it rejected the put, and
 /// `anchor` once a block at `until` (the last that may carry the frame)
 /// came without it.
 async fn landed(
     node: &Node,
-    blocks: &mut (impl futures::Stream<Item = noded_client::Result<noded::Change>> + Unpin),
+    blocks: &mut (impl futures::Stream<Item = noded_client::Result<noded::Head>> + Unpin),
     id: [u8; 32],
     until: u64,
     heard: Option<u64>,
@@ -1945,7 +1793,7 @@ async fn landed(
 
 async fn landed_receipt(
     client: &RpcClient,
-    blocks: &mut (impl futures::Stream<Item = noded_client::Result<noded::Change>> + Unpin),
+    blocks: &mut (impl futures::Stream<Item = noded_client::Result<noded::Head>> + Unpin),
     id: [u8; 32],
     until: u64,
     heard: Option<u64>,
@@ -1956,7 +1804,7 @@ async fn landed_receipt(
         most: 0,
     };
     let heard = futures::stream::iter(heard.map(Ok::<u64, noded_client::Error>));
-    let mut heights = heard.chain(blocks.map(|change| change.map(|change| change.height)));
+    let mut heights = heard.chain(blocks.map(|head| head.map(|head| head.height)));
     while let Some(height) = heights.next().await {
         let height = height.map_err(refused)?;
         let located = client.tx(&ask).await.map_err(refused)?;
@@ -1984,7 +1832,7 @@ async fn landed_receipt(
 
 /// The blob id a `blob.*` ask spells, `sha256:<hex>` or `sha1:<hex>`.
 fn blob_id(ask: &[u8]) -> Result<abi::BlobId, wire::Error> {
-    let id: String = methods::decode(ask).map_err(malformed)?;
+    let id: String = wire::decode_asked(ask).map_err(malformed)?;
     blob_named(&id)
 }
 
@@ -2014,7 +1862,7 @@ pub(super) fn blob_manifest(node: Node, ask: Vec<u8>) -> Answered {
         use view_wire::manifest::{MANIFEST_SECTION, read_manifest};
         let id = blob_id(&ask)?;
         let Some(bytes) = kept_blob(&node, &id).await? else {
-            return Ok(methods::encode(&None::<methods::Manifested>));
+            return Ok(wire::encode(&None::<methods::Manifested>));
         };
         let view = section(&bytes, VIEW_SECTION)
             // no section: the blob is a view itself, or carries none
@@ -2023,7 +1871,7 @@ pub(super) fn blob_manifest(node: Node, ask: Vec<u8>) -> Answered {
                 size: view.len() as u64,
                 manifest: read_manifest(view),
             });
-        Ok(methods::encode(&Some(methods::Manifested {
+        Ok(wire::encode(&Some(methods::Manifested {
             size: bytes.len() as u64,
             view,
         })))
@@ -2032,13 +1880,13 @@ pub(super) fn blob_manifest(node: Node, ask: Vec<u8>) -> Answered {
 
 pub(super) fn blob_section(node: Node, ask: Vec<u8>) -> Answered {
     Box::pin(async move {
-        let asked: methods::SectionAsk = methods::decode(&ask).map_err(malformed)?;
+        let asked: methods::SectionAsk = wire::decode_asked(&ask).map_err(malformed)?;
         let id = blob_named(&asked.id)?;
         let Some(bytes) = kept_blob(&node, &id).await? else {
-            return Ok(methods::encode(&None::<methods::Sectioned>));
+            return Ok(wire::encode(&None::<methods::Sectioned>));
         };
         let section = backend::views::section(&bytes, &asked.name).map(<[u8]>::to_vec);
-        Ok(methods::encode(&Some(methods::Sectioned { section })))
+        Ok(wire::encode(&Some(methods::Sectioned { section })))
     })
 }
 
@@ -2057,7 +1905,9 @@ fn held_or_refused(
     match read {
         Ok(bytes) => Ok(Some(bytes)),
         Err(Fetch::NotHeld) => Ok(None),
-        Err(Fetch::Unreachable(reason)) => Err(wire::Error::new(refusal::RPC_CLIENT, reason)),
+        Err(unreached @ Fetch::Unreachable(_)) => {
+            Err(wire::Error::new(refusal::RPC_CLIENT, unreached.to_string()))
+        }
         Err(error) => Err(host_fault(error)),
     }
 }
@@ -2067,17 +1917,17 @@ pub(super) fn blob_get(node: Node, ask: Vec<u8>) -> Answered {
         let id = blob_id(&ask)?;
         let read = backend::blobs::kept_bytes(&node.client, &id).await;
         let body = held_or_refused(read.map(|(body, _)| body))?;
-        Ok(methods::encode(&body.map(|body| body.to_vec())))
+        Ok(wire::encode(&body.map(|body| body.to_vec())))
     })
 }
 
 pub(super) fn status(node: Node, ask: Vec<u8>) -> Answered {
     Box::pin(async move {
-        if !ask.is_empty() {
+        if wire::decode_asked::<()>(&ask).is_err() {
             return Err(malformed("chain.status takes no payload"));
         }
         let status = node.client.status().await.map_err(refused)?;
-        Ok(methods::encode(&methods::NodeStatus {
+        Ok(wire::encode(&methods::NodeStatus {
             chain_id: status.network,
             time: status.time,
             block_time_ms: status.block_time_ms,
@@ -2094,7 +1944,7 @@ pub(super) fn status(node: Node, ask: Vec<u8>) -> Answered {
 
 pub(super) fn network(node: Node, ask: Vec<u8>) -> Answered {
     Box::pin(async move {
-        if !ask.is_empty() {
+        if wire::decode_asked::<()>(&ask).is_err() {
             return Err(malformed("chain.network takes no payload"));
         }
         let network = node.client.network().await.map_err(|error| match error {
@@ -2112,7 +1962,7 @@ pub(super) fn network(node: Node, ask: Vec<u8>) -> Answered {
                 signed: peer.signed,
             })
             .collect();
-        Ok(methods::encode(&methods::NetworkStatus {
+        Ok(wire::encode(&methods::NetworkStatus {
             height: network.height,
             members,
         }))
@@ -2127,13 +1977,13 @@ pub(super) fn device_invite(node: Node, _: Vec<u8>) -> Answered {
                 "This device holds no access info for this node to put in an invite.",
             ));
         };
-        Ok(methods::encode(&methods::DeviceInvite { key, text }))
+        Ok(wire::encode(&methods::DeviceInvite { key, text }))
     })
 }
 
 pub(super) fn invite(node: Node, ask: Vec<u8>) -> Answered {
     Box::pin(async move {
-        let ttl = methods::decode::<methods::CreateInvite>(&ask)
+        let ttl = wire::decode_asked::<methods::CreateInvite>(&ask)
             .map_err(malformed)?
             .ttl_days;
         if ttl == 0 {
@@ -2154,7 +2004,7 @@ pub(super) fn invite(node: Node, ask: Vec<u8>) -> Answered {
                 "Only the machine running this node can mint its invites.",
             ));
         };
-        minted.await
+        Ok(wire::encode(&minted.await?))
     })
 }
 
@@ -2213,7 +2063,7 @@ pub(super) fn blocks(node: Node, ask: Vec<u8>) -> Answered {
             most,
         };
         let page = node.client.blocks(&page).await.map_err(refused)?;
-        Ok(methods::encode(&methods::BlockList {
+        Ok(wire::encode(&methods::BlockList {
             blocks: page.blocks.into_iter().map(block_of).collect(),
             listed_from: page.listed_from,
         }))
@@ -2231,20 +2081,20 @@ pub(super) fn block(node: Node, ask: Vec<u8>) -> Answered {
         };
         let ask = noded::BlockAsk { by, most };
         let block = node.client.block(&ask).await.map_err(refused)?;
-        Ok(methods::encode(&block.map(block_of)))
+        Ok(wire::encode(&block.map(block_of)))
     })
 }
 
 pub(super) fn tx(node: Node, ask: Vec<u8>) -> Answered {
     Box::pin(async move {
-        let ask: methods::TxAsk = methods::decode(&ask).map_err(malformed)?;
+        let ask: methods::TxAsk = wire::decode_asked(&ask).map_err(malformed)?;
         let tx = match ask.tx {
             methods::TxRef::At { height, position } => noded::TxRef::At { height, position },
             methods::TxRef::Hash(hash) => noded::TxRef::Hash(hash),
         };
         let ask = noded::TxAsk { tx, most: ask.most };
         let located = node.client.tx(&ask).await.map_err(refused)?;
-        Ok(methods::encode(&located.map(|located| methods::Located {
+        Ok(wire::encode(&located.map(|located| methods::Located {
             height: located.height,
             position: located.position,
             time: located.time,
@@ -2288,7 +2138,7 @@ pub(super) fn facts(node: Node, ask: Vec<u8>) -> Answered {
             methods::ChainFacts::decode_request(&ask).map_err(malformed)?;
         let ask = noded::FactsAsk { before, limit };
         let page = node.client.block_facts(&ask).await.map_err(refused)?;
-        Ok(methods::encode(&methods::FactsPage {
+        Ok(wire::encode(&methods::FactsPage {
             blocks: page.blocks.into_iter().map(facts_of).collect(),
             listed_from: page.listed_from,
         }))
@@ -2313,7 +2163,7 @@ pub(super) fn txs(node: Node, ask: Vec<u8>) -> Answered {
             limit,
         };
         let page = node.client.txs(&range).await.map_err(refused)?;
-        Ok(methods::encode(&methods::TxPage {
+        Ok(wire::encode(&methods::TxPage {
             txs: page.txs.into_iter().map(summary_of).collect(),
             next: page.next.map(|place| methods::TxPlace {
                 height: place.height,

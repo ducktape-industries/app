@@ -30,7 +30,7 @@ pub(in crate::shell) struct Seed {
     pub(in crate::shell) prefs: Prefs,
     pub(in crate::shell) active: Option<&'static str>,
     pub(in crate::shell) layout: Option<Layout>,
-    pub(in crate::shell) toast: String,
+    pub(in crate::shell) toast: ducktape_host::locale::Phrase,
 }
 
 impl Seed {
@@ -49,7 +49,7 @@ impl Seed {
             prefs: Prefs::load(),
             active: None,
             layout: None,
-            toast: String::new(),
+            toast: ducktape_host::locale::Phrase::default(),
         }
     }
 }
@@ -353,8 +353,9 @@ pub(in crate::shell) fn open_help(app: &Entities, native: &mut VisualTestContext
 }
 
 pub(in crate::shell) fn toast(app: &Entities, said: &str, native: &mut VisualTestContext) {
-    app.toast
-        .update(native, |toast, cx| toast.failed(said.to_owned(), cx));
+    app.toast.update(native, |toast, cx| {
+        toast.failed(ducktape_host::locale::Phrase::as_is(said.to_owned()), cx)
+    });
     native.run_until_parked();
 }
 

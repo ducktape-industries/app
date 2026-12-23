@@ -3,7 +3,7 @@
 use crate::perf::Key;
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
-use view_wire::{Event, methods};
+use view_wire::{self as wire, Event, methods};
 
 pub(crate) fn enabled() -> bool {
     static ENABLED: OnceLock<bool> = OnceLock::new();
@@ -171,11 +171,11 @@ struct Details {
 
 fn asked(kind: Kind, payload: &[u8]) -> (Option<String>, Option<u8>) {
     match kind {
-        Kind::Query | Kind::Watch => match methods::decode::<methods::Call>(payload) {
+        Kind::Query | Kind::Watch => match wire::decode_asked::<methods::Call>(payload) {
             Ok(call) => (Some(call.target), call.body.first().copied()),
             Err(_) => (None, None),
         },
-        Kind::Changes => (methods::decode::<String>(payload).ok(), None),
+        Kind::Changes => (wire::decode_asked::<String>(payload).ok(), None),
         Kind::Submit | Kind::Heads | Kind::Id => (None, None),
     }
 }
@@ -196,13 +196,13 @@ fn details(kind: Kind, result: &Result<Vec<u8>, view_wire::Error>) -> Details {
     match kind {
         Kind::Submit => submission(bytes),
         Kind::Heads => {
-            details.height = methods::decode::<methods::Head>(bytes)
+            details.height = wire::decode::<methods::Head>(bytes)
                 .ok()
                 .map(|head| head.height);
             details
         }
         Kind::Changes => {
-            details.height = methods::decode::<Option<methods::Change>>(bytes)
+            details.height = wire::decode::<Option<methods::Change>>(bytes)
                 .ok()
                 .flatten()
                 .map(|change| change.height);
@@ -214,7 +214,7 @@ fn details(kind: Kind, result: &Result<Vec<u8>, view_wire::Error>) -> Details {
         }
         Kind::Watch => {
             details.bytes = Some(bytes.len());
-            details.moved = Some(bytes.first() == Some(&0));
+            details.moved = Some(matches!(wire::decode(bytes), Ok(methods::Pushed(None))));
             details
         }
         Kind::Id => details,
@@ -230,7 +230,7 @@ fn submission(bytes: &[u8]) -> Details {
         bytes: None,
         moved: None,
     };
-    let Ok(submitted) = methods::decode::<methods::Submitted>(bytes) else {
+    let Ok(submitted) = wire::decode::<methods::Submitted>(bytes) else {
         return details;
     };
     let (stage, outcome, frame) = match submitted {

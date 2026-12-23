@@ -1,6 +1,7 @@
 //! GPUI rendering of the existing WASM tree. Widget identities retain native
 //! input state; interaction uses the same semantic events the views consume.
 
+use ducktape_locale::{Tongue, Words};
 use gpui_base::StyledExt as _;
 use gpui_kit::MouseUpEvent;
 use gpui_kit::base::FocusTrapElement as _;
@@ -76,6 +77,8 @@ mod svg_check;
 mod svg_limits;
 mod text;
 mod tips;
+mod title_row;
+pub use title_row::{RowEnd, RowEnds};
 mod tooltip_containment;
 mod uniform;
 mod variable_list;
@@ -393,6 +396,7 @@ pub struct ViewTree {
     /// page on top; and the swipe dragging that page off.
     kept: std::collections::BTreeMap<u32, Entity<ViewTree>>,
     finger: Option<page_motion::Finger>,
+    title_row: title_row::TitleRow,
     back_queued: bool,
     /// A drawn sheet's detent and drag.
     sheets: HashMap<AuthoredPath, sheet::SheetState>,
@@ -552,6 +556,7 @@ impl ViewTree {
             page_motion: None,
             kept: Default::default(),
             finger: None,
+            title_row: Default::default(),
             back_queued: false,
             leaving: None,
             leaving_at: None,

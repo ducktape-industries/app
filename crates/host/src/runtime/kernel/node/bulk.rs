@@ -1,5 +1,7 @@
 //! `op.bulk`: one act's ops signed as one `$bulk` frame that lands whole or not at all. Each step
-//! is asked as `op.submit` asks it (`consent::needed`); when any asks, one card shows every step.
+//! is asked as `op.submit` asks it (`consent`); when any asks, one card shows every step.
+use super::super::super::consent;
+use super::asking::description;
 use super::*;
 
 pub(in crate::runtime::kernel) fn spawn_bulk(
@@ -8,49 +10,48 @@ pub(in crate::runtime::kernel) fn spawn_bulk(
     payload: &[u8],
     own: Option<u64>,
 ) {
-    let steps = match methods::decode::<Vec<methods::BulkStep>>(payload) {
+    let steps = match wire::decode_asked::<Vec<methods::BulkStep>>(payload) {
         Ok(steps) => steps,
         Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
     };
     if let Err(why) = well_formed(&steps) {
         return view.refuse(id, refusal::MALFORMED_REQUEST, why);
     }
-    let roles = view.connection.on.roster().roles();
-    let asks: Vec<Option<consent::Words>> = steps
-        .iter()
-        .map(|step| {
-            let needed =
-                consent::needed(view.program, roles.as_ref(), &step.target, &step.body, own);
-            match needed {
-                Some(_) if view.allowed.holds(&step.target) => None,
-                needed => needed,
+    let roster = view.connection.on.roster().clone();
+    let roles = roster.roles();
+    let steps: Vec<Step> = steps
+        .into_iter()
+        .map(|mut step| {
+            step.target = roster.current(&step.target);
+            let signing = consent::Signing {
+                program: view.program.to_owned(),
+                roles: roles.clone(),
+                target: step.target.clone(),
+                body: step.body.clone(),
+                own,
+            };
+            let role = signing.role().filter(|_| !view.allowed.holds(&step.target));
+            Step {
+                step,
+                signing,
+                role,
             }
         })
         .collect();
-    let asked = match asks.iter().any(Option::is_some) {
-        true => {
-            if !may_ask(view, id) {
-                return;
-            }
-            Some(Asked {
-                waiting: consent::waiting(),
-                program: view.program,
-                instance: view.instance,
-                roles,
-                own,
-                asks,
-            })
-        }
-        false => None,
+    let role_asks = steps.iter().any(|step| step.role.is_some());
+    let Some(admitted) = Admitted::of(view, id, role_asks) else {
+        return;
+    };
+    let asked = Asked {
+        asker: Asker::of(view),
+        admitted,
     };
     let program = view.program;
     let send = move |node: Node, _: Vec<u8>, _: Claim| -> Answered {
         Box::pin(async move {
-            if let Some(asked) = asked {
-                asked.yes(&node, &steps).await?;
-            }
+            asked.yes(&node, &steps).await?;
             let bulk = abi::bulk::Bulk {
-                steps: steps.into_iter().map(step_of).collect(),
+                steps: steps.into_iter().map(|it| step_of(it.step)).collect(),
             };
             let call = methods::Call {
                 target: abi::bulk::PROGRAM.to_owned(),
@@ -112,101 +113,124 @@ fn step_of(step: methods::BulkStep) -> abi::bulk::Step {
     }
 }
 
+struct Step {
+    step: methods::BulkStep,
+    signing: consent::Signing,
+    role: Option<consent::RoleAsk>,
+}
+
 /// A bulk's ask: the card goes up only once every step's row is whole.
 struct Asked {
-    waiting: &'static consent::Queue,
-    program: &'static str,
-    instance: u64,
-    roles: Option<abi::Roles>,
-    own: Option<u64>,
-    asks: Vec<Option<consent::Words>>,
+    asker: Asker,
+    admitted: Admitted,
 }
 
 impl Asked {
-    async fn yes(self, node: &Node, steps: &[methods::BulkStep]) -> Result<(), wire::Error> {
-        let mut rows = Vec::with_capacity(steps.len());
-        for ((index, step), words) in steps.iter().enumerate().zip(self.asks) {
-            rows.push(row(node, index, step, words).await.map_err(malformed)?);
+    async fn yes(self, node: &Node, steps: &[Step]) -> Result<(), wire::Error> {
+        let mut taking = Vec::with_capacity(steps.len());
+        for (index, step) in steps.iter().enumerate() {
+            taking.push(step.takes(node, index).await?);
         }
-        let words = consent::bulk(self.program, self.roles.as_ref(), self.own, rows);
-        let refused = |message: &str| wire::Error::new(refusal::CONSENT_REFUSED, message);
-        let Some(mut told) = consent::queue_in(self.waiting, self.program, self.instance, words)
-        else {
-            return Err(refused(
-                "another confirmation for this view is still waiting",
-            ));
+        let takes_nothing = taking.iter().all(|takes| *takes == consent::Takes::Nothing);
+        let role_asks = steps.iter().any(|step| step.role.is_some());
+        if takes_nothing && !role_asks {
+            return Ok(());
+        }
+        self.admitted.admit(node)?;
+        let mut reads = Vec::with_capacity(steps.len());
+        for ((index, step), takes) in steps.iter().enumerate().zip(taking) {
+            reads.push(step.read(node, index, takes).await.map_err(malformed)?);
+        }
+        let Some(first) = steps.first().map(|step| &step.signing) else {
+            return Ok(());
         };
-        consent::moved();
-        match told.answer().await {
-            Some(true) => Ok(()),
-            _ => Err(refused("the person did not confirm")),
-        }
+        let names = asking::names(node, first.identity(), first.own, &reads).await;
+        let shown: Vec<consent::Step> = (steps.iter().zip(&reads))
+            .map(|(step, read)| consent::Step {
+                signing: &step.signing,
+                role: step.role,
+                read,
+            })
+            .collect();
+        self.asker.show(consent::bulk(first, &shown, &names)).await
     }
 }
 
-async fn row(
-    node: &Node,
-    index: usize,
-    step: &methods::BulkStep,
-    words: Option<consent::Words>,
-) -> Result<consent::Row, String> {
-    let target = step.target.clone();
-    let (worded, warning) = match words {
-        Some(words) if !words.described => (Some(words), String::new()),
-        Some(words) => (None, words.card.warning),
-        None => (None, String::new()),
-    };
-    if let Some(mut words) = worded {
-        if !step.fills.is_empty() {
-            return Err(format!(
-                "this app words step {} itself, so its card cannot show what an earlier step fills into it",
-                index + 1
-            ));
+impl Step {
+    /// What the step takes away. One that takes something away as it stands, or would with what an
+    /// earlier step fills in, is refused with a fill: no card could show what it takes.
+    async fn takes(&self, node: &Node, index: usize) -> Result<consent::Takes, wire::Error> {
+        let mut takes = super::super::describe::takes(node, &self.signing).await?;
+        if self.step.fills.is_empty() {
+            return Ok(takes);
         }
-        if let Some(removal) = words.removal.clone() {
-            let keys = held_keys(node, &step.target, removal.account).await;
-            words.removing(&keys, &node.signer().public_key());
+        for byte in [0x00, 0xFF] {
+            let mut filled = self.signing.clone();
+            for fill in &self.step.fills {
+                filled.body = written(&filled.body, fill, byte);
+            }
+            let filled = super::super::describe::takes(node, &filled).await?;
+            if [&takes, &filled]
+                .iter()
+                .any(|it| matches!(it, consent::Takes::Away(_)))
+            {
+                return Err(malformed(format!(
+                    "step {} takes something away, and its card cannot show what an earlier step fills into it",
+                    index + 1
+                )));
+            }
+            if filled == consent::Takes::Unread {
+                takes = filled;
+            }
         }
-        return Ok(consent::Row::Worded { target, words });
+        Ok(takes)
     }
-    let description = described(node, index, step).await?;
-    Ok(consent::Row::Described {
-        target,
-        description,
-        len: step.body.len(),
-        warning,
-    })
+
+    async fn read(
+        &self,
+        node: &Node,
+        index: usize,
+        takes: consent::Takes,
+    ) -> Result<consent::Read, String> {
+        let (description, filled) = described(node, index, &self.step).await?;
+        if self.step.fills.is_empty() {
+            return Ok(asking::read(node, &self.signing, takes, description).await);
+        }
+        Ok(consent::Read {
+            description,
+            filled,
+            takes,
+            keys: Vec::new(),
+            signer: Vec::new(),
+        })
+    }
 }
 
+/// The step as sent, and where what earlier steps fill in goes among its fields.
 async fn described(
     node: &Node,
     index: usize,
     step: &methods::BulkStep,
-) -> Result<Option<methods::Description>, String> {
+) -> Result<(Option<methods::Description>, Vec<(usize, u32)>), String> {
     let sent = description(node, &step.target, step.body.clone()).await;
     if step.fills.is_empty() {
-        return Ok(sent);
+        return Ok((sent, Vec::new()));
     }
-    let Some(mut shown) = sent else {
+    let Some(shown) = sent else {
         return Err(format!(
             "{} describes no op of step {}, so its card cannot show what an earlier step fills into it",
             step.target,
             index + 1
         ));
     };
+    let mut filled = Vec::with_capacity(step.fills.len());
     for fill in &step.fills {
         let low = description(node, &step.target, written(&step.body, fill, 0x00)).await;
         let high = description(node, &step.target, written(&step.body, fill, 0xFF)).await;
-        consent::fill_shown(&mut shown, low.as_ref(), high.as_ref(), fill.step)?;
+        let field = consent::filled_field(&shown, low.as_ref(), high.as_ref(), fill.step)?;
+        filled.push((field, fill.step));
     }
-    Ok(Some(shown))
-}
-
-async fn description(node: &Node, target: &str, op: Vec<u8>) -> Option<methods::Description> {
-    super::super::describe::described(node, target, op)
-        .await
-        .ok()
-        .flatten()
+    Ok((Some(shown), filled))
 }
 
 fn written(body: &[u8], fill: &methods::BulkFill, byte: u8) -> Vec<u8> {

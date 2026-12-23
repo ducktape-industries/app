@@ -26,6 +26,7 @@ use super::{ArtifactPane, EmptyPane, HaloLogPane, HelpPane, MemoryPane, OverlayL
 use crate::a11y::Control as _;
 use crate::a11y::Named as _;
 use crate::runtime::Seat;
+use ducktape_host::locale::{Tongue, Words};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::collections::HashMap;
@@ -668,7 +669,7 @@ impl Render for PaneView {
                 .control(
                     Role::Group,
                     match &drawn.title {
-                        Some(title) => format!("{}, {title}", drawn.label),
+                        Some(title) => Words::as_is(format!("{}, {title}", drawn.label)),
                         None => drawn.label.clone(),
                     },
                 )
@@ -742,11 +743,11 @@ impl PaneAction {
         self,
         label: &str,
         program: &str,
-        t: ducktape_host::locale::Tongue,
-    ) -> (&'static str, String, gpui_kit::assets::IconName) {
+        t: Tongue,
+    ) -> (&'static str, Words, gpui_kit::assets::IconName) {
         use gpui_kit::assets::IconName;
         let window = match program {
-            layout::EMPTY => t.says("empty window", "빈 창").to_owned(),
+            layout::EMPTY => t.says("empty window", "빈 창"),
             _ => t.says(format!("{label} window"), format!("{label} 창")),
         };
         match self {
@@ -760,8 +761,7 @@ impl PaneAction {
             ),
             Self::Restore => (
                 "restore",
-                t.says("Put every window back", "모든 창 제자리로")
-                    .to_owned(),
+                t.says("Put every window back", "모든 창 제자리로"),
                 IconName::WindowRestore,
             ),
             Self::PopOut => (
@@ -793,11 +793,7 @@ impl PaneAction {
                 ),
                 IconName::Link,
             ),
-            Self::Back => (
-                "back",
-                t.says("Back", "뒤로").to_owned(),
-                IconName::ArrowLeft,
-            ),
+            Self::Back => ("back", t.says("Back", "뒤로"), IconName::ArrowLeft),
         }
     }
 }
@@ -864,11 +860,8 @@ impl Strip {
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         let hover = ink.surface;
-        let (id, name, glyph) = action.parts(
-            &self.drawn.read(cx).get().label,
-            program,
-            ducktape_host::locale::Tongue::of(cx),
-        );
+        let (id, name, glyph) =
+            action.parts(&self.drawn.read(cx).get().label, program, Tongue::of(cx));
         let tip = SharedString::from(name.clone());
         crate::a11y::keyboard(
             div()
@@ -1008,18 +1001,18 @@ impl Strip {
         ink: &super::super::ink::Ink,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let t = ducktape_host::locale::Tongue::of(cx);
+        let t = Tongue::of(cx);
         use super::super::ink::*;
         use crate::runtime::notify::Permission;
         let name = self.drawn.read(cx).get().label.clone();
         let at = crate::runtime::slug(program);
         let (notifications, prefs) = (self.notifications.clone(), self.prefs.clone());
-        let button = |id: &str, text: &'static str, filled: bool, answer: Box<dyn Fn(&mut App)>| {
+        let button = |id: &str, text: Words, filled: bool, answer: Box<dyn Fn(&mut App)>| {
             bar_button(format!("notify-ask/{at}/{id}"), text, filled, ink, answer)
         };
         bar(
             format!("notify-ask/{at}"),
-            ducktape_host::locale::Tongue::of(cx).says(
+            Tongue::of(cx).says(
                 format!("{name} wants to show desktop notifications"),
                 format!("{name}에서 데스크톱 알림을 보내려고 합니다"),
             ),
@@ -1037,12 +1030,14 @@ impl Strip {
                 .flex()
                 .flex_col()
                 .gap(px(1.))
-                .child(sans(500, 14.).text_color(ink.ink).child(
-                    ducktape_host::locale::Tongue::of(cx).says(
-                        format!("{name} wants to show desktop notifications"),
-                        format!("{name}에서 데스크톱 알림을 보내려고 합니다"),
-                    ),
-                )),
+                .child(
+                    sans(500, 14.)
+                        .text_color(ink.ink)
+                        .child(Tongue::of(cx).says(
+                            format!("{name} wants to show desktop notifications"),
+                            format!("{name}에서 데스크톱 알림을 보내려고 합니다"),
+                        )),
+                ),
         )
         .child(button("allow", t.says("Allow", "허용"), true, {
             let notifications = notifications.clone();
@@ -1068,7 +1063,7 @@ impl Strip {
     }
 }
 
-fn bar(id: String, announced: String, ink: &super::super::ink::Ink) -> Stateful<Div> {
+fn bar(id: String, announced: Words, ink: &super::super::ink::Ink) -> Stateful<Div> {
     crate::a11y::live(
         div().id(SharedString::from(id)),
         Role::Group,
@@ -1088,7 +1083,7 @@ fn bar(id: String, announced: String, ink: &super::super::ink::Ink) -> Stateful<
 
 fn bar_button(
     id: String,
-    text: &'static str,
+    text: Words,
     filled: bool,
     ink: &super::super::ink::Ink,
     answer: Box<dyn Fn(&mut App)>,
@@ -1097,7 +1092,7 @@ fn bar_button(
     crate::a11y::keyboard(
         sans(500, 14.)
             .id(SharedString::from(id))
-            .control(Role::Button, text)
+            .control(Role::Button, text.clone())
             .h(px(tall(30.)))
             .px(px(12.))
             .flex()
@@ -1142,7 +1137,7 @@ impl Render for Strip {
         if self.kind != WindowKind::Console {
             let name = match &shown.title {
                 Some(title) => format!("{} — {title}", shown.label),
-                None => shown.label.clone(),
+                None => shown.label.to_string(),
             };
             if name != self.os_title {
                 window.set_window_title(&name);

@@ -8,6 +8,7 @@
 //! two: the feeds, [`Device`], [`Status`] and the four functions are the
 //! whole surface (each OS lists its own microphones and speakers:
 //! `platform::audio_devices`).
+use ducktape_locale::{Both, Phrase, Tongue, phrase};
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -40,9 +41,10 @@ pub(crate) fn moved(feed: &MicFeed, named: Option<&str>, moved: Moved) {
     match (named, moved.heard) {
         (Some(named), heard) if heard.as_ref().is_none_or(|heard| heard.id != named) => {
             if matches!(status, Status::Starting | Status::Live) {
-                feed.end(Status::Gone(
-                    "The microphone you picked is no longer in use.".into(),
-                ));
+                feed.end(Status::Gone(phrase(
+                    "The microphone you picked is no longer in use.",
+                    "고르신 마이크를 더 이상 쓰고 있지 않습니다.",
+                )));
             }
         }
         (None, Some(heard)) => feed.set_status(status, heard.name),
@@ -60,8 +62,8 @@ pub(crate) trait Hears: Sink {
 }
 
 impl Sink for CameraFeed {
-    fn told(&self, status: &Status, device: &str) {
-        self.set_device(device.into());
+    fn told(&self, status: &Status, device: &Phrase) {
+        self.set_device(device.clone());
         self.set_status(status.clone());
     }
 }
@@ -98,8 +100,8 @@ impl Metered {
 }
 
 impl Sink for Metered {
-    fn told(&self, status: &Status, device: &str) {
-        self.feed.set_status(status.clone(), device.into());
+    fn told(&self, status: &Status, device: &Phrase) {
+        self.feed.set_status(status.clone(), device.clone());
     }
 }
 
@@ -217,7 +219,7 @@ pub(crate) fn start_screen(feed: Arc<CameraFeed>) {
             shared(open(&feed), &feed)
         });
     if let Err(error) = spawned {
-        unstarted.set_status(Status::Failed(error.to_string()));
+        unstarted.set_status(Status::failed(&error));
     }
 }
 
@@ -303,10 +305,13 @@ pub(crate) fn stream(mut camera: impl Source, to: &impl Pictures) -> Option<Stat
             Err(status) => break Some(status),
             Ok(Got::Nothing) => match last {
                 Some(at) if at.elapsed() > CAMERA_FRAME_SILENCE_TIMEOUT => {
-                    break Some(Status::Gone(String::new()));
+                    break Some(Status::Gone(Phrase::default()));
                 }
                 None if opened.elapsed() > CAMERA_FIRST_FRAME_TIMEOUT => {
-                    break Some(Status::Failed("the camera sent no picture".into()));
+                    break Some(Status::Failed(phrase(
+                        "The camera sent no picture.",
+                        "카메라에서 영상이 오지 않습니다.",
+                    )));
                 }
                 _ => {}
             },
@@ -337,7 +342,7 @@ pub(crate) fn lease_microphone(device: Option<String>, feed: Arc<MicFeed>) -> Ar
         .name("av-meter".into())
         .spawn(move || meter(&metered, speaker::lease));
     if let Err(error) = spawned {
-        feed.set_playback(Playback::Failed(error.to_string()));
+        feed.set_playback(Playback::Failed(theirs(&error)));
     }
     Lease::new(move || {
         lease.end();
@@ -350,18 +355,26 @@ pub(crate) fn refused(error: &cpal::Error) -> Status {
         cpal::ErrorKind::DeviceBusy => Status::Busy,
         cpal::ErrorKind::PermissionDenied => Status::Denied,
         cpal::ErrorKind::DeviceNotAvailable => Status::NoDevice,
-        _ => Status::Failed(error.to_string().chars().take(200).collect()),
+        _ => Status::Failed(Phrase::as_is(
+            error.to_string().chars().take(200).collect::<String>(),
+        )),
     }
 }
 
-fn ended(error: &cpal::Error, device: &str) -> Status {
+const MICROPHONE: Both<&str> = Both::new("microphone", "마이크");
+pub(crate) const SPEAKER: Both<&str> = Both::new("speaker", "스피커");
+
+fn ended(error: &cpal::Error, device: Both<&str>) -> Status {
+    let (en, ko) = (device.of(Tongue::English), device.of(Tongue::Korean));
     match error.kind() {
-        cpal::ErrorKind::DeviceNotAvailable => {
-            Status::Gone(format!("The {device} was disconnected."))
-        }
-        cpal::ErrorKind::StreamInvalidated => {
-            Status::Gone(format!("The system stopped the {device}."))
-        }
+        cpal::ErrorKind::DeviceNotAvailable => Status::Gone(phrase(
+            format!("The {en} was disconnected."),
+            format!("{ko} 연결이 끊어졌습니다."),
+        )),
+        cpal::ErrorKind::StreamInvalidated => Status::Gone(phrase(
+            format!("The system stopped the {en}."),
+            format!("시스템이 {ko}를 껐습니다."),
+        )),
         _ => refused(error),
     }
 }
@@ -379,7 +392,7 @@ pub(crate) enum StreamEvent {
 pub(crate) fn stream_event(
     error: &cpal::Error,
     routed_in_place: bool,
-    device: &str,
+    device: Both<&str>,
 ) -> StreamEvent {
     match error.kind() {
         cpal::ErrorKind::DeviceChanged | cpal::ErrorKind::StreamInvalidated if routed_in_place => {
@@ -421,7 +434,7 @@ fn serve_microphone(owner: &'static Owner<dyn Hears>, device: &Option<String>) -
     };
     let stream = match capture(owner, &input, device.as_deref(), &config, route.clone()) {
         Ok(stream) => stream,
-        Err(error) => return Some(refused(&error)),
+        Err(status) => return Some(status),
     };
     if let Err(error) = stream.play() {
         return Some(refused(&error));
@@ -434,7 +447,7 @@ fn held(
     device: &Option<String>,
     route: &Arc<MicFeed>,
     open: impl Sized,
-    mut named: String,
+    mut named: Phrase,
 ) -> Option<Status> {
     let mut woken = route.listen_as_owner();
     let wake = route.clone();
@@ -571,7 +584,7 @@ fn capture(
     named: Option<&str>,
     config: &cpal::SupportedStreamConfig,
     errors: Arc<MicFeed>,
-) -> Result<cpal::Stream, cpal::Error> {
+) -> Result<cpal::Stream, Status> {
     let channels = usize::from(config.channels()).max(1);
     let rate = config.sample_rate();
     let device = named.map(str::to_owned);
@@ -582,21 +595,19 @@ fn capture(
         }
     };
     let named = named.map(str::to_owned);
-    let on_error = move |error: cpal::Error| match stream_event(
-        &error,
-        platform::ROUTED_IN_PLACE,
-        "microphone",
-    ) {
-        StreamEvent::Kept => {}
-        StreamEvent::Moved => {
-            let to = Moved {
-                heard: platform::heard(),
-                to_loudspeaker: false,
-            };
-            moved(&errors, named.as_deref(), to);
-        }
-        StreamEvent::Ended(status) => errors.end(status),
-    };
+    let on_error =
+        move |error: cpal::Error| match stream_event(&error, platform::ROUTED_IN_PLACE, MICROPHONE)
+        {
+            StreamEvent::Kept => {}
+            StreamEvent::Moved => {
+                let to = Moved {
+                    heard: platform::heard(),
+                    to_loudspeaker: false,
+                };
+                moved(&errors, named.as_deref(), to);
+            }
+            StreamEvent::Ended(status) => errors.end(status),
+        };
     macro_rules! typed {
         ($t:ty) => {
             input.build_input_stream::<$t, _, _>(
@@ -615,16 +626,19 @@ fn capture(
             )
         };
     }
-    match config.sample_format() {
+    let stream = match config.sample_format() {
         cpal::SampleFormat::F32 => typed!(f32),
         cpal::SampleFormat::I16 => typed!(i16),
         cpal::SampleFormat::I32 => typed!(i32),
         cpal::SampleFormat::U16 => typed!(u16),
-        other => Err(cpal::Error::with_message(
-            cpal::ErrorKind::UnsupportedConfig,
-            format!("the microphone sends {other}"),
-        )),
-    }
+        other => {
+            return Err(Status::Failed(phrase(
+                format!("The microphone sends only {other} sound, which the app does not read."),
+                format!("마이크가 앱이 읽지 못하는 {other} 형식의 소리만 보냅니다."),
+            )));
+        }
+    };
+    stream.map_err(|error| refused(&error))
 }
 
 #[cfg(test)]
@@ -641,16 +655,16 @@ mod tests {
         ];
         for kind in rerouted {
             assert!(matches!(
-                stream_event(&error(kind), true, "speaker"),
+                stream_event(&error(kind), true, SPEAKER),
                 StreamEvent::Kept
             ));
         }
         assert!(matches!(
-            stream_event(&error(cpal::ErrorKind::StreamInvalidated), false, "speaker"),
+            stream_event(&error(cpal::ErrorKind::StreamInvalidated), false, SPEAKER),
             StreamEvent::Ended(Status::Gone(_))
         ));
         assert!(matches!(
-            stream_event(&error(cpal::ErrorKind::DeviceChanged), false, "speaker"),
+            stream_event(&error(cpal::ErrorKind::DeviceChanged), false, SPEAKER),
             StreamEvent::Moved
         ));
         for routed_in_place in [true, false] {
@@ -658,7 +672,7 @@ mod tests {
                 stream_event(
                     &error(cpal::ErrorKind::DeviceNotAvailable),
                     routed_in_place,
-                    "speaker"
+                    SPEAKER
                 ),
                 StreamEvent::Ended(Status::Gone(_))
             ));
@@ -669,13 +683,13 @@ mod tests {
     fn a_moved_microphone_is_told_and_its_monitor_stops_on_the_loudspeaker() {
         let live = || {
             let feed = MicFeed::default();
-            feed.set_status(Status::Live, String::new());
+            feed.set_status(Status::Live, Phrase::default());
             feed
         };
-        let to = |id: &str, name: &str, to_loudspeaker| Moved {
+        let to = |id: &str, name: &'static str, to_loudspeaker| Moved {
             heard: Some(Device {
                 id: id.into(),
-                name: name.into(),
+                name: Phrase::as_is(name),
                 default: true,
             }),
             to_loudspeaker,
@@ -694,11 +708,11 @@ mod tests {
         assert!(matches!(feed.ended(), Some(Status::Gone(_))));
         let feed = live();
         moved(&feed, None, to("headset", "Headset", false));
-        assert_eq!(feed.status(), (Status::Live, "Headset".into()));
+        assert_eq!(feed.status(), (Status::Live, Phrase::as_is("Headset")));
         feed.ask_monitor(true);
         moved(&feed, None, to("built-in", "Built-in", true));
         assert!(!feed.monitoring() && feed.monitor_stopped());
-        assert_eq!(feed.status().1, "Built-in");
+        assert_eq!(feed.status().1, Phrase::as_is("Built-in"));
         feed.ask_monitor(true);
         assert!(!feed.monitoring(), "asked on again, it stays off");
         feed.ask_monitor(false);
@@ -745,7 +759,7 @@ mod tests {
     fn a_device_id_past_the_bound_is_not_listed() {
         let device = |id: String| Device {
             id,
-            name: "Camera".into(),
+            name: Phrase::as_is("Camera"),
             default: false,
         };
         let longest = "d".repeat(MAX_ID_BYTES);
@@ -872,7 +886,7 @@ mod tests {
             }
         }
         let route = owner.sinks(device).first()?.route();
-        held(owner, device, &route, Stream, "Headset".into())
+        held(owner, device, &route, Stream, Phrase::as_is("Headset"))
     }
 
     #[test]
@@ -889,8 +903,11 @@ mod tests {
             drop(lease);
             status(&feed)
         };
-        let took = Status::Gone("A call took the microphone.".into());
-        let then = Status::Gone("The microphone was disconnected.".into());
+        let took = Status::Gone(Phrase::as_is("A call took the microphone."));
+        let then = Status::Gone(phrase(
+            "The microphone was disconnected.",
+            "마이크 연결이 끊어졌습니다.",
+        ));
         let ended = told(&|feed| {
             feed.end(took.clone());
             feed.end(then.clone());
@@ -901,14 +918,16 @@ mod tests {
             to_loudspeaker: false,
         };
         let picked = told(&|feed| moved(feed, Some("headset"), unheard()));
-        assert!(matches!(picked, Status::Gone(why) if why.contains("picked")));
+        assert!(matches!(picked, Status::Gone(why) if why.of(Tongue::English).contains("picked")));
     }
 
     #[test]
     fn a_camera_that_stops_delivering_is_gone_and_released() {
         let run = streaming(3, true);
         until("live", || status(&run.feed) == Status::Live);
-        let gone = until("gone", || status(&run.feed) == Status::Gone(String::new()));
+        let gone = until("gone", || {
+            status(&run.feed) == Status::Gone(Phrase::default())
+        });
         assert!(
             run.released.load(Ordering::SeqCst),
             "told Gone before release"

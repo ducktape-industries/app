@@ -9,13 +9,14 @@
 
 use crate::backend::device_key::Prompt;
 use ducktape_host::contract::{
-    Banners, Dirs, Inbound, KeyKind, KeyRefusal, KeyStorage, Limits, MintInvite, NetworkKeys,
-    OsFacts, OsServices, Passkeys, Preload, Secrets, Signal, SoftKeyboard,
+    Banners, Dirs, Inbound, KeyKind, KeyRefusal, KeyStorage, Limits, MintInvite, Minted,
+    NetworkKeys, OsFacts, OsServices, Passkeys, Preload, Secrets, Signal, SoftKeyboard,
 };
-use ducktape_host::runtime::Answered;
+use ducktape_host::locale::{Both, Phrase, Tongue, phrase};
 use ducktape_host::runtime::notify::{Click, Notice, Settings};
 use gpui_kit::{Window, WindowInsets};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
 
 // Each platform module exposes `post(&Notice, click: Option<Click>) -> raised`,
@@ -38,6 +39,15 @@ mod memory;
 pub(crate) const DEVICE_LABEL: &str = "Desktop";
 
 static INBOUND: OnceLock<Inbound> = OnceLock::new();
+static KOREAN: AtomicBool = AtomicBool::new(false);
+
+/// The language the shell speaks, for what is said off its window thread.
+pub(crate) fn tongue() -> Tongue {
+    match KOREAN.load(Ordering::Relaxed) {
+        true => Tongue::Korean,
+        false => Tongue::English,
+    }
+}
 
 /// Where the OS's events go once the host started (`host::start`'s
 /// `Inbound`): the desktop feeds banner clicks.
@@ -169,7 +179,7 @@ impl ducktape_host::contract::Videos for Movies {
 
 fn opened_in_turn<T: Send + 'static>(
     keyring: &str,
-    open: impl FnOnce(&str, &Prompt) -> Result<T, String> + Send + 'static,
+    open: impl FnOnce(&str, &Prompt) -> Result<T, Phrase> + Send + 'static,
 ) -> rt::Fut<'static, Result<T, KeyRefusal>> {
     let keyring = keyring.to_owned();
     Box::pin(async move {
@@ -178,9 +188,10 @@ fn opened_in_turn<T: Send + 'static>(
         match rt::task::blocking(move || open(&keyring, &standing)).await {
             Ok(Ok(opened)) => Ok(opened),
             Ok(Err(sentence)) => Err(KeyRefusal::Denied(sentence)),
-            Err(_) => Err(KeyRefusal::Broken(
-                "opening this device's key did not finish".into(),
-            )),
+            Err(_) => Err(KeyRefusal::Broken(phrase(
+                "opening this device's key did not finish",
+                "이 기기의 키 열기를 마치지 못했습니다.",
+            ))),
         }
     })
 }
@@ -269,6 +280,16 @@ impl OsServices for DesktopOs {
 
     fn soft_keyboard(&self, _: &Window, _: SoftKeyboard) {}
 
+    fn speaks(&self, tongue: Tongue) {
+        KOREAN.store(tongue == Tongue::Korean, Ordering::Relaxed);
+        #[cfg(target_os = "macos")]
+        macos::speaks();
+    }
+
+    fn tongue(&self) -> Tongue {
+        tongue()
+    }
+
     fn facts(&self) -> OsFacts {
         OsFacts {
             mac_modifiers: cfg!(target_os = "macos"),
@@ -277,14 +298,16 @@ impl OsServices for DesktopOs {
             touch_first: false,
             os_edits_touched_text: false,
             device_label: DEVICE_LABEL,
-            device_noun: "computer",
-            local_network_page: cfg!(target_os = "macos")
-                .then_some("System Settings \u{2192} Privacy & Security \u{2192} Local Network"),
+            device_noun: Both::new("computer", "컴퓨터"),
+            local_network_page: cfg!(target_os = "macos").then_some(Both::new(
+                "System Settings \u{2192} Privacy & Security \u{2192} Local Network",
+                "시스템 설정 \u{2192} 개인정보 보호 및 보안 \u{2192} 로컬 네트워크",
+            )),
             one_layout: false,
             floats: true,
             motion: ducktape_host::motion::POINTER,
             os_asks_notices: false,
-            feeds_follow_screen: false,
+            feeds_wait_for_screen: false,
         }
     }
 
@@ -306,7 +329,7 @@ impl OsServices for DesktopOs {
 
     /// With the key of the node workspace this machine keeps whose node is
     /// the connected one; none such refuses inside `mint`.
-    fn mint_invite(&self, ask: MintInvite) -> Option<Answered> {
+    fn mint_invite(&self, ask: MintInvite) -> Option<Minted> {
         let client = ask.client.clone();
         Some(Box::pin(async move {
             let host_fault = |error: String| {
@@ -315,13 +338,13 @@ impl OsServices for DesktopOs {
             let keys = rt::task::blocking(crate::backend::invite::node_keys)
                 .await
                 .map_err(|_| host_fault("reading the node workspaces did not finish".to_owned()))?
-                .map_err(host_fault)?;
+                .map_err(|error| host_fault(error.of(tongue()).to_string()))?;
             let invite =
                 crate::backend::invite::mint(&client, keys, ask.ttl_days, ask.now_ms).await?;
-            Ok(view_wire::methods::encode(&view_wire::methods::Invite {
+            Ok(view_wire::methods::Invite {
                 invite,
                 notes: Vec::new(),
-            }))
+            })
         }))
     }
 

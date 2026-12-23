@@ -1,0 +1,23 @@
+# ducktape-wake-web — a push opened and read (ducktape-wake) in the page's push worker (`crates/web-shell/www/push.js`),
+# with what this browser keeps (ducktape-web-store). It links no gpui and no host: `ops/web/build.sh` builds it apart
+# from the page, for the worker loads it while no page is open. Natively the crate is empty.
+
+[package]
+name = "ducktape-wake-web"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+ducktape-locale = { path = "../locale" }
+ducktape-web-store = { path = "../web-store" }
+rt = { package = "ducktape-rt", path = "../rt" }
+serde_json.workspace = true
+wake = { package = "ducktape-wake", path = "../wake" }
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+web-sys = { version = "0.3", features = ["console"] }

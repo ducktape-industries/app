@@ -7,7 +7,7 @@ use super::super::super::theme;
 use super::super::fields::{NativeInput, TextField};
 use super::super::teardown::Sheet;
 use super::{Back, Footer, LauncherLayer, LauncherScreen, part_list, walk};
-use ducktape_host::locale::Tongue;
+use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::session::{
     Attached, Course, Founded, Input, InputKind, Stage, Step, Waiting, courses,
 };
@@ -18,9 +18,9 @@ const COMPUTE_GUIDE: &str = "https://ducktape.industries/start.html#compute";
 
 struct Typed {
     key: &'static str,
-    label: &'static str,
+    label: Words,
     mono: bool,
-    caption: Option<&'static str>,
+    caption: Option<Words>,
 }
 
 impl LauncherLayer {
@@ -60,7 +60,7 @@ impl LauncherLayer {
         &self,
         native: &NativeInput,
         typed: Typed,
-        error: Option<String>,
+        error: Option<Words>,
         window: &mut Window,
         cx: &App,
         ink: &Ink,
@@ -74,7 +74,7 @@ impl LauncherLayer {
         let input = native.input(
             key,
             TextField {
-                label: label.into(),
+                label: label.clone(),
                 private: false,
                 error,
                 size: 15.,
@@ -104,7 +104,7 @@ impl LauncherLayer {
 
     fn founding_error(&self, cx: &App, ink: &Ink) -> Option<AnyElement> {
         let error = &self.founding.read(cx).get().error;
-        (!error.is_empty()).then(|| alert("founding-error", error.clone(), ink))
+        (!error.is_empty()).then(|| alert("founding-error", error.of(Tongue::of(cx)).clone(), ink))
     }
 
     fn giving_up(&self, window: &mut Window, cx: &Context<Self>) -> AnyElement {
@@ -115,13 +115,13 @@ impl LauncherLayer {
         self.frame(
             LauncherScreen {
                 id: "giving-up",
-                caption: t.says("A node of your own.", "나만의 노드.").into(),
+                caption: t.says("A node of your own.", "나만의 노드."),
                 now: None,
                 footer: Footer {
                     actions: sheet.verbs,
                     ..Footer::default()
                 },
-                label: t.says("Removing", "제거").into(),
+                label: t.says("Removing", "제거"),
                 headline: sheet.title,
                 lead: Some(sheet.lead),
                 body: sheet.body,
@@ -140,7 +140,7 @@ impl LauncherLayer {
         match stage {
             Stage::Closed | Stage::Where => self.place(window, cx),
             Stage::Details => self.details(window, cx),
-            Stage::Installing(steps) => self.installing(&steps, window, cx),
+            Stage::Installing(steps) => self.installing(steps.of(Tongue::of(cx)), window, cx),
             Stage::Address => self.place(window, cx),
             Stage::Attached(attached) => self.attached(&attached, window, cx),
             Stage::Opening(opening) => self.opening(&opening, window, cx),
@@ -163,7 +163,7 @@ impl LauncherLayer {
     }
 
     fn footer(&self, forward: Vec<AnyElement>, cx: &App, ink: &Ink) -> Footer {
-        let t = ducktape_host::locale::Tongue::of(cx);
+        let t = Tongue::of(cx);
         let state = self.founding.read(cx).get();
         let mut footer = Footer {
             actions: forward,
@@ -215,26 +215,25 @@ impl LauncherLayer {
     }
 
     fn place(&self, window: &mut Window, cx: &App) -> AnyElement {
-        let t = ducktape_host::locale::Tongue::of(cx);
+        let t = Tongue::of(cx);
         let ink = self.ink(cx);
         let state = self.founding.read(cx).get();
         let remote_only = matches!(state.stage, Stage::Address);
         let remote = remote_only || state.place == NodeAt::Elsewhere;
         let mut body = Vec::new();
         if !remote_only {
-            let card =
-                |place: NodeAt, id: &'static str, title: &'static str, words: &'static str| {
-                    let pick = self.on_founding(move |founding, cx| founding.pick_place(place, cx));
-                    let picked = state.place == place;
-                    div()
-                        .flex_1()
-                        .min_w_0()
-                        .flex()
-                        .flex_col()
-                        .gap_2()
-                        .child(ink::radio_button(id, title, picked, pick, &ink))
-                        .child(sans(400, 13.).text_color(ink.muted).child(words))
-                };
+            let card = |place: NodeAt, id: &'static str, title: Words, words: Words| {
+                let pick = self.on_founding(move |founding, cx| founding.pick_place(place, cx));
+                let picked = state.place == place;
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .flex()
+                    .flex_col()
+                    .gap_2()
+                    .child(ink::radio_button(id, title, picked, pick, &ink))
+                    .child(sans(400, 13.).text_color(ink.muted).child(words))
+            };
             body.push(
                 div()
                     .flex()
@@ -297,23 +296,18 @@ impl LauncherLayer {
         self.frame(
             LauncherScreen {
                 id: "place",
-                caption: t.says("A node of your own.", "나만의 노드.").into(),
+                caption: t.says("A node of your own.", "나만의 노드."),
                 now: None,
                 footer: self.footer(vec![go], cx, &ink),
-                label: t.says("Node", "노드").into(),
-                headline: t
-                    .says(
-                        "Where will your network run?",
-                        "네트워크를 어디서 돌릴까요?",
-                    )
-                    .into(),
-                lead: Some(
-                    t.says(
-                        "Nothing is downloaded or installed until you press Found.",
-                        "만들기를 누르기 전에는 아무것도 내려받거나 설치하지 않습니다.",
-                    )
-                    .into(),
+                label: t.says("Node", "노드"),
+                headline: t.says(
+                    "Where will your network run?",
+                    "네트워크를 어디서 돌릴까요?",
                 ),
+                lead: Some(t.says(
+                    "Nothing is downloaded or installed until you press Found.",
+                    "만들기를 누르기 전에는 아무것도 내려받거나 설치하지 않습니다.",
+                )),
                 body,
             },
             window,
@@ -337,7 +331,7 @@ impl LauncherLayer {
     }
 
     fn details(&self, window: &mut Window, cx: &Context<Self>) -> AnyElement {
-        let t = ducktape_host::locale::Tongue::of(cx);
+        let t = Tongue::of(cx);
         let ink = self.ink(cx);
         let state = self.founding.read(cx).get();
         let fields = &self.fields;
@@ -387,17 +381,17 @@ impl LauncherLayer {
             &ink,
         );
         let mut footer = self.footer(vec![found], cx, &ink);
-        footer.nudge = missing.map(Into::into);
+        footer.nudge = missing;
         let mut body = vec![names.into_any_element()];
         body.extend(self.founding_error(cx, &ink));
         self.frame(
             LauncherScreen {
                 id: "founding-details",
-                caption: t.says("A node of your own.", "나만의 노드.").into(),
+                caption: t.says("A node of your own.", "나만의 노드."),
                 now: None,
                 footer,
-                label: t.says("Details", "세부 정보").into(),
-                headline: t.says("About your network", "네트워크 정보").into(),
+                label: t.says("Details", "세부 정보"),
+                headline: t.says("About your network", "네트워크 정보"),
                 lead: None,
                 body,
             },
@@ -407,7 +401,7 @@ impl LauncherLayer {
     }
 
     fn installing(&self, steps: &[Step], window: &mut Window, cx: &App) -> AnyElement {
-        let t = ducktape_host::locale::Tongue::of(cx);
+        let t = Tongue::of(cx);
         let ink = self.ink(cx);
         let current = steps.iter().find(|step| {
             matches!(
@@ -416,16 +410,16 @@ impl LauncherLayer {
                     | ducktape_host::session::Progress::Failed
             )
         });
-        let lead = current.map(|step| format!("{} · {}", step.title, step.caption));
+        let lead = current.map(|step| Words::as_is(format!("{} · {}", step.title, step.caption)));
         let body = self.founding_error(cx, &ink).into_iter().collect();
         self.frame(
             LauncherScreen {
                 id: "installing",
-                caption: t.says("A node of your own.", "나만의 노드.").into(),
+                caption: t.says("A node of your own.", "나만의 노드."),
                 now: None,
                 footer: self.footer(Vec::new(), cx, &ink),
-                label: t.says("Node", "노드").into(),
-                headline: walk::installing(steps, t).into(),
+                label: t.says("Node", "노드"),
+                headline: walk::installing(steps, t),
                 lead,
                 body,
             },
@@ -435,7 +429,7 @@ impl LauncherLayer {
     }
 
     fn address(&self, window: &mut Window, cx: &App) -> ([AnyElement; 2], AnyElement) {
-        let t = ducktape_host::locale::Tongue::of(cx);
+        let t = Tongue::of(cx);
         let ink = self.ink(cx);
         let busy = self.founding.read(cx).get().busy;
         let fields = &self.fields;
@@ -474,10 +468,11 @@ impl LauncherLayer {
     }
 
     fn attached(&self, attached: &Attached, window: &mut Window, cx: &Context<Self>) -> AnyElement {
-        let t = ducktape_host::locale::Tongue::of(cx);
+        let t = Tongue::of(cx);
         let ink = self.ink(cx);
         let state = self.founding.read(cx).get();
-        let stopped = (attached.stopped.clone()).map(|why| alert("founding-stopped", why, &ink));
+        let stopped = (attached.stopped.clone())
+            .map(|why| alert("founding-stopped", why.of(t).clone(), &ink));
         let Some(heard) = &attached.heard else {
             let body = stopped
                 .into_iter()
@@ -486,11 +481,11 @@ impl LauncherLayer {
             return self.frame(
                 LauncherScreen {
                     id: "founding-reaching",
-                    caption: t.says("A node of your own.", "나만의 노드.").into(),
+                    caption: t.says("A node of your own.", "나만의 노드."),
                     now: None,
                     footer: self.footer(Vec::new(), cx, &ink),
-                    label: t.says("Network", "네트워크").into(),
-                    headline: t.says("Reaching your node", "노드에 닿는 중").into(),
+                    label: t.says("Network", "네트워크"),
+                    headline: t.says("Reaching your node", "노드에 닿는 중"),
                     lead: Some(t.says(
                         format!("The node at {} shows its founding here.", attached.endpoint),
                         format!(
@@ -508,15 +503,14 @@ impl LauncherLayer {
             Waiting::Input(input) => {
                 let (body, next) = self.question(input, attached, state.busy, window, cx, &ink);
                 (
-                    input.title.clone(),
-                    Some(input.caption.clone()),
+                    Words::as_is(input.title.clone()),
+                    Some(Words::as_is(input.caption.clone())),
                     body,
                     next.into_iter().collect(),
                 )
             }
             Waiting::Key { .. } if state.busy => (
-                t.says("Making your founder key", "창립자 키 만드는 중")
-                    .into(),
+                t.says("Making your founder key", "창립자 키 만드는 중"),
                 None,
                 Vec::new(),
                 Vec::new(),
@@ -533,7 +527,7 @@ impl LauncherLayer {
                 let lead = t.says("This device makes the founder's key and signs the network's first steps. You press once; the node does the rest.", "이 기기가 창립자 키를 만들고 네트워크의 첫 단계에 서명합니다. 한 번만 누르면 나머지는 노드가 합니다.");
                 (
                     t.says(format!("Found {network}"), format!("{network} 만들기")),
-                    Some(lead.to_owned()),
+                    Some(lead),
                     Vec::new(),
                     vec![found],
                 )
@@ -542,7 +536,7 @@ impl LauncherLayer {
                 return self.details(window, cx);
             }
             Waiting::Details { .. } => (
-                t.says("Handing over your answers", "답을 넘기는 중").into(),
+                t.says("Handing over your answers", "답을 넘기는 중"),
                 None,
                 Vec::new(),
                 Vec::new(),
@@ -559,16 +553,17 @@ impl LauncherLayer {
                             format!("{}에서 멈췄습니다", step.title),
                         )
                     })
-                    .unwrap_or_else(|| {
-                        t.says("Founding stopped", "네트워크 만들기가 멈췄습니다")
-                            .into()
-                    });
+                    .unwrap_or_else(|| t.says("Founding stopped", "네트워크 만들기가 멈췄습니다"));
                 let parts = failed.map_or(&[][..], |step| step.parts.as_slice());
-                let mut body = vec![alert("founding-stopped-step", why.clone(), &ink)];
+                let mut body = vec![alert(
+                    "founding-stopped-step",
+                    Words::as_is(why.clone()),
+                    &ink,
+                )];
                 body.extend(part_list(parts, &ink));
                 (
                     heading,
-                    failed.map(|step| step.caption.clone()),
+                    failed.map(|step| Words::as_is(step.caption.clone())),
                     body,
                     Vec::new(),
                 )
@@ -583,17 +578,24 @@ impl LauncherLayer {
             let note =
                 step.progress == ducktape_host::session::Progress::Done && !step.caption.is_empty();
             if note {
-                body.push(alert("founding-step-result", step.caption.clone(), &ink));
+                body.push(alert(
+                    "founding-step-result",
+                    Words::as_is(step.caption.clone()),
+                    &ink,
+                ));
             }
         }
         body.extend(stopped);
-        body.extend((attached.refused.clone()).map(|why| alert("founding-refused", why, &ink)));
+        body.extend(
+            (attached.refused.clone())
+                .map(|why| alert("founding-refused", why.of(t).clone(), &ink)),
+        );
         body.extend(self.founding_error(cx, &ink));
-        let label = t.says("Network", "네트워크").to_owned();
+        let label = t.says("Network", "네트워크");
         self.frame(
             LauncherScreen {
                 id: "founding",
-                caption: t.says("A node of your own.", "나만의 노드.").into(),
+                caption: t.says("A node of your own.", "나만의 노드."),
                 now: None,
                 footer: self.footer(actions, cx, &ink),
                 label,
@@ -615,7 +617,7 @@ impl LauncherLayer {
         cx: &App,
         ink: &Ink,
     ) -> (Vec<AnyElement>, Option<AnyElement>) {
-        let t = ducktape_host::locale::Tongue::of(cx);
+        let t = Tongue::of(cx);
         match &input.kind {
             InputKind::Text { .. } => {
                 let typed = Typed {
@@ -736,28 +738,28 @@ impl LauncherLayer {
                     "This node asks for a model account the way older apps answered. Update the node, then start again.",
                     "이 노드는 예전 앱 방식으로 모델 계정을 묻습니다. 노드를 업데이트한 뒤 다시 시작하세요.",
                 );
-                (vec![alert("founding-older-node", older.into(), ink)], None)
+                (vec![alert("founding-older-node", older, ink)], None)
             }
         }
     }
 
     fn opening(&self, opening: &Founded, window: &mut Window, cx: &App) -> AnyElement {
-        let t = ducktape_host::locale::Tongue::of(cx);
+        let t = Tongue::of(cx);
         let ink = self.ink(cx);
         let body = opening
             .stopped
             .clone()
-            .map(|why| alert("opening-stopped", why, &ink))
+            .map(|why| alert("opening-stopped", why.of(t).clone(), &ink))
             .into_iter()
             .chain(self.founding_error(cx, &ink))
             .collect();
         self.frame(
             LauncherScreen {
                 id: "opening",
-                caption: t.says("A node of your own.", "나만의 노드.").into(),
+                caption: t.says("A node of your own.", "나만의 노드."),
                 now: None,
                 footer: self.footer(Vec::new(), cx, &ink),
-                label: t.says("Opening", "여는 중").into(),
+                label: t.says("Opening", "여는 중"),
                 headline: t.says(
                     format!("Opening {}", opening.network),
                     format!("{} 여는 중", opening.network),
@@ -882,7 +884,10 @@ mod tests {
         assert!(named(&shown, "Answer"), "{shown:?}");
         press("Next", &mut native);
         let refused = founding.read_with(&native, |founding, _| founding.get().error.clone());
-        assert_eq!(refused, "Write an answer first.");
+        assert_eq!(
+            refused.of(ducktape_host::locale::Tongue::English),
+            "Write an answer first."
+        );
     }
 
     #[gpui_kit::test]

@@ -4,6 +4,7 @@
 use super::look::{self, Palette};
 use super::{Root, home};
 use ducktape_host::a11y::Control as _;
+use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::runtime::RailRow;
 use gpui_kit::{
     Context, Div, FontWeight, InteractiveElement as _, ParentElement as _, Role, SharedString,
@@ -39,7 +40,7 @@ pub fn tile(
     div()
         .id(SharedString::from(tile_id.clone()))
         .debug_selector(move || tile_id.clone())
-        .control(Role::Button, group)
+        .control(Role::Button, Words::as_is(group))
         .w(relative(1. / 4.))
         .flex()
         .flex_col()
@@ -70,7 +71,7 @@ pub fn page(
     cx: &mut Context<Root>,
 ) -> Div {
     let back = cx.listener(|root, _, _, cx| root.pop_page(cx));
-    let header = look::header("group/back", back, palette).child(
+    let header = look::header("group/back", back, palette, Tongue::of(cx)).child(
         look::text(look::HEADING, FontWeight::MEDIUM, palette.foreground())
             .flex_1()
             .min_w_0()

@@ -8,6 +8,7 @@ use super::{Account, AccountStep, Entities, Screen, Slice};
 use crate::backend;
 use crate::shell::sign_in;
 use crate::ui::layout::{CHAT, EMPTY, HELP};
+use ducktape_host::locale::{Phrase, Tongue};
 use gpui_kit::{Bounds, Entity, TestAppContext, point, px, size};
 
 const UNREACHABLE_NODE: &str = "";
@@ -18,9 +19,13 @@ pub(super) fn key(head: u8) -> std::sync::Arc<dyn noded_client::Signer> {
     std::sync::Arc::new(ducktape_host::contract::testing::FakeKey([head; 32]))
 }
 
+fn said(account: &Entity<Account>, cx: &mut TestAppContext) -> String {
+    state(account, cx).error.of(Tongue::English).to_string()
+}
+
 fn answered(
     account: &mut Account,
-    opened: Result<Option<std::sync::Arc<dyn noded_client::Signer>>, String>,
+    opened: Result<Option<std::sync::Arc<dyn noded_client::Signer>>, Phrase>,
     cx: &mut gpui_kit::Context<Account>,
 ) {
     account.seat().answer_open(opened);
@@ -38,7 +43,7 @@ fn step(screen: Screen) -> &'static str {
         Screen::Unlock { awaiting: true } => "Unlock/awaiting",
         Screen::Phrase { quiz: None } => "Phrase",
         Screen::Phrase { quiz: Some(_) } => "Phrase/quiz",
-        Screen::Recover => "Recover",
+        Screen::Recover { .. } => "Recover",
         Screen::Account {
             step: AccountStep::Name,
         } => "Account",
@@ -199,13 +204,13 @@ fn every_onboarding_transition(cx: &mut TestAppContext) {
         (
             "key refused",
             unlock,
-            |a, cx| answered(a, Err("no".into()), cx),
+            |a, cx| answered(a, Err(Phrase::as_is("no")), cx),
             "Unlock",
         ),
         (
             "password wrong",
             unlock,
-            |a, cx| a.unlock_failed("no".into(), cx),
+            |a, cx| a.unlock_failed(Phrase::as_is("no"), cx),
             "Unlock",
         ),
         (
@@ -290,7 +295,7 @@ fn every_onboarding_transition(cx: &mut TestAppContext) {
         (
             "not created",
             account_step,
-            |a, cx| a.account_created(Err("refused".into()), cx),
+            |a, cx| a.account_created(Err(Phrase::as_is("refused")), cx),
             "Account",
         ),
         (
@@ -325,7 +330,7 @@ fn every_onboarding_transition(cx: &mut TestAppContext) {
             account_step,
             |a, cx| {
                 a.passkey_create("ada".into(), cx);
-                a.passkey_failed("no".into(), cx)
+                a.passkey_failed(Phrase::as_is("no"), cx)
             },
             "Account",
         ),
@@ -372,7 +377,7 @@ fn every_onboarding_transition(cx: &mut TestAppContext) {
         (
             "link expired",
             linking,
-            |a, cx| a.joined(Err("gone".into()), cx),
+            |a, cx| a.joined(Err(Phrase::as_is("gone")), cx),
             "Account",
         ),
         (
@@ -392,7 +397,7 @@ fn every_onboarding_transition(cx: &mut TestAppContext) {
         (
             "not recovered",
             recover,
-            |a, cx| a.joined(Err("no".into()), cx),
+            |a, cx| a.joined(Err(Phrase::as_is("no")), cx),
             "Recover",
         ),
         (
@@ -429,7 +434,7 @@ fn every_onboarding_transition(cx: &mut TestAppContext) {
         (
             "not added",
             quiz,
-            |a, cx| a.recovery_key_added(Err("no".into()), cx),
+            |a, cx| a.recovery_key_added(Err(Phrase::as_is("no")), cx),
             "Phrase/quiz",
         ),
         ("lock", desk, |a, cx| a.lock(cx), "Unlock"),
@@ -479,6 +484,116 @@ fn every_onboarding_transition(cx: &mut TestAppContext) {
             assert_eq!(shown(&screen, cx), then, "{name}, layout picked: {picked}");
         }
     }
+}
+
+fn desk_whose_words_wait(
+    left: backend::Retype,
+    cx: &mut TestAppContext,
+) -> (Entity<Account>, Entity<Slice<Screen>>) {
+    let (account, screen) = desk(cx);
+    let words = backend::RecoveryWords {
+        open_messages: true,
+        retype: Some(left),
+    };
+    account.update(cx, |account, cx| {
+        account.recovery_words_read(7, Ok(words), cx)
+    });
+    (account, screen)
+}
+
+#[gpui_kit::test]
+fn recovery_words_made_earlier_are_typed_once_more_from_the_desk(cx: &mut TestAppContext) {
+    layout_picked();
+    let (account, screen) = desk(cx);
+    account.update(cx, |account, cx| account.recover_show(cx));
+    assert_eq!(shown(&screen, cx), "Desk", "nothing is left to type");
+    for left in [backend::Retype::OpenMessages, backend::Retype::Move] {
+        let (account, screen) = desk_whose_words_wait(left, cx);
+        account.update(cx, |account, cx| account.recover_show(cx));
+        assert_eq!(shown(&screen, cx), "Recover");
+        account.update(cx, |account, cx| account.recover_cancel(cx));
+        assert_eq!(
+            shown(&screen, cx),
+            "Desk",
+            "Back returns where it was asked"
+        );
+        account.update(cx, |account, cx| {
+            account.recover_show(cx);
+            account.recovery_key_retyped(left, Err(ducktape_host::locale::Phrase::as_is("no")), cx);
+        });
+        assert_eq!(shown(&screen, cx), "Recover", "refused, it is still asked");
+        account.update(cx, |account, cx| {
+            account.recovery_key_retyped(left, Ok(()), cx)
+        });
+        assert_eq!(shown(&screen, cx), "Desk");
+        let waits = state(&account, cx).retypes_words();
+        assert_eq!(
+            waits,
+            Some(left),
+            "only identity says that no other paper waits"
+        );
+        let done = backend::RecoveryWords {
+            open_messages: true,
+            retype: None,
+        };
+        account.update(cx, |account, cx| {
+            account.recovery_words_read(7, Ok(done), cx)
+        });
+        assert_eq!(state(&account, cx).recovery, done);
+    }
+}
+
+#[gpui_kit::test]
+fn what_the_recovery_words_do_outlives_identitys_writes_and_not_the_account(
+    cx: &mut TestAppContext,
+) {
+    layout_picked();
+    let (account, screen) = desk_whose_words_wait(backend::Retype::OpenMessages, cx);
+    let known = state(&account, cx).recovery;
+    resolved(&account, Some((7, "ada".into())), cx);
+    assert_eq!(
+        state(&account, cx).recovery,
+        known,
+        "someone's write to identity"
+    );
+    account.update(cx, |account, cx| {
+        account.recovery_words_read(
+            7,
+            Err(ducktape_host::locale::Phrase::as_is("the node is away")),
+            cx,
+        );
+        account.recovery_words_read(9, Ok(backend::RecoveryWords::default()), cx);
+    });
+    assert_eq!(
+        state(&account, cx).recovery,
+        known,
+        "nothing said otherwise"
+    );
+
+    account.update(cx, |account, cx| {
+        account.recover_show(cx);
+        account.recovery_words_read(7, Ok(backend::RecoveryWords::default()), cx);
+    });
+    let typing = screen.read_with(cx, |screen, _| *screen.get());
+    let retype = Some(backend::Retype::OpenMessages);
+    assert_eq!(
+        typing,
+        Screen::Recover { retype },
+        "what is being typed stays"
+    );
+    account.update(cx, |account, cx| account.recover_cancel(cx));
+    assert_eq!(shown(&screen, cx), "Desk");
+
+    account.update(cx, |account, cx| {
+        account.recovery_words_read(7, Ok(known), cx)
+    });
+    resolved(&account, Some((8, "bo".into())), cx);
+    let other = state(&account, cx).recovery;
+    assert_eq!(
+        other,
+        backend::RecoveryWords::default(),
+        "another account's words"
+    );
 }
 
 #[gpui_kit::test]
@@ -556,20 +671,19 @@ fn the_rail_reopens_the_step_and_a_created_account_closes_it(cx: &mut TestAppCon
     account.update(cx, |account, cx| account.create_account(cx));
     assert_eq!(shown(&screen, cx), "Account");
     account.update(cx, |account, cx| {
-        account.account_created(Err("refused".into()), cx)
+        account.account_created(Err(Phrase::as_is("refused")), cx)
     });
     assert_eq!(shown(&screen, cx), "Account");
-    assert!(state(&account, cx).error.contains("refused"));
+    assert!(said(&account, cx).contains("refused"));
     account.update(cx, |account, cx| {
         account.account_created(
-            Err("error sending request for url (http://127.0.0.1:1/)".into()),
+            Err(Phrase::as_is(
+                "error sending request for url (http://127.0.0.1:1/)",
+            )),
             cx,
         )
     });
-    assert!(
-        !state(&account, cx).error.contains("url"),
-        "a transport string"
-    );
+    assert!(!said(&account, cx).contains("url"), "a transport string");
     account.update(cx, |account, cx| {
         account.account_created(Ok((9, "ada".into())), cx)
     });
@@ -584,7 +698,7 @@ fn the_approve_dialog_forgets_what_it_found_when_it_opens_or_closes(cx: &mut Tes
         let key = vec![7; 32];
         let mut state = super::AccountState {
             approve: Some(noded_client::join::fingerprint(&key)),
-            error: "no".into(),
+            error: Phrase::as_is("no"),
             ..Default::default()
         };
         state.key = ducktape_host::backend::KeySeat::Open(AB.into());
@@ -784,7 +898,7 @@ fn a_locked_toast_still_shows(cx: &mut TestAppContext) {
     let toast = entities
         .toast
         .read_with(cx, |toast, _| toast.passing().clone());
-    assert_eq!(toast, "Locked");
+    assert_eq!(toast.of(Tongue::English), "Locked");
 }
 
 #[gpui_kit::test]

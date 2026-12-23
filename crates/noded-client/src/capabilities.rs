@@ -1,11 +1,12 @@
 //! What a node serves beyond its contract, as its `/v1/capabilities` names it, and every choice this client
 //! makes from that: it uses only what its node names, passes over a name it does not know, and serves a
-//! node that names nothing, one from before the route among them, the contract alone.
+//! node that names nothing, one from before the route among them, the contract alone. A node that did not
+//! answer has named neither, so that is the asker's error and never a node that names nothing.
 
-use crate::wire::{Layer, route};
+use crate::wire::{Follow, Layer, Writes, route};
 use crate::{Client, Error, Result, answered};
 
-pub use crate::wire::capabilities::{FLUSHED, TX_FIND};
+pub use crate::wire::capabilities::{FLUSHED, SESSION_FOLLOWS, TX_FIND};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Capabilities(Vec<String>);
@@ -26,23 +27,17 @@ impl Capabilities {
         }
     }
 
-    pub fn watch_query(&self) -> &'static str {
-        match self.serves(FLUSHED) {
-            true => "?keys&flushed",
-            false => "?keys",
+    pub fn follow(&self, program: &str, writes: Writes) -> Follow {
+        Follow {
+            flushed: self.serves(FLUSHED),
+            writes,
+            ..Follow::keys(program)
         }
     }
 }
 
 impl Client {
-    pub async fn capabilities(&self) -> Capabilities {
-        self.asked_capabilities().await.unwrap_or_else(|error| {
-            tracing::debug!(target: "ducktape::app", %error, "capabilities not answered");
-            Capabilities::default()
-        })
-    }
-
-    async fn asked_capabilities(&self) -> Result<Capabilities> {
+    pub async fn capabilities(&self) -> Result<Capabilities> {
         let asked = answered::<Vec<String>>(self.reads.get(&self.url(route::CAPABILITIES))).await;
         let capabilities = match asked {
             Ok(names) => Capabilities(names),
@@ -53,21 +48,6 @@ impl Client {
         Ok(capabilities)
     }
 
-    pub(crate) async fn serves(&self, name: &str) -> Result<bool> {
-        let capabilities = match self.heard_already() {
-            Some(capabilities) => capabilities,
-            None => self.asked_capabilities().await?,
-        };
-        Ok(capabilities.serves(name))
-    }
-
-    fn heard_already(&self) -> Option<Capabilities> {
-        self.served
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone()
-    }
-
     pub fn heard_capabilities(&self, capabilities: Capabilities) {
         *self
             .served
@@ -75,9 +55,14 @@ impl Client {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(capabilities);
     }
 
-    pub async fn known_capabilities(&self) -> Capabilities {
-        match self.heard_already() {
-            Some(capabilities) => capabilities,
+    pub async fn known_capabilities(&self) -> Result<Capabilities> {
+        let known = self
+            .served
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        match known {
+            Some(capabilities) => Ok(capabilities),
             None => self.capabilities().await,
         }
     }
@@ -121,12 +106,13 @@ mod tests {
             "a name this client does not know".to_owned(),
         ];
         let (client, served) = node_answering("200 OK", abi::encode(&names)).await;
-        let capabilities = client.known_capabilities().await;
+        let capabilities = client.known_capabilities().await.unwrap();
         assert_eq!(served.await.unwrap(), "GET /v1/capabilities HTTP/1.1");
         assert_eq!(capabilities.read_layer(), Layer::Flushed);
-        assert_eq!(capabilities.watch_query(), "?keys&flushed");
+        let watch = capabilities.follow("chat", Writes::Every).socket();
+        assert_eq!(watch, "/v1/watch/chat?keys&flushed");
         assert_eq!(
-            client.known_capabilities().await,
+            client.known_capabilities().await.unwrap(),
             capabilities,
             "the node is asked once"
         );
@@ -139,10 +125,11 @@ mod tests {
             ("200 OK", abi::encode(&Vec::<String>::new())),
         ] {
             let (client, served) = node_answering(status, body).await;
-            let capabilities = client.known_capabilities().await;
+            let capabilities = client.known_capabilities().await.unwrap();
             served.await.unwrap();
             assert_eq!(capabilities.read_layer(), Layer::Preconfirmed, "{status}");
-            assert_eq!(capabilities.watch_query(), "?keys");
+            let watch = capabilities.follow("chat", Writes::Every).socket();
+            assert_eq!(watch, "/v1/watch/chat?keys");
             assert!(
                 client
                     .served
@@ -160,16 +147,20 @@ mod tests {
         for status in ["200 OK", "403 Forbidden", "404 Not Found"] {
             let page = b"<!doctype html><html></html>".to_vec();
             let (client, served) = node_answering(status, page).await;
-            assert_eq!(client.known_capabilities().await, Capabilities::default());
+            assert!(client.known_capabilities().await.is_err(), "{status}");
             served.await.unwrap();
             assert!(client.served.lock().unwrap().is_none(), "{status}");
         }
     }
 
     #[tokio::test]
-    async fn a_node_not_reached_is_asked_again_next_time() {
+    async fn a_node_that_does_not_answer_is_an_error_and_is_asked_again_next_time() {
         let client = Client::new("http://127.0.0.1:9");
-        assert_eq!(client.known_capabilities().await, Capabilities::default());
+        assert!(client.known_capabilities().await.is_err());
         assert!(client.served.lock().unwrap().is_none());
+        let (away, served) = node_answering("502 Bad Gateway", Vec::new()).await;
+        assert!(away.known_capabilities().await.is_err());
+        served.await.unwrap();
+        assert!(away.served.lock().unwrap().is_none());
     }
 }

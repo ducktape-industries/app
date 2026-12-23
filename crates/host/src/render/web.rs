@@ -199,7 +199,7 @@ impl ViewTree {
                     .capture_key_down(cx.listener(|this, event: &gpui_kit::KeyDownEvent, _, _| {
                         super::interactivity::mark_key(this, event)
                     }))
-                    .child(page)
+                    .child(unconfined::beside(page, cx))
                     .into_any_element();
             }
         }
@@ -252,7 +252,7 @@ impl ViewTree {
                         .border_color(crate::theme::hsla(palette.border))
                         .rounded(px(design::radius::CARD as f32))
                         .bg(crate::theme::hsla(palette.surface))
-                        .child(div().w_full().h(height).child(page));
+                        .child(div().w_full().h(height).child(unconfined::beside(page, cx)));
                     return content.child(frame).into_any_element();
                 }
             }
@@ -471,6 +471,8 @@ fn ground(cx: &App) -> gpui_kit::Hsla {
 
 mod artifact_page;
 mod card;
+#[cfg(feature = "web")]
+mod unconfined;
 pub use artifact_page::ArtifactPage;
 use card::artifact_card;
 pub(super) use card::link_card;
@@ -484,7 +486,7 @@ fn link_line(
     let opened = link.to_owned();
     let line = div()
         .id(native_id(id))
-        .control(gpui_kit::Role::Link, link.to_owned());
+        .control(gpui_kit::Role::Link, Words::as_is(link.to_owned()));
     let line = match author {
         Some(author) => line.accessibility_id(author),
         None => line,

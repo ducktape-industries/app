@@ -7,8 +7,12 @@ use super::*;
 use crate::runtime::roster::{Guest, Network};
 use noded_client::Signer as _;
 use noded_client::landing::{Landed, Landing};
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 use tokio::sync::{mpsc, oneshot};
+
+mod farewell;
+pub(in crate::runtime::kernel) use farewell::leave;
+pub(in crate::runtime) use farewell::{Farewell, farewells};
 
 /// Whose view asks a write: its program, and the linked network it shows when it acts there as a guest.
 #[derive(Clone, Copy, PartialEq)]
@@ -178,22 +182,79 @@ pub(super) fn network_that_sends_its_writes(node: &Node) -> Result<Arc<Network>,
     network.ok_or_else(unowned)
 }
 
+fn signer_of(seat: &backend::NetworkSeat) -> Result<backend::Seated, wire::Error> {
+    seat.seated_signer().map_err(backend::unsigned)
+}
+
+struct Sender {
+    network: Weak<Network>,
+    asks: Asks,
+    seat: backend::NetworkSeat,
+    key: Vec<u8>,
+    guest: Option<Guest>,
+    node_once_let_go: Option<RpcClient>,
+}
+
+impl Sender {
+    fn of(node: &Node) -> Result<Self, wire::Error> {
+        let seat = seat_that_signs_its_writes(node).ok_or_else(locked)?;
+        let key = signer_of(&seat)?.public_key();
+        let network = network_that_sends_its_writes(node)?;
+        Ok(Self {
+            network: Arc::downgrade(&network),
+            asks: network.outbox.asks(),
+            seat,
+            key,
+            guest: node.guest(),
+            node_once_let_go: None,
+        })
+    }
+
+    fn signer(&self) -> Result<backend::Seated, wire::Error> {
+        let signer = signer_of(&self.seat)?;
+        match signer.public_key() == self.key {
+            true => Ok(signer),
+            false => Err(locked()),
+        }
+    }
+
+    fn hold(self, write: Write) -> Result<(), wire::Error> {
+        let hold = |on: Option<&RpcClient>| {
+            let node = on
+                .or(self.node_once_let_go.as_ref())
+                .ok_or_else(unreached)?;
+            let ask = Ask::Hold(node.clone(), Box::new(write));
+            self.asks.0.send(ask).map_err(|_| let_go())
+        };
+        match self.network.upgrade() {
+            Some(network) => network.with_client(hold),
+            None => hold(None),
+        }
+    }
+}
+
 pub(super) async fn hold(node: Node, program: &'static str, call: methods::Call) -> Answer {
-    hold_write(node, program, call, false).await
+    hold_write(Sender::of(&node)?, node, program, call, false).await
 }
 
 pub(super) async fn hold_bulk(node: Node, program: &'static str, call: methods::Call) -> Answer {
-    hold_write(node, program, call, true).await
+    hold_write(Sender::of(&node)?, node, program, call, true).await
 }
 
-async fn hold_write(node: Node, program: &'static str, call: methods::Call, bulk: bool) -> Answer {
-    let signer = seat_that_signs_its_writes(&node)
-        .ok_or_else(locked)?
-        .seated_signer()?;
-    let network = network_that_sends_its_writes(&node)?;
-    let (landing, packet) = match node.guest() {
+async fn hold_write(
+    sender: Sender,
+    node: Node,
+    program: &'static str,
+    call: methods::Call,
+    bulk: bool,
+) -> Answer {
+    let signer = sender.signer()?;
+    let visiting = sender.guest.as_ref().map(|guest| guest.to);
+    let (landing, packet) = match sender.guest.clone() {
         Some(guest) => {
-            let (home, _) = network.reached_client().ok_or_else(unreached)?;
+            let home = sender.network.upgrade();
+            let home = home.and_then(|home| home.reached_client());
+            let (home, _) = home.ok_or_else(unreached)?;
             let (landing, packet) = packet_from_the_home_network(&node, &home, guest, &call)
                 .await
                 .map_err(unsent)?;
@@ -206,7 +267,7 @@ async fn hold_write(node: Node, program: &'static str, call: methods::Call, bulk
     };
     let (answer, answered) = oneshot::channel();
     let write = Write {
-        asker: Asker::on(&node, program),
+        asker: Asker { program, visiting },
         key: signer.public_key(),
         landing,
         call,
@@ -215,15 +276,7 @@ async fn hold_write(node: Node, program: &'static str, call: methods::Call, bulk
         bulk,
         packet,
     };
-    let asks = network.outbox.asks();
-    let hold = |client: &RpcClient| {
-        let ask = Ask::Hold(client.clone(), Box::new(write));
-        asks.0.send(ask).map_err(|_| let_go())
-    };
-    let held = network.with_client(hold).ok_or_else(unreached);
-    drop(asks);
-    drop(network);
-    held??;
+    sender.hold(write)?;
     answered.await.unwrap_or_else(|_| Err(let_go()))
 }
 
@@ -289,12 +342,12 @@ pub(super) async fn hear(
         items.last(let_go());
         return;
     };
-    if !items.send(Ok(methods::encode(&first))).await {
+    if !items.send(Ok(wire::encode(&first))).await {
         return;
     }
     ask(&outbox, Ask::Heard(numbers));
     while let Some((number, end)) = told.recv().await {
-        let item = Ok(methods::encode(&methods::Held::Ended(end)));
+        let item = Ok(wire::encode(&methods::Held::Ended(end)));
         if !items.send(item).await {
             return;
         }
@@ -328,7 +381,7 @@ enum Woke {
 }
 
 fn tip_of(head: &[u8]) -> Option<noded::Tip> {
-    let head: methods::Head = methods::decode(head).ok()?;
+    let head: methods::Head = wire::decode(head).ok()?;
     Some(noded::Tip {
         height: head.height,
         id: head.id,
@@ -456,10 +509,10 @@ impl Outbox {
             true => answer
                 .clone()
                 .and_then(|(submitted, ran)| bulked(submitted, ran))
-                .map(|bulked| methods::encode(&bulked)),
+                .map(|bulked| wire::encode(&bulked)),
             false => answer
                 .clone()
-                .map(|(submitted, _)| methods::encode(&submitted)),
+                .map(|(submitted, _)| wire::encode(&submitted)),
         };
         let answer = answer.map(|(submitted, _)| submitted);
         let answered = write
@@ -534,7 +587,8 @@ async fn delivered(packet: &Packet, sent: SentPacket, home: &RpcClient) -> Optio
         Ok(Reply::Status(status)) => status,
         Ok(_) => None,
         Err(unanswered) => {
-            tracing::debug!(target: "ducktape::app", unanswered, "a sent packet's status not answered");
+            let unanswered = unanswered.of(ducktape_locale::Tongue::English);
+            tracing::debug!(target: "ducktape::app", %unanswered, "a sent packet's status not answered");
             return None;
         }
     };
@@ -591,7 +645,7 @@ fn ended(landed: Landed) -> End {
             let (frame, until) = (frame.body.id(), frame.body.until());
             Ok((methods::Submitted::InDoubt { frame, until }, 0))
         }
-        Landed::Unsigned(refused) => Err(wire::Error::new(refusal::SESSION_LOCKED, refused.0)),
+        Landed::Unsigned(refused) => Err(crate::backend::unsigned(refused)),
     }
 }
 

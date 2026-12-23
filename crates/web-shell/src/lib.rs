@@ -5,8 +5,6 @@ pub mod document;
 #[cfg(target_family = "wasm")]
 mod icons;
 #[cfg(target_family = "wasm")]
-mod idb;
-#[cfg(target_family = "wasm")]
 mod node;
 #[cfg(target_family = "wasm")]
 mod os;

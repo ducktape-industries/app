@@ -156,6 +156,7 @@ impl ViewTree {
         else {
             unreachable!()
         };
+        let t = Tongue::of(cx);
         // the bytes the node brings, else the seat's under its hash
         let data: Option<(Arc<[u8]>, crate::runtime::pictures::Checked)> = match source {
             wire::SvgSource::Data {
@@ -179,18 +180,26 @@ impl ViewTree {
         *element.style() = Arc::unwrap_or_clone(self.style(*style));
         element = match source {
             wire::SvgSource::Data { .. } => match data {
-                Some((_, Err(refused))) => element.child(refused),
+                Some((_, Err(refused))) => element.child(refused.said(t)),
                 Some((bytes, Ok(()))) => {
                     element.child(svg_glyph(GlyphSource::Data(bytes), *transformation))
                 }
-                None => element.child("SVG data unavailable"),
+                None => element.child(t.says("SVG data unavailable", "SVG를 불러올 수 없습니다")),
             },
             wire::SvgSource::Asset(path) if wire::safe_asset_path(path) => element.child(
                 svg_glyph(GlyphSource::Asset(path.clone().into()), *transformation),
             ),
-            wire::SvgSource::Asset(_) => element.child("SVG asset identifier refused"),
-            wire::SvgSource::External(_) => element.child("External SVG path refused"),
-            wire::SvgSource::None => element.child("SVG source unavailable"),
+            wire::SvgSource::Asset(_) => element.child(t.says(
+                "SVG asset identifier refused",
+                "SVG 자산 이름이 올바르지 않습니다",
+            )),
+            wire::SvgSource::External(_) => element.child(t.says(
+                "External SVG path refused",
+                "바깥 SVG 경로는 표시하지 않습니다",
+            )),
+            wire::SvgSource::None => {
+                element.child(t.says("SVG source unavailable", "SVG가 지정되지 않았습니다"))
+            }
         };
         self.primitive_interactivity(element, node, window, cx)
     }
@@ -261,6 +270,7 @@ impl ViewTree {
         else {
             unreachable!()
         };
+        let t = Tongue::of(cx);
         let held = self.pictures.raster.get(hash).cloned();
         let data = data.as_ref().or(held.as_deref());
         let mut element = div();
@@ -274,7 +284,10 @@ impl ViewTree {
                 state
             }
             Some(wire::ImageData::Resource(_)) => {
-                element = element.child("Host image resource unavailable");
+                element = element.child(t.says(
+                    "Host image resource unavailable",
+                    "이미지를 불러올 수 없습니다",
+                ));
                 None
             }
             _ => {

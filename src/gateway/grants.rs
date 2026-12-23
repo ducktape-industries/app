@@ -1,6 +1,7 @@
 //! The grants the person gave outside sessions: which session asked, and the hash of its
 //! token. Each grant runs the app verbs; the one owner of that list, kept whole in the
 //! profile's config directory each time it changes.
+use ducktape_host::locale::Both;
 use std::path::PathBuf;
 
 use serde::{Deserialize, Serialize};
@@ -10,14 +11,12 @@ use tracing::warn;
 const TARGET: &str = "ducktape::gateway";
 
 /// The one right a grant gives, as the card and Settings name it.
-pub(crate) const RIGHT: (&str, &str) = (
-    "App windows",
-    "Open links, list, focus and close the app's windows, and run Spotlight's actions, including the actions a screen open on this device offers. A screen's action is only as safe as that screen is trusted.",
-);
-
-pub(crate) const RIGHT_KO: (&str, &str) = (
-    "앱 창",
-    "링크를 열고, 앱의 창을 나열·선택·닫고, 이 기기에 떠 있는 화면이 내놓은 행동을 포함한 Spotlight 동작을 실행합니다. 화면의 행동은 그 화면을 믿는 만큼만 안전합니다.",
+pub(crate) const RIGHT: (Both<&str>, Both<&str>) = (
+    Both::new("App windows", "앱 창"),
+    Both::new(
+        "Open links, list, focus and close the app's windows, and run Spotlight's actions, including the actions a screen open on this device offers. A screen's action is only as safe as that screen is trusted.",
+        "링크를 열고, 앱의 창을 나열·선택·닫고, 이 기기에 떠 있는 화면이 내놓은 행동을 포함한 Spotlight 동작을 실행합니다. 화면의 행동은 그 화면을 믿는 만큼만 안전합니다.",
+    ),
 );
 
 /// One grant: the session that asked and its token's hash.

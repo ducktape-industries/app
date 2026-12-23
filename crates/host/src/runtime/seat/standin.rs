@@ -1,21 +1,22 @@
 //! What a seat draws where its view is not: the load's stage over a
 //! skeleton, or why there is none, with Retry where a retry helps.
 use super::*;
+use ducktape_locale::{Both, Phrase, Tongue, Words, phrase};
 
 /// What a pane draws where its view is not: the load's stage over a skeleton
 /// of a view, or why there is none — named, with Retry where a retry helps.
 /// Compared: the seat notifies only when the words move.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Standin {
-    pub title: Option<&'static str>,
-    pub words: String,
+    pub title: Option<Both<&'static str>>,
+    pub words: Phrase,
     pub loading: bool,
     pub retry: bool,
     pub report: Option<String>,
 }
 
-impl From<String> for Standin {
-    fn from(words: String) -> Self {
+impl From<Phrase> for Standin {
+    fn from(words: Phrase) -> Self {
         Standin {
             title: None,
             words,
@@ -30,7 +31,7 @@ impl From<&Failure> for Standin {
     fn from(failure: &Failure) -> Self {
         Standin {
             title: Some(failure.title()),
-            words: failure.to_string(),
+            words: failure.said().clone(),
             loading: false,
             retry: true,
             report: match failure {
@@ -41,7 +42,9 @@ impl From<&Failure> for Standin {
     }
 }
 
-pub(super) fn stage_words(slot: &Slot) -> String {
+pub(super) const RETRY_VERB: Both<&str> = Both::new("Retry", "다시 시도");
+
+pub(super) fn stage_words(slot: &Slot) -> Phrase {
     let size = |bytes: u64| match bytes < 1_000_000 {
         true => format!("{} KB", bytes.div_ceil(1000)),
         false => format!("{:.1} MB", bytes as f64 / 1e6),
@@ -50,15 +53,20 @@ pub(super) fn stage_words(slot: &Slot) -> String {
         Slot::Fetching {
             received,
             total: Some(total),
-        } => format!(
-            "Fetching the view — {} of {}",
-            size(*received),
-            size(*total)
+        } => {
+            let (received, total) = (size(*received), size(*total));
+            phrase(
+                format!("Fetching the view — {received} of {total}"),
+                format!("화면을 받는 중 — {total} 중 {received}"),
+            )
+        }
+        Slot::Fetching { received, .. } => phrase(
+            format!("Fetching the view — {}", size(*received)),
+            format!("화면을 받는 중 — {}", size(*received)),
         ),
-        Slot::Fetching { received, .. } => format!("Fetching the view — {}", size(*received)),
-        Slot::Listed(_) => "Opening the view…".into(),
-        Slot::Compiling(_) => "Compiling the view…".into(),
-        _ => "Loading the view…".into(),
+        Slot::Listed(_) => phrase("Opening the view…", "화면을 여는 중…"),
+        Slot::Compiling(_) => phrase("Compiling the view…", "화면을 준비하는 중…"),
+        _ => phrase("Loading the view…", "화면을 불러오는 중…"),
     }
 }
 
@@ -89,6 +97,10 @@ impl Standin {
             retry: offers_retry,
             report: _,
         } = self.clone();
+        let t = Tongue::of(cx);
+        let title = title.map(|title| title.said(t));
+        let words = words.of(t).clone();
+        let says_retry = RETRY_VERB.said(t);
         let seat = entity.read(cx);
         let network = seat.network();
         let program = seat.program();
@@ -106,7 +118,7 @@ impl Standin {
             false => ("view-unavailable", "view-unavailable-reason"),
         };
         let alert_label = match &title {
-            Some(title) => format!("{title}: {words}"),
+            Some(title) => Words::joined([title.clone(), words.clone()], ": "),
             None => words.clone(),
         };
         const RETRY: &str = "view-retry";
@@ -137,17 +149,17 @@ impl Standin {
             .children(offers_retry.then(|| {
                 let button = Button::new(RETRY)
                     .accessibility_id(crate::render::in_view(program, RETRY.to_owned()))
-                    .label("Retry")
+                    .label(says_retry.clone())
                     .outline()
                     .on_click(move |_, _, cx| {
                         cx.stop_propagation();
                         retry(&network, program, instance);
                     });
-                crate::a11y::inspected(div().id(RETRY).child(button), || pressed("Retry"))
+                crate::a11y::inspected(div().id(RETRY).child(button), move || pressed(says_retry.clone()))
             }))
             .children(ticket.map(|(progress, header, diagnostics)| {
                 let error = match &progress {
-                    super::report::Progress::Failed(error) => Some(error.clone()),
+                    super::report::Progress::Failed(error) => Some(error.of(t).clone()),
                     _ => None,
                 };
                 let confirming = progress == super::report::Progress::Confirming;
@@ -158,7 +170,7 @@ impl Standin {
                         .flex_col()
                         .min_h(px(0.))
                         .gap_2()
-                        .child(crate::a11y::words("view-report-header", header).in_view(program))
+                        .child(crate::a11y::words("view-report-header", Words::as_is(header)).in_view(program))
                         .child(
                             div()
                                 .id("view-report-diagnostics")
@@ -169,23 +181,24 @@ impl Standin {
                                 .bg(cx.theme().muted)
                                 .font_family(crate::fonts::FAMILY_MONO)
                                 .child(
-                                    crate::a11y::words("view-report-diagnostics-text", diagnostics)
+                                    crate::a11y::words("view-report-diagnostics-text", Words::as_is(diagnostics))
                                         .in_view(program),
                                 ),
                         )
                 });
                 let cancel = confirming.then(|| {
                     let entity = entity.clone();
+                    let says = t.says("Cancel", "취소");
                     let button = Button::new("view-report-cancel")
                         .accessibility_id(crate::render::in_view(program, "view-report-cancel".into()))
-                        .label("Cancel")
+                        .label(says.clone())
                         .outline()
                         .on_click(move |_, _, cx| {
                             cx.stop_propagation();
                             entity.update(cx, |seat, cx| seat.cancel_ticket(cx));
                         });
-                    crate::a11y::inspected(div().id("view-report-cancel").child(button), || {
-                        pressed("Cancel")
+                    crate::a11y::inspected(div().id("view-report-cancel").child(button), move || {
+                        pressed(says.clone())
                     })
                 });
                 div()
@@ -195,14 +208,17 @@ impl Standin {
                     .gap_2()
                     .child(crate::a11y::words(
                         "view-report-disclosure",
-                        "Sends the app version, view error and VM diagnostics to duckpond when this network links to it, or else to #qa on this network.",
+                        t.says(
+                            "Sends the app version, view error and VM diagnostics to duckpond when this network links to it, or else to #qa on this network.",
+                            "앱 버전과 화면 오류, VM 진단 내용을 보냅니다. 이 네트워크가 duckpond와 이어져 있으면 duckpond로, 아니면 이 네트워크의 #qa로 갑니다.",
+                        ),
                     ).in_view(program))
                     .children(preview)
                     .child({
-                        let said = progress.label();
+                        let said = progress.label().said(t);
                         let button = Button::new("view-report")
                             .accessibility_id(crate::render::in_view(program, "view-report".into()))
-                            .label(said)
+                            .label(said.clone())
                             .disabled(!progress.can_press())
                             .on_click(move |_, _, cx| {
                                 cx.stop_propagation();
@@ -210,14 +226,15 @@ impl Standin {
                             });
                         let submit =
                             crate::a11y::inspected(div().id("view-report").child(button), move || {
-                                pressed(said)
+                                pressed(said.clone())
                             });
+                        let says = t.says("Copy diagnostics", "진단 내용 복사");
                         let copy = Button::new("view-report-copy")
                             .accessibility_id(crate::render::in_view(
                                 program,
                                 "view-report-copy".into(),
                             ))
-                            .label("Copy diagnostics")
+                            .label(says.clone())
                             .outline()
                             .on_click(move |_, _, cx| {
                                 cx.stop_propagation();
@@ -225,8 +242,8 @@ impl Standin {
                                 cx.write_to_clipboard(item);
                             });
                         let copy =
-                            crate::a11y::inspected(div().id("view-report-copy").child(copy), || {
-                                pressed("Copy diagnostics")
+                            crate::a11y::inspected(div().id("view-report-copy").child(copy), move || {
+                                pressed(says.clone())
                             });
                         div().flex().gap_2().child(submit).children(cancel).child(copy)
                     })
@@ -263,7 +280,7 @@ impl Standin {
     }
 }
 
-pub(super) fn pressed(label: impl Into<gpui_kit::SharedString>) -> crate::a11y::Native {
+pub(super) fn pressed(label: Words) -> crate::a11y::Native {
     crate::a11y::Native {
         role: Some(gpui_kit::Role::Button),
         label: Some(label.into()),

@@ -154,8 +154,11 @@ async fn bind(
     let id = Pick::Spotlight.id();
     let portal = GlobalShortcuts::new().await?;
     let session = portal.create_session(Default::default()).await?;
-    let shortcut = NewShortcut::new(id.clone(), "Open the Ducktape launcher")
-        .preferred_trigger(trigger.as_str());
+    let shortcut = NewShortcut::new(
+        id.clone(),
+        crate::os::tongue().says("Open the Ducktape launcher", "Ducktape 런처 열기"),
+    )
+    .preferred_trigger(trigger.as_str());
     portal
         .bind_shortcuts(&session, &[shortcut], None, Default::default())
         .await?

@@ -15,7 +15,7 @@ fn posting(post: &Notification) -> wire::Request {
     wire::Request {
         id: 1,
         kind: "notify.post".into(),
-        payload: wire::methods::encode(post),
+        payload: wire::encode(post),
     }
 }
 
@@ -77,7 +77,7 @@ fn module_asking(
             cancels: Vec::new(),
             busy: false,
         };
-        let bytes = borsh::to_vec(&turn).unwrap();
+        let bytes = wire::encode(&turn);
         let len = bytes.len() as u32;
         (
             bytes
@@ -669,12 +669,12 @@ fn a_new_key_on_the_session_starts_the_notifier_again_under_it() {
     let posting = wire::Request {
         id: 1,
         kind: "notify.post".into(),
-        payload: wire::methods::encode(&mention()),
+        payload: wire::encode(&mention()),
     };
     let keeping = wire::Request {
         id: 2,
         kind: "store.set".into(),
-        payload: wire::methods::encode(&("notified".to_owned(), Some(b"7".to_vec()))),
+        payload: wire::encode(&("notified".to_owned(), Some(b"7".to_vec()))),
     };
     let code = notifier_asking("Rekey", "notify,store,", vec![posting, keeping]);
     let node = FakeNode::new(Vec::new(), Vec::new(), Vec::new());

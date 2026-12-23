@@ -19,12 +19,13 @@
 
 use super::super::entities::{
     Account, Derived, DialogStates, Entities, Net, Notifications, Observed, Overlay, OverlayDrawn,
-    Overlays, Prefs, Session, Slice, SpotRow, Spotlight, SpotlightMode, Stands, Teardown,
-    WindowEntities,
+    Overlays, Prefs, Session, SettingsPage, Slice, SpotRow, Spotlight, SpotlightMode, Stands,
+    Teardown, WindowEntities,
 };
 use super::super::{WindowKey, theme};
 use super::fields::NativeInput;
 use super::{BAR, Inset, chrome_inset, sidebar_width_of};
+use ducktape_host::locale::{Both, Phrase, Tongue, Words};
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{
     AppContext as _, Context, Entity, EventEmitter, FocusHandle, IntoElement, ParentElement as _,
@@ -59,9 +60,9 @@ pub(in crate::shell) struct OverlayLayer {
     field: Entity<InputState>,
     approve_code: NativeInput,
     launcher_shortcut: NativeInput,
-    launcher_shortcut_refused: Option<String>,
+    launcher_shortcut_refused: Option<Phrase>,
     view_memory: NativeInput,
-    view_memory_refused: Option<&'static str>,
+    view_memory_refused: Option<Both<&'static str>>,
     spotlight_rows: gpui_kit::ScrollHandle,
     spotlight_fit: std::rc::Rc<std::cell::Cell<Option<gpui_kit::Pixels>>>,
     settings_rows: settings::Page,
@@ -77,14 +78,15 @@ pub(in crate::shell) struct OverlayLayer {
     alone: bool,
     field_mode: SpotlightMode,
     field_asks: Option<(u64, usize)>,
+    _notices: Option<Subscription>,
     _subscriptions: [Subscription; 4],
 }
 
-const SEARCH_PLACEHOLDER: (&str, &str) = (
+const SEARCH_PLACEHOLDER: Both<&str> = Both::new(
     "Search programs, networks, actions",
     "프로그램, 네트워크, 동작 검색",
 );
-const ASK_PLACEHOLDER: (&str, &str) = ("Ask an agent", "에이전트에게 묻기");
+const ASK_PLACEHOLDER: Both<&str> = Both::new("Ask an agent", "에이전트에게 묻기");
 
 impl EventEmitter<Shown> for OverlayLayer {}
 
@@ -104,12 +106,11 @@ impl OverlayLayer {
             app.account.clone(),
             app.prefs.clone(),
         );
-        let t = ducktape_host::locale::Tongue::of(cx);
-        let (search_en, search_ko) = SEARCH_PLACEHOLDER;
-        let search = t.says(search_en, search_ko);
-        let field = cx.new(|cx| InputState::new(window, cx).placeholder(search));
+        let t = Tongue::of(cx);
+        let field =
+            cx.new(|cx| InputState::new(window, cx).placeholder(SEARCH_PLACEHOLDER.said(t)));
         let approve_code = NativeInput::new(
-            "XXXX-XXXX",
+            Words::as_is("XXXX-XXXX"),
             false,
             |this: &mut Self, _, cx| {
                 this.account
@@ -205,6 +206,7 @@ impl OverlayLayer {
             alone: false,
             field_mode: SpotlightMode::Search,
             field_asks: None,
+            _notices: None,
             _subscriptions: subscriptions,
         }
     }
@@ -259,6 +261,9 @@ impl OverlayLayer {
 
     fn moved(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let open = *self.overlays.read(cx).get();
+        let says_notices = open == Some(Overlay::Settings(SettingsPage::Notifications));
+        let registrar = push::Registered::of(cx).filter(|_| says_notices);
+        self._notices = registrar.map(|it| cx.observe(&it, |_, _, cx| cx.notify()));
         let was = std::mem::replace(&mut self.covered, open);
         if kind(was) == kind(open) {
             return;
@@ -340,15 +345,13 @@ impl OverlayLayer {
         let asks_moved = self.field_asks != asks;
         self.field_mode = mode;
         self.field_asks = asks;
-        let (english, korean) = match mode {
+        let said = match mode {
             SpotlightMode::Search => SEARCH_PLACEHOLDER,
             SpotlightMode::Ask => ASK_PLACEHOLDER,
         };
         let placeholder = match asked {
-            Some(name) => name,
-            None => ducktape_host::locale::Tongue::of(cx)
-                .says(english, korean)
-                .to_owned(),
+            Some(name) => Words::as_is(name),
+            None => said.said(Tongue::of(cx)),
         };
         self.field.update(cx, |field, cx| {
             if asks_moved {
@@ -432,7 +435,7 @@ pub(in crate::shell) fn dialog_fit(high: f32, inset: Inset, tall: f32, top: f32)
 pub(in crate::shell) fn scrim(
     id: impl Into<gpui_kit::SharedString>,
     role: gpui_kit::Role,
-    name: &'static str,
+    name: Words,
     closes: Overlay,
     overlays: &Entity<Overlays>,
     modal: &FocusHandle,

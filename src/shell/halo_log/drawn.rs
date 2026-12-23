@@ -4,7 +4,7 @@ use super::{Asked, Reader, Showing};
 use crate::a11y::Control as _;
 use crate::shell::ink::{self, Ink, Kind, sans, words};
 use ducktape_host::contract::HaloLog;
-use ducktape_host::locale::Tongue;
+use ducktape_host::locale::{Both, Tongue, Words};
 use ducktape_host::motion::FADE;
 use ducktape_host::session::HaloRun;
 use gpui_kit::*;
@@ -90,7 +90,7 @@ pub(in crate::shell) fn beginning(ink: &Ink, t: Tongue) -> Div {
         ))
 }
 
-fn reading_said(asked: &Asked, t: Tongue) -> &'static str {
+fn reading_said(asked: &Asked, t: Tongue) -> Words {
     match *asked == Asked::default() {
         true => t.says("Reading earlier lines", "앞의 줄을 읽는 중"),
         false => t.says("Searching earlier lines", "앞쪽을 더 찾는 중"),
@@ -130,15 +130,12 @@ pub(in crate::shell) fn over(
             format!("로그를 읽지 못했습니다: {why}"),
         )),
         (None, Showing::Lines) => None,
-        (None, Showing::Reading) => Some(reading_said(read.asked(), t).to_owned()),
-        (None, Showing::Nothing) => Some(t.says("No lines yet", "아직 줄이 없습니다").to_owned()),
-        (None, Showing::NothingFound) => Some(
-            t.says(
-                "No line kept holds that. The whole log was searched.",
-                "찾는 줄이 없습니다. 로그의 처음까지 모두 찾았습니다.",
-            )
-            .to_owned(),
-        ),
+        (None, Showing::Reading) => Some(reading_said(read.asked(), t)),
+        (None, Showing::Nothing) => Some(t.says("No lines yet", "아직 줄이 없습니다")),
+        (None, Showing::NothingFound) => Some(t.says(
+            "No line kept holds that. The whole log was searched.",
+            "찾는 줄이 없습니다. 로그의 처음까지 모두 찾았습니다.",
+        )),
     };
     let finds_nothing = read.unread().is_none() && read.showing() == Showing::NothingFound;
     let mut over = Vec::new();
@@ -181,8 +178,8 @@ pub(in crate::shell) fn over(
 
 fn back(newer: usize, reader: Entity<Reader>, ink: &Ink, t: Tongue) -> Div {
     let label = match newer {
-        0 => t.says("Newest", "맨 아래로").to_owned(),
-        1 => t.says("1 new line", "새 줄 1개").to_owned(),
+        0 => t.says("Newest", "맨 아래로"),
+        1 => t.says("1 new line", "새 줄 1개"),
         newer => t.says(format!("{newer} new lines"), format!("새 줄 {newer}개")),
     };
     let button = crate::a11y::keyboard(
@@ -218,16 +215,16 @@ fn back(newer: usize, reader: Entity<Reader>, ink: &Ink, t: Tongue) -> Div {
 }
 
 #[cfg(target_os = "macos")]
-const SHOW: (&str, &str) = ("Show in Finder", "Finder에서 보기");
+const SHOW: Both<&str> = Both::new("Show in Finder", "Finder에서 보기");
 #[cfg(not(target_os = "macos"))]
-const SHOW: (&str, &str) = ("Show in folder", "폴더에서 보기");
+const SHOW: Both<&str> = Both::new("Show in folder", "폴더에서 보기");
 
 pub(in crate::shell) fn show_file(log: &dyn HaloLog, ink: &Ink, t: Tongue) -> AnyElement {
     let path = log.path().to_owned();
-    let show = t.says(SHOW.0, SHOW.1);
+    let show = SHOW.said(t);
     ink::button_named(
         "halo-log/show-file",
-        show,
+        show.clone(),
         show,
         Kind::Small,
         move |cx| cx.reveal_path(&path),

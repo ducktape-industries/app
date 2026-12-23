@@ -10,27 +10,50 @@ use futures::future::{Shared, WeakShared};
 
 use super::RpcClient;
 use crate::contract::Code;
+use ducktape_locale::{Phrase, Tongue, phrase};
 use noded_client::wire::unframe;
+use noded_client::words;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Fetch {
     /// The node could not be asked.
-    Unreachable(String),
+    Unreachable(Phrase),
     /// The node does not hold the bytes (yet).
     NotHeld,
     /// The bytes came, and do not hash to the id asked for.
     Corrupt,
     Collision(BlobId),
     Refused(String),
+    /// The key that signs the question did not sign it.
+    Unsigned(Phrase),
     Unreadable(String),
+}
+
+impl Fetch {
+    /// Why nothing was read, to the person.
+    pub fn said(&self) -> Phrase {
+        match self {
+            Fetch::Unreachable(why) => words::unreached(why),
+            Fetch::Refused(why) => words::refused(why),
+            Fetch::Unsigned(why) => why.clone(),
+            Fetch::Unreadable(why) => words::unread(why),
+            Fetch::NotHeld => phrase(
+                "The node does not hold these bytes yet.",
+                "노드가 이 데이터를 아직 갖고 있지 않습니다.",
+            ),
+            Fetch::Corrupt | Fetch::Collision(_) => phrase(
+                "The bytes the node gave are not the ones asked for.",
+                "노드가 준 데이터가 요청한 것이 아닙니다.",
+            ),
+        }
+    }
 }
 
 impl std::fmt::Display for Fetch {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Fetch::Unreachable(reason) | Fetch::Refused(reason) | Fetch::Unreadable(reason) => {
-                f.write_str(reason)
-            }
+            Fetch::Refused(reason) | Fetch::Unreadable(reason) => f.write_str(reason),
+            Fetch::Unreachable(why) | Fetch::Unsigned(why) => f.write_str(why.of(Tongue::English)),
             Fetch::NotHeld => f.write_str("the node does not hold the blob yet"),
             Fetch::Corrupt => f.write_str("the blob's bytes do not hash to its id"),
             Fetch::Collision(code) => {
@@ -65,9 +88,10 @@ pub async fn kept_bytes_each(
             told = Some(tell);
             Box::pin(async move {
                 heard.await.unwrap_or_else(|_| {
-                    Ok(Err(Fetch::Unreachable(
-                        "the read bringing the blob stopped before it came".into(),
-                    )))
+                    Ok(Err(Fetch::Unreachable(phrase(
+                        "the read bringing the blob stopped before it came",
+                        "데이터를 가져오던 요청이 도착하기 전에 멈췄습니다",
+                    ))))
                 })
             }) as Pending
         });
@@ -563,7 +587,10 @@ pub(crate) fn fetch_error(error: noded_client::Error) -> Fetch {
     match error {
         noded_client::Error::Refused(refusal) => Fetch::Refused(refusal.sentence),
         noded_client::Error::Decode(refusal) => Fetch::Unreadable(refusal.sentence),
-        other => Fetch::Unreachable(other.to_string()),
+        noded_client::Error::Unreachable(why)
+        | noded_client::Error::Offline(why)
+        | noded_client::Error::Transport(why) => Fetch::Unreachable(why),
+        other => Fetch::Unreachable(other.said()),
     }
 }
 
@@ -666,7 +693,7 @@ pub(in crate::backend) mod tests {
         let code = BlobId::Sha256([18; 32]);
         for error in [
             Fetch::NotHeld,
-            Fetch::Unreachable("the connection broke".into()),
+            Fetch::Unreachable(words::own("the connection broke")),
             Fetch::Corrupt,
         ] {
             let node = BlobNode::new(Err(error.clone()));

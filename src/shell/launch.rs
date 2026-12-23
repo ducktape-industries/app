@@ -154,9 +154,10 @@ fn booted(
     })
     .detach();
     if let Some(error) = profile.unbound() {
-        let said = ducktape_host::locale::Tongue::of(cx).says(
-            format!("A second launch of Ducktape can't hand over to this one: {error}"),
-            format!("두 번째로 실행한 Ducktape가 이쪽으로 넘겨주지 못합니다: {error}"),
+        let said = noded_client::words::because(
+            "A second launch of Ducktape can't hand over to this one",
+            "두 번째로 실행한 Ducktape가 이쪽으로 넘겨주지 못합니다",
+            error,
         );
         entities
             .toast
@@ -166,13 +167,14 @@ fn booted(
     let (gateway_asks, mut gateway_asked) =
         futures::channel::mpsc::unbounded::<crate::gateway::Asked>();
     let gateway = gateway.and_then(|listener| {
-        let grants = crate::gateway::grants_file(&crate::backend::config_dir()?);
-        crate::gateway::serve(listener, grants, gateway_asks)
+        let config = crate::backend::config_dir().map_err(crate::backend::no_home)?;
+        crate::gateway::serve(listener, crate::gateway::grants_file(&config), gateway_asks)
     });
     if let Err(error) = gateway {
-        let said = ducktape_host::locale::Tongue::of(cx).says(
-            format!("Sessions outside the app can't reach it: {error}"),
-            format!("앱 밖의 세션이 앱에 닿지 못합니다: {error}"),
+        let said = noded_client::words::because(
+            "Sessions outside the app can't reach it",
+            "앱 밖의 세션이 앱에 닿지 못합니다",
+            &error,
         );
         entities
             .toast
@@ -305,7 +307,11 @@ fn booted(
                 landings.into_iter().flatten().next()
             };
             let keep = super::kept_restore;
-            let english_chords = || chords(ducktape_host::locale::Tongue::English);
+            let english_chords = || {
+                let said = chords(ducktape_host::locale::Tongue::English).into_iter();
+                said.map(|(name, chord)| (String::from(name), chord))
+                    .collect()
+            };
             let door = crate::ax::Door {
                 windows: &windows,
                 settle: &settle,

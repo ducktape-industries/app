@@ -8,6 +8,7 @@
 //!
 //! The few V4L2 structs are our own, checked against `linux/videodev2.h`
 //! by size (the ioctl numbers below carry it): no bindgen, no libclang.
+use ducktape_locale::{Both, Phrase, Tongue, phrase};
 use std::ffi::CString;
 use std::fs;
 use std::io;
@@ -155,9 +156,9 @@ pub(crate) fn status(errno: i32, streaming: bool) -> Status {
     match errno {
         libc::EBUSY => Status::Busy,
         libc::EACCES | libc::EPERM => Status::Denied,
-        libc::ENODEV | libc::ENXIO | libc::EIO if streaming => Status::Gone(String::new()),
+        libc::ENODEV | libc::ENXIO | libc::EIO if streaming => Status::Gone(Phrase::default()),
         libc::ENODEV | libc::ENXIO | libc::ENOENT => Status::NoDevice,
-        _ => Status::Failed(io::Error::from_raw_os_error(errno).to_string()),
+        _ => Status::failed(&io::Error::from_raw_os_error(errno)),
     }
 }
 
@@ -165,15 +166,20 @@ pub(crate) fn settings_page(_: crate::Kind) -> Option<&'static str> {
     None
 }
 
-pub(crate) fn allow(kind: crate::Kind) -> &'static str {
+pub(crate) fn allow(kind: crate::Kind) -> Both<&'static str> {
     match kind {
-        crate::Kind::Camera => {
-            "Check the device's permissions (or your desktop's camera portal), then try again."
-        }
-        crate::Kind::Microphone => {
-            "Check the device's permissions (or your desktop's sound settings), then try again."
-        }
-        crate::Kind::Screen => "Allow screen sharing in your desktop's settings, then try again.",
+        crate::Kind::Camera => Both::new(
+            "Check the device's permissions (or your desktop's camera portal), then try again.",
+            "카메라 권한(또는 데스크톱의 카메라 설정)을 확인한 뒤 다시 시도하세요.",
+        ),
+        crate::Kind::Microphone => Both::new(
+            "Check the device's permissions (or your desktop's sound settings), then try again.",
+            "마이크 권한(또는 데스크톱의 소리 설정)을 확인한 뒤 다시 시도하세요.",
+        ),
+        crate::Kind::Screen => Both::new(
+            "Allow screen sharing in your desktop's settings, then try again.",
+            "데스크톱 설정에서 화면 공유를 허용한 뒤 다시 시도하세요.",
+        ),
     }
 }
 
@@ -186,7 +192,7 @@ pub(crate) fn camera_allowed() -> bool {
 }
 
 pub(crate) fn audio_kind(device: &Device, input: bool) -> AudioKind {
-    let name = device.name.to_lowercase();
+    let name = device.name.of(Tongue::English).to_lowercase();
     if name.contains("headset") || name.contains("headphone") {
         AudioKind::Headphones
     } else if !input && (name.contains("hdmi") || name.contains("displayport")) {
@@ -285,10 +291,10 @@ pub(crate) fn listed(nodes: Vec<Node>) -> Vec<CameraDevice> {
         .enumerate()
         .map(|(at, node)| CameraDevice {
             device: Device {
-                name: match node.name.is_empty() {
+                name: Phrase::as_is(match node.name.is_empty() {
                     true => node.id.clone(),
                     false => node.name,
-                },
+                }),
                 id: node.id,
                 default: at == 0,
             },
@@ -384,8 +390,12 @@ pub(crate) fn open(node: &str) -> Result<Camera, Status> {
             Err(_) => {}
         }
     }
-    let mode = choose(&agreed)
-        .ok_or_else(|| Status::Failed("the camera sends neither YUYV nor MJPEG pictures".into()))?;
+    let mode = choose(&agreed).ok_or_else(|| {
+        Status::Failed(phrase(
+            "The camera sends neither YUYV nor MJPEG pictures.",
+            "카메라가 YUYV나 MJPEG 영상을 보내지 않습니다.",
+        ))
+    })?;
     let mode = match agreed.last() == Some(&mode) {
         true => mode,
         false => agree(&fd, mode.fourcc, mode.width, mode.height).map_err(fail)?,
@@ -398,7 +408,10 @@ pub(crate) fn open(node: &str) -> Result<Camera, Status> {
     };
     ioctl(&fd, VIDIOC_REQBUFS, &mut request).map_err(fail)?;
     if request.count == 0 {
-        return Err(Status::Failed("the camera gave no buffers".into()));
+        return Err(Status::Failed(phrase(
+            "The camera gave no room for its pictures.",
+            "카메라가 영상을 담을 버퍼를 주지 않았습니다.",
+        )));
     }
     let mut buffers = Vec::new();
     for index in 0..request.count {
@@ -629,7 +642,7 @@ mod tests {
             .map(|c| {
                 (
                     c.device.id.as_str(),
-                    c.device.name.as_str(),
+                    c.device.name.of(Tongue::English).as_str(),
                     c.device.default,
                     c.facing,
                 )
@@ -649,10 +662,10 @@ mod tests {
 
     #[test]
     fn a_card_says_what_it_is_by_its_name() {
-        let kind = |name: &str, input: bool| {
+        let kind = |name: &'static str, input: bool| {
             let device = Device {
                 id: "alsa:plughw:CARD=X,DEV=0".into(),
-                name: name.into(),
+                name: Phrase::as_is(name),
                 default: false,
             };
             audio_kind(&device, input)
@@ -691,8 +704,8 @@ mod tests {
         assert_eq!(status(libc::EACCES, false), Status::Denied);
         assert_eq!(status(libc::ENOENT, false), Status::NoDevice);
         assert_eq!(status(libc::ENODEV, false), Status::NoDevice);
-        assert_eq!(status(libc::ENODEV, true), Status::Gone(String::new()));
-        assert_eq!(status(libc::EIO, true), Status::Gone(String::new()));
+        assert_eq!(status(libc::ENODEV, true), Status::Gone(Phrase::default()));
+        assert_eq!(status(libc::EIO, true), Status::Gone(Phrase::default()));
         assert!(matches!(status(libc::EINVAL, false), Status::Failed(_)));
     }
 

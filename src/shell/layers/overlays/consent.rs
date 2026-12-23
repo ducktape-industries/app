@@ -1,37 +1,32 @@
 //! A view's op waiting on the person's yes (`runtime::consent`): the
-//! front of the queue, in the dialog "Add a device…" asks its yes with.
+//! front of the queue, in a dialog, or under touch in a sheet.
 
 use super::super::super::ink::*;
 use super::{OverlayLayer, dialog_fit, scrim};
 use crate::a11y::Control as _;
-use crate::a11y::Named as _;
 use crate::runtime::consent;
 use crate::shell::entities::Overlay;
 use gpui_kit::*;
 
-/// The card's usual height, a few lines of description in it: where it
-/// hangs in a short window (`dialog_fit`).
-const TALL: f32 = 360.;
+/// The card's usual height: where it hangs in a short window (`dialog_fit`).
+const TALL: f32 = 340.;
 
 pub(super) const SIZE: (f32, f32) = (440., TALL);
 
 impl OverlayLayer {
-    /// The card for ask `ask`: its title (a change to the person's account
-    /// or to the network), what the view asks, the thing it names on a
-    /// line of its own (a key's fingerprint, an agent's number) or the
-    /// target program's description of the op in a box, Approve and
-    /// Cancel: the pieces of `approve`'s second screen, with these
-    /// words. Approve lets the op go on to be signed; Cancel, or the dialog
+    /// The card for ask `ask`. Approve lets the op go on to be signed; Cancel, or the dialog
     /// closed any other way (`Windows`), refuses it. The card is the ask's
     /// own (its id is in the dialog's): it shows no other ask's words, and
     /// a press that began on another card is not one on it. In a short
-    /// window the description scrolls and Approve stays on screen.
+    /// window the words scroll and Approve stays on screen.
     pub(super) fn consent(&self, ask: u64, window: &Window, cx: &App) -> AnyElement {
         let t = ducktape_host::locale::Tongue::of(cx);
-        let ink = Ink::of(ducktape_host::theme::chosen(cx), self.dark(cx));
+        let dark = self.dark(cx);
         let Some((_, words)) = consent::front().filter(|(front, _)| *front == ask) else {
             return div().into_any_element();
         };
+        let words = words.of(t).clone();
+        let title = words.head.clone();
         let overlays = self.overlays.clone();
         let answer = move |yes: bool, cx: &mut App| {
             consent::answer(ask, yes);
@@ -42,70 +37,13 @@ impl OverlayLayer {
             let answer = answer.clone();
             move |cx: &mut App| answer(true, cx)
         };
-        if ducktape_host::contract::os().facts().touch_first {
-            return self.consent_sheet(ask, words, approved, answer, window, cx);
+        let theme = ducktape_host::theme::chosen(cx);
+        let touch = ducktape_host::contract::os().facts().touch_first;
+        let body = consent::card(words, touch, theme.palette(dark), t, approved, answer);
+        if touch {
+            return self.consent_sheet(ask, title, body, window, cx);
         }
-        let approve = button_on(
-            "consent-approve",
-            t.says("Approve", "승인"),
-            Kind::Primary,
-            move |click, cx| {
-                if consent::counts(click) {
-                    approved(cx)
-                }
-            },
-            false,
-            &ink,
-        );
-        let cancel = link_running(
-            "consent-cancel",
-            t.says("Cancel", "취소"),
-            move |cx| answer(false, cx),
-            false,
-            &ink,
-        );
-        let said = SharedString::from(words.said);
-        let id = words.id;
-        let instruction = crate::a11y::inspected(sans(400, 13.).id("consent-instruction"), || {
-            crate::a11y::Native {
-                role: Some(Role::Label),
-                label: Some(said.clone()),
-                ..Default::default()
-            }
-        })
-        .role_named_by_id(Role::Label)
-        .aria_value(said.clone())
-        .line_height(px(13. * 1.55))
-        .text_color(ink.muted)
-        .child(
-            StyledText::new(said)
-                .with_highlights(id.clone().map(|id| (id, HighlightStyle::default())))
-                .with_font_family_overrides(
-                    id.map(|id| (id, SharedString::from(crate::shell::theme::FAMILY_MONO))),
-                ),
-        );
-        let described = words.described;
-        let shown = words.shown.map(|shown| {
-            let label = mono(400, if described { 12. } else { 28. })
-                .id("consent-shown")
-                .control(Role::Label, shown.clone());
-            let label = match described {
-                true => label
-                    .line_height(px(12. * 1.5))
-                    .py(px(8.))
-                    .px(px(10.))
-                    .bg(ink.surface)
-                    .border_1()
-                    .border_color(ink.line),
-                false => label,
-            };
-            div()
-                .id("consent-shown-scroll")
-                .min_h_0()
-                .overflow_y_scroll()
-                .child(crate::a11y::whole(label.child(shown)))
-        });
-        let title = words.title;
+        let ink = Ink::of(theme, dark);
         let focus = self.card.clone();
         let inset = self.inset(window, cx);
         let (top, tall) = dialog_fit(self.room(window).1, inset, TALL, 84.);
@@ -120,47 +58,29 @@ impl OverlayLayer {
             &ink,
             |card| {
                 let card = card.track_focus(&focus);
-                let card = match inset.alone {
-                    true => card.size_full(),
+                match inset.alone {
+                    true => card.size_full().child(body.size_full()),
                     false => card
                         .mt(px(top))
                         .max_h(px(tall))
                         .w(px(SIZE.0))
                         .max_w_full()
-                        .self_start(),
-                };
-                card.gap(px(18.))
-                    .p(px(24.))
-                    .child(tag("consent-title", title, &ink))
-                    .child(instruction)
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .min_h_0()
-                            .gap(px(16.))
-                            .children(shown)
-                            .child(div().flex().child(approve)),
-                    )
-                    .child(cancel)
-                    .into_any_element()
+                        .self_start()
+                        .child(body),
+                }
+                .into_any_element()
             },
         )
     }
 
-    /// The card under touch: the phone's confirm sheet (mobile
-    /// `src/kit/Confirm.tsx`, board 96), docked to the bottom over the
-    /// Expo scrim with the Expo sheet's handle: the ask's title as an
-    /// eyebrow, "<verb>: <target>", the op's facts, what it takes away,
-    /// Cancel and the verb (in danger for one that takes something away),
-    /// and the caption on who signs; every size the phone's own. A press on
+    /// The card under touch, docked to the bottom over the
+    /// Expo scrim with the Expo sheet's handle. A press on
     /// the scrim closes it, as Cancel does.
     fn consent_sheet(
         &self,
         ask: u64,
-        asked: consent::Words,
-        approved: impl Fn(&mut App) + 'static,
-        answer: impl Fn(bool, &mut App) + 'static,
+        title: ducktape_host::locale::Words,
+        body: Stateful<Div>,
         window: &Window,
         cx: &App,
     ) -> AnyElement {
@@ -168,8 +88,6 @@ impl OverlayLayer {
         let dark = self.dark(cx);
         let palette = ducktape_host::theme::chosen(cx).palette(dark);
         let color = ducktape_host::theme::hsla;
-        let title = asked.title;
-        let body = consent::sheet(asked, palette, approved, answer);
         let handle = div()
             .flex_none()
             .h(px(20.))

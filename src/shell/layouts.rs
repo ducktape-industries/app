@@ -2,11 +2,11 @@
 //! launcher's layout step, Settings' Appearance page and Help all read.
 
 use crate::backend::Layout;
-use ducktape_host::locale::Tongue;
+use ducktape_host::locale::{Tongue, Words};
 
 pub(crate) const LAYOUTS: [Layout; 3] = [Layout::MenuBar, Layout::Sidebar, Layout::Headless];
 
-pub(crate) fn name(layout: Layout, t: Tongue) -> &'static str {
+pub(crate) fn name(layout: Layout, t: Tongue) -> Words {
     match layout {
         Layout::MenuBar => t.says("Menu bar", "메뉴 막대"),
         Layout::Sidebar => t.says("Sidebar", "사이드바"),
@@ -14,7 +14,7 @@ pub(crate) fn name(layout: Layout, t: Tongue) -> &'static str {
     }
 }
 
-pub(crate) fn shows(layout: Layout, t: Tongue) -> &'static str {
+pub(crate) fn shows(layout: Layout, t: Tongue) -> Words {
     match layout {
         Layout::MenuBar => t.says(
             "Programs in a bar across the top. Their windows open on one desk, to move, stack and split.",

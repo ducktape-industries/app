@@ -17,18 +17,28 @@
 //! (`notify.seen`): its own rows under the tag read, its standing banner
 //! under it taken down. Another view's rows are never touched.
 //!
-//! A notice about a change to the reader's relations (`notify.change`) is taken only once
-//! attribution answers that change as the reader's. An added one is filed under what the change
+//! A notice about a change to the reader's relations (`notify.told`, or `notify.change` from a view
+//! that takes received for read) is taken only once attribution answers that change as the
+//! reader's. An added one is filed under what the change
 //! names, as conversations labels it (its program, or a message's conversation's program; its tag,
 //! link and a reply's thread), with only its words from the view, and read already when the person
-//! heard of it or read its message; a withdrawn one reads away the rows filed from it under
+//! read it or its message, on any of their devices; one another device only received stays unread and
+//! raises no banner. A withdrawn one reads away the rows filed from it under
 //! whichever program. Those rows are no view's: `notify.seen` never reads them, and a view's
 //! `notify.seen_all` reads only what that view posted itself.
+//!
+//! How far the person read is one record for all their devices, kept by the notifications role and
+//! carried to and from here by the one notifier that follows what is owed (`kernel/reads.rs`). What
+//! they do here (a message shown, an item in front, a notice opened, an item closed, all marked
+//! read) is owed to it, and what another device told reads the same notices here
+//! ([`center::Center::take_reads`]). A call declined, a notice taken back and one filed read as it
+//! came are no reads of theirs, and are not told.
 //!
 //! A notice with an `until` is never raised past it, and its banner is
 //! taken down at it by a timer of the host's ([`withdraw_at`]). A call
 //! ([`NoticeKind::Call`]) is the OS's call banner (Answer opens its row as
-//! a click does; Decline takes it down).
+//! a click does; Decline takes it down), whether it has an `until` or not:
+//! one without rings until its program says it is over.
 //!
 //! A click on a banner opens its row, the way the centre's row does:
 //! freedesktop's `ActionInvoked` on the banner's default action, and on
@@ -53,12 +63,13 @@
 use std::sync::OnceLock;
 
 use super::kernel::{Reads, in_order, spawn_reads, spawn_reply};
-use super::wire::Error;
-use super::wire::methods::{self, Capability, Delivery, Notification, refusal};
+use super::wire::methods::{self, Capability, Delivery, Method as _, Notification, refusal};
+use super::wire::{self, Error};
 use super::{Intent, View};
 
 mod center;
 mod chain_log;
+mod reads;
 mod settings;
 #[cfg(test)]
 mod tests;
@@ -114,11 +125,10 @@ pub(super) fn answer(
     payload: &[u8],
 ) -> bool {
     match (capability, operation) {
-        (Capability::Notify, "post") => post(view, center(), id, payload, Posted::Plain),
-        (Capability::Notify, "about") => post(view, center(), id, payload, Posted::About),
-        (Capability::Notify, "sealed") => post(view, center(), id, payload, Posted::About),
+        (Capability::Notify, "post") => post(view, center(), id, payload),
         (Capability::Notify, "seen") => seen(view, id, payload),
         (Capability::Notify, "change") => change(view, id, payload),
+        (Capability::Notify, "told") => told(view, id, payload),
         (Capability::Notify, "seen_all") => seen_all(view, id, payload),
         _ => return false,
     }
@@ -151,40 +161,14 @@ impl Posting {
 
 pub(super) const STALE: &str = "view belongs to an older connection of its network";
 
-/// Which kind posted a notice: `notify.post`, or `notify.about` naming its item.
-#[derive(Clone, Copy)]
-enum Posted {
-    /// `notify.post`.
-    Plain,
-    /// `notify.about`, or `notify.sealed`, filed the same way.
-    About,
-}
-
 /// `notify.post` into `center`, in its
 /// chain's log: judged by the settings as last read ([`Settings::kept`]),
 /// not a prefs read per post; the log is written at
 /// the end of the redraw ([`center::Center::flush`]). Refused for a view of
 /// an older connection.
-fn post(view: &mut View, center: &CenterHandle, id: u64, payload: &[u8], posted: Posted) {
-    let decoded = match posted {
-        Posted::Plain => {
-            methods::decode::<Notification>(payload).map(|post| (post, center::About::default()))
-        }
-        Posted::About => methods::decode::<methods::NoticeAbout>(payload).map(|about| {
-            let item = center::About {
-                item: about.item,
-                title: about.title,
-                ..center::About::default()
-            };
-            (about.notice, item)
-        }),
-    };
-    let post = decoded.and_then(|(post, about)| {
-        checked(post)
-            .map(|post| (post, about))
-            .map_err(str::to_owned)
-    });
-    let (post, about) = match post {
+fn post(view: &mut View, center: &CenterHandle, id: u64, payload: &[u8]) {
+    let decoded = wire::decode_asked::<Notification>(payload);
+    let post = match decoded.and_then(|post| checked(post).map_err(str::to_owned)) {
         Ok(post) => post,
         Err(error) => {
             view.refuse(id, refusal::MALFORMED_REQUEST, error);
@@ -194,12 +178,13 @@ fn post(view: &mut View, center: &CenterHandle, id: u64, payload: &[u8], posted:
     let posting = Posting::of(view);
     let settings = Settings::kept();
     let parts = (view.program, view.listing.name.as_str());
+    let about = center::About::default();
     let Some((posted, raised)) = deliver(&posting, center, &settings, parts, post, about) else {
         return view.refuse(id, refusal::STALE_CONNECTION, STALE);
     };
     view.intents.push(Intent::Notified);
     spawn_reply(view, id, async move {
-        Ok(methods::encode(&delivered(posted, raised).await))
+        Ok(wire::encode(&delivered(posted, raised).await))
     });
 }
 
@@ -263,7 +248,7 @@ async fn delivered(posted: Delivery, raised: Raised) -> Delivery {
 /// banner under it down, queued behind the banners it already raised.
 /// Refused for a view of an older connection.
 fn seen(view: &mut View, id: u64, payload: &[u8]) {
-    let tag = match methods::decode::<String>(payload) {
+    let tag = match wire::decode_asked::<String>(payload) {
         Ok(tag) => tag,
         Err(error) => {
             view.refuse(id, refusal::MALFORMED_REQUEST, error);
@@ -276,7 +261,7 @@ fn seen(view: &mut View, id: u64, payload: &[u8]) {
     if read {
         view.intents.push(Intent::Notified);
     }
-    view.reply(id, Ok(methods::encode(&())));
+    view.done(id);
 }
 
 fn taken_down(posting: &Posting, program: &str, tag: &str) -> Option<bool> {
@@ -297,10 +282,37 @@ fn take_down(posting: &Posting, program: &str, tag: &str) {
     in_order(&queue_of(program), move || banners().withdraw(&chain, &tag));
 }
 
-pub(super) fn conversation_read(view: &View, conversation: &str) {
-    if let Some(program) = chain_log::program_of(conversation) {
-        take_down(&Posting::of(view), &program, conversation);
+pub(super) fn conversation_read(view: &View, conversation: &str, banners: &chain_log::Banners) {
+    let posting = Posting::of(view);
+    for (program, tag) in banners {
+        take_down(&posting, program, tag);
     }
+    if let Some(program) = chain_log::program_of(conversation) {
+        take_down(&posting, &program, conversation);
+    }
+}
+
+pub(super) fn session_moved(chain: &str, session: &[u8]) {
+    let Some((reader, _)) = reader_in(session).filter(|(_, on)| on == chain) else {
+        return;
+    };
+    let another = {
+        let mut center = center().lock();
+        center.holds(chain) && center.follow_reads(chain, reader)
+    };
+    if another {
+        super::kernel::reads::places_moved(chain);
+    }
+}
+
+pub(super) fn reads_taken(view: &mut View, reader: u64, taken: &methods::ReadsTaken) -> Option<()> {
+    let posting = Posting::of(view);
+    let banners = (center().lock()).take_reads(&posting.chain, reader, taken)?;
+    for (program, tag) in &banners {
+        take_down(&posting, program, tag);
+    }
+    view.intents.push(Intent::Notified);
+    Some(())
 }
 
 /// `slot.close` of `program`'s `item`: its notices read and their banners down.
@@ -321,7 +333,7 @@ pub(super) fn item_closed(view: &mut View, program: &str, item: &str) {
 
 /// `notify.seen_all`: every row the view's program posted itself read, and their banners down.
 fn seen_all(view: &mut View, id: u64, payload: &[u8]) {
-    if let Err(error) = methods::decode::<()>(payload) {
+    if let Err(error) = wire::decode_asked::<()>(payload) {
         return view.refuse(id, refusal::MALFORMED_REQUEST, error);
     }
     let posting = Posting::of(view);
@@ -338,7 +350,7 @@ fn seen_all(view: &mut View, id: u64, payload: &[u8]) {
     if !tags.is_empty() {
         view.intents.push(Intent::Notified);
     }
-    view.reply(id, Ok(methods::encode(&())));
+    view.done(id);
 }
 
 fn withdrawn(posting: &Posting, center: &CenterHandle, tag: &str) -> Option<bool> {
@@ -352,7 +364,7 @@ fn withdrawn(posting: &Posting, center: &CenterHandle, tag: &str) -> Option<bool
     Some(read)
 }
 
-const NO_READER: &str = "the session names no account the change could be to";
+pub(super) const NO_READER: &str = "the session names no account the change could be to";
 
 const NOT_THE_READERS: &str = "the change is not one to the reader";
 
@@ -365,29 +377,52 @@ const NOT_NAMED: &str = "conversations names nothing the change is about";
 const UNREAD: &str = "conversations answered what its reply does not read as";
 
 fn change(view: &mut View, id: u64, payload: &[u8]) {
-    let change = match methods::decode::<methods::NoticeOfChange>(payload) {
-        Ok(change) => change,
-        Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
-    };
-    let methods::NoticeOfChange {
+    match wire::decode_asked::<methods::NoticeOfChange>(payload) {
+        Ok(change) => file(
+            view,
+            id,
+            methods::NoticeTold {
+                seq: change.seq,
+                news: match change.fresh {
+                    true => methods::NoticeNews::New,
+                    false => methods::NoticeNews::Past,
+                },
+                notice: change.notice,
+                item: change.item,
+                title: change.title,
+            },
+        ),
+        Err(error) => view.refuse(id, refusal::MALFORMED_REQUEST, error),
+    }
+}
+
+fn told(view: &mut View, id: u64, payload: &[u8]) {
+    match methods::NotifyTold::decode_request(payload) {
+        Ok(told) => file(view, id, told),
+        Err(error) => view.refuse(id, refusal::MALFORMED_REQUEST, error),
+    }
+}
+
+fn file(view: &mut View, id: u64, told: methods::NoticeTold) {
+    let methods::NoticeTold {
         seq,
-        fresh,
+        news,
         notice,
         item,
         title,
-    } = change;
+    } = told;
     if !notice.tag.is_empty() || !notice.link.is_empty() {
         return view.refuse(id, refusal::MALFORMED_REQUEST, NAMED_BY_THE_HOST);
     }
     let Some((reader, chain)) = reader_of(view) else {
-        return view.refuse(id, refusal::NO_SESSION, NO_READER);
+        return view.refuse(id, refusal::NO_READER, NO_READER);
     };
     let posting = Posting::of(view);
     let center = center().clone();
     let settings = Settings::kept();
     let name = view.listing.name.clone();
     let redraw = redraw_of(view);
-    let stage = "host_call.notify.change";
+    let stage = "host_call.notify.told";
     spawn_reads(view, id, stage, move |reads| {
         Box::pin(async move {
             let change = reader_change(&reads, seq, reader).await?;
@@ -410,8 +445,10 @@ fn change(view: &mut View, id: u64, payload: &[u8]) {
                         item,
                         title,
                         thread: named.thread,
-                        attributed: true,
-                        read: !fresh || reacted,
+                        change: Some(seq),
+                        read: news == methods::NoticeNews::Past || reacted,
+                        heard: news == methods::NoticeNews::Received,
+                        ..center::About::default()
                     };
                     let parts = (named.program.as_str(), name.as_str());
                     let delivering = deliver(&posting, &center, &settings, parts, notice, about);
@@ -427,7 +464,7 @@ fn change(view: &mut View, id: u64, payload: &[u8]) {
                 }
             };
             center.lock().flush();
-            Ok(methods::encode(&posted))
+            Ok(wire::encode(&posted))
         })
     });
 }
@@ -492,10 +529,14 @@ async fn named(reads: &Reads, chain: &str, source: &attribution::Source) -> Resu
     })
 }
 
-fn reader_of(view: &View) -> Option<(u64, String)> {
+pub(super) fn reader_of(view: &View) -> Option<(u64, String)> {
     let network = super::roster::of_chain(&view.connection.chain)?;
     let session = network.props.borrow().clone()?;
-    let session = methods::decode::<methods::Session>(&session).ok()?;
+    reader_in(&session)
+}
+
+fn reader_in(session: &[u8]) -> Option<(u64, String)> {
+    let session = wire::decode::<methods::Session>(session).ok()?;
     Some((session.account?, session.chain_id))
 }
 

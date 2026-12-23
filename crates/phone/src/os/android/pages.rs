@@ -2,7 +2,7 @@
 //! steered through the Activity on gm's render thread, and what each view hears told back to its page.
 #![allow(unsafe_code, reason = "the JNI entries the Activity's pages call")]
 
-use ducktape_web::{Engine, Go, Loaded, PageState, Placed, Told};
+use ducktape_web::{Abilities, Engine, Go, Loaded, PageState, Placed, Steer, Told};
 use gpui_mobile::android::jni::{activity, with_env};
 use jni::objects::{JClass, JString, JValue};
 use jni::sys::{jboolean, jint, jlong};
@@ -140,6 +140,14 @@ impl Engine for Pages {
         });
         followed("close", closed);
     }
+
+    fn abilities(&self) -> Abilities {
+        Abilities::default()
+    }
+
+    fn serve(&self, _: u64, _: &[String]) {}
+
+    fn steer(&self, _: u64, _: u32, _: Steer) {}
 }
 
 #[unsafe(no_mangle)]

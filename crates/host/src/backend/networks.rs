@@ -4,6 +4,7 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 
+use ducktape_locale::{Phrase, Tongue, phrase};
 use noded_client::endpoint::host_of;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -209,31 +210,37 @@ pub(crate) fn edit_networks(
 
 /// The key folder this device keeps for a network, bound to its genesis on first ask. Every network
 /// known here binds its own first, so one met later under a known name never takes it.
-pub fn keyring_of(network: &str, founded: u64, genesis: &[u8; 32]) -> Result<String, String> {
+pub fn keyring_of(network: &str, founded: u64, genesis: &[u8; 32]) -> Result<String, Phrase> {
     told_apart(network, genesis)?;
     for record in networks() {
         let bound = (record.genesis).map(|genesis| bind(&record.network, record.founded, &genesis));
         if let Some(Err(error)) = bound {
+            let error = error.of(Tongue::English);
             tracing::warn!(target: "ducktape::app", %error, network = %record.network, "no key folder bound");
         }
     }
     bind(network, founded, genesis)
 }
 
-fn bind(network: &str, founded: u64, genesis: &[u8; 32]) -> Result<String, String> {
+fn bind(network: &str, founded: u64, genesis: &[u8; 32]) -> Result<String, Phrase> {
     let os = crate::contract::os();
     noded_client::keyring::bind(os.disk(), &os.dirs().remotes, network, founded, genesis)
 }
 
 /// Refuses a network whose chain id another one known here has: records, notices and links are
 /// found by that id, which holds a few bytes of the genesis.
-pub(super) fn told_apart(network: &str, genesis: &[u8; 32]) -> Result<(), String> {
+pub(super) fn told_apart(network: &str, genesis: &[u8; 32]) -> Result<(), Phrase> {
     let chain = crate::runtime::chain_named(network, genesis);
     let other = (networks().iter())
         .any(|record| record.is_chain(&chain) & (record.genesis != Some(*genesis)));
     match other {
-        true => Err(format!(
-            "This device already knows another network as {chain}. It can't tell the two apart, so it won't connect to this one."
+        true => Err(phrase(
+            format!(
+                "This device already knows another network as {chain}. It can't tell the two apart, so it won't connect to this one."
+            ),
+            format!(
+                "이 기기에 {chain}(이)라는 다른 네트워크가 이미 있습니다. 둘을 구별할 수 없어 이 네트워크에는 연결하지 않습니다."
+            ),
         )),
         false => Ok(()),
     }

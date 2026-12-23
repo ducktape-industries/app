@@ -269,7 +269,7 @@ mod tests {
             let pressed = self.pressed.clone();
             let send = div()
                 .id("send")
-                .control(Role::Button, "Send")
+                .control(Role::Button, ducktape_locale::Words::as_is("Send"))
                 .w(px(80.))
                 .h(px(30.))
                 .on_click(move |_, _, _| pressed.set(pressed.get() + 1));
@@ -387,7 +387,10 @@ mod tests {
                 let pressed = self.pressed.clone();
                 div()
                     .id(ElementId::Name(format!("row-{row}").into()))
-                    .control(Role::Button, format!("Row {row}"))
+                    .control(
+                        Role::Button,
+                        ducktape_locale::Words::as_is(format!("Row {row}")),
+                    )
                     .w(px(80.))
                     .h(px(30.))
                     .flex_shrink_0()

@@ -1,5 +1,6 @@
-//! What Help in a pane draws, derived at the top: whether the account is new here, the ink, the
-//! layout the chrome is drawn in, and whether a network the app holds takes an ask.
+//! What Help in a pane draws, derived at the top: whether the account is new here, whether its
+//! recovery words open old messages, the ink, the layout the chrome is drawn in, and whether a
+//! network the app holds takes an ask.
 use super::nets::AskedNets;
 use super::{Account, Prefs, Slice};
 use ducktape_host::session::{Derived, Reads};
@@ -9,6 +10,7 @@ use gpui_kit::{App, AppContext as _, Entity};
 #[derive(Clone, PartialEq)]
 pub(crate) struct HelpDrawn {
     pub(crate) welcome: bool,
+    pub(crate) words_open_messages: bool,
     pub(crate) dark: bool,
     pub(crate) layout: crate::backend::Layout,
     pub(crate) asks: bool,
@@ -25,8 +27,10 @@ pub(crate) struct HelpSources {
 impl HelpSources {
     fn drawn(&self, reads: &Reads) -> HelpDrawn {
         let prefs = reads.read(&self.prefs).get();
+        let account = reads.read(&self.account).get();
         HelpDrawn {
-            welcome: reads.read(&self.account).get().welcome,
+            welcome: account.welcome,
+            words_open_messages: account.recovery.open_messages,
             dark: prefs.dark(),
             layout: prefs.layout_or_default(),
             asks: !reads.read(&self.asked_nets).get().is_empty(),

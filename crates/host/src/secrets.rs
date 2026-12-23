@@ -3,9 +3,15 @@
 //! that name from the ones this device's other signing key and the program's former ids gave it, by one instance
 //! of the app at a time.
 
+use ducktape_locale::Both;
+use noded_client::words::{because, why};
+
 use crate::contract::{KeyRefusal, Secrets};
 
-const NO_STORE: &str = "This device has no key store, so it keeps no secret.";
+const NO_STORE: Both<&str> = Both::new(
+    "This device has no key store, so it keeps no secret.",
+    "이 기기에는 키 저장소가 없어 비밀 값을 보관하지 못합니다.",
+);
 const CARRYING: &str = "secrets.turn";
 
 /// Whose a secret is: the network, the key seated there and the program whose view keeps it.
@@ -61,7 +67,11 @@ async fn carry_in(
     let os = crate::contract::os();
     let turn = os.disk().hold(&os.dirs().config.join(CARRYING)).await;
     let _turn = turn.map_err(|error| {
-        KeyRefusal::Denied(format!("This device could not move a secret: {error}"))
+        KeyRefusal::Denied(because(
+            "This device could not move a secret",
+            "이 기기에서 비밀 값을 옮기지 못했습니다",
+            &why(&error),
+        ))
     })?;
     if read_in(store, name).await?.is_some() {
         return Ok(());

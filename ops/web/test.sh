@@ -1,6 +1,7 @@
 #!/bin/sh
-# Runs the page crate's tests in headless Chrome: the lock's wasm-bindgen test runner over Chrome for Testing's
-# headless shell and its driver, each fetched once under $CARGO_HOME's cache at the version and digest named here.
+# Runs the tests of the page and of what the browser keeps for it in headless Chrome: the lock's
+# wasm-bindgen test runner over Chrome for Testing's headless shell and its driver, each fetched once
+# under $CARGO_HOME's cache at the version and digest named here.
 set -eu
 root=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$root"
@@ -44,6 +45,6 @@ cat > "$kept/webdriver.json" << J
 {"goog:chromeOptions": {"binary": "$kept/chrome-headless-shell-linux64/chrome-headless-shell",
  "args": ["--headless", "--no-sandbox", "--disable-dev-shm-usage", "--disable-gpu", "--disable-popup-blocking"]}}
 J
-cp "$kept/webdriver.json" crates/web-shell/webdriver.json
-trap 'rm -f crates/web-shell/webdriver.json' EXIT
-${CARGO_TEST:-cargo} test --locked --target wasm32-unknown-unknown -p ducktape-web-shell --lib "$@"
+for crate in web-shell web-store; do cp "$kept/webdriver.json" "crates/$crate/webdriver.json"; done
+trap 'rm -f crates/web-shell/webdriver.json crates/web-store/webdriver.json' EXIT
+${CARGO_TEST:-cargo} test --locked --target wasm32-unknown-unknown -p ducktape-web-shell -p ducktape-web-store --lib "$@"

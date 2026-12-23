@@ -3,6 +3,7 @@
 //! TLS rt decides, whatever providers rustls was built with.
 use super::*;
 use futures::SinkExt as _;
+use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
 mod coded;
 
@@ -19,6 +20,18 @@ async fn listening() -> (tokio::net::TcpListener, String) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let at = listener.local_addr().unwrap();
     (listener, format!("ws://{at}/v1/heads"))
+}
+
+/// Answers what the node serves beyond the contract as a node from before the route does.
+async fn names_nothing(listener: &tokio::net::TcpListener) {
+    let (mut stream, _) = listener.accept().await.unwrap();
+    let (mut asked, mut byte) = (Vec::new(), [0; 1]);
+    while !asked.ends_with(b"\r\n\r\n") {
+        stream.read_exact(&mut byte).await.unwrap();
+        asked.push(byte[0]);
+    }
+    let none = b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    stream.write_all(none).await.unwrap();
 }
 
 #[tokio::test]
@@ -110,6 +123,7 @@ async fn heads_end_as_lost_when_the_node_drops_the_connection() {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let served = tokio::spawn(async move {
+        names_nothing(&listener).await;
         let (stream, _) = listener.accept().await.unwrap();
         let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
         let head = crate::wire::Head {
@@ -139,6 +153,7 @@ async fn a_changes_stream_whose_node_drops_the_connection_ends_as_lost() {
     let (listener, _) = listening().await;
     let base = format!("http://{}", listener.local_addr().unwrap());
     let served = tokio::spawn(async move {
+        names_nothing(&listener).await;
         let (stream, _) = listener.accept().await.unwrap();
         drop(tokio_tungstenite::accept_async(stream).await.unwrap());
     });
@@ -160,11 +175,15 @@ async fn a_watch_whose_node_drops_the_connection_ends_as_lost() {
     let (listener, _) = listening().await;
     let base = format!("http://{}", listener.local_addr().unwrap());
     let served = tokio::spawn(async move {
+        names_nothing(&listener).await;
         let (stream, _) = listener.accept().await.unwrap();
         drop(tokio_tungstenite::accept_async(stream).await.unwrap());
     });
     let client = crate::Client::new(base);
-    let (_watching, mut pushed) = client.watch("chat", &Default::default()).await.unwrap();
+    let (_watching, mut pushed) = client
+        .watch("chat", crate::wire::Writes::Every)
+        .await
+        .unwrap();
     let lost = pushed.next().await.map(|pushed| pushed.map(|_| ()));
     assert!(
         matches!(lost, Some(Err(Error::Transport(_)))),

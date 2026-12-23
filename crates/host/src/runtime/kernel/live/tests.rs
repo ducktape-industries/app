@@ -114,12 +114,12 @@ fn next(view: &View, changes: &mut tokio::sync::watch::Receiver<()>) -> wire::Ev
     }
 }
 
-fn item<T: borsh::BorshDeserialize>(event: wire::Event) -> (u64, Result<T, String>, bool) {
+fn item<T: serde::de::DeserializeOwned>(event: wire::Event) -> (u64, Result<T, String>, bool) {
     let wire::Event::Response { id, result, done } = event else {
         panic!("an answer")
     };
     let result = result
-        .map(|bytes| methods::decode::<T>(&bytes).unwrap())
+        .map(|bytes| wire::decode::<T>(&bytes).unwrap())
         .map_err(|refusal| refusal.code);
     (id, result, done)
 }
@@ -139,7 +139,7 @@ fn send(view: &mut View, id: u64, object: u32) {
         body: vec![object as u8],
         end: false,
     };
-    ask(view, id, "live.send", methods::encode(&send));
+    ask(view, id, "live.send", wire::encode(&send));
 }
 
 #[test]
@@ -151,7 +151,7 @@ fn a_publication_is_stamped_and_its_sends_wait_for_the_node() {
         mode: LiveMode::Datagram,
         priority: 9,
     };
-    ask(&mut view, 1, "live.publish", methods::encode(&publish));
+    ask(&mut view, 1, "live.publish", wire::encode(&publish));
     let (asked, ends) = opened(&opens);
     let Ask::Publish {
         track: stamped,
@@ -214,12 +214,12 @@ fn a_full_stream_queue_cuts_the_group_whole_and_a_newer_one_starts_clean() {
         mode: LiveMode::Stream,
         priority: 128,
     };
-    ask(&mut view, 1, "live.publish", methods::encode(&publish));
+    ask(&mut view, 1, "live.publish", wire::encode(&publish));
     let (asked, _ends) = opened(&opens);
     let Ask::Publish { objects, .. } = asked else {
         panic!("a publication")
     };
-    ask(&mut view, 2, "live.publish", methods::encode(&publish));
+    ask(&mut view, 2, "live.publish", wire::encode(&publish));
     assert_eq!(
         refusal_of(&mut view, 2),
         Some(refusal::DUPLICATE_TRACK.into())
@@ -241,7 +241,7 @@ fn a_full_stream_queue_cuts_the_group_whole_and_a_newer_one_starts_clean() {
         body: vec![9],
         end: false,
     };
-    ask(&mut view, 99, "live.send", methods::encode(&next_send));
+    ask(&mut view, 99, "live.send", wire::encode(&next_send));
     assert_eq!(
         handle().block_on(objects.take()),
         Some(Out::Cut(1)),
@@ -280,7 +280,7 @@ fn a_send_too_large_or_to_no_track_is_refused() {
         mode: LiveMode::Datagram,
         priority: 128,
     };
-    ask(&mut view, 1, "live.publish", methods::encode(&publish));
+    ask(&mut view, 1, "live.publish", wire::encode(&publish));
     let (_, _ends) = opened(&opens);
     let big = LiveSend {
         track: track("presence/7"),
@@ -289,7 +289,7 @@ fn a_send_too_large_or_to_no_track_is_refused() {
         body: vec![0; live_wire::MAX_DATAGRAM_OBJECT + 1],
         end: false,
     };
-    ask(&mut view, 2, "live.send", methods::encode(&big));
+    ask(&mut view, 2, "live.send", wire::encode(&big));
     let (id, refused, done) = item::<Publishing>(next(&view, &mut changes));
     assert_eq!(
         (id, refused, done),
@@ -299,7 +299,7 @@ fn a_send_too_large_or_to_no_track_is_refused() {
         track: track("cursor/7"),
         ..big
     };
-    ask(&mut view, 3, "live.send", methods::encode(&elsewhere));
+    ask(&mut view, 3, "live.send", wire::encode(&elsewhere));
     assert_eq!(
         refusal_of(&mut view, 3),
         Some(refusal::LIVE_NOT_PUBLISHED.into())
@@ -314,7 +314,7 @@ fn a_subscription_hears_the_track_and_its_end() {
         track: track("doc"),
         from: LiveStart::Latest,
     };
-    ask(&mut view, 1, "live.subscribe", methods::encode(&subscribe));
+    ask(&mut view, 1, "live.subscribe", wire::encode(&subscribe));
     let (asked, ends) = opened(&opens);
     assert!(
         matches!(asked, Ask::Subscribe { from: Start::Latest, ref track } if track.namespace == "net#1/request-test/lobby" && track.name == "doc"),
@@ -376,7 +376,7 @@ fn a_request_the_node_holds_hears_it_waits_and_goes_on() {
         mode: LiveMode::Stream,
         priority: 128,
     };
-    ask(&mut view, 1, "live.publish", methods::encode(&publish));
+    ask(&mut view, 1, "live.publish", wire::encode(&publish));
     let (_, published) = opened(&opens);
     send(&mut view, 2, 0);
     published.heard.send(Heard::Waiting).unwrap();
@@ -395,7 +395,7 @@ fn a_request_the_node_holds_hears_it_waits_and_goes_on() {
         track: track("doc"),
         from: LiveStart::Next,
     };
-    ask(&mut view, 3, "live.subscribe", methods::encode(&subscribe));
+    ask(&mut view, 3, "live.subscribe", wire::encode(&subscribe));
     let (_, subscribed) = opened(&opens);
     subscribed.heard.send(Heard::Waiting).unwrap();
     assert_eq!(
@@ -421,7 +421,7 @@ fn a_request_the_node_holds_hears_it_waits_and_goes_on() {
         &mut view,
         4,
         "live.tracks",
-        methods::encode(&"lobby".to_owned()),
+        wire::encode(&"lobby".to_owned()),
     );
     let (_, watched) = opened(&opens);
     watched.heard.send(Heard::Waiting).unwrap();
@@ -476,7 +476,7 @@ fn a_lost_session_takes_a_rooms_tracks_down_and_opens_the_list_again() {
         &mut view,
         1,
         "live.tracks",
-        methods::encode(&"lobby".to_owned()),
+        wire::encode(&"lobby".to_owned()),
     );
     let (asked, ends) = opened(&opens);
     assert_eq!(
@@ -524,7 +524,7 @@ fn a_reconnect_inside_the_network_takes_a_rooms_tracks_down_first() {
         &mut view,
         1,
         "live.tracks",
-        methods::encode(&"lobby".to_owned()),
+        wire::encode(&"lobby".to_owned()),
     );
     let (_asked, ends) = opened(&opens);
     ends.heard
@@ -578,7 +578,7 @@ fn a_reconnect_opens_a_live_subscription_again_on_the_new_session() {
         track: track("doc"),
         from: LiveStart::Next,
     };
-    ask(&mut view, 1, "live.subscribe", methods::encode(&subscribe));
+    ask(&mut view, 1, "live.subscribe", wire::encode(&subscribe));
     let (first, _ends) = opened(&opens);
     assert!(matches!(
         first,
@@ -620,7 +620,7 @@ fn a_room_or_a_name_outside_the_rule_is_malformed() {
             },
             from: LiveStart::Latest,
         };
-        ask(&mut view, id, "live.subscribe", methods::encode(&subscribe));
+        ask(&mut view, id, "live.subscribe", wire::encode(&subscribe));
         assert_eq!(
             refusal_of(&mut view, id),
             Some(refusal::MALFORMED_REQUEST.into()),

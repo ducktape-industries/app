@@ -8,10 +8,15 @@ use super::chain_log::{READ_KEPT_FOR, log_path, stored_rows};
 use super::settings::{FRONT_PREF, NOTIFY_PREF, Permission, Settings};
 use super::{checked, in_order};
 use crate::runtime::WindowKey;
-use view_wire::methods::{self, Delivery, Notification};
+use ducktape_locale::{Phrase, phrase};
+use view_wire::{
+    self as wire,
+    methods::{self, Delivery, Notification},
+};
 
 mod pushed_messages;
 mod read_parts;
+mod reads;
 
 const CHAIN: &str = "";
 const DEV: &str = "dev";
@@ -328,10 +333,10 @@ fn a_post_is_words_a_tag_and_a_duck_link() {
         link: "duck://chat/room".into(),
         ..Default::default()
     };
-    let mut bytes = methods::encode(&full);
-    assert_eq!(methods::decode::<Notification>(&bytes).unwrap(), full);
+    let mut bytes = wire::encode(&full);
+    assert_eq!(wire::decode::<Notification>(&bytes).unwrap(), full);
     bytes.extend_from_slice(b"icon");
-    assert!(methods::decode::<Notification>(&bytes).is_err());
+    assert!(wire::decode::<Notification>(&bytes).is_err());
     assert!(checked(Notification::default()).is_err());
     assert!(
         checked(Notification {
@@ -581,8 +586,8 @@ fn a_redraws_posts_read_the_prefs_once_and_write_the_log_once() {
     view.connection.chain = chain;
     let reads = crate::backend::prefs_reads();
     for id in 0..256 {
-        let notice = methods::encode(&post(&id.to_string(), ""));
-        super::post(&mut view, &center, id, &notice, super::Posted::Plain);
+        let notice = wire::encode(&post(&id.to_string(), ""));
+        super::post(&mut view, &center, id, &notice);
     }
     assert_eq!(
         crate::backend::prefs_reads() - reads,
@@ -599,7 +604,7 @@ fn a_redraws_posts_read_the_prefs_once_and_write_the_log_once() {
     let other_path = dir.path().join("@device.json");
     let mut other = Center::default();
     other.open_device_log(other_path.clone());
-    other.post_host("unrelated", "", "", 0);
+    other.post_host(Phrase::as_is("unrelated"), Phrase::default(), "", 0);
     settled(&other_path);
     assert_eq!(
         center.lock().saves.load(Ordering::Relaxed),
@@ -637,8 +642,8 @@ fn call(tag: &str, until: u64) -> Notification {
 fn a_wire_call_rings_as_a_call_and_is_over_at_its_until() {
     let mut center = Center::default();
     let allowed = settings(Some(Permission::Allow));
-    let payload = methods::encode(&call("call/1", 100));
-    let wire = methods::decode::<Notification>(&payload).unwrap();
+    let payload = wire::encode(&call("call/1", 100));
+    let wire = wire::decode_asked::<Notification>(&payload).unwrap();
     let (posted, banner) = center.post(CHAIN, &allowed, "chat", "Chat", wire, 3);
     let banner = banner.unwrap();
     assert_eq!(posted, Delivery::Banner);
@@ -785,11 +790,39 @@ fn a_program_rings_one_call_at_a_time() {
         "past its until, the next rings"
     );
     let plain = |(_, banner): (Delivery, Option<Notice>)| banner.map(|notice| notice.kind);
-    assert_eq!(
-        plain(ring("chat", "call/4", 0, 101)),
-        Some(NoticeKind::Notice)
-    );
     assert_eq!(plain(ring("chat", "", 300, 101)), Some(NoticeKind::Notice));
+}
+
+#[test]
+fn a_call_with_no_until_rings_alone_until_its_change_is_over_or_it_is_declined() {
+    let mut center = Center::default();
+    let allowed = settings(Some(Permission::Allow));
+    let ring = |center: &mut Center, tag: &str, wall: i64| {
+        let filed = super::center::About {
+            change: Some(61),
+            ..super::center::About::default()
+        };
+        let ask = call(tag, 0);
+        let (posted, banner) =
+            center.post_about(CHAIN, &allowed, "huddle", "Huddle", ask, filed, wall);
+        (posted, banner.map(|notice| (notice.kind, notice.until)))
+    };
+    let rings = (Delivery::Banner, Some((NoticeKind::Call, 0)));
+    let logged = (Delivery::Logged, None);
+    assert_eq!(ring(&mut center, "ask/1", 0), rings);
+    assert_eq!(
+        ring(&mut center, "ask/2", 1_000_000),
+        logged,
+        "however long the first rang, a second call rang over it"
+    );
+    assert_eq!(
+        center.read_change(CHAIN, "ask/1"),
+        (vec!["huddle".to_owned()], true),
+        "the caller hung up, or the ring ran out"
+    );
+    assert_eq!(ring(&mut center, "ask/2", 1_000_001), rings);
+    center.declined(CHAIN, "huddle/ask/2");
+    assert_eq!(ring(&mut center, "ask/3", 1_000_002), rings);
 }
 
 #[test]
@@ -1090,8 +1123,8 @@ fn the_hosts_rows_stand_beside_every_chains_in_a_file_of_their_own() {
     let mut center = Center::default();
     center.open_device_log(device.clone());
     center.post_host(
-        "Ducktape 2 is ready.",
-        "Restart to update.",
+        phrase("Ducktape 2 is ready.", "Ducktape 2 준비 완료"),
+        phrase("Restart to update.", "다시 시작하면 업데이트됩니다."),
         "update/ready",
         10,
     );
@@ -1112,8 +1145,8 @@ fn the_hosts_rows_stand_beside_every_chains_in_a_file_of_their_own() {
     center.post(DEV, &silent, "chat", "Chat", post("hi", ""), 20);
     assert_eq!(titles(&center, DEV), ["hi", "Ducktape 2 is ready."]);
     center.post_host(
-        "Ducktape 3 is ready.",
-        "Restart to update.",
+        phrase("Ducktape 3 is ready.", "Ducktape 3 준비 완료"),
+        phrase("Restart to update.", "다시 시작하면 업데이트됩니다."),
         "update/ready",
         30,
     );
@@ -1174,10 +1207,10 @@ fn a_post_from_a_view_its_network_moved_past_is_refused() {
     let mut view = crate::runtime::kernel::tests::view();
     view.program = "chat";
     view.connection.chain = chain.into();
-    let payload = methods::encode(&post("ada", "#general"));
+    let payload = wire::encode(&post("ada", "#general"));
     let network = crate::runtime::kernel::tests::own_network();
     network.connection.lock().unwrap().rev += 1;
-    super::post(&mut view, &center, 1, &payload, super::Posted::Plain);
+    super::post(&mut view, &center, 1, &payload);
     match view.pending.pop() {
         Some(view_wire::Event::Response {
             id: 1,
@@ -1188,7 +1221,7 @@ fn a_post_from_a_view_its_network_moved_past_is_refused() {
     }
     assert_eq!(center.lock().entries(chain).count(), 0, "logged anyway");
     view.connection.rev = network.connection.lock().unwrap().rev;
-    super::post(&mut view, &center, 2, &payload, super::Posted::Plain);
+    super::post(&mut view, &center, 2, &payload);
     assert_eq!(center.lock().entries(chain).count(), 1);
 }
 
@@ -1261,30 +1294,30 @@ fn a_program_renamed_twice_takes_its_newest_old_ids_word() {
 }
 
 #[test]
-fn a_call_row_rings_until_its_until_or_a_decline() {
+fn a_call_row_rings_until_a_decline_whatever_its_until() {
     let mut center = Center::default();
     let allowed = settings(Some(Permission::Allow));
-    center.post(CHAIN, &allowed, "chat", "Chat", call("call/1", 100), 3);
+    center.post(CHAIN, &allowed, "chat", "Chat", call("call/1", 0), 3);
     center.post(CHAIN, &allowed, "chat", "Chat", post("m", "#room"), 4);
     let rung = |center: &Center| {
         center
             .entries(CHAIN)
-            .map(|entry| (entry.tag.clone(), entry.ring_until, entry.read))
+            .map(|entry| (entry.tag.clone(), entry.rings, entry.read))
             .collect::<Vec<_>>()
     };
     assert_eq!(
         rung(&center),
         [
-            ("#room".to_owned(), 0, false),
-            ("call/1".to_owned(), 100, false)
+            ("#room".to_owned(), false, false),
+            ("call/1".to_owned(), true, false)
         ]
     );
     center.declined(CHAIN, "chat/call/1");
     assert_eq!(
         rung(&center),
         [
-            ("#room".to_owned(), 0, false),
-            ("call/1".to_owned(), 0, true)
+            ("#room".to_owned(), false, false),
+            ("call/1".to_owned(), false, true)
         ]
     );
 }
@@ -1347,37 +1380,6 @@ fn a_program_titled_as_its_network_still_folds_its_carried_copy() {
 }
 
 #[test]
-fn a_notice_about_an_item_keeps_the_item_and_its_title_on_its_row() {
-    let center = CenterHandle::default();
-    center.lock().open_log("about-net#1", None);
-    let mut view = crate::runtime::kernel::tests::view();
-    view.program = "chat";
-    view.connection.chain = "about-net#1".into();
-    let about = methods::NoticeAbout {
-        notice: post("ada", "#general"),
-        item: "general".into(),
-        title: "#General".into(),
-    };
-    super::post(
-        &mut view,
-        &center,
-        1,
-        &methods::encode(&about),
-        super::Posted::About,
-    );
-    let plain = methods::encode(&post("bo", "#random"));
-    super::post(&mut view, &center, 2, &plain, super::Posted::Plain);
-    let rows: Vec<(String, String)> = (center.lock().entries("about-net#1"))
-        .map(|entry| (entry.item.clone(), entry.item_title.clone()))
-        .collect();
-    assert!(rows.contains(&("general".to_owned(), "#General".to_owned())));
-    assert!(
-        rows.contains(&(String::new(), String::new())),
-        "a plain post names no item"
-    );
-}
-
-#[test]
 fn a_shown_place_reads_its_conversations_rows_up_to_it_and_never_goes_back() {
     let mut center = Center::default();
     let silent = settings(Some(Permission::Silent));
@@ -1397,17 +1399,21 @@ fn a_shown_place_reads_its_conversations_rows_up_to_it_and_never_goes_back() {
         since,
     };
     assert_eq!(center.unread(CHAIN), 3);
-    assert!(center.shown(CHAIN, &shown(5, Vec::new(), 0)));
+    assert!(center.shown(CHAIN, &shown(5, Vec::new(), 0)).is_some());
     assert_eq!(
         center.unread(CHAIN),
         2,
         "only r1's row at or below 5 is read"
     );
     assert!(
-        !center.shown(CHAIN, &shown(4, Vec::new(), 0)),
+        center.shown(CHAIN, &shown(4, Vec::new(), 0)).is_none(),
         "a place never goes back"
     );
-    assert!(center.shown(CHAIN, &shown(5, vec![(2, 9), (6, 12)], 7)));
+    assert!(
+        center
+            .shown(CHAIN, &shown(5, vec![(2, 9), (6, 12)], 7))
+            .is_some()
+    );
     assert_eq!(
         center.unread(CHAIN),
         1,
@@ -1418,7 +1424,7 @@ fn a_shown_place_reads_its_conversations_rows_up_to_it_and_never_goes_back() {
         [shown(7, vec![(2, 9), (6, 12)], 7)],
         "thread cursors above since stay"
     );
-    assert!(center.shown(CHAIN, &shown(7, Vec::new(), 10)));
+    assert!(center.shown(CHAIN, &shown(7, Vec::new(), 10)).is_some());
     assert_eq!(
         center.places(CHAIN, "chat", None).0,
         [shown(10, vec![(6, 12)], 10)]
@@ -1437,7 +1443,7 @@ fn a_reply_is_read_by_its_thread_and_a_notice_already_read_lands_read() {
     };
     let in_thread = super::center::About {
         thread: Some(2),
-        attributed: true,
+        change: Some(61),
         ..super::center::About::default()
     };
     let place = |read_to: u64, threads: Vec<(u64, u64)>| methods::ReadPlace {
@@ -1485,7 +1491,7 @@ fn a_reply_is_read_by_its_thread_and_a_notice_already_read_lands_read() {
     );
 
     let heard = super::center::About {
-        attributed: true,
+        change: Some(61),
         read: true,
         ..super::center::About::default()
     };
@@ -1507,7 +1513,7 @@ fn rows_filed_from_changes_are_no_views_and_a_withdrawal_reads_them_anywhere() {
     let mut center = Center::default();
     let silent = settings(Some(Permission::Silent));
     let filed = super::center::About {
-        attributed: true,
+        change: Some(61),
         ..super::center::About::default()
     };
     let mention = post("m", "message/m5");
@@ -1538,7 +1544,7 @@ fn notice_counts_are_kept_as_rows_land_and_are_read_and_answer_only_what_moved()
     let mut center = Center::default();
     let allow = settings(Some(Permission::Allow));
     let filed = super::center::About {
-        attributed: true,
+        change: Some(61),
         ..super::center::About::default()
     };
     let mention = |room: &str, seq: u64| Notification {
@@ -1683,7 +1689,7 @@ fn a_read_place_writes_only_its_conversations_rows() {
         threads: Vec::new(),
         since: 0,
     };
-    assert!(center.shown(DEV, &place));
+    assert!(center.shown(DEV, &place).is_some());
     flushed(&mut center, &path);
     let after = std::fs::read(&path).unwrap();
     let records: Vec<serde_json::Value> = after[before..]

@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 use super::View;
-use super::kernel::{in_turn, spawn_host_subscription, spawn_reply};
+use super::kernel::{done, in_turn, spawn_host_subscription, spawn_reply};
 use super::wire::{self, methods, methods::Capability};
 use crate::disk::{self, beside};
 
@@ -37,26 +37,26 @@ impl Ask {
         payload: &[u8],
     ) -> Option<Result<Self, wire::Error>> {
         let read = match (capability, operation) {
-            (Capability::Store, "get") => methods::decode(payload)
+            (Capability::Store, "get") => wire::decode_asked(payload)
                 .map_err(malformed)
                 .and_then(|asked: String| key(&asked).map(|()| Request::Get(asked))),
-            (Capability::Store, "set") => methods::decode(payload).map_err(malformed).and_then(
+            (Capability::Store, "set") => wire::decode_asked(payload).map_err(malformed).and_then(
                 |(asked, value): (String, Option<Vec<u8>>)| {
                     key(&asked).map(|()| Request::Set(asked, value))
                 },
             ),
-            (Capability::Store, "list") => methods::decode(payload)
+            (Capability::Store, "list") => wire::decode_asked(payload)
                 .map_err(malformed)
                 .map(Request::List),
             (Capability::Store, "turn") => {
                 return Some(
-                    methods::decode(payload)
+                    wire::decode_asked(payload)
                         .map_err(malformed)
                         .and_then(|asked: String| key(&asked).map(|()| Self::Turn(asked))),
                 );
             }
             (Capability::Store, "changes") => {
-                return Some(match payload.is_empty() {
+                return Some(match wire::decode_asked::<()>(payload).is_ok() {
                     true => Ok(Self::Changes),
                     false => Err(malformed("`store.changes` takes no payload")),
                 });
@@ -107,21 +107,21 @@ fn answered(view: &mut View, id: u64, file: File, asked: Ask) {
 
 fn applied(mut kept: Kept, request: &Request) -> (Vec<u8>, Option<Kept>) {
     match request {
-        Request::Get(asked) => (methods::encode(&kept.remove(asked)), None),
+        Request::Get(asked) => (wire::encode(&kept.remove(asked)), None),
         Request::Set(asked, value) => {
             let was = match value {
                 Some(value) => kept.insert(asked.clone(), value.clone()),
                 None => kept.remove(asked),
             };
             let changed = was.as_ref() != value.as_ref();
-            (methods::encode(&()), changed.then_some(kept))
+            (wire::encode(&()), changed.then_some(kept))
         }
         Request::List(prefix) => {
             let keys: Vec<String> = kept
                 .into_keys()
                 .filter(|key| key.starts_with(prefix.as_str()))
                 .collect();
-            (methods::encode(&keys), None)
+            (wire::encode(&keys), None)
         }
     }
 }
@@ -152,7 +152,7 @@ async fn run(path: &Path, request: &Request) -> Result<(Vec<u8>, bool), wire::Er
         })
     });
     let wrote = landing.await.map_err(fault)?;
-    Ok((methods::encode(&()), wrote))
+    Ok((wire::encode(&()), wrote))
 }
 
 async fn hold(path: PathBuf) -> Result<Box<dyn Send>, wire::Error> {
@@ -183,7 +183,7 @@ fn turn(view: &mut View, id: u64, file: File, asked: String) {
             }
         };
         let _held = held;
-        if items.send(Ok(methods::encode(&()))).await {
+        if items.send(done()).await {
             std::future::pending::<()>().await;
         }
     });
@@ -226,7 +226,7 @@ pub(super) async fn turn_hold(file: &File, name: &str) -> Result<Box<dyn Send>, 
 
 pub(super) async fn value(file: &File, key: &str) -> Result<Option<Vec<u8>>, wire::Error> {
     let (answer, _) = step(file, &Request::Get(key.to_owned())).await?;
-    methods::decode(&answer).map_err(malformed)
+    wire::decode(&answer).map_err(malformed)
 }
 
 pub(super) async fn put(file: &File, key: &str, value: Vec<u8>) -> Result<(), wire::Error> {
@@ -364,7 +364,7 @@ fn listen(view: &mut View, id: u64, whose: &Whose) {
         });
     spawn_host_subscription(view, id, move |mut items| async move {
         while let Some(key) = keys.recv().await {
-            if !items.send(Ok(methods::encode(&key))).await {
+            if !items.send(Ok(wire::encode(&key))).await {
                 return;
             }
         }
@@ -496,7 +496,7 @@ fn accounts(network: &Path, account: u64) -> PathBuf {
 }
 
 pub(super) fn session_of(props: &[u8]) -> Option<methods::Session> {
-    methods::decode::<methods::Session>(props).ok()
+    wire::decode::<methods::Session>(props).ok()
 }
 
 pub(super) fn signer_of(props: &[u8]) -> Option<String> {

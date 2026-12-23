@@ -24,6 +24,7 @@
 //! told it that a device came or went ([`crate::devices_changed`]), that
 //! its recordings changed ([`recordings_changed`]: one Android silenced
 //! ends its microphone) or that the display turned ([`display_turned`]).
+use ducktape_locale::{Both, Phrase, phrase};
 use std::ffi::{CStr, CString, c_int, c_void};
 use std::ptr;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -42,6 +43,7 @@ use crate::android_rules::{
 use crate::backend::{
     AudioDevice, CameraDevice, Device, Facing, Got, Holds, MicFeed, Picture, Source, Status,
 };
+use crate::feed::in_english;
 
 #[link(name = "camera2ndk")]
 unsafe extern "C" {}
@@ -142,15 +144,20 @@ pub(crate) fn settings_page(_: crate::Kind) -> Option<&'static str> {
     .as_deref()
 }
 
-pub(crate) fn allow(kind: crate::Kind) -> &'static str {
+pub(crate) fn allow(kind: crate::Kind) -> Both<&'static str> {
     match kind {
-        crate::Kind::Camera => {
-            "Open Settings \u{2192} Permissions \u{2192} Camera, choose Allow only while using the app, then try again."
-        }
-        crate::Kind::Microphone => {
-            "Open Settings \u{2192} Permissions \u{2192} Microphone, choose Allow only while using the app, then try again."
-        }
-        crate::Kind::Screen => "Choose Start now when Android asks to share your screen.",
+        crate::Kind::Camera => Both::new(
+            "Open Settings \u{2192} Permissions \u{2192} Camera, choose Allow only while using the app, then try again.",
+            "설정 \u{2192} 권한 \u{2192} 카메라에서 앱 사용 중에만 허용을 고른 뒤 다시 시도하세요.",
+        ),
+        crate::Kind::Microphone => Both::new(
+            "Open Settings \u{2192} Permissions \u{2192} Microphone, choose Allow only while using the app, then try again.",
+            "설정 \u{2192} 권한 \u{2192} 마이크에서 앱 사용 중에만 허용을 고른 뒤 다시 시도하세요.",
+        ),
+        crate::Kind::Screen => Both::new(
+            "Choose Start now when Android asks to share your screen.",
+            "Android가 화면을 공유할지 물으면 지금 시작을 누르세요.",
+        ),
     }
 }
 
@@ -196,7 +203,7 @@ pub(crate) fn find(host: &cpal::Host, id: Option<&str>, input: bool) -> Option<c
     }
 }
 
-pub(crate) fn input_name(input: &cpal::Device) -> String {
+pub(crate) fn input_name(input: &cpal::Device) -> Phrase {
     let id = input.id().map(|id| id.to_string()).ok();
     let listed = listed(&cpal::default_host(), true).unwrap_or_default();
     let named = |row: &&(AudioDevice, cpal::Device)| Some(&row.0.device.id) == id.as_ref();
@@ -357,12 +364,16 @@ fn camera_error(status: ffi::camera_status_t) -> Status {
         ffi::camera_status_t::ACAMERA_ERROR_CAMERA_IN_USE
         | ffi::camera_status_t::ACAMERA_ERROR_MAX_CAMERA_IN_USE => Status::Busy,
         ffi::camera_status_t::ACAMERA_ERROR_CAMERA_DISCONNECTED => Status::NoDevice,
-        ffi::camera_status_t::ACAMERA_ERROR_CAMERA_DISABLED => {
-            Status::Failed("A device policy turned the camera off.".into())
-        }
+        ffi::camera_status_t::ACAMERA_ERROR_CAMERA_DISABLED => Status::Failed(phrase(
+            "A device policy turned the camera off.",
+            "기기 정책이 카메라를 막았습니다.",
+        )),
         other => {
             tracing::warn!(target: "ducktape::av", status = other.0, "the camera refused to start");
-            Status::Failed("The camera refused to start.".into())
+            Status::Failed(phrase(
+                "The camera refused to start.",
+                "카메라가 켜지지 않았습니다.",
+            ))
         }
     }
 }
@@ -377,20 +388,28 @@ fn checked(status: ffi::camera_status_t) -> Result<(), Status> {
 struct Manager(*mut ffi::ACameraManager);
 
 impl Manager {
-    fn new() -> Result<Self, String> {
+    fn new() -> Result<Self, Phrase> {
         // SAFETY: the NDK's constructor; null only when it has no camera service
         let manager = unsafe { ffi::ACameraManager_create() };
         match manager.is_null() {
-            true => Err("Android has no camera service".into()),
+            true => Err(phrase(
+                "Android has no camera service.",
+                "Android에 카메라 서비스가 없습니다.",
+            )),
             false => Ok(Self(manager)),
         }
     }
 
-    fn ids(&self) -> Result<Vec<String>, String> {
+    fn ids(&self) -> Result<Vec<String>, Phrase> {
         let mut list = ptr::null_mut();
         // SAFETY: a live manager; the list is ours until deleted below
         let status = unsafe { ffi::ACameraManager_getCameraIdList(self.0, &mut list) };
-        checked(status).map_err(|_| format!("the cameras did not list (Camera2 {})", status.0))?;
+        checked(status).map_err(|_| {
+            phrase(
+                format!("The cameras did not list (Camera2 {}).", status.0),
+                format!("카메라 목록을 읽지 못했습니다(Camera2 {}).", status.0),
+            )
+        })?;
         // SAFETY: the list the call above made, `numCameras` C strings long
         let ids = unsafe {
             let count = usize::try_from((*list).numCameras).unwrap_or(0);
@@ -462,9 +481,10 @@ struct Characteristics {
 }
 
 pub(crate) fn cameras() -> Result<Vec<CameraDevice>, String> {
-    let manager = Manager::new()?;
+    let manager = Manager::new().map_err(in_english)?;
     let mut found: Vec<(String, Facing)> = manager
-        .ids()?
+        .ids()
+        .map_err(in_english)?
         .into_iter()
         .filter_map(|id| {
             let facing = manager
@@ -501,9 +521,10 @@ type Events = mpsc::Sender<Result<(), Status>>;
 unsafe extern "C" fn disconnected(context: *mut c_void, _: *mut ffi::ACameraDevice) {
     // SAFETY: the `Events` box `open` handed in, alive until the device closed
     let tell = unsafe { &*context.cast::<Events>() };
-    let _ = tell.send(Err(Status::Gone(
-        "Another app or the system took the camera.".into(),
-    )));
+    let _ = tell.send(Err(Status::Gone(phrase(
+        "Another app or the system took the camera.",
+        "다른 앱이나 시스템이 카메라를 가져갔습니다.",
+    ))));
 }
 
 unsafe extern "C" fn failed(context: *mut c_void, _: *mut ffi::ACameraDevice, error: c_int) {
@@ -511,10 +532,13 @@ unsafe extern "C" fn failed(context: *mut c_void, _: *mut ffi::ACameraDevice, er
     let tell = unsafe { &*context.cast::<Events>() };
     let status = match u32::try_from(error).unwrap_or(0) {
         ffi::ERROR_CAMERA_IN_USE | ffi::ERROR_MAX_CAMERAS_IN_USE => Status::Busy,
-        ffi::ERROR_CAMERA_DISABLED => Status::Gone("The system took the camera.".into()),
+        ffi::ERROR_CAMERA_DISABLED => Status::Gone(phrase(
+            "The system took the camera.",
+            "시스템이 카메라를 껐습니다.",
+        )),
         _ => {
             tracing::warn!(target: "ducktape::av", error, "the camera stopped");
-            Status::Gone("The camera stopped.".into())
+            Status::Gone(phrase("The camera stopped.", "카메라가 멈췄습니다."))
         }
     };
     let _ = tell.send(Err(status));
@@ -543,11 +567,14 @@ pub(crate) fn open(id: &str) -> Result<Camera, Status> {
     let manager = Manager::new().map_err(Status::Failed)?;
     let id = CString::new(id).map_err(|_| Status::NoDevice)?;
     let characteristics = manager.characteristics(&id).ok_or(Status::NoDevice)?;
-    let (width, height) = characteristics
-        .size
-        .ok_or_else(|| Status::Failed("The camera offers no YUV pictures.".into()))?;
+    let (width, height) = characteristics.size.ok_or_else(|| {
+        Status::Failed(phrase(
+            "The camera offers no YUV pictures.",
+            "카메라가 쓸 수 있는 형식의 영상을 주지 않습니다.",
+        ))
+    })?;
     let (tell, events) = mpsc::channel();
-    let fail = |error: ndk::media_error::MediaError| Status::Failed(error.to_string());
+    let fail = |error: ndk::media_error::MediaError| Status::failed(&error);
     let mut reader = ImageReader::new(width, height, ImageFormat::YUV_420_888, 4).map_err(fail)?;
     let came = tell.clone();
     reader
@@ -640,7 +667,9 @@ impl Source for Camera {
         match self.events.recv_timeout(wait) {
             Ok(event) => event?,
             Err(mpsc::RecvTimeoutError::Timeout) => return Ok(Got::Nothing),
-            Err(mpsc::RecvTimeoutError::Disconnected) => return Err(Status::Gone(String::new())),
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return Err(Status::Gone(Phrase::default()));
+            }
         }
         while let Ok(event) = self.events.try_recv() {
             event?;
@@ -648,7 +677,7 @@ impl Source for Camera {
         let image = match self.reader.acquire_latest_image() {
             Ok(AcquireResult::Image(image)) => image,
             Ok(_) => return Ok(Got::Nothing),
-            Err(error) => return Err(Status::Failed(error.to_string())),
+            Err(error) => return Err(Status::failed(&error)),
         };
         if !wanted {
             return Ok(Got::Frame);

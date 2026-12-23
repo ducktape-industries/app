@@ -21,9 +21,9 @@
 //!   start codes, the parameter sets in front of every keyframe. A
 //!   keyframe comes first, after a size change and when asked
 //!   ([`VideoEncoder::keyframe`]); a receiver that joins, or lost a
-//!   packet, asks, and a periodic one (the host's bound on how long a
-//!   receiver waits) is the host's timer asking. A backend may add its own
-//!   at that same bound (MediaCodec takes no "never").
+//!   packet, asks, and the host asks once a group holds all the pictures
+//!   or bytes it may. A backend may add its own (MediaCodec takes no
+//!   "never").
 use std::time::Duration;
 
 use crate::Picture;
@@ -308,6 +308,9 @@ pub struct VideoPacket {
     pub data: Vec<u8>,
     /// An IDR picture: a decoder can start here.
     pub keyframe: bool,
+    /// When the picture was taken, as [`VideoEncoder::encode`] was told: an
+    /// encoder that holds pictures answers one with an earlier one's packet.
+    pub at: Duration,
 }
 
 /// A camera's pictures into packets.

@@ -1,6 +1,7 @@
 //! Debug memory, cost and view activity read when the Open tab draws.
 
 use super::Root;
+use ducktape_host::locale::{Tongue, Words};
 use gpui_kit::Context;
 use rt::time::Instant;
 use serde_json::Value;
@@ -24,7 +25,7 @@ impl Readout {
         self.read(cx.background_executor().now());
     }
 
-    pub fn activity(&self, program: &str, instance: u64) -> [String; 2] {
+    pub fn activity(&self, program: &str, instance: u64, t: Tongue) -> [Words; 2] {
         let name = format!("{program}/{instance}");
         let view = self
             .readings
@@ -34,16 +35,16 @@ impl Readout {
             view.map(|view| view[stage].as_u64().unwrap_or(0))
                 .map_or_else(|| "n/a".to_owned(), |count| count.to_string())
         };
+        let (changed, received) = (count("tree.changes"), count("tree.arrivals"));
+        let (renders, inputs) = (count("renders"), count("activations"));
         [
-            format!(
-                "Trees {} changed / {} received",
-                count("tree.changes"),
-                count("tree.arrivals")
+            t.says(
+                format!("Trees {changed} changed / {received} received"),
+                format!("트리 {received}개 받음 / {changed}개 바뀜"),
             ),
-            format!(
-                "Host {} renders · {} inputs",
-                count("renders"),
-                count("activations")
+            t.says(
+                format!("Host {renders} renders · {inputs} inputs"),
+                format!("호스트 그리기 {renders}번 · 입력 {inputs}번"),
             ),
         ]
     }
@@ -67,19 +68,19 @@ impl Readout {
     /// The app's line: its memory now and at its peak, by the figure the
     /// system keeps (iOS: its footprint; Linux and Android: its resident
     /// pages), one figure for both.
-    pub fn app(&self) -> String {
+    pub fn app(&self, t: Tongue) -> Words {
         let shell = |stage: &str| {
             let (_, last) = self.readings.back()?;
             last["shell"][stage]["last"].as_u64()
         };
         let (word, now, peak) = match shell(FOOTPRINT) {
-            Some(_) => ("footprint", FOOTPRINT, FOOTPRINT_PEAK),
-            None => ("resident", "rss.current", "rss.peak"),
+            Some(_) => (t.says("footprint", "사용량"), FOOTPRINT, FOOTPRINT_PEAK),
+            None => (t.says("resident", "상주"), "rss.current", "rss.peak"),
         };
-        format!(
-            "app process {} {word} · peak {}",
-            mib(shell(now)),
-            mib(shell(peak))
+        let (now, peak) = (mib(shell(now)), mib(shell(peak)));
+        t.says(
+            format!("app process {now} {word} · peak {peak}"),
+            format!("앱 프로세스 {word} {now} · 최대 {peak}"),
         )
     }
 
@@ -126,7 +127,7 @@ pub struct Cost {
 
 impl Cost {
     /// Its lines: memory and time, then ticks and fuel, each with its unit.
-    pub fn lines(&self) -> [String; 2] {
+    pub fn lines(&self, t: Tongue) -> [Words; 2] {
         let or = |shown: Option<String>| shown.unwrap_or_else(|| "n/a".to_owned());
         let memory = mib(self.memory.map(|bytes| bytes as u64));
         let busy = or(self.busy_us.map(|us| format!("{:.1}", us / 1000.)));
@@ -137,13 +138,19 @@ impl Cost {
             _ => format!("{:.1}M", fuel as f64 / 1e6),
         }));
         [
-            format!("WASM {memory} · cpu {busy} ms/s"),
-            format!("{ticks} ticks/s · last tick {fuel} fuel"),
+            t.says(
+                format!("WASM {memory} · cpu {busy} ms/s"),
+                format!("WASM {memory} · CPU {busy} ms/초"),
+            ),
+            t.says(
+                format!("{ticks} ticks/s · last tick {fuel} fuel"),
+                format!("틱 {ticks}번/초 · 마지막 틱 연료 {fuel}"),
+            ),
         ]
     }
 }
 
-pub(super) fn native(owners: &[ducktape_host::memory::Owned]) -> [String; 3] {
+pub(super) fn native(owners: &[ducktape_host::memory::Owned], t: Tongue) -> [Words; 3] {
     use ducktape_host::memory::Group;
     let bytes = |group| {
         owners
@@ -152,13 +159,18 @@ pub(super) fn native(owners: &[ducktape_host::memory::Owned]) -> [String; 3] {
             .map(|owner| owner.bytes)
             .sum()
     };
+    let code = mib(Some(bytes(Group::PreparedCode)));
+    let source = mib(Some(bytes(Group::Pictures)));
+    let decoded = mib(Some(bytes(Group::Rasters)));
     [
-        "Tracked native buffers (not total footprint)".to_owned(),
-        format!("WASM code {}", mib(Some(bytes(Group::PreparedCode)))),
-        format!(
-            "Images {} source · {} decoded",
-            mib(Some(bytes(Group::Pictures))),
-            mib(Some(bytes(Group::Rasters)))
+        t.says(
+            "Tracked native buffers (not total footprint)",
+            "따로 세는 네이티브 버퍼 (전체 사용량 아님)",
+        ),
+        t.says(format!("WASM code {code}"), format!("WASM 코드 {code}")),
+        t.says(
+            format!("Images {source} source · {decoded} decoded"),
+            format!("그림 원본 {source} · 디코딩 {decoded}"),
         ),
     ]
 }
@@ -195,7 +207,7 @@ mod tests {
         })
         .collect();
         assert_eq!(
-            native(&owners),
+            native(&owners, Tongue::English),
             [
                 "Tracked native buffers (not total footprint)",
                 "WASM code 5.0 MiB",
@@ -224,18 +236,18 @@ mod tests {
             .into(),
         };
         assert_eq!(
-            readout.activity("chat", 7),
+            readout.activity("chat", 7, Tongue::English),
             [
                 "Trees 3 changed / 12 received",
                 "Host 17 renders · 2 inputs"
             ]
         );
         assert_eq!(
-            readout.activity("chat", 8),
+            readout.activity("chat", 8, Tongue::English),
             ["Trees 0 changed / 0 received", "Host 99 renders · 0 inputs"]
         );
         assert_eq!(
-            Readout::default().activity("chat", 7),
+            Readout::default().activity("chat", 7, Tongue::English),
             [
                 "Trees n/a changed / n/a received",
                 "Host n/a renders · n/a inputs"
@@ -246,7 +258,10 @@ mod tests {
     #[test]
     fn a_number_not_had_reads_n_a_and_each_says_its_unit() {
         let none = Readout::default();
-        assert_eq!(none.app(), "app process n/a resident · peak n/a");
+        assert_eq!(
+            none.app(Tongue::English),
+            "app process n/a resident · peak n/a"
+        );
         let read = |shell: Value| Readout {
             readings: [(Instant::now(), serde_json::json!({ "shell": shell }))].into(),
         };
@@ -255,27 +270,28 @@ mod tests {
             "rss.peak": { "last": 8 << 20 },
         });
         assert_eq!(
-            read(resident.clone()).app(),
+            read(resident.clone()).app(Tongue::English),
             "app process 3.0 MiB resident · peak 8.0 MiB"
         );
         let mut footprint = resident;
         footprint["footprint"] = serde_json::json!({ "last": 2 << 20 });
         assert_eq!(
-            read(footprint.clone()).app(),
+            read(footprint.clone()).app(Tongue::English),
             "app process 2.0 MiB footprint · peak n/a"
         );
         footprint["footprint.peak"] = serde_json::json!({ "last": 5 << 20 });
         assert_eq!(
-            read(footprint).app(),
+            read(footprint).app(Tongue::English),
             "app process 2.0 MiB footprint · peak 5.0 MiB"
         );
         assert_eq!(
-            none.cost("chat", 1, None).lines(),
+            none.cost("chat", 1, None).lines(Tongue::English),
             [
-                "WASM n/a · cpu n/a ms/s".to_owned(),
-                "n/a ticks/s · last tick n/a fuel".to_owned()
+                "WASM n/a · cpu n/a ms/s",
+                "n/a ticks/s · last tick n/a fuel"
             ]
         );
+        assert_eq!(none.app(Tongue::Korean), "앱 프로세스 상주 n/a · 최대 n/a");
         let cost = Cost {
             memory: Some(3 << 20),
             busy_us: Some(1500.),
@@ -283,10 +299,10 @@ mod tests {
             fuel: Some(1_300_000),
         };
         assert_eq!(
-            cost.lines(),
+            cost.lines(Tongue::English),
             [
-                "WASM 3.0 MiB · cpu 1.5 ms/s".to_owned(),
-                "2.0 ticks/s · last tick 1.3M fuel".to_owned()
+                "WASM 3.0 MiB · cpu 1.5 ms/s",
+                "2.0 ticks/s · last tick 1.3M fuel"
             ]
         );
     }

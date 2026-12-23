@@ -3,6 +3,19 @@ use super::*;
 mod rules;
 
 #[test]
+fn the_origin_policy_is_the_same_rule_with_the_origin_for_duck() {
+    let directives =
+        |policy: &str| -> Vec<String> { policy.split("; ").map(str::to_owned).collect() };
+    let origin = directives(&origin_policy());
+    let duck = directives(CONTENT_SECURITY_POLICY);
+    assert_eq!(origin.len(), duck.len());
+    for (origin, duck) in origin.iter().zip(&duck) {
+        assert!(!origin.contains("duck"), "{origin}");
+        assert_eq!(&origin.replace("'self'", "duck:"), duck);
+    }
+}
+
+#[test]
 fn an_artifact_reaches_no_address_iana_marks_not_globally_reachable() {
     for address in [
         "http://127.0.0.1:8765/",

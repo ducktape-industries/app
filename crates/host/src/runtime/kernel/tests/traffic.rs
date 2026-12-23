@@ -31,13 +31,14 @@ async fn traffic_dispatch_preserves_independent_pages_and_observations() {
             egress_after: detailed.then(|| "alpha".into()),
             egress_limit: if detailed { 4 } else { 0 },
         };
+        let to_node = methods::encode(&ask);
         let payload = methods::ChainTraffic::encode_request(&ask);
         let mut changed = view.replies.changes();
         view.answer(
             wire::Request {
                 id: 7,
                 kind: methods::ChainTraffic::KIND.into(),
-                payload: payload.clone(),
+                payload,
             },
             &None,
         );
@@ -55,7 +56,7 @@ async fn traffic_dispatch_preserves_independent_pages_and_observations() {
             methods::ChainTraffic::decode_reply(&result).unwrap(),
             expected
         );
-        assert_eq!(server.join().unwrap(), vec![payload]);
+        assert_eq!(server.join().unwrap(), vec![to_node]);
     }
 }
 
@@ -150,7 +151,8 @@ fn native_counters(page: &noded_client::wire::traffic::Page) {
 
 #[tokio::test]
 async fn traffic_unavailability_and_bad_replies_remain_errors() {
-    let ask = methods::ChainTraffic::encode_request(&Default::default());
+    let asked = methods::traffic::Ask::default();
+    let ask = methods::ChainTraffic::encode_request(&asked);
     for (status, body, code) in [
         ("404 Not Found", vec![], refusal::UNKNOWN_REQUEST),
         ("503 Service Unavailable", vec![], refusal::NODE_FAILED),
@@ -162,7 +164,7 @@ async fn traffic_unavailability_and_bad_replies_remain_errors() {
             node::traffic(node, ask.clone()).await.unwrap_err().code,
             code
         );
-        assert_eq!(server.join().unwrap(), vec![ask.clone()]);
+        assert_eq!(server.join().unwrap(), vec![methods::encode(&asked)]);
     }
     let node = node::Node {
         client: RpcClient::new("http://127.0.0.1:1"),

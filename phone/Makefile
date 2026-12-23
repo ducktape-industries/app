@@ -102,11 +102,11 @@ IOS_CHECK := xcrun --sdk iphonesimulator swiftc -typecheck -swift-version 5 -tar
 ios-check:
 	mkdir -p $(IOS_OUT)
 	cd $(ROOT)/phone/ios && $(IOS_CHECK) \
-		-import-objc-header Phone.h App.swift Artifact.swift InlinePages.swift DeviceKeyStore.swift WakeStore.swift
+		-import-objc-header Phone.h App.swift Artifact.swift InlinePages.swift DeviceKeyStore.swift WakeStore.swift Woken.swift
 	cd $(ROOT)/phone/ios && $(IOS_CHECK) \
 		-parse-as-library AskContent/*.swift
 	cd $(ROOT)/phone/ios && $(IOS_CHECK) \
-		-import-objc-header Wake/Wake.h -parse-as-library Wake/*.swift WakeStore.swift
+		-import-objc-header Wake/Wake.h -parse-as-library Wake/*.swift WakeStore.swift Woken.swift
 
 ios-store-test:
 	mkdir -p $(IOS_OUT)

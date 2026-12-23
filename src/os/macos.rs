@@ -124,36 +124,51 @@ fn listen(centre: &UNUserNotificationCenter) {
     LISTENING.call_once(|| {
         let clicks: Retained<Clicks> =
             unsafe { msg_send_id![super(Clicks::alloc().set_ivars(())), init] };
-        // SAFETY: the delegate outlives the centre's use of it (leaked);
-        // the category and its actions are copied by the centre.
+        // SAFETY: the delegate outlives the centre's use of it (leaked).
         unsafe {
             centre.setDelegate(Some(ProtocolObject::from_ref(&*clicks)));
-            let answer = UNNotificationAction::actionWithIdentifier_title_options(
-                &NSString::from_str(ANSWER),
-                &NSString::from_str("Answer"),
-                UNNotificationActionOptions::UNNotificationActionOptionForeground,
-            );
-            let decline = UNNotificationAction::actionWithIdentifier_title_options(
-                &NSString::from_str(DECLINE),
-                &NSString::from_str("Decline"),
-                UNNotificationActionOptions::UNNotificationActionOptionDestructive,
-            );
-            let call =
-                UNNotificationCategory::categoryWithIdentifier_actions_intentIdentifiers_options(
-                    &NSString::from_str(CALL),
-                    &NSArray::from_vec(vec![answer, decline]),
-                    &NSArray::from_vec(Vec::<Retained<NSString>>::new()),
-                    UNNotificationCategoryOptions(0),
-                );
-            // `NSSet::from_vec` takes only classes whose hash cannot change
-            let calls: Retained<NSSet<UNNotificationCategory>> =
-                msg_send_id![NSSet::<UNNotificationCategory>::class(), setWithObject: &*call];
-            centre.setNotificationCategories(&calls);
+            call_buttons(centre);
         }
         std::mem::forget(clicks);
     });
 }
 
+/// A call's Answer and Decline, in the language the shell speaks.
+fn call_buttons(centre: &UNUserNotificationCenter) {
+    let t = super::tongue();
+    // SAFETY: the category and its actions are copied by the centre.
+    unsafe {
+        let answer = UNNotificationAction::actionWithIdentifier_title_options(
+            &NSString::from_str(ANSWER),
+            &NSString::from_str(&t.says("Answer", "받기")),
+            UNNotificationActionOptions::UNNotificationActionOptionForeground,
+        );
+        let decline = UNNotificationAction::actionWithIdentifier_title_options(
+            &NSString::from_str(DECLINE),
+            &NSString::from_str(&t.says("Decline", "거절")),
+            UNNotificationActionOptions::UNNotificationActionOptionDestructive,
+        );
+        let call = UNNotificationCategory::categoryWithIdentifier_actions_intentIdentifiers_options(
+            &NSString::from_str(CALL),
+            &NSArray::from_vec(vec![answer, decline]),
+            &NSArray::from_vec(Vec::<Retained<NSString>>::new()),
+            UNNotificationCategoryOptions(0),
+        );
+        // `NSSet::from_vec` takes only classes whose hash cannot change
+        let calls: Retained<NSSet<UNNotificationCategory>> =
+            msg_send_id![NSSet::<UNNotificationCategory>::class(), setWithObject: &*call];
+        centre.setNotificationCategories(&calls);
+    }
+}
+
+/// The shell speaks another language: the calls to come are answered in it.
+pub(super) fn speaks() {
+    if bundled() {
+        // SAFETY: as in `post`.
+        let centre = unsafe { UNUserNotificationCenter::currentNotificationCenter() };
+        call_buttons(&centre);
+    }
+}
 /// The delegate and the call category in place at the host's start: the
 /// centre takes categories in on its own time, so a call's first banner
 /// raised right after them could show no Answer and Decline.

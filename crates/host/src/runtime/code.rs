@@ -1,7 +1,10 @@
 //! A view's code texts (`code.open`, `code.close`), each kept under the handle its rows name (`CodeLine`) until the view
 //! closes it or goes, and the reader its tree colours them and its other code through (`crate::code`).
 use super::View;
-use super::wire::methods::{self, Capability, refusal};
+use super::wire::{
+    self,
+    methods::{self, Capability, refusal},
+};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
@@ -61,17 +64,17 @@ pub(super) fn answer(
     payload: &[u8],
 ) -> bool {
     match (capability, operation) {
-        (Capability::Code, "open") => match methods::decode::<methods::CodeSource>(payload) {
+        (Capability::Code, "open") => match wire::decode_asked::<methods::CodeSource>(payload) {
             Ok(source) => {
                 let handle = view.code_texts.open(source);
-                view.reply(id, Ok(methods::encode(&handle)));
+                view.reply(id, Ok(wire::encode(&handle)));
             }
             Err(error) => view.refuse(id, refusal::MALFORMED_REQUEST, error),
         },
-        (Capability::Code, "close") => match methods::decode::<u32>(payload) {
+        (Capability::Code, "close") => match wire::decode_asked::<u32>(payload) {
             Ok(handle) => {
                 view.code_texts.close(handle);
-                view.reply(id, Ok(Vec::new()));
+                view.done(id);
             }
             Err(error) => view.refuse(id, refusal::MALFORMED_REQUEST, error),
         },

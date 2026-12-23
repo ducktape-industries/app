@@ -15,8 +15,24 @@ void ducktape_phone_swipe_drag(double x, double speed);
 void ducktape_phone_swipe_let_go(void);
 void ducktape_phone_swipe_cancel(void);
 
-// A call's Answer (`App.swift` `Ring`): its `duck://` link, opened as a link the OS hands over. Main thread.
+// A notice's link, tapped (`App.swift` `Ring`): opened as a link the OS hands over. Main thread.
 void ducktape_phone_link(const char *url);
+
+// What a VoIP push's `wake` says, as `Woken`'s JSON, no network asked: in the language the app speaks here, and until it
+// spoke, in the first of the reader's `languages` (tags, comma apart) it knows. Freed with `ducktape_phone_text_free`. Main thread.
+char *ducktape_phone_wake(const char *wake, const char *languages);
+void ducktape_phone_text_free(char *text);
+
+// The ring `id` (`App.swift` `Ring`): `follow` hears its network until it is over, and says so on `ducktape_phone_over`;
+// `settled` once it rings here no more; `answered` opens what answers it, or says on `ducktape_phone_call_failed` that
+// nothing does; `left` opens what leaves it, hung up in CallKit's own screen. Main thread; none waits.
+void ducktape_phone_ring_follow(const char *id);
+void ducktape_phone_ring_settled(const char *id);
+void ducktape_phone_ring_answered(const char *id);
+void ducktape_phone_ring_left(const char *id);
+
+// Whether the person lets this app's alerts show: 1 yes, 0 nobody asked yet, 2 no. Any thread.
+void ducktape_phone_alerts(uint8_t allowed);
 
 // A program's notice the OS showed (`App.swift` `Ring`): its payload as JSON, the Unix seconds it was shown at; `front`
 // 1 when it came while the app was in front, `opened` 1 when the person opened it. 1 when the OS shows one that came in

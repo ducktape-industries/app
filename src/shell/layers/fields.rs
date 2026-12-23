@@ -7,6 +7,7 @@
 //! from its observers.
 
 use crate::a11y::Named as _;
+use ducktape_host::locale::Words;
 use gpui_kit::component::input::{InputEvent, InputState};
 use gpui_kit::{
     AppContext as _, Context, Entity, IntoElement as _, Styled as _, Subscription, Window,
@@ -19,15 +20,15 @@ pub(in crate::shell) struct NativeInput {
 }
 
 pub(in crate::shell) struct TextField {
-    pub(in crate::shell) label: gpui_kit::SharedString,
+    pub(in crate::shell) label: Words,
     pub(in crate::shell) private: bool,
-    pub(in crate::shell) error: Option<String>,
+    pub(in crate::shell) error: Option<Words>,
     pub(in crate::shell) size: f32,
 }
 
 impl NativeInput {
     pub(in crate::shell) fn new<V: 'static>(
-        placeholder: &'static str,
+        placeholder: Words,
         masked: bool,
         on_change: impl Fn(&mut V, String, &mut Context<V>) + 'static,
         on_enter: impl Fn(&mut V, &mut Context<V>) + 'static,
@@ -95,7 +96,7 @@ impl NativeInput {
             inspected(
                 &self.state,
                 Some(role),
-                Some(label.clone()),
+                Some(label.clone().into()),
                 masked || private,
                 cx,
             )

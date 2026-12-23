@@ -3,8 +3,7 @@
 //! programs open, where they were left), Notifications (the notices the
 //! programs posted, as the host's centre logs them), and the tab bar under
 //! them (the Account tab is `account`'s). Drawn in the Expo kit's measures
-//! ([`look`]); the words are the shell boards' (`design/canvas/shell`),
-//! English as the Expo app's.
+//! ([`look`]); the words are the shell boards' (`design/canvas/shell`).
 
 use super::Root;
 use super::debug::Readout;
@@ -12,6 +11,7 @@ use super::drawn::Heading;
 use super::look::{self, Palette};
 use super::stack::{Opened, Tab};
 use ducktape_host::a11y::Control as _;
+use ducktape_host::locale::{Both, Tongue, Words};
 use ducktape_host::runtime::notify::{EntriesRev, Entry, wall};
 use ducktape_host::runtime::{Door, Prep, RailRow, Ships};
 use ducktape_host::session::{Link, Notifications, Seats};
@@ -31,7 +31,8 @@ use std::time::Duration;
 
 /// The label over Home's grid of every program: the store's shape, never
 /// the store's word (SPEC §7.2, App Store 4.7), on screen whenever Home is.
-pub const ON_THIS_NETWORK: &str = "Programs on this network";
+pub const ON_THIS_NETWORK: Both<&'static str> =
+    Both::new("Programs on this network", "이 네트워크의 프로그램");
 
 /// What a tab root draws from its slices: its heading, the rail's rows and their unread counts.
 #[derive(Clone)]
@@ -126,7 +127,7 @@ pub fn avatar(name: &str, side: f32, palette: Palette) -> Div {
         )
 }
 
-fn root_header(title: String, caption: String, palette: Palette) -> Div {
+fn root_header(title: Words, caption: Words, palette: Palette) -> Div {
     let words = div()
         .flex_1()
         .min_w_0()
@@ -154,23 +155,37 @@ fn root_header(title: String, caption: String, palette: Palette) -> Div {
         .child(words)
 }
 
-pub(super) fn caption(session: &Heading, on: String) -> String {
+pub(super) fn caption(session: &Heading, on: Words, t: Tongue) -> Words {
+    let network = &session.network;
     if session.connected {
         match &session.link {
             Link::Connected => on,
-            Link::Reconnecting => format!("{} · reconnecting", session.network),
-            Link::Disconnected(_) => format!("{} · disconnected", session.network),
+            Link::Reconnecting => t.says(
+                format!("{network} · reconnecting"),
+                format!("{network} · 다시 연결하는 중"),
+            ),
+            Link::Disconnected(_) => t.says(
+                format!("{network} · disconnected"),
+                format!("{network} · 연결 끊김"),
+            ),
         }
     } else if session.connecting {
-        format!("Connecting to {}…", session.reaching)
+        connecting(&session.reaching, t)
     } else if !session.error.is_empty() {
-        session.error.clone()
+        session.error.of(t).clone()
     } else {
-        "Not connected".to_owned()
+        t.says("Not connected", "연결 안 됨")
     }
 }
 
-fn section_head(label: &'static str, palette: Palette) -> Div {
+pub(super) fn connecting(node: &str, t: Tongue) -> Words {
+    t.says(
+        format!("Connecting to {node}…"),
+        format!("{node}에 연결하는 중…"),
+    )
+}
+
+fn section_head(label: Words, palette: Palette) -> Div {
     div()
         .min_h(px(40.))
         .flex()
@@ -210,7 +225,7 @@ fn answers(row: &RailRow, query: &str) -> bool {
     query.is_empty() || name_of(row).to_lowercase().contains(query) || row.program.contains(query)
 }
 
-pub(super) const FILTER: &str = "Filter by name";
+pub(super) const FILTER: Both<&'static str> = Both::new("Filter by name", "이름으로 찾기");
 
 fn search(field: &Entity<InputState>, focused: bool, palette: Palette, cx: &gpui_kit::App) -> Div {
     let (edge, thick) = if focused {
@@ -251,9 +266,10 @@ fn search_field(field: &Entity<InputState>, cx: &gpui_kit::App) -> Stateful<Div>
         set.update(cx, |state, cx| state.replace_all(value, window, cx));
     };
     let focus = gpui_kit::Focusable::focus_handle(field.read(cx), cx);
+    let named = FILTER.said(Tongue::of(cx));
     ducktape_host::a11y::text_field("home/search", &focus, set_value, input)
-        .control(Role::TextInput, FILTER)
-        .aria_placeholder(FILTER)
+        .control(Role::TextInput, named.clone())
+        .aria_placeholder(named)
         .aria_value(field.read(cx).value().to_string())
 }
 
@@ -287,7 +303,7 @@ impl Run {
     /// among them), then `Preparing 3/11 · Forge` (the place of the one in
     /// hand among those with a view, the settled ones before it, and that
     /// one's name while a loader is at it).
-    pub fn caption(&self, rows: &[RailRow]) -> Option<String> {
+    pub fn caption(&self, rows: &[RailRow], t: Tongue) -> Option<Words> {
         let run: Vec<&RailRow> = (rows.iter())
             .filter(|row| self.0.contains(&row.program))
             .collect();
@@ -297,7 +313,11 @@ impl Run {
         {
             let read = run.iter().filter(|row| row.prep != Prep::Reading).count();
             let total = run.len();
-            return Some(format!("Loading {}/{total}", (read + 1).min(total)));
+            let place = (read + 1).min(total);
+            return Some(t.says(
+                format!("Loading {place}/{total}"),
+                format!("불러오는 중 {place}/{total}"),
+            ));
         }
         let views: Vec<&RailRow> = (run.into_iter())
             .filter(|row| row.ships == Ships::View)
@@ -308,8 +328,17 @@ impl Run {
         }
         let (total, place) = (views.len(), views.len() - left + 1);
         Some(match views.iter().find(|row| row.prep == Prep::Working) {
-            Some(row) => format!("Preparing {place}/{total} · {}", name_of(row)),
-            None => format!("Preparing {place}/{total}"),
+            Some(row) => {
+                let name = name_of(row);
+                t.says(
+                    format!("Preparing {place}/{total} · {name}"),
+                    format!("준비하는 중 {place}/{total} · {name}"),
+                )
+            }
+            None => t.says(
+                format!("Preparing {place}/{total}"),
+                format!("준비하는 중 {place}/{total}"),
+            ),
         })
     }
 }
@@ -439,7 +468,7 @@ pub(super) fn tile(
     let mut tile = div()
         .id(SharedString::from(tile_id.clone()))
         .debug_selector(move || tile_id.clone())
-        .control(Role::Button, name.clone())
+        .control(Role::Button, Words::as_is(name.clone()))
         .w(relative(1. / 4.))
         .flex()
         .flex_col()
@@ -465,7 +494,7 @@ pub(super) fn tile(
             look::text(look::TINY, FontWeight::NORMAL, palette.muted())
                 .debug_selector(move || note_id.clone())
                 .mt(px(-look::gap::XS))
-                .child(stage),
+                .child(stage.said(Tongue::of(cx))),
         );
     }
     tile
@@ -489,9 +518,10 @@ pub fn home(
     window: &gpui_kit::Window,
     cx: &mut Context<Root>,
 ) -> Div {
+    let t = Tongue::of(cx);
     let searching = gpui_kit::Focusable::focus_handle(field.read(cx), cx).is_focused(window);
     let query = field.read(cx).value().trim().to_lowercase();
-    let counting = run.caption(&shown.rows);
+    let counting = run.caption(&shown.rows, t);
     let all = listed(&shown.rows);
     let (loading, connected) = (waits(&shown.rows), shown.heading.connected);
     let count = all.len();
@@ -534,10 +564,10 @@ pub fn home(
     }
     if !new.is_empty() {
         body = body
-            .child(section_head("New", palette))
+            .child(section_head(t.says("New", "새 소식"), palette))
             .child(grid(&new, "new", false, cx));
     }
-    body = body.child(section_head(ON_THIS_NETWORK, palette));
+    body = body.child(section_head(ON_THIS_NETWORK.said(t), palette));
     let body = if !rows.is_empty() || !loading {
         body.child(grid(&every, "home", query.is_empty(), cx))
     } else {
@@ -545,23 +575,25 @@ pub fn home(
             look::text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
                 .px(px(look::GUTTER))
                 .py(px(look::gap::LG))
-                .child("Loading"),
+                .child(t.says("Loading", "불러오는 중")),
         )
     };
     let on = {
         let programs = match count {
-            1 => "1 program".to_owned(),
-            count => format!("{count} programs"),
+            1 => t.says("1 program", "프로그램 1개"),
+            count => t.says(format!("{count} programs"), format!("프로그램 {count}개")),
         };
         let on = match shown.heading.me.clone() {
-            Some((_, name)) if !name.is_empty() => format!("{name} · {programs}"),
+            Some((_, name)) if !name.is_empty() => {
+                Words::joined([Words::as_is(name), programs], " · ")
+            }
             _ => programs,
         };
         counting.unwrap_or(on)
     };
     let (icon, label) = match filtering {
-        true => ("icons/x.svg", "Close the filter"),
-        false => ("icons/search.svg", "Filter by name"),
+        true => ("icons/x.svg", t.says("Close the filter", "찾기 닫기")),
+        false => ("icons/search.svg", FILTER.said(t)),
     };
     let filter = div()
         .id("home/filter")
@@ -621,32 +653,28 @@ fn dot(palette: Palette) -> Div {
 }
 
 /// How long ago `then` was, as a row's caption says it.
-pub fn ago(since: Duration) -> String {
+pub fn ago(since: Duration, t: Tongue) -> Words {
     let minutes = since.as_secs() / 60;
+    let (hours, days) = (minutes / 60, minutes / 1440);
     match minutes {
-        0 => "now".to_owned(),
-        1..60 => format!("{minutes}m ago"),
-        60..1440 => format!("{}h ago", minutes / 60),
-        1440..2880 => "yesterday".to_owned(),
-        _ => format!("{}d ago", minutes / 1440),
+        0 => t.says("now", "방금"),
+        1..60 => t.says(format!("{minutes}m ago"), format!("{minutes}분 전")),
+        60..1440 => t.says(format!("{hours}h ago"), format!("{hours}시간 전")),
+        1440..2880 => t.says("yesterday", "어제"),
+        _ => t.says(format!("{days}d ago"), format!("{days}일 전")),
     }
 }
 
-fn open_caption(title: Option<&str>, opened: &Opened, now: Instant) -> Option<String> {
-    let title = title.filter(|title| !title.is_empty());
-    let when = match opened.seated {
-        true => Some(
-            opened
-                .left
-                .map_or_else(|| "now".to_owned(), |left| ago(now - left)),
-        ),
-        false => None,
-    };
-    match (title, when) {
-        (Some(title), Some(when)) => Some(format!("{title} · {when}")),
-        (Some(title), None) => Some(title.to_owned()),
-        (None, when) => when,
-    }
+fn open_caption(title: Option<&str>, opened: &Opened, now: Instant, t: Tongue) -> Option<Words> {
+    let title = title
+        .filter(|title| !title.is_empty())
+        .map(|title| Words::as_is(title.to_owned()));
+    let when = opened.seated.then(|| {
+        let gone = opened.left.map_or(Duration::ZERO, |left| now - left);
+        ago(gone, t)
+    });
+    let said: Vec<Words> = title.into_iter().chain(when).collect();
+    (!said.is_empty()).then(|| Words::joined(said, " · "))
 }
 
 /// Open: the programs open, the latest first, each with the title its view
@@ -663,7 +691,8 @@ pub fn open(
     palette: Palette,
     cx: &mut Context<Root>,
 ) -> Div {
-    let mono = |text: String| {
+    let t = Tongue::of(cx);
+    let mono = |text: Words| {
         look::text(look::CAPTION, FontWeight::NORMAL, palette.muted())
             .font_family(ducktape_host::fonts::FAMILY_MONO)
             .child(text)
@@ -671,11 +700,15 @@ pub fn open(
     let on = {
         let network = shown.heading.network.clone();
         match shown.heading.me.clone() {
-            Some((_, name)) if !name.is_empty() => format!("{network} · {name}"),
-            _ => network,
+            Some((_, name)) if !name.is_empty() => Words::as_is(format!("{network} · {name}")),
+            _ => Words::as_is(network),
         }
     };
-    let header = root_header("Open".into(), caption(&shown.heading, on), palette);
+    let header = root_header(
+        t.says("Open", "열림"),
+        caption(&shown.heading, on, t),
+        palette,
+    );
     let app = readout.map(|readout| {
         let mut reading = ducktape_host::memory::read(false);
         ducktape_host::memory::drawn(&mut reading, &[], cx);
@@ -686,16 +719,18 @@ pub fn open(
             .py(px(look::gap::SM))
             .border_b_1()
             .border_color(palette.border())
-            .child(mono(readout.app()))
-            .children(
-                cfg!(target_os = "ios")
-                    .then(|| mono("View WASM is in WebKit's separate process".to_owned())),
-            )
+            .child(mono(readout.app(t)))
+            .children(cfg!(target_os = "ios").then(|| {
+                mono(t.says(
+                    "View WASM is in WebKit's separate process",
+                    "화면의 WASM은 WebKit의 별도 프로세스에 있습니다",
+                ))
+            }))
             .child(
                 div()
                     .id("open/native")
                     .debug_selector(|| "open/native".to_owned())
-                    .children(super::debug::native(&reading.owners).map(mono)),
+                    .children(super::debug::native(&reading.owners, t).map(mono)),
             )
     });
     if opened.is_empty() {
@@ -708,8 +743,11 @@ pub fn open(
             .children(app)
             .child(empty(
                 "icons/archive.svg",
-                "Nothing open",
-                "A program you open stays here, where you left it.",
+                t.says("Nothing open", "열린 프로그램이 없습니다"),
+                t.says(
+                    "A program you open stays here, where you left it.",
+                    "프로그램을 열면 보던 그대로 여기에 남습니다.",
+                ),
                 palette,
             ));
     }
@@ -721,7 +759,7 @@ pub fn open(
         let row = row_of(&shown.rows, program);
         let name = row.as_ref().map_or_else(|| program.to_owned(), name_of);
         let title = titles.get(&opened.instance).map(String::as_str);
-        let caption = open_caption(title, opened, now);
+        let caption = open_caption(title, opened, now, t);
         let icon = row
             .as_ref()
             .map(|row| row.icon.clone())
@@ -737,14 +775,14 @@ pub fn open(
                 .children(
                     readout
                         .cost(program, opened.instance, memory)
-                        .lines()
+                        .lines(t)
                         .map(mono),
                 )
-                .children(readout.activity(program, opened.instance).map(mono))
+                .children(readout.activity(program, opened.instance, t).map(mono))
         });
         let mut line = div()
             .id(SharedString::from(format!("open/{at}")))
-            .control(Role::Button, name.clone())
+            .control(Role::Button, Words::as_is(name.clone()))
             .min_h(px(56.))
             .flex()
             .items_center()
@@ -801,7 +839,10 @@ pub fn open(
         line.child(
             div()
                 .id(SharedString::from(format!("open/{at}/close")))
-                .control(Role::Button, format!("Close {name}"))
+                .control(
+                    Role::Button,
+                    t.says(format!("Close {name}"), format!("{name} 닫기")),
+                )
                 .size(px(look::HIT))
                 .flex_none()
                 .flex()
@@ -837,7 +878,10 @@ pub fn open(
                     look::text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
                         .px(px(look::GUTTER + 4.))
                         .py(px(look::gap::LG))
-                        .child("A closed program stays on Home."),
+                        .child(t.says(
+                            "A closed program stays on Home.",
+                            "닫은 프로그램은 홈에 그대로 있습니다.",
+                        )),
                 ),
         )
 }
@@ -857,20 +901,29 @@ pub fn notifications(
     palette: Palette,
     cx: &mut Context<Root>,
 ) -> Div {
+    let t = Tongue::of(cx);
     let (unread, caught_up, state) = listed;
     let on = {
         let network = heading.network.clone();
         match unread {
-            0 => network,
-            unread => format!("{network} · {unread} unread"),
+            0 => Words::as_is(network),
+            unread => t.says(
+                format!("{network} · {unread} unread"),
+                format!("{network} · 읽지 않음 {unread}개"),
+            ),
         }
     };
-    let mut header = root_header("Notifications".into(), caption(heading, on), palette);
+    let mut header = root_header(
+        t.says("Notifications", "알림"),
+        caption(heading, on, t),
+        palette,
+    );
     if unread > 0 {
+        let mark_all = t.says("Mark all read", "모두 읽음으로 표시");
         header = header.child(
             div()
                 .id("notifications/mark-all")
-                .control(Role::Button, "Mark all read")
+                .control(Role::Button, mark_all.clone())
                 .debug_selector(|| "notifications/mark-all".to_owned())
                 .h(px(look::HIT))
                 .flex_none()
@@ -880,7 +933,7 @@ pub fn notifications(
                 .active(|style| style.opacity(look::PRESSED))
                 .child(
                     look::text(look::BODY, FontWeight::MEDIUM, palette.foreground())
-                        .child("Mark all read"),
+                        .child(mark_all),
                 )
                 .on_click(cx.listener(|root, _, _, cx| root.mark_all_read(cx))),
         );
@@ -889,8 +942,11 @@ pub fn notifications(
     if caught_up {
         return screen.child(empty(
             "icons/bell.svg",
-            "You\u{2019}re all caught up",
-            "Notices from your programs land here.",
+            t.says("You\u{2019}re all caught up", "모두 확인했습니다"),
+            t.says(
+                "Notices from your programs land here.",
+                "프로그램이 보낸 알림이 여기에 모입니다.",
+            ),
             palette,
         ));
     }
@@ -914,9 +970,10 @@ pub fn notifications(
 }
 
 fn clear_read(palette: Palette, cx: &mut Context<Root>) -> Stateful<Div> {
+    let named = Tongue::of(cx).says("Clear read", "읽은 알림 지우기");
     div()
         .id("notifications/clear-read")
-        .control(Role::Button, "Clear read")
+        .control(Role::Button, named.clone())
         .debug_selector(|| "notifications/clear-read".to_owned())
         .w_full()
         .h(px(look::HIT))
@@ -924,7 +981,7 @@ fn clear_read(palette: Palette, cx: &mut Context<Root>) -> Stateful<Div> {
         .flex()
         .items_center()
         .active(|style| style.opacity(look::PRESSED))
-        .child(look::text(look::SECONDARY, FontWeight::MEDIUM, palette.muted()).child("Clear read"))
+        .child(look::text(look::SECONDARY, FontWeight::MEDIUM, palette.muted()).child(named))
         .on_click(cx.listener(|root, _, _, cx| root.clear_read(cx)))
 }
 
@@ -1064,24 +1121,27 @@ fn notice(
     palette: Palette,
     cx: &mut Context<Root>,
 ) -> Stateful<Div> {
+    let t = Tongue::of(cx);
     let name = row.as_ref().map_or_else(|| entry.program.clone(), name_of);
+    let (title, body) = entry.said(t);
     let lead = match &row {
         Some(row) => glyph(row, 32., look::ICON_ROW, palette),
         None => avatar(&name, 32., palette),
     };
-    let when = ago(Duration::from_secs(
-        u64::try_from(now - entry.at).unwrap_or(0),
-    ));
+    let since = Duration::from_secs(u64::try_from(now - entry.at).unwrap_or(0));
+    let when = ago(since, t);
     let (weight, ink) = match entry.read {
         true => (FontWeight::NORMAL, palette.muted()),
         false => (FontWeight::MEDIUM, palette.foreground()),
     };
-    let said = format!(
-        "{}{name}: {}",
-        if entry.read { "" } else { "Unread. " },
-        entry.title
-    );
-    let body = entry.body.replace('\n', " ");
+    let said = match entry.read {
+        true => Words::as_is(format!("{name}: {title}")),
+        false => t.says(
+            format!("Unread. {name}: {title}"),
+            format!("읽지 않음. {name}: {title}"),
+        ),
+    };
+    let body = Words::as_is(body.replace('\n', " "));
     let id = entry.id;
     let selector = format!("notifications/{id}");
     let words = div()
@@ -1108,11 +1168,7 @@ fn notice(
                         .child(when),
                 ),
         )
-        .child(
-            look::text(look::BODY, weight, ink)
-                .truncate()
-                .child(entry.title),
-        )
+        .child(look::text(look::BODY, weight, ink).truncate().child(title))
         .children((!body.is_empty()).then(|| {
             look::text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
                 .line_clamp(2)
@@ -1141,7 +1197,7 @@ fn notice(
         }))
 }
 
-fn empty(icon: &'static str, title: &str, body: &str, palette: Palette) -> Div {
+fn empty(icon: &'static str, title: Words, body: Words, palette: Palette) -> Div {
     div()
         .flex_1()
         .flex()
@@ -1157,21 +1213,18 @@ fn empty(icon: &'static str, title: &str, body: &str, palette: Palette) -> Div {
                 .size(px(look::ICON_EMPTY))
                 .text_color(palette.faint()),
         )
-        .child(
-            look::text(look::BODY, FontWeight::MEDIUM, palette.foreground())
-                .child(title.to_owned()),
-        )
+        .child(look::text(look::BODY, FontWeight::MEDIUM, palette.foreground()).child(title))
         .child(
             look::text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
                 .max_w(px(280.))
                 .text_center()
-                .child(body.to_owned()),
+                .child(body),
         )
 }
 
 /// A program on its way (SPEC §7.3 "loading"): its glyph, its name and the
 /// stage its rail row is at.
-pub fn opening(row: &RailRow, palette: Palette) -> Div {
+pub fn opening(row: &RailRow, palette: Palette, t: Tongue) -> Div {
     let mut words = div()
         .flex()
         .flex_col()
@@ -1181,8 +1234,9 @@ pub fn opening(row: &RailRow, palette: Palette) -> Div {
             look::text(look::BODY, FontWeight::MEDIUM, palette.foreground()).child(name_of(row)),
         );
     if let Some(stage) = row.note {
-        words = words
-            .child(look::text(look::SECONDARY, FontWeight::NORMAL, palette.muted()).child(stage));
+        words = words.child(
+            look::text(look::SECONDARY, FontWeight::NORMAL, palette.muted()).child(stage.said(t)),
+        );
     }
     div()
         .size_full()
@@ -1207,19 +1261,30 @@ pub fn tab_bar(
     palette: Palette,
     cx: &mut Context<Root>,
 ) -> Div {
+    let t = Tongue::of(cx);
     let tabs = [
-        (Tab::Home, "tab/home", "Home", "icons/house.svg"),
-        (Tab::Open, "tab/open", "Open", "icons/archive.svg"),
+        (
+            Tab::Home,
+            "tab/home",
+            t.says("Home", "홈"),
+            "icons/house.svg",
+        ),
+        (
+            Tab::Open,
+            "tab/open",
+            t.says("Open", "열림"),
+            "icons/archive.svg",
+        ),
         (
             Tab::Notifications,
             "tab/notifications",
-            "Notifications",
+            t.says("Notifications", "알림"),
             "icons/bell.svg",
         ),
         (
             Tab::Account,
             "tab/account",
-            "Settings",
+            t.says("Settings", "설정"),
             "icons/circle-user.svg",
         ),
     ];
@@ -1233,8 +1298,11 @@ pub fn tab_bar(
             .relative()
             .child(svg().path(icon).size(px(look::ICON_HIT)).text_color(tone));
         let name = match (tab, unread) {
-            (Tab::Notifications, 1..) => SharedString::from(format!("{label}, {unread} unread")),
-            _ => SharedString::from(label),
+            (Tab::Notifications, 1..) => t.says(
+                format!("{label}, {unread} unread"),
+                format!("{label}, 읽지 않음 {unread}개"),
+            ),
+            _ => label.clone(),
         };
         if unread > 0 && tab == Tab::Notifications {
             let marker = dot(palette)
@@ -1305,6 +1373,7 @@ fn waits(rail: &[RailRow]) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ducktape_host::runtime::Note;
     use view_wire::manifest::Tint;
 
     #[test]
@@ -1376,7 +1445,7 @@ mod tests {
         assert_eq!(ready.frame(true), None);
     }
 
-    fn row(label: &str, note: Option<&'static str>) -> RailRow {
+    fn row(label: &str, note: Option<Note>) -> RailRow {
         RailRow {
             program: "chat",
             label: label.into(),
@@ -1403,28 +1472,37 @@ mod tests {
         };
         let listed = opened(None, false);
         assert_eq!(
-            open_caption(None, &listed, later),
+            open_caption(None, &listed, later, Tongue::English),
             None,
             "from the last launch"
         );
-        assert_eq!(open_caption(Some(""), &listed, later), None);
         assert_eq!(
-            open_caption(Some("general"), &listed, later),
-            Some("general".to_owned())
+            open_caption(Some(""), &listed, later, Tongue::English),
+            None
+        );
+        assert_eq!(
+            open_caption(Some("general"), &listed, later, Tongue::English),
+            Some(Words::as_is("general"))
         );
         let on_top = opened(None, true);
-        assert_eq!(open_caption(None, &on_top, later), Some("now".to_owned()));
+        assert_eq!(
+            open_caption(None, &on_top, later, Tongue::Korean),
+            Some(Words::as_is("방금"))
+        );
         let left = opened(Some(then), true);
         assert_eq!(
-            open_caption(Some("general"), &left, later),
-            Some("general · 3m ago".to_owned())
+            open_caption(Some("general"), &left, later, Tongue::Korean),
+            Some(Words::as_is("general · 3분 전"))
         );
     }
 
     #[test]
     fn a_tile_names_its_program_by_manifest_else_by_id() {
         assert_eq!(name_of(&row("Chat rooms", None)), "Chat rooms");
-        assert_eq!(name_of(&row("forge-view", Some("Loading"))), "Forge view");
+        assert_eq!(
+            name_of(&row("forge-view", Some(Note::Loading))),
+            "Forge view"
+        );
     }
 
     #[test]
@@ -1463,7 +1541,7 @@ mod tests {
                         program,
                         prep,
                         ships,
-                        ..row(program, (prep != Prep::Settled).then_some("Loading"))
+                        ..row(program, (prep != Prep::Settled).then_some(Note::Loading))
                     }
                 })
                 .collect()
@@ -1472,9 +1550,9 @@ mod tests {
         let mut step = |states: &[(&'static str, char)]| {
             let rows = rows(states);
             run.follow(&rows);
-            run.caption(&rows)
+            run.caption(&rows, Tongue::English)
         };
-        let at = |caption: &str| Some(caption.to_owned());
+        let at = |caption: &str| Some(Words::as_is(caption.to_owned()));
         assert_eq!(step(&[("chat", 'S'), ("forge", 'S')]), None, "all settled");
         assert_eq!(
             step(&[("chat", 'R'), ("forge", 'R'), ("none", 'R')]),
@@ -1540,11 +1618,15 @@ mod tests {
 
     #[test]
     fn ago_says_minutes_hours_then_days() {
-        let minutes = |m: u64| ago(Duration::from_secs(m * 60));
+        let minutes = |m: u64| ago(Duration::from_secs(m * 60), Tongue::English);
         assert_eq!(minutes(0), "now");
         assert_eq!(minutes(4), "4m ago");
         assert_eq!(minutes(130), "2h ago");
         assert_eq!(minutes(1500), "yesterday");
         assert_eq!(minutes(3 * 1440), "3d ago");
+        assert_eq!(
+            ago(Duration::from_secs(130 * 60), Tongue::Korean),
+            "2시간 전"
+        );
     }
 }

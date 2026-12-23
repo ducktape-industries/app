@@ -7,6 +7,8 @@
 mod a11y;
 #[cfg(feature = "cef")]
 mod asks;
+#[cfg(all(feature = "cef", target_os = "linux"))]
+mod confined;
 #[cfg(feature = "cef")]
 mod cursor;
 #[cfg(feature = "cef")]
@@ -46,7 +48,8 @@ mod zoom;
 pub use ducktape_artifact_fence::private;
 #[cfg(not(feature = "cef"))]
 pub use native::{
-    Engine, Go, Page, Placed, Steer, Told, child, color_scheme, install, serve, shutdown, tell,
+    Engine, Go, Page, Placed, Steer, Told, abilities, child, color_scheme, install,
+    owes_unconfined, read_unconfined, serve, shutdown, tell,
 };
 #[cfg(feature = "cef")]
 pub use page::Page;
@@ -54,6 +57,25 @@ pub use page::Page;
 pub use scheme::serve;
 pub use served::{Answer, Network, SCHEME, Served};
 pub use state::{Found, Heard, Leave, Loaded, NewWindow, PageState, SocketHeard};
+
+/// What this build's pages do beyond loading, going back and forward, reloading and stopping.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Abilities {
+    pub serves_sockets: bool,
+    pub finds: bool,
+    pub zooms: bool,
+    pub prints: bool,
+}
+
+#[cfg(feature = "cef")]
+pub fn abilities() -> Abilities {
+    Abilities {
+        serves_sockets: true,
+        finds: true,
+        zooms: true,
+        prints: true,
+    }
+}
 
 #[cfg(feature = "cef")]
 pub fn color_scheme(dark: bool) {
@@ -76,11 +98,13 @@ fn dark() -> Option<bool> {
 }
 
 #[cfg(feature = "cef")]
+use ducktape_locale::{Phrase, phrase};
+#[cfg(feature = "cef")]
 use futures::StreamExt as _;
 #[cfg(feature = "cef")]
 use futures::channel::mpsc;
 #[cfg(feature = "cef")]
-use gpui_kit::{App, AsyncApp, SharedString, WeakEntity};
+use gpui_kit::{App, AsyncApp, WeakEntity};
 #[cfg(feature = "cef")]
 use std::cell::RefCell;
 #[cfg(feature = "cef")]
@@ -220,7 +244,7 @@ enum Status {
     Asked(PathBuf),
     Running,
     /// Why no page can show: said by every page.
-    Refused(SharedString),
+    Refused(Phrase),
     #[cfg(target_os = "linux")]
     Down,
 }
@@ -236,6 +260,9 @@ struct Engine {
     contexts: HashMap<PathBuf, cef::RequestContext>,
     answers: HashMap<PathBuf, Rc<RefCell<asks::Answers>>>,
     dark: Option<bool>,
+    /// Pages run outside Chromium's sandbox and the person has not said they read so: the file that will keep that they
+    /// did.
+    owed: Option<PathBuf>,
 }
 
 #[cfg(feature = "cef")]
@@ -294,61 +321,78 @@ fn begin() -> bool {
 }
 
 #[cfg(feature = "cef")]
-fn began(outcome: Result<(), SharedString>) -> bool {
+fn began(outcome: Result<Option<PathBuf>, Phrase>) -> bool {
     let runs = outcome.is_ok();
     ENGINE.with_borrow_mut(|engine| {
-        engine.status = match outcome {
-            Ok(()) => Status::Running,
-            Err(reason) => Status::Refused(reason),
-        }
+        (engine.status, engine.owed) = match outcome {
+            Ok(owed) => (Status::Running, owed),
+            Err(reason) => (Status::Refused(reason), None),
+        };
     });
     tell();
     runs
 }
 
 #[cfg(feature = "cef")]
-pub(crate) fn refused() -> Option<SharedString> {
+pub(crate) fn refused() -> Option<Phrase> {
     ENGINE.with_borrow(|engine| match &engine.status {
         Status::Refused(reason) => Some(reason.clone()),
         #[cfg(target_os = "linux")]
-        Status::Down => Some("The web view has shut down.".into()),
+        Status::Down => Some(phrase(
+            "The web view has shut down.",
+            "웹 보기가 종료되었습니다.",
+        )),
         _ => None,
     })
 }
 
 #[cfg(feature = "cef")]
-fn initialize(root: &Path) -> Result<(), SharedString> {
-    let sandbox = sandbox_helper_installed();
+fn initialize(root: &Path) -> Result<Option<PathBuf>, Phrase> {
+    #[cfg(target_os = "linux")]
+    let sandbox = confined::usable();
+    #[cfg(not(target_os = "linux"))]
+    let sandbox = true;
     #[cfg(target_os = "macos")]
     if !mac::load() {
-        return Err("The web view's framework is not beside the app.".into());
+        return Err(phrase(
+            "The web view's framework is not beside the app.",
+            "웹 보기에 필요한 프레임워크가 앱 옆에 없습니다.",
+        ));
     }
     let _ = cef::api_hash(cef::sys::CEF_API_VERSION_LAST, 0);
     let _ = std::fs::create_dir_all(root);
     if !handlers::initialize(sandbox, root) {
-        return Err(format!(
-            "The web view did not start (CEF exit code {}).",
-            cef::get_exit_code()
-        )
-        .into());
+        let code = cef::get_exit_code();
+        return Err(phrase(
+            format!("The web view did not start (CEF exit code {code})."),
+            format!("웹 보기를 시작하지 못했습니다(CEF 종료 코드 {code})."),
+        ));
     }
-    Ok(())
+    Ok(owed(sandbox, root.join(READ_UNCONFINED)))
 }
 
-/// Linux: the setuid helper CEF's sandbox runs through, beside the binary,
-/// root's with the setuid bit; without it CEF runs with no sandbox.
-#[cfg(all(feature = "cef", target_os = "linux"))]
-fn sandbox_helper_installed() -> bool {
-    use std::os::unix::fs::MetadataExt as _;
-    std::env::current_exe()
-        .map(|exe| exe.with_file_name("chrome-sandbox"))
-        .and_then(std::fs::metadata)
-        .is_ok_and(|helper| helper.uid() == 0 && helper.mode() & 0o4000 != 0)
+/// Kept beside the pages' profiles once the person has read, on this device, that no sandbox works here.
+#[cfg(feature = "cef")]
+const READ_UNCONFINED: &str = "read-unconfined";
+
+#[cfg(feature = "cef")]
+fn owed(confined: bool, kept: PathBuf) -> Option<PathBuf> {
+    (!confined && !kept.exists()).then_some(kept)
 }
 
-#[cfg(all(feature = "cef", not(target_os = "linux")))]
-fn sandbox_helper_installed() -> bool {
-    true
+/// Pages run here with the person's own rights, and nobody has said on this device that they read so: the owner of a
+/// page says it beside the page until [`read_unconfined`].
+#[cfg(feature = "cef")]
+pub fn owes_unconfined() -> bool {
+    ENGINE.with_borrow(|engine| engine.owed.is_some())
+}
+
+#[cfg(feature = "cef")]
+pub fn read_unconfined() {
+    let owed = ENGINE.with_borrow_mut(|engine| engine.owed.take());
+    if let Some(kept) = owed {
+        let _ = std::fs::write(kept, "");
+    }
 }
 
 /// CEF told something: the pages hear it, outside CEF's callbacks.
@@ -528,6 +572,17 @@ mod native_tests {
 #[cfg(all(test, feature = "cef"))]
 mod tests {
     use super::{WindowAsked, color_scheme, dark, loadable, loads, origin, window_asked};
+
+    #[test]
+    fn a_device_is_told_once_that_no_sandbox_works_and_never_where_one_does() {
+        let kept = std::env::temp_dir().join(format!("read-unconfined-{}", std::process::id()));
+        let _ = std::fs::remove_file(&kept);
+        assert_eq!(super::owed(true, kept.clone()), None);
+        assert_eq!(super::owed(false, kept.clone()), Some(kept.clone()));
+        std::fs::write(&kept, "").unwrap();
+        assert_eq!(super::owed(false, kept.clone()), None);
+        let _ = std::fs::remove_file(&kept);
+    }
 
     #[test]
     fn a_web_pages_pressed_popup_opens_a_window_of_its_own() {

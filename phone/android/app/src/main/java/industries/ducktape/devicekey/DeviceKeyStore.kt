@@ -40,7 +40,7 @@ object DeviceKeyStore {
   /** Loading the class loads the core's library and hands Rust this class (see `key.rs`). */
   val started: Boolean
 
-  /** Where sealed seeds are kept; set by [DeviceKeyModule] before the core asks for a key. */
+  /** Where sealed seeds are kept; set as the process starts (`App`), before anything asks for a key. */
   @Volatile var sealedDir: File? = null
 
   init {

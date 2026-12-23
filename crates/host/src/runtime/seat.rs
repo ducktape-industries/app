@@ -1,4 +1,6 @@
 use super::*;
+use ducktape_locale::{Both, Phrase, Tongue, phrase};
+use noded_client::words;
 
 pub(super) struct Mounted {
     pub(super) instance: u64,
@@ -188,8 +190,11 @@ impl Mounted {
         self.wake.send_replace(());
         let Some((code, shown, asked_of)) = restart else {
             let known = self.slot.listing().cloned().map(Box::new);
-            let why = "the seated key changed, and this view has no code to start again";
-            self.slot = Slot::Failed(Failure::Refused(why.into()), known);
+            let why = phrase(
+                "the seated key changed, and this view has no code to start again",
+                "쓰던 키가 바뀌었는데 이 화면을 다시 시작할 코드가 없습니다",
+            );
+            self.slot = Slot::Failed(Failure::Refused(why), known);
             return true;
         };
         self.slot = Slot::Compiled(code.clone());
@@ -206,7 +211,7 @@ impl Mounted {
 
 fn signer(props: Option<&[u8]>) -> Option<String> {
     props
-        .and_then(|props| wire::methods::decode::<wire::methods::Session>(props).ok())
+        .and_then(|props| wire::decode::<wire::methods::Session>(props).ok())
         .map(|session| session.signer)
         .filter(|signer| !signer.is_empty())
 }
@@ -220,7 +225,7 @@ mod rekey_tests {
     use super::*;
 
     fn session(signer: &str) -> Vec<u8> {
-        wire::methods::encode(&wire::methods::Session {
+        wire::encode(&wire::methods::Session {
             connected: true,
             chain_id: "dev".into(),
             signer: signer.into(),
@@ -419,20 +424,20 @@ impl Slot {
 }
 
 /// Why a seat has no view, by name — the tab says it above the reason and
-/// offers Retry. The reason is the load's own sentence.
+/// offers Retry. The reason is a diagnostic, the same for every reader.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Failure {
     /// The node could not be asked, or does not hold the bytes (yet).
-    Unreachable(String),
+    Unreachable(Phrase),
     /// The bytes do not hash to the code the programs role names.
-    HashMismatch(String),
+    HashMismatch(Phrase),
     /// This network's programs role does not list the view.
-    NotListed(String),
+    NotListed(Phrase),
     /// The view trapped.
     Trapped(Stopped),
     /// Bytes this build does not run as a view, a load overtaken, or a
     /// loader that stopped.
-    Refused(String),
+    Refused(Phrase),
     /// A view built against another wire than this app's stopped: the
     /// reason says what failed, where, and both wires.
     Wire(Stopped),
@@ -440,24 +445,39 @@ pub enum Failure {
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Stopped {
-    pub reason: String,
+    pub reason: Phrase,
     pub vm_dump: String,
 }
 
 /// What a view and the screen hear when the node did not answer — a load that
 /// could not ask, or a request that ran out of retries. The transport's own
 /// text stays in the log.
-pub const NODE_UNREACHABLE: &str = "The node could not be reached";
+pub const NODE_UNREACHABLE: Both<&str> = Both::new(
+    "The node could not be reached",
+    "노드에 연결하지 못했습니다",
+);
 
 impl Failure {
-    pub(super) fn title(&self) -> &'static str {
+    pub(super) fn title(&self) -> Both<&'static str> {
         match self {
             Failure::Unreachable(_) => NODE_UNREACHABLE,
-            Failure::HashMismatch(_) => "The bytes do not match the network's code hash",
-            Failure::NotListed(_) => "This network does not list this view",
-            Failure::Trapped(_) => "This view stopped",
-            Failure::Refused(_) => "This view could not be loaded",
-            Failure::Wire(_) => "This view, built against another wire, stopped",
+            Failure::HashMismatch(_) => Both::new(
+                "The bytes do not match the network's code hash",
+                "받은 코드가 네트워크에 적힌 해시와 다릅니다",
+            ),
+            Failure::NotListed(_) => Both::new(
+                "This network does not list this view",
+                "이 네트워크의 목록에 없는 화면입니다",
+            ),
+            Failure::Trapped(_) => Both::new("This view stopped", "이 화면이 멈췄습니다"),
+            Failure::Refused(_) => Both::new(
+                "This view could not be loaded",
+                "이 화면을 불러오지 못했습니다",
+            ),
+            Failure::Wire(_) => Both::new(
+                "This view, built against another wire, stopped",
+                "이 앱과 다른 규격으로 만들어진 화면이 멈췄습니다",
+            ),
         }
     }
 }
@@ -465,25 +485,44 @@ impl Failure {
 impl Failure {
     pub(super) fn of(error: crate::backend::blobs::Fetch) -> Failure {
         use crate::backend::blobs::Fetch;
-        let reason = error.to_string();
+        let said = error.said();
         match error {
-            Fetch::Unreachable(_) | Fetch::NotHeld => Failure::Unreachable(reason),
-            Fetch::Corrupt | Fetch::Collision(_) => Failure::HashMismatch(reason),
-            Fetch::Refused(_) | Fetch::Unreadable(_) => Failure::Refused(reason),
+            Fetch::Unreachable(why) => Failure::Unreachable(why),
+            Fetch::NotHeld => Failure::Unreachable(said),
+            Fetch::Corrupt | Fetch::Collision(_) => Failure::HashMismatch(said),
+            Fetch::Refused(_) | Fetch::Unsigned(_) | Fetch::Unreadable(_) => Failure::Refused(said),
+        }
+    }
+
+    pub(super) fn left() -> Failure {
+        Failure::Refused(phrase(
+            "the view left while its replacement was prepared",
+            "새 버전을 준비하는 사이에 화면이 닫혔습니다",
+        ))
+    }
+
+    pub(super) fn changed() -> Failure {
+        Failure::Refused(phrase(
+            "the view changed while its replacement was prepared",
+            "새 버전을 준비하는 사이에 화면이 바뀌었습니다",
+        ))
+    }
+
+    /// Why, under its title.
+    pub(super) fn said(&self) -> &Phrase {
+        match self {
+            Failure::Unreachable(why)
+            | Failure::HashMismatch(why)
+            | Failure::NotListed(why)
+            | Failure::Refused(why) => why,
+            Failure::Trapped(stopped) | Failure::Wire(stopped) => &stopped.reason,
         }
     }
 }
 
 impl fmt::Display for Failure {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
-        let reason = match self {
-            Failure::Unreachable(reason)
-            | Failure::HashMismatch(reason)
-            | Failure::NotListed(reason)
-            | Failure::Refused(reason) => reason,
-            Failure::Trapped(stopped) | Failure::Wire(stopped) => &stopped.reason,
-        };
-        formatter.write_str(reason)
+        formatter.write_str(self.said().of(Tongue::English))
     }
 }
 
@@ -693,7 +732,11 @@ fn start_a_loader(mut loaders: std::sync::MutexGuard<'_, Loaders>) {
         "no thread to load a view on"
     );
     for load in stranded {
-        let failure = Failure::Refused(format!("no thread to load the view on: {error}"));
+        let failure = Failure::Refused(words::because(
+            "no thread to load the view on",
+            "화면을 불러올 스레드를 얻지 못했습니다",
+            &words::own(&error),
+        ));
         load.land(|_, _| {
             Err(Unloaded {
                 hash: None,
@@ -911,7 +954,10 @@ async fn read_every(loads: Vec<Load>, mut each: impl FnMut(Load, Read, LoadTimin
         each(load, done.unwrap_or_else(Read::Failed), timing);
     }
     for (load, timing, ..) in asked {
-        let failure = Failure::Refused("the node's answer left this program's code out".into());
+        let failure = Failure::Refused(phrase(
+            "the node's answer left this program's code out",
+            "노드의 답에 이 프로그램의 코드가 빠져 있었습니다",
+        ));
         each(load, Read::Failed(failure), timing);
     }
 }
@@ -1001,11 +1047,10 @@ fn read_listing(load: &Load, timing: &mut LoadTiming, bytes: ViewBytes) -> Read 
             Read::None
         }
         Err(error) => {
-            let failure = Failure::of(error);
-            let reason = failure.to_string();
+            let reason = error.to_string();
             log_source(load.program, None, "Failed", load.generation, &reason);
             timing.outcome = "Failed";
-            Read::Failed(failure)
+            Read::Failed(Failure::of(error))
         }
     }
 }
@@ -1133,12 +1178,16 @@ impl Load {
 }
 
 fn loader_panic_with_stage(doing: &str, panic: &(dyn std::any::Any + Send)) -> Failure {
-    let words = panic
+    let said = panic
         .downcast_ref::<&str>()
         .copied()
         .or_else(|| panic.downcast_ref::<String>().map(String::as_str))
         .unwrap_or("no message");
-    Failure::Refused(format!("the loader stopped {doing} the view: {words}"))
+    Failure::Refused(words::because(
+        format!("the loader stopped {doing} the view"),
+        "화면을 불러오다가 멈췄습니다",
+        &words::own(said),
+    ))
 }
 
 fn install(
@@ -1557,7 +1606,7 @@ pub(super) async fn take_up(mounted: Arc<Mutex<Mounted>>) {
         Err(failure) => match slot {
             Slot::Ready(dead) if Arc::ptr_eq(&dead.alive, &alive) => {
                 dead.parked = None;
-                dead.fault = Some(format!("{death} (not taken up again: {failure})"));
+                dead.end(format!("{death} (not taken up again: {failure})"));
             }
             _ => {}
         },
@@ -1565,19 +1614,21 @@ pub(super) async fn take_up(mounted: Arc<Mutex<Mounted>>) {
     locked.wake.send_replace(());
 }
 
-fn swapped(slot: &mut Slot, mut fresh: Box<View>, alive: &Arc<()>) -> Result<Box<View>, Failure> {
+pub(super) fn swapped(
+    slot: &mut Slot,
+    mut fresh: Box<View>,
+    alive: &Arc<()>,
+) -> Result<Box<View>, Failure> {
     let Slot::Ready(old) = slot else {
-        return Err(Failure::Refused(
-            "the view left while its replacement was prepared".into(),
-        ));
+        return Err(Failure::left());
     };
     if !Arc::ptr_eq(&old.alive, alive) {
-        return Err(Failure::Refused(
-            "the view changed while its replacement was prepared".into(),
-        ));
+        return Err(Failure::changed());
     }
     fresh.frame_rev = old.frame_rev + 1;
     fresh.carried = crate::runtime::kernel::carried(old);
+    let left = old.farewell.take();
+    fresh.farewell = fresh.farewell.take().or(left);
     let mut pictures = std::mem::take(&mut old.pictures);
     let own = std::mem::take(&mut fresh.pictures);
     let mut none = wire::Node::empty();

@@ -1,8 +1,13 @@
 //! Node addresses: what an endpoint is (an http(s) origin, nothing more).
 
+use ducktape_locale::Both;
+
 pub const DEFAULT_ENDPOINT: &str = "http://127.0.0.1:8844";
 
-pub const ENDPOINT_REFUSAL: &str = "A node address is a host and an optional port (127.0.0.1:8844), with http:// or https:// in front if you like, and nothing else.";
+pub const ENDPOINT_REFUSAL: Both<&str> = Both::new(
+    "A node address is a host and an optional port (127.0.0.1:8844), with http:// or https:// in front if you like, and nothing else.",
+    "노드 주소는 호스트와 선택적인 포트(127.0.0.1:8844)입니다. 앞에 http://나 https://를 붙일 수 있고, 다른 것은 넣을 수 없습니다.",
+);
 
 /// What access info begins with where a person copies and pastes it.
 pub const ACCESS_MARK: &str = "🦆";

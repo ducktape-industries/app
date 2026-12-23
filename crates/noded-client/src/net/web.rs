@@ -1,8 +1,10 @@
 //! The node's transport in a browser: the page's fetch with redirects answered, never followed, each
-//! answer's body read as it streams in, and a WebSocket for the changes socket.
+//! answer's body read as it streams in, and a WebSocket for each socket.
 
+use crate::words::own;
 use crate::{Error, Result, refusal};
 use bytes::Bytes;
+use ducktape_locale::phrase;
 use futures::channel::{mpsc, oneshot};
 use futures::{Stream, StreamExt as _};
 use std::cell::{Cell, RefCell};
@@ -13,6 +15,20 @@ use std::time::Duration;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast as _, JsValue};
 use wasm_bindgen_futures::JsFuture;
+
+/// The page's fetch, or that of the worker this runs in.
+fn fetch(request: &web_sys::Request) -> std::result::Result<js_sys::Promise, JsValue> {
+    let scope = js_sys::global();
+    let fetch: js_sys::Function = js_sys::Reflect::get(&scope, &"fetch".into())?.dyn_into()?;
+    fetch.call1(&scope, request)?.dyn_into()
+}
+
+fn offline() -> bool {
+    let navigator = js_sys::Reflect::get(&js_sys::global(), &"navigator".into());
+    let on_line =
+        navigator.and_then(|navigator| js_sys::Reflect::get(&navigator, &"onLine".into()));
+    on_line.is_ok_and(|on_line| on_line == JsValue::FALSE)
+}
 
 #[derive(Clone)]
 pub(crate) struct Net {
@@ -71,6 +87,8 @@ impl Net {
         let blob = folded(body).await?;
         self.send(url, "POST", Some(blob.into()), &[], false).await
     }
+
+    pub(crate) fn lost(&self, _: &str) {}
 
     pub(crate) async fn socket_kept(
         &self,
@@ -143,9 +161,14 @@ impl Net {
                     return;
                 }
                 let close = event.unchecked_into::<web_sys::CloseEvent>();
+                tracing::info!(target: "ducktape::app", event = "socket_closed", code = close.code(), reason = %close.reason(), "a socket to the node closed");
                 if !close.was_clean() {
-                    let sentence = format!("the changes socket was cut ({})", close.code());
-                    let _ = heard.unbounded_send(Err(Error::Transport(sentence)));
+                    let code = close.code();
+                    let cut = phrase(
+                        format!("the changes socket was cut ({code})"),
+                        format!("변경을 받던 연결이 끊겼습니다({code})"),
+                    );
+                    let _ = heard.unbounded_send(Err(Error::Transport(cut)));
                 }
                 heard.close_channel();
             }
@@ -160,9 +183,10 @@ impl Net {
         };
         match opened.await {
             Ok(true) => Ok(socket),
-            _ => Err(Error::Transport(
-                "the node did not take the changes socket".into(),
-            )),
+            _ => Err(Error::Transport(phrase(
+                "the node did not take the changes socket",
+                "노드가 변경을 받을 연결을 열어 주지 않았습니다",
+            ))),
         }
     }
 
@@ -189,26 +213,29 @@ impl Net {
         for (name, value) in headers {
             request.headers().set(name, value).map_err(unsent)?;
         }
-        let window =
-            web_sys::window().ok_or_else(|| Error::Transport("no window to fetch from".into()))?;
-        let offline = !window.navigator().on_line();
-        if offline {
-            return Err(Error::Offline("this device is offline".into()));
+        if offline() {
+            return Err(Error::Offline(phrase(
+                "this device is offline",
+                "이 기기가 오프라인입니다",
+            )));
         }
-        let fetched = JsFuture::from(window.fetch_with_request(&request));
+        let fetched = JsFuture::from(fetch(&request).map_err(unsent)?);
         let fetched = match self.deadlines {
             Some((connect, idle)) => match rt::time::timeout(connect + idle, fetched).await {
                 Ok(fetched) => fetched,
                 Err(_) => {
                     abort.abort();
-                    let sentence = format!("the node did not answer within {:?}", connect + idle);
-                    return Err(Error::Transport(sentence));
+                    let within = connect + idle;
+                    return Err(Error::Transport(phrase(
+                        format!("the node did not answer within {within:?}"),
+                        format!("노드가 {within:?} 안에 답하지 않았습니다"),
+                    )));
                 }
             },
             None => fetched.await,
         };
         let response = fetched
-            .map_err(|error| Error::Transport(said(&error)))?
+            .map_err(|error| Error::Transport(own(said(&error))))?
             .unchecked_into::<web_sys::Response>();
         let reader = response.body().map(|body| {
             let body = wasm_streams::ReadableStream::from_raw(body);
@@ -267,8 +294,10 @@ impl Answer {
                 Ok(next) => next,
                 Err(_) => {
                     self.abort.abort();
-                    let sentence = format!("nothing came from the node for {idle:?}");
-                    return Err(Error::Transport(sentence));
+                    return Err(Error::Transport(phrase(
+                        format!("nothing came from the node for {idle:?}"),
+                        format!("{idle:?} 동안 노드에서 아무것도 오지 않았습니다"),
+                    )));
                 }
             },
             None => reader.next().await,
@@ -276,7 +305,7 @@ impl Answer {
         match next {
             None => Ok(None),
             Some(Ok(piece)) => Ok(Some(js_sys::Uint8Array::new(&piece).to_vec().into())),
-            Some(Err(error)) => Err(Error::Transport(said(&error))),
+            Some(Err(error)) => Err(Error::Transport(own(said(&error)))),
         }
     }
 
@@ -319,7 +348,7 @@ async fn folded(body: impl Stream<Item = std::io::Result<Vec<u8>>>) -> Result<we
     let mut body = std::pin::pin!(body);
     let mut sofar = web_sys::Blob::new().map_err(unsent)?;
     while let Some(part) = body.next().await {
-        let part = part.map_err(|error| Error::Transport(error.to_string()))?;
+        let part = part.map_err(|error| Error::Transport(own(error)))?;
         let parts = js_sys::Array::of2(&sofar, &js_sys::Uint8Array::from(&part[..]));
         sofar = web_sys::Blob::new_with_u8_array_sequence(&parts).map_err(unsent)?;
     }
@@ -363,7 +392,7 @@ fn said(error: &JsValue) -> String {
 }
 
 fn unsent(error: JsValue) -> Error {
-    Error::Transport(said(&error))
+    Error::Transport(own(said(&error)))
 }
 
 #[cfg(test)]

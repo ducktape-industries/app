@@ -2,6 +2,7 @@
 //! consent, the classical key removes itself, and the seat moves to the new key. Which key a device seats is read
 //! from the account's keys alone, so a move cut short goes on where it stopped at the next seat.
 
+use ducktape_locale::{Phrase, phrase};
 use std::sync::Arc;
 
 use identity::{CONSENT_NAMESPACE, Consent, Key, Op};
@@ -14,14 +15,14 @@ use super::identity::landed;
 use super::{NetworkSeat, RpcClient};
 use crate::contract::{KeyKind, NetworkKeys};
 
-pub async fn network_keys(keyring: &str) -> Result<NetworkKeys, String> {
+pub async fn network_keys(keyring: &str) -> Result<NetworkKeys, Phrase> {
     crate::contract::os()
         .network_keys(keyring)
         .await
         .map_err(|refused| refused.sentence())
 }
 
-async fn made_key(keyring: &str, kind: KeyKind) -> Result<Option<Arc<dyn Signer>>, String> {
+async fn made_key(keyring: &str, kind: KeyKind) -> Result<Option<Arc<dyn Signer>>, Phrase> {
     crate::contract::os()
         .make_device_key(keyring, kind)
         .await
@@ -33,7 +34,7 @@ pub async fn moved_key(
     network: &str,
     moved: Option<Arc<dyn Signer>>,
     reader: &dyn Signer,
-) -> Result<Option<Arc<dyn Signer>>, String> {
+) -> Result<Option<Arc<dyn Signer>>, Phrase> {
     let Some(moved) = moved else {
         return Ok(None);
     };
@@ -47,7 +48,7 @@ pub async fn account_key(
     keyring: &str,
     keys: &NetworkKeys,
     reader: &dyn Signer,
-) -> Result<Option<Arc<dyn Signer>>, String> {
+) -> Result<Option<Arc<dyn Signer>>, Phrase> {
     if let Some(moved) = moved_key(client, network, keys.moved.clone(), reader).await? {
         return Ok(Some(moved));
     }
@@ -86,8 +87,8 @@ pub async fn move_key(
     keyring: &str,
     account: u64,
     opened: Option<NetworkKeys>,
-) -> Result<(), String> {
-    let seated = seat.seated_signer().map_err(|refusal| refusal.message)?;
+) -> Result<(), Phrase> {
+    let seated = seat.seated_signer().map_err(|refusal| refusal.0)?;
     match seated.scheme() {
         abi::Scheme::MlDsa65 => finish(client, seat, keyring, account, &seated, opened).await,
         _ => start(client, seat, keyring, account, &seated, opened).await,
@@ -101,7 +102,7 @@ async fn finish(
     account: u64,
     moved: &dyn Signer,
     opened: Option<NetworkKeys>,
-) -> Result<(), String> {
+) -> Result<(), Phrase> {
     let classical = match opened {
         Some(opened) => opened.classical,
         None => network_keys(keyring).await?.classical,
@@ -123,17 +124,25 @@ async fn start(
     account: u64,
     classical: &dyn Signer,
     opened: Option<NetworkKeys>,
-) -> Result<(), String> {
+) -> Result<(), Phrase> {
     let moved = match opened.and_then(|opened| opened.moved) {
         Some(moved) => moved,
-        None => made_key(keyring, KeyKind::MlDsa65)
-            .await?
-            .ok_or("This device's key store made no ML-DSA-65 key.")?,
+        None => made_key(keyring, KeyKind::MlDsa65).await?.ok_or_else(|| {
+            phrase(
+                "This device's key store made no ML-DSA-65 key.",
+                "이 기기의 키 저장소가 ML-DSA-65 키를 만들지 못했습니다.",
+            )
+        })?,
     };
     let (classical_key, moved_key) = (classical.public_key(), moved.public_key());
     let held = account_by_number(client, seat.network(), account, &*seat.query_signer()).await?;
     match step(held.keys(), &classical_key, &moved_key) {
-        Step::Gone => return Err("This device's key is on the account no more.".into()),
+        Step::Gone => {
+            return Err(phrase(
+                "This device's key is on the account no more.",
+                "이 기기의 키는 더 이상 계정에 없습니다.",
+            ));
+        }
         Step::Done => {}
         Step::Add => {
             let label = held
@@ -180,7 +189,7 @@ async fn remove(
     network: &str,
     account: u64,
     classical: &dyn Signer,
-) -> Result<(), String> {
+) -> Result<(), Phrase> {
     let op = Op::RemoveKey {
         account,
         key: classical.public_key(),

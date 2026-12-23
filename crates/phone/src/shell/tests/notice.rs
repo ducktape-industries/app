@@ -1,5 +1,6 @@
 use super::*;
 use ducktape_host::contract::testing::insets_for_test;
+use ducktape_host::locale::Phrase;
 use ducktape_host::render::{test_style, view_id};
 use gpui_kit::{Bounds, Edges, Modifiers, Pixels, WindowInsets, size};
 use view_wire as wire;
@@ -32,16 +33,18 @@ fn narrow(keyboard: Pixels, cx: &mut VisualTestContext) {
 
 fn say(root: &Entity<Root>, said: &str, cx: &mut VisualTestContext) {
     let toast = root.read_with(cx, |root, _| root.shared.toast.clone());
-    toast.update(cx, |toast, cx| toast.failed(said.to_owned(), cx));
+    toast.update(cx, |toast, cx| {
+        toast.failed(Phrase::as_is(said.to_owned()), cx)
+    });
     cx.run_until_parked();
     run_out(cx);
 }
 
 fn say_done(shared: &Shared, cx: &mut VisualTestContext) {
     let said = "Approved. The new device finishes on its own.";
-    shared
-        .toast
-        .update(cx, |toast, cx| toast.done(said.to_owned(), cx));
+    shared.toast.update(cx, |toast, cx| {
+        toast.done(Phrase::as_is(said.to_owned()), cx)
+    });
     cx.run_until_parked();
     run_out(cx);
 }

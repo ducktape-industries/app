@@ -68,8 +68,27 @@ object Native {
      */
     @JvmStatic external fun notice(payload: String, at: Long, front: Boolean, opened: Boolean): Boolean
 
-    /** A push's sealed [wake] worded as the notice it names, from its own network: [Ring.notice]'s payload, or null. */
-    @JvmStatic external fun wake(wake: String): String?
+    /**
+     * What a push's sealed [wake] says, as JSON (`crates/wake`'s `Woken`): a notice's words are read from its own
+     * network first, so this waits. In the language the app speaks here, and until it spoke, in the first of the
+     * reader's [languages] (tags, comma apart) it knows.
+     */
+    @JvmStatic external fun wake(wake: String, languages: String): String
+
+    /** What a push's sealed [wake] says by itself, no network asked, as [wake] answers it. */
+    @JvmStatic external fun opened(wake: String, languages: String): String
+
+    /** Waits until the ring [id] is over by its own network; false once it is settled here, or cannot be followed. */
+    @JvmStatic external fun ringOver(id: String): Boolean
+
+    /** The ring [id] rings here no more: nothing waits for its end. */
+    @JvmStatic external fun ringSettled(id: String)
+
+    /** The ring [id] was answered: what answers it opens, once its network gave it. */
+    @JvmStatic external fun ringAnswered(id: String)
+
+    /** Whether the person lets this app's notices show: 1 yes, 0 nobody asked yet, 2 no. */
+    @JvmStatic external fun alerts(allowed: Int)
 
     /** This device's push token of [kind] (`fcm`), for the device registry; empty when withdrawn. */
     @JvmStatic external fun pushToken(kind: String, token: String)

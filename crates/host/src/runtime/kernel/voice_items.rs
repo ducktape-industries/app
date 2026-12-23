@@ -2,6 +2,7 @@
 //! the `Connected` that ends it told only to a view whose wire reads them (level 41 on), a device's
 //! trouble told as the view reads it, and `voice.output`.
 use ducktape_av::{Status, speaker_problem, voice};
+use ducktape_locale::{Tongue, phrase};
 use ducktape_voice_call::Heard;
 use futures::channel::oneshot;
 
@@ -73,15 +74,19 @@ impl CallPath {
 
 /// Moves the app's calls to the speaker `output`, answering `id` once they play there.
 pub(super) fn move_speaker(view: &mut View, id: u64, output: Option<String>) {
+    let t = view.tongue();
     let (routed, moved) = oneshot::channel();
     voice::route_output(output, move |result| {
         let _ = routed.send(result);
     });
     spawn_reply(view, id, async move {
         match moved.await {
-            Ok(Ok(())) => Ok(Vec::new()),
-            Ok(Err(Status::NoDevice)) => Err(host_fault("That speaker isn't there now.")),
-            Ok(Err(status)) => Err(host_fault(speaker_problem(&status))),
+            Ok(Ok(())) => done(),
+            Ok(Err(Status::NoDevice)) => Err(host_fault(t.says(
+                "That speaker isn't there now.",
+                "그 스피커가 지금 연결되어 있지 않습니다.",
+            ))),
+            Ok(Err(status)) => Err(host_fault(speaker_problem(&status).of(t))),
             Err(_) => Err(host_fault(
                 "the call's audio stopped before its speaker moved",
             )),
@@ -90,26 +95,38 @@ pub(super) fn move_speaker(view: &mut View, id: u64, output: Option<String>) {
 }
 
 /// What a call's voice heard of the speaker, for its view.
-pub(super) fn speaker_item(played: voice::Played) -> Option<methods::VoiceItem> {
+pub(super) fn speaker_item(played: voice::Played, t: Tongue) -> Option<methods::VoiceItem> {
     let problem = match played {
         voice::Played::Speaker(speaker) => speaker.problem(),
-        voice::Played::Undecoded(why) => why,
+        voice::Played::Undecoded(why) => phrase(
+            format!("The voice can't be played: {why}"),
+            format!("음성을 재생하지 못합니다: {why}"),
+        ),
         voice::Played::Speaking(_) => return None,
     };
-    let problem = wire_line(&problem);
+    let problem = wire_line(problem.of(t));
     Some(methods::VoiceItem::Speaker { problem })
 }
 
 /// What is wrong with a call's microphone, `None` while nothing is.
-pub(super) fn microphone_item(status: Status) -> Option<methods::VoiceItem> {
+pub(super) fn microphone_item(status: Status, t: Tongue) -> Option<methods::VoiceItem> {
     let problem = match status {
         Status::Starting | Status::Live => return None,
-        Status::Denied => "The system refused the microphone.".into(),
-        Status::Busy => "Another app is using the microphone.".into(),
-        Status::NoDevice => "No microphone found.".into(),
-        Status::Gone(why) if why.is_empty() => "The microphone is gone.".into(),
-        Status::Gone(why) | Status::Failed(why) => wire_line(&why),
+        Status::Denied => phrase(
+            "The system refused the microphone.",
+            "시스템이 마이크 사용을 거부했습니다.",
+        ),
+        Status::Busy => phrase(
+            "Another app is using the microphone.",
+            "다른 앱이 마이크를 사용하고 있습니다.",
+        ),
+        Status::NoDevice => phrase("No microphone found.", "마이크를 찾지 못했습니다."),
+        Status::Gone(why) if why.is_empty() => {
+            phrase("The microphone is gone.", "마이크 연결이 끊어졌습니다.")
+        }
+        Status::Gone(why) | Status::Failed(why) => why,
     };
+    let problem = wire_line(problem.of(t));
     Some(methods::VoiceItem::Microphone { problem })
 }
 
@@ -143,13 +160,18 @@ mod tests {
     }
 
     #[test]
-    fn a_microphone_the_system_refused_is_told_and_a_live_one_is_not() {
-        assert_eq!(microphone_item(Status::Live), None);
-        let problem = "The system refused the microphone.".into();
-        assert_eq!(
-            microphone_item(Status::Denied),
-            Some(methods::VoiceItem::Microphone { problem })
-        );
+    fn a_microphone_the_system_refused_is_told_in_the_readers_language_and_a_live_one_is_not() {
+        assert_eq!(microphone_item(Status::Live, Tongue::English), None);
+        for (t, problem) in [
+            (Tongue::English, "The system refused the microphone."),
+            (Tongue::Korean, "시스템이 마이크 사용을 거부했습니다."),
+        ] {
+            let problem = problem.into();
+            assert_eq!(
+                microphone_item(Status::Denied, t),
+                Some(methods::VoiceItem::Microphone { problem })
+            );
+        }
     }
 
     #[test]

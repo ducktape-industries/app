@@ -4,7 +4,7 @@ use rand::RngCore as _;
 use super::*;
 
 pub(super) fn random(view: &mut View, id: u64, payload: &[u8]) {
-    let count = match methods::decode::<u32>(payload) {
+    let count = match wire::decode_asked::<u32>(payload) {
         Ok(count) => count,
         Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
     };
@@ -14,7 +14,7 @@ pub(super) fn random(view: &mut View, id: u64, payload: &[u8]) {
     }
     let mut bytes = vec![0; count as usize];
     match rand::rngs::OsRng.try_fill_bytes(&mut bytes) {
-        Ok(()) => view.reply(id, Ok(methods::encode(&bytes))),
+        Ok(()) => view.reply(id, Ok(wire::encode(&bytes))),
         Err(error) => view.reply(id, Err(host_fault(error))),
     }
 }

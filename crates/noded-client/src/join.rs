@@ -11,6 +11,7 @@
 //! forged request is caught by the fingerprint, a forged consent by the
 //! node.
 
+use ducktape_locale::{Phrase, phrase};
 use identity::{CONSENT_NAMESPACE, Consent, Op};
 use sha2::{Digest as _, Sha256};
 
@@ -79,8 +80,8 @@ pub async fn join_from_device(
     signer: &dyn Signer,
     label: &str,
     invite: Option<Invited>,
-) -> Result<(), String> {
-    let code = normalized(code).ok_or("That code is malformed.")?;
+) -> Result<(), Phrase> {
+    let code = normalized(code).ok_or_else(malformed)?;
     let device = signer.public_key();
     let request = serde_json::json!({ "v": 1, "network": network, "key": hex_encode(&device) });
     post(client, &slot(relay, &code, "request")?, request.to_string()).await?;
@@ -101,23 +102,42 @@ pub async fn join_from_device(
     submit_signed(client, network, &add, signer).await.map(drop)
 }
 
-pub fn parse_consent(json: &str) -> Result<Consent, String> {
-    let value: serde_json::Value =
-        serde_json::from_str(json).map_err(|_| "The other device's answer is unreadable.")?;
+fn malformed() -> Phrase {
+    phrase("That code is malformed.", "코드 형식이 올바르지 않습니다.")
+}
+
+pub fn parse_consent(json: &str) -> Result<Consent, Phrase> {
+    let value: serde_json::Value = serde_json::from_str(json).map_err(|_| {
+        phrase(
+            "The other device's answer is unreadable.",
+            "다른 기기의 응답을 읽을 수 없습니다.",
+        )
+    })?;
     let hex = |field: &str| {
         value[field]
             .as_str()
             .and_then(|text| hex_decode(text).ok())
-            .ok_or_else(|| format!("The other device's answer has no {field}."))
+            .ok_or_else(|| {
+                phrase(
+                    format!("The other device's answer has no {field}."),
+                    format!("다른 기기의 응답에 {field} 값이 없습니다."),
+                )
+            })
     };
     Ok(Consent {
         key: hex("key")?,
-        account: value["account"]
-            .as_u64()
-            .ok_or("The other device's answer names no account.")?,
-        expires_at: value["expires_at"]
-            .as_u64()
-            .ok_or("The other device's answer has no deadline.")?,
+        account: value["account"].as_u64().ok_or_else(|| {
+            phrase(
+                "The other device's answer names no account.",
+                "다른 기기의 응답에 계정이 없습니다.",
+            )
+        })?,
+        expires_at: value["expires_at"].as_u64().ok_or_else(|| {
+            phrase(
+                "The other device's answer has no deadline.",
+                "다른 기기의 응답에 기한이 없습니다.",
+            )
+        })?,
         proof: hex("proof")?,
     })
 }
@@ -125,18 +145,37 @@ pub fn parse_consent(json: &str) -> Result<Consent, String> {
 /// The request a new device put up under `code` on the relay at `relay`,
 /// asked over `client`'s connection. Taking it empties the slot: one code,
 /// one look.
-pub async fn find_request(client: &Client, relay: &str, code: &str) -> Result<Request, String> {
-    let code = normalized(code).ok_or("A code is 8 letters and digits, like KQ4M-9XPT.")?;
+pub async fn find_request(client: &Client, relay: &str, code: &str) -> Result<Request, Phrase> {
+    let code = normalized(code).ok_or_else(|| {
+        phrase(
+            "A code is 8 letters and digits, like KQ4M-9XPT.",
+            "코드는 KQ4M-9XPT처럼 영문자와 숫자 8자리입니다.",
+        )
+    })?;
     let json = take(client, &slot(relay, &code, "request")?)
         .await?
-        .ok_or("No device is waiting on that code. Check it, or start again on the new device.")?;
-    let value: serde_json::Value =
-        serde_json::from_str(&json).map_err(|_| "The new device's request is unreadable.")?;
+        .ok_or_else(|| {
+            phrase(
+                "No device is waiting on that code. Check it, or start again on the new device.",
+                "이 코드로 기다리는 기기가 없습니다. 코드를 확인하거나 새 기기에서 다시 시작하세요.",
+            )
+        })?;
+    let value: serde_json::Value = serde_json::from_str(&json).map_err(|_| {
+        phrase(
+            "The new device's request is unreadable.",
+            "새 기기의 요청을 읽을 수 없습니다.",
+        )
+    })?;
     let key = value["key"]
         .as_str()
         .and_then(|text| hex_decode(text).ok())
         .filter(|key| key.len() == 32)
-        .ok_or("The new device's request has no key.")?;
+        .ok_or_else(|| {
+            phrase(
+                "The new device's request has no key.",
+                "새 기기의 요청에 키가 없습니다.",
+            )
+        })?;
     Ok(Request {
         network: value["network"].as_str().unwrap_or_default().to_owned(),
         key,
@@ -154,14 +193,19 @@ pub async fn approve(
     code: &str,
     request: &Request,
     signer: &dyn Signer,
-) -> Result<(), String> {
+) -> Result<(), Phrase> {
     if request.network != network {
-        return Err(format!(
-            "That device is on {}, not {network}. Approve it from a device on {}.",
-            request.network, request.network
+        let theirs = &request.network;
+        return Err(phrase(
+            format!(
+                "That device is on {theirs}, not {network}. Approve it from a device on {theirs}."
+            ),
+            format!(
+                "그 기기는 {network}이(가) 아니라 {theirs}에 있습니다. {theirs}에 있는 기기에서 승인하세요."
+            ),
         ));
     }
-    let code = normalized(code).ok_or("That code is malformed.")?;
+    let code = normalized(code).ok_or_else(malformed)?;
     let admission = admission(
         client,
         network,
@@ -174,7 +218,7 @@ pub async fn approve(
     let proof = signer
         .sign(CONSENT_NAMESPACE, &admission.preimage())
         .await
-        .map_err(|refused| refused.to_string())?;
+        .map_err(|refused| refused.0)?;
     let consent = serde_json::json!({
         "v": 1,
         "account": account,

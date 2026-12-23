@@ -1,0 +1,238 @@
+//! The consent card, the same on every device: what a yes does first, what follows from it, whose words those are,
+//! the facts, then Cancel and the verb, in the danger fill where it takes something away. The words scroll when they
+//! outgrow the room; the two buttons stay. Each shell docks it in its own dialog or sheet.
+use super::{Card, Fact};
+use crate::a11y::Control as _;
+use crate::fonts::{FAMILY_MONO, FAMILY_UI};
+use crate::locale::{Tongue, Words};
+use crate::theme::hsla as color;
+use gpui_kit::prelude::FluentBuilder as _;
+use gpui_kit::{
+    App, ClickEvent, Div, FontWeight, InteractiveElement as _, ParentElement as _, Role, Stateful,
+    StatefulInteractiveElement as _, Styled as _, div, px, relative,
+};
+
+/// A size and its line height.
+#[derive(Clone, Copy)]
+struct Type(f64, f64);
+
+/// The card's measures: a pointer's, or a finger's.
+struct Sizes {
+    inset: f64,
+    head: Type,
+    body: Type,
+    small: Type,
+    fact: Type,
+    /// Above and below a fact.
+    row: f64,
+    button: f64,
+    /// The two buttons fill the card's width.
+    spread: bool,
+}
+
+const POINTER: Sizes = Sizes {
+    inset: design::spacing::XL,
+    head: Type(design::type_scale::TITLE, 22.),
+    body: Type(design::type_scale::BODY, 20.),
+    small: Type(design::type_scale::SECONDARY, 17.),
+    fact: Type(design::type_scale::BODY, 18.),
+    row: design::spacing::SM,
+    button: design::height::CONTROL,
+    spread: false,
+};
+
+const FINGER: Sizes = {
+    use design::type_scale::touch;
+    Sizes {
+        inset: design::spacing::BLOCK,
+        head: Type(touch::TITLE, 24.),
+        body: Type(touch::BODY, touch::BODY_LINE),
+        small: Type(touch::SECONDARY, touch::SECONDARY_LINE),
+        fact: Type(touch::SMALL, touch::SMALL_LINE),
+        row: design::spacing::LG,
+        button: design::height::touch::PRIMARY,
+        spread: true,
+    }
+};
+
+pub fn counts(click: &ClickEvent) -> bool {
+    click.click_count() == 1
+}
+
+/// The card for `said`: Cancel answers no (`answer(false)`), the verb `approved`.
+pub fn card(
+    said: Card,
+    touch: bool,
+    palette: design::Palette,
+    t: Tongue,
+    approved: impl Fn(&mut App) + 'static,
+    answer: impl Fn(bool, &mut App) + 'static,
+) -> Stateful<Div> {
+    let sizes = match touch {
+        true => FINGER,
+        false => POINTER,
+    };
+    let inset = px(sizes.inset as f32);
+    let line = |id: &'static str, size: Type, weight: f64, tone: design::Color, text: Words| {
+        face(size, weight, false)
+            .text_color(color(tone))
+            .child(crate::a11y::words(id, text))
+    };
+    let regular = design::weight::REGULAR;
+    let words = div()
+        .flex()
+        .flex_col()
+        .gap(px(design::spacing::SM as f32))
+        .child(line(
+            "consent-head",
+            sizes.head,
+            design::weight::STRONG,
+            palette.foreground,
+            said.head,
+        ))
+        .child(line(
+            "consent-body",
+            sizes.body,
+            regular,
+            palette.foreground,
+            said.body,
+        ))
+        .children(said.source.map(|source| {
+            line(
+                "consent-source",
+                sizes.small,
+                regular,
+                palette.muted,
+                source,
+            )
+        }));
+    let facts =
+        (said.facts.into_iter().enumerate()).map(|(at, fact)| row(at, fact, &sizes, palette));
+    let cancel = button(
+        "consent-cancel",
+        t.says("Cancel", "취소"),
+        &sizes,
+        palette,
+        None,
+        move |_, cx| answer(false, cx),
+    );
+    let ground = match said.danger {
+        true => palette.danger,
+        false => palette.primary,
+    };
+    let verb = button(
+        "consent-approve",
+        said.verb,
+        &sizes,
+        palette,
+        Some(ground),
+        move |click, cx| {
+            if counts(click) {
+                approved(cx)
+            }
+        },
+    );
+    let mut buttons = div()
+        .flex_none()
+        .flex()
+        .gap(px(design::spacing::SM as f32))
+        .p(inset);
+    buttons = match sizes.spread {
+        true => buttons
+            .child(cancel.w(relative(1. / 3.)).flex_none())
+            .child(verb.flex_1()),
+        false => buttons.justify_end().child(cancel).child(verb),
+    };
+    div()
+        .id("consent-card")
+        .min_h_0()
+        .flex()
+        .flex_col()
+        .child(
+            div()
+                .id("consent-said")
+                .flex_grow(1.)
+                .min_h_0()
+                .overflow_y_scroll()
+                .flex()
+                .flex_col()
+                .gap(px(design::spacing::BLOCK as f32))
+                .px(inset)
+                .when(!touch, |said| said.pt(inset))
+                .child(words)
+                .child(div().flex().flex_col().children(facts)),
+        )
+        .child(buttons)
+}
+
+fn face(Type(size, line): Type, weight: f64, mono: bool) -> Div {
+    div()
+        .font_family(match mono {
+            true => FAMILY_MONO,
+            false => FAMILY_UI,
+        })
+        .font_weight(FontWeight(weight as f32))
+        .text_size(px(size as f32))
+        .line_height(px(line as f32))
+}
+
+fn row(at: usize, fact: Fact, sizes: &Sizes, palette: design::Palette) -> Div {
+    let words = |id: String, text: Words| crate::a11y::words(id, text);
+    let regular = design::weight::REGULAR;
+    div()
+        .flex()
+        .items_start()
+        .gap(px(design::spacing::LG as f32))
+        .py(px(sizes.row as f32))
+        .border_t_1()
+        .border_color(color(palette.border))
+        .child(
+            face(sizes.fact, regular, false)
+                .w(px(design::width::LABEL as f32))
+                .flex_none()
+                .text_color(color(palette.muted))
+                .child(words(format!("consent-fact-{at}"), fact.label)),
+        )
+        .child(
+            face(sizes.fact, regular, fact.mono)
+                .flex_1()
+                .min_w_0()
+                .text_color(color(palette.foreground))
+                .child(words(format!("consent-fact-{at}-value"), fact.value)),
+        )
+}
+
+/// A button filled with `ground`, or an outline.
+fn button(
+    id: &'static str,
+    label: Words,
+    sizes: &Sizes,
+    palette: design::Palette,
+    ground: Option<design::Color>,
+    run: impl Fn(&ClickEvent, &mut App) + 'static,
+) -> Stateful<Div> {
+    let (edge, ink) = match ground {
+        Some(ground) => (ground, palette.background),
+        None => (palette.border_strong, palette.foreground),
+    };
+    let button = face(sizes.body, design::weight::MEDIUM, false)
+        .id(id)
+        .control(Role::Button, label.clone())
+        .h(px(sizes.button as f32))
+        .min_w(px(design::width::NUMBER as f32))
+        .px(px(design::spacing::BLOCK as f32))
+        .flex()
+        .items_center()
+        .justify_center()
+        .border_1()
+        .border_color(color(edge))
+        .when_some(ground, |button, ground| button.bg(color(ground)))
+        .text_color(color(ink))
+        .cursor_pointer()
+        .on_click(move |click, _, cx| {
+            cx.stop_propagation();
+            run(click, cx)
+        })
+        .child(div().truncate().child(label));
+    crate::a11y::keyboard(button, color(ink))
+}

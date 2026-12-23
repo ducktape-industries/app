@@ -5,32 +5,30 @@
 //! session: the pipeline (`render/call.rs`) feeds packets in and objects
 //! out, and this is tested by itself.
 //!
-//! A `cam/<account>` track (stream mode): one group per GOP, opened by a
-//! keyframe and closed (an empty object with `end`) when the next one
-//! starts. Each object is one chunk of a frame: a [`HEADER`] of
-//! `{ts_ms: u32 LE, flags: u8, part: u8}` and at most [`CHUNK`] bytes,
-//! so a chunk never exceeds the node's object cap; a frame is the chunks
-//! up to the one flagged [`LAST`]. A subscriber decodes nothing until the
-//! first chunk flagged [`KEY`]; a frame cut short (a group ended
-//! incomplete, a part missing) is dropped and the next keyframe waited for.
+//! A `cam/<account>` track (stream mode): one group per keyframe, opened by
+//! it and closed (an empty object with `end`) when the next one starts. A
+//! keyframe comes when someone comes to watch ([`Viewers`]) or a group is
+//! cut, and once a group holds [`Rung::group`] pictures or all the bytes a
+//! node keeps of one, never by a clock. Each object is one chunk of a
+//! frame, a [`PicturePart`] of at most [`PicturePart::MOST`] bytes, so a
+//! chunk never exceeds the node's object cap; a frame is the chunks up to
+//! its last. A subscriber decodes nothing until the first chunk of a
+//! keyframe; a frame cut short (a group ended incomplete, a part missing)
+//! is dropped and the track subscribed to again, which the node answers
+//! with the group it holds and the publisher hears as someone who came to
+//! watch. A group a later one took the place of is over.
 //!
 //! A `mic/<account>` track (datagram mode): one 20 ms packet per object,
-//! [`AUDIO_GROUP`] per group, `object` the packet's index in it.
+//! [`VOICE_PACKETS_A_GROUP`] per group, `object` the packet's index in it.
 use rt::time::Instant;
 use std::time::Duration;
 
 use super::{Data, OUTBOX, Object, Pushed};
+use view_wire::track::{PicturePart, Unread, VOICE_PACKETS_A_GROUP};
 
-pub(crate) const HEADER: usize = 6;
-pub(crate) const CHUNK: usize = 60 * 1024;
-const _: () = assert!(HEADER + CHUNK <= live_wire::MAX_STREAM_OBJECT);
-const KEY: u8 = 1;
-const LAST: u8 = 2;
-pub(crate) const AUDIO_GROUP: u32 = 50;
+const _: () = assert!(PicturePart::HEAD + PicturePart::MOST <= live_wire::MAX_STREAM_OBJECT);
 pub(crate) const VIDEO_PRIORITY: u8 = 128;
 pub(crate) const VOICE_PRIORITY: u8 = 64;
-pub(crate) const GOP: Duration = Duration::from_secs(2);
-pub(crate) const FRESH: Duration = Duration::from_millis(500);
 pub(crate) const CLEAN: Duration = Duration::from_secs(15);
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -41,63 +39,97 @@ pub(crate) struct Frame {
 }
 
 pub(crate) fn chunk(frame: &Frame) -> Vec<Vec<u8>> {
-    let parts = frame.data.chunks(CHUNK).count().max(1);
+    let parts = frame.data.chunks(PicturePart::MOST).count().max(1);
     frame
         .data
-        .chunks(CHUNK)
+        .chunks(PicturePart::MOST)
         .chain(std::iter::once(&[][..]).take(usize::from(frame.data.is_empty())))
         .enumerate()
         .map(|(part, bytes)| {
-            let mut body = Vec::with_capacity(HEADER + bytes.len());
-            body.extend_from_slice(&frame.ts_ms.to_le_bytes());
-            let last = if part + 1 == parts { LAST } else { 0 };
-            let key = if frame.keyframe { KEY } else { 0 };
-            body.push(key | last);
-            body.push(part as u8);
-            body.extend_from_slice(bytes);
-            body
+            let part = PicturePart {
+                at_ms: frame.ts_ms,
+                keyframe: frame.keyframe,
+                last: part + 1 == parts,
+                part: part as u8,
+                bytes,
+            };
+            part.write()
         })
         .collect()
 }
 
 #[derive(Default)]
 pub(crate) struct Chunker {
-    open: Option<(u64, u32, Instant)>,
+    open: Option<Group>,
     groups: u64,
 }
 
+struct Group {
+    number: u64,
+    objects: u32,
+    pictures: u32,
+    bytes: usize,
+}
+
+pub(crate) struct Packed {
+    pub(crate) objects: Vec<Object>,
+    pub(crate) full: bool,
+}
+
 impl Chunker {
-    pub(crate) fn push(&mut self, frame: &Frame, now: Instant) -> Vec<Object> {
-        let mut out = Vec::new();
+    pub(crate) fn push(&mut self, frame: &Frame) -> Packed {
+        let bodies = chunk(frame);
+        let bytes = bodies.iter().map(Vec::len).sum::<usize>();
+        let held = match (&self.open, frame.keyframe) {
+            (Some(group), false) => group.bytes,
+            _ => 0,
+        };
+        let full = held + bytes > live_wire::MAX_GROUP_BYTES;
+        let mut objects = Vec::new();
+        let closes = frame.keyframe || full;
+        if let Some(group) = self.open.take_if(|_| closes) {
+            objects.push(Object {
+                group: group.number,
+                object: group.objects,
+                body: Vec::new(),
+                end: true,
+            });
+        }
+        if full {
+            return Packed { objects, full };
+        }
         if frame.keyframe {
-            if let Some((group, object, _)) = self.open.take() {
-                out.push(Object {
-                    group,
-                    object,
-                    body: Vec::new(),
-                    end: true,
-                });
-            }
-            self.open = Some((self.groups, 0, now));
+            self.open = Some(Group {
+                number: self.groups,
+                objects: 0,
+                pictures: 0,
+                bytes: 0,
+            });
             self.groups += 1;
         }
-        let Some((group, object, _)) = &mut self.open else {
-            return out;
+        let Some(group) = &mut self.open else {
+            return Packed { objects, full };
         };
-        for body in chunk(frame) {
-            out.push(Object {
-                group: *group,
-                object: *object,
+        for body in bodies {
+            objects.push(Object {
+                group: group.number,
+                object: group.objects,
                 body,
                 end: false,
             });
-            *object += 1;
+            group.objects += 1;
         }
-        out
+        group.pictures += 1;
+        group.bytes += bytes;
+        Packed { objects, full }
     }
 
-    pub(crate) fn age(&self, now: Instant) -> Option<Duration> {
-        self.open.map(|(_, _, opened)| now.duration_since(opened))
+    pub(crate) fn pictures(&self) -> u32 {
+        self.open.as_ref().map_or(0, |group| group.pictures)
+    }
+
+    pub(crate) fn replays_the_newest(&self, newest_sent: bool) -> bool {
+        newest_sent && self.pictures() == 1
     }
 
     pub(crate) fn cut(&mut self) {
@@ -106,9 +138,30 @@ impl Chunker {
 }
 
 #[derive(Default)]
+pub(crate) struct Viewers(Option<u32>);
+
+impl Viewers {
+    pub(crate) fn heard(&mut self, watched: Option<u32>) -> bool {
+        let before = std::mem::replace(&mut self.0, watched);
+        watched.is_some_and(|count| before.is_none_or(|before| count > before))
+    }
+
+    pub(crate) fn up(&self) -> bool {
+        self.0.is_some()
+    }
+
+    pub(crate) fn watching(&self) -> bool {
+        self.0.is_some_and(|watching| watching > 0)
+    }
+}
+
+#[derive(Default)]
 pub(crate) struct Reassembler {
     armed: bool,
+    shown: bool,
+    newest: u64,
     gathering: Option<Gathering>,
+    later_format: bool,
 }
 
 struct Gathering {
@@ -122,7 +175,10 @@ struct Gathering {
 impl Reassembler {
     pub(crate) fn push(&mut self, data: Data) -> Option<Frame> {
         match data {
-            Data::GroupEnd { complete, .. } => {
+            Data::GroupEnd { group, complete } => {
+                if group < self.newest {
+                    return None;
+                }
                 self.gathering = None;
                 if !complete {
                     self.armed = false;
@@ -134,30 +190,33 @@ impl Reassembler {
     }
 
     fn object(&mut self, group: u64, body: &[u8]) -> Option<Frame> {
-        let (header, bytes) = match body.split_at_checked(HEADER) {
-            Some(split) => split,
-            None => {
+        if group < self.newest {
+            return None;
+        }
+        let read = match PicturePart::read(body) {
+            Ok(read) => read,
+            Err(unread) => {
                 self.gathering = None;
+                self.later_format |= matches!(unread, Unread::Format(_));
                 return None;
             }
         };
-        let ts_ms = u32::from_le_bytes([header[0], header[1], header[2], header[3]]);
-        let (flags, part) = (header[4], header[5]);
+        let part = read.part;
         if part == 0 {
             if self.gathering.take().is_some() {
                 self.armed = false;
             }
-            let keyframe = flags & KEY != 0;
-            if keyframe {
+            if read.keyframe {
                 self.armed = true;
+                self.newest = group;
             }
             if !self.armed {
                 return None;
             }
             self.gathering = Some(Gathering {
                 group,
-                ts_ms,
-                keyframe,
+                ts_ms: read.at_ms,
+                keyframe: read.keyframe,
                 next_part: 0,
                 data: Vec::new(),
             });
@@ -171,9 +230,9 @@ impl Reassembler {
             self.armed = false;
             return None;
         }
-        gathering.data.extend_from_slice(bytes);
+        gathering.data.extend_from_slice(read.bytes);
         gathering.next_part = part.wrapping_add(1);
-        if flags & LAST == 0 {
+        if !read.last {
             return None;
         }
         let done = self.gathering.take()?;
@@ -184,14 +243,27 @@ impl Reassembler {
         })
     }
 
+    pub(crate) fn is_of_a_later_format(&self) -> bool {
+        self.later_format
+    }
+
     pub(crate) fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    pub(crate) fn shown(&mut self) -> bool {
+        !std::mem::replace(&mut self.shown, true)
+    }
+
+    pub(crate) fn broke(&mut self) {
         self.armed = false;
         self.gathering = None;
     }
 
-    #[cfg_attr(feature = "browser", allow(dead_code))]
-    pub(crate) fn armed(&self) -> bool {
-        self.armed
+    pub(crate) fn lost_its_place(&mut self) -> bool {
+        let lost = self.shown && !self.armed;
+        self.shown &= self.armed;
+        lost
     }
 }
 
@@ -262,8 +334,8 @@ impl AudioNumbering {
         let at = self.next;
         self.next += 1;
         (
-            at / u64::from(AUDIO_GROUP),
-            (at % u64::from(AUDIO_GROUP)) as u32,
+            at / u64::from(VOICE_PACKETS_A_GROUP),
+            (at % u64::from(VOICE_PACKETS_A_GROUP)) as u32,
         )
     }
 }
@@ -274,6 +346,12 @@ pub(crate) struct Rung {
     pub(crate) height: u32,
     pub(crate) fps: u32,
     pub(crate) bitrate: u32,
+}
+
+impl Rung {
+    pub(crate) const fn group(self) -> u32 {
+        2 * self.fps
+    }
 }
 
 pub(crate) const SCREEN_RUNGS: [Rung; 3] = [
@@ -581,7 +659,7 @@ mod tests {
                 .iter()
                 .all(|c| c.len() <= live_wire::MAX_STREAM_OBJECT)
         );
-        assert_eq!(chunks[0].len(), HEADER + CHUNK);
+        assert_eq!(chunks[0].len(), PicturePart::HEAD + PicturePart::MOST);
         let mut back = Reassembler::default();
         let mut got = objects_of(0, chunks)
             .into_iter()
@@ -596,7 +674,23 @@ mod tests {
         }
         let empty = frame(false, 0, 9);
         assert_eq!(chunk(&empty).len(), 1);
-        assert_eq!(chunk(&empty)[0][4] & LAST, LAST);
+        assert!(PicturePart::read(&chunk(&empty)[0]).unwrap().last);
+    }
+
+    #[test]
+    fn a_track_of_a_later_format_is_told_from_one_that_lost_its_place() {
+        let mut body = chunk(&frame(true, 10, 1)).remove(0);
+        body[4] |= 1 << 4;
+        let mut back = Reassembler::default();
+        for data in objects_of(0, vec![body]) {
+            assert_eq!(back.push(data), None);
+        }
+        assert!(back.is_of_a_later_format());
+        let mut cut = Reassembler::default();
+        for data in objects_of(0, vec![vec![1, 2]]) {
+            assert_eq!(cut.push(data), None);
+        }
+        assert!(!cut.is_of_a_later_format());
     }
 
     #[test]
@@ -630,7 +724,7 @@ mod tests {
         for data in objects_of(3, chunk(&delta)) {
             assert_eq!(back.push(data), Some(delta.clone()));
         }
-        let mut chunks = objects_of(3, chunk(&frame(false, 2 * CHUNK, 6)));
+        let mut chunks = objects_of(3, chunk(&frame(false, 2 * PicturePart::MOST, 6)));
         chunks.remove(1);
         for data in chunks {
             assert_eq!(back.push(data), None);
@@ -670,19 +764,169 @@ mod tests {
     }
 
     #[test]
-    fn a_keyframe_opens_a_group_and_closes_the_last() {
-        let now = Instant::now();
+    fn a_group_a_later_one_took_the_place_of_loses_nobody_their_place() {
+        let mut frames = Reassembler::default();
+        let object = |group, frame: &Frame| Data::Object {
+            group,
+            object: 0,
+            body: chunk(frame).remove(0),
+        };
+        let end = |group| Data::GroupEnd {
+            group,
+            complete: false,
+        };
+        assert!(frames.push(object(4, &frame(true, 10, 1))).is_some());
+        assert!(frames.push(object(5, &frame(true, 10, 2))).is_some());
+        assert!(frames.push(object(4, &frame(false, 10, 3))).is_none());
+        assert!(frames.push(end(4)).is_none());
+        frames.shown();
+        assert!(!frames.lost_its_place(), "the later group is the one shown");
+        assert!(frames.push(object(5, &frame(false, 10, 4))).is_some());
+        assert!(frames.push(end(5)).is_none());
+        assert!(frames.lost_its_place(), "the shown group was cut");
+        frames.reset();
+        assert!(
+            frames.push(object(0, &frame(true, 10, 5))).is_some(),
+            "a publisher that came back counts from 0"
+        );
+    }
+
+    #[test]
+    fn a_viewer_asks_again_once_for_each_time_it_was_shown_a_picture() {
+        let mut frames = Reassembler::default();
+        let key = |group| Data::Object {
+            group,
+            object: 0,
+            body: chunk(&frame(true, 10, 1)).remove(0),
+        };
+        assert!(!frames.lost_its_place(), "nothing was shown yet");
+        assert!(frames.push(key(1)).is_some());
+        assert!(frames.shown(), "its first picture");
+        assert!(!frames.shown());
+        assert!(!frames.lost_its_place());
+        frames.broke();
+        assert!(frames.lost_its_place());
+        assert!(!frames.lost_its_place(), "one loss is asked about once");
+        frames.reset();
+        assert!(frames.push(key(1)).is_some());
+        frames.broke();
+        assert!(
+            !frames.lost_its_place(),
+            "the replay did not decode either: the next group is waited for"
+        );
+        assert!(frames.push(key(2)).is_some());
+        assert!(frames.shown());
+        frames.broke();
+        assert!(frames.lost_its_place());
+    }
+
+    #[test]
+    fn a_picture_that_comes_out_after_its_group_was_cut_is_asked_about_too() {
+        let mut frames = Reassembler::default();
+        let key = Data::Object {
+            group: 1,
+            object: 0,
+            body: chunk(&frame(true, 10, 1)).remove(0),
+        };
+        assert!(frames.push(key).is_some());
+        let cut = Data::GroupEnd {
+            group: 1,
+            complete: false,
+        };
+        assert!(frames.push(cut).is_none());
+        assert!(!frames.lost_its_place());
+        assert!(frames.shown());
+        assert!(frames.lost_its_place());
+    }
+
+    #[test]
+    fn who_comes_to_watch_asks_for_a_keyframe_and_who_leaves_does_not() {
+        let mut viewers = Viewers::default();
+        assert!(!viewers.heard(None));
+        assert!(!viewers.up());
+        assert!(viewers.heard(Some(0)), "the track came up");
+        assert!(viewers.up() && !viewers.watching());
+        assert!(viewers.heard(Some(1)));
+        assert!(viewers.watching());
+        assert!(!viewers.heard(Some(1)));
+        assert!(viewers.heard(Some(3)));
+        assert!(!viewers.heard(Some(2)), "one left");
+        assert!(viewers.heard(Some(3)), "and subscribed again");
+        assert!(!viewers.heard(None));
+        assert!(viewers.heard(Some(3)), "the track came back");
+    }
+
+    #[test]
+    fn a_group_ends_before_the_picture_that_would_take_it_past_what_a_node_holds() {
         let mut chunker = Chunker::default();
-        assert!(chunker.push(&frame(false, 10, 0), now).is_empty());
-        let first = chunker.push(&frame(true, 10, 1), now);
+        let mut held = 0;
+        let mut pictures = 0;
+        let slide = 300 * 1024;
+        let ended = loop {
+            let packed = chunker.push(&frame(pictures == 0, slide, pictures));
+            if packed.full {
+                break packed.objects;
+            }
+            held += packed
+                .objects
+                .iter()
+                .map(|object| object.body.len())
+                .sum::<usize>();
+            pictures += 1;
+        };
+        let bytes = chunk(&frame(false, slide, 0))
+            .iter()
+            .map(Vec::len)
+            .sum::<usize>();
+        assert!(held <= live_wire::MAX_GROUP_BYTES);
+        assert!(held + bytes > live_wire::MAX_GROUP_BYTES);
+        assert!(matches!(&ended[..], [end] if end.end && end.group == 0));
+        let after = chunker.push(&frame(false, 10, 90));
+        assert!(!after.full);
+        assert!(
+            after.objects.is_empty(),
+            "it stands on the picture left out"
+        );
+        let key = chunker.push(&frame(true, slide, 91));
+        assert_eq!((key.objects[0].group, key.objects[0].end), (1, false));
+    }
+
+    #[test]
+    fn a_keyframe_past_what_a_node_holds_is_not_sent() {
+        let mut chunker = Chunker::default();
+        let too_big = chunker.push(&frame(true, live_wire::MAX_GROUP_BYTES, 0));
+        assert!(too_big.full);
+        assert!(too_big.objects.is_empty());
+        assert_eq!(chunker.pictures(), 0);
+    }
+
+    #[test]
+    fn a_group_of_one_picture_stands_for_the_newest_only_while_it_is() {
+        let mut chunker = Chunker::default();
+        assert!(!chunker.replays_the_newest(true), "no group is open");
+        chunker.push(&frame(true, 10, 0));
+        assert!(chunker.replays_the_newest(true));
+        assert!(!chunker.replays_the_newest(false), "a newer one was taken");
+        chunker.push(&frame(false, 10, 1));
+        assert!(!chunker.replays_the_newest(true));
+    }
+
+    #[test]
+    fn a_keyframe_opens_a_group_and_closes_the_last() {
+        let mut chunker = Chunker::default();
+        assert!(chunker.push(&frame(false, 10, 0)).objects.is_empty());
+        assert_eq!(chunker.pictures(), 0);
+        let first = chunker.push(&frame(true, 10, 1)).objects;
+        assert_eq!(chunker.pictures(), 1);
         assert_eq!(first.len(), 1);
         assert_eq!(
             (first[0].group, first[0].object, first[0].end),
             (0, 0, false)
         );
-        let delta = chunker.push(&frame(false, 10, 2), now);
+        let delta = chunker.push(&frame(false, 10, 2)).objects;
+        assert_eq!(chunker.pictures(), 2);
         assert_eq!((delta[0].group, delta[0].object), (0, 1));
-        let second = chunker.push(&frame(true, CHUNK + 1, 3), now + Duration::from_secs(1));
+        let second = chunker.push(&frame(true, PicturePart::MOST + 1, 3)).objects;
         assert_eq!(second.len(), 3);
         assert_eq!(
             (second[0].group, second[0].object, second[0].end),
@@ -691,13 +935,11 @@ mod tests {
         assert!(second[0].body.is_empty());
         assert_eq!((second[1].group, second[1].object), (1, 0));
         assert_eq!((second[2].group, second[2].object), (1, 1));
-        assert_eq!(
-            chunker.age(now + Duration::from_secs(3)),
-            Some(Duration::from_secs(2))
-        );
+        assert_eq!(chunker.pictures(), 1, "a picture in two parts is one");
         chunker.cut();
-        assert!(chunker.push(&frame(false, 10, 4), now).is_empty());
-        let third = chunker.push(&frame(true, 10, 5), now);
+        assert_eq!(chunker.pictures(), 0);
+        assert!(chunker.push(&frame(false, 10, 4)).objects.is_empty());
+        let third = chunker.push(&frame(true, 10, 5)).objects;
         assert_eq!(
             (third[0].group, third[0].object),
             (2, 0),
@@ -709,10 +951,10 @@ mod tests {
     fn voice_packets_are_numbered_a_second_a_group() {
         let mut numbering = AudioNumbering::default();
         assert_eq!(numbering.next(), (0, 0));
-        for _ in 1..AUDIO_GROUP - 1 {
+        for _ in 1..VOICE_PACKETS_A_GROUP - 1 {
             numbering.next();
         }
-        assert_eq!(numbering.next(), (0, AUDIO_GROUP - 1));
+        assert_eq!(numbering.next(), (0, VOICE_PACKETS_A_GROUP - 1));
         assert_eq!(numbering.next(), (1, 0));
     }
 

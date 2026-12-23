@@ -1,6 +1,6 @@
-# ducktape-wake-extension — the iOS Wake notification service extension's library: a push's wake opened
-# against the records the app kept and worded as the notice it names, its network's shown mark moved, behind two C functions. Small on
-# purpose: the extension runs in a few tens of megabytes and links no gpui.
+# ducktape-wake-extension — the iOS Wake notification service extension's library: what a push says, over the items
+# the app kept (`crates/wake`), behind three C functions. Small on purpose: the extension runs in a few tens of
+# megabytes and links no gpui.
 
 [package]
 name = "ducktape-wake-extension"
@@ -10,7 +10,9 @@ license.workspace = true
 publish = false
 
 [dependencies]
+ducktape-locale = { path = "../locale" }
 wake = { package = "ducktape-wake", path = "../wake" }
+futures.workspace = true
 serde_json.workspace = true
 tokio = { version = "1", features = ["rt"] }
 

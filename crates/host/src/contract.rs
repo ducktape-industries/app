@@ -31,12 +31,13 @@
 
 use crate::backend::RpcClient;
 use crate::motion;
-use crate::runtime::Answered;
 #[cfg(feature = "ui")]
 use crate::runtime::notify::Opened;
 use crate::runtime::notify::{Click, Notice};
+use ducktape_locale::{Both, Phrase, Tongue, phrase};
 #[cfg(feature = "ui")]
 use gpui_kit::{AppLifecyclePhase, Bounds, Pixels, Window, WindowInsets};
+use noded_client::words::{because, own};
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
@@ -130,6 +131,10 @@ pub trait OsServices: Send + Sync + 'static {
     fn open_window(&self, _address: &str) -> NewWindow {
         NewWindow::Os
     }
+    /// The language the shell speaks, for words the OS half says with no window at hand.
+    fn speaks(&self, _tongue: Tongue) {}
+    /// The language [`speaks`](Self::speaks) handed last, for words the host says off its window.
+    fn tongue(&self) -> Tongue;
     /// Facts that are constants per OS, read once.
     fn facts(&self) -> OsFacts;
     /// Values that differ by device and have a measured owner (SPEC §4.5).
@@ -147,7 +152,7 @@ pub trait OsServices: Send + Sync + 'static {
     /// current-thread runtime) inside the request's task, and the answer
     /// is awaited there: neither may block it (blocking work goes to
     /// `tokio::task::spawn_blocking`).
-    fn mint_invite(&self, ask: MintInvite) -> Option<Answered>;
+    fn mint_invite(&self, ask: MintInvite) -> Option<Minted>;
     /// The shell's own file dialogs, where gpui's platform has none (the
     /// phones: gpui_ios answers its picker and save dialog "not yet
     /// implemented", gpui-mobile's Android save "cancelled"). `None`, the
@@ -242,7 +247,7 @@ pub trait Halos: Send + Sync {
     /// `told` hears the halo `asked` names no more; it ends once no one hears it.
     fn leave(&self, asked: &HaloAsked, told: &futures::channel::mpsc::UnboundedSender<HaloTold>);
     /// The log they all write, or why there is none.
-    fn log(&self) -> Result<std::sync::Arc<dyn HaloLog>, String>;
+    fn log(&self) -> Result<std::sync::Arc<dyn HaloLog>, ducktape_locale::Phrase>;
 }
 
 /// The lines this computer's halos wrote, those of several networks in the order they came, kept
@@ -363,35 +368,35 @@ pub enum HaloStop {
 pub trait LocalNode: Send + Sync {
     /// The workspace a founding here starts its node in: one the app made whose node holds no
     /// network yet, else a new one, so no node that holds a network is started over.
-    fn workspace(&self) -> rt::Fut<'static, Result<PathBuf, String>>;
+    fn workspace(&self) -> rt::Fut<'static, Result<PathBuf, Phrase>>;
     /// Each workspace the app made, with whether the person stopped its node.
-    fn workspaces(&self) -> rt::Fut<'static, Result<Vec<Kept>, String>>;
+    fn workspaces(&self) -> rt::Fut<'static, Result<Vec<Kept>, Phrase>>;
     /// The release's `ducktape` for this computer as its release.json names it now: `Placed` where
     /// the one the app runs nodes from is it, else fetched and checked against its published
     /// sha256 beside that one, `Fetched`, for `place` to put there once no node runs.
-    fn fetch(&self, fetching: Fetched) -> rt::Fut<'static, Result<Release, String>>;
+    fn fetch(&self, fetching: Fetched) -> rt::Fut<'static, Result<Release, Phrase>>;
     /// Puts the release's `ducktape` that `fetch` fetched where the app runs nodes from.
-    fn place(&self) -> rt::Fut<'static, Result<(), String>>;
+    fn place(&self) -> rt::Fut<'static, Result<(), Phrase>>;
     /// `ducktape start` in `workspace`: what it printed.
-    fn start(&self, workspace: PathBuf) -> rt::Fut<'static, Result<Started, String>>;
+    fn start(&self, workspace: PathBuf) -> rt::Fut<'static, Result<Started, Phrase>>;
     /// `ducktape watch` in `workspace`: how its node ended, once it has.
-    fn watch(&self, workspace: PathBuf) -> rt::Fut<'static, Result<NodeEnd, String>>;
+    fn watch(&self, workspace: PathBuf) -> rt::Fut<'static, Result<NodeEnd, Phrase>>;
     /// `ducktape stop` in `workspace`, answered once its node has ended.
-    fn stop(&self, workspace: PathBuf) -> rt::Fut<'static, Result<(), String>>;
+    fn stop(&self, workspace: PathBuf) -> rt::Fut<'static, Result<(), Phrase>>;
     /// Keeps that the person stopped the node in `workspace`, or forgets it.
     fn keep_stopped(
         &self,
         workspace: PathBuf,
         stopped: bool,
-    ) -> rt::Fut<'static, Result<(), String>>;
+    ) -> rt::Fut<'static, Result<(), Phrase>>;
 }
 
 /// Opening the app at login, which the OS keeps: its record is the setting.
 pub trait LoginItem: Send + Sync {
     /// Whether the OS opens the app at login.
-    fn registered(&self) -> rt::Fut<'static, Result<bool, String>>;
+    fn registered(&self) -> rt::Fut<'static, Result<bool, Phrase>>;
     /// Has the OS open the app at login, or stop opening it.
-    fn register(&self, open_at_login: bool) -> rt::Fut<'static, Result<(), String>>;
+    fn register(&self, open_at_login: bool) -> rt::Fut<'static, Result<(), Phrase>>;
 }
 
 /// Told how much of the release's `ducktape` a fetch holds, in percent of its published length,
@@ -434,23 +439,35 @@ pub struct Started {
     pub started: bool,
 }
 
+fn misprinted(verb: &str, printed: &str, why: &Phrase) -> Phrase {
+    because(
+        format!("ducktape {verb} printed {printed}"),
+        format!("ducktape {verb} 명령이 {printed}을(를) 출력했습니다"),
+        why,
+    )
+}
+
+fn without(field: &str) -> Phrase {
+    phrase(format!("no {field}"), format!("{field} 값이 없습니다"))
+}
+
 impl Started {
     /// Its one line of JSON.
-    pub fn read(printed: &str) -> Result<Started, String> {
+    pub fn read(printed: &str) -> Result<Started, Phrase> {
         let printed = printed.trim();
-        let refused = |why: &str| format!("ducktape start printed {printed}: {why}");
-        let value: serde_json::Value =
-            serde_json::from_str(printed).map_err(|error| refused(&error.to_string()))?;
+        let refused = |field: &str| misprinted("start", printed, &without(field));
+        let value: serde_json::Value = serde_json::from_str(printed)
+            .map_err(|error| misprinted("start", printed, &own(error)))?;
         let address = value["address"].as_str();
-        let address = address.ok_or_else(|| refused("no address"))?;
+        let address = address.ok_or_else(|| refused("address"))?;
         let workspace = value["workspace"].as_str();
-        let workspace = workspace.ok_or_else(|| refused("no workspace"))?;
+        let workspace = workspace.ok_or_else(|| refused("workspace"))?;
         let pid = value["pid"]
             .as_u64()
             .and_then(|pid| u32::try_from(pid).ok());
-        let pid = pid.ok_or_else(|| refused("no pid"))?;
+        let pid = pid.ok_or_else(|| refused("pid"))?;
         let started = value["started"].as_bool();
-        let started = started.ok_or_else(|| refused("no started"))?;
+        let started = started.ok_or_else(|| refused("started"))?;
         Ok(Started {
             address: address.to_owned(),
             setup_code: value["setup_code"].as_str().map(str::to_owned),
@@ -485,12 +502,12 @@ pub enum NodeEnd {
 
 impl NodeEnd {
     /// Its one line of JSON.
-    pub fn read(printed: &str) -> Result<NodeEnd, String> {
+    pub fn read(printed: &str) -> Result<NodeEnd, Phrase> {
         let printed = printed.trim();
-        let refused = |why: &str| format!("ducktape watch printed {printed}: {why}");
-        let value: serde_json::Value =
-            serde_json::from_str(printed).map_err(|error| refused(&error.to_string()))?;
-        let log = value["log"].as_str().ok_or_else(|| refused("no log"))?;
+        let refused = |field: &str| misprinted("watch", printed, &without(field));
+        let value: serde_json::Value = serde_json::from_str(printed)
+            .map_err(|error| misprinted("watch", printed, &own(error)))?;
+        let log = value["log"].as_str().ok_or_else(|| refused("log"))?;
         match value["ended"].as_str() {
             Some("asked") => Ok(NodeEnd::Asked),
             Some("crashed") => Ok(NodeEnd::Crashed),
@@ -500,10 +517,13 @@ impl NodeEnd {
             }),
             Some("outdated") => {
                 let version = value["version"].as_u64();
-                let version = version.ok_or_else(|| refused("no version"))?;
+                let version = version.ok_or_else(|| refused("version"))?;
                 Ok(NodeEnd::Outdated { version })
             }
-            _ => Err(refused("no end it knows")),
+            _ => {
+                let why = phrase("no end it knows", "아는 결과가 없습니다");
+                Err(misprinted("watch", printed, &why))
+            }
         }
     }
 }
@@ -588,7 +608,7 @@ pub trait Passkeys: Send + Sync {
     fn touch(
         &self,
         touch: crate::backend::passkey::Touch,
-    ) -> rt::Fut<'static, Result<crate::backend::passkey::Answer, String>>;
+    ) -> rt::Fut<'static, Result<crate::backend::passkey::Answer, Phrase>>;
 }
 
 /// Where the host keeps files. `cache` the OS may purge; `config` and
@@ -676,16 +696,16 @@ pub enum KeyLevel {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum KeyRefusal {
     /// No store to keep one in (no keyring daemon on a headless Linux).
-    NoStore(String),
+    NoStore(Phrase),
     /// The store refused: locked, a prompt dismissed, two entries.
-    Denied(String),
+    Denied(Phrase),
     /// The store answered with something that is not a key.
-    Broken(String),
+    Broken(Phrase),
 }
 
 impl KeyRefusal {
     /// The sentence the key screen shows.
-    pub fn sentence(&self) -> String {
+    pub fn sentence(&self) -> Phrase {
         match self {
             Self::NoStore(s) | Self::Denied(s) | Self::Broken(s) => s.clone(),
         }
@@ -814,10 +834,10 @@ pub struct OsFacts {
     pub device_label: &'static str,
     /// What the person calls this device in a sentence ("this phone's
     /// network"): "phone", "computer".
-    pub device_noun: &'static str,
+    pub device_noun: Both<&'static str>,
     /// Where the person lets this app reach their own network, where the
     /// system asks for that (iOS, macOS): its settings page, by its path.
-    pub local_network_page: Option<&'static str>,
+    pub local_network_page: Option<Both<&'static str>>,
     /// The device has one layout: the desk comes without the layout
     /// question (`Account::show`). A phone.
     pub one_layout: bool,
@@ -837,11 +857,10 @@ pub struct OsFacts {
     /// the app is closed (`notify::Settings::unasked`). The
     /// desktop asks per program.
     pub os_asks_notices: bool,
-    /// A view's node feeds (`program.changes`, `chain.heads`) run only while
-    /// it is on screen: a phone's, whose tabs keep panes seated that no one
-    /// sees. A desktop pane keeps its feeds while it is presented, focused
-    /// or not. A notifier, on no screen, follows either way.
-    pub feeds_follow_screen: bool,
+    /// A view's node feeds (`program.changes`, `chain.heads`) begin once it is first on screen: a
+    /// phone's, which seats every program ahead of its opening (`Preload::Seat`). Begun, they go on
+    /// while it is covered. A notifier, on no screen, begins at once.
+    pub feeds_wait_for_screen: bool,
 }
 
 /// Values that differ by device and have a measured owner (SPEC §4.5).
@@ -891,6 +910,9 @@ pub struct MintInvite {
     /// Now, in milliseconds since the epoch.
     pub now_ms: u64,
 }
+
+/// The invite minted, or its refusal; the kernel writes either to the view.
+pub type Minted = rt::Fut<'static, Result<view_wire::methods::Invite, view_wire::Error>>;
 
 /// Everything the shell feeds the host after [`start`](crate::start::start):
 /// one sender, any thread; one foreground task drains it on the GPUI
@@ -1505,7 +1527,7 @@ pub mod testing {
     pub struct TestComputer {
         node: Option<ducktape_teardown::Workspace>,
         places: Vec<ducktape_teardown::What>,
-        stop_refused: Option<String>,
+        stop_refused: Option<Phrase>,
         silent: bool,
         removed: std::sync::Mutex<Vec<ducktape_teardown::What>>,
     }
@@ -1526,7 +1548,7 @@ pub mod testing {
     /// As [`computer_for_test`], with a node that refuses to stop for `why`.
     pub fn computer_that_does_not_stop(why: &str) -> &'static TestComputer {
         serve(TestComputer {
-            stop_refused: Some(why.to_owned()),
+            stop_refused: Some(Phrase::as_is(why.to_owned())),
             ..TestComputer::default()
         })
     }
@@ -1556,7 +1578,7 @@ pub mod testing {
         fn workspace(
             &self,
             _: &ducktape_teardown::Chain,
-        ) -> rt::Fut<'static, Result<ducktape_teardown::Found, String>> {
+        ) -> rt::Fut<'static, Result<ducktape_teardown::Found, Phrase>> {
             let found = match &self.node {
                 Some(node) => ducktape_teardown::Found::Here(node.path.clone()),
                 None => ducktape_teardown::Found::Nowhere,
@@ -1569,14 +1591,14 @@ pub mod testing {
             Box::pin(std::future::ready(bytes))
         }
 
-        fn node_key(&self, _: std::path::PathBuf) -> rt::Fut<'static, Result<Vec<u8>, String>> {
+        fn node_key(&self, _: std::path::PathBuf) -> rt::Fut<'static, Result<Vec<u8>, Phrase>> {
             Box::pin(std::future::ready(Ok(vec![1; 32])))
         }
 
         fn places(
             &self,
             _: &ducktape_teardown::Chain,
-        ) -> rt::Fut<'static, Vec<Result<ducktape_teardown::Place, String>>> {
+        ) -> rt::Fut<'static, Vec<Result<ducktape_teardown::Place, Phrase>>> {
             let places = self.places.iter().cloned().map(|what| {
                 Ok(ducktape_teardown::Place {
                     what,
@@ -1587,14 +1609,14 @@ pub mod testing {
             Box::pin(std::future::ready(places.collect()))
         }
 
-        fn leave(&self, _: std::path::PathBuf) -> rt::Fut<'static, Result<(), String>> {
+        fn leave(&self, _: std::path::PathBuf) -> rt::Fut<'static, Result<(), Phrase>> {
             match self.silent {
                 true => Box::pin(std::future::pending()),
                 false => Box::pin(std::future::ready(Ok(()))),
             }
         }
 
-        fn stop_node(&self, _: std::path::PathBuf) -> rt::Fut<'static, Result<(), String>> {
+        fn stop_node(&self, _: std::path::PathBuf) -> rt::Fut<'static, Result<(), Phrase>> {
             let refused = self.stop_refused.clone();
             Box::pin(std::future::ready(refused.map_or(Ok(()), Err)))
         }
@@ -1740,6 +1762,10 @@ pub mod testing {
             }
         }
 
+        fn tongue(&self) -> Tongue {
+            Tongue::English
+        }
+
         fn facts(&self) -> OsFacts {
             OsFacts {
                 mac_modifiers: false,
@@ -1747,14 +1773,17 @@ pub mod testing {
                 touch_first: TOUCH_FIRST.get(),
                 os_edits_touched_text: OS_EDITS_TOUCHED_TEXT.get(),
                 device_label: "Test",
-                device_noun: "computer",
-                local_network_page: Some("Settings > Local Network"),
+                device_noun: Both::new("computer", "컴퓨터"),
+                local_network_page: Some(Both::new(
+                    "Settings > Local Network",
+                    "설정 > 로컬 네트워크",
+                )),
                 one_layout: false,
                 floats: true,
                 motion: MOTION.get(),
                 os_asks_notices: false,
                 // the phone's, which the screen tests play
-                feeds_follow_screen: true,
+                feeds_wait_for_screen: true,
             }
         }
 
@@ -1772,7 +1801,7 @@ pub mod testing {
             None
         }
 
-        fn mint_invite(&self, _: MintInvite) -> Option<Answered> {
+        fn mint_invite(&self, _: MintInvite) -> Option<Minted> {
             None
         }
     }

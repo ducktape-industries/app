@@ -23,6 +23,7 @@
 //! that moves under an open microphone is told to it: a picked
 //! microphone no longer heard is Gone, the monitor stops on the
 //! loudspeaker ([`crate::backend::moved`]).
+use ducktape_locale::{Both, Phrase, phrase};
 use std::ptr::NonNull;
 use std::sync::{Arc, Mutex};
 
@@ -57,6 +58,7 @@ use objc2_foundation::{
 use crate::backend::{
     AudioDevice, AudioKind, CameraDevice, Device, Facing, Holds, MicFeed, Status,
 };
+use crate::feed::{in_english, theirs};
 
 pub(crate) use crate::apple::{camera_allowed, microphone_allowed, open};
 
@@ -64,17 +66,26 @@ pub(crate) fn settings_page(_: crate::Kind) -> Option<&'static str> {
     Some("app-settings:")
 }
 
-pub(crate) fn allow(kind: crate::Kind) -> &'static str {
+pub(crate) fn allow(kind: crate::Kind) -> Both<&'static str> {
     match kind {
-        crate::Kind::Camera => "Open Settings, turn Camera on, then try again.",
-        crate::Kind::Microphone => "Open Settings, turn Microphone on, then try again.",
-        crate::Kind::Screen => "Allow screen recording for Ducktape, then try again.",
+        crate::Kind::Camera => Both::new(
+            "Open Settings, turn Camera on, then try again.",
+            "설정을 열어 카메라를 켠 뒤 다시 시도하세요.",
+        ),
+        crate::Kind::Microphone => Both::new(
+            "Open Settings, turn Microphone on, then try again.",
+            "설정을 열어 마이크를 켠 뒤 다시 시도하세요.",
+        ),
+        crate::Kind::Screen => Both::new(
+            "Allow screen recording for Ducktape, then try again.",
+            "Ducktape의 화면 기록을 허용한 뒤 다시 시도하세요.",
+        ),
     }
 }
 
 pub(crate) fn cameras() -> Result<Vec<CameraDevice>, String> {
     autoreleasepool(|_| {
-        let video = crate::apple::video()?;
+        let video = crate::apple::video().map_err(in_english)?;
         // SAFETY: device type constants there since iOS 10 and 13; the
         // app's floor is 15
         let kinds = unsafe {
@@ -101,7 +112,7 @@ pub(crate) fn cameras() -> Result<Vec<CameraDevice>, String> {
                 CameraDevice {
                     device: Device {
                         default: false,
-                        name: name.to_string(),
+                        name: Phrase::as_is(name.to_string()),
                         id: id.clone(),
                     },
                     facing: facing(&device),
@@ -160,16 +171,26 @@ pub(crate) fn interrupted(notification: &NSNotification) -> Status {
             AVCaptureSessionInterruptionReason::AudioDeviceInUseByAnotherClient
             | AVCaptureSessionInterruptionReason::VideoDeviceInUseByAnotherClient,
         ) => return Status::Busy,
-        Some(AVCaptureSessionInterruptionReason::VideoDeviceNotAvailableInBackground) => {
-            "The camera stopped while the app was in the background."
-        }
+        Some(AVCaptureSessionInterruptionReason::VideoDeviceNotAvailableInBackground) => Both::new(
+            "The camera stopped while the app was in the background.",
+            "앱이 백그라운드에 있는 동안 카메라가 꺼졌습니다.",
+        ),
         Some(
             AVCaptureSessionInterruptionReason::VideoDeviceNotAvailableWithMultipleForegroundApps,
-        ) => "The camera works only with the app on the whole screen.",
+        ) => Both::new(
+            "The camera works only with the app on the whole screen.",
+            "앱이 화면 전체를 쓸 때만 카메라가 켜집니다.",
+        ),
         Some(AVCaptureSessionInterruptionReason::VideoDeviceNotAvailableDueToSystemPressure) => {
-            "The phone stopped the camera to cool down."
+            Both::new(
+                "The phone stopped the camera to cool down.",
+                "휴대폰이 열을 식히려고 카메라를 껐습니다.",
+            )
         }
-        _ => "The phone stopped the camera.",
+        _ => Both::new(
+            "The phone stopped the camera.",
+            "휴대폰이 카메라를 껐습니다.",
+        ),
     };
     Status::Gone(why.into())
 }
@@ -194,12 +215,12 @@ fn records(holds: &Held, microphone: bool) -> bool {
     microphone || holds.microphones > 0
 }
 
-fn session() -> Result<Retained<AVAudioSession>, String> {
+fn session() -> Result<Retained<AVAudioSession>, Phrase> {
     let holds = ACTIVE.lock().expect("audio session");
     configured(holds.all == 0 || records(&holds, false))
 }
 
-fn configured(record: bool) -> Result<Retained<AVAudioSession>, String> {
+fn configured(record: bool) -> Result<Retained<AVAudioSession>, Phrase> {
     // SAFETY: AVFAudio constants, there since iOS 3, 6 and 5
     let (category, mode) = unsafe {
         let category = match record {
@@ -213,8 +234,18 @@ fn configured(record: bool) -> Result<Retained<AVAudioSession>, String> {
             (false, _) => AVAudioSessionModeDefault,
         };
         (
-            category.ok_or("iOS lacks the audio category")?,
-            mode.ok_or("iOS has no default audio mode")?,
+            category.ok_or_else(|| {
+                phrase(
+                    "iOS names no such audio category.",
+                    "iOS에 필요한 오디오 범주가 없습니다.",
+                )
+            })?,
+            mode.ok_or_else(|| {
+                phrase(
+                    "iOS names no such audio mode.",
+                    "iOS에 필요한 오디오 모드가 없습니다.",
+                )
+            })?,
         )
     };
     let loudspeaker_by_default = match earpiece_picked() {
@@ -241,7 +272,7 @@ fn configured(record: bool) -> Result<Retained<AVAudioSession>, String> {
         if !set {
             session
                 .setCategory_mode_options_error(category, mode, options)
-                .map_err(|error| said(&error))?;
+                .map_err(|error| theirs(&*error))?;
         }
         Ok(session)
     }
@@ -347,7 +378,7 @@ fn row(port: &AVAudioSessionPortDescription, input: bool, default: bool) -> Audi
     AudioDevice {
         device: Device {
             id: id.to_string(),
-            name: name.to_string(),
+            name: Phrase::as_is(name.to_string()),
             default,
         },
         kind: kind_of(&kind, input),
@@ -401,7 +432,7 @@ fn outputs(session: &AVAudioSession) -> Vec<Route> {
         audio: AudioDevice {
             device: Device {
                 id: SPEAKER.into(),
-                name: "Speaker".into(),
+                name: phrase("Speaker", "스피커"),
                 default: playing.iter().any(|port| speaker(port)),
             },
             kind: AudioKind::Speaker,
@@ -430,7 +461,7 @@ fn outputs(session: &AVAudioSession) -> Vec<Route> {
             audio: AudioDevice {
                 device: Device {
                     id: EARPIECE.into(),
-                    name: "Earpiece".into(),
+                    name: phrase("Earpiece", "수화부"),
                     default: playing.iter().any(|port| earpiece(port)),
                 },
                 kind: AudioKind::Earpiece,
@@ -503,7 +534,7 @@ fn kind_of(port: &AVAudioSessionPort, input: bool) -> AudioKind {
 
 pub(crate) fn audio_devices() -> Result<(Vec<AudioDevice>, Vec<AudioDevice>), String> {
     autoreleasepool(|_| {
-        let session = session()?;
+        let session = session().map_err(in_english)?;
         let audio = |input| {
             routes(&session, input)
                 .into_iter()
@@ -640,12 +671,12 @@ pub(crate) fn find(host: &cpal::Host, id: Option<&str>, input: bool) -> Option<c
 
 pub(crate) const ROUTED_IN_PLACE: bool = true;
 
-pub(crate) fn input_name(input: &cpal::Device) -> String {
+pub(crate) fn input_name(input: &cpal::Device) -> Phrase {
     use cpal::traits::DeviceTrait as _;
     heard().map(|heard| heard.name).unwrap_or_else(|| {
         input
             .description()
-            .map(|d| d.name().to_owned())
+            .map(|d| Phrase::as_is(d.name().to_owned()))
             .unwrap_or_default()
     })
 }
@@ -807,9 +838,16 @@ impl Drop for Active {
     }
 }
 
-const SPEAKER_TAKEN: &str = "A call or another app took the sound.";
+const SPEAKER_TAKEN: Both<&str> = Both::new(
+    "A call or another app took the sound.",
+    "통화나 다른 앱이 소리를 가져갔습니다.",
+);
+const AUDIO_STOPPED: Both<&str> = Both::new(
+    "The phone's audio stopped.",
+    "휴대폰의 소리 기능이 멈췄습니다.",
+);
 
-fn ended(ends: impl Fn(&'static str) + 'static, taken: &'static str) -> Observers {
+fn ended(ends: impl Fn(Both<&'static str>) + 'static, taken: Both<&'static str>) -> Observers {
     let ends = std::rc::Rc::new(ends);
     let mut observers = Observers::default();
     // SAFETY: AVFAudio constants
@@ -828,7 +866,7 @@ fn ended(ends: impl Fn(&'static str) + 'static, taken: &'static str) -> Observer
     });
     for stopped in [lost, reset] {
         let ends = ends.clone();
-        observers.hear(stopped, move |_| ends("The phone's audio stopped."));
+        observers.hear(stopped, move |_| ends(AUDIO_STOPPED));
     }
     observers
 }
@@ -863,7 +901,7 @@ fn refused(error: &NSError) -> Status {
     const CANNOT_INTERRUPT_OTHERS: u32 = u32::from_be_bytes(*b"!int");
     match u32::try_from(error.code()) {
         Ok(INSUFFICIENT_PRIORITY | CANNOT_INTERRUPT_OTHERS) => Status::Busy,
-        _ => Status::Failed(said(error)),
+        _ => Status::failed(error),
     }
 }
 
@@ -874,6 +912,7 @@ fn said(error: &NSError) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ducktape_locale::Tongue;
     use objc2_avf_audio::{AVAudioSessionPortBluetoothA2DP, AVAudioSessionPortBuiltInMic};
     use objc2_foundation::NSDictionary;
 
@@ -956,7 +995,7 @@ mod tests {
         let away = AVCaptureSessionInterruptionReason::VideoDeviceNotAvailableInBackground.0;
         assert!(matches!(
             interrupted(&told(camera, reason, away)),
-            Status::Gone(why) if why.contains("background")
+            Status::Gone(why) if why.of(Tongue::English).contains("background")
         ));
     }
 
@@ -1023,7 +1062,7 @@ mod tests {
         let headphones = AudioDevice {
             device: Device {
                 id: "test-headphones".into(),
-                name: "Headphones".into(),
+                name: Phrase::as_is("Headphones"),
                 default: false,
             },
             kind: AudioKind::Headphones,
@@ -1067,7 +1106,7 @@ mod tests {
     fn a_route_change_is_told_to_the_microphone() {
         let _one = ONE_SESSION.lock().unwrap();
         let feed = Arc::new(MicFeed::default());
-        feed.set_status(Status::Live, String::new());
+        feed.set_status(Status::Live, Phrase::default());
         feed.ask_monitor(true);
         let observers = watch(&feed, Some("no-such-microphone"));
         // SAFETY: AVFAudio constants; an empty route, played on nothing

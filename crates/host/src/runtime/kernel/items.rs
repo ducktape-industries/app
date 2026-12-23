@@ -19,7 +19,7 @@ impl View {
             ask,
             route: route.clone(),
         };
-        self.stream_item(stream, methods::encode(&asked));
+        self.stream_item(stream, wire::encode(&asked));
         self.asked_items.insert(ask, route);
         super::super::ItemAsked::Asked(ask)
     }
@@ -32,7 +32,7 @@ impl View {
 }
 
 pub(super) fn follow(view: &mut View, id: u64, payload: &[u8]) {
-    if !payload.is_empty() {
+    if wire::decode_asked::<()>(payload).is_err() {
         view.refuse(
             id,
             refusal::MALFORMED_REQUEST,
@@ -68,7 +68,7 @@ mod tests {
                     id,
                     result: Ok(item),
                     ..
-                } if *id == stream => methods::decode::<methods::ItemAsk>(item).ok(),
+                } if *id == stream => wire::decode::<methods::ItemAsk>(item).ok(),
                 _ => None,
             })
             .map(|ask| ask.route)

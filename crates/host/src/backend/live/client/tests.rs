@@ -210,7 +210,10 @@ async fn node_serving(
 }
 
 async fn read(recv: &mut quinn::RecvStream) -> Control {
-    read_control(recv).await.unwrap()
+    match read_control(recv).await.unwrap() {
+        live_wire::Heard::Known(control) => control,
+        live_wire::Heard::Later { kind, .. } => panic!("a control message of kind {kind}"),
+    }
 }
 
 async fn write_control(send: &mut quinn::SendStream, control: Control) {
@@ -807,7 +810,7 @@ async fn a_message_that_does_not_decode_ends_the_session_as_a_wire_mismatch() {
     }
 }
 
-/// A process followed over a listener's first connection, and the node's end
+/// A process followed on a node that names nothing it serves, and the node's end
 /// of its heads socket.
 async fn followed(
     rpc: &RpcClient,
@@ -817,6 +820,12 @@ async fn followed(
     tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
 ) {
     let process = Process::follow(rpc);
+    let (mut asked, _) = listener.accept().await.unwrap();
+    let mut line = vec![0; 4096];
+    let read = asked.read(&mut line).await.unwrap();
+    assert!(line[..read].starts_with(b"GET /v1/capabilities "));
+    let unserved = b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    asked.write_all(unserved).await.unwrap();
     let (heads, _) = listener.accept().await.unwrap();
     let heads = tokio_tungstenite::accept_async(heads).await.unwrap();
     process.opened().await.unwrap();
@@ -1349,6 +1358,25 @@ fn drain(request: &mut Request) -> Vec<Data> {
         got.push(data);
     }
     got
+}
+
+#[test]
+fn a_kind_of_message_added_later_leaves_the_session_and_its_requests_going() {
+    let (conn, mut request) = ws_conn();
+    let mut later = vec![0, 200];
+    later.extend(1u64.to_le_bytes());
+    later.extend(b"what it says");
+    assert!(heard_frame(&conn, &later).is_ok());
+    assert!(heard_frame(&conn, &[200, 1, 2, 3]).is_ok());
+
+    let mut grown = abi::encode(&WsFrame::Control(Control::Subscribers {
+        request: 1,
+        count: 2,
+    }));
+    grown.extend(b"a field added last");
+    assert!(heard_frame(&conn, &grown).is_ok());
+    assert_eq!(request.heard.try_recv(), Ok(Heard::Subscribers(2)));
+    assert!(!conn.closed());
 }
 
 /// Over the websocket the node sends a group's end in the order its

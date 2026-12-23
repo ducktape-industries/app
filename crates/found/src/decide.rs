@@ -4,6 +4,7 @@
 use std::fmt;
 
 use ducktape_founding::{Consent, Next, Press, named, next};
+use ducktape_locale::Tongue;
 use noded_client::wire::Waiting;
 use noded_client::wire::setup::{Input, InputKind, Named, Reply};
 use serde::{Deserialize, Serialize};
@@ -115,7 +116,7 @@ pub fn step<'a>(waiting: &'a Waiting, at: At, held: &'a [Consent], given: &'a Gi
         Next::Begin => match (given.found.as_deref(), given.user.as_deref()) {
             (Some(network), Some(user)) => match named(network, user) {
                 Ok(named) => Step::Name(named),
-                Err(why) => Step::Stop(why.to_owned()),
+                Err(why) => Step::Stop(why.of(Tongue::English).to_string()),
             },
             _ => Step::Show(Shown::Details),
         },
@@ -136,7 +137,7 @@ pub fn step<'a>(waiting: &'a Waiting, at: At, held: &'a [Consent], given: &'a Gi
                 Step::Stop("No founder key on this machine consented to this frame.".to_owned())
             }
         },
-        Next::Refuse(why) => Step::Stop(why),
+        Next::Refuse(why) => Step::Stop(why.of(Tongue::English).to_string()),
         Next::Done => Step::Done,
         Next::Failed(why) => Step::Show(Shown::Failed(why)),
     }

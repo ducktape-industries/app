@@ -25,7 +25,10 @@ final class AskViewController: UIViewController, UNNotificationContentExtension 
     guard answer["typed"] as? Bool == true else {
       return UNNotificationAction(identifier: key, title: label, options: options)
     }
+    // the OS runs this beside the app, not in it: the phone's own language
+    let korean = Locale.preferredLanguages.first?.hasPrefix("ko") ?? false
     return UNTextInputNotificationAction(
-      identifier: key, title: label, options: options, textInputButtonTitle: "Send", textInputPlaceholder: label)
+      identifier: key, title: label, options: options, textInputButtonTitle: korean ? "보내기" : "Send",
+      textInputPlaceholder: label)
   }
 }

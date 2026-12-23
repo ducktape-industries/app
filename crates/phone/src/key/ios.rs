@@ -166,12 +166,13 @@ pub(super) fn storage(alias: &str) -> KeyResult<(bool, String)> {
     said(unsafe { ducktape_device_key_storage(alias.as_ptr(), &mut sealed, &mut level) })?;
     Ok((
         sealed != 0,
-        copy_and_free_swift_string(level).ok_or("The key store named no level.")?,
+        copy_and_free_swift_string(level).ok_or_else(|| super::refused("it named no level"))?,
     ))
 }
 
 fn c_string(alias: &str) -> KeyResult<CString> {
-    CString::new(alias).map_err(|_| format!("The key alias `{alias}` holds a NUL byte."))
+    CString::new(alias)
+        .map_err(|_| super::refused(&format!("the key alias `{alias}` holds a NUL byte")))
 }
 
 fn copy_and_free_swift_string(text: *mut c_char) -> Option<String> {
@@ -188,5 +189,5 @@ fn copy_and_free_swift_string(text: *mut c_char) -> Option<String> {
 }
 
 fn said(error: *mut c_char) -> KeyResult<()> {
-    copy_and_free_swift_string(error).map_or(Ok(()), Err)
+    copy_and_free_swift_string(error).map_or(Ok(()), |error| Err(super::refused(&error)))
 }

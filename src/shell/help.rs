@@ -6,45 +6,53 @@
 
 use super::*;
 use crate::a11y::Control as _;
+use ducktape_host::locale::{Both, Tongue, Words};
 
-const CHORDED: [(&str, &str, &str); 6] = [
-    ("New window", "새 창", "N"),
-    ("Search", "검색", "K"),
-    ("Help", "도움말", "/"),
-    ("Fill window", "창 채우기", "⇧↩"),
-    ("Move or size window", "창 옮기기·크기 바꾸기", "⇧M"),
-    ("Keep on top", "항상 위에", "⇧T"),
+const CHORDED: [(Both<&str>, &str); 6] = [
+    (Both::new("New window", "새 창"), "N"),
+    (Both::new("Search", "검색"), "K"),
+    (Both::new("Help", "도움말"), "/"),
+    (Both::new("Fill window", "창 채우기"), "⇧↩"),
+    (
+        Both::new("Move or size window", "창 옮기기·크기 바꾸기"),
+        "⇧M",
+    ),
+    (Both::new("Keep on top", "항상 위에"), "⇧T"),
 ];
 
-pub(crate) fn chords(t: ducktape_host::locale::Tongue) -> Vec<(String, String)> {
+pub(crate) fn chords(t: Tongue) -> Vec<(Words, String)> {
     CHORDED
         .iter()
-        .map(|(english, korean, key)| (t.says(*english, *korean).to_owned(), chord_label(key)))
+        .map(|(said, key)| (said.said(t), chord_label(key)))
         .collect()
 }
 
 pub(super) fn help_view(
-    welcome: bool,
+    drawn: super::entities::HelpDrawn,
     look: design::Look,
-    dark: bool,
-    layout: crate::backend::Layout,
-    asks: bool,
     on_top: bool,
-    t: ducktape_host::locale::Tongue,
+    t: Tongue,
 ) -> gpui_kit::AnyElement {
     use super::ink::*;
     use gpui_kit::*;
+    let super::entities::HelpDrawn {
+        welcome,
+        words_open_messages,
+        dark,
+        layout,
+        asks,
+    } = drawn;
     let side = layout == crate::backend::Layout::Sidebar;
     let ink = Ink::of(look, dark);
-    let section = |id: &'static str, english: &'static str, korean: &'static str| {
-        let title = t.says(english, korean);
+    let chord = |key| Words::as_is(chord_label(key));
+    let section = |id: &'static str, title: Words| {
         mono(400, 12.)
             .text_color(ink.muted)
             .pt(px(28.))
             .pb(px(8.))
             .child(words(id, title))
     };
-    let lines = |section: &'static str, texts: Vec<String>| {
+    let lines = |section: &'static str, texts: Vec<Words>| {
         texts.into_iter().enumerate().map(move |(n, text)| {
             let id = SharedString::from(format!("{section}/{n}"));
             div().pb(px(6.)).child(note(id, text, ink.ink))
@@ -71,11 +79,11 @@ pub(super) fn help_view(
         ),
         false => (
             t.says("Ducktape help", "Ducktape 도움말"),
-            format!("{what_ducktape_is} {lists}"),
+            Words::as_is(format!("{what_ducktape_is} {lists}")),
         ),
     };
     let (n, k, w) = (chord_label("N"), chord_label("K"), chord_label("W"));
-    let click = chrome.names_in.map(|names_in| {
+    let click = chrome.names_in.as_ref().map(|names_in| {
         t.says(
             format!(
                 "Click a program's name in {names_in}. It opens in the window you are \
@@ -100,16 +108,15 @@ pub(super) fn help_view(
         ),
         spotlight_words(&k, asks, t),
     ];
-    let open: Vec<String> = click.into_iter().chain(open).collect();
+    let open: Vec<Words> = click.into_iter().chain(open).collect();
     let windows = [
         t.says(
             "Drag a title bar to move a window, and any edge or corner to size it. \
              Double-click a title bar to fill the desk; again to put it back.",
             "제목 막대를 끌면 창이 옮겨지고, 가장자리나 모서리를 끌면 크기가 바뀝니다. \
              제목 막대를 두 번 누르면 데스크를 채우고, 한 번 더 누르면 되돌립니다.",
-        )
-        .to_owned(),
-        chrome.buttons.to_owned(),
+        ),
+        chrome.buttons,
         {
             let (fill, hold) = (chord_label("⇧↩"), chord_label("⇧M"));
             let size = match super::keys::mac_labels() {
@@ -165,7 +172,7 @@ pub(super) fn help_view(
             ),
         )
     });
-    let bar: Vec<String> = std::iter::once(chrome.line).chain(shift_click).collect();
+    let bar: Vec<Words> = std::iter::once(chrome.line).chain(shift_click).collect();
     let account = [
         t.says(
             format!(
@@ -190,68 +197,75 @@ pub(super) fn help_view(
              it shows, and approve only if both show the same fingerprint.",
             "기기 추가…는 다른 기기를 이 계정에 로그인시킵니다. 그 기기가 보여 주는 코드를 \
              입력하고, 양쪽에 같은 지문이 보일 때만 승인하세요.",
-        )
-        .to_owned(),
-        t.says(
-            "Make a recovery key… writes down words that get you back in if you \
-             lose every device. Keep them on paper, somewhere safe.",
-            "복구 키 만들기…는 기기를 모두 잃어도 다시 들어올 수 있는 단어를 적게 합니다. \
-             종이에 적어 안전한 곳에 두세요.",
-        )
-        .to_owned(),
+        ),
+        match words_open_messages {
+            true => t.says(
+                "Make a recovery key… writes down words that get you back in, and open your \
+                 old encrypted messages, if you lose every device. Anyone holding them can \
+                 do both. Keep them on paper, somewhere safe.",
+                "복구 키 만들기…는 기기를 모두 잃어도 다시 들어와 예전 암호화 메시지까지 열 수 있는 \
+                 단어를 적게 합니다. 단어를 가진 누구라도 그렇게 할 수 있으니 종이에 적어 안전한 \
+                 곳에 두세요.",
+            ),
+            false => t.says(
+                "Make a recovery key… writes down words that get you back in if you \
+                 lose every device. Keep them on paper, somewhere safe.",
+                "복구 키 만들기…는 기기를 모두 잃어도 다시 들어올 수 있는 단어를 적게 합니다. \
+                 종이에 적어 안전한 곳에 두세요.",
+            ),
+        },
         t.says(
             "Lock puts this device's key away until you unlock it. The node menu's Use … \
              moves to another node of this network; Manage networks… forgets one.",
             "잠그기는 잠금을 풀 때까지 이 기기의 키를 치워 둡니다. 노드 메뉴의 … 사용은 \
              이 네트워크의 다른 노드로 옮기고, 네트워크 관리…는 네트워크를 잊습니다.",
-        )
-        .to_owned(),
+        ),
     ];
     let keys = [
         Some((
-            n,
+            Words::as_is(n),
             t.says(
                 "An empty window: type to find a program for it",
                 "빈 창: 입력해서 넣을 프로그램 찾기",
             ),
         )),
         Some((
-            k,
+            Words::as_is(k),
             t.says(
                 "Search programs, networks and actions",
                 "프로그램, 네트워크, 동작 찾기",
             ),
         )),
-        Some((w, t.says("Close the window", "창 닫기"))),
-        Some((chord_label("`"), t.says("The next window", "다음 창"))),
+        Some((Words::as_is(w), t.says("Close the window", "창 닫기"))),
+        Some((chord("`"), t.says("The next window", "다음 창"))),
         Some((
-            chord_label("1–9"),
+            chord("1–9"),
             t.says("A window by its place", "자리 순서로 창 고르기"),
         )),
         Some((
-            network_label(),
+            Words::as_is(network_label()),
             t.says(
                 "A network by its place in your networks",
                 "내 네트워크 순서로 네트워크 고르기",
             ),
         )),
         Some((
-            chord_label("⇧↩"),
+            chord("⇧↩"),
             t.says("Fill the desk with this window", "이 창으로 데스크 채우기"),
         )),
         Some((
-            chord_label("⇧M"),
+            chord("⇧M"),
             t.says("Move this window with the arrows", "화살표로 이 창 옮기기"),
         )),
         Some((
-            snap_label(),
+            Words::as_is(snap_label()),
             t.says(
                 "Snap this window to half the desk",
                 "이 창을 데스크 절반에 붙이기",
             ),
         )),
         Some((
-            text_size_label(),
+            Words::as_is(text_size_label()),
             t.says(
                 "This window's text larger, smaller, or back to Settings' text size",
                 "이 창의 글자를 크게, 작게, 또는 설정의 글자 크기로",
@@ -259,26 +273,26 @@ pub(super) fn help_view(
         )),
         on_top.then(|| {
             (
-                chord_label("⇧T"),
+                chord("⇧T"),
                 t.says(
                     "Keep this window above other apps",
                     "이 창을 다른 앱 위에 두기",
                 ),
             )
         }),
-        Some((chord_label("/"), t.says("This help", "이 도움말"))),
+        Some((chord("/"), t.says("This help", "이 도움말"))),
         Some((
-            "Esc".to_owned(),
+            Words::as_is("Esc"),
             t.says("Close search, a menu or settings", "검색, 메뉴, 설정 닫기"),
         )),
         Some((
-            t.says("Esc, then Tab", "Esc 다음 Tab").to_owned(),
+            t.says("Esc, then Tab", "Esc 다음 Tab"),
             t.says(
                 "In a text editor, move on (Tab alone indents)",
                 "글 편집기에서 다음으로 넘어가기(Tab만 누르면 들여쓰기)",
             ),
         )),
-        Some((chord_label("Q"), t.says("Quit", "끝내기"))),
+        Some((chord("Q"), t.says("Quit", "끝내기"))),
     ]
     .into_iter()
     .flatten()
@@ -312,7 +326,7 @@ pub(super) fn help_view(
         .child(
             div()
                 .id("help/page")
-                .control(Role::Group, heading)
+                .control(Role::Group, heading.clone())
                 .mx_auto()
                 .w_full()
                 .min_w(px(360.))
@@ -323,21 +337,21 @@ pub(super) fn help_view(
                 .flex_col()
                 .child(h1("heading", heading, &ink))
                 .child(div().pt(px(12.)).child(lead("lead", lead_text, &ink)))
-                .child(section("open", "OPEN A PROGRAM", "프로그램 열기"))
+                .child(section("open", t.says("OPEN A PROGRAM", "프로그램 열기")))
                 .children(lines("open", open))
-                .child(section("windows", "WINDOWS", "창"))
+                .child(section("windows", t.says("WINDOWS", "창")))
                 .children(lines("windows", windows.into()))
-                .child(section("bar", chrome.title, chrome.title))
+                .child(section("bar", chrome.title))
                 .children(lines("bar", bar))
-                .child(section("account", "YOUR ACCOUNT", "내 계정"))
+                .child(section("account", t.says("YOUR ACCOUNT", "내 계정")))
                 .children(lines("account", account.into()))
-                .child(section("keys", "KEYS", "키"))
+                .child(section("keys", t.says("KEYS", "키")))
                 .children(keys),
         )
         .into_any_element()
 }
 
-fn spotlight_words(search: &str, asks: bool, t: ducktape_host::locale::Tongue) -> String {
+fn spotlight_words(search: &str, asks: bool, t: Tongue) -> Words {
     let finds = t.says(
         format!("{search} searches programs, networks and actions from anywhere."),
         format!("{search}은(는) 어디서든 프로그램, 네트워크, 동작을 찾습니다."),
@@ -355,7 +369,7 @@ fn spotlight_words(search: &str, asks: bool, t: ducktape_host::locale::Tongue) -
             "거기서 Tab이나 {ask}를 누르면 묻기로 바뀌어, 입력한 내용이 새 퀵챗으로 에이전트에게 갑니다."
         ),
     );
-    format!("{finds} {sends}")
+    Words::as_is(format!("{finds} {sends}"))
 }
 
 fn snap_label() -> String {
@@ -381,91 +395,84 @@ fn text_size_label() -> String {
 }
 
 struct ChromeWords {
-    names_in: Option<&'static str>,
-    title: &'static str,
-    buttons: &'static str,
-    line: String,
+    names_in: Option<Words>,
+    title: Words,
+    buttons: Words,
+    line: Words,
 }
 
-fn chrome_words(layout: crate::backend::Layout, t: ducktape_host::locale::Tongue) -> ChromeWords {
+fn chrome_words(layout: crate::backend::Layout, t: Tongue) -> ChromeWords {
     use crate::backend::Layout;
-    if t == ducktape_host::locale::Tongue::Korean {
-        return chrome_words_ko(layout);
-    }
-    let marks = "the bell, for notifications; the dot, for how your node is doing;";
-    let tail = format!(
-        "{marks} your name, for the account menu; and the gear, for Ducktape's settings \
-         (appearance, notifications, networks)."
+    let marks = t.says(
+        "the bell, for notifications; the dot, for how your node is doing;",
+        "알림을 보는 종; 노드 상태를 보는 점;",
     );
-    let rail = "The tiles down the left edge are your networks: click one to switch \
+    let tail = t.says(
+        format!(
+            "{marks} your name, for the account menu; and the gear, for Ducktape's settings \
+             (appearance, notifications, networks)."
+        ),
+        format!(
+            "{marks} 계정 메뉴를 여는 내 이름; \
+             Ducktape 설정(모양, 알림, 네트워크)을 여는 톱니바퀴."
+        ),
+    );
+    let rail = t.says(
+        "The tiles down the left edge are your networks: click one to switch \
          to it, drop one on another to reorder them, and Add a network… and Manage \
-         networks… follow them.";
-    let desk_buttons = "In a title bar, + opens another window of the same program, the \
-         arrow moves the window out into one of its own (its arrow brings it \
-         back), and × closes it.";
-    match layout {
-        Layout::Headless => ChromeWords {
-            names_in: None,
-            title: "EACH WINDOW'S TOP",
-            buttons: "In a title bar, × closes the window.",
-            line: format!(
-                "At the top of each window: the network's name, to switch networks; \
-                 {marks} and your name, for the account menu."
-            ),
-        },
-        Layout::MenuBar => ChromeWords {
-            names_in: Some("the bar"),
-            title: "THE BAR",
-            buttons: desk_buttons,
-            line: format!("Left to right: the programs; Search; {tail} {rail}"),
-        },
-        Layout::Sidebar => ChromeWords {
-            names_in: Some("the column"),
-            title: "THE SIDEBAR",
-            buttons: desk_buttons,
-            line: format!(
-                "Top to bottom: the network's name; Search; Desk; then Workspace, \
-                 the network's folders and your direct rooms, or Resources, every \
-                 program the network runs. Along the foot: {tail} {rail}"
-            ),
-        },
-    }
-}
-
-fn chrome_words_ko(layout: crate::backend::Layout) -> ChromeWords {
-    use crate::backend::Layout;
-    let marks = "알림을 보는 종; 노드 상태를 보는 점;";
-    let tail = format!(
-        "{marks} 계정 메뉴를 여는 내 이름; \
-         Ducktape 설정(모양, 알림, 네트워크)을 여는 톱니바퀴."
+         networks… follow them.",
+        "왼쪽 가장자리의 타일이 내 네트워크입니다. 누르면 그 네트워크로 전환하고, \
+         다른 타일 위에 놓으면 순서가 바뀌며, 그 아래에 네트워크 추가…와 네트워크 관리…가 있습니다.",
     );
-    let rail = "왼쪽 가장자리의 타일이 내 네트워크입니다. 누르면 그 네트워크로 전환하고, \
-         다른 타일 위에 놓으면 순서가 바뀌며, 그 아래에 네트워크 추가…와 네트워크 관리…가 있습니다.";
-    let desk_buttons = "제목 막대의 +는 같은 프로그램의 창을 하나 더 열고, 화살표는 창을 따로 떼어 내며 \
-         (떼어 낸 창의 화살표로 되돌립니다), ×는 창을 닫습니다.";
+    let desk_buttons = t.says(
+        "In a title bar, + opens another window of the same program, the \
+         arrow moves the window out into one of its own (its arrow brings it \
+         back), and × closes it.",
+        "제목 막대의 +는 같은 프로그램의 창을 하나 더 열고, 화살표는 창을 따로 떼어 내며 \
+         (떼어 낸 창의 화살표로 되돌립니다), ×는 창을 닫습니다.",
+    );
     match layout {
         Layout::Headless => ChromeWords {
             names_in: None,
-            title: "각 창의 위쪽",
-            buttons: "제목 막대의 ×는 창을 닫습니다.",
-            line: format!(
-                "각 창 위쪽에: 네트워크를 전환하는 네트워크 이름; {marks} \
-                 계정 메뉴를 여는 내 이름."
+            title: t.says("EACH WINDOW'S TOP", "각 창의 위쪽"),
+            buttons: t.says(
+                "In a title bar, × closes the window.",
+                "제목 막대의 ×는 창을 닫습니다.",
+            ),
+            line: t.says(
+                format!(
+                    "At the top of each window: the network's name, to switch networks; \
+                     {marks} and your name, for the account menu."
+                ),
+                format!(
+                    "각 창 위쪽에: 네트워크를 전환하는 네트워크 이름; {marks} \
+                     계정 메뉴를 여는 내 이름."
+                ),
             ),
         },
         Layout::MenuBar => ChromeWords {
-            names_in: Some("막대"),
-            title: "막대",
+            names_in: Some(t.says("the bar", "막대")),
+            title: t.says("THE BAR", "막대"),
             buttons: desk_buttons,
-            line: format!("왼쪽부터: 프로그램; 검색; {tail} {rail}"),
+            line: t.says(
+                format!("Left to right: the programs; Search; {tail} {rail}"),
+                format!("왼쪽부터: 프로그램; 검색; {tail} {rail}"),
+            ),
         },
         Layout::Sidebar => ChromeWords {
-            names_in: Some("옆 목록"),
-            title: "사이드바",
+            names_in: Some(t.says("the column", "옆 목록")),
+            title: t.says("THE SIDEBAR", "사이드바"),
             buttons: desk_buttons,
-            line: format!(
-                "위부터: 네트워크 이름; 검색; 데스크; 그다음 작업 공간(네트워크의 폴더와 내 개인 방) \
-                 또는 리소스(네트워크가 돌리는 모든 프로그램). 아래쪽: {tail} {rail}"
+            line: t.says(
+                format!(
+                    "Top to bottom: the network's name; Search; Desk; then Workspace, \
+                     the network's folders and your direct rooms, or Resources, every \
+                     program the network runs. Along the foot: {tail} {rail}"
+                ),
+                format!(
+                    "위부터: 네트워크 이름; 검색; 데스크; 그다음 작업 공간(네트워크의 폴더와 내 개인 방) \
+                     또는 리소스(네트워크가 돌리는 모든 프로그램). 아래쪽: {tail} {rail}"
+                ),
             ),
         },
     }

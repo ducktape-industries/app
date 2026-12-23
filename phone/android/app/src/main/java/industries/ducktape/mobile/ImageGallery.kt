@@ -38,11 +38,14 @@ internal class ImageGallery(
     private val title = TextView(activity)
     private val status = TextView(activity)
     private val progress = ProgressBar(activity)
-    private val previous = Button(activity).apply { text = "‹"; contentDescription = "Previous image" }
-    private val next = Button(activity).apply { text = "›"; contentDescription = "Next image" }
-    private val open = Button(activity).apply { text = "Open with"; setOnClickListener { openSelected() } }
+    private val previous = Button(activity).apply { text = "‹"; contentDescription = Spoken.says(activity, "Previous image", "이전 이미지") }
+    private val next = Button(activity).apply { text = "›"; contentDescription = Spoken.says(activity, "Next image", "다음 이미지") }
+    private val open = Button(activity).apply {
+        text = Spoken.says(activity, "Open with", "다른 앱으로 열기")
+        setOnClickListener { openSelected() }
+    }
     init {
-        val close = Button(activity).apply { text = "Close"; setOnClickListener { dismiss() } }
+        val close = Button(activity).apply { text = Spoken.says(activity, "Close", "닫기"); setOnClickListener { dismiss() } }
         previous.setOnClickListener { step(-1) }
         next.setOnClickListener { step(1) }
         title.maxLines = 1
@@ -103,7 +106,7 @@ internal class ImageGallery(
                 progress.visibility = View.GONE
                 image.show(bitmap)
                 if (bitmap == null) {
-                    status.text = "Unable to display ${file.name}"
+                    status.text = Spoken.says(activity, "Unable to display ${file.name}", "${file.name}을(를) 표시할 수 없습니다")
                     status.visibility = View.VISIBLE
                 }
             }
@@ -115,8 +118,8 @@ internal class ImageGallery(
         val view = Intent(Intent.ACTION_VIEW)
             .setDataAndType(Kept.uri(file), type)
             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
-        try { activity.startActivity(Intent.createChooser(view, "Open image")) } catch (_: ActivityNotFoundException) {
-            status.text = "No app can open ${file.name}"
+        try { activity.startActivity(Intent.createChooser(view, Spoken.says(activity, "Open image", "이미지 열기"))) } catch (_: ActivityNotFoundException) {
+            status.text = Spoken.says(activity, "No app can open ${file.name}", "${file.name}을(를) 열 수 있는 앱이 없습니다")
             status.visibility = View.VISIBLE
         }
     }

@@ -7,6 +7,7 @@ use crate::runtime::notify::Entry;
 use crate::shell::entities::{
     AccountState, Entities, Known, KnownState, Net, Prefs, SessionState, Slice, Windows,
 };
+use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::session::{Link, Standing};
 use futures::channel::mpsc::{UnboundedReceiver, unbounded};
 use gpui_kit::{App, AppContext as _, Context, Entity, Subscription};
@@ -135,9 +136,9 @@ impl Pick {
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct Row {
-    pub(crate) label: String,
-    pub(crate) tip: String,
-    pub(crate) trailing: String,
+    pub(crate) label: Words,
+    pub(crate) tip: Words,
+    pub(crate) trailing: Words,
     pub(crate) key: &'static str,
     pub(crate) checked: bool,
     pub(crate) pick: Option<Pick>,
@@ -146,32 +147,33 @@ pub(crate) struct Row {
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Item {
-    Header(String),
+    Header(Words),
     Row(Row),
     Menu(Row, Vec<Item>),
     Line,
 }
 
-fn row(label: impl Into<String>, pick: Pick) -> Row {
+fn row(label: Words, pick: Pick) -> Row {
     Row {
-        label: label.into(),
+        label,
         pick: Some(pick),
         ..Row::default()
     }
 }
 
-fn clip(text: &str) -> String {
+fn clip(text: &str) -> Words {
     let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
-    match line.chars().count() > WIDTH {
+    Words::as_is(match line.chars().count() > WIDTH {
         true => format!("{}…", line.chars().take(WIDTH - 1).collect::<String>()),
         false => line,
-    }
+    })
 }
 
-fn said(title: &str, body: &str) -> String {
+fn said(entry: &Entry, t: Tongue) -> Words {
+    let (title, body) = entry.said(t);
     match body.trim().is_empty() {
-        true => title.to_owned(),
-        false => format!("{title}: {body}"),
+        true => title,
+        false => Words::as_is(format!("{title}: {body}")),
     }
 }
 
@@ -184,16 +186,16 @@ pub(crate) struct Seen<'a> {
     pub(crate) now: i64,
     pub(crate) named: bool,
     pub(crate) headless: bool,
-    pub(crate) windows: &'a [(u64, String)],
-    pub(crate) tongue: ducktape_host::locale::Tongue,
+    pub(crate) windows: &'a [(u64, Words)],
+    pub(crate) tongue: Tongue,
 }
 
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Snapshot {
     pub(crate) connected: bool,
-    pub(crate) tooltip: String,
-    pub(crate) title: Option<String>,
+    pub(crate) tooltip: Words,
+    pub(crate) title: Option<Words>,
     pub(crate) items: Vec<Item>,
 }
 
@@ -202,8 +204,8 @@ impl Snapshot {
         let session = seen.session;
         let t = seen.tongue;
         let network = match session.network.is_empty() {
-            true => t.says("No network", "네트워크 없음").to_owned(),
-            false => session.network.clone(),
+            true => t.says("No network", "네트워크 없음"),
+            false => Words::as_is(session.network.clone()),
         };
         let reaching = seen.known.named(&session.reaching);
         let trouble = match (session.connecting, session.connected, &session.link) {
@@ -211,17 +213,13 @@ impl Snapshot {
                 format!("Reaching {reaching}…"),
                 format!("{reaching}에 연결하는 중…"),
             )),
-            (false, false, _) => Some(t.says("Not connected", "연결 안 됨").to_owned()),
-            (false, true, Link::Reconnecting) => {
-                Some(t.says("Reconnecting…", "다시 연결하는 중…").to_owned())
-            }
-            (false, true, Link::Disconnected(_)) => {
-                Some(t.says("Disconnected", "연결 끊김").to_owned())
-            }
+            (false, false, _) => Some(t.says("Not connected", "연결 안 됨")),
+            (false, true, Link::Reconnecting) => Some(t.says("Reconnecting…", "다시 연결하는 중…")),
+            (false, true, Link::Disconnected(_)) => Some(t.says("Disconnected", "연결 끊김")),
             (false, true, Link::Connected) => None,
         };
         let place = match &trouble {
-            Some(trouble) => format!("{network} — {trouble}"),
+            Some(trouble) => Words::as_is(format!("{network} — {trouble}")),
             None => network.clone(),
         };
         let now = u64::try_from(seen.now).unwrap_or(0);
@@ -262,7 +260,7 @@ fn you(seen: &Seen, place: &str) -> Item {
         Standing::Account(_, name) => format!("{name} · {place}"),
         _ => place.to_owned(),
     };
-    let mut items = vec![Item::Header(t.says("Networks", "네트워크").into())];
+    let mut items = vec![Item::Header(t.says("Networks", "네트워크"))];
     items.extend(networks_of(seen.known, session).into_iter().map(|network| {
         let pick = network
             .offers(Surface::Switcher, false)
@@ -272,7 +270,7 @@ fn you(seen: &Seen, place: &str) -> Item {
                 _ => None,
             });
         Item::Row(Row {
-            label: network.label(),
+            label: Words::as_is(network.label()),
             checked: network.current(),
             pick,
             ..Row::default()
@@ -301,7 +299,7 @@ fn you(seen: &Seen, place: &str) -> Item {
     Item::Menu(
         Row {
             label: clip(&label),
-            tip: label,
+            tip: Words::as_is(label),
             ..Row::default()
         },
         items,
@@ -309,27 +307,27 @@ fn you(seen: &Seen, place: &str) -> Item {
 }
 
 fn needs_you(seen: &Seen) -> Vec<Item> {
+    let t = seen.tongue;
     let now = u64::try_from(seen.now).unwrap_or(0);
     let mut ringing: Vec<&Entry> = seen
         .entries
         .iter()
-        .filter(|entry| !entry.read && entry.ring_until > now)
+        .filter(|entry| entry.ringing(now))
         .collect();
     ringing.sort_by_key(|entry| Reverse((entry.at, entry.id)));
     let mut waiting: Vec<&Entry> = seen.entries.iter().filter(|entry| entry.waiting).collect();
     waiting.sort_by_key(|entry| (entry.at, entry.id));
-    let calls = ringing.into_iter().map(|entry| (entry, &entry.title));
-    let asks = waiting.into_iter().map(|entry| (entry, &entry.body));
-    let needing: Vec<(&Entry, &String)> = calls.chain(asks).collect();
+    let calls = ringing.into_iter().map(|entry| (entry, entry.said(t).0));
+    let asks = waiting.into_iter().map(|entry| (entry, entry.said(t).1));
+    let needing: Vec<(&Entry, Words)> = calls.chain(asks).collect();
     if needing.is_empty() {
         return Vec::new();
     }
-    let t = seen.tongue;
-    let mut items = vec![Item::Header(t.says("Needs you", "확인이 필요한 것").into())];
+    let mut items = vec![Item::Header(t.says("Needs you", "확인이 필요한 것"))];
     items.extend(needing.iter().take(NEEDS_YOU_SHOWN).map(|(entry, what)| {
         Item::Row(Row {
-            tip: said(&entry.title, &entry.body),
-            trailing: crate::clock::compact_notification_age(entry.at, seen.now),
+            tip: said(entry, t),
+            trailing: crate::clock::compact_notification_age(entry.at, seen.now, t),
             ..row(clip(what), Pick::Row(entry.id))
         })
     }));
@@ -358,14 +356,14 @@ fn room_of(tag: &str) -> &str {
     }
 }
 
-fn place_of(entry: &Entry) -> (String, String) {
+fn place_of(entry: &Entry, t: Tongue) -> (String, String) {
     let is_message = entry.program == MESSAGES && !entry.attention;
     match is_message {
         true => {
             let room = room_of(&entry.tag);
             (room.to_owned(), room.trim_start_matches('@').to_owned())
         }
-        false => (format!("row/{}", entry.id), entry.title.clone()),
+        false => (format!("row/{}", entry.id), entry.said(t).0.into()),
     }
 }
 
@@ -373,12 +371,12 @@ fn unread(seen: &Seen) -> Vec<Item> {
     let mut newest_first: Vec<&Entry> = seen
         .entries
         .iter()
-        .filter(|entry| !entry.read && !entry.waiting && entry.ring_until == 0)
+        .filter(|entry| !entry.read && !entry.waiting && !entry.rings)
         .collect();
     newest_first.sort_by_key(|entry| Reverse((entry.at, entry.id)));
     let mut places: Vec<Place> = Vec::new();
     for entry in newest_first {
-        let (key, label) = place_of(entry);
+        let (key, label) = place_of(entry, seen.tongue);
         let count = entry.count.max(1);
         match places.iter_mut().find(|place| place.key == key) {
             Some(place) => place.count += count,
@@ -392,12 +390,12 @@ fn unread(seen: &Seen) -> Vec<Item> {
     }
     let mut items = Vec::new();
     if !places.is_empty() {
-        items.push(Item::Header(seen.tongue.says("Unread", "읽지 않음").into()));
+        items.push(Item::Header(seen.tongue.says("Unread", "읽지 않음")));
     }
     items.extend(places.iter().take(PLACES_SHOWN).map(|place| {
         Item::Row(Row {
-            tip: said(&place.newest.title, &place.newest.body),
-            trailing: place.count.to_string(),
+            tip: said(place.newest, seen.tongue),
+            trailing: Words::as_is(place.count.to_string()),
             ..row(clip(&place.label), Pick::Row(place.newest.id))
         })
     }));
@@ -409,32 +407,32 @@ fn unread(seen: &Seen) -> Vec<Item> {
     items
 }
 
-fn open_windows(listed: &[(u64, String)], t: ducktape_host::locale::Tongue) -> Item {
+fn open_windows(listed: &[(u64, Words)], t: Tongue) -> Item {
     let mut items: Vec<Item> = listed
         .iter()
         .map(|(key, label)| Item::Row(row(clip(label), Pick::Window(*key))))
         .collect();
     if items.is_empty() {
         items.push(Item::Row(Row {
-            label: t.says("No windows open", "열린 창 없음").into(),
+            label: t.says("No windows open", "열린 창 없음"),
             ..Row::default()
         }));
     }
     Item::Menu(
         Row {
-            label: t.says("Windows", "창").into(),
+            label: t.says("Windows", "창"),
             ..Row::default()
         },
         items,
     )
 }
 
-fn do_not_disturb(paused_until: u64, now: u64, t: ducktape_host::locale::Tongue) -> Item {
+fn do_not_disturb(paused_until: u64, now: u64, t: Tongue) -> Item {
     let off = paused_until <= now;
     let always = paused_until == u64::MAX;
     let trailing = match (off, always) {
-        (true, _) => String::new(),
-        (false, true) => t.says("On", "켜짐").to_owned(),
+        (true, _) => Words::default(),
+        (false, true) => t.says("On", "켜짐"),
         (false, false) => i64::try_from(paused_until)
             .map(|until| {
                 let at = crate::clock::time_of_day(until);
@@ -442,7 +440,7 @@ fn do_not_disturb(paused_until: u64, now: u64, t: ducktape_host::locale::Tongue)
             })
             .unwrap_or_default(),
     };
-    let choice = |label: &str, pausing: Pausing, checked: bool| {
+    let choice = |label: Words, pausing: Pausing, checked: bool| {
         Item::Row(Row {
             checked,
             ..row(label, Pick::Pause(pausing))
@@ -450,7 +448,7 @@ fn do_not_disturb(paused_until: u64, now: u64, t: ducktape_host::locale::Tongue)
     };
     Item::Menu(
         Row {
-            label: t.says("Do Not Disturb", "방해 금지").into(),
+            label: t.says("Do Not Disturb", "방해 금지"),
             trailing,
             ..Row::default()
         },
@@ -508,13 +506,18 @@ pub(crate) fn picked(pick: Pick, tray: &Entity<Tray>, windows: &Entity<Windows>,
     }
 }
 
-pub(crate) fn launcher_shortcut_refused(chord: &str) -> Option<String> {
+pub(crate) fn launcher_shortcut_refused(chord: &str) -> Option<ducktape_host::locale::Phrase> {
     #[cfg(any(target_os = "macos", target_os = "linux"))]
     let refused = shortcut::parse(chord).is_err();
     #[cfg(not(any(target_os = "macos", target_os = "linux")))]
     let refused = false;
     refused.then(|| {
-        format!("{chord} is not a key the launcher can take: try one like Ctrl+Alt+Space.")
+        ducktape_host::locale::phrase(
+            format!("{chord} is not a key the launcher can take: try one like Ctrl+Alt+Space."),
+            format!(
+                "{chord}은(는) 런처 단축키로 쓸 수 없습니다. Ctrl+Alt+Space 같은 키를 써 보세요."
+            ),
+        )
     })
 }
 
@@ -646,7 +649,7 @@ impl Tray {
             named: self.named,
             headless,
             windows: &listed,
-            tongue: ducktape_host::locale::Tongue::of(cx),
+            tongue: Tongue::of(cx),
         });
         self.sync(next);
         self.hold_shortcut(held_shortcut.as_deref());

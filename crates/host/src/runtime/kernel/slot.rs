@@ -79,7 +79,6 @@ pub fn publish_rail(chain: &str, rail: methods::SlotRail) {
         moved
     });
     create::republish(chain);
-    act::republish(chain);
 }
 
 pub fn publish_doorless(chain: &str, doorless: methods::SlotDoorless) {
@@ -114,16 +113,6 @@ pub fn opened(chain: &str, showing: methods::SlotShowing, origin: Option<u64>) {
 }
 
 pub type Heard = tokio::sync::mpsc::UnboundedReceiver<methods::SlotShowing>;
-
-pub fn opened_of(showing: methods::SlotShowing) -> methods::SlotOpened {
-    methods::SlotOpened {
-        window: showing.window,
-        program: showing.program,
-        item: showing.item,
-        title: showing.title,
-        retitled: showing.retitled,
-    }
-}
 
 pub fn hear_opened(chain: &str) -> Heard {
     let (hearer, heard) = tokio::sync::mpsc::unbounded_channel();
@@ -207,7 +196,7 @@ pub(super) fn follow_windows(view: &mut View, id: u64) {
     spawn_host_subscription(view, id, move |mut items| async move {
         loop {
             let now = told(here, &heard.borrow_and_update());
-            let delivered = items.send(Ok(methods::encode(&now))).await;
+            let delivered = items.send(Ok(wire::encode(&now))).await;
             if !delivered {
                 return;
             }
@@ -218,19 +207,11 @@ pub(super) fn follow_windows(view: &mut View, id: u64) {
     });
 }
 
-pub(super) fn follow_opened(view: &mut View, id: u64) {
-    follow_showings(view, id, |showing| methods::encode(&opened_of(showing)));
-}
-
 pub(super) fn follow_showing(view: &mut View, id: u64) {
-    follow_showings(view, id, |showing| methods::encode(&showing));
-}
-
-fn follow_showings(view: &mut View, id: u64, encode: fn(methods::SlotShowing) -> Vec<u8>) {
     let mut heard = hear_opened(&view.connection.chain);
     spawn_host_subscription(view, id, move |mut items| async move {
         while let Some(showing) = heard.recv().await {
-            if !items.send(Ok(encode(showing))).await {
+            if !items.send(Ok(wire::encode(&showing))).await {
                 return;
             }
         }
@@ -241,7 +222,7 @@ pub(super) fn follow_showing_from(view: &mut View, id: u64) {
     let mut heard = hear_opened_from(&view.connection.chain);
     spawn_host_subscription(view, id, move |mut items| async move {
         while let Some(from) = heard.recv().await {
-            if !items.send(Ok(methods::encode(&from))).await {
+            if !items.send(Ok(wire::encode(&from))).await {
                 return;
             }
         }
@@ -276,7 +257,7 @@ pub(super) fn follow_rail(view: &mut View, id: u64) {
     spawn_host_subscription(view, id, move |mut items| async move {
         loop {
             let now = rail.borrow_and_update().clone();
-            let delivered = items.send(Ok(methods::encode(&now))).await;
+            let delivered = items.send(Ok(wire::encode(&now))).await;
             if !delivered {
                 return;
             }
@@ -292,7 +273,7 @@ pub(super) fn follow_doorless(view: &mut View, id: u64) {
     spawn_host_subscription(view, id, move |mut items| async move {
         loop {
             let now = doorless.borrow_and_update().clone();
-            let delivered = items.send(Ok(methods::encode(&now))).await;
+            let delivered = items.send(Ok(wire::encode(&now))).await;
             if !delivered {
                 return;
             }
@@ -308,7 +289,7 @@ pub(super) fn follow_unread(view: &mut View, id: u64) {
     spawn_host_subscription(view, id, move |mut items| async move {
         loop {
             let now = unread.borrow_and_update().clone();
-            let delivered = items.send(Ok(methods::encode(&now))).await;
+            let delivered = items.send(Ok(wire::encode(&now))).await;
             if !delivered {
                 return;
             }

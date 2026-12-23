@@ -1,6 +1,7 @@
 //! What the app does for what a founding waits on: the names it begins with, nothing while the node
 //! works, a question for the person, the founder's one press for its key, or a frame signed for it.
 
+use ducktape_locale::{Both, Phrase, phrase};
 use noded_client::Signer;
 use noded_client::wire::setup::LEVEL;
 use noded_client::wire::setup::{Input, Named};
@@ -37,7 +38,7 @@ pub enum Next<'a> {
     /// Sign this frame's body, checked as the consented network's by the founder's key.
     Sign(&'a [u8]),
     /// A frame the founder did not consent to; the sentence says why it is not signed.
-    Refuse(String),
+    Refuse(Phrase),
     /// The founding is done.
     Done,
     /// The founding stopped; the sentence says why.
@@ -86,13 +87,16 @@ impl<'a> Next<'a> {
     }
 }
 
-pub fn named(network: &str, name: &str) -> Result<Named, &'static str> {
+pub fn named(network: &str, name: &str) -> Result<Named, Phrase> {
     let (network, name) = (network.trim(), name.trim());
     if network.is_empty() {
-        return Err("Name the network first.");
+        return Err(phrase(
+            "Name the network first.",
+            "먼저 네트워크 이름을 지으세요.",
+        ));
     }
     if name.is_empty() {
-        return Err("Enter your name first.");
+        return Err(phrase("Enter your name first.", "먼저 이름을 입력하세요."));
     }
     Ok(Named {
         level: LEVEL,
@@ -103,45 +107,62 @@ pub fn named(network: &str, name: &str) -> Result<Named, &'static str> {
 
 fn signable<'a>(shown: &'a [u8], consent: Option<&Consent>) -> Next<'a> {
     let Some(consent) = consent else {
-        return Next::Refuse(
-            "The node asked this device to sign before you pressed Found on it.".to_owned(),
-        );
+        return Next::Refuse(phrase(
+            "The node asked this device to sign before you pressed Found on it.",
+            "네트워크 만들기를 누르기 전에 노드가 이 기기에 서명을 요청했습니다.",
+        ));
     };
     let Ok(body) = abi::decode::<Body>(shown) else {
-        return Next::Refuse(
-            "The node asked this device to sign something not a frame.".to_owned(),
-        );
+        return Next::Refuse(phrase(
+            "The node asked this device to sign something not a frame.",
+            "노드가 이 기기에 프레임이 아닌 것의 서명을 요청했습니다.",
+        ));
     };
     let this_network = body.network == consent.network.as_bytes();
     if !this_network {
         let named = String::from_utf8_lossy(&body.network).into_owned();
-        return Next::Refuse(format!(
-            "The node asked this device to sign for {named}, not for {}.",
-            consent.network
+        return Next::Refuse(phrase(
+            format!(
+                "The node asked this device to sign for {named}, not for {}.",
+                consent.network
+            ),
+            format!(
+                "노드가 {}이(가) 아니라 {named}의 서명을 이 기기에 요청했습니다.",
+                consent.network
+            ),
         ));
     }
     let founders_key = body.signer == consent.key;
     if !founders_key {
-        return Next::Refuse(format!(
-            "The node asked this device to sign for {} with a key other than its founder's.",
-            consent.network
+        return Next::Refuse(phrase(
+            format!(
+                "The node asked this device to sign for {} with a key other than its founder's.",
+                consent.network
+            ),
+            format!(
+                "노드가 {}의 창립자 키가 아닌 다른 키로 서명하라고 이 기기에 요청했습니다.",
+                consent.network
+            ),
         ));
     }
     Next::Sign(shown)
 }
 
-pub async fn signed(founder: &dyn Signer, shown: &[u8]) -> Result<Said, String> {
+pub async fn signed(founder: &dyn Signer, shown: &[u8]) -> Result<Said, Phrase> {
     let proof = founder
         .sign(FRAME_NAMESPACE, shown)
         .await
-        .map_err(|refused| refused.to_string())?;
+        .map_err(|refused| refused.0)?;
     Ok(Said::Signed(Signed {
         body: shown.to_vec(),
         proof: proof.to_vec(),
     }))
 }
 
-pub const FOUNDED_ALREADY: &str = "This node is founded already. Connect to it instead.";
+pub const FOUNDED_ALREADY: Both<&str> = Both::new(
+    "This node is founded already. Connect to it instead.",
+    "이 노드에는 이미 네트워크가 있습니다. 대신 그 네트워크에 연결하세요.",
+);
 
 pub fn moved(last: Option<Watching>, setup: &Setup) -> bool {
     match last {
@@ -151,13 +172,14 @@ pub fn moved(last: Option<Watching>, setup: &Setup) -> bool {
     }
 }
 
-pub fn over(consent: Option<&Consent>) -> Result<&Consent, &'static str> {
-    consent.ok_or(FOUNDED_ALREADY)
+pub fn over(consent: Option<&Consent>) -> Result<&Consent, Phrase> {
+    consent.ok_or_else(|| FOUNDED_ALREADY.into())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ducktape_locale::Tongue;
     use noded_client::wire::Tip;
     use noded_client::wire::setup::InputKind;
 
@@ -259,13 +281,19 @@ mod tests {
         };
         assert_eq!(next(&shown, Some(&consent)), Next::Sign(bytes));
         let unpressed = next(&shown, None);
-        assert!(matches!(unpressed, Next::Refuse(why) if why.contains("before you pressed")));
+        assert!(
+            matches!(unpressed, Next::Refuse(why) if why.of(Tongue::English).contains("before you pressed"))
+        );
         let other = sign(&body("other", vec![5; 32]));
         let elsewhere = next(&other, Some(&consent));
-        assert!(matches!(elsewhere, Next::Refuse(why) if why.contains("for other, not for pond")));
+        assert!(
+            matches!(elsewhere, Next::Refuse(why) if why.of(Tongue::English).contains("for other, not for pond"))
+        );
         let theirs = sign(&body("pond", vec![6; 32]));
         let stranger = next(&theirs, Some(&consent));
-        assert!(matches!(stranger, Next::Refuse(why) if why.contains("other than its founder's")));
+        assert!(
+            matches!(stranger, Next::Refuse(why) if why.of(Tongue::English).contains("other than its founder's"))
+        );
         let garbled = Waiting::Sign { body: vec![1] };
         assert!(matches!(next(&garbled, Some(&consent)), Next::Refuse(_)));
     }
@@ -296,7 +324,7 @@ mod tests {
     fn an_over_founding_is_done_for_its_founder_and_founded_already_for_anyone_else() {
         let founder = consent();
         assert_eq!(over(Some(&founder)), Ok(&founder));
-        assert_eq!(over(None), Err(FOUNDED_ALREADY));
+        assert_eq!(over(None), Err(FOUNDED_ALREADY.into()));
     }
 
     #[test]
@@ -307,7 +335,16 @@ mod tests {
             (named.network.as_str(), named.name.as_str()),
             ("pond", "Ada")
         );
-        assert_eq!(super::named(" ", "Ada"), Err("Name the network first."));
-        assert_eq!(super::named("pond", ""), Err("Enter your name first."));
+        assert_eq!(
+            super::named(" ", "Ada"),
+            Err(phrase(
+                "Name the network first.",
+                "먼저 네트워크 이름을 지으세요.",
+            ))
+        );
+        assert_eq!(
+            super::named("pond", ""),
+            Err(phrase("Enter your name first.", "먼저 이름을 입력하세요.",))
+        );
     }
 }

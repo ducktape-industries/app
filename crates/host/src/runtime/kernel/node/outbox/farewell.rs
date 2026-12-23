@@ -1,0 +1,134 @@
+//! `op.farewell`: the one op a view leaves with the host, put in its network's outbox once as the view goes,
+//! whichever way it goes, while the key it was left under is the one seated. Code that replaces the view's takes
+//! it over. Whether the person would confirm it is asked once, as it is left, of the program it goes to.
+use super::super::super::super::consent;
+use super::super::super::{describe, done};
+use super::*;
+use futures::FutureExt as _;
+
+const UNASKABLE: &str = "the person confirms this op, and nobody is there to ask once the view has gone: send it with `op.submit`";
+
+type Verdict = Result<(), wire::Error>;
+type Judged = futures::future::Shared<oneshot::Receiver<Verdict>>;
+
+pub(in crate::runtime) struct Farewell {
+    sender: Sender,
+    call: methods::Call,
+    judged: Judged,
+}
+
+async fn verdict(judged: Judged) -> Verdict {
+    judged
+        .await
+        .unwrap_or_else(|lost| Err(wire::Error::new(refusal::HOST_FAULT, lost.to_string())))
+}
+
+pub(in crate::runtime::kernel) fn leave(
+    view: &mut View,
+    id: u64,
+    payload: &[u8],
+    own: Option<u64>,
+) {
+    view.farewell = None;
+    let left = wire::decode_asked::<Option<methods::Call>>(payload).map_err(malformed);
+    let mut call = match left.and_then(|left| left.map(named).transpose()) {
+        Ok(Some(call)) => call,
+        Ok(None) => return view.reply(id, done()),
+        Err(refusal) => return view.reply(id, Err(refusal)),
+    };
+    let (signing, role) = asking::signing(view, &mut call, own);
+    if role.is_some() {
+        return view.refuse(id, refusal::CONSENT_REFUSED, UNASKABLE);
+    }
+    let Some(node) = connected(view, id) else {
+        return;
+    };
+    let sender = match Sender::of(&node) {
+        Ok(sender) => sender,
+        Err(refusal) => return view.reply(id, Err(refusal)),
+    };
+    let (says, judged) = oneshot::channel::<Verdict>();
+    let judged = judged.shared();
+    rt::task::spawn(async move {
+        let _ = says.send(match describe::takes(&node, &signing).await {
+            Ok(consent::Takes::Nothing) => Ok(()),
+            Ok(_) => Err(wire::Error::new(refusal::CONSENT_REFUSED, UNASKABLE)),
+            Err(refusal) => Err(refusal),
+        });
+    });
+    view.farewell = Some(Farewell {
+        sender,
+        call,
+        judged: judged.clone(),
+    });
+    let told = move |_, _, _| -> Answered {
+        Box::pin(async move { verdict(judged).await.and_then(|()| done()) })
+    };
+    let stage = "host_call.op.farewell";
+    spawn_method(view, id, payload, told, stage, None, None);
+}
+
+impl Farewell {
+    pub(in crate::runtime) fn send(
+        self,
+        connection: &crate::runtime::Connection,
+        program: &'static str,
+    ) {
+        let Some(node) = node_on(connection) else {
+            return;
+        };
+        let Self {
+            mut sender,
+            call,
+            judged,
+        } = self;
+        if sender.signer().is_err() {
+            return;
+        }
+        if sender.guest.is_none() {
+            sender.node_once_let_go = Some(node.client.clone());
+        }
+        let open_until_it_lands = sender.asks.clone();
+        let going = rt::task::spawn(async move {
+            let sent = match verdict(judged).await {
+                Ok(()) => hold_write(sender, node, program, call, false).await,
+                Err(refusal) => Err(refusal),
+            };
+            if let Err(refusal) = sent {
+                tracing::warn!(target: "ducktape::app", program, error = %refusal.message, "a view's farewell was not sent");
+            }
+            drop(open_until_it_lands);
+        });
+        let mut under_way = under_way();
+        under_way.retain(|going| !going.is_finished());
+        under_way.push(going);
+    }
+}
+
+fn under_way() -> std::sync::MutexGuard<'static, Vec<rt::task::Task>> {
+    static UNDER_WAY: Mutex<Vec<rt::task::Task>> = Mutex::new(Vec::new());
+    UNDER_WAY
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+}
+
+pub(in crate::runtime) fn farewells() -> impl Future<Output = ()> {
+    for network in crate::runtime::networks() {
+        let seats: Vec<_> = crate::runtime::lock(&network.seats)
+            .values()
+            .cloned()
+            .collect();
+        for seat in seats {
+            if let crate::runtime::Slot::Ready(view) = &mut crate::runtime::lock(&seat).slot {
+                view.say_farewell();
+            }
+        }
+    }
+    let going = std::mem::take(&mut *under_way());
+    async move {
+        futures::future::join_all(going).await;
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,9 +1,10 @@
 //! The page: gpui on the web platform and the desk started on the browser's services and view runner, connected to
 //! the node; a page that holds no account shows the launcher's account step, where one is created or this browser is linked.
-//! Its service worker (`www/sw.js`), which feeds videos and takes pushes, is registered as the page starts.
+//! Its service worker (`www/sw.js`), which feeds videos, is registered as the page starts; `push` registers its own.
 
 use ducktape_host::contract::{Boot, Inbound, OsServices, Signal};
 use ducktape_host::session::Shared;
+use ducktape_web_store::idb::{self, Update};
 use gpui_kit::{App, AppLifecyclePhase, Application, ApplicationHandle};
 use std::borrow::Cow;
 use std::cell::RefCell;
@@ -81,7 +82,8 @@ fn show_stopped(said: &str) {
 /// button that reloads.
 fn show_unread(error: &JsValue) {
     end_the_loading();
-    if let Err(undrawn) = draw_unread(&crate::os::said(error)) {
+    let tongue = ducktape_host::locale::Tongue::among(browser_languages());
+    if let Err(undrawn) = draw_unread(crate::os::said(error).of(tongue)) {
         web_sys::console::error_2(&"the unread files' page is not drawn".into(), &undrawn);
     }
 }
@@ -112,7 +114,7 @@ fn draw_unread(why: &str) -> Result<(), JsValue> {
     Ok(())
 }
 
-pub(crate) fn words() -> &'static crate::document::Words {
+fn words() -> &'static crate::document::Words {
     crate::document::words_for(&browser_languages())
 }
 
@@ -135,9 +137,18 @@ fn end_the_loading() {
     }
 }
 
-pub(crate) fn say_another_tab_holds_the_files() {
-    if let Some(loading) = loading() {
-        loading.set_text_content(Some(words().held));
+/// A newer Ducktape moves the database's schema in this tab or another, which the person hears.
+fn hear_of_an_update(update: Update) {
+    match update {
+        Update::Waits => {
+            if let Some(loading) = loading() {
+                loading.set_text_content(Some(words().held));
+            }
+        }
+        Update::Taken(database) => ducktape_host::disk::refused(
+            std::path::Path::new(database),
+            ducktape_host::disk::Why::Said(crate::os::said(&idb::outdated())),
+        ),
     }
 }
 
@@ -188,8 +199,9 @@ async fn boot() {
     APP.with(|app| *app.borrow_mut() = Some(handle));
 }
 
-pub(crate) async fn kept_files() -> Result<crate::os::disk::WebDisk, JsValue> {
-    crate::idb::open().await?;
+async fn kept_files() -> Result<crate::os::disk::WebDisk, JsValue> {
+    idb::hear(hear_of_an_update);
+    idb::open().await?;
     crate::os::disk::WebDisk::load().await
 }
 
@@ -243,9 +255,10 @@ fn launch(
         runner: Arc::new(ducktape_host_web::WebRunner::new()),
         open: |_, _| {},
     };
+    let device = Arc::new(crate::push::Browser);
     let (shared, inbound) = match crate::os::touch_is_the_primary_pointer() {
         true => {
-            let started = ducktape_phone::shell::started(boot.os, boot.runner, node, cx);
+            let started = ducktape_phone::shell::started(boot.os, boot.runner, device, node, cx);
             ducktape_phone::shell::open_window(cx);
             links.into_iter().for_each(ducktape_phone::os::link);
             started
@@ -255,10 +268,8 @@ fn launch(
             if let (Some(code), Some(node)) = (setup, node) {
                 set_up_by_the_link(&opened.0, node, code, cx);
             }
-            let registrar = ducktape_phone::push::Registrar::start(opened.0.clone(), cx);
-            cx.set_global(Registered {
-                _registrar: registrar,
-            });
+            let registrar = push::Registrar::start(opened.0.clone(), device, cx);
+            cx.set_global(push::Registered(registrar));
             opened
         }
     };
@@ -271,12 +282,6 @@ fn launch(
     cx.activate(true);
     end_the_loading();
 }
-
-struct Registered {
-    _registrar: gpui_kit::Entity<ducktape_phone::push::Registrar>,
-}
-
-impl gpui_kit::Global for Registered {}
 
 fn set_up_by_the_link(shared: &Shared, node: String, code: String, cx: &mut App) {
     shared
@@ -320,6 +325,17 @@ mod tests {
             super::opened_by("/apple-7/chat"),
             vec!["duck://apple-7/chat".to_owned()]
         );
+    }
+
+    #[wasm_bindgen_test]
+    fn a_tab_whose_files_a_newer_ducktape_took_asks_the_person_to_reload() {
+        use ducktape_host::disk::{Why, kept, unkept};
+        let files = std::path::Path::new("ducktape");
+        let outdated = crate::os::both(|words| words.outdated);
+        super::hear_of_an_update(super::Update::Taken("ducktape"));
+        let said = unkept().borrow().get(files).cloned();
+        assert_eq!(said, Some(Why::Said(outdated)));
+        kept(files);
     }
 
     #[wasm_bindgen_test]

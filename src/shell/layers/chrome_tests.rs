@@ -246,7 +246,10 @@ fn an_open_menu_draws_when_its_words_are_due_to_change(cx: &mut TestAppContext) 
     shut(Popover::Notifications, &mut native);
     let at = crate::runtime::notify::wall();
     app.notifications.update(&mut native, |it, cx| {
-        it.center().lock().post_host("A notice.", "", "aged", at);
+        let title = ducktape_host::locale::Phrase::as_is("A notice.");
+        it.center()
+            .lock()
+            .post_host(title, Default::default(), "aged", at);
         let _ = it.refresh(cx);
     });
     open(Popover::Notifications, &mut native);
@@ -280,7 +283,10 @@ fn the_strip_title_follows_the_rail(cx: &mut TestAppContext) {
     }
     let rows =
         |native: &mut VisualTestContext| app.rail.read_with(native, |rail, _| rail.rows().to_vec());
-    assert_eq!(rows(&mut native)[0].note, Some("Loading"));
+    assert_eq!(
+        rows(&mut native)[0].note,
+        Some(crate::runtime::Note::Loading)
+    );
     let strip = window_count(key, "renders.strip.0");
     assert!(strip > 0, "the strip never drew");
     // the seat lands; the rail hears it (by hand: no loader thread reaches

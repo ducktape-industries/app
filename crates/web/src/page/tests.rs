@@ -1,6 +1,7 @@
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
+use ducktape_locale::Phrase;
 use gpui_kit::{
     Context, InteractiveElement as _, IntoElement, ParentElement as _, Render, ScrollDelta,
     ScrollEvent, ScrollHandle, StatefulInteractiveElement as _, Styled as _, TestAppContext,
@@ -43,16 +44,17 @@ fn wheel_at(visual: &mut VisualTestContext, y: f32) {
     });
 }
 
-#[test]
-fn a_wheel_over_the_page_scrolls_the_page_alone_and_one_beside_it_the_document() {
-    let mut cx = TestAppContext::single();
+#[gpui_kit::test]
+fn a_wheel_over_the_page_scrolls_the_page_alone_and_one_beside_it_the_document(
+    cx: &mut TestAppContext,
+) {
     let scroll = ScrollHandle::new();
     let page_heard = Rc::new(Cell::new(0));
     let window = cx.add_window({
         let (scroll, page_heard) = (scroll.clone(), page_heard.clone());
         move |_, _| Document { scroll, page_heard }
     });
-    let mut visual = VisualTestContext::from_window(window.into(), &cx);
+    let mut visual = VisualTestContext::from_window(window.into(), cx);
     wheel_at(&mut visual, 100.);
     assert_eq!(page_heard.get(), 1);
     assert_eq!(scroll.offset().y, px(0.));
@@ -114,9 +116,9 @@ fn a_page_sets_its_zoom_when_it_moves_or_the_page_is_new_not_every_turn() {
     assert_eq!(last.get(), Some(0.5));
 }
 
-#[test]
-fn a_page_gets_the_keys_on_press_and_cannot_move_them_after_blur() {
-    let mut cx = TestAppContext::single();
+#[gpui_kit::test]
+fn a_page_gets_the_keys_on_press_and_cannot_move_them_after_blur(cx: &mut TestAppContext) {
+    cx.update(gpui_kit::init);
     let shared = Rc::new(super::Shared::new(
         Default::default(),
         "about:blank",
@@ -127,7 +129,7 @@ fn a_page_gets_the_keys_on_press_and_cannot_move_them_after_blur() {
         let shared = shared.clone();
         move |window, cx| super::Page::drawing(shared, window, cx)
     });
-    let mut visual = VisualTestContext::from_window(window.into(), &cx);
+    let mut visual = VisualTestContext::from_window(window.into(), cx);
     visual.update(|window, _| window.activate_window());
     visual.run_until_parked();
     visual.update(|window, cx| {
@@ -154,9 +156,11 @@ fn a_page_gets_the_keys_on_press_and_cannot_move_them_after_blur() {
     assert!(visual.update(|window, _| other.is_focused(window)));
 }
 
-#[test]
-fn a_page_opened_before_the_engine_begins_waits_and_is_told_when_it_refuses() {
-    let mut cx = TestAppContext::single();
+#[gpui_kit::test]
+fn a_page_opened_before_the_engine_begins_waits_and_is_told_when_it_refuses(
+    cx: &mut TestAppContext,
+) {
+    cx.update(gpui_kit::init);
     let root = std::path::Path::new("profiles");
     let first = cx.update(|cx| crate::first_asked(root, cx));
     let again = cx.update(|cx| crate::first_asked(root, cx));
@@ -166,7 +170,7 @@ fn a_page_opened_before_the_engine_begins_waits_and_is_told_when_it_refuses() {
         let shared = super::Shared::new(Default::default(), "about:blank", false, 1.);
         super::Page::drawing(Rc::new(shared), window, cx)
     });
-    let page = window.root(&mut cx).expect("the page in its window");
+    let page = window.root(cx).expect("the page in its window");
     let told = Rc::new(RefCell::new(Vec::new()));
     cx.update(|cx| {
         let told = told.clone();
@@ -176,11 +180,13 @@ fn a_page_opened_before_the_engine_begins_waits_and_is_told_when_it_refuses() {
         .detach();
     });
     cx.run_until_parked();
-    assert!(!page.read_with(&cx, |page, _| page.unavailable()));
+    assert!(!page.read_with(cx, |page, _| page.unavailable()));
     assert!(told.borrow().is_empty());
 
-    assert!(!crate::began(Err("The engine did not start.".into())));
+    assert!(!crate::began(Err(Phrase::as_is(
+        "The engine did not start."
+    ))));
     cx.run_until_parked();
-    assert!(page.read_with(&cx, |page, _| page.unavailable()));
+    assert!(page.read_with(cx, |page, _| page.unavailable()));
     assert_eq!(*told.borrow(), [true]);
 }

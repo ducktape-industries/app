@@ -2,7 +2,9 @@
 //! native input reports its current text as its value (a password's none),
 //! and a test presses and types into the controls by their ids.
 use super::*;
+use ducktape_host::locale::Phrase;
 
+mod korean;
 mod launcher;
 mod overlays;
 mod roving;
@@ -97,7 +99,7 @@ pub(super) fn open(
 fn connect_screen_exposes_the_endpoint_and_names_its_error(cx: &mut TestAppContext) {
     let mut seed = Seed::boot();
     seed.session.endpoint = "127.0.0.1:9000".to_string();
-    seed.session.endpoint_error = "no route to host".to_string();
+    seed.session.endpoint_error = Phrase::as_is("no route to host");
     let (_view, mut native) = open(seed, cx);
 
     let nodes = native.update(draw);
@@ -144,7 +146,7 @@ fn sign_in_screens_keep_secret_fields_out_of_the_ax_value(cx: &mut TestAppContex
     let mut seed = Seed::boot();
     seed.screen = Screen::Unlock { awaiting: false };
     seed.account.key = ducktape_host::backend::KeySeat::Password;
-    seed.account.error = "wrong password".to_string();
+    seed.account.error = Phrase::as_is("wrong password");
     let (view, mut native) = open(seed, cx);
 
     let nodes = native.update(draw);
@@ -169,7 +171,7 @@ fn sign_in_screens_keep_secret_fields_out_of_the_ax_value(cx: &mut TestAppContex
             account.seed(state, None, None, cx);
         });
     });
-    set_screen(&view, Screen::Recover, &mut native);
+    set_screen(&view, Screen::Recover { retype: None }, &mut native);
     native.update(|window, cx| {
         type_into(
             "restore-phrase/field",
@@ -502,9 +504,9 @@ fn the_reaching_line_names_the_address_the_connect_was_started_with(cx: &mut Tes
     let (view, mut native) = open(Seed::boot(), cx);
     let session = entities(&view, &mut native).session.clone();
     let (node, _) = super::entities::tests::source(|_| {
-        Err(noded_client::Error::Unreachable(
-            "error sending request".into(),
-        ))
+        Err(noded_client::Error::Unreachable(noded_client::words::own(
+            "error sending request",
+        )))
     });
     session.update(cx, |session, cx| {
         session.connect_through("http://127.0.0.1:1".into(), node, cx)

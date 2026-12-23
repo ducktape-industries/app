@@ -568,6 +568,7 @@ fn a_network_an_old_copy_holds_is_handed_to_it_and_one_freed_opens_here(cx: &mut
         .update(cx, |windows, cx| windows.posted(banner, cx));
     cx.run_until_parked();
     let toast = app.toast.read_with(cx, |toast, _| toast.standing().clone());
+    let toast = toast.of(ducktape_host::locale::Tongue::English);
     assert!(toast.contains("held by an old window"), "{toast:?}");
 
     let open = Open {

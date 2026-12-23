@@ -18,6 +18,8 @@ wasm-encoder = { version = "0.254", default-features = false, features = ["std",
 # the validator wasmtime 48 itself runs: `FEATURES` is the very type its
 # `Config::wasm_features` takes
 wasmparser = "0.254"
+# which wasm a view may hold: the list its build is checked against
+view-abi.workspace = true
 
 [dev-dependencies]
 # the reference the gate compares against (dev only: the pass runs where

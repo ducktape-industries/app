@@ -4,6 +4,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
+use ducktape_locale::Phrase;
 use futures::channel::oneshot;
 use gpui_kit::{AppContext as _, Entity, TestAppContext};
 
@@ -14,7 +15,7 @@ use crate::contract::{Fetched, Kept, LocalNode, NodeEnd, Release, Started};
 const ADDRESS: &str = "http://127.0.0.1:8545";
 const NEVER_ANSWERED: &str = "never answered";
 
-type Answer<T> = oneshot::Sender<Result<T, String>>;
+type Answer<T> = oneshot::Sender<Result<T, Phrase>>;
 
 #[derive(Default)]
 struct Played {
@@ -28,11 +29,11 @@ struct Played {
 }
 
 fn waiting<T: Send + 'static>(
-    asked: oneshot::Receiver<Result<T, String>>,
-) -> rt::Fut<'static, Result<T, String>> {
+    asked: oneshot::Receiver<Result<T, Phrase>>,
+) -> rt::Fut<'static, Result<T, Phrase>> {
     Box::pin(async move {
         let answered = asked.await;
-        answered.unwrap_or_else(|_| Err(NEVER_ANSWERED.to_owned()))
+        answered.unwrap_or_else(|_| Err(Phrase::as_is(NEVER_ANSWERED)))
     })
 }
 
@@ -45,7 +46,7 @@ impl Played {
         std::mem::take(&mut *self.asked.lock().unwrap())
     }
 
-    fn fetched(&self, release: Result<Release, String>) {
+    fn fetched(&self, release: Result<Release, Phrase>) {
         let answer = self.fetches.lock().unwrap().remove(0);
         let _ = answer.send(release);
     }
@@ -55,7 +56,7 @@ impl Played {
         let _ = answer.send(Ok(kept));
     }
 
-    fn placed(&self, placed: Result<(), String>) {
+    fn placed(&self, placed: Result<(), Phrase>) {
         let answer = self.places.lock().unwrap().remove(0);
         let _ = answer.send(placed);
     }
@@ -65,53 +66,53 @@ impl Played {
         let _ = answer.unwrap().send(Ok(started(workspace)));
     }
 
-    fn stopped(&self, workspace: &str, stopped: Result<(), String>) {
+    fn stopped(&self, workspace: &str, stopped: Result<(), Phrase>) {
         let answer = self.stops.lock().unwrap().remove(Path::new(workspace));
         let _ = answer.unwrap().send(stopped);
     }
 }
 
 impl LocalNode for Played {
-    fn workspace(&self) -> rt::Fut<'static, Result<PathBuf, String>> {
-        Box::pin(std::future::ready(Err("no founding here".to_owned())))
+    fn workspace(&self) -> rt::Fut<'static, Result<PathBuf, Phrase>> {
+        Box::pin(std::future::ready(Err(Phrase::as_is("no founding here"))))
     }
 
-    fn workspaces(&self) -> rt::Fut<'static, Result<Vec<Kept>, String>> {
+    fn workspaces(&self) -> rt::Fut<'static, Result<Vec<Kept>, Phrase>> {
         self.ask("workspaces".to_owned());
         let (answer, asked) = oneshot::channel();
         self.workspaces.lock().unwrap().push(answer);
         waiting(asked)
     }
 
-    fn fetch(&self, _fetching: Fetched) -> rt::Fut<'static, Result<Release, String>> {
+    fn fetch(&self, _fetching: Fetched) -> rt::Fut<'static, Result<Release, Phrase>> {
         self.ask("fetch".to_owned());
         let (answer, asked) = oneshot::channel();
         self.fetches.lock().unwrap().push(answer);
         waiting(asked)
     }
 
-    fn place(&self) -> rt::Fut<'static, Result<(), String>> {
+    fn place(&self) -> rt::Fut<'static, Result<(), Phrase>> {
         self.ask("place".to_owned());
         let (answer, asked) = oneshot::channel();
         self.places.lock().unwrap().push(answer);
         waiting(asked)
     }
 
-    fn start(&self, workspace: PathBuf) -> rt::Fut<'static, Result<Started, String>> {
+    fn start(&self, workspace: PathBuf) -> rt::Fut<'static, Result<Started, Phrase>> {
         self.ask(format!("start {}", workspace.display()));
         let (answer, asked) = oneshot::channel();
         self.starts.lock().unwrap().insert(workspace, answer);
         waiting(asked)
     }
 
-    fn watch(&self, workspace: PathBuf) -> rt::Fut<'static, Result<NodeEnd, String>> {
+    fn watch(&self, workspace: PathBuf) -> rt::Fut<'static, Result<NodeEnd, Phrase>> {
         self.ask(format!("watch {}", workspace.display()));
         let (answer, asked) = oneshot::channel();
         self.watches.lock().unwrap().push(answer);
         waiting(asked)
     }
 
-    fn stop(&self, workspace: PathBuf) -> rt::Fut<'static, Result<(), String>> {
+    fn stop(&self, workspace: PathBuf) -> rt::Fut<'static, Result<(), Phrase>> {
         self.ask(format!("stop {}", workspace.display()));
         let (answer, asked) = oneshot::channel();
         self.stops.lock().unwrap().insert(workspace, answer);
@@ -122,7 +123,7 @@ impl LocalNode for Played {
         &self,
         workspace: PathBuf,
         stopped: bool,
-    ) -> rt::Fut<'static, Result<(), String>> {
+    ) -> rt::Fut<'static, Result<(), Phrase>> {
         self.ask(format!("keep {} {stopped}", workspace.display()));
         Box::pin(std::future::ready(Ok(())))
     }
@@ -223,7 +224,7 @@ fn a_placement_that_fails_after_the_stop_starts_the_node_again_and_tells_the_fou
     played.stopped("/a", Ok(()));
     cx.run_until_parked();
     assert_eq!(played.asked(), ["place"]);
-    let said = "no room left on the disk".to_owned();
+    let said = Phrase::as_is("no room left on the disk");
     played.placed(Err(said.clone()));
     cx.run_until_parked();
     assert_eq!(played.asked(), ["start /a"]);
@@ -243,7 +244,7 @@ fn a_refused_stop_leaves_the_release_unplaced_and_the_stopped_node_starts_again(
     let asked = played.asked();
     assert_eq!(asked, ["fetch", "workspaces", "stop /a", "stop /b"]);
     played.stopped("/a", Ok(()));
-    let said = "roll keeps this workspace".to_owned();
+    let said = Phrase::as_is("roll keeps this workspace");
     played.stopped("/b", Err(said.clone()));
     cx.run_until_parked();
     assert_eq!(played.asked(), ["start /a"]);

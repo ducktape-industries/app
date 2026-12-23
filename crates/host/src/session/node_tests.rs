@@ -12,7 +12,10 @@ use super::{
     AccountStep, KnownState, Link, Reach, Screen, Session, SessionEvent, SessionState, Typed,
 };
 use crate::backend::NodeStatus;
+use ducktape_locale::{Phrase, Tongue, phrase};
 use gpui_kit::{Entity, Subscription, TestAppContext};
+#[cfg(feature = "reach")]
+use noded_client::words::own;
 use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
@@ -21,7 +24,11 @@ const ORIGIN: &str = "http://127.0.0.1:1";
 const OTHER: &str = "http://127.0.0.1:2";
 
 fn away_with_another_node_at_the_address() -> (Reach, Rc<Cell<usize>>, Rc<Cell<usize>>) {
-    let away = |_| Err(noded_client::Error::Unreachable("the node is away".into()));
+    let away = |_| {
+        Err(noded_client::Error::Unreachable(noded_client::words::own(
+            "the node is away",
+        )))
+    };
     let (followed, asked) = source(away);
     let (at_the_address, answered) = source(|_| Ok(testnet(7)));
     let reach = Reach {
@@ -123,9 +130,9 @@ fn access_info_switches_to_the_node_it_names_and_the_one_in_hand_stays_until_it_
 #[cfg(feature = "reach")]
 fn unanswered() -> super::StatusSource {
     let silent = |_| {
-        Err(noded_client::Error::Unreachable(
-            "error sending request for url".into(),
-        ))
+        Err(noded_client::Error::Unreachable(own(
+            "error sending request for url",
+        )))
     };
     source(silent).0
 }
@@ -171,7 +178,7 @@ const UNADDRESSED: &str = "https://ab.ab.invalid";
 #[cfg(feature = "reach")]
 fn said(heard: &RefCell<Vec<SessionEvent>>) -> String {
     match heard.borrow().last() {
-        Some(SessionEvent::NotReached(said)) => said.clone(),
+        Some(SessionEvent::NotReached(said)) => said.of(Tongue::English).to_string(),
         other => panic!("no failure was said: {other:?}"),
     }
 }
@@ -217,7 +224,7 @@ fn an_attempt_kept_from_the_local_network_goes_on_by_itself_once_its_way_opens(
     use crate::backend::reach::Reaching;
     use ducktape_reach::Unmet;
     let session = cx.update(session);
-    let (silent, asked) = source(|_| Err(noded_client::Error::Unreachable("no way opened".into())));
+    let (silent, asked) = source(|_| Err(noded_client::Error::Unreachable(own("no way opened"))));
     let shut = Reaching::Unmet(vec![(
         "meet.example:9100".into(),
         Unmet::Undialed { inside: true },
@@ -228,7 +235,8 @@ fn an_attempt_kept_from_the_local_network_goes_on_by_itself_once_its_way_opens(
     });
     cx.run_until_parked();
     session.update(cx, |session, cx| session.reach_moves(&shut, cx));
-    assert!(state(&session, cx).unreached.contains("Local Network"));
+    let said = state(&session, cx).unreached;
+    assert!(said.of(Tongue::English).contains("Local Network"));
     assert_eq!(asked.get(), 1);
     session.update(cx, |session, cx| session.reach_moves(&Reaching::Linked, cx));
     cx.run_until_parked();
@@ -247,7 +255,7 @@ fn a_way_that_opens_while_the_request_is_out_is_asked_over_once_and_nothing_is_s
     use crate::backend::reach::Reaching;
     let session = cx.update(session);
     let (heard, _heard) = events(&session, cx);
-    let (silent, asked) = source(|_| Err(noded_client::Error::Unreachable("no way opened".into())));
+    let (silent, asked) = source(|_| Err(noded_client::Error::Unreachable(own("no way opened"))));
     session.update(cx, |session, cx| {
         session.connect_through(UNADDRESSED.into(), silent, cx);
         session.reach_moves(&Reaching::Linked, cx);
@@ -269,7 +277,7 @@ fn an_attempt_ends_whole_once_it_answers_or_its_screen_or_its_text_goes(cx: &mut
     let ended = |end: &dyn Fn(&mut Session, &mut gpui_kit::Context<Session>),
                  cx: &mut TestAppContext| {
         let (silent, asked) =
-            source(|_| Err(noded_client::Error::Unreachable("no way opened".into())));
+            source(|_| Err(noded_client::Error::Unreachable(own("no way opened"))));
         session.update(cx, |session, cx| {
             session.connect_through(UNADDRESSED.into(), silent, cx);
             session.reach_moves(&shut, cx);
@@ -278,7 +286,7 @@ fn an_attempt_ends_whole_once_it_answers_or_its_screen_or_its_text_goes(cx: &mut
         assert!(!state(&session, cx).unreached.is_empty());
         session.update(cx, |session, cx| {
             end(session, cx);
-            assert_eq!(session.get().unreached, "");
+            assert!(session.get().unreached.is_empty());
             session.reach_moves(&Reaching::Linked, cx);
         });
         cx.run_until_parked();
@@ -297,8 +305,8 @@ fn an_attempt_ends_whole_once_it_answers_or_its_screen_or_its_text_goes(cx: &mut
     cx.run_until_parked();
     let answered = state(&session, cx);
     assert!(answered.connected);
-    assert_eq!(
-        answered.unreached, "",
+    assert!(
+        answered.unreached.is_empty(),
         "a node that answered was said unreached"
     );
 }
@@ -371,9 +379,9 @@ fn height(session: &Entity<Session>, cx: &mut TestAppContext) -> i64 {
 fn a_node_not_reached_is_said_and_a_new_try_clears_it(cx: &mut TestAppContext) {
     let session = cx.update(session);
     let (source, asked) = source(|_| {
-        Err(noded_client::Error::Unreachable(
-            "error sending request for url".into(),
-        ))
+        Err(noded_client::Error::Unreachable(noded_client::words::own(
+            "error sending request for url",
+        )))
     });
     session.update(cx, |session, cx| {
         session.connect_through(ORIGIN.into(), source, cx)
@@ -384,7 +392,7 @@ fn a_node_not_reached_is_said_and_a_new_try_clears_it(cx: &mut TestAppContext) {
     assert!(!failed.connected && !failed.connecting);
     assert_eq!(asked.get(), 1);
     assert_eq!(
-        failed.error,
+        *failed.error.of(Tongue::English),
         "Nothing answered at 127.0.0.1:1. Check the address, and that the node is up and \
          reachable from this computer's network."
     );
@@ -396,7 +404,7 @@ fn a_node_not_reached_is_said_and_a_new_try_clears_it(cx: &mut TestAppContext) {
     let refused = state(&session, cx);
     assert_eq!(
         refused.endpoint_error,
-        noded_client::endpoint::ENDPOINT_REFUSAL
+        noded_client::endpoint::ENDPOINT_REFUSAL.into()
     );
     assert!(!refused.connecting, "a refused address was tried");
 }
@@ -405,9 +413,9 @@ fn a_node_not_reached_is_said_and_a_new_try_clears_it(cx: &mut TestAppContext) {
 fn a_connect_out_reaches_for_the_address_it_was_started_with(cx: &mut TestAppContext) {
     let session = cx.update(session);
     let (source, _) = source(|_| {
-        Err(noded_client::Error::Unreachable(
-            "error sending request for url".into(),
-        ))
+        Err(noded_client::Error::Unreachable(noded_client::words::own(
+            "error sending request for url",
+        )))
     });
     session.update(cx, |session, cx| {
         session.connect_through(ORIGIN.into(), source, cx)
@@ -422,10 +430,10 @@ fn a_connect_out_reaches_for_the_address_it_was_started_with(cx: &mut TestAppCon
     cx.run_until_parked();
     let failed = state(&session, cx);
     assert!(failed.reaching.is_empty(), "no attempt is out");
+    let error = failed.error.of(Tongue::Korean);
     assert!(
-        failed.error.contains("127.0.0.1:1.") && !failed.error.contains("127.0.0.1:19"),
-        "the failure named an address that was not tried: {}",
-        failed.error
+        error.contains("127.0.0.1:1") && !error.contains("127.0.0.1:19"),
+        "the failure named an address that was not tried: {error}"
     );
 }
 
@@ -550,9 +558,9 @@ fn a_switch_that_does_not_land_keeps_the_network_in_hand(cx: &mut TestAppContext
     let (session, _, heads) = following(|_| Ok(testnet(7)), cx);
     let (heard, _heard) = events(&session, cx);
     let (other, _) = source(|_| {
-        Err(noded_client::Error::Unreachable(
-            "error sending request".into(),
-        ))
+        Err(noded_client::Error::Unreachable(noded_client::words::own(
+            "error sending request",
+        )))
     });
     session.update(cx, |session, cx| {
         session.connect_through(OTHER.into(), other, cx)
@@ -575,7 +583,7 @@ fn a_switch_that_does_not_land_keeps_the_network_in_hand(cx: &mut TestAppContext
     assert!(
         matches!(
             &heard.borrow()[..],
-            [SessionEvent::Reaching, SessionEvent::NotReached(said)] if said.contains("127.0.0.1:2.")
+            [SessionEvent::Reaching, SessionEvent::NotReached(said)] if said.of(Tongue::English).contains("127.0.0.1:2.")
         ),
         "{:?}",
         heard.borrow()
@@ -625,7 +633,7 @@ fn disconnecting_leaves_everything_of_the_network(cx: &mut TestAppContext) {
     account.update(cx, |account, cx| {
         let mut signed_in = account.get().clone();
         signed_in.key = crate::backend::KeySeat::Open("ab".into());
-        signed_in.error = "wrong".into();
+        signed_in.error = Phrase::as_is("wrong");
         account.seed(signed_in, None, None, cx);
     });
     let (heard, _heard) = events(&session, cx);
@@ -747,9 +755,9 @@ fn a_saved_network_whose_node_does_not_answer_stays_on_the_desk(cx: &mut TestApp
     saved(SAVED, true, [0; 32]);
     let session = cx.update(session);
     let (source, asked) = source(|n| match n {
-        0 => Err(noded_client::Error::Unreachable(
-            "error sending request for url".into(),
-        )),
+        0 => Err(noded_client::Error::Unreachable(noded_client::words::own(
+            "error sending request for url",
+        ))),
         _ => Ok(status(7)),
     });
     let (fed, heads) = heads();
@@ -825,7 +833,7 @@ fn a_node_that_moves_to_another_contract_stays_followed(cx: &mut TestAppContext)
         followed.connected && followed.link == Link::Connected,
         "{followed:?}"
     );
-    assert!(followed.error.is_empty(), "{}", followed.error);
+    assert!(followed.error.is_empty(), "{:?}", followed.error);
     assert!(asked.get() >= 2, "the moved node was not asked on");
     assert_eq!(height(&session, cx), 9);
 }
@@ -879,7 +887,13 @@ fn a_saved_node_that_answers_another_genesis_of_its_chain_id_is_not_taken_up(
     cx.run_until_parked();
     let refused = state(&session, cx);
     assert!(!refused.connected, "{refused:?}");
-    assert!(refused.error.contains("another network"), "{refused:?}");
+    assert!(
+        refused
+            .error
+            .of(Tongue::English)
+            .contains("another network"),
+        "{refused:?}"
+    );
     assert_eq!(crate::backend::networks(), known);
 }
 
@@ -992,13 +1006,13 @@ fn a_presumed_desk_whose_key_does_not_open_shows_the_key_step_until_sign_in_open
         on_desk(opening) && waits(cx),
         "the opening key showed no loading state: {opening:?}"
     );
-    let answer = |opened: Result<Option<std::sync::Arc<dyn noded_client::Signer>>, String>,
+    let answer = |opened: Result<Option<std::sync::Arc<dyn noded_client::Signer>>, Phrase>,
                   cx: &mut TestAppContext| {
         let seat = account.read_with(cx, |account, _| account.seat().clone());
         seat.answer_open(opened);
         account.update(cx, |account, cx| account.seat_moved(cx));
     };
-    answer(Err("the system did not hand it over".into()), cx);
+    answer(Err(Phrase::as_is("the system did not hand it over")), cx);
     assert_eq!(screen(&session, cx), Screen::Unlock { awaiting: false });
     account.update(cx, |account, cx| account.sign_in(cx));
     answer(Ok(None), cx);
@@ -1241,7 +1255,7 @@ fn a_heads_socket_that_ends_reads_the_node_lost_until_retry_opens_it_again(
     cx.run_until_parked();
     assert_eq!(
         state(&session, cx).link,
-        Link::Disconnected("it stopped answering".into()),
+        Link::Disconnected(phrase("it stopped answering", "응답이 멈췄습니다")),
         "a socket that ended is not reached for again until Retry"
     );
     assert_eq!(asked.get(), 0, "the loss asked a status");
@@ -1262,8 +1276,14 @@ fn a_heads_socket_that_ends_reads_the_node_lost_until_retry_opens_it_again(
 
 #[gpui_kit::test]
 fn a_status_that_fails_while_heads_arrive_leaves_the_node_answering(cx: &mut TestAppContext) {
-    let (session, _, heads) =
-        following(|_| Err(noded_client::Error::Unreachable("slow".into())), cx);
+    let (session, _, heads) = following(
+        |_| {
+            Err(noded_client::Error::Unreachable(noded_client::words::own(
+                "slow",
+            )))
+        },
+        cx,
+    );
     for at in [7, 8] {
         heads.send(at);
         cx.run_until_parked();
@@ -1283,8 +1303,8 @@ fn a_restart_a_refused_connection_and_another_page_in_its_place_read_reconnectin
     heads.send(7);
     cx.run_until_parked();
     let away = [
-        noded_client::Error::Transport("the heads socket closed".into()),
-        noded_client::Error::Unreachable("connection refused".into()),
+        noded_client::Error::Transport(noded_client::words::own("the heads socket closed")),
+        noded_client::Error::Unreachable(noded_client::words::own("connection refused")),
         noded_client::Error::NotANode { status: 502 },
         noded_client::Error::NotANode { status: 403 },
         noded_client::Error::Failed {
@@ -1319,14 +1339,19 @@ fn a_node_that_refuses_this_app_or_a_device_offline_reads_disconnected(cx: &mut 
     cx.run_until_parked();
     assert_eq!(
         state(&session, cx).link,
-        Link::Disconnected("unauthorized: this network reads for its members alone".into())
+        Link::Disconnected(phrase(
+            "The network refused: this network reads for its members alone",
+            "네트워크가 거절했습니다: this network reads for its members alone",
+        ))
     );
     heads.send(8);
     cx.run_until_parked();
     assert_eq!(state(&session, cx).link, Link::Connected);
-    heads.fail(noded_client::Error::Offline("dns error".into()));
+    heads.fail(noded_client::Error::Offline(noded_client::words::own(
+        "dns error",
+    )));
     cx.run_until_parked();
-    let offline = Link::Disconnected("this device is offline".into());
+    let offline = Link::Disconnected(phrase("this device is offline", "이 기기가 오프라인입니다"));
     assert_eq!(state(&session, cx).link, offline);
     assert!(
         state(&session, cx).connected,

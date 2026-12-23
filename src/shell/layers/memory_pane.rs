@@ -6,35 +6,40 @@ use super::super::WindowKey;
 use super::super::entities::{Derived, Entities, Observed, Windows};
 use super::super::ink::{Ink, Kind, button, h1, mono, sans, words};
 use crate::a11y::Control as _;
+use ducktape_host::locale::{Both, Tongue, Words};
 use ducktape_host::memory::{self, Figure, Group, OsMemory, Owned, Region};
 use gpui_kit::*;
 
-const GROUPS: &[(Group, &str, (&str, &str))] = &[
+const GROUPS: &[(Group, &str, Both<&str>)] = &[
     (
         Group::View,
         "views",
-        ("VIEWS · WASM MEMORY", "뷰 · WASM 메모리"),
+        Both::new("VIEWS · WASM MEMORY", "뷰 · WASM 메모리"),
     ),
     (
         Group::Notifier,
         "notifiers",
-        ("NOTIFIERS · WASM MEMORY", "알림기 · WASM 메모리"),
+        Both::new("NOTIFIERS · WASM MEMORY", "알림기 · WASM 메모리"),
     ),
     (
         Group::Pictures,
         "pictures",
-        ("PICTURES THE VIEWS SENT", "뷰가 보낸 그림"),
+        Both::new("PICTURES THE VIEWS SENT", "뷰가 보낸 그림"),
     ),
     (
         Group::Rasters,
         "rasters",
-        ("DECODED PICTURES", "디코딩한 그림"),
+        Both::new("DECODED PICTURES", "디코딩한 그림"),
     ),
-    (Group::SvgRasters, "svg", ("SVG RASTERS", "SVG 래스터")),
+    (
+        Group::SvgRasters,
+        "svg",
+        Both::new("SVG RASTERS", "SVG 래스터"),
+    ),
     (
         Group::Code,
         "code",
-        (
+        Both::new(
             "COMPILED VIEW CODE · NOT IN THE FOOTPRINT",
             "컴파일한 뷰 코드 · 사용량에 들지 않음",
         ),
@@ -42,12 +47,12 @@ const GROUPS: &[(Group, &str, (&str, &str))] = &[
     (
         Group::PreparedCode,
         "prepared",
-        ("PREPARED WASM · NATIVE HEAP", "준비한 WASM · 네이티브 힙"),
+        Both::new("PREPARED WASM · NATIVE HEAP", "준비한 WASM · 네이티브 힙"),
     ),
     (
         Group::Fonts,
         "fonts",
-        (
+        Both::new(
             "BUNDLED FONTS · NOT IN THE FOOTPRINT",
             "번들 글꼴 · 사용량에 들지 않음",
         ),
@@ -58,7 +63,7 @@ pub(in crate::shell) struct MemoryPane {
     key: WindowKey,
     windows: Entity<Windows>,
     dark: Observed<Derived<bool>>,
-    handles: Vec<(String, AnyWindowHandle)>,
+    handles: Vec<(u64, AnyWindowHandle)>,
     regions: Option<Vec<Region>>,
 }
 
@@ -85,9 +90,9 @@ impl MemoryPane {
     }
 }
 
-fn handles(windows: &Entity<Windows>, cx: &App) -> Vec<(String, AnyWindowHandle)> {
+fn handles(windows: &Entity<Windows>, cx: &App) -> Vec<(u64, AnyWindowHandle)> {
     (windows.read(cx).handles().iter())
-        .map(|(key, handle)| (format!("window {}", key.0), *handle))
+        .map(|(key, handle)| (key.0, *handle))
         .collect()
 }
 
@@ -102,7 +107,16 @@ impl Render for MemoryPane {
         crate::perf::count(crate::perf::Key::Window(self.key), "renders.memory", 1);
         let ink = Ink::of(ducktape_host::theme::chosen(cx), *self.dark.read(cx).get());
         let mut reading = memory::read(false);
-        memory::drawn(&mut reading, &self.handles, cx);
+        let t = Tongue::of(cx);
+        let handles: Vec<_> = (self.handles.iter())
+            .map(|(key, handle)| {
+                (
+                    t.says(format!("window {key}"), format!("창 {key}")).into(),
+                    *handle,
+                )
+            })
+            .collect();
+        memory::drawn(&mut reading, &handles, cx);
         let pane = cx.entity().downgrade();
         let again = move |cx: &mut App| {
             let _ = pane.update(cx, |pane, cx| pane.read_regions(cx));
@@ -113,13 +127,13 @@ impl Render for MemoryPane {
             self.regions.as_deref(),
             again,
             &ink,
-            ducktape_host::locale::Tongue::of(cx),
+            t,
         )
     }
 }
 
-fn mib(bytes: u64) -> String {
-    format!("{:.1} MiB", bytes as f64 / (1024. * 1024.))
+fn mib(bytes: u64) -> Words {
+    Words::as_is(format!("{:.1} MiB", bytes as f64 / (1024. * 1024.)))
 }
 
 fn page(
@@ -128,22 +142,22 @@ fn page(
     regions: Option<&[Region]>,
     again: impl Fn(&mut App) + 'static,
     ink: &Ink,
-    t: ducktape_host::locale::Tongue,
+    t: Tongue,
 ) -> AnyElement {
-    let section = |id: &str, title: String| {
+    let section = |id: &str, title: Words| {
         mono(400, 12.)
             .text_color(ink.muted)
             .pt(px(24.))
             .pb(px(8.))
             .child(words(SharedString::from(id.to_owned()), title))
     };
-    let said = |id: &str, text: &str| {
+    let said = |id: &str, text: Words| {
         sans(400, 13.)
             .text_color(ink.muted)
             .py(px(5.))
-            .child(words(SharedString::from(id.to_owned()), text.to_owned()))
+            .child(words(SharedString::from(id.to_owned()), text))
     };
-    let row = |id: String, name: String, value: String| {
+    let row = |id: String, name: Words, value: Words| {
         div()
             .flex()
             .items_baseline()
@@ -193,7 +207,7 @@ fn page(
         ))
         .child(section(
             "memory/os",
-            t.says("AS THE OS COUNTS IT", "OS가 센 값").to_owned(),
+            t.says("AS THE OS COUNTS IT", "OS가 센 값"),
         ));
     match os {
         Some(os) => {
@@ -223,7 +237,7 @@ fn page(
             ];
             for (id, name, bytes) in figures {
                 if let Some(bytes) = bytes {
-                    body = body.child(row(format!("memory/os/{id}"), name.to_owned(), mib(bytes)));
+                    body = body.child(row(format!("memory/os/{id}"), name, mib(bytes)));
                 }
             }
         }
@@ -237,8 +251,8 @@ fn page(
             ))
         }
     }
-    for &(group, id, (title_en, title_ko)) in GROUPS {
-        let title = t.says(title_en, title_ko);
+    for &(group, id, title) in GROUPS {
+        let title = title.said(t);
         let mut held: Vec<&Owned> = owners.iter().filter(|owned| owned.group == group).collect();
         if held.is_empty() {
             continue;
@@ -247,7 +261,7 @@ fn page(
         let total = held.iter().map(|owned| owned.bytes).sum();
         body = body.child(section(
             &format!("memory/{id}"),
-            format!("{title} · {}", mib(total)),
+            Words::as_is(format!("{title} · {}", mib(total))),
         ));
         for (n, owned) in held.into_iter().enumerate() {
             let value = match owned.resident {
@@ -257,21 +271,24 @@ fn page(
                 ),
                 _ => mib(owned.bytes),
             };
-            body = body.child(row(format!("memory/{id}/{n}"), owned.name.clone(), value));
+            body = body.child(row(
+                format!("memory/{id}/{n}"),
+                Words::as_is(owned.name.clone()),
+                value,
+            ));
         }
     }
     body = body.child(section(
         "memory/regions/title",
-        t.says("OS REGIONS · DIRTY · RESIDENT", "OS 영역 · 더티 · 상주")
-            .to_owned(),
+        t.says("OS REGIONS · DIRTY · RESIDENT", "OS 영역 · 더티 · 상주"),
     ));
     match regions {
         Some(regions) if !regions.is_empty() => {
             for (n, region) in regions.iter().enumerate() {
                 body = body.child(row(
                     format!("memory/region/{n}"),
-                    region.kind.clone(),
-                    format!("{} · {}", mib(region.dirty), mib(region.resident)),
+                    Words::as_is(region.kind.clone()),
+                    Words::as_is(format!("{} · {}", mib(region.dirty), mib(region.resident))),
                 ));
             }
         }

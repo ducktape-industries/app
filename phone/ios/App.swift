@@ -101,41 +101,41 @@ final class Swipe: NSObject, UIGestureRecognizerDelegate {
   }
 }
 
-/// The ring (huddle call SPEC §5): a call's VoIP push becomes CallKit's incoming call, reported before anything else
-/// (iOS ends an app that takes a VoIP push and reports no call). The payload is the push's: `tag` names the
-/// call (CallKit's id is derived from it), `title` is who calls, `link` is what Answer opens through Rust's link path
-/// (`ducktape_phone_link`, as an OS link), `until` (Unix seconds) is when it stops ringing unanswered. Decline is this
-/// phone's alone (SPEC D11): nothing is sent. PushKit's token goes to Rust (`ducktape_phone_push_token`) for the device
-/// registry. Made when UIKit finishes launching, which is also when a push that launched the app is delivered.
-/// An answered call is CallKit's until the call's voice I/O goes (`ducktape_phone_call_voice`, the host's `av::voice`
-/// made with the first call piece and gone with the last: Leave, or the call over): then it is reported ended. The
-/// audio session is the host's own (it activates it for the voice and lets it go after); CallKit's activation of the
-/// same session (`didActivate`) is only logged, and a voice opened before CallKit's activation lands is retried by the
-/// host. A call with no voice (another program's video-only call) never ends by this route: a CallKit ring is a voice
-/// call. A withdraw (the call answered, declined or ended elsewhere, or over) is a background push to the regular
-/// remote-notification token: the launcher asks UIKit for it beside PushKit's, and gpui_ios's app delegate hands Rust
-/// the token (kind `apns`, to the device registry as PushKit's goes) and the push, which comes back here as JSON
-/// (`ducktape_phone_remote_notification`): `{"kind": "withdraw", "tag"}` stops the ring under `tag`, and only a ring
-/// (a call answered here is CallKit's until its voice goes). An app the person force-quit gets no background push:
-/// `until` stays the ring's end there. Hanging up from CallKit's own screen opens the call's `end` link (the program's
-/// `end_link`): what that hang-up means is the program's, as Answer's link is; a decline opens nothing. A call that
-/// comes while one answered here is CallKit's is reported and ended at once, missed (busy). A tap on a program's
-/// notice (an alert to the regular token) opens its `link`, as Answer does.
+/// What a push says, shown. A push carries one sealed letter, which Rust opens (`crates/wake`, `Woken`), and each ends
+/// here as one of three things.
 ///
-/// Every program's notice the OS shows goes to Rust for the Notifications tab (`ducktape_phone_notice`, its payload
-/// as JSON and when the OS showed it): those still in the OS's list at launch and each time the app comes to the
-/// front, one opened from the list (before its link), and one that comes while the app is in front. One the person
-/// swiped away before the app came to the front is not in the list: what the program's notifier here posts when it
-/// runs again is what the tab gets of it.
+/// A ring comes by PushKit and becomes CallKit's incoming call, reported before anything else: iOS ends an app that
+/// takes a VoIP push and reports no call, so who calls is in the letter and no network is asked first. It rings until it
+/// is answered or declined here, or over: its own network says so, followed while it rings
+/// (`ducktape_phone_ring_follow`), or, where that network cannot be followed, a push does. An answer opens what the
+/// network gives as the ring's (`ducktape_phone_ring_answered`). Decline is this phone's alone (huddle SPEC D11):
+/// nothing is sent. Made when UIKit finishes launching, which is also when a push that launched the app is delivered.
+/// An answered call is CallKit's until the call's voice I/O goes (`ducktape_phone_call_voice`, the host's `av::voice`
+/// made with the first call piece and gone with the last: Leave, or the call over), or until Rust says it did not open
+/// (`ducktape_phone_call_failed`): then it is reported ended. The audio session is the host's own (it activates it for
+/// the voice and lets it go after); CallKit's activation of the same session (`didActivate`) is only logged, and a voice
+/// opened before CallKit's activation lands is retried by the host. A call with no voice (another program's video-only
+/// call) never ends by this route: a CallKit ring is a voice call. Hanging up from CallKit's own screen leaves the ring
+/// (`ducktape_phone_ring_left`): what that means is the program's, as an answer is; a decline opens nothing. A call that
+/// comes while one answered here is CallKit's is reported and ended at once, missed (busy).
+///
+/// An end comes by a background push to the regular remote-notification token (kind `apns`), which gpui_ios's app
+/// delegate hands Rust, and Rust hands on (`ducktape_phone_over`): the ring it names stops, or the notice it names
+/// leaves the list. An app the person force-quit gets no background push.
+///
+/// A notice comes to the same token as an alert, worded by the `Wake` extension on its way. A tap on it opens its
+/// `link`. Every one the OS shows goes to Rust for the Notifications tab (`ducktape_phone_notice`, its payload as JSON
+/// and when the OS showed it): those still in the OS's list at launch and each time the app comes to the front, one
+/// opened from the list (before its link), and one that comes while the app is in front. One the person swiped away
+/// before the app came to the front is not in the list: what the program's notifier here posts when it runs again is
+/// what the tab gets of it.
 ///
 /// While the app is in front a notice is the OS's own banner all the same, once: this phone runs the notifiers of the
-/// chain in hand, and what they post Rust raises as a banner of this phone's own (`ducktape_phone_banner`, the push's
-/// payload under the notice's id); a push for that chain then shows nothing, and one for another chain shows (Rust
-/// answers which). The notifiers leave alone what the person is looking at, which a push cannot know.
+/// chain in hand, and what they post Rust raises as a banner of this phone's own (`ducktape_phone_banner`, a push's
+/// payload); a push for that chain then shows nothing, and one for another chain shows (Rust answers which). The
+/// notifiers leave alone what the person is looking at, which a push cannot know.
 final class Ring: NSObject, PKPushRegistryDelegate, CXProviderDelegate, UNUserNotificationCenterDelegate {
   static let shared = Ring()
-  /// The huddle program's ring, for a payload that carries no `until`: a call always carries one (SPEC §5).
-  private static let ringSeconds: TimeInterval = 45
   /// The category of a notice that needs the person, whose own answers its content
   /// extension (`AskContent`) sets as the notice's actions.
   static let attention = "attention"
@@ -152,17 +152,15 @@ final class Ring: NSObject, PKPushRegistryDelegate, CXProviderDelegate, UNUserNo
     configuration.includesCallsInRecents = false
     return CXProvider(configuration: configuration)
   }()
-  /// The calls ringing, by CallKit's id: the link each one's Answer opens, and the link ending the answered call
-  /// from CallKit's own screen opens (`end`, empty for none).
-  private var ringing: [UUID: (link: String, end: String)] = [:]
-  /// The call answered here, CallKit's until the call's voice goes (`voice`), and what ending it from CallKit's
-  /// screen opens: the program's `end_link`, never for a decline nor for an end the app makes.
-  private var answered: (id: UUID, end: String)?
+  /// The rings (`Woken`'s ids) ringing, by CallKit's id.
+  private var ringing: [UUID: String] = [:]
+  /// The ring answered here, CallKit's until the call's voice goes (`voice`).
+  private var answered: (call: UUID, id: String)?
   /// The debug entry's taps (`test`), made with the provider.
   private lazy var calls = CXCallController()
-  /// Answers taken in the background from a notice's action, by the tag of the notice
-  /// they answer: each holds the app awake until that notice is withdrawn (the ask closed) or iOS ends the time.
-  private static var answering: [String: [UIBackgroundTaskIdentifier]] = [:]
+  /// Answers taken in the background from a notice's action, by the payload of the notice they answer: each holds the
+  /// app awake until that notice is taken down (the ask closed) or iOS ends the time.
+  private static var answering: [(notice: [AnyHashable: Any], awake: UIBackgroundTaskIdentifier)] = []
 
   func follow() {
     // before launch ends: a tap that launched the app is handed to the delegate set by then
@@ -172,7 +170,10 @@ final class Ring: NSObject, PKPushRegistryDelegate, CXProviderDelegate, UNUserNo
     ) { [weak self] _ in self?.start() }
     foreground = NotificationCenter.default.addObserver(
       forName: UIApplication.willEnterForegroundNotification, object: nil, queue: .main
-    ) { [weak self] _ in self?.delivered() }
+    ) { [weak self] _ in
+      Ring.alerts()
+      self?.delivered()
+    }
   }
 
   private func start() {
@@ -184,12 +185,11 @@ final class Ring: NSObject, PKPushRegistryDelegate, CXProviderDelegate, UNUserNo
     registry.delegate = self
     registry.desiredPushTypes = [.voIP]
     self.registry = registry
-    // the regular token, which a withdraw and a program's notices are pushed to; a withdraw (silent) needs no
-    // permission, a notice shows only once the person allows alerts (iOS asks once)
+    // the regular token, which ends and notices are pushed to; an end (silent) needs no permission, a notice shows only
+    // once the person allows alerts (iOS asks once)
     UIApplication.shared.registerForRemoteNotifications()
-    UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { allowed, error in
-      NSLog("ducktape ring: alerts \(allowed ? "allowed" : "not allowed")\(error.map { ": \($0)" } ?? "")")
-    }
+    Ring.alerts()
+    Ring.ask()
     UNUserNotificationCenter.current().setNotificationCategories([
       UNNotificationCategory(identifier: Ring.attention, actions: [], intentIdentifiers: [], options: [])
     ])
@@ -197,29 +197,69 @@ final class Ring: NSObject, PKPushRegistryDelegate, CXProviderDelegate, UNUserNo
     delivered()
   }
 
-  /// The notices still in the OS's list, each to Rust as the OS showed it, oldest first.
+  /// iOS asks the person for this app's alerts, once ever; what they said goes to Rust.
+  private static func ask() {
+    UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { allowed, error in
+      NSLog("ducktape ring: alerts \(allowed ? "allowed" : "not allowed")\(error.map { ": \($0)" } ?? "")")
+      alerts()
+    }
+  }
+
+  /// Whether the person lets this app's alerts show, to Rust (`ducktape_phone_alerts`).
+  private static func alerts() {
+    UNUserNotificationCenter.current().getNotificationSettings { settings in
+      switch settings.authorizationStatus {
+      case .notDetermined: ducktape_phone_alerts(0)
+      case .denied: ducktape_phone_alerts(2)
+      default: ducktape_phone_alerts(1)
+      }
+    }
+  }
+
+  /// The person pressed for this app's notices: asked, or, since iOS asks once, on to the app's page in Settings.
+  static func allow() {
+    UNUserNotificationCenter.current().getNotificationSettings { settings in
+      if settings.authorizationStatus == .notDetermined { return ask() }
+      DispatchQueue.main.async {
+        guard let page = URL(string: UIApplication.openSettingsURLString) else { return }
+        UIApplication.shared.open(page)
+      }
+    }
+  }
+
+  /// The notices still in the OS's list, each to Rust as the OS showed it, oldest first. One that was over before it
+  /// could be read stands there only because iOS shows something for every push: it goes.
   private func delivered() {
-    UNUserNotificationCenter.current().getDeliveredNotifications { notices in
-      let oldest = notices.sorted { $0.date < $1.date }
+    let center = UNUserNotificationCenter.current()
+    center.getDeliveredNotifications { notices in
+      let (over, standing) = notices.reduce(into: ([UNNotification](), [UNNotification]())) {
+        if $1.request.content.userInfo["kind"] as? String == "over" { $0.0.append($1) } else { $0.1.append($1) }
+      }
+      center.removeDeliveredNotifications(withIdentifiers: over.map { $0.request.identifier })
+      let oldest = standing.sorted { $0.date < $1.date }
       DispatchQueue.main.async { oldest.forEach { Ring.hand($0, front: false, opened: false) } }
     }
   }
 
-  /// Every notice under `tag` (each its own notification, the tag in its payload or its thread, a
-  /// conversation's group) out of the OS's list,
-  /// then `done`. Any thread.
-  static func takeDown(_ tag: String, done: @escaping () -> Void = {}) {
+  /// Every notice whose payload `gone` picks out of the OS's list, then `done`. Any thread.
+  static func takeDown(_ gone: @escaping ([AnyHashable: Any]) -> Bool, done: @escaping () -> Void = {}) {
     DispatchQueue.main.async {
-      answering.removeValue(forKey: tag)?.forEach { UIApplication.shared.endBackgroundTask($0) }
+      let closed = answering.filter { gone($0.notice) }
+      answering.removeAll { gone($0.notice) }
+      closed.forEach { UIApplication.shared.endBackgroundTask($0.awake) }
     }
     let center = UNUserNotificationCenter.current()
     center.getDeliveredNotifications { delivered in
-      center.removeDeliveredNotifications(
-        withIdentifiers: delivered.filter {
-          $0.request.content.userInfo["tag"] as? String == tag || $0.request.content.threadIdentifier == tag
-        }
-          .map { $0.request.identifier })
+      let going = delivered.filter { gone($0.request.content.userInfo) }
+      center.removeDeliveredNotifications(withIdentifiers: going.map { $0.request.identifier })
       done()
+    }
+  }
+
+  /// `chain`'s notices under `tag`, or in the group `tag`: read or cleared in the app, or seen by their program there.
+  static func withdraw(_ chain: String, _ tag: String) {
+    takeDown {
+      $0["chain"] as? String == chain && ($0["tag"] as? String == tag || $0["group"] as? String == tag)
     }
   }
 
@@ -241,36 +281,30 @@ final class Ring: NSObject, PKPushRegistryDelegate, CXProviderDelegate, UNUserNo
     let payload = response.notification.request.content.userInfo
     guard JSONSerialization.isValidJSONObject(payload),
       let data = try? JSONSerialization.data(withJSONObject: payload),
-      let json = String(data: data, encoding: .utf8),
-      let tag = payload["tag"] as? String
+      let json = String(data: data, encoding: .utf8)
     else { return }
     let typed = (response as? UNTextInputNotificationResponse)?.userText ?? ""
     Ring.hand(response.notification, front: false, opened: true)
-    answer(json, tag: tag, key: response.actionIdentifier, typed: typed)
-  }
-
-  /// `notice`'s answer `key` to Rust, on the main thread. Taken, the app stays awake for it (`answering`).
-  static func answer(_ notice: String, tag: String, key: String, typed: String) {
     var awake = UIBackgroundTaskIdentifier.invalid
     awake = UIApplication.shared.beginBackgroundTask(withName: "ducktape answer") {
-      answering[tag]?.removeAll { $0 == awake }
+      answering.removeAll { $0.awake == awake }
       UIApplication.shared.endBackgroundTask(awake)
     }
-    guard ducktape_phone_answer(notice, key, typed) != 0 else {
+    guard ducktape_phone_answer(json, response.actionIdentifier, typed) != 0 else {
       UIApplication.shared.endBackgroundTask(awake)
       return
     }
-    answering[tag, default: []].append(awake)
+    answering.append((payload, awake))
   }
 
   /// This phone's own banner of a program's notice (Rust's, the app in front): `payload` as its `userInfo`, so a tap on
-  /// it is a pushed one's (`didReceive`) and a withdraw of its tag takes it down (`takeDown`); stacked with its tag's
-  /// and under its id, the push's own for the same notice (`Notice::os_id`), which replaces it, never stands beside it.
+  /// it is a pushed one's (`didReceive`) and it is taken down as one (`withdraw`, `over`); stacked with its group's and
+  /// under its id (`Notice::os_id`), so the same notice raised again replaces it.
   static func banner(_ payload: [String: Any]) {
     let content = UNMutableNotificationContent()
     content.title = payload["title"] as? String ?? ""
     content.body = payload["body"] as? String ?? ""
-    content.threadIdentifier = payload["tag"] as? String ?? ""
+    content.threadIdentifier = Woken.thread(payload)
     if payload["attention"] as? Bool == true {
       content.categoryIdentifier = Ring.attention
       content.interruptionLevel = .timeSensitive
@@ -285,9 +319,26 @@ final class Ring: NSObject, PKPushRegistryDelegate, CXProviderDelegate, UNUserNo
     }
   }
 
-  /// CallKit's id for the call under `tag`: the same tag, the same call, whichever push names it.
-  static func id(_ tag: String) -> UUID {
-    NSUUID(uuidBytes: Array(Insecure.MD5.hash(data: Data(tag.utf8)))) as UUID
+  /// What a push that could not be read says now that it was (Rust's `os::show`), in the place of its first words and
+  /// without a sound; nothing where the person has taken those out of the list.
+  static func again(_ said: Woken) {
+    let center = UNUserNotificationCenter.current()
+    center.getDeliveredNotifications { delivered in
+      let standing = delivered.filter { $0.request.content.userInfo["id"] as? String == said.id }
+      guard !standing.isEmpty else { return }
+      center.removeDeliveredNotifications(withIdentifiers: standing.map { $0.request.identifier })
+      if said.kind == "over" { return }
+      let content = UNMutableNotificationContent()
+      said.dress(content)
+      center.add(UNNotificationRequest(identifier: said.id, content: content, trigger: nil)) {
+        if let error = $0 { NSLog("ducktape ring: a notice read again did not go up: \(error)") }
+      }
+    }
+  }
+
+  /// CallKit's id for the ring `id`: the same ring, the same call, whichever push names it.
+  static func call(_ id: String) -> UUID {
+    NSUUID(uuidBytes: Array(Insecure.MD5.hash(data: Data(id.utf8)))) as UUID
   }
 
   func pushRegistry(_ registry: PKPushRegistry, didUpdate credentials: PKPushCredentials, for type: PKPushType) {
@@ -303,68 +354,80 @@ final class Ring: NSObject, PKPushRegistryDelegate, CXProviderDelegate, UNUserNo
     _ registry: PKPushRegistry, didReceiveIncomingPushWith payload: PKPushPayload, for type: PKPushType,
     completion: @escaping () -> Void
   ) {
-    ring(payload.dictionaryPayload, completion: completion)
+    let carried = payload.dictionaryPayload["wake"] as? String ?? ""
+    ring(Woken.answered(ducktape_phone_wake(carried, Woken.languages), free: ducktape_phone_text_free), completion: completion)
   }
 
-  /// `payload` reported as an incoming call, then rung until its `until`; one already past it is reported and ended
-  /// at once, since every VoIP push must report a call.
-  func ring(_ payload: [AnyHashable: Any], completion: @escaping () -> Void = {}) {
-    let id = Ring.id(payload["tag"] as? String ?? "")
-    let title = payload["title"] as? String ?? ""
-    let link = payload["link"] as? String ?? ""
-    let end = payload["end"] as? String ?? ""
-    let until = (payload["until"] as? NSNumber)?.doubleValue ?? Date().timeIntervalSince1970 + Ring.ringSeconds
+  /// What a VoIP push `said` reported as an incoming call, then rung until it is over; one that is no ring (its end
+  /// overtook it, or it does not open) is reported and ended at once, since every VoIP push must report a call.
+  func ring(_ said: Woken?, completion: @escaping () -> Void = {}) {
+    let id = said?.id ?? ""
+    let call = Ring.call(id)
     let update = CXCallUpdate()
-    update.remoteHandle = CXHandle(type: .generic, value: title)
-    update.localizedCallerName = title
+    update.remoteHandle = CXHandle(type: .generic, value: said?.title ?? "")
+    update.localizedCallerName = said?.title
     update.hasVideo = true
+    let rings = said?.kind == "ring"
     // kept before CallKit hears of it: an Answer may come before the report's answer does
-    let fresh = ringing[id] == nil
-    ringing[id] = (link, end)
-    provider.reportNewIncomingCall(with: id, update: update) { error in
+    let fresh = ringing[call] == nil
+    if rings { ringing[call] = id }
+    provider.reportNewIncomingCall(with: call, update: update) { error in
       // CallKit answers on a queue of its own; the calls are kept on the main one
       DispatchQueue.main.async {
         defer { completion() }
         if let error {
-          // a call under this id rings already (its link stays), or the person's Do Not Disturb refused it
+          // a call under this id rings already, or the person's Do Not Disturb refused it
           NSLog("ducktape ring: CallKit did not take the call: \(error)")
-          if fresh { self.ringing.removeValue(forKey: id) }
+          if fresh { self.ringing.removeValue(forKey: call) }
           return
         }
+        guard rings else { return self.provider.reportCall(with: call, endedAt: nil, reason: .remoteEnded) }
         // one call at a time here, as the provider says: a second call taken with End & Accept would end the first
-        // from CallKit's screen (its end link, then its voice gone), and the voice's end names no call, so it would
-        // end the new one in CallKit too; it is missed instead (busy)
+        // from CallKit's screen (left there, then its voice gone), and the voice's end names no call, so it would end
+        // the new one in CallKit too; it is missed instead (busy)
         if self.answered != nil {
-          self.unanswered(id)
+          self.ended(call, .unanswered)
           return
         }
-        NSLog("ducktape ring: \(id) rings until \(until)")
-        DispatchQueue.main.asyncAfter(deadline: .now() + max(until - Date().timeIntervalSince1970, 0)) {
-          self.unanswered(id)
-        }
+        NSLog("ducktape ring: \(id) rings")
+        ducktape_phone_ring_follow(id)
       }
     }
   }
 
-  /// A background push: a withdrawn call's ring under `tag` stops, if it still rings; else every notice under
-  /// `tag` (each its own notification, the tag in its payload) leaves the notification list. Whether the push
-  /// was taken.
-  func remote(_ payload: [String: Any]) -> Bool {
-    guard payload["kind"] as? String == "withdraw", let tag = payload["tag"] as? String else { return false }
-    let id = Ring.id(tag)
-    guard ringing.removeValue(forKey: id) != nil else {
-      NSLog("ducktape ring: withdraw of \(tag), which does not ring here")
-      // the push is answered as this returns and iOS may suspend the app then: held awake until the list is read
-      var awake = UIBackgroundTaskIdentifier.invalid
-      awake = UIApplication.shared.beginBackgroundTask(withName: "ducktape withdraw") {
-        UIApplication.shared.endBackgroundTask(awake)
-      }
-      Ring.takeDown(tag) { UIApplication.shared.endBackgroundTask(awake) }
-      return true
+  /// The ring or the notice `id` is over (Rust: its network said so, or a push did): a ring stops, if it still rings (one
+  /// answered here is CallKit's until its voice goes); a notice leaves the list, and so does this phone's own banner of
+  /// it, which `tag` names where that is what was shown. Main thread.
+  func over(_ id: String, _ tag: String) {
+    if ended(Ring.call(id), .remoteEnded) { return NSLog("ducktape ring: \(id) over") }
+    // a push is answered as this returns and iOS may suspend the app then: held awake until the list is read
+    var awake = UIBackgroundTaskIdentifier.invalid
+    awake = UIApplication.shared.beginBackgroundTask(withName: "ducktape over") {
+      UIApplication.shared.endBackgroundTask(awake)
     }
-    NSLog("ducktape ring: \(tag) withdrawn")
-    provider.reportCall(with: id, endedAt: nil, reason: .remoteEnded)
+    let chain = String(id.prefix(upTo: id.lastIndex(of: "/") ?? id.startIndex))
+    Ring.takeDown {
+      $0["id"] as? String == id
+        || (!tag.isEmpty && $0["chain"] as? String == chain && $0["tag"] as? String == tag)
+    } done: {
+      UIApplication.shared.endBackgroundTask(awake)
+    }
+  }
+
+  /// The ring under `call` rings here no more, ended for `reason`; whether it rang.
+  @discardableResult
+  private func ended(_ call: UUID, _ reason: CXCallEndedReason) -> Bool {
+    guard let id = ringing.removeValue(forKey: call) else { return false }
+    ducktape_phone_ring_settled(id)
+    provider.reportCall(with: call, endedAt: nil, reason: reason)
     return true
+  }
+
+  /// The ring `id`, answered here, did not open (Rust said why on the screen): CallKit's call ends.
+  func failed(_ id: String) {
+    guard let answered, answered.id == id else { return }
+    self.answered = nil
+    provider.reportCall(with: answered.call, endedAt: nil, reason: .failed)
   }
 
   /// A notice tapped: its row read, then its link opens (a dismissal opens nothing).
@@ -385,22 +448,21 @@ final class Ring: NSObject, PKPushRegistryDelegate, CXProviderDelegate, UNUserNo
     completionHandler()
   }
 
-  /// A notice while the app is in front. This phone's own banner (no push's): shown. A push: to Rust, and shown unless
-  /// this phone banners it itself (the app in front by Rust's lifecycle, on the push's chain: the notifiers it runs).
+  /// A notice while the app is in front. This phone's own banner (no push's): shown. A push read again (`again`): in the
+  /// list alone, its first words having shown, and to Rust as one standing there. A push: to Rust, and shown unless this
+  /// phone banners it itself (the app in front by Rust's lifecycle, on the push's chain: the notifiers it runs).
   func userNotificationCenter(
     _ center: UNUserNotificationCenter, willPresent notification: UNNotification,
     withCompletionHandler completionHandler: @escaping (UNNotificationPresentationOptions) -> Void
   ) {
     let shown: UNNotificationPresentationOptions = [.banner, .list, .sound]
-    guard notification.request.trigger is UNPushNotificationTrigger else { return completionHandler(shown) }
+    guard notification.request.trigger is UNPushNotificationTrigger else {
+      let content = notification.request.content
+      guard content.sound == nil else { return completionHandler(shown) }
+      Ring.hand(notification, front: false, opened: false)
+      return completionHandler([.list])
+    }
     completionHandler(Ring.hand(notification, front: true, opened: false) ? shown : [])
-  }
-
-  /// The call under `id` stops ringing unanswered, if it still rings.
-  private func unanswered(_ id: UUID) {
-    guard ringing.removeValue(forKey: id) != nil else { return }
-    NSLog("ducktape ring: \(id) unanswered")
-    provider.reportCall(with: id, endedAt: nil, reason: .unanswered)
   }
 
   /// The call's voice I/O made (`alive`) or gone: with it goes the call answered here, if one is CallKit's. An end
@@ -408,40 +470,40 @@ final class Ring: NSObject, PKPushRegistryDelegate, CXProviderDelegate, UNUserNo
   /// controller), with `answered` cleared first, so the action's handler takes it as one made here; a call CallKit
   /// no longer has refuses the action, and is reported ended instead.
   func voice(_ alive: Bool) {
-    guard !alive, let id = answered?.id else { return }
+    guard !alive, let call = answered?.call else { return }
     answered = nil
-    NSLog("ducktape ring: \(id) over, its voice gone")
-    calls.request(CXTransaction(action: CXEndCallAction(call: id))) { error in
+    NSLog("ducktape ring: \(call) over, its voice gone")
+    calls.request(CXTransaction(action: CXEndCallAction(call: call))) { error in
       guard error != nil else { return }
-      DispatchQueue.main.async { self.provider.reportCall(with: id, endedAt: nil, reason: .remoteEnded) }
+      DispatchQueue.main.async { self.provider.reportCall(with: call, endedAt: nil, reason: .remoteEnded) }
     }
   }
 
   func providerDidReset(_ provider: CXProvider) {
     NSLog("ducktape ring: CallKit reset, \(ringing.count) ringing calls dropped")
+    ringing.values.forEach { ducktape_phone_ring_settled($0) }
     ringing.removeAll()
     answered = nil
   }
 
-  /// Answered: the call's link opens, and it rings no more.
+  /// Answered: what answers the ring opens, and it rings no more.
   func provider(_ provider: CXProvider, perform action: CXAnswerCallAction) {
-    let links = ringing.removeValue(forKey: action.callUUID)
-    if let link = links?.link, !link.isEmpty {
-      ducktape_phone_link(link)
-    }
-    answered = (action.callUUID, links?.end ?? "")
+    guard let id = ringing.removeValue(forKey: action.callUUID) else { return action.fail() }
+    ducktape_phone_ring_settled(id)
+    ducktape_phone_ring_answered(id)
+    answered = (action.callUUID, id)
     action.fulfill()
   }
 
   /// Declined while ringing: this phone's alone (SPEC D11), nothing opens. Hung up in CallKit's own screen while
-  /// answered: the call's end link opens, so the program hears the end (an end the app made itself cleared
-  /// `answered` first, `voice`).
+  /// answered: the ring is left, so its program hears the end (an end the app made itself cleared `answered` first,
+  /// `voice`).
   func provider(_ provider: CXProvider, perform action: CXEndCallAction) {
     NSLog("ducktape ring: \(action.callUUID) ended here")
-    ringing.removeValue(forKey: action.callUUID)
-    if let answered, answered.id == action.callUUID {
+    if let id = ringing.removeValue(forKey: action.callUUID) { ducktape_phone_ring_settled(id) }
+    if let answered, answered.call == action.callUUID {
       self.answered = nil
-      if !answered.end.isEmpty { ducktape_phone_link(answered.end) }
+      ducktape_phone_ring_left(answered.id)
     }
     action.fulfill()
   }
@@ -457,36 +519,27 @@ final class Ring: NSObject, PKPushRegistryDelegate, CXProviderDelegate, UNUserNo
   }
 
   /// A debug launch's `DUCKTAPE_RING_TEST` (`SIMCTL_CHILD_DUCKTAPE_RING_TEST=answer xcrun simctl launch ...`, or the
-  /// scheme's environment): a sample call 2 s after launch through the push's own path, ringing 30 s; `answer` or
-  /// `decline` then act on it 3 s later through CallKit's own actions, as the person's tap does, so the flow runs
-  /// without APNs and without a finger. Any other value only rings.
+  /// scheme's environment): a sample call 2 s after launch through a push's own path once it is opened; `answer` or
+  /// `decline` then act on it 3 s later through CallKit's own actions, as the person's tap does, so the flow runs without
+  /// APNs and without a finger. No network rang it, so an answer is told to the person as one that did not open. Any
+  /// other value only rings.
   private func test(_ mode: String) {
-    let tag = "call/ring-test"
-    let payload: [AnyHashable: Any] = [
-      "kind": "call", "chain": "test", "program": "huddle", "tag": tag, "title": "Ring test", "body": "",
-      "link": "duck://test/huddle/call/ring-test", "end": "duck://test/huddle/call/ring-test/leave",
-      "until": Date().timeIntervalSince1970 + 30,
-    ]
-    let id = Ring.id(tag)
+    let said = Woken(kind: "ring", id: "test/1", chain: "test", title: "Ring test")
+    let call = Ring.call(said.id)
     let action: CXAction? =
       switch mode {
-      case "answer": CXAnswerCallAction(call: id)
-      case "decline": CXEndCallAction(call: id)
+      case "answer": CXAnswerCallAction(call: call)
+      case "decline": CXEndCallAction(call: call)
       default: nil
       }
     DispatchQueue.main.asyncAfter(deadline: .now() + 2) {
-      self.ring(payload)
+      self.ring(said)
       guard let action else { return }
       DispatchQueue.main.asyncAfter(deadline: .now() + 3) {
         let known = self.calls.callObserver.calls.map { "\($0.uuid) answered \($0.hasConnected)" }
-        NSLog("ducktape ring test: \(mode) \(id), CallKit has \(known)")
+        NSLog("ducktape ring test: \(mode) \(call), CallKit has \(known)")
         self.calls.request(CXTransaction(action: action)) { error in
           NSLog("ducktape ring test: \(mode): \(error.map { "\($0)" } ?? "requested")")
-          // the simulator's CallKit takes the call and ends it at once (it has no call screen), so it refuses the
-          // tap: the link goes the way Answer sends it
-          if error != nil && mode == "answer", let link = payload["link"] as? String {
-            DispatchQueue.main.async { ducktape_phone_link(link) }
-          }
         }
       }
     }
@@ -500,11 +553,52 @@ public func ducktapePhoneCallVoice(_ active: UInt8) {
   DispatchQueue.main.async { Ring.shared.voice(active != 0) }
 }
 
-/// The OS's notice under `tag` out of its list (Rust: its row read or cleared, or its program saw
-/// it): every notice under it (`Ring.takeDown`), this phone's own banners with them. Any thread.
+/// The launcher's own words, in the language the app speaks: the phone's own until Rust tells it.
+enum Spoken {
+  static var korean = Locale.preferredLanguages.first?.hasPrefix("ko") ?? false
+
+  static func says(_ english: String, _ korean: String) -> String { Spoken.korean ? korean : english }
+}
+
+/// The language the app speaks, from Rust (`OsServices::speaks`): 1 for Korean. Any thread.
+@_cdecl("ducktape_phone_speaks")
+public func ducktapePhoneSpeaks(_ korean: UInt8) {
+  DispatchQueue.main.async { Spoken.korean = korean != 0 }
+}
+
+/// `chain`'s notices under `tag` out of the OS's list (Rust: their row read or cleared, or their program saw them), this
+/// phone's own banners with them. Any thread.
 @_cdecl("ducktape_phone_withdraw_notice")
-public func ducktapePhoneWithdrawNotice(_ tag: UnsafePointer<CChar>) {
-  Ring.takeDown(String(cString: tag))
+public func ducktapePhoneWithdrawNotice(_ chain: UnsafePointer<CChar>, _ tag: UnsafePointer<CChar>) {
+  Ring.withdraw(String(cString: chain), String(cString: tag))
+}
+
+/// The ring or the notice `id` is over (Rust: its network said so, or a push did); `tag` this phone's own banner of it,
+/// "" where it raised none. On the main thread it is done before this returns, so a push is not answered first.
+@_cdecl("ducktape_phone_over")
+public func ducktapePhoneOver(_ id: UnsafePointer<CChar>, _ tag: UnsafePointer<CChar>) {
+  let (id, tag) = (String(cString: id), String(cString: tag))
+  if Thread.isMainThread { return Ring.shared.over(id, tag) }
+  DispatchQueue.main.async { Ring.shared.over(id, tag) }
+}
+
+/// The ring `id`, answered here, did not open. Any thread.
+@_cdecl("ducktape_phone_call_failed")
+public func ducktapePhoneCallFailed(_ id: UnsafePointer<CChar>) {
+  let id = String(cString: id)
+  DispatchQueue.main.async { Ring.shared.failed(id) }
+}
+
+/// A push no handler could read, read now (Rust's `os::show`), as `Woken`'s JSON. Any thread.
+@_cdecl("ducktape_phone_show")
+public func ducktapePhoneShow(_ json: UnsafePointer<CChar>) {
+  if let said = Woken(json: String(cString: json)) { Ring.again(said) }
+}
+
+/// The person pressed for this app's notices (Rust's `os::allow_notices`). Any thread.
+@_cdecl("ducktape_phone_allow_notices")
+public func ducktapePhoneAllowNotices() {
+  Ring.allow()
 }
 
 /// This phone's own banner from Rust (`Banners::post`), its payload as JSON; 1 when it was handed to the OS. Any
@@ -518,17 +612,6 @@ public func ducktapePhoneBanner(_ json: UnsafePointer<CChar>) -> UInt8 {
   }
   Ring.banner(payload)
   return 1
-}
-
-/// A background push from Rust (gpui_ios's app delegate), its payload as JSON; 1 when the ring took it. Main thread.
-@_cdecl("ducktape_phone_remote_notification")
-public func ducktapePhoneRemoteNotification(_ json: UnsafePointer<CChar>) -> UInt8 {
-  let data = Data(bytes: json, count: strlen(json))
-  guard let payload = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
-    NSLog("ducktape ring: a push's payload was not a JSON object")
-    return 0
-  }
-  return Ring.shared.remote(payload) ? 1 : 0
 }
 
 /// Where the key under `alias` is kept, for Rust (`crates/phone/src/key/ios.rs`): `sealed` set to 1 or 0, `level`
@@ -606,14 +689,14 @@ final class Files: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerDel
   func pick(multiple: Bool, ticket: UInt64) {
     if picking != nil { answer(nil) }
     guard let top = Files.top() else {
-      "There is no window to pick files in.".withCString { ducktape_phone_picked(ticket, nil, $0) }
+      Spoken.says("There is no window to pick files in.", "파일을 고를 창이 없습니다.").withCString { ducktape_phone_picked(ticket, nil, $0) }
       return
     }
     picking = ticket
     let sheet = Sheet(title: nil, message: nil, preferredStyle: .actionSheet)
     var chose = false
     sheet.addAction(
-      UIAlertAction(title: "Photo Library", style: .default) { _ in
+      UIAlertAction(title: Spoken.says("Photo Library", "사진 보관함"), style: .default) { _ in
         chose = true
         var config = PHPickerConfiguration()
         config.selectionLimit = multiple ? 0 : 1
@@ -623,7 +706,7 @@ final class Files: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerDel
         top.present(picker, animated: true)
       })
     sheet.addAction(
-      UIAlertAction(title: "Files", style: .default) { _ in
+      UIAlertAction(title: Spoken.says("Files", "파일"), style: .default) { _ in
         chose = true
         let picker = UIDocumentPickerViewController(forOpeningContentTypes: [.item], asCopy: true)
         picker.allowsMultipleSelection = multiple
@@ -631,7 +714,7 @@ final class Files: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerDel
         picker.presentationController?.delegate = self
         top.present(picker, animated: true)
       })
-    sheet.addAction(UIAlertAction(title: "Cancel", style: .cancel) { _ in self.answer(nil) })
+    sheet.addAction(UIAlertAction(title: Spoken.says("Cancel", "취소"), style: .cancel) { _ in self.answer(nil) })
     // after the action that dismissed it, if one did: a sheet tapped away answers the pick as cancelled
     sheet.gone = { DispatchQueue.main.async { if !chose { self.answer(nil) } } }
     Files.centred(sheet, over: top)
@@ -699,11 +782,11 @@ final class Files: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerDel
 
   func preview(paths: [String], selected: Int, ticket: UInt64) {
     guard paths.indices.contains(selected) else {
-      "The selected preview file is absent.".withCString { ducktape_phone_kept(ticket, 0, $0) }
+      Spoken.says("The selected preview file is absent.", "미리 볼 파일이 없습니다.").withCString { ducktape_phone_kept(ticket, 0, $0) }
       return
     }
     guard let top = Files.top() else {
-      "There is no window to show the files in.".withCString { ducktape_phone_kept(ticket, 0, $0) }
+      Spoken.says("There is no window to show the files in.", "파일을 보여 줄 창이 없습니다.").withCString { ducktape_phone_kept(ticket, 0, $0) }
       return
     }
     if keeping != nil {
@@ -731,7 +814,7 @@ final class Files: NSObject, PHPickerViewControllerDelegate, UIDocumentPickerDel
     }
     let url = URL(fileURLWithPath: path)
     guard let top = Files.top() else {
-      "There is no window to show the file in.".withCString { ducktape_phone_kept(ticket, 0, $0) }
+      Spoken.says("There is no window to show the file in.", "파일을 보여 줄 창이 없습니다.").withCString { ducktape_phone_kept(ticket, 0, $0) }
       return
     }
     guard ducktape_phone_keep_shows(ticket) != 0 else { return }

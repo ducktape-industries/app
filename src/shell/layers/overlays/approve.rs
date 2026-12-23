@@ -16,7 +16,7 @@ impl OverlayLayer {
             return div().into_any_element();
         };
         let ink = Ink::of(ducktape_host::theme::chosen(cx), self.dark(cx));
-        let failed = (!account.error.is_empty()).then(|| account.error.clone());
+        let failed = (!account.error.is_empty()).then(|| account.error.of(t).clone());
         let error = failed
             .clone()
             .map(|error| alert("approve-error", error, &ink));
@@ -25,7 +25,7 @@ impl OverlayLayer {
                 let code = self.approve_code.input(
                     "approve-code",
                     TextField {
-                        label: t.says("Code", "코드").into(),
+                        label: t.says("Code", "코드"),
                         private: false,
                         error: failed,
                         size: 15.,
@@ -79,7 +79,7 @@ impl OverlayLayer {
                     .child(crate::a11y::whole(
                         mono(400, 28.)
                             .id("approve-fingerprint")
-                            .control(Role::Label, fingerprint.clone())
+                            .control(Role::Label, ducktape_host::locale::Words::as_is(fingerprint.clone()))
                             .child(fingerprint.clone()),
                     ))
                     .children(error)

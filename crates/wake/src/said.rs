@@ -1,0 +1,143 @@
+//! What a push says on this device, spelled for its shell: the notice, the ring or the end of either,
+//! its name in the OS's list, and its words. Where no network gives the words, these are the app's.
+use ducktape_locale::{Tongue, Words};
+use notifications_contract::{Object, Source, Told};
+use serde::Serialize;
+
+use crate::Network;
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    /// A notice, its words read.
+    Notice,
+    /// A ring, until its end is heard.
+    Ring,
+    /// What `id` names is over: it leaves the OS's list. A shell that has to show something for each
+    /// push shows these words, without a sound.
+    Over,
+    /// A notice came and its words could not be read.
+    #[default]
+    Unread,
+}
+
+/// Every field is handed on as a string, empty where there is none.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize)]
+pub struct Woken {
+    pub kind: Kind,
+    /// `<chain>/<number>`: what the OS's list knows it by, and what its end names.
+    pub id: String,
+    pub chain: String,
+    pub program: String,
+    /// What it is about, and the place it was said in, each as the app's own list names it.
+    pub tag: String,
+    pub group: String,
+    pub title: Words,
+    pub body: Words,
+    pub link: String,
+}
+
+fn about(program: &str, object: &Object) -> String {
+    format!("{program}/{}/{}", object.kind(), object.id())
+}
+
+impl Woken {
+    fn at(network: &Network, change: u64, kind: Kind) -> Self {
+        Woken {
+            kind,
+            id: format!("{}/{change}", network.chain),
+            chain: network.chain.clone(),
+            title: Words::as_is(network.network.clone()),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn from_no_network(tongue: Tongue) -> Self {
+        Woken {
+            id: "unread".into(),
+            title: Words::as_is("Ducktape"),
+            body: tongue.says(
+                "A notice came that this device could not open. Open Ducktape to see it.",
+                "이 기기에서 열지 못한 알림이 왔습니다. Ducktape를 열어 확인하세요.",
+            ),
+            ..Self::default()
+        }
+    }
+
+    pub(crate) fn unread(network: &Network, change: Option<u64>, tongue: Tongue) -> Self {
+        let body = tongue.says(
+            "A new notice. Open Ducktape to read it.",
+            "새 알림이 왔습니다. Ducktape를 열어 확인하세요.",
+        );
+        let id = match change {
+            Some(change) => format!("{}/{change}", network.chain),
+            None => format!("{}/unread", network.chain),
+        };
+        Woken {
+            id,
+            body,
+            ..Self::at(network, 0, Kind::Unread)
+        }
+    }
+
+    pub(crate) fn ring(network: &Network, change: u64, by: Option<&str>, tongue: Tongue) -> Self {
+        let title = match by {
+            Some(by) => Words::as_is(by.to_owned()),
+            None => tongue.says("Incoming call", "전화가 왔습니다"),
+        };
+        Woken {
+            title,
+            body: Words::as_is(network.network.clone()),
+            ..Self::at(network, change, Kind::Ring)
+        }
+    }
+
+    pub(crate) fn over(network: &Network, added: u64, tongue: Tongue) -> Self {
+        Woken {
+            body: tongue.says("A notice was taken back.", "알림 하나가 취소되었습니다."),
+            ..Self::at(network, added, Kind::Over)
+        }
+    }
+
+    pub(crate) fn worded(
+        network: &Network,
+        change: u64,
+        told: Option<&Told>,
+        tongue: Tongue,
+    ) -> Self {
+        let standing = told.filter(|told| told.stands);
+        let said = standing.and_then(|told| Some((&told.notice, told.words.as_ref()?)));
+        let Some((notice, words)) = said else {
+            return Self::over(network, change, tongue);
+        };
+        let (Some(notice), Some(words)) = (notice.read(), words.read()) else {
+            return Self::unread(network, Some(change), tongue);
+        };
+        Self::at(network, change, Kind::Notice).with(network, &notice.change.source, &words)
+    }
+
+    fn with(
+        self,
+        network: &Network,
+        source: &Source,
+        words: &notifications_contract::Words,
+    ) -> Self {
+        let filed = words.filed.as_ref();
+        let program = filed.map_or(&source.program, |filed| &filed.program);
+        let place = filed.and_then(|filed| filed.conversation.as_deref());
+        Woken {
+            program: program.to_string(),
+            tag: about(program.as_str(), &source.object),
+            group: place.map_or_else(String::new, |place| format!("{program}/{place}")),
+            title: Words::as_is(words.title.clone()),
+            body: Words::as_is(words.body.clone()),
+            link: linked(network, words.link.as_deref()),
+            ..self
+        }
+    }
+}
+
+pub(crate) fn linked(network: &Network, path: Option<&str>) -> String {
+    path.and_then(|path| ducklink::on_chain(&network.chain, path))
+        .unwrap_or_default()
+}

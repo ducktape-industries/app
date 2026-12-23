@@ -1,5 +1,6 @@
 //! The page document's own words and look, for the time no shell draws: the loading's name and a stop's frame in each
-//! language the shell speaks, and the design tokens as the page's CSS, filled into `www/index.html` as it is packed.
+//! language the shell speaks, and the design tokens as the page's CSS, filled into `www/index.html` as it is packed; and
+//! the policy an artifact is served under, filled into its worker and packed as a file of its own for the node to send.
 
 pub struct Words {
     pub loading: &'static str,
@@ -39,6 +40,7 @@ pub const KOREAN: Words = Words {
 
 const TOKENS: &str = "/* tokens */";
 const WORDS: &str = "/* words */";
+const POLICY: &str = "/* policy */";
 
 pub fn words_for(languages: &[String]) -> &'static Words {
     match view_wire::locale::pick(languages, "en", &["ko"]) {
@@ -52,10 +54,24 @@ pub fn stop_note(languages: &[String], said: &str) -> String {
     format!("{} {said}\n{}", words.stopped, words.reload)
 }
 
-pub fn index(template: &str) -> String {
+fn index(template: &str) -> String {
     template
         .replacen(TOKENS, &tokens(), 1)
         .replacen(WORDS, &words(), 1)
+}
+
+/// A file of the packed page that is written rather than copied, by its path in the page.
+pub fn packed(path: &str) -> Option<String> {
+    match path {
+        "index.html" => Some(index(include_str!("../www/index.html"))),
+        "artifact/sw.js" => Some(worker(include_str!("../www/artifact/sw.js"))),
+        "artifact/policy" => Some(ducktape_artifact_fence::origin_policy()),
+        _ => None,
+    }
+}
+
+fn worker(template: &str) -> String {
+    template.replacen(POLICY, &ducktape_artifact_fence::origin_policy(), 1)
 }
 
 fn tokens() -> String {
@@ -105,15 +121,13 @@ fn words() -> String {
 
 #[cfg(test)]
 mod tests {
-    const TEMPLATE: &str = include_str!("../www/index.html");
-
     fn tags(list: &[&str]) -> Vec<String> {
         list.iter().map(|tag| tag.to_string()).collect()
     }
 
     #[test]
     fn the_packed_page_carries_the_design_tokens_and_the_words() {
-        let page = super::index(TEMPLATE);
+        let page = super::packed("index.html").unwrap();
         assert!(
             !page.contains(super::TOKENS),
             "the tokens are not filled in"
@@ -128,6 +142,14 @@ mod tests {
         }
         assert!(page.contains(super::KOREAN.loading));
         assert!(page.contains(super::ENGLISH.reload));
+    }
+
+    #[test]
+    fn an_artifacts_worker_and_the_node_send_one_policy() {
+        let policy = super::packed("artifact/policy").unwrap();
+        let worker = super::packed("artifact/sw.js").unwrap();
+        assert!(worker.contains(&format!("const POLICY = \"{policy}\";")));
+        assert!(!worker.contains(super::POLICY));
     }
 
     #[test]

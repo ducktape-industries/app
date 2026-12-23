@@ -4,6 +4,7 @@
 use super::{Desk, Notifications, Prefs, Rail, Slice};
 use crate::shell::{WindowKind, pane_hold, panes};
 use crate::ui::layout::Frame;
+use ducktape_host::locale::Words;
 use ducktape_host::session::{Derived, Reads, Trails};
 use gpui_kit::{App, AppContext as _, Context, Entity, Subscription};
 use std::collections::BTreeMap;
@@ -15,8 +16,8 @@ pub(crate) struct PaneDrawn {
     pub(crate) index: usize,
     pub(crate) program: &'static str,
     pub(crate) title: Option<String>,
-    pub(crate) label: String,
-    pub(crate) hold_words: String,
+    pub(crate) label: Words,
+    pub(crate) hold_words: ducktape_host::locale::Words,
     pub(crate) frame: Option<Frame>,
     pub(crate) focused: bool,
     pub(crate) multi: bool,
@@ -39,7 +40,7 @@ pub(crate) struct StripDrawn {
     pub(crate) title: Option<String>,
     pub(crate) within: Vec<String>,
     pub(crate) program: &'static str,
-    pub(crate) label: String,
+    pub(crate) label: Words,
     pub(crate) is_view: bool,
     pub(crate) pops_out: bool,
     pub(crate) links: bool,
@@ -116,7 +117,7 @@ impl PaneSources {
         };
         let pane = &layout.panes[index];
         let rows = reads.read(&self.rail).rows();
-        let t = ducktape_host::locale::Tongue::read(reads);
+        let t = ducktape_host::locale::read(reads);
         let on_desk = self.kind == WindowKind::Console && pane.frame.is_some();
         PaneDrawn {
             here: true,
@@ -163,7 +164,7 @@ impl PaneSources {
             label: panes::label(
                 reads.read(&self.rail).rows(),
                 pane.program,
-                ducktape_host::locale::Tongue::read(reads),
+                ducktape_host::locale::read(reads),
             ),
             is_view: pane.is_view(),
             pops_out: pane.pops_out(),

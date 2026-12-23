@@ -55,6 +55,7 @@ pub fn main() {
             match profile::gateway_socket() {
                 Ok(socket) => println!("{}", socket.display()),
                 Err(error) => {
+                    let error = error.of(ducktape_host::locale::Tongue::English);
                     eprintln!("ducktape-app gateway: {error}");
                     std::process::exit(1);
                 }

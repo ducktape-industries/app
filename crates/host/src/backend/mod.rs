@@ -38,6 +38,18 @@ mod spotlight_recent;
 pub mod upgrade;
 pub mod views;
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Retype {
+    OpenMessages,
+    Move,
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct RecoveryWords {
+    pub open_messages: bool,
+    pub retype: Option<Retype>,
+}
+
 /// Where the host keeps its files: the shell's word (`contract::Dirs`).
 pub fn dirs() -> &'static crate::contract::Dirs {
     crate::contract::os().dirs()
@@ -77,13 +89,14 @@ pub use prefs::{
     seat_views_in, view_bytes,
 };
 pub use prefs::{load_language, load_openh264, save_language, save_openh264};
-pub use session::{KeySeat, KeySeats, NetworkSeat, Opened, Seated, anchor, signed_query};
+pub use session::{KeySeat, KeySeats, NetworkSeat, Opened, Seated, signed_query, unsigned};
 #[cfg(any(test, feature = "test-support"))]
 pub use session::{test_seat, test_seats};
 pub use spotlight_recent::{RecentRow, SpotlightRecent, load_spotlight_recent, note_spotlight};
 
 use std::path::Path;
 
+use ducktape_locale::{Phrase, Tongue, phrase};
 use view_wire::methods::refusal;
 
 /// The live auth page. Its host IS the RP ID every passkey is scoped to,
@@ -141,38 +154,41 @@ pub fn refused(error: noded_client::Error) -> view_wire::Error {
             refusal::NODE_FAILED,
             format!("{status}: {}", noded_client::NOT_A_NODE),
         ),
-        Error::Unreachable(sentence) | Error::Offline(sentence) => {
-            view_wire::Error::new(refusal::RPC_CLIENT, sentence)
+        Error::Unreachable(why) | Error::Offline(why) => {
+            view_wire::Error::new(refusal::RPC_CLIENT, why.of(Tongue::English).to_string())
         }
-        Error::Transport(sentence) => view_wire::Error::new(
+        Error::Transport(why) => view_wire::Error::new(
             refusal::NODE_FAILED,
-            format!("no answer came back: {sentence}"),
+            format!("no answer came back: {}", why.of(Tongue::English)),
         ),
     }
 }
 
-/// A sentence for the person, off an error the code produced.
-pub fn user_error(message: String) -> String {
+/// A sentence for the person, off what reading this device's key answered.
+pub fn user_error(message: String) -> Phrase {
     let password_refused = message.contains("corrupt or wrong password");
     if password_refused {
-        return "Wrong password.".into();
-    }
-    let node_slow = message.contains("timed out");
-    if node_slow {
-        return "The node did not answer in time. Retry in a moment.".into();
+        return phrase("Wrong password.", "암호가 틀렸습니다.");
     }
     if message.contains("`ducktape ") {
-        return "This device's key needs attention: try again, or read without a key.".into();
+        return phrase(
+            "This device's key needs attention: try again, or read without a key.",
+            "이 기기의 키를 확인해야 합니다. 다시 시도하거나 키 없이 읽으세요.",
+        );
     }
-    message
+    phrase(
+        format!("This device's key could not be read: {message}"),
+        format!("이 기기의 키를 읽지 못했습니다: {message}"),
+    )
 }
 
 /// A sentence for a connection attempt that never reached a node at
 /// `host`: the common shapes are `noded_client::words::unreachable`'s, in
-/// this device's noun; any other text falls through [`user_error`] as it is.
-pub fn connect_error(host: &str, message: String) -> String {
-    let device = crate::contract::os().facts().device_noun;
-    noded_client::words::unreachable(host, &message, device).unwrap_or_else(|| user_error(message))
+/// this device's noun; any other is `noded_client::identity::node_error`'s.
+pub fn connect_error(host: &str, error: &noded_client::Error) -> Phrase {
+    let device = crate::contract::os().facts().device_noun.into();
+    noded_client::words::unreachable(host, &error.to_string(), &device)
+        .unwrap_or_else(|| noded_client::identity::node_error(error))
 }
 
 /// Reads a device file through `parse`. A missing file is `Ok(None)`. A file
@@ -223,12 +239,13 @@ mod tests {
     #[test]
     fn user_error_never_lets_a_cli_command_through() {
         assert_eq!(
-            user_error("no wallet — run `ducktape wallet new <name>` first".into()),
+            *user_error("no wallet — run `ducktape wallet new <name>` first".into())
+                .of(Tongue::English),
             "This device's key needs attention: try again, or read without a key."
         );
         assert_eq!(
-            user_error("corrupt or wrong password".into()),
-            "Wrong password."
+            *user_error("corrupt or wrong password".into()).of(Tongue::Korean),
+            "암호가 틀렸습니다."
         );
     }
 }

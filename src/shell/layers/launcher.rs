@@ -30,6 +30,7 @@ use super::super::ink::{self, *};
 use super::super::spin::{FigureStage, Spin};
 use super::super::{WindowKey, theme};
 use super::fields::NativeInput;
+use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::session::{Part, Stage, Step, Waiting};
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -50,14 +51,9 @@ const FIGURE_W: f32 = 300.;
 
 const _: () = assert!(LAUNCHER_SIZE.0 >= FIGURE_W + COLUMN_MIN);
 
-type Back = (&'static str, &'static str, Box<dyn Fn(&mut App)>);
+type Back = (&'static str, Words, Box<dyn Fn(&mut App)>);
 
-fn rail(
-    walked: &walk::Walk,
-    now: Option<String>,
-    ink: &Ink,
-    t: ducktape_host::locale::Tongue,
-) -> Stateful<Div> {
+fn rail(walked: &walk::Walk, now: Option<Words>, ink: &Ink, t: Tongue) -> Stateful<Div> {
     let phases = walk::phases(t).into_iter().enumerate().map(|(nth, phase)| {
         let here = nth == walked.at;
         let (mark, color, weight) = match nth.cmp(&walked.at) {
@@ -66,8 +62,8 @@ fn rail(
             std::cmp::Ordering::Greater => (icon("icons/circle.svg", ink.faint), ink.muted, 400),
         };
         let name = match walked.network.filter(|_| here) {
-            Some(network) => format!("{phase} · {network}"),
-            None => phase.to_owned(),
+            Some(network) => Words::as_is(format!("{phase} · {network}")),
+            None => phase,
         };
         let steps: &[Step] = match here {
             true => walked.steps,
@@ -122,7 +118,7 @@ fn rail(
         .children(phases)
 }
 
-fn row(title: impl Into<String>, caption: impl Into<String>, progress: Progress) -> Step {
+fn row(title: Words, caption: Words, progress: Progress) -> Step {
     Step {
         title: title.into(),
         caption: caption.into(),
@@ -163,12 +159,7 @@ fn part_list(parts: &[Part], ink: &Ink) -> Option<AnyElement> {
     Some(list.into_any_element())
 }
 
-fn progress(
-    label: &str,
-    steps: &[Step],
-    ink: &Ink,
-    t: ducktape_host::locale::Tongue,
-) -> AnyElement {
+fn progress(label: Words, steps: &[Step], ink: &Ink, t: Tongue) -> AnyElement {
     let done = steps
         .iter()
         .filter(|step| matches!(step.progress, Progress::Done))
@@ -257,7 +248,7 @@ fn step_rows<'a>(steps: &'a [Step], ink: &'a Ink) -> impl Iterator<Item = AnyEle
 struct Footer {
     back: Option<Back>,
     links: Vec<AnyElement>,
-    nudge: Option<String>,
+    nudge: Option<Words>,
     actions: Vec<AnyElement>,
 }
 
@@ -274,7 +265,14 @@ impl Footer {
             return None;
         }
         let back = back.map(|(key, text, run)| {
-            button(key, format!("← {text}"), Kind::Secondary, run, false, ink)
+            button(
+                key,
+                Words::as_is(format!("← {text}")),
+                Kind::Secondary,
+                run,
+                false,
+                ink,
+            )
         });
         let nudge = nudge.map(|nudge| sans(400, 13.).text_color(ink.muted).child(nudge));
         Some(
@@ -319,12 +317,12 @@ impl Footer {
 
 struct LauncherScreen {
     id: &'static str,
-    caption: String,
-    now: Option<String>,
+    caption: Words,
+    now: Option<Words>,
     footer: Footer,
-    label: String,
-    headline: String,
-    lead: Option<String>,
+    label: Words,
+    headline: Words,
+    lead: Option<Words>,
     body: Vec<AnyElement>,
 }
 
@@ -332,7 +330,7 @@ fn figure(screen: Screen) -> Figure {
     match screen {
         Screen::Connect | Screen::Founding | Screen::Layout | Screen::Desk => Figure::Roll,
         Screen::Unlock { .. } => Figure::Ring,
-        Screen::Phrase { .. } | Screen::Recover => Figure::Card,
+        Screen::Phrase { .. } | Screen::Recover { .. } => Figure::Card,
         Screen::Account { .. } => Figure::Pair,
     }
 }
@@ -380,7 +378,7 @@ impl LauncherLayer {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let t = ducktape_host::locale::Tongue::of(cx);
+        let t = Tongue::of(cx);
         let (screen, session, account, prefs) = (
             entities.screen.clone(),
             entities.session.clone(),
@@ -416,7 +414,7 @@ impl LauncherLayer {
         };
         let word = |window: &mut Window, cx: &mut Context<Self>| {
             NativeInput::new(
-                "",
+                Words::default(),
                 false,
                 typed,
                 |this: &mut Self, cx| {
@@ -442,7 +440,7 @@ impl LauncherLayer {
         };
         let fields = Fields {
             endpoint: NativeInput::new(
-                "127.0.0.1:8844",
+                Words::as_is("127.0.0.1:8844"),
                 false,
                 |this: &mut Self, text: String, cx| {
                     this.endpoint = text.clone();
@@ -459,7 +457,7 @@ impl LauncherLayer {
                 cx,
             ),
             password: NativeInput::new(
-                "",
+                Words::default(),
                 true,
                 typed,
                 enter(|fields| &fields.password, crate::shell::sign_in::unlock),
@@ -467,9 +465,9 @@ impl LauncherLayer {
                 cx,
             ),
             restore: NativeInput::new(
-                ducktape_host::locale::Tongue::of(cx).says(
-                    "24 words, separated by spaces",
-                    "띄어쓰기로 구분한 24개 단어",
+                Tongue::of(cx).says(
+                    "Recovery words, separated by spaces",
+                    "띄어쓰기로 구분한 복구 단어",
                 ),
                 false,
                 typed,
@@ -479,7 +477,7 @@ impl LauncherLayer {
             ),
             words: [word(window, cx), word(window, cx), word(window, cx)],
             name: NativeInput::new(
-                "",
+                Words::default(),
                 false,
                 typed,
                 enter(|fields| &fields.name, Account::create_entered),
@@ -495,18 +493,53 @@ impl LauncherLayer {
                 cx,
             ),
             setup_code: NativeInput::new(
-                "XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX",
+                Words::as_is("XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX-XXXX"),
                 false,
                 founding_typed,
                 unentered,
                 window,
                 cx,
             ),
-            network_name: NativeInput::new("", false, founding_typed, confirm, window, cx),
-            founder_name: NativeInput::new("", false, founding_typed, confirm, window, cx),
-            answer: NativeInput::new("", false, founding_typed, unentered, window, cx),
-            secret: NativeInput::new("", true, founding_typed, unentered, window, cx),
-            pasted: NativeInput::new("", false, founding_typed, unentered, window, cx),
+            network_name: NativeInput::new(
+                Words::default(),
+                false,
+                founding_typed,
+                confirm,
+                window,
+                cx,
+            ),
+            founder_name: NativeInput::new(
+                Words::default(),
+                false,
+                founding_typed,
+                confirm,
+                window,
+                cx,
+            ),
+            answer: NativeInput::new(
+                Words::default(),
+                false,
+                founding_typed,
+                unentered,
+                window,
+                cx,
+            ),
+            secret: NativeInput::new(
+                Words::default(),
+                true,
+                founding_typed,
+                unentered,
+                window,
+                cx,
+            ),
+            pasted: NativeInput::new(
+                Words::default(),
+                false,
+                founding_typed,
+                unentered,
+                window,
+                cx,
+            ),
         };
         let endpoint = session.read(cx).get().endpoint.clone();
         fields.endpoint.set(endpoint.clone(), window, cx);
@@ -629,7 +662,7 @@ impl LauncherLayer {
         {
             field.wipe(window, cx);
         }
-        if !matches!(now, Screen::Account { .. } | Screen::Recover) {
+        if !matches!(now, Screen::Account { .. } | Screen::Recover { .. }) {
             fields.name.wipe(window, cx);
         }
     }
@@ -699,11 +732,11 @@ impl LauncherLayer {
             self.prefs.read(cx).get().dark(),
         );
         let founding = self.founding.read(cx).get();
+        let t = Tongue::of(cx);
         let walked = match *self.screen.read(cx).get() {
-            Screen::Founding => walk::shown(founding),
+            Screen::Founding => walk::shown(founding, t),
             _ => None,
         };
-        let t = ducktape_host::locale::Tongue::of(cx);
         let label = walked.as_ref().map_or(label, |walked| walked.tag(t));
         let wrap = walked.is_some();
         let walked = walked.map(|walked| rail(&walked, now, &ink, t));
@@ -803,9 +836,12 @@ impl LauncherLayer {
             .into_any_element()
     }
 
-    fn node_caption(&self, cx: &App) -> String {
+    fn node_caption(&self, cx: &App) -> Words {
         let session = self.session.read(cx).get();
-        crate::backend::placed(&session.network, &session.connected_rpc)
+        Words::as_is(crate::backend::placed(
+            &session.network,
+            &session.connected_rpc,
+        ))
     }
 }
 
@@ -819,7 +855,7 @@ impl Render for LauncherLayer {
             Screen::Unlock { .. } => self.unlock(window, cx),
             Screen::Phrase { quiz: None } => self.phrase(window, cx),
             Screen::Phrase { quiz: Some(asked) } => self.phrase_check(asked, window, cx),
-            Screen::Recover => self.recover(window, cx),
+            Screen::Recover { retype } => self.recover(retype, window, cx),
             Screen::Account { .. } => self.account_step(window, cx),
             Screen::Founding => self.founding_screen(window, cx),
             Screen::Layout => self.layout_step(window, cx),
@@ -849,7 +885,7 @@ fn closing(children: impl IntoIterator<Item = AnyElement>, ink: &Ink) -> Div {
 
 #[cfg(test)]
 mod tests {
-    use super::{Ink, Part, Progress, part_list, rail, row, step_rows, walk};
+    use super::{Ink, Part, Progress, Tongue, Words, part_list, rail, row, step_rows, walk};
     use gpui_kit::{
         Context, IntoElement, ParentElement as _, Pixels, Render, Styled as _, TestAppContext,
         VisualTestContext, Window, div, px, size,
@@ -861,8 +897,16 @@ mod tests {
         fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
             let ink = Ink::of(design::Look::default(), false);
             let steps = [
-                row("Your key", "Kept on this device", Progress::Done),
-                row("The network", "Its first block", Progress::Running),
+                row(
+                    Words::as_is("Your key"),
+                    Words::as_is("Kept on this device"),
+                    Progress::Done,
+                ),
+                row(
+                    Words::as_is("The network"),
+                    Words::as_is("Its first block"),
+                    Progress::Running,
+                ),
             ];
             let parts = [
                 Part {
@@ -879,7 +923,7 @@ mod tests {
                 steps: &steps,
                 network: Some("franklin"),
             };
-            let english = ducktape_host::locale::Tongue::English;
+            let english = Tongue::English;
             div()
                 .flex()
                 .flex_col()

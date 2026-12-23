@@ -72,7 +72,8 @@ programs and then moves the pin here.
   the app signs and forwards `body` and returns the program's bytes as they
   are. `op.bulk` carries several such steps, signs them as one `$bulk` frame
   and returns each step's bytes. `program.describe` makes an op readable by running the program's own
-  describe module, sandboxed.
+  describe module, sandboxed. What an op takes away is its program's to say as well (its warning
+  module): the app words no op of a program, and asks the person where that module says to.
 - **No program state.** The app's entities hold the node, the key, the
   account, which screen shows and where panes sit. What a person does inside
   a program lives in that program's view.
@@ -105,9 +106,10 @@ programs and then moves the pin here.
   later.
 - **Host and node.** `crates/noded-client` speaks the node's `/v1` wire.
   Every message is core's `node-wire` crate, which the node links too, and none
-  is written here but the three of `/v1/tx/find`, which stand in `wire.rs`'s
-  `ahead` module until the core pin has them: that pin stops the build until
-  the module and these words go. Its `NODE_CONTRACT` names the contract
+  is written here. However many programs are followed, a node costs this
+  process one session (`crates/noded-client/src/session.rs`, over
+  `node_wire::follows`): every follow and every reader of the heads is on it,
+  and at a quiet block it hears one head. Its `NODE_CONTRACT` names the contract
   this build was made against and gates nothing: the messages every client
   reads keep their layout, and a new shape is a new route or a capability
   the node advertises. So one release serves every network, and no release
@@ -257,6 +259,25 @@ takes room of its own, since the host cannot see which of a view's parts a
 person types in or presses, and any it covered could be one; what passes takes
 no room and no press.
 
+A network's views are open until the person closes them. When the console goes
+to another network in the same window, `Windows` keeps the desk and the sidebar
+of the one it left beneath the one shown (`Covered`): its views stay seated,
+hidden, and go on hearing, and coming back shows the same ones. They end when
+that window closes, when the network is left or forgotten, or when the layout
+gives every view a window of its own. A phone holds one network, so changing it
+there closes the views of the one left.
+
+How far a person read is one record for all of their devices, which the
+notifications role keeps and only those devices open. The notice centre
+(`crates/host/src/runtime/notify/`) holds this device's copy of it, and
+whatever shows something as unread, a list, a dot or the badge, asks the centre
+alone. What the person reads here is owed to the record; the notifier that
+follows what is owed carries it there and brings back what the other devices told
+(`crates/host/src/runtime/kernel/reads.rs`), as the app opens on a device that
+was closed. Which program's notifier that is, the network says by the views it
+deploys: the app names none, and one carries at a time on a network. That
+another device received a notice says nothing of whether the person read it.
+
 Two facts decide which networks the desktop holds, each with one owner. The
 networks the device keeps (Recent: each network it joined, until the person
 forgets it) are connected in the background whatever the windows show, so the
@@ -275,13 +296,44 @@ the console with the panes and place it closed with.
 
 The reader's languages are one global, `ducktape_host::locale::Languages`,
 which only `locale::choose` sets: the language chosen in Settings, else the
-OS's. Every word the shell shows is said through it: a layer that draws
-takes `Tongue::of(cx)` and says each word as `t.says(english, korean)`, a
-derived slice reads it as `Tongue::read(reads)` so it derives again when
-the language moves, and the menu bar and the tray build again on the same
-change. Code that compares a word keeps the English one and translates only
-what it shows. Views hear the same languages as the view wire's
-`Event::Locale`.
+OS's. The app's own words are typed in `crates/locale`. A label, a notice or a
+sheet takes `Words`, and `t.says(english, korean)` makes them, so words in one
+language do not compile. `Words::as_is` marks text that is no word of the
+app's: a name, a number, an answer someone else wrote. A state, an error or a
+notice made before anyone reads it holds a `Phrase`, both languages together,
+and the layer that draws it takes one with `of(t)`, so it follows a language
+chosen later. What no type can hold, the unit tests in `crates/locale/src/bare.rs`
+read out of the sources: gpui's own calls take any text, and so do `as_is` and
+`io::Error::other`, and none is given a sentence in one language or an error
+whole.
+
+A layer that draws takes `Tongue::of(cx)`, and a derived slice
+`locale::read(reads)`, which derives again when the language moves. Where the
+app speaks with no window at hand (a notification's button, the updater's
+banner, the phone's launcher, the web page's `lang`) the shell keeps the choice
+`OsServices::speaks` hands it, and `OsServices::tongue` answers it for what the
+host says off its window, such as why a file page did not open. A push that comes
+with the app closed is worded by `crates/wake` in the choice the push registrar
+kept for it (`wake::speaks`). Views hear the same languages as the view wire's
+`Event::Locale`. Code decides on a state or an id, never on what it says.
+
+A fault's own words (an OS error, a node's answer, what a parser met, a trap)
+stay as they came, inside or under a sentence the app says in both languages:
+`noded_client::Error::said` and `noded_client::words` hold those for a node, a
+network and a file, and `ducktape_av::Status::failed` takes a system's error as
+an error, never as a string. What the app itself refuses is in both languages
+inside that sentence too, so an error that can carry it holds a `Phrase`:
+`words::own` takes a system's words in, and an `io::Error` carries the app's as
+`words::Told`.
+
+`noded_client::SignError` and `ducktape_founding::Unanswered` have no `Display`,
+so the compiler refuses one written into a sentence, and its `Phrase` is handed
+on. `noded_client::Error`, `backend::blobs::Fetch`, `runtime::Failure` and
+`words::Told` have one, in English, for the log and for the refusal a view gets
+beside its code. The compiler does not keep that English out of a person's
+sentence, so a sentence takes `said()`, or `words::why` of an `io::Error`. The
+log, the command line, the local gateway and a diagnostic posted for others to
+read are English.
 
 ## Updates
 
@@ -380,7 +432,7 @@ because time passed. A loop that belongs to someone else (Chromium's, in
 a clock.
 
 `tools/clocks.txt` holds every clock in this repository's own code, each with
-why it is one, and says of the few that break the rule what is still to come.
+why it is one.
 `tools/clock-gate.sh` compares it with the code on every change: a clock that
 came or went fails until the file says so. It reads text, so it sees an age
 only where the comparison holds the clock itself (`now`, `age`, `elapsed`,

@@ -1,11 +1,14 @@
 use super::*;
+use ducktape_locale::{Phrase, phrase};
 
 mod kept;
 mod lifecycle;
+mod older;
 mod requests;
 mod subscribers;
 
 use kept::Kept;
+pub use older::Older;
 pub(crate) use subscribers::{Subscribers, Topic};
 
 // ---------- the view ----------
@@ -13,6 +16,38 @@ pub(crate) use subscribers::{Subscribers, Topic};
 /// How long a press or key stays a view's activation: the web's transient
 /// activation duration.
 pub const ACTIVATION_EXPIRY: std::time::Duration = std::time::Duration::from_secs(5);
+
+/// One press or key: every request it admits holds it, and the first gated one spends it.
+#[derive(Clone, Debug)]
+pub struct Press {
+    at: rt::time::Instant,
+    spent: std::sync::Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Press {
+    pub fn at(at: rt::time::Instant) -> Self {
+        Self {
+            at,
+            spent: Default::default(),
+        }
+    }
+
+    #[cfg(test)]
+    pub fn now() -> Self {
+        Self::at(rt::time::Instant::now())
+    }
+
+    /// Within [`ACTIVATION_EXPIRY`] and not spent.
+    pub fn fresh(&self) -> bool {
+        let spent = self.spent.load(std::sync::atomic::Ordering::Acquire);
+        !spent && self.at.elapsed() <= ACTIVATION_EXPIRY
+    }
+
+    /// `true` for the one call this press admits.
+    pub fn spend(&self) -> bool {
+        !self.spent.swap(true, std::sync::atomic::Ordering::AcqRel)
+    }
+}
 
 /// Where a redraw stands after its first half ([`View::begin_redraw`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -70,8 +105,9 @@ pub(super) struct View {
     /// received a real press or key aimed at this view's tree
     /// (`ViewTree::activate`, carried here by the seat's turn). Fresh for
     /// `ACTIVATION_EXPIRY`; a gated call (`link.open`, the clipboard) takes
-    /// it, so one input admits one call (`take_activation`).
-    pub activation: Option<rt::time::Instant>,
+    /// it, so one input admits one call (`take_activation`). An op whose program is asked first
+    /// whether it takes something away holds the press meanwhile, and spends it with its card.
+    pub activation: Option<Press>,
     pub held: Holding,
     pub program: &'static str,
     /// The seat entity showing this seat (`Seat.instance`;
@@ -81,6 +117,7 @@ pub(super) struct View {
     #[cfg(feature = "door")]
     call: std::sync::Arc<super::seat::past_a_slice::Call>,
     pub listing: Listing,
+    pub older: Older,
     /// The code this instance was seated from (`seated_from`), kept so a
     /// seat its pane let go steps back to it (`seat::let_go`) rather than
     /// loading again; none for an instance seated another way.
@@ -158,10 +195,8 @@ pub(super) struct View {
     pub visible: bool,
     pub visibility_change: Option<bool>,
     /// `visible`, for the kernel's tasks: on a phone a node subscription
-    /// follows the node only while its view is on screen
-    /// (`kernel::node::Wanted`).
+    /// begins once its view is on screen (`kernel::node::Wanted`).
     pub(crate) on_screen: tokio::sync::watch::Sender<bool>,
-    pub(crate) presented: tokio::sync::watch::Sender<bool>,
     /// Whether the app is in front (`kernel::set_in_front`), as this
     /// view's tasks read it.
     pub(crate) in_front: tokio::sync::watch::Receiver<bool>,
@@ -188,11 +223,10 @@ pub(super) struct View {
     pub(in crate::runtime) carried: kernel::Carried,
     /// The tracks this view publishes, where its `live.send`s go.
     pub tracks: kernel::live::Tracks,
-    #[cfg(feature = "sockets")]
-    pub sockets: kernel::socket::Sockets,
     #[cfg(feature = "call")]
     pub voice_calls: kernel::voice::Calls,
     pub allowed: super::consent::Allowed,
+    pub(in crate::runtime) farewell: Option<kernel::Farewell>,
     /// Pending host requests and subscriptions, each owned by this view
     /// the kernel opened for it: retired with the cancel, and with the view.
     pub tasks: Vec<(u64, kernel::NodeTask)>,
@@ -221,8 +255,8 @@ pub(super) struct View {
     /// to dispatch — the first redraw does that, without another tick.
     pub staged: bool,
     /// A program's notifier, not a pane's view (`runtime::notifier`), and
-    /// the entries it is seated by: no tree, ticked with borsh answers and
-    /// answering a borsh turn (`wire::notifier`), never on the window thread.
+    /// the entries it is seated by: no tree, ticked with answers and
+    /// answering a turn (`wire::notifier`), never on the window thread.
     pub(crate) notifier: Option<crate::contract::Entries>,
     /// The route this view last named as the one it shows (`host.showing`),
     /// which `host.screen` lists while the view is on screen.
@@ -420,6 +454,18 @@ impl View {
     pub fn take_touched(&mut self) -> Touched {
         std::mem::take(&mut self.touched)
     }
+
+    /// Ends the instance for `why`: it is never entered again.
+    pub(in crate::runtime) fn end(&mut self, why: String) {
+        self.fault = Some(why);
+        self.say_farewell();
+    }
+
+    pub(in crate::runtime) fn say_farewell(&mut self) {
+        if let Some(farewell) = self.farewell.take() {
+            farewell.send(&self.connection, self.program);
+        }
+    }
 }
 
 /// One `view_perf` line as an installed instance leaves: a swap drops the
@@ -427,6 +473,7 @@ impl View {
 /// leaves the screen with it.
 impl Drop for View {
     fn drop(&mut self) {
+        self.say_farewell();
         if self.installed_generation.is_some() {
             crate::perf::retire(self.program, self.instance);
         }
@@ -557,12 +604,16 @@ pub(super) fn level(wire: &str) -> u32 {
 
 /// A view built at another wire level than this app's, as the words its
 /// failures carry; `None` for one built at this app's.
-pub(super) fn foreign_wire(id: &str) -> Option<String> {
-    (level(id) != wire::WIRE_LEVEL).then(|| {
-        format!(
-            "this view was built at wire level {} ({id}); this app reads level {}",
-            level(id),
-            wire::WIRE_LEVEL
+pub(super) fn foreign_wire(id: &str) -> Option<Phrase> {
+    let (built, read) = (level(id), wire::WIRE_LEVEL);
+    (built != read).then(|| {
+        phrase(
+            format!(
+                "this view was built at wire level {built} ({id}); this app reads level {read}"
+            ),
+            format!(
+                "이 화면은 규격 단계 {built}({id})로 만들어졌고 이 앱은 단계 {read}을(를) 읽습니다"
+            ),
         )
     })
 }

@@ -405,13 +405,6 @@ fn opening(
     Some((program, route))
 }
 
-pub(super) fn shows(link: &str, parent: &Parent, cx: &App) -> Option<wire::methods::Shows> {
-    let (program, _) = opening(link, false, parent, cx)?;
-    let chain = parent.network.chain().unwrap_or_default();
-    let stills = crate::runtime::opens::draws_stills(chain, program);
-    Some(wire::methods::Shows { stills })
-}
-
 fn seat(
     program: &'static str,
     route: Option<String>,
@@ -504,9 +497,7 @@ fn passes_up_from_a_frame(intent: &Intent) -> bool {
         | Intent::Trails(_)
         | Intent::FrameAsk(..)
         | Intent::FrameAnswer(..)
-        | Intent::LinkShows(..)
         | Intent::Create(..)
-        | Intent::Act(..)
         | Intent::MeasureText(..)
         | Intent::Stopped(_)
         | Intent::Reveal(_) => false,

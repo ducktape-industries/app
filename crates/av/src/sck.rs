@@ -1,6 +1,7 @@
 //! macOS: the display, window or app the person picks in the system's sharing picker (macOS 14 on;
 //! before it the main display) through a ScreenCaptureKit stream of ours, at most SCREEN_FPS a
 //! second at its size in points, and when asked the Mac's sound, none of ours; Gone when it stops.
+use ducktape_locale::{Phrase, phrase};
 use std::ffi::c_void;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError, mpsc};
@@ -21,7 +22,7 @@ use objc2_screen_capture_kit::{
 };
 
 use crate::backend::{Got, Source, Status};
-use crate::feed::CameraFeed;
+use crate::feed::{CameraFeed, theirs};
 use crate::screen::SCREEN_FPS;
 
 #[link(name = "CoreGraphics", kind = "framework")]
@@ -88,8 +89,7 @@ define_class!(
     unsafe impl SCStreamDelegate for Output {
         #[unsafe(method(stream:didStopWithError:))]
         fn stopped(&self, _: &SCStream, error: &NSError) {
-            let why = error.localizedDescription().to_string();
-            let _ = self.ivars().tell.send(Err(Status::Gone(why)));
+            let _ = self.ivars().tell.send(Err(Status::Gone(theirs(error))));
         }
     }
 );
@@ -154,7 +154,7 @@ define_class!(
     unsafe impl SCContentSharingPickerObserver for Picker {
         #[unsafe(method(contentSharingPicker:didCancelForStream:))]
         fn cancelled(&self, _: &SCContentSharingPicker, _: Option<&SCStream>) {
-            self.ivars().answer(Err(Status::Gone(String::new())));
+            self.ivars().answer(Err(Status::Gone(Phrase::default())));
         }
 
         #[unsafe(method(contentSharingPicker:didUpdateWithFilter:forStream:))]
@@ -172,8 +172,7 @@ define_class!(
 
         #[unsafe(method(contentSharingPickerStartDidFailWithError:))]
         fn failed(&self, error: &NSError) {
-            let why = error.localizedDescription().to_string();
-            self.ivars().answer(Err(Status::Failed(why)));
+            self.ivars().answer(Err(Status::failed(error)));
         }
     }
 );
@@ -252,7 +251,7 @@ fn pick(feed: &CameraFeed) -> Result<(Picking, Option<Retained<SCContentFilter>>
     let (tell, picks) = mpsc::channel();
     let stopped = tell.clone();
     feed.once_stopped(move || {
-        let _ = stopped.send(Err(Status::Gone(String::new())));
+        let _ = stopped.send(Err(Status::Gone(Phrase::default())));
     });
     let observer = Picker::new(Picks {
         first: Mutex::new(Some(tell)),
@@ -270,7 +269,7 @@ fn pick(feed: &CameraFeed) -> Result<(Picking, Option<Retained<SCContentFilter>>
             picker.present();
         }
     });
-    let picked = picks.recv().unwrap_or(Err(Status::Gone(String::new())));
+    let picked = picks.recv().unwrap_or(Err(Status::Gone(Phrase::default())));
     let picking = Picking(Some(observer));
     Ok((picking, Some(picked?.0)))
 }
@@ -310,9 +309,7 @@ fn main_display() -> Result<Retained<SCDisplay>, Status> {
                         .or(first)
                         .ok_or(Status::NoDevice)
                 }
-                (None, Some(error)) => {
-                    Err(Status::Failed(error.localizedDescription().to_string()))
-                }
+                (None, Some(error)) => Err(Status::failed(error)),
                 (None, None) => Err(Status::NoDevice),
             };
             let _ = tell.send(found);
@@ -379,8 +376,7 @@ pub(crate) fn open(feed: &Arc<CameraFeed>) -> Result<Screen, Status> {
         sound,
     });
     let queue = DispatchQueue::new("industries.ducktape.screen", None);
-    let failed =
-        |error: Retained<NSError>| Status::Failed(error.localizedDescription().to_string());
+    let failed = |error: Retained<NSError>| Status::failed(&*error);
     // SAFETY: ScreenCaptureKit's documented calls, on this thread of ours (none needs the main one)
     // SAFETY: whether this macOS captures sound, asked of a configuration of ours
     let hears = asked
@@ -419,7 +415,7 @@ pub(crate) fn open(feed: &Arc<CameraFeed>) -> Result<Screen, Status> {
     let (started, start) = mpsc::channel();
     let handler = RcBlock::new(move |error: *mut NSError| {
         // SAFETY: the error the system lends for this call, if any
-        let why = unsafe { error.as_ref() }.map(|error| error.localizedDescription().to_string());
+        let why = unsafe { error.as_ref() }.map(|error| theirs(error));
         let _ = started.send(why);
     });
     // SAFETY: as above; the system copies the block and calls it once
@@ -435,9 +431,10 @@ pub(crate) fn open(feed: &Arc<CameraFeed>) -> Result<Screen, Status> {
             _picking: picking,
         }),
         Ok(Some(why)) => Err(Status::Failed(why)),
-        Err(_) => Err(Status::Failed(
-            "the screen stopped before it started".into(),
-        )),
+        Err(_) => Err(Status::Failed(phrase(
+            "The screen share stopped before it started.",
+            "화면 공유가 시작되기 전에 멈췄습니다.",
+        ))),
     }
 }
 
@@ -451,7 +448,7 @@ impl Source for Screen {
             }
             Err(mpsc::RecvTimeoutError::Timeout) if self.shown => Ok(Got::Frame),
             Err(mpsc::RecvTimeoutError::Timeout) => Ok(Got::Nothing),
-            Err(mpsc::RecvTimeoutError::Disconnected) => Err(Status::Gone(String::new())),
+            Err(mpsc::RecvTimeoutError::Disconnected) => Err(Status::Gone(Phrase::default())),
         }
     }
 }

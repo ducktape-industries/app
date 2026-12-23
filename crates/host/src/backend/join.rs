@@ -7,6 +7,7 @@
 //! approves. (The desktop's other way in, a recovery key, is the desktop
 //! shell's `backend/recovery.rs`.)
 
+use ducktape_locale::{Phrase, phrase};
 use noded_client::join::{self, Request};
 
 use super::identity::{invite_spent, standing_invite};
@@ -23,18 +24,23 @@ pub async fn join_from_device(
     client: &RpcClient,
     seat: &NetworkSeat,
     code: &str,
-) -> Result<(), String> {
+) -> Result<(), Phrase> {
     let network = seat.network();
-    let key = seat.seated_signer().map_err(|refusal| refusal.message)?;
+    let key = seat.seated_signer().map_err(|refusal| refusal.0)?;
     let label = crate::contract::os().facts().device_label;
     let relay = auth_page();
-    let scheme = seat.seated_scheme().map_err(|refusal| refusal.message)?;
+    let scheme = seat.seated_scheme().map_err(|refusal| refusal.0)?;
     let invite = standing_invite(client, seat, scheme).await;
     let spends = invite.is_some();
     let joining = join::join_from_device(client, &relay, network, code, &key, label, invite);
     rt::time::timeout(JOIN_WAIT, joining)
         .await
-        .unwrap_or_else(|_| Err("This code ran out. Make a new one.".into()))?;
+        .unwrap_or_else(|_| {
+            Err(phrase(
+                "This code ran out. Make a new one.",
+                "코드가 만료됐습니다. 새로 만드세요.",
+            ))
+        })?;
     if spends {
         invite_spent(client);
     }
@@ -42,7 +48,7 @@ pub async fn join_from_device(
 }
 
 /// The request a new device put up under `code`, on the auth page's relay.
-pub async fn find_request(client: &RpcClient, code: &str) -> Result<Request, String> {
+pub async fn find_request(client: &RpcClient, code: &str) -> Result<Request, Phrase> {
     join::find_request(client, &auth_page(), code).await
 }
 
@@ -53,8 +59,8 @@ pub async fn approve(
     account: u64,
     code: &str,
     request: &Request,
-) -> Result<(), String> {
-    let key = seat.seated_signer().map_err(|refusal| refusal.message)?;
+) -> Result<(), Phrase> {
+    let key = seat.seated_signer().map_err(|refusal| refusal.0)?;
     let network = seat.network();
     join::approve(client, &auth_page(), network, account, code, request, &key).await
 }

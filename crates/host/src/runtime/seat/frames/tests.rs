@@ -221,9 +221,6 @@ fn a_preview_shows_its_own_body_but_cannot_unfold_more_links(cx: &mut TestAppCon
     let detail = seated(&shown(&feed, cx), &at("preview"));
     let link = "test:frames-feed/7";
     let card = Framed::Card(link.into());
-    detail.update(cx, |seat, cx| {
-        assert_eq!(shows(link, &seat.frame_parent(), cx), None);
-    });
     reconcile(&detail, &[("part", link)], cx);
     assert_eq!(shown(&detail, cx)[&at("part")], card);
     let Framed::Seated(inner) = place_body(&detail, link, cx) else {
@@ -691,43 +688,6 @@ fn an_ask_no_embedder_view_hears_is_refused_unheard(cx: &mut TestAppContext) {
     );
 }
 
-#[gpui_kit::test]
-fn a_view_hears_how_each_link_shows_as_its_frame_would_open_it(cx: &mut TestAppContext) {
-    let network = crate::runtime::Network::new();
-    cx.update(gpui_kit::init);
-    let seat = cx.new(|cx| Seat::on(network.clone(), "frames-shows", instance(), cx));
-    seat.update(cx, |seat, _| seat.set_opener(opener()));
-    ready(&seat, cx);
-    crate::runtime::opens::seen("", "frames-shows-still", Vec::new(), true);
-    let links: Vec<String> = [
-        "test:frames-shows-still/frame-1",
-        "test:frames-shows-live",
-        "test:frames-shows",
-        "nothing-opens-this",
-    ]
-    .map(str::to_owned)
-    .into();
-    let asked = wire::methods::LinkShows::encode_request(&links);
-    seat.update(cx, |seat, cx| {
-        seat.with_view_for_test(|view| {
-            let link = wire::methods::Capability::Link;
-            let routed = crate::runtime::kernel::answer(view, link, "shows", 9, &asked, &None);
-            assert!(routed, "link.shows is the kernel's");
-        });
-        seat.finish_intents_for_test(cx);
-    });
-    let shows = reply_of(&seat, 9, cx)
-        .map(|reply| reply.map(|bytes| wire::methods::LinkShows::decode_reply(&bytes).unwrap()));
-    let still = Some(wire::methods::Shows { stills: true });
-    let live = Some(wire::methods::Shows { stills: false });
-    assert_eq!(
-        shows,
-        Some(Ok(vec![still, live, None, None])),
-        "a link answers as its frame would open it: its view's stills, or none for a card"
-    );
-    crate::runtime::opens::seen("", "frames-shows-still", Vec::new(), false);
-}
-
 fn stopping_frame(
     name: &'static str,
     on_stopped: Option<u32>,
@@ -782,12 +742,20 @@ fn a_frame_that_stops_tells_its_embedders_on_stopped_once(cx: &mut TestAppContex
     let (parent, child) = stopping_frame("frames-stops", Some(4), cx);
     let loading = Standin {
         loading: true,
-        ..Standin::from("loading".to_owned())
+        ..Standin::from(ducktape_locale::Phrase::as_is("loading"))
     };
     stand_in(&child, loading, cx);
     assert!(stops_told(&parent, cx).is_empty(), "a load is no stop");
-    stand_in(&child, Standin::from("out of fuel".to_owned()), cx);
-    stand_in(&child, Standin::from("trapped".to_owned()), cx);
+    stand_in(
+        &child,
+        Standin::from(ducktape_locale::Phrase::as_is("out of fuel")),
+        cx,
+    );
+    stand_in(
+        &child,
+        Standin::from(ducktape_locale::Phrase::as_is("trapped")),
+        cx,
+    );
     assert_eq!(stops_told(&parent, cx), vec![(4, "out of fuel".to_owned())]);
 }
 
@@ -795,7 +763,11 @@ fn a_frame_that_stops_tells_its_embedders_on_stopped_once(cx: &mut TestAppContex
 fn a_frame_with_no_on_stopped_stops_unheard(cx: &mut TestAppContext) {
     use super::super::standin::Standin;
     let (parent, child) = stopping_frame("frames-stops-unheard", None, cx);
-    stand_in(&child, Standin::from("out of fuel".to_owned()), cx);
+    stand_in(
+        &child,
+        Standin::from(ducktape_locale::Phrase::as_is("out of fuel")),
+        cx,
+    );
     assert!(stops_told(&parent, cx).is_empty());
 }
 

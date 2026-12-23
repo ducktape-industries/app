@@ -57,7 +57,7 @@ fn a_seat_is_prepared_by_its_stage_and_by_new_code_on_its_way() {
     for slot in [
         compiled(),
         Slot::Empty,
-        Slot::Failed(Failure::Refused("x".into()), None),
+        Slot::Failed(Failure::Refused(words::own("x")), None),
     ] {
         assert_eq!(prep(slot), Prep::Settled);
     }
@@ -393,6 +393,23 @@ fn new_code_over_a_held_view_counts_as_being_prepared() {
     assert_eq!(lock(&same_seat).prep(), Prep::Settled);
 }
 
+#[test]
+fn why_a_view_is_not_there_is_said_in_both_languages() {
+    use crate::backend::blobs::Fetch;
+    let silent = phrase("it did not answer", "답하지 않았습니다");
+    let fetched = [
+        (Fetch::Unreachable(silent), "답하지 않았습니다"),
+        (
+            Fetch::NotHeld,
+            "노드가 이 데이터를 아직 갖고 있지 않습니다.",
+        ),
+    ];
+    for (fetch, korean) in fetched {
+        let standin = standin::Standin::from(&Failure::of(fetch));
+        assert_eq!(standin.words.of(Tongue::Korean), korean);
+    }
+}
+
 /// A view that fails to load is held off under the blob the roster names,
 /// not under its own section's hash: the two never match, and keying on
 /// the section had every block reload the failed view.
@@ -407,7 +424,7 @@ fn a_failed_view_is_held_off_under_the_code_the_roster_names() {
         Some(code),
         Unloaded {
             hash: Some(section),
-            failure: Failure::Refused("not a view".into()),
+            failure: Failure::Refused(words::own("not a view")),
         },
     );
     assert!(matches!(locked.slot, Slot::Failed(..)));
@@ -426,7 +443,7 @@ fn a_failed_view_is_held_off_under_the_code_the_roster_names() {
         Some(code),
         Unloaded {
             hash: None,
-            failure: Failure::Unreachable("no node".into()),
+            failure: Failure::Unreachable(words::own("no node")),
         },
     );
     assert_eq!(locked.retry.as_ref().unwrap().code, None);
@@ -966,6 +983,11 @@ fn programs_swapping(program: &str, at: u64) -> (::program::MockHost, abi::BlobI
     .unwrap();
     let body = b"scheduled code";
     let scheduled = ::program::blob_id(HashKind::Sha256, CODE_KIND, body).unwrap();
+    let blob = abi::Blob {
+        kind: CODE_KIND.into(),
+        body: body.to_vec(),
+    };
+    store.borrow_mut().blobs.insert(scheduled, blob);
     let held: Sibling = Box::new(move |_, _| {
         Ok(abi::encode(&::blobs::Reply::Held(Some(::blobs::Holding {
             bundle: 0,
@@ -1813,7 +1835,6 @@ fn a_started_view_is_listed_by_every_line_of_its_manifest() {
         ("icon", "icons/hammer.svg"),
         ("tint", "orange"),
         ("width", "1180"),
-        ("hosts", "wss://example.com,"),
         ("group", "Monitor"),
         ("height", "780"),
         ("order", "3"),
@@ -1823,10 +1844,7 @@ fn a_started_view_is_listed_by_every_line_of_its_manifest() {
     let default = crate::runtime::Listing::default();
     assert!(read.doorless);
     assert_ne!((&read.group, &read.order), (&default.group, &default.order));
-    assert_ne!(
-        (&read.hosts, &read.height),
-        (&default.hosts, &default.height)
-    );
+    assert_ne!(read.height, default.height);
     let started = View::started_for_test(&Network::new(), "listed-whole", &bytes);
     assert_eq!(Slot::Ready(Box::new(started)).listing(), Some(&read));
 }

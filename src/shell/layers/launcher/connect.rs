@@ -23,13 +23,11 @@ impl LauncherLayer {
         let note = [&session.endpoint_error, &session.unreached, &session.error]
             .into_iter()
             .find(|note| !note.is_empty())
-            .cloned();
+            .map(|note| note.of(t).clone());
         let input = self.fields.endpoint.input(
             "endpoint",
             TextField {
-                label: t
-                    .says("Node address or access info", "노드 주소 또는 접속 정보")
-                    .into(),
+                label: t.says("Node address or access info", "노드 주소 또는 접속 정보"),
                 private: false,
                 error: note.clone(),
                 size: 15.,
@@ -91,7 +89,10 @@ impl LauncherLayer {
             let danger = ink.danger;
             let pick = div()
                 .id(SharedString::from(format!("recent/{}", entry.url)))
-                .control(Role::Button, SharedString::from(entry.label()))
+                .control(
+                    Role::Button,
+                    ducktape_host::locale::Words::as_is(entry.label()),
+                )
                 .cursor_pointer()
                 .flex_1()
                 .min_w_0()
@@ -127,10 +128,10 @@ impl LauncherLayer {
                 .id(SharedString::from(format!("forget/{}", entry.url)))
                 .control(
                     Role::Button,
-                    SharedString::from(t.says(
+                    t.says(
                         format!("Forget {}", entry.named()),
                         format!("{} 잊기", entry.named()),
-                    )),
+                    ),
                 )
                 .cursor_pointer()
                 .flex_shrink_0()
@@ -196,18 +197,18 @@ impl LauncherLayer {
         self.frame(
             LauncherScreen {
                 id: "connect",
-                caption: caption.into(),
+                caption,
                 now: None,
                 footer: Footer {
                     nudge: session
                         .connecting
-                        .then(|| t.says("Moves on by itself when the node answers.", "노드가 응답하면 저절로 넘어갑니다.").into()),
+                        .then(|| t.says("Moves on by itself when the node answers.", "노드가 응답하면 저절로 넘어갑니다.")),
                     actions: vec![connect],
                     ..Footer::default()
                 },
-                label: t.says("Network", "네트워크").into(),
-                headline: t.says("Connect to a network", "네트워크에 연결").into(),
-                lead: Some(t.says("Any node on it will do. The node serves the programs you use and keeps your account.", "그 네트워크의 노드라면 어느 것이든 됩니다. 노드가 내가 쓰는 프로그램을 제공하고 내 계정을 지킵니다.").into()),
+                label: t.says("Network", "네트워크"),
+                headline: t.says("Connect to a network", "네트워크에 연결"),
+                lead: Some(t.says("Any node on it will do. The node serves the programs you use and keeps your account.", "그 네트워크의 노드라면 어느 것이든 됩니다. 노드가 내가 쓰는 프로그램을 제공하고 내 계정을 지킵니다.")),
                 body: std::iter::once(form.into_any_element())
                     .chain(recent)
                     .chain(std::iter::once(set_up))

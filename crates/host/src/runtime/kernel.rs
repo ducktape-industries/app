@@ -10,6 +10,7 @@ use futures::future::LocalBoxFuture;
 
 use super::{Intent, Topic, View, wire};
 use crate::backend::{self, RpcClient, refused};
+use ducktape_locale::{Tongue, Words};
 use wire::methods::{self, Capability, Method as _, refusal};
 
 fn host_fault(error: impl std::fmt::Display) -> wire::Error {
@@ -24,66 +25,15 @@ fn malformed(error: impl std::fmt::Display) -> wire::Error {
 /// why not. Every method in this file hands back exactly this.
 pub(super) type Answer = Result<Vec<u8>, wire::Error>;
 
-// The kinds this host answers (`host.methods`): every method but those its
-// build or its platform has none of, the ones `answer` hands back as
-// unknown (`return false`) where they are.
-const NOT_HOSTED: [&str; 5] = [
-    methods::NotifyNeeds::KIND,
-    "notify.opening",
-    "notify.opened",
-    "recipient.list",
-    "recipient.call",
-];
-
-fn unhosted(kind: &str) -> bool {
-    NOT_HOSTED.contains(&kind) || methods::RETIRED.contains(&kind)
+pub(super) fn done() -> Answer {
+    Ok(wire::encode(&()))
 }
 
 fn seated_account(props: &Option<Vec<u8>>) -> Option<u64> {
     props
         .as_deref()
-        .and_then(|props| wire::methods::decode::<wire::methods::Session>(props).ok())
+        .and_then(|props| wire::decode::<wire::methods::Session>(props).ok())
         .and_then(|session| session.account)
-}
-
-const CATCHES: bool = cfg!(feature = "catch");
-
-fn hosted(floats: bool, slotted: bool) -> Vec<String> {
-    let floating = ["host.float", "host.unfloat", "host.placement"];
-    let captures = [
-        "camera.devices",
-        "microphone.devices",
-        "microphone.chime",
-        "sound.play",
-    ];
-    let sockets = ["socket.open", "socket.send"];
-    let voices = [
-        "voice.open",
-        "voice.answer",
-        "voice.seal",
-        "voice.accept",
-        "voice.send",
-        "voice.mute",
-        "voice.output",
-        "voice.farewell",
-    ];
-    let rooms = ["voice.lend", "voice.join"];
-    let device_shared = ["store.turn"];
-    methods::ALL
-        .iter()
-        .filter(|kind| floats || !floating.contains(kind))
-        .filter(|kind| cfg!(feature = "av") || !captures.contains(kind))
-        .filter(|kind| cfg!(feature = "sockets") || !sockets.contains(kind))
-        .filter(|kind| cfg!(feature = "call") || !voices.contains(kind))
-        .filter(|kind| {
-            cfg!(all(feature = "call", not(feature = "browser"))) || !rooms.contains(kind)
-        })
-        .filter(|kind| super::store::SHARED_ACROSS_INSTANCES || !device_shared.contains(kind))
-        .filter(|kind| !unhosted(kind))
-        .filter(|kind| slotted || !kind.starts_with("slot."))
-        .filter(|kind| CATCHES || **kind != methods::LinkCatch::KIND)
-        .map(|kind| (*kind).to_owned())
-        .collect()
 }
 
 pub(super) mod describe;
@@ -92,8 +42,6 @@ mod node;
 mod perf;
 mod random;
 mod session;
-#[cfg(feature = "sockets")]
-pub(super) mod socket;
 #[cfg(feature = "call")]
 #[cfg_attr(feature = "browser", path = "kernel/voice_page.rs")]
 pub(super) mod voice;
@@ -103,24 +51,27 @@ mod voice_items;
 mod voice_room;
 #[cfg(feature = "call")]
 mod voice_seal;
-pub use node::{Answered, Sent, Writes, artifact, send_landed, writes};
 pub(super) use node::{Reads, WriteQueue, spawn_reads};
-pub mod act;
+pub use node::{Sent, artifact, send_landed};
+pub use node::{StandingAnswer, Writes, standing_answer, writes};
 pub mod acts;
 pub mod create;
 mod framing;
 mod handed;
+mod hosted;
 mod items;
 mod lists;
-mod reads;
+pub(super) mod reads;
 mod replies;
 pub(super) mod screen;
 pub mod slot;
 
+use hosted::hosted;
 #[cfg(test)]
 pub(super) use node::hold_for_test;
 pub(super) use node::{
-    Carried, Joints, NodeTask, carried, reconnected, spawn_host_subscription, spawn_reply,
+    Carried, Farewell, Joints, NodeTask, carried, farewells, reconnected, spawn_host_subscription,
+    spawn_reply,
 };
 use node::{
     blob_get, blob_manifest, blob_section, block, blocks, changes, facts, heads, invite, link_read,
@@ -257,7 +208,7 @@ pub(super) fn answer(
     match (capability, operation) {
         (Capability::Recipient, _) => return false,
         (Capability::Host, "visible") => {
-            if !payload.is_empty() {
+            if wire::decode_asked::<()>(payload).is_err() {
                 view.refuse(
                     id,
                     refusal::MALFORMED_REQUEST,
@@ -265,14 +216,14 @@ pub(super) fn answer(
                 );
                 return true;
             }
-            let visible = methods::encode(&view.visible);
+            let visible = wire::encode(&view.visible);
             view.subscribe(Topic::Visible, id, Some(visible));
         }
         // a host with no window to float a pane into (a phone's) knows
         // none of the three
         (Capability::Host, "float" | "unfloat" | "placement") if !view.floats => return false,
         (Capability::Host, "debug") => {
-            if !payload.is_empty() {
+            if wire::decode_asked::<()>(payload).is_err() {
                 view.refuse(
                     id,
                     refusal::MALFORMED_REQUEST,
@@ -281,7 +232,7 @@ pub(super) fn answer(
                 return true;
             }
             let on = *view.debug_mode.borrow_and_update();
-            view.subscribe(Topic::Debug, id, Some(methods::encode(&on)));
+            view.subscribe(Topic::Debug, id, Some(wire::encode(&on)));
         }
         (Capability::Perf, "views") => match methods::PerfViews::decode_request(payload) {
             Ok(ask) => node::spawn_reply(view, id, async move {
@@ -290,7 +241,7 @@ pub(super) fn answer(
             Err(error) => view.refuse(id, refusal::MALFORMED_REQUEST, error),
         },
         (Capability::Perf, "record") => {
-            if !payload.is_empty() {
+            if wire::decode_asked::<()>(payload).is_err() {
                 view.refuse(
                     id,
                     refusal::MALFORMED_REQUEST,
@@ -299,13 +250,12 @@ pub(super) fn answer(
                 return true;
             }
             view.record_holds.push((id, crate::perf::watch()));
-            view.stream_item(id, methods::encode(&true));
+            view.stream_item(id, wire::encode(&true));
         }
-        (Capability::Notify, "needs") => return false,
         (Capability::Key, "mls") => return false,
         (Capability::Key, "mls_turn") => return false,
         (Capability::Notify, "answered") => {
-            if !payload.is_empty() {
+            if wire::decode_asked::<()>(payload).is_err() {
                 view.refuse(
                     id,
                     refusal::MALFORMED_REQUEST,
@@ -325,7 +275,7 @@ pub(super) fn answer(
             view.reply(id, Ok(methods::HostMethods::encode_reply(&hosted)));
         }
         (Capability::Host, "placement") => {
-            if !payload.is_empty() {
+            if wire::decode_asked::<()>(payload).is_err() {
                 view.refuse(
                     id,
                     refusal::MALFORMED_REQUEST,
@@ -333,14 +283,14 @@ pub(super) fn answer(
                 );
                 return true;
             }
-            let placement = methods::encode(&view.placement);
+            let placement = wire::encode(&view.placement);
             view.subscribe(Topic::Placement, id, Some(placement));
         }
         // a window above every other app's: only at the person's press or
         // key (a view on a clock never raises one), taken by the ask. The
         // reply is what the platform allows; `host.placement` follows with
         // what it did
-        (Capability::Host, "float") => match methods::decode::<methods::Float>(payload) {
+        (Capability::Host, "float") => match wire::decode_asked::<methods::Float>(payload) {
             Ok(float) if floatable(&float) => {
                 if !view.take_activation() {
                     view.refuse(
@@ -355,7 +305,7 @@ pub(super) fn answer(
                     floating: true,
                     on_top: float.on_top && view.keeps_above,
                 };
-                view.reply(id, Ok(methods::encode(&placement)));
+                view.reply(id, Ok(wire::encode(&placement)));
             }
             Ok(_) => view.refuse(
                 id,
@@ -365,26 +315,26 @@ pub(super) fn answer(
             Err(error) => view.refuse(id, refusal::MALFORMED_REQUEST, error),
         },
         // it only takes a window away: no press needed
-        (Capability::Host, "unfloat") => match methods::decode::<()>(payload) {
+        (Capability::Host, "unfloat") => match wire::decode_asked::<()>(payload) {
             Ok(()) => {
                 view.intents.push(Intent::Unfloat);
-                view.reply(id, Ok(Vec::new()));
+                view.done(id);
             }
             Err(error) => view.refuse(id, refusal::MALFORMED_REQUEST, error),
         },
         // the route the view shows, and the routes its program's views
         // show on screen (`screen`)
-        (Capability::Host, "showing") => match methods::decode::<String>(payload) {
+        (Capability::Host, "showing") => match wire::decode_asked::<String>(payload) {
             Ok(route) => {
                 view.intents.push(Intent::Showing(route.clone()));
                 view.showing = Some(route);
                 view.screen_moved();
-                view.reply(id, Ok(methods::encode(&())));
+                view.done(id);
             }
             Err(error) => view.refuse(id, refusal::MALFORMED_REQUEST, error),
         },
         (Capability::Host, "screen") => {
-            if !payload.is_empty() {
+            if wire::decode_asked::<()>(payload).is_err() {
                 view.refuse(
                     id,
                     refusal::MALFORMED_REQUEST,
@@ -394,21 +344,23 @@ pub(super) fn answer(
             }
             screen::follow(view, id);
         }
-        (Capability::Host, "navigate") => match methods::decode::<methods::Navigation>(payload) {
-            Ok(step) => {
-                let back = step == methods::Navigation::Back;
-                let refused = back && !view.take_activation();
-                if refused {
-                    view.refuse(id, refusal::NEEDS_GESTURE, "Back needs a press or key");
-                    return true;
+        (Capability::Host, "navigate") => {
+            match wire::decode_asked::<methods::Navigation>(payload) {
+                Ok(step) => {
+                    let back = step == methods::Navigation::Back;
+                    let refused = back && !view.take_activation();
+                    if refused {
+                        view.refuse(id, refusal::NEEDS_GESTURE, "Back needs a press or key");
+                        return true;
+                    }
+                    view.intents.push(Intent::Navigate(step));
+                    view.done(id);
                 }
-                view.intents.push(Intent::Navigate(step));
-                view.reply(id, Ok(Vec::new()));
+                Err(error) => view.refuse(id, refusal::MALFORMED_REQUEST, error),
             }
-            Err(error) => view.refuse(id, refusal::MALFORMED_REQUEST, error),
-        },
+        }
         (Capability::Host, "return") => {
-            if !payload.is_empty() {
+            if wire::decode_asked::<()>(payload).is_err() {
                 view.refuse(id, refusal::MALFORMED_REQUEST, "return takes no payload");
                 return true;
             }
@@ -416,7 +368,7 @@ pub(super) fn answer(
             view.sync_route();
         }
         (Capability::Host, "route") => {
-            if !payload.is_empty() {
+            if wire::decode_asked::<()>(payload).is_err() {
                 view.refuse(
                     id,
                     refusal::MALFORMED_REQUEST,
@@ -496,36 +448,26 @@ pub(super) fn answer(
                 "host_call.invite.device",
             )
         }
-        // a write: to any program, after the person's native yes where
-        // the op removes or suspends a key or an agent, or is a view no
-        // vote reviewed writing to a role (`consent::needed`)
+        // a write: to any program, after the person's native yes where the
+        // program says the op takes something away, or a view no vote
+        // reviewed writes to a role (`consent`)
         (Capability::Op, "submit") => {
             let Some(call) = node::enveloped(view, id, payload) else {
                 return true;
             };
-            let own = seated_account(props);
-            let roles = view.connection.on.roster().roles();
-            let allowed = view.allowed.holds(&call.target);
-            match super::consent::needed(
-                view.program,
-                roles.as_ref(),
-                &call.target,
-                &call.body,
-                own,
-            ) {
-                None => spawn_submit(view, id, payload),
-                Some(_) if allowed => spawn_submit(view, id, payload),
-                Some(words) => node::spawn_consented(view, id, payload, call, words),
-            }
+            spawn_submit(view, id, call, seated_account(props));
         }
         (Capability::Op, "bulk") => node::spawn_bulk(view, id, payload, seated_account(props)),
-        (Capability::Op, "allow") => node::allow(view, id, payload, seated_account(props)),
+        (Capability::Op, "allow") => node::allow(view, id, payload),
         (Capability::Op, "held") => node::held(view, id, payload),
+        (Capability::Op, "farewell") => {
+            node::leave_farewell(view, id, payload, seated_account(props))
+        }
         // blobs put in the person's name, with no card: the host builds
         // the blobs-role op itself from the bytes the view hands it
         // (`node::put`), so a view can only ask it to keep bytes, never
         // craft a blobs op (a `Receipt`). The card's reason, a view
-        // crafting an op to a role's program (`consent::needed`), does not
+        // crafting an op to a role's program (`consent`), does not
         // arise.
         (Capability::Op, "put") => spawn_put(view, id, payload),
         (Capability::Op, "catalog_put") => spawn_asked(
@@ -570,7 +512,6 @@ pub(super) fn answer(
         #[cfg(feature = "catch")]
         (Capability::Link, "catch") => catch_link(view, id, payload),
         (Capability::Link, "open_from") => open_link_from(view, id, payload),
-        (Capability::Link, "shows") => link_shows(view, id, payload),
         (Capability::Link, "window") => open_link(
             view,
             id,
@@ -584,11 +525,11 @@ pub(super) fn answer(
         // microphone's system settings only where this host has that page
         // (`render/av.rs`); a place this host does not know does not decode
         (Capability::Host, "show") => {
-            match methods::decode::<methods::Place>(payload) {
+            match wire::decode_asked::<methods::Place>(payload) {
                 Ok(methods::Place::Account | methods::Place::AddDevice)
                     if props
                         .as_deref()
-                        .and_then(|props| methods::decode::<methods::Session>(props).ok())
+                        .and_then(|props| wire::decode::<methods::Session>(props).ok())
                         .and_then(|session| session.account)
                         .is_none() =>
                 {
@@ -615,7 +556,7 @@ pub(super) fn answer(
                         return true;
                     }
                     view.intents.push(Intent::Show(place));
-                    view.reply(id, Ok(Vec::new()));
+                    view.done(id);
                 }
                 Err(error) => view.refuse(id, refusal::MALFORMED_REQUEST, error),
             }
@@ -626,16 +567,16 @@ pub(super) fn answer(
         // false`, an unknown request)
         #[cfg(feature = "av")]
         (Capability::Camera, "devices") => {
-            node::spawn_reply(view, id, crate::render::av::cameras())
+            node::spawn_reply(view, id, crate::render::av::cameras(view.tongue()))
         }
         #[cfg(feature = "av")]
         (Capability::Microphone, "devices") => {
-            node::spawn_reply(view, id, crate::render::av::microphones())
+            node::spawn_reply(view, id, crate::render::av::microphones(view.tongue()))
         }
         // the speaker test: a sound, so only at the person's press or key
         // (a view on a clock never chimes), answered once it has sounded
         #[cfg(feature = "av")]
-        (Capability::Microphone, "chime") => match methods::decode::<Option<String>>(payload) {
+        (Capability::Microphone, "chime") => match wire::decode_asked::<Option<String>>(payload) {
             Ok(output) => {
                 if !view.take_activation() {
                     view.refuse(
@@ -650,7 +591,7 @@ pub(super) fn answer(
             Err(error) => view.refuse(id, refusal::MALFORMED_REQUEST, error),
         },
         #[cfg(feature = "av")]
-        (Capability::Sound, "play") => match methods::decode::<methods::SaveFile>(payload) {
+        (Capability::Sound, "play") => match wire::decode_asked::<methods::SaveFile>(payload) {
             Ok(_) if !view.take_activation() => view.refuse(
                 id,
                 refusal::NEEDS_GESTURE,
@@ -660,7 +601,7 @@ pub(super) fn answer(
             Err(error) => view.refuse(id, refusal::MALFORMED_REQUEST, error),
         },
         (Capability::Host, "network_mark") => {
-            let picture = match methods::decode::<Option<[u8; 32]>>(payload) {
+            let picture = match wire::decode_asked::<Option<[u8; 32]>>(payload) {
                 Ok(picture) => picture,
                 Err(error) => {
                     view.refuse(id, refusal::MALFORMED_REQUEST, error);
@@ -680,12 +621,12 @@ pub(super) fn answer(
                 connection: view.connection.rev,
                 picture,
             });
-            view.reply(id, Ok(Vec::new()));
+            view.done(id);
         }
-        (Capability::Host, "badge") => match methods::decode::<i64>(payload).ok() {
+        (Capability::Host, "badge") => match wire::decode_asked::<i64>(payload).ok() {
             Some(count) => {
                 view.intents.push(Intent::Badge(count));
-                view.reply(id, Ok(Vec::new()));
+                view.done(id);
             }
             None => view.refuse(
                 id,
@@ -702,8 +643,6 @@ pub(super) fn answer(
         (Capability::Host, "frame_answer") => framing::answered(view, id, payload),
         (Capability::Host, "create_asks") => create::follow_asks(view, id, payload),
         (Capability::Host, "created") => create::answered(view, id, payload),
-        (Capability::Host, "act_asks") => act::follow_asks(view, id, payload),
-        (Capability::Host, "acted") => act::answered(view, id, payload),
         (Capability::Host, "acts") => acts::offer_acts(view, id, payload),
         (Capability::Host, "act_runs") => acts::follow_runs(view, id, payload),
         (Capability::Host, "act_ran") => acts::answered(view, id, payload),
@@ -712,6 +651,9 @@ pub(super) fn answer(
         (Capability::Host, "read_places") => reads::follow(view, id, payload),
         (Capability::Host, "notice_counts") => reads::count(view, id, payload),
         (Capability::Host, "shown") => reads::told(view, id, payload),
+        (Capability::Host, "reads_owed") => reads::owed(view, id, payload),
+        (Capability::Host, "reads_taken") => reads::taken(view, id, payload),
+        (Capability::Host, "reads_told") => reads::tell(view, id, payload),
         (Capability::Slot, _) if !slot::seated(view) => return false,
         (Capability::Slot, "windows") => slot::follow_windows(view, id),
         (Capability::Slot, "rail") => slot::follow_rail(view, id),
@@ -729,14 +671,11 @@ pub(super) fn answer(
         (Capability::Slot, "endings") => lists::list::<lists::Ending>(view, id, payload),
         (Capability::Slot, "itemed") => lists::follow_listed::<lists::Itemed>(view, id),
         (Capability::Slot, "items_of") => lists::list::<lists::Itemed>(view, id, payload),
-        (Capability::Slot, "opened") => slot::follow_opened(view, id),
         (Capability::Slot, "showing") => slot::follow_showing(view, id),
         (Capability::Slot, "showing_from") => slot::follow_showing_from(view, id),
         (Capability::Slot, "close") => slot::close(view, id, payload),
         (Capability::Slot, "creatables") => create::follow_creatables(view, id),
         (Capability::Slot, "create") => create::create(view, id, payload),
-        (Capability::Slot, "actables") => act::follow_actables(view, id),
-        (Capability::Slot, "act") => act::act(view, id, payload),
         (Capability::Notify, "lists") => lists::follow_asks::<lists::Flat>(view, id, payload),
         (Capability::Notify, "list") => lists::answered::<lists::Flat>(view, id, payload),
         (Capability::Notify, "folder_lists") => {
@@ -749,10 +688,10 @@ pub(super) fn answer(
         (Capability::Notify, "ended") => lists::answered::<lists::Ending>(view, id, payload),
         (Capability::Notify, "items_of") => lists::follow_asks::<lists::Itemed>(view, id, payload),
         (Capability::Notify, "item_of") => lists::answered::<lists::Itemed>(view, id, payload),
-        (Capability::Host, "title") => match methods::decode::<String>(payload) {
+        (Capability::Host, "title") => match wire::decode_asked::<String>(payload) {
             Ok(title) => {
                 view.intents.push(Intent::Title(shown_title(&title)));
-                view.reply(id, Ok(Vec::new()));
+                view.done(id);
             }
             Err(error) => view.refuse(id, refusal::MALFORMED_REQUEST, error),
         },
@@ -780,14 +719,8 @@ pub(super) fn answer(
             Ok(()) => spawn_asked(view, id, payload, node::lane_call, "host_call.lane.call"),
             Err(why) => view.refuse(id, refusal::MALFORMED_REQUEST, why),
         },
-        #[cfg(feature = "sockets")]
-        (Capability::Socket, "open") => socket::open(view, id, payload),
-        #[cfg(feature = "sockets")]
-        (Capability::Socket, "send") => socket::send(view, id, payload),
         #[cfg(feature = "call")]
         (Capability::Voice, "open") => voice::open(view, id, payload),
-        #[cfg(feature = "call")]
-        (Capability::Voice, "answer") => voice::answer(view, id, payload),
         #[cfg(feature = "call")]
         (Capability::Voice, "send") => voice::send(view, id, payload),
         #[cfg(feature = "call")]
@@ -807,15 +740,12 @@ pub(super) fn answer(
         (Capability::Text, "measure") => measure_text(view, id, payload),
         (Capability::Host, "random") => random::random(view, id, payload),
         (Capability::Host, "id") => {
-            let prefix = methods::decode::<String>(payload).unwrap_or_default();
+            let prefix = wire::decode_asked::<String>(payload).unwrap_or_default();
             let prefix = prefix.trim();
             let named =
                 !prefix.is_empty() && prefix.bytes().all(|byte| byte.is_ascii_alphanumeric());
             match named {
-                true => view.reply(
-                    id,
-                    Ok(methods::encode(&noded_client::ids::fresh_id(prefix))),
-                ),
+                true => view.reply(id, Ok(wire::encode(&noded_client::ids::fresh_id(prefix)))),
                 false => view.refuse(id, refusal::MALFORMED_REQUEST, "`host.id` names no prefix"),
             }
         }
@@ -825,7 +755,7 @@ pub(super) fn answer(
 }
 
 fn key_sign(view: &mut View, id: u64, payload: &[u8]) {
-    let signing = match methods::decode::<methods::Signing>(payload) {
+    let signing = match wire::decode_asked::<methods::Signing>(payload) {
         Ok(signing) => signing,
         Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
     };
@@ -846,12 +776,13 @@ fn key_sign(view: &mut View, id: u64, payload: &[u8]) {
     let statement =
         ::program::view_sign::statement(view.program, &signing.purpose, &signing.message);
     node::spawn_reply(view, id, async move {
-        let key = seat.seated_key().await?;
+        let key = seat.seated_key().await.map_err(backend::unsigned)?;
         let namespace = ::program::view_sign::VIEW_SIGN.as_bytes();
         let proof = seat
             .seats()
             .seated_sign(&key, namespace, &statement)
-            .await?;
+            .await
+            .map_err(backend::unsigned)?;
         Ok(methods::KeySign::encode_reply(&proof))
     });
 }
@@ -906,7 +837,7 @@ fn open_link(
     kind: &'static str,
     opened: fn(String) -> Intent,
 ) {
-    let link = match methods::decode::<String>(payload) {
+    let link = match wire::decode_asked::<String>(payload) {
         Ok(link) => link,
         Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
     };
@@ -919,7 +850,7 @@ fn open_link(
         return view.refuse(id, refusal::NEEDS_GESTURE, refused);
     }
     view.intents.push(opened(link));
-    view.reply(id, Ok(Vec::new()));
+    view.done(id);
 }
 
 fn open_link_from(view: &mut View, id: u64, payload: &[u8]) {
@@ -942,7 +873,7 @@ fn open_link_from(view: &mut View, id: u64, payload: &[u8]) {
         true => opened_by(held)(from.link),
     };
     view.intents.push(intent);
-    view.reply(id, Ok(Vec::new()));
+    view.done(id);
 }
 
 #[cfg(feature = "catch")]
@@ -960,7 +891,7 @@ fn catch_link(view: &mut View, id: u64, payload: &[u8]) {
         let refused = format!("`{kind}` needs a press or key");
         return view.refuse(id, refusal::NEEDS_GESTURE, refused);
     }
-    let (catching, caught) = match crate::browser::catch(&ask.back) {
+    let (catching, caught) = match crate::browser::catch(&ask.back, view.tongue()) {
         Ok(caught) => caught,
         Err(crate::browser::Refused::NotLoopback) => {
             let refused =
@@ -975,19 +906,20 @@ fn catch_link(view: &mut View, id: u64, payload: &[u8]) {
             return view.refuse(id, refusal::UNKNOWN_REQUEST, refused);
         }
     };
-    let port = catching.port();
+    let (port, t) = (catching.port(), view.tongue());
     view.catches.retain(|held| held.port() != port);
     view.catches.push(catching);
     view.intents.push(Intent::OpenLink(ask.url));
     node::spawn_reply(view, id, async move {
         let returned = caught.await;
-        let returned = returned.map_err(|error| wire::Error::new(refusal::HOST_FAULT, error))?;
+        let returned = returned
+            .map_err(|error| wire::Error::new(refusal::HOST_FAULT, error.of(t).to_string()))?;
         Ok(methods::LinkCatch::encode_reply(&returned))
     });
 }
 
 fn press_link(view: &mut View, id: u64, payload: &[u8]) {
-    let link = match methods::decode::<String>(payload) {
+    let link = match wire::decode_asked::<String>(payload) {
         Ok(link) => link,
         Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
     };
@@ -1007,20 +939,7 @@ fn press_link(view: &mut View, id: u64, payload: &[u8]) {
         }
         false => methods::Pressed::Preview { at: held.at },
     };
-    view.reply(id, Ok(methods::encode(&pressed)));
-}
-
-fn link_shows(view: &mut View, id: u64, payload: &[u8]) {
-    match methods::LinkShows::decode_request(payload) {
-        Ok(links) => view.intents.push(Intent::LinkShows(id, links)),
-        Err(error) => view.refuse(id, refusal::MALFORMED_REQUEST, error),
-    }
-}
-
-impl View {
-    pub(crate) fn link_shows_answered(&mut self, id: u64, shows: Vec<Option<methods::Shows>>) {
-        self.reply(id, Ok(methods::LinkShows::encode_reply(&shows)));
-    }
+    view.reply(id, Ok(wire::encode(&pressed)));
 }
 
 fn measure_text(view: &mut View, id: u64, payload: &[u8]) {
@@ -1053,12 +972,15 @@ fn openable(link: &str) -> bool {
 pub use rt::process::local_offset;
 
 /// Unix second `seconds` as its UTC day: `27 Sep 2026`.
-pub fn day(seconds: u64) -> String {
+pub fn day(seconds: u64, t: Tongue) -> Words {
     const MONTHS: [&str; 12] = [
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
     ];
     let (year, month, day) = civil(seconds);
-    format!("{day} {} {year}", MONTHS[(month - 1) as usize])
+    t.says(
+        format!("{day} {} {year}", MONTHS[(month - 1) as usize]),
+        format!("{year}년 {month}월 {day}일"),
+    )
 }
 
 /// Unix second `seconds` as its UTC year, month and day (Howard Hinnant's algorithm).
@@ -1090,7 +1012,7 @@ pub(super) struct Clock {
 /// A `clock.ticks` payload: the period in milliseconds, more than none. A
 /// period shorter than a frame ticks once a redraw ([`ticked`]).
 fn tick_period(payload: &[u8]) -> Option<std::time::Duration> {
-    let millis = methods::decode::<i64>(payload).ok()?;
+    let millis = wire::decode_asked::<i64>(payload).ok()?;
     let named = millis > 0;
     named.then(|| std::time::Duration::from_millis(millis as u64))
 }
@@ -1109,7 +1031,7 @@ pub(super) fn ticked(clocks: &mut [Clock], now: rt::time::Instant) -> Vec<wire::
         clock.due = now + clock.period;
         items.push(wire::Event::Response {
             id: clock.id,
-            result: Ok(Vec::new()),
+            result: done(),
             done: false,
         });
     }

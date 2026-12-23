@@ -15,8 +15,10 @@ mod walk_tests;
 
 use std::path::PathBuf;
 
+use ducktape_locale::{Phrase, Tongue};
+
 pub use chain::{Delivery, Epochs, Reached, close_link, close_when_delivered};
-pub use ducktape_founding::{Host, Node};
+pub use ducktape_founding::{Host, Node, Unanswered};
 pub use walk::{Held, Next, Reach, Row, State, Step, Walk, run, unfounded};
 
 /// A chain told apart from another of its name by its genesis block, which a founding that stopped
@@ -70,13 +72,20 @@ impl From<String> for Why {
     }
 }
 
-impl From<abi::Refusal> for Why {
-    fn from(refusal: abi::Refusal) -> Why {
-        let logged = Why::from(refusal.sentence);
-        match refusal.reason == ducktape_founding::IN_DOUBT {
+impl From<Unanswered> for Why {
+    fn from(unanswered: Unanswered) -> Why {
+        let in_doubt = unanswered == Unanswered::InDoubt;
+        let logged = Why::from(unanswered.logged());
+        match in_doubt {
             true => Why::InDoubt,
             false => logged,
         }
+    }
+}
+
+impl From<Phrase> for Why {
+    fn from(said: Phrase) -> Why {
+        Why::from(said.of(Tongue::English).to_string())
     }
 }
 
@@ -102,7 +111,7 @@ pub enum Found {
     /// The one whose descriptor names it.
     Here(PathBuf),
     /// None that reads names it, and these do not read, each for its reason.
-    Unsaid(Vec<(PathBuf, String)>),
+    Unsaid(Vec<(PathBuf, Phrase)>),
 }
 
 impl Found {
@@ -155,12 +164,12 @@ pub struct Place {
 /// each found or why not, the node in a workspace taken out of the network and off the service
 /// manager, and a place deleted.
 pub trait Computer: Send + Sync {
-    fn workspace(&self, chain: &Chain) -> rt::Fut<'static, Result<Found, String>>;
+    fn workspace(&self, chain: &Chain) -> rt::Fut<'static, Result<Found, Phrase>>;
     fn size(&self, workspace: PathBuf) -> rt::Fut<'static, u64>;
-    fn node_key(&self, workspace: PathBuf) -> rt::Fut<'static, Result<Vec<u8>, String>>;
-    fn places(&self, chain: &Chain) -> rt::Fut<'static, Vec<Result<Place, String>>>;
-    fn leave(&self, workspace: PathBuf) -> rt::Fut<'static, Result<(), String>>;
-    fn stop_node(&self, workspace: PathBuf) -> rt::Fut<'static, Result<(), String>>;
+    fn node_key(&self, workspace: PathBuf) -> rt::Fut<'static, Result<Vec<u8>, Phrase>>;
+    fn places(&self, chain: &Chain) -> rt::Fut<'static, Vec<Result<Place, Phrase>>>;
+    fn leave(&self, workspace: PathBuf) -> rt::Fut<'static, Result<(), Phrase>>;
+    fn stop_node(&self, workspace: PathBuf) -> rt::Fut<'static, Result<(), Phrase>>;
     fn remove(&self, what: What) -> rt::Fut<'static, Result<Ended, Why>>;
 }
 
@@ -305,7 +314,7 @@ impl Plan {
 
 /// The network as the plan reads it: the node asked and the keys this computer keeps for it, in hex,
 /// or why none can be asked.
-pub type Asked<'a> = Result<(&'a Reach<'a>, &'a [String]), String>;
+pub type Asked<'a> = Result<(&'a Reach<'a>, &'a [String]), Phrase>;
 
 /// The plan of ending `chain` here. `kept` is the workspace a founding keeps for it, which no
 /// descriptor names before its genesis.
@@ -404,7 +413,7 @@ async fn account(asked: Asked<'_>, chain: &Chain) -> AccountKeys {
 pub async fn ending_as_this_computer_tells(
     computer: &dyn Computer,
     chain: &Chain,
-) -> Result<Ending, String> {
+) -> Result<Ending, Phrase> {
     let ending = match computer.workspace(chain).await? {
         Found::Here(_) => Ending::Node,
         Found::Nowhere | Found::Unsaid(_) => Ending::Keys,

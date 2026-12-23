@@ -19,6 +19,7 @@
     <uses-feature android:name="android.hardware.camera.autofocus" android:required="false" />
 
     <application
+        android:name=".App"
         android:allowBackup="false"
         android:hardwareAccelerated="true"
         android:label="ducktape"

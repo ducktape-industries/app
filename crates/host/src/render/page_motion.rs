@@ -146,6 +146,7 @@ impl ViewTree {
             styles: self.styles.wire().clone(),
         };
         let (pictures, reader, body) = (self.pictures.clone(), self.reader.clone(), self.body);
+        let ends = self.title_row.ends.clone();
         let leaving = cx.new(|_| {
             let mut tree = ViewTree::new(tree);
             tree.placed = Default::default();
@@ -155,6 +156,8 @@ impl ViewTree {
             tree.uniform_lists = uniform_lists;
             tree.variable_lists = variable_lists;
             tree.body = body;
+            tree.title_row.ends = ends;
+            tree.find_title_row();
             tree
         });
         if !pop {

@@ -11,6 +11,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock};
 use super::halo_log::Kept;
 use ducktape_host::backend::app_log::ShellLines;
 use ducktape_host::contract::{HaloAsked, HaloEnd, HaloLine, HaloLog, HaloStop, HaloTold, Halos};
+use ducktape_host::locale::{Phrase, phrase};
 use futures::channel::mpsc::UnboundedSender;
 use futures::channel::oneshot;
 use halo_node::process::{self, Bootstrap, Ended, RunBy};
@@ -61,14 +62,19 @@ pub(crate) fn folder_of(network: &str, founded: u64) -> Result<PathBuf, String> 
     Ok(home.join(HALOS).join(format!("{network}-{founded}")))
 }
 
-static LOG: OnceLock<Result<Arc<Kept>, String>> = OnceLock::new();
+static LOG: OnceLock<Result<Arc<Kept>, Phrase>> = OnceLock::new();
 
 /// The lines halo-node writes, kept from now on in the halos' own log; `None` where it can't be
 /// opened, and `app.log` then holds them.
 pub(crate) fn own_lines() -> Option<ShellLines> {
     let opened = LOG.get_or_init(|| {
-        let files = super::app_dirs::halo_log_files()?;
-        Kept::open(&files).map(Arc::new).map_err(said)
+        let files = super::app_dirs::halo_log_files().map_err(super::no_home)?;
+        Kept::open(&files).map(Arc::new).map_err(|error| {
+            phrase(
+                format!("The halo's log could not be opened: {error}"),
+                format!("halo의 로그를 열지 못했습니다: {error}"),
+            )
+        })
     });
     let log = opened.as_ref().ok()?.clone();
     Some(ShellLines {
@@ -78,11 +84,14 @@ pub(crate) fn own_lines() -> Option<ShellLines> {
 }
 
 impl Halos for Runs {
-    fn log(&self) -> Result<Arc<dyn HaloLog>, String> {
+    fn log(&self) -> Result<Arc<dyn HaloLog>, Phrase> {
         match LOG.get() {
             Some(Ok(log)) => Ok(log.clone()),
             Some(Err(why)) => Err(why.clone()),
-            None => Err("this run of the app keeps no log".to_owned()),
+            None => Err(phrase(
+                "This run of the app keeps no log.",
+                "이번에 켠 앱은 로그를 남기지 않습니다.",
+            )),
         }
     }
 
@@ -262,6 +271,7 @@ impl Runs {
         let by = RunBy::Host {
             stop: stopped,
             serving,
+            reach: Arc::new(|_| {}),
         };
         let ran = process::run(
             &workspace, None, &flags, &bootstrap, None, None, None, by, &hold,

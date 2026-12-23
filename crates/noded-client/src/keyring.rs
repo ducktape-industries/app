@@ -8,6 +8,8 @@ use std::sync::Arc;
 use futures::FutureExt as _;
 
 use crate::fs::Disk;
+use crate::words;
+use ducktape_locale::{Phrase, Tongue, phrase};
 
 const FOUNDED: &str = "network-founded";
 const GENESIS: &str = "network-genesis";
@@ -23,7 +25,7 @@ pub fn bind(
     network: &str,
     founded: u64,
     genesis: &[u8; 32],
-) -> Result<String, String> {
+) -> Result<String, Phrase> {
     let dir = match bound(disk, remotes, network, founded, Some(genesis))? {
         Some(dir) => dir,
         None => own_dir(network, genesis)?,
@@ -31,8 +33,9 @@ pub fn bind(
     match owner(disk, remotes, &dir)? {
         Some(owner) if owner == *genesis => return Ok(dir),
         Some(_) => {
-            return Err(format!(
-                "another network's keys are in {dir} on this device"
+            return Err(phrase(
+                format!("Another network's keys are in {dir} on this device."),
+                format!("이 기기의 {dir} 폴더에 다른 네트워크의 키가 있습니다."),
             ));
         }
         None => {}
@@ -46,14 +49,14 @@ pub fn bind(
 }
 
 /// `name` in `mark`, unless another claim stands there as this one lands.
-fn claim(disk: &dyn Disk, mark: &Path, name: String) -> Result<(), String> {
+fn claim(disk: &dyn Disk, mark: &Path, name: String) -> Result<(), Phrase> {
     let first = move |kept: Option<&[u8]>| {
         Ok(Some(
             kept.map_or_else(|| name.clone().into_bytes(), <[u8]>::to_vec),
         ))
     };
     match disk.change(mark, false, Arc::new(first)).now_or_never() {
-        Some(Err(error)) => Err(format!("{}: {error}", mark.display())),
+        Some(Err(error)) => Err(failed(mark, error)),
         _ => Ok(()),
     }
 }
@@ -66,7 +69,7 @@ pub fn bound(
     network: &str,
     founded: u64,
     genesis: Option<&[u8; 32]>,
-) -> Result<Option<String>, String> {
+) -> Result<Option<String>, Phrase> {
     let named_so = dir_name(network)?;
     let unclaimed = founded_dir(disk, remotes, network, founded)?;
     let Some(genesis) = genesis else {
@@ -92,7 +95,7 @@ pub fn founding(
     remotes: &Path,
     network: &str,
     founded: u64,
-) -> Result<String, String> {
+) -> Result<String, Phrase> {
     if let Some(dir) = founded_dir(disk, remotes, network, founded)? {
         return Ok(dir);
     }
@@ -105,13 +108,22 @@ pub fn founding(
 /// What a store that keeps keys by network, not by directory, names the network of `dir`:
 /// `<name>+<founded>` for a directory named by an earlier build, `dir` itself for one that names
 /// its chain.
-pub fn chain(disk: &dyn Disk, remotes: &Path, dir: &str) -> Result<String, String> {
+pub fn chain(disk: &dyn Disk, remotes: &Path, dir: &str) -> Result<String, Phrase> {
     if dir.contains(['+', '#']) {
         return Ok(dir.to_owned());
     }
-    let founded = founding_time(disk, remotes, dir)?
-        .ok_or_else(|| format!("{} is not there", remotes.join(dir).join(FOUNDED).display()))?;
+    let founded = founding_time(disk, remotes, dir)?.ok_or_else(|| {
+        let mark = remotes.join(dir).join(FOUNDED);
+        phrase(
+            format!("{} is not there.", mark.display()),
+            format!("{} 파일이 없습니다.", mark.display()),
+        )
+    })?;
     Ok(format!("{dir}+{founded}"))
+}
+
+fn failed(at: &Path, error: std::io::Error) -> Phrase {
+    crate::words::failed_for(at.display(), &crate::words::why(&error))
 }
 
 fn founded_dir(
@@ -119,7 +131,7 @@ fn founded_dir(
     remotes: &Path,
     network: &str,
     founded: u64,
-) -> Result<Option<String>, String> {
+) -> Result<Option<String>, Phrase> {
     let name = dir_name(network)?;
     if let Some(first) = founding_time(disk, remotes, &name)? {
         return Ok(Some(match first == founded {
@@ -128,22 +140,20 @@ fn founded_dir(
         }));
     }
     let key = remotes.join(&name).join(KEY_FROM_BEFORE_MARKS);
-    let held = disk
-        .read(&key)
-        .map_err(|error| format!("{}: {error}", key.display()))?;
+    let held = disk.read(&key).map_err(|error| failed(&key, error))?;
     Ok(held.map(|_| name))
 }
 
-fn founding_time(disk: &dyn Disk, remotes: &Path, dir: &str) -> Result<Option<u64>, String> {
+fn founding_time(disk: &dyn Disk, remotes: &Path, dir: &str) -> Result<Option<u64>, Phrase> {
     marked(disk, &remotes.join(dir).join(FOUNDED), |text| {
         text.parse().map_err(|error| format!("{error}"))
     })
 }
 
-fn owner(disk: &dyn Disk, remotes: &Path, dir: &str) -> Result<Option<[u8; 32]>, String> {
+fn owner(disk: &dyn Disk, remotes: &Path, dir: &str) -> Result<Option<[u8; 32]>, Phrase> {
     marked(disk, &remotes.join(dir).join(GENESIS), |text| {
         let genesis = crate::hex::hex_decode(text).map_err(|error| error.to_string())?;
-        <[u8; 32]>::try_from(genesis).map_err(|_| "not a genesis".to_owned())
+        <[u8; 32]>::try_from(genesis).map_err(|_| text.to_owned())
     })
 }
 
@@ -151,30 +161,38 @@ fn marked<T>(
     disk: &dyn Disk,
     mark: &Path,
     parse: impl FnOnce(&str) -> Result<T, String>,
-) -> Result<Option<T>, String> {
-    let damaged = |error: String| {
-        format!(
-            "This device can't tell which network the keys in this folder belong to: {} is damaged ({error}).",
-            mark.display()
+) -> Result<Option<T>, Phrase> {
+    let damaged = |why: Phrase| {
+        let mark = mark.display();
+        let (english, korean) = (why.of(Tongue::English), why.of(Tongue::Korean));
+        phrase(
+            format!(
+                "This device can't tell which network the keys in this folder belong to: {mark} is damaged ({english})."
+            ),
+            format!(
+                "이 폴더의 키가 어느 네트워크의 것인지 알 수 없습니다. {mark} 파일이 손상됐습니다({korean})."
+            ),
         )
     };
     let Some(bytes) = disk
         .read(mark)
-        .map_err(|error| damaged(error.to_string()))?
+        .map_err(|error| damaged(words::why(&error)))?
     else {
         return Ok(None);
     };
-    let text = std::str::from_utf8(&bytes).map_err(|error| damaged(error.to_string()))?;
-    parse(text.trim()).map(Some).map_err(damaged)
+    let text = std::str::from_utf8(&bytes).map_err(|error| damaged(words::own(error)))?;
+    parse(text.trim())
+        .map(Some)
+        .map_err(|error| damaged(words::own(error)))
 }
 
-fn own_dir(network: &str, genesis: &[u8; 32]) -> Result<String, String> {
+fn own_dir(network: &str, genesis: &[u8; 32]) -> Result<String, Phrase> {
     let name = dir_name(network)?;
     let salt = crate::hex::hex_encode(&genesis[..SALT_BYTES]);
     Ok(format!("{name}#{salt}"))
 }
 
-fn dir_name(network: &str) -> Result<String, String> {
+fn dir_name(network: &str) -> Result<String, Phrase> {
     let name: String = network
         .chars()
         .map(
@@ -186,7 +204,10 @@ fn dir_name(network: &str) -> Result<String, String> {
         .collect();
     let unnamed = name.is_empty() || name.chars().all(|c| c == '.');
     if unnamed {
-        return Err("the node named no network".into());
+        return Err(phrase(
+            "The node named no network.",
+            "노드가 네트워크 이름을 알려 주지 않았습니다.",
+        ));
     }
     Ok(name)
 }
@@ -332,6 +353,7 @@ mod tests {
             let mark = remotes.path().join("home").join(file);
             std::fs::write(&mark, damaged).unwrap();
             let refused = bind(&Native, remotes.path(), "home", 100, &A).unwrap_err();
+            let refused = refused.of(ducktape_locale::Tongue::English);
             assert!(refused.contains(file), "{refused}");
             assert_eq!(std::fs::read_to_string(&mark).unwrap(), damaged);
         }

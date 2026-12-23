@@ -618,10 +618,11 @@ class DucktapeMirror(unittest.TestCase):
 
     def developed(self, held, **sources):
         record = self.rig.inputs / "programs/release.json"
-        handed = {**json.loads(record.read_text()), **sources}
+        handed = {key: value for key, value in {**json.loads(record.read_text()), **sources}.items() if value is not None}
         record.write_text(json.dumps(handed))
-        (self.rig.inputs / "web/app.commit").write_text(handed["page"] + "\n")
-        (self.rig.inputs / "web/app.time").write_text(f"{handed['page_time']}\n")
+        if "page" in handed:
+            (self.rig.inputs / "web/app.commit").write_text(handed["page"] + "\n")
+            (self.rig.inputs / "web/app.time").write_text(f"{handed['page_time']}\n")
         ran = self.rig.run("ducktape-mirror.sh", SIGNER_ENV_CHANNEL="development", STUB_BUCKET_RELEASE=json.dumps(held))
         self.assertEqual(ran.returncode, 0, said(ran))
         sent = [Path(entry["argv"][2]) for entry in self.uploads()]
@@ -799,6 +800,54 @@ class DucktapeMirror(unittest.TestCase):
         names, held = self.developed(held, commit="c3" * 20, time=1792500300, page="a2" * 20, page_time=1792500200)
         self.assertNotIn(pack, names)
         self.assertEqual((held["app"], held["page"], held["pack"]), ("a2" * 20, "a3" * 20, pack))
+
+    def test_a_release_whose_record_names_no_page_is_mirrored_whole_on_both_channels(self):
+        for channel in ("stable", "development"):
+            with self.subTest(channel):
+                root = Path(self.temp.name) / channel
+                root.mkdir()
+                rig = self.rig = Rig(root)
+                packs = rig.ducktape_release()
+                record = rig.inputs / "programs/release.json"
+                handed = json.loads(record.read_text())
+                del handed["page"], handed["page_time"]
+                record.write_text(json.dumps(handed))
+                held = {"commit": "c0" * 20, "time": 1792499990, "app": "a0" * 20, "app_time": 1792499990,
+                        "programs": "b0" * 20, "programs_time": 1792499990, "anchors": "a3" * 20, "anchors_time": 1792499990,
+                        "pack": "programs-older.tar.zst"}
+                ran = rig.run("ducktape-mirror.sh", SIGNER_ENV_CHANNEL=channel, STUB_BUCKET_RELEASE=json.dumps(held))
+                self.assertEqual(ran.returncode, 0, said(ran))
+                names = [Path(entry["argv"][2]).name for entry in self.uploads()]
+                self.assertEqual(names[:2], packs)
+                self.assertEqual(len(names), 22)
+                release = json.loads(Path(self.uploads()[-1]["argv"][2]).read_text())
+                self.assertEqual((release["pack"], release["commit"], release["app"]), (packs[0], COMMIT, "ac" * 20))
+                self.assertNotIn("page", release)
+                self.assertNotIn("page_time", release)
+
+    def test_without_a_page_the_web_archive_goes_with_the_binaries_built_to_fetch_it(self):
+        pack, web = self.rig.ducktape_release()
+        held = {**json.loads((self.rig.inputs / "programs/release.json").read_text()),
+                "app": "ac" * 20, "app_time": 1792500001, "pack": "programs-held.tar.zst"}
+        del held["page"], held["page_time"]
+        names, held = self.developed(held, page=None, page_time=None, commit="c2" * 20, time=1792500100)
+        self.assertEqual(names[:2], [web, "ducktape-linux-x86_64"])
+        self.assertNotIn(pack, names)
+        self.assertEqual((held["commit"], held["pack"]), ("c2" * 20, "programs-held.tar.zst"))
+        names, held = self.developed(held, programs="b2" * 20, programs_time=1792500200)
+        self.assertEqual(names, [pack, "index.html", "release.json"])
+        self.assertEqual((held["programs"], held["pack"]), ("b2" * 20, pack))
+
+    def test_a_pack_without_a_page_leaves_no_page_named_when_it_replaces_one_that_had_it(self):
+        pack, web = self.rig.ducktape_release()
+        held = {**json.loads((self.rig.inputs / "programs/release.json").read_text()),
+                "app": "ac" * 20, "app_time": 1792500001, "pack": "programs-held.tar.zst"}
+        names, held = self.developed(held, page=None, page_time=None, commit="c2" * 20, time=1792500100)
+        self.assertEqual((names[0], held["page"], held["pack"]), (web, "ac" * 20, "programs-held.tar.zst"))
+        names, held = self.developed(held, programs="b2" * 20, programs_time=1792500200)
+        self.assertEqual((names, held["pack"]), ([pack, "index.html", "release.json"], pack))
+        self.assertNotIn("page", held)
+        self.assertNotIn("page_time", held)
 
     def test_an_unknown_channel_mirrors_nothing(self):
         self.rig.ducktape_release()

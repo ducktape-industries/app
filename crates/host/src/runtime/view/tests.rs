@@ -1,4 +1,6 @@
 use super::*;
+use ducktape_locale::Tongue;
+use noded_client::words::own;
 
 fn label(view: &View) -> (String, u32) {
     match view.frame.root.as_ref().expect("a tree") {
@@ -76,7 +78,7 @@ fn a_vm_dump_keeps_the_trap_stack_without_guest_memory() {
     view.init("wat").unwrap();
     view.tick();
     let fault = view.fault.clone().expect("tick traps");
-    let failure = view.failure(fault);
+    let failure = view.failure(own(fault));
     let Failure::Trapped(stopped) = failure else {
         panic!("a trap reports its VM diagnostics");
     };
@@ -198,6 +200,7 @@ fn sheet(id: &str, detents: Vec<f32>, child: wire::Node) -> wire::Node {
         detents,
         on_dismiss: Some(1),
         child: Box::new(child),
+        docks_below: None,
     }
 }
 
@@ -559,9 +562,9 @@ fn a_view_on_another_wire_runs_and_its_failure_names_the_node_and_both_wires() {
     let fault = view.fault.clone().expect("the view stopped");
     assert!(fault.starts_with("node at [1]: "), "{fault}");
 
-    let failure = view.failure(fault.clone());
+    let failure = view.failure(own(&fault));
     assert_eq!(
-        failure.title(),
+        *failure.title().of(ducktape_locale::Tongue::English),
         "This view, built against another wire, stopped"
     );
     assert_eq!(
@@ -573,7 +576,7 @@ fn a_view_on_another_wire_runs_and_its_failure_names_the_node_and_both_wires() {
     );
     view.listing.wire = wire::WIRE_LEVEL.to_string();
     assert!(
-        matches!(view.failure(fault.clone()), Failure::Trapped(stopped) if stopped.reason == fault)
+        matches!(view.failure(own(&fault)), Failure::Trapped(stopped) if stopped.reason == own(&fault))
     );
 }
 
@@ -613,7 +616,10 @@ fn a_view_past_its_memory_in_init_stops_as_that_whatever_wire_it_was_built_at() 
     let mut timing = LoadTiming::default();
     let failure = futures::executor::block_on(view.timed_inited("past-memory", &mut timing))
         .expect_err("the grow stopped the view's init");
-    assert_eq!(failure.title(), "This view stopped");
+    assert_eq!(
+        *failure.title().of(ducktape_locale::Tongue::English),
+        "This view stopped"
+    );
     assert!(
         failure.to_string().ends_with(&Fault::Memory.to_string()),
         "{failure}"
@@ -627,9 +633,16 @@ fn a_view_past_its_memory_stops_as_that_whatever_wire_it_was_built_at() {
     view.tick();
     let fault = view.fault.clone().expect("the grow stopped the view");
     assert_eq!(fault, Fault::Memory.to_string());
-    let failure = view.failure(fault.clone());
-    assert_eq!(failure.title(), "This view stopped");
-    assert!(matches!(failure, Failure::Trapped(stopped) if stopped.reason == fault));
+    let failure = view.failure(own(&fault));
+    assert_eq!(
+        *failure.title().of(ducktape_locale::Tongue::English),
+        "This view stopped"
+    );
+    assert_eq!(*failure.said().of(Tongue::English), *fault);
+    assert_eq!(
+        *failure.said().of(Tongue::Korean),
+        "이 화면이 이 기기의 뷰 메모리 설정을 넘었습니다"
+    );
 }
 
 // The host reads a manifest's line 6 as `Manifest::level` does: a level
@@ -871,7 +884,7 @@ fn counting_code() -> [u8; 32] {
     let clock = wire::Request {
         id: 1,
         kind: "clock.ticks".into(),
-        payload: wire::methods::encode(&16i64),
+        payload: wire::encode(&16i64),
     };
     let (first, first_len) = wat_frame(&frame(vec![clock]));
     let (then, then_len) = wat_frame(&frame(Vec::new()));

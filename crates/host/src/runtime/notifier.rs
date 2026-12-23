@@ -75,6 +75,9 @@ pub(super) struct Notifiers {
 impl Network {
     /// Its `Seats` hands the notifiers the session it hands every seat.
     pub(crate) fn set_props(&self, session: Vec<u8>) {
+        if let Some(chain) = self.chain() {
+            super::notify::session_moved(chain, &session);
+        }
         self.props.send_if_modified(|props| {
             let moved = props.as_ref() != Some(&session);
             *props = Some(session);
@@ -328,7 +331,7 @@ async fn component(
             .await?
             .map(|(blob, _)| blob)),
         Component::Notifier => notifier_of(client, code).await,
-        Component::Schema | Component::Face => Ok(None),
+        Component::Schema | Component::Describe | Component::Warning | Component::Face => Ok(None),
     }
 }
 
@@ -354,7 +357,6 @@ fn listing(bytes: &[u8], entries: Entries, shown: &str) -> Result<(Listing, Vec<
             let listing = Listing {
                 name: manifest.name,
                 capabilities: manifest.capabilities,
-                hosts: view_wire::manifest::read_notifier_hosts(bytes),
                 wire: manifest.wire_id,
                 ..Listing::default()
             };
@@ -418,7 +420,8 @@ impl View {
             connection.clone(),
             Some(entries),
         )
-        .await?;
+        .await
+        .map_err(|why| why.of(ducktape_locale::Tongue::English).to_string())?;
         // nothing snapshots a notifier: no replay is kept for it
         notifier.kept = None;
         Ok(notifier)
@@ -449,7 +452,10 @@ async fn drive(
         .inited(&format!("{} notifier", notifier.program))
         .await
     {
-        return refused(notifier.program, &reason);
+        return refused(
+            notifier.program,
+            reason.of(ducktape_locale::Tongue::English),
+        );
     }
     let mut answered = notifier.replies.changes();
     let mut seated = session.borrow().clone();
@@ -468,7 +474,7 @@ async fn drive(
                 }
                 Err(reason) => {
                     tracing::warn!(target: "ducktape::app", program = notifier.program,
-                        reason = %reason, "notifier not started again under the new key");
+                        reason = %reason.of(ducktape_locale::Tongue::English), "notifier not started again under the new key");
                     return;
                 }
             }
@@ -539,10 +545,10 @@ async fn sleep_until(due: Option<rt::time::Instant>) {
 /// Where a network's notifiers' intents go, each with its program.
 pub type Said = futures::channel::mpsc::UnboundedSender<(&'static str, Intent)>;
 
-/// A turn's answers as a notifier takes them: the borsh of the answers and
-/// stream items, the only events a notifier hears (it has no tree, no
-/// theme, no pane).
-pub(super) fn answers(events: Vec<wire::Event>) -> Vec<u8> {
+/// A turn's answers as a notifier built at `level` takes them: the answers
+/// and stream items, the only events a notifier hears (it has no tree, no
+/// theme, no pane), in the wire's codec, or in borsh below `BODIES_LEVEL`.
+pub(super) fn answers(events: Vec<wire::Event>, level: u32) -> Vec<u8> {
     let answers: Vec<wire::notifier::Answer> = events
         .into_iter()
         .filter_map(|event| match event {
@@ -552,13 +558,22 @@ pub(super) fn answers(events: Vec<wire::Event>) -> Vec<u8> {
             _ => None,
         })
         .collect();
-    borsh::to_vec(&answers).expect("answers encode")
+    match level < wire::BODIES_LEVEL {
+        true => borsh::to_vec(&answers).expect("answers encode"),
+        false => wire::encode(&answers),
+    }
 }
 
 /// A notifier's turn, as the frame a view would have answered with nothing
 /// drawn: its requests, its cancels and whether it is busy.
-pub(super) fn turn(bytes: &[u8]) -> Result<(wire::Frame, wire::SanitizeReport), String> {
-    let turn: wire::notifier::Turn = borsh::from_slice(bytes).map_err(|error| error.to_string())?;
+pub(super) fn turn(
+    bytes: &[u8],
+    level: u32,
+) -> Result<(wire::Frame, wire::SanitizeReport), String> {
+    let turn: wire::notifier::Turn = match level < wire::BODIES_LEVEL {
+        true => borsh::from_slice(bytes).map_err(|error| error.to_string())?,
+        false => wire::decode(bytes)?,
+    };
     let frame = wire::Frame {
         requests: turn.requests,
         cancels: turn.cancels,

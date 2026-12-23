@@ -8,6 +8,7 @@ use crate::runtime::{RailRow, Ships};
 use ducktape_host::backend::quickchat::AskableAgent;
 use ducktape_host::backend::quickchat::Asked;
 use ducktape_host::backend::search::{Bodies, Found};
+use ducktape_host::locale::{Both, Phrase, Tongue, Words};
 use ducktape_host::session::NetworkAction;
 use gpui_kit::Context;
 
@@ -42,9 +43,9 @@ pub(crate) enum Asking {
     /// Sent under `message_id`, its answer not back yet.
     Sending { message_id: String },
     /// Refused or never sent: nothing opened, the text stays.
-    Refused(String),
+    Refused(Phrase),
     /// Sent and its answer went missing: sending again reuses its message id.
-    Unknown { message_id: String, said: String },
+    Unknown { message_id: String, said: Phrase },
 }
 
 /// The text message and page bodies were searched for last, and each network's search of it by
@@ -179,33 +180,17 @@ impl Spotlight {
     }
 }
 
-const PROGRAM: &str = "Program";
-const NETWORK: &str = "Network";
-const COMMAND: &str = "Command";
-const RECENT: &str = "Recent";
-const ALL: &str = "All";
-const NOT_CONNECTED: &str = "not connected";
+const PROGRAM: Both<&str> = Both::new("Program", "프로그램");
+const NETWORK: Both<&str> = Both::new("Network", "네트워크");
+const COMMAND: Both<&str> = Both::new("Command", "명령");
+const RECENT: Both<&str> = Both::new("Recent", "최근");
+const ALL: Both<&str> = Both::new("All", "전체");
+const NOT_CONNECTED: Both<&str> = Both::new("not connected", "연결 안 됨");
 const RECENT_SHOWN: usize = 10;
-const MESSAGES: &str = "Messages";
-const PAGES: &str = "Pages";
-const MESSAGE: &str = "Message";
-const PAGE: &str = "Page";
-
-pub(crate) fn label(word: &str, t: ducktape_host::locale::Tongue) -> String {
-    let korean = match word {
-        PROGRAM => "프로그램",
-        NETWORK => "네트워크",
-        COMMAND => "명령",
-        RECENT => "최근",
-        ALL => "전체",
-        MESSAGES => "메시지",
-        PAGES => "페이지",
-        MESSAGE => "메시지",
-        PAGE => "페이지",
-        _ => word,
-    };
-    t.says(word, korean).to_owned()
-}
+const MESSAGES: Both<&str> = Both::new("Messages", "메시지");
+const PAGES: Both<&str> = Both::new("Pages", "페이지");
+const MESSAGE: Both<&str> = Both::new("Message", "메시지");
+const PAGE: Both<&str> = Both::new("Page", "페이지");
 
 /// A network Spotlight lists, in the order Settings › Networks lists them: its name, the node a
 /// pick of it reaches, and what it offers once the app holds it connected.
@@ -252,13 +237,13 @@ fn owner_of(rail: &[RailRow], link: &str) -> String {
 
 pub(crate) fn listed(
     networks: &[SpotNetwork<'_>],
-    t: ducktape_host::locale::Tongue,
+    t: Tongue,
     headless: bool,
     framed: bool,
     on_top: Option<bool>,
 ) -> Vec<SpotRow> {
-    let row = |kind: &str, title: String, meta: String, spot, network| SpotRow {
-        kind: kind.to_owned(),
+    let row = |kind: Phrase, title: Words, meta: Words, spot, network| SpotRow {
+        kind,
         title,
         meta,
         spot,
@@ -279,9 +264,9 @@ pub(crate) fn listed(
             .filter(|listed| listed.ships == Ships::View)
             .filter(|listed| listed.door != crate::runtime::Door::LinksOnly);
         rows.extend(views.map(|listed| SpotRow {
-            kind: PROGRAM.to_owned(),
-            title: listed.label.clone(),
-            meta: listed.group.clone().unwrap_or_default(),
+            kind: PROGRAM.into(),
+            title: Words::as_is(listed.label.clone()),
+            meta: Words::as_is(listed.group.clone().unwrap_or_default()),
             spot: Spot::Open(listed.program),
             held: reached.held.contains(&listed.program),
             section: None,
@@ -291,7 +276,13 @@ pub(crate) fn listed(
         rows.extend(items.into_iter().map(|item| {
             let owner = owner_of(reached.rail, &item.link);
             let spot = Spot::Link(item.link);
-            row(&owner, item.title, String::new(), spot, Some(named.clone()))
+            row(
+                Phrase::as_is(owner),
+                Words::as_is(item.title),
+                Words::default(),
+                spot,
+                Some(named.clone()),
+            )
         }));
         let acts = crate::runtime::acts::offered(&reached.chain);
         rows.extend(acts.into_iter().map(|offered| {
@@ -311,36 +302,48 @@ pub(crate) fn listed(
                 inputs,
                 values: Vec::new(),
             });
-            row(&owner, title, act.place, spot, Some(named.clone()))
+            row(
+                Phrase::as_is(owner),
+                Words::as_is(title),
+                Words::as_is(act.place),
+                spot,
+                Some(named.clone()),
+            )
         }));
     }
     for network in networks {
         let meta = match network.reached {
-            Some(_) => network.host.clone(),
-            None => t.says(NOT_CONNECTED, "연결 안 됨").to_owned(),
+            Some(_) => Words::as_is(network.host.clone()),
+            None => NOT_CONNECTED.said(t),
         };
         let spot = Spot::Network(NetworkAction::Switch(network.node.clone()));
-        rows.push(row(NETWORK, network.label.clone(), meta, spot, None));
+        rows.push(row(
+            NETWORK.into(),
+            Words::as_is(network.label.clone()),
+            meta,
+            spot,
+            None,
+        ));
     }
     rows.push(row(
-        COMMAND,
-        t.says("Help", "도움말").into(),
-        t.says("keys and the desk", "키와 데스크").into(),
+        COMMAND.into(),
+        t.says("Help", "도움말"),
+        t.says("keys and the desk", "키와 데스크"),
         Spot::Help,
         None,
     ));
     rows.push(row(
-        COMMAND,
-        t.says("Ducktape settings", "Ducktape 설정").into(),
-        t.says("theme, networks", "테마, 네트워크").into(),
+        COMMAND.into(),
+        t.says("Ducktape settings", "Ducktape 설정"),
+        t.says("theme, networks", "테마, 네트워크"),
         Spot::Settings,
         None,
     ));
     if headless {
         rows.push(row(
-            COMMAND,
-            t.says("Notifications", "알림").into(),
-            t.says("needs you, unread", "확인할 것, 읽지 않음").into(),
+            COMMAND.into(),
+            t.says("Notifications", "알림"),
+            t.says("needs you, unread", "확인할 것, 읽지 않음"),
             Spot::Notifications,
             None,
         ));
@@ -349,20 +352,20 @@ pub(crate) fn listed(
         if headless {
             let spot = Spot::Account;
             rows.push(row(
-                COMMAND,
-                t.says("Account", "계정").into(),
-                String::new(),
+                COMMAND.into(),
+                t.says("Account", "계정"),
+                Words::default(),
                 spot,
                 Some(named.clone()),
             ));
         }
         if reached.without_an_account {
             let spot = Spot::CreateAccount;
-            let title = t.says("Create account", "계정 만들기").into();
+            let title = t.says("Create account", "계정 만들기");
             rows.push(row(
-                COMMAND,
+                COMMAND.into(),
                 title,
-                String::new(),
+                Words::default(),
                 spot,
                 Some(named.clone()),
             ));
@@ -370,9 +373,9 @@ pub(crate) fn listed(
     }
     if reached.iter().any(|(_, reached)| reached.keyed) {
         rows.push(row(
-            COMMAND,
-            t.says("Lock", "잠그기").into(),
-            t.says("this device's key", "이 기기의 키").into(),
+            COMMAND.into(),
+            t.says("Lock", "잠그기"),
+            t.says("this device's key", "이 기기의 키"),
             Spot::Lock,
             None,
         ));
@@ -385,8 +388,8 @@ pub(crate) fn listed(
                 Spot::HoldWindow,
             ),
         ] {
-            let meta = t.says("this desk", "이 데스크").into();
-            rows.push(row(COMMAND, title.into(), meta, spot, None));
+            let meta = t.says("this desk", "이 데스크");
+            rows.push(row(COMMAND.into(), title, meta, spot, None));
         }
     }
     if let Some(on) = on_top {
@@ -395,8 +398,8 @@ pub(crate) fn listed(
             false => t.says("off", "꺼짐"),
         };
         rows.push(row(
-            COMMAND,
-            t.says("Keep on top", "항상 위에").into(),
+            COMMAND.into(),
+            t.says("Keep on top", "항상 위에"),
             t.says(format!("this window, {state}"), format!("이 창, {state}")),
             Spot::KeepOnTop,
             None,
@@ -417,7 +420,7 @@ pub(crate) fn listed(
         ),
     ] {
         let spot = Spot::Appearance(mode);
-        rows.push(row(COMMAND, title.into(), String::new(), spot, None));
+        rows.push(row(COMMAND.into(), title, Words::default(), spot, None));
     }
     for action in ducktape_host::session::SWITCHER_TAIL {
         let title = match action {
@@ -425,7 +428,7 @@ pub(crate) fn listed(
             _ => t.says("Add a network…", "네트워크 추가…"),
         };
         let spot = Spot::Network(action);
-        rows.push(row(COMMAND, title.into(), String::new(), spot, None));
+        rows.push(row(COMMAND.into(), title, Words::default(), spot, None));
     }
     rows
 }
@@ -482,10 +485,10 @@ impl SpotlightState {
                 continue;
             };
             let network = networks.iter().find(|network| network.chain == *chain);
-            let row = |kind: &str, section, found: &Found| SpotRow {
-                kind: kind.to_owned(),
-                title: found.title.clone(),
-                meta: found.meta.clone(),
+            let row = |kind: Both<&'static str>, section, found: &Found| SpotRow {
+                kind: kind.into(),
+                title: Words::as_is(found.title.clone()),
+                meta: Words::as_is(found.meta.clone()),
                 spot: Spot::Link(found.link.clone()),
                 held: false,
                 section: Some(section),
@@ -596,7 +599,7 @@ pub(crate) struct AskNetwork {
     pub(crate) chain: String,
     pub(crate) label: String,
     pub(crate) connected: bool,
-    pub(crate) agents: Option<Result<Vec<AskableAgent>, String>>,
+    pub(crate) agents: Option<Result<Vec<AskableAgent>, Phrase>>,
     pub(crate) picked: Option<u64>,
 }
 
@@ -660,17 +663,17 @@ impl AskDrawn {
     }
 
     /// The chip's words: the agent and its network, or what is missing.
-    pub(crate) fn chip(&self, t: ducktape_host::locale::Tongue) -> String {
+    pub(crate) fn chip(&self, t: Tongue) -> Words {
         let network = self.network();
         let Some(chosen) = network.chosen() else {
-            return t.says("Choose agent", "에이전트 선택").into();
+            return t.says("Choose agent", "에이전트 선택");
         };
         let named = (network.agents.as_ref())
             .and_then(|read| read.as_ref().ok())
             .and_then(|agents| agents.iter().find(|agent| agent.agent == chosen))
-            .map(|agent| agent.name.clone())
+            .map(|agent| Words::as_is(agent.name.clone()))
             .unwrap_or_else(|| t.says(format!("account {chosen}"), format!("계정 {chosen}")));
-        format!("{named} \u{b7} {}", network.label)
+        Words::as_is(format!("{named} \u{b7} {}", network.label))
     }
 
     /// The menu's rows, network by network in their order.
@@ -816,9 +819,9 @@ mod tests {
 
     fn row(title: &str, meta: &str, spot: Spot) -> SpotRow {
         SpotRow {
-            kind: COMMAND.to_owned(),
-            title: title.to_owned(),
-            meta: meta.to_owned(),
+            kind: COMMAND.into(),
+            title: Words::as_is(title.to_owned()),
+            meta: Words::as_is(meta.to_owned()),
             spot,
             held: false,
             section: None,
@@ -925,15 +928,9 @@ mod tests {
             network("acme", Some(reached("acme-chain", &acme[..], true, true))),
             network("zeta", None),
         ];
-        let rows = listed(
-            &networks,
-            ducktape_host::locale::Tongue::English,
-            false,
-            false,
-            None,
-        );
+        let rows = listed(&networks, Tongue::English, false, false, None);
         let programs: Vec<_> = (rows.iter())
-            .filter(|row| row.kind == PROGRAM)
+            .filter(|row| row.kind == PROGRAM.into())
             .cloned()
             .collect();
         assert_eq!(
@@ -946,7 +943,7 @@ mod tests {
             "a view still coming, a program with none and a view with no door of its own stay out"
         );
         let networks_rows: Vec<_> = (rows.iter())
-            .filter(|row| row.kind == NETWORK)
+            .filter(|row| row.kind == NETWORK.into())
             .map(|row| (row.title.as_str(), row.meta.as_str(), row.network.is_none()))
             .collect();
         assert_eq!(
@@ -954,11 +951,11 @@ mod tests {
             [
                 ("duckpond", "duckpond.example", true),
                 ("acme", "acme.example", true),
-                ("zeta", NOT_CONNECTED, true)
+                ("zeta", "not connected", true)
             ]
         );
         let commands: Vec<_> = (rows.iter())
-            .filter(|row| row.kind == COMMAND)
+            .filter(|row| row.kind == COMMAND.into())
             .cloned()
             .collect();
         let count = |title: &str| commands.iter().filter(|row| row.title == title).count();
@@ -993,13 +990,7 @@ mod tests {
             node: "https://duckpond.example".into(),
             reached: None,
         }];
-        let rows = listed(
-            &networks,
-            ducktape_host::locale::Tongue::English,
-            true,
-            false,
-            None,
-        );
+        let rows = listed(&networks, Tongue::English, true, false, None);
         assert!(rows.iter().all(|row| row.network.is_none()));
         assert!(
             rows.iter()
@@ -1260,17 +1251,11 @@ mod ask_tests {
     fn the_chip_names_the_network_asked_on_last_then_the_first() {
         let drawn = AskDrawn::of(two(), None, &asked_on(&["b", "a"])).unwrap();
         assert_eq!(drawn.at, 1);
-        assert_eq!(
-            drawn.chip(ducktape_host::locale::Tongue::English),
-            "ops \u{b7} b net"
-        );
+        assert_eq!(drawn.chip(Tongue::English), "ops \u{b7} b net");
         assert_eq!(drawn.agent(), Some(("b".into(), 5)));
         let drawn = AskDrawn::of(two(), None, &SpotlightRecent::default()).unwrap();
         assert_eq!(drawn.at, 0);
-        assert_eq!(
-            drawn.chip(ducktape_host::locale::Tongue::English),
-            "tech \u{b7} a net"
-        );
+        assert_eq!(drawn.chip(Tongue::English), "tech \u{b7} a net");
         assert_eq!(drawn.agent(), Some(("a".into(), 21)));
     }
 
@@ -1323,7 +1308,7 @@ mod ask_tests {
         };
         state.land("m0", &Asked::Opened(3));
         assert!(matches!(state.asking, Asking::Sending { .. }));
-        state.land("m1", &Asked::Unknown("no answer".into()));
+        state.land("m1", &Asked::Unknown(Phrase::as_is("no answer")));
         assert_eq!(state.message_id(), Some("m1".into()));
         state.typed("edited".into());
         assert_eq!(state.asking, Asking::Typing);
@@ -1339,8 +1324,8 @@ mod ask_tests {
             },
             ..SpotlightState::default()
         };
-        state.land("m1", &Asked::Refused("not an agent".into()));
-        assert_eq!(state.asking, Asking::Refused("not an agent".into()));
+        state.land("m1", &Asked::Refused(Phrase::as_is("not an agent")));
+        assert_eq!(state.asking, Asking::Refused(Phrase::as_is("not an agent")));
         assert_eq!(state.query, "why");
         state.typed("why?".into());
         assert_eq!(state.asking, Asking::Typing);
@@ -1448,18 +1433,18 @@ mod body_tests {
         };
         state.land_bodies("plan", "b", on_b);
         let rows = state.bodies(&[network("a"), network("b")], &[]);
-        let seen: Vec<(&str, &str, Option<&str>, Option<&str>)> = (rows.iter())
+        let seen: Vec<_> = (rows.iter())
             .map(|row| {
                 let label = row.network.as_ref().map(|network| network.label.as_str());
-                (row.kind.as_str(), row.title.as_str(), row.section, label)
+                (row.kind.clone(), row.title.as_str(), row.section, label)
             })
             .collect();
         assert_eq!(
             seen,
             [
-                (MESSAGE, "m1", Some(MESSAGES), Some("A")),
-                (PAGE, "p1", Some(PAGES), Some("A")),
-                (PAGE, "p2", Some(PAGES), Some("B")),
+                (MESSAGE.into(), "m1", Some(MESSAGES), Some("A")),
+                (PAGE.into(), "p1", Some(PAGES), Some("A")),
+                (PAGE.into(), "p2", Some(PAGES), Some("B")),
             ]
         );
         assert_eq!(rows[0].spot, Spot::Link("duck://a/m1".to_owned()));
@@ -1477,9 +1462,9 @@ mod body_tests {
         );
         state.land_bodies("plan", "a", on_a);
         let listed = [SpotRow {
-            kind: "Pages".to_owned(),
-            title: "Plans".to_owned(),
-            meta: String::new(),
+            kind: Phrase::as_is("Pages"),
+            title: Words::as_is("Plans"),
+            meta: Words::default(),
             spot: Spot::Link("duck://a/42".to_owned()),
             held: false,
             section: None,

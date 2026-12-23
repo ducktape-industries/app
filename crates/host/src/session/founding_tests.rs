@@ -3,6 +3,7 @@ use super::{
     Record, Screen, SessionState, Stage, courses, install_steps, reach, unreached,
 };
 use ducktape_founding::{Consent, FOUNDED_ALREADY, Heard};
+use ducktape_locale::{Phrase, Tongue, phrase};
 use ducktape_teardown::{Found, What};
 use gpui_kit::{AppContext as _, Entity, TestAppContext};
 use noded_client::wire::setup::{Choice, Input, InputKind};
@@ -21,21 +22,24 @@ fn opening_says_when_the_node_cannot_be_reached() {
     };
     assert_eq!(unreached(&reaching), None);
     let refused = SessionState {
-        error: "127.0.0.1:8545 refused the connection".into(),
+        error: Phrase::as_is("127.0.0.1:8545 refused the connection"),
         ..SessionState::default()
     };
     assert_eq!(
-        unreached(&refused).as_deref(),
-        Some("127.0.0.1:8545 refused the connection")
+        unreached(&refused),
+        Some(Phrase::as_is("127.0.0.1:8545 refused the connection"))
     );
     let gone = SessionState {
         connected: true,
-        link: Link::Disconnected("it stopped answering".into()),
+        link: Link::Disconnected(phrase("it stopped answering", "응답이 멈췄습니다")),
         ..SessionState::default()
     };
     assert_eq!(
-        unreached(&gone).as_deref(),
-        Some("Your node can't be reached: it stopped answering.")
+        unreached(&gone),
+        Some(phrase(
+            "Your node can't be reached: it stopped answering.",
+            "노드에 연결할 수 없습니다: 응답이 멈췄습니다."
+        ))
     );
 }
 
@@ -44,14 +48,15 @@ fn installing_runs_each_step_in_turn() {
     use Progress::{Done, Running, Waiting};
     let progress = |reached: usize| -> Vec<Progress> {
         let steps = install_steps(reached);
-        steps.into_iter().map(|step| step.progress).collect()
+        let steps = steps.of(Tongue::Korean).iter();
+        steps.map(|step| step.progress).collect()
     };
     assert_eq!(progress(0), [Running, Waiting, Waiting]);
     assert_eq!(progress(1), [Done, Running, Waiting]);
     assert_eq!(progress(3), [Done, Done, Done]);
     let mut steps = install_steps(0);
-    reach(&mut steps, 2);
-    assert_eq!(steps[2].progress, Running);
+    steps.change(|_, steps| reach(steps, 2));
+    assert_eq!(steps.of(Tongue::English)[2].progress, Running);
 }
 
 #[gpui_kit::test]
@@ -101,9 +106,9 @@ fn a_refusal_offers_retry_without_a_further_node_event(cx: &mut TestAppContext) 
     at.hear(1, Waiting::Working, cx);
     at.founding.update(cx, |this, cx| {
         this.begin(cx);
-        this.told(Err("node refused the answer".into()), cx);
+        this.told(Err(Phrase::as_is("node refused the answer")), cx);
         assert!(!this.state.busy);
-        assert_eq!(this.state.error, "node refused the answer");
+        assert_eq!(this.state.error, Phrase::as_is("node refused the answer"));
         let offered = [Course::TryAgain, Course::Back, Course::Forget];
         assert_eq!(courses(&this.state), offered);
     });
@@ -280,6 +285,7 @@ fn a_frame_to_sign_before_the_founder_pressed_found_stops_the_founding_on_screen
     let at = Attaching::new(cx);
     at.hear(4, Waiting::Sign { body: vec![1, 2] }, cx);
     let refused = at.attached(cx).refused.expect("a refusal");
+    let refused = refused.of(Tongue::English);
     assert!(refused.contains("before you pressed Found"), "{refused}");
     assert_eq!(at.attached(cx).stopped, None);
     at.hear(5, Waiting::Working, cx);
@@ -320,7 +326,7 @@ fn a_founding_another_device_founded_still_leaves_by_back(cx: &mut TestAppContex
 #[test]
 fn every_founding_state_has_a_way_on_or_out() {
     let mut failed = install_steps(1);
-    failed[1].progress = Progress::Failed;
+    failed.change(|_, steps| steps[1].progress = Progress::Failed);
     let installs = [
         install_steps(0),
         install_steps(1),
@@ -348,7 +354,7 @@ fn every_founding_state_has_a_way_on_or_out() {
         Waiting::Failed("no".to_owned()),
     ];
     let endpoint = "http://127.0.0.1:8545".to_owned();
-    let stops = [None, Some("unreached".to_owned())];
+    let stops = [None, Some(Phrase::as_is("unreached"))];
     let mut stages = vec![Stage::Where, Stage::Address, Stage::Details];
     stages.extend(installs.into_iter().map(Stage::Installing));
     for network in [None, Some("pond".to_owned())] {
@@ -434,7 +440,7 @@ fn a_founding_the_node_ended_without_the_founders_press_says_the_node_is_founded
     let error = at
         .founding
         .read_with(cx, |founding, _| founding.get().error.clone());
-    assert_eq!(error, FOUNDED_ALREADY);
+    assert_eq!(error, FOUNDED_ALREADY.into());
 }
 
 #[gpui_kit::test]
@@ -446,7 +452,7 @@ fn a_founding_the_node_says_is_done_without_the_founders_press_says_the_node_is_
     let error = at
         .founding
         .read_with(cx, |founding, _| founding.get().error.clone());
-    assert_eq!(error, FOUNDED_ALREADY);
+    assert_eq!(error, FOUNDED_ALREADY.into());
 }
 
 #[gpui_kit::test]
@@ -513,7 +519,13 @@ fn a_done_founding_opens_its_network_and_the_founders_account_leads_to_the_desk(
     let Stage::Opening(missing) = at.stage(cx) else {
         panic!("no account opened a desk")
     };
-    assert!(missing.stopped.as_deref().unwrap().contains("no account"));
+    assert!(
+        missing
+            .stopped
+            .unwrap()
+            .of(Tongue::English)
+            .contains("no account")
+    );
     assert!(missing.missing);
     at.account.update(cx, |account, cx| {
         account.resolved(&node, &key, Some((4, "eddy".to_owned())), cx)
@@ -624,7 +636,7 @@ fn an_attached_founding_is_kept_on_this_device_before_its_node_is_watched(cx: &m
 #[gpui_kit::test]
 fn a_founding_this_device_cannot_keep_says_why_and_is_not_watched(cx: &mut TestAppContext) {
     let at = Attaching::new(cx);
-    let refused = "The keychain refused the founding.".to_owned();
+    let refused = Phrase::as_is("The keychain refused the founding.");
     let kept = record(&at.node);
     at.founding.update(cx, |founding, cx| {
         founding.saved(kept, false, Err(refused.clone()), cx)
@@ -645,7 +657,10 @@ fn choosing_a_computer_does_not_install_or_attach_before_both_names(cx: &mut Tes
         this.place(cx);
         assert_eq!(this.state.stage, Stage::Details);
         this.confirm("pond".into(), " ".into(), cx);
-        assert_eq!(this.state.error, "Enter your name first.");
+        assert_eq!(
+            *this.state.error.of(Tongue::English),
+            "Enter your name first."
+        );
         assert!(this.call.is_none());
         assert_eq!(this.state.node, Found::Nowhere);
         this.elsewhere(
@@ -700,7 +715,7 @@ fn found_keeps_the_consent_before_the_founders_key_is_made(cx: &mut TestAppConte
     at.founding.update(cx, |founding, cx| {
         founding.write_record = |record| {
             assert_eq!(record.unwrap().consent, Some(("pond".to_owned(), 7)));
-            Box::pin(std::future::ready(Err("Consent not saved".to_owned())))
+            Box::pin(std::future::ready(Err(Phrase::as_is("Consent not saved"))))
         };
         founding.found(cx);
     });
@@ -714,7 +729,7 @@ fn found_keeps_the_consent_before_the_founders_key_is_made(cx: &mut TestAppConte
     at.founding.read_with(cx, |founding, _| {
         assert!(founding.keeping.is_none());
         assert!(founding.call.is_none());
-        assert_eq!(founding.get().error, "Consent not saved");
+        assert_eq!(founding.get().error, Phrase::as_is("Consent not saved"));
     });
     assert_eq!(at.attached(cx).network, None);
 }
@@ -793,10 +808,13 @@ fn a_node_that_says_no_network_fails_no_founding_and_can_be_removed_from_it(
     cx: &mut TestAppContext,
 ) {
     let at = Attaching::new(cx);
-    let unsaid = Found::Unsaid(vec![("/nodes/b".into(), "it does not decode".to_owned())]);
+    let unsaid = Found::Unsaid(vec![(
+        "/nodes/b".into(),
+        Phrase::as_is("it does not decode"),
+    )]);
     at.founding.update(cx, |founding, cx| {
         founding.found_workspace(Ok(unsaid), cx);
-        assert_eq!(founding.get().error, "");
+        assert!(founding.get().error.is_empty());
         let open = courses(founding.get());
         assert_eq!(open, [Course::Back, Course::Forget, Course::Remove]);
     });
@@ -833,7 +851,7 @@ fn a_resumed_founding_whose_node_is_silent_can_try_again_or_be_forgotten(cx: &mu
         let taken_up = super::Keying::ForAct;
         founding.keyed(network, 7, taken_up, Ok(("silent".to_owned(), signer)), cx);
         let silent = "error sending request for url (http://127.0.0.1:61785/v1/setup)";
-        founding.stop(silent.to_owned(), cx);
+        founding.stop(Phrase::as_is(silent), cx);
     });
     let state = at
         .founding
@@ -854,11 +872,11 @@ fn a_resumed_founding_whose_key_cannot_be_read_says_why_and_can_be_forgotten(
 ) {
     let at = Attaching::new(cx);
     let network = at.network.clone();
-    let lost = "The keychain refused the key.";
+    let lost = Phrase::as_is("The keychain refused the key.");
     at.founding.update(cx, |founding, cx| {
         founding.begin(cx);
         let taken_up = super::Keying::ForAct;
-        founding.keyed(network, 7, taken_up, Err(lost.to_owned()), cx);
+        founding.keyed(network, 7, taken_up, Err(lost.clone()), cx);
     });
     let (state, founder, watching) = at.founding.read_with(cx, |founding, _| {
         let state = founding.get().clone();
@@ -902,7 +920,10 @@ fn a_resumed_founding_whose_key_is_gone_says_so_and_makes_none() {
     let Err(said) = lost else {
         panic!("a key no store holds was taken up");
     };
-    assert!(said.contains("no longer holds"), "{said}");
+    assert!(
+        said.of(Tongue::English).contains("no longer holds"),
+        "{said:?}"
+    );
     assert!(
         !crate::contract::testing::held_key_for_test("lost-key", crate::contract::KeyKind::Ed25519),
         "looking for the key made one"
@@ -917,7 +938,7 @@ fn a_founding_kept_by_an_older_build_finds_its_keyring_by_its_mark_or_says_its_k
     let held = futures::executor::block_on(held_founder_key(None, "older-build", 7));
     assert_eq!(held.map(|(held_in, _)| held_in), Ok(keyring));
     let unmarked = futures::executor::block_on(held_founder_key(None, "mark-gone", 7));
-    assert!(unmarked.is_err_and(|said| said.contains("no longer holds")));
+    assert!(unmarked.is_err_and(|said| said.of(Tongue::Korean).contains("더는 없어")));
 }
 
 #[gpui_kit::test]
@@ -942,7 +963,7 @@ fn a_resumed_founding_takes_up_no_key_while_its_node_still_asks_for_one(cx: &mut
         !asking && !founder,
         "a key was taken up before the node was told one"
     );
-    assert!(error.is_empty(), "{error}");
+    assert!(error.is_empty(), "{error:?}");
 }
 
 #[gpui_kit::test]
@@ -968,5 +989,6 @@ fn a_resumed_founding_takes_up_its_held_key_once_its_node_asks_it_to_sign(cx: &m
     });
     assert!(asking || founder, "the held key was not asked for");
     let refused = at.attached(cx).refused.unwrap_or_default();
+    let refused = refused.of(Tongue::English);
     assert!(!refused.contains("before you pressed Found"), "{refused}");
 }

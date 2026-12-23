@@ -2,6 +2,7 @@
 //! listed, where a device is, the feeds of a camera and a microphone, and the release that lets
 //! one go. A backend (backend.rs, in a browser web.rs) fills them.
 
+use ducktape_locale::{Phrase, phrase};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -11,7 +12,7 @@ use futures_channel::mpsc as wake;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Device {
     pub id: String,
-    pub name: String,
+    pub name: Phrase,
     pub default: bool,
 }
 
@@ -64,19 +65,46 @@ pub enum Status {
     Busy,
     /// It went away while open: why, in a line, where the system says
     /// (a call took it), else empty.
-    Gone(String),
+    Gone(Phrase),
     NoDevice,
-    Failed(String),
+    Failed(Phrase),
+}
+
+impl Status {
+    /// It failed as the system or a codec says.
+    #[cfg(not(target_family = "wasm"))]
+    pub(crate) fn failed(fault: &dyn std::error::Error) -> Self {
+        Status::Failed(theirs(fault))
+    }
+}
+
+/// The system's or a codec's own words, an error of its: what the app says itself is a `phrase`.
+#[cfg(not(target_family = "wasm"))]
+pub(crate) fn theirs(fault: &dyn std::error::Error) -> Phrase {
+    Phrase::as_is(fault.to_string())
+}
+
+/// What a view is refused with, beside its code.
+pub(crate) fn in_english(why: Phrase) -> String {
+    why.of(ducktape_locale::Tongue::English).to_string()
 }
 
 /// What is wrong with a speaker that is where `status` says, in a line; empty while nothing is.
-pub fn speaker_problem(status: &Status) -> String {
+pub fn speaker_problem(status: &Status) -> Phrase {
     match status {
-        Status::Starting | Status::Live => String::new(),
-        Status::Denied => "The system refused the speaker.".into(),
-        Status::Busy => "Another app is using the speaker.".into(),
-        Status::NoDevice => "No speaker found.".into(),
-        Status::Gone(why) if why.is_empty() => "The speaker is gone.".into(),
+        Status::Starting | Status::Live => Phrase::default(),
+        Status::Denied => phrase(
+            "The system refused the speaker.",
+            "시스템이 스피커 사용을 거부했습니다.",
+        ),
+        Status::Busy => phrase(
+            "Another app is using the speaker.",
+            "다른 앱이 스피커를 쓰고 있습니다.",
+        ),
+        Status::NoDevice => phrase("No speaker found.", "스피커를 찾지 못했습니다."),
+        Status::Gone(why) if why.is_empty() => {
+            phrase("The speaker is gone.", "스피커 연결이 끊어졌습니다.")
+        }
         Status::Gone(why) | Status::Failed(why) => why.clone(),
     }
 }
@@ -89,7 +117,7 @@ pub enum Playback {
     Recording,
     Playing,
     /// Its speaker did not play the recording or the monitor: why, in a line.
-    Failed(String),
+    Failed(Phrase),
 }
 
 /// One camera picture: BGRA rows, top to bottom, mirrored if asked.
@@ -124,7 +152,7 @@ impl Picture {
 #[derive(Default)]
 pub struct CameraFeed {
     /// The status and the device's name.
-    status: Mutex<(Status, String)>,
+    status: Mutex<(Status, Phrase)>,
     /// The newest picture, not yet shown: the latest wins.
     picture: Mutex<Option<Picture>>,
     pub mirror: AtomicBool,
@@ -166,7 +194,7 @@ impl Wake {
 }
 
 impl CameraFeed {
-    pub fn status(&self) -> (Status, String) {
+    pub fn status(&self) -> (Status, Phrase) {
         self.status.lock().expect("feed status").clone()
     }
 
@@ -176,7 +204,7 @@ impl CameraFeed {
         self.encoder_wake.tell();
     }
 
-    pub fn set_device(&self, name: String) {
+    pub fn set_device(&self, name: Phrase) {
         self.status.lock().expect("feed status").1 = name;
         self.piece_wake.tell();
     }
@@ -266,7 +294,7 @@ impl Sound {
 /// What a microphone's thread leaves for its piece, and what it asks.
 #[derive(Default)]
 pub struct MicFeed {
-    status: Mutex<(Status, String)>,
+    status: Mutex<(Status, Phrase)>,
     /// The level, 0 to 1 (-60 to 0 dBFS), as `f32` bits.
     level: AtomicU32,
     playback: Mutex<Playback>,
@@ -305,11 +333,11 @@ impl MicFeed {
         self.piece_wake.tell();
     }
 
-    pub fn status(&self) -> (Status, String) {
+    pub fn status(&self) -> (Status, Phrase) {
         self.status.lock().expect("feed status").clone()
     }
 
-    pub fn set_status(&self, status: Status, device: String) {
+    pub fn set_status(&self, status: Status, device: Phrase) {
         let quiet = status != Status::Live;
         *self.status.lock().expect("feed status") = (status, device);
         if quiet {
@@ -403,7 +431,7 @@ impl MicFeed {
     }
 
     /// The monitor's speaker did not play it: held off until the piece asks it off.
-    pub(crate) fn monitor_failed(&self, why: String) {
+    pub(crate) fn monitor_failed(&self, why: Phrase) {
         self.set_playback(Playback::Failed(why));
         self.silence();
     }
@@ -545,7 +573,7 @@ pub(crate) fn chime(rate: u32) -> Vec<f32> {
 
 #[cfg(test)]
 mod tests {
-    use super::{CameraFeed, MicFeed, Playback, SOUND_FRAME, Sound};
+    use super::{CameraFeed, MicFeed, Playback, SOUND_FRAME, Sound, Status, speaker_problem};
     use futures_lite::StreamExt as _;
     use futures_lite::future::{block_on, poll_once};
     use std::sync::{Arc, mpsc};
@@ -574,10 +602,10 @@ mod tests {
         feed.ask_monitor(true);
         feed.monitor_began();
         assert_eq!(feed.playback(), Playback::Idle);
-        feed.monitor_failed("No speaker found.".into());
+        feed.monitor_failed(speaker_problem(&Status::NoDevice));
         assert_eq!(
             feed.playback(),
-            Playback::Failed("No speaker found.".into())
+            Playback::Failed(speaker_problem(&Status::NoDevice))
         );
         assert!(!feed.monitoring() && feed.monitor_stopped());
         feed.monitor_began();

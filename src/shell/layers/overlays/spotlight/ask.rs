@@ -7,6 +7,7 @@ use crate::a11y::Control as _;
 use crate::shell::entities::{
     AgentRow, AskDrawn, Asking, Spotlight, SpotlightMode, SpotlightState,
 };
+use ducktape_host::locale::{Tongue, Words};
 use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -54,9 +55,9 @@ pub(super) fn mode_switch(
     mode: SpotlightMode,
     spotlight: &Entity<Spotlight>,
     input: &Entity<InputState>,
-    t: ducktape_host::locale::Tongue,
+    t: Tongue,
 ) -> Div {
-    let side = |id: &'static str, name: &'static str, to: SpotlightMode| {
+    let side = |id: &'static str, name: Words, to: SpotlightMode| {
         let on = mode == to;
         let (spotlight, input) = (spotlight.clone(), input.clone());
         sans(
@@ -64,7 +65,7 @@ pub(super) fn mode_switch(
             design::type_scale::SECONDARY as f32,
         )
         .id(id)
-        .control(Role::Button, name)
+        .control(Role::Button, name.clone())
         .aria_toggled(on.into())
         .h_full()
         .px(px(design::spacing::MD as f32))
@@ -104,7 +105,7 @@ impl OverlayLayer {
         ask: &AskDrawn,
         state: &SpotlightState,
         ink: &Ink,
-        t: ducktape_host::locale::Tongue,
+        t: Tongue,
     ) -> (AnyElement, Div) {
         let rows = ask.menu();
         let mut body = div().flex().flex_col().min_h_0().child(
@@ -194,7 +195,7 @@ fn chip(
     menu: Option<usize>,
     spotlight: &Entity<Spotlight>,
     input: &Entity<InputState>,
-    t: ducktape_host::locale::Tongue,
+    t: Tongue,
 ) -> Stateful<Div> {
     let words = ask.chip(t);
     let start = ask.menu_start();
@@ -204,7 +205,7 @@ fn chip(
         .id("spotlight/agent")
         .control(
             Role::Button,
-            SharedString::from(t.says(format!("Agent: {words}"), format!("에이전트: {words}"))),
+            t.says(format!("Agent: {words}"), format!("에이전트: {words}")),
         )
         .aria_expanded(open)
         .flex()
@@ -231,22 +232,24 @@ fn chip(
         })
 }
 
-fn standing(ink: &Ink, asking: &Asking, t: ducktape_host::locale::Tongue) -> Option<Div> {
+fn standing(ink: &Ink, asking: &Asking, t: Tongue) -> Option<Div> {
     let (said, tone) = match asking {
         Asking::Typing => return None,
-        Asking::Sending { .. } => (t.says("Sending\u{2026}", "보내는 중\u{2026}").to_owned(), ink.muted),
+        Asking::Sending { .. } => (t.says("Sending\u{2026}", "보내는 중\u{2026}"), ink.muted),
         Asking::Refused(said) => (
-            t.says(format!("Not sent: {said}"), format!("보내지 못했습니다: {said}")),
+            t.says(format!("Not sent: {}", said.of(t)), format!("보내지 못했습니다: {}", said.of(t))),
             ink.danger,
         ),
         Asking::Unknown { said, .. } => (
             t.says(
                 format!(
-                    "No answer came back ({said}). \u{21b5} sends it again as the same message, \
-                     so it is never posted twice."
+                    "No answer came back ({}). \u{21b5} sends it again as the same message, \
+                     so it is never posted twice.",
+                    said.of(t)
                 ),
                 format!(
-                    "응답이 돌아오지 않았습니다({said}). \u{21b5}를 누르면 같은 메시지로 다시 보내므로 두 번 올라가지 않습니다."
+                    "응답이 돌아오지 않았습니다({}). \u{21b5}를 누르면 같은 메시지로 다시 보내므로 두 번 올라가지 않습니다.",
+                    said.of(t)
                 ),
             ),
             ink.danger,
@@ -261,24 +264,23 @@ fn standing(ink: &Ink, asking: &Asking, t: ducktape_host::locale::Tongue) -> Opt
     )
 }
 
-fn no_agents(ask: &AskDrawn, t: ducktape_host::locale::Tongue) -> String {
+fn no_agents(ask: &AskDrawn, t: Tongue) -> Words {
     match &ask.network().agents {
-        None => t
-            .says(
-                "Reading the agents that answer you\u{2026}",
-                "나에게 답하는 에이전트를 읽는 중\u{2026}",
-            )
-            .into(),
-        Some(Err(why)) => t.says(
-            format!("The agents that answer you could not be read: {why}"),
-            format!("나에게 답하는 에이전트를 읽지 못했습니다: {why}"),
+        None => t.says(
+            "Reading the agents that answer you\u{2026}",
+            "나에게 답하는 에이전트를 읽는 중\u{2026}",
         ),
-        Some(Ok(_)) => t
-            .says(
-                "No agent answers you yet.",
-                "아직 나에게 답하는 에이전트가 없습니다.",
-            )
-            .into(),
+        Some(Err(why)) => t.says(
+            format!(
+                "The agents that answer you could not be read: {}",
+                why.of(t)
+            ),
+            format!("나에게 답하는 에이전트를 읽지 못했습니다: {}", why.of(t)),
+        ),
+        Some(Ok(_)) => t.says(
+            "No agent answers you yet.",
+            "아직 나에게 답하는 에이전트가 없습니다.",
+        ),
     }
 }
 
@@ -288,7 +290,7 @@ fn menu(
     rows: &[AgentRow],
     at: usize,
     spotlight: &Entity<Spotlight>,
-    t: ducktape_host::locale::Tongue,
+    t: Tongue,
 ) -> Stateful<Div> {
     let mut list = div()
         .id("spotlight/agents")
@@ -333,7 +335,7 @@ fn menu(
                 .id(SharedString::from(id))
                 .control(
                     Role::ListBoxOption,
-                    SharedString::from(row.agent.name.clone()),
+                    ducktape_host::locale::Words::as_is(row.agent.name.clone()),
                 )
                 .aria_selected(picked)
                 .when(picked, |row| row.aria_active_descendant())

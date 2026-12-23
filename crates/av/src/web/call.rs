@@ -42,16 +42,17 @@ extern "C" {
     #[wasm_bindgen(constructor, catch)]
     fn new(
         cam: &Cam,
-        gop: u32,
         chunk: &Closure<dyn FnMut(Uint8Array, bool, u32)>,
         failed: &Closure<dyn FnMut(String)>,
     ) -> Result<VideoSend, JsValue>;
     #[wasm_bindgen(method)]
-    fn at(this: &VideoSend, width: u32, height: u32, bitrate: u32, fps: u32) -> bool;
+    fn at(this: &VideoSend, width: u32, height: u32, bitrate: u32, fps: u32, group: u32) -> bool;
     #[wasm_bindgen(method)]
     fn send(this: &VideoSend, on: bool);
     #[wasm_bindgen(method)]
-    fn key(this: &VideoSend);
+    fn key(this: &VideoSend, at_once: bool);
+    #[wasm_bindgen(method)]
+    fn newest(this: &VideoSend) -> bool;
     #[wasm_bindgen(method)]
     fn close(this: &VideoSend);
 
@@ -59,12 +60,13 @@ extern "C" {
     #[wasm_bindgen(constructor, catch)]
     fn new(
         picture: &Closure<dyn FnMut()>,
+        broke: &Closure<dyn FnMut()>,
         failed: &Closure<dyn FnMut(String)>,
     ) -> Result<VideoRecv, JsValue>;
     #[wasm_bindgen(method)]
     fn push(this: &VideoRecv, data: &Uint8Array, key: bool, ms: u32);
     #[wasm_bindgen(method)]
-    fn lost(this: &VideoRecv);
+    fn start(this: &VideoRecv);
     #[wasm_bindgen(method)]
     fn read(this: &VideoRecv) -> Uint8Array;
     #[wasm_bindgen(method)]
@@ -154,7 +156,6 @@ impl VideoSender {
     /// encoded picture, `failed` why no more will come.
     pub fn of(
         feed: &Arc<CameraFeed>,
-        gop_ms: u32,
         mut chunk: impl FnMut(Vec<u8>, bool, u32) + 'static,
         failed: impl FnMut(String) + 'static,
     ) -> Result<Option<Self>, String> {
@@ -164,7 +165,7 @@ impl VideoSender {
         let chunk =
             Closure::new(move |data: Uint8Array, key: bool, ms: u32| chunk(data.to_vec(), key, ms));
         let failed = Closure::new(failed);
-        let send = VideoSend::new(&cam, gop_ms, &chunk, &failed).map_err(said)?;
+        let send = VideoSend::new(&cam, &chunk, &failed).map_err(said)?;
         Ok(Some(Self {
             send,
             _chunk: chunk,
@@ -172,16 +173,23 @@ impl VideoSender {
         }))
     }
 
-    pub fn at(&self, width: u32, height: u32, bitrate: u32, fps: u32) -> bool {
-        self.send.at(width, height, bitrate, fps)
+    /// `group`: how many pictures follow one another before a key frame comes unasked.
+    pub fn at(&self, width: u32, height: u32, bitrate: u32, fps: u32, group: u32) -> bool {
+        self.send.at(width, height, bitrate, fps, group)
     }
 
     pub fn sending(&self, on: bool) {
         self.send.send(on);
     }
 
-    pub fn keyframe(&self) {
-        self.send.key();
+    /// The next picture is a key frame; `at_once`, the one before the camera now is sent as it.
+    pub fn keyframe(&self, at_once: bool) {
+        self.send.key(at_once);
+    }
+
+    /// Whether the newest picture the camera gave was handed to the encoder.
+    pub fn newest_sent(&self) -> bool {
+        self.send.newest()
     }
 }
 
@@ -191,21 +199,34 @@ impl Drop for VideoSender {
     }
 }
 
+/// What a [`VideoReceiver`]'s decoder tells of the pictures pushed.
+pub enum Decoded {
+    /// A picture came out of it.
+    Shown,
+    /// It failed on what it was handed and begins again at the next key frame.
+    Broke,
+    /// It never gave a picture and gives none here: why.
+    Failed(String),
+}
+
 pub struct VideoReceiver {
     recv: Rc<RefCell<Option<VideoRecv>>>,
     _picture: Closure<dyn FnMut()>,
+    _broke: Closure<dyn FnMut()>,
     _failed: Closure<dyn FnMut(String)>,
 }
 
 impl VideoReceiver {
-    /// Its pictures go to `feed`; `failed` is told why no more will come.
+    /// Its pictures go to `feed`, and `told` hears what became of the ones pushed.
     pub fn new(
         feed: Arc<CameraFeed>,
-        failed: impl FnMut(String) + 'static,
+        told: impl Fn(Decoded) + Clone + 'static,
     ) -> Result<Self, String> {
         let recv: Rc<RefCell<Option<VideoRecv>>> = Rc::new(RefCell::new(None));
         let shown = recv.clone();
+        let came = told.clone();
         let picture = Closure::new(move || {
+            came(Decoded::Shown);
             let held = shown.borrow();
             let Some(recv) = held.as_ref() else {
                 return;
@@ -218,11 +239,14 @@ impl VideoReceiver {
             feed.show(shown);
             feed.set_status(super::Status::Live);
         });
-        let failed = Closure::new(failed);
-        *recv.borrow_mut() = Some(VideoRecv::new(&picture, &failed).map_err(said)?);
+        let failing = told.clone();
+        let broke = Closure::new(move || told(Decoded::Broke));
+        let failed = Closure::new(move |why| failing(Decoded::Failed(why)));
+        *recv.borrow_mut() = Some(VideoRecv::new(&picture, &broke, &failed).map_err(said)?);
         Ok(Self {
             recv,
             _picture: picture,
+            _broke: broke,
             _failed: failed,
         })
     }
@@ -233,9 +257,10 @@ impl VideoReceiver {
         }
     }
 
-    pub fn lost(&self) {
+    /// Begins with a new decoder, at the next key frame pushed: nothing pushed before comes out.
+    pub fn restart(&self) {
         if let Some(recv) = self.recv.borrow().as_ref() {
-            recv.lost();
+            recv.start();
         }
     }
 }

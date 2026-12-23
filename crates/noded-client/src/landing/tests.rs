@@ -115,9 +115,9 @@ fn a_frame_no_node_took_is_signed_anew_past_its_window_whatever_the_node_covers(
 
 #[test]
 fn a_lookup_with_no_answer_waits_for_the_next_head() {
-    let lost = Err(Error::Transport("the connection reset".into()));
+    let lost = Err(Error::Transport(crate::words::own("the connection reset")));
     assert_eq!(looked(SIGNED, 300, lost), Next::Wait);
-    let unreachable = Err(Error::Unreachable("no route".into()));
+    let unreachable = Err(Error::Unreachable(crate::words::own("no route")));
     assert_eq!(looked(SIGNED, 8, unreachable), Next::Wait);
 }
 
@@ -134,9 +134,9 @@ fn a_pooled_frame_waits_for_its_block_whatever_the_node_predicts() {
 #[test]
 fn a_send_whose_answer_went_missing_waits_for_the_next_head() {
     for lost in [
-        Error::Transport("the connection reset".into()),
-        Error::Unreachable("no route".into()),
-        Error::Offline("this device is offline".into()),
+        Error::Transport(crate::words::own("the connection reset")),
+        Error::Unreachable(crate::words::own("no route")),
+        Error::Offline(crate::words::own("this device is offline")),
         Error::Failed {
             status: 502,
             sentence: "upstream went away".into(),
@@ -179,15 +179,15 @@ fn only_a_send_that_reached_no_node_leaves_a_frame_that_cannot_land() {
     for held in [
         Ok(applied()),
         Err(Error::Refused(duplicate)),
-        Err(Error::Transport("the connection reset".into())),
+        Err(Error::Transport(crate::words::own("the connection reset"))),
         Err(Error::NotANode { status: 403 }),
     ] {
         assert!(a_node_may_hold_it_after(&held), "{held:?}");
     }
     assert!(!a_node_may_hold_it_after(&Err(Error::Unreachable(
-        "no route".into()
+        crate::words::own("no route")
     ))));
     assert!(!a_node_may_hold_it_after(&Err(Error::Offline(
-        "this device is offline".into()
+        crate::words::own("this device is offline")
     ))));
 }

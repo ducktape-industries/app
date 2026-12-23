@@ -1,6 +1,7 @@
 //! What the sidebar slots hear from the shell: each window's panes' items and titles, each network's
 //! rail, which of its programs have no door of their own, and its notification centre's unread items, published to `runtime::slot` as their slices
 //! move (never a block); and what each console's slot seats: the `sidebar` role, in Sidebar layout.
+//! A network covered in its console keeps its slot's view, which hears of no window of its own.
 use super::{Derived, Nets, Prefs, Slice, Windows};
 use crate::runtime::{WindowKey, slot};
 use crate::shell::WindowKind;
@@ -86,22 +87,20 @@ impl SlotFeed {
         let in_the_sidebar_layout = layout == crate::backend::Layout::Sidebar;
         let (front, owned, nets) = {
             let windows = windows.read(cx);
-            let owned: Vec<_> = windows
-                .by_window()
-                .iter()
-                .map(|(key, own)| (*key, own.clone()))
-                .collect();
+            let owned = windows.seatings();
             (windows.front(), owned, self.nets.read(cx).held())
         };
         for net in nets {
             let chain = net.session.read(cx).get().chain.clone();
             let sidebar = sidebar_of(net.chain.read(cx));
             let mut shown = Vec::new();
-            for (key, own) in owned.iter().filter(|(_, own)| own.net == net) {
+            for own in owned.iter().filter(|own| own.net == net) {
                 let console = own.kind == WindowKind::Console;
                 let seated = sidebar.filter(|_| console & in_the_sidebar_layout);
                 own.sidebar.update(cx, |slot, cx| slot.seat(seated, cx));
-                shown.push(window_of(*key, own.desk.read(cx).get()));
+                if !own.covered {
+                    shown.push(window_of(own.key, own.desk.read(cx).get()));
+                }
             }
             slot::publish_windows(&chain, front.map(number), shown);
             let rail = net.rail.read(cx);

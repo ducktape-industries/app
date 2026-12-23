@@ -33,6 +33,14 @@ impl Permission {
         }
     }
 
+    pub fn said(self, t: ducktape_locale::Tongue) -> ducktape_locale::Words {
+        match self {
+            Self::Allow => t.says("Allow", "허용"),
+            Self::Silent => t.says("Silent", "조용히"),
+            Self::Block => t.says("Block", "차단"),
+        }
+    }
+
     fn of(word: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|it| it.word() == word)
     }

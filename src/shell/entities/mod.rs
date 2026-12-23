@@ -70,7 +70,7 @@ pub(crate) use sidebar_slot::SidebarSlot;
 pub(crate) use slot_feed::SlotFeed;
 pub(crate) use spotlight::{
     AgentRow, AskDrawn, Asking, Mode as SpotlightMode, Reached, SpotNetwork, Spotlight,
-    SpotlightState, label as spotlight_label, listed,
+    SpotlightState, listed,
 };
 pub(crate) use toast_drawn::{Stands, ToastDrawn, ToastSources};
 pub(crate) use windows::{Posted, Raised, Windows, open_banner, posted};

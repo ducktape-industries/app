@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use ducktape_host::contract::{KeyRefusal, Secrets};
+use ducktape_host::locale::phrase;
 
 const SERVICE: &str = "dev.ducktape.app";
 
@@ -47,7 +48,9 @@ fn keep(name: &str, value: Option<&[u8]>) -> Result<(), KeyRefusal> {
 }
 
 fn entry(name: &str) -> Result<keyring::Entry, KeyRefusal> {
-    let home = ducktape_home::root().map_err(KeyRefusal::NoStore)?;
+    let home = ducktape_home::root()
+        .map_err(super::no_home)
+        .map_err(KeyRefusal::NoStore)?;
     super::device_key::os_store().map_err(refused)?;
     keyring::Entry::new(SERVICE, &format!("{}:{name}", home.display())).map_err(refused)
 }
@@ -61,13 +64,17 @@ fn refused_on(error: keyring::Error, secret_service: bool) -> KeyRefusal {
     let no_store = secret_service && matches!(error, keyring::Error::PlatformFailure(_));
     match no_store {
         true => KeyRefusal::NoStore(super::device_key::refused(error)),
-        false => KeyRefusal::Denied(error.to_string()),
+        false => KeyRefusal::Denied(phrase(
+            format!("This computer's key store refused: {error}"),
+            format!("이 컴퓨터의 키 저장소가 거절했습니다: {error}"),
+        )),
     }
 }
 
 fn folder() -> Result<PathBuf, KeyRefusal> {
     ducktape_home::root()
         .map(|home| home.join("secrets"))
+        .map_err(super::no_home)
         .map_err(KeyRefusal::NoStore)
 }
 
@@ -86,8 +93,9 @@ fn read(folder: &Path, name: &str) -> Result<Option<Vec<u8>>, KeyRefusal> {
     match std::fs::read(file(folder, name)) {
         Ok(value) => Ok(Some(value)),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(KeyRefusal::Denied(format!(
-            "This secret could not be read: {error}"
+        Err(error) => Err(KeyRefusal::Denied(phrase(
+            format!("This secret could not be read: {error}"),
+            format!("이 비밀값을 읽지 못했습니다: {error}"),
         ))),
     }
 }
@@ -102,12 +110,18 @@ fn write(folder: &Path, name: &str, value: Option<&[u8]>) -> Result<(), KeyRefus
             removed => removed,
         },
     };
-    done.map_err(|error| KeyRefusal::Denied(format!("This secret could not be kept: {error}")))
+    done.map_err(|error| {
+        KeyRefusal::Denied(phrase(
+            format!("This secret could not be kept: {error}"),
+            format!("이 비밀값을 보관하지 못했습니다: {error}"),
+        ))
+    })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ducktape_host::locale::Tongue;
 
     mod failed_store;
 
@@ -126,6 +140,7 @@ mod tests {
         assert!(
             cancelled
                 .sentence()
+                .of(Tongue::Korean)
                 .contains("User canceled the operation."),
             "{cancelled:?}"
         );

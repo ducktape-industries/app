@@ -1,4 +1,4 @@
-//! `voice.*` (open, answer, seal, accept, send, mute, output, farewell): a view's call
+//! `voice.*` (open, seal, accept, send, mute, output, farewell): a view's call
 //! (`ducktape_voice_call`, on a thread of its own) on the app's one voice I/O: the microphone, or a
 //! lent room (`voice_room.rs`), as Opus into it, its audio on the speaker. Dropping it hangs up.
 use std::collections::HashMap;
@@ -7,6 +7,7 @@ use std::sync::mpsc as sync_mpsc;
 use ducktape_av::choice::Named;
 use ducktape_av::codec::{AudioEncoder, FRAME};
 use ducktape_av::{Status, voice};
+use ducktape_locale::Tongue;
 use ducktape_voice_call::{Call, Heard, Played, Refused};
 use tokio::sync::mpsc;
 
@@ -62,16 +63,17 @@ pub(super) struct Hears {
 }
 
 pub(super) fn open(view: &mut View, id: u64, payload: &[u8]) {
-    let ask = match methods::decode::<methods::VoiceOpen>(payload) {
+    let ask = match wire::decode_asked::<methods::VoiceOpen>(payload) {
         Ok(ask) => ask,
         Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
     };
     let pick = Named::default().opened(&ask.input, &ask.output);
+    let t = view.tongue();
     let hears = |mic: &sync_mpsc::Sender<Mic>| {
         let io = voice::hold(pick);
         let (speaks_into, captures) = (io.clone(), mic.clone());
         let speaks: Speaks = Box::new(move |call, changes, trouble| {
-            microphone(&speaks_into, &captures, &call, &changes, &trouble)
+            microphone(&speaks_into, &captures, &call, &changes, &trouble, t)
         });
         Ok(Hears {
             io,
@@ -106,8 +108,9 @@ pub(super) fn begin(
     };
     let (queued, mut queue) = mpsc::unbounded_channel();
     let speaker = queued.clone();
+    let t = view.tongue();
     let voice = io.voice(move |played| {
-        if let Some(item) = speaker_item(played) {
+        if let Some(item) = speaker_item(played, t) {
             let _ = speaker.send(item);
         }
     });
@@ -171,7 +174,7 @@ pub(super) fn begin(
         };
         let delivering = async move {
             let offered = methods::VoiceItem::Offer { sdp: offer };
-            if !items.send(Ok(methods::encode(&offered))).await {
+            if !items.send(Ok(wire::encode(&offered))).await {
                 return;
             }
             while let Some(item) = queue.recv().await {
@@ -182,7 +185,7 @@ pub(super) fn begin(
                 let Some(item) = worded.told(item) else {
                     continue;
                 };
-                let bytes = Ok(methods::encode(&item));
+                let bytes = Ok(wire::encode(&item));
                 if closed {
                     return items.end(bytes);
                 }
@@ -206,23 +209,8 @@ fn failed(view: &mut View, id: u64, room: Option<super::voice_room::Hearing>, er
     view.refuse(id, refusal::HOST_FAULT, error);
 }
 
-pub(super) fn answer(view: &mut View, id: u64, payload: &[u8]) {
-    let ask = match methods::decode::<methods::VoiceAnswer>(payload) {
-        Ok(ask) => ask,
-        Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
-    };
-    let Some(call) = view
-        .voice_calls
-        .live(ask.call)
-        .map(|held| held.call.clone())
-    else {
-        return no_call(view, id, ask.call);
-    };
-    spawn_reply(view, id, async move { replied(call.answer(ask.sdp).await) });
-}
-
 pub(super) fn seal(view: &mut View, id: u64, payload: &[u8]) {
-    let ask = match methods::decode::<methods::VoiceSeal>(payload) {
+    let ask = match wire::decode_asked::<methods::VoiceSeal>(payload) {
         Ok(ask) => ask,
         Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
     };
@@ -233,13 +221,13 @@ pub(super) fn seal(view: &mut View, id: u64, payload: &[u8]) {
     let answer = sealed.map(|(offer, pending)| {
         let to = pending.recipient().to_vec();
         held.pending = Some(pending);
-        methods::encode(&methods::VoiceSealed { offer, to })
+        wire::encode(&methods::VoiceSealed { offer, to })
     });
     view.reply(id, answer.map_err(malformed));
 }
 
 pub(super) fn accept(view: &mut View, id: u64, payload: &[u8]) {
-    let ask = match methods::decode::<methods::VoiceAccept>(payload) {
+    let ask = match wire::decode_asked::<methods::VoiceAccept>(payload) {
         Ok(ask) => ask,
         Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
     };
@@ -258,7 +246,7 @@ pub(super) fn accept(view: &mut View, id: u64, payload: &[u8]) {
 }
 
 pub(super) fn send(view: &mut View, id: u64, payload: &[u8]) {
-    let ask = match methods::decode::<methods::VoiceSend>(payload) {
+    let ask = match wire::decode_asked::<methods::VoiceSend>(payload) {
         Ok(ask) => ask,
         Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
     };
@@ -273,7 +261,7 @@ pub(super) fn send(view: &mut View, id: u64, payload: &[u8]) {
 }
 
 pub(super) fn mute(view: &mut View, id: u64, payload: &[u8]) {
-    let ask = match methods::decode::<methods::VoiceMute>(payload) {
+    let ask = match wire::decode_asked::<methods::VoiceMute>(payload) {
         Ok(ask) => ask,
         Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
     };
@@ -282,13 +270,13 @@ pub(super) fn mute(view: &mut View, id: u64, payload: &[u8]) {
         .live(ask.call)
         .is_some_and(|held| held.mic.send(Mic::Muted(ask.muted)).is_ok());
     match handed {
-        true => view.reply(id, Ok(Vec::new())),
+        true => view.done(id),
         false => no_call(view, id, ask.call),
     }
 }
 
 pub(super) fn output(view: &mut View, id: u64, payload: &[u8]) {
-    let ask = match methods::decode::<methods::VoiceOutput>(payload) {
+    let ask = match wire::decode_asked::<methods::VoiceOutput>(payload) {
         Ok(ask) => ask,
         Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
     };
@@ -299,7 +287,7 @@ pub(super) fn output(view: &mut View, id: u64, payload: &[u8]) {
 }
 
 pub(super) fn farewell(view: &mut View, id: u64, payload: &[u8]) {
-    let ask = match methods::decode::<methods::VoiceFarewell>(payload) {
+    let ask = match wire::decode_asked::<methods::VoiceFarewell>(payload) {
         Ok(ask) => ask,
         Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
     };
@@ -308,14 +296,14 @@ pub(super) fn farewell(view: &mut View, id: u64, payload: &[u8]) {
         .live(ask.call)
         .is_some_and(|held| held.call.farewell(ask.event));
     match handed {
-        true => view.reply(id, Ok(Vec::new())),
+        true => view.done(id),
         false => no_call(view, id, ask.call),
     }
 }
 
 fn replied(result: Result<(), Refused>) -> Answer {
     match result {
-        Ok(()) => Ok(Vec::new()),
+        Ok(()) => done(),
         Err(Refused::Malformed(why)) => Err(malformed(why)),
         Err(Refused::Fault(why)) => Err(host_fault(why)),
     }
@@ -332,6 +320,7 @@ fn microphone(
     call: &Call,
     changes: &sync_mpsc::Receiver<Mic>,
     trouble: &mpsc::UnboundedSender<methods::VoiceItem>,
+    t: Tongue,
 ) {
     let mut encoder = AudioEncoder::new(VOICE_BITRATE).ok();
     let (mut connected, mut muted) = (false, false);
@@ -342,7 +331,7 @@ fn microphone(
             Mic::Connected => connected = true,
             Mic::Muted(now) => muted = now,
             Mic::Microphone(status) => {
-                if let Some(item) = microphone_item(status) {
+                if let Some(item) = microphone_item(status, t) {
                     let _ = trouble.send(item);
                 }
             }
@@ -397,13 +386,13 @@ mod tests {
             call: 1,
             muted: true,
         };
-        mute(&mut view, 7, &methods::encode(&muting));
+        mute(&mut view, 7, &wire::encode(&muting));
         assert!(matches!(changes.try_recv(), Ok(Mic::Muted(true))));
         let unknown = methods::VoiceMute {
             call: 2,
             muted: true,
         };
-        mute(&mut view, 8, &methods::encode(&unknown));
+        mute(&mut view, 8, &wire::encode(&unknown));
         assert!(changes.try_recv().is_err());
     }
 
@@ -429,7 +418,7 @@ mod tests {
             node,
             program: "speech".into(),
         };
-        seal(&mut view, 7, &methods::encode(&sealing));
+        seal(&mut view, 7, &wire::encode(&sealing));
         assert!(
             view.voice_calls
                 .live(1)
@@ -439,7 +428,7 @@ mod tests {
             call: 1,
             sealed: b"not sealed".to_vec(),
         };
-        accept(&mut view, 8, &methods::encode(&answering));
+        accept(&mut view, 8, &wire::encode(&answering));
         assert!(
             view.voice_calls
                 .live(1)

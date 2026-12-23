@@ -36,6 +36,7 @@ use std::sync::Arc;
 use commonware_codec::{Copying, DecodeExt as _, Encode as _};
 use commonware_cryptography::{Signer as _, ed25519};
 use ducktape_host::contract::{KeyKind, KeyLevel, NetworkKeys};
+use ducktape_host::locale::{Both, Phrase, phrase};
 use zeroize::Zeroizing;
 
 const SERVICE: &str = "dev.ducktape.app";
@@ -340,11 +341,11 @@ fn stores(
     keyring: &str,
     kind: KeyKind,
     #[cfg_attr(not(target_os = "macos"), allow(unused_variables))] prompt: Option<&Prompt>,
-) -> Result<Stores, String> {
+) -> Result<Stores, Phrase> {
     if file_only() {
         return Ok(None);
     }
-    let home = ducktape_home::root()?;
+    let home = ducktape_home::root().map_err(super::no_home)?;
     let name = match kind {
         KeyKind::Ed25519 => "device-key",
         KeyKind::MlDsa65 => "device-key-mldsa65",
@@ -382,7 +383,7 @@ fn split(stores: &Stores) -> (Option<&dyn Keychain>, Option<&keyring::Entry>) {
     })
 }
 
-pub(crate) fn forget(keyring: &str) -> Result<bool, String> {
+pub(crate) fn forget(keyring: &str) -> Result<bool, Phrase> {
     let mut held = false;
     for kind in [KeyKind::Ed25519, KeyKind::MlDsa65] {
         let stores = stores(keyring, kind, None)?;
@@ -395,7 +396,7 @@ pub(crate) fn forget(keyring: &str) -> Result<bool, String> {
 fn forget_in(
     keychain: Option<&dyn Keychain>,
     entry: Option<&keyring::Entry>,
-) -> Result<bool, String> {
+) -> Result<bool, Phrase> {
     let in_keychain = match keychain.map(|keychain| keychain.delete()) {
         Some(Ok(())) => true,
         None | Some(Err(NOT_FOUND)) => false,
@@ -409,7 +410,7 @@ fn forget_in(
     Ok(in_keychain || in_keyring)
 }
 
-fn kept(entry: &keyring::Entry) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
+fn kept(entry: &keyring::Entry) -> Result<Option<Zeroizing<Vec<u8>>>, Phrase> {
     match entry.get_secret() {
         Ok(seed) => Ok(Some(Zeroizing::new(seed))),
         Err(keyring::Error::NoEntry) => Ok(None),
@@ -424,40 +425,76 @@ pub(crate) fn reset_failed_store(error: &keyring::Error) {
     }
 }
 
-pub(crate) fn refused(error: keyring::Error) -> String {
+pub(crate) fn refused(error: keyring::Error) -> Phrase {
     reset_failed_store(&error);
     tracing::info!(target: "ducktape::keys", %error, "OS key store refused");
-    let no_keyring = match cfg!(target_os = "linux") {
-        true => {
-            " If this device has no keyring, start the app with DUCKTAPE_DEVICE_KEY_STORE=file to keep its key in a file."
-        }
-        false => "",
+    let (no_keyring, no_keyring_ko) = match cfg!(target_os = "linux") {
+        true => (
+            " If this device has no keyring, start the app with DUCKTAPE_DEVICE_KEY_STORE=file to keep its key in a file.",
+            " 이 기기에 키링이 없으면 DUCKTAPE_DEVICE_KEY_STORE=file로 앱을 시작해 키를 파일에 보관하세요.",
+        ),
+        false => ("", ""),
     };
     match error {
-        keyring::Error::NoStorageAccess(_) => format!(
-            "The system's key store is locked or has no keyring yet. Unlock it or make one, then try again.{no_keyring}"
+        keyring::Error::NoStorageAccess(_) => phrase(
+            format!(
+                "The system's key store is locked or has no keyring yet. Unlock it or make one, then try again.{no_keyring}"
+            ),
+            format!(
+                "시스템 키 저장소가 잠겨 있거나 아직 키링이 없습니다. 잠금을 풀거나 키링을 만든 뒤 다시 시도하세요.{no_keyring_ko}"
+            ),
         ),
-        keyring::Error::Ambiguous(_) => format!(
-            "The system's key store holds more than one {SERVICE} key for this network, so none is used. Remove the one this device doesn't use, then try again."
+        keyring::Error::Ambiguous(_) => phrase(
+            format!(
+                "The system's key store holds more than one {SERVICE} key for this network, so none is used. Remove the one this device doesn't use, then try again."
+            ),
+            format!(
+                "시스템 키 저장소에 이 네트워크의 {SERVICE} 키가 둘 이상 있어 어느 것도 쓰지 않았습니다. 이 기기가 쓰지 않는 키를 지운 뒤 다시 시도하세요."
+            ),
         ),
-        _ => format!(
-            "The system's key store said no or didn't answer. If it asks, allow this app, then try again.{no_keyring}"
+        _ => phrase(
+            format!(
+                "The system's key store said no or didn't answer. If it asks, allow this app, then try again.{no_keyring}"
+            ),
+            format!(
+                "시스템 키 저장소가 거부했거나 응답하지 않았습니다. 물어보면 이 앱을 허용한 뒤 다시 시도하세요.{no_keyring_ko}"
+            ),
         ),
     }
 }
 
-fn keychain_refused(status: i32) -> String {
+fn keychain_refused(status: i32) -> Phrase {
     tracing::info!(target: "ducktape::keys", status, "data protection keychain refused");
     match status {
-        CANCELLED => "Unlocking this device's key was cancelled. Try again, and confirm with Touch ID or your password.",
-        AUTH_FAILED => "Touch ID or the password didn't match, so this device's key stayed locked. Try again.",
-        LOCKED => "macOS didn't let this app ask for Touch ID or your password. If this Mac is locked, unlock it, then try again.",
-        _ => "The system's key store said no or didn't answer. Try again.",
+        CANCELLED => phrase(
+            "Unlocking this device's key was cancelled. Try again, and confirm with Touch ID or your password.",
+            "이 기기의 키 잠금 해제를 취소했습니다. 다시 시도해 Touch ID나 암호로 확인하세요.",
+        ),
+        AUTH_FAILED => phrase(
+            "Touch ID or the password didn't match, so this device's key stayed locked. Try again.",
+            "Touch ID나 암호가 맞지 않아 이 기기의 키가 잠긴 채로 있습니다. 다시 시도하세요.",
+        ),
+        LOCKED => phrase(
+            "macOS didn't let this app ask for Touch ID or your password. If this Mac is locked, unlock it, then try again.",
+            "macOS가 이 앱이 Touch ID나 암호를 묻지 못하게 했습니다. 이 Mac이 잠겨 있으면 잠금을 푼 뒤 다시 시도하세요.",
+        ),
+        _ => phrase(
+            "The system's key store said no or didn't answer. Try again.",
+            "시스템 키 저장소가 거부했거나 응답하지 않았습니다. 다시 시도하세요.",
+        ),
     }
-    .into()
 }
 
-fn file(keyring: &str, kind: KeyKind) -> Result<PathBuf, String> {
+const DAMAGED: Both<&'static str> = Both::new(
+    "this device's key is damaged",
+    "이 기기의 키가 손상되었습니다.",
+);
+const ANOTHER_KEY: Both<&'static str> = Both::new(
+    "this device already keeps another key for this network",
+    "이 기기에는 이 네트워크의 다른 키가 이미 있습니다.",
+);
+
+fn file(keyring: &str, kind: KeyKind) -> Result<PathBuf, Phrase> {
     let name = match kind {
         KeyKind::Ed25519 => "device.key",
         KeyKind::MlDsa65 => "device-mldsa65.key",
@@ -465,16 +502,15 @@ fn file(keyring: &str, kind: KeyKind) -> Result<PathBuf, String> {
     Ok(super::keystore_root(keyring)?.join(name))
 }
 
-fn decode(seed: &[u8]) -> Result<ed25519::PrivateKey, String> {
-    ed25519::PrivateKey::decode(Copying(seed))
-        .map_err(|_| "this device's key is damaged".to_string())
+fn decode(seed: &[u8]) -> Result<ed25519::PrivateKey, Phrase> {
+    ed25519::PrivateKey::decode(Copying(seed)).map_err(|_| DAMAGED.into())
 }
 
 fn open(
     keyring: &str,
     legacy: bool,
     prompt: &Prompt,
-) -> Result<Option<ed25519::PrivateKey>, String> {
+) -> Result<Option<ed25519::PrivateKey>, Phrase> {
     #[cfg(test)]
     tests::opened_on(keyring, prompt);
     let stores = stores(keyring, KeyKind::Ed25519, Some(prompt))?;
@@ -486,7 +522,7 @@ fn open_mldsa(
     keyring: &str,
     prompt: &Prompt,
     open: KeyOpen,
-) -> Result<Option<mldsa::SigningKey>, String> {
+) -> Result<Option<mldsa::SigningKey>, Phrase> {
     let stores = stores(keyring, KeyKind::MlDsa65, Some(prompt))?;
     let (keychain, entry) = split(&stores);
     let seed = open_seed_in(keychain, entry, &file(keyring, KeyKind::MlDsa65)?, open)?;
@@ -497,7 +533,7 @@ fn signer(key: impl noded_client::Signer + 'static) -> Arc<dyn noded_client::Sig
     Arc::new(key)
 }
 
-pub(crate) fn open_all(keyring: &str, prompt: &Prompt) -> Result<NetworkKeys, String> {
+pub(crate) fn open_all(keyring: &str, prompt: &Prompt) -> Result<NetworkKeys, Phrase> {
     Ok(NetworkKeys {
         classical: open(keyring, true, prompt)?.map(signer),
         moved: open_mldsa(keyring, prompt, KeyOpen::Held)?.map(signer),
@@ -508,7 +544,7 @@ pub(crate) fn make(
     keyring: &str,
     kind: KeyKind,
     prompt: &Prompt,
-) -> Result<Option<Arc<dyn noded_client::Signer>>, String> {
+) -> Result<Option<Arc<dyn noded_client::Signer>>, Phrase> {
     match kind {
         KeyKind::Ed25519 => Ok(open(keyring, super::key_exists(keyring), prompt)?.map(signer)),
         KeyKind::MlDsa65 => Ok(open_mldsa(keyring, prompt, KeyOpen::Made)?.map(signer)),
@@ -520,7 +556,7 @@ fn open_seed_in(
     entry: Option<&keyring::Entry>,
     file: &Path,
     open: KeyOpen,
-) -> Result<Option<Zeroizing<[u8; 32]>>, String> {
+) -> Result<Option<Zeroizing<[u8; 32]>>, Phrase> {
     let keychain = match keychain {
         Some(keychain) => match keychain.copy() {
             Ok(seed) => return seed_of(&seed).map(Some),
@@ -558,10 +594,8 @@ fn open_seed_in(
     Ok(Some(seed))
 }
 
-fn seed_of(bytes: &[u8]) -> Result<Zeroizing<[u8; 32]>, String> {
-    let seed: [u8; 32] = bytes
-        .try_into()
-        .map_err(|_| "this device's key is damaged".to_string())?;
+fn seed_of(bytes: &[u8]) -> Result<Zeroizing<[u8; 32]>, Phrase> {
+    let seed: [u8; 32] = bytes.try_into().map_err(|_| Phrase::from(DAMAGED))?;
     Ok(Zeroizing::new(seed))
 }
 
@@ -572,11 +606,14 @@ fn new_seed() -> Zeroizing<[u8; 32]> {
     seed
 }
 
-fn read_file(path: &Path) -> Result<Option<Zeroizing<Vec<u8>>>, String> {
+fn read_file(path: &Path) -> Result<Option<Zeroizing<Vec<u8>>>, Phrase> {
     match std::fs::read(path) {
         Ok(seed) => Ok(Some(Zeroizing::new(seed))),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(format!("this device's key could not be read: {error}")),
+        Err(error) => Err(phrase(
+            format!("this device's key could not be read: {error}"),
+            format!("이 기기의 키를 읽지 못했습니다: {error}"),
+        )),
     }
 }
 
@@ -585,7 +622,7 @@ fn open_in(
     entry: Option<&keyring::Entry>,
     file: &Path,
     legacy: bool,
-) -> Result<Option<ed25519::PrivateKey>, String> {
+) -> Result<Option<ed25519::PrivateKey>, Phrase> {
     let keychain = match keychain {
         Some(keychain) => match keychain.copy() {
             Ok(seed) => return decode(&seed).map(Some),
@@ -609,39 +646,46 @@ fn move_in(
     keychain: &dyn Keychain,
     entry: Option<&keyring::Entry>,
     key: ed25519::PrivateKey,
-) -> Result<ed25519::PrivateKey, String> {
+) -> Result<ed25519::PrivateKey, Phrase> {
     match keychain.add(&Zeroizing::new(key.encode().to_vec())) {
         Ok(()) => {}
         Err(NOT_ENTITLED) => return Ok(key),
         Err(DUPLICATE) => return decode(&keychain.copy().map_err(keychain_refused)?),
         Err(status) => {
             tracing::info!(target: "ducktape::keys", status, "data protection keychain refused the move");
-            let unlock = if status == LOCKED {
-                " Unlock this Mac first."
-            } else {
-                ""
+            let (unlock, unlock_ko) = match status {
+                LOCKED => (" Unlock this Mac first.", " 먼저 이 Mac의 잠금을 푸세요."),
+                _ => ("", ""),
             };
-            return Err(format!(
-                "This device's key couldn't move behind Touch ID, so it stays safe where it was; the move is tried again next time.{unlock}"
+            return Err(phrase(
+                format!(
+                    "This device's key couldn't move behind Touch ID, so it stays safe where it was; the move is tried again next time.{unlock}"
+                ),
+                format!(
+                    "이 기기의 키를 Touch ID 뒤로 옮기지 못해 원래 자리에 안전하게 두었습니다. 다음에 다시 옮겨 봅니다.{unlock_ko}"
+                ),
             ));
         }
     }
     if let Some(entry) = entry {
         entry.set_secret(MOVED).map_err(|error| {
             tracing::info!(target: "ducktape::keys", %error, "the file keychain's copy of a moved key was not marked");
-            "This device's key moved behind Touch ID, but its old copy in the login keychain couldn't be marked as moved, so the key is safe in both places. Try again to open it.".to_string()
+            phrase(
+                "This device's key moved behind Touch ID, but its old copy in the login keychain couldn't be marked as moved, so the key is safe in both places. Try again to open it.",
+                "이 기기의 키를 Touch ID 뒤로 옮겼지만, 로그인 키체인에 있던 사본에 옮겼다는 표시를 하지 못했습니다. 키는 두 곳에 안전하게 있습니다. 다시 시도해 여세요.",
+            )
         })?;
     }
     Ok(key)
 }
 
-fn add(keychain: &dyn Keychain, key: &ed25519::PrivateKey) -> Result<bool, String> {
+fn add(keychain: &dyn Keychain, key: &ed25519::PrivateKey) -> Result<bool, Phrase> {
     match keychain.add(&Zeroizing::new(key.encode().to_vec())) {
         Ok(()) => Ok(true),
         Err(NOT_ENTITLED) => Ok(false),
         Err(DUPLICATE) => match decode(&keychain.copy().map_err(keychain_refused)?)? {
             kept if kept.public_key() == key.public_key() => Ok(true),
-            _ => Err("this device already keeps another key for this network".into()),
+            _ => Err(ANOTHER_KEY.into()),
         },
         Err(status) => Err(keychain_refused(status)),
     }
@@ -650,26 +694,29 @@ fn add(keychain: &dyn Keychain, key: &ed25519::PrivateKey) -> Result<bool, Strin
 fn load_in(
     entry: Option<&keyring::Entry>,
     file: &Path,
-) -> Result<Option<ed25519::PrivateKey>, String> {
+) -> Result<Option<ed25519::PrivateKey>, Phrase> {
     if let Some(entry) = entry
         && let Some(seed) = kept(entry)?
     {
         if *seed == MOVED {
-            return Err("This device's key is kept behind Touch ID by the installed Ducktape; this build can't open it.".into());
+            return Err(phrase(
+                "This device's key is kept behind Touch ID by the installed Ducktape; this build can't open it.",
+                "이 기기의 키는 설치된 Ducktape가 Touch ID 뒤에 보관하고 있어, 이 빌드에서는 열 수 없습니다.",
+            ));
         }
         return decode(&seed).map(Some);
     }
     load_file(file)
 }
 
-fn load_file(path: &Path) -> Result<Option<ed25519::PrivateKey>, String> {
+fn load_file(path: &Path) -> Result<Option<ed25519::PrivateKey>, Phrase> {
     match read_file(path)? {
         Some(seed) => decode(&seed).map(Some),
         None => Ok(None),
     }
 }
 
-pub(crate) fn save(keyring: &str, key: &ed25519::PrivateKey) -> Result<(), String> {
+pub(crate) fn save(keyring: &str, key: &ed25519::PrivateKey) -> Result<(), Phrase> {
     let stores = stores(keyring, KeyKind::Ed25519, Some(&Prompt::standing()))?;
     let (keychain, entry) = split(&stores);
     save_in(keychain, entry, &file(keyring, KeyKind::Ed25519)?, key)
@@ -680,10 +727,10 @@ fn save_in(
     entry: Option<&keyring::Entry>,
     file: &Path,
     key: &ed25519::PrivateKey,
-) -> Result<(), String> {
+) -> Result<(), Phrase> {
     match load_in(entry, file)? {
         Some(kept) if kept.public_key() == key.public_key() => return Ok(()),
-        Some(_) => return Err("this device already keeps another key for this network".into()),
+        Some(_) => return Err(ANOTHER_KEY.into()),
         None => {}
     }
     if let Some(keychain) = keychain
@@ -698,31 +745,36 @@ fn save_in(
     }
 }
 
-fn save_file(path: &Path, seed: &[u8]) -> Result<(), String> {
+fn save_file(path: &Path, seed: &[u8]) -> Result<(), Phrase> {
     path.parent()
         .map_or(Ok(()), std::fs::create_dir_all)
         .and_then(|()| noded_client::fs::atomic_write(path, seed, true))
-        .map_err(|error| format!("this device's key could not be kept: {error}"))
+        .map_err(|error| {
+            phrase(
+                format!("this device's key could not be kept: {error}"),
+                format!("이 기기의 키를 보관하지 못했습니다: {error}"),
+            )
+        })
 }
 
 fn mint(
     keychain: Option<&dyn Keychain>,
     entry: Option<&keyring::Entry>,
     file: &Path,
-) -> Result<ed25519::PrivateKey, String> {
+) -> Result<ed25519::PrivateKey, Phrase> {
     let key = decode(new_seed().as_slice())?;
     save_in(keychain, entry, file, &key)?;
     Ok(key)
 }
 
-pub(crate) fn level(keyring: &str, kind: KeyKind) -> Result<KeyLevel, String> {
+pub(crate) fn level(keyring: &str, kind: KeyKind) -> Result<KeyLevel, Phrase> {
     match stores(keyring, kind, None)? {
         Some((keychain, _)) => level_in(keychain.as_deref()),
         None => Ok(KeyLevel::File),
     }
 }
 
-fn level_in(keychain: Option<&dyn Keychain>) -> Result<KeyLevel, String> {
+fn level_in(keychain: Option<&dyn Keychain>) -> Result<KeyLevel, Phrase> {
     let Some(keychain) = keychain else {
         return Ok(KeyLevel::OsKeyring);
     };
@@ -740,6 +792,7 @@ mod keychain {
     use core_foundation::data::CFData;
     use core_foundation::dictionary::CFDictionary;
     use core_foundation::string::{CFString, CFStringRef};
+    use ducktape_host::locale::Both;
     use objc2::rc::Retained;
     use objc2::runtime::AnyObject;
     use objc2::{class, msg_send, msg_send_id};
@@ -768,7 +821,10 @@ mod keychain {
         static kSecUseAuthenticationUIFail: CFStringRef;
     }
 
-    const REASON: &str = "open this device's keys for your networks";
+    const REASON: Both<&'static str> = Both::new(
+        "open this device's keys for your networks",
+        "이 기기에 있는 네트워크 키 열기",
+    );
 
     /// The app's `LAContext`: its one question, and every read its answer allows.
     pub(super) struct Context {
@@ -784,7 +840,7 @@ mod keychain {
         pub(super) fn new() -> Self {
             // SAFETY: `LAContext` is linked above; `new` is its own
             let context: Retained<AnyObject> = unsafe { msg_send_id![class!(LAContext), new] };
-            let reason = NSString::from_str(REASON);
+            let reason = NSString::from_str(REASON.of(crate::os::tongue()));
             // SAFETY: LAContext's own setter
             let () = unsafe { msg_send![&*context, setLocalizedReason: &*reason] };
             Self { context }
@@ -975,6 +1031,10 @@ mod tests {
     use super::*;
     use std::rc::Rc;
 
+    fn english(said: Phrase) -> String {
+        said.of(ducktape_host::locale::Tongue::English).to_string()
+    }
+
     #[test]
     fn the_release_signature_grants_the_keychain_group_the_device_key_is_kept_in() {
         let signing = include_str!("../../ops/sign-app-macos.sh");
@@ -1151,7 +1211,7 @@ mod tests {
             let shown = refusal.to_string();
             let two_keys = matches!(refusal, keyring::Error::Ambiguous(_));
             let entry = store(Some(&account), Some(refusal));
-            let sentence = open_in(None, Some(&entry), &file, false).expect_err(&shown);
+            let sentence = english(open_in(None, Some(&entry), &file, false).expect_err(&shown));
             assert!(sentence.contains("try again"), "{shown}: {sentence}");
             assert_eq!(
                 sentence.contains("DUCKTAPE_DEVICE_KEY_STORE=file"),
@@ -1492,7 +1552,7 @@ mod tests {
                 false,
             )
         };
-        let sentence = open(&vault).expect_err("a cancelled Touch ID opened the key");
+        let sentence = english(open(&vault).expect_err("a cancelled Touch ID opened the key"));
         assert!(sentence.contains("cancelled"), "{sentence}");
         let other_vault = Rc::new(Fake::default());
         other_vault.held.replace(Some(vec![9u8; 32]));
@@ -1610,7 +1670,7 @@ mod tests {
             ..Fake::default()
         };
         let entry = store(Some(&account), None);
-        let sentence = open_in(Some(&keychain), Some(&entry), &file, false).unwrap_err();
+        let sentence = english(open_in(Some(&keychain), Some(&entry), &file, false).unwrap_err());
         assert!(sentence.contains("safe where it was"), "{sentence}");
         assert!(sentence.contains("Unlock this Mac"), "{sentence}");
         assert_eq!(held(&entry).as_deref(), Some(account.encode().as_ref()));
@@ -1681,7 +1741,8 @@ mod tests {
                 ..Fake::holding(&account)
             };
             let entry = store(None, None);
-            let sentence = open_in(Some(&keychain), Some(&entry), &file, false).unwrap_err();
+            let sentence =
+                english(open_in(Some(&keychain), Some(&entry), &file, false).unwrap_err());
             assert!(sentence.contains(says), "{status}: {sentence}");
             assert_eq!(keychain.held().as_deref(), Some(account.encode().as_ref()));
             assert!(
@@ -1753,7 +1814,7 @@ mod tests {
         };
         let entry = store(None, None);
         entry.set_secret(MOVED).unwrap();
-        let sentence = open_in(Some(&unentitled), Some(&entry), &file, false).unwrap_err();
+        let sentence = english(open_in(Some(&unentitled), Some(&entry), &file, false).unwrap_err());
         assert!(sentence.contains("behind Touch ID"), "{sentence}");
         assert!(save_in(Some(&unentitled), Some(&entry), &file, &other).is_err());
         assert_eq!(held(&entry).as_deref(), Some(MOVED));

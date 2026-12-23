@@ -5,7 +5,7 @@ import WebKit
 
 final class InlinePages: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler {
   static let shared = InlinePages()
-  private var views: [UInt64: InlineWeb] = [:]
+  private var views: [UInt64: WKWebView] = [:]
   private var serves: [UInt64: [String]] = [:]
   private var owned: [UInt64: String] = [:]
   private var numbered: [String: UInt32] = [:]
@@ -18,7 +18,6 @@ final class InlinePages: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
   private let duck = Pages()
   private var dark = false
   private var zoom = 1.0
-  private var clear: [CGRect] = []
 
   private static func host() -> UIView? {
     let windows = UIApplication.shared.connectedScenes.compactMap { ($0 as? UIWindowScene)?.keyWindow }
@@ -50,7 +49,7 @@ final class InlinePages: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
       config.userContentController.addUserScript(shim)
     }
     if address.hasPrefix("data:text/html") { owned[page] = address }
-    let web = InlineWeb(frame: .zero, configuration: config)
+    let web = WKWebView(frame: .zero, configuration: config)
     web.isHidden = true
     web.navigationDelegate = self
     web.uiDelegate = self
@@ -87,28 +86,6 @@ final class InlinePages: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
     guard let web = views[page] else { return }
     web.frame = frame
     web.isHidden = !shown
-    cut(web)
-  }
-
-  func keepClear(_ rects: [CGRect]) {
-    clear = rects
-    for web in views.values { cut(web) }
-  }
-
-  private func cut(_ web: InlineWeb) {
-    let holes = clear.map { web.convert($0, from: web.superview) }.filter { $0.intersects(web.bounds) }
-    web.clear = holes
-    guard !holes.isEmpty else {
-      web.layer.mask = nil
-      return
-    }
-    let path = UIBezierPath(rect: web.bounds)
-    for hole in holes { path.append(UIBezierPath(rect: hole)) }
-    let mask = CAShapeLayer()
-    mask.frame = web.bounds
-    mask.path = path.cgPath
-    mask.fillRule = .evenOdd
-    web.layer.mask = mask
   }
 
   func go(_ page: UInt64, _ to: UInt8, _ address: String) {
@@ -363,23 +340,6 @@ final class InlinePages: NSObject, WKNavigationDelegate, WKUIDelegate, WKScriptM
     }
     return nil
   }
-}
-
-final class InlineWeb: WKWebView {
-  var clear: [CGRect] = []
-
-  override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-    clear.contains { $0.contains(point) } ? nil : super.hitTest(point, with: event)
-  }
-}
-
-@_cdecl("ducktape_pages_keep_clear")
-public func ducktapePagesKeepClear(_ rects: UnsafePointer<Double>, _ count: Int) {
-  let numbers = Array(UnsafeBufferPointer(start: rects, count: count * 4))
-  let clear = stride(from: 0, to: numbers.count, by: 4).map {
-    CGRect(x: numbers[$0], y: numbers[$0 + 1], width: numbers[$0 + 2], height: numbers[$0 + 3])
-  }
-  DispatchQueue.main.async { InlinePages.shared.keepClear(clear) }
 }
 
 @_cdecl("ducktape_pages_open")

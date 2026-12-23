@@ -4,54 +4,59 @@
 use super::super::entities::{Phase, Teardown, TeardownState};
 use super::super::ink::*;
 use crate::a11y::Control as _;
-use ducktape_host::locale::Tongue;
+use ducktape_host::locale::{Both, Tongue, Words};
 use ducktape_teardown::{
     AccountKeys, Ended, Ending, Held, OnChain, Plan, Row, Standing, State, Step, Walk, What, Why,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-const KEPT: &str = "Kept: ~/.ducktape and its other workspaces, ~/.local/bin/ducktape, the app, other profiles and keys.";
-const UNDONE: &str = "Delete the keys anyway; the network's steps stay undone";
-const MAY_STOP: &str = "Delete it anyway; the network may stop for everyone";
-const MAY_STOP_KO: &str = "그래도 지웁니다. 네트워크가 모두에게 멈출 수 있습니다";
-const KEPT_KO: &str =
-    "남는 것: ~/.ducktape와 그 안의 다른 작업 공간, ~/.local/bin/ducktape, 앱, 다른 프로필과 키.";
-const UNDONE_KO: &str = "그래도 키를 지웁니다. 네트워크 쪽 단계는 끝나지 않은 채로 남습니다";
+const KEPT: Both<&str> = Both::new(
+    "Kept: ~/.ducktape and its other workspaces, ~/.local/bin/ducktape, the app, other profiles and keys.",
+    "남는 것: ~/.ducktape와 그 안의 다른 작업 공간, ~/.local/bin/ducktape, 앱, 다른 프로필과 키.",
+);
+const UNDONE: Both<&str> = Both::new(
+    "Delete the keys anyway; the network's steps stay undone",
+    "그래도 키를 지웁니다. 네트워크 쪽 단계는 끝나지 않은 채로 남습니다",
+);
+const MAY_STOP: Both<&str> = Both::new(
+    "Delete it anyway; the network may stop for everyone",
+    "그래도 지웁니다. 네트워크가 모두에게 멈출 수 있습니다",
+);
 
 /// What the sheet and the network's row say for one ending.
-struct Words {
-    title: String,
-    lead: String,
-    act: &'static str,
-    under_way: String,
-    ended: String,
-    again: &'static str,
-    cannot: String,
+struct Said {
+    title: Words,
+    lead: Words,
+    act: Words,
+    under_way: Words,
+    ended: Words,
+    again: Words,
+    cannot: Words,
 }
 
-impl Words {
-    fn of(ending: Ending, name: &str, t: Tongue) -> Words {
+impl Said {
+    fn of(ending: Ending, name: &str, t: Tongue) -> Said {
         match ending {
-            Ending::Node => Words {
+            Ending::Node => Said {
                 title: t.says(format!("End {name}"), format!("{name} 끝내기")),
-                lead: t.says("Everything below goes, in this order. Nothing changes until you press End network.", "아래 항목이 이 순서대로 모두 사라집니다. 네트워크 끝내기를 누르기 전에는 아무것도 바뀌지 않습니다.").to_owned(),
+                lead: t.says("Everything below goes, in this order. Nothing changes until you press End network.", "아래 항목이 이 순서대로 모두 사라집니다. 네트워크 끝내기를 누르기 전에는 아무것도 바뀌지 않습니다."),
                 act: t.says("End network", "네트워크 끝내기"),
                 under_way: t.says(format!("Ending {name}"), format!("{name} 끝내는 중")),
                 ended: t.says(format!("Ended {name}"), format!("{name}을(를) 끝냈습니다")),
                 again: t.says("End again", "다시 끝내기"),
                 cannot: t.says(format!("Can't end {name}"), format!("{name}을(를) 끝낼 수 없습니다")),
             },
-            Ending::Member => Words {
+            Ending::Member => Said {
                 title: t.says(format!("Remove {name} from this computer"), format!("이 컴퓨터에서 {name} 제거")),
-                lead: t.says("The network keeps running on its other nodes. This computer's part goes, in this order.", "네트워크는 다른 노드들 위에서 계속 돌아갑니다. 이 컴퓨터가 맡던 부분만 이 순서대로 사라집니다.").to_owned(),
+                lead: t.says("The network keeps running on its other nodes. This computer's part goes, in this order.", "네트워크는 다른 노드들 위에서 계속 돌아갑니다. 이 컴퓨터가 맡던 부분만 이 순서대로 사라집니다."),
                 act: t.says("Remove", "제거"),
                 under_way: t.says(format!("Removing {name} from this computer"), format!("이 컴퓨터에서 {name} 제거 중")),
                 ended: t.says(format!("Removed {name} from this computer"), format!("이 컴퓨터에서 {name}을(를) 제거했습니다")),
                 again: t.says("Remove again", "다시 제거"),
                 cannot: t.says(format!("Can't remove {name} from this computer"), format!("이 컴퓨터에서 {name}을(를) 제거할 수 없습니다")),
             },
-            Ending::Keys => Words {
+            Ending::Keys => Said {
                 title: t.says(format!("Remove the key for {name} from this computer"), format!("이 컴퓨터에서 {name} 키 제거")),
                 lead: t.says(format!("Only this computer's key folder and device key for {name} go, in this order. Nothing on the network changes, and it keeps running on its own nodes."), format!("이 컴퓨터에 있는 {name}의 키 폴더와 기기 키만 이 순서대로 사라집니다. 네트워크에서는 아무것도 바뀌지 않고, 네트워크는 자기 노드에서 계속 돌아갑니다.")),
                 act: t.says("Remove key", "키 제거"),
@@ -64,14 +69,14 @@ impl Words {
     }
 
     /// The words for what the sheet's walk does. A ticked node goes too, so it removes more than a key.
-    fn on_the_sheet(state: &TeardownState, name: &str, t: Tongue) -> Words {
+    fn on_the_sheet(state: &TeardownState, name: &str, t: Tongue) -> Said {
         let a_node_goes_untold = state.walk().is_some_and(Walk::takes_untold);
         match a_node_goes_untold {
-            true => Words {
-                lead: t.says("Everything below goes, in this order. The node you ticked goes without telling its network first.", "아래 항목이 이 순서대로 모두 사라집니다. 고른 노드는 네트워크에 먼저 알리지 못하고 지웁니다.").to_owned(),
-                ..Words::of(Ending::Member, name, t)
+            true => Said {
+                lead: t.says("Everything below goes, in this order. The node you ticked goes without telling its network first.", "아래 항목이 이 순서대로 모두 사라집니다. 고른 노드는 네트워크에 먼저 알리지 못하고 지웁니다."),
+                ..Said::of(Ending::Member, name, t)
             },
-            false => Words::of(state.ending(), name, t),
+            false => Said::of(state.ending(), name, t),
         }
     }
 }
@@ -79,10 +84,10 @@ impl Words {
 /// What a network's page offers for one ending: its row's title and hint, and the button that
 /// opens the sheet, with the name it is read by.
 pub(super) struct Offered {
-    pub(super) title: String,
-    pub(super) hint: String,
-    pub(super) label: &'static str,
-    pub(super) name: String,
+    pub(super) title: Words,
+    pub(super) hint: Words,
+    pub(super) label: Words,
+    pub(super) name: Words,
 }
 
 pub(super) fn offered(ending: Ending, name: &str, t: Tongue) -> Offered {
@@ -92,7 +97,7 @@ pub(super) fn offered(ending: Ending, name: &str, t: Tongue) -> Offered {
     );
     let (title, hint, label) = match ending {
         Ending::Node => (
-            format!("End {name}"),
+            t.says(format!("End {name}"), format!("{name} 끝내기")),
             t.says(
                 format!("Its node runs on this computer. Ending it stops that node and deletes what it keeps here. {next}"),
                 format!("이 네트워크의 노드가 이 컴퓨터에서 돌아갑니다. 끝내면 그 노드를 멈추고 여기 보관된 것을 지웁니다. {next}"),
@@ -100,7 +105,7 @@ pub(super) fn offered(ending: Ending, name: &str, t: Tongue) -> Offered {
             t.says("End…", "끝내기…"),
         ),
         Ending::Member => (
-            t.says("Remove from this computer", "이 컴퓨터에서 제거").to_owned(),
+            t.says("Remove from this computer", "이 컴퓨터에서 제거"),
             t.says(
                 format!("{name} keeps running on its other nodes; only this computer's part goes. {next}"),
                 format!("{name}은(는) 다른 노드들 위에서 계속 돌아가고, 이 컴퓨터가 맡던 부분만 사라집니다. {next}"),
@@ -108,7 +113,7 @@ pub(super) fn offered(ending: Ending, name: &str, t: Tongue) -> Offered {
             t.says("Remove…", "제거…"),
         ),
         Ending::Keys => (
-            t.says("Remove this computer's key", "이 컴퓨터의 키 제거").to_owned(),
+            t.says("Remove this computer's key", "이 컴퓨터의 키 제거"),
             t.says(
                 format!("Deletes the key this computer signs with on {name}. The network and everyone on it carry on."),
                 format!("이 컴퓨터가 {name}에서 서명할 때 쓰는 키를 지웁니다. 네트워크와 그 위의 모든 사람은 그대로입니다."),
@@ -120,14 +125,14 @@ pub(super) fn offered(ending: Ending, name: &str, t: Tongue) -> Offered {
         title,
         hint,
         label,
-        name: Words::of(ending, name, t).title,
+        name: Said::of(ending, name, t).title,
     }
 }
 
 /// The sheet's parts, which Settings stacks in its pane and the launcher sets in its own frame.
 pub(super) struct Sheet {
-    pub(super) title: String,
-    pub(super) lead: String,
+    pub(super) title: Words,
+    pub(super) lead: Words,
     pub(super) body: Vec<AnyElement>,
     pub(super) verbs: Vec<AnyElement>,
 }
@@ -172,10 +177,10 @@ impl Sheet {
         t: Tongue,
     ) -> Sheet {
         let name = state.ends.as_ref().map_or_else(
-            || t.says("this network", "이 네트워크").to_owned(),
-            |ends| ends.name.clone(),
+            || t.says("this network", "이 네트워크"),
+            |ends| Words::as_is(ends.name.clone()),
         );
-        let said = Words::on_the_sheet(state, &name, t);
+        let said = Said::on_the_sheet(state, &name, t);
         let (title, lead) = titled(state, &said, t);
         Sheet {
             title,
@@ -223,7 +228,7 @@ fn body(
             ink,
         )
     });
-    let kept = note("teardown-kept", t.says(KEPT, KEPT_KO), ink.muted).into_any_element();
+    let kept = note("teardown-kept", KEPT.said(t), ink.muted).into_any_element();
     let asked = match phase {
         Phase::Confirming => checks(walk, teardown, ink, t),
         _ => Vec::new(),
@@ -242,8 +247,8 @@ fn body(
 fn checks(walk: &Walk, teardown: &Entity<Teardown>, ink: &Ink, t: Tongue) -> Vec<AnyElement> {
     let undone = walk.plan.unread().then(|| {
         let said = match &walk.plan.chain {
-            OnChain::Unreadable(_) => t.says(MAY_STOP, MAY_STOP_KO),
-            _ => t.says(UNDONE, UNDONE_KO),
+            OnChain::Unreadable(_) => MAY_STOP.said(t),
+            _ => UNDONE.said(t),
         };
         let on = walk.undone_confirmed();
         check(
@@ -307,7 +312,7 @@ fn anyway(walk: &Walk, teardown: &Entity<Teardown>, ink: &Ink, t: Tongue) -> Any
 }
 
 fn untold_notes(plan: &Plan, ink: &Ink, t: Tongue) -> Vec<AnyElement> {
-    let said = |id: &'static str, text: &'static str| {
+    let said = |id: &'static str, text: Words| {
         let told = note(id, text, ink.danger);
         told.py(px(12.)).into_any_element()
     };
@@ -333,7 +338,7 @@ fn untold_notes(plan: &Plan, ink: &Ink, t: Tongue) -> Vec<AnyElement> {
 }
 
 /// What a reason tells the person beyond that something failed.
-fn told_by(why: &Why, t: Tongue) -> Option<String> {
+fn told_by(why: &Why, t: Tongue) -> Option<Words> {
     let told = match why {
         Why::ConnectedTo(other) => {
             return Some(t.says(
@@ -363,10 +368,10 @@ fn told_by(why: &Why, t: Tongue) -> Option<String> {
         ),
         Why::Logged => return None,
     };
-    Some(told.to_owned())
+    Some(told)
 }
 
-fn why_refused(step: &Step, why: &Why, t: Tongue) -> String {
+fn why_refused(step: &Step, why: &Why, t: Tongue) -> Words {
     let failed = match step {
         Step::Link(_) => t.says("The link could not be closed.", "연결을 닫지 못했습니다."),
         Step::Model(_) => t.says(
@@ -387,16 +392,16 @@ fn why_refused(step: &Step, why: &Why, t: Tongue) -> String {
             "이 컴퓨터에서 지우지 못했습니다.",
         ),
     };
-    told_by(why, t).unwrap_or_else(|| failed.to_owned())
+    told_by(why, t).unwrap_or(failed)
 }
 
 fn unread_notes(plan: &Plan, ink: &Ink, t: Tongue) -> Vec<AnyElement> {
     let said =
-        |id: &'static str, text: String| note(id, text, ink.danger).py(px(12.)).into_any_element();
+        |id: &'static str, text: Words| note(id, text, ink.danger).py(px(12.)).into_any_element();
     match &plan.chain {
         OnChain::Unreadable(why) => {
             let unread = t.says("Can't read the network.", "네트워크를 읽을 수 없습니다.");
-            let why = told_by(why, t).unwrap_or_else(|| unread.to_owned());
+            let why = told_by(why, t).unwrap_or(unread);
             vec![said(
                 "teardown-unread",
                 t.says(
@@ -411,14 +416,14 @@ fn unread_notes(plan: &Plan, ink: &Ink, t: Tongue) -> Vec<AnyElement> {
                     "Can't read this network's links. They stay open.",
                     "이 네트워크의 연결을 읽을 수 없습니다. 연결은 열린 채로 남습니다.",
                 );
-                said("teardown-unread-links", unread.to_owned())
+                said("teardown-unread-links", unread)
             });
             let models = models.is_err().then(|| {
                 let unread = t.says(
                     "Can't read your model accounts. They stay listed.",
                     "내 모델 계정을 읽을 수 없습니다. 목록에 그대로 남습니다.",
                 );
-                said("teardown-unread-models", unread.to_owned())
+                said("teardown-unread-models", unread)
             });
             links.into_iter().chain(models).collect()
         }
@@ -448,23 +453,21 @@ fn key_note(account: &AccountKeys, name: &str, ink: &Ink, t: Tongue) -> Vec<AnyE
     vec![note.into_any_element()]
 }
 
-fn titled(state: &TeardownState, words: &Words, t: Tongue) -> (String, String) {
+fn titled(state: &TeardownState, words: &Said, t: Tongue) -> (Words, Words) {
     match (state.phase(), &state.walk) {
         (Phase::Reading, _) | (_, None) => (
             words.title.clone(),
             t.says(
                 "Reading what this touches. Nothing changes yet.",
                 "무엇이 영향을 받는지 읽는 중입니다. 아직 아무것도 바뀌지 않습니다.",
-            )
-            .to_owned(),
+            ),
         ),
         (_, Some(Err(_))) => (
             words.cannot.clone(),
             t.says(
                 "This computer's nodes could not be read, so nothing was changed.",
                 "이 컴퓨터의 노드를 읽지 못해서 아무것도 바꾸지 않았습니다.",
-            )
-            .to_owned(),
+            ),
         ),
         (Phase::Confirming, Some(Ok(walk))) => match &walk.plan.chain {
             OnChain::Unreadable(_) => (
@@ -472,8 +475,7 @@ fn titled(state: &TeardownState, words: &Words, t: Tongue) -> (String, String) {
                 t.says(
                     "Whether the network still counts on this computer's node could not be read.",
                     "네트워크가 이 컴퓨터의 노드에 아직 기대고 있는지 읽지 못했습니다.",
-                )
-                .to_owned(),
+                ),
             ),
             OnChain::Elsewhere | OnChain::Unstarted | OnChain::Read(_) => {
                 (words.title.clone(), words.lead.clone())
@@ -484,32 +486,30 @@ fn titled(state: &TeardownState, words: &Words, t: Tongue) -> (String, String) {
             t.says(
                 "The next steps wait for the links: the node carries each request until the other network takes it.",
                 "다음 단계는 연결을 기다립니다. 상대 네트워크가 요청을 받을 때까지 노드가 요청을 계속 전합니다.",
-            )
-            .to_owned(),
+            ),
         ),
         (Phase::HandingOver, _) => (
             words.under_way.clone(),
             t.says(
                 "The network still counts on this node for a while. When that ends, the node stops by itself and the rest goes on. If you close this, the node keeps running, and you can finish when you come back.",
                 "네트워크가 아직 잠시 이 노드에 기댑니다. 그 시간이 끝나면 노드가 저절로 멈추고 나머지가 이어집니다. 창을 닫으면 노드는 켜진 채로 있고, 다시 열면 이어서 끝낼 수 있습니다.",
-            )
-            .to_owned(),
+            ),
         ),
         (Phase::Asking | Phase::Running | Phase::Closed, _) => (
             words.under_way.clone(),
-            t.says("Each step runs in this order.", "각 단계가 이 순서대로 진행됩니다.").to_owned(),
+            t.says("Each step runs in this order.", "각 단계가 이 순서대로 진행됩니다."),
         ),
         (Phase::Ended, _) => match state.all_gone() {
             true => (
                 words.ended.clone(),
-                t.says("Everything below is gone.", "아래 항목이 모두 사라졌습니다.").to_owned(),
+                t.says("Everything below is gone.", "아래 항목이 모두 사라졌습니다."),
             ),
-            false => (words.under_way.clone(), not_all_gone(state, words.again, t)),
+            false => (words.under_way.clone(), not_all_gone(state, &words.again, t)),
         },
     }
 }
 
-fn not_all_gone(state: &TeardownState, again: &str, t: Tongue) -> String {
+fn not_all_gone(state: &TeardownState, again: &str, t: Tongue) -> Words {
     match state.walk().and_then(Walk::blocked_by) {
         Some(Why::InDoubt) => t.says(
             format!("Stopped, because one step could not be confirmed. Press {again} and it is checked first."),
@@ -526,7 +526,7 @@ fn not_all_gone(state: &TeardownState, again: &str, t: Tongue) -> String {
     }
 }
 
-fn section(id: &'static str, head: &'static str, rows: Vec<AnyElement>, ink: &Ink) -> AnyElement {
+fn section(id: &'static str, head: Words, rows: Vec<AnyElement>, ink: &Ink) -> AnyElement {
     div()
         .flex()
         .flex_col()
@@ -534,7 +534,7 @@ fn section(id: &'static str, head: &'static str, rows: Vec<AnyElement>, ink: &In
         .child(
             sans(600, 11.)
                 .text_color(ink.muted)
-                .child(words(id, head.to_uppercase())),
+                .child(words(id, Words::as_is(head.to_uppercase()))),
         )
         .child(
             div()
@@ -547,7 +547,7 @@ fn section(id: &'static str, head: &'static str, rows: Vec<AnyElement>, ink: &In
         .into_any_element()
 }
 
-fn described(step: &Step, t: Tongue) -> (String, String, Option<String>) {
+fn described(step: &Step, t: Tongue) -> (String, Words, Option<Words>) {
     let shown = |path: &std::path::Path| path.display().to_string();
     match step {
         Step::Link(link) => (
@@ -573,15 +573,14 @@ fn described(step: &Step, t: Tongue) -> (String, String, Option<String>) {
                 format!("Remove the model account {}", model.name),
                 format!("모델 계정 {} 제거", model.name),
             ),
-            Some(model.provider.clone()),
+            Some(Words::as_is(model.provider.clone())),
         ),
         Step::Leave => (
             "leave".to_owned(),
             t.says(
                 "Take this node out of the network",
                 "이 노드를 네트워크에서 빼기",
-            )
-            .to_owned(),
+            ),
             None,
         ),
         Step::HandOver => (
@@ -589,30 +588,27 @@ fn described(step: &Step, t: Tongue) -> (String, String, Option<String>) {
             t.says(
                 "Wait until the network no longer needs this node",
                 "네트워크에 이 노드가 필요 없어질 때까지 기다리기",
-            )
-            .to_owned(),
+            ),
             None,
         ),
         Step::Stop(path) => (
             format!("stop-{}", shown(path)),
-            t.says("Stop the node", "노드 멈추기").to_owned(),
+            t.says("Stop the node", "노드 멈추기"),
             None,
         ),
         Step::Place(What::Workspace(path)) => (
             format!("workspace-{}", shown(path)),
-            t.says("Delete the node's workspace", "노드의 작업 공간 지우기")
-                .to_owned(),
-            Some(shown(path)),
+            t.says("Delete the node's workspace", "노드의 작업 공간 지우기"),
+            Some(Words::as_is(shown(path))),
         ),
         Step::Place(What::Keys(path)) => (
             format!("keys-{}", shown(path)),
-            t.says("Delete the network's keys", "네트워크 키 지우기")
-                .to_owned(),
-            Some(shown(path)),
+            t.says("Delete the network's keys", "네트워크 키 지우기"),
+            Some(Words::as_is(shown(path))),
         ),
         Step::Place(What::DeviceKey(name)) => (
             format!("device-key-{name}"),
-            t.says("Delete the device key", "기기 키 지우기").to_owned(),
+            t.says("Delete the device key", "기기 키 지우기"),
             Some(t.says(format!("keychain · {name}"), format!("키체인 · {name}"))),
         ),
         Step::Place(What::Halo(path)) => (
@@ -620,9 +616,8 @@ fn described(step: &Step, t: Tongue) -> (String, String, Option<String>) {
             t.says(
                 "Stop and delete this computer's halo",
                 "이 컴퓨터의 halo 멈추고 지우기",
-            )
-            .to_owned(),
-            Some(shown(path)),
+            ),
+            Some(Words::as_is(shown(path))),
         ),
     }
 }
@@ -662,7 +657,7 @@ fn sized(bytes: u64) -> String {
 fn line(row: &Row, walk: &Walk, teardown: &Entity<Teardown>, ink: &Ink, t: Tongue) -> AnyElement {
     let (key, what, place) = described(&row.step, t);
     let id = |part: &str| SharedString::from(format!("teardown-{key}-{part}"));
-    let told = |part: &str, text: String, color: Hsla| {
+    let told = |part: &str, text: Words, color: Hsla| {
         sans(500, 12.)
             .text_color(color)
             .child(words(id(part), text))
@@ -683,7 +678,7 @@ fn line(row: &Row, walk: &Walk, teardown: &Entity<Teardown>, ink: &Ink, t: Tongu
                 Ended::Skipped => (t.says("Not done", "하지 않음"), ink.muted),
                 Ended::Refused(_) => (t.says("Refused", "거절됨"), ink.danger),
             };
-            Some(told("state", text.to_owned(), color))
+            Some(told("state", text, color))
         }
     };
     let held = match (&row.state, &row.step) {
@@ -712,16 +707,14 @@ fn line(row: &Row, walk: &Walk, teardown: &Entity<Teardown>, ink: &Ink, t: Tongu
             t.says(
                 "The network counts on it for a while after it leaves.",
                 "빠진 뒤에도 잠시 네트워크가 이 노드에 기댑니다.",
-            )
-            .to_owned(),
+            ),
             ink.muted,
         )),
         (None, State::Running, Step::HandOver) => Some((
             t.says(
                 "Stopping it now can stop the network for everyone.",
                 "지금 멈추면 네트워크가 모두에게 멈출 수 있습니다.",
-            )
-            .to_owned(),
+            ),
             ink.muted,
         )),
         (None, State::Ended(Ended::Refused(why @ Why::InDoubt)), step) => {
@@ -734,16 +727,14 @@ fn line(row: &Row, walk: &Walk, teardown: &Entity<Teardown>, ink: &Ink, t: Tongu
             t.says(
                 "This node already left, so the network's answer may never come. If you go on, the account may stay listed.",
                 "이 노드는 이미 빠져서 네트워크의 답이 오지 않을 수 있습니다. 넘어가면 계정이 목록에 남을 수 있습니다.",
-            )
-            .to_owned(),
+            ),
             ink.muted,
         )),
         (None, State::Running, Step::Model(_) | Step::Leave) if beside_others => Some((
             t.says(
                 "No answer comes while the network's other nodes are off.",
                 "네트워크의 다른 노드가 꺼져 있으면 답이 오지 않습니다.",
-            )
-            .to_owned(),
+            ),
             ink.muted,
         )),
         _ => None,
@@ -803,7 +794,7 @@ fn line(row: &Row, walk: &Walk, teardown: &Entity<Teardown>, ink: &Ink, t: Tongu
     let size = bytes_of(&walk.plan, &row.step).map(|bytes| {
         mono(400, 12.)
             .text_color(ink.muted)
-            .child(words(id("size"), sized(bytes)))
+            .child(words(id("size"), Words::as_is(sized(bytes))))
     });
     let place = place.map(|place| {
         let place = mono(400, 12.)
@@ -837,13 +828,13 @@ fn line(row: &Row, walk: &Walk, teardown: &Entity<Teardown>, ink: &Ink, t: Tongu
 
 fn check(
     id: impl Into<SharedString>,
-    said: impl Into<SharedString>,
+    said: Words,
     on: bool,
     press: impl Fn(&mut Teardown, &mut Context<Teardown>) + 'static,
     teardown: &Entity<Teardown>,
     ink: &Ink,
 ) -> AnyElement {
-    let (id, said) = (id.into(), said.into());
+    let id = id.into();
     let teardown = teardown.clone();
     let mark = div()
         .size(px(16.))
@@ -871,7 +862,7 @@ fn check(
 
 fn verbs(
     state: &TeardownState,
-    words: &Words,
+    words: &Said,
     teardown: &Entity<Teardown>,
     ink: &Ink,
     t: Tongue,
@@ -880,7 +871,7 @@ fn verbs(
         let teardown = teardown.clone();
         move |cx: &mut App| teardown.update(cx, act)
     };
-    let cancel = |label: &'static str| {
+    let cancel = |label: Words| {
         button(
             "teardown-close",
             label,
@@ -903,7 +894,7 @@ fn verbs(
             cancel(t.says("Cancel", "취소")),
             button(
                 "teardown-end",
-                words.act,
+                words.act.clone(),
                 Kind::Danger,
                 on(Teardown::end),
                 press,
@@ -916,7 +907,7 @@ fn verbs(
             let again = (!state.all_gone()).then(|| {
                 button(
                     "teardown-again",
-                    words.again,
+                    words.again.clone(),
                     Kind::Primary,
                     on(Teardown::again),
                     false,
@@ -930,7 +921,7 @@ fn verbs(
 
 #[cfg(test)]
 mod tests {
-    use super::{Words, sized, why_refused};
+    use super::{Said, Words, sized, why_refused};
     use crate::shell::WindowKind;
     use crate::shell::entities::{Entities, Phase, SettingsPage};
     use crate::shell::layers::tests::{Seed, drawn, named, open_console, press};
@@ -1405,22 +1396,25 @@ mod tests {
     #[test]
     fn each_ending_names_its_title_and_the_button_that_does_it() {
         let shown = |ending| {
-            let words = Words::of(ending, "home-net", ducktape_host::locale::Tongue::English);
+            let words = Said::of(ending, "home-net", ducktape_host::locale::Tongue::English);
             (words.title, words.act)
         };
         assert_eq!(
             shown(Ending::Node),
-            ("End home-net".to_owned(), "End network")
+            (Words::as_is("End home-net"), Words::as_is("End network"))
         );
         assert_eq!(
             shown(Ending::Member),
-            ("Remove home-net from this computer".to_owned(), "Remove")
+            (
+                Words::as_is("Remove home-net from this computer"),
+                Words::as_is("Remove")
+            )
         );
         assert_eq!(
             shown(Ending::Keys),
             (
-                "Remove the key for home-net from this computer".to_owned(),
-                "Remove key"
+                Words::as_is("Remove the key for home-net from this computer"),
+                Words::as_is("Remove key")
             )
         );
     }

@@ -6,6 +6,7 @@
 use super::Slice;
 use crate::backend::{self, Appearance, Layout};
 use crate::runtime::notify;
+use ducktape_locale::Both;
 use gpui_kit::Context;
 
 #[derive(Clone, Debug, PartialEq)]
@@ -41,9 +42,12 @@ pub struct Prefs {
 
 const MIB: u64 = 1 << 20;
 
-pub const VIEW_MEMORY_REFUSED: &str = "A whole number of MiB, more than 0.";
+pub const VIEW_MEMORY_REFUSED: Both<&str> = Both::new(
+    "A whole number of MiB, more than 0.",
+    "0보다 큰 MiB 단위의 정수를 입력하세요.",
+);
 
-pub fn view_bytes_typed(typed: &str) -> Result<Option<u64>, &'static str> {
+pub fn view_bytes_typed(typed: &str) -> Result<Option<u64>, Both<&'static str>> {
     let typed = typed.trim();
     if typed.is_empty() {
         return Ok(None);

@@ -3,17 +3,25 @@
 
 use super::*;
 
-fn label(link: &str) -> (String, String) {
+fn label(link: &str, t: Tongue) -> (Words, Words) {
     let address = link
         .split(['?', '#'])
         .next()
         .unwrap_or(link)
         .trim_end_matches('/');
     let Ok(link) = ducklink::Link::parse(address) else {
-        return ("Artifact".into(), "Artifact".into());
+        return (
+            t.says("Artifact", "아티팩트"),
+            t.says("Artifact", "아티팩트"),
+        );
     };
     let mut parts = link.tail.iter().rev();
-    let name = parts.next().map(String::as_str).unwrap_or("Artifact");
+    let Some(name) = parts.next().map(String::as_str) else {
+        return (
+            t.says("Artifact", "아티팩트"),
+            said_source(&link.program, t),
+        );
+    };
     let name = if name.eq_ignore_ascii_case("index.html") {
         parts
             .next()
@@ -24,14 +32,24 @@ fn label(link: &str) -> (String, String) {
         name
     };
     let title = if link.program == "blobs" {
-        "Artifact"
+        t.says("Artifact", "아티팩트")
     } else {
-        name
+        Words::as_is(name.to_owned())
     };
-    (title.into(), format!("Artifact · {}", link.program))
+    (title, said_source(&link.program, t))
 }
 
-fn link_label(link: &str) -> (String, String) {
+fn said_source(program: &str, t: Tongue) -> Words {
+    Words::joined(
+        [
+            t.says("Artifact", "아티팩트"),
+            Words::as_is(program.to_owned()),
+        ],
+        " · ",
+    )
+}
+
+fn link_label(link: &str) -> (Words, Words) {
     let address = link.split(['?', '#']).next().unwrap_or(link);
     let address = address.trim_end_matches('/');
     if let Ok(parsed) = ducklink::Link::parse(address) {
@@ -40,12 +58,15 @@ fn link_label(link: &str) -> (String, String) {
             .last()
             .cloned()
             .unwrap_or(parsed.program.clone());
-        return (name, parsed.program);
+        return (Words::as_is(name), Words::as_is(parsed.program));
     }
     let bare = address.split_once("://").map_or(address, |(_, rest)| rest);
     let host = bare.split('/').next().unwrap_or(bare);
     let name = bare.rsplit('/').next().filter(|name| !name.is_empty());
-    (name.unwrap_or(host).to_owned(), host.to_owned())
+    (
+        Words::as_is(name.unwrap_or(host).to_owned()),
+        Words::as_is(host.to_owned()),
+    )
 }
 
 pub(in crate::render) fn link_card(
@@ -69,7 +90,7 @@ pub(super) fn artifact_card(
     author: Option<String>,
     cx: &mut Context<ViewTree>,
 ) -> AnyElement {
-    let (title, source) = label(link);
+    let (title, source) = label(link, Tongue::of(cx));
     let opened = link.to_owned();
     let card = launcher(id, title, source, "icons/file.svg", author, cx);
     let card = card.on_click(cx.listener(move |_, _: &gpui_kit::ClickEvent, _, cx| {
@@ -93,8 +114,8 @@ pub(super) fn artifact_card(
 
 fn launcher(
     id: &wire::ElementIdWire,
-    title: String,
-    source: String,
+    title: Words,
+    source: Words,
     icon_path: &'static str,
     author: Option<String>,
     cx: &mut Context<ViewTree>,
@@ -121,9 +142,13 @@ fn launcher(
     } else {
         design::height::ICON
     };
-    let card = div()
-        .id(native_id(id))
-        .control(gpui_kit::Role::Button, format!("Open {title}, {source}"));
+    let card = div().id(native_id(id)).control(
+        gpui_kit::Role::Button,
+        Tongue::of(cx).says(
+            format!("Open {title}, {source}"),
+            format!("{title} 열기, {source}"),
+        ),
+    );
     let card = match author {
         Some(author) => card.accessibility_id(author),
         None => card,

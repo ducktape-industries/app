@@ -72,10 +72,10 @@ impl Kind for Flat {
         methods::ListAsked::Closed { ask }
     }
     fn encode_asked(asked: &Self::Asked) -> Vec<u8> {
-        methods::encode(asked)
+        wire::encode(asked)
     }
     fn encode_listing(listing: &Self::Listing) -> Vec<u8> {
-        methods::encode(listing)
+        wire::encode(listing)
     }
     fn unlisted() -> Option<Self::Listing> {
         Some(methods::Listing::Unlisted)
@@ -118,10 +118,10 @@ impl Kind for Levels {
         methods::FolderAsked::Closed { ask }
     }
     fn encode_asked(asked: &Self::Asked) -> Vec<u8> {
-        methods::encode(asked)
+        wire::encode(asked)
     }
     fn encode_listing(listing: &Self::Listing) -> Vec<u8> {
-        methods::encode(listing)
+        wire::encode(listing)
     }
     fn unlisted() -> Option<Self::Listing> {
         Some(methods::FolderListing::Unlisted)
@@ -163,10 +163,10 @@ impl Kind for Titled {
         methods::TitleAsked::Closed { ask }
     }
     fn encode_asked(asked: &Self::Asked) -> Vec<u8> {
-        methods::encode(asked)
+        wire::encode(asked)
     }
     fn encode_listing(listing: &Self::Listing) -> Vec<u8> {
-        methods::encode(listing)
+        wire::encode(listing)
     }
     fn unlisted() -> Option<Self::Listing> {
         None
@@ -214,10 +214,10 @@ impl Kind for Ending {
         methods::TitleAsked::Closed { ask }
     }
     fn encode_asked(asked: &Self::Asked) -> Vec<u8> {
-        methods::encode(asked)
+        wire::encode(asked)
     }
     fn encode_listing(listing: &Self::Listing) -> Vec<u8> {
-        methods::encode(listing)
+        wire::encode(listing)
     }
     fn unlisted() -> Option<Self::Listing> {
         None
@@ -259,10 +259,10 @@ impl Kind for Itemed {
         methods::TitleAsked::Closed { ask }
     }
     fn encode_asked(asked: &Self::Asked) -> Vec<u8> {
-        methods::encode(asked)
+        wire::encode(asked)
     }
     fn encode_listing(listing: &Self::Listing) -> Vec<u8> {
-        methods::encode(listing)
+        wire::encode(listing)
     }
     fn unlisted() -> Option<Self::Listing> {
         None
@@ -381,7 +381,7 @@ pub(super) fn follow_asks<K: Kind>(view: &mut View, id: u64, payload: &[u8]) {
         );
         return;
     }
-    if !payload.is_empty() {
+    if wire::decode_asked::<()>(payload).is_err() {
         view.refuse(
             id,
             refusal::MALFORMED_REQUEST,
@@ -476,7 +476,7 @@ pub(super) fn follow_listed<K: Kind>(view: &mut View, id: u64) {
     spawn_host_subscription(view, id, move |mut items| async move {
         loop {
             let now = listed.borrow_and_update().clone();
-            if !items.send(Ok(methods::encode(&now))).await {
+            if !items.send(Ok(wire::encode(&now))).await {
                 return;
             }
             if listed.changed().await.is_err() {

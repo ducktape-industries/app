@@ -1,0 +1,22 @@
+# ducktape-web-store — what a browser keeps of ducktape: its IndexedDB databases, and the secrets sealed in one of them.
+# It links no host, for the page (ducktape-web-shell) and its push worker (ducktape-wake-web) open the same ones.
+# Natively the crate is empty.
+
+[package]
+name = "ducktape-web-store"
+edition.workspace = true
+version.workspace = true
+license.workspace = true
+publish = false
+
+[target.'cfg(target_family = "wasm")'.dependencies]
+futures.workspace = true
+getrandom = { version = "0.2", features = ["js"] }
+rand.workspace = true
+wasm-bindgen = "0.2"
+wasm-bindgen-futures = "0.4"
+js-sys = "0.3"
+web-sys = { version = "0.3", features = ["console", "Crypto", "CryptoKey", "DomException", "DomStringList", "EventTarget", "IdbDatabase", "IdbFactory", "IdbObjectStore", "IdbOpenDbRequest", "IdbRequest", "IdbTransaction", "IdbTransactionMode", "SubtleCrypto"] }
+
+[target.'cfg(target_family = "wasm")'.dev-dependencies]
+wasm-bindgen-test = "=0.3.78"

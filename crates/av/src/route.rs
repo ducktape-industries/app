@@ -4,17 +4,22 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use ducktape_locale::{Both, Phrase};
+
 use crate::choice::Pick;
 use crate::feed::{Status, speaker_problem};
 
-const INSTEAD: &str = "On the system's speaker: the one you picked isn't there.";
+const INSTEAD: Both<&str> = Both::new(
+    "On the system's speaker: the one you picked isn't there.",
+    "고르신 스피커가 없어 시스템 스피커로 듣고 있습니다.",
+);
 
 /// What a capture hears of the microphone.
 pub enum Captured<'a> {
     /// 20 ms, echo-cancelled, and its level, 0 to 1 (-60 to 0 dBFS).
     Frame(&'a [f32; crate::feed::SOUND_FRAME], f32),
     /// Where the microphone is, and its name.
-    Status(Status, String),
+    Status(Status, Phrase),
 }
 
 /// The speaker every voice plays on.
@@ -27,7 +32,7 @@ pub struct Speaker {
 
 impl Speaker {
     /// What is wrong with it, in a line, for as long as it holds; empty while nothing is.
-    pub fn problem(&self) -> String {
+    pub fn problem(&self) -> Phrase {
         match &self.status {
             Status::Starting | Status::Live if self.instead => INSTEAD.into(),
             status => speaker_problem(status),
@@ -52,7 +57,7 @@ pub(crate) enum Happened {
     Wanted,
     Routed(Routed),
     DevicesChanged,
-    Microphone(u64, Status, String),
+    Microphone(u64, Status, Phrase),
     Speaker(u64, Status),
 }
 
@@ -90,7 +95,7 @@ pub(crate) trait Devices {
     fn microphone(&self, device: Option<String>, opening: Opening) -> Self::Lease;
     fn speaker(&self, device: Option<String>, opening: Opening) -> Self::Lease;
     fn lists_speaker(&self, id: &str) -> bool;
-    fn tell_microphone(&self, status: Status, name: String);
+    fn tell_microphone(&self, status: Status, name: Phrase);
     fn tell_speaker(&self, speaker: Speaker);
 }
 
@@ -263,7 +268,7 @@ impl<L> Route<L> {
             }
             (false, true) => {
                 self.microphone.close();
-                on.tell_microphone(Status::Starting, String::new());
+                on.tell_microphone(Status::Starting, Phrase::default());
             }
             (false, false) => self.microphone.asks_again(),
             _ => {}
@@ -304,6 +309,7 @@ fn ended(status: &Status) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ducktape_locale::Tongue;
     use std::cell::RefCell;
 
     #[derive(Default)]
@@ -361,7 +367,7 @@ mod tests {
             self.listed.contains(&id)
         }
 
-        fn tell_microphone(&self, status: Status, _: String) {
+        fn tell_microphone(&self, status: Status, _: Phrase) {
             self.say(format!("microphone {status:?}"));
         }
 
@@ -369,7 +375,7 @@ mod tests {
             self.say(format!(
                 "speaker {:?}: {}",
                 speaker.status,
-                speaker.problem()
+                speaker.problem().of(Tongue::English)
             ));
         }
     }
@@ -392,18 +398,16 @@ mod tests {
         let mut route = Route::default();
         route.settle(&on);
         on.said();
-        let gone = Status::Gone(String::new());
-        let lost = Happened::Microphone(last(&on.microphones, true), gone, String::new());
+        let gone = Status::Gone(Phrase::default());
+        let told_gone = format!("microphone {gone:?}");
+        let lost = Happened::Microphone(last(&on.microphones, true), gone, Phrase::default());
         assert_eq!(
             told(&mut route, &on, lost),
-            [
-                "microphone Gone(\"\")",
-                "opens microphone Some(\"headset\")"
-            ],
+            [told_gone, "opens microphone Some(\"headset\")".into()],
             "one that had sounded is asked for again at once"
         );
         let number = last(&on.microphones, false);
-        let missing = Happened::Microphone(number, Status::NoDevice, String::new());
+        let missing = Happened::Microphone(number, Status::NoDevice, Phrase::default());
         assert_eq!(told(&mut route, &on, missing), ["microphone NoDevice"]);
         assert!(told(&mut route, &on, Happened::Wanted).is_empty());
         assert_eq!(
@@ -427,19 +431,19 @@ mod tests {
         let live = |on: &Fake| Happened::Speaker(last(&on.speakers, true), Status::Live);
         let news = live(&on);
         assert_eq!(told(&mut route, &on, news), ["speaker Live: "]);
-        let gone = Status::Gone("The speaker was disconnected.".into());
+        let gone = Status::Gone(Phrase::as_is("The speaker was disconnected."));
         let news = Happened::Speaker(last(&on.speakers, true), gone);
         assert_eq!(
             told(&mut route, &on, news),
             [
-                format!("speaker Starting: {INSTEAD}"),
+                format!("speaker Starting: {}", INSTEAD.of(Tongue::English)),
                 "opens speaker None".into()
             ]
         );
         let news = live(&on);
         assert_eq!(
             told(&mut route, &on, news),
-            [format!("speaker Live: {INSTEAD}")]
+            [format!("speaker Live: {}", INSTEAD.of(Tongue::English))]
         );
         on.listed = vec!["headset"];
         assert_eq!(
@@ -450,7 +454,7 @@ mod tests {
         assert_eq!(told(&mut route, &on, news), ["speaker Live: "]);
         assert!(told(&mut route, &on, Happened::DevicesChanged).is_empty());
         let gone = |on: &Fake| {
-            let gone = Status::Gone("The speaker was disconnected.".into());
+            let gone = Status::Gone(Phrase::as_is("The speaker was disconnected."));
             Happened::Speaker(last(&on.speakers, true), gone)
         };
         let news = gone(&on);
@@ -463,7 +467,7 @@ mod tests {
         assert_eq!(
             told(&mut route, &on, news),
             [
-                format!("speaker Starting: {INSTEAD}"),
+                format!("speaker Starting: {}", INSTEAD.of(Tongue::English)),
                 "opens speaker None".into()
             ],
             "nothing came since"
@@ -493,7 +497,7 @@ mod tests {
         assert!(told(&mut route, &on, Happened::DevicesChanged).is_empty());
         let not_there = |on: &Fake| {
             let number = last(&on.microphones, false);
-            Happened::Microphone(number, Status::NoDevice, String::new())
+            Happened::Microphone(number, Status::NoDevice, Phrase::default())
         };
         let news = not_there(&on);
         assert_eq!(
@@ -513,7 +517,7 @@ mod tests {
         assert_eq!(
             told(&mut route, &on, news),
             [
-                format!("speaker Starting: {INSTEAD}"),
+                format!("speaker Starting: {}", INSTEAD.of(Tongue::English)),
                 "opens speaker None".into()
             ],
             "with no change since, the system's own is taken"
@@ -529,7 +533,7 @@ mod tests {
         on.said();
         assert!(told(&mut route, &on, Happened::DevicesChanged).is_empty());
         let number = last(&on.microphones, false);
-        let refused = Happened::Microphone(number, Status::Denied, String::new());
+        let refused = Happened::Microphone(number, Status::Denied, Phrase::default());
         assert_eq!(told(&mut route, &on, refused), ["microphone Denied"]);
         assert!(told(&mut route, &on, Happened::DevicesChanged).is_empty());
         on.choice.input = Some("other".into());

@@ -1,12 +1,13 @@
 //! One owner a device kind: a piece or a call leases a device, and the owner keeps one session
 //! thread for each device some lease names, which opens it, gives it to every lease of it, and
 //! closes it once its last lease goes, before it opens that device again.
+use ducktape_locale::Phrase;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::feed::{Lease, Status};
 
 pub(crate) trait Sink: Send + Sync {
-    fn told(&self, status: &Status, device: &str);
+    fn told(&self, status: &Status, device: &Phrase);
 }
 
 pub(crate) type Serve<S> = fn(&'static Owner<S>, &Option<String>) -> Option<Status>;
@@ -25,7 +26,7 @@ struct State<S: ?Sized> {
 
 struct Session {
     device: Option<String>,
-    told: Option<(Status, String)>,
+    told: Option<(Status, Phrase)>,
     wake: Option<Box<dyn Fn() + Send>>,
 }
 
@@ -113,14 +114,14 @@ impl<S: ?Sized + Sink + 'static> Owner<S> {
             .spawn(move || self.run(served));
         if let Err(error) = spawned {
             state.sessions.retain(|session| session.device != device);
-            let failed = Status::Failed(error.to_string());
+            let failed = Status::failed(&error);
             for held in state
                 .held
                 .iter_mut()
                 .filter(|held| !held.ended && held.device == device)
             {
                 held.ended = true;
-                held.sink.told(&failed, "");
+                held.sink.told(&failed, &Phrase::default());
             }
         }
     }
@@ -194,11 +195,11 @@ impl<S: ?Sized + Sink + 'static> Owner<S> {
         self.tell(device, |told| told.0 = status);
     }
 
-    pub(crate) fn set_device(&self, device: &Option<String>, name: String) {
+    pub(crate) fn set_device(&self, device: &Option<String>, name: Phrase) {
         self.tell(device, |told| told.1 = name);
     }
 
-    fn tell(&self, device: &Option<String>, change: impl FnOnce(&mut (Status, String))) {
+    fn tell(&self, device: &Option<String>, change: impl FnOnce(&mut (Status, Phrase))) {
         let mut state = self.state();
         let State { held, sessions, .. } = &mut *state;
         let Some(session) = sessions
@@ -233,13 +234,13 @@ mod tests {
     use std::sync::mpsc;
     use std::time::Duration;
 
-    type News = (Status, String);
+    type News = (Status, Phrase);
 
     struct Seen(mpsc::Sender<News>);
 
     impl Sink for Seen {
-        fn told(&self, status: &Status, device: &str) {
-            let _ = self.0.send((status.clone(), device.into()));
+        fn told(&self, status: &Status, device: &Phrase) {
+            let _ = self.0.send((status.clone(), device.clone()));
         }
     }
 
@@ -267,7 +268,7 @@ mod tests {
         owner.on_change(device, move || {
             let _ = changed.send(());
         });
-        owner.set_device(device, name.clone());
+        owner.set_device(device, Phrase::as_is(name.clone()));
         owner.set_status(device, Status::Live);
         said(format!("open {name}"));
         while owner.wants(device) {
@@ -286,7 +287,7 @@ mod tests {
                 .recv_timeout(Duration::from_secs(30))
                 .expect("an event")
         };
-        let live = |name: &str| Some((Status::Live, name.to_string()));
+        let live = |name: &'static str| Some((Status::Live, Phrase::as_is(name)));
         let last = |told: &mpsc::Receiver<News>| told.try_iter().last();
         let ((first, told_first), (second, told_second)) = (seen(), seen());
         let (other, told_other) = seen();

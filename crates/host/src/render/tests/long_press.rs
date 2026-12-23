@@ -316,7 +316,6 @@ fn tipped(mut node: wire::Node, request: u32) -> wire::Node {
         interactivity.get_or_insert_default().tooltip = Some(wire::Tooltip {
             request,
             hoverable: false,
-            delay_ms: 10,
         });
     }
     node

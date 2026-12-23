@@ -1,0 +1,118 @@
+//! The phone's pages, sheets and join steps with Korean chosen: none of them holds words left in
+//! English. A name, an address and a unit are the same in either language (`AS_IS`).
+use super::*;
+use ducktape_host::backend::Retype;
+use ducktape_host::locale::{choose, left_in_english};
+use ducktape_host::session::AccountStep;
+
+const AS_IS: [&str; 12] = [
+    "Ducktape",
+    "lab",
+    "http",
+    "https",
+    "duckpond",
+    "ducktape",
+    "industries",
+    "English",
+    "MiB",
+    "KiB",
+    "stable",
+    "dev",
+];
+
+fn phone_in_korean(
+    cx: &mut TestAppContext,
+) -> (Entity<Root>, Entity<Stack>, &mut VisualTestContext) {
+    cx.update(ducktape_host::ax::natives::serve);
+    let (root, stack, cx) = phone(cx);
+    cx.update(|_, cx| choose(Some("ko"), cx));
+    cx.run_until_parked();
+    (root, stack, cx)
+}
+
+fn left(place: &str, cx: &mut VisualTestContext) -> Vec<String> {
+    cx.update(ducktape_host::render::draw_frame);
+    let left = cx.update(|_, cx| left_in_english(&AS_IS, cx));
+    left.into_iter()
+        .map(|said| format!("{place}: {said}"))
+        .collect()
+}
+
+#[gpui_kit::test]
+fn every_tab_and_sheet_speaks_korean(cx: &mut TestAppContext) {
+    let (root, _, cx) = phone_in_korean(cx);
+    let shared = root.read_with(cx, |root, _| root.shared.clone());
+    let mut found = Vec::new();
+    for tab in ["tab/home", "tab/open", "tab/notifications", "tab/account"] {
+        click(tab, cx);
+        found.extend(left(tab, cx));
+    }
+    seed_found(&shared, Some("A1F3 09C2"), false, cx);
+    run_out(cx);
+    for sheet in [
+        Sheet::AddDevice,
+        Sheet::Switch,
+        Sheet::Program(PROGRAM),
+        Sheet::Notifications(PROGRAM),
+    ] {
+        root.update(cx, |root, cx| {
+            root.sheet = Some(sheet);
+            cx.notify();
+        });
+        run_out(cx);
+        found.extend(left(&format!("{sheet:?}"), cx));
+    }
+    assert!(found.is_empty(), "{found:#?}");
+}
+
+#[gpui_kit::test]
+fn a_programs_title_row_speaks_korean(cx: &mut TestAppContext) {
+    ducktape_host::contract::testing::touch_first_for_test(true);
+    let (root, _, cx) = phone_in_korean(cx);
+    one_page(
+        &root,
+        "lab",
+        vec![strip(Some("top"), 100., Some(2000.))],
+        cx,
+    );
+    for held in ["title-row/back", "title-row/more"] {
+        assert!(cx.debug_bounds(held).is_some(), "{held} is not drawn");
+    }
+    let found = left("a program's title row", cx);
+    ducktape_host::contract::testing::touch_first_for_test(false);
+    assert!(found.is_empty(), "{found:#?}");
+}
+
+#[gpui_kit::test]
+fn every_join_step_speaks_korean(cx: &mut TestAppContext) {
+    let (root, _, cx) = phone_in_korean(cx);
+    let shared = root.read_with(cx, |root, _| root.shared.clone());
+    let mut found = Vec::new();
+    for screen in [
+        Screen::Connect,
+        Screen::Unlock { awaiting: false },
+        Screen::Unlock { awaiting: true },
+        Screen::Phrase { quiz: None },
+        Screen::Phrase {
+            quiz: Some([0, 1, 2]),
+        },
+        Screen::Recover { retype: None },
+        Screen::Recover {
+            retype: Some(Retype::OpenMessages),
+        },
+        Screen::Recover {
+            retype: Some(Retype::Move),
+        },
+        Screen::Account {
+            step: AccountStep::Name,
+        },
+        Screen::Account {
+            step: AccountStep::Link,
+        },
+    ] {
+        shared.screen.update(cx, |shown, cx| shown.set(screen, cx));
+        run_out(cx);
+        found.extend(left(&format!("{screen:?}"), cx));
+    }
+    assert!(found.is_empty(), "{found:#?}");
+}

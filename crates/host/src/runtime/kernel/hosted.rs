@@ -1,0 +1,120 @@
+//! What this host does on this device, as `host.methods` lists it (`methods::Hosted`): the kinds it
+//! answers, the nodes it draws and the commands its web pages carry out.
+use crate::runtime::wire::methods::{self, Method};
+use crate::runtime::wire::{NodeKind, WebCommandKind};
+
+const CATCHES: bool = cfg!(feature = "catch");
+pub(super) const NOT_HOSTED: [&str; 3] = [
+    methods::ChainPack::KIND,
+    methods::RecipientList::KIND,
+    methods::RecipientCall::KIND,
+];
+
+pub(super) fn hosted(floats: bool, slotted: bool) -> Vec<String> {
+    let floating = ["host.float", "host.unfloat", "host.placement"];
+    let captures = [
+        "camera.devices",
+        "microphone.devices",
+        "microphone.chime",
+        "sound.play",
+    ];
+    let voices = [
+        "voice.open",
+        "voice.seal",
+        "voice.accept",
+        "voice.send",
+        "voice.mute",
+        "voice.output",
+        "voice.farewell",
+    ];
+    let rooms = ["voice.lend", "voice.join"];
+    methods::ALL
+        .iter()
+        .filter(|kind| floats || !floating.contains(kind))
+        .filter(|kind| cfg!(feature = "av") || !captures.contains(kind))
+        .filter(|kind| cfg!(feature = "call") || !voices.contains(kind))
+        .filter(|kind| {
+            cfg!(all(feature = "call", not(feature = "browser"))) || !rooms.contains(kind)
+        })
+        .filter(|kind| {
+            crate::runtime::store::SHARED_ACROSS_INSTANCES || **kind != methods::StoreTurn::KIND
+        })
+        .filter(|kind| slotted || !kind.starts_with("slot."))
+        .filter(|kind| CATCHES || **kind != methods::LinkCatch::KIND)
+        .filter(|kind| !NOT_HOSTED.contains(kind))
+        .map(|kind| (*kind).to_owned())
+        .chain(
+            NodeKind::ALL
+                .iter()
+                .filter(|node| draws(**node))
+                .map(|node| node.listed()),
+        )
+        .chain(
+            WebCommandKind::ALL
+                .iter()
+                .filter(|command| carries_out(**command))
+                .map(|command| command.listed()),
+        )
+        .collect()
+}
+
+fn draws(node: NodeKind) -> bool {
+    match node {
+        NodeKind::Web => cfg!(feature = "web"),
+        NodeKind::Camera | NodeKind::Microphone | NodeKind::Screen => cfg!(feature = "av"),
+        NodeKind::Remote => cfg!(feature = "call"),
+        NodeKind::Video => plays_videos(),
+        NodeKind::Unknown => false,
+        NodeKind::Text
+        | NodeKind::Space
+        | NodeKind::UniformList
+        | NodeKind::List
+        | NodeKind::Container
+        | NodeKind::Field
+        | NodeKind::Deferred
+        | NodeKind::ResizeHandle
+        | NodeKind::Sensor
+        | NodeKind::RichText
+        | NodeKind::Image
+        | NodeKind::Svg
+        | NodeKind::Canvas
+        | NodeKind::Overlay
+        | NodeKind::Sheet
+        | NodeKind::Anchored
+        | NodeKind::Artifact
+        | NodeKind::Embed => cfg!(feature = "ui"),
+    }
+}
+
+#[cfg(feature = "av")]
+fn plays_videos() -> bool {
+    crate::contract::os().videos().is_some()
+}
+
+#[cfg(not(feature = "av"))]
+fn plays_videos() -> bool {
+    false
+}
+
+#[cfg(feature = "web")]
+fn carries_out(command: WebCommandKind) -> bool {
+    let pages = ducktape_web::abilities();
+    match command {
+        WebCommandKind::Load
+        | WebCommandKind::Back
+        | WebCommandKind::Forward
+        | WebCommandKind::Reload
+        | WebCommandKind::Stop => true,
+        WebCommandKind::SocketAccept | WebCommandKind::SocketSend | WebCommandKind::SocketClose => {
+            pages.serves_sockets
+        }
+        WebCommandKind::Find | WebCommandKind::StopFinding => pages.finds,
+        WebCommandKind::Zoom => pages.zooms,
+        WebCommandKind::Print => pages.prints,
+    }
+}
+
+#[cfg(not(feature = "web"))]
+fn carries_out(_: WebCommandKind) -> bool {
+    false
+}

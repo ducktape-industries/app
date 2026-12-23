@@ -1,6 +1,7 @@
 //! Android: the shared screen through MediaProjection. The Activity asks the person and holds the
 //! projection in its foreground service ([`Projector`]); the projection's virtual display mirrors
 //! the screen, at its size in points, into an image reader whose newest picture the stream loop takes.
+use ducktape_locale::{Phrase, phrase};
 use std::sync::mpsc;
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
@@ -34,7 +35,7 @@ pub fn projects_through(projector: Projector) {
 
 pub fn screen_stopped() {
     if let Some(tell) = STOPPED.lock().expect("screen stop").take() {
-        let _ = tell.send(Err(Status::Gone(String::new())));
+        let _ = tell.send(Err(Status::Gone(Phrase::default())));
     }
 }
 
@@ -59,7 +60,7 @@ pub(crate) fn open(_: &CameraFeed) -> Result<Screen, Status> {
 
 fn mirror(projector: &Projector, [width, height, dpi]: [i32; 3]) -> Result<Screen, Status> {
     let (width, height) = points(width, height, dpi, POINT_DPI).ok_or(Status::NoDevice)?;
-    let fail = |error: ndk::media_error::MediaError| Status::Failed(error.to_string());
+    let fail = |error: ndk::media_error::MediaError| Status::failed(&error);
     let (tell, events) = mpsc::channel();
     let mut reader = ImageReader::new(width, height, ImageFormat::RGBA_8888, 3).map_err(fail)?;
     let came = tell.clone();
@@ -84,9 +85,12 @@ fn mirror(projector: &Projector, [width, height, dpi]: [i32; 3]) -> Result<Scree
             [width, height, POINT_DPI],
         ))
     })
-    .map_err(Status::Failed)?;
+    .map_err(|why| Status::Failed(Phrase::as_is(why)))?;
     if !projected {
-        return Err(Status::Failed("the screen could not be mirrored".into()));
+        return Err(Status::Failed(phrase(
+            "The screen could not be shared.",
+            "화면을 공유할 수 없었습니다.",
+        )));
     }
     Ok(Screen {
         reader,
@@ -103,7 +107,9 @@ impl Source for Screen {
         match self.events.recv_timeout(wait) {
             Ok(event) => event?,
             Err(mpsc::RecvTimeoutError::Timeout) => return Ok(still),
-            Err(mpsc::RecvTimeoutError::Disconnected) => return Err(Status::Gone(String::new())),
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return Err(Status::Gone(Phrase::default()));
+            }
         }
         while let Ok(event) = self.events.try_recv() {
             event?;
@@ -111,7 +117,7 @@ impl Source for Screen {
         let image = match self.reader.acquire_latest_image() {
             Ok(AcquireResult::Image(image)) => image,
             Ok(_) => return Ok(still),
-            Err(error) => return Err(Status::Failed(error.to_string())),
+            Err(error) => return Err(Status::failed(&error)),
         };
         self.shown = true;
         let due = self

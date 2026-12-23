@@ -7,7 +7,8 @@ use super::*;
 use futures::SinkExt as _;
 use futures::StreamExt as _;
 use live_wire::{
-    Alias, Control, DatagramHeader, End, Ending, GroupHeader, Hello, Proof, RequestId, WsFrame,
+    Alias, Control, DatagramHeader, End, Ending, GroupHeader, Heard as Said, Hello, Proof,
+    RequestId, WsFrame,
 };
 #[cfg(not(feature = "browser"))]
 use live_wire::{IDLE, KEEP_ALIVE};
@@ -78,10 +79,10 @@ impl Inner {
     }
 }
 
-/// The node's process, followed by a heads socket opened before a session's
-/// hello, so it ends with the process that reads the hello or before it. One
-/// opened after a `GoAway` could reach the process that took over, and never
-/// end. It closes with the last who holds it.
+/// The node's process, followed by its heads heard from before a session's
+/// hello, so they end with the process that reads the hello or before it. Ones
+/// asked for after a `GoAway` could reach the process that took over, and never
+/// end. They are let go with the last who holds it.
 #[derive(Clone)]
 struct Process(watch::Receiver<Follow>);
 
@@ -705,6 +706,8 @@ enum Close {
     ControlClosed,
     #[cfg(not(feature = "browser"))]
     ConnectionClosed,
+    #[cfg(not(feature = "browser"))]
+    NodeClosed,
     SocketClosed,
     #[cfg(not(feature = "browser"))]
     SocketQuiet,
@@ -722,6 +725,8 @@ impl Close {
             Close::ControlClosed => "control_closed",
             #[cfg(not(feature = "browser"))]
             Close::ConnectionClosed => "connection_closed",
+            #[cfg(not(feature = "browser"))]
+            Close::NodeClosed => "node_closed",
             Close::SocketClosed => "socket_closed",
             #[cfg(not(feature = "browser"))]
             Close::SocketQuiet => "socket_quiet",
@@ -1176,11 +1181,11 @@ fn framed(bytes: Vec<u8>) -> Vec<u8> {
 }
 
 /// `bytes` did not decode as a `kind`: which message it was (its borsh
-/// variant tag, in live-wire's order), its size, and the error.
-fn undecoded(kind: &str, bytes: &[u8], error: impl std::fmt::Display) -> String {
+/// variant tag, in live-wire's order) and its size.
+fn undecoded(kind: &str, bytes: &[u8]) -> String {
     match bytes.first() {
-        Some(tag) => format!("{kind} #{tag} of {} bytes: {error}", bytes.len()),
-        None => format!("an empty {kind}: {error}"),
+        Some(tag) => format!("{kind} #{tag} of {} bytes", bytes.len()),
+        None => format!("an empty {kind}"),
     }
 }
 
@@ -1221,8 +1226,8 @@ where
     let status = rpc.status().await.map_err(super::super::refused)?;
     let port = rpc.live_port().await.map_err(super::super::refused)?;
     let seat = seat_of(&client)?;
-    let key = seat.seated_key().await?;
-    let scheme = seat.seated_scheme()?;
+    let key = seat.seated_key().await.map_err(super::super::unsigned)?;
+    let scheme = seat.seated_scheme().map_err(super::super::unsigned)?;
     let endpoint = rpc.endpoint().to_owned();
     let carried_to = client.upgrade().and_then(|inner| inner.carried_to);
     let hello = Hello {
@@ -1294,8 +1299,8 @@ async fn dial(
 ) -> Result<Arc<Conn>, Undialed> {
     let status = rpc.status().await.map_err(super::super::refused)?;
     let seat = seat_of(&client)?;
-    let key = seat.seated_key().await?;
-    let scheme = seat.seated_scheme()?;
+    let key = seat.seated_key().await.map_err(super::super::unsigned)?;
+    let scheme = seat.seated_scheme().map_err(super::super::unsigned)?;
     let carried_to = client.upgrade().and_then(|inner| inner.carried_to);
     let hello = Hello {
         chain: carried_to.unwrap_or(status.genesis),
@@ -1529,7 +1534,8 @@ async fn handshake(
     let preimage = live_wire::proof_preimage(&chain, node, &challenge.nonce, &key);
     let signature = (seat.seats())
         .seated_sign(&key, live_wire::NAMESPACE, &preimage)
-        .await?;
+        .await
+        .map_err(super::super::unsigned)?;
     link.send(&Control::Proof(Proof { signature })).await?;
     match link.recv().await.map_err(Unread::refusal)? {
         Control::Welcome(welcome) => Ok(welcome.datagrams),
@@ -1581,6 +1587,15 @@ impl Link {
     }
 
     async fn recv(&mut self) -> Result<Control, Unread> {
+        loop {
+            match self.said().await? {
+                Said::Known(control) => return Ok(control),
+                Said::Later { .. } => {}
+            }
+        }
+    }
+
+    async fn said(&mut self) -> Result<Said<Control>, Unread> {
         match self {
             #[cfg(not(feature = "browser"))]
             Link::Quic { recv, .. } => read_control(recv).await,
@@ -1588,6 +1603,10 @@ impl Link {
             Link::Ws { socket, .. } => loop {
                 match tokio::time::timeout(IDLE, socket.next()).await {
                     Ok(Some(Ok(Message::Binary(bytes)))) => return control_frame(&bytes),
+                    Ok(Some(Ok(Message::Close(Some(close))))) => {
+                        let why = format!("the node closed the live session: {}", close.reason);
+                        return Err(Unread::Closed(why));
+                    }
                     Ok(Some(Ok(_))) => continue,
                     _ => return Err(Unread::Closed("the live socket closed".into())),
                 }
@@ -1637,7 +1656,8 @@ impl Link {
                 conn.task(tokio::spawn(async move {
                     let why = loop {
                         match read_control(&mut recv).await {
-                            Ok(control) => {
+                            Ok(Said::Later { .. }) => {}
+                            Ok(Said::Known(control)) => {
                                 if let Err(why) = reader.heard(control) {
                                     break why;
                                 }
@@ -1717,6 +1737,10 @@ fn run_ws<S>(
         let why = loop {
             let bytes = match tokio::time::timeout(IDLE, stream.next()).await {
                 Ok(Some(Ok(Message::Binary(bytes)))) => bytes,
+                Ok(Some(Ok(Message::Close(Some(close))))) => {
+                    tracing::info!(target: "ducktape::app", event = "live_session", reason = %close.reason, "the node closes a live session");
+                    break Close::NodeClosed;
+                }
                 Ok(Some(Ok(_))) => continue,
                 Ok(_) => break Close::SocketClosed,
                 Err(_) => break Close::SocketQuiet,
@@ -1773,28 +1797,29 @@ fn run_ws(
     }));
 }
 
-fn control_frame(bytes: &[u8]) -> Result<Control, Unread> {
-    match abi::decode(bytes) {
-        Ok(WsFrame::Control(control)) => Ok(control),
-        Ok(_) => Err(Unread::Mismatch(
+fn control_frame(bytes: &[u8]) -> Result<Said<Control>, Unread> {
+    match WsFrame::heard(bytes) {
+        Some(Said::Known(WsFrame::Control(control))) => Ok(Said::Known(control)),
+        Some(Said::Known(_)) => Err(Unread::Mismatch(
             "a data frame before the session opened".into(),
         )),
-        Err(error) => Err(Unread::Mismatch(undecoded("frame", bytes, error))),
+        Some(Said::Later { kind, request }) => Ok(Said::Later { kind, request }),
+        None => Err(Unread::Mismatch(undecoded("frame", bytes))),
     }
 }
 
 fn heard_frame(conn: &Conn, bytes: &[u8]) -> Result<(), Close> {
-    match abi::decode::<WsFrame>(bytes) {
-        Ok(WsFrame::Control(control)) => conn.heard(control),
-        Ok(WsFrame::Group {
+    match WsFrame::heard(bytes) {
+        Some(Said::Known(WsFrame::Control(control))) => conn.heard(control),
+        Some(Said::Known(WsFrame::Group {
             header,
             objects,
             end,
-        }) => {
+        })) => {
             heard_slice(conn, header, objects, end);
             Ok(())
         }
-        Ok(WsFrame::Datagram { header, payload }) => {
+        Some(Said::Known(WsFrame::Datagram { header, payload })) => {
             let object = Data::Object {
                 group: header.group,
                 object: header.object,
@@ -1803,8 +1828,9 @@ fn heard_frame(conn: &Conn, bytes: &[u8]) -> Result<(), Close> {
             conn.deliver_latest(header.alias, object);
             Ok(())
         }
-        Err(error) => {
-            conn.fail(mismatch(undecoded("frame", bytes, error)));
+        Some(Said::Later { .. }) => Ok(()),
+        None => {
+            conn.fail(mismatch(undecoded("frame", bytes)));
             Err(Close::WireMismatch)
         }
     }
@@ -1814,7 +1840,7 @@ fn heard_frame(conn: &Conn, bytes: &[u8]) -> Result<(), Close> {
 /// [`Unread::Closed`], bytes that are not a `Control` are
 /// [`Unread::Mismatch`].
 #[cfg(not(feature = "browser"))]
-async fn read_control(recv: &mut quinn::RecvStream) -> Result<Control, Unread> {
+async fn read_control(recv: &mut quinn::RecvStream) -> Result<Said<Control>, Unread> {
     let closed = |error: quinn::ReadExactError| {
         Unread::Closed(format!("the control stream closed: {error}"))
     };
@@ -1831,8 +1857,7 @@ async fn read_control(recv: &mut quinn::RecvStream) -> Result<Control, Unread> {
     }
     let mut bytes = vec![0; length];
     recv.read_exact(&mut bytes).await.map_err(closed)?;
-    abi::decode(&bytes)
-        .map_err(|error| Unread::Mismatch(undecoded("control message", &bytes, error)))
+    Control::heard(&bytes).ok_or_else(|| Unread::Mismatch(undecoded("control message", &bytes)))
 }
 
 /// One group stream from the node: its objects in order, then whether it

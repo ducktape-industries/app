@@ -6,12 +6,14 @@ use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock};
 
-use super::chain_log::{Log, message_of, program_of, read_at};
+use super::chain_log::{Banners, Log, message_of, place_of, program_of, read_at};
+use super::reads::Subject;
 use super::settings::{Permission, Settings};
 use crate::runtime::WindowKey;
-use conversations::ReadPosition;
+use ducktape_locale::{Phrase, Tongue, Words};
 use view_wire::methods::{
-    Delivery, NoticeCount, Notification, PartRead, ReadPart, ReadPlace, ReadStart, SlotItem,
+    Delivery, NoticeCount, Notification, PartRead, ReadMark, ReadPart, ReadPlace, ReadStart,
+    ReadsOwed, ReadsTaken, SealedMark, SlotItem,
 };
 pub use view_wire::methods::{NoticeAnswer, NoticeKind};
 
@@ -29,7 +31,7 @@ pub struct Notice {
     pub link: String,
     pub kind: NoticeKind,
     /// Unix seconds past which the notice is stale: never raised past it,
-    /// and taken down at it ([`Center::ring_over`]). 0: none.
+    /// and taken down at it ([`Center::ring_over`]). 0: never.
     pub until: u64,
     /// For a call: the `duck://` link a carrier opens when the person ends
     /// the call they answered from the system's own call screen, as the
@@ -41,6 +43,7 @@ pub struct Notice {
     /// The chain id (`<network>#<salt>`) whose log it went into: two
     /// networks' programs may raise one tag, and each stands.
     pub chain: String,
+    pub change: Option<u64>,
 }
 
 impl Notice {
@@ -88,8 +91,12 @@ pub struct Entry {
     pub answers: Vec<NoticeAnswer>,
     #[serde(default)]
     pub waiting: bool,
+    /// A call, not declined on this device.
     #[serde(default)]
-    pub ring_until: u64,
+    pub rings: bool,
+    /// Unix seconds at which it goes stale. 0: never.
+    #[serde(default)]
+    pub until: u64,
     #[serde(default)]
     pub item: String,
     #[serde(default)]
@@ -99,21 +106,49 @@ pub struct Entry {
     pub thread: Option<u64>,
     #[serde(default)]
     pub pending_message: bool,
-    /// Filed from an attribution change (`notify.change`), not posted by its program's view.
     #[serde(default)]
     pub attributed: bool,
+    /// The host's own title and body, kept in every language the app speaks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub own: Option<(Phrase, Phrase)>,
+    #[serde(default)]
+    pub change: Option<u64>,
 }
 
-/// The item a notice is about and that item's title (`notify.about`); empty for a `notify.post`.
-/// A notice filed from an attribution change (`notify.change`) is `attributed`, names a reply's
-/// `thread`, and is `read` when the person already heard of the change.
+impl Entry {
+    /// Its title and body as `t` reads them: a program's as it wrote them.
+    pub fn said(&self, t: Tongue) -> (Words, Words) {
+        match &self.own {
+            Some((title, body)) => (title.of(t).clone(), body.of(t).clone()),
+            None => (
+                Words::as_is(self.title.clone()),
+                Words::as_is(self.body.clone()),
+            ),
+        }
+    }
+}
+
+impl Entry {
+    /// Whether this is a call that rings at `now` (Unix seconds): nobody here read or declined it,
+    /// and it isn't stale.
+    pub fn ringing(&self, now: u64) -> bool {
+        self.rings && !self.read && (self.until == 0 || self.until > now)
+    }
+}
+
+/// The item a notice is about and that item's title; empty for a `notify.post`.
+/// A notice filed from an attribution change (`notify.told`) names that `change` and a reply's
+/// `thread`. It is `read` when it was read before it came, `done` when the person was done with it
+/// too, and `heard` when another of their devices received it, which raises no banner here.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct About {
     pub item: String,
     pub title: String,
     pub thread: Option<u64>,
-    pub attributed: bool,
+    pub change: Option<u64>,
     pub read: bool,
+    pub done: bool,
+    pub heard: bool,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -125,11 +160,10 @@ pub struct UnreadItem {
     pub posted: i64,
 }
 
-pub(super) fn ringing_until(post: &Notification) -> u64 {
-    match post.kind == NoticeKind::Call && !post.tag.is_empty() {
-        true => post.until,
-        false => 0,
-    }
+/// Whether a notice rings: it is a call, and has a tag to be taken down by. When it goes stale is
+/// its `until`'s to say, and nothing else is.
+pub(super) fn rings(post: &Notification) -> bool {
+    post.kind == NoticeKind::Call && !post.tag.is_empty()
 }
 
 /// The program the host's own rows are under, and the first part of its
@@ -154,9 +188,9 @@ pub(super) enum Filing {
 
 impl About {
     pub(super) fn filing(&self) -> Filing {
-        match self.attributed {
-            true => Filing::Attributed,
-            false => Filing::Posted,
+        match self.change {
+            Some(_) => Filing::Attributed,
+            None => Filing::Posted,
         }
     }
 }
@@ -285,10 +319,10 @@ impl Center {
         }
     }
 
-    fn bring_in(&mut self, chain: &str, log: Log) {
+    fn bring_in(&mut self, chain: &str, mut log: Log) {
         self.moves += 1;
-        self.chains
-            .insert(chain.to_owned(), log.moved_at(self.moves));
+        log.moved_at(self.moves);
+        self.chains.insert(chain.to_owned(), log);
         self.touch();
     }
 
@@ -343,9 +377,10 @@ impl Center {
     /// the answer for the view, and the banner to raise, if any: the
     /// notice's own. A call rings only while no other call of its program
     /// stands, under any tag (a default the owner may veto), and also before
-    /// the person said anything about its view. It stands until its `until`,
-    /// `notify.seen` of its tag, or a decline on its banner
-    /// ([`Center::declined`]); without a tag or an `until` it is a plain
+    /// the person said anything about its view. It stands until its `until`
+    /// where it has one, `notify.seen` of its tag, the end of the change it
+    /// was filed from ([`Center::read_change`]), or a decline on its banner
+    /// ([`Center::declined`]); without a tag it is a plain
     /// notice. A notice past its `until` is logged only, and so is this
     /// device's run of one a push carried here: the OS showed that
     /// one already ([`Center::carried`]).
@@ -373,19 +408,37 @@ impl Center {
         wall: i64,
     ) -> (Delivery, Option<Notice>) {
         let until = post.until;
-        let kind = match until != 0 && !post.tag.is_empty() {
-            true => post.kind,
+        let kind = match rings(&post) {
+            true => NoticeKind::Call,
             false => NoticeKind::Notice,
         };
         let seconds = u64::try_from(wall).unwrap_or(0);
-        let read = about.read
-            || read_at(&self.log_of(chain).places, &post.link, about.thread)
-            || self.attending(chain, program, &about.item, &post.link);
-        let about = About { read, ..about };
         let permission = settings.word(chain, program);
         if permission == Some(Permission::Block) {
             return (Delivery::Blocked, None);
         }
+        let attending = self.attending(chain, program, &about.item, &post.link);
+        let log = self.log_of(chain);
+        let passed = log.passed(program, &post, &about);
+        let read = about.read
+            || passed.read
+            || attending
+            || read_at(&log.reads.places, &post.link, about.thread);
+        let done = passed.done;
+        if let (true, Some(seen)) = (attending, about.change) {
+            log.read_here(&ReadMark::Item {
+                program: program.to_owned(),
+                item: about.item.clone(),
+                seen,
+                closed: 0,
+            });
+        }
+        let heard = about.heard;
+        let about = About {
+            read,
+            done,
+            ..about
+        };
         let notice = Notice {
             title: headline(&post.title, chain),
             body: post.body.clone(),
@@ -401,10 +454,13 @@ impl Center {
             attention: post.attention,
             answers: post.answers.clone(),
             chain: chain.to_owned(),
+            change: about.change,
         };
         let shown = self.log_of(chain).log(program, view, post, about, wall);
         self.touch();
-        if shown || read || (until != 0 && until <= seconds) {
+        let stale = until != 0 && until <= seconds;
+        let raises_nothing = shown || read || heard || stale;
+        if raises_nothing {
             return (Delivery::Logged, None);
         }
         let call = kind == NoticeKind::Call;
@@ -426,7 +482,7 @@ impl Center {
         let log = self.log_of(chain);
         if call {
             let standing = log.calls.get(program).and_then(|tag| log.until.get(tag));
-            if standing.is_some_and(|&until| until > seconds) {
+            if standing.is_some_and(|&until| until == 0 || until > seconds) {
                 return (Delivery::Logged, None);
             }
             log.calls.insert(program.to_owned(), notice.tag.clone());
@@ -458,12 +514,12 @@ impl Center {
             return;
         };
         log.until.remove(tag);
-        let rung = log.rows.first(|entry| {
-            entry.ring_until != 0 && format!("{}/{}", entry.program, entry.tag) == tag
-        });
+        let rung = log
+            .rows
+            .first(|entry| entry.rings && format!("{}/{}", entry.program, entry.tag) == tag);
         let declined = rung.and_then(|id| {
             log.rows.change(id, |rung| {
-                rung.ring_until = 0;
+                rung.rings = false;
                 rung.read = true;
             })
         });
@@ -542,10 +598,8 @@ impl Center {
                     attention: notice.attention,
                     answers: notice.answers.clone(),
                     waiting: notice.attention,
-                    ring_until: match notice.kind == NoticeKind::Call {
-                        true => notice.until,
-                        false => 0,
-                    },
+                    rings: notice.kind == NoticeKind::Call,
+                    until: notice.until,
                     ..Entry::default()
                 };
                 entry.id = log.rows.id_of(&entry);
@@ -563,7 +617,7 @@ impl Center {
     /// (a newer release's "ready").
     /// Its banner is the shell's to raise; written now, no view's redraw
     /// writes it.
-    pub fn post_host(&mut self, title: &str, body: &str, tag: &str, wall: i64) {
+    pub fn post_host(&mut self, title: Phrase, body: Phrase, tag: &str, wall: i64) {
         let at = self.device.iter().position(|entry| entry.tag == tag);
         let id = match at {
             Some(index) => self.device.remove(index).id,
@@ -576,13 +630,14 @@ impl Center {
             id,
             program: HOST.to_owned(),
             view: "Ducktape".to_owned(),
-            title: title.to_owned(),
-            body: body.to_owned(),
+            title: title.of(Tongue::English).to_string(),
+            body: body.of(Tongue::English).to_string(),
             tag: tag.to_owned(),
             link: String::new(),
             at: wall,
             count: 1,
             read: false,
+            own: Some((title, body)),
             ..Entry::default()
         });
         self.device_moved();
@@ -646,6 +701,15 @@ impl Center {
             return Vec::new();
         };
         let taken = log.rows.read_all_of(program, item);
+        let closed = log.rows.newest_change((program, item), |_| true);
+        if let (false, Some(closed)) = (taken.is_empty(), closed) {
+            log.read_here(&ReadMark::Item {
+                program: program.to_owned(),
+                item: item.to_owned(),
+                seen: 0,
+                closed,
+            });
+        }
         for (program, tag) in &taken {
             log.until.remove(&format!("{program}/{tag}"));
         }
@@ -667,7 +731,18 @@ impl Center {
     /// back to open.
     pub fn open(&mut self, chain: &str, id: u64) -> Option<Entry> {
         let of_chain = self.chains.get_mut(chain);
-        let in_chain = of_chain.and_then(|log| log.rows.change(id, |entry| entry.read = true));
+        let in_chain = of_chain.and_then(|log| {
+            let entry = log.rows.change(id, |entry| entry.read = true)?;
+            let of_a_change = entry.change.filter(|_| message_of(&entry.link).is_none());
+            if let Some(seen) = of_a_change {
+                log.read_here(&ReadMark::Notice {
+                    program: entry.program.clone(),
+                    tag: entry.tag.clone(),
+                    seen,
+                });
+            }
+            Some(entry)
+        });
         let entry = match in_chain {
             Some(entry) => entry,
             None => {
@@ -756,21 +831,13 @@ impl Center {
     }
 
     /// A view on `chain` drew `shown`: its place there moves on, never back, and the rows it
-    /// passed are read. Whether either changed.
-    pub fn shown(&mut self, chain: &str, shown: &ReadPlace) -> bool {
-        let told = ReadPosition {
-            since: shown.since,
-            timeline: shown.read_to,
-            threads: shown.threads.iter().copied().collect(),
-        };
+    /// passed are read. The banners of those, or none where neither changed.
+    pub fn shown(&mut self, chain: &str, shown: &ReadPlace) -> Option<Banners> {
         self.hold(chain);
         let Center { chains, moves, .. } = self;
-        let changed =
-            (chains.get_mut(chain)).is_some_and(|log| log.shown(&shown.conversation, &told, moves));
-        if changed {
-            self.touch();
-        }
-        changed
+        let banners = chains.get_mut(chain)?.shown(shown, moves)?;
+        self.touch();
+        Some(banners)
     }
 
     pub fn start_display(&mut self, chain: &str, starts: Vec<ReadStart>) {
@@ -805,26 +872,77 @@ impl Center {
         };
         let ours = |conversation: &&String| program_of(conversation).as_deref() == Some(program);
         let conversations: Vec<&String> = match after {
-            None => log.places.keys().filter(ours).collect(),
+            None => log.reads.places.keys().filter(ours).collect(),
             Some(after) => (log.moved_places.range((after + 1, String::new())..))
                 .map(|(_, conversation)| conversation)
                 .filter(ours)
                 .collect(),
         };
         let places = (conversations.into_iter())
-            .filter_map(|conversation| Some((conversation, log.places.get(conversation)?)))
-            .map(|(conversation, place)| ReadPlace {
-                conversation: conversation.clone(),
-                read_to: place.timeline,
-                threads: place
-                    .threads
-                    .iter()
-                    .map(|(root, to)| (*root, *to))
-                    .collect(),
-                since: place.since,
-            })
+            .filter_map(|conversation| Some((conversation, log.reads.places.get(conversation)?)))
+            .map(|(conversation, place)| place_of(conversation, place))
             .collect();
         (places, self.moves)
+    }
+
+    pub fn follow_reads(&mut self, chain: &str, reader: u64) -> bool {
+        if !self.log_of(chain).follow_record_of(reader) {
+            return false;
+        }
+        self.moves += 1;
+        let moves = self.moves;
+        self.log_of(chain).moved_at(moves);
+        self.touch();
+        self.flush_chain(chain);
+        true
+    }
+
+    fn follows(&self, chain: &str, reader: u64) -> Option<(&Log, u64)> {
+        let log = self.chains.get(chain)?;
+        let follows = log.reads.follows()?;
+        (follows.reader == reader).then_some((log, follows.taken))
+    }
+
+    pub fn reads_owed(&self, chain: &str, reader: u64, page: usize) -> Option<ReadsOwed> {
+        let (log, taken) = self.follows(chain, reader)?;
+        let owed = log
+            .reads
+            .owed()
+            .filter_map(|subject| log.reads.mark(subject));
+        let marks = owed.take(page).collect();
+        Some(ReadsOwed { taken, marks })
+    }
+
+    pub fn still_owed(
+        &self,
+        chain: &str,
+        reader: u64,
+        marks: Vec<SealedMark>,
+    ) -> Option<(u64, Vec<SealedMark>)> {
+        let (log, taken) = self.follows(chain, reader)?;
+        let stands = |sealed: &SealedMark| {
+            let subject = Subject::of(&sealed.mark);
+            log.reads.owes(&subject) && log.reads.mark(&subject).as_ref() == Some(&sealed.mark)
+        };
+        Some((taken, marks.into_iter().filter(stands).collect()))
+    }
+
+    pub fn recorded(&mut self, chain: &str, reader: u64, marks: &[ReadMark]) {
+        if self.follows(chain, reader).is_none() {
+            return;
+        }
+        self.log_of(chain).recorded(marks);
+        self.touch();
+        self.flush_chain(chain);
+    }
+
+    pub fn take_reads(&mut self, chain: &str, reader: u64, taken: &ReadsTaken) -> Option<Banners> {
+        self.follows(chain, reader)?;
+        let Center { chains, moves, .. } = self;
+        let banners = chains.get_mut(chain)?.take_in(taken, moves);
+        self.touch();
+        self.flush_chain(chain);
+        Some(banners)
     }
 
     pub fn counts(
@@ -848,8 +966,7 @@ impl Center {
 
     pub fn mark_all_read(&mut self, chain: &str) {
         if let Some(log) = self.chains.get_mut(chain) {
-            log.rows
-                .update(|entry| !std::mem::replace(&mut entry.read, true));
+            log.mark_all_read();
         }
         self.device.iter_mut().for_each(|entry| entry.read = true);
         self.touch();
@@ -923,8 +1040,20 @@ impl Center {
     }
 
     fn read_item(&mut self, chain: &str, program: &str, item: &str) -> bool {
-        let log = self.chains.get_mut(chain);
-        let read = log.is_some_and(|log| log.rows.read_item(program, item));
+        let Some(log) = self.chains.get_mut(chain) else {
+            return false;
+        };
+        let read = log.rows.read_item(program, item);
+        let of_the_item = |row: &Entry| message_of(&row.link).is_none();
+        let seen = log.rows.newest_change((program, item), of_the_item);
+        if let (true, Some(seen)) = (read, seen) {
+            log.read_here(&ReadMark::Item {
+                program: program.to_owned(),
+                item: item.to_owned(),
+                seen,
+                closed: 0,
+            });
+        }
         if read {
             self.touch();
             self.flush_chain(chain);

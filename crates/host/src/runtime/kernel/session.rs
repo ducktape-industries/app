@@ -45,7 +45,7 @@ fn no_session(room: &str) -> wire::Error {
 }
 
 pub(super) fn watch(view: &mut View, id: u64, payload: &[u8], props: &Option<Vec<u8>>) {
-    let room = match methods::decode::<String>(payload) {
+    let room = match wire::decode_asked::<String>(payload) {
         Ok(room) => room,
         Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
     };
@@ -66,7 +66,7 @@ pub(super) fn watch(view: &mut View, id: u64, payload: &[u8], props: &Option<Vec
     }
     let session = props
         .as_deref()
-        .and_then(|props| methods::decode::<methods::Session>(props).ok());
+        .and_then(|props| wire::decode::<methods::Session>(props).ok());
     let Some((account, signer)) =
         session.and_then(|session| Some((session.account?, session.signer)))
     else {
@@ -123,7 +123,7 @@ pub(super) fn watch(view: &mut View, id: u64, payload: &[u8], props: &Option<Vec
 }
 
 pub(super) fn send(view: &mut View, id: u64, payload: &[u8]) {
-    let ask = match methods::decode::<SessionSend>(payload) {
+    let ask = match wire::decode_asked::<SessionSend>(payload) {
         Ok(ask) => ask,
         Err(error) => return view.refuse(id, refusal::MALFORMED_REQUEST, error),
     };
@@ -492,14 +492,14 @@ impl Watching {
                     let rejected = sent.as_ref().err().map(|refusal| SessionItem::Rejected {
                         reason: refusal.to_string(),
                     });
-                    let _ = sending.answer.send(sent.map(|queued| methods::encode(&queued)));
+                    let _ = sending.answer.send(sent.map(|queued| wire::encode(&queued)));
                     match rejected {
                         Some(item) => item,
                         None => continue,
                     }
                 }
             };
-            if !items.send(Ok(methods::encode(&item))).await {
+            if !items.send(Ok(wire::encode(&item))).await {
                 outbox.close();
                 return;
             }
@@ -543,12 +543,13 @@ impl Watching {
         kept(self.seqs.clone(), self.room.room.clone(), Some(seq + 1)).await?;
         *next = Some(seq + 1);
         let seat = self.node.seat()?;
-        let key = seat.seated_key().await?;
-        let scheme = seat.seated_scheme()?;
+        let key = seat.seated_key().await.map_err(backend::unsigned)?;
+        let scheme = seat.seated_scheme().map_err(backend::unsigned)?;
         let statement = input_statement(&self.room, seq, &body);
         let proof = (seat.seats())
             .seated_sign(&key, VIEW_SIGN.as_bytes(), &statement)
-            .await?;
+            .await
+            .map_err(backend::unsigned)?;
         let sent = Sent {
             seq,
             body,

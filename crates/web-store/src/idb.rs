@@ -1,13 +1,15 @@
-//! The page's IndexedDB databases: the page's (kept files, device keys) and the secrets' (sealed secrets, the key sealing
-//! them), each at its own schema. A write has landed when its transaction completes; a database the browser closed is opened
-//! again, and one a newer Ducktape upgrades from another tab is let go of.
+//! This browser's IndexedDB databases: the page's (kept files, device keys) and the secrets' (sealed secrets, the key
+//! sealing them), each at its own schema. A write has landed when its transaction completes; a database the browser closed is
+//! opened again, and one a newer Ducktape upgrades from another tab is let go of.
 
 use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast as _, JsValue};
 use wasm_bindgen_futures::JsFuture;
-use web_sys::{DomException, IdbDatabase, IdbObjectStore, IdbRequest, IdbTransactionMode};
+use web_sys::{
+    DomException, IdbDatabase, IdbFactory, IdbObjectStore, IdbRequest, IdbTransactionMode,
+};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Database {
@@ -47,9 +49,33 @@ pub const SEALING: Store = Store {
 };
 const STORES: [Store; 4] = [DISK, KEYS, SEALED, SEALING];
 
+/// What a browser calls the refusal of a tab or worker older than what opened these databases last.
+pub const OUTDATED: &str = "VersionError";
+
+/// An update of a database's schema, as whoever holds or opens it meets one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Update {
+    /// An older tab or worker holds the database, so its opening here waits.
+    Waits,
+    /// A newer Ducktape took the database named: nothing more is read or kept here (`OUTDATED`).
+    Taken(&'static str),
+}
+
 thread_local! {
     static OPENED: RefCell<HashMap<&'static str, IdbDatabase>> = RefCell::new(HashMap::new());
     static LET_GO: Cell<bool> = const { Cell::new(false) };
+    static HEARS: Cell<Option<fn(Update)>> = const { Cell::new(None) };
+}
+
+/// `hears` is told of each update; a worker, which has no one to tell, only lets go.
+pub fn hear(hears: fn(Update)) {
+    HEARS.set(Some(hears));
+}
+
+fn tell(update: Update) {
+    if let Some(hears) = HEARS.get() {
+        hears(update);
+    }
 }
 
 pub async fn open() -> Result<(), JsValue> {
@@ -61,15 +87,15 @@ pub async fn open() -> Result<(), JsValue> {
 
 async fn opened(database: Database) -> Result<IdbDatabase, JsValue> {
     if LET_GO.get() {
-        return Err(crate::page::words().outdated.into());
+        return Err(outdated());
     }
     let held = || OPENED.with_borrow(|opened| opened.get(database.name).cloned());
     if let Some(opened) = held() {
         return Ok(opened);
     }
-    let factory = crate::node::page()
-        .indexed_db()?
-        .ok_or_else(|| JsValue::from_str("this browser has no IndexedDB"))?;
+    let factory: IdbFactory = crate::of_this_scope("indexedDB")?
+        .dyn_into()
+        .map_err(|_| JsValue::from_str("this browser has no IndexedDB"))?;
     let opening = factory.open_with_u32(database.name, database.schema)?;
     let upgrading = opening.clone();
     let upgrade = Closure::once_into_js(move || {
@@ -78,15 +104,9 @@ async fn opened(database: Database) -> Result<IdbDatabase, JsValue> {
         }
     });
     opening.set_onupgradeneeded(Some(upgrade.unchecked_ref()));
-    let blocked = Closure::once_into_js(crate::page::say_another_tab_holds_the_files);
+    let blocked = Closure::once_into_js(|| tell(Update::Waits));
     opening.set_onblocked(Some(blocked.unchecked_ref()));
-    let opened: IdbDatabase = match answered(opening.into()).await {
-        Ok(opened) => opened.unchecked_into(),
-        Err(error) if name_of(&error) == "VersionError" => {
-            return Err(crate::page::words().outdated.into());
-        }
-        Err(error) => return Err(error),
-    };
+    let opened: IdbDatabase = answered(opening.into()).await?.unchecked_into();
     if let Some(opened_meanwhile) = held() {
         opened.close();
         return Ok(opened_meanwhile);
@@ -96,16 +116,23 @@ async fn opened(database: Database) -> Result<IdbDatabase, JsValue> {
     Ok(opened)
 }
 
+/// The refusal a tab that let its files go answers, as the browser itself would.
+pub fn outdated() -> JsValue {
+    named("a newer Ducktape keeps this browser's files now", OUTDATED)
+}
+
+/// A refusal by the name its reader knows it by, as the browser's own are.
+pub(crate) fn named(said: &str, name: &str) -> JsValue {
+    DomException::new_with_message_and_name(said, name).map_or_else(|error| error, Into::into)
+}
+
 fn follow(database: Database, opened: &IdbDatabase) {
     let closing = opened.clone();
     let upgraded = Closure::<dyn Fn()>::new(move || {
         closing.close();
         OPENED.with_borrow_mut(|all| all.remove(database.name));
         LET_GO.set(true);
-        ducktape_host::disk::refused(
-            std::path::Path::new(database.name),
-            ducktape_host::disk::Why::Said(crate::page::words().outdated.to_owned()),
-        );
+        tell(Update::Taken(database.name));
     });
     let closed = Closure::<dyn Fn()>::new(move || {
         OPENED.with_borrow_mut(|all| all.remove(database.name));
@@ -211,31 +238,28 @@ mod tests {
     use super::*;
     use wasm_bindgen_test::wasm_bindgen_test;
 
+    thread_local! {
+        static HEARD: RefCell<Vec<Update>> = const { RefCell::new(Vec::new()) };
+    }
+
     #[wasm_bindgen_test]
-    async fn a_newer_ducktape_in_another_tab_takes_the_files_and_this_one_says_to_reload() {
+    async fn a_newer_ducktape_in_another_tab_takes_the_files_and_this_one_keeps_nothing_more() {
+        hear(|update| HEARD.with_borrow_mut(|heard| heard.push(update)));
         open().await.expect("this tab opens its files");
-        let factory = crate::node::page().indexed_db().unwrap().unwrap();
+        let factory: IdbFactory = crate::of_this_scope("indexedDB").unwrap().unchecked_into();
         let newer = factory.open_with_u32(PAGE.name, PAGE.schema + 1).unwrap();
         let newer = answered(newer.into()).await.expect("not held up by us");
         let refused = put(DISK, "/web/config/outdated", None).await;
-        let outdated = crate::page::words().outdated;
-        assert_eq!(refused, Err(outdated.into()));
-        let unkept = ducktape_host::disk::unkept();
-        let said = unkept
-            .borrow()
-            .get(std::path::Path::new(PAGE.name))
-            .cloned();
-        let outdated_said = ducktape_host::disk::Why::Said(outdated.to_owned());
-        assert_eq!(said, Some(outdated_said), "the person is not told");
+        let name = |refused: Result<(), JsValue>| name_of(&refused.expect_err("refused"));
+        assert_eq!(name(refused), OUTDATED);
+        assert_eq!(HEARD.take(), [Update::Taken(PAGE.name)]);
         LET_GO.set(false);
         let reopened = opened(PAGE).await.map(drop);
-        assert_eq!(reopened, Err(outdated.into()), "opened behind the newer");
-        assert!(crate::page::kept_files().await.is_err(), "started empty");
+        assert_eq!(name(reopened), OUTDATED, "opened behind the newer");
 
         newer.unchecked_into::<IdbDatabase>().close();
         let deleted = factory.delete_database(PAGE.name).unwrap();
         answered(deleted.into()).await.expect("deleted");
-        ducktape_host::disk::kept(std::path::Path::new(PAGE.name));
         open().await.expect("this build's files open again");
     }
 }

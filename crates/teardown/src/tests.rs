@@ -1,6 +1,6 @@
 //! What the chain steps read and send, against the programs a founded network runs.
 
-use ducktape_founding::IN_DOUBT;
+use ducktape_locale::Phrase;
 use futures::executor::block_on;
 use serde_json::{Value, json};
 
@@ -89,7 +89,7 @@ fn a_network_whose_node_runs_on_another_computer_leaves_the_chain_alone() {
         places: vec![keys],
         ..Desk::running(&[(other, NODE)])
     };
-    let locked = || Err("the key is locked".to_owned());
+    let locked = || Err(Phrase::as_is("the key is locked"));
     let planned = block_on(plan(&desk, locked(), &ending(), None)).expect("a plan");
     assert_eq!(planned.chain, OnChain::Elsewhere);
     assert_eq!(planned.node, None);
@@ -100,7 +100,7 @@ fn a_network_whose_node_runs_on_another_computer_leaves_the_chain_alone() {
 fn a_node_kept_for_a_founding_before_its_genesis_holds_no_chain_to_leave() {
     let desk = Desk::default();
     let kept = Some(NODE.into());
-    let planned = block_on(plan(&desk, Err(String::new()), &ending(), kept)).expect("a plan");
+    let planned = block_on(plan(&desk, Err(Phrase::default()), &ending(), kept)).expect("a plan");
     assert_eq!(planned.chain, OnChain::Unstarted);
     assert_eq!(planned.account, AccountKeys::Unneeded);
     assert!(planned.node.is_some());
@@ -115,12 +115,12 @@ fn what_this_computer_cannot_tell_is_said_and_keeps_nothing_else_from_going() {
         bytes: 1,
     };
     let desk = Desk {
-        unsaid: vec![(NODE.into(), "it does not decode".to_owned())],
+        unsaid: vec![(NODE.into(), Phrase::as_is("it does not decode"))],
         places: vec![keys.clone()],
-        unlisted: Some("no permission".to_owned()),
+        unlisted: Some(Phrase::as_is("no permission")),
         ..Desk::default()
     };
-    let locked = || Err("the key is locked".to_owned());
+    let locked = || Err(Phrase::as_is("the key is locked"));
     let planned = block_on(plan(&desk, locked(), &ending(), None)).expect("a plan");
     assert_eq!(planned.chain, OnChain::Elsewhere);
     assert_eq!(planned.node, None);
@@ -139,7 +139,7 @@ fn what_this_computer_cannot_tell_is_said_and_keeps_nothing_else_from_going() {
 #[test]
 fn a_network_that_cannot_be_asked_is_unreadable() {
     let desk = Desk::running(&[(ending(), NODE)]);
-    let locked = Err("the key is locked".to_owned());
+    let locked = Err(Phrase::as_is("the key is locked"));
     let planned = block_on(plan(&desk, locked, &ending(), None)).expect("a plan");
     assert_eq!(planned.chain, OnChain::Unreadable(Why::Logged));
     assert!(planned.unread());
@@ -429,7 +429,7 @@ fn a_step_that_may_have_run_says_so_and_trying_it_again_reads_what_the_network_h
         let reach = reach(&client, host, &told);
         block_on(close_link(&reach.node, &reached(), 4))
     };
-    let untold = Fake::answering(&open).refusing("crosspond close", IN_DOUBT);
+    let untold = Fake::answering(&open).doubting("crosspond close");
     assert_eq!(close(&untold), Ended::Refused(Why::InDoubt));
     let ran = Fake::answering(&[("crosspond link", closed_link())]);
     assert_eq!(close(&ran), Ended::Gone);
@@ -437,18 +437,20 @@ fn a_step_that_may_have_run_says_so_and_trying_it_again_reads_what_the_network_h
     let refused = Fake::answering(&open).refusing("crosspond close", "wrong_state");
     assert_eq!(close(&refused), Ended::Refused(Why::Logged));
 
-    let removes = |reason| {
-        let host = Fake::default().refusing("ducktape-industries/model remove", reason);
+    let remove = "ducktape-industries/model remove";
+    let removes = |host: Fake| {
         let reach = reach(&client, &host, &told);
         block_on(remove_model(&reach.node, &model("mine")))
     };
-    assert_eq!(removes(IN_DOUBT), Ended::Refused(Why::InDoubt));
-    assert_eq!(removes("not_found"), Ended::Gone);
+    let untold = removes(Fake::default().doubting(remove));
+    assert_eq!(untold, Ended::Refused(Why::InDoubt));
+    let gone = removes(Fake::default().refusing(remove, "not_found"));
+    assert_eq!(gone, Ended::Gone);
 }
 
 #[test]
 fn a_request_that_may_have_been_posted_is_followed_and_not_called_unasked() {
-    let host = Fake::default().refusing("ducktape-industries/conversations post_text", IN_DOUBT);
+    let host = Fake::default().doubting("ducktape-industries/conversations post_text");
     let client = unreached();
     let told = Told::default();
     let reach = reach(&client, &host, &told);

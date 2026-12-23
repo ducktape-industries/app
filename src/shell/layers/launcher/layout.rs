@@ -47,8 +47,8 @@ impl LauncherLayer {
             let pick = pick.clone();
             let card = div()
                 .id(SharedString::from(format!("layout-cards/{key}")))
-                .control(Role::RadioButton, name)
-                .aria_description(line)
+                .control(Role::RadioButton, name.clone())
+                .aria_description(line.clone())
                 .aria_toggled(on.into())
                 .flex_1()
                 .min_w_0()
@@ -81,7 +81,9 @@ impl LauncherLayer {
         });
         let enter = go.clone();
         let group = crate::a11y::roving(
-            div().id("layout-cards").control(Role::RadioGroup, "Layout"),
+            div()
+                .id("layout-cards")
+                .control(Role::RadioGroup, t.says("Screen layout", "화면 배치")),
             &self.layout_stop,
             accesskit::Orientation::Horizontal,
             [at, LAYOUTS.len()],
@@ -114,25 +116,22 @@ impl LauncherLayer {
                         t.says(
                             "Change it any time in Settings, Appearance.",
                             "설정의 모양에서 언제든 바꿀 수 있습니다.",
-                        )
-                        .into(),
+                        ),
                     ),
                     actions: vec![go],
                     ..Footer::default()
                 },
-                label: t.says("Screen layout", "화면 배치").into(),
+                label: t.says("Screen layout", "화면 배치"),
                 headline: t
                     .says(
                         "How should Ducktape sit on your screen?",
                         "Ducktape를 화면에 어떻게 놓을까요?",
-                    )
-                    .into(),
+                    ),
                 lead: Some(
                     t.says(
                         "This only arranges windows and the program list. Every program stays available.",
                         "창과 프로그램 목록의 배치만 바뀝니다. 모든 프로그램은 그대로 쓸 수 있습니다.",
-                    )
-                    .into(),
+                    ),
                 ),
                 body: vec![group.into_any_element()],
             },

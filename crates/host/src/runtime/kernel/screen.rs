@@ -75,7 +75,7 @@ pub(super) fn follow(view: &mut View, id: u64) {
     spawn_host_subscription(view, id, move |mut items| async move {
         loop {
             let now = routes.borrow_and_update().clone();
-            if !items.send(Ok(methods::encode(&now))).await || routes.changed().await.is_err() {
+            if !items.send(Ok(wire::encode(&now))).await || routes.changed().await.is_err() {
                 return;
             }
         }
@@ -97,7 +97,7 @@ mod tests {
                     id: answered,
                     result: Ok(item),
                     ..
-                } if answered == id => methods::decode::<Vec<String>>(&item).ok(),
+                } if answered == id => wire::decode::<Vec<String>>(&item).ok(),
                 _ => None,
             }));
             std::thread::sleep(std::time::Duration::from_millis(5));
@@ -123,7 +123,7 @@ mod tests {
         let mut pane = crate::runtime::kernel::tests::view();
         pane.program = program;
         pane.instance = 7;
-        let route = methods::encode(&"general".to_owned());
+        let route = wire::encode(&"general".to_owned());
         assert!(answer(
             &mut pane,
             Capability::Host,
@@ -168,7 +168,7 @@ mod tests {
         assert_eq!(heard(&here, 1), [Vec::<String>::new()]);
 
         let mut pane = on("garage#01", 7);
-        let route = methods::encode(&"general".to_owned());
+        let route = wire::encode(&"general".to_owned());
         assert!(answer(
             &mut pane,
             Capability::Host,

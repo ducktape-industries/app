@@ -6,7 +6,8 @@
 //! (its threading contract, gm `android/host.rs`: commands and atomics, never
 //! gpui state) or to the host's `Inbound` ([`crate::os::send`]). None blocks
 //! but `surfaceGone`, which gm makes wait until its render thread lets the
-//! surface go.
+//! surface go, and `wake` and `ringOver`, which wait for a network on threads
+//! that are not the UI's.
 //!
 //! Foreign functions defined here (`Native.<name>`):
 //! - `create(activity, host, files, cache)`: the Activity, gm's id for it, and
@@ -27,7 +28,14 @@
 //! - `link(url)`: a `duck://` or `ducktape://` intent's data.
 //! - `pushToken(kind, token)`: this device's push token (`fcm`), for the
 //!   device registry; empty when withdrawn.
-//! - `wake(wake) -> payload`: a push's wake worded as its notice, or null.
+//! - `opened(wake, languages) -> json`: what a push says by itself
+//!   ([`crate::ringing::opened`]), on Firebase's own thread;
+//!   `wake(wake, languages) -> json`: what it says once its notice's network
+//!   gave the words ([`crate::ringing::woken`]), on a thread of its own.
+//! - `ringOver(id) -> over`: waits until a ring is over ([`crate::ringing::over`]),
+//!   on a thread of its own; `ringSettled(id)`: it rings here no more;
+//!   `ringAnswered(id)`: what answers it opens.
+//! - `alerts(allowed)`: whether the person lets notices show.
 //! - `notice(payload, at, front, opened) -> shows`: a program's notice
 //!   `Ring.kt` showed, opened or handed over in front; from Firebase's own
 //!   thread for one that came in front (it only hands on, through a
@@ -52,7 +60,8 @@
 //! `MainActivity.pickFiles(multiple)` and `MainActivity.keepFile(path)`
 //! (each blocking until the person answers) on a thread of their own,
 //! `MainActivity.banner(payload)` on the host's banner queue's, and
-//! `MainActivity.withdrawNotice(tag)` on any.
+//! `MainActivity.withdrawNotice(chain, tag)`, `MainActivity.showAgain(payload)`
+//! and `MainActivity.allowNotices()` on any.
 #![allow(unsafe_code, reason = "the JNI entries the Android Activity calls")]
 
 use gpui_mobile::android::host::{self, Pointer};
@@ -429,23 +438,93 @@ pub extern "system" fn Java_industries_ducktape_mobile_Native_pushToken<'caller>
     .resolve::<Policy>();
 }
 
-/// `Native.wake`: a push's sealed wake (`Ring.kt`), worded as the notice it
-/// names from its own network, as `Ring.notice`'s payload (JSON), its
-/// network's shown mark moved on ([`crate::push::woken`]); null when nothing here
-/// words it. Blocks Firebase's own thread while it reads.
+/// `Native.opened`: what a push's sealed wake says by itself to a reader of
+/// `languages` (`Ring.kt`), as JSON ([`crate::ringing::opened`]).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_industries_ducktape_mobile_Native_opened<'caller>(
+    mut env: EnvUnowned<'caller>,
+    _: JClass<'caller>,
+    wake: JString<'caller>,
+    languages: JString<'caller>,
+) -> JString<'caller> {
+    env.with_env(|env: &mut Env| -> Result<_, jni::errors::Error> {
+        let (wake, languages) = (wake.to_string(), languages.to_string());
+        let said = crate::ringing::opened(&*crate::device::items(), &wake, &languages);
+        JString::from_str(env, serde_json::to_string(&said).unwrap_or_default())
+    })
+    .resolve::<Policy>()
+}
+
+/// `Native.wake`: what a push's sealed wake says to a reader of `languages`
+/// once its network gave its words (`Ring.kt`), as JSON
+/// ([`crate::ringing::woken`]).
 #[unsafe(no_mangle)]
 pub extern "system" fn Java_industries_ducktape_mobile_Native_wake<'caller>(
     mut env: EnvUnowned<'caller>,
     _: JClass<'caller>,
     wake: JString<'caller>,
+    languages: JString<'caller>,
 ) -> JString<'caller> {
     env.with_env(|env: &mut Env| -> Result<_, jni::errors::Error> {
-        match crate::push::woken(&wake.to_string()) {
-            Some(payload) => JString::from_str(env, payload),
-            None => Ok(JString::default()),
-        }
+        let (wake, languages) = (wake.to_string(), languages.to_string());
+        let said = crate::ringing::woken(&*crate::device::items(), &wake, &languages);
+        JString::from_str(env, serde_json::to_string(&said).unwrap_or_default())
     })
     .resolve::<Policy>()
+}
+
+/// `Native.ringOver`: waits until the ring `id` is over ([`crate::ringing::over`]).
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_industries_ducktape_mobile_Native_ringOver<'caller>(
+    mut env: EnvUnowned<'caller>,
+    _: JClass<'caller>,
+    id: JString<'caller>,
+) -> jboolean {
+    env.with_env(|_: &mut Env| -> jni::errors::Result<jboolean> {
+        Ok(crate::ringing::over(
+            &*crate::device::items(),
+            &id.to_string(),
+        ))
+    })
+    .resolve::<Policy>()
+}
+
+/// `Native.ringSettled`: the ring `id` rings here no more.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_industries_ducktape_mobile_Native_ringSettled<'caller>(
+    mut env: EnvUnowned<'caller>,
+    _: JClass<'caller>,
+    id: JString<'caller>,
+) {
+    env.with_env(|_: &mut Env| -> jni::errors::Result<()> {
+        crate::ringing::settled(&id.to_string());
+        Ok(())
+    })
+    .resolve::<Policy>();
+}
+
+/// `Native.ringAnswered`: the ring `id` was answered: what answers it opens.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_industries_ducktape_mobile_Native_ringAnswered<'caller>(
+    mut env: EnvUnowned<'caller>,
+    _: JClass<'caller>,
+    id: JString<'caller>,
+) {
+    env.with_env(|_: &mut Env| -> jni::errors::Result<()> {
+        crate::ringing::answer(id.to_string(), || {});
+        Ok(())
+    })
+    .resolve::<Policy>();
+}
+
+/// `Native.alerts`: whether the person lets this app's notices show.
+#[unsafe(no_mangle)]
+pub extern "system" fn Java_industries_ducktape_mobile_Native_alerts(
+    _: EnvUnowned<'_>,
+    _: JClass<'_>,
+    allowed: jint,
+) {
+    crate::os::alerts_are(allowed);
 }
 
 /// `Native.notice`: a program's notice the OS showed (`Ring.kt`), its
@@ -747,6 +826,24 @@ pub fn keep_file(path: &std::path::Path, ticket: u64) -> Result<bool, String> {
     })
 }
 
+/// The language the shell speaks, for the launcher's own words (`MainActivity.speaks`).
+pub fn speaks(korean: bool) {
+    let told = gpui_mobile::android::jni::with_env(|env| {
+        let activity = gpui_mobile::android::jni::activity(env)?;
+        env.call_method(
+            &activity,
+            jni::jni_str!("speaks"),
+            jni::jni_sig!("(Z)V"),
+            &[JValue::Bool(korean)],
+        )
+        .map(drop)
+        .map_err(|error| error.to_string())
+    });
+    if let Err(error) = told {
+        tracing::error!(target: "ducktape::phone", %error, "the launcher did not hear the app's language");
+    }
+}
+
 /// The system bars' icons over the app's appearance, through the Activity
 /// (`MainActivity.systemBars`): light icons over a `dark` app, dark ones
 /// over a light one.
@@ -813,23 +910,63 @@ pub(crate) fn hide_edit_menu() {
     }
 }
 
-/// The shade's notices under `tag` (a banner's tag) taken down, through
-/// the Activity (`MainActivity.withdrawNotice`, `Ring.withdraw`).
-pub fn withdraw_notice(tag: &str) {
+/// `chain`'s notices under `tag` out of the shade, through the Activity
+/// (`MainActivity.withdrawNotice`, `Ring.withdraw`).
+pub(crate) fn withdraw_notice(chain: &str, tag: &str) {
     let withdrawn = gpui_mobile::android::jni::with_env(|env| {
         let activity = gpui_mobile::android::jni::activity(env)?;
+        let chain = env.new_string(chain).map_err(|error| error.to_string())?;
         let tag = env.new_string(tag).map_err(|error| error.to_string())?;
         env.call_method(
             &activity,
             jni::jni_str!("withdrawNotice"),
-            jni::jni_sig!("(Ljava/lang/String;)V"),
-            &[JValue::Object(&tag)],
+            jni::jni_sig!("(Ljava/lang/String;Ljava/lang/String;)V"),
+            &[JValue::Object(&chain), JValue::Object(&tag)],
         )
         .map(drop)
         .map_err(|error| error.to_string())
     });
     if let Err(error) = withdrawn {
         tracing::error!(target: "ducktape::phone", %error, "a notice stayed in the shade");
+    }
+}
+
+/// A push read again in the place of its first words, through the Activity
+/// (`MainActivity.showAgain`, `Ring.again`).
+pub(crate) fn show(payload: &str) {
+    let shown = gpui_mobile::android::jni::with_env(|env| {
+        let activity = gpui_mobile::android::jni::activity(env)?;
+        let payload = env.new_string(payload).map_err(|error| error.to_string())?;
+        env.call_method(
+            &activity,
+            jni::jni_str!("showAgain"),
+            jni::jni_sig!("(Ljava/lang/String;)V"),
+            &[JValue::Object(&payload)],
+        )
+        .map(drop)
+        .map_err(|error| error.to_string())
+    });
+    if let Err(error) = shown {
+        tracing::error!(target: "ducktape::phone", %error, "a notice read again was not shown");
+    }
+}
+
+/// The person pressed to let notices show (`MainActivity.allowNotices`,
+/// `Ring.allow`).
+pub(crate) fn allow_notices() {
+    let asked = gpui_mobile::android::jni::with_env(|env| {
+        let activity = gpui_mobile::android::jni::activity(env)?;
+        env.call_method(
+            &activity,
+            jni::jni_str!("allowNotices"),
+            jni::jni_sig!("()V"),
+            &[],
+        )
+        .map(drop)
+        .map_err(|error| error.to_string())
+    });
+    if let Err(error) = asked {
+        tracing::error!(target: "ducktape::phone", %error, "the person was not asked for notices");
     }
 }
 

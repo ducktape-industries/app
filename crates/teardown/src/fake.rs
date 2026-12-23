@@ -6,6 +6,8 @@ use std::path::PathBuf;
 use std::sync::Mutex;
 
 use abi::Refusal;
+use ducktape_founding::Unanswered;
+use ducktape_locale::Phrase;
 use futures::StreamExt as _;
 use noded_client::wire::{Network, PeerStatus};
 use noded_client::{Client, SignError, Signer};
@@ -29,7 +31,7 @@ const FOUNDED: [&str; 6] = [
 #[derive(Default)]
 pub struct Fake {
     answers: Vec<(String, usize, Value)>,
-    refusals: Vec<(String, Refusal)>,
+    refusals: Vec<(String, Unanswered)>,
     sent: Mutex<Vec<(String, Value)>>,
 }
 
@@ -51,7 +53,14 @@ impl Fake {
 
     pub fn refusing(mut self, called: &str, reason: &'static str) -> Fake {
         let refusal = Refusal::new(reason, format!("{called} is refused"));
-        self.refusals.push((called.to_owned(), refusal));
+        self.refusals
+            .push((called.to_owned(), Unanswered::Refused(refusal)));
+        self
+    }
+
+    /// A send of `called` may have run, and nothing tells whether it did.
+    pub fn doubting(mut self, called: &str) -> Fake {
+        self.refusals.push((called.to_owned(), Unanswered::InDoubt));
         self
     }
 
@@ -59,8 +68,8 @@ impl Fake {
         self.sent.lock().expect("the ops sent").clone()
     }
 
-    fn runs(program: &str) -> Result<(), Refusal> {
-        let unknown = || Refusal::new(abi::reason::UNKNOWN_PROGRAM, format!("runs no {program}"));
+    fn runs(program: &str) -> Result<(), Unanswered> {
+        let unknown = || Unanswered::Absent(program.to_owned());
         let founded = FOUNDED.contains(&program);
         founded.then_some(()).ok_or_else(unknown)
     }
@@ -76,7 +85,7 @@ impl Fake {
 }
 
 impl Host for Fake {
-    fn ask<'a>(&'a self, program: &'a str, query: Value) -> rt::Fut<'a, Result<Value, Refusal>> {
+    fn ask<'a>(&'a self, program: &'a str, query: Value) -> rt::Fut<'a, Result<Value, Unanswered>> {
         let called = Fake::called(program, &query);
         let sends = self.sent.lock().expect("the ops sent").len();
         let answer = (self.answers.iter())
@@ -92,17 +101,17 @@ impl Host for Fake {
             runs?;
             match refused {
                 Some(refusal) => Err(refusal),
-                None => answer.ok_or_else(|| Refusal::new(abi::reason::INVALID_INPUT, unanswered)),
+                None => answer.ok_or_else(|| Unanswered::Unasked(Phrase::as_is(unanswered))),
             }
         })
     }
 
-    fn encode<'a>(&'a self, _: &'a str, op: Value) -> rt::Fut<'a, Result<Vec<u8>, Refusal>> {
+    fn encode<'a>(&'a self, _: &'a str, op: Value) -> rt::Fut<'a, Result<Vec<u8>, Unanswered>> {
         let bytes = serde_json::to_vec(&op).unwrap_or_default();
         Box::pin(async move { Ok(bytes) })
     }
 
-    fn send<'a>(&'a self, program: &'a str, op: Value) -> rt::Fut<'a, Result<Vec<u8>, Refusal>> {
+    fn send<'a>(&'a self, program: &'a str, op: Value) -> rt::Fut<'a, Result<Vec<u8>, Unanswered>> {
         let called = Fake::called(program, &op);
         self.sent
             .lock()
@@ -134,7 +143,7 @@ impl Signer for Keyless {
     }
 
     fn sign<'a>(&'a self, _: &'a [u8], _: &'a [u8]) -> rt::Fut<'a, Result<Vec<u8>, SignError>> {
-        Box::pin(async { Err(SignError("this signer holds no key".to_owned())) })
+        Box::pin(async { Err(SignError(Phrase::as_is("this signer holds no key"))) })
     }
 }
 
@@ -241,11 +250,11 @@ pub fn workspace_at(path: &str) -> Workspace {
 #[derive(Default)]
 pub struct Desk {
     pub workspaces: Vec<(Chain, Workspace)>,
-    pub unsaid: Vec<(PathBuf, String)>,
+    pub unsaid: Vec<(PathBuf, Phrase)>,
     pub places: Vec<Place>,
-    pub unlisted: Option<String>,
-    pub leave_refused: Option<String>,
-    pub stop_refused: Option<String>,
+    pub unlisted: Option<Phrase>,
+    pub leave_refused: Option<Phrase>,
+    pub stop_refused: Option<Phrase>,
     pub stays: Option<What>,
     pub done: Mutex<Vec<String>>,
 }
@@ -269,7 +278,7 @@ impl Desk {
 }
 
 impl Computer for Desk {
-    fn workspace(&self, chain: &Chain) -> rt::Fut<'static, Result<Found, String>> {
+    fn workspace(&self, chain: &Chain) -> rt::Fut<'static, Result<Found, Phrase>> {
         let named = (self.workspaces.iter())
             .find(|(held, _)| held == chain)
             .map(|(_, workspace)| Found::Here(workspace.path.clone()));
@@ -287,24 +296,24 @@ impl Computer for Desk {
         Box::pin(async move { sized })
     }
 
-    fn node_key(&self, _: PathBuf) -> rt::Fut<'static, Result<Vec<u8>, String>> {
+    fn node_key(&self, _: PathBuf) -> rt::Fut<'static, Result<Vec<u8>, Phrase>> {
         Box::pin(async { Ok(unhex(NODE_KEY)) })
     }
 
-    fn places(&self, _: &Chain) -> rt::Fut<'static, Vec<Result<Place, String>>> {
+    fn places(&self, _: &Chain) -> rt::Fut<'static, Vec<Result<Place, Phrase>>> {
         let found = self.places.iter().cloned().map(Ok);
         let unlisted = self.unlisted.iter().cloned().map(Err);
         let places: Vec<_> = found.chain(unlisted).collect();
         Box::pin(async move { places })
     }
 
-    fn leave(&self, workspace: PathBuf) -> rt::Fut<'static, Result<(), String>> {
+    fn leave(&self, workspace: PathBuf) -> rt::Fut<'static, Result<(), Phrase>> {
         self.did(format!("leave {}", workspace.display()));
         let refused = self.leave_refused.clone();
         Box::pin(async move { refused.map_or(Ok(()), Err) })
     }
 
-    fn stop_node(&self, workspace: PathBuf) -> rt::Fut<'static, Result<(), String>> {
+    fn stop_node(&self, workspace: PathBuf) -> rt::Fut<'static, Result<(), Phrase>> {
         self.did(format!("stop {}", workspace.display()));
         let refused = self.stop_refused.clone();
         Box::pin(async move { refused.map_or(Ok(()), Err) })

@@ -30,7 +30,7 @@ fn icon(pixels: &[u8]) -> ksni::Icon {
 
 fn words(row: &Row) -> String {
     match row.trailing.is_empty() {
-        true => row.label.clone(),
+        true => row.label.to_string(),
         false => format!("{} ({})", row.label, row.trailing),
     }
 }
@@ -41,7 +41,7 @@ fn entries(items: &[Item]) -> Vec<MenuItem<Menu>> {
         .map(|item| match item {
             Item::Line => MenuItem::Separator,
             Item::Header(title) => StandardItem {
-                label: title.clone(),
+                label: title.to_string(),
                 enabled: false,
                 ..Default::default()
             }
@@ -102,7 +102,7 @@ impl ksni::Tray for Menu {
             title: self
                 .snapshot
                 .as_ref()
-                .map(|it| it.tooltip.clone())
+                .map(|it| it.tooltip.to_string())
                 .unwrap_or_default(),
             ..Default::default()
         }

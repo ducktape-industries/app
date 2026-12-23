@@ -14,19 +14,23 @@
 //!   build's stroke.
 //! - [`shell`]: the window: the stack (Home, Open, Notifications and
 //!   Account under a tab bar; a program on top, its view seated full screen
-//!   under the capsule), the sheets over it (the capsule's menu, the
+//!   with the shell's controls in its title row), the sheets over it (its menu, the
 //!   consent sheet), Back, the links the OS hands over, memory pressure.
-//! - [`push`]: this phone's push tokens enrolled with each listed network's
-//!   push program, signed by its key there, so that network sends the
-//!   account's notices here.
+//! - [`device`]: this phone as the registrar of `ducktape-push` needs it:
+//!   where a provider reaches it, whether its notices show, and the store a
+//!   push is opened with. [`ringing`]: a push as the launchers hear it, and a
+//!   ring it brought until it is over, answered or left.
 //!
 //! Nothing here names a user program; the host decides what runs.
 
 pub mod assets;
+#[cfg(not(target_arch = "wasm32"))]
+mod device;
 pub mod key;
 mod links;
 pub mod os;
-pub mod push;
+#[cfg(any(target_os = "ios", target_os = "android", test))]
+mod ringing;
 pub mod shell;
 
 pub use ducktape_artifact_fence::{

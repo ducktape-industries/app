@@ -44,7 +44,7 @@ publish = false
 
 [features]
 capture = [
-    "dep:gpui-kit", "dep:objc2-screen-capture-kit", "dep:x11rb", "dep:cpal", "dep:image", "dep:libc", "dep:tracing",
+    "dep:ducktape-locale", "dep:gpui-kit", "dep:objc2-screen-capture-kit", "dep:x11rb", "dep:cpal", "dep:image", "dep:libc", "dep:tracing",
     "dep:objc2", "dep:block2", "dep:objc2-foundation", "dep:objc2-av-foundation",
     "dep:objc2-core-media", "dep:objc2-core-video", "dep:dispatch2", "dep:objc2-core-audio",
     "dep:objc2-avf-audio",
@@ -76,6 +76,7 @@ test-support = []
 # pure-Rust JPEG decoder
 image = { version = "0.25", default-features = false, features = ["jpeg"], optional = true }
 # a device thread that could not start, into the app's log
+ducktape-locale = { workspace = true, optional = true }
 tracing = { workspace = true, optional = true }
 # a sound file's bytes as samples (`src/sound.rs`): WAV, FLAC, Ogg Vorbis
 # and MP3, pure Rust (MPL-2.0)

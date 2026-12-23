@@ -8,7 +8,7 @@
 2 crates/av/src/projection.rs Capture: a camera or a screen that stops sending tells nobody, so the wait for its next picture ends and the silence is counted (`crates/av/src/backend.rs`); and pictures are taken no faster than the screen is shared at.
 1 crates/av/src/sck.rs Capture: a camera or a screen that stops sending tells nobody, so the wait for its next picture ends and the silence is counted (`crates/av/src/backend.rs`).
 2 crates/av/src/wayland.rs Capture: a camera or a screen that stops sending tells nobody, so the wait for its next picture ends and the silence is counted (`crates/av/src/backend.rs`); and pictures are taken no faster than the screen is shared at.
-3 crates/av/src/web/media.js Connection: sound is placed on the browser's own audio clock, pictures leave no faster than the line's rung allows, and a key frame goes at least every so often, so whoever lost a packet sees again.
+2 crates/av/src/web/media.js Connection: sound is placed on the browser's own audio clock, and pictures leave no faster than the line's rung allows.
 2 crates/av/src/x11.rs Capture: X11 does not say when a picture changed, so the screen is read at the rate it is shared at.
 3 crates/host-jsc/sim-gate.sh The simulator gate asks simctl, which tells nothing, whether the app is up, and gives up on a simulator that never says.
 2 crates/host/src/ax.rs The accessibility door's caller says in its request how long it waits (`deadline_ms`).
@@ -17,15 +17,14 @@
 1 crates/host/src/backend/live/media.rs Connection: a call's picture goes back up a rung once the line has stayed clean for a while, which nothing tells.
 1 crates/host/src/motion.rs Screen: whether a motion has ended.
 2 crates/host/src/perf.rs Memory is sampled, and what was counted is written out, while the performance counters are switched on.
-2 crates/host/src/render/call/native.rs Calls: whether a key frame is due goes by the age of the last one. Still to remove, with the call renderers' rebuild.
-1 crates/host/src/render/call/web.rs Calls: whether a key frame is due goes by the age of the last one. Still to remove, with the call renderers' rebuild.
 1 crates/host/src/render/moving.rs Screen: how far a picture's fade-in has come, which gpui's animation tells.
 1 crates/host/src/runtime/kernel.rs A view's own clock, asked for through `clock.ticks`: whether its next tick is due.
 1 crates/host/src/runtime/kernel/voice_room.rs Connection: sound of a lent room leaves in packets of 20 ms at the pace it is spoken.
 2 crates/host/src/runtime/notifier.rs A notifier's own clock, asked for through `clock.ticks`.
 1 crates/host/src/runtime/notify.rs A ringing call's banner comes down at the time its notice names (`until`).
+1 crates/host/src/runtime/notify/center.rs A call rings until the time its notice names.
 1 crates/host/src/runtime/seat/entity.rs A view's own clock, asked for through `clock.ticks`.
-1 crates/host/src/runtime/view/requests.rs A press lets a view act for five seconds, the web's own rule (transient activation): a grant that never ran out would let a view open a link or read the clipboard on a press long past.
+1 crates/host/src/runtime/view.rs A press lets a view act for five seconds, the web's own rule (transient activation): a grant that never ran out would let a view open a link or read the clipboard on a press long past.
 1 crates/host/src/session/toast.rs Screen: a notice of something done comes down after its time; what failed has none.
 1 crates/noded-client/src/join.rs Connection: the relay has no way to tell an answer landed, so it is asked while the code stands.
 1 crates/noded-client/src/lib.rs Connection: a node that did not answer is asked again after its own block time.
@@ -37,13 +36,12 @@
 2 crates/voice-call/src/native.rs Connection: WebRTC's own timers, and the consent it takes a silent peer to have withdrawn after (RFC 7675).
 1 ops/release-linux.sh A release is numbered by the time it was made, and one numbered ahead of the clock would hide every release after it.
 1 ops/testflight-archive.sh A build is numbered by the time it was made, and one numbered ahead of the clock would hide every build after it.
-5 phone/android/app/src/main/java/industries/ducktape/mobile/Ring.kt A ringing call ends at the time its push names (`until`); three are the ring test's, which plays a caller.
-1 phone/android/app/src/main/java/industries/ducktape/mobile/RingActivity.kt A ringing call's screen closes at the time its push names (`until`).
-3 phone/ios/App.swift A ringing call ends at the time its push names (`until`); two are the ring test's, which plays a caller.
+4 phone/android/app/src/main/java/industries/ducktape/mobile/Ring.kt A ringing call's banner comes down at the time its notice names (`until`); three are the ring test's, which plays a caller.
+2 phone/ios/App.swift The ring test's, which plays a caller.
 2 src/backend/openh264.rs Connection: how long Cisco's server may take to connect and may stay silent.
 2 src/clock.rs Screen: how old a notice is, in words.
 1 src/shell/entities/windows.rs A window leaving full screen: X11 tells the state and the frame apart, in either order, and marks neither as the last, so the frame is taken once none follows.
 1 src/shell/layers/chrome.rs Screen: the ages in an open node or notifications menu count up while it is open, and go on counting when the chain stops, which is what they are there to show.
 1 src/shell/spin.rs Screen: how fast a finger or a pointer was moving when it let go, which the throw goes on with.
-3 src/tray.rs Notifications are paused until the time the person chose, and a call rings until the time its notice names.
+2 src/tray.rs Notifications are paused until the time the person chose.
 1 src/update/channel.rs Connection: the periodic check for an app update.

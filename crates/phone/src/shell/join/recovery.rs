@@ -1,7 +1,9 @@
-//! The recovery key on a touch screen, over the host's own account steps: the 24 words typed to add this
-//! device (`Step::Recover`), and a new key's words shown once, then three of them asked back (`Step::Phrase`).
+//! The recovery key on a touch screen, over the host's own account steps: the words typed to add this device, or
+//! once more on the account (`Step::Recover`), and a new key's words shown once, then three of them asked back
+//! (`Step::Phrase`).
 
 use super::*;
+use ducktape_host::backend::Retype;
 
 pub(super) struct Fields {
     phrase: Entity<InputState>,
@@ -13,8 +15,11 @@ pub(super) struct Fields {
 
 impl Fields {
     pub(super) fn new(window: &mut Window, cx: &mut Context<Join>) -> Self {
-        let phrase =
-            cx.new(|cx| InputState::new(window, cx).placeholder("24 words, separated by spaces"));
+        let hint = Tongue::of(cx).says(
+            "Recovery words, separated by spaces",
+            "띄어쓰기로 구분한 복구 단어",
+        );
+        let phrase = cx.new(|cx| InputState::new(window, cx).placeholder(hint));
         let words = [
             cx.new(|cx| InputState::new(window, cx)),
             cx.new(|cx| InputState::new(window, cx)),
@@ -127,14 +132,15 @@ impl Join {
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> Stateful<Div> {
+        let title = Tongue::of(cx).says("Use a recovery key", "복구 키 사용");
         account::row(
             "join/recover",
             "icons/key-round.svg",
-            "Use a recovery key",
+            title.clone(),
             None,
             palette,
         )
-        .control(Role::Button, "Use a recovery key")
+        .control(Role::Button, title)
         .active(|style| style.opacity(look::PRESSED))
         .child(
             svg()
@@ -152,11 +158,15 @@ impl Join {
 
     pub(super) fn recover_step(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let palette = look::palette(cx);
+        let t = Tongue::of(cx);
         let session = self.shared.session.read(cx).get();
         let account = self.shared.account.read(cx).get();
         let busy = account.busy;
-        let moving = account.recover_moves_words();
-        let problem = (!account.error.is_empty()).then(|| account.error.clone());
+        let retype = match *self.shared.screen.read(cx).get() {
+            Screen::Recover { retype } => retype,
+            _ => None,
+        };
+        let problem = (!account.error.is_empty()).then(|| account.error.of(t).clone());
         let focused = self
             .recovery
             .phrase
@@ -166,13 +176,16 @@ impl Join {
         let header = header(session, palette, cx);
         let mut add = button(
             "join/recover-submit",
-            match (moving, busy) {
-                (true, true) => "Moving…",
-                (true, false) => "Move recovery key",
-                (false, true) => "Adding…",
-                (false, false) => "Add this device",
-            }
-            .to_owned(),
+            match (retype, busy) {
+                (Some(Retype::OpenMessages), true) => t.says("Setting up…", "설정하는 중…"),
+                (Some(Retype::OpenMessages), false) => {
+                    t.says("Open messages too", "메시지도 열 수 있게 하기")
+                }
+                (Some(Retype::Move), true) => t.says("Moving…", "옮기는 중…"),
+                (Some(Retype::Move), false) => t.says("Move recovery key", "복구 키 옮기기"),
+                (None, true) => t.says("Adding…", "추가하는 중…"),
+                (None, false) => t.says("Add this device", "이 기기 추가"),
+            },
             Kind::Primary,
             None,
             busy,
@@ -188,19 +201,31 @@ impl Join {
             .gap(px(look::gap::LG))
             .child(
                 look::text(look::BIG_TITLE, FontWeight::MEDIUM, palette.foreground())
-                    .child("Your recovery key"),
+                    .child(t.says("Your recovery key", "내 복구 키")),
             )
             .child(
                 look::text(look::SECONDARY, FontWeight::NORMAL, palette.muted()).child(
-                    match moving {
-                        true => {
-                            "Type this account's 24 words once more. They stay the same words; \
-                             the key they make moves to one a quantum computer can't forge."
-                        }
-                        false => {
-                            "The 24 words you wrote down for this account. They add this device; \
-                              nothing else changes."
-                        }
+                    match retype {
+                        Some(Retype::OpenMessages) => t.says(
+                            "Type this account's recovery words once more. The words stay the same. \
+                             From then on, if you lose every device, they open your old encrypted \
+                             messages too, and so can anyone holding them.",
+                            "이 계정의 복구 단어를 한 번 더 입력하세요. 단어는 그대로입니다. 그다음부터는 기기를 \
+                             모두 잃어도 이 단어로 예전 암호화 메시지까지 열 수 있고, 단어를 가진 누구라도 \
+                             그렇게 할 수 있습니다.",
+                        ),
+                        Some(Retype::Move) => t.says(
+                            "Type this account's recovery words once more. They stay the same words; \
+                             the key they make moves to one a quantum computer can't forge.",
+                            "이 계정의 복구 단어를 한 번 더 입력하세요. 단어는 그대로이고, 그 단어로 만드는 키가 \
+                             양자 컴퓨터도 위조할 수 없는 키로 바뀝니다.",
+                        ),
+                        None => t.says(
+                            "The words you wrote down for this account. They add this device \
+                             and open the old encrypted messages they were set up for.",
+                            "이 계정을 위해 적어 둔 단어입니다. 이 기기를 추가하고, 이 단어로 열 수 있게 해 둔 \
+                             예전 암호화 메시지도 엽니다.",
+                        ),
                     },
                 ),
             )
@@ -209,7 +234,7 @@ impl Join {
                     &self.recovery.phrase,
                     Keyboard::default(),
                     "join/recover-phrase",
-                    "Recovery key",
+                    t.says("Recovery key", "복구 키"),
                     false,
                     focused,
                     problem.is_some(),
@@ -266,6 +291,7 @@ impl Join {
     }
 
     fn phrase_sheet(&self, palette: Palette, cx: &mut Context<Self>) -> Div {
+        let t = Tongue::of(cx);
         let words: Vec<String> = self
             .shared
             .account
@@ -274,6 +300,7 @@ impl Join {
             .map(|phrase| phrase.split_whitespace().map(str::to_owned).collect())
             .unwrap_or_default();
         let network = self.shared.session.read(cx).get().network.clone();
+        let open_messages = self.shared.account.read(cx).get().recovery.open_messages;
         let half = words.len().div_ceil(2).max(1);
         let columns = words.chunks(half).enumerate().map(|(column, chunk)| {
             div()
@@ -300,13 +327,13 @@ impl Join {
         });
         let sheet = div()
             .id("join/phrase-words")
-            .control(Role::Group, "Recovery key")
+            .control(Role::Group, t.says("Recovery key", "복구 키"))
             .flex()
             .gap(px(look::gap::LG))
             .children(columns);
         let done = button(
             "join/phrase-done",
-            "I wrote them down".to_owned(),
+            t.says("I wrote them down", "적어 두었습니다"),
             Kind::Primary,
             None,
             false,
@@ -319,7 +346,7 @@ impl Join {
         }));
         let later = button(
             "join/phrase-cancel",
-            "Not now".to_owned(),
+            t.says("Not now", "나중에"),
             Kind::Quiet,
             None,
             false,
@@ -337,18 +364,42 @@ impl Join {
             .gap(px(look::gap::LG))
             .child(
                 look::text(look::BIG_TITLE, FontWeight::MEDIUM, palette.foreground())
-                    .child("Write these down"),
+                    .child(t.says("Write these down", "이 단어들을 적어 두세요")),
             )
             .child(
-                look::text(look::SECONDARY, FontWeight::NORMAL, palette.muted()).child(format!(
-                    "In order, on paper. With them a new device joins your {network} account \
-                     when no other is at hand — and so can anyone holding them."
-                )),
+                look::text(look::SECONDARY, FontWeight::NORMAL, palette.muted()).child(
+                    match open_messages {
+                        true => t.says(
+                            format!(
+                                "In order, on paper. With them a new device joins your {network} \
+                                 account and opens your old encrypted messages when no other is at \
+                                 hand — and so can anyone holding them."
+                            ),
+                            format!(
+                                "순서대로 종이에 적으세요. 다른 기기가 없을 때 이 단어로 새 기기가 {network} 계정에 \
+                                 들어와 예전 암호화 메시지까지 열 수 있고, 단어를 가진 누구라도 그렇게 할 수 있습니다."
+                            ),
+                        ),
+                        false => t.says(
+                            format!(
+                                "In order, on paper. With them a new device joins your {network} \
+                                 account when no other is at hand — and so can anyone holding them."
+                            ),
+                            format!(
+                                "순서대로 종이에 적으세요. 다른 기기가 없을 때 이 단어로 새 기기가 {network} 계정에 \
+                                 들어올 수 있고, 단어를 가진 누구라도 그렇게 할 수 있습니다."
+                            ),
+                        ),
+                    },
+                ),
             )
             .child(sheet)
             .child(
                 look::text(look::CAPTION, FontWeight::NORMAL, palette.muted())
-                    .child("Nobody can recover them for you."),
+                    .child(t.says(
+                        "Nobody can recover them for you.",
+                        "누구도 대신 찾아 줄 수 없습니다.",
+                    )),
             )
             .child(done.w_full())
             .child(later)
@@ -361,9 +412,10 @@ impl Join {
         palette: Palette,
         cx: &mut Context<Self>,
     ) -> Div {
+        let t = Tongue::of(cx);
         let account = self.shared.account.read(cx).get();
         let busy = account.busy;
-        let problem = (!account.error.is_empty()).then(|| account.error.clone());
+        let problem = (!account.error.is_empty()).then(|| account.error.of(t).clone());
         let [a, b, c] = asked.map(|nth| nth + 1);
         let ids = [
             "join/phrase-word-1",
@@ -378,7 +430,10 @@ impl Join {
                     word,
                     Keyboard::default(),
                     ids[nth],
-                    format!("Word {}", asked[nth] + 1),
+                    t.says(
+                        format!("Word {}", asked[nth] + 1),
+                        format!("{}번째 단어", asked[nth] + 1),
+                    ),
                     false,
                     focused,
                     false,
@@ -389,7 +444,7 @@ impl Join {
             .collect();
         let mut confirm = button(
             "join/phrase-check",
-            "Confirm".to_owned(),
+            t.says("Confirm", "확인"),
             Kind::Primary,
             None,
             busy,
@@ -400,7 +455,7 @@ impl Join {
         }
         let again = button(
             "join/phrase-show",
-            "See the words again".to_owned(),
+            t.says("See the words again", "단어 다시 보기"),
             Kind::Quiet,
             None,
             false,
@@ -418,11 +473,13 @@ impl Join {
             .gap(px(look::gap::LG))
             .child(
                 look::text(look::BIG_TITLE, FontWeight::MEDIUM, palette.foreground())
-                    .child("Now, three of them"),
+                    .child(t.says("Now, three of them", "이제 그중 세 단어")),
             )
             .child(
-                look::text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
-                    .child(format!("Type words {a}, {b} and {c} from your paper.")),
+                look::text(look::SECONDARY, FontWeight::NORMAL, palette.muted()).child(t.says(
+                    format!("Type words {a}, {b} and {c} from your paper."),
+                    format!("종이에 적은 {a}, {b}, {c}번째 단어를 입력하세요."),
+                )),
             )
             .children(rows)
             .children(problem.map(|problem| notice("join/problem", problem, palette)))

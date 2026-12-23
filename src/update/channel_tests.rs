@@ -93,14 +93,26 @@ fn a_download_reads_as_the_bytes_received_of_its_own_archive() {
         progress(&reading, ducktape_host::locale::Tongue::English)
             .map(|progress| (progress.have, progress.said))
     };
-    assert_eq!(read(None), Some((0, "0 bytes of 175.6 MB".into())));
+    assert_eq!(
+        read(None),
+        Some((
+            0,
+            ducktape_host::locale::Words::as_is("0 bytes of 175.6 MB")
+        ))
+    );
     assert_eq!(
         read(Some((target, 45_000_000))),
-        Some((45_000_000, "45.0 MB of 175.6 MB".into()))
+        Some((
+            45_000_000,
+            ducktape_host::locale::Words::as_is("45.0 MB of 175.6 MB")
+        ))
     );
     assert_eq!(
         read(Some((Sha::digest(b"other"), 45_000_000))),
-        Some((0, "0 bytes of 175.6 MB".into()))
+        Some((
+            0,
+            ducktape_host::locale::Words::as_is("0 bytes of 175.6 MB")
+        ))
     );
 }
 

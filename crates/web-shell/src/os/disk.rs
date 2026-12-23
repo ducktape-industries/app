@@ -2,9 +2,11 @@
 //! row and writes it in one transaction, which IndexedDB runs one at a time across tabs. What a tab reads at once is its
 //! mirror: the rows as they last landed, in this tab or told by another, under its own changes still on their way.
 
-use crate::idb;
+use ducktape_host::locale::{Both, phrase};
+use ducktape_web_store::idb;
 use js_sys::{Array, Uint8Array};
 use noded_client::fs::{Answer, Bytes, Change, Disk, beside, made};
+use noded_client::words::Told;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::io::{Error, ErrorKind, Result};
@@ -17,7 +19,10 @@ use wasm_bindgen_futures::spawn_local;
 use web_sys::{BroadcastChannel, IdbObjectStore, IdbTransactionMode, MessageEvent};
 
 const CHANNEL: &str = "ducktape-disk";
-const NOT_BYTES: &str = "what this browser keeps under this name is not a file's bytes";
+const NOT_BYTES: Both<&str> = Both::new(
+    "what this browser keeps under this name is not a file's bytes",
+    "이 브라우저가 이 이름으로 보관한 것은 파일 내용이 아닙니다",
+);
 
 pub struct WebDisk {
     mirror: Arc<Mutex<Mirror>>,
@@ -141,7 +146,7 @@ impl Mirror {
     fn read(&self, path: &Path) -> Result<Bytes> {
         let landed = |path: &Path| match self.landed.get(path) {
             Some(Some(bytes)) => Ok(Some(bytes.clone())),
-            Some(None) => Err(Error::other(NOT_BYTES)),
+            Some(None) => Err(Error::other(Told(NOT_BYTES.into()))),
             None => Ok(None),
         };
         let mut over: HashMap<PathBuf, Bytes> = HashMap::new();
@@ -192,7 +197,18 @@ impl Disk for WebDisk {
     }
 
     fn hold(&self, path: &Path) -> Answer<Box<dyn Send>> {
-        Box::pin(super::turns::taken(format!("disk:{}", path.display())))
+        let name = format!("disk:{}", path.display());
+        Box::pin(async move {
+            let turn = ducktape_web_store::turns::taken(&name).await;
+            let turn = turn.map_err(|error| {
+                Error::other(Told(super::faulted(
+                    "this browser gave no lock across its tabs",
+                    "이 브라우저가 여러 탭에 걸친 잠금을 내주지 않았습니다",
+                    &error,
+                )))
+            })?;
+            Ok(Box::new(turn) as Box<dyn Send>)
+        })
     }
 }
 
@@ -202,8 +218,13 @@ fn locked(mirror: &Mutex<Mirror>) -> MutexGuard<'_, Mirror> {
 
 fn ended<T: 'static>(told: oneshot::Receiver<Result<T>>) -> Answer<T> {
     Box::pin(async move {
-        let told = told.await;
-        told.unwrap_or_else(|_| Err(Error::other("the page ended before its file was kept")))
+        let unended = || {
+            Error::other(Told(phrase(
+                "the page ended before its file was kept",
+                "파일을 저장하기 전에 페이지가 끝났습니다",
+            )))
+        };
+        told.await.unwrap_or_else(|_| Err(unended()))
     })
 }
 
@@ -258,7 +279,13 @@ fn appended(kept: Bytes, more: &[u8]) -> Vec<u8> {
 }
 
 fn name_of(path: &Path) -> Result<&str> {
-    let unnamed = || Error::new(ErrorKind::InvalidInput, "a kept file's path is not UTF-8");
+    let unnamed = || {
+        let said = phrase(
+            "a kept file's path is not UTF-8",
+            "저장할 파일의 경로가 UTF-8이 아닙니다",
+        );
+        Error::new(ErrorKind::InvalidInput, Told(said))
+    };
     path.to_str().ok_or_else(unnamed)
 }
 
@@ -267,7 +294,7 @@ fn refused(error: JsValue) -> Error {
         true => ErrorKind::QuotaExceeded,
         false => ErrorKind::Other,
     };
-    Error::new(kind, super::said(&error))
+    Error::new(kind, Told(super::said(&error)))
 }
 
 async fn kept_now(path: &Path) -> Result<Bytes> {
@@ -278,7 +305,7 @@ async fn kept_now(path: &Path) -> Result<Bytes> {
 fn bytes_of(found: Option<JsValue>) -> Result<Bytes> {
     match found.map(row_of) {
         Some(Some(bytes)) => Ok(Some(bytes)),
-        Some(None) => Err(Error::other(NOT_BYTES)),
+        Some(None) => Err(Error::other(Told(NOT_BYTES.into()))),
         None => Ok(None),
     }
 }

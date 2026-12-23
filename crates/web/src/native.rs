@@ -13,7 +13,7 @@ use futures::StreamExt as _;
 use futures::channel::mpsc;
 use gpui_kit::*;
 
-use crate::{Heard, Leave, Network, NewWindow, PageState, SocketHeard};
+use crate::{Abilities, Heard, Leave, Network, NewWindow, PageState, SocketHeard};
 
 pub trait Engine: Send + Sync {
     fn open(&self, page: u64, address: &str);
@@ -22,8 +22,9 @@ pub trait Engine: Send + Sync {
     fn new_windows_out(&self, page: u64, out: bool);
     fn appearance(&self, dark: bool, zoom: f64);
     fn close(&self, page: u64);
-    fn serve(&self, _page: u64, _prefixes: &[String]) {}
-    fn steer(&self, _page: u64, _socket: u32, _steer: Steer) {}
+    fn abilities(&self) -> Abilities;
+    fn serve(&self, page: u64, prefixes: &[String]);
+    fn steer(&self, page: u64, socket: u32, steer: Steer);
     fn reads_duck_pages(&self) -> bool {
         false
     }
@@ -85,6 +86,12 @@ thread_local! {
     static LOOK: Cell<(Option<bool>, Option<f64>)> = const { Cell::new((None, None)) };
 }
 
+pub fn abilities() -> Abilities {
+    ENGINE
+        .get()
+        .map_or_else(Abilities::default, |engine| engine.abilities())
+}
+
 pub fn install(engine: Box<dyn Engine>) {
     let _ = ENGINE.set(engine);
 }
@@ -133,6 +140,13 @@ fn look(change: impl FnOnce(&mut (Option<bool>, Option<f64>))) {
 }
 
 pub fn serve(_network: Network) {}
+
+/// A phone confines its own web views.
+pub fn owes_unconfined() -> bool {
+    false
+}
+
+pub fn read_unconfined() {}
 
 pub fn child() -> Option<i32> {
     None

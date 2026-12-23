@@ -5,6 +5,8 @@ use std::cell::RefCell;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+use ducktape_locale::{Tongue, Words};
+
 thread_local! {
     static IN_FLIGHT_TARGETS: RefCell<HashSet<PathBuf>> = RefCell::default();
 }
@@ -51,18 +53,24 @@ impl Progress {
         !matches!(self, Progress::Receiving { .. })
     }
 
-    pub(crate) fn said(self) -> String {
+    pub(crate) fn said(self, t: Tongue) -> Words {
         match self {
             Progress::Receiving {
                 received,
                 total: Some(total),
-            } => format!("{} of {}", megabytes(received), megabytes(total)),
+            } => {
+                let (received, total) = (megabytes(received), megabytes(total));
+                t.says(
+                    format!("{received} of {total}"),
+                    format!("{total} 중 {received}"),
+                )
+            }
             Progress::Receiving {
                 received,
                 total: None,
-            } => megabytes(received),
-            Progress::Saved => "Saved in Downloads".to_owned(),
-            Progress::Failed => "Failed".to_owned(),
+            } => Words::as_is(megabytes(received)),
+            Progress::Saved => t.says("Saved in Downloads", "다운로드에 저장했습니다"),
+            Progress::Failed => t.says("Failed", "실패"),
         }
     }
 }
@@ -279,7 +287,10 @@ mod tests {
         let path = downloads.begin(7, Path::new("/nonexistent-j790"), "big.dmg");
         assert!(downloads.update(receiving(7, 250, 1000)));
         assert_eq!(downloads.rows()[0].progress.fraction(), Some(0.25));
-        assert_eq!(downloads.rows()[0].progress.said(), "0.0 MB of 0.0 MB");
+        assert_eq!(
+            downloads.rows()[0].progress.said(Tongue::English),
+            "0.0 MB of 0.0 MB"
+        );
         assert!(
             !downloads.update(receiving(7, 250, 1000)),
             "an update that moves nothing changes nothing"
@@ -320,7 +331,7 @@ mod tests {
             total: None,
         };
         assert_eq!(progress.fraction(), None);
-        assert_eq!(progress.said(), "2.5 MB");
+        assert_eq!(progress.said(Tongue::Korean), "2.5 MB");
         let mut downloads = Downloads::default();
         downloads.begin(4, Path::new("/nonexistent-j790"), "s.iso");
         downloads.update(receiving(4, 2_500_000, -1));

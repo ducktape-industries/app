@@ -6,7 +6,9 @@ use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
 
 use super::{Carried, Opened, Opener, Route, hold, let_go, of, release};
 use crate::wire::Status;
+use crate::words::Told;
 use crate::{Client, Error};
+use ducktape_locale::{Tongue, phrase};
 
 const NODE: [u8; 32] = [7; 32];
 const ANSWER: &[u8] = b"HTTP/1.1 200 OK\r\ncontent-length: 3\r\nconnection: close\r\n\r\nway";
@@ -31,6 +33,31 @@ impl Opener for Unopened {
     fn open(&self) -> Opened {
         Box::pin(async { Err(io::Error::other("no stream opens")) })
     }
+}
+
+struct Stopped;
+
+impl Opener for Stopped {
+    fn open(&self) -> Opened {
+        let said = phrase("the way has stopped", "길이 멈췄습니다");
+        Box::pin(async move { Err(io::Error::other(Told(said))) })
+    }
+}
+
+#[tokio::test]
+async fn why_the_app_opened_no_way_is_said_in_both_languages() {
+    let refused = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let base = format!("http://{}", refused.local_addr().unwrap());
+    drop(refused);
+    let opener: Arc<dyn Opener> = Arc::new(Stopped);
+    hold(&base, opener.clone(), NODE);
+    of(&base).unwrap().took(Route::Way);
+    let client = Client::new(base.clone());
+    let missed = client.http().get(&format!("{base}/v1/status")).await;
+    let said = missed.err().expect("no way opened").said();
+    let korean = said.of(Tongue::Korean);
+    assert!(korean.ends_with("길이 멈췄습니다"), "{korean}");
+    release(&base, &opener);
 }
 
 #[tokio::test]
@@ -166,8 +193,14 @@ async fn node_with_heads(ends: bool) -> (String, tokio::task::JoinHandle<()>) {
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let served = tokio::spawn(async move {
-        let (stream, _) = listener.accept().await.unwrap();
-        answered(stream, "200 OK", &status_of(NODE)).await;
+        for (status, body) in [
+            ("200 OK", status_of(NODE)),
+            ("404 Not Found", Vec::new()),
+            ("200 OK", status_of(NODE)),
+        ] {
+            let (stream, _) = listener.accept().await.unwrap();
+            answered(stream, status, &body).await;
+        }
         let (stream, _) = listener.accept().await.unwrap();
         let mut heads = tokio_tungstenite::accept_async(stream).await.unwrap();
         if !ends {

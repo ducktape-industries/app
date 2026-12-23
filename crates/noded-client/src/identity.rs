@@ -2,14 +2,16 @@
 //! read an account, ask which account a key holds, build the admission a
 //! consent signs, submit an op. [`join`](crate::join) builds on it.
 
+use ducktape_locale::{Phrase, phrase};
 use futures::StreamExt as _;
 use identity::{Admission, Op, Query, Reply};
 
 use crate::wire::{Layer, salt};
-use crate::{Asked, Client, Error, Signer};
+use crate::{Asked, Client, Error, Signer, words};
 
 /// How long a consent stays good, in the chain's milliseconds.
 pub const CONSENT_TTL_MS: u64 = 15 * 60 * 1000;
+const RECOVERY_PAGE: u64 = 100;
 
 /// `query` asked of identity, in a query frame `signer` signs.
 pub async fn ask(
@@ -17,7 +19,7 @@ pub async fn ask(
     network: &str,
     query: Query,
     signer: &dyn Signer,
-) -> Result<Reply, String> {
+) -> Result<Reply, Phrase> {
     let reply = client
         .role_query(
             Layer::Preconfirmed,
@@ -27,11 +29,8 @@ pub async fn ask(
             abi::encode(&query),
         )
         .await
-        .map_err(|asked| match asked {
-            Asked::Unsigned(refused) => refused.to_string(),
-            Asked::Node(error) => node_error(error.to_string()),
-        })?;
-    abi::decode(&reply).map_err(|refusal| refusal.sentence)
+        .map_err(Asked::said)?;
+    abi::decode(&reply).map_err(|refusal| words::unread(&refusal.sentence))
 }
 
 /// The account `number` on `network`.
@@ -40,10 +39,13 @@ pub async fn account_by_number(
     network: &str,
     number: u64,
     signer: &dyn Signer,
-) -> Result<identity::Account, String> {
+) -> Result<identity::Account, Phrase> {
     match ask(client, network, Query::Get { number }, signer).await? {
         Reply::Account(Some(account)) => Ok(account),
-        _ => Err(format!("This names an account {network} does not have.")),
+        _ => Err(phrase(
+            format!("This names an account {network} does not have."),
+            format!("{network}에 없는 계정입니다."),
+        )),
     }
 }
 
@@ -57,7 +59,7 @@ pub async fn account_of_key(
     network: &str,
     key: Vec<u8>,
     signer: &dyn Signer,
-) -> Result<Option<(u64, String)>, String> {
+) -> Result<Option<(u64, String)>, Phrase> {
     let asked = client
         .role_query(
             Layer::Preconfirmed,
@@ -73,10 +75,9 @@ pub async fn account_of_key(
         {
             return Ok(None);
         }
-        Err(Asked::Unsigned(refused)) => return Err(refused.to_string()),
-        reply => reply.map_err(|error| node_error(error.to_string()))?,
+        reply => reply.map_err(Asked::said)?,
     };
-    let number = match abi::decode(&reply).map_err(|refusal| refusal.sentence)? {
+    let number = match abi::decode(&reply).map_err(|refusal| words::unread(&refusal.sentence))? {
         Reply::Number(Some(number)) => number,
         _ => return Ok(None),
     };
@@ -86,12 +87,86 @@ pub async fn account_of_key(
     }
 }
 
+async fn ask_if_known(
+    client: &Client,
+    network: &str,
+    query: Query,
+    signer: &dyn Signer,
+) -> Result<Option<Reply>, Phrase> {
+    let asked = client
+        .role_query(
+            Layer::Preconfirmed,
+            signer,
+            network.as_bytes(),
+            abi::role::IDENTITY,
+            abi::encode(&query),
+        )
+        .await;
+    let reply = match asked {
+        Err(Asked::Node(Error::Refused(refusal)))
+            if refusal.reason == abi::reason::INVALID_INPUT =>
+        {
+            return Ok(None);
+        }
+        reply => reply.map_err(Asked::said)?,
+    };
+    let reply = abi::decode(&reply).map_err(|refusal| words::unread(&refusal.sentence))?;
+    Ok(Some(reply))
+}
+
+pub async fn recovery_keys(
+    client: &Client,
+    network: &str,
+    account: u64,
+    signer: &dyn Signer,
+) -> Result<Option<Vec<identity::RecoveryKey>>, Phrase> {
+    let mut kept = Vec::new();
+    let mut page = identity::PageRequest::first(RECOVERY_PAGE);
+    loop {
+        let asked = Query::RecoveryKeys { account, page };
+        let answered = match ask_if_known(client, network, asked, signer).await? {
+            Some(Reply::RecoveryKeys(answered)) => answered,
+            Some(_) => return Err(words::misanswered("identity", network)),
+            None => return Ok(None),
+        };
+        kept.extend(answered.items);
+        match answered.next {
+            Some(next) => page = identity::PageRequest::resume(Some(next), RECOVERY_PAGE),
+            None => return Ok(Some(kept)),
+        }
+    }
+}
+
+pub async fn recovery_seals(
+    client: &Client,
+    network: &str,
+    key: Vec<u8>,
+    signer: &dyn Signer,
+) -> Result<Vec<identity::RecoverySeal>, Phrase> {
+    let mut kept = Vec::new();
+    let mut page = identity::PageRequest::first(RECOVERY_PAGE);
+    loop {
+        let key = key.clone();
+        let asked = Query::RecoverySeals { key, page };
+        let answered = match ask_if_known(client, network, asked, signer).await? {
+            Some(Reply::RecoverySeals(answered)) => answered,
+            Some(_) => return Err(words::misanswered("identity", network)),
+            None => return Ok(kept),
+        };
+        kept.extend(answered.items);
+        match answered.next {
+            Some(next) => page = identity::PageRequest::resume(Some(next), RECOVERY_PAGE),
+            None => return Ok(kept),
+        }
+    }
+}
+
 pub async fn reads_as(
     client: &Client,
     network: &str,
     key: Vec<u8>,
     signer: &dyn Signer,
-) -> Result<Option<u64>, String> {
+) -> Result<Option<u64>, Phrase> {
     let asked = client
         .role_query(
             Layer::Preconfirmed,
@@ -107,30 +182,12 @@ pub async fn reads_as(
         {
             return Ok(None);
         }
-        Err(Asked::Unsigned(refused)) => return Err(refused.to_string()),
-        reply => reply.map_err(|error| node_error(error.to_string()))?,
+        reply => reply.map_err(Asked::said)?,
     };
-    match abi::decode(&reply).map_err(|refusal| refusal.sentence)? {
+    match abi::decode(&reply).map_err(|refusal| words::unread(&refusal.sentence))? {
         Reply::Number(number) => Ok(number),
-        _ => Err("identity answered something other than an account number".into()),
+        _ => Err(words::misanswered("identity", network)),
     }
-}
-
-pub async fn add_reader_key(
-    client: &Client,
-    network: &str,
-    account: u64,
-    key: Vec<u8>,
-    label: &str,
-    signer: &dyn Signer,
-) -> Result<(), String> {
-    let op = Op::AddReaderKey {
-        account,
-        scheme: abi::Scheme::Ed25519,
-        key,
-        label: Some(label.to_owned()),
-    };
-    submit_signed(client, network, &op, signer).await.map(drop)
 }
 
 pub async fn generation(
@@ -138,11 +195,11 @@ pub async fn generation(
     network: &str,
     key: &[u8],
     signer: &dyn Signer,
-) -> Result<u64, String> {
+) -> Result<u64, Phrase> {
     let query = Query::Generation { key: key.to_vec() };
     match ask(client, network, query, signer).await? {
         Reply::Generation(generation) => Ok(generation),
-        _ => Err("identity answered something other than a generation".into()),
+        _ => Err(words::misanswered("identity", network)),
     }
 }
 
@@ -156,7 +213,7 @@ pub async fn admission(
     key: Vec<u8>,
     account: u64,
     signer: &dyn Signer,
-) -> Result<Admission, String> {
+) -> Result<Admission, Phrase> {
     Ok(Admission {
         network: network.as_bytes().to_vec(),
         scheme,
@@ -170,13 +227,16 @@ pub async fn admission(
 /// The chain's time (unix ms): the newest block's, by which identity judges a
 /// consent's end, so this device's clock has no say in it. A key on no account
 /// yet may read it too.
-async fn chain_time(client: &Client) -> Result<u64, String> {
-    let mut heads = (client.heads_kept().await).map_err(|error| error.to_string())?;
+async fn chain_time(client: &Client) -> Result<u64, Phrase> {
+    let mut heads = (client.heads_kept().await).map_err(|error| node_error(&error))?;
     match heads.next().await {
         Some(head) => head
             .map(|head| head.time)
-            .map_err(|error| error.to_string()),
-        None => Err("the node closed the connection before it named a block".into()),
+            .map_err(|error| node_error(&error)),
+        None => Err(phrase(
+            "the node closed the connection before it named a block",
+            "노드가 블록을 알리기 전에 연결을 닫았습니다.",
+        )),
     }
 }
 
@@ -186,16 +246,16 @@ pub async fn submit_signed(
     network: &str,
     op: &Op,
     signer: &dyn Signer,
-) -> Result<Vec<u8>, String> {
+) -> Result<Vec<u8>, Phrase> {
     let anchor = client
         .status()
         .await
-        .map_err(|error| node_error(error.to_string()))?
+        .map_err(|error| node_error(&error))?
         .anchor();
     let target = client
         .bound(abi::role::IDENTITY)
         .await
-        .map_err(|error| node_error(error.to_string()))?;
+        .map_err(|error| node_error(&error))?;
     let frame = crate::wire::sign(
         signer,
         network.as_bytes(),
@@ -205,7 +265,7 @@ pub async fn submit_signed(
         abi::encode(op),
     )
     .await
-    .map_err(|refused| refused.to_string())?;
+    .map_err(|refused| refused.0)?;
     submit(client, frame.encode()).await
 }
 
@@ -245,38 +305,52 @@ pub fn invited(op: Op, invite: Option<Invited>) -> Op {
     }
 }
 
-pub async fn submit(client: &Client, frame: Vec<u8>) -> Result<Vec<u8>, String> {
+pub async fn submit(client: &Client, frame: Vec<u8>) -> Result<Vec<u8>, Phrase> {
     let receipt = client
         .preconfirm(frame)
         .await
-        .map_err(|error| node_error(error.to_string()))?;
+        .map_err(|error| node_error(&error))?;
     match receipt.outcome {
         abi::Outcome::Applied { output } => Ok(output),
         abi::Outcome::Rejected(refusal) => Err(rejected(refusal)),
     }
 }
 
-pub fn rejected(refusal: abi::Refusal) -> String {
+pub fn rejected(refusal: abi::Refusal) -> Phrase {
     if refusal.reason == abi::reason::ALREADY_EXISTS {
-        return "This device's key already belongs to an account. Unlock it instead.".into();
+        return phrase(
+            "This device's key already belongs to an account. Unlock it instead.",
+            "이 기기의 키는 이미 계정에 속해 있습니다. 대신 잠금을 해제하세요.",
+        );
     }
-    node_error(refusal.sentence)
+    late(&refusal.sentence).unwrap_or_else(|| words::refused(&refusal.sentence))
 }
 
-pub fn node_error(sentence: String) -> String {
+pub fn node_error(error: &Error) -> Phrase {
+    late(&error.to_string()).unwrap_or_else(|| error.said())
+}
+
+fn late(sentence: &str) -> Option<Phrase> {
     if sentence.contains("expired") {
-        return "That took too long and the consent expired. Try again.".into();
+        return Some(phrase(
+            "That took too long and the consent expired. Try again.",
+            "너무 오래 걸려 동의가 만료됐습니다. 다시 시도하세요.",
+        ));
     }
     if sentence.contains("timed out") {
-        return "The node did not answer in time. Retry in a moment.".into();
+        return Some(phrase(
+            "The node did not answer in time. Retry in a moment.",
+            "노드가 제때 응답하지 않았습니다. 잠시 후 다시 시도하세요.",
+        ));
     }
-    sentence
+    None
 }
 
 #[cfg(all(test, not(target_family = "wasm")))]
 mod tests {
     use super::*;
     use crate::{FixedSigner, SignError};
+    use ducktape_locale::Tongue;
 
     async fn node_answering_with_status_and_content_type(
         status: &'static str,
@@ -299,9 +373,10 @@ mod tests {
         tokio::spawn(async move {
             loop {
                 let (mut stream, _) = listener.accept().await.unwrap();
-                let mut asked = [0; 14];
+                let mut asked = [0; 21];
                 let read = stream.peek(&mut asked).await.unwrap_or(0);
-                if &asked[..read] == b"GET /v1/heads " {
+                let names_nothing = &asked[..read] == b"GET /v1/capabilities ";
+                if asked[..read].starts_with(b"GET /v1/heads ") {
                     let mut heads = tokio_tungstenite::accept_async(stream).await.unwrap();
                     let head = crate::wire::Head {
                         height: 1,
@@ -323,12 +398,16 @@ mod tests {
                     line.clear();
                 }
                 let _ = reader.read_exact(&mut vec![0; length]).await;
+                let (status, body) = match names_nothing {
+                    true => ("404 Not Found", &b""[..]),
+                    false => (status, &body[..]),
+                };
                 let head = format!(
                     "HTTP/1.1 {status}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
                     body.len()
                 );
                 let _ = stream.write_all(head.as_bytes()).await;
-                let _ = stream.write_all(&body).await;
+                let _ = stream.write_all(body).await;
             }
         });
         let client = Client::new(url);
@@ -450,11 +529,7 @@ mod tests {
     async fn an_unknown_identity_the_status_still_binds_is_refused_as_it_came() {
         let (client, asked) = node_binding_identity(identity::PROGRAM, "nobody").await;
         let answered = generation(&client, "testkit", &[1], &FixedSigner).await;
-        let refused = answered.unwrap_err();
-        assert!(
-            refused.starts_with(abi::reason::UNKNOWN_PROGRAM),
-            "{refused}"
-        );
+        assert_eq!(answered, Err(words::refused(identity::PROGRAM)));
         assert_eq!(*asked.lock().unwrap(), [identity::PROGRAM]);
     }
 
@@ -498,7 +573,7 @@ mod tests {
         )
         .await;
         let lookup = account_of_key(&client, "testkit", vec![1], &FixedSigner).await;
-        assert_eq!(lookup, Err("trap: out of fuel".into()));
+        assert_eq!(lookup, Err(words::refused("out of fuel")));
         let client = node_answering_with_status_and_content_type(
             "503 Service Unavailable",
             PLAIN,
@@ -507,6 +582,37 @@ mod tests {
         .await;
         let lookup = account_of_key(&client, "testkit", vec![1], &FixedSigner).await;
         assert!(lookup.is_err());
+    }
+
+    #[tokio::test]
+    async fn an_identity_from_before_recovery_keys_opened_messages_is_told_from_one_that_failed() {
+        let answering = |status, body: Vec<u8>| {
+            node_answering_with_status_and_content_type(status, BYTES, body)
+        };
+        let refusing = |reason| {
+            answering(
+                "400 Bad Request",
+                abi::encode(&abi::Refusal::new(reason, "no such query")),
+            )
+        };
+        let older = refusing(abi::reason::INVALID_INPUT).await;
+        let keys = recovery_keys(&older, "testkit", 7, &FixedSigner).await;
+        assert_eq!(keys, Ok(None));
+        let seals = recovery_seals(&older, "testkit", vec![1], &FixedSigner).await;
+        assert_eq!(seals, Ok(Vec::new()));
+        let failed = refusing(abi::reason::TRAP).await;
+        let keys = recovery_keys(&failed, "testkit", 7, &FixedSigner).await;
+        assert!(keys.is_err());
+        let seals = recovery_seals(&failed, "testkit", vec![1], &FixedSigner).await;
+        assert!(seals.is_err());
+        let none = Reply::RecoveryKeys(identity::PageResponse {
+            height: 9,
+            items: Vec::new(),
+            next: None,
+        });
+        let knowing = answering("200 OK", abi::encode(&abi::encode(&none))).await;
+        let keys = recovery_keys(&knowing, "testkit", 7, &FixedSigner).await;
+        assert_eq!(keys, Ok(Some(Vec::new())));
     }
 
     #[tokio::test]
@@ -540,8 +646,12 @@ mod tests {
         );
     }
 
+    fn locked() -> Phrase {
+        phrase("The key is locked.", "키가 잠겨 있습니다.")
+    }
+
     #[tokio::test]
-    async fn a_refused_signature_is_the_flows_answer() {
+    async fn a_refused_signature_is_the_flows_answer_in_both_languages() {
         struct Refusing;
         impl Signer for Refusing {
             fn scheme(&self) -> abi::Scheme {
@@ -555,9 +665,7 @@ mod tests {
                 _: &'a [u8],
                 _: &'a [u8],
             ) -> rt::Fut<'a, Result<Vec<u8>, SignError>> {
-                Box::pin(std::future::ready(Err(SignError(
-                    "the key store refused".into(),
-                ))))
+                Box::pin(std::future::ready(Err(SignError(locked()))))
             }
         }
         let status = crate::wire::Status {
@@ -588,16 +696,24 @@ mod tests {
             scheme: abi::Scheme::Ed25519,
         };
         let submitted = submit_signed(&client, "testkit", &create, &Refusing).await;
-        assert_eq!(submitted, Err("the key store refused".into()));
+        assert_eq!(submitted, Err(locked()));
         let asked = ask(&client, "testkit", Query::Get { number: 1 }, &Refusing).await;
-        assert!(matches!(asked, Err(sentence) if sentence == "the key store refused"));
+        assert!(matches!(asked, Err(sentence) if sentence == locked()));
     }
 
     #[test]
     fn an_identity_refusal_reads_by_its_token() {
         let taken = abi::Refusal::new(abi::reason::ALREADY_EXISTS, "reworded upstream");
-        assert!(rejected(taken).starts_with("This device's key already belongs"));
+        assert!(
+            rejected(taken)
+                .of(Tongue::English)
+                .starts_with("This device's key already belongs")
+        );
         let expired = abi::Refusal::new("unauthorized", "the consent has expired");
-        assert!(rejected(expired).contains("consent expired"));
+        assert!(
+            rejected(expired)
+                .of(Tongue::English)
+                .contains("consent expired")
+        );
     }
 }

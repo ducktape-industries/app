@@ -2,7 +2,7 @@
 //! one of four tab roots (Home, Open, Notifications, Account), the
 //! programs pushed over it, and every program opened since, each in its
 //! one seat, kept warm where it was left. Tabs show on the roots only; a
-//! pushed program fills the screen under its capsule.
+//! pushed program fills the screen.
 //! The shape is gpui-mobile's example router (`is_tab_root`, a history
 //! pushed by `navigate_to`, `example/src/screens/mod.rs:132,191,288`).
 //!

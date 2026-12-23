@@ -7,9 +7,10 @@
 //! The window draws the join ([`join`]) until the phone is on a network
 //! with an account, then the [`stack`]: a tab root (Home, Open,
 //! Notifications, Account) under the tab bar, or the program on top, its
-//! view seated full screen under the capsule; the shell's own pages over
-//! either (a program's page, its capabilities, from the capsule's About); a
-//! sheet over all (the capsule's menu, the Account tab's Add a device and
+//! view seated full screen with the shell's back and menu in its title row
+//! ([`running`]); the shell's own pages over either (a program's page, its
+//! capabilities, from the menu's About); a sheet over all (the program's
+//! menu, the Account tab's Add a device and
 //! Switch network, the consent sheet). Each program
 //! opened keeps one seat, placed with the safe body and in front only
 //! while it is on top and the window is: a program left stays warm where
@@ -53,8 +54,9 @@ use ducktape_host::backend::Appearance;
 use ducktape_host::contract::{Boot, KeyStorage, OsServices, Signal, SoftKeyboard};
 use ducktape_host::history::Arrival;
 use ducktape_host::kept::Keeper;
+use ducktape_host::locale::{Both, Phrase, Tongue, Words, phrase};
 use ducktape_host::motion::{self, Shown, Slide, Tween};
-use ducktape_host::render::{Uncovers, ViewTree};
+use ducktape_host::render::{RowEnds, Uncovers, ViewTree};
 use ducktape_host::runtime::notify::{self, Entry, Opened as Banner, Permission};
 use ducktape_host::runtime::{Back, Placed, consent};
 use ducktape_host::session::{
@@ -75,7 +77,7 @@ use gpui_kit::{
 };
 use sheet::Sheet;
 use stack::{Popped, Stack, Tab};
-use std::cell::{Cell, RefCell};
+use std::cell::Cell;
 use std::collections::BTreeMap;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -101,9 +103,10 @@ struct Phone {
     waiting: Vec<String>,
     /// The OS's notices waiting for their chain's log ([`os_notice`]).
     notices: Vec<crate::os::OsNotice>,
-    /// This phone's push tokens kept enrolled with each network's push program, for
-    /// as long as the app runs; it knows which listed node serves a chain.
-    registrar: Entity<crate::push::Registrar>,
+    /// The device pushes come to, enrolled with each listed network for as
+    /// long as the app runs.
+    device: Arc<dyn push::Device>,
+    registrar: Entity<push::Registrar>,
 }
 
 impl Global for Phone {}
@@ -133,16 +136,18 @@ pub fn launch(os: Arc<dyn OsServices>, cx: &mut App) {
     }
     ducktape_host::theme::configure_native_theme(cx);
     let runner = crate::os::runner(os.dirs());
-    started(os, runner, Session::boot_target(), cx);
+    let device = Arc::new(crate::device::Handset);
+    started(os, runner, device, Session::boot_target(), cx);
 }
 
-/// The host started on `os` and `runner`, the phone's stack over it, and
-/// the loops that hand the shell what the host and the OS send; connected
-/// to `connect` when there is one. Answers the host's entities and what
-/// feeds it.
+/// The host started on `os` and `runner`, the phone's stack over it, the
+/// registrar of `device`, and the loops that hand the shell what the host
+/// and the OS send; connected to `connect` when there is one. Answers the
+/// host's entities and what feeds it.
 pub fn started(
     os: Arc<dyn OsServices>,
     runner: Arc<dyn ducktape_host::contract::ViewRunner>,
+    device: Arc<dyn push::Device>,
     connect: Option<String>,
     cx: &mut App,
 ) -> (
@@ -164,7 +169,7 @@ pub fn started(
     }
     let (signals, mut asks) = (host.signals, host.consent);
     let stack = cx.new(|_| Stack::default());
-    let registrar = crate::push::Registrar::start(host.shared.clone(), cx);
+    let registrar = push::Registrar::start(host.shared.clone(), device.clone(), cx);
     log_on_connect(&host.shared, cx);
     keep_stack(&host.shared, &stack, Keeper::load("phone.json"), cx);
     hear_moves(&host.shared, cx);
@@ -174,6 +179,7 @@ pub fn started(
         window: None,
         waiting: Vec::new(),
         notices: Vec::new(),
+        device,
         registrar,
     });
     cx.spawn(async move |cx: &mut AsyncApp| {
@@ -196,6 +202,16 @@ pub fn started(
     cx.spawn(async move |cx: &mut AsyncApp| {
         while let Ok(link) = links.recv().await {
             cx.update(|cx| linked(link, cx));
+        }
+    })
+    .detach();
+    let sentences = crate::os::sentences();
+    cx.spawn(async move |cx: &mut AsyncApp| {
+        while let Ok(said) = sentences.recv().await {
+            cx.update(|cx| {
+                let toast = cx.global::<Phone>().shared.toast.clone();
+                toast.update(cx, |toast, cx| toast.failed(said, cx));
+            });
         }
     })
     .detach();
@@ -230,15 +246,15 @@ fn os_notice(notice: crate::os::OsNotice, cx: &mut App) {
     log_os_notices(cx);
 }
 
-/// The OS's copies of each of `entries` out of its list, as its row is read
-/// or cleared here: a notice a push carried stands there under its
-/// banner tag (`<program>/<tag>`), and the next read of the list
-/// ([`os_notice`]) would log it again. The OS's list then says what the tab
-/// says. A row with no tag has no name there to take it down by.
-fn withdraw_shown<'a>(entries: impl IntoIterator<Item = &'a Entry>) {
+/// The OS's copies of each of `entries`, rows of `chain`'s log, out of its
+/// list, as its row is read or cleared here: a notice a push carried stands
+/// there under its banner tag (`<program>/<tag>`), and the next read of the
+/// list ([`os_notice`]) would log it again. The OS's list then says what the
+/// tab says. A row with no tag has no name there to take it down by.
+fn withdraw_shown<'a>(chain: &str, entries: impl IntoIterator<Item = &'a Entry>) {
     for entry in entries {
         if !entry.tag.is_empty() && !entry.host() {
-            crate::os::withdraw_notice(&format!("{}/{}", entry.program, entry.tag));
+            crate::os::withdraw_notice(chain, &format!("{}/{}", entry.program, entry.tag));
         }
     }
 }
@@ -317,11 +333,11 @@ fn hear_moves(shared: &Shared, cx: &mut App) {
 fn move_to(there: Elsewhere, cx: &mut App) {
     leave(cx);
     let phone = cx.global::<Phone>();
-    let common = phone.shared.common.clone();
+    let (common, device) = (phone.shared.common.clone(), phone.device.clone());
     let (stack, window) = (phone.stack.clone(), phone.window.clone());
     let net = ducktape_host::session::Net::new(&common, ducktape_host::runtime::Network::new(), cx);
     let shared = Shared::of(&common, &net);
-    let registrar = crate::push::Registrar::start(shared.clone(), cx);
+    let registrar = push::Registrar::start(shared.clone(), device, cx);
     log_on_connect(&shared, cx);
     hear_stack(&shared, &stack, cx);
     hear_moves(&shared, cx);
@@ -720,17 +736,17 @@ pub struct Root {
     sheet: Option<Sheet>,
     /// The consent queue's front, shown over any sheet until it is
     /// answered.
-    consent: Option<(u64, consent::Words)>,
+    consent: Option<(u64, Both<consent::Card>)>,
     /// An alert over everything but the consent sheet (Expo `Alert`): its
     /// title and its sentence, dismissed by OK or Back.
-    alert: Option<(&'static str, String)>,
+    alert: Option<(Phrase, Phrase)>,
     /// The shell's own pages over the stack, the top last: a program's
     /// page.
     pages: Vec<Page>,
     /// Where this phone's key is kept, as the store said for the keyring
     /// named (Expo reads it once per keyring): its words, or why the store
     /// did not say.
-    storage: Option<(String, Result<KeyStorage, String>)>,
+    storage: Option<(String, Result<KeyStorage, Phrase>)>,
     /// The title each seat's view gave its window, by its instance.
     titles: BTreeMap<u64, String>,
     /// What `Seats` was last told: each open program's place, the seat
@@ -762,7 +778,7 @@ pub struct Root {
     approve_left: AccountState,
     view_memory: Entity<InputState>,
     view_memory_keys: Entity<TextInput<InputMode>>,
-    view_memory_refused: Option<&'static str>,
+    view_memory_refused: Option<Both<&'static str>>,
     /// The stack moving, until its motion ends.
     moving: Option<Move>,
     /// How far in (points) iOS's swipe back has come while it drags the
@@ -783,16 +799,15 @@ pub struct Root {
     /// The sheet, the consent sheet, the alert and the notices as drawn, each
     /// coming and going; and each sheet's panel height, as last laid out.
     drawn_sheet: Option<Shown<Sheet>>,
-    drawn_consent: Option<Shown<(u64, consent::Words)>>,
-    drawn_alert: Option<Shown<(&'static str, String)>>,
-    drawn_notice: Option<Shown<String>>,
-    drawn_passing: Option<Shown<String>>,
+    drawn_consent: Option<Shown<(u64, Both<consent::Card>)>>,
+    drawn_alert: Option<Shown<(Phrase, Phrase)>>,
+    drawn_notice: Option<Shown<Phrase>>,
+    drawn_passing: Option<Shown<Phrase>>,
     sheet_height: Rc<Cell<Option<gpui_kit::Pixels>>>,
     /// A finger dragging the sheet down, until let go.
     sheet_drag: Option<sheet::Drag>,
     consent_height: Rc<Cell<Option<gpui_kit::Pixels>>>,
-    capsules_painted: Rc<RefCell<Vec<gpui_kit::Bounds<gpui_kit::Pixels>>>>,
-    capsules_kept_clear: Vec<gpui_kit::Bounds<gpui_kit::Pixels>>,
+    controls: RowEnds,
     /// Draws so far: a test tells a still window from one a timer redraws.
     #[cfg(test)]
     renders: usize,
@@ -806,7 +821,10 @@ impl Root {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
-        let search = cx.new(|cx| InputState::new(window, cx).placeholder(home::FILTER));
+        let search = cx.new(|cx| {
+            let named = home::FILTER.said(Tongue::of(cx));
+            InputState::new(window, cx).placeholder(named)
+        });
         let search_keys = TextInput::new(&search, Default::default(), cx);
         let focus = search.read(cx).focus_handle(cx);
         let mut subscriptions = vec![
@@ -929,8 +947,7 @@ impl Root {
             sheet_height: Rc::default(),
             sheet_drag: None,
             consent_height: Rc::default(),
-            capsules_painted: Rc::default(),
-            capsules_kept_clear: Vec::new(),
+            controls: running::controls(cx.weak_entity()),
             #[cfg(test)]
             renders: 0,
             _subscriptions: subscriptions,
@@ -1112,7 +1129,7 @@ impl Root {
         }
     }
 
-    fn switch_failed(&mut self, said: String, cx: &mut Context<Self>) {
+    fn switch_failed(&mut self, said: Phrase, cx: &mut Context<Self>) {
         self.switching = None;
         if self.sheet == Some(Sheet::Switch) {
             self.join
@@ -1482,14 +1499,11 @@ impl Root {
             cx.write_to_clipboard(ClipboardItem::new_string(link));
             self.shared
                 .toast
-                .update(cx, |toast, cx| toast.done("Copied".into(), cx));
+                .update(cx, |toast, cx| toast.done(phrase("Copied", "복사됨"), cx));
         }
         self.set_sheet(None, cx);
     }
 
-    /// `tab`'s root, whatever is over it popped off (the program left
-    /// where it is, the shell's pages and the sheet gone): the capsule's ×
-    /// to Home, a view's avatar to Account.
     fn go_to(&mut self, tab: Tab, cx: &mut Context<Self>) {
         let now = Self::now(cx);
         let from = self.page(cx);
@@ -1517,8 +1531,10 @@ impl Root {
         self.set_sheet(Some(sheet), cx);
     }
 
-    fn capsule_menu(&mut self, program: &'static str, cx: &mut Context<Self>) {
-        self.show(Sheet::Capsule(program), cx);
+    fn more(&mut self, cx: &mut Context<Self>) {
+        if let Page::Program(program, _) = self.page(cx) {
+            self.show(Sheet::Program(program), cx);
+        }
     }
 
     /// The sheet goes (the scrim, Back, a drag down, Cancel).
@@ -1568,7 +1584,7 @@ impl Root {
     }
 
     /// An alert up over the window (Expo `Alert.alert` with one OK).
-    fn alert(&mut self, title: &'static str, said: String, cx: &mut Context<Self>) {
+    fn alert(&mut self, title: Phrase, said: Phrase, cx: &mut Context<Self>) {
         self.alert = Some((title, said));
         cx.notify();
     }
@@ -1711,7 +1727,7 @@ impl Root {
     fn rail_moved(&mut self, cx: &mut Context<Self>) {
         self.run.follow(self.shared.rail.read(cx).rows());
         let sheet_over_unlisted = match self.sheet {
-            Some(Sheet::Capsule(program)) => {
+            Some(Sheet::Program(program)) => {
                 home::row_of(self.shared.rail.read(cx).rows(), program).is_none()
             }
             _ => false,
@@ -1727,7 +1743,7 @@ impl Root {
 
     fn take_link(&mut self, link: String, cx: &mut Context<Self>) {
         let Some(link) = crate::links::incoming(link) else {
-            self.refused("Invalid link".into(), cx);
+            self.refused(phrase("Invalid link", "잘못된 링크입니다"), cx);
             return;
         };
         self.open_link(&link, cx);
@@ -1742,7 +1758,7 @@ impl Root {
         else {
             return;
         };
-        withdraw_shown([&entry]);
+        withdraw_shown(notifications.read(cx).chain(), [&entry]);
         let chain = self.shared.session.read(cx).get().chain.clone();
         match notify::row_opens(chain, entry) {
             Some(Banner::Updates) => _ = ducktape_host::contract::os().take_update(),
@@ -1761,7 +1777,11 @@ impl Root {
         let there = chain.parse::<ducklink::ChainId>().ok();
         let switches = there.is_some_and(|it| self.switch_for(it, Lands::RecoveryKey, cx));
         if !switches {
-            self.refused(format!("{chain} is not a network this device keeps."), cx);
+            let unknown = phrase(
+                format!("{chain} is not a network this device keeps."),
+                format!("{chain}은(는) 이 기기에 있는 네트워크가 아닙니다."),
+            );
+            self.refused(unknown, cx);
         }
     }
 
@@ -1775,7 +1795,7 @@ impl Root {
     fn mark_all_read(&mut self, cx: &mut Context<Self>) {
         let notifications = self.shared.notifications.clone();
         let entries = notifications.read(cx).rows_where(|entry| !entry.read);
-        withdraw_shown(entries.iter());
+        withdraw_shown(notifications.read(cx).chain(), entries.iter());
         notifications.update(cx, |notifications, cx| notifications.mark_all_read(cx));
     }
 
@@ -1784,7 +1804,7 @@ impl Root {
     fn clear_read(&mut self, cx: &mut Context<Self>) {
         let notifications = self.shared.notifications.clone();
         let entries = notifications.read(cx).rows_where(|entry| entry.read);
-        withdraw_shown(entries.iter());
+        withdraw_shown(notifications.read(cx).chain(), entries.iter());
         notifications.update(cx, |notifications, cx| notifications.clear_read(cx));
     }
 
@@ -1881,18 +1901,27 @@ impl Root {
     fn said_elsewhere(&mut self, chain: &str, cx: &mut Context<Self>) {
         let network = self.shared.session.read(cx).get().network.clone();
         let here = if network.is_empty() {
-            "another network".to_owned()
+            phrase("another network", "다른 네트워크")
         } else {
-            network
+            Phrase::as_is(network)
         };
         self.alert(
-            "Another network",
-            format!("This link is for {chain}, you're on {here}."),
+            phrase("Another network", "다른 네트워크의 링크"),
+            phrase(
+                format!(
+                    "This link is for {chain}, you're on {}.",
+                    here.of(Tongue::English)
+                ),
+                format!(
+                    "{chain}의 링크입니다. 지금 연결된 네트워크: {}",
+                    here.of(Tongue::Korean)
+                ),
+            ),
             cx,
         );
     }
 
-    fn refused(&self, said: String, cx: &mut App) {
+    fn refused(&self, said: Phrase, cx: &mut App) {
         self.shared
             .toast
             .update(cx, |toast, cx| toast.failed(said, cx));
@@ -1934,7 +1963,6 @@ impl Root {
             SeatsEvent::Item(..)
             | SeatsEvent::CloseItem(..)
             | SeatsEvent::Create(..)
-            | SeatsEvent::Act(..)
             | SeatsEvent::Turned(_) => {}
             SeatsEvent::Navigate(instance, step) => self.navigated(*instance, step, cx),
             SeatsEvent::Showing(instance, route) => self.stack.update(cx, |stack, cx| {
@@ -1945,10 +1973,6 @@ impl Root {
         }
     }
 
-    /// Every open program's seat placed in this window with the safe body,
-    /// in front only on top of the stack in an active window, the keys its
-    /// view's while nothing (a sheet, the consent sheet, an alert) is over
-    /// it: told to `Seats` after this draw when it moved.
     fn place(
         &mut self,
         handle: gpui_kit::AnyWindowHandle,
@@ -1967,6 +1991,17 @@ impl Root {
         let stack = self.stack.read(cx);
         // the shell's pages cover the program on top
         let top = stack.top_instance().filter(|_| self.pages.is_empty());
+        let seats = self.shared.seats.read(cx);
+        let body_of = |instance: u64| {
+            let seat = seats.seat(instance);
+            let under_a_row = seat.is_some_and(|seat| {
+                seat.read(cx).tree().is_some() && !running::holds_the_controls(&seat, cx)
+            });
+            match under_a_row {
+                true => (body.0, body.1 - look::HEADER),
+                false => body,
+            }
+        };
         let wanted: BTreeMap<u64, Place> = stack
             .open()
             .iter()
@@ -1974,12 +2009,13 @@ impl Root {
             .map(|opened| {
                 let shown = top == Some(opened.instance) || left == Some(opened.instance);
                 let in_front = active && shown;
-                let place = (handle, Some(body), in_front);
+                let place = (handle, Some(body_of(opened.instance)), in_front);
+                let placed = Placed {
+                    hidden: !shown,
+                    ..Placed::default()
+                };
                 // a phone floats no pane (`OsFacts::floats`)
-                (
-                    opened.instance,
-                    (opened.program, Some(place), Placed::default()),
-                )
+                (opened.instance, (opened.program, Some(place), placed))
             })
             .collect();
         let covered = self.sheet.is_some() || self.consent.is_some() || self.alert.is_some();
@@ -2005,6 +2041,7 @@ impl Root {
         self.titles
             .retain(|instance, _| wanted.contains_key(instance));
         let seats = self.shared.seats.clone();
+        let controls = self.controls.clone();
         cx.defer(move |cx| {
             seats.update(cx, |seats, cx| seats.place(wanted.clone(), cx));
             for instance in wanted.keys() {
@@ -2014,6 +2051,7 @@ impl Root {
                     seat.update(cx, |seat, cx| {
                         seat.set_keys_free(free, cx);
                         seat.set_web_covered(covered, cx);
+                        seat.set_row_ends(&controls, cx);
                     });
                 }
             }
@@ -2026,7 +2064,6 @@ impl Root {
     }
 
     fn framed(&mut self, frame: Frame, window: &mut Window, cx: &mut Context<Self>) {
-        self.keep_capsules_clear();
         let now = motion::now(cx);
         if self.moving.is_some_and(|moving| moving.tween.done(now)) {
             self.moving = None;
@@ -2070,15 +2107,6 @@ impl Root {
         .size_0()
     }
 
-    fn keep_capsules_clear(&mut self) {
-        let painted = self.capsules_painted.take();
-        if painted == self.capsules_kept_clear {
-            return;
-        }
-        crate::os::keep_clear(&painted);
-        self.capsules_kept_clear = painted;
-    }
-
     /// The sheet up, drawn where `at` says: the frame over the window with
     /// its content. Add a device going draws what it showed as it went.
     fn sheet(
@@ -2089,10 +2117,14 @@ impl Root {
         palette: look::Palette,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
-        let (name, content): (&'static str, AnyElement) = match sheet {
-            Sheet::Capsule(program) => ("More", self.capsule_sheet(program, palette, cx)?),
+        let t = Tongue::of(cx);
+        let (name, content): (Words, AnyElement) = match sheet {
+            Sheet::Program(program) => (
+                t.says("More", "더 보기"),
+                self.program_sheet(program, palette, cx)?,
+            ),
             Sheet::Notifications(program) => (
-                "Notifications",
+                t.says("Notifications", "알림"),
                 self.notifications_sheet(program, palette, cx),
             ),
             Sheet::AddDevice => {
@@ -2104,16 +2136,22 @@ impl Root {
                 let code = &self.code;
                 let content = approve::content(&self.shared, &shown, code, focused, palette, cx)
                     .child(TextInput::element(&self.code_keys));
-                ("Add a device", content.into_any_element())
+                (
+                    t.says("Add a device", "기기 추가"),
+                    content.into_any_element(),
+                )
             }
             // the address screen's own scroller shrinks under the room
             Sheet::Switch => (
-                "Switch network",
+                t.says("Switch network", "네트워크 전환"),
                 div()
                     .min_h_0()
                     .flex()
                     .flex_col()
-                    .child(sheet::title("Switch network", palette))
+                    .child(sheet::title(
+                        t.says("Switch network", "네트워크 전환"),
+                        palette,
+                    ))
                     .child(self.join.clone())
                     .into_any_element(),
             ),
@@ -2126,12 +2164,14 @@ impl Root {
     /// host's confirm sheet content in the phone's sheet, where `at` says.
     fn consent_sheet(
         &mut self,
-        (ask, words): (u64, consent::Words),
+        (ask, words): (u64, Both<consent::Card>),
         at: sheet::At,
         palette: look::Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        let title = words.title;
+        let t = Tongue::of(cx);
+        let words = words.of(t).clone();
+        let title = words.head.clone();
         let this = cx.weak_entity();
         let answer = move |yes: bool, cx: &mut App| {
             consent::answer(ask, yes);
@@ -2142,7 +2182,8 @@ impl Root {
         };
         let approve = answer.clone();
         let approved = move |cx: &mut App| approve(true, cx);
-        let body = consent::sheet(words, ducktape_host::theme::palette(cx), approved, answer);
+        let colors = ducktape_host::theme::palette(cx);
+        let body = consent::card(words, true, colors, t, approved, answer);
         let refuse = Self::refuse_consent;
         sheet::frame("consent", title, body, at, refuse, palette, cx)
     }
@@ -2152,28 +2193,31 @@ impl Root {
     /// right, `shown` as far as it has faded in. Going, it takes no press.
     fn alert_card(
         &self,
-        (title, said): (&'static str, String),
+        (title, said): (Phrase, Phrase),
         (shown, leaving): (f32, bool),
         edges: gpui_kit::Edges<gpui_kit::Pixels>,
         palette: look::Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let t = Tongue::of(cx);
+        let (title, said) = (title.of(t).clone(), said.of(t).clone());
+        let agreed = t.says("OK", "확인");
         let ok = div()
             .id("alert/ok")
-            .control(gpui_kit::Role::Button, "OK")
+            .control(gpui_kit::Role::Button, agreed.clone())
             .h(px(look::HIT))
             .px(px(look::gap::LG))
             .flex()
             .items_center()
             .active(|style| style.opacity(look::PRESSED))
-            .child(look::text(look::BODY, FontWeight::MEDIUM, palette.foreground()).child("OK"))
+            .child(look::text(look::BODY, FontWeight::MEDIUM, palette.foreground()).child(agreed))
             .on_click(cx.listener(|root, _, _, cx| {
                 root.alert = None;
                 cx.notify();
             }));
         let card = div()
             .id("alert")
-            .control(gpui_kit::Role::AlertDialog, title)
+            .control(gpui_kit::Role::AlertDialog, title.clone())
             .occlude()
             .mx(px(24.))
             .flex()
@@ -2222,15 +2266,13 @@ impl Root {
             .into_any_element()
     }
 
-    /// The capsule's menu (the shell boards' 30): the program, then its
-    /// notices' word and its link. `None` once the network stopped listing
-    /// it.
-    fn capsule_sheet(
+    fn program_sheet(
         &mut self,
         program: &'static str,
         palette: look::Palette,
         cx: &mut Context<Self>,
     ) -> Option<AnyElement> {
+        let t = Tongue::of(cx);
         let row = home::row_of(self.drawn.rows(cx), program)?;
         let heading = self.drawn.heading(cx);
         let (chain, network) = (heading.chain.clone(), heading.network.clone());
@@ -2254,7 +2296,10 @@ impl Root {
                         .child(
                             look::text(look::CAPTION, FontWeight::NORMAL, palette.muted())
                                 .truncate()
-                                .child(format!("program · {network}")),
+                                .child(t.says(
+                                    format!("program · {network}"),
+                                    format!("프로그램 · {network}"),
+                                )),
                         ),
                 ),
         );
@@ -2267,12 +2312,12 @@ impl Root {
             .views
             .get(&self.shared.session.read(cx).get().chain)
             .and_then(|words| words.get(program))
-            .map(|permission| SharedString::from(permission.word()));
+            .map(|permission| permission.said(t));
         let about = sheet::row(
             "sheet/about",
             Some("icons/info.svg"),
-            "About",
-            Some("capabilities".into()),
+            t.says("About", "정보"),
+            Some(t.says("capabilities", "권한")),
             palette,
         )
         .on_click(cx.listener(move |root, _, _, cx| root.show_about(program, cx)));
@@ -2280,7 +2325,7 @@ impl Root {
             sheet::row(
                 "sheet/notifications",
                 Some("icons/bell.svg"),
-                "Notifications",
+                t.says("Notifications", "알림"),
                 word,
                 palette,
             )
@@ -2293,14 +2338,22 @@ impl Root {
                 sheet::row(
                     "sheet/copy-link",
                     Some("icons/link.svg"),
-                    "Copy link",
+                    t.says("Copy link", "링크 복사"),
                     None,
                     palette,
                 )
                 .on_click(cx.listener(move |root, _, _, cx| root.copy_link(program, cx))),
             );
         }
-        Some(menu.into_any_element())
+        let home = sheet::row(
+            "sheet/main-screen",
+            Some("icons/house.svg"),
+            t.says("Go to the main screen", "첫 화면으로 가기"),
+            None,
+            palette,
+        )
+        .on_click(cx.listener(|root, _, _, cx| root.go_to(Tab::Home, cx)));
+        Some(menu.child(home).into_any_element())
     }
 
     /// The three words for a program's notices, the one in force checked
@@ -2312,18 +2365,19 @@ impl Root {
         palette: look::Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let t = Tongue::of(cx);
         let name = home::row_of(self.drawn.rows(cx), program)
             .map_or_else(|| program.to_owned(), |row| home::name_of(&row));
         let notify = &self.shared.prefs.read(cx).get().notify;
         let now = notify.word(self.shared.notifications.read(cx).chain(), program);
         let head = sheet::head(palette).child(
             look::text(look::BODY, FontWeight::MEDIUM, palette.foreground())
-                .child(format!("Notifications from {name}")),
+                .child(t.says(format!("Notifications from {name}"), format!("{name} 알림"))),
         );
         let choices = Permission::ALL.into_iter().map(|permission| {
             let icon = (now == Some(permission)).then_some("icons/check.svg");
             let id = format!("sheet/notifications/{}", permission.word().to_lowercase());
-            sheet::row(id, icon, permission.word(), None, palette).on_click(cx.listener(
+            sheet::row(id, icon, permission.said(t), None, palette).on_click(cx.listener(
                 move |root, _, _, cx| {
                     let shared = &root.shared;
                     ducktape_host::session::permission(
@@ -2345,8 +2399,6 @@ impl Root {
             .into_any_element()
     }
 
-    /// `page` as one layer over the whole window: its body in the safe
-    /// area, over a program its capsule.
     fn layer(
         &mut self,
         page: Page,
@@ -2394,17 +2446,19 @@ impl Root {
                 let seat = self.shared.seats.read(cx).seat(instance);
                 let row = home::row_of(self.drawn.rows(cx), program);
                 let body = running::body(seat.as_ref(), row.as_ref(), palette, cx);
-                let capsule = running::capsule(
-                    program,
-                    edges.top,
-                    edges.right,
-                    &self.capsules_painted,
-                    palette,
-                    cx,
-                );
-                layer
-                    .child(safe().pb(edges.bottom).child(body))
-                    .child(capsule)
+                let drawn = seat.filter(|seat| seat.read(cx).standin().is_none());
+                let held = drawn.is_some_and(|seat| running::holds_the_controls(&seat, cx));
+                let title = (!held).then(|| {
+                    let name = row.map_or_else(|| program.to_owned(), |row| home::name_of(&row));
+                    running::title_row(name, &self.controls, palette, cx)
+                });
+                let body = safe()
+                    .flex()
+                    .flex_col()
+                    .pb(edges.bottom)
+                    .children(title)
+                    .child(div().flex_1().min_h_0().child(body));
+                layer.child(body)
             }
             Page::Root(tab) => {
                 let mut screen = self.tab_screen(tab, window, palette, cx);
@@ -2664,6 +2718,7 @@ impl Render for Root {
 mod tests {
     #[path = "https.rs"]
     mod https;
+    mod korean;
     mod network_drawer;
     mod notice;
     mod typing;
@@ -2695,6 +2750,10 @@ mod tests {
             root.home_drawn,
             home::Drawn::Loading
         )));
+    }
+
+    fn english(said: Phrase) -> String {
+        said.of(Tongue::English).to_string()
     }
 
     /// The program on top of the stack.
@@ -2736,7 +2795,7 @@ mod tests {
     fn seated(cx: &mut gpui_kit::App) -> (Shared, Entity<Stack>) {
         let shared = Shared::for_test(Default::default(), Default::default(), cx);
         let stack = cx.new(|_| Stack::default());
-        let registrar = crate::push::Registrar::start(shared.clone(), cx);
+        let (device, registrar) = registrar(&shared, cx);
         log_on_connect(&shared, cx);
         cx.set_global(Phone {
             shared: shared.clone(),
@@ -2744,9 +2803,19 @@ mod tests {
             window: None,
             waiting: Vec::new(),
             notices: Vec::new(),
+            device,
             registrar,
         });
         (shared, stack)
+    }
+
+    fn registrar(
+        shared: &Shared,
+        cx: &mut gpui_kit::App,
+    ) -> (Arc<dyn push::Device>, Entity<push::Registrar>) {
+        let device: Arc<dyn push::Device> = Arc::new(crate::device::Handset);
+        let registrar = push::Registrar::start(shared.clone(), device.clone(), cx);
+        (device, registrar)
     }
 
     /// A swipe let go, through the window as the OS's is.
@@ -2841,7 +2910,6 @@ mod tests {
         run_out(cx);
         assert_eq!(frames(cx), 0, "a frame asked for after the pop ended");
 
-        // the capsule's ×: Home, the program slid off it
         root.update(cx, |root, cx| root.go_to(Tab::Home, cx));
         cx.run_until_parked();
         assert_eq!(
@@ -2994,7 +3062,9 @@ mod tests {
         run_out(cx);
         assert_eq!(sheet(cx), None);
 
-        root.update(cx, |root, cx| root.alert("Another network", "x".into(), cx));
+        root.update(cx, |root, cx| {
+            root.alert(Phrase::as_is("Another network"), Phrase::as_is("x"), cx)
+        });
         cx.run_until_parked();
         assert!(frames(cx) > 0, "an alert coming asked for no frame");
         root.update(cx, |root, cx| root.back(cx));
@@ -3008,7 +3078,7 @@ mod tests {
         let shared = root.read_with(cx, |root, _| root.shared.clone());
         shared
             .toast
-            .update(cx, |toast, cx| toast.failed("No".into(), cx));
+            .update(cx, |toast, cx| toast.failed(Phrase::as_is("No"), cx));
         cx.run_until_parked();
         assert!(frames(cx) > 0, "a notice coming asked for no frame");
         run_out(cx);
@@ -3032,7 +3102,7 @@ mod tests {
         let state = ducktape_host::session::AccountState {
             account: Some(Some((9, "ada".into()))),
             approve: approve.map(str::to_owned),
-            error: "no".into(),
+            error: phrase("The code is wrong.", "코드가 틀렸습니다."),
             ..Default::default()
         };
         let request = found.then(|| noded_client::join::Request {
@@ -3143,9 +3213,11 @@ mod tests {
         );
         click("account/share-log", cx);
         assert_eq!(
-            shared
-                .toast
-                .read_with(cx, |toast, _| toast.standing().clone()),
+            english(
+                shared
+                    .toast
+                    .read_with(cx, |toast, _| toast.standing().clone())
+            ),
             "This build keeps no log to share.",
             "a press on Share the app's log said nothing in a build with no log"
         );
@@ -3164,8 +3236,8 @@ mod tests {
             if sheet == Sheet::AddDevice {
                 let state = approve_state(&shared, cx);
                 assert_eq!(
-                    (state.approve, state.error.as_str()),
-                    (None, ""),
+                    (state.approve, state.error),
+                    (None, Phrase::default()),
                     "Add a device opened on the last one's find"
                 );
             }
@@ -3284,9 +3356,11 @@ mod tests {
         );
         run_out(cx);
         assert_eq!(sheet_up(&root, cx), (None, false));
-        let notice = shared
-            .toast
-            .read_with(cx, |toast, _| toast.passing().clone());
+        let notice = english(
+            shared
+                .toast
+                .read_with(cx, |toast, _| toast.passing().clone()),
+        );
         assert_eq!(notice, "Approved. The new device finishes on its own.");
         show_switch(&root, cx);
         shared
@@ -3312,7 +3386,7 @@ mod tests {
         const REFUSED: &str = "A code is 8 letters and digits, like KQ4M-9XPT.";
         let (root, _, cx) = phone(cx);
         let shared = root.read_with(cx, |root, _| root.shared.clone());
-        let error = |cx: &mut VisualTestContext| approve_state(&shared, cx).error;
+        let error = |cx: &mut VisualTestContext| english(approve_state(&shared, cx).error);
         seed_found(&shared, None, false, cx);
         click("tab/account", cx);
         click("account/add-device", cx);
@@ -3824,12 +3898,11 @@ mod tests {
             rail.read_off(Roster::listing(&[PROGRAM]), cx)
         });
         let shown = |chain: &str, title: &str, at: i64, front: bool, cx: &mut VisualTestContext| {
-            // the APNs body of a pushed notice
+            // a pushed notice as the Wake extension left it in the OS's list
             let payload = serde_json::json!({
-                "aps": { "alert": { "title": title, "body": "said" }, "thread-id": PROGRAM },
-                "kind": "notice", "chain": chain, "program": PROGRAM,
-                "tag": format!("{PROGRAM}/room"), "title": title, "body": "said",
-                "link": "", "until": 0,
+                "aps": { "alert": { "loc-key": "NOTIFICATION" } }, "wake": "",
+                "kind": "notice", "chain": chain, "program": PROGRAM, "id": format!("{chain}/{at}"),
+                "tag": format!("{PROGRAM}/room"), "title": title, "body": "said", "link": "",
             });
             // opened from the OS: the one at 101
             let opened = at == 101;
@@ -3924,12 +3997,12 @@ mod tests {
             let withdrawn = withdrawn();
             for (tag, at) in list {
                 let tag = format!("{PROGRAM}/{tag}");
-                if withdrawn.contains(&tag) {
+                if withdrawn.contains(&("garage#1".to_owned(), tag.clone())) {
                     continue;
                 }
                 let payload = serde_json::json!({
                     "kind": "notice", "chain": "garage#1", "program": PROGRAM, "tag": tag,
-                    "title": tag, "body": "said", "link": "", "until": 0,
+                    "title": tag, "body": "said", "link": "",
                 });
                 let notice = crate::os::OsNotice::of(&payload.to_string(), at, false, false);
                 cx.update(|_, cx| os_notice(notice.expect("a notice"), cx));
@@ -3976,14 +4049,14 @@ mod tests {
             .id;
         click(format!("notifications/{hall}").leak(), cx);
         assert!(
-            withdrawn().contains(&format!("{PROGRAM}/hall")),
+            withdrawn().contains(&("garage#1".to_owned(), format!("{PROGRAM}/hall"))),
             "opened, still in the OS's list"
         );
         root.update(cx, |root, cx| root.back(cx));
         run_out(cx);
         click("notifications/mark-all", cx);
         assert!(
-            withdrawn().contains(&format!("{PROGRAM}/desk")),
+            withdrawn().contains(&("garage#1".to_owned(), format!("{PROGRAM}/desk"))),
             "read, still in the OS's list"
         );
         click("notifications/clear-read", cx);
@@ -4107,7 +4180,8 @@ mod tests {
         };
         let caption = |cx: &mut VisualTestContext| {
             root.read_with(cx, |root, cx| {
-                root.run.caption(root.shared.rail.read(cx).rows())
+                root.run
+                    .caption(root.shared.rail.read(cx).rows(), Tongue::English)
             })
         };
         let shown = |what: &str, cx: &mut VisualTestContext| {
@@ -4288,7 +4362,9 @@ mod tests {
         show_switch(&root, cx);
         let sheet = |cx: &mut VisualTestContext| root.read_with(cx, |root, _| root.sheet);
         assert_eq!(sheet(cx), Some(Sheet::Switch));
-        root.update(cx, |root, cx| root.alert("Another network", "x".into(), cx));
+        root.update(cx, |root, cx| {
+            root.alert(Phrase::as_is("Another network"), Phrase::as_is("x"), cx)
+        });
         root.update(cx, |root, cx| root.back(cx));
         let alert = root.read_with(cx, |root, _| root.alert.is_some());
         assert_eq!(
@@ -4367,9 +4443,9 @@ mod tests {
         show_switch(&root, cx);
 
         let (silent, _) = source(|_| {
-            Err(noded_client::Error::Unreachable(
-                "error sending request for url (http://127.0.0.1:9/v1/status)".into(),
-            ))
+            Err(noded_client::Error::Unreachable(noded_client::words::own(
+                "error sending request for url (http://127.0.0.1:9/v1/status)",
+            )))
         });
         shared.session.update(cx, |session, cx| {
             session.connect_through("http://127.0.0.1:9".into(), silent, cx)
@@ -4377,14 +4453,16 @@ mod tests {
         until(cx, |cx| {
             join.read_with(cx, |join, _| join.refused.is_some())
         });
-        let said = join.read_with(cx, |join, _| join.refused.clone().unwrap_or_default());
+        let said = english(join.read_with(cx, |join, _| join.refused.clone().unwrap_or_default()));
         assert!(
             said.starts_with("Nothing answered at 127.0.0.1:9."),
             "{said}"
         );
-        let notice = shared
-            .toast
-            .read_with(cx, |toast, _| toast.standing().clone());
+        let notice = english(
+            shared
+                .toast
+                .read_with(cx, |toast, _| toast.standing().clone()),
+        );
         assert_eq!(notice, "", "the failure was also said over the sheet");
         run_out(cx);
         assert_eq!(sheet(cx), Some(Sheet::Switch));
@@ -4447,7 +4525,13 @@ mod tests {
             ..SessionState::default()
         };
         (shared.session).update(cx, |session, cx| session.seed(connected, cx));
-        let silent = || source(|_| Err(noded_client::Error::Unreachable("no way opened".into())));
+        let silent = || {
+            source(|_| {
+                Err(noded_client::Error::Unreachable(noded_client::words::own(
+                    "no way opened",
+                )))
+            })
+        };
         let opened = |cx: &mut VisualTestContext| {
             (shared.session).update(cx, |session, cx| session.reach_moves(&Reaching::Linked, cx));
             run_out(cx);
@@ -4660,9 +4744,9 @@ mod tests {
         cx.run_until_parked();
         let alert = root.read_with(cx, |root, _| root.alert.clone());
         assert_eq!(
-            alert,
+            alert.map(|(title, line)| (english(title), english(line))),
             Some((
-                "Another network",
+                "Another network".to_owned(),
                 "This link is for far, you're on testkit.".to_owned()
             ))
         );
@@ -4762,8 +4846,8 @@ mod tests {
         tap(&to_there, cx);
         assert!(!switching(cx), "a switch the session never started waits");
         assert_eq!(
-            alert(cx).map(|(title, _)| title),
-            Some("Another network"),
+            alert(cx).map(|(title, _)| english(title)),
+            Some("Another network".to_owned()),
             "the tap was not said"
         );
         root.update(cx, |root, _| root.alert = None);
@@ -4853,7 +4937,7 @@ mod tests {
         let shared = cx.update(|cx| Shared::for_test(Default::default(), Default::default(), cx));
         let stack = cx.new(|_| Stack::default());
         cx.update(|cx| {
-            let registrar = crate::push::Registrar::start(shared.clone(), cx);
+            let (device, registrar) = registrar(&shared, cx);
             keep_stack(
                 &shared,
                 &stack,
@@ -4867,6 +4951,7 @@ mod tests {
                 window: None,
                 waiting: Vec::new(),
                 notices: Vec::new(),
+                device,
                 registrar,
             })
         });
@@ -5007,7 +5092,7 @@ mod tests {
         let shared = cx.update(|cx| Shared::for_test(Default::default(), Default::default(), cx));
         let stack = cx.new(|_| Stack::default());
         cx.update(|cx| {
-            let registrar = crate::push::Registrar::start(shared.clone(), cx);
+            let (device, registrar) = registrar(&shared, cx);
             keep_stack(&shared, &stack, Keeper::at(kept.join("phone.json")), cx);
             hear_moves(&shared, cx);
             cx.set_global(Phone {
@@ -5016,6 +5101,7 @@ mod tests {
                 window: None,
                 waiting: Vec::new(),
                 notices: Vec::new(),
+                device,
                 registrar,
             })
         });
@@ -5087,9 +5173,9 @@ mod tests {
         cx.run_until_parked();
         assert!(root.read_with(cx, |root, _| root.switching.is_some()));
         shared.session.update(cx, |_, cx| {
-            cx.emit(SessionEvent::Failed(
-                "Could not save verification setting: disk full".into(),
-            ))
+            cx.emit(SessionEvent::Failed(ducktape_host::locale::Phrase::as_is(
+                "Could not save verification setting: disk full",
+            )))
         });
         cx.run_until_parked();
         assert!(
@@ -5126,16 +5212,6 @@ mod tests {
         assert_eq!(asked.get(), 1);
     }
 
-    /// The window over a phone on a network with an account (the stack, not
-    /// the join), its root, through the host's own entities: a link held
-    /// until the program list comes, then opened; the program on top placed
-    /// in front with the keys and its web pages shown; the capsule's menu withholding the keys
-    /// and covering its pages; Back
-    /// closing the sheet, then popping (the seat kept, out of front); a
-    /// consent ask refused by Back; a memory warning letting the seat of a
-    /// program left go with no draw; leaving the network taking its program
-    /// list with it, so a link is held again until the next network's list,
-    /// never opened against the old one.
     #[gpui_kit::test]
     fn the_root_holds_links_places_seats_and_walks_back(cx: &mut TestAppContext) {
         // leaving the network locks the key: the seat is one for the process
@@ -5144,13 +5220,14 @@ mod tests {
         let shared = cx.update(|cx| Shared::for_test(Default::default(), Default::default(), cx));
         let stack = cx.new(|_| Stack::default());
         cx.update(|cx| {
-            let registrar = crate::push::Registrar::start(shared.clone(), cx);
+            let (device, registrar) = registrar(&shared, cx);
             cx.set_global(Phone {
                 shared: shared.clone(),
                 stack: stack.clone(),
                 window: None,
                 waiting: Vec::new(),
                 notices: Vec::new(),
+                device,
                 registrar,
             })
         });
@@ -5186,21 +5263,27 @@ mod tests {
         };
         let placed = |cx: &mut VisualTestContext| {
             seat(cx).expect("a seat").read_with(cx, |seat, _| {
-                (seat.in_front(), seat.keys_free(), seat.web_covered())
+                let covered = seat.placed().hidden;
+                (
+                    seat.in_front(),
+                    seat.keys_free(),
+                    seat.web_covered(),
+                    covered,
+                )
             })
         };
         assert_eq!(
             placed(cx),
-            (true, true, false),
+            (true, true, false, false),
             "on top: in front, the keys its, its pages shown"
         );
 
-        root.update(cx, |root, cx| root.capsule_menu(PROGRAM, cx));
+        root.update(cx, |root, cx| root.more(cx));
         cx.run_until_parked();
         assert_eq!(
             placed(cx),
-            (true, false, true),
-            "the keys and the pages under the capsule's menu"
+            (true, false, true, false),
+            "the keys and the pages under the program's menu"
         );
 
         root.update(cx, |root, cx| root.back(cx));
@@ -5211,7 +5294,7 @@ mod tests {
         );
         assert_eq!(
             placed(cx),
-            (true, true, false),
+            (true, true, false, false),
             "the keys and the pages back with the sheet gone"
         );
         root.update(cx, |root, cx| root.back(cx));
@@ -5219,26 +5302,17 @@ mod tests {
         assert_eq!(top(&stack, cx), None, "Back did not pop");
         assert_eq!(
             placed(cx),
-            (true, false, false),
+            (true, false, false, false),
             "a program sliding off is drawn, in front, without the keys, its pages with it"
         );
         run_out(cx);
         assert_eq!(
             placed(cx),
-            (false, false, true),
-            "a program left stays seated, out of front, its pages hidden"
+            (false, false, true, true),
+            "a program left stays seated, out of front, its pages hidden, and waits for no draw"
         );
 
-        let words = consent::Words {
-            title: consent::ACCOUNT,
-            said: "Root test".into(),
-            id: None,
-            shown: None,
-            described: false,
-            card: Default::default(),
-            removal: None,
-        };
-        let mut told = consent::queue(PROGRAM, 0, words).expect("queued");
+        let mut told = consent::queue(PROGRAM, 0, Default::default()).expect("queued");
         root.update(cx, |root, cx| root.consent_moved(cx));
         cx.run_until_parked();
         assert!(
@@ -5286,48 +5360,122 @@ mod tests {
         );
     }
 
-    #[gpui_kit::test]
-    fn the_pages_keep_the_capsule_clear_where_it_is_drawn_and_a_press_there_closes(
-        cx: &mut TestAppContext,
+    fn one_page(
+        root: &Entity<Root>,
+        program: &'static str,
+        children: Vec<view_wire::Node>,
+        cx: &mut VisualTestContext,
     ) {
-        const CAPPED: &str = "phone-capsule-test";
-        let (root, _, cx) = phone(cx);
         let shared = root.read_with(cx, |root, _| root.shared.clone());
-        ducktape_host::runtime::seat_for_test(&shared.net.network, CAPPED, 320);
-        let kept = |cx: &mut VisualTestContext| {
-            root.read_with(cx, |root, _| root.capsules_kept_clear.clone())
+        let shown = view_wire::Frame {
+            root: Some(view_page_of("page", 0, false, children)),
+            ..Default::default()
         };
-        assert_eq!(kept(cx), Vec::new(), "nothing kept clear on Home");
-
-        root.update(cx, |root, cx| root.open(CAPPED, cx));
+        let still = view_wire::Frame {
+            unchanged: true,
+            ..Default::default()
+        };
+        let network = &shared.net.network;
+        ducktape_host::runtime::seat_ticking_for_test(network, program, 320, &[shown, still]);
+        root.update(cx, |root, cx| root.open(program, cx));
         run_out(cx);
-        let capsule = cx
-            .debug_bounds("capsule")
-            .expect("the capsule over the program");
-        assert_eq!(
-            kept(cx),
-            vec![capsule],
-            "the pages keep the capsule clear where it is drawn"
-        );
-
-        let close = point(capsule.right() - px(look::HIT / 2.), capsule.center().y);
-        cx.simulate_click(close, gpui_kit::Modifiers::none());
         run_out(cx);
-        assert!(
-            root.read_with(cx, |root, cx| root.page(cx) == Page::Root(Tab::Home)),
-            "a press in the kept rect's right half is the capsule's ×"
-        );
-        assert_eq!(
-            kept(cx),
-            Vec::new(),
-            "nothing kept clear once the program is off"
-        );
     }
 
-    /// A view's frame root showing the page `key`, `depth` over its root,
-    /// hearing Back when `back`.
+    fn marked_row(back: bool) -> view_wire::Node {
+        let style = div()
+            .h(px(look::HEADER))
+            .flex()
+            .items_center()
+            .pl(px(8.))
+            .pr(px(96.))
+            .style()
+            .clone();
+        let words = div().flex_1().min_w_0().h(px(20.)).style().clone();
+        view_wire::Node::Container(view_wire::ContainerNode {
+            id: Some(view_wire::ElementIdWire::Name("row".into())),
+            style: ducktape_host::render::test_style(style),
+            interactivity: Some(Box::new(view_wire::Interactivity {
+                title_row: Some(view_wire::TitleRow { back }),
+                ..Default::default()
+            })),
+            children: vec![view_wire::Node::Container(view_wire::ContainerNode {
+                id: None,
+                style: ducktape_host::render::test_style(words),
+                interactivity: None,
+                children: Vec::new(),
+            })],
+        })
+    }
+
+    fn told_height(root: &Entity<Root>, cx: &mut VisualTestContext) -> f32 {
+        let body = root.read_with(cx, |root, cx| root.top_seat(cx)?.read(cx).body());
+        body.expect("the program on top is placed").1
+    }
+
+    #[gpui_kit::test]
+    fn the_controls_stand_in_the_title_row_a_view_marks(cx: &mut TestAppContext) {
+        const LEADS: &str = "phone-row-test";
+        const RETURNS: &str = "phone-row-with-back-test";
+        let (root, _, cx) = phone(cx);
+        one_page(&root, LEADS, vec![marked_row(false)], cx);
+        let back = cx.debug_bounds("title-row/back").expect("the way back");
+        let more = cx.debug_bounds("title-row/more").expect("the menu");
+        let width = root.read_with(cx, |root, _| root.width);
+        assert_eq!(back.left(), px(8.), "first in the row");
+        assert_eq!(more.right(), px(width - 8.), "last, in the room once kept");
+        assert_eq!(back.top(), more.top());
+        let whole = told_height(&root, cx);
+
+        cx.simulate_click(more.center(), gpui_kit::Modifiers::none());
+        run_out(cx);
+        assert_eq!(
+            root.read_with(cx, |root, _| root.sheet),
+            Some(Sheet::Program(LEADS))
+        );
+        root.update(cx, |root, cx| root.close_sheet(cx));
+        run_out(cx);
+        cx.simulate_click(back.center(), gpui_kit::Modifiers::none());
+        run_out(cx);
+        let home = |root: &Root, cx: &App| root.page(cx) == Page::Root(Tab::Home);
+        assert!(root.read_with(cx, home), "the way back leads to Home");
+
+        one_page(&root, RETURNS, vec![marked_row(true)], cx);
+        assert!(cx.debug_bounds("title-row/back").is_none(), "two ways back");
+        assert!(cx.debug_bounds("title-row/more").is_some());
+        assert_eq!(told_height(&root, cx), whole);
+    }
+
+    #[gpui_kit::test]
+    fn a_view_with_no_title_row_is_drawn_under_the_shells(cx: &mut TestAppContext) {
+        const BARE: &str = "phone-no-row-test";
+        const MARKED: &str = "phone-one-row-test";
+        ducktape_host::contract::testing::touch_first_for_test(true);
+        let (root, _, cx) = phone(cx);
+        one_page(&root, MARKED, vec![marked_row(false)], cx);
+        let whole = told_height(&root, cx);
+        one_page(&root, BARE, vec![strip(Some("top"), 100., Some(2000.))], cx);
+        let [top] = swipe::published().claimed[..] else {
+            panic!("the view's first line is not drawn");
+        };
+        let row = cx.debug_bounds("title-row/back").expect("the way back");
+        assert!(row.bottom() <= top.bounds.top(), "the row covers the view");
+        assert_eq!(told_height(&root, cx), whole - look::HEADER);
+
+        cx.simulate_click(row.center(), gpui_kit::Modifiers::none());
+        run_out(cx);
+        assert_eq!(
+            root.read_with(cx, |root, cx| root.page(cx).unseated()),
+            Page::Program(MARKED, 0),
+            "back to the program under it"
+        );
+        ducktape_host::contract::testing::touch_first_for_test(false);
+    }
+
+    /// A view's frame root showing the page `key`, a title row at its top,
+    /// `depth` over its root, hearing Back when `back`.
     fn view_page(key: &str, depth: u32, back: bool) -> view_wire::Node {
-        view_page_of(key, depth, back, Vec::new())
+        view_page_of(key, depth, back, vec![marked_row(back)])
     }
 
     /// [`view_page`] holding `children`, top to bottom.
@@ -5458,7 +5606,7 @@ mod tests {
         assert_eq!(frames(cx), 0, "a frame asked for once still");
 
         root.update(cx, |root, _| {
-            root.alert = Some(("Alert", "Over the program".into()))
+            root.alert = Some((Phrase::as_is("Alert"), Phrase::as_is("Over the program")))
         });
         root.update(cx, |root, cx| root.drag(width / 4., 0., cx));
         assert_eq!(finger(cx), None, "the view's page followed under an alert");
@@ -5568,7 +5716,7 @@ mod tests {
         assert!(swipe::published().open);
 
         root.update(cx, |root, cx| {
-            root.alert("Alert", "Over the view".into(), cx)
+            root.alert(Phrase::as_is("Alert"), Phrase::as_is("Over the view"), cx)
         });
         run_out(cx);
         assert!(!swipe::published().open, "a swipe began under an alert");
@@ -6101,7 +6249,7 @@ mod tests {
         run_out(cx);
 
         root.update(cx, |root, cx| {
-            root.alert("Alert", "Over the tab".into(), cx)
+            root.alert(Phrase::as_is("Alert"), Phrase::as_is("Over the tab"), cx)
         });
         run_out(cx);
         assert!(!swipe::published().tabs, "a swipe began under an alert");
@@ -6349,7 +6497,7 @@ mod tests {
         let shared = cx.update(|cx| Shared::for_test(Default::default(), Default::default(), cx));
         let stack = cx.new(|_| Stack::default());
         cx.update(|cx| {
-            let registrar = crate::push::Registrar::start(shared.clone(), cx);
+            let (device, registrar) = registrar(&shared, cx);
             keep_stack(&shared, &stack, Keeper::at(path.to_owned()), cx);
             cx.set_global(Phone {
                 shared: shared.clone(),
@@ -6357,6 +6505,7 @@ mod tests {
                 window: None,
                 waiting: Vec::new(),
                 notices: Vec::new(),
+                device,
                 registrar,
             })
         });

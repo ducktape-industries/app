@@ -1,6 +1,7 @@
 //! What the Artifact window's files show: the pages this window opened, and the folder of the
 //! page it opened first as a tree, each folder listed a page at a time once it is opened.
 
+use ducktape_host::locale::{Phrase, Tongue, Words};
 use ducktape_host::runtime::artifact::{Entry, Listed};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -12,7 +13,7 @@ pub(super) enum Listing {
         next: Option<Vec<u8>>,
         asked_more: bool,
     },
-    Failed(String),
+    Failed(Phrase),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -23,7 +24,7 @@ pub(super) struct Ask {
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Row {
-    Head(String),
+    Head(Words),
     Opened {
         link: String,
         name: String,
@@ -50,7 +51,7 @@ pub(super) enum Row {
     },
     Failed {
         folder: String,
-        words: String,
+        words: Phrase,
         depth: usize,
     },
 }
@@ -183,7 +184,7 @@ impl Explorer {
         })
     }
 
-    pub(super) fn answered(&mut self, ask: &Ask, answer: Result<Listed, String>) {
+    pub(super) fn answered(&mut self, ask: &Ask, answer: Result<Listed, Phrase>) {
         let listing = self.listed.get_mut(&ask.folder);
         let next_page = ask.after.is_some();
         match (listing, answer, next_page) {
@@ -219,10 +220,10 @@ impl Explorer {
         self.find = text;
     }
 
-    pub(super) fn rows(&self, current: Option<&str>, t: ducktape_host::locale::Tongue) -> Vec<Row> {
+    pub(super) fn rows(&self, current: Option<&str>, t: Tongue) -> Vec<Row> {
         let find = self.find.trim().to_lowercase();
         let found = |name: &str| find.is_empty() || name.to_lowercase().contains(&find);
-        let mut rows = vec![Row::Head(t.says("Opened", "열어 본 항목").to_owned())];
+        let mut rows = vec![Row::Head(t.says("Opened", "열어 본 항목"))];
         rows.extend(self.opened.iter().rev().filter_map(|link| {
             let name = name_of(link);
             found(&name).then(|| Row::Opened {
@@ -234,7 +235,7 @@ impl Explorer {
         let Some(root) = &self.root else {
             return rows;
         };
-        rows.push(Row::Head(path_of(root)));
+        rows.push(Row::Head(Words::as_is(path_of(root))));
         match find.is_empty() {
             true => self.tree(root, 0, current, &mut rows),
             false => self.found(root, &found, current, &mut rows),

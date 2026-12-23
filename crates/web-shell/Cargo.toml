@@ -13,6 +13,8 @@ publish = false
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+# the policy an artifact is served under
+ducktape-artifact-fence.workspace = true
 design.workspace = true
 view-wire.workspace = true
 serde_json.workspace = true
@@ -23,6 +25,9 @@ ducktape-av = { path = "../av" }
 ducktape-host-web = { path = "../host-web" }
 ducktape-app = { path = "../..", default-features = false }
 ducktape-phone = { path = "../phone", default-features = false, features = ["recovery"] }
+ducktape-web-store = { path = "../web-store" }
+# this page enrolled for pushes with each network it is on
+push = { package = "ducktape-push", path = "../push" }
 noded-client = { path = "../noded-client", features = ["commonware", "mldsa"] }
 # the ML-DSA-65 key this browser moves to, signed here from its sealed seed
 mldsa.workspace = true
@@ -35,13 +40,14 @@ abi.workspace = true
 commonware-cryptography.workspace = true
 commonware-codec.workspace = true
 commonware-utils = "2026.11.0"
+async-channel = "2"
 futures.workspace = true
 rand.workspace = true
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
 tokio = { version = "1", features = ["sync"] }
-web-sys = { version = "0.3", features = ["Blob", "BlobPropertyBag", "BroadcastChannel", "console", "CssStyleDeclaration", "Crypto", "CryptoKey", "DataTransfer", "DataTransferItemList", "CryptoKeyPair", "Document", "DomException", "DomStringList", "Element", "Event", "EventTarget", "File", "FileList", "HtmlAnchorElement", "HtmlElement", "HtmlIFrameElement", "HtmlInputElement", "IdbDatabase", "IdbFactory", "IdbObjectStore", "IdbOpenDbRequest", "IdbRequest", "IdbTransaction", "IdbTransactionMode", "Location", "MediaQueryList", "MessageChannel", "MessageEvent", "MessagePort", "Navigator", "StorageManager", "Node", "Notification", "NotificationOptions", "NotificationPermission", "PushManager", "PushSubscription", "PushSubscriptionOptionsInit", "ReadableStream", "ReadableStreamDefaultReader", "RequestCache", "RequestInit", "Response", "ServiceWorkerContainer", "ServiceWorkerRegistration", "SubtleCrypto", "Url", "UrlSearchParams", "VisibilityState", "Window"] }
+web-sys = { version = "0.3", features = ["Blob", "BlobPropertyBag", "BroadcastChannel", "console", "CssStyleDeclaration", "Crypto", "CryptoKey", "DataTransfer", "DataTransferItemList", "CryptoKeyPair", "Document", "DomException", "DomStringList", "Element", "Event", "EventTarget", "File", "FileList", "HtmlAnchorElement", "HtmlElement", "HtmlIFrameElement", "HtmlInputElement", "IdbDatabase", "IdbFactory", "IdbObjectStore", "IdbOpenDbRequest", "IdbRequest", "IdbTransaction", "IdbTransactionMode", "Location", "MediaQueryList", "MessageChannel", "MessageEvent", "MessagePort", "Navigator", "StorageManager", "Node", "Notification", "NotificationOptions", "NotificationPermission", "PushEncryptionKeyName", "PushManager", "PushSubscription", "PushSubscriptionOptionsInit", "ReadableStream", "ReadableStreamDefaultReader", "RegistrationOptions", "RequestCache", "RequestInit", "Response", "ServiceWorker", "ServiceWorkerContainer", "ServiceWorkerRegistration", "ServiceWorkerState", "SubtleCrypto", "Url", "UrlSearchParams", "VisibilityState", "Window"] }
 console_error_panic_hook = "0.1"
 
 [target.'cfg(target_family = "wasm")'.dev-dependencies]

@@ -88,18 +88,25 @@ fn owner_style(node: &wire::Node) -> Option<wire::StyleId> {
     }
 }
 
-fn couples(node: &wire::Node, child_at: usize) -> bool {
+pub(super) fn floats(node: &wire::Node, child_at: usize) -> bool {
     match node {
         wire::Node::Overlay { .. } => child_at > 0,
         wire::Node::Sheet { .. } | wire::Node::Deferred { .. } | wire::Node::Anchored { .. } => {
             true
         }
+        _ => false,
+    }
+}
+
+fn couples(node: &wire::Node, child_at: usize) -> bool {
+    let turns = match node {
         wire::Node::Container(view_wire::ContainerNode {
             interactivity: Some(interactivity),
             ..
         }) => interactivity.page.is_some(),
         _ => false,
-    }
+    };
+    turns || floats(node, child_at)
 }
 
 pub(super) fn places(root: &wire::Node) -> HashMap<AuthoredPath, Place> {

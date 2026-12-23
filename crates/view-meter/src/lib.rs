@@ -18,21 +18,31 @@ use wasmparser::{
 
 mod accepts;
 
-/// The one wasm feature set every view runner accepts: what Rust's
-/// `wasm32-unknown-unknown` emits (MVP, mutable globals, sign extension,
-/// non-trapping float-to-int, multi-value, bulk memory, reference types).
-/// No tail calls, threads, exceptions, GC, multi-memory or memory64; and no
-/// SIMD, which Rust emits only when asked and no view asks for (the pass
-/// would charge it as wasmtime does, 1 per operator: adding it is this one
-/// line).
+/// The one wasm feature set every view runner accepts, `view-abi`'s: a view is checked against the
+/// same list when it is built. The pass charges each operator as wasmtime does, so a name the list
+/// gains does not build here until [`feature`] says which it is.
 /// Both runners apply it through [`accepts`], which validates against it
 /// before anything is compiled.
-pub const FEATURES: WasmFeatures = WasmFeatures::WASM1
-    .union(WasmFeatures::SIGN_EXTENSION)
-    .union(WasmFeatures::SATURATING_FLOAT_TO_INT)
-    .union(WasmFeatures::MULTI_VALUE)
-    .union(WasmFeatures::BULK_MEMORY)
-    .union(WasmFeatures::REFERENCE_TYPES);
+pub const FEATURES: WasmFeatures = {
+    let mut features = WasmFeatures::WASM1;
+    let mut at = 0;
+    while at < view_abi::WASM_FEATURES.len() {
+        features = features.union(feature(view_abi::WASM_FEATURES[at]));
+        at += 1;
+    }
+    features
+};
+
+const fn feature(name: &str) -> WasmFeatures {
+    match name.as_bytes() {
+        b"sign-extension" => WasmFeatures::SIGN_EXTENSION,
+        b"saturating-float-to-int" => WasmFeatures::SATURATING_FLOAT_TO_INT,
+        b"multi-value" => WasmFeatures::MULTI_VALUE,
+        b"bulk-memory" => WasmFeatures::BULK_MEMORY,
+        b"reference-types" => WasmFeatures::REFERENCE_TYPES,
+        _ => panic!("view-abi names a wasm feature this pass does not meter"),
+    }
+}
 
 /// The export the pass adds: the fuel left of the slice the call is in, a
 /// mutable `i64` global the host sets before every call and reads after it.

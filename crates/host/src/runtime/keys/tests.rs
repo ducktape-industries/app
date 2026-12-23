@@ -16,14 +16,14 @@ fn asks_read_as_their_requests() {
         call: vec![1, 2],
     };
     assert_eq!(
-        Ask::read(Capability::Key, "mls", &methods::encode(&asked)),
+        Ask::read(Capability::Key, "mls", &wire::encode(&asked)),
         Some(Ok(Ask::Call("chat".into(), vec![1, 2])))
     );
     assert_eq!(
         Ask::read(
             Capability::Key,
             "mls_turn",
-            &methods::encode(&"chat".to_owned())
+            &wire::encode(&"chat".to_owned())
         ),
         Some(Ok(Ask::Turn("chat".into())))
     );

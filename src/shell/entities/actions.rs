@@ -1,5 +1,6 @@
 //! Spotlight's rows and the running of one: the one list of what a person can find and run,
 //! and the one way a row runs, which Spotlight and the app gateway both use.
+use ducktape_host::locale::{Phrase, Words, phrase};
 use gpui_kit::{App, AsyncApp, Entity};
 
 use super::{ActSpot, Entities, Overlays, Picked, Spot};
@@ -18,7 +19,7 @@ pub(crate) fn rows(app: &Entities, query: &str, cx: &App) -> Vec<super::SpotRow>
             let prefs = reads.read(&app.prefs).get();
             let held = reads.read(&app.nets).held();
             let nets = super::overlay_drawn::spot_networks(windows, &held, known, prefs, reads);
-            let t = ducktape_host::locale::Tongue::read(reads);
+            let t = ducktape_host::locale::read(reads);
             let offered =
                 super::overlay_drawn::offered_on(&nets, windows, prefs, keeps_above, framed, t);
             (offered, windows.chain_in_front(reads))
@@ -80,13 +81,15 @@ pub(crate) async fn act(act: ActSpot) -> Ran {
     }
 }
 
-pub(crate) fn said(title: &str, ran: &Ran, t: ducktape_host::locale::Tongue) -> String {
+pub(crate) fn said(title: &str, ran: &Ran) -> Phrase {
     match ran {
-        Ran::Done(said) if said.is_empty() => title.to_owned(),
-        Ran::Done(said) => said.clone(),
-        Ran::Refused(reason) => format!("{title}: {reason}"),
-        Ran::Cancelled => t.says(format!("{title}: let go"), format!("{title}: 취소됨")),
-        Ran::Unconfirmed => t.says(
+        Ran::Done(said) if said.is_empty() => Phrase::as_is(title.to_owned()),
+        Ran::Done(said) => Phrase::as_is(said.clone()),
+        Ran::Refused(reason) => {
+            Phrase::each(|t| Words::as_is(format!("{title}: {}", reason.of(t))))
+        }
+        Ran::Cancelled => phrase(format!("{title}: let go"), format!("{title}: 취소됨")),
+        Ran::Unconfirmed => phrase(
             format!("{title}: it could not be confirmed done"),
             format!("{title}: 완료 확인 불가"),
         ),
@@ -99,7 +102,7 @@ fn act_said(app: &Entities, spot: ActSpot, cx: &mut App) {
         let title = spot.title.clone();
         let ran = act(spot).await;
         cx.update(|cx| {
-            let said = said(&title, &ran, ducktape_host::locale::Tongue::of(cx));
+            let said = said(&title, &ran);
             toast.update(cx, |toast, cx| match ran {
                 Ran::Done(_) | Ran::Cancelled => toast.done(said, cx),
                 Ran::Refused(_) | Ran::Unconfirmed => toast.failed(said, cx),

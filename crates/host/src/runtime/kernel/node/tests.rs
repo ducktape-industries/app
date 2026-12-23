@@ -17,7 +17,7 @@ fn refused(view: &mut View, id: u64) -> (String, String) {
 #[test]
 fn a_nameless_changes_subscription_is_malformed() {
     let mut view = view();
-    changes(&mut view, 1, &methods::encode(&String::new()));
+    changes(&mut view, 1, &wire::encode(&String::new()));
     assert_eq!(
         refused(&mut view, 1),
         (
@@ -38,7 +38,7 @@ async fn a_host_that_runs_no_node_mints_no_invite() {
         seat: Some(crate::backend::test_seat("test-network")),
         on: crate::runtime::roster::On::none(),
     };
-    let ask = methods::encode(&methods::CreateInvite { ttl_days: 7 });
+    let ask = wire::encode(&methods::CreateInvite { ttl_days: 7 });
     let refusal = invite(node, ask).await.unwrap_err();
     assert_eq!(refusal.code, refusal::INVITE_UNSUPPORTED);
     assert_eq!(
@@ -70,7 +70,7 @@ const TIP: noded::Tip = noded::Tip {
 };
 
 fn call_registry() -> Vec<u8> {
-    methods::encode(&methods::Call {
+    wire::encode(&methods::Call {
         target: "programs".into(),
         body: vec![1, 2, 3],
     })
@@ -140,10 +140,10 @@ async fn a_large_blob_is_read_whole() {
         noded::route::BLOB_GET,
         Mode::Answer(abi::encode(&Some(framed))),
     )]);
-    let ask = methods::encode(&format!("sha256:{}", abi::hex(id.digest())));
+    let ask = wire::encode(&format!("sha256:{}", abi::hex(id.digest())));
     let answer = blob_get(fake.node.clone(), ask).await.unwrap();
     assert_eq!(
-        methods::decode::<Option<Vec<u8>>>(&answer).unwrap(),
+        wire::decode::<Option<Vec<u8>>>(&answer).unwrap(),
         Some(body)
     );
 }
@@ -180,7 +180,7 @@ async fn a_failed_save_leaves_the_file_it_would_replace() {
     let holding = fake_node(vec![(noded::route::BLOB_GET, Mode::Answer(framed))]);
     let chosen = std::future::ready(Ok(Some(path.clone())));
     let answer = saved(holding.node.clone(), save(vec![digest, digest]), chosen).await;
-    assert_eq!(answer, Ok(methods::encode(&true)));
+    assert_eq!(answer, Ok(wire::encode(&true)));
     assert_eq!(std::fs::read(&path).unwrap(), b"newnew");
     let beside = std::fs::read_dir(dir.path()).unwrap().count();
     assert_eq!(beside, 1, "the new file took the old one's place");
@@ -218,9 +218,13 @@ fn counted_changes_node(
     handle().spawn(async move {
         use futures::{SinkExt as _, StreamExt as _};
         let listener = tokio::net::TcpListener::from_std(listener).unwrap();
-        while let Ok((stream, _)) = listener.accept().await {
+        while let Ok((mut stream, _)) = listener.accept().await {
             let (taken, gone, paced) = (taken.clone(), gone.clone(), paced.clone());
             tokio::spawn(async move {
+                let line = request_line(&stream).await;
+                if line.contains(noded::route::CAPABILITIES) {
+                    return answer(&mut stream, "404 Not Found", b"").await;
+                }
                 // anything but the socket (a `chain.heads` status read) is dropped
                 let Ok(mut socket) = tokio_tungstenite::accept_async(stream).await else {
                     return;
@@ -272,7 +276,7 @@ fn followers_of_one_programs_changes_share_one_socket() {
     follow_changes(&mut second, 1, node, "chat".into());
     let block = |height: u64| wire::Event::Response {
         id: 1,
-        result: Ok(methods::encode(&Some(methods::Change {
+        result: Ok(wire::encode(&Some(methods::Change {
             height,
             keys: vec![format!("row/{height}").into_bytes()],
         }))),
@@ -356,7 +360,9 @@ fn flaky_changes_node() -> Flaky {
                     };
                     return answer(&mut stream, "200 OK", &abi::encode(&status)).await;
                 }
-                if line.contains(noded::route::WATCH) {
+                let unserved = line.contains(noded::route::WATCH)
+                    || line.contains(noded::route::CAPABILITIES);
+                if unserved {
                     return answer(&mut stream, "404 Not Found", b"").await;
                 }
                 let page = page.lock().unwrap().clone();
@@ -570,7 +576,7 @@ fn a_reconnect_opens_a_views_subscriptions_again_on_the_new_node() {
     let items = drained(&view, 3);
     let item = |change: Option<methods::Change>| wire::Event::Response {
         id: 1,
-        result: Ok(methods::encode(&change)),
+        result: Ok(wire::encode(&change)),
         done: false,
     };
     let block = methods::Change {
@@ -768,15 +774,33 @@ fn uploaded_frame(upload: &[u8]) -> noded::Frame {
     abi::decode(&upload[4..4 + len]).unwrap()
 }
 
-/// One connection to a [`put_node`]: a changes socket, or one request.
-async fn serve_put(stream: tokio::net::TcpStream, mut put: Put) {
+/// What a socket tells an upload.
+enum Told {
+    Heads,
+    Changes,
+}
+
+fn told_on(line: &str) -> Option<Told> {
+    let heads = format!("GET {} ", noded::route::HEADS);
+    let changes = format!("GET {}/", noded::route::CHANGES);
+    match line {
+        line if line.starts_with(&heads) => Some(Told::Heads),
+        line if line.starts_with(&changes) => Some(Told::Changes),
+        _ => None,
+    }
+}
+
+/// One connection to a [`put_node`]: its heads, its program's changes, or one request.
+async fn serve_put(mut stream: tokio::net::TcpStream, mut put: Put) {
     use futures::{SinkExt as _, StreamExt as _};
     use tokio::io::AsyncWriteExt as _;
     let mut head = [0; 64];
     let read = stream.peek(&mut head).await.unwrap();
     let line = String::from_utf8_lossy(&head[..read]).into_owned();
-    if let Some(program) = line.strip_prefix("GET /v1/changes/") {
-        let blocks = program.starts_with(noded::RECENT) || program.starts_with("%24recent");
+    if line.contains(noded::route::CAPABILITIES) {
+        return answer(&mut stream, "404 Not Found", b"").await;
+    }
+    if let Some(told) = told_on(&line) {
         let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
         put.landing.wait_for(|landed| *landed).await.unwrap();
         let change = |height, key: Vec<u8>, value| {
@@ -801,9 +825,10 @@ async fn serve_put(stream: tokio::net::TcpStream, mut put: Put) {
             Some(_) => 8,
             None => TIP.height + noded::ANCHOR_WINDOW,
         };
-        if blocks {
-            let block = change(height, b"tip".to_vec(), Vec::new());
-            socket.send(block).await.unwrap();
+        if matches!(told, Told::Heads) {
+            let head = abi::encode(&head_at(height));
+            let head = tokio_tungstenite::tungstenite::Message::Binary(head);
+            socket.send(head).await.unwrap();
             let _ = socket.close(None).await;
         } else if put.carried.is_some() {
             use tokio_tungstenite::tungstenite::Message;
@@ -902,7 +927,7 @@ fn picked(file: u64, offset: u64, len: u64) -> methods::NewBlob {
 
 /// `op.put` of `blobs` as its ask checks it.
 fn asked(view: &View, blobs: Vec<methods::NewBlob>) -> Result<Vec<Blob>, wire::Error> {
-    blobs_of(view, &methods::encode(&methods::PutBlobs { blobs }))
+    blobs_of(view, &wire::encode(&methods::PutBlobs { blobs }))
 }
 
 /// The blobs of a put the ask takes.
@@ -980,7 +1005,7 @@ async fn a_put_answers_each_framed_blobs_sha256_once_the_bundle_is_held() {
         })
         .collect();
     assert_eq!(
-        methods::decode::<methods::Putting>(&answer.unwrap()).unwrap(),
+        wire::decode::<methods::Putting>(&answer.unwrap()).unwrap(),
         methods::Putting::Held(ids)
     );
     assert_eq!(
@@ -1211,12 +1236,7 @@ async fn a_block_heard_while_the_upload_went_is_read_by_the_wait_for_its_landing
     *fake.upload.lock().unwrap() = Some(upload);
     let (id, until) = (frame.body.id(), frame.body.until());
     let (tell, mut blocks) = futures::channel::mpsc::unbounded();
-    let carrying = noded::Change {
-        height: 8,
-        root: abi::Root([0; 32]),
-        writes: Vec::new(),
-    };
-    tell.unbounded_send(Ok(carrying)).unwrap();
+    tell.unbounded_send(Ok(head_at(8))).unwrap();
     let mut heard = None;
     {
         let mut lapse = std::pin::pin!(lapsed(&fake.node, &mut blocks, id, until, &mut heard));
@@ -1275,7 +1295,7 @@ fn unanswered_put_node() -> (Node, tokio::sync::watch::Receiver<bool>) {
 }
 
 async fn serve_unanswered_put(
-    stream: tokio::net::TcpStream,
+    mut stream: tokio::net::TcpStream,
     began: std::sync::Arc<tokio::sync::watch::Sender<bool>>,
     mut beginning: tokio::sync::watch::Receiver<bool>,
     cut: std::sync::Arc<tokio::sync::watch::Sender<bool>>,
@@ -1285,20 +1305,18 @@ async fn serve_unanswered_put(
     let mut head = [0; 64];
     let read = stream.peek(&mut head).await.unwrap();
     let line = String::from_utf8_lossy(&head[..read]).into_owned();
-    if let Some(program) = line.strip_prefix("GET /v1/changes/") {
-        let blocks = program.starts_with(noded::RECENT) || program.starts_with("%24recent");
+    if line.contains(noded::route::CAPABILITIES) {
+        return answer(&mut stream, "404 Not Found", b"").await;
+    }
+    if let Some(told) = told_on(&line) {
         let mut socket = tokio_tungstenite::accept_async(stream).await.unwrap();
-        if blocks {
+        if matches!(told, Told::Heads) {
             beginning.wait_for(|began| *began).await.unwrap();
             let until = TIP.height + noded::ANCHOR_WINDOW;
             for height in [until, until + 1] {
-                let change = noded::Change {
-                    height,
-                    root: abi::Root([0; 32]),
-                    writes: vec![(b"tip".to_vec(), Some(Vec::new()))],
-                };
-                let block = tokio_tungstenite::tungstenite::Message::Binary(abi::encode(&change));
-                socket.send(block).await.unwrap();
+                let head = abi::encode(&head_at(height));
+                let head = tokio_tungstenite::tungstenite::Message::Binary(head);
+                socket.send(head).await.unwrap();
             }
         }
         while socket.next().await.is_some() {}
@@ -1469,7 +1487,7 @@ async fn the_try_network_holds_a_put() {
         on: crate::runtime::roster::On::none(),
     };
     let asked = std::time::Instant::now();
-    let held = methods::decode(&put(node, blobs, |_| {}).await.unwrap()).unwrap();
+    let held = wire::decode(&put(node, blobs, |_| {}).await.unwrap()).unwrap();
     let methods::Putting::Held(ids) = held else {
         panic!("{held:?}");
     };
@@ -1518,44 +1536,31 @@ fn change_item(height: Option<u64>) -> wire::Event {
     });
     wire::Event::Response {
         id: 1,
-        result: Ok(methods::encode(&change)),
+        result: Ok(wire::encode(&change)),
         done: false,
     }
 }
 
-/// A view off screen (a phone's seated pane on another tab) holds no
-/// socket, and the node is asked for none; on screen it opens the feed, is
-/// told first to re-read what moved while it was away (`None`), and hears
-/// the blocks; off screen again it lets go, and the socket no view holds
-/// closes. Before, every seated view held its program's socket whether or
-/// not anyone saw it: a phone on its Home tab followed every program on
-/// the network, about a megabyte a minute on duckpond.
 #[test]
-fn a_view_off_screen_holds_no_socket() {
+fn a_phones_view_opens_its_feed_once_it_shows_and_keeps_it_until_its_app_is_behind_another() {
     let watched = counted_changes_node(&[5], None);
+    let (front, in_front) = tokio::sync::watch::channel(true);
     let mut view = view();
     view.set_visible(false);
+    view.in_front = in_front;
     follow_changes(&mut view, 1, watched.node.clone(), "chat".into());
-    std::thread::sleep(std::time::Duration::from_millis(300));
-    assert_eq!(
-        counted(&watched.opened, 0),
-        0,
-        "a socket with no one to see it"
-    );
     assert_eq!(drained(&view, 0), []);
     view.set_visible(true);
-    assert_eq!(
-        drained(&view, 2),
-        [change_item(None), change_item(Some(5))],
-        "back on screen: re-read, then the blocks"
-    );
+    let from_the_start = [change_item(None), change_item(Some(5))];
+    assert_eq!(drained(&view, 2), from_the_start, "shown first");
     assert_eq!(counted(&watched.opened, 1), 1);
     view.set_visible(false);
-    assert_eq!(
-        counted(&watched.closed, 1),
-        1,
-        "off screen, the socket closes"
-    );
+    front.send_replace(false);
+    assert_eq!(counted(&watched.closed, 1), 1, "behind another app");
+    front.send_replace(true);
+    view.set_visible(true);
+    assert_eq!(drained(&view, 2), from_the_start, "shown again");
+    assert_eq!(counted(&watched.opened, 2), 2);
 }
 
 /// Behind another app (a phone's lifecycle, `set_in_front`) no view holds
@@ -1588,10 +1593,8 @@ fn an_app_behind_another_holds_no_socket() {
     assert_eq!(counted(&watched.opened, 2), 2);
 }
 
-/// `chain.heads` asks the node nothing for a view off screen, and starts
-/// asking once it is on screen.
 #[test]
-fn heads_off_screen_ask_nothing() {
+fn heads_begin_once_a_view_shows_and_go_on_while_it_is_covered() {
     let fake = heads_node(5);
     let mut view = view();
     view.set_visible(false);
@@ -1601,11 +1604,9 @@ fn heads_off_screen_ask_nothing() {
     assert_eq!(fake.sockets.recv().unwrap(), Socket::Opened);
     assert_eq!(heard(&view, 1), [head_item(5)]);
     view.set_visible(false);
-    assert_eq!(fake.sockets.recv().unwrap(), Socket::Closed);
     fake.tip.send_replace(8);
-    view.set_visible(true);
-    assert_eq!(fake.sockets.recv().unwrap(), Socket::Opened);
-    assert_eq!(heard(&view, 1), [head_item(8)], "back, the newest head");
+    assert_eq!(heard(&view, 1), [head_item(8)], "covered");
+    assert_eq!(fake.sockets.try_recv().ok(), None, "the same socket");
 }
 
 #[derive(Debug, PartialEq)]
@@ -1637,7 +1638,7 @@ fn head_item(height: u64) -> wire::Event {
     };
     wire::Event::Response {
         id: 1,
-        result: Ok(methods::encode(&head)),
+        result: Ok(wire::encode(&head)),
         done: false,
     }
 }
@@ -1656,9 +1657,13 @@ fn heads_node(tip: u64) -> HeadsNode {
     handle().spawn(async move {
         use futures::{SinkExt as _, StreamExt as _};
         let listener = tokio::net::TcpListener::from_std(listener).unwrap();
-        while let Ok((stream, _)) = listener.accept().await {
+        while let Ok((mut stream, _)) = listener.accept().await {
             let (told, mut heads) = (told.clone(), heads.clone());
             tokio::spawn(async move {
+                let line = request_line(&stream).await;
+                if line.contains(noded::route::CAPABILITIES) {
+                    return answer(&mut stream, "404 Not Found", b"").await;
+                }
                 let Ok(socket) = tokio_tungstenite::accept_async(stream).await else {
                     return;
                 };
@@ -1721,7 +1726,7 @@ fn followers_of_the_heads_share_one_socket_and_a_late_one_starts_at_the_newest()
 #[test]
 fn a_heads_slot_holds_the_newest_head() {
     let head = |height| -> Answer {
-        Ok(methods::encode(&methods::Head {
+        Ok(wire::encode(&methods::Head {
             height,
             time: 0,
             id: [0; 32],
@@ -1746,7 +1751,7 @@ fn two_blocks_before_a_take_are_one_reread() {
             height,
             keys: Vec::new(),
         };
-        Ok(methods::encode(&Some(change)))
+        Ok(wire::encode(&Some(change)))
     };
     let slot = Slot::merging(coalesced);
     slot.offer(block(5));
@@ -1763,49 +1768,6 @@ fn two_blocks_before_a_take_are_one_reread() {
     let refused = || Err(wire::Error::new(refusal::NODE_FAILED, "refused"));
     assert_eq!(coalesced(Some(block(8)), refused()), refused());
     assert_eq!(coalesced(Some(refused()), block(9)), refused());
-}
-
-/// A view's feed is wanted while the app is in front, where its screen
-/// gates it (a phone's view) while it is on screen, and while its pane is
-/// presented: a desktop window behind another keeps its feed.
-#[test]
-fn a_feed_is_wanted_in_front_and_on_a_phone_on_screen() {
-    assert!(
-        wanted(true, None, Some(true)),
-        "a desktop pane, focused or not"
-    );
-    assert!(wanted(true, Some(true), Some(true)));
-    assert!(
-        !wanted(true, Some(false), Some(true)),
-        "a phone's view off screen"
-    );
-    assert!(!wanted(false, None, Some(true)), "behind another app");
-    assert!(
-        !wanted(true, None, Some(false)),
-        "a desktop pane not presented"
-    );
-    assert!(wanted(true, None, None), "a notifier");
-}
-
-#[test]
-fn a_view_not_presented_holds_no_socket() {
-    let watched = counted_changes_node(&[5], None);
-    let mut view = view();
-    view.set_presented(false);
-    follow_changes(&mut view, 1, watched.node.clone(), "chat".into());
-    view.set_presented(true);
-    assert_eq!(
-        drained(&view, 2),
-        [change_item(None), change_item(Some(5))],
-        "presented: re-read, then the blocks"
-    );
-    assert_eq!(counted(&watched.opened, 1), 1);
-    view.set_presented(false);
-    assert_eq!(
-        counted(&watched.closed, 1),
-        1,
-        "not presented, the socket closes"
-    );
 }
 
 /// A request (`Connection::on`) is asked of its own network's node while
@@ -1859,7 +1821,7 @@ fn a_query_is_signed_by_its_networks_seated_key_else_the_devices_reader() {
             respond(&mut stream, "200 OK", &abi::encode(&Vec::<u8>::new()));
         }
     });
-    let ask = methods::encode(&methods::Call {
+    let ask = wire::encode(&methods::Call {
         target: "chat".into(),
         body: Vec::new(),
     });
@@ -1898,7 +1860,13 @@ fn a_changes_socket_whose_task_dies_ends_its_followers_with_why() {
         newest: None,
         ended: false,
     }));
-    let socket = standing::socket(client, "programs".into(), followers, Default::default());
+    let socket = standing::socket(
+        client,
+        "programs".into(),
+        Hears::Every,
+        followers,
+        Default::default(),
+    );
     let died = handle().block_on(handle().spawn(socket));
     assert!(
         died.is_err_and(|died| died.is_panic()),
@@ -2135,7 +2103,7 @@ fn watched(view: &mut View, id: u64, body: &[u8]) {
         target: "probe".into(),
         body: body.to_vec(),
     };
-    requested(view, id, "program.watch", methods::encode(&call));
+    requested(view, id, "program.watch", wire::encode(&call));
 }
 
 fn changes_of_probe(view: &mut View, id: u64) {
@@ -2143,7 +2111,7 @@ fn changes_of_probe(view: &mut View, id: u64) {
         view,
         id,
         "program.changes",
-        methods::encode(&"probe".to_owned()),
+        wire::encode(&"probe".to_owned()),
     );
 }
 
@@ -2169,13 +2137,10 @@ fn one_drain(view: &View) -> Vec<wire::Event> {
 }
 
 fn watch_item<A: AsRef<[u8]>>(id: u64, answer: Option<A>) -> wire::Event {
-    let result = match answer {
-        Some(bytes) => [&[1][..], bytes.as_ref()].concat(),
-        None => vec![0],
-    };
+    let pushed = methods::Pushed(answer.map(|bytes| bytes.as_ref().to_vec()));
     wire::Event::Response {
         id,
-        result: Ok(result),
+        result: Ok(wire::encode(&pushed)),
         done: false,
     }
 }
@@ -2195,7 +2160,7 @@ fn change_at(id: u64, height: u64, key: &[u8]) -> wire::Event {
     };
     wire::Event::Response {
         id,
-        result: Ok(methods::encode(&Some(change))),
+        result: Ok(wire::encode(&Some(change))),
         done: false,
     }
 }
@@ -2210,6 +2175,35 @@ fn pushed_block(
         root: abi::Root([0; 32]),
         writes: writes.iter().map(|key| (key.to_vec(), None)).collect(),
         answers,
+    }
+}
+
+#[test]
+fn the_app_hears_an_answer_as_it_stands_and_each_time_it_moves() {
+    let fake = watch_node(true);
+    let mut heard = StandingAnswer::of(&fake.node, "probe", b"x");
+    assert_eq!(seen(&fake), Seen::Opened);
+    let (id, frame) = asked_of(&fake);
+    assert_eq!(frame.body.payload, b"x");
+    let mut next = || handle().block_on(heard.next());
+    assert_eq!(next(), Some(Some(first(b"x", id))));
+    let block = |height, answers| {
+        let pushed = pushed_block(height, &[b"k"], answers);
+        fake.push.send(pushed).unwrap();
+    };
+    block(8, Vec::new());
+    block(9, vec![(id, noded::Outcome::Answered(b"y".to_vec()))]);
+    let told = next();
+    assert_eq!(told, Some(Some(b"y".to_vec())), "another write told it");
+    block(10, vec![(id, noded::Outcome::Moved)]);
+    assert_eq!(next(), Some(None));
+    drop(heard);
+    while seen(&fake) != Seen::Closed {}
+
+    for (body, routed) in [(&b"denied"[..], true), (&b"x"[..], false)] {
+        let fake = watch_node(routed);
+        let mut ended = StandingAnswer::of(&fake.node, "probe", body);
+        assert_eq!(handle().block_on(ended.next()), None);
     }
 }
 
@@ -2264,7 +2258,9 @@ fn views_watching_one_query_cost_one_ask_and_the_last_gone_drops_it() {
     let fake = watch_node(true);
     let mut keeper = view();
     on(&mut keeper, &fake);
-    changes_of_probe(&mut keeper, 1);
+    watched(&mut keeper, 1, b"kept");
+    assert_eq!(seen(&fake), Seen::Opened);
+    asked_of(&fake);
     let mut views: Vec<View> = (0..3)
         .map(|_| {
             let mut view = view();
@@ -2273,7 +2269,6 @@ fn views_watching_one_query_cost_one_ask_and_the_last_gone_drops_it() {
         })
         .collect();
     watched(&mut views[0], 1, b"x");
-    assert_eq!(seen(&fake), Seen::Opened);
     let (id, _) = asked_of(&fake);
     let held = first(b"x", id);
     assert_eq!(one_drain(&views[0]), [watch_item(1, Some(&held))]);
@@ -2451,17 +2446,19 @@ fn a_replacement_carries_its_predecessors_questions_and_the_node_is_asked_nothin
 }
 
 #[test]
-fn a_view_away_keeps_its_answers_and_back_hears_only_what_moved() {
+fn a_view_whose_app_was_behind_keeps_its_answers_and_hears_only_what_moved() {
     let fake = watch_node(true);
+    let (front, in_front) = tokio::sync::watch::channel(true);
     let mut view = view();
+    view.in_front = in_front;
     on(&mut view, &fake);
     watched(&mut view, 1, b"x");
     assert_eq!(seen(&fake), Seen::Opened);
     let (id, _) = asked_of(&fake);
     assert_eq!(one_drain(&view), [watch_item(1, Some(&first(b"x", id)))]);
-    view.presented.send_replace(false);
+    front.send_replace(false);
     assert_eq!(seen(&fake), Seen::Closed, "away, the socket closes");
-    view.presented.send_replace(true);
+    front.send_replace(true);
     assert_eq!(seen(&fake), Seen::Opened, "back");
     let (again, _) = asked_of(&fake);
     assert_eq!(again, id, "the question was held while away");
@@ -2477,6 +2474,46 @@ fn a_view_away_keeps_its_answers_and_back_hears_only_what_moved() {
 }
 
 #[test]
+fn a_covered_view_hears_each_block_and_nothing_is_read_again_when_it_shows() {
+    let fake = watch_node(true);
+    let mut view = view();
+    on(&mut view, &fake);
+    changes_of_probe(&mut view, 1);
+    watched(&mut view, 2, b"x");
+    assert_eq!(seen(&fake), Seen::Opened);
+    let (id, _) = asked_of(&fake);
+    let first_answer = watch_item(2, Some(&first(b"x", id)));
+    assert_eq!(one_drain(&view), [first_answer]);
+    let block = |height, key: &[u8], answer: &[u8]| {
+        let moved = noded::Outcome::Answered(answer.to_vec());
+        let pushed = pushed_block(height, &[key], vec![(id, moved)]);
+        fake.push.send(pushed).unwrap();
+    };
+    for (shows, height, key, answer) in [(false, 9, b"row/1", b"x1"), (true, 10, b"row/2", b"x2")] {
+        view.set_visible(shows);
+        block(height, key, answer);
+        assert_eq!(
+            one_drain(&view),
+            [change_at(1, height, key), watch_item(2, Some(answer))],
+            "shown: {shows}"
+        );
+    }
+    assert_eq!(fake.seen.try_recv().ok(), None, "the node is asked nothing");
+}
+
+#[test]
+fn a_standing_query_rides_a_feed_its_view_already_has_else_one_that_hears_no_key() {
+    let fake = watch_node(true);
+    let mut view = view();
+    on(&mut view, &fake);
+    changes_of_probe(&mut view, 1);
+    assert_eq!(seen(&fake), Seen::Opened);
+    let endpoint = fake.node.client.endpoint();
+    assert_eq!(standing::ridden(&view, endpoint, "probe"), Hears::Every);
+    assert_eq!(standing::ridden(&view, endpoint, "other"), Hears::NoKey);
+}
+
+#[test]
 fn a_view_that_takes_nothing_while_two_blocks_come_gets_one_reread_and_the_newest_answer() {
     let fake = watch_node(true);
     let (mut slow, mut quick) = (view(), view());
@@ -2486,6 +2523,7 @@ fn a_view_that_takes_nothing_while_two_blocks_come_gets_one_reread_and_the_newes
     watched(&mut slow, 2, b"x");
     assert_eq!(seen(&fake), Seen::Opened);
     let (id, _) = asked_of(&fake);
+    changes_of_probe(&mut quick, 2);
     watched(&mut quick, 1, b"x");
     let held = first(b"x", id);
     assert_eq!(one_drain(&quick), [watch_item(1, Some(&held))]);
@@ -2496,15 +2534,12 @@ fn a_view_that_takes_nothing_while_two_blocks_come_gets_one_reread_and_the_newes
     fake.push
         .send(pushed_block(9, &[b"b"], answered(b"a2")))
         .unwrap();
-    let mut heard = one_drain(&quick);
-    if heard == [watch_item(1, Some(b"a1"))] {
-        heard = one_drain(&quick);
-    }
-    assert_eq!(heard, [watch_item(1, Some(b"a2"))]);
+    let newest = watch_item(1, Some(b"a2"));
+    while !one_drain(&quick).contains(&newest) {}
     assert_eq!(one_drain(&slow), [watch_item(2, Some(&held))]);
     let reread = wire::Event::Response {
         id: 1,
-        result: Ok(methods::encode(&None::<methods::Change>)),
+        result: Ok(wire::encode(&None::<methods::Change>)),
         done: false,
     };
     assert_eq!(

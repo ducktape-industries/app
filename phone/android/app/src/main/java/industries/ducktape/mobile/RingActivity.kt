@@ -4,7 +4,6 @@ import android.app.Activity
 import android.app.KeyguardManager
 import android.content.Intent
 import android.graphics.Color
-import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -18,12 +17,11 @@ import java.lang.ref.WeakReference
 /**
  * A ringing call over the lock screen: the call notification's full-screen intent on a locked or sleeping phone
  * ([Ring.ring]). It shows the call alone (who, Decline, Answer), never the app, which stays behind the lock: Answer
- * asks the person to unlock, then hands the call's link to [MainActivity] (SPEC D11). It goes with the ring: Decline,
- * Answer, [Ring.withdraw] or the call's `until`.
+ * asks the person to unlock, then hands the answer to [MainActivity] (SPEC D11). It goes with the ring: Decline, Answer,
+ * or [Ring.over].
  */
 class RingActivity : Activity() {
-    private var tag: String? = null
-    private val main = Handler(Looper.getMainLooper())
+    private var ring: String? = null
 
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
@@ -42,9 +40,8 @@ class RingActivity : Activity() {
     }
 
     private fun show(intent: Intent) {
-        val tag = intent.getStringExtra(Ring.TAG) ?: return finish()
-        val link = intent.getStringExtra(LINK).orEmpty()
-        this.tag = tag
+        val ring = intent.getStringExtra(Ring.RING) ?: return finish()
+        this.ring = ring
         current = WeakReference(this)
         val title = TextView(this).apply {
             text = intent.getStringExtra(TITLE)
@@ -59,15 +56,15 @@ class RingActivity : Activity() {
             gravity = Gravity.CENTER
         }
         val decline = Button(this).apply {
-            text = "Decline"
+            text = Spoken.says(this@RingActivity, "Decline", "거절")
             setOnClickListener {
-                Ring.withdraw(this@RingActivity, tag)
+                Ring.over(this@RingActivity, ring)
                 finish()
             }
         }
         val answer = Button(this).apply {
-            text = "Answer"
-            setOnClickListener { answer(tag, link) }
+            text = Spoken.says(this@RingActivity, "Answer", "받기")
+            setOnClickListener { answer(ring) }
         }
         setContentView(LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -81,17 +78,12 @@ class RingActivity : Activity() {
                 addView(answer)
             })
         })
-        main.removeCallbacksAndMessages(null)
-        val left = intent.getLongExtra(UNTIL, 0) * 1000 - System.currentTimeMillis()
-        if (left > 0) main.postDelayed(::finish, left)
     }
 
-    /** The lock first (the app behind it holds the person's keys), then the call's link, as the notification's Answer. */
-    private fun answer(tag: String, link: String) {
+    /** The lock first (the app behind it holds the person's keys), then the notification's own Answer. */
+    private fun answer(ring: String) {
         val open = {
-            startActivity(
-                Intent(Intent.ACTION_VIEW, Uri.parse(link)).setClassName(this, Ring.OWN).putExtra(Ring.TAG, tag),
-            )
+            startActivity(Ring.answering(this, ring))
             finish()
         }
         val keyguard = getSystemService(KeyguardManager::class.java)
@@ -102,7 +94,6 @@ class RingActivity : Activity() {
     }
 
     override fun onDestroy() {
-        main.removeCallbacksAndMessages(null)
         if (current?.get() === this) current = null
         super.onDestroy()
     }
@@ -110,13 +101,11 @@ class RingActivity : Activity() {
     companion object {
         const val TITLE = "industries.ducktape.mobile.RING_TITLE"
         const val BODY = "industries.ducktape.mobile.RING_BODY"
-        const val LINK = "industries.ducktape.mobile.RING_LINK"
-        const val UNTIL = "industries.ducktape.mobile.RING_UNTIL"
         private var current: WeakReference<RingActivity>? = null
 
-        /** The call under [tag] is over: its screen goes, if it shows. From any thread. */
-        fun over(tag: String) {
-            Handler(Looper.getMainLooper()).post { current?.get()?.takeIf { it.tag == tag }?.finish() }
+        /** The ring [id] is over: its screen goes, if it shows. From any thread. */
+        fun over(id: String) {
+            Handler(Looper.getMainLooper()).post { current?.get()?.takeIf { it.ring == id }?.finish() }
         }
     }
 }

@@ -1,0 +1,275 @@
+//! A push as this phone's launchers hear it: what it says, and a ring it brought followed by its name
+//! until it is over, answered or left. The launchers keep nothing of a ring but that name (`Woken::id`).
+use std::collections::BTreeMap;
+use std::sync::{Mutex, PoisonError};
+
+use ducktape_host::locale::{Phrase, phrase};
+use futures::executor::block_on;
+use wake::{Items, Kind, Woken};
+
+/// The rings followed now, each let go as its end here is dropped.
+static FOLLOWED: Mutex<BTreeMap<String, tokio::sync::oneshot::Sender<()>>> =
+    Mutex::new(BTreeMap::new());
+
+/// What leaves each ring answered here.
+static LEAVES: Mutex<BTreeMap<String, String>> = Mutex::new(BTreeMap::new());
+
+fn waited<T>(work: impl Future<Output = T>) -> std::io::Result<T> {
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    Ok(runtime.block_on(work))
+}
+
+/// What a push says, no network asked; `languages` as `wake::opened` takes them.
+pub(crate) fn opened(items: &dyn Items, carried: &str, languages: &str) -> Woken {
+    named_here(block_on(wake::opened(items, carried, languages)))
+}
+
+/// What a push says, a notice's words read from its network while the caller waits, which a network
+/// that does not answer makes long: what `opened` says is shown by then.
+#[cfg(any(target_os = "android", test))]
+pub(crate) fn woken(items: &dyn Items, carried: &str, languages: &str) -> Woken {
+    let read = waited(wake::woken(items, carried, languages));
+    match read {
+        Ok(woken) => named_here(woken),
+        Err(error) => {
+            tracing::error!(target: "ducktape::phone", %error, "a push was read with no network");
+            opened(items, carried, languages)
+        }
+    }
+}
+
+/// The end of a notice this phone bannered itself names that banner too.
+fn named_here(mut woken: Woken) -> Woken {
+    if woken.kind == Kind::Over {
+        crate::os::rang(&woken.id);
+        woken.tag = crate::os::left_to_our_banner(&woken.id).unwrap_or_default();
+    }
+    woken
+}
+
+/// The ring `id` rings here now: waits until its network says it is over. False once it is `settled`
+/// here, or where that network cannot be followed, so its end comes as a push.
+pub(crate) fn over(items: &dyn Items, id: &str) -> bool {
+    crate::os::rings(id);
+    let Some((network, ring)) = block_on(wake::item_of(items, id)) else {
+        return false;
+    };
+    let (rings, mut settled) = tokio::sync::oneshot::channel::<()>();
+    followed().insert(id.to_owned(), rings);
+    let heard = waited(async {
+        tokio::select! {
+            over = wake::ended(&network, ring) => Some(over),
+            _ = &mut settled => None,
+        }
+    });
+    match heard {
+        Ok(Some(over)) => {
+            followed().remove(id);
+            if over {
+                crate::os::rang(id);
+            }
+            over
+        }
+        Ok(None) => false,
+        Err(error) => {
+            tracing::error!(target: "ducktape::phone", %error, "a ring was not followed");
+            false
+        }
+    }
+}
+
+/// The ring `id` rings here no more: nothing waits for its end.
+#[cfg(any(target_os = "ios", target_os = "android"))]
+pub(crate) fn settled(id: &str) {
+    followed().remove(id);
+}
+
+/// The link that answers the ring `id`, the one that leaves it kept for `left`.
+pub(crate) fn answered(items: &dyn Items, id: &str) -> Result<String, Phrase> {
+    let (network, ring) = block_on(wake::item_of(items, id)).ok_or_else(|| {
+        phrase(
+            "this phone no longer knows the network that rang",
+            "전화가 온 네트워크를 이 휴대폰이 더 이상 알지 못합니다",
+        )
+    })?;
+    let links = waited(wake::links(&network, ring)).map_err(|error| {
+        phrase(
+            format!("this phone could not ask that network: {error}"),
+            format!("이 휴대폰이 그 네트워크에 묻지 못했습니다: {error}"),
+        )
+    })??;
+    if links.answer.is_empty() {
+        return Err(phrase(
+            "the network gave the call no link to open",
+            "네트워크가 이 전화를 열 링크를 주지 않았습니다",
+        ));
+    }
+    leaves().insert(id.to_owned(), links.leave);
+    Ok(links.answer)
+}
+
+/// The link that leaves the ring `id`, answered here; none where its program gave none. Only iOS has a
+/// call screen of its own to hang up on.
+#[cfg(any(target_os = "ios", test))]
+pub(crate) fn left(id: &str) -> Option<String> {
+    leaves().remove(id).filter(|link| !link.is_empty())
+}
+
+fn followed() -> std::sync::MutexGuard<'static, BTreeMap<String, tokio::sync::oneshot::Sender<()>>>
+{
+    FOLLOWED.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn leaves() -> std::sync::MutexGuard<'static, BTreeMap<String, String>> {
+    LEAVES.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The ring `id` answered on this phone: its link opens once its network gave it. `failed` hears why
+/// nothing opens.
+#[cfg(any(target_os = "ios", target_os = "android"))]
+pub(crate) fn answer(id: String, failed: impl FnOnce() + Send + 'static) {
+    use ducktape_host::locale::Tongue;
+    std::thread::spawn(move || match answered(&*crate::device::items(), &id) {
+        Ok(link) => crate::os::link(link),
+        Err(why) => {
+            let error = why.of(Tongue::English);
+            tracing::error!(target: "ducktape::phone", id, %error, "an answered call did not open");
+            crate::os::say(phrase(
+                format!("The call did not open: {error}"),
+                format!("전화를 열지 못했습니다: {}", why.of(Tongue::Korean)),
+            ));
+            failed();
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::HashMap;
+
+    #[derive(Default)]
+    struct Shelf(Mutex<HashMap<String, Vec<u8>>>);
+
+    impl wake::Store for Shelf {
+        fn get(&self, name: &str) -> Result<Option<Vec<u8>>, Phrase> {
+            Ok(self.0.lock().unwrap().get(name).cloned())
+        }
+
+        fn set(&self, name: &str, value: &[u8]) -> Result<(), Phrase> {
+            self.0.lock().unwrap().insert(name.into(), value.to_vec());
+            Ok(())
+        }
+    }
+
+    fn enrolled() -> wake::OneByOne<Shelf> {
+        let items = wake::OneByOne::<Shelf>::default();
+        let network = wake::Network {
+            chain: "net#00000001".into(),
+            network: "net".into(),
+            url: "http://127.0.0.1:1".into(),
+            account: 18,
+            key: "03".repeat(32),
+            keyring: "net".into(),
+            generation: 7,
+            letters: [19; 32],
+            reader: [29; 32],
+            sealed: None,
+        };
+        block_on(wake::keep(&items, "net#00000001", |_| network)).unwrap();
+        items
+    }
+
+    fn carried(plain: &[u8]) -> String {
+        let random = delivery::Seeds {
+            ephemeral: [1; delivery::KEY],
+            file_key: [2; delivery::FILE_KEY],
+            nonce: [3; delivery::PAYLOAD_NONCE],
+        };
+        let to = delivery::Pending::from_seed([19; 32]).recipient();
+        push_contract::carried(&delivery::seal(to, &random, plain).unwrap())
+    }
+
+    fn letter(change: u64, what: push_contract::What) -> String {
+        let letter = push_contract::Letter::Told(push_contract::Told {
+            holder: push_contract::Holder {
+                network: b"net".to_vec(),
+                account: 18,
+                key: vec![3; 32],
+                generation: 7,
+            },
+            change,
+            what,
+        });
+        carried(&letter.written())
+    }
+
+    /// What the launchers read of a push: every field there, and text.
+    fn handed(woken: Woken) -> serde_json::Value {
+        let said = serde_json::to_value(&woken).unwrap();
+        for name in [
+            "kind", "id", "chain", "program", "tag", "group", "title", "body", "link",
+        ] {
+            assert!(said[name].is_string(), "{name} is not handed on");
+        }
+        said
+    }
+
+    #[test]
+    fn both_launchers_hear_a_ring_its_end_and_a_push_that_does_not_read() {
+        use push_contract::What;
+        let items = enrolled();
+        let by = Some("ada".to_owned());
+        for heard in [opened, woken] {
+            let ring = handed(heard(
+                &items,
+                &letter(43, What::Ring { by: by.clone() }),
+                "ko-KR,en",
+            ));
+            assert_eq!(
+                (&ring["kind"], &ring["title"]),
+                (&"ring".into(), &"ada".into())
+            );
+            assert_eq!(ring["id"], "net#00000001/43");
+            let end = handed(heard(&items, &letter(44, What::Over { added: 43 }), "en"));
+            assert_eq!((&end["kind"], &end["id"]), (&"over".into(), &ring["id"]));
+            for unread in [letter(43, What::Notice), carried(&[250, 1])] {
+                let shown = handed(heard(&items, &unread, "ko-KR,en"));
+                assert_eq!(
+                    (&shown["kind"], &shown["title"]),
+                    (&"unread".into(), &"net".into())
+                );
+                assert_eq!(
+                    shown["body"],
+                    "새 알림이 왔습니다. Ducktape를 열어 확인하세요."
+                );
+            }
+            let nobodys = handed(heard(&items, "not a letter", "en"));
+            assert_eq!(
+                (&nobodys["kind"], &nobodys["chain"]),
+                (&"unread".into(), &"".into())
+            );
+        }
+    }
+
+    #[test]
+    fn a_ring_no_network_answers_for_rings_on_and_does_not_open() {
+        let items = enrolled();
+        for id in ["net#00000001/43", "gone#00000002/43", "call"] {
+            assert!(!over(&items, id));
+            assert!(answered(&items, id).is_err());
+            assert_eq!(left(id), None);
+        }
+    }
+
+    #[test]
+    fn the_end_of_a_notice_bannered_here_names_the_banner() {
+        let items = enrolled();
+        crate::os::leave_to_our_banner("net#00000001/61", "org/talk/message/7");
+        let end = letter(62, push_contract::What::Over { added: 61 });
+        assert_eq!(opened(&items, &end, "en").tag, "org/talk/message/7");
+        assert_eq!(opened(&items, &end, "en").tag, "");
+    }
+}

@@ -2,6 +2,7 @@
 //! each piece's device a task of the page that fills the feeds the native backend fills and ends
 //! with its lease; with `call`, the page's codecs (`web/call.rs`) and voice I/O (`web/voice.rs`).
 
+use ducktape_locale::{Both, Phrase, Words};
 use std::cell::RefCell;
 #[cfg(feature = "call")]
 use std::collections::HashMap;
@@ -86,7 +87,8 @@ fn refused(error: &JsValue) -> Status {
         "denied" => Status::Denied,
         "busy" => Status::Busy,
         "none" => Status::NoDevice,
-        why => Status::Failed(why.to_owned()),
+        "gone" => Status::Gone(Phrase::default()),
+        why => Status::Failed(Phrase::as_is(why.to_owned())),
     }
 }
 
@@ -142,7 +144,7 @@ async fn listed() -> Result<Vec<(String, String, String)>, String> {
         .collect())
 }
 
-fn named(found: Vec<(String, String)>, called: &str) -> Vec<Device> {
+fn named(found: Vec<(String, String)>, called: Both<&'static str>) -> Vec<Device> {
     let default = found
         .iter()
         .position(|(id, _)| id == "default")
@@ -152,8 +154,8 @@ fn named(found: Vec<(String, String)>, called: &str) -> Vec<Device> {
         .enumerate()
         .map(|(at, (id, name))| Device {
             name: match name.is_empty() {
-                true => format!("{called} {}", at + 1),
-                false => name,
+                true => Phrase::each(|t| Words::as_is(format!("{} {}", called.of(t), at + 1))),
+                false => Phrase::as_is(name),
             },
             id,
             default: at == default,
@@ -171,14 +173,17 @@ fn of_kind(listed: &[(String, String, String)], kind: &str) -> Vec<(String, Stri
 
 pub async fn cameras() -> Result<Vec<CameraDevice>, String> {
     let listed = listed().await?;
-    Ok(named(of_kind(&listed, "videoinput"), "Camera")
-        .into_iter()
-        .map(|device| CameraDevice {
-            handle: device.id.clone(),
-            device,
-            facing: Facing::External,
-        })
-        .collect())
+    Ok(named(
+        of_kind(&listed, "videoinput"),
+        Both::new("Camera", "카메라"),
+    )
+    .into_iter()
+    .map(|device| CameraDevice {
+        handle: device.id.clone(),
+        device,
+        facing: Facing::External,
+    })
+    .collect())
 }
 
 pub async fn audio_devices() -> Result<(Vec<AudioDevice>, Vec<AudioDevice>), String> {
@@ -193,24 +198,28 @@ pub async fn audio_devices() -> Result<(Vec<AudioDevice>, Vec<AudioDevice>), Str
             .collect()
     };
     Ok((
-        audio("audioinput", "Microphone"),
-        audio("audiooutput", "Speaker"),
+        audio("audioinput", Both::new("Microphone", "마이크")),
+        audio("audiooutput", Both::new("Speaker", "스피커")),
     ))
 }
 
 struct Sounds(Sounding);
 
+fn unplayed(error: JsValue) -> Phrase {
+    speaker_problem(&refused(&error))
+}
+
 impl Sounds {
-    async fn begun(asked: Promise) -> Result<Self, String> {
+    async fn begun(asked: Promise) -> Result<Self, Phrase> {
         let begun = JsFuture::from(asked).await;
         begun
             .map(|sounding| Self(sounding.unchecked_into()))
-            .map_err(|error| said(&error))
+            .map_err(unplayed)
     }
 
-    fn ended(&self) -> impl Future<Output = Result<(), String>> + 'static {
+    fn ended(&self) -> impl Future<Output = Result<(), Phrase>> + 'static {
         let done = JsFuture::from(self.0.done());
-        async move { done.await.map(drop).map_err(|error| said(&error)) }
+        async move { done.await.map(drop).map_err(unplayed) }
     }
 }
 
@@ -226,23 +235,30 @@ pub async fn play_sound(
     rate: u32,
 ) -> Result<(), String> {
     let samples = Float32Array::from(&samples[..]);
-    let sounds = Sounds::begun(Sounding::play(&samples, rate, output)).await?;
-    sounds.ended().await
+    let sounds = Sounds::begun(Sounding::play(&samples, rate, output))
+        .await
+        .map_err(in_english)?;
+    sounds.ended().await.map_err(in_english)
 }
 
 pub async fn play_chime(output: Option<String>) -> Result<(), String> {
     play_sound(output, chime(RATE), RATE).await
 }
 
-pub fn allow(kind: crate::Kind) -> &'static str {
+pub fn allow(kind: crate::Kind) -> Both<&'static str> {
     match kind {
-        crate::Kind::Camera => "Allow the camera for this site in the browser's site settings.",
-        crate::Kind::Microphone => {
-            "Allow the microphone for this site in the browser's site settings."
-        }
-        crate::Kind::Screen => {
-            "Pick a screen, window or tab when the browser asks, then try again."
-        }
+        crate::Kind::Camera => Both::new(
+            "Allow the camera for this site in the browser's site settings.",
+            "브라우저의 사이트 설정에서 이 사이트의 카메라를 허용하세요.",
+        ),
+        crate::Kind::Microphone => Both::new(
+            "Allow the microphone for this site in the browser's site settings.",
+            "브라우저의 사이트 설정에서 이 사이트의 마이크를 허용하세요.",
+        ),
+        crate::Kind::Screen => Both::new(
+            "Pick a screen, window or tab when the browser asks, then try again.",
+            "브라우저가 물으면 화면이나 창, 탭을 고른 뒤 다시 시도하세요.",
+        ),
     }
 }
 
@@ -305,14 +321,14 @@ pub(crate) fn lease_microphone(device: Option<String>, feed: Arc<MicFeed>) -> Ar
                     heard.wake_asked();
                 }
             },
-            move || gone.set_status(Status::Gone(String::new()), String::new()),
+            move || gone.set_status(Status::Gone(Phrase::default()), Phrase::default()),
         );
         let stream = match opened.await {
             Ok((stream, name)) => {
-                feed.set_status(Status::Live, name);
+                feed.set_status(Status::Live, Phrase::as_is(name));
                 stream
             }
-            Err(status) => return feed.set_status(status, String::new()),
+            Err(status) => return feed.set_status(status, Phrase::default()),
         };
         let mut meter = Meter {
             stream,
@@ -345,11 +361,11 @@ impl Recording {
 
 struct Plays {
     _sounds: Sounds,
-    ended: Rc<RefCell<Option<Result<(), String>>>>,
+    ended: Rc<RefCell<Option<Result<(), Phrase>>>>,
 }
 
 impl Plays {
-    async fn begun(asked: Promise, feed: &Arc<MicFeed>) -> Result<Self, String> {
+    async fn begun(asked: Promise, feed: &Arc<MicFeed>) -> Result<Self, Phrase> {
         let sounds = Sounds::begun(asked).await?;
         let ended: Rc<RefCell<Option<_>>> = Rc::default();
         let (tell, feed, done) = (ended.clone(), feed.clone(), sounds.ended());
@@ -363,7 +379,7 @@ impl Plays {
         })
     }
 
-    fn ended(&self) -> Option<Result<(), String>> {
+    fn ended(&self) -> Option<Result<(), Phrase>> {
         self.ended.borrow_mut().take()
     }
 }
@@ -497,7 +513,7 @@ fn start_cam(
                 show(cam, &fed);
             }
         });
-        let ended = Closure::new(move || gone.set_status(Status::Gone(String::new())));
+        let ended = Closure::new(move || gone.set_status(Status::Gone(Phrase::default())));
         let heard = feed.clone();
         let sound = Closure::new(move |samples: Float32Array| heard.sound.push(&samples.to_vec()));
         let opened = match JsFuture::from(open(&frame, &ended, &sound)).await {
@@ -513,7 +529,7 @@ fn start_cam(
         };
         #[cfg(feature = "call")]
         CAMERAS.with_borrow_mut(|cameras| cameras.insert(key(&feed), cam.clone()));
-        feed.set_device(cam.label());
+        feed.set_device(Phrase::as_is(cam.label()));
         feed.set_status(Status::Live);
         *shown.borrow_mut() = Some(cam);
         let _ = let_go.await;

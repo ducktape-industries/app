@@ -7,6 +7,12 @@ import UIKit
 /// second at the screen's size in points, sent to the app on the loopback port it left on the team's named pasteboard
 /// (`App.swift` `Broadcast`), after the share's token: each a little-endian width, height and row length, then BGRA rows.
 final class SampleHandler: RPBroadcastSampleHandler {
+  // the OS runs this beside the app, not in it: the phone's own language
+  private static let korean = Locale.preferredLanguages.first?.hasPrefix("ko") ?? false
+  private static let unasked =
+    korean ? "Ducktape의 허들에서 화면을 공유하세요." : "Share your screen from a huddle in Ducktape."
+  private static let stopped =
+    korean ? "Ducktape가 화면 공유를 멈췄습니다." : "Ducktape stopped sharing your screen."
   private let queue = DispatchQueue(label: "industries.ducktape.mobile.Broadcast")
   private let context = CIContext(options: [.cacheIntermediates: false])
   private let colors = CGColorSpaceCreateDeviceRGB()
@@ -22,14 +28,14 @@ final class SampleHandler: RPBroadcastSampleHandler {
     UIPasteboard.remove(withName: board)
     let bytes = share.map { [UInt8]($0) } ?? []
     guard bytes.count == 18, let port = NWEndpoint.Port(rawValue: UInt16(bytes[16]) | UInt16(bytes[17]) << 8) else {
-      queue.sync { end("Share your screen from a huddle in Ducktape.") }
+      queue.sync { end(SampleHandler.unasked) }
       return
     }
     let connection = NWConnection(host: "127.0.0.1", port: port, using: .tcp)
     connection.stateUpdateHandler = { [weak self] state in
       switch state {
       case .ready: self?.hear(connection)
-      case .waiting, .failed: self?.end("Share your screen from a huddle in Ducktape.")
+      case .waiting, .failed: self?.end(SampleHandler.unasked)
       default: break
       }
     }
@@ -54,7 +60,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
   private func hear(_ connection: NWConnection) {
     connection.receive(minimumIncompleteLength: 1, maximumLength: 1) { [weak self] _, _, complete, error in
       if complete || error != nil {
-        self?.end("Ducktape stopped sharing your screen.")
+        self?.end(SampleHandler.stopped)
       } else {
         self?.hear(connection)
       }
@@ -90,7 +96,7 @@ final class SampleHandler: RPBroadcastSampleHandler {
     sent = Date()
     connection.send(content: picture, completion: .contentProcessed { [weak self] error in
       self?.sending = false
-      if error != nil { self?.end("Ducktape stopped sharing your screen.") }
+      if error != nil { self?.end(SampleHandler.stopped) }
     })
   }
 }

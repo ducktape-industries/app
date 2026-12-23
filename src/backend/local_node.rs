@@ -5,7 +5,11 @@ use std::path::{Path, PathBuf};
 
 use borsh::BorshDeserialize;
 use ducktape_host::contract::{Fetched, Kept, LocalNode, NodeEnd, Release, Started};
+use ducktape_host::locale::{Phrase, phrase};
+use noded_client::words::{because, failed_at};
 use sha2::Digest as _;
+
+use super::no_home;
 
 const STOPPED: &str = "stopped-in-app";
 const NODES: &str = "binaries";
@@ -52,56 +56,66 @@ pub(crate) fn on_this_computer() -> Option<&'static dyn LocalNode> {
 }
 
 impl LocalNode for Released {
-    fn workspace(&self) -> rt::Fut<'static, Result<PathBuf, String>> {
+    fn workspace(&self) -> rt::Fut<'static, Result<PathBuf, Phrase>> {
         Box::pin(async move {
-            let ducktape_home = ducktape_home::root()?;
+            let ducktape_home = ducktape_home::root().map_err(no_home)?;
             rt::task::blocking(move || founding_workspace(&ducktape_home))
                 .await
-                .map_err(|_| "reading the node workspaces did not finish".to_owned())?
+                .map_err(|_| {
+                    phrase(
+                        "reading the node workspaces did not finish",
+                        "노드 작업 폴더 읽기를 마치지 못했습니다.",
+                    )
+                })?
         })
     }
 
-    fn workspaces(&self) -> rt::Fut<'static, Result<Vec<Kept>, String>> {
+    fn workspaces(&self) -> rt::Fut<'static, Result<Vec<Kept>, Phrase>> {
         Box::pin(async move {
-            let ducktape_home = ducktape_home::root()?;
+            let ducktape_home = ducktape_home::root().map_err(no_home)?;
             rt::task::blocking(move || kept_in(&ducktape_home))
                 .await
-                .map_err(|_| "reading the node workspaces did not finish".to_owned())?
+                .map_err(|_| {
+                    phrase(
+                        "reading the node workspaces did not finish",
+                        "노드 작업 폴더 읽기를 마치지 못했습니다.",
+                    )
+                })?
         })
     }
 
-    fn fetch(&self, fetching: Fetched) -> rt::Fut<'static, Result<Release, String>> {
+    fn fetch(&self, fetching: Fetched) -> rt::Fut<'static, Result<Release, Phrase>> {
         let (platform, release) = (self.platform, self.release);
         Box::pin(async move {
-            let (home, ducktape_home) = (home()?, ducktape_home::root()?);
+            let (home, ducktape_home) = (home()?, ducktape_home::root().map_err(no_home)?);
             retired_halo(&home, &local_workspace(&ducktape_home)).await?;
             current(release, platform, &home, &fetching).await
         })
     }
 
-    fn place(&self) -> rt::Fut<'static, Result<(), String>> {
+    fn place(&self) -> rt::Fut<'static, Result<(), Phrase>> {
         Box::pin(async move {
             let home = home()?;
             put_in_place(&installed_at(&home)).await
         })
     }
 
-    fn start(&self, workspace: PathBuf) -> rt::Fut<'static, Result<Started, String>> {
+    fn start(&self, workspace: PathBuf) -> rt::Fut<'static, Result<Started, Phrase>> {
         Box::pin(async move {
             let home = home()?;
             started(&installed_at(&home), &workspace, &home).await
         })
     }
 
-    fn watch(&self, workspace: PathBuf) -> rt::Fut<'static, Result<NodeEnd, String>> {
+    fn watch(&self, workspace: PathBuf) -> rt::Fut<'static, Result<NodeEnd, Phrase>> {
         Box::pin(async move {
             let home = home()?;
             let watched = ran_in(&installed_at(&home), &workspace, "watch", &home).await?;
-            NodeEnd::read(&String::from_utf8_lossy(&watched.stdout))
+            NodeEnd::read(&String::from_utf8_lossy(&watched.stdout)).map_err(misprinted)
         })
     }
 
-    fn stop(&self, workspace: PathBuf) -> rt::Fut<'static, Result<(), String>> {
+    fn stop(&self, workspace: PathBuf) -> rt::Fut<'static, Result<(), Phrase>> {
         Box::pin(async move {
             let home = home()?;
             stopped(&installed_at(&home), &workspace, &home).await
@@ -112,11 +126,16 @@ impl LocalNode for Released {
         &self,
         workspace: PathBuf,
         stopped: bool,
-    ) -> rt::Fut<'static, Result<(), String>> {
+    ) -> rt::Fut<'static, Result<(), Phrase>> {
         Box::pin(async move {
             rt::task::blocking(move || kept_stopped(&workspace, stopped))
                 .await
-                .map_err(|_| "keeping the node's stop did not finish".to_owned())?
+                .map_err(|_| {
+                    phrase(
+                        "keeping the node's stop did not finish",
+                        "노드를 멈춘 상태로 두는 작업을 마치지 못했습니다.",
+                    )
+                })?
         })
     }
 }
@@ -126,14 +145,14 @@ async fn current(
     platform: &str,
     home: &Path,
     fetching: &Fetched,
-) -> Result<Release, String> {
+) -> Result<Release, Phrase> {
     let client = reqwest::Client::new();
     let named = fetched(&client, release).await?;
     let (url, sha256) = published(&named, release, NODES, platform)?;
     fetched_beside(&client, (&url, &sha256), &installed_at(home), fetching).await
 }
 
-async fn retired_halo(home: &Path, workspace: &Path) -> Result<(), String> {
+async fn retired_halo(home: &Path, workspace: &Path) -> Result<(), Phrase> {
     let halo = halo_at(home);
     let halo_placed = halo.exists();
     if !halo_placed {
@@ -142,10 +161,15 @@ async fn retired_halo(home: &Path, workspace: &Path) -> Result<(), String> {
     uninstalled(&halo, &workspace.join(HALO_WORKSPACE), home).await?;
     let named = halo.display().to_string();
     rt::task::blocking(move || {
-        std::fs::remove_file(&halo).map_err(|error| format!("{}: {error}", halo.display()))
+        std::fs::remove_file(&halo).map_err(|error| failed_at(halo.display(), error))
     })
     .await
-    .map_err(|_| format!("removing {named} did not finish"))??;
+    .map_err(|_| {
+        phrase(
+            format!("removing {named} did not finish"),
+            format!("{named} 삭제를 마치지 못했습니다."),
+        )
+    })??;
     Ok(())
 }
 
@@ -154,12 +178,17 @@ async fn fetched_beside(
     (url, sha256): (&str, &str),
     path: &Path,
     fetching: &Fetched,
-) -> Result<Release, String> {
+) -> Result<Release, Phrase> {
     let named = path.display().to_string();
     let reading = path.to_path_buf();
     let held = rt::task::blocking(move || sha256_of(&reading))
         .await
-        .map_err(|_| format!("reading {named} did not finish"))??;
+        .map_err(|_| {
+            phrase(
+                format!("reading {named} did not finish"),
+                format!("{named} 읽기를 마치지 못했습니다."),
+            )
+        })??;
     let held_is_the_release = held.as_deref() == Some(sha256);
     if held_is_the_release {
         return Ok(Release::Placed);
@@ -168,44 +197,68 @@ async fn fetched_beside(
     let fetched_sha256 = hex_of(&sha2::Sha256::digest(&binary));
     let checked = fetched_sha256 == sha256;
     if !checked {
-        return Err(format!(
-            "{url} has sha256 {fetched_sha256}, not the published {sha256}"
+        return Err(phrase(
+            format!("{url} has sha256 {fetched_sha256}, not the published {sha256}"),
+            format!("{url}의 sha256이 {fetched_sha256}로, 발표된 {sha256}와 다릅니다."),
         ));
     }
     let part = part_of(path);
     rt::task::blocking(move || written(&binary, &part))
         .await
-        .map_err(|_| format!("writing {named} did not finish"))??;
+        .map_err(|_| {
+            phrase(
+                format!("writing {named} did not finish"),
+                format!("{named} 쓰기를 마치지 못했습니다."),
+            )
+        })??;
     Ok(Release::Fetched)
 }
 
-async fn put_in_place(path: &Path) -> Result<(), String> {
+async fn put_in_place(path: &Path) -> Result<(), Phrase> {
     let named = path.display().to_string();
     let (part, path) = (part_of(path), path.to_path_buf());
     rt::task::blocking(move || renamed_over(&part, &path))
         .await
-        .map_err(|_| format!("placing {named} did not finish"))?
+        .map_err(|_| {
+            phrase(
+                format!("placing {named} did not finish"),
+                format!("{named} 설치를 마치지 못했습니다."),
+            )
+        })?
 }
 
-fn renamed_over(part: &Path, path: &Path) -> Result<(), String> {
-    std::fs::rename(part, path).map_err(|error| format!("{}: {error}", path.display()))
+fn renamed_over(part: &Path, path: &Path) -> Result<(), Phrase> {
+    std::fs::rename(part, path).map_err(|error| failed_at(path.display(), error))
 }
 
 fn part_of(path: &Path) -> PathBuf {
     path.with_extension("part")
 }
 
-async fn started(binary: &Path, workspace: &Path, home: &Path) -> Result<Started, String> {
-    let output = ran_in(binary, workspace, "start", home).await?;
-    Started::read(&String::from_utf8_lossy(&output.stdout))
+fn misprinted(why: Phrase) -> Phrase {
+    because(
+        "The node's tool did not say what became of the node",
+        "노드 도구의 출력에서 노드의 상태를 읽지 못했습니다",
+        &why,
+    )
 }
 
-async fn stopped(binary: &Path, workspace: &Path, home: &Path) -> Result<(), String> {
+async fn started(binary: &Path, workspace: &Path, home: &Path) -> Result<Started, Phrase> {
+    let output = ran_in(binary, workspace, "start", home).await?;
+    Started::read(&String::from_utf8_lossy(&output.stdout)).map_err(misprinted)
+}
+
+async fn stopped(binary: &Path, workspace: &Path, home: &Path) -> Result<(), Phrase> {
     let path = workspace.to_path_buf();
     let exists = rt::task::blocking(move || path.try_exists())
         .await
-        .map_err(|_| "checking the node workspace did not finish".to_owned())?
-        .map_err(|error| format!("{}: {error}", workspace.display()))?;
+        .map_err(|_| {
+            phrase(
+                "checking the node workspace did not finish",
+                "노드 작업 폴더 확인을 마치지 못했습니다.",
+            )
+        })?
+        .map_err(|error| failed_at(workspace.display(), error))?;
     if !exists {
         return Ok(());
     }
@@ -217,7 +270,7 @@ async fn ran_in(
     workspace: &Path,
     verb: &str,
     home: &Path,
-) -> Result<std::process::Output, String> {
+) -> Result<std::process::Output, Phrase> {
     let workspace = workspace.display().to_string();
     let output = ran(binary, &["--workspace", workspace.as_str(), verb], home).await?;
     match output.status.success() {
@@ -226,13 +279,13 @@ async fn ran_in(
     }
 }
 
-pub(super) async fn taken_off(workspace: PathBuf) -> Result<(), String> {
+pub(super) async fn taken_off(workspace: PathBuf) -> Result<(), Phrase> {
     let halo = retired_halo(&home()?, &workspace).await;
     let node = ducktape_host::session::node_removed(workspace).await;
     halo.and(node)
 }
 
-pub(super) async fn left(workspace: PathBuf) -> Result<(), String> {
+pub(super) async fn left(workspace: PathBuf) -> Result<(), Phrase> {
     let home = home()?;
     let workspace = workspace.display().to_string();
     let leave = ["--workspace", workspace.as_str(), "leave"];
@@ -243,7 +296,7 @@ pub(super) async fn left(workspace: PathBuf) -> Result<(), String> {
     }
 }
 
-async fn uninstalled(binary: &Path, workspace: &Path, home: &Path) -> Result<(), String> {
+async fn uninstalled(binary: &Path, workspace: &Path, home: &Path) -> Result<(), Phrase> {
     let workspace = workspace.display().to_string();
     let uninstall = ["--workspace", workspace.as_str(), "service", "uninstall"];
     let output = ran(binary, &uninstall, home).await?;
@@ -253,7 +306,7 @@ async fn uninstalled(binary: &Path, workspace: &Path, home: &Path) -> Result<(),
     }
 }
 
-async fn ran(binary: &Path, verb: &[&str], home: &Path) -> Result<std::process::Output, String> {
+async fn ran(binary: &Path, verb: &[&str], home: &Path) -> Result<std::process::Output, Phrase> {
     let named = format!("{} {}", binary.display(), verb.join(" "));
     let verb: Vec<String> = verb.iter().map(|word| (*word).to_owned()).collect();
     let (binary, home) = (binary.to_path_buf(), home.to_path_buf());
@@ -262,28 +315,36 @@ async fn ran(binary: &Path, verb: &[&str], home: &Path) -> Result<std::process::
             .args(&verb)
             .env("HOME", &home)
             .output()
-            .map_err(|error| format!("{}: {error}", binary.display()))
+            .map_err(|error| failed_at(binary.display(), error))
     });
-    running
-        .await
-        .map_err(|_| format!("{named} did not finish"))?
+    running.await.map_err(|_| {
+        phrase(
+            format!("{named} did not finish"),
+            format!("{named}을(를) 마치지 못했습니다."),
+        )
+    })?
 }
 
-fn said(output: &std::process::Output) -> String {
-    String::from_utf8_lossy(&output.stderr).trim().to_owned()
+fn said(output: &std::process::Output) -> Phrase {
+    let said = String::from_utf8_lossy(&output.stderr);
+    let said = said.trim();
+    phrase(
+        format!("The node's tool refused: {said}"),
+        format!("노드 도구가 거절했습니다: {said}"),
+    )
 }
 
-async fn fetched(client: &reqwest::Client, url: &str) -> Result<Vec<u8>, String> {
+async fn fetched(client: &reqwest::Client, url: &str) -> Result<Vec<u8>, Phrase> {
     let answer = client
         .get(url)
         .send()
         .await
         .and_then(reqwest::Response::error_for_status)
-        .map_err(|error| format!("{url}: {error}"))?;
+        .map_err(|error| failed_at(url, error))?;
     let body = answer
         .bytes()
         .await
-        .map_err(|error| format!("{url}: {error}"))?;
+        .map_err(|error| failed_at(url, error))?;
     Ok(body.to_vec())
 }
 
@@ -291,8 +352,8 @@ async fn downloaded(
     client: &reqwest::Client,
     url: &str,
     fetching: &Fetched,
-) -> Result<Vec<u8>, String> {
-    let unread = |error: reqwest::Error| format!("{url}: {error}");
+) -> Result<Vec<u8>, Phrase> {
+    let unread = |error: reqwest::Error| failed_at(url, error);
     let mut answer = client
         .get(url)
         .send()
@@ -322,29 +383,36 @@ fn published(
     at: &str,
     kind: &str,
     platform: &str,
-) -> Result<(String, String), String> {
+) -> Result<(String, String), Phrase> {
     let release: serde_json::Value =
-        serde_json::from_slice(release).map_err(|error| format!("{at}: {error}"))?;
+        serde_json::from_slice(release).map_err(|error| failed_at(at, error))?;
     let binary = &release[kind][platform];
     let url = binary["url"].as_str();
     let sha256 = binary["sha256"].as_str();
     let (Some(url), Some(sha256)) = (url, sha256) else {
-        return Err(format!("{at} publishes no {kind} for {platform}"));
+        return Err(phrase(
+            format!("{at} publishes no {kind} for {platform}"),
+            format!("{at}에 {platform}용 {kind}가 없습니다."),
+        ));
     };
     Ok((url.to_owned(), sha256.to_owned()))
 }
 
-fn home() -> Result<PathBuf, String> {
+fn home() -> Result<PathBuf, Phrase> {
     let home = std::env::var_os("HOME").filter(|home| !home.is_empty());
-    home.map(PathBuf::from)
-        .ok_or_else(|| "ducktape goes under $HOME, which is not set".to_owned())
+    home.map(PathBuf::from).ok_or_else(|| {
+        phrase(
+            "ducktape goes under $HOME, which is not set",
+            "Ducktape는 $HOME 아래에 설치하는데, $HOME이 설정되어 있지 않습니다.",
+        )
+    })
 }
 
-pub(super) fn workspaces() -> Result<Vec<PathBuf>, String> {
-    workspaces_in(&ducktape_home::root()?)
+pub(super) fn workspaces() -> Result<Vec<PathBuf>, Phrase> {
+    workspaces_in(&ducktape_home::root().map_err(no_home)?)
 }
 
-pub(super) fn workspaces_in(ducktape_home: &Path) -> Result<Vec<PathBuf>, String> {
+pub(super) fn workspaces_in(ducktape_home: &Path) -> Result<Vec<PathBuf>, Phrase> {
     let local = local_workspace(ducktape_home);
     let local_is_there = local.is_dir();
     let made = made_workspaces(ducktape_home)?;
@@ -355,7 +423,7 @@ pub(super) fn workspaces_in(ducktape_home: &Path) -> Result<Vec<PathBuf>, String
         .collect())
 }
 
-fn kept_in(ducktape_home: &Path) -> Result<Vec<Kept>, String> {
+fn kept_in(ducktape_home: &Path) -> Result<Vec<Kept>, Phrase> {
     let kept = workspaces_in(ducktape_home)?.into_iter().map(|workspace| {
         let stopped = workspace.join(STOPPED).exists();
         let network = network_in(&workspace).ok().flatten();
@@ -368,20 +436,20 @@ fn kept_in(ducktape_home: &Path) -> Result<Vec<Kept>, String> {
     Ok(kept.collect())
 }
 
-pub(super) fn network_in(workspace: &Path) -> Result<Option<(String, u64)>, String> {
+pub(super) fn network_in(workspace: &Path) -> Result<Option<(String, u64)>, Phrase> {
     let descriptor = workspace.join(DESCRIPTOR);
     match std::fs::read(&descriptor) {
         Ok(bytes) => {
             let read: Descriptor = abi::decode(&bytes)
-                .map_err(|refusal| format!("{}: {}", descriptor.display(), refusal.sentence))?;
+                .map_err(|refusal| failed_at(descriptor.display(), refusal.sentence))?;
             Ok(Some((read.network, read.time)))
         }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(format!("{}: {error}", descriptor.display())),
+        Err(error) => Err(failed_at(descriptor.display(), error)),
     }
 }
 
-fn kept_stopped(workspace: &Path, stopped: bool) -> Result<(), String> {
+fn kept_stopped(workspace: &Path, stopped: bool) -> Result<(), Phrase> {
     let mark = workspace.join(STOPPED);
     let kept = match stopped {
         true => std::fs::write(&mark, b""),
@@ -390,10 +458,10 @@ fn kept_stopped(workspace: &Path, stopped: bool) -> Result<(), String> {
             removed => removed,
         },
     };
-    kept.map_err(|error| format!("{}: {error}", mark.display()))
+    kept.map_err(|error| failed_at(mark.display(), error))
 }
 
-fn founding_workspace(ducktape_home: &Path) -> Result<PathBuf, String> {
+fn founding_workspace(ducktape_home: &Path) -> Result<PathBuf, Phrase> {
     let workspaces = workspaces_in(ducktape_home)?;
     let waiting = workspaces
         .into_iter()
@@ -406,9 +474,9 @@ fn founding_workspace(ducktape_home: &Path) -> Result<PathBuf, String> {
     Ok(waiting.unwrap_or_else(fresh))
 }
 
-fn made_workspaces(ducktape_home: &Path) -> Result<Vec<PathBuf>, String> {
+fn made_workspaces(ducktape_home: &Path) -> Result<Vec<PathBuf>, Phrase> {
     let folder = ducktape_home.join(WORKSPACES);
-    let unread = |error: std::io::Error| format!("{}: {error}", folder.display());
+    let unread = |error: std::io::Error| failed_at(folder.display(), error);
     let entries = match std::fs::read_dir(&folder) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
@@ -437,11 +505,11 @@ fn halo_at(home: &Path) -> PathBuf {
     home.join(".local").join("bin").join("halo")
 }
 
-fn sha256_of(path: &Path) -> Result<Option<String>, String> {
+fn sha256_of(path: &Path) -> Result<Option<String>, Phrase> {
     match std::fs::read(path) {
         Ok(bytes) => Ok(Some(hex_of(&sha2::Sha256::digest(&bytes)))),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(format!("{}: {error}", path.display())),
+        Err(error) => Err(failed_at(path.display(), error)),
     }
 }
 
@@ -449,7 +517,7 @@ fn hex_of(digest: &[u8]) -> String {
     digest.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
-fn written(binary: &[u8], part: &Path) -> Result<(), String> {
+fn written(binary: &[u8], part: &Path) -> Result<(), Phrase> {
     use std::io::Write as _;
     use std::os::unix::fs::OpenOptionsExt as _;
     let folder = part.parent().unwrap_or(Path::new("/"));
@@ -463,7 +531,7 @@ fn written(binary: &[u8], part: &Path) -> Result<(), String> {
                 .open(part)
         })
         .and_then(|mut file| file.write_all(binary));
-    written.map_err(|error| format!("{}: {error}", part.display()))
+    written.map_err(|error| failed_at(part.display(), error))
 }
 
 #[cfg(test)]
@@ -478,6 +546,7 @@ mod tests {
         let url = "https://dl.ducktape.industries/ducktape/ducktape-macos-aarch64";
         assert_eq!(named, (url.to_owned(), "ab12".to_owned()));
         let missing = published(release, at, NODES, "linux-x86_64").unwrap_err();
+        let missing = missing.of(ducktape_host::locale::Tongue::English);
         assert!(missing.contains("linux-x86_64"), "{missing}");
         assert!(missing.contains(at), "{missing}");
     }
@@ -539,6 +608,7 @@ mod tests {
         assert_eq!(std::fs::read(&path).unwrap(), b"new");
         assert!(!part_of(&path).exists());
         let unfetched = renamed_over(&part_of(&path), &path).unwrap_err();
+        let unfetched = unfetched.of(ducktape_host::locale::Tongue::English);
         assert!(unfetched.contains("ducktape"), "{unfetched}");
         assert_eq!(std::fs::read(&path).unwrap(), b"new");
     }

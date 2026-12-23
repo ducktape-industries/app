@@ -52,7 +52,7 @@ fn a_submission_receipt_links_the_request_and_frame_without_its_output() {
             until: noded_client::wire::ANCHOR_WINDOW,
             output: b"private message output".to_vec(),
         };
-        requests.reply(41, &Ok(methods::encode(&reply)), true);
+        requests.reply(41, &Ok(wire::encode(&reply)), true);
         assert!(requests.calls.is_empty());
     });
     assert!(log.contains("carried"));
@@ -69,14 +69,14 @@ fn a_refused_prediction_is_distinct_from_a_lost_submission_answer() {
         until: noded_client::wire::ANCHOR_WINDOW,
         refusal: view_wire::Error::new("private reason", "private refusal text"),
     };
-    let refused = details(Kind::Submit, &Ok(methods::encode(&refused)));
+    let refused = details(Kind::Submit, &Ok(wire::encode(&refused)));
     assert_eq!(refused.stage, "carried");
     assert_eq!(refused.outcome, "refused");
     let doubt = methods::Submitted::InDoubt {
         frame: [2; 32],
         until: noded_client::wire::ANCHOR_WINDOW,
     };
-    let doubt = details(Kind::Submit, &Ok(methods::encode(&doubt)));
+    let doubt = details(Kind::Submit, &Ok(wire::encode(&doubt)));
     assert_eq!(doubt.stage, "submission_in_doubt");
     assert_eq!(doubt.outcome, "unknown");
     let ((), log) = capture(|| {
@@ -87,7 +87,7 @@ fn a_refused_prediction_is_distinct_from_a_lost_submission_answer() {
             until: noded_client::wire::ANCHOR_WINDOW,
             refusal: view_wire::Error::new("private reason", "private refusal text"),
         };
-        requests.reply(41, &Ok(methods::encode(&refusal)), true);
+        requests.reply(41, &Ok(wire::encode(&refusal)), true);
     });
     assert!(!log.contains("private reason"));
     assert!(!log.contains("private refusal text"));
@@ -101,7 +101,7 @@ fn streaming_replies_keep_their_request_until_completion_or_cancellation() {
         height: 19,
         keys: vec![b"private key".to_vec()],
     });
-    let result = Ok(methods::encode(&reply));
+    let result = Ok(wire::encode(&reply));
     assert_eq!(details(Kind::Changes, &result).height, Some(19));
     requests.reply(41, &result, false);
     assert!(requests.calls.contains_key(&41));
@@ -113,7 +113,7 @@ fn streaming_replies_keep_their_request_until_completion_or_cancellation() {
         time: 1000,
         id: [3; 32],
     };
-    let result = Ok(methods::encode(&reply));
+    let result = Ok(wire::encode(&reply));
     assert_eq!(details(Kind::Heads, &result).height, Some(20));
     requests.reply(41, &result, true);
     assert!(requests.calls.is_empty());
@@ -142,10 +142,11 @@ fn a_read_names_its_program_and_ask_and_a_watch_whether_it_moved() {
     };
     let ((), log) = capture(|| {
         let mut requests = Requests::default();
-        requests.request(KEY, 3, 41, "program.watch", &methods::encode(&call));
-        requests.reply(41, &Ok(vec![1, 9, 9, 9]), false);
-        requests.reply(41, &Ok(vec![0]), false);
-        let files = methods::encode(&"files".to_owned());
+        requests.request(KEY, 3, 41, "program.watch", &wire::encode(&call));
+        let pushed = |told: Option<Vec<u8>>| Ok(wire::encode(&methods::Pushed(told)));
+        requests.reply(41, &pushed(Some(vec![9, 9])), false);
+        requests.reply(41, &pushed(None), false);
+        let files = wire::encode(&"files".to_owned());
         requests.request(KEY, 3, 42, "program.changes", &files);
     });
     assert!(log.contains("program=Some(\"chat\") ask=Some(23)"), "{log}");

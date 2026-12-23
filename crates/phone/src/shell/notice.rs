@@ -5,6 +5,7 @@
 use super::Root;
 use super::look::{self, Palette};
 use ducktape_host::a11y::{self, Control as _};
+use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::motion;
 use gpui_kit::{
     AnyElement, AvailableSpace, Context, Div, Edges, FontWeight, InteractiveElement as _,
@@ -21,26 +22,26 @@ pub(super) struct Strip {
     pub(super) settled: Pixels,
 }
 
-fn words(said: &str, safe: &Edges<Pixels>, width: Pixels, palette: Palette) -> Stateful<Div> {
+fn words(said: &Words, safe: &Edges<Pixels>, width: Pixels, palette: Palette) -> Stateful<Div> {
     let above_one_line = (look::HIT - look::SMALL.line()) / 2.;
     a11y::live(
         div().id("notice/words"),
         Role::Status,
         accesskit::Live::Polite,
-        said.to_owned(),
+        said.clone(),
     )
     .debug_selector(|| "notice/words".to_owned())
     .w(width)
     .pl(safe.left + px(look::GUTTER))
     .pr(safe.right + px(look::HIT))
     .py(px(above_one_line))
-    .child(look::text(look::SMALL, FontWeight::NORMAL, palette.background()).child(said.to_owned()))
+    .child(look::text(look::SMALL, FontWeight::NORMAL, palette.background()).child(said.clone()))
 }
 
-fn cross(palette: Palette, cx: &mut Context<Root>) -> Stateful<Div> {
+fn cross(palette: Palette, t: Tongue, cx: &mut Context<Root>) -> Stateful<Div> {
     div()
         .id("notice/dismiss")
-        .control(Role::Button, "Dismiss")
+        .control(Role::Button, t.says("Dismiss", "닫기"))
         .debug_selector(|| "notice/dismiss".to_owned())
         .size(px(look::HIT))
         .flex()
@@ -71,9 +72,11 @@ impl Root {
         let said = (!said.is_empty()).then_some(said);
         let slide = motion::idiom().sheet;
         let shown = motion::follow(&mut self.drawn_notice, said, (slide, slide), window, cx)?;
+        let t = Tongue::of(cx);
+        let said = shown.what.of(t);
         let width = window.viewport_size().width;
         let room = size(AvailableSpace::Definite(width), AvailableSpace::MinContent);
-        let tall = words(&shown.what, safe, width, palette)
+        let tall = words(said, safe, width, palette)
             .into_any_element()
             .layout_as_root(room, window, cx)
             .height;
@@ -87,13 +90,13 @@ impl Root {
             .left_0()
             .w(width)
             .h(tall)
-            .child(words(&shown.what, safe, width, palette))
+            .child(words(said, safe, width, palette))
             .child(
                 div()
                     .absolute()
                     .top_0()
                     .right(safe.right)
-                    .child(cross(palette, cx)),
+                    .child(cross(palette, t, cx)),
             );
         let drawn = div()
             .id("notice")
@@ -131,11 +134,12 @@ impl Root {
         let said = (!said.is_empty()).then_some(said);
         let fades = (motion::TOAST_IN, motion::TOAST_OUT);
         let shown = motion::follow(&mut self.drawn_passing, said, fades, window, cx)?;
+        let said = shown.what.of(Tongue::of(cx)).clone();
         let words = a11y::live(
             div().id("notice/passing"),
             Role::Status,
             accesskit::Live::Polite,
-            shown.what.clone(),
+            said.clone(),
         )
         .debug_selector(|| "notice/passing".to_owned())
         .min_w_0()
@@ -143,7 +147,7 @@ impl Root {
         .px(px(look::gap::BLOCK))
         .py(px(look::gap::SM))
         .bg(palette.foreground())
-        .child(look::text(look::SMALL, FontWeight::NORMAL, palette.background()).child(shown.what));
+        .child(look::text(look::SMALL, FontWeight::NORMAL, palette.background()).child(said));
         let over = div()
             .absolute()
             .left_0()

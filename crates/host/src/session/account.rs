@@ -22,6 +22,7 @@
 use super::{AccountStep, Known, Prefs, Screen, Slice, spawn_on_runtime};
 use crate::backend;
 use crate::contract;
+use ducktape_locale::{Both, Phrase, Tongue, phrase};
 use gpui_kit::{Context, Entity, EventEmitter, Task};
 
 /// A typed secret or a recovery phrase: wiped when it drops, so leaving a
@@ -39,7 +40,7 @@ pub struct AccountState {
     /// The failure the current sign-in step shows, whichever step: the key,
     /// a phrase, the account, a passkey, "Add a device…". Cleared by the
     /// next keystroke or try.
-    pub error: String,
+    pub error: Phrase,
     /// "Add a device…": the joining key's fingerprint, once found.
     pub approve: Option<String>,
     /// The code this device waits under for another to approve it.
@@ -51,9 +52,15 @@ pub struct AccountState {
     pub presumed_signed_in: bool,
     pub guest_signs_with_home_key: bool,
     pub askable: Option<AskableAgents>,
-    pub recovery_to_move: bool,
+    pub recovery: backend::RecoveryWords,
     pub keys_kept: KeysKept,
 }
+
+/// What a new account is told where this device may clear its key.
+pub const KEY_MAY_GO: Both<&str> = Both::new(
+    "This browser may clear this account's key along with its other data. With a passkey you can always sign in again; without one, write down a recovery key next.",
+    "이 브라우저가 저장한 데이터를 지우면 이 계정의 키도 함께 사라질 수 있습니다. 패스키로 만들면 언제든 다시 로그인할 수 있고, 패스키 없이 만들면 다음 화면에서 복구 키를 적어 두세요.",
+);
 
 /// Whether this device keeps its keys until the person removes them ([`contract::OsServices::keeps_keys`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -72,7 +79,7 @@ pub enum KeysKept {
 pub struct AskableAgents {
     pub network: String,
     pub reader: u64,
-    pub read: Result<Vec<backend::quickchat::AskableAgent>, String>,
+    pub read: Result<Vec<backend::quickchat::AskableAgent>, Phrase>,
 }
 
 /// Where this device stands on the network in hand, as every surface that shows the account draws it.
@@ -113,8 +120,13 @@ impl AccountState {
         self.presumed_signed_in && self.key == backend::KeySeat::Opening
     }
 
-    pub fn recover_moves_words(&self) -> bool {
-        matches!(self.account, Some(Some(_)))
+    fn number(&self) -> Option<u64> {
+        let (number, _) = self.account.as_ref()?.as_ref()?;
+        Some(*number)
+    }
+
+    pub fn retypes_words(&self) -> Option<backend::Retype> {
+        self.recovery.retype.filter(|_| self.number().is_some())
     }
 }
 
@@ -133,7 +145,7 @@ pub struct Visit {
 /// `Windows` opens Help and closes "Add a device…".
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AccountEvent {
-    Done(String),
+    Done(Phrase),
     /// A new account, or a founder once the team started: Help opens on
     /// the desk, in front, greeting it.
     Welcome,
@@ -146,7 +158,7 @@ pub enum AccountEvent {
 #[derive(PartialEq)]
 enum Unanswered {
     Guest,
-    Failed(String),
+    Failed(Phrase),
 }
 
 pub struct Account {
@@ -166,6 +178,7 @@ pub struct Account {
     link: Option<Task<()>>,
     passkey: Option<Task<()>>,
     key_move: Option<Task<()>>,
+    recovery_read: Option<Task<()>>,
     key_moved_from: String,
     opened_keys: Option<crate::contract::NetworkKeys>,
     unanswered: Option<Unanswered>,
@@ -206,6 +219,7 @@ impl Account {
             link: None,
             passkey: None,
             key_move: None,
+            recovery_read: None,
             key_moved_from: String::new(),
             opened_keys: None,
             unanswered: None,
@@ -305,7 +319,7 @@ impl Account {
     }
 
     /// The step's failure, drawn under its fields.
-    pub fn fail(&mut self, error: impl Into<String>, cx: &mut Context<Self>) {
+    pub fn fail(&mut self, error: impl Into<Phrase>, cx: &mut Context<Self>) {
         let error = error.into();
         self.edit(|state| state.error = error, cx);
     }
@@ -429,6 +443,7 @@ impl Account {
     pub fn leave_network(&mut self, cx: &mut Context<Self>) {
         let _timed = timed();
         self.seat_moves = None;
+        self.recovery_read = None;
         self.call = None;
         self.link = None;
         self.passkey = None;
@@ -556,7 +571,7 @@ impl Account {
 
     /// The password-locked key did not open: the key screen says why and
     /// keeps asking (the file is still there).
-    pub fn unlock_failed(&mut self, error: String, cx: &mut Context<Self>) {
+    pub fn unlock_failed(&mut self, error: Phrase, cx: &mut Context<Self>) {
         let _timed = timed();
         self.call = None;
         self.edit(
@@ -579,7 +594,7 @@ impl Account {
     fn put_away(&mut self, cx: &mut Context<Self>) {
         self.edit(|state| state.presumed_signed_in = false, cx);
         self.show(self.entry_screen(), cx);
-        cx.emit(AccountEvent::Done("Locked".into()));
+        cx.emit(AccountEvent::Done(phrase("Locked", "잠겼습니다")));
     }
 
     /// Reading opens the desk, unless the key is seated already and the
@@ -654,7 +669,7 @@ impl Account {
         self.seat_moved(cx);
     }
 
-    pub(super) fn lookup_error(&self) -> Option<&str> {
+    pub(super) fn lookup_error(&self) -> Option<&Phrase> {
         match &self.unanswered {
             Some(Unanswered::Failed(why)) => Some(why),
             _ => None,
@@ -695,7 +710,7 @@ impl Account {
             match result {
                 Ok(account) => this.resolved(&node, &signer, account, cx),
                 Err(error) => {
-                    let why = Unanswered::Failed(error.to_string());
+                    let why = Unanswered::Failed(error);
                     if this.unanswered.as_ref() != Some(&why) {
                         this.unanswered = Some(why);
                         cx.notify();
@@ -729,7 +744,7 @@ impl Account {
             }
             Ok(_) => {}
             Err(error) => {
-                tracing::debug!(target: "ducktape::app", %error, "guest account not resolved");
+                tracing::debug!(target: "ducktape::app", error = %error.of(Tongue::English), "guest account not resolved");
             }
         })
         .detach();
@@ -782,16 +797,20 @@ impl Account {
             );
         }
         let reader = account.as_ref().map(|(number, _)| *number);
+        let another = reader != self.state.number();
         self.edit(
             |state| {
                 state.account = Some(account);
-                state.recovery_to_move = false;
+                if another {
+                    state.recovery = backend::RecoveryWords::default();
+                }
             },
             cx,
         );
         if let Some(reader) = reader {
             self.read_askable(reader, cx);
             self.move_key(reader, cx);
+            self.read_recovery_words(cx);
         }
         let due = std::mem::take(&mut self.recovery_key_due);
         if due {
@@ -813,13 +832,11 @@ impl Account {
             backend::upgrade::move_key(&client, &seat, &keyring, account, opened_keys).await
         };
         self.key_move = Some(spawn_on_runtime(cx, work, move |this, moved, cx| {
-            this.count_keys(account, cx);
-            match moved {
-                Ok(()) => this.read_recovery_words(account, cx),
-                Err(error) => {
-                    tracing::info!(target: "ducktape::app", %error, "this device stays on its classical key")
-                }
+            if let Err(error) = moved {
+                tracing::info!(target: "ducktape::app", error = %error.of(Tongue::English), "this device stays on its classical key")
             }
+            this.count_keys(account, cx);
+            this.read_recovery_words(cx);
         }));
     }
 
@@ -836,6 +853,7 @@ impl Account {
                 this.tell_an_only_key(cx);
             }
             Err(error) => {
+                let error = error.of(Tongue::English);
                 tracing::info!(target: "ducktape::app", %error, "the account's keys were not read")
             }
         })
@@ -843,23 +861,37 @@ impl Account {
     }
 
     #[cfg(feature = "recovery")]
-    fn read_recovery_words(&mut self, account: u64, cx: &mut Context<Self>) {
+    fn read_recovery_words(&mut self, cx: &mut Context<Self>) {
+        let Some(account) = self.state.number().filter(|_| self.guest.is_none()) else {
+            return;
+        };
         let (client, seat) = (self.client(), self.seat.clone());
-        let work =
-            async move { backend::recovery::classical_words_held(&client, &seat, account).await };
-        spawn_on_runtime(cx, work, |this, held, cx| match held {
-            Ok(held) => {
-                this.edit(|state| state.recovery_to_move = held, cx);
-            }
-            Err(error) => {
-                tracing::info!(target: "ducktape::app", %error, "the account's recovery key was not read")
-            }
-        })
-        .detach();
+        let work = async move { backend::recovery::recovery_words(&client, &seat, account).await };
+        self.recovery_read = Some(spawn_on_runtime(cx, work, move |this, read, cx| {
+            this.recovery_words_read(account, read, cx)
+        }));
     }
 
     #[cfg(not(feature = "recovery"))]
-    fn read_recovery_words(&mut self, _account: u64, _cx: &mut Context<Self>) {}
+    fn read_recovery_words(&mut self, _cx: &mut Context<Self>) {}
+
+    pub fn recovery_words_read(
+        &mut self,
+        account: u64,
+        read: Result<backend::RecoveryWords, Phrase>,
+        cx: &mut Context<Self>,
+    ) {
+        match read {
+            Ok(words) if self.state.number() == Some(account) => {
+                self.edit(|state| state.recovery = words, cx);
+            }
+            Ok(_) => {}
+            Err(error) => {
+                let error = error.of(Tongue::English);
+                tracing::info!(target: "ducktape::app", %error, "the account's recovery key was not read")
+            }
+        }
+    }
 
     fn read_askable(&mut self, reader: u64, cx: &mut Context<Self>) {
         let (client, asked) = (self.client(), self.seat.clone());
@@ -917,7 +949,10 @@ impl Account {
         }
         if !quiz_matches(phrase, asked, &answers) {
             self.fail(
-                "Those words don't match your phrase. Check them, or show the phrase again.",
+                ducktape_locale::phrase(
+                    "Those words don't match your phrase. Check them, or show the phrase again.",
+                    "단어가 맞지 않습니다. 확인하거나 단어를 다시 보세요.",
+                ),
                 cx,
             );
             return None;
@@ -925,7 +960,7 @@ impl Account {
         Some(phrase.clone())
     }
 
-    pub fn recovery_key_added(&mut self, added: Result<(), String>, cx: &mut Context<Self>) {
+    pub fn recovery_key_added(&mut self, added: Result<(), Phrase>, cx: &mut Context<Self>) {
         let _timed = timed();
         self.call = None;
         self.edit(|state| state.busy = false, cx);
@@ -934,9 +969,10 @@ impl Account {
                 self.one_key = Some((self.state.signer_key().to_owned(), false));
                 self.tell_an_only_key(cx);
                 self.leave_phrase(cx);
-                cx.emit(AccountEvent::Done(
-                    "Recovery key added. Keep the paper somewhere safe.".into(),
-                ));
+                cx.emit(AccountEvent::Done(phrase(
+                    "Recovery key added. Keep the paper somewhere safe.",
+                    "복구 키를 추가했습니다. 종이를 안전한 곳에 보관하세요.",
+                )));
             }
             Err(error) => self.fail(error, cx),
         }
@@ -963,23 +999,25 @@ impl Account {
 
     pub fn recover_show(&mut self, cx: &mut Context<Self>) {
         let _timed = timed();
-        let joining = matches!(self.screen(cx), Screen::Account { .. });
-        let moving = self.screen(cx) == Screen::Desk && self.state.recovery_to_move;
-        let shows = joining || moving;
-        if shows {
-            self.show(Screen::Recover, cx);
+        let shows = match self.screen(cx) {
+            Screen::Account { .. } => Some(None),
+            Screen::Desk => self.state.retypes_words().map(Some),
+            _ => None,
+        };
+        if let Some(retype) = shows {
+            self.show(Screen::Recover { retype }, cx);
         }
         self.clear_error(cx);
     }
 
     pub fn recover_cancel(&mut self, cx: &mut Context<Self>) {
         let _timed = timed();
-        if self.screen(cx) == Screen::Recover {
+        if let Screen::Recover { retype } = self.screen(cx) {
             self.drop_call(cx);
             self.show(
-                match self.state.recover_moves_words() {
-                    true => Screen::Desk,
-                    false => Screen::Account {
+                match retype {
+                    Some(_) => Screen::Desk,
+                    None => Screen::Account {
                         step: AccountStep::Name,
                     },
                 },
@@ -989,12 +1027,12 @@ impl Account {
         self.clear_error(cx);
     }
 
-    /// The 24 words typed, folded to what BIP39 checks: for `recover_with`
+    /// The words typed, folded to what BIP39 checks: for `recover_with`
     /// to join this device to the account they hold (`joined` lands
     /// it); `None` off the Recover step or with a call out.
     pub fn recover_submit(&mut self, phrase: String, cx: &mut Context<Self>) -> Option<Secret> {
         let _timed = timed();
-        if self.screen(cx) != Screen::Recover || self.state.busy {
+        if !matches!(self.screen(cx), Screen::Recover { .. }) || self.state.busy {
             return None;
         }
         self.clear_error(cx);
@@ -1018,6 +1056,7 @@ impl Account {
 
     #[cfg(feature = "recovery")]
     pub fn recovery_key_make(&mut self, cx: &mut Context<Self>) {
+        self.read_recovery_words(cx);
         self.recovery_key_start(backend::recovery::new_recovery_phrase().into(), cx);
     }
 
@@ -1037,23 +1076,26 @@ impl Account {
 
     #[cfg(feature = "recovery")]
     pub fn recover_with(&mut self, phrase: String, cx: &mut Context<Self>) {
+        let Screen::Recover { retype } = self.screen(cx) else {
+            return;
+        };
         let Some(phrase) = self.recover_submit(phrase, cx) else {
             return;
         };
         if !backend::recovery::is_a_recovery_phrase(&phrase) {
-            return self.fail("Those words aren't a recovery key — check each one.", cx);
+            return self.fail(backend::recovery::not_a_recovery_phrase(), cx);
         }
         let (client, network) = (self.client(), self.seat.clone());
-        let call = match self.state.recover_moves_words() {
-            true => {
+        let call = match retype {
+            Some(retype) => {
                 let work = async move {
-                    backend::recovery::move_recovery_key(&client, &network, &phrase).await
+                    backend::recovery::retype_recovery_key(&client, &network, &phrase).await
                 };
-                spawn_on_runtime(cx, work, |this, moved, cx| {
-                    this.recovery_key_moved(moved, cx)
+                spawn_on_runtime(cx, work, move |this, retyped, cx| {
+                    this.recovery_key_retyped(retype, retyped, cx)
                 })
             }
-            false => {
+            None => {
                 let work = async move {
                     backend::recovery::join_with_recovery_key(&client, &network, &phrase).await
                 };
@@ -1063,19 +1105,32 @@ impl Account {
         self.begin_call(call, cx);
     }
 
-    pub fn recovery_key_moved(&mut self, moved: Result<(), String>, cx: &mut Context<Self>) {
+    pub fn recovery_key_retyped(
+        &mut self,
+        retype: backend::Retype,
+        retyped: Result<(), Phrase>,
+        cx: &mut Context<Self>,
+    ) {
         let _timed = timed();
         self.call = None;
         self.edit(|state| state.busy = false, cx);
-        match moved {
+        match retyped {
             Ok(()) => {
-                self.edit(|state| state.recovery_to_move = false, cx);
-                if self.screen(cx) == Screen::Recover {
+                let said = match retype {
+                    backend::Retype::OpenMessages => phrase(
+                        "Your recovery key opens your old encrypted messages too now. The words stay the same.",
+                        "이제 복구 키로 예전 암호화 메시지도 열 수 있습니다. 단어는 그대로입니다.",
+                    ),
+                    backend::Retype::Move => phrase(
+                        "Recovery key moved. The same words work as before.",
+                        "복구 키를 옮겼습니다. 전과 같은 단어를 그대로 씁니다.",
+                    ),
+                };
+                self.read_recovery_words(cx);
+                if matches!(self.screen(cx), Screen::Recover { .. }) {
                     self.show(Screen::Desk, cx);
                 }
-                cx.emit(AccountEvent::Done(
-                    "Recovery key moved. The same words work as before.".into(),
-                ));
+                cx.emit(AccountEvent::Done(said));
             }
             Err(error) => self.fail(error, cx),
         }
@@ -1131,14 +1186,17 @@ impl Account {
     }
 
     /// Another device or the recovery key added this one: the desk.
-    pub fn joined(&mut self, joined: Result<(), String>, cx: &mut Context<Self>) {
+    pub fn joined(&mut self, joined: Result<(), Phrase>, cx: &mut Context<Self>) {
         let _timed = timed();
         self.call = None;
         self.edit(|state| state.busy = false, cx);
         self.end_link(cx);
         match joined {
             Ok(()) => {
-                if matches!(self.screen(cx), Screen::Account { .. } | Screen::Recover) {
+                if matches!(
+                    self.screen(cx),
+                    Screen::Account { .. } | Screen::Recover { .. }
+                ) {
                     self.show(Screen::Desk, cx);
                 }
                 self.resolve(cx);
@@ -1191,12 +1249,21 @@ impl Account {
             return None;
         }
         if self.state.signer_key().is_empty() {
-            self.fail("Unlock this device's key first.", cx);
+            self.fail(
+                phrase(
+                    "Unlock this device's key first.",
+                    "먼저 이 기기의 키 잠금을 해제하세요.",
+                ),
+                cx,
+            );
             return None;
         }
         let name = create.as_deref().map(str::trim).map(str::to_owned);
         if name.as_deref() == Some("") {
-            self.fail("Name your account first.", cx);
+            self.fail(
+                phrase("Name your account first.", "먼저 계정 이름을 지으세요."),
+                cx,
+            );
             return None;
         }
         self.edit(
@@ -1219,10 +1286,13 @@ impl Account {
     pub fn passkey_cancel(&mut self, cx: &mut Context<Self>) {
         let _timed = timed();
         self.end_passkey(cx);
-        cx.emit(AccountEvent::Done("Passkey step cancelled".into()));
+        cx.emit(AccountEvent::Done(phrase(
+            "Passkey step cancelled",
+            "패스키 단계를 취소했습니다",
+        )));
     }
 
-    pub fn passkey_failed(&mut self, error: String, cx: &mut Context<Self>) {
+    pub fn passkey_failed(&mut self, error: Phrase, cx: &mut Context<Self>) {
         let _timed = timed();
         self.end_passkey(cx);
         self.fail(error, cx);
@@ -1309,7 +1379,13 @@ impl Account {
         }
         let name = name.trim().to_owned();
         if name.is_empty() {
-            return self.fail("Type the name others will see first.", cx);
+            return self.fail(
+                phrase(
+                    "Type the name others will see first.",
+                    "먼저 다른 사람에게 보일 이름을 입력하세요.",
+                ),
+                cx,
+            );
         }
         let (client, network) = (self.client(), self.seat.clone());
         self.edit(
@@ -1328,7 +1404,7 @@ impl Account {
 
     pub fn account_created(
         &mut self,
-        created: Result<(u64, String), String>,
+        created: Result<(u64, String), Phrase>,
         cx: &mut Context<Self>,
     ) {
         let _timed = timed();
@@ -1440,7 +1516,7 @@ impl Account {
 
     pub fn approve_found(
         &mut self,
-        found: Result<noded_client::join::Request, String>,
+        found: Result<noded_client::join::Request, Phrase>,
         cx: &mut Context<Self>,
     ) {
         let _timed = timed();
@@ -1477,16 +1553,17 @@ impl Account {
         }));
     }
 
-    pub fn approve_done(&mut self, done: Result<(), String>, cx: &mut Context<Self>) {
+    pub fn approve_done(&mut self, done: Result<(), Phrase>, cx: &mut Context<Self>) {
         let _timed = timed();
         self.call = None;
         self.edit(|state| state.busy = false, cx);
         match done {
             Ok(()) => {
                 cx.emit(AccountEvent::Approved);
-                cx.emit(AccountEvent::Done(
-                    "Approved. The new device finishes on its own.".into(),
-                ));
+                cx.emit(AccountEvent::Done(phrase(
+                    "Approved. The new device finishes on its own.",
+                    "승인했습니다. 새 기기가 나머지를 스스로 마칩니다.",
+                )));
             }
             Err(error) => self.fail(error, cx),
         }
@@ -1546,11 +1623,21 @@ fn normalize_bip39_case_and_whitespace(raw: &str) -> String {
         .join(" ")
 }
 
-fn account_error(network: &str, error: String) -> String {
-    if error.contains("error sending request") {
-        return format!("Can't reach {network}'s node right now. Try again in a moment.");
+fn account_error(network: &str, error: Phrase) -> Phrase {
+    let said = error.of(Tongue::English);
+    if said.contains("error sending request") {
+        return phrase(
+            format!("Can't reach {network}'s node right now. Try again in a moment."),
+            format!("지금 {network}의 노드에 연결할 수 없습니다. 잠시 후 다시 시도하세요."),
+        );
     }
-    format!("{network} didn't create the account: {error}")
+    phrase(
+        format!("{network} didn't create the account. {said}"),
+        format!(
+            "{network}이(가) 계정을 만들지 않았습니다. {}",
+            error.of(Tongue::Korean)
+        ),
+    )
 }
 
 #[cfg(test)]
@@ -1601,7 +1688,11 @@ mod tests {
             (KeySeat::Closed, None, Standing::SignedOut),
             (KeySeat::Locked, ada, Standing::SignedOut),
             (KeySeat::Password, None, Standing::SignedOut),
-            (KeySeat::Failed("no".into()), None, Standing::SignedOut),
+            (
+                KeySeat::Failed(Phrase::as_is("no")),
+                None,
+                Standing::SignedOut,
+            ),
         ];
         for (key, account, standing) in cases {
             let state = AccountState {

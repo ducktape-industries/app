@@ -1,9 +1,26 @@
-//! One node socket per program carries its changes and its standing queries (`program.watch`), and a
-//! view hears every request it has on one feed through one joint, so one block lands in one redraw.
+//! A follow of a program, on the node's one session, carries its changes and its standing queries
+//! (`program.watch`), and a view hears every request it has on one feed through one joint, so one
+//! block lands in one redraw.
 use super::*;
-use noded_client::wire::{Outcome, Pushed, Watch};
+use noded_client::wire::{Outcome, Pushed, Watch, Writes};
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
+
+/// Whether a feed hears its program's keys, or carries standing queries alone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub(in crate::runtime) enum Hears {
+    Every,
+    NoKey,
+}
+
+impl Hears {
+    fn writes(self) -> Writes {
+        match self {
+            Hears::Every => Writes::Every,
+            Hears::NoKey => Writes::Under(Vec::new()),
+        }
+    }
+}
 
 #[derive(Clone, Default)]
 pub(super) struct Delivery {
@@ -30,8 +47,8 @@ impl Watched {
 
     fn item(self) -> (Answer, bool) {
         match self {
-            Watched::Answered(bytes) => (Ok([&[1][..], &bytes[..]].concat()), false),
-            Watched::Moved => (Ok(methods::encode(&None::<()>)), false),
+            Watched::Answered(bytes) => (Ok(wire::encode(&methods::Pushed(Some(bytes)))), false),
+            Watched::Moved => (Ok(wire::encode(&methods::Pushed(None))), false),
             Watched::Refused(refusal) => (Err(refusal), false),
             Watched::Ended(refusal) => (Err(refusal), true),
         }
@@ -158,6 +175,14 @@ struct Held {
     id: u32,
 }
 
+impl Held {
+    /// What it last heard, where that came after `told`.
+    fn newer(&self, told: u64) -> Option<(u64, Watched)> {
+        let last = self.standings.last(self.id);
+        last.filter(|(seq, _)| *seq > told)
+    }
+}
+
 impl Clone for Held {
     fn clone(&self) -> Self {
         if let Some(standing) = lock(&self.standings.table).held.get_mut(&self.id) {
@@ -213,12 +238,14 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 pub(super) async fn socket(
     client: RpcClient,
     program: String,
+    hears: Hears,
     followers: Followers<Delivery>,
     standings: Arc<Standings>,
 ) {
     let pushing = Pushing {
         client: &client,
         program: &program,
+        hears,
         followers: &followers,
         standings: &standings,
     };
@@ -229,13 +256,14 @@ pub(super) async fn socket(
 struct Pushing<'a> {
     client: &'a RpcClient,
     program: &'a str,
+    hears: Hears,
     followers: &'a Followers<Delivery>,
     standings: &'a Standings,
 }
 
 impl Pushing<'_> {
     async fn run(&self) {
-        let mut block_time_ms = None;
+        let mut block_time_ms = self.client.block_time();
         let mut away = false;
         loop {
             let mut opened = false;
@@ -267,8 +295,8 @@ impl Pushing<'_> {
         away: &mut bool,
         block_time_ms: &mut Option<u64>,
     ) -> noded_client::Result<String> {
-        let capabilities = self.client.capabilities().await;
-        match self.client.watch(self.program, &capabilities).await {
+        let writes = self.hears.writes();
+        match self.client.watch(self.program, writes).await {
             Ok((watching, pushed)) => {
                 self.reopened(away, block_time_ms).await;
                 Ok(self.watched(&watching, pushed).await)
@@ -353,7 +381,7 @@ impl Pushing<'_> {
         };
         for id in drops {
             sent.remove(&id);
-            if !watching.send(&Watch::Drop { id }) {
+            if !watching.send(Watch::Drop { id }) {
                 return false;
             }
         }
@@ -364,8 +392,8 @@ impl Pushing<'_> {
                 .await;
             let frame = match asked {
                 Ok(frame) => frame,
-                Err(noded_client::Asked::Unsigned(unsigned)) => {
-                    let locked = wire::Error::new(refusal::SESSION_LOCKED, unsigned.0);
+                Err(noded_client::Asked::Unsigned(refused)) => {
+                    let locked = crate::backend::unsigned(refused);
                     parked.insert(id);
                     self.deliver(None, [(id, Watched::Refused(locked))]);
                     continue;
@@ -377,7 +405,7 @@ impl Pushing<'_> {
                 }
             };
             sent.insert(id);
-            if !watching.send(&Watch::Ask { id, frame }) {
+            if !watching.send(Watch::Ask { id, frame }) {
                 return false;
             }
         }
@@ -417,7 +445,7 @@ impl Pushing<'_> {
                 parked.clear();
                 let change = (!writes.is_empty()).then(|| {
                     let keys = writes.into_iter().map(|(key, _)| key).collect();
-                    Ok(methods::encode(&Some(methods::Change { height, keys })))
+                    Ok(wire::encode(&Some(methods::Change { height, keys })))
                 });
                 let answers = answers
                     .into_iter()
@@ -469,7 +497,7 @@ impl Pushing<'_> {
                 keys,
             };
             let delivery = Delivery {
-                change: Some(Ok(methods::encode(&Some(change)))),
+                change: Some(Ok(wire::encode(&Some(change)))),
                 ..Delivery::default()
             };
             lock(self.followers).send(delivery);
@@ -503,6 +531,68 @@ impl Pushing<'_> {
             answers,
         });
     }
+}
+
+/// What one query answers on a network, for the app itself: heard as it stands, then again each time
+/// it moves. Nothing where the answer moved unsent, to be asked.
+pub struct StandingAnswer {
+    heard: tokio::sync::watch::Receiver<Option<Vec<u8>>>,
+    follower: rt::task::Task,
+}
+
+impl StandingAnswer {
+    /// The newest answer not heard yet; none once the node ended them.
+    pub async fn next(&mut self) -> Option<Option<Vec<u8>>> {
+        self.heard.changed().await.ok()?;
+        Some(self.heard.borrow_and_update().clone())
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn played() -> (tokio::sync::watch::Sender<Option<Vec<u8>>>, Self) {
+        let (tell, heard) = tokio::sync::watch::channel(None);
+        let follower = rt::task::spawn(std::future::pending());
+        (tell, Self { heard, follower })
+    }
+
+    pub(super) fn of(node: &Node, program: &str, query: &[u8]) -> Self {
+        let held = standings_of(&node.client, program, Hears::NoKey).hold(query, node);
+        let (feed, slot) = changes_feed(&node.client, program, Hears::NoKey);
+        let (tell, heard) = tokio::sync::watch::channel(None);
+        let follower = rt::task::spawn(async move {
+            let _feed = feed;
+            let mut told = 0;
+            let mut ended = false;
+            while !ended {
+                if let Some((seq, watched)) = held.newer(told) {
+                    told = seq;
+                    match watched {
+                        Watched::Answered(answer) => tell.send_replace(Some(answer)),
+                        Watched::Moved => tell.send_replace(None),
+                        Watched::Refused(_) => None,
+                        Watched::Ended(_) => return,
+                    };
+                }
+                ended = matches!(slot.take().await.change, Some(Err(_)));
+            }
+        });
+        Self { heard, follower }
+    }
+}
+
+impl Drop for StandingAnswer {
+    fn drop(&mut self) {
+        self.follower.abort();
+    }
+}
+
+/// What `program` answers `query` on `network`; none while the app is on no node of it.
+pub fn standing_answer(
+    network: &crate::runtime::Network,
+    program: &str,
+    query: &[u8],
+) -> Option<StandingAnswer> {
+    let connection = network.connection.lock().expect("views rpc").clone();
+    Some(StandingAnswer::of(&node_on(&connection)?, program, query))
 }
 
 pub(in crate::runtime) struct Joint {
@@ -546,6 +636,15 @@ impl Drop for Membership {
     }
 }
 
+/// The feed a view's standing query rides: the one it already has of the program's keys, else one that hears none.
+pub(super) fn ridden(view: &View, endpoint: &str, program: &str) -> Hears {
+    let place = (endpoint.to_owned(), program.to_owned(), Hears::Every);
+    match view.joints.get(&place) {
+        Some(joint) if joint.strong_count() > 0 => Hears::Every,
+        _ => Hears::NoKey,
+    }
+}
+
 pub(super) fn join(
     view: &mut View,
     id: u64,
@@ -557,14 +656,16 @@ pub(super) fn join(
     let key = KEYS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
     let (ended, gone) = tokio::sync::oneshot::channel();
     let claim = Claim::default();
-    let (kind, follows) = match call {
+    let (hears, kind, follows) = match call {
         None => (
+            Hears::Every,
             Kind::Changes { reread: false },
             Follow::Changes(program.clone()),
         ),
         Some(call) => {
-            let held = standings_of(&node.client, &program).hold(&call.body, &node);
-            (Kind::Watch { held, told: 0 }, Follow::Watch(call))
+            let hears = ridden(view, node.client.endpoint(), &program);
+            let held = standings_of(&node.client, &program, hears).hold(&call.body, &node);
+            (hears, Kind::Watch { held, told: 0 }, Follow::Watch(call))
         }
     };
     let member = Member {
@@ -574,7 +675,7 @@ pub(super) fn join(
         kind,
         _ended: ended,
     };
-    let place = (node.client.endpoint().to_owned(), program.clone());
+    let place = (node.client.endpoint().to_owned(), program.clone(), hears);
     let joint = match view.joints.get(&place).and_then(std::sync::Weak::upgrade) {
         Some(joint) => {
             lock(&joint.joined.members).push(member);
@@ -583,7 +684,7 @@ pub(super) fn join(
         }
         None => {
             view.joints.retain(|_, joint| joint.strong_count() > 0);
-            let joint = Arc::new(Joint::open(view, node, program, member));
+            let joint = Arc::new(Joint::open(view, node, (program, hears), member));
             view.joints.insert(place, Arc::downgrade(&joint));
             joint
         }
@@ -596,24 +697,29 @@ pub(super) fn join(
 }
 
 impl Joint {
-    fn open(view: &View, node: Node, program: String, first: Member) -> Self {
+    fn open(view: &View, node: Node, of: (String, Hears), first: Member) -> Self {
         let joined = Arc::new(Joined {
             members: Mutex::new(vec![first]),
             poked: tokio::sync::Notify::new(),
         });
         joined.poked.notify_one();
         let wanted = Wanted::of(view);
-        let feed = wanted.now().then(|| changes_feed(&node.client, &program));
+        let (program, hears) = of;
+        let feed = wanted
+            .begins()
+            .then(|| changes_feed(&node.client, &program, hears));
         let running = Running {
             joined: joined.clone(),
             replies: view.replies.clone(),
             node,
             program,
+            hears,
             wanted,
+            feed,
         };
         Joint {
             joined,
-            task: rt::task::spawn(running.run(feed)),
+            task: rt::task::spawn(running.run()),
         }
     }
 }
@@ -623,76 +729,59 @@ struct Running {
     replies: Arc<Replies>,
     node: Node,
     program: String,
+    hears: Hears,
     wanted: Wanted,
-}
-
-enum Turn {
-    Back,
-    Away,
-    Poked,
-    Item(Delivery),
+    feed: Option<Changes>,
 }
 
 impl Running {
-    async fn run(mut self, mut feed: Option<Changes>) {
+    async fn run(mut self) {
         let mut drained = self.replies.drains();
         let mut after_an_end = false;
         loop {
-            let turn = match &feed {
-                None => {
-                    self.wanted.until(true).await;
-                    let idle = lock(&self.joined.members).is_empty();
-                    if idle {
-                        self.joined.poked.notified().await;
-                        continue;
-                    }
-                    Turn::Back
-                }
-                Some((_, slot)) => tokio::select! {
-                    delivery = slot.take() => Turn::Item(delivery),
-                    () = self.joined.poked.notified() => Turn::Poked,
-                    () = self.wanted.until(false) => Turn::Away,
-                },
-            };
-            let delivery = match turn {
-                Turn::Away => {
-                    feed = None;
+            if self.feed.is_none() {
+                self.wanted.begin().await;
+                let idle = lock(&self.joined.members).is_empty();
+                if idle {
+                    self.joined.poked.notified().await;
                     continue;
                 }
-                Turn::Back => {
-                    feed = Some(changes_feed(&self.node.client, &self.program));
+            }
+            let delivery = match &self.feed {
+                None => {
+                    let feed = changes_feed(&self.node.client, &self.program, self.hears);
+                    self.feed = Some(feed);
                     if !std::mem::take(&mut after_an_end) {
                         self.joined.back();
                     }
                     Delivery::default()
                 }
-                Turn::Poked => Delivery::default(),
-                Turn::Item(delivery) => delivery,
+                Some((_, slot)) => tokio::select! {
+                    delivery = slot.take() => delivery,
+                    () = self.joined.poked.notified() => Delivery::default(),
+                    () = self.wanted.end() => {
+                        self.feed = None;
+                        continue;
+                    }
+                },
             };
-            if feed.is_none() {
-                continue;
-            }
             let ended = matches!(delivery.change, Some(Err(_)));
             let told = self.joined.tell(&self.replies, &mut drained, delivery);
             if ended {
-                feed = None;
+                self.feed = None;
                 after_an_end = true;
                 continue;
             }
             if !told {
                 continue;
             }
-            let away = tokio::select! {
+            tokio::select! {
                 drawn = drained.changed() => {
                     if drawn.is_err() {
                         return;
                     }
-                    false
                 }
-                () = self.wanted.until(false) => true,
-            };
-            if away {
-                feed = None;
+                () = self.wanted.end() => self.feed = None,
             }
         }
     }

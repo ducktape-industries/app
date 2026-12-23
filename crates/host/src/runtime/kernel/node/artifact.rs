@@ -2,7 +2,9 @@
 //! read-only from the connected node, a folder's entries a page at a time (`list`),
 //! and the follower that tells a page its file changed (`follow`).
 use super::*;
+use ducktape_locale::{Phrase, phrase};
 use futures::channel::mpsc;
+use noded_client::Asked;
 
 pub struct Read {
     pub status: u16,
@@ -224,11 +226,12 @@ pub fn serves(address: &str) -> bool {
     source(address).is_some()
 }
 
-fn said(status: u16, words: String) -> Read {
+fn said(status: u16, words: Phrase) -> Read {
+    let words = words.of(crate::contract::os().tongue());
     Read {
         status,
         mime: "text/plain; charset=utf-8".to_owned(),
-        body: words.into_bytes(),
+        body: words.as_bytes().to_vec(),
         location: None,
     }
 }
@@ -253,7 +256,7 @@ fn mime(path: &str) -> &'static str {
     }
 }
 
-fn on_network(chain: &ducklink::ChainId) -> Result<Node, Read> {
+fn on_network(chain: &ducklink::ChainId) -> Result<Node, (u16, Phrase)> {
     let chain = chain.to_string();
     let mut on = Vec::new();
     for network in crate::runtime::networks() {
@@ -272,37 +275,50 @@ fn on_network(chain: &ducklink::ChainId) -> Result<Node, Read> {
         on.push(connection.chain);
     }
     match on.is_empty() {
-        true => Err(said(502, "the app is on no network".into())),
-        false => Err(said(
-            404,
-            format!("the app is on {}, not {chain}", on.join(", ")),
+        true => Err((
+            502,
+            phrase(
+                "The app is on no network.",
+                "앱이 접속한 네트워크가 없습니다.",
+            ),
         )),
+        false => {
+            let on = on.join(", ");
+            Err((
+                404,
+                phrase(
+                    format!("The app is on {on}, not {chain}."),
+                    format!("앱은 {chain}이(가) 아니라 {on}에 있습니다."),
+                ),
+            ))
+        }
     }
 }
 
-async fn ask(
-    node: &Node,
-    program: &str,
-    query: files::Query,
-) -> Result<files::Reply, view_wire::Error> {
-    let answer = crate::backend::signed_query(
-        &node.client,
-        crate::backend::Layer::Confirmed,
-        &*node.signer(),
-        &node.network,
-        program,
-        abi::encode(&query),
-    )
-    .await?;
-    abi::decode(&answer).map_err(|refusal| {
-        view_wire::Error::new(view_wire::code::UNEXPECTED_REPLY, refusal.sentence)
-    })
+async fn ask(node: &Node, program: &str, query: files::Query) -> Result<files::Reply, Asked> {
+    let answer = (node.client)
+        .query(
+            crate::backend::Layer::Confirmed,
+            &*node.signer(),
+            node.network.as_bytes(),
+            program,
+            abi::encode(&query),
+        )
+        .await?;
+    abi::decode(&answer).map_err(|refusal| Asked::Node(noded_client::Error::Decode(refusal)))
 }
 
-fn failed(refusal: view_wire::Error) -> Read {
-    match transport_failed(&refusal) {
-        true => said(502, refusal.message),
-        false => said(404, refusal.message),
+fn failed(asked: Asked) -> Read {
+    let refused = match &asked {
+        Asked::Unsigned(_) => true,
+        Asked::Node(error) => matches!(
+            error,
+            noded_client::Error::Refused(_) | noded_client::Error::Decode(_)
+        ),
+    };
+    match refused {
+        true => said(404, asked.said()),
+        false => said(502, asked.said()),
     }
 }
 
@@ -324,14 +340,48 @@ fn unread(id: &abi::BlobId, fetch: &crate::backend::blobs::Fetch) -> Read {
     let id = abi::hex(id.digest());
     match fetch {
         crate::backend::blobs::Fetch::NotHeld => {
-            said(404, format!("the network holds no blob {id}"))
+            let held = phrase(
+                format!("The network holds no blob {id}."),
+                format!("네트워크에 블롭 {id}이(가) 없습니다."),
+            );
+            said(404, held)
         }
-        fetch => said(502, format!("blob {id} did not read: {fetch}")),
+        fetch => said(
+            502,
+            phrase(
+                format!("Blob {id} did not read: {fetch}"),
+                format!("블롭 {id}을(를) 읽지 못했습니다: {fetch}"),
+            ),
+        ),
     }
 }
 
+fn no_file(path: &str) -> Read {
+    said(
+        404,
+        phrase(
+            format!("No file is at {path}."),
+            format!("{path}에 파일이 없습니다."),
+        ),
+    )
+}
+
+fn misanswered(node_said: &str) -> Phrase {
+    phrase(
+        format!("Files answered {node_said} in a shape this app does not read."),
+        format!("Files가 {node_said}에 이 앱이 읽지 못하는 형태로 답했습니다."),
+    )
+}
+
 fn not_read(id: &abi::BlobId) -> Read {
-    said(502, format!("blob {} was not read", abi::hex(id.digest())))
+    let id = abi::hex(id.digest());
+    said(
+        502,
+        phrase(
+            format!("Blob {id} was not read."),
+            format!("블롭 {id}을(를) 읽지 못했습니다."),
+        ),
+    )
 }
 
 async fn one<Kepting>(
@@ -348,12 +398,12 @@ where
     }
 }
 
-async fn object_of<Asked>(
-    ask: &impl Fn(files::Query) -> Asked,
+async fn object_of<Asking>(
+    ask: &impl Fn(files::Query) -> Asking,
     path: &str,
 ) -> Result<abi::BlobId, Read>
 where
-    Asked: std::future::Future<Output = Result<files::Reply, view_wire::Error>>,
+    Asking: std::future::Future<Output = Result<files::Reply, Asked>>,
 {
     let stat = files::Query::Stat {
         path: path.to_owned(),
@@ -362,12 +412,50 @@ where
     match ask(stat).await {
         Ok(files::Reply::Stat { entry, .. }) => match entry.map(|entry| entry.node) {
             Some(files::Node::File { file, .. }) => Ok(file),
-            Some(_) => Err(said(404, format!("{path} is a folder"))),
-            None => Err(said(404, format!("no file is at {path}"))),
+            Some(_) => Err(said(
+                404,
+                phrase(
+                    format!("{path} is a folder."),
+                    format!("{path}은(는) 폴더입니다."),
+                ),
+            )),
+            None => Err(no_file(path)),
         },
-        Ok(_) => Err(said(502, "files answered a stat with another reply".into())),
-        Err(refusal) => Err(failed(refusal)),
+        Ok(_) => Err(said(502, misanswered("Stat"))),
+        Err(asked) => Err(failed(asked)),
     }
+}
+
+struct Piece {
+    chunk: abi::BlobId,
+    within: u64,
+    take: u64,
+}
+
+fn pieces(object: &files::FileObj, offset: u64, len: u64) -> Result<Vec<Piece>, Read> {
+    let end = offset.saturating_add(len).min(object.size);
+    let mut pieces = Vec::new();
+    let mut at = offset;
+    while at < end {
+        let index = at / files::CHUNK_SIZE;
+        let within = at % files::CHUNK_SIZE;
+        let take = (end - at).min(files::CHUNK_SIZE - within);
+        let held = usize::try_from(index).ok();
+        let Some(chunk) = held.and_then(|index| object.chunks.get(index).copied()) else {
+            let lacks = phrase(
+                format!("The file lacks chunk {index}."),
+                format!("파일에 조각 {index}이(가) 없습니다."),
+            );
+            return Err(said(502, lacks));
+        };
+        pieces.push(Piece {
+            chunk,
+            within,
+            take,
+        });
+        at += take;
+    }
+    Ok(pieces)
 }
 
 async fn object_bytes<Kepting>(
@@ -384,11 +472,13 @@ where
         let id = abi::hex(file.digest());
         said(
             502,
-            format!("file object {id} does not read: {}", refusal.sentence),
+            phrase(
+                format!("File object {id} does not read: {}", refusal.sentence),
+                format!("파일 객체 {id}을(를) 읽지 못했습니다: {}", refusal.sentence),
+            ),
         )
     })?;
-    let pieces = (object.pieces(offset, len))
-        .map_err(|index| said(502, format!("the file lacks chunk {index}")))?;
+    let pieces = pieces(&object, offset, len)?;
     let spanned: std::collections::BTreeSet<_> = pieces.iter().map(|piece| piece.chunk).collect();
     let chunks: std::collections::BTreeMap<_, _> =
         (blobs(spanned.into_iter().collect()).await.into_iter()).collect();
@@ -406,7 +496,10 @@ where
             let id = abi::hex(piece.chunk.digest());
             return Err(said(
                 502,
-                format!("blob {id} is shorter than its file says"),
+                phrase(
+                    format!("Blob {id} is shorter than its file says."),
+                    format!("블롭 {id}이(가) 파일에 적힌 길이보다 짧습니다."),
+                ),
             ));
         };
         body.extend_from_slice(bytes);
@@ -414,13 +507,13 @@ where
     Ok((object.size, body))
 }
 
-async fn file_read<Asked, Kepting>(
-    ask: &impl Fn(files::Query) -> Asked,
+async fn file_read<Asking, Kepting>(
+    ask: &impl Fn(files::Query) -> Asking,
     blobs: &impl Fn(Vec<abi::BlobId>) -> Kepting,
     path: &str,
 ) -> Read
 where
-    Asked: std::future::Future<Output = Result<files::Reply, view_wire::Error>>,
+    Asking: std::future::Future<Output = Result<files::Reply, Asked>>,
     Kepting: std::future::Future<Output = Vec<(abi::BlobId, Kept)>>,
 {
     let read = match object_of(ask, path).await {
@@ -438,15 +531,15 @@ where
     }
 }
 
-async fn member_read<Asked, Kepting>(
-    ask: &impl Fn(files::Query) -> Asked,
+async fn member_read<Asking, Kepting>(
+    ask: &impl Fn(files::Query) -> Asking,
     blobs: &impl Fn(Vec<abi::BlobId>) -> Kepting,
     key: ShownKey,
     member: &str,
     most: u64,
 ) -> Read
 where
-    Asked: std::future::Future<Output = Result<files::Reply, view_wire::Error>>,
+    Asking: std::future::Future<Output = Result<files::Reply, Asked>>,
     Kepting: std::future::Future<Output = Vec<(abi::BlobId, Kept)>>,
 {
     let zip_path = key.1.clone();
@@ -456,13 +549,13 @@ where
     };
     let entry = match ask(stat).await {
         Ok(files::Reply::Stat { entry, .. }) => entry,
-        Ok(_) => return said(502, "files answered a stat with another reply".into()),
-        Err(refusal) => return failed(refusal),
+        Ok(_) => return said(502, misanswered("Stat")),
+        Err(asked) => return failed(asked),
     };
     let file = match entry.map(|entry| entry.node) {
         Some(files::Node::File { file, .. }) => file,
         Some(_) => return file_read(ask, blobs, &format!("{zip_path}/{member}")).await,
-        None => return said(404, format!("no file is at {zip_path}")),
+        None => return no_file(&zip_path),
     };
     let archive = match unpacked(&key, &file) {
         Some(archive) => archive,
@@ -483,14 +576,25 @@ where
     let (zip, named) = (zip_path.clone(), member.to_owned());
     match rt::task::blocking(move || member_of(archive, &zip, &named, most)).await {
         Ok(read) => read,
-        Err(_) => said(502, format!("{zip_path}: its unpacking stopped")),
+        Err(_) => said(
+            502,
+            phrase(
+                format!("Unpacking {zip_path} stopped before it was done."),
+                format!("{zip_path}의 압축을 푸는 일이 도중에 멈췄습니다."),
+            ),
+        ),
     }
 }
 
 fn unpack(bytes: Vec<u8>, zip_path: &str) -> Result<Archive, Read> {
     let bytes: std::sync::Arc<[u8]> = bytes.into();
-    zip::ZipArchive::new(std::io::Cursor::new(bytes))
-        .map_err(|error| said(404, format!("{zip_path} is no zip archive: {error}")))
+    zip::ZipArchive::new(std::io::Cursor::new(bytes)).map_err(|error| {
+        let no_zip = phrase(
+            format!("{zip_path} is no zip archive: {error}"),
+            format!("{zip_path}은(는) zip 파일이 아닙니다: {error}"),
+        );
+        said(404, no_zip)
+    })
 }
 
 fn member_of(mut archive: Archive, zip_path: &str, member: &str, most: u64) -> Read {
@@ -498,16 +602,31 @@ fn member_of(mut archive: Archive, zip_path: &str, member: &str, most: u64) -> R
     let entry = match archive.by_name(member) {
         Ok(entry) if !entry.is_dir() => entry,
         Ok(_) | Err(zip::result::ZipError::FileNotFound) => {
-            return said(404, format!("{zip_path} holds no {member}"));
+            let holds_none = phrase(
+                format!("{zip_path} holds no {member}."),
+                format!("{zip_path}에 {member}이(가) 없습니다."),
+            );
+            return said(404, holds_none);
         }
-        Err(error) => return said(502, format!("{zip_path} does not read: {error}")),
+        Err(error) => {
+            let unread = phrase(
+                format!("{zip_path} does not read: {error}"),
+                format!("{zip_path}을(를) 읽지 못했습니다: {error}"),
+            );
+            return said(502, unread);
+        }
     };
     let declared = entry.size();
     if declared > most {
         return said(
             413,
-            format!(
-                "{zip_path}/{member} unpacks to {declared} bytes, past the {most} a view may hold here"
+            phrase(
+                format!(
+                    "{zip_path}/{member} unpacks to {declared} bytes, past the {most} a view may hold here."
+                ),
+                format!(
+                    "{zip_path}/{member}은(는) 풀면 {declared}바이트라, 여기서 뷰 하나가 쓸 수 있는 {most}바이트를 넘습니다."
+                ),
             ),
         );
     }
@@ -519,7 +638,10 @@ fn member_of(mut archive: Archive, zip_path: &str, member: &str, most: u64) -> R
     match unpacked {
         Ok(_) if past_its_size => said(
             502,
-            format!("{zip_path}/{member} unpacks past the {declared} bytes it declares"),
+            phrase(
+                format!("{zip_path}/{member} unpacks past the {declared} bytes it declares."),
+                format!("{zip_path}/{member}을(를) 풀면 적힌 {declared}바이트를 넘습니다."),
+            ),
         ),
         Ok(_) => Read {
             status: 200,
@@ -527,7 +649,13 @@ fn member_of(mut archive: Archive, zip_path: &str, member: &str, most: u64) -> R
             body,
             location: None,
         },
-        Err(error) => said(502, format!("{zip_path}/{member} does not unpack: {error}")),
+        Err(error) => said(
+            502,
+            phrase(
+                format!("{zip_path}/{member} does not unpack: {error}"),
+                format!("{zip_path}/{member}의 압축을 풀지 못했습니다: {error}"),
+            ),
+        ),
     }
 }
 
@@ -538,11 +666,15 @@ pub async fn read(address: String) -> Read {
         source,
     }) = source(&address)
     else {
-        return said(404, format!("{address} names no file or blob"));
+        let names_none = phrase(
+            format!("{address} names no file or blob."),
+            format!("{address}은(는) 파일이나 블롭의 주소가 아닙니다."),
+        );
+        return said(404, names_none);
     };
     let node = match on_network(&chain) {
         Ok(node) => node,
-        Err(read) => return read,
+        Err((status, words)) => return said(status, words),
     };
     let (node, program) = (&node, program.as_str());
     let asking = move |query: files::Query| ask(node, program, query);
@@ -608,7 +740,7 @@ pub async fn range(address: String, offset: u64, limit: u64) -> Ranged {
     };
     let node = match on_network(&chain) {
         Ok(node) => node,
-        Err(read) => return sliced(read, 0, u64::MAX),
+        Err((status, words)) => return sliced(said(status, words), 0, u64::MAX),
     };
     let (node, program) = (&node, program.as_str());
     let asking = move |query: files::Query| ask(node, program, query);
@@ -616,15 +748,15 @@ pub async fn range(address: String, offset: u64, limit: u64) -> Ranged {
     ranged(&asking, &blobs, &path, offset, limit).await
 }
 
-async fn ranged<Asked, Kepting>(
-    ask: &impl Fn(files::Query) -> Asked,
+async fn ranged<Asking, Kepting>(
+    ask: &impl Fn(files::Query) -> Asking,
     blobs: &impl Fn(Vec<abi::BlobId>) -> Kepting,
     path: &str,
     offset: u64,
     limit: u64,
 ) -> Ranged
 where
-    Asked: std::future::Future<Output = Result<files::Reply, view_wire::Error>>,
+    Asking: std::future::Future<Output = Result<files::Reply, Asked>>,
     Kepting: std::future::Future<Output = Vec<(abi::BlobId, Kept)>>,
 {
     let read = match object_of(ask, path).await {
@@ -659,18 +791,23 @@ pub struct Listed {
     pub next: Option<Vec<u8>>,
 }
 
-pub async fn list(folder: String, after: Option<Vec<u8>>) -> Result<Listed, String> {
+pub async fn list(folder: String, after: Option<Vec<u8>>) -> Result<Listed, Phrase> {
     let Ok(link) = ducklink::Link::parse(&folder) else {
-        return Err(format!("{folder} is not a ducktape link"));
+        return Err(phrase(
+            format!("{folder} is not a ducktape link."),
+            format!("{folder}은(는) ducktape 링크가 아닙니다."),
+        ));
     };
     let roster = roster_on(&link.chain);
     let program = roster.current(&link.program);
     let in_files = reads_as(&roster, &program) == Some(ArtifactKind::File);
     if !in_files {
-        return Err(format!("{folder} names no folder of files"));
+        return Err(phrase(
+            format!("{folder} names no folder of files."),
+            format!("{folder}은(는) 파일 폴더의 주소가 아닙니다."),
+        ));
     }
-    let node =
-        on_network(&link.chain).map_err(|read| String::from_utf8_lossy(&read.body).into_owned())?;
+    let node = on_network(&link.chain).map_err(|(_, words)| words)?;
     let query = files::Query::List {
         path: format!("/{}", link.tail.join("/")),
         at: None,
@@ -685,8 +822,8 @@ pub async fn list(folder: String, after: Option<Vec<u8>>) -> Result<Listed, Stri
                 .collect(),
             next: entries.next,
         }),
-        Ok(_) => Err("files answered a listing with another reply".into()),
-        Err(refusal) => Err(refusal.message),
+        Ok(_) => Err(misanswered("List")),
+        Err(asked) => Err(asked.said()),
     }
 }
 
@@ -729,7 +866,7 @@ pub fn folder(address: &str) -> Option<String> {
 pub fn spawn_list(
     folder: String,
     after: Option<Vec<u8>>,
-    answer: impl FnOnce(Result<Listed, String>) + Send + 'static,
+    answer: impl FnOnce(Result<Listed, Phrase>) + Send + 'static,
 ) {
     rt::task::spawn(async move { answer(list(folder, after).await) });
 }
@@ -767,7 +904,7 @@ pub fn follow(address: &str) -> Option<(Following, mpsc::UnboundedReceiver<()>)>
     let feed = program.clone();
     let join = move || {
         Box::pin(futures::stream::unfold(
-            changes_feed(&joined.client, &feed),
+            changes_feed(&joined.client, &feed, Hears::Every),
             |(feed, slot)| async move {
                 let _ = slot.take().await;
                 Some(((), (feed, slot)))
@@ -984,7 +1121,7 @@ mod zip_tests {
 
     fn stat_of(
         size: u64,
-    ) -> impl Fn(files::Query) -> std::future::Ready<Result<files::Reply, view_wire::Error>> {
+    ) -> impl Fn(files::Query) -> std::future::Ready<Result<files::Reply, Asked>> {
         move |query: files::Query| {
             std::future::ready(match query {
                 files::Query::Stat { path, .. } => Ok(files::Reply::Stat {
@@ -1294,7 +1431,7 @@ mod reads_tests {
         assert_eq!((last.body, last.next), (b"89".to_vec(), None));
         let past = sliced(read(), 12, 4);
         assert_eq!((past.body, past.next), (Vec::new(), None));
-        let refused = sliced(said(404, "gone".into()), 0, u64::MAX);
+        let refused = sliced(said(404, Phrase::as_is("gone")), 0, u64::MAX);
         assert_eq!((refused.status, refused.body), (404, b"gone".to_vec()));
     }
 }

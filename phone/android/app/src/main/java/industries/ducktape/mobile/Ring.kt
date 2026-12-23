@@ -25,17 +25,19 @@ import com.google.firebase.messaging.FirebaseMessaging
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import industries.ducktape.devicekey.DeviceKeyStore
+import kotlin.concurrent.thread
 import org.json.JSONObject
 
 /**
- * The ring (huddle call SPEC §5): a call's high-priority data message becomes a call notification that rings until
- * it is answered, declined, withdrawn or past its `until`. The payload is the push's: `tag` names the call,
- * `title` is who calls, `link` is what Answer opens (an `ACTION_VIEW` intent to [MainActivity], the link path any
- * `duck://` link takes), `until` is Unix seconds. Decline is this phone's alone (SPEC D11): nothing is sent.
- * Any other notice (`kind: notice`, the same payload and its `id`) is an ordinary notification under its id ([notice]),
- * replaced in place only by the same notice posted again; a tag's notices stack in one group (quietly when the
- * carrier says `quiet`), each opened to its link, all taken down by the same withdraw a call is. What is a notice, its
- * words and when it goes are the program's; this only shows them.
+ * What a push says, shown. A push carries one sealed letter (`wake`), which Rust opens ([Native.opened], `crates/wake`'s
+ * `Woken`: every field text, `kind` one of ring, over, notice, unread), and every push ends here as one of three things:
+ * - a ring ([ring]): a call notification that rings until it is answered or declined here, or over. Whether it is over
+ *   its own network says, followed while it rings ([Native.ringOver]); where that network cannot be followed, a push
+ *   says it. Decline is this phone's alone (huddle SPEC D11): nothing is sent.
+ * - an end ([over]): the ring or the notice it names leaves the shade.
+ * - a notice ([notice]): an ordinary notification under its id, stacked with its group's. What the letter says by itself
+ *   stands first, its network's name; its words take that place ([again]) once its network gave them ([Native.wake]),
+ *   or once the app read them where it did not answer.
  * Firebase is the owner's project: without its `google-services.json` the build has no Firebase app, and nothing here
  * asks it for anything.
  * Every notice shown goes to Rust for the Notifications tab ([Native.notice], its payload as JSON and when it was
@@ -43,19 +45,21 @@ import org.json.JSONObject
  * its link), and one that comes while the app is in front. One the person swiped away first is not in the shade: what
  * the program's notifier here posts when it runs again is what the tab gets of it.
  * While the app is in front a notice is still a notification in the shade, once: this phone runs the notifiers of the
- * chain in hand, and what they post Rust shows through [banner] (the push's payload, under its tag); a push for that
+ * chain in hand, and what they post Rust shows through [banner] (the same payload, under its tag); a push for that
  * chain then shows nothing, and one for another chain shows (Rust answers which).
  */
 object Ring {
-    /** The intent extra naming the call an Answer came from, so the app takes its ring down. */
-    const val TAG = "industries.ducktape.mobile.RING_TAG"
+    /** The intent extra naming a ring (`Woken`'s id): an intent of this app's own that takes it down. */
+    const val RING = "industries.ducktape.mobile.RING"
+    /** The action of a ring's Answer: Rust opens what answers it. */
+    const val ANSWER = "industries.ducktape.mobile.ANSWER"
     /** A notice's payload as JSON, in its notification's extras and in the intent opening it. */
     const val PAYLOAD = "industries.ducktape.mobile.NOTICE"
     /** When the notice was shown (Unix seconds), in the intent opening it. */
     const val AT = "industries.ducktape.mobile.NOTICE_AT"
     /**
      * The entry this app's own intents to [MainActivity] come in by (`AndroidManifest.xml`): an alias no other app can
-     * start, so a [TAG] or [PAYLOAD] it reads is one this app sent.
+     * start, so a [RING] or [PAYLOAD] it reads is one this app sent.
      */
     const val OWN = "industries.ducktape.mobile.Own"
 
@@ -70,22 +74,20 @@ object Ring {
     private const val NOTICES = "quacks"
     /** Notices' channel before they quacked: deleted, and the person's settings for it with it. */
     private const val UNQUACKED = "notices"
-    /** Every call's and notice's notification is this id under its own tag (a notice's: its `id`). */
-    private const val ID = 1
-    /** A tag's group summary is this id under the tag. */
+    /** A group's summary, a notice and a ring are these ids, each under its own tag: the group's name, its `id`. */
     private const val SUMMARY = 0
+    private const val ID = 1
+    private const val RINGING = 2
     /** [MainActivity]'s request code for the notification permission, apart from a view's asks. */
     const val ASK_NOTIFY = 2
 
-    /** `call` rung, unless it is past its `until`. */
-    fun ring(context: Context, call: Map<String, String>) {
-        val tag = call["tag"] ?: return
-        val until = call["until"]?.toLongOrNull() ?: 0
-        val left = until * 1000 - System.currentTimeMillis()
-        if (until != 0L && left <= 0) return
+    /** [call] rung until it is over: said by its network, by a push, or by the person here. */
+    fun ring(context: Context, call: JSONObject) {
+        val id = call.getString("id")
+        val (title, body) = call.getString("title") to call.getString("body")
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(
-            NotificationChannel(CHANNEL, "Calls", NotificationManager.IMPORTANCE_HIGH).apply {
+            NotificationChannel(CHANNEL, Spoken.says(context, "Calls", "전화"), NotificationManager.IMPORTANCE_HIGH).apply {
                 setSound(
                     RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE),
                     AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
@@ -95,62 +97,63 @@ object Ring {
             },
         )
         val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-        val answer = PendingIntent.getActivity(
-            context, tag.hashCode(),
-            Intent(Intent.ACTION_VIEW, Uri.parse(call["link"].orEmpty())).setClassName(context, OWN).putExtra(TAG, tag),
-            flags,
-        )
+        val answer = PendingIntent.getActivity(context, id.hashCode(), answering(context, id), flags)
         val decline = PendingIntent.getBroadcast(
-            context, tag.hashCode(), Intent(context, Decline::class.java).putExtra(TAG, tag), flags,
+            context, id.hashCode(), Intent(context, Decline::class.java).putExtra(RING, id), flags,
         )
         // a tap on the notification: the app, and the ring goes (the call is still the person's to answer there)
         val tapped = PendingIntent.getActivity(
-            context, tag.hashCode(), Intent().setClassName(context, OWN).putExtra(TAG, tag), flags,
+            context, id.hashCode(), Intent().setClassName(context, OWN).putExtra(RING, id), flags,
         )
         // a locked or sleeping phone: the call's own screen over the lock, never the app
         val screen = PendingIntent.getActivity(
-            context, tag.hashCode(),
-            Intent(context, RingActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra(TAG, tag)
-                .putExtra(RingActivity.TITLE, call["title"].orEmpty()).putExtra(RingActivity.BODY, call["body"].orEmpty())
-                .putExtra(RingActivity.LINK, call["link"].orEmpty()).putExtra(RingActivity.UNTIL, until),
+            context, id.hashCode(),
+            Intent(context, RingActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra(RING, id)
+                .putExtra(RingActivity.TITLE, title).putExtra(RingActivity.BODY, body),
             flags,
         )
         val notification = Notification.Builder(context, CHANNEL)
             .setSmallIcon(android.R.drawable.sym_call_incoming)
-            .setContentTitle(call["title"].orEmpty())
-            .setContentText(call["body"].orEmpty())
+            .setContentTitle(title)
+            .setContentText(body)
             .setCategory(Notification.CATEGORY_CALL)
             .setOngoing(true)
             .setContentIntent(tapped)
             .setFullScreenIntent(screen, true)
-            .addAction(Notification.Action.Builder(null, "Decline", decline).build())
-            .addAction(Notification.Action.Builder(null, "Answer", answer).build())
-            .apply { if (until != 0L) setTimeoutAfter(left) }
+            .addAction(Notification.Action.Builder(null, Spoken.says(context, "Decline", "거절"), decline).build())
+            .addAction(Notification.Action.Builder(null, Spoken.says(context, "Answer", "받기"), answer).build())
             .build()
         // rings on until it is taken down, not once
         notification.flags = notification.flags or Notification.FLAG_INSISTENT
-        manager.notify(tag, ID, notification)
+        manager.notify(id, RINGING, notification)
+        // a thread of its own: Firebase's has to be free for the push that says it is over
+        thread(name = "ring") { if (Native.ringOver(id)) over(context, id) }
     }
 
+    /** What answers the ring [id]: this app, told so by an intent only it can send. */
+    fun answering(context: Context, id: String): Intent =
+        Intent(ANSWER).setClassName(context, OWN).putExtra(RING, id)
+
     /**
-     * `notice` shown under its id in its tag's group; the same one already there is replaced; `quiet`: no sound. A push
-     * that comes with the app in front is handed to Rust first and shown only when Rust says; this phone's own ([own],
-     * [banner]) is shown as it is. Whether it was shown.
+     * [notice] shown under its id in its group; the same one already there is replaced, without a sound. A push that
+     * comes with the app in front is handed to Rust first and shown only when Rust says; this phone's [own] ([banner],
+     * [again]) is shown as it is. Whether it was shown.
      */
-    fun notice(context: Context, notice: Map<String, String>, own: Boolean = false): Boolean {
-        val tag = notice["tag"] ?: return false
-        val group = notice["group"] ?: tag
-        val id = notice["id"] ?: return false
-        val until = notice["until"]?.toLongOrNull() ?: 0
+    fun notice(context: Context, notice: JSONObject, own: Boolean = false): Boolean {
+        val id = notice.getString("id")
+        val until = notice.optString("until").toLongOrNull() ?: 0
         val now = System.currentTimeMillis()
         val left = until * 1000 - now
         if (until != 0L && left <= 0) return false
-        val payload = JSONObject(notice).toString()
+        val payload = notice.toString()
         if (inFront && !own && !Native.notice(payload, now / 1000, true, false)) return false
+        val group = "${notice.optString("chain")}/${notice.optString("group").ifEmpty { notice.optString("tag") }}"
         val manager = context.getSystemService(NotificationManager::class.java)
         manager.deleteNotificationChannel(UNQUACKED)
         manager.createNotificationChannel(
-            NotificationChannel(NOTICES, "Notices", NotificationManager.IMPORTANCE_DEFAULT).apply {
+            NotificationChannel(
+                NOTICES, Spoken.says(context, "Notices", "알림"), NotificationManager.IMPORTANCE_DEFAULT,
+            ).apply {
                 setSound(
                     Uri.parse("android.resource://${context.packageName}/raw/quack"),
                     AudioAttributes.Builder().setUsage(AudioAttributes.USAGE_NOTIFICATION)
@@ -158,7 +161,8 @@ object Ring {
                 )
             },
         )
-        val link = notice["link"].orEmpty()
+        val link = notice.optString("link")
+        val (title, body) = notice.optString("title") to notice.optString("body")
         // its own request code: each notice in a group opens with its own payload
         val opened = PendingIntent.getActivity(
             context, id.hashCode(),
@@ -171,14 +175,12 @@ object Ring {
             .setShowWhen(true)
             .setExtras(Bundle().apply { putString(PAYLOAD, payload) })
             .setSmallIcon(android.R.drawable.ic_dialog_email)
-            .setContentTitle(notice["title"].orEmpty())
-            .setContentText(notice["body"].orEmpty())
-            .setStyle(Notification.BigTextStyle().bigText(notice["body"].orEmpty()))
+            .setContentTitle(title)
+            .setContentText(body)
+            .setStyle(Notification.BigTextStyle().bigText(body))
             .setGroup(group)
-            // quiet: a child that leaves alerting to its summary, which never alerts
-            .setGroupAlertBehavior(
-                if (notice["quiet"] == "1") Notification.GROUP_ALERT_SUMMARY else Notification.GROUP_ALERT_ALL,
-            )
+            .setGroupAlertBehavior(Notification.GROUP_ALERT_ALL)
+            .setOnlyAlertOnce(true)
             .setContentIntent(opened)
             .setAutoCancel(true)
             .apply { if (until != 0L) setTimeoutAfter(left) }
@@ -187,7 +189,7 @@ object Ring {
         // Android stacks a group only under a summary of it
         val summary = Notification.Builder(context, NOTICES)
             .setSmallIcon(android.R.drawable.ic_dialog_email)
-            .setContentTitle(notice["title"].orEmpty())
+            .setContentTitle(title)
             .setGroup(group)
             .setGroupSummary(true)
             .setGroupAlertBehavior(Notification.GROUP_ALERT_CHILDREN)
@@ -198,12 +200,23 @@ object Ring {
     }
 
     /**
-     * This phone's own banner ([MainActivity.banner]): [payload] (JSON, the push's shape, its id with it) shown as a
-     * pushed notice is, so opening it, and taking it down ([withdraw]), is a pushed one's. Whether it was shown.
+     * This phone's own banner ([MainActivity.banner]): [payload] (JSON, a push's shape) shown as a pushed notice is, so
+     * opening it, and taking it down ([withdraw]), is a pushed one's. Whether it was shown.
      */
-    fun banner(context: Context, payload: String): Boolean {
-        val json = JSONObject(payload)
-        return notice(context, json.keys().asSequence().associateWith { json.getString(it) }, own = true)
+    fun banner(context: Context, payload: String): Boolean = notice(context, JSONObject(payload), own = true)
+
+    /**
+     * The words of a notice shown without them ([woken], or Rust's `os::show` once the app read them): in its place, if
+     * it still stands in the shade.
+     */
+    fun again(context: Context, payload: String) {
+        val notice = JSONObject(payload)
+        val id = notice.getString("id")
+        val manager = context.getSystemService(NotificationManager::class.java)
+        if (manager.activeNotifications.none { it.tag == id && it.id == ID }) return
+        if (notice.getString("kind") == "over") return over(context, id)
+        notice(context, notice, own = true)
+        Native.notice(payload, System.currentTimeMillis() / 1000, false, false)
     }
 
     /** The notices still in the shade, each to Rust as it was shown ([Native.notice]), oldest first. */
@@ -216,15 +229,61 @@ object Ring {
         }
     }
 
-    /** The call under [tag], every notice in the group [tag] with its summary, or the notice of [tag], goes; a call's screen with it. */
-    fun withdraw(context: Context, tag: String) {
+    /** [chain]'s notices under [tag], or in the group [tag], go: read or cleared here, or their program saw them. */
+    fun withdraw(context: Context, chain: String, tag: String) = takeDown(context) {
+        it.optString("chain") == chain && (it.optString("tag") == tag || it.optString("group") == tag)
+    }
+
+    /**
+     * The ring or the notice [id] is over: it leaves the shade, with a ring's screen. [tag] names this phone's own
+     * banner of it, where that is what was shown.
+     */
+    fun over(context: Context, id: String, tag: String = "") {
+        Native.ringSettled(id)
+        context.getSystemService(NotificationManager::class.java).cancel(id, RINGING)
+        RingActivity.over(id)
+        val chain = id.substringBeforeLast('/')
+        takeDown(context) {
+            it.optString("id") == id ||
+                (tag.isNotEmpty() && it.optString("chain") == chain && it.optString("tag") == tag)
+        }
+    }
+
+    /** The notices whose payload [gone] picks leave the shade, and each group none of whose notices stay. */
+    private fun takeDown(context: Context, gone: (JSONObject) -> Boolean) {
         val manager = context.getSystemService(NotificationManager::class.java)
-        manager.cancel(tag, ID)
-        manager.activeNotifications.filter {
-            it.notification.group == tag ||
-                it.notification.extras.getString(PAYLOAD)?.let { payload -> JSONObject(payload).optString("tag") } == tag
-        }.forEach { manager.cancel(it.tag, it.id) }
-        RingActivity.over(tag)
+        val (going, staying) = manager.activeNotifications
+            .mapNotNull { shown -> shown.notification.extras.getString(PAYLOAD)?.let { shown to JSONObject(it) } }
+            .partition { gone(it.second) }
+        going.forEach { (shown, _) -> manager.cancel(shown.tag, shown.id) }
+        val left = staying.map { it.first.notification.group }.toSet()
+        (going.map { it.first.notification.group }.toSet() - left).forEach { manager.cancel(it, SUMMARY) }
+    }
+
+    /**
+     * Whether the person lets notices show, to Rust ([Native.alerts]): 1 when they do, 0 while nobody asked them, 2
+     * when they refused.
+     */
+    fun alerts(context: Context) {
+        val shows = context.getSystemService(NotificationManager::class.java).areNotificationsEnabled()
+        Native.alerts(if (shows) 1 else if (unasked(context)) 0 else 2)
+    }
+
+    private fun unasked(context: Context) = Build.VERSION.SDK_INT >= 33 &&
+        context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED &&
+        !context.getSharedPreferences("ring", Context.MODE_PRIVATE).getBoolean("asked", false)
+
+    /** The person pressed for notices: asked, or, since Android asks once, on to the app's page in Settings. */
+    fun allow(activity: Activity) {
+        if (unasked(activity)) return askOnce(activity)
+        try {
+            activity.startActivity(
+                Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(Settings.EXTRA_APP_PACKAGE, activity.packageName),
+            )
+        } catch (missing: ActivityNotFoundException) {
+            Log.w("ducktape", "no notifications page in Settings", missing)
+        }
     }
 
     /**
@@ -276,28 +335,25 @@ object Ring {
 
     /**
      * A debug launch's `DUCKTAPE_RING_TEST` extra (`adb shell am start -n industries.ducktape.mobile/.MainActivity
-     * -e DUCKTAPE_RING_TEST answer`): a sample call 2 s later through the message's own path, ringing 30 s; `answer`
-     * or `decline` then fire that action's own intent 3 s later, as the person's tap does, so the flow runs without
-     * FCM and without a finger. Any other value only rings.
+     * -e DUCKTAPE_RING_TEST answer`): a sample call 2 s later through a push's own path once it is worded; `answer` or
+     * `decline` then fire that action's own intent 3 s later, as the person's tap does, so the flow runs without FCM and
+     * without a finger. No network rang it, so an answer is told to the person as one that did not open. Any other
+     * value only rings.
      */
     fun test(context: Context, mode: String) {
-        val tag = "call/ring-test"
-        val call = mapOf(
-            "kind" to "call", "chain" to "test", "program" to "huddle", "tag" to tag, "title" to "Ring test",
-            "body" to "", "link" to "duck://test/huddle/call/ring-test",
-            "until" to (System.currentTimeMillis() / 1000 + 30).toString(),
-        )
+        val id = "test/1"
+        val call = JSONObject(mapOf("kind" to "ring", "id" to id, "chain" to "test", "title" to "Ring test", "body" to ""))
         val main = Handler(Looper.getMainLooper())
         main.postDelayed({
             ring(context, call)
             val title = when (mode) {
-                "answer" -> "Answer"
-                "decline" -> "Decline"
+                "answer" -> Spoken.says(context, "Answer", "받기")
+                "decline" -> Spoken.says(context, "Decline", "거절")
                 else -> return@postDelayed
             }
             main.postDelayed({
                 val rung = context.getSystemService(NotificationManager::class.java).activeNotifications
-                    .firstOrNull { it.tag == tag }?.notification
+                    .firstOrNull { it.tag == id }?.notification
                 val action = rung?.actions?.firstOrNull { it.title?.toString() == title }
                 Log.i("ducktape", "ring test: $mode ${if (action != null) "tapped" else "found no ring"}")
                 action?.actionIntent?.send()
@@ -305,30 +361,47 @@ object Ring {
         }, 2000)
     }
 
-    /** A network's [wake]: the notice it names, worded from that network ([Native.wake]), shown as any notice is. */
+    /**
+     * A push's sealed [wake], shown as what it says by itself in the reader's language, and a notice's words after it: a
+     * network that does not answer leaves what stands.
+     */
     fun woken(context: Context, wake: String) {
-        if (!DeviceKeyStore.started) return
-        val payload = Native.wake(wake) ?: return
-        val json = JSONObject(payload)
-        notice(context, json.keys().asSequence().associateWith { json.getString(it) })
+        // the key store first: loading its class hands Rust the class its secrets are read through
+        check(DeviceKeyStore.started)
+        val languages = context.resources.configuration.locales.toLanguageTags()
+        val said = JSONObject(Native.opened(wake, languages))
+        when (said.getString("kind")) {
+            "ring" -> ring(context, said)
+            "over" -> over(context, said.getString("id"), said.getString("tag"))
+            else -> {
+                val shown = notice(context, said)
+                // a thread of its own: Firebase's has to be free for the next push, which may be a ring
+                thread(name = "words") { worded(context, Native.wake(wake, languages), shown) }
+            }
+        }
+    }
+
+    /** [payload] is a notice with its words: in the place of the first, where that was [shown]; handed on where not. */
+    private fun worded(context: Context, payload: String, shown: Boolean) {
+        val said = JSONObject(payload)
+        when {
+            said.getString("kind") == "unread" -> return
+            shown -> again(context, payload)
+            said.getString("kind") == "notice" -> notice(context, said)
+        }
     }
 
     /** A call's Decline: its ring down, on this phone alone. */
     class Decline : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            intent.getStringExtra(TAG)?.let { withdraw(context, it) }
+            intent.getStringExtra(RING)?.let { over(context, it) }
         }
     }
 
     /** The owner's Firebase project's messages and tokens. */
     class Messages : FirebaseMessagingService() {
         override fun onMessageReceived(message: RemoteMessage) {
-            message.data["wake"]?.let { return woken(this, it) }
-            when (message.data["kind"]) {
-                "call" -> ring(this, message.data)
-                "notice" -> notice(this, message.data)
-                "withdraw" -> message.data["tag"]?.let { withdraw(this, it) }
-            }
+            message.data["wake"]?.let { woken(this, it) }
         }
 
         @Suppress("OVERRIDE_DEPRECATION")

@@ -6,7 +6,7 @@ use crate::shell::halo_log::drawn::{self, Tint, marked};
 use crate::shell::halo_log::{Asked, Reader, fields, said};
 use crate::shell::ink::{Ink, mono, sans, words};
 use ducktape_host::contract::{HaloLine, HaloLog, HaloLogLine};
-use ducktape_host::locale::Tongue;
+use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::session::HaloRun;
 use gpui_kit::*;
 use std::sync::Arc;
@@ -51,7 +51,7 @@ impl RenderOnce for Feed {
             .children(day.map(|day| {
                 sans(400, 12.)
                     .text_color(ink.muted)
-                    .child(words("settings/halo/day-seen", day))
+                    .child(words("settings/halo/day-seen", Words::as_is(day)))
             }));
         let lines = crate::a11y::keyboard(
             div()
@@ -110,7 +110,7 @@ fn next_day(before: &HaloLine, shown: &HaloLogLine, ink: &Ink) -> Option<Div> {
             .px(px(EDGE))
             .py(px(PAD))
             .text_color(ink.muted)
-            .child(words(("settings/halo/day", shown.place), day))
+            .child(words(("settings/halo/day", shown.place), Words::as_is(day)))
     })
 }
 
@@ -141,7 +141,7 @@ fn row(shown: &HaloLogLine, ink: &Ink) -> Stateful<Div> {
     let at = second_of_day(line.at);
     div()
         .id(("settings/halo/line", *place))
-        .control(Role::Label, format!("{at} {text}"))
+        .control(Role::Label, Words::as_is(format!("{at} {text}")))
         .aria_value(format!("{at} {text}"))
         .flex()
         .gap(px(EDGE))

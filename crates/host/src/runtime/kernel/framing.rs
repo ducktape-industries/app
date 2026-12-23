@@ -66,7 +66,7 @@ impl View {
 }
 
 pub(super) fn follow(view: &mut View, id: u64, payload: &[u8]) {
-    if !payload.is_empty() {
+    if wire::decode_asked::<()>(payload).is_err() {
         view.refuse(
             id,
             refusal::MALFORMED_REQUEST,
@@ -79,7 +79,7 @@ pub(super) fn follow(view: &mut View, id: u64, payload: &[u8]) {
 }
 
 pub(super) fn follow_framing(view: &mut View, id: u64, payload: &[u8]) {
-    if !payload.is_empty() {
+    if wire::decode_asked::<()>(payload).is_err() {
         view.refuse(
             id,
             refusal::MALFORMED_REQUEST,

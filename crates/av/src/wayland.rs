@@ -1,6 +1,7 @@
 //! Linux under Wayland: the screen or window the person picks in the desktop's ScreenCast portal,
 //! read off the PipeWire stream the portal hands over. libpipewire is loaded at run time: every
 //! desktop that offers the portal has it, and a build host needs none.
+use ducktape_locale::{Phrase, phrase};
 use std::cell::UnsafeCell;
 use std::ffi::{CStr, c_char, c_int, c_void};
 use std::os::fd::{IntoRawFd as _, OwnedFd};
@@ -150,7 +151,7 @@ fn load<T: Copy>(library: &Library, name: &[u8]) -> Result<T, Status> {
     // SAFETY: each name is libpipewire-0.3's exported function of the type its field gives
     unsafe { library.get::<T>(name) }
         .map(|symbol| *symbol)
-        .map_err(|error| Status::Failed(error.to_string()))
+        .map_err(|error| Status::failed(&error))
 }
 
 impl Pw {
@@ -247,7 +248,7 @@ pub(crate) fn open(_: &Arc<CameraFeed>) -> Result<Screen, Status> {
     std::thread::Builder::new()
         .name("av-screen-portal".into())
         .spawn(move || watch(&portal, &closing, stopped))
-        .map_err(|error| Status::Failed(error.to_string()))?;
+        .map_err(|error| Status::failed(&error))?;
     Ok(screen)
 }
 
@@ -268,7 +269,7 @@ fn watch(
         false
     };
     if futures_lite::future::block_on(futures_lite::future::or(closed, dropped)) {
-        let _ = tell.send(Err(Status::Gone(String::new())));
+        let _ = tell.send(Err(Status::Gone(Phrase::default())));
     }
 }
 
@@ -306,13 +307,24 @@ fn refused(error: ashpd::Error) -> Status {
     match error {
         ashpd::Error::Response(ResponseError::Cancelled) => Status::Denied,
         ashpd::Error::PortalNotFound(_) | ashpd::Error::Zbus(_) => Status::NoDevice,
-        error => Status::Failed(error.to_string()),
+        error => Status::failed(&error),
     }
 }
 
 impl Screen {
     fn connect(&mut self, node: u32, remote: OwnedFd) -> Result<(), Status> {
-        let failed = |what: &str| Status::Failed(format!("PipeWire could not {what}"));
+        let unstarted = || {
+            Status::Failed(phrase(
+                "PipeWire could not start.",
+                "PipeWire를 시작하지 못했습니다.",
+            ))
+        };
+        let unopened = || {
+            Status::Failed(phrase(
+                "PipeWire could not open the shared screen.",
+                "PipeWire로 공유한 화면을 열지 못했습니다.",
+            ))
+        };
         let pw = &self.pw;
         // SAFETY: each pointer is checked before use and kept until Drop lets it go in the
         // reverse order; the listener's hook and data live in `shared`, boxed for that long
@@ -320,23 +332,23 @@ impl Screen {
             (pw.init)(null_mut(), null_mut());
             self.thread = (pw.thread_loop_new)(c"av-screen".as_ptr(), null());
             if self.thread.is_null() {
-                return Err(failed("start"));
+                return Err(unstarted());
             }
             let main = (pw.thread_loop_get_loop)(self.thread);
             self.context = (pw.context_new)(main, null_mut(), 0);
             if self.context.is_null() {
-                return Err(failed("start"));
+                return Err(unstarted());
             }
             self.core = (pw.context_connect_fd)(self.context, remote.into_raw_fd(), null_mut(), 0);
             if self.core.is_null() {
-                return Err(failed("reach the shared screen"));
+                return Err(unopened());
             }
             let properties = (pw.properties_new_string)(
                 c"media.type=Video media.category=Capture media.role=Screen".as_ptr(),
             );
             self.stream = (pw.stream_new)(self.core, c"ducktape screen".as_ptr(), properties);
             if self.stream.is_null() {
-                return Err(failed("open the shared screen"));
+                return Err(unopened());
             }
             self.shared.stream = self.stream;
             let data = (&raw const *self.shared).cast_mut().cast::<c_void>();
@@ -353,7 +365,7 @@ impl Screen {
                 1,
             );
             if connected < 0 || (pw.thread_loop_start)(self.thread) < 0 {
-                return Err(failed("open the shared screen"));
+                return Err(unopened());
             }
         }
         Ok(())
@@ -366,7 +378,9 @@ impl Source for Screen {
         let mut got = match self.events.recv_timeout(wait) {
             Ok(event) => Got::Picture(event?),
             Err(mpsc::RecvTimeoutError::Timeout) => Got::Nothing,
-            Err(mpsc::RecvTimeoutError::Disconnected) => return Err(Status::Gone(String::new())),
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                return Err(Status::Gone(Phrase::default()));
+            }
         };
         while let Ok(event) = self.events.try_recv() {
             got = Got::Picture(event?);
@@ -424,7 +438,7 @@ unsafe extern "C" fn state_changed(
         };
         (&*data.cast::<Shared>(), why)
     };
-    let _ = shared.tell.send(Err(Status::Gone(why)));
+    let _ = shared.tell.send(Err(Status::Gone(Phrase::as_is(why))));
 }
 
 unsafe extern "C" fn param_changed(data: *mut c_void, id: u32, param: *const Pod) {

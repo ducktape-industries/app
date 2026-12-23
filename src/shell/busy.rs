@@ -4,11 +4,12 @@
 
 use super::ink::{self, Ink, Kind};
 use crate::profile::{Busy, Profile};
+use ducktape_host::locale::{Phrase, Tongue};
 use futures::channel::oneshot;
 use gpui_kit::{AnyWindowHandle, App, AppContext as _, Context, IntoElement, Render, Window};
 
 pub(super) fn wait(busy: Busy, cx: &mut App, then: impl FnOnce(Profile, &mut App) + 'static) {
-    let reason = busy.reason().to_owned();
+    let reason = busy.reason().clone();
     let activation = busy.activation().map(str::to_owned);
     let (freed, free) = oneshot::channel();
     let waiting = std::thread::Builder::new()
@@ -26,7 +27,7 @@ pub(super) fn wait(busy: Busy, cx: &mut App, then: impl FnOnce(Profile, &mut App
 }
 
 fn showing(
-    reason: String,
+    reason: Phrase,
     activation: Option<String>,
     free: oneshot::Receiver<Profile>,
     then: impl FnOnce(Profile, &mut App) + 'static,
@@ -68,7 +69,7 @@ fn showing(
     .detach();
 }
 
-fn open(reason: String, cx: &mut App) -> Result<AnyWindowHandle, String> {
+fn open(reason: Phrase, cx: &mut App) -> Result<AnyWindowHandle, String> {
     use gpui_kit::{Bounds, TitlebarOptions, WindowBounds, WindowOptions, px, size};
     let options = WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
@@ -100,12 +101,12 @@ fn open(reason: String, cx: &mut App) -> Result<AnyWindowHandle, String> {
 }
 
 struct BusyView {
-    reason: String,
+    reason: Phrase,
 }
 
 impl Render for BusyView {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let t = ducktape_host::locale::Tongue::of(cx);
+        let t = Tongue::of(cx);
         use gpui_kit::*;
         let dark = matches!(
             window.appearance(),
@@ -127,11 +128,11 @@ impl Render for BusyView {
             .child(ink::sans(400, 13.).text_color(ink.muted).child(t.says(
                 format!(
                     "This one opens when that one quits. It couldn't hand over to it ({}).",
-                    self.reason
+                    self.reason.of(Tongue::English)
                 ),
                 format!(
                     "그쪽이 종료되면 이쪽이 열립니다. 그쪽으로 넘겨주지 못했습니다 ({}).",
-                    self.reason
+                    self.reason.of(Tongue::Korean)
                 ),
             )))
             .child(div().flex_1())
@@ -176,13 +177,13 @@ mod tests {
                 going.set(true);
                 let opened = cx.open_window(Default::default(), |_, cx| {
                     cx.new(|_| BusyView {
-                        reason: "the app".into(),
+                        reason: noded_client::words::own("the app"),
                     })
                 });
                 opened.unwrap();
             };
             let activation = busy.activation().map(str::to_owned);
-            showing(busy.reason().to_owned(), activation, free, then, cx)
+            showing(busy.reason().clone(), activation, free, then, cx)
         });
         cx.run_until_parked();
         let window = cx.update(|cx| cx.windows()[0]);

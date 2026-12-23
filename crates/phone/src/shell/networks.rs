@@ -7,6 +7,7 @@ use super::stack::Tab;
 use super::{PAGER, Page, Paging, Root, swipe};
 use ducktape_host::a11y::{self, Control as _};
 use ducktape_host::backend::has_address;
+use ducktape_host::locale::{Tongue, Words};
 use ducktape_host::motion::{self, Tween};
 use ducktape_host::session::{KnownNetwork, NetworkAction, SWITCHER_TAIL, networks_of};
 use gpui_kit::prelude::FluentBuilder as _;
@@ -41,15 +42,13 @@ impl Keys {
     }
 }
 
-pub(super) fn header(shown: &home::Shown, on: String, palette: Palette, cx: &Context<Root>) -> Div {
+pub(super) fn header(shown: &home::Shown, on: Words, palette: Palette, cx: &Context<Root>) -> Div {
+    let t = Tongue::of(cx);
     let heading = &shown.heading;
     let name = &heading.network;
     let caption = match heading.connecting {
-        true => format!(
-            "Connecting to {}…",
-            noded_client::endpoint::host_of(&heading.reaching)
-        ),
-        false => home::caption(heading, on),
+        true => home::connecting(noded_client::endpoint::host_of(&heading.reaching), t),
+        false => home::caption(heading, on, t),
     };
     let title = div()
         .flex()
@@ -84,7 +83,13 @@ pub(super) fn header(shown: &home::Shown, on: String, palette: Palette, cx: &Con
         .id("home/networks")
         .debug_selector(|| "home/networks".to_owned())
         .track_focus(&shown.network_title)
-        .control(Role::Button, format!("Switch network, {name}, {caption}"))
+        .control(
+            Role::Button,
+            t.says(
+                format!("Switch network, {name}, {caption}"),
+                format!("네트워크 전환, {name}, {caption}"),
+            ),
+        )
         .flex_1()
         .min_w_0()
         .min_h(px(look::HEADER))
@@ -351,6 +356,7 @@ impl Root {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        let t = Tongue::of(cx);
         let width = drawer_width(width);
         let networks = networks_of(
             self.shared.known.read(cx).get(),
@@ -366,7 +372,7 @@ impl Root {
         let close = div()
             .id("networks/close")
             .debug_selector(|| "networks/close".to_owned())
-            .control(Role::Button, "Close networks")
+            .control(Role::Button, t.says("Close networks", "네트워크 닫기"))
             .track_focus(&self.network_keys.close)
             .flex_none()
             .size(px(look::HIT))
@@ -393,7 +399,7 @@ impl Root {
                 look::text(look::BIG_TITLE, FontWeight::MEDIUM, palette.foreground())
                     .flex_1()
                     .min_w_0()
-                    .child("Networks"),
+                    .child(t.says("Networks", "네트워크")),
             )
             .child(a11y::keyboard(close, palette.foreground()));
         let tail: Vec<_> = SWITCHER_TAIL
@@ -402,7 +408,7 @@ impl Root {
             .collect();
         let panel = div()
             .id("networks")
-            .control(Role::Dialog, "Networks")
+            .control(Role::Dialog, t.says("Networks", "네트워크"))
             .track_focus(&self.network_keys.panel)
             .tab_group()
             .on_key_down(cx.listener(Self::drawer_key))
@@ -505,15 +511,10 @@ fn network_row(
         true => FontWeight::SEMIBOLD,
         false => FontWeight::MEDIUM,
     };
-    let spoken = [
-        name.as_str(),
-        &caption,
-        if current { "current" } else { "" },
-    ]
-    .into_iter()
-    .filter(|said| !said.is_empty())
-    .collect::<Vec<_>>()
-    .join(", ");
+    let current_said = current.then(|| Tongue::of(cx).says("current", "현재"));
+    let spoken = [name.clone(), caption.clone()].map(Words::as_is);
+    let spoken = (spoken.into_iter().chain(current_said)).filter(|said| !said.is_empty());
+    let spoken = Words::joined(spoken, ", ");
     let button = div()
         .id(id)
         .control(Role::Button, spoken)
@@ -596,16 +597,25 @@ fn tail_row(
     palette: Palette,
     cx: &mut Context<Root>,
 ) -> AnyElement {
+    let t = Tongue::of(cx);
     let (id, label, icon) = match action {
-        NetworkAction::Manage => ("networks/manage", "Manage networks…", "icons/server.svg"),
-        _ => ("networks/add", "Add a network…", "icons/plus.svg"),
+        NetworkAction::Manage => (
+            "networks/manage",
+            t.says("Manage networks…", "네트워크 관리…"),
+            "icons/server.svg",
+        ),
+        _ => (
+            "networks/add",
+            t.says("Add a network…", "네트워크 추가…"),
+            "icons/plus.svg",
+        ),
     };
     let button = div()
         .id(id)
         .when(action == NetworkAction::Manage, |button| {
             button.track_focus(manage)
         })
-        .control(Role::Button, label)
+        .control(Role::Button, label.clone())
         .debug_selector(move || id.to_owned())
         .h(px(look::SHEET_ROW))
         .flex()

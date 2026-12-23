@@ -158,7 +158,8 @@ impl Encoder {
                 true => [&self.sets[..], &bytes[..]].concat(),
                 false => bytes,
             };
-            return Ok(Some(VideoPacket { data, keyframe }));
+            let at = Duration::from_micros(info.presentationTimeUs.max(0) as u64);
+            return Ok(Some(VideoPacket { data, keyframe, at }));
         }
     }
 }

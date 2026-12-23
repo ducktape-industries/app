@@ -21,9 +21,10 @@ use ios as store;
 use ducktape_host::contract::KeyLevel;
 #[cfg(any(target_os = "ios", target_os = "android"))]
 use ducktape_host::contract::KeyStorage;
+use ducktape_host::locale::{Phrase, phrase};
 
 /// What went wrong asking the key store, as a sentence.
-pub type KeyResult<T> = Result<T, String>;
+pub type KeyResult<T> = Result<T, Phrase>;
 
 /// The store's alias of this device's key for `keyring` (the directory
 /// `noded_client::keyring::bind` names): the Expo build's
@@ -78,7 +79,7 @@ impl noded_client::Signer for DeviceKey {
         Box::pin(async move {
             rt::task::blocking(move || store::sign(&alias, &message))
                 .await
-                .map_err(|_| noded_client::SignError("the key store's work did not finish".into()))?
+                .map_err(|_| unfinished())?
                 .map(|signature| signature.to_vec())
                 .map_err(noded_client::SignError)
         })
@@ -128,7 +129,7 @@ impl noded_client::Signer for MovedKey {
                 Ok(mldsa::SigningKey::from_seed(&seed).sign(&namespace, &message))
             })
             .await
-            .map_err(|_| noded_client::SignError("the key store's work did not finish".into()))?
+            .map_err(|_| unfinished())?
             .map_err(noded_client::SignError)
         })
     }
@@ -147,6 +148,14 @@ pub(crate) fn held(keyring: &str, kind: ducktape_host::contract::KeyKind) -> Key
     store::exists(&alias_of(keyring, kind))
 }
 
+#[cfg(any(target_os = "ios", target_os = "android"))]
+fn unfinished() -> noded_client::SignError {
+    noded_client::SignError(phrase(
+        "the key store's work did not finish",
+        "키 저장소가 작업을 마치지 못했습니다.",
+    ))
+}
+
 /// Where the key for `keyring` is kept, in the store's words.
 #[cfg(any(target_os = "ios", target_os = "android"))]
 pub fn storage(keyring: &str, kind: ducktape_host::contract::KeyKind) -> KeyResult<KeyStorage> {
@@ -161,15 +170,26 @@ pub fn storage(keyring: &str, kind: ducktape_host::contract::KeyKind) -> KeyResu
 /// What a Java exception from the key store says to a person: its message,
 /// or, where it carries none (AndroidKeyStore's `AEADBadTagException`), its
 /// class.
-pub fn java_refusal(class: &str, message: &str) -> String {
+pub fn java_refusal(class: &str, message: &str) -> Phrase {
     let unsaid = message.is_empty() || message == "<NULL>";
     match unsaid {
         true => {
             let short = class.rsplit(['.', '/']).next().unwrap_or(class);
-            format!("The key store refused ({short}).")
+            phrase(
+                format!("The key store refused ({short})."),
+                format!("키 저장소가 거부했습니다({short})."),
+            )
         }
-        false => message.to_owned(),
+        false => refused(message),
     }
+}
+
+/// The app's own sentence over what the key store said.
+pub fn refused(said: &str) -> Phrase {
+    phrase(
+        format!("The key store refused: {said}"),
+        format!("키 저장소가 거부했습니다: {said}"),
+    )
 }
 
 /// A store's level word as the host names it. The Swift store answers
@@ -184,8 +204,13 @@ pub fn level_of(word: &str) -> KeyResult<KeyLevel> {
         "strongbox" => Ok(KeyLevel::KeystoreStrongBox),
         "tee" => Ok(KeyLevel::KeystoreTee),
         "software" => Ok(KeyLevel::KeystoreSoftware),
-        other => Err(format!(
-            "The key store names where this key is kept as `{other}`, which this app does not read yet."
+        other => Err(phrase(
+            format!(
+                "The key store names where this key is kept as `{other}`, which this app does not read yet."
+            ),
+            format!(
+                "키 저장소가 이 키의 보관 위치를 `{other}`로 알렸는데, 이 앱은 아직 그 값을 읽지 못합니다."
+            ),
         )),
     }
 }
@@ -284,6 +309,7 @@ impl noded_client::Signer for Reader {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use ducktape_host::locale::Tongue;
     use noded_client::Signer as _;
 
     #[test]
@@ -318,25 +344,27 @@ mod tests {
         ] {
             assert_eq!(level_of(word), Ok(level));
         }
-        assert!(level_of("secure").unwrap_err().contains("`secure`"));
+        let unread = level_of("secure").unwrap_err();
+        assert!(unread.of(Tongue::Korean).contains("`secure`"));
     }
 
     #[test]
     fn a_java_refusal_with_no_message_names_its_class() {
         assert_eq!(
-            java_refusal("javax.crypto.AEADBadTagException", "<NULL>"),
+            java_refusal("javax.crypto.AEADBadTagException", "<NULL>").of(Tongue::English),
             "The key store refused (AEADBadTagException)."
         );
         assert_eq!(
-            java_refusal("javax/crypto/AEADBadTagException", ""),
-            "The key store refused (AEADBadTagException)."
+            java_refusal("javax/crypto/AEADBadTagException", "").of(Tongue::Korean),
+            "키 저장소가 거부했습니다(AEADBadTagException)."
         );
         assert_eq!(
             java_refusal(
                 "java.lang.IllegalStateException",
                 "could not open the secret (AEADBadTagException)"
-            ),
-            "could not open the secret (AEADBadTagException)"
+            )
+            .of(Tongue::Korean),
+            "키 저장소가 거부했습니다: could not open the secret (AEADBadTagException)"
         );
     }
 

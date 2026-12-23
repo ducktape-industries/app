@@ -105,7 +105,6 @@ mod tests {
             tooltip: Some(wire::Tooltip {
                 request,
                 hoverable: false,
-                delay_ms: 10,
             }),
             ..Default::default()
         };
@@ -843,7 +842,6 @@ mod tests {
                 tooltip: Some(wire::Tooltip {
                     request,
                     hoverable: false,
-                    delay_ms: 10,
                 }),
                 ..Default::default()
             }))

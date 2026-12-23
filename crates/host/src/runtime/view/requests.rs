@@ -99,6 +99,11 @@ impl View {
         }
     }
 
+    #[cfg(any(feature = "av", feature = "catch"))]
+    pub fn tongue(&self) -> ducktape_locale::Tongue {
+        ducktape_locale::Tongue::among(self.locale_sent.as_deref().unwrap_or_default())
+    }
+
     pub fn sync_locale(&mut self, tags: Vec<String>) {
         if self.locale_sent.as_ref() != Some(&tags) {
             self.pending
@@ -201,12 +206,13 @@ impl View {
     /// view is due again at once.
     pub fn finish_redraw(&mut self, props: &Option<Vec<u8>>) -> bool {
         for request in std::mem::take(&mut self.frame.requests) {
-            self.answer(request, props);
+            self.asked(request, props);
         }
         self.carried = Default::default();
         crate::runtime::notify::center().lock().flush();
         for id in std::mem::take(&mut self.frame.cancels) {
             self.replies.trace_cancel(id);
+            self.older.cancelled(id);
             self.clipboard.cancel(id);
             self.picker.cancel(id);
             self.widget_commands.retain(|(request, _)| *request != id);
@@ -222,16 +228,26 @@ impl View {
     /// Whether this view's activation is fresh: a press or key within
     /// [`super::ACTIVATION_EXPIRY`], not taken yet.
     pub fn pressed(&self) -> bool {
-        self.activation
-            .is_some_and(|at| at.elapsed() <= super::ACTIVATION_EXPIRY)
+        self.activation.as_ref().is_some_and(super::Press::fresh)
     }
 
     /// Whether this view's activation is fresh, taking it: the gated call
     /// that asks first is the one the person's input admits.
     pub fn take_activation(&mut self) -> bool {
-        let pressed = self.pressed();
-        self.activation = None;
-        pressed
+        let press = self.activation.take().filter(super::Press::fresh);
+        press.is_some_and(|press| press.spend())
+    }
+
+    fn asked(&mut self, request: wire::Request, props: &Option<Vec<u8>>) {
+        let wire::Request { id, kind, payload } = request;
+        let turned = match self.built_before_bodies() {
+            true => self.older.asked(id, &kind, &payload),
+            false => Ok(payload),
+        };
+        match turned {
+            Ok(payload) => self.answer(wire::Request { id, kind, payload }, props),
+            Err(error) => self.refuse(id, refusal::MALFORMED_REQUEST, error),
+        }
     }
 
     /// Routes one request: the manifest's capability gate,
@@ -239,14 +255,9 @@ impl View {
     /// only this side has — `host.widget`, `host.session` answered from the
     /// props the app holds, `host.log` — and anything else is refused.
     pub fn answer(&mut self, request: wire::Request, props: &Option<Vec<u8>>) {
-        self.replies.trace_request(
-            self.perf_key(),
-            self.frame_rev,
-            request.id,
-            &request.kind,
-            &request.payload,
-        );
         let wire::Request { id, kind, payload } = request;
+        self.replies
+            .trace_request(self.perf_key(), self.frame_rev, id, &kind, &payload);
         let Some((capability, operation)) = Capability::of_kind(&kind) else {
             self.refuse(
                 id,
@@ -287,7 +298,7 @@ impl View {
                 self.sync_props(props);
                 self.subscribe(super::Topic::Session, id, props.clone());
             }
-            (Capability::Host, "log") => match wire::methods::decode::<String>(&payload) {
+            (Capability::Host, "log") => match wire::decode_asked::<String>(&payload) {
                 Ok(line) => {
                     tracing::info!(
                         target: "ducktape::app",
@@ -295,7 +306,7 @@ impl View {
                         line,
                         "program view log"
                     );
-                    self.reply(id, Ok(Vec::new()));
+                    self.done(id);
                 }
                 Err(error) => self.refuse(id, refusal::MALFORMED_REQUEST, error),
             },
@@ -305,6 +316,10 @@ impl View {
                 format!("unknown request `{kind}`"),
             ),
         }
+    }
+
+    fn built_before_bodies(&self) -> bool {
+        super::level(&self.listing.wire) < wire::BODIES_LEVEL
     }
 
     /// The host's own refusal, in the shape a view gets a node's: a stable
@@ -372,11 +387,7 @@ impl View {
 
     pub fn widget_request(&mut self, id: u64, payload: &[u8]) {
         let admitted = (|| -> Result<wire::WidgetCommand, String> {
-            let mut command: wire::WidgetCommand = wire::decode(payload)?;
-            let exact_payload = wire::encode(&command).len() == payload.len();
-            if !exact_payload {
-                return Err("widget request has trailing bytes".into());
-            }
+            let mut command: wire::WidgetCommand = wire::decode_asked(payload)?;
             command.validate()?;
             if !self.target_is_mounted(&command) {
                 return Err("widget target is outside this view tree".into());
@@ -408,6 +419,10 @@ impl View {
             };
             self.reply(id, result);
         }
+    }
+
+    pub fn done(&mut self, id: u64) {
+        self.reply(id, kernel::done());
     }
 
     pub fn reply(&mut self, id: u64, result: kernel::Answer) {
@@ -465,8 +480,11 @@ impl View {
         }
         #[cfg(any(test, feature = "test-support"))]
         self.ticked_with.push(events.clone());
+        if self.built_before_bodies() {
+            self.older.answered(&mut events);
+        }
         let bytes = match self.notifier.is_some() {
-            true => notifier::answers(events),
+            true => notifier::answers(events, level),
             false => wire::encode(&events),
         };
         crate::perf::record(key, "events_bytes", bytes.len() as u64);
@@ -496,11 +514,12 @@ impl View {
         tracing::debug!(target: "ducktape::perf", program = self.program,
             used = self.fuel_used());
         let headless = self.notifier.is_some();
+        let level = super::level(&self.listing.wire);
         let outcome = answer.and_then(|frame| {
             perf::record(key, "frame_bytes", frame.bytes.len() as u64);
             let _decoded = perf::time(key, "tick.decode");
             match headless {
-                true => notifier::turn(&frame.bytes),
+                true => notifier::turn(&frame.bytes, level),
                 false => shape(frame, &mut self.styles),
             }
         });
@@ -607,7 +626,7 @@ impl View {
                     error = %reason,
                     "program view ended"
                 );
-                self.fault = Some(reason);
+                self.end(reason);
                 self.frame_rev += 1;
             }
         }

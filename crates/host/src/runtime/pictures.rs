@@ -28,7 +28,7 @@ pub struct PictureBytes {
     pub vector: HashMap<u64, Vector>,
 }
 
-pub type Checked = Result<(), &'static str>;
+pub type Checked = Result<(), ducktape_locale::Both<&'static str>>;
 
 pub type Read = futures::future::BoxFuture<'static, Result<Vec<u8>, String>>;
 

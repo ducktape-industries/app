@@ -4,16 +4,21 @@
 
 use std::path::PathBuf;
 
-pub(crate) fn keystore_root(keyring: &str) -> Result<PathBuf, String> {
+use ducktape_host::locale::{Phrase, Tongue, phrase};
+
+pub(crate) fn keystore_root(keyring: &str) -> Result<PathBuf, Phrase> {
     let named = !keyring.is_empty() && !keyring.contains(['/', '\\']) && keyring != "..";
     if !named {
-        return Err("the node named no network".into());
+        return Err(phrase(
+            "the node named no network",
+            "노드가 네트워크 이름을 알려 주지 않았습니다.",
+        ));
     }
     Ok(ducktape_host::contract::os().dirs().remotes.join(keyring))
 }
 
-fn session_key_path(keyring: &str) -> Result<PathBuf, String> {
-    keystore::wallet::active_user_key(&keystore_root(keyring)?)
+fn session_key_path(keyring: &str) -> Result<PathBuf, Phrase> {
+    keystore::wallet::active_user_key(&keystore_root(keyring)?).map_err(super::user_error)
 }
 
 pub(crate) fn key_exists(keyring: &str) -> bool {
@@ -29,10 +34,11 @@ pub(crate) fn key_exists(keyring: &str) -> bool {
 pub(crate) fn open_password_locked(
     keyring: &str,
     password: &str,
-) -> Result<commonware_cryptography::ed25519::PrivateKey, String> {
-    let key = keystore::userkey::open_user_key_at(&session_key_path(keyring)?, password)?;
+) -> Result<commonware_cryptography::ed25519::PrivateKey, Phrase> {
+    let key = keystore::userkey::open_user_key_at(&session_key_path(keyring)?, password)
+        .map_err(super::user_error)?;
     if let Err(error) = super::device_key::save(keyring, &key) {
-        tracing::info!(target: "ducktape::keys", %error, "password-locked key not moved into the OS");
+        tracing::info!(target: "ducktape::keys", error = %error.of(Tongue::English), "password-locked key not moved into the OS");
     }
     Ok(key)
 }

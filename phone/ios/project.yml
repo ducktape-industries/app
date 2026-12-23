@@ -27,10 +27,15 @@ targets:
       - InlinePages.swift
       - DeviceKeyStore.swift
       - WakeStore.swift
+      - Woken.swift
+      # a push's words where the Wake extension never got to it
+      - Words
       - Phone.h
       - Assets.xcassets
       - path: PrivacyInfo.xcprivacy
         buildPhase: resources
+      # Info.plist's sentences in each language the app speaks: the system says them in the phone's own
+      - Localized
       # a notice's sound, which `assets/sounds/quack.py` makes
       - path: ../../assets/sounds/quack.wav
         buildPhase: resources
@@ -92,6 +97,7 @@ targets:
           - Info.plist
           - Wake.entitlements
       - WakeStore.swift
+      - Woken.swift
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: industries.ducktape.mobile.Wake

@@ -18,6 +18,7 @@
 use super::look::{self, Palette};
 use super::{Root, swipe};
 use ducktape_host::a11y::Control as _;
+use ducktape_host::locale::Words;
 use ducktape_host::motion::{self, Tween};
 use gpui_kit::{
     AnyElement, App, Context, Div, FontWeight, InteractiveElement as _, IntoElement,
@@ -32,8 +33,8 @@ use std::time::Duration;
 /// A sheet the shell has open over the screen.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sheet {
-    /// The capsule's `···` over `program`.
-    Capsule(&'static str),
+    /// The menu of `program`, from the `···` in its title row.
+    Program(&'static str),
     /// The three words for `program`'s notices.
     Notifications(&'static str),
     /// Add a device, from the Account tab: the code the new device shows,
@@ -70,7 +71,7 @@ pub struct At {
 /// scrim is `close`, and a finger drags it while `at.drags`.
 pub fn frame(
     id: &'static str,
-    name: &'static str,
+    name: Words,
     content: impl IntoElement,
     at: At,
     close: fn(&mut Root, &mut Context<Root>),
@@ -166,7 +167,7 @@ pub fn head(palette: Palette) -> Div {
 }
 
 /// A sheet's head holding its title (17 medium, the boards' `shead`).
-pub fn title(name: &'static str, palette: Palette) -> Div {
+pub fn title(name: Words, palette: Palette) -> Div {
     head(palette)
         .child(look::text(look::TITLE, FontWeight::MEDIUM, palette.foreground()).child(name))
 }
@@ -177,11 +178,11 @@ pub fn title(name: &'static str, palette: Palette) -> Div {
 pub fn row(
     id: impl Into<SharedString>,
     icon: Option<&'static str>,
-    label: impl Into<SharedString>,
-    hint: Option<SharedString>,
+    label: Words,
+    hint: Option<Words>,
     palette: Palette,
 ) -> Stateful<Div> {
-    let (id, label) = (id.into(), label.into());
+    let id = id.into();
     let icon = match icon {
         Some(icon) => svg()
             .path(icon)
