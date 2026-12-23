@@ -410,6 +410,18 @@ pub(super) struct ViewCode {
 
 #[cfg(any(test, feature = "test-support"))]
 impl ViewCode {
+    pub(super) fn listed_for_test(name: &str, icon: &str, min_width: u32) -> Box<Self> {
+        let empty = wire::Frame {
+            root: Some(wire::Node::empty()),
+            ..Default::default()
+        };
+        Box::new(ViewCode {
+            blob: Some(super::roster::LISTED_FOR_TEST),
+            hash: super::frames_code(&empty, 1, &empty),
+            ..*Self::for_test(name, icon, min_width)
+        })
+    }
+
     pub(super) fn for_test(name: &str, icon: &str, min_width: u32) -> Box<Self> {
         Box::new(ViewCode {
             runner: crate::contract::runner().clone(),

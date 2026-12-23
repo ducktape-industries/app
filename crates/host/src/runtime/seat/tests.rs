@@ -2156,6 +2156,20 @@ fn a_pane_starts_the_view_its_seat_compiled() {
         .retain(|program| program.name != PROGRAM);
 }
 
+/// A pane that claims a seat compiled out of the code the roster lists
+/// starts its view in that call: no loader's thread takes the load, whose
+/// wake would reach a test's scheduler from outside it.
+#[test]
+fn a_test_seat_compiled_as_listed_starts_in_the_call_that_claims_it() {
+    const PROGRAM: &str = "compiled-as-listed";
+    let network = crate::runtime::Network::for_test(crate::runtime::Roster::listing(&[PROGRAM]));
+    crate::runtime::seat_compiled_for_test(&network, PROGRAM, "Compiled", "");
+    let seat = mounted(&network, PROGRAM, 7101);
+    assert!(lock(&seat).to_start.is_some(), "a loader has its load");
+    futures::executor::block_on(start_in(seat.clone(), PROGRAM));
+    assert_eq!(landed(&lock(&seat)), "ready");
+}
+
 /// A pane that claims a seat while its preload is on the way: the preload
 /// lands compiled, and the pane's own load starts the view.
 #[test]

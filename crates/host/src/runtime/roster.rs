@@ -496,7 +496,8 @@ impl Network {
         }
         for ((name, _), seat) in seats.iter() {
             if *name == program {
-                lock(seat).slot = Slot::Compiled(ViewCode::for_test(program, "", min_width));
+                let code = ViewCode::listed_for_test(program, "", min_width);
+                lock(seat).slot = Slot::Compiled(code);
             }
         }
     }
@@ -885,7 +886,7 @@ impl Roster {
                 .iter()
                 .map(|program| crate::backend::views::Program {
                     name: (*program).into(),
-                    code: abi::BlobId::Sha256([0; 32]),
+                    code: LISTED_FOR_TEST,
                     bare: false,
                 }),
         );
@@ -1087,6 +1088,9 @@ pub(super) fn rail_moved() {
         let _ = send.unbounded_send(());
     }
 }
+
+#[cfg(any(test, feature = "test-support"))]
+pub(super) const LISTED_FOR_TEST: abi::BlobId = abi::BlobId::Sha256([0; 32]);
 
 pub(super) fn code_digest(code: &abi::BlobId) -> [u8; 32] {
     let mut digest = [0; 32];

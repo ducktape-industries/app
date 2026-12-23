@@ -1416,19 +1416,29 @@ mod tests {
         assert_eq!(body, sent);
     }
 
-    /// A client whose blob reads give up after `idle` with no byte, and
-    /// the node it asks: a socket whose one connection `answer` serves.
+    /// A client, and the node it asks: a socket whose one connection
+    /// `answer` serves once it was asked something.
     async fn reading<F: Future<Output = ()> + Send + 'static>(
-        idle: Duration,
         answer: impl FnOnce(tokio::net::TcpStream) -> F + Send + 'static,
     ) -> Client {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let client = Client {
-            reads: net::Net::new(Some((Duration::from_secs(5), idle))),
-            ..Client::new(format!("http://{}", listener.local_addr().unwrap()))
-        };
-        tokio::spawn(async move { answer(listener.accept().await.unwrap().0).await });
+        let client = Client::new(format!("http://{}", listener.local_addr().unwrap()));
+        tokio::spawn(async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            stream.readable().await.unwrap();
+            answer(stream).await
+        });
         client
+    }
+
+    /// Stops the clock until what it returns is dropped: `advance` alone
+    /// moves it. A paused clock moves itself whenever the runtime waits,
+    /// except while a blocking task runs.
+    fn stopped_clock() -> std::sync::mpsc::Sender<()> {
+        tokio::time::pause();
+        let (stopped, dropped) = std::sync::mpsc::channel();
+        tokio::task::spawn_blocking(move || dropped.recv());
+        stopped
     }
 
     /// A blob read the node takes and never answers gives up once nothing
@@ -1436,15 +1446,18 @@ mod tests {
     /// good.
     #[tokio::test]
     async fn a_blob_read_gives_up_on_a_node_that_says_nothing() {
-        let client = reading(Duration::from_millis(200), |stream| async move {
-            tokio::time::sleep(Duration::from_secs(30)).await;
-            drop(stream);
-        })
-        .await;
-        let read =
-            tokio::time::timeout(Duration::from_secs(5), client.blob(BlobId::Sha256([0; 32])))
-                .await
-                .expect("the read never gave up");
+        let _stopped = stopped_clock();
+        let (asked, node) = tokio::sync::oneshot::channel();
+        let client = reading(|stream| async move { asked.send(stream).unwrap() }).await;
+        let mut read = std::pin::pin!(client.blob(BlobId::Sha256([0; 32])));
+        let _silent = tokio::select! {
+            read = &mut read => panic!("{read:?}"),
+            node = node => node.unwrap(),
+        };
+        tokio::time::advance(READ_IDLE / 2).await;
+        assert!(futures::poll!(&mut read).is_pending(), "gave up early");
+        tokio::time::advance(READ_IDLE).await;
+        let read = read.await;
         assert!(matches!(read, Err(Error::Transport(_))), "{read:?}");
     }
 
@@ -1453,7 +1466,7 @@ mod tests {
     #[tokio::test]
     async fn a_body_cut_short_says_its_cause() {
         use tokio::io::AsyncWriteExt as _;
-        let client = reading(Duration::from_secs(5), |mut stream| async move {
+        let client = reading(|mut stream| async move {
             let head = "HTTP/1.1 200 OK\r\nContent-Length: 100\r\n\r\n";
             stream.write_all(head.as_bytes()).await.unwrap();
             stream.write_all(&[1; 10]).await.unwrap();
@@ -1474,20 +1487,29 @@ mod tests {
     #[tokio::test]
     async fn a_slow_blob_that_keeps_coming_is_read_whole() {
         use tokio::io::AsyncWriteExt as _;
-        let blob = abi::encode(&Some(vec![7u8; 6]));
-        let sent = blob.clone();
-        let client = reading(Duration::from_millis(200), |mut stream| async move {
+        let _stopped = stopped_clock();
+        let blob = vec![7u8; 6];
+        let sent = abi::encode(&Some(blob.clone()));
+        let (opening, bytes) = sent.split_at(sent.len() - blob.len());
+        let (asked, node) = tokio::sync::oneshot::channel();
+        let client = reading(|stream| async move { asked.send(stream).unwrap() }).await;
+        let opened = async {
+            let mut node = node.await.unwrap();
             let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", sent.len());
-            stream.write_all(head.as_bytes()).await.unwrap();
-            for byte in sent {
-                tokio::time::sleep(Duration::from_millis(80)).await;
-                stream.write_all(&[byte]).await.unwrap();
-            }
-            tokio::time::sleep(Duration::from_secs(5)).await;
-        })
-        .await;
-        let read = client.blob(BlobId::Sha256([0; 32])).await;
-        assert_eq!(read.ok(), Some(Some(vec![7u8; 6])));
+            node.write_all(head.as_bytes()).await.unwrap();
+            node.write_all(opening).await.unwrap();
+            node
+        };
+        let (read, mut node) = tokio::join!(client.blob_stream(BlobId::Sha256([0; 32])), opened);
+        let mut read = read.unwrap().unwrap();
+        for byte in bytes {
+            let mut piece = std::pin::pin!(read.next());
+            assert!(futures::poll!(&mut piece).is_pending());
+            tokio::time::advance(READ_IDLE * 3 / 4).await;
+            node.write_all(&[*byte]).await.unwrap();
+            assert_eq!(piece.await.unwrap().as_deref(), Some(&[*byte][..]));
+        }
+        assert!(read.next().await.unwrap().is_none());
     }
 
     /// A blob streamed is the framed bytes as they come, in pieces; one
@@ -1496,39 +1518,37 @@ mod tests {
     #[tokio::test]
     async fn a_blob_streams_in_pieces_and_a_short_one_fails() {
         use tokio::io::AsyncWriteExt as _;
-        let answer = |sent: Vec<u8>| {
-            move |mut stream: tokio::net::TcpStream| async move {
+        let answering = |sent: Vec<u8>| async move {
+            let (took, mut taken) = tokio::sync::mpsc::unbounded_channel::<()>();
+            let client = reading(|mut stream| async move {
                 let head = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", sent.len());
+                let (first, rest) = sent.split_at(sent.len().div_ceil(2));
                 stream.write_all(head.as_bytes()).await.unwrap();
-                for piece in sent.chunks(3) {
-                    stream.write_all(piece).await.unwrap();
-                    stream.flush().await.unwrap();
-                    tokio::time::sleep(Duration::from_millis(20)).await;
-                }
-            }
+                stream.write_all(first).await.unwrap();
+                taken.recv().await;
+                stream.write_all(rest).await.unwrap();
+            })
+            .await;
+            (client, took)
         };
-        let read = |client: Client| async move {
+        let read = |sent: Vec<u8>| async move {
+            let (client, took) = answering(sent).await;
             let mut stream = client.blob_stream(BlobId::Sha256([0; 32])).await?.unwrap();
             let mut pieces = Vec::new();
             while let Some(piece) = stream.next().await? {
                 pieces.push(piece);
+                let _ = took.send(());
             }
             Ok::<_, Error>(pieces)
         };
         let blob = b"program 9\0\0asm\x01\0\0\0!".to_vec();
         let whole = abi::encode(&Some(blob.clone()));
-        let client = reading(Duration::from_secs(5), answer(whole.clone())).await;
-        let pieces = read(client).await.unwrap();
+        let pieces = read(whole.clone()).await.unwrap();
         assert!(pieces.len() > 1, "{pieces:?}");
         assert_eq!(pieces.concat(), blob);
         let short = whole[..whole.len() - 2].to_vec();
-        let client = reading(Duration::from_secs(5), answer(short)).await;
-        assert!(matches!(read(client).await, Err(Error::Decode(_))));
-        let none = reading(
-            Duration::from_secs(5),
-            answer(abi::encode(&None::<Vec<u8>>)),
-        )
-        .await;
+        assert!(matches!(read(short).await, Err(Error::Decode(_))));
+        let (none, _took) = answering(abi::encode(&None::<Vec<u8>>)).await;
         assert!(
             none.blob_stream(BlobId::Sha256([0; 32]))
                 .await
@@ -1544,7 +1564,7 @@ mod tests {
         for held in [Some(b"program 3\0abc".to_vec()), Some(Vec::new()), None] {
             let sent = abi::encode(&held);
             let request_len = abi::encode(&id).len();
-            let client = reading(READ_IDLE, move |mut stream| async move {
+            let client = reading(move |mut stream| async move {
                 let mut request = Vec::new();
                 loop {
                     assert_ne!(stream.read_buf(&mut request).await.unwrap(), 0);

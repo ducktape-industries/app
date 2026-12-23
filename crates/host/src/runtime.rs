@@ -544,12 +544,13 @@ pub fn seat_for_test(network: &Network, program: &'static str, min_width: u32) {
 }
 
 /// `program`'s seat preloaded as far as compiled, its view's manifest saying
-/// `name` and `icon` (none when empty): a rail row no pane has opened.
+/// `name` and `icon` (none when empty): a rail row no pane has opened. Its
+/// code is the one [`Roster::listing`] lists, so the pane that claims it
+/// starts it at once.
 #[cfg(any(test, feature = "test-support"))]
 pub fn seat_compiled_for_test(network: &Network, program: &'static str, name: &str, icon: &str) {
-    let seat = Mounted::seat();
-    lock(&seat).slot = Slot::Compiled(ViewCode::for_test(name, icon, 320));
-    lock(&network.seats).insert((program, 0), seat);
+    let code = ViewCode::listed_for_test(name, icon, 320);
+    seat_slot_for_test(network, program, Slot::Compiled(code));
 }
 
 /// `program`'s seat on its way as a roster read's read ahead leaves it:

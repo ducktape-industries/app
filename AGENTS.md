@@ -109,8 +109,13 @@ on what they share fails by chance, and takes whatever change is staged out of `
   nobody. A port bound and let go is given to the next test that binds one. A test that holds a way
   for such an address (`crates/noded-client/src/ways.rs`) takes one no other test names, since the
   whole process shares the list of ways.
-- What passes with time is told by the executor's clock (gpui's `BackgroundExecutor::now`), which a
-  test moves itself, never by `Instant::now`.
+- What passes with time is told by the executor's clock (gpui's `BackgroundExecutor::now`, tokio's
+  paused clock), which a test moves itself, never by `Instant::now` or a real sleep. A paused tokio
+  clock moves itself while the runtime waits for a socket; `stopped_clock` in
+  `crates/noded-client/src/lib.rs` keeps it still.
+- A gpui test fails when a thread of the app's own wakes one of its tasks, and only when it notices.
+  A view's load runs on such a thread, so a test that opens a program seats code its roster lists
+  (`seat_compiled_for_test` with `Roster::listing`), which starts in the call that opens it.
 - The headless browser's runner ends a run by time alone, and counts the module's loading, which a
   full machine makes slow. `ops/web/test.sh` sets that limit where only a page that never loads
   reaches it.

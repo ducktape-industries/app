@@ -75,7 +75,7 @@ getrandom = { version = "0.2", features = ["js"] }
 commonware-cryptography.workspace = true
 mldsa.workspace = true
 tempfile.workspace = true
-tokio = { version = "1", features = ["io-util", "macros", "net", "rt"] }
+tokio = { version = "1", features = ["io-util", "macros", "net", "rt", "test-util"] }
 # a second rustls provider in the graph, as any dependency may turn on: a wss socket still speaks rt's TLS
 rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs"] }
 
