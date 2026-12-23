@@ -318,9 +318,12 @@ fn outer() -> i32 {
             println!("live: as shipped, Chromium's local network check on");
             run(&runner, &ports, report_port, true, CHROMIUM)
         }
-        false => 0,
+        false => Some(0),
     };
     let _ = std::fs::remove_file(&runner);
+    let (Some(checked_off), Some(chromium)) = (checked_off, chromium) else {
+        return 1;
+    };
     let after = after(&log, &only, shipped);
     checked_off.max(chromium).max(after)
 }
@@ -354,7 +357,13 @@ fn after(log: &Log, only: &str, shipped: bool) -> i32 {
     i32::from(!fenced)
 }
 
-fn run(runner: &Path, ports: &str, report: u16, local_network_check: bool, only: &str) -> i32 {
+fn run(
+    runner: &Path,
+    ports: &str,
+    report: u16,
+    local_network_check: bool,
+    only: &str,
+) -> Option<i32> {
     let origins: Vec<String> = ports
         .split(',')
         .filter_map(|pair| pair.split_once('='))
@@ -374,16 +383,19 @@ fn run(runner: &Path, ports: &str, report: u16, local_network_check: bool, only:
     if !local_network_check {
         args.push("--disable-features=LocalNetworkAccessChecks,BlockInsecurePrivateNetworkRequests,PrivateNetworkAccessSendPreflights".to_owned());
     }
-    Command::new(runner)
+    let ended = Command::new(runner)
         .args(args)
         .env(INNER, "1")
         .env(ONLY, only)
         .env(PORTS, ports)
         .env(REPORT, report.to_string())
         .status()
-        .expect("the run beside CEF's runtime files")
-        .code()
-        .unwrap_or(1)
+        .expect("the run beside CEF's runtime files");
+    let verdict = ended.code().filter(|code| matches!(code, 0 | 1));
+    if verdict.is_none() {
+        println!("live: the run was cut short, so no case is judged: {ended}");
+    }
+    verdict
 }
 
 type Heard = Arc<Mutex<Vec<String>>>;
@@ -1118,14 +1130,11 @@ mod moves {
         }
     }
 
-    pub fn inside(body: impl FnOnce() -> i32 + 'static) -> i32 {
-        body()
+    pub fn inside<Then: FnOnce() -> i32>(first_page: impl FnOnce() -> Then) -> i32 {
+        first_page()()
     }
 }
 
-/// On macOS the cases run where the app's pages do: AppKit's loop outermost, CEF's inside it, which
-/// the first page started. A case waits by running the main run loop, is told through the main
-/// dispatch queue, as gpui is, and the run ends as gpui's quit ends the app.
 #[cfg(target_os = "macos")]
 mod moves {
     use std::cell::RefCell;
@@ -1140,13 +1149,17 @@ mod moves {
         CFRunLoop, CFRunLoopSource, CFRunLoopSourceContext, kCFRunLoopDefaultMode,
     };
 
-    type Body = Box<dyn FnOnce() -> i32>;
+    type Cases = Box<dyn FnOnce() -> i32>;
+    type FirstPage = Box<dyn FnOnce() -> Cases>;
 
     thread_local! {
-        static BODY: RefCell<Option<Body>> = const { RefCell::new(None) };
+        static FIRST_PAGE: RefCell<Option<FirstPage>> = const { RefCell::new(None) };
+        static CASES: RefCell<Option<Cases>> = const { RefCell::new(None) };
     }
 
-    static VERDICT: AtomicI32 = AtomicI32::new(1);
+    const CUT_SHORT: i32 = 2;
+
+    static VERDICT: AtomicI32 = AtomicI32::new(CUT_SHORT);
 
     #[derive(Clone)]
     pub struct Teller;
@@ -1178,8 +1191,24 @@ mod moves {
         }
     }
 
-    pub fn inside(body: impl FnOnce() -> i32 + 'static) -> i32 {
-        BODY.set(Some(Box::new(body)));
+    pub fn inside<Then: FnOnce() -> i32 + 'static>(
+        first_page: impl FnOnce() -> Then + 'static,
+    ) -> i32 {
+        FIRST_PAGE.set(Some(Box::new(move || -> Cases { Box::new(first_page()) })));
+        // SAFETY: `open` reads no context
+        unsafe { DispatchQueue::main().exec_async_f(null_mut(), open) };
+        app().run();
+        CUT_SHORT
+    }
+
+    extern "C" fn open(_: *mut c_void) {
+        if let Some(first_page) = FIRST_PAGE.take() {
+            CASES.set(Some(first_page()));
+            run_the_cases_next();
+        }
+    }
+
+    fn run_the_cases_next() {
         let mut context = CFRunLoopSourceContext {
             version: 0,
             info: null_mut(),
@@ -1200,8 +1229,6 @@ mod moves {
             .expect("the main run loop")
             .add_source(Some(&source), unsafe { kCFRunLoopDefaultMode });
         source.signal();
-        app().run();
-        1
     }
 
     fn app() -> objc2::rc::Retained<NSApplication> {
@@ -1209,8 +1236,8 @@ mod moves {
     }
 
     unsafe extern "C-unwind" fn enter(_: *mut c_void) {
-        if let Some(body) = BODY.take() {
-            VERDICT.store(body(), Ordering::SeqCst);
+        if let Some(cases) = CASES.take() {
+            VERDICT.store(cases(), Ordering::SeqCst);
             // SAFETY: `quit` reads no context
             unsafe { DispatchQueue::main().exec_async_f(null_mut(), quit) };
         }
@@ -1286,11 +1313,13 @@ fn inner() -> i32 {
         refusal: None,
         moves,
     };
-    if cfg!(target_os = "macos") {
-        let (window, _) = run.open(&format!("{SITE}missing.html"));
-        run.close(window.into());
-    }
-    moves::inside(move || every_case(run, &root))
+    moves::inside(move || {
+        if cfg!(target_os = "macos") {
+            let (window, _) = run.open(&format!("{SITE}missing.html"));
+            run.close(window.into());
+        }
+        move || every_case(run, &root)
+    })
 }
 
 fn every_case(mut run: Run, root: &Path) -> i32 {

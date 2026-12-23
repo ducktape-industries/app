@@ -39,8 +39,9 @@ takes back, forward, reload, stop, find, zoom and print. Nothing here knows of v
     and gpui's queue too. The source is of the default mode alone: a held menu or a dragged window
     runs the loop in a mode of its own, which a loop entered inside it would never let end. Nor is
     it a block of the main queue, which serves gpui nothing from inside one of its own blocks.
-    `tests/live.rs` runs its pages there: inside AppKit's loop, woken through gpui's queue and
-    ended as gpui's quit ends the app.
+    `tests/live.rs` runs its pages there: the first is opened from a block of the main queue, where
+    gpui draws, and every case runs inside AppKit's loop, woken through gpui's queue and ended as
+    gpui's quit ends the app.
 - A page's callbacks run on gpui's thread, CEF's UI thread, in that work: they leave what they
   heard in its `page::Shared` and `tell`, and one gpui task then hands each page its frame, its
   state and its browser, outside CEF. Callbacks that belong to no page come on other threads of
