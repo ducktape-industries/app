@@ -113,5 +113,13 @@ Published sources and the Apache-2.0 license retained.
   `VisualTestContext::draw_at_display_frames` and `simulate_display_frame` put a test through the
   same request the platform makes. Test: ducktape's host
   `a_frame_limit_holds_what_animates_and_no_change_beside_it`.
+- **Where text sits is read without showing a frame.** A platform about to answer its text system
+  calls what `PlatformWindow::on_geometry_read` registered: the window draws what changed and
+  nothing else, so no next-frame callback runs, no motion moves and nothing is presented. The
+  platform keeps the demand it had, and its next frame presents what was drawn, a frame limit or
+  not. A whole frame there presented once an answer for as long as anything on screen moved.
+  `VisualTestContext::simulate_geometry_read` reads as the platform does and `frames_presented`
+  counts what was shown. Test: ducktape's host
+  `a_read_of_where_text_sits_draws_what_changed_and_shows_no_frame`.
 - **The test platform remembers being asked to quit.** The published one ignores `quit`, so a test
   could not see an app end with its last window; `TestAppContext::quit_asked` says it was.

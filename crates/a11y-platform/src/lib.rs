@@ -64,7 +64,7 @@ pub struct WindowA11y {
     waiting_for_a_tree: RefCell<Vec<oneshot::Sender<()>>>,
     waiting_for_a_frame: RefCell<Vec<oneshot::Sender<()>>>,
     frame_wanted: Cell<bool>,
-    drew_in_this_request: Cell<bool>,
+    drawn_not_shown: Cell<bool>,
     woken_in_this_request: Cell<bool>,
     wrapped_adapter_active: Arc<AtomicBool>,
     wrapped_adapter_needs_whole: Arc<AtomicBool>,
@@ -145,23 +145,21 @@ impl WindowA11y {
     }
 
     fn request_begins(&self) {
-        self.drew_in_this_request.set(false);
         self.woken_in_this_request.set(false);
     }
 
     fn drawing(&self) {
         self.frame_wanted.set(false);
-        self.drew_in_this_request.set(true);
+        self.drawn_not_shown.set(true);
     }
 
     fn request_ends(&self) {
-        let demand_seen = self.drew_in_this_request.get() || self.woken_in_this_request.get();
         self.frame_wanted
-            .set(self.frame_wanted.get() && demand_seen);
+            .set(self.frame_wanted.get() && self.woken_in_this_request.get());
     }
 
     fn presented(&self) {
-        if !self.drew_in_this_request.get() {
+        if !self.drawn_not_shown.replace(false) {
             return;
         }
         tell(&self.waiting_for_a_frame);
@@ -684,6 +682,9 @@ impl PlatformWindow for A11yWindow {
             a11y.request_ends();
         }))
     }
+    fn on_geometry_read(&self, callback: Box<dyn FnMut()>) {
+        self.inner.on_geometry_read(callback)
+    }
     fn on_input(&self, callback: Box<dyn FnMut(PlatformInput) -> DispatchEventResult>) {
         self.inner.on_input(callback)
     }
@@ -943,6 +944,22 @@ mod frame_tests {
         a11y.drawing();
         a11y.presented();
         assert_eq!(told.try_recv(), Ok(Some(())));
+    }
+
+    #[test]
+    fn a_frame_drawn_between_requests_is_told_once_it_is_shown() {
+        let a11y = WindowA11y::default();
+        a11y.visibility_changed(WindowVisibility::Visible);
+        let mut told = a11y.next_frame();
+        a11y.drawing();
+        a11y.request_begins();
+        assert_eq!(told.try_recv(), Ok(None));
+        a11y.presented();
+        assert_eq!(told.try_recv(), Ok(Some(())));
+        let mut moved = a11y.next_frame();
+        a11y.request_begins();
+        a11y.presented();
+        assert_eq!(moved.try_recv(), Ok(None));
     }
 }
 

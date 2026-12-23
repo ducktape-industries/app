@@ -1286,6 +1286,11 @@ pub trait PlatformWindow: HasWindowHandle + HasDisplayHandle {
         None
     }
     fn on_request_frame(&self, callback: Box<dyn FnMut(RequestFrameOptions)>);
+    /// Registers the callback a platform invokes before it tells its text system where text
+    /// sits: the window draws what changed and does nothing else. No next-frame callback runs,
+    /// no motion moves and nothing is presented, so the platform still owes the window the
+    /// frame it asked for.
+    fn on_geometry_read(&self, _callback: Box<dyn FnMut()>) {}
     fn on_input(&self, callback: Box<dyn FnMut(PlatformInput) -> DispatchEventResult>);
     fn on_active_status_change(&self, callback: Box<dyn FnMut(bool)>);
     /// Registers the callback invoked when [`Self::visibility`] changes. Only

@@ -17,16 +17,11 @@ mod window {
 
     thread_local! {
         static HANDLER_QUERIES: Cell<usize> = const { Cell::new(0) };
-        static FRAME_WANTED: Cell<bool> = const { Cell::new(false) };
         static READS: RefCell<Vec<&'static str>> = const { RefCell::new(Vec::new()) };
     }
 
     pub(crate) fn handler_queries() -> usize {
         HANDLER_QUERIES.with(Cell::get)
-    }
-
-    pub(crate) fn want_frame() {
-        FRAME_WANTED.with(|wanted| wanted.set(true));
     }
 
     pub(crate) fn reads() -> Vec<&'static str> {
@@ -62,9 +57,7 @@ mod window {
         }
 
         pub(crate) fn draw_pending_frame(&self) {
-            if FRAME_WANTED.with(|wanted| wanted.replace(false)) {
-                READS.with(|reads| reads.borrow_mut().push("frame"));
-            }
+            READS.with(|reads| reads.borrow_mut().push("draw"));
         }
     }
 }
@@ -78,11 +71,7 @@ fn main() {
             main_thread,
             window::handler_queries,
         );
-        text_input::tests::geometry_reads_draw_the_wanted_frame_first(
-            main_thread,
-            window::want_frame,
-            window::reads,
-        );
+        text_input::tests::geometry_reads_draw_first(main_thread, window::reads);
         println!("UIKit text input native protocol smoke test passed");
     }
 }

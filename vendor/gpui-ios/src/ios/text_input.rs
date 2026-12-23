@@ -1524,9 +1524,8 @@ pub(super) mod tests {
         dead_code,
         reason = "called by the main-thread integration-test harness"
     )]
-    pub(crate) fn geometry_reads_draw_the_wanted_frame_first(
+    pub(crate) fn geometry_reads_draw_first(
         main_thread: MainThreadMarker,
-        want_frame: impl Fn(),
         reads: impl Fn() -> Vec<&'static str>,
     ) {
         let view = TextInputView::new(CGRect::ZERO, main_thread);
@@ -1535,23 +1534,14 @@ pub(super) mod tests {
         let range = view.new_range(0..1);
         reads();
 
-        want_frame();
         view.caretRectForPosition(&range.end());
-        assert_eq!(reads(), ["frame", "window"]);
-        view.caretRectForPosition(&range.end());
-        assert_eq!(reads(), ["window"], "no frame is drawn when none is wanted");
-
-        want_frame();
+        assert_eq!(reads(), ["draw", "window"]);
         view.firstRectForRange(&range);
-        assert_eq!(reads(), ["frame", "window"]);
-
-        want_frame();
+        assert_eq!(reads(), ["draw", "window"]);
         view.selectionRectsForRange(&range);
-        assert_eq!(reads(), ["frame", "window"]);
-
-        want_frame();
+        assert_eq!(reads(), ["draw", "window"]);
         view.closestPositionToPoint(CGPoint::ZERO);
-        assert_eq!(reads(), ["frame", "window"]);
+        assert_eq!(reads(), ["draw", "window"]);
     }
 
     #[test]

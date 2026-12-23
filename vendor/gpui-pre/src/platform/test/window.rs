@@ -47,9 +47,11 @@ pub(crate) struct TestWindowState {
     display_changed_callback: Option<Box<dyn FnMut()>>,
     appearance_change_callback: Option<Box<dyn FnMut()>>,
     request_frame_callback: Option<Box<dyn FnMut(RequestFrameOptions)>>,
+    geometry_read_callback: Option<Box<dyn FnMut()>>,
     frame_wake_count: Rc<Cell<usize>>,
     frame_scheduled: bool,
     frame_callback_pending: bool,
+    frames_presented: usize,
     input_handler: Option<PlatformInputHandler>,
     text_input_configurations: Vec<TextInputConfiguration>,
     text_input_state_changes: Vec<TextInputStateChange>,
@@ -121,9 +123,11 @@ impl TestWindow {
             display_changed_callback: None,
             appearance_change_callback: None,
             request_frame_callback: None,
+            geometry_read_callback: None,
             frame_wake_count: Rc::new(Cell::new(0)),
             frame_scheduled: false,
             frame_callback_pending: false,
+            frames_presented: 0,
             input_handler: None,
             text_input_configurations: Vec::new(),
             text_input_state_changes: Vec::new(),
@@ -271,6 +275,20 @@ impl TestWindow {
     /// Returns how many times this window's frame waker has been invoked.
     pub fn frame_wake_count(&self) -> usize {
         self.0.lock().frame_wake_count.get()
+    }
+
+    /// Reads where text sits, as the platform's text system would.
+    pub fn simulate_geometry_read(&self) {
+        let callback = self.0.lock().geometry_read_callback.take();
+        if let Some(mut callback) = callback {
+            callback();
+            self.0.lock().geometry_read_callback = Some(callback);
+        }
+    }
+
+    /// Returns how many frames this window has presented.
+    pub fn frames_presented(&self) -> usize {
+        self.0.lock().frames_presented
     }
 
     /// Delivers a frame request to the window, as the platform's frame source
@@ -495,6 +513,10 @@ impl PlatformWindow for TestWindow {
         self.0.lock().request_frame_callback = Some(callback);
     }
 
+    fn on_geometry_read(&self, callback: Box<dyn FnMut()>) {
+        self.0.lock().geometry_read_callback = Some(callback);
+    }
+
     fn schedule_frame(&self) {
         let mut state = self.0.lock();
         if !state.frame_callback_pending {
@@ -548,6 +570,7 @@ impl PlatformWindow for TestWindow {
         let scale_factor = self.scale_factor();
         let mut state = self.0.lock();
         state.frame_callback_pending = true;
+        state.frames_presented += 1;
         state.frame_scheduled = true;
         let device_size: Size<DevicePixels> = state.bounds.size.to_device_pixels(scale_factor);
         if let Some(renderer) = &mut state.renderer {

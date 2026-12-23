@@ -50,17 +50,20 @@ The phone builds its `Application` on it
   whose frame is the box the focused field's text is drawn in, scroll included, as the app tells it
   with `ios::set_text_frame` on every frame the field is focused, so the handles and loupe
   ride along when the field moves or its text scrolls. Every geometry answer (caret, first rect,
-  selection rects, closest position) first draws the frame GPUI wants, if one is pending
-  (`IosWindowState::draw_pending_frame`), so UIKit reads the text as the next frame shows it and
-  never the layout from before a keyboard edit (an empty field's placeholder, the jamo a syllable
-  replaced); `request_frame` clears the demand only when GPUI's callback runs, so a demand raised
-  while a frame draws still comes. A move is never told to the input delegate:
+  selection rects, closest position) first has GPUI draw what changed, if anything did
+  (`IosWindowState::draw_pending_frame`, `on_geometry_read`), so UIKit reads the text
+  as the next frame shows it and never the layout from before a keyboard edit (an empty field's
+  placeholder, the jamo a syllable replaced). The read shows no frame: UIKit may ask any number
+  of times for one letter, a frame is always pending while anything on screen moves, and presenting
+  takes one of the layer's three drawables and waits for the display once they are out. The demand
+  stays for the display link's next tick, which presents what the read drew. `request_frame`
+  clears the demand only when GPUI's callback runs, so a demand raised while a frame draws still
+  comes. A move is never told to the input delegate:
   its selection and text notices reset the Korean keyboard, which composes in plain text with no
   marked range. The manifest adds objc2-ui-kit's `UITextInteraction` and `UIInteraction` features. The
   harness test asserts that no action is offered, no touch taken and no keyboard asked with no
   field, which actions a caret, a secret and an empty field offer, that a paste reaches
-  `on_edit` once, and that each geometry read draws a wanted frame before it reads the field
-  and none when no frame is wanted.
+  `on_edit` once, and that each geometry read has GPUI draw before it reads the field.
 
 - `src/ios/application.rs`: scene connection user activities and subsequent browsing-web
   activities deliver their webpage URL through the same `on_open_urls` callback as custom
@@ -102,8 +105,8 @@ a Rust panic reached from one would otherwise unwind into UIKit frames.
 The platform needs these core APIs: `App::{on_app_lifecycle, on_memory_warning}`,
 `AppLifecyclePhase::Disconnected`, `Window::insets()`, `Window::{notify_text_input_changed,
 notify_text_selection_changed}`, `PlatformInputHandler::{focus_id, query_accepts_focused_text_input,
-selection_bounds_for_range}`, a public `Window::last_input_was_touch`, and
-`focused_text_input: Option<FocusId>`.
+selection_bounds_for_range}`, `PlatformWindow::on_geometry_read` (ours, `vendor/gpui-pre`), a public
+`Window::last_input_was_touch`, and `focused_text_input: Option<FocusId>`.
 
 ## Build (Mac only)
 

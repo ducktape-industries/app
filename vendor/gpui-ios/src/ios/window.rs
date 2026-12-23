@@ -254,6 +254,7 @@ pub(crate) struct IosWindowState {
     /// Input handler for text input
     input_handler: CallbackSlot<PlatformInputHandler>,
     request_frame_callback: CallbackSlot<Box<dyn FnMut(RequestFrameOptions)>>,
+    geometry_read_callback: CallbackSlot<Box<dyn FnMut()>>,
     force_next_frame: Cell<bool>,
     /// GPUI asked for a frame since the last tick: the window was invalidated, an animation wants
     /// its next frame, or a frame left the window dirty (`frame_waker`, `schedule_frame`).
@@ -374,6 +375,7 @@ impl IosWindow {
             scale_factor: Cell::new(scale_factor),
             input_handler: CallbackSlot::default(),
             request_frame_callback: CallbackSlot::default(),
+            geometry_read_callback: CallbackSlot::default(),
             force_next_frame: Cell::new(true),
             frame_wanted: Cell::new(false),
             input_callback: CallbackSlot::default(),
@@ -558,10 +560,10 @@ impl IosWindowState {
         self.frame_wanted.get()
     }
 
+    /// Before UIKit is told where text sits: GPUI draws what changed and shows nothing. The
+    /// demand stays, so the display link's next tick presents it.
     pub(super) fn draw_pending_frame(&self) {
-        if self.frame_wanted.get() {
-            self.request_frame();
-        }
+        self.geometry_read_callback.with(|callback| callback());
     }
 
     /// GPUI wants a frame: the first demand since the last tick resumes the display link, which
@@ -901,6 +903,10 @@ impl PlatformWindow for IosWindow {
 
     fn schedule_frame(&self) {
         self.state.want_frame();
+    }
+
+    fn on_geometry_read(&self, callback: Box<dyn FnMut()>) {
+        self.geometry_read_callback.set(callback);
     }
 
     fn on_input(&self, callback: Box<dyn FnMut(PlatformInput) -> DispatchEventResult>) {

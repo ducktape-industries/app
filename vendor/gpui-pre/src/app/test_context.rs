@@ -914,6 +914,16 @@ impl VisualTestContext {
             .simulate_frame_request(Default::default());
     }
 
+    /// Reads where this window's text sits, as the platform's text system would.
+    pub fn simulate_geometry_read(&self) {
+        self.cx.test_window(self.window).simulate_geometry_read();
+    }
+
+    /// How many frames this window has presented.
+    pub fn frames_presented(&self) -> usize {
+        self.cx.test_window(self.window).frames_presented()
+    }
+
     /// Wait until there are no more pending tasks.
     pub fn run_until_parked(&self) {
         self.cx.background_executor.run_until_parked();

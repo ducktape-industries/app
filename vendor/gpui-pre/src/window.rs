@@ -1833,8 +1833,9 @@ impl Window {
                 // conditions:
                 // - Thermal pressure (Serious/Critical): cap to ~60fps
                 // - Inactive window (not focused): cap to ~30fps to save energy
-                // A window whose content changed draws at this frame all the same, and
-                // leaves its callbacks for the frame the cap lets through.
+                // A window whose content changed, drawn already or not, shows it at this
+                // frame all the same, and leaves its callbacks for the frame the cap lets
+                // through.
                 let min_frame_interval = if request_frame_options.require_presentation
                     || (!request_frame_options.force_render
                         && next_frame_callbacks.borrow().is_empty()
@@ -1858,6 +1859,7 @@ impl Window {
                 #[cfg_attr(not(feature = "profiler"), expect(unused_variables))]
                 if let Some((_, limit)) = held
                     && !invalidator.is_dirty()
+                    && !needs_present.get()
                 {
                     // Don't lose a pending forced render to throttling.
                     deferred_force_render |= force_render;
@@ -1973,6 +1975,18 @@ impl Window {
                         profiler::journal::FrameSkipReason::NoRenderNeeded,
                     );
                 }
+            }
+        }));
+        platform_window.on_geometry_read(Box::new({
+            let mut cx = cx.to_async();
+            let invalidator = invalidator.clone();
+            move || {
+                if draw_in_progress() || !invalidator.is_dirty() {
+                    return;
+                }
+                handle
+                    .update(&mut cx, |_, window, cx| window.draw(cx).clear(cx))
+                    .log_err();
             }
         }));
         invalidator.set_platform_waker(platform_window.frame_waker());

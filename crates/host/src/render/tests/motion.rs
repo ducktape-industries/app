@@ -479,6 +479,85 @@ fn a_frame_limit_holds_what_animates_and_no_change_beside_it(cx: &mut gpui_kit::
     }
 }
 
+#[gpui_kit::test]
+fn a_read_of_where_text_sits_draws_what_changed_and_shows_no_frame(
+    cx: &mut gpui_kit::TestAppContext,
+) {
+    cx.update(gpui_kit::init);
+    let dims = || {
+        mark(
+            posed(div().bg(blue()).style().clone()),
+            wire::Curve::default(),
+        )
+    };
+    let (before, typed) = (
+        gpui_kit::rgb(0xffffff).into(),
+        gpui_kit::rgb(0xffff00).into(),
+    );
+    for limited in [false, true] {
+        let options = gpui_kit::WindowOptions {
+            inactive_frame_interval: Some(std::time::Duration::from_secs(3600)),
+            ..Default::default()
+        };
+        let window = cx
+            .update(|cx| {
+                cx.open_window(options, |_, cx| {
+                    cx.new(|_| ViewTree::new(container("root", [dims(), block(before)])))
+                })
+            })
+            .unwrap();
+        let mut native = gpui_kit::VisualTestContext::from_window(window.into(), cx);
+        native.update(|_, cx| cx.set_reduce_motion(false));
+        native.update(|window, _| window.activate_window());
+        native.run_until_parked();
+        if limited {
+            native.deactivate_window();
+        }
+        native.draw_at_display_frames();
+        native.simulate_display_frame();
+        let tick = |native: &mut gpui_kit::VisualTestContext| {
+            native
+                .executor()
+                .advance_clock(std::time::Duration::from_millis(100));
+            native.run_until_parked();
+        };
+        let still = grounds(&mut native);
+        tick(&mut native);
+        native.simulate_display_frame();
+        let shown = grounds(&mut native);
+        assert_eq!(shown == still, limited, "the mark plays unless limited");
+
+        tick(&mut native);
+        let presented = native.frames_presented();
+        for _ in 0..3 {
+            native.simulate_geometry_read();
+        }
+        assert_eq!(grounds(&mut native), shown, "a read moved what animates");
+        assert_eq!(native.frames_presented(), presented, "a read presented");
+
+        let root = container("root", [dims(), block(typed)]);
+        cx.update(|cx| window.update(cx, |tree, _, cx| tree.replace(root, &[], cx)))
+            .unwrap();
+        for _ in 0..3 {
+            native.simulate_geometry_read();
+        }
+        assert!(
+            grounds(&mut native)
+                .iter()
+                .any(|ground| near(Some(*ground), typed)),
+            "a read answered from the layout before the change"
+        );
+        assert_eq!(native.frames_presented(), presented, "a read presented");
+
+        native.simulate_display_frame();
+        assert_eq!(
+            native.frames_presented(),
+            presented + 1,
+            "the display's frame left out what a read drew (limited: {limited})"
+        );
+    }
+}
+
 fn later(native: &mut gpui_kit::VisualTestContext) {
     native
         .executor()
