@@ -169,9 +169,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_node_not_reached_is_asked_again_next_time() {
-        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-        let client = Client::new(format!("http://{}", listener.local_addr().unwrap()));
-        drop(listener);
+        let client = Client::new("http://127.0.0.1:9");
         assert_eq!(client.known_capabilities().await, Capabilities::default());
         assert!(client.served.lock().unwrap().is_none());
     }

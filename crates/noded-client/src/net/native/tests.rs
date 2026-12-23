@@ -181,10 +181,7 @@ async fn a_name_that_does_not_resolve_is_this_device_offline() {
 
 #[tokio::test]
 async fn a_port_nothing_listens_on_is_the_node_away() {
-    let (listener, _) = listening().await;
-    let at = listener.local_addr().unwrap();
-    drop(listener);
-    let missed = crate::Client::new(format!("http://{at}")).status().await;
+    let missed = crate::Client::new("http://127.0.0.1:9").status().await;
     assert!(matches!(missed, Err(Error::Unreachable(_))), "{missed:?}");
 }
 

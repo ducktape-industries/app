@@ -342,7 +342,7 @@ impl Element for ScrollBounce {
                 state.overscroll.offset()
             } else {
                 state.physics.motion = self.motion;
-                let now = Instant::now();
+                let now = cx.background_executor().now();
                 let elapsed = state
                     .sampled_at
                     .replace(now)
@@ -425,7 +425,7 @@ impl Element for ScrollBounce {
                 // lock gives both the same answer.
                 state
                     .ongoing_scroll
-                    .lock_axis(&mut delta, event.touch_phase);
+                    .lock_axis_in(&mut delta, event.touch_phase, cx);
                 if delta.x.abs() > delta.y.abs() {
                     return;
                 }
@@ -532,7 +532,7 @@ impl Element for ScrollBounce {
                     }
                 }
                 if changed {
-                    state.sampled_at = Some(Instant::now());
+                    state.sampled_at = Some(cx.background_executor().now());
                 }
                 drop(state);
                 if changed {
@@ -565,7 +565,7 @@ impl Element for ScrollBounce {
                 let mut state = state.borrow_mut();
                 state
                     .ongoing_scroll
-                    .lock_axis(&mut delta, event.touch_phase);
+                    .lock_axis_in(&mut delta, event.touch_phase, cx);
                 let max = max_scroll_extent(handle.as_ref());
                 if max <= px(0.) {
                     state.overscroll.reset();
@@ -1259,6 +1259,30 @@ mod tests {
     }
 
     #[gpui::test]
+    fn a_released_edge_returns_by_the_executors_clock(cx: &mut TestAppContext) {
+        let handle = ScrollHandle::new();
+        let (_, cx) = cx.add_window_view({
+            let handle = handle.clone();
+            move |_, _| ScrollTest {
+                handle,
+                enabled: true,
+            }
+        });
+        draw(cx);
+        let rest = handle.bounds().origin.y;
+        scroll(cx, 100., TouchPhase::Started);
+        scroll(cx, 0., TouchPhase::Ended);
+        draw(cx);
+        let released = handle.bounds().origin.y;
+        assert!(released > rest);
+        draw(cx);
+        assert_eq!(handle.bounds().origin.y, released, "no time has passed");
+        cx.executor().advance_clock(Duration::from_secs(3));
+        draw(cx);
+        assert_eq!(handle.bounds().origin.y, rest);
+    }
+
+    #[gpui::test]
     fn tiny_drag_catching_momentum_does_not_start_a_reverse_fling(cx: &mut TestAppContext) {
         let handle = ScrollHandle::new();
         let (_, cx) = cx.add_window_view({
@@ -1400,21 +1424,15 @@ mod tests {
         let stretched = handle.bounds().origin.y;
         assert!(stretched > origin);
         // A trackpad swipe that started vertical wobbles horizontal-dominant
-        // for a packet. Dispatch within one update so the packets stay within
-        // the axis lock's gesture separation.
-        cx.update(|window, cx| {
-            for delta in [point(px(30.), px(-20.)), point(px(0.), px(-20.))] {
-                window.dispatch_event(
-                    gpui::PlatformInput::Scroll(ScrollEvent {
-                        position: point(px(100.), px(100.)),
-                        delta: ScrollDelta::Pixels(delta),
-                        touch_phase: TouchPhase::Moved,
-                        ..Default::default()
-                    }),
-                    cx,
-                );
-            }
-        });
+        // for a packet.
+        for delta in [point(px(30.), px(-20.)), point(px(0.), px(-20.))] {
+            cx.simulate_event(ScrollEvent {
+                position: point(px(100.), px(100.)),
+                delta: ScrollDelta::Pixels(delta),
+                touch_phase: TouchPhase::Moved,
+                ..Default::default()
+            });
+        }
         draw(cx);
         // Both packets shrink the stretch; neither scrolls the list.
         assert!(handle.bounds().origin.y < stretched);

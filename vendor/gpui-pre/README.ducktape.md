@@ -18,7 +18,8 @@ Published sources and the Apache-2.0 license retained.
   the innermost scroller with room that way, else the innermost along that axis; with none, the
   innermost one-axis scroller across it that does not `restrict_scroll_to_axis` takes it across.
   The published per-element axis lock (`OngoingScroll` in `div`, a 28 ms gap between events) is
-  gone from `div`; `OngoingScroll` itself stays for gpui-base's own areas. A region beside a
+  gone from `div`; `OngoingScroll` itself stays for gpui-base's own areas, which give it the
+  executor's time (`filter_at`, public here). A region beside a
   scroller that scrolls it (a scroll bar's gutter) offers the scroller's own `ScrollTargetId`
   (`ScrollHandle::scroll_target`, `UniformListScrollHandle::scroll_target`,
   `ListState::scroll_target`), so the scroller itself moves and nothing else does.

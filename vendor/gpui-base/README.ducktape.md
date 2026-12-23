@@ -141,6 +141,16 @@ the keys, with no blink: its caret is the caller's own box, and ducktape draws n
 upstream: it needs the scene's motions, which only ducktape's
 gpui-pre has.
 
+A tenth change, "scroll areas keep the executor's time" (`src/event.rs`, `src/scroll_bounce.rs`,
+`src/scrollable_mask.rs`): the axis lock (`OngoingScrollExt::lock_axis`) and a stretched edge's
+return read the machine's clock, while the rest of `ScrollBounce` read `BackgroundExecutor::now`. A
+gesture ends when 28 ms pass between two events, so a test on a busy machine saw one swipe as two.
+Now both read the executor's clock, the real one in an app and the test scheduler's in a test
+(`lock_axis_in`). `lock_axis` keeps its published shape because the published gpui-component's
+carousel is built against this copy and calls it; it is deprecated, so a use in our own code is a
+warning. Tests: `horizontal_mask_ends_a_gesture_after_a_pause` and
+`a_released_edge_returns_by_the_executors_clock`.
+
 Besides the source files these changes name and this README, `diff -rq` against the archive lists
 `examples/ios-input/` (four files): the on-target probe, gpui-base's `Input` (or, with
 `PROBE_TEXTAREA` set, its multi-line `Textarea`) under gpui_ios on the simulator, which the

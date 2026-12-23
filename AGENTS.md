@@ -99,6 +99,18 @@ blob is successfully held. no local."
   git-remote-duck on `PATH` too, the Mac compute slots included. README.md
   "Dependency line" has the revs.
 
+## Tests run beside each other
+
+A crate's tests run at once in one process, on a machine other builds keep busy. A test that leans
+on what they share fails by chance, and takes whatever change is staged out of `main`'s line.
+
+- An address nothing answers at is a fixed low port (`http://127.0.0.1:9`), which the OS hands to
+  nobody. A port bound and let go is given to the next test that binds one. A test that holds a way
+  for such an address (`crates/noded-client/src/ways.rs`) takes one no other test names, since the
+  whole process shares the list of ways.
+- What passes with time is told by the executor's clock (gpui's `BackgroundExecutor::now`), which a
+  test moves itself, never by `Instant::now`.
+
 ## Docs move with the code
 
 A document that says what the code no longer does misleads the next reader and the next spec

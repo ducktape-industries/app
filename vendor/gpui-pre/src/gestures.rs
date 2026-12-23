@@ -56,7 +56,9 @@ impl OngoingScroll {
         self.filter_at(delta, touch_phase, Instant::now())
     }
 
-    fn filter_at(&mut self, delta: &mut Point<Pixels>, touch_phase: TouchPhase, now: Instant) {
+    /// As [`Self::filter`], for an event that arrived at `now` by
+    /// [`BackgroundExecutor::now`](crate::BackgroundExecutor::now), which a test moves itself.
+    pub fn filter_at(&mut self, delta: &mut Point<Pixels>, touch_phase: TouchPhase, now: Instant) {
         const UNLOCK_PERCENT: f32 = 1.9;
         const UNLOCK_LOWER_BOUND: Pixels = px(6.);
 

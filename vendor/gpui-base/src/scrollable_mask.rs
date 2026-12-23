@@ -556,7 +556,7 @@ impl<H: ScrollbarHandle + Clone> Element for ScrollableMask<H> {
                     if event.delta.precise() {
                         ongoing_scroll
                             .borrow_mut()
-                            .lock_axis(&mut delta, event.touch_phase);
+                            .lock_axis_in(&mut delta, event.touch_phase, cx);
                     }
 
                     // Limit for only one way scrolling at same time.
@@ -1109,6 +1109,32 @@ mod tests {
             delta: ScrollDelta::Pixels(point(px(-10.), px(-15.))),
             ..Default::default()
         });
+        assert_eq!(scroll_handle.offset().x, px(-50.));
+    }
+
+    #[gpui::test]
+    fn horizontal_mask_ends_a_gesture_after_a_pause(cx: &mut TestAppContext) {
+        let scroll_handle = ScrollHandle::new();
+        let cx = setup_horizontal_area_test(cx, &scroll_handle);
+        let scroll = |cx: &mut VisualTestContext, x: f32, y: f32| {
+            cx.simulate_event(ScrollEvent {
+                position: point(px(10.), px(10.)),
+                delta: ScrollDelta::Pixels(point(px(x), px(y))),
+                ..Default::default()
+            });
+        };
+
+        scroll(cx, -40., -10.);
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(27));
+        scroll(cx, -10., -15.);
+        assert_eq!(scroll_handle.offset().x, px(-50.));
+
+        // The next event is as slanted, but it starts a gesture of its own,
+        // which leans vertical.
+        cx.executor()
+            .advance_clock(std::time::Duration::from_millis(28));
+        scroll(cx, -10., -15.);
         assert_eq!(scroll_handle.offset().x, px(-50.));
     }
 

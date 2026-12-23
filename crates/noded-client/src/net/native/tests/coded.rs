@@ -91,15 +91,13 @@ async fn an_answer_reads_as_its_own_bytes_by_its_address() {
 
 #[tokio::test]
 async fn an_answer_reads_as_its_own_bytes_over_a_way() {
-    let refused = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let base = format!("http://{}", refused.local_addr().unwrap());
-    drop(refused);
+    let base = "http://127.0.0.1:2";
     let opener: Arc<dyn Opener> = Arc::new(Answering);
-    hold(&base, opener.clone(), [7; 32]);
+    hold(base, opener.clone(), [7; 32]);
     let url = format!("{base}/v1/query");
-    let answer = Net::new(None).by(&base).get(&url).await.unwrap();
+    let answer = Net::new(None).by(base).get(&url).await.unwrap();
     assert_eq!(answer.bytes().await.unwrap(), &b"the answer"[..]);
-    release(&base, &opener);
+    release(base, &opener);
 }
 
 #[tokio::test]

@@ -35,12 +35,10 @@ impl Opener for Unopened {
 
 #[tokio::test]
 async fn a_base_the_shell_holds_a_way_for_is_read_over_it_when_its_address_takes_nothing() {
-    let refused = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let base = format!("http://{}", refused.local_addr().unwrap());
-    drop(refused);
-    let client = Client::new(base.clone());
+    let base = "http://127.0.0.1:1";
+    let client = Client::new(base);
     let opener: Arc<dyn Opener> = Arc::new(Answering);
-    hold(&base, opener.clone(), NODE);
+    hold(base, opener.clone(), NODE);
     let answer = client
         .http()
         .get(&format!("{base}/v1/status"))
@@ -48,12 +46,12 @@ async fn a_base_the_shell_holds_a_way_for_is_read_over_it_when_its_address_takes
         .unwrap();
     assert_eq!(answer.status(), 200);
     assert_eq!(answer.bytes().await.unwrap().as_ref(), b"way");
-    assert_eq!(of(&base).unwrap().route(), Route::Way);
+    assert_eq!(of(base).unwrap().route(), Route::Way);
     let elsewhere = client.http().get("http://127.0.0.1:9/v1/status").await;
     assert!(elsewhere.is_err());
-    assert_eq!(of(&base).unwrap().route(), Route::Way);
-    release(&base, &opener);
-    assert!(of(&base).is_none());
+    assert_eq!(of(base).unwrap().route(), Route::Way);
+    release(base, &opener);
+    assert!(of(base).is_none());
 }
 
 #[test]
