@@ -1,13 +1,6 @@
-# view-meter — the meter pass (wasm-mobile SPEC §6.2): a view's wasm
-# rewritten so it carries its own bounds. JavaScriptCore, the iOS view
-# runner's engine, has no fuel and enforces no view memory setting, and a
-# page stuck in a wasm loop cannot be stopped from outside; so the fuel count
-# wasmtime keeps on the desktop and the `memory.view_bytes` budget are
-# compiled into the module here, with the same numbers and the same answers.
-#
-# A library (`meter`, `FEATURES`, `stop`) for the runner's `prepare`, and one
-# command (`view-meter <in.wasm> <out.wasm> <view_bytes>`) for the bundled
-# views' build. No gpui, no OS, no runtime: it builds for every target.
+# view-meter: the meter pass, a view's wasm rewritten so it counts its fuel, calls out each time a slice of it is used and
+# bounds its own memory, for the engines that do none of these (JavaScriptCore, a page's WebAssembly). README.md says how.
+# A library, and the command `view-meter <in.wasm> <out.wasm> <view_bytes>`; no gpui, OS or runtime: it builds everywhere.
 
 [package]
 name = "view-meter"

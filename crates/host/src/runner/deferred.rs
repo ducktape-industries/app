@@ -6,6 +6,8 @@
 //! process boundary, on Linux, before any simulator sees it. A page that
 //! dies ([`Pump::die`]) stays dead: every call into its instance from then
 //! on lands the runner's fault, as the contract's dead-page rules say.
+//! While the test says calls loop ([`Pump::looping`]), a held answer is a call that never returns:
+//! it ends as one does on a real runner, at its instance's `stop` or drop.
 
 use super::WasmtimeRunner;
 use crate::contract::{Entries, Fault, Landed, Landing, SeatId, ViewInstance, ViewRunner};
@@ -27,6 +29,7 @@ pub struct Pump(Arc<Mutex<Held>>);
 struct Held {
     holding: bool,
     dying: bool,
+    looping: bool,
     answers: VecDeque<(Landing, Landed, Option<Dead>)>,
     ticked: Vec<Vec<u8>>,
 }
@@ -112,6 +115,41 @@ impl Pump {
         self.lock().dying = dying;
     }
 
+    /// Every held answer's call has used a whole slice of fuel and goes on.
+    pub fn past_a_slice(&self) {
+        let held: Vec<_> = (self.lock().answers.iter())
+            .map(|(land, _, _)| land.clone())
+            .collect();
+        for land in held {
+            land.past_a_slice();
+        }
+    }
+
+    /// While `looping`, every held answer stands for a call that never returns.
+    pub fn looping(&self, looping: bool) {
+        self.lock().looping = looping;
+    }
+
+    fn end(&self, dead: &Dead) {
+        let ended = {
+            let mut held = self.lock();
+            if !held.looping {
+                return;
+            }
+            let answers = std::mem::take(&mut held.answers);
+            let (ended, others) = answers
+                .into_iter()
+                .partition(|(_, _, of)| of.as_ref().is_some_and(|of| Arc::ptr_eq(of, dead)));
+            held.answers = others;
+            ended
+        };
+        let ended: VecDeque<(Landing, Landed, Option<Dead>)> = ended;
+        for (land, _, _) in ended {
+            dead.store(true, Ordering::Relaxed);
+            land.send(death());
+        }
+    }
+
     /// Lands `landed`, from the instance whose page `dead` is (none for a
     /// seating), as the test says.
     fn land(&self, land: &Landing, landed: Landed, dead: Option<&Dead>) {
@@ -193,13 +231,12 @@ impl ViewRunner for DeferredRunner {
         self.pump.land(&land, landed, None);
     }
 
-    fn describe(
+    fn describer(
         &self,
         hash: [u8; 32],
         module: crate::contract::Code<'_>,
-        op: Vec<u8>,
-    ) -> rt::Fut<'static, Option<view_wire::methods::Description>> {
-        self.inner.describe(hash, module, op)
+    ) -> rt::Fut<'static, Option<Arc<dyn crate::contract::Describer>>> {
+        self.inner.describer(hash, module)
     }
 
     fn module(
@@ -229,6 +266,12 @@ impl DeferredInstance {
         while let Ok(landed) = self.answers.try_recv() {
             self.pump.land(&self.land, landed, Some(&self.dead));
         }
+    }
+}
+
+impl Drop for DeferredInstance {
+    fn drop(&mut self) {
+        self.stop();
     }
 }
 
@@ -266,8 +309,8 @@ impl ViewInstance for DeferredInstance {
         self.inner.memory_bytes()
     }
 
-    fn stop(self: Box<Self>) {
-        self.inner.stop();
+    fn stop(&mut self) {
+        self.pump.end(&self.dead);
     }
 
     #[cfg(test)]

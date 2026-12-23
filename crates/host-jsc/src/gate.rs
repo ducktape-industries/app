@@ -204,6 +204,8 @@ fn hash_of(code: &[u8]) -> [u8; 32] {
 pub struct Ran {
     /// The fuel over every tick.
     pub fuel: u64,
+    /// The fuel of the tick that used most.
+    pub longest: u64,
     /// How many ticks answered the recorded frame, of how many.
     pub frames: (usize, usize),
     /// The frame hash after the restore crosscheck.
@@ -220,12 +222,14 @@ pub fn run(runner: &dyn ViewRunner, session: &Session) -> Result<Ran, String> {
     let _held = prepared(runner, hash, &session.code)?;
     let mut whole = seat(runner, hash, 1)?;
     whole.init()?;
-    let (mut fuel, mut equal, mut ticks) = (0, 0, Vec::new());
+    let (mut fuel, mut longest, mut equal, mut ticks) = (0, 0, 0, Vec::new());
     for (events, recorded) in &session.ticks {
         let began = Instant::now();
         let frame = whole.frame(events)?;
         ticks.push(began.elapsed());
-        fuel += whole.instance.fuel_used();
+        let used = whole.instance.fuel_used();
+        fuel += used;
+        longest = used.max(longest);
         equal += usize::from(frame == *recorded);
     }
     ticks.sort();
@@ -244,6 +248,7 @@ pub fn run(runner: &dyn ViewRunner, session: &Session) -> Result<Ran, String> {
     }
     Ok(Ran {
         fuel,
+        longest,
         frames: (equal, session.ticks.len()),
         restored: fnv1a_length_prefixed_frames(after.iter().map(Vec::as_slice)),
         ticks,
@@ -383,6 +388,12 @@ mod tests {
             let ran = run(&runner, &session).unwrap();
             let all = session.ticks.len();
             assert_eq!(ran.fuel, session.fuel, "{}: fuel", session.view);
+            assert!(
+                ran.longest < view_runner::SLICE,
+                "{}: a tick of {} pauses, so a stop may end one that would have returned",
+                session.view,
+                ran.longest
+            );
             assert_eq!(ran.frames, (all, all), "{}: frames", session.view);
             assert_eq!(ran.restored, session.restored, "{}: restore", session.view);
             let revived = revive(&runner, &session, None).unwrap();

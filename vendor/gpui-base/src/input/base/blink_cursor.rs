@@ -1,11 +1,11 @@
-use gpui::{Bounds, Context, PaintMotion, PaintPose, Pixels, Point, ScaledPixels, px};
+use gpui::{Bounds, Context, MotionRound, PaintMotion, PaintPose, Pixels, Point, ScaledPixels, px};
 use instant::Duration;
 use std::{num::NonZeroU32, rc::Rc};
 
 const INTERVAL: Duration = Duration::from_millis(500);
 const PAUSE_DELAY: Duration = Duration::from_millis(300);
 const ROUND: Duration = Duration::from_millis(1000);
-const PHASES: Option<NonZeroU32> = NonZeroU32::new(2);
+const PHASES: NonZeroU32 = NonZeroU32::MIN.saturating_add(1);
 
 pub(super) const CURSOR_WIDTH: Pixels = px(1.);
 
@@ -58,9 +58,8 @@ impl BlinkCursor {
     /// The motion a caret drawn `within` blinks by.
     pub(crate) fn motion(&self, within: Bounds<ScaledPixels>) -> Option<PaintMotion> {
         self.since.map(|since| PaintMotion {
-            period: ROUND,
+            round: MotionRound::Even(ROUND, PHASES),
             delay: since,
-            steps: PHASES,
             essential: true,
             within,
             pose: Rc::new(|round| PaintPose {
@@ -73,13 +72,7 @@ impl BlinkCursor {
     #[cfg(test)]
     pub(crate) fn visible(&self, cx: &gpui::App) -> bool {
         let motion = self.motion(Bounds::default());
-        motion.is_some_and(|motion| {
-            let round = motion.period.as_nanos();
-            let into =
-                (cx.motion_clock().as_nanos() + round - motion.delay.as_nanos() % round) % round;
-            let step = into * 2 / round;
-            (motion.pose)(step as f32 / 2.).opacity > 0.
-        })
+        motion.is_some_and(|motion| motion.at(cx.motion_clock()).opacity > 0.)
     }
 }
 

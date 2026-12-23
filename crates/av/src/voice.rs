@@ -621,7 +621,6 @@ mod tests {
     fn a_lost_speaker_is_told_and_the_voices_go_on_until_the_picked_one_is_back() {
         let (opened, opens) = mpsc::channel();
         *lock(&SPEAKERS.opened) = Some(opened);
-        SPEAKERS.plug("default");
         SPEAKERS.plug("headset");
         let io = served();
         io.pick(Pick {
@@ -649,27 +648,26 @@ mod tests {
         assert_eq!(told.recv(), picked(Status::Live));
         SPEAKERS.unplug("headset");
         assert_eq!(told.recv(), instead(Status::Starting), "its loss is told");
-        assert_eq!(opens.recv().unwrap(), "default", "and the voices go on");
-        assert_eq!(told.recv(), instead(Status::Live));
-        SPEAKERS.plug("headset");
-        changes::devices_changed();
-        assert_eq!(opens.recv().unwrap(), "headset", "the picked one is back");
-        assert_eq!(told.recv(), picked(Status::Live));
-        SPEAKERS.unplug("default");
-        SPEAKERS.unplug("headset");
-        assert_eq!(told.recv(), instead(Status::Starting));
         assert_eq!(told.recv(), instead(Status::NoDevice), "none is left");
         SPEAKERS.plug("default");
         changes::devices_changed();
         assert_eq!(opens.recv().unwrap(), "default", "one that comes is taken");
         assert_eq!(told.recv(), instead(Status::Live));
+        SPEAKERS.plug("headset");
+        changes::devices_changed();
+        assert_eq!(opens.recv().unwrap(), "headset", "the picked one is back");
+        assert_eq!(told.recv(), picked(Status::Live));
+        SPEAKERS.unplug("headset");
+        assert_eq!(told.recv(), instead(Status::Starting));
+        assert_eq!(told.recv(), instead(Status::Live), "the voices go on");
         let (routed, moved) = mpsc::channel();
         lock(&io.choice).output = Some("missing".into());
         let _ = io.tell.send(Happened::Routed(Box::new(move |result| {
             let _ = routed.send(result);
         })));
         assert_eq!(moved.recv(), Ok(Err(Status::NoDevice)), "a pick not there");
-        assert_eq!(opens.recv().unwrap(), "default");
+        assert_eq!(told.recv(), instead(Status::Starting));
+        assert_eq!(told.recv(), instead(Status::Live), "leaves them going on");
         drop(voice);
     }
 

@@ -78,6 +78,8 @@ pub(super) struct View {
     /// 0 for a preloaded seat no tab has claimed): with `program`, the key
     /// this instance's perf samples land under.
     pub instance: u64,
+    #[cfg(feature = "door")]
+    call: std::sync::Arc<super::seat::past_a_slice::Call>,
     pub listing: Listing,
     /// The code this instance was seated from (`seated_from`), kept so a
     /// seat its pane let go steps back to it (`seat::let_go`) rather than

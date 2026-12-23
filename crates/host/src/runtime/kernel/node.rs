@@ -63,6 +63,10 @@ impl Node {
     pub(super) fn seat(&self) -> Result<backend::NetworkSeat, wire::Error> {
         self.seat.clone().ok_or_else(locked)
     }
+
+    fn guest(&self) -> Option<super::super::roster::Guest> {
+        self.on.get().and_then(|network| network.guest())
+    }
 }
 
 fn locked() -> wire::Error {
@@ -107,17 +111,14 @@ pub(super) fn held(view: &mut View, id: u64, payload: &[u8]) {
     let Some(node) = connected(view, id) else {
         return;
     };
-    let Some(asks) = node
-        .on
-        .get()
-        .map(|network| network.outbox.asks().downgrade())
-    else {
-        view.refuse(id, refusal::NOT_CONNECTED, outbox::UNOWNED);
-        return;
+    let asks = match outbox::network_that_sends_its_writes(&node) {
+        Ok(network) => network.outbox.asks().downgrade(),
+        Err(unowned) => return view.reply(id, Err(unowned)),
     };
-    let program = view.program;
+    let seat = outbox::seat_that_signs_its_writes(&node);
+    let asker = outbox::Asker::on(&node, view.program);
     spawn_host_subscription(view, id, move |items| {
-        outbox::hear(node.seat, asks, program, items)
+        outbox::hear(seat, asks, asker, items)
     });
 }
 
@@ -530,9 +531,6 @@ pub(in crate::runtime) fn reconnected(view: &mut View, connection: &super::super
             (Some(Follow::Live(follows)), Some(_)) => super::live::reopen(view, id, follows),
             _ => view.refuse(id, refusal::STALE_CONNECTION, "network connection changed"),
         }
-    }
-    if let Some(node) = node_on(connection) {
-        outbox::reached(&node);
     }
 }
 
@@ -1065,9 +1063,10 @@ async fn heads_socket(client: RpcClient, followers: Followers<Answer>) {
                 .ok()
                 .map(|status| status.block_time_ms);
         }
+        let mut opened = false;
         let lost = match client.heads_kept().await {
             Ok(mut heads) => {
-                away = false;
+                (away, opened) = (false, true);
                 if block_time_ms.is_none() {
                     block_time_ms = client
                         .status()
@@ -1091,7 +1090,7 @@ async fn heads_socket(client: RpcClient, followers: Followers<Answer>) {
             tracing::warn!(target: "ducktape::app", reason = lost,
                 "heads stream lost: it opens again once the node answers");
         }
-        match client.answering(block_time_ms).await {
+        match client.answering(block_time_ms, opened).await {
             Ok(answered) => block_time_ms = Some(answered),
             Err(error) => {
                 end(&followers, Err(refused(error)));
@@ -1232,17 +1231,12 @@ fn submit(
     move |node: Node, ask: Vec<u8>, _: Claim| -> Answered {
         Box::pin(async move {
             let call = call_of(&ask)?;
-            let guest = node.on.get().and_then(|network| network.guest());
-            if let Some(guest) = guest {
-                return guest_submitted(&node, &guest, call).await;
-            }
-            let (call, spends) = invited(&node, call).await;
-            let client = node.client.clone();
-            let asks = node.on.get().map(|network| network.outbox.asks());
-            let held = match asks {
-                Some(asks) => outbox::hold(asks, node, program, call).await,
-                None => Err(outbox::unowned()),
+            let (call, spends) = match node.guest() {
+                Some(_) => (call, false),
+                None => invited(&node, call).await,
             };
+            let client = node.client.clone();
+            let held = outbox::hold(node, program, call).await;
             let applied = matches!(
                 held.as_deref().map(methods::decode::<methods::Submitted>),
                 Ok(Ok(methods::Submitted::Applied { .. }))
@@ -1254,56 +1248,6 @@ fn submit(
             held
         })
     }
-}
-
-async fn guest_submitted(
-    node: &Node,
-    guest: &super::super::roster::Guest,
-    call: methods::Call,
-) -> Answer {
-    let (sent, _) = guest_sent(&node.client, guest, &call.target, call.body).await?;
-    Ok(methods::encode(&sent))
-}
-
-async fn guest_sent(
-    client: &RpcClient,
-    guest: &super::super::roster::Guest,
-    target: &str,
-    payload: Vec<u8>,
-) -> Result<(methods::Submitted, usize), wire::Error> {
-    let signed = guest_frame(client, guest, target, payload).await;
-    let frame = signed.map_err(|refusal| match transport_failed(&refusal) {
-        true => wire::Error::new(refusal::RPC_CLIENT, refusal.message),
-        false => refusal,
-    })?;
-    let (id, until) = (frame.body.id(), frame.body.until());
-    let submitted = match guest.home.preconfirm(frame.encode()).await {
-        Ok(receipt) => {
-            let ran = receipt.nested.len();
-            let submitted = match receipt.outcome {
-                abi::Outcome::Applied { .. } => methods::Submitted::InDoubt { frame: id, until },
-                abi::Outcome::Rejected(refusal) => methods::Submitted::Refused {
-                    frame: id,
-                    until,
-                    refusal: wire::Error::new(refusal.reason, refusal.sentence),
-                },
-            };
-            (submitted, ran)
-        }
-        Err(
-            error @ (noded_client::Error::Refused(_)
-            | noded_client::Error::Unreachable(_)
-            | noded_client::Error::Offline(_)),
-        ) => {
-            return Err(refused(error));
-        }
-        Err(
-            noded_client::Error::Transport(_)
-            | noded_client::Error::Failed { .. }
-            | noded_client::Error::Decode(_),
-        ) => (methods::Submitted::InDoubt { frame: id, until }, 0),
-    };
-    Ok(submitted)
 }
 
 /// What became of an op sent from outside a view and followed to its block.
@@ -1321,32 +1265,16 @@ pub enum Sent {
         until: u64,
         refusal: wire::Error,
     },
-    /// A linked network's node may hold the frame: it took it, or its answer went missing.
+    /// The frame may be with a node, and nothing here can tell how it ended.
     InDoubt { frame: [u8; 32], until: u64 },
 }
 
 pub async fn send_landed(
     client: RpcClient,
     seat: backend::NetworkSeat,
-    guest: Option<super::super::roster::Guest>,
     target: String,
     payload: Vec<u8>,
 ) -> Result<Sent, wire::Error> {
-    if let Some(guest) = guest {
-        return match guest_sent(&client, &guest, &target, payload).await?.0 {
-            methods::Submitted::Refused {
-                frame,
-                until,
-                refusal,
-            } => Ok(Sent::Refused {
-                frame,
-                until,
-                refusal,
-            }),
-            methods::Submitted::Applied { frame, until, .. }
-            | methods::Submitted::InDoubt { frame, until } => Ok(Sent::InDoubt { frame, until }),
-        };
-    }
     let signer = seat.seated_signer()?;
     let landing = noded_client::landing::Landing::new(seat.network().as_bytes(), &target, payload);
     let landed = noded_client::landing::land(&client, &signer, landing)
@@ -1359,18 +1287,20 @@ fn landed_as_sent(landed: noded_client::landing::Landed) -> Result<Sent, wire::E
     use noded_client::landing::Landed;
     match landed {
         Landed::Carried { frame, located } => {
-            let height = located.height;
-            let Some(receipt) = located.tx.receipt else {
-                let said =
-                    format!("block {height} carried the frame, but its node keeps no receipt");
-                return Err(wire::Error::new(refusal::NODE_FAILED, said));
-            };
-            Ok(Sent::Landed {
-                frame: frame.body.id(),
-                height,
-                outcome: receipt.outcome,
+            let (id, until) = (frame.body.id(), frame.body.until());
+            Ok(match located.tx.receipt {
+                Some(receipt) => Sent::Landed {
+                    frame: id,
+                    height: located.height,
+                    outcome: receipt.outcome,
+                },
+                None => Sent::InDoubt { frame: id, until },
             })
         }
+        Landed::Unknown { frame } => Ok(Sent::InDoubt {
+            frame: frame.body.id(),
+            until: frame.body.until(),
+        }),
         Landed::Refused { frame, refusal } => Ok(Sent::Refused {
             frame: frame.body.id(),
             until: frame.body.until(),
@@ -1378,35 +1308,6 @@ fn landed_as_sent(landed: noded_client::landing::Landed) -> Result<Sent, wire::E
         }),
         Landed::Unsigned(unsigned) => Err(wire::Error::new(refusal::SESSION_LOCKED, unsigned.0)),
     }
-}
-
-async fn guest_frame(
-    client: &RpcClient,
-    guest: &super::super::roster::Guest,
-    target: &str,
-    op: Vec<u8>,
-) -> Result<noded::Frame, wire::Error> {
-    let roles = client.status().await.map_err(refused)?.roles;
-    let port = roles
-        .iter()
-        .find(|(_, program)| program.as_str() == target)
-        .map(|(role, _)| role.to_owned())
-        .ok_or_else(|| {
-            let said =
-                format!("{target} fills no role, so a linked network's packet can't reach it");
-            wire::Error::new(abi::reason::UNAUTHORIZED, said)
-        })?;
-    let send = crosspond_contract::Op::Send {
-        to: guest.link,
-        port,
-        op,
-        deadline: None,
-    };
-    let crosspond = abi::role::CROSSPOND;
-    let payload = abi::encode(&send);
-    (guest.home_seat)
-        .seated_role_frame(&guest.home, crosspond, payload)
-        .await
 }
 
 /// One blob of an `op.put`, checked at the ask: its kind, and its bytes,

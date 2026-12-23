@@ -142,36 +142,31 @@ fn a_pane_wake_leaves_the_chrome_alone(cx: &mut TestAppContext) {
     );
 }
 
+/// A failure's room is made once, as it comes: up, the frames after it, another as tall and what
+/// was done draw neither the bar nor a pane's tree.
 #[gpui_kit::test]
-fn a_toast_re_renders_its_layer_only(cx: &mut TestAppContext) {
+fn a_failure_up_leaves_the_bar_and_the_panes_still(cx: &mut TestAppContext) {
     const PROGRAM: &str = "root-toast-view";
     let _on = crate::perf::on_for_test();
     let (app, key, view, mut native) = console(cx);
     crate::runtime::seat_drawing_for_test(&app.net.network, PROGRAM, 400, line("a line"));
     set_motion(&app, false, &mut native);
     pane(&view, PaneMessage::Select(PROGRAM), &mut native);
+    toast(&app, "Not saved", &mut native);
     for _ in 0..8 {
         frame(&mut native);
     }
-    let (chrome, shown, tree) = (
-        window_count(key, "renders.chrome"),
-        window_count(key, "renders.toast"),
-        tree_renders(PROGRAM),
-    );
-    assert!(chrome > 0 && shown > 0 && tree > 0, "every layer drew");
-    toast(&app, "Saved", &mut native);
-    frame(&mut native);
-    assert_eq!(
-        window_count(key, "renders.toast"),
-        shown + 1,
-        "the toast drew its layer other than once"
-    );
-    assert_eq!(
-        window_count(key, "renders.chrome"),
-        chrome,
-        "a toast drew the bar"
-    );
-    assert_eq!(tree_renders(PROGRAM), tree, "a toast drew a pane's tree");
+    let counts = || (window_count(key, "renders.chrome"), tree_renders(PROGRAM));
+    let (still, shown) = (counts(), window_count(key, "renders.toast"));
+    assert!(still.0 > 0 && still.1 > 0 && shown > 0, "every layer drew");
+    toast(&app, "Not sent", &mut native);
+    app.toast
+        .update(&mut native, |toast, cx| toast.done("Copied".into(), cx));
+    for _ in 0..3 {
+        frame(&mut native);
+    }
+    assert!(window_count(key, "renders.toast") > shown);
+    assert_eq!(counts(), still, "a notice drew the bar or a pane's tree");
     let nodes = native.update(draw);
     assert!(
         ids(&nodes).iter().any(|id| id == "console:toast"),
@@ -192,16 +187,10 @@ fn typing_in_spotlight_renders_the_overlay_layer_only(cx: &mut TestAppContext) {
     for _ in 0..8 {
         frame(&mut native);
     }
-    let counts = || {
-        (
-            window_count(key, "renders.chrome"),
-            window_count(key, "renders.toast"),
-            tree_renders(PROGRAM),
-        )
-    };
+    let counts = || (window_count(key, "renders.chrome"), tree_renders(PROGRAM));
     let (still, overlays) = (counts(), window_count(key, "renders.overlays"));
     assert!(
-        still.0 > 0 && still.1 > 0 && still.2 > 0 && overlays > 0,
+        still.0 > 0 && still.1 > 0 && overlays > 0,
         "every layer drew"
     );
     native.simulate_input("l");
@@ -218,16 +207,17 @@ fn typing_in_spotlight_renders_the_overlay_layer_only(cx: &mut TestAppContext) {
     assert_eq!(
         counts(),
         still,
-        "a Spotlight keystroke drew the bar, the footer or a pane's tree"
+        "a Spotlight keystroke drew the bar or a pane's tree"
     );
 }
 
 #[gpui_kit::test]
-fn a_pop_out_draws_panes_and_footer_and_no_bar(cx: &mut TestAppContext) {
+fn a_pop_out_draws_panes_and_a_notice_and_no_bar(cx: &mut TestAppContext) {
     let _on = crate::perf::on_for_test();
     let (app, key, view, mut native) = console(cx);
     settle(&mut native);
     let (popped_key, popped_handle, _) = pop_out(&app, key, &view, &mut native);
+    toast(&app, "Not saved", &mut native);
     let nodes = native.update(|_, cx| {
         popped_handle
             .update(cx, |_, window, cx| {
@@ -250,8 +240,8 @@ fn a_pop_out_draws_panes_and_footer_and_no_bar(cx: &mut TestAppContext) {
         "the pop-out drew no panes"
     );
     assert!(
-        window_count(popped_key, "renders.toast") > 0,
-        "the pop-out drew no footer"
+        ids.iter().any(|id| id == "console:toast"),
+        "no notice in the pop-out: {nodes}"
     );
     assert_eq!(
         window_count(popped_key, "renders.chrome"),
@@ -600,23 +590,150 @@ fn a_figure_back_from_the_desk_comes_with_its_screen(cx: &mut TestAppContext) {
     );
 }
 
+/// A failure stands under the title bar, as tall as its words need. It is over nothing a person can
+/// press or read, the panes and every dialog begin under it, and a pane's foot, where a composer
+/// is, stays where it was.
 #[gpui_kit::test]
-fn a_toast_paints_over_an_open_menu(cx: &mut TestAppContext) {
+fn a_failure_meets_nothing_and_leaves_a_panes_foot_in_place(cx: &mut TestAppContext) {
+    use crate::backend::Layout;
+    use gpui_kit::{px, size};
+    const PROGRAM: &str = "root-notice-view";
+    const SAID: &str = "Nothing answered at Dachshund (dachspond.byeongsu.dev). Check the address, \
+                        and that the node is up and reachable from this computer's network.";
     let (app, _, view, mut native) = console(cx);
-    super::tests::show(&view, Some(Overlay::Menu(Popover::Node)), &mut native);
-    toast(&app, "Saved", &mut native);
-    settle(&mut native);
-    let nodes = native.update(draw);
-    let ids = ids(&nodes);
-    let at = |id: &str| {
-        ids.iter()
-            .position(|it| it == id)
-            .unwrap_or_else(|| panic!("no {id}: {nodes}"))
+    crate::runtime::seat_drawing_for_test(&app.net.network, PROGRAM, 400, line("a composer"));
+    pane(&view, PaneMessage::Select(PROGRAM), &mut native);
+    let drawn = |native: &mut VisualTestContext| {
+        settle(native);
+        native.update(draw).as_array().unwrap().clone()
     };
-    assert!(
-        at("console:toast") > at("console:node-status"),
-        "the toast is under the menu: {ids:?}"
-    );
+    let edges = |nodes: &[serde_json::Value], id: &str| {
+        let node = nodes.iter().find(|node| node["id"] == id);
+        let node = node.unwrap_or_else(|| panic!("no {id}: {nodes:?}"));
+        [0, 1, 2, 3].map(|n| node["bounds"][n].as_i64().unwrap())
+    };
+    const PANE: &str = "console:pane/0/view";
+    const TOAST: &str = "console:toast";
+    let kept = |native: &mut VisualTestContext| {
+        native.update(|_, cx| {
+            let layout = view.read(cx).layout(cx);
+            let frames: Vec<_> = layout.panes.iter().map(|pane| pane.frame).collect();
+            let seat =
+                (app.seats.read(cx).seat(layout.panes[0].instance)).expect("the pane's seat");
+            (layout.desk, frames, seat.read(cx).body().expect("its body"))
+        })
+    };
+    for (layout, top, left) in [
+        (Layout::MenuBar, BAR as i64, RAIL as i64),
+        (Layout::Sidebar, 0, (RAIL + super::SIDEBAR) as i64),
+    ] {
+        app.prefs
+            .update(&mut native, |prefs, cx| prefs.set_layout(layout, cx));
+        for (wide, high) in [(1280., 800.), (720., 480.)] {
+            native.simulate_resize(size(px(wide), px(high)));
+            super::tests::show(&view, None, &mut native);
+            app.toast.update(&mut native, |toast, cx| toast.dismiss(cx));
+            settle(&mut native);
+            let placed = native.update(|_, cx| view.read(cx).layout(cx).panes[0].frame);
+            let at_the_top = crate::shell::layout::Frame {
+                y: 0.,
+                ..placed.expect("a placed pane")
+            };
+            pane(&view, PaneMessage::Frame(0, at_the_top), &mut native);
+            let before = edges(&drawn(&mut native), PANE);
+            let (desk, frames, body) = kept(&mut native);
+            toast(&app, "Not saved", &mut native);
+            let short = edges(&drawn(&mut native), TOAST);
+            assert_eq!((short[0], short[1], short[2]), (left, top, wide as i64));
+            toast(&app, SAID, &mut native);
+            let nodes = drawn(&mut native);
+            let (stands, after) = (edges(&nodes, TOAST), edges(&nodes, PANE));
+            assert_eq!(
+                (after[0], after[2], after[3]),
+                (before[0], before[2], before[3])
+            );
+            assert!(after[1] > before[1]);
+            let (still, unmoved, told) = kept(&mut native);
+            assert_eq!(
+                (still, &unmoved),
+                (desk, &frames),
+                "the desk was laid out again"
+            );
+            assert_eq!(told.0, body.0);
+            let cut = (after[1] - before[1]) as f32;
+            assert!(
+                (body.1 - told.1 - cut).abs() < 1.,
+                "{body:?} {told:?} {cut}"
+            );
+            for over in [
+                None,
+                Some(Overlay::Spotlight),
+                Some(Overlay::Settings(Default::default())),
+            ] {
+                super::tests::show(&view, over, &mut native);
+                for node in &drawn(&mut native) {
+                    let id = node["id"].as_str().unwrap();
+                    let own = [TOAST, "console:toast-dismiss", "console:desktop-root"];
+                    let [x, y, right, foot] = edges(std::slice::from_ref(node), id);
+                    let meets = x < stands[2] && right > stands[0] && y < stands[3];
+                    let meets = meets && foot > stands[1];
+                    assert!(own.contains(&id) || !meets, "{node} meets {stands:?}");
+                }
+            }
+        }
+    }
+}
+
+/// What was done passes under a pane's title and moves nothing.
+#[gpui_kit::test]
+fn what_was_done_moves_nothing(cx: &mut TestAppContext) {
+    let (app, _, _, mut native) = console(cx);
+    let drawn = |native: &mut VisualTestContext| {
+        settle(native);
+        native.update(draw).as_array().unwrap().clone()
+    };
+    let before = drawn(&mut native);
+    app.toast
+        .update(&mut native, |toast, cx| toast.done("Copied".into(), cx));
+    let after = drawn(&mut native);
+    let passing = |node: &&serde_json::Value| node["id"] == "console:toast-passing";
+    assert_eq!(after.iter().filter(passing).count(), 1, "{after:?}");
+    let rest: Vec<_> = after.iter().filter(|node| !passing(node)).collect();
+    assert_eq!(rest, before.iter().collect::<Vec<_>>());
+    let up = after.iter().find(passing).unwrap();
+    let top = up["bounds"][1].as_i64().unwrap();
+    assert!(top >= (BAR + super::TITLE) as i64, "{up} is over a title");
+}
+
+/// A press on what was done reaches what is under it.
+#[gpui_kit::test]
+fn what_was_done_takes_no_press(cx: &mut TestAppContext) {
+    use gpui_kit::{InteractiveElement as _, IntoElement, ParentElement as _, Styled as _};
+    use gpui_kit::{StatefulInteractiveElement as _, div};
+    struct Page(std::rc::Rc<std::cell::Cell<u32>>);
+    impl gpui_kit::Render for Page {
+        fn render(
+            &mut self,
+            _: &mut gpui_kit::Window,
+            cx: &mut gpui_kit::Context<Self>,
+        ) -> impl IntoElement {
+            let ink = crate::shell::ink::Ink::of(ducktape_host::theme::chosen(cx), false);
+            let pressed = self.0.clone();
+            div()
+                .id("page")
+                .size_full()
+                .on_click(move |_, _, _| pressed.set(pressed.get() + 1))
+                .child(super::toast::passing("Copied".into(), &ink))
+        }
+    }
+    cx.update(gpui_kit::init);
+    let pressed = std::rc::Rc::new(std::cell::Cell::new(0));
+    let page = pressed.clone();
+    let (_, cx) = cx.add_window_view(|_, _| Page(page));
+    cx.run_until_parked();
+    let up = cx.debug_bounds("toast-passing").expect("the notice");
+    cx.simulate_click(up.center(), gpui_kit::Modifiers::none());
+    assert_eq!(pressed.get(), 1, "the notice took the press");
 }
 
 #[gpui_kit::test]
@@ -903,28 +1020,6 @@ fn a_dialog_follows_the_chrome_when_the_layout_switches(cx: &mut TestAppContext)
         "under the bar again"
     );
     assert_eq!(super::tests::open_now(&view, &mut native), Some(settings));
-}
-
-#[gpui_kit::test]
-fn a_cached_toast_sits_at_the_foot(cx: &mut TestAppContext) {
-    let (app, _, _, mut native) = console(cx);
-    set_motion(&app, false, &mut native);
-    toast(&app, "Saved", &mut native);
-    for _ in 0..3 {
-        frame(&mut native);
-        let scale = native.update(|window, _| window.scale_factor());
-        let toast = cached_frame_quads_without_reader(&mut native)
-            .into_iter()
-            .find(|quad| {
-                quad.bounds.size.width.0 == 560. * scale && quad.border_widths.top.0 == 1.5 * scale
-            })
-            .expect("the toast's bar paints");
-        let foot = (toast.bounds.origin.y + toast.bounds.size.height).0;
-        assert!(
-            (foot - (800. - 32.) * scale).abs() < 1.,
-            "the toast's foot at {foot}, not 32px over the window's"
-        );
-    }
 }
 
 #[gpui_kit::test]

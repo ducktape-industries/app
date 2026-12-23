@@ -3,10 +3,12 @@
 //! wasmtime runner gives the same view's answers. The page holds no meaning
 //! of its own; this file is all of it, and builds and is tested everywhere.
 
-use crate::VIEW_FUEL;
 use base64::Engine as _;
 use ducktape_host::contract::{Fault, FrameBytes, Landed};
 use view_meter::Stop;
+
+/// What the page says of a call that has used a whole slice of fuel and goes on: `answer` asks for its answer.
+pub(crate) const WORKING: &str = "W";
 
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) struct Answer {
@@ -25,8 +27,8 @@ pub(crate) fn read(text: &str) -> Answer {
     match kind {
         "R" => {
             let mut fields = rest.splitn(3, ' ');
-            let (Some(gas), Some(memory), Some(bytes)) = (
-                fields.next().and_then(|gas| gas.parse::<i64>().ok()),
+            let (Some(fuel_used), Some(memory), Some(bytes)) = (
+                fields.next().and_then(|fuel| fuel.parse::<u64>().ok()),
                 fields
                     .next()
                     .and_then(|memory| memory.parse::<usize>().ok()),
@@ -37,7 +39,7 @@ pub(crate) fn read(text: &str) -> Answer {
                 return failed(Fault::Runner(format!("the page answered {text:.80}")), None);
             };
             Answer {
-                fuel_used: (VIEW_FUEL - gas.max(0)).unsigned_abs(),
+                fuel_used,
                 memory: Some(memory),
                 outcome: Ok(bytes),
             }
@@ -54,9 +56,7 @@ pub(crate) fn read(text: &str) -> Answer {
             };
             let fault = match view_meter::stop(gas) {
                 Stop::Memory => Fault::Memory,
-                Stop::OutOfFuel | Stop::Trap => {
-                    Fault::Trap(fields.next().unwrap_or("trap").to_owned())
-                }
+                Stop::Trap => Fault::Trap(fields.next().unwrap_or("trap").to_owned()),
             };
             failed(fault, Some(memory))
         }
@@ -123,13 +123,12 @@ mod tests {
     }
 
     #[test]
-    fn a_returned_call_used_the_full_count_less_what_it_left() {
-        let answer = read(&format!("R {} 65536 {}", VIEW_FUEL - 7, b64(b"frame")));
+    fn a_returned_call_says_its_fuel_its_memory_and_its_bytes() {
+        let answer = read(&format!("R 7 65536 {}", b64(b"frame")));
         assert_eq!(answer.fuel_used, 7);
         assert_eq!(answer.memory, Some(65_536));
         assert_eq!(answer.outcome, Ok(b"frame".to_vec()));
-        assert_eq!(read("R -12 0 ").fuel_used, VIEW_FUEL.unsigned_abs());
-        assert_eq!(read("R -12 0 ").outcome, Ok(Vec::new()));
+        assert_eq!(read("R 0 0 ").outcome, Ok(Vec::new()));
     }
 
     #[test]

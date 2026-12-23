@@ -1,4 +1,6 @@
-use crate::{DevicePixels, Pixels, Result, SharedString, Size, size};
+use crate::{
+    AtlasTile, DevicePixels, MotionRound, Pixels, PlatformAtlas, Result, SharedString, Size, size,
+};
 use smallvec::SmallVec;
 
 use image::{Delay, Frame};
@@ -7,6 +9,7 @@ use std::{
     fmt,
     hash::Hash,
     sync::atomic::{AtomicUsize, Ordering::SeqCst},
+    time::Duration,
 };
 
 /// A source of assets for this app to use.
@@ -46,6 +49,7 @@ pub struct RenderImage {
     /// The scale factor of this image on render.
     pub(crate) scale_factor: f32,
     data: SmallVec<[Frame; 1]>,
+    round: MotionRound,
 }
 
 impl PartialEq for RenderImage {
@@ -61,11 +65,34 @@ impl RenderImage {
     pub fn new(data: impl Into<SmallVec<[Frame; 1]>>) -> Self {
         static NEXT_ID: AtomicUsize = AtomicUsize::new(0);
 
+        let data = data.into();
+        let ends = data.iter().scan(Duration::ZERO, |end, frame| {
+            *end += Duration::from(frame.delay());
+            Some(*end)
+        });
         Self {
             id: ImageId(NEXT_ID.fetch_add(1, SeqCst)),
             scale_factor: 1.0,
-            data: data.into(),
+            round: MotionRound::Until(ends.collect()),
+            data,
         }
+    }
+
+    /// Its frames as the steps of one round, each standing for its delay.
+    pub(crate) fn round(&self) -> &MotionRound {
+        &self.round
+    }
+
+    /// Whether it shows one frame after another.
+    pub(crate) fn moves(&self) -> bool {
+        let mut delays = self.data.iter().map(|frame| Duration::from(frame.delay()));
+        self.data.len() > 1 && delays.any(|delay| !delay.is_zero())
+    }
+
+    /// The frame it shows so long after its first one did.
+    pub(crate) fn frame_at(&self, since: Duration) -> usize {
+        let last = self.data.len().saturating_sub(1);
+        self.round.step_at(since).min(last)
     }
 
     /// Convert this image into a byte slice.
@@ -73,6 +100,24 @@ impl RenderImage {
         self.data
             .get(frame_index)
             .map(|frame| frame.buffer().as_raw().as_slice())
+    }
+
+    /// A frame's tile in `atlas`, put there the first time it is asked for.
+    pub(crate) fn tile(&self, frame_index: usize, atlas: &dyn PlatformAtlas) -> Result<AtlasTile> {
+        let params = RenderImageParams {
+            image_id: self.id,
+            frame_index,
+        };
+        let tile = atlas.get_or_insert_with(params.into(), &mut || {
+            Ok(Some((
+                self.size(frame_index),
+                Cow::Borrowed(
+                    self.as_bytes(frame_index)
+                        .expect("It's the caller's job to pass a valid frame index"),
+                ),
+            )))
+        })?;
+        Ok(tile.expect("Callback above only returns Some"))
     }
 
     /// Get the size of this image, in pixels.

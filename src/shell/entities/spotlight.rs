@@ -615,10 +615,10 @@ impl AskNetwork {
 }
 
 /// What Ask draws: every network it can send to, and the one its chip names.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct AskDrawn {
     pub(crate) networks: Vec<AskNetwork>,
-    pub(crate) at: Option<usize>,
+    pub(crate) at: usize,
 }
 
 /// One row of the chip's menu: an agent of a network.
@@ -632,38 +632,36 @@ pub(crate) struct AgentRow {
 
 impl AskDrawn {
     /// The chip's network: the one picked in the menu, else the one asked on last, else the
-    /// first.
+    /// first; nothing with no network to send to.
     pub(crate) fn of(
         networks: Vec<AskNetwork>,
         picked: Option<&str>,
         recent: &SpotlightRecent,
-    ) -> Self {
+    ) -> Option<Self> {
+        if networks.is_empty() {
+            return None;
+        }
         let held = |chain: &str| networks.iter().position(|network| network.chain == chain);
         let asked_last = (recent.rows.iter())
             .filter(|row| row.key == ASK)
             .find_map(|row| held(row.chain.as_deref()?));
-        let at = picked
-            .and_then(held)
-            .or(asked_last)
-            .or((!networks.is_empty()).then_some(0));
-        Self { networks, at }
+        let at = picked.and_then(held).or(asked_last).unwrap_or_default();
+        Some(Self { networks, at })
     }
 
-    pub(crate) fn network(&self) -> Option<&AskNetwork> {
-        self.networks.get(self.at?)
+    pub(crate) fn network(&self) -> &AskNetwork {
+        &self.networks[self.at]
     }
 
     /// The agent an ask goes to now: the chip network's quickchat agent.
     pub(crate) fn agent(&self) -> Option<(String, u64)> {
-        let network = self.network()?;
+        let network = self.network();
         Some((network.chain.clone(), network.chosen()?))
     }
 
     /// The chip's words: the agent and its network, or what is missing.
     pub(crate) fn chip(&self, t: ducktape_host::locale::Tongue) -> String {
-        let Some(network) = self.network() else {
-            return t.says("No network", "네트워크 없음").into();
-        };
+        let network = self.network();
         let Some(chosen) = network.chosen() else {
             return t.says("Choose agent", "에이전트 선택").into();
         };
@@ -1260,15 +1258,15 @@ mod ask_tests {
 
     #[test]
     fn the_chip_names_the_network_asked_on_last_then_the_first() {
-        let drawn = AskDrawn::of(two(), None, &asked_on(&["b", "a"]));
-        assert_eq!(drawn.at, Some(1));
+        let drawn = AskDrawn::of(two(), None, &asked_on(&["b", "a"])).unwrap();
+        assert_eq!(drawn.at, 1);
         assert_eq!(
             drawn.chip(ducktape_host::locale::Tongue::English),
             "ops \u{b7} b net"
         );
         assert_eq!(drawn.agent(), Some(("b".into(), 5)));
-        let drawn = AskDrawn::of(two(), None, &SpotlightRecent::default());
-        assert_eq!(drawn.at, Some(0));
+        let drawn = AskDrawn::of(two(), None, &SpotlightRecent::default()).unwrap();
+        assert_eq!(drawn.at, 0);
         assert_eq!(
             drawn.chip(ducktape_host::locale::Tongue::English),
             "tech \u{b7} a net"
@@ -1278,11 +1276,11 @@ mod ask_tests {
 
     #[test]
     fn a_network_picked_in_the_menu_wins_and_a_gone_one_falls_back() {
-        let drawn = AskDrawn::of(two(), Some("a"), &asked_on(&["b"]));
-        assert_eq!(drawn.at, Some(0));
-        let drawn = AskDrawn::of(two(), Some("gone"), &asked_on(&["gone", "b"]));
-        assert_eq!(drawn.at, Some(1));
-        assert_eq!(AskDrawn::of(Vec::new(), None, &asked_on(&["a"])).at, None);
+        let drawn = AskDrawn::of(two(), Some("a"), &asked_on(&["b"])).unwrap();
+        assert_eq!(drawn.at, 0);
+        let drawn = AskDrawn::of(two(), Some("gone"), &asked_on(&["gone", "b"])).unwrap();
+        assert_eq!(drawn.at, 1);
+        assert_eq!(AskDrawn::of(Vec::new(), None, &asked_on(&["a"])), None);
     }
 
     #[test]
@@ -1292,7 +1290,7 @@ mod ask_tests {
             agents: None,
             ..network("c", &[], None)
         });
-        let drawn = AskDrawn::of(networks, None, &SpotlightRecent::default());
+        let drawn = AskDrawn::of(networks, None, &SpotlightRecent::default()).unwrap();
         let menu = drawn.menu();
         let named: Vec<(&str, u64, bool)> = (menu.iter())
             .map(|row| (row.chain.as_str(), row.agent.agent, row.chosen))

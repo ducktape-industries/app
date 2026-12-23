@@ -30,6 +30,7 @@ impl Render for HelpPane {
             welcome,
             dark,
             layout,
+            asks,
         } = self.drawn.read(cx).get().clone();
         let on_top = super::super::windows::can_keep_above(cx);
         help::help_view(
@@ -37,6 +38,7 @@ impl Render for HelpPane {
             ducktape_host::theme::chosen(cx),
             dark,
             layout,
+            asks,
             on_top,
             ducktape_host::locale::Tongue::of(cx),
         )

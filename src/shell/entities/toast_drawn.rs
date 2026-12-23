@@ -1,19 +1,37 @@
-//! What one window's footer draws, derived at the top: the node lost (once past Connect) and a
-//! passing toast, and the ink they are drawn in.
+//! What one window says of the node and of what a person pressed, derived at the top: the node lost
+//! (once past Connect), the failure up, what was done, and the ink they are drawn in; and the room
+//! the first two take from the window's other layers.
 use super::{Prefs, Screen, Session, Slice, Toast};
 use ducktape_host::session::{Derived, Link, Reads};
 use gpui_kit::{App, AppContext as _, Entity};
+use std::cell::Cell;
+use std::rc::Rc;
 
-/// What one window's footer draws.
+/// How tall what stands over one window's page is, as last laid out: the root lays it out and
+/// writes this before the layers under it are drawn.
+#[derive(Clone, Default)]
+pub(crate) struct Stands(Rc<Cell<f32>>);
+
+impl Stands {
+    pub(crate) fn tall(&self) -> f32 {
+        self.0.get()
+    }
+
+    pub(crate) fn set(&self, tall: f32) {
+        self.0.set(tall);
+    }
+}
+
 #[derive(Clone, PartialEq)]
 pub(crate) struct ToastDrawn {
     pub(crate) lost: Option<(String, String)>,
-    pub(crate) toast: String,
+    pub(crate) standing: String,
+    pub(crate) passing: String,
     pub(crate) dark: bool,
     pub(crate) motion: bool,
 }
 
-/// The entities a window's footer is derived from.
+/// The entities a window's notices are derived from.
 #[derive(Clone)]
 pub(crate) struct ToastSources {
     pub(crate) toast: Entity<Toast>,
@@ -33,9 +51,11 @@ impl ToastSources {
             Link::Disconnected(why) if shown => Some((session.network.clone(), why.clone())),
             _ => None,
         };
+        let toast = reads.read(&self.toast);
         ToastDrawn {
             lost,
-            toast: reads.read(&self.toast).get().clone(),
+            standing: toast.standing().clone(),
+            passing: toast.passing().clone(),
             dark: prefs.dark(),
             motion: prefs.motion,
         }

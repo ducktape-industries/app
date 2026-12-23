@@ -57,7 +57,7 @@ const ED25519_SPKI: [u8; 12] = [
 pub(crate) struct Client(Arc<Inner>);
 
 struct Inner {
-    rpc: RpcClient,
+    dialed: Dialed,
     seat: NetworkSeat,
     carried_to: Option<[u8; 32]>,
     conn: tokio::sync::Mutex<Option<Arc<Conn>>>,
@@ -70,16 +70,16 @@ struct Inner {
 
 impl Client {
     pub(crate) fn new(rpc: RpcClient, seat: NetworkSeat) -> Client {
-        Client::carrying(rpc, seat, None)
+        Client::carrying(Box::new(move || Some(rpc.clone())), seat, None)
     }
 
-    pub(crate) fn carried(rpc: RpcClient, seat: NetworkSeat, chain: [u8; 32]) -> Client {
-        Client::carrying(rpc, seat, Some(chain))
+    pub(crate) fn carried(home: Dialed, seat: NetworkSeat, chain: [u8; 32]) -> Client {
+        Client::carrying(home, seat, Some(chain))
     }
 
-    fn carrying(rpc: RpcClient, seat: NetworkSeat, carried_to: Option<[u8; 32]>) -> Client {
+    fn carrying(dialed: Dialed, seat: NetworkSeat, carried_to: Option<[u8; 32]>) -> Client {
         Client(Arc::new(Inner {
-            rpc,
+            dialed,
             seat,
             carried_to,
             conn: tokio::sync::Mutex::new(None),
@@ -97,7 +97,10 @@ impl Client {
         if let Some(until) = not_before {
             rt::time::sleep_until(until).await;
         }
-        let conn = dial(&self.0.rpc, Arc::downgrade(&self.0)).await?;
+        let Some(rpc) = (self.0.dialed)() else {
+            return Err(unavailable("its network is connected to no node"));
+        };
+        let conn = dial(&rpc, Arc::downgrade(&self.0)).await?;
         *held = Some(conn.clone());
         Ok(conn)
     }

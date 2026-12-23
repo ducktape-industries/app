@@ -1,0 +1,160 @@
+//! The notices. What failed stands across the screen under the status bar, as tall as its words
+//! need, and the page begins under it, so it is never over a field, a button or the keyboard; its
+//! cross takes it down. What was done passes over the page, moving nothing and taking no press.
+
+use super::Root;
+use super::look::{self, Palette};
+use ducktape_host::a11y::{self, Control as _};
+use ducktape_host::motion;
+use gpui_kit::{
+    AnyElement, AvailableSpace, Context, Div, Edges, FontWeight, InteractiveElement as _,
+    IntoElement as _, ParentElement as _, Pixels, Role, Stateful, StatefulInteractiveElement as _,
+    Styled as _, Window, accesskit, div, px, size, svg,
+};
+
+/// The strip in one frame, and the room the page gives it.
+pub(super) struct Strip {
+    pub(super) drawn: AnyElement,
+    /// Its height in this frame: it slides out from under the status bar, and back.
+    pub(super) height: Pixels,
+    /// Its height when it has come, or none when it is going.
+    pub(super) settled: Pixels,
+}
+
+fn words(said: &str, safe: &Edges<Pixels>, width: Pixels, palette: Palette) -> Stateful<Div> {
+    let above_one_line = (look::HIT - look::SMALL.line()) / 2.;
+    a11y::live(
+        div().id("notice/words"),
+        Role::Status,
+        accesskit::Live::Polite,
+        said.to_owned(),
+    )
+    .debug_selector(|| "notice/words".to_owned())
+    .w(width)
+    .pl(safe.left + px(look::GUTTER))
+    .pr(safe.right + px(look::HIT))
+    .py(px(above_one_line))
+    .child(look::text(look::SMALL, FontWeight::NORMAL, palette.background()).child(said.to_owned()))
+}
+
+fn cross(palette: Palette, cx: &mut Context<Root>) -> Stateful<Div> {
+    div()
+        .id("notice/dismiss")
+        .control(Role::Button, "Dismiss")
+        .debug_selector(|| "notice/dismiss".to_owned())
+        .size(px(look::HIT))
+        .flex()
+        .items_center()
+        .justify_center()
+        .active(|style| style.opacity(look::PRESSED))
+        .child(
+            svg()
+                .path("icons/x.svg")
+                .size(px(look::ICON_SHEET))
+                .text_color(palette.background()),
+        )
+        .on_click(cx.listener(|root, _, _, cx| {
+            root.shared.toast.update(cx, |toast, cx| toast.dismiss(cx));
+        }))
+}
+
+impl Root {
+    /// The failure up, or on its way in or out, in the window whose safe area is `safe`.
+    pub(super) fn notice_strip(
+        &mut self,
+        safe: &Edges<Pixels>,
+        palette: Palette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Strip> {
+        let said = self.shared.toast.read(cx).standing().clone();
+        let said = (!said.is_empty()).then_some(said);
+        let slide = motion::idiom().sheet;
+        let shown = motion::follow(&mut self.drawn_notice, said, (slide, slide), window, cx)?;
+        let width = window.viewport_size().width;
+        let room = size(AvailableSpace::Definite(width), AvailableSpace::MinContent);
+        let tall = words(&shown.what, safe, width, palette)
+            .into_any_element()
+            .layout_as_root(room, window, cx)
+            .height;
+        let (height, opacity) = match shown.slides {
+            true => (tall * shown.progress, 1.),
+            false => (tall, shown.progress),
+        };
+        let whole = div()
+            .absolute()
+            .bottom_0()
+            .left_0()
+            .w(width)
+            .h(tall)
+            .child(words(&shown.what, safe, width, palette))
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .right(safe.right)
+                    .child(cross(palette, cx)),
+            );
+        let drawn = div()
+            .id("notice")
+            .debug_selector(|| "notice".to_owned())
+            .absolute()
+            .top(safe.top)
+            .left_0()
+            .w(width)
+            .h(height)
+            .overflow_hidden()
+            .opacity(opacity)
+            .bg(palette.foreground())
+            .child(whole)
+            .into_any_element();
+        let settled = match shown.leaving {
+            true => px(0.),
+            false => tall,
+        };
+        Some(Strip {
+            drawn,
+            height,
+            settled,
+        })
+    }
+
+    /// What was done, or on its way in or out, under the header of the page `edges` is around.
+    pub(super) fn passing_notice(
+        &mut self,
+        edges: &Edges<Pixels>,
+        palette: Palette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<AnyElement> {
+        let said = self.shared.toast.read(cx).passing().clone();
+        let said = (!said.is_empty()).then_some(said);
+        let fades = (motion::TOAST_IN, motion::TOAST_OUT);
+        let shown = motion::follow(&mut self.drawn_passing, said, fades, window, cx)?;
+        let words = a11y::live(
+            div().id("notice/passing"),
+            Role::Status,
+            accesskit::Live::Polite,
+            shown.what.clone(),
+        )
+        .debug_selector(|| "notice/passing".to_owned())
+        .min_w_0()
+        .max_w_full()
+        .px(px(look::gap::BLOCK))
+        .py(px(look::gap::SM))
+        .bg(palette.foreground())
+        .child(look::text(look::SMALL, FontWeight::NORMAL, palette.background()).child(shown.what));
+        let over = div()
+            .absolute()
+            .left_0()
+            .right_0()
+            .top(edges.top + px(look::HEADER + look::gap::SM))
+            .pl(edges.left + px(look::GUTTER))
+            .pr(edges.right + px(look::GUTTER))
+            .flex()
+            .justify_center()
+            .opacity(shown.progress)
+            .child(words);
+        Some(over.into_any_element())
+    }
+}

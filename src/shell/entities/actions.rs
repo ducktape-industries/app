@@ -100,7 +100,10 @@ fn act_said(app: &Entities, spot: ActSpot, cx: &mut App) {
         let ran = act(spot).await;
         cx.update(|cx| {
             let said = said(&title, &ran, ducktape_host::locale::Tongue::of(cx));
-            toast.update(cx, |toast, cx| toast.show(said, cx));
+            toast.update(cx, |toast, cx| match ran {
+                Ran::Done(_) | Ran::Cancelled => toast.done(said, cx),
+                Ran::Refused(_) | Ran::Unconfirmed => toast.failed(said, cx),
+            });
         });
     })
     .detach();

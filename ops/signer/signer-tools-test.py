@@ -291,7 +291,7 @@ class Rig:
         (programs / "programs.sha256").write_text(pack_sha + "\n")
         (programs / "release.json").write_text(json.dumps({
             "commit": COMMIT, "time": time, "programs": "ab" * 20, "programs_time": time,
-            "pack": f"programs-{pack_sha}.tar.zst"}))
+            "anchors": "a4" * 20, "anchors_time": time, "pack": f"programs-{pack_sha}.tar.zst"}))
         web = self.inputs / "web"
         web.mkdir(parents=True)
         page = b"web pack"
@@ -309,17 +309,6 @@ class Rig:
                 (folder / name).write_bytes(binary)
                 (folder / f"{name}.sha256").write_text(f"{hashlib.sha256(binary).hexdigest()}  {name}\n")
         return [f"programs-{pack_sha}.tar.zst", f"web-{page_sha}.tar.zst"]
-
-    def ducktape_pack(self, programs_time):
-        programs = self.inputs / "programs"
-        programs.mkdir(parents=True)
-        pack = b"newer programs pack"
-        pack_sha = hashlib.sha256(pack).hexdigest()
-        (programs / f"programs-{pack_sha}.tar.zst").write_bytes(pack)
-        (programs / "programs.sha256").write_text(pack_sha + "\n")
-        name = f"programs-{pack_sha}.tar.zst"
-        (programs / "release.json").write_text(json.dumps({"programs": "beef", "pack": name, "programs_time": programs_time}))
-        return name
 
     def published(self, channel, sequence=1792500000):
         self.release_inputs(sequence)
@@ -736,17 +725,34 @@ class DucktapeMirror(unittest.TestCase):
             self.assertEqual(entry["argv"][3], "s3://ducktape-bucket/app/index.html" if name == "index.html" else f"s3://ducktape-bucket/ducktape/development/{name}")
         self.assertIn('<section id="node-development"><h3>Development <span class="version">', Path(self.uploads()[-2]["argv"][2]).read_text())
 
-    def test_a_pack_alone_keeps_the_binaries_the_bucket_holds(self):
-        pack = self.rig.ducktape_pack(programs_time=1792500100)
-        held = {"commit": "c0ffee", "time": 1792500000, "programs_time": 1792500000, "pack": "programs-older.tar.zst",
-                "app": "ac" * 20, "app_time": 1792500001,
-                "binaries": {"linux-x86_64": {"url": "https://dl.ducktape.industries/ducktape/development/ducktape-linux-x86_64", "sha256": "ab", "size": 1}},
-                "halo": {}}
-        ran = self.rig.run("ducktape-mirror.sh", SIGNER_ENV_CHANNEL="development", STUB_BUCKET_RELEASE=json.dumps(held))
+    def test_a_pack_recommending_other_networks_replaces_the_one_made_from_the_same_programs(self):
+        for channel in ("stable", "development"):
+            with self.subTest(channel):
+                root = Path(self.temp.name) / channel
+                root.mkdir()
+                rig = self.rig = Rig(root)
+                pack, _ = rig.ducktape_release()
+                handed = json.loads((rig.inputs / "programs/release.json").read_text())
+                held = {**handed, "app": "ac" * 20, "app_time": 1792500001, "pack": "programs-older.tar.zst",
+                        "anchors": "a3" * 20, "anchors_time": 1792499999, "binaries": {}, "halo": {}}
+                handed.update(anchors_time=1792586400)
+                (rig.inputs / "programs/release.json").write_text(json.dumps(handed))
+                ran = rig.run("ducktape-mirror.sh", SIGNER_ENV_CHANNEL=channel, STUB_BUCKET_RELEASE=json.dumps(held))
+                self.assertEqual(ran.returncode, 0, said(ran))
+                self.assertEqual([Path(entry["argv"][2]).name for entry in self.uploads()], [pack, "index.html", "release.json"])
+                release = json.loads(Path(self.uploads()[-1]["argv"][2]).read_text())
+                self.assertEqual(release, {**held, "pack": pack, "anchors": "a4" * 20, "anchors_time": 1792586400})
+                self.assertIn("21 Oct 2026, 12:40 UTC", Path(self.uploads()[-2]["argv"][2]).read_text())
+
+    def test_a_release_that_names_no_anchors_takes_the_first_pack_that_does(self):
+        pack, _ = self.rig.ducktape_release()
+        held = json.loads((self.rig.inputs / "programs/release.json").read_text())
+        held.update(app="ac" * 20, app_time=1792500001, pack="programs-older.tar.zst")
+        del held["anchors"], held["anchors_time"]
+        ran = self.rig.run("ducktape-mirror.sh", STUB_BUCKET_RELEASE=json.dumps(held))
         self.assertEqual(ran.returncode, 0, said(ran))
-        self.assertEqual([Path(entry["argv"][2]).name for entry in self.uploads()], [pack, "index.html", "release.json"])
         release = json.loads(Path(self.uploads()[-1]["argv"][2]).read_text())
-        self.assertEqual(release, {**held, "programs": "beef", "pack": pack, "programs_time": 1792500100})
+        self.assertEqual((release["pack"], release["anchors"]), (pack, "a4" * 20))
 
     def test_binaries_over_a_newer_pack_leave_that_pack(self):
         packs = self.rig.ducktape_release(time=1792500100)

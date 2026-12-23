@@ -354,24 +354,24 @@ fn a_folded_tab_with_no_icon_to_draw_is_its_initial(cx: &mut TestAppContext) {
 
 const CACHED: [&str; 2] = ["renders.chrome", "renders.overlays"];
 
-/// A notice put up draws the footer once, and no cached layer it does not reach.
+/// A failure in another's place, as tall, is drawn, and no cached layer is.
 #[gpui_kit::test]
-fn a_notice_draws_the_footer_and_no_other_cached_layer(cx: &mut TestAppContext) {
+fn a_notice_draws_no_cached_layer(cx: &mut TestAppContext) {
     let _on = crate::perf::on_for_test();
     let (app, key, _, mut native) = console(cx);
-    native.run_until_parked();
+    super::tests::toast(&app, "one notice", &mut native);
+    for _ in 0..4 {
+        frame(&mut native);
+    }
     let (toast, cached) = (
         window_count(key, "renders.toast"),
         CACHED.map(|layer| window_count(key, layer)),
     );
-    app.toast.update(&mut native, |toast, cx| {
-        toast.show("a notice".to_owned(), cx)
-    });
-    native.run_until_parked();
+    super::tests::toast(&app, "two notice", &mut native);
     assert_eq!(
         window_count(key, "renders.toast"),
         toast + 1,
-        "the notice drew the footer other than once"
+        "the notice was drawn other than once"
     );
     assert_eq!(
         CACHED.map(|layer| window_count(key, layer)),

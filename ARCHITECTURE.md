@@ -61,8 +61,9 @@ programs and then moves the pin here.
   every key into the seats goes through `runtime::current_id`, which maps
   the programs role's renames to the id it runs under now, and what its view
   kept under the former id, its secrets included (`secrets::carry`), moves
-  to the new one on first use. The host links no program, only the contract
-  crates that hold a program's ops, queries and replies. Through those it
+  to the new one on first use. The app links no program, only the contract
+  crates that hold a program's ops, queries and replies; `tools/dep-gate.sh`
+  refuses a program's own crate anywhere outside tests. Through those the host
   still calls particular programs by name and runs features of theirs, such as
   asking an agent (`backend/quickchat.rs`), Spotlight's search
   (`backend/search.rs`) and notices (`runtime/notify.rs`); each is a breach of
@@ -108,6 +109,20 @@ programs and then moves the pin here.
   reads keep their layout, and a new shape is a new route or a capability
   the node advertises. So one release serves every network, and no release
   job asks a node before it publishes (`ops/signer/signer-tools-test.py`).
+- **How a write ends.** A write ends applied, refused or in doubt, and
+  `crates/noded-client/src/landing.rs` decides which. It is signed again only
+  when the node's answer covers every block that could have carried the frame
+  before it (`/v1/tx/find`) and none does; when the node no longer keeps those
+  blocks the write ends in doubt, with the frame's id, and is never sent again.
+  A refusal is a 400 whose body decodes as a `Refusal`, and nothing else is:
+  any other page or status is a lost connection, reached for again. A frame a
+  node may hold is in doubt whenever it is let go of, whatever error let go of
+  it. A guest's write is a frame of its home network, so that network's outbox
+  holds it and follows it to whichever node the home moves to: first until a
+  home block carries it, then until crosspond there records what became of its
+  packet. It ends as the linked network's program ended it, and in doubt when
+  the link closed first. A guest names its home by the chain its key is seated
+  for and keeps no connection to it.
 
 ## The entity graph
 
@@ -205,8 +220,15 @@ Whose network a link names is read by one function on the desktop and the
 phone, `Rail::opening`, before anything about this network's programs: a
 link of another chain is `Elsewhere` whatever is listed here. A reach ends
 in one named outcome, `Connected`, `NotReached` or `Elsewhere` (which carries
-what the node answered, so it is asked once); a `Toast` is only words, and
-nothing is decided on one.
+what the node answered, so it is asked once).
+
+A notice (`Toast`, `crates/host/src/session/toast.rs`) is only words, and
+nothing is decided on one. Whoever raises it says which kind it is: what
+failed stands until the reader dismisses it, a node not reached also until
+one is reached for again (`Reaching`), and what was done passes. What stands
+takes room of its own, since the host cannot see which of a view's parts a
+person types in or presses, and any it covered could be one; what passes takes
+no room and no press.
 
 Two facts decide which networks the desktop holds, each with one owner. The
 networks the device keeps (Recent: each network it joined, until the person
@@ -217,6 +239,12 @@ open.json beside the prefs, front first: a network a window shows joins once it
 connects, one no window shows any more leaves, and a launch opens each of them
 again, the one in front in the main window. A background connection never adds
 to or reorders them, and windows.json keeps only each network's window layout.
+
+The app outlives its windows on every desktop, whatever the layout: with the
+last one closed it still holds its connections, notices and the nodes it runs,
+and only Quit (the status item, the menu bar, Ctrl+Q in a window) ends it. A
+later launch, or the Dock icon, hands itself to the copy running, which opens
+the console with the panes and place it closed with.
 
 The reader's languages are one global, `ducktape_host::locale::Languages`,
 which only `locale::choose` sets: the language chosen in Settings, else the
@@ -309,12 +337,14 @@ both   (<updates> = <config>/ducktape/updates, the app's config dir):
 The doctrine's rule holds: no state or logic reacts to time, and motion runs
 only as gpui animation, which moves no state. orthory made one exception
 (page 1797461594, blocks 43 and 44): a clock the screen or a connection
-itself needs is allowed, such as a toast taken down after its time, the wait
-before a live connection tries again, the periodic check for an app update,
-and a view's own clock through `clock.ticks`. Each belongs to the entity
-whose value it moves and ends with it. A live feed, a call's track and a
-device that were lost are opened again on an event: another connection, a new
-block, a track announced or let go, a device that came or went.
+itself needs is allowed, such as a notice of something done taken down after
+its time (`SHOWN_FOR` in `crates/host/src/session/toast.rs`; what failed has
+no time and stays until the reader dismisses it), the wait before a live
+connection tries again, the periodic check for an app update, and a view's own
+clock through `clock.ticks`. Each belongs to the entity whose value it moves
+and ends with it. A live feed, a call's track and a device that were lost are
+opened again on an event: another connection, a new block, a track announced or
+let go, a device that came or went.
 
 Nothing else may be decided by elapsed time. A busy mark, a snapshot, a
 retry, a debounce or a threshold changes on the event that causes it, never

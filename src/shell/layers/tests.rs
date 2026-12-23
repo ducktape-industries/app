@@ -139,7 +139,7 @@ fn seeded(seed: Seed, cx: &mut gpui_kit::App) -> (Entities, Option<Layout>) {
         it.set(prefs, cx);
     });
     if !toast.is_empty() {
-        app.toast.update(cx, |it, cx| it.show(toast, cx));
+        app.toast.update(cx, |it, cx| it.failed(toast, cx));
     }
     app.windows.update(cx, |it, _| it.set_active(active));
     (app, layout)
@@ -354,7 +354,7 @@ pub(in crate::shell) fn open_help(app: &Entities, native: &mut VisualTestContext
 
 pub(in crate::shell) fn toast(app: &Entities, said: &str, native: &mut VisualTestContext) {
     app.toast
-        .update(native, |toast, cx| toast.show(said.to_owned(), cx));
+        .update(native, |toast, cx| toast.failed(said.to_owned(), cx));
     native.run_until_parked();
 }
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The signer's ducktape-mirror tool: `ducktape-mirror.sh <inputs> <out>` uploads a ducktape release to the R2 mirror under ducktape/ or ducktape/development/ for CHANNEL: the programs pack (programs' pack or core's release-ducktape workflows), the web pack with each node, halo and ducktape-found binary and its .sha256 (core's), the download page (download-page.py), and release.json last.
-# Stable advances one set of inputs. Development may advance the pack independently of the core and app pair. Read the current release from the bucket and the R2 credentials from the keychain (README.md).
+# The signer's ducktape-mirror tool: `ducktape-mirror.sh <inputs> <out>` uploads a ducktape release to the R2 mirror under ducktape/ or ducktape/development/ for CHANNEL: what core's release-ducktape workflows build (the programs pack, and the web pack with each node, halo and ducktape-found binary and its .sha256), the download page (download-page.py), and release.json last.
+# The pack advances with the programs and the anchors it was made from, the web pack and binaries with core and app. Stable advances all four together; development may advance either pair alone. Read the current release from the bucket and the R2 credentials from the keychain (README.md).
 ((BASH_VERSINFO[0] >= 5)) || { echo "ducktape-mirror: runs under bash 5 or later, as its tests do; this is bash $BASH_VERSION (ops/signer/README.md, Installing)" >&2; exit 1; }
 set -euo pipefail
 inputs=${1:?the inputs folder the signer hands over}
@@ -33,33 +33,29 @@ def packed(name):
     shutil.copy(pack, staged / pack.name)
     return pack.name
 handed = {"record": json.loads((inputs / "programs" / "release.json").read_text()), "pack": [], "binaries": [], "listed": {}}
-if (inputs / "programs" / "programs.sha256").is_file():
-    pack = packed("programs")
-    if pack != handed["record"]["pack"]:
-        sys.exit("ducktape-mirror: release.json does not name the programs pack handed over")
-    handed["pack"].append(pack)
-if (inputs / "web").is_dir():
-    app = (inputs / "web" / "app.commit").read_text().strip()
-    app_time = int((inputs / "web" / "app.time").read_text())
-    if not app:
-        sys.exit("ducktape-mirror: the web pack names no app commit")
-    handed["record"].update(app=app, app_time=app_time)
-    handed["binaries"].append(packed("web"))
-    binaries, halos, founds = {}, {}, {}
-    for platform in platforms:
-        for kind, listed in (("ducktape", binaries), ("halo", halos), ("ducktape-found", founds)):
-            name = f"{kind}-{platform}"
-            binary = inputs / platform / name
-            written = (inputs / platform / f"{name}.sha256").read_text().split()
-            if not binary.is_file() or written != [sha(binary), name]:
-                sys.exit(f"ducktape-mirror: {name}.sha256 does not name the {name} handed over")
-            listed[platform] = {"url": f"{mirror}/{name}", "sha256": written[0], "size": binary.stat().st_size}
-            for file in (name, f"{name}.sha256"):
-                shutil.copy(inputs / platform / file, staged / file)
-                handed["binaries"].append(file)
-    handed["listed"] = {"binaries": binaries, "halo": halos, "found": founds}
-if not handed["pack"] and not handed["binaries"]:
-    sys.exit("ducktape-mirror: neither a programs pack nor the web pack and binaries were handed over")
+pack = packed("programs")
+if pack != handed["record"]["pack"]:
+    sys.exit("ducktape-mirror: release.json does not name the programs pack handed over")
+handed["pack"].append(pack)
+app = (inputs / "web" / "app.commit").read_text().strip()
+app_time = int((inputs / "web" / "app.time").read_text())
+if not app:
+    sys.exit("ducktape-mirror: the web pack names no app commit")
+handed["record"].update(app=app, app_time=app_time)
+handed["binaries"].append(packed("web"))
+binaries, halos, founds = {}, {}, {}
+for platform in platforms:
+    for kind, listed in (("ducktape", binaries), ("halo", halos), ("ducktape-found", founds)):
+        name = f"{kind}-{platform}"
+        binary = inputs / platform / name
+        written = (inputs / platform / f"{name}.sha256").read_text().split()
+        if not binary.is_file() or written != [sha(binary), name]:
+            sys.exit(f"ducktape-mirror: {name}.sha256 does not name the {name} handed over")
+        listed[platform] = {"url": f"{mirror}/{name}", "sha256": written[0], "size": binary.stat().st_size}
+        for file in (name, f"{name}.sha256"):
+            shutil.copy(inputs / platform / file, staged / file)
+            handed["binaries"].append(file)
+handed["listed"] = {"binaries": binaries, "halo": halos, "found": founds}
 (staged / "handed.json").write_text(json.dumps(handed))
 PY
 access_key_id=$(secret r2-access-key-id)
@@ -108,22 +104,19 @@ def advance(source, stamp):
     return 1 if date > previous else -1
 
 stable = folder == "ducktape"
-if stable and not (handed["binaries"] and handed["pack"]):
-    sys.exit("ducktape-mirror: stable requires a complete release")
-pack = advance("programs", "programs_time") if handed["pack"] else 0
-core = advance("commit", "time") if handed["binaries"] else 0
-app = advance("app", "app_time") if handed["binaries"] else 0
-if stable and min(pack, core, app) < 0:
-    if max(pack, core, app) > 0:
+pack = advance("programs", "programs_time"), advance("anchors", "anchors_time")
+node = advance("commit", "time"), advance("app", "app_time")
+if stable and min(pack + node) < 0:
+    if max(pack + node) > 0:
         sys.exit("ducktape-mirror: stable cannot advance one input while rolling back another")
     sys.exit(0)
 merged = dict(held)
 order, times = [], []
-if pack > 0:
-    merged.update({key: record[key] for key in ("programs", "board", "pack", "programs_time") if key in record})
+if min(pack) >= 0 and max(pack) > 0:
+    merged.update({key: record[key] for key in ("programs", "programs_time", "anchors", "anchors_time", "pack")})
     order += handed["pack"]
-    times.append(int(record["programs_time"]))
-if min(core, app) >= 0 and max(core, app) > 0:
+    times.extend((int(record["programs_time"]), int(record["anchors_time"])))
+if min(node) >= 0 and max(node) > 0:
     merged.update({key: record[key] for key in ("commit", "time", "app", "app_time")})
     merged.update(handed["listed"])
     order += handed["binaries"]

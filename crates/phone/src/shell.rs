@@ -23,7 +23,8 @@
 //! page, that page, by the view's own tree), and its release carries the
 //! finger's speed into the rest of the move; a sheet slides up
 //! over a fading scrim and down again, or down under a finger
-//! ([`sheet`]); the alert and the toast fade. A tab
+//! ([`sheet`]), and so does what failed ([`notice`]); what was done and
+//! the alert fade. A tab
 //! picked in the bar does not move (Expo's tabs do not); a sideways swipe
 //! at a tab root pages the tabs under the finger, the tab beside sliding
 //! in with it, and its release goes on as a pop's does. Nothing moves
@@ -40,6 +41,7 @@ mod home;
 mod join;
 mod look;
 mod networks;
+mod notice;
 mod running;
 mod share_log;
 mod sheet;
@@ -296,7 +298,7 @@ fn hear_stack(shared: &Shared, stack: &Entity<Stack>, cx: &mut App) {
         move |session, event: &SessionEvent, cx| match event {
             SessionEvent::Connected { .. } => take_up(&session, &taking, cx),
             SessionEvent::LeftNetwork => leave(cx),
-            SessionEvent::Toast(_) | SessionEvent::NotReached(_) => {}
+            SessionEvent::Reaching | SessionEvent::NotReached(_) | SessionEvent::Failed(_) => {}
         },
     )
     .detach();
@@ -583,6 +585,8 @@ fn serve_door(calls: ducktape_host::ax::Calls, cx: &mut App) -> gpui_kit::Task<(
         let views = move |cx: &App| seated.read(cx).seated(cx);
         let stopped_seats = seats.clone();
         let stopped = move |cx: &App| stopped_seats.read(cx).stopped(cx);
+        let working_seats = seats.clone();
+        let working = move |cx: &App| working_seats.read(cx).working(cx);
         let settle = move |cx: &mut App| seats.update(cx, |seats, cx| seats.settle(cx));
         let keep = |_: &Window, _: &App| None;
         let chords = Vec::new;
@@ -594,6 +598,7 @@ fn serve_door(calls: ducktape_host::ax::Calls, cx: &mut App) -> gpui_kit::Task<(
             views: &views,
             reach: &ax::reach,
             stopped: &stopped,
+            working: &working,
         };
         ax::serve(calls, door, cx).await;
     })
@@ -761,12 +766,13 @@ pub struct Root {
     swiped: Option<WeakEntity<ViewTree>>,
     /// The window's width at the last draw: a drag's share of it.
     width: f32,
-    /// The sheet, the consent sheet, the alert and the toast as drawn, each
+    /// The sheet, the consent sheet, the alert and the notices as drawn, each
     /// coming and going; and each sheet's panel height, as last laid out.
     drawn_sheet: Option<Shown<Sheet>>,
     drawn_consent: Option<Shown<(u64, consent::Words)>>,
     drawn_alert: Option<Shown<(&'static str, String)>>,
-    drawn_toast: Option<Shown<String>>,
+    drawn_notice: Option<Shown<String>>,
+    drawn_passing: Option<Shown<String>>,
     sheet_height: Rc<Cell<Option<gpui_kit::Pixels>>>,
     /// A finger dragging the sheet down, until let go.
     sheet_drag: Option<sheet::Drag>,
@@ -813,7 +819,7 @@ impl Root {
                     AccountEvent::Approved if root.sheet == Some(Sheet::AddDevice) => {
                         root.close_sheet(cx)
                     }
-                    AccountEvent::Approved | AccountEvent::Toast(_) | AccountEvent::Welcome => {}
+                    AccountEvent::Approved | AccountEvent::Done(_) | AccountEvent::Welcome => {}
                 },
             ),
             cx.subscribe(
@@ -822,7 +828,7 @@ impl Root {
                     SessionEvent::LeftNetwork => root.left_network(cx),
                     SessionEvent::Connected { origin } => root.switched(origin, cx),
                     SessionEvent::NotReached(said) => root.switch_failed(said.clone(), cx),
-                    SessionEvent::Toast(_) => {}
+                    SessionEvent::Reaching | SessionEvent::Failed(_) => {}
                 },
             ),
             cx.subscribe_in(&search, window, |_, _, event: &InputEvent, _, cx| {
@@ -901,7 +907,8 @@ impl Root {
             drawn_sheet: None,
             drawn_consent: None,
             drawn_alert: None,
-            drawn_toast: None,
+            drawn_notice: None,
+            drawn_passing: None,
             sheet_height: Rc::default(),
             sheet_drag: None,
             consent_height: Rc::default(),
@@ -1093,7 +1100,8 @@ impl Root {
             return;
         }
         if self.shared.session.read(cx).get().connected {
-            self.notice(said, cx);
+            let toast = &self.shared.toast;
+            toast.update(cx, |toast, cx| toast.unreached(said, cx));
         }
     }
 
@@ -1465,7 +1473,9 @@ impl Root {
         let chain = self.shared.session.read(cx).get().chain.clone();
         if let Some(link) = ducklink::mint(&chain, program, &[]) {
             cx.write_to_clipboard(ClipboardItem::new_string(link));
-            self.notice("Copied".into(), cx);
+            self.shared
+                .toast
+                .update(cx, |toast, cx| toast.done("Copied".into(), cx));
         }
         self.set_sheet(None, cx);
     }
@@ -1703,7 +1713,7 @@ impl Root {
 
     fn take_link(&mut self, link: String, cx: &mut Context<Self>) {
         let Some(link) = crate::links::incoming(link) else {
-            self.notice("Invalid link".into(), cx);
+            self.refused("Invalid link".into(), cx);
             return;
         };
         self.open_link(&link, cx);
@@ -1791,12 +1801,12 @@ impl Root {
                     );
                 }
                 if let Some(said) = notice {
-                    self.notice(said, cx);
+                    self.refused(said, cx);
                 }
             }
             Opening::Elsewhere { chain, .. } => self.go_elsewhere(chain, link, cx),
             Opening::Browser(url) => ducktape_host::contract::open_web_page(&url, cx),
-            Opening::Nothing(said) => self.notice(said, cx),
+            Opening::Nothing(said) => self.refused(said, cx),
             Opening::Waiting => self
                 .links_waiting_for_the_views
                 .push((link.to_owned(), new_seat)),
@@ -1834,15 +1844,10 @@ impl Root {
         );
     }
 
-    /// A one-line notice; the same one again while it is up says nothing
-    /// new, so it is not restarted either.
-    fn notice(&self, said: String, cx: &mut App) {
-        if self.shared.toast.read(cx).get() == &said {
-            return;
-        }
+    fn refused(&self, said: String, cx: &mut App) {
         self.shared
             .toast
-            .update(cx, |toast, cx| toast.show(said, cx));
+            .update(cx, |toast, cx| toast.failed(said, cx));
     }
 
     /// What a seat asked of the window: its title, or a link to open.
@@ -2101,6 +2106,7 @@ impl Root {
         &self,
         (title, said): (&'static str, String),
         (shown, leaving): (f32, bool),
+        edges: gpui_kit::Edges<gpui_kit::Pixels>,
         palette: look::Palette,
         cx: &mut Context<Self>,
     ) -> AnyElement {
@@ -2151,6 +2157,8 @@ impl Root {
             .left_0()
             .right_0()
             .bottom_0()
+            .pt(edges.top)
+            .pb(edges.bottom)
             .opacity(shown)
             .bg(palette.scrim())
             .flex()
@@ -2289,39 +2297,8 @@ impl Root {
             .into_any_element()
     }
 
-    /// The notice `said` (Expo `Toasts`): the foreground's block over the
-    /// tab bar's line, the words in the background's colour, announced,
-    /// `shown` as far as it has faded in.
-    fn toast(
-        said: String,
-        bottom: gpui_kit::Pixels,
-        shown: f32,
-        palette: look::Palette,
-    ) -> AnyElement {
-        let words = ducktape_host::a11y::live(
-            div().id("toast"),
-            gpui_kit::Role::Status,
-            gpui_kit::accesskit::Live::Polite,
-            said.clone(),
-        )
-        .bg(palette.foreground())
-        .px(px(look::gap::BLOCK))
-        .py(px(look::gap::SM))
-        .child(look::text(look::SMALL, FontWeight::NORMAL, palette.background()).child(said));
-        div()
-            .absolute()
-            .left_0()
-            .right_0()
-            .bottom(bottom)
-            .opacity(shown)
-            .flex()
-            .justify_center()
-            .child(words)
-            .into_any_element()
-    }
-
     /// `page` as one layer over the whole window: its body in the safe
-    /// area, over a program its capsule; and the toast's bottom over it.
+    /// area, over a program its capsule.
     fn layer(
         &mut self,
         page: Page,
@@ -2329,7 +2306,7 @@ impl Root {
         window: &Window,
         palette: look::Palette,
         cx: &mut Context<Self>,
-    ) -> (gpui_kit::Stateful<gpui_kit::Div>, gpui_kit::Pixels) {
+    ) -> gpui_kit::Stateful<gpui_kit::Div> {
         let layer = div()
             .id(page.layer())
             .absolute()
@@ -2353,7 +2330,7 @@ impl Root {
                     about::page(&row, listing, palette, cx)
                 });
                 let body = safe().flex().flex_col().pb(edges.bottom).children(page);
-                (layer.child(body), edges.bottom + px(look::gap::LG))
+                layer.child(body)
             }
             Page::Group(group) => {
                 let members: Vec<_> = home::listed(self.drawn.rows(cx))
@@ -2363,7 +2340,7 @@ impl Root {
                 let badges = self.drawn.badges(cx).clone();
                 let page = group::page(group, &members, &badges, palette, cx);
                 let body = safe().flex().flex_col().pb(edges.bottom).child(page);
-                (layer.child(body), edges.bottom + px(look::gap::LG))
+                layer.child(body)
             }
             Page::Program(program, instance) => {
                 let seat = self.shared.seats.read(cx).seat(instance);
@@ -2377,10 +2354,9 @@ impl Root {
                     palette,
                     cx,
                 );
-                let layer = layer
+                layer
                     .child(safe().pb(edges.bottom).child(body))
-                    .child(capsule);
-                (layer, edges.bottom + px(look::gap::LG))
+                    .child(capsule)
             }
             Page::Root(tab) => {
                 let mut screen = self.tab_screen(tab, window, palette, cx);
@@ -2415,8 +2391,7 @@ impl Root {
                 let unread = self.drawn.unread(cx);
                 let bar = home::tab_bar(tab, unread, edges.bottom, palette, cx);
                 let body = safe().flex().flex_col().child(screen).child(bar);
-                let bottom = edges.bottom + px(look::TAB_BAR + look::gap::LG);
-                (layer.child(body), bottom)
+                layer.child(body)
             }
         }
     }
@@ -2487,15 +2462,23 @@ impl Render for Root {
         {
             self.renders += 1;
         }
-        let edges = ducktape_host::contract::os().insets(window).effective();
+        let safe = ducktape_host::contract::os().insets(window).effective();
         let palette = look::palette(cx);
         let viewport = window.viewport_size();
+        let notice = self.notice_strip(&safe, palette, window, cx);
+        let (notice_height, notice_settled) =
+            (notice.as_ref()).map_or((px(0.), px(0.)), |notice| (notice.height, notice.settled));
+        let edges = gpui_kit::Edges {
+            top: safe.top + notice_height,
+            ..safe
+        };
+        let passing = self.passing_notice(&edges, palette, window, cx);
         // the safe body every seat is laid out in: the screen less its
-        // insets (the keyboard's among them), at its own width whatever a
-        // view's minimum
+        // insets (the keyboard's among them) and the notice's strip, at its
+        // own width whatever a view's minimum
         let body = (
-            f32::from(viewport.width - edges.left - edges.right).max(0.),
-            f32::from(viewport.height - edges.top - edges.bottom).max(0.),
+            f32::from(viewport.width - safe.left - safe.right).max(0.),
+            f32::from(viewport.height - safe.top - notice_settled - safe.bottom).max(0.),
         );
         let now = motion::now(cx);
         let joining = self.drawn.joining(cx);
@@ -2520,20 +2503,23 @@ impl Render for Root {
             .bg(palette.background())
             .text_color(palette.foreground()));
         if joining {
-            return root.child(Self::swipe_shut()).child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .flex()
-                    .flex_col()
-                    .pt(edges.top)
-                    .pl(edges.left)
-                    .pr(edges.right)
-                    .pb(edges.bottom)
-                    .child(self.join.clone()),
-            );
+            let join = div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .pt(edges.top)
+                .pl(edges.left)
+                .pr(edges.right)
+                .pb(edges.bottom)
+                .child(self.join.clone());
+            return root
+                .child(Self::swipe_shut())
+                .child(join)
+                .children(notice.map(|notice| notice.drawn))
+                .children(passing);
         }
-        let (layer, toast_bottom) = self.layer(page, edges, window, palette, cx);
+        let layer = self.layer(page, edges, window, palette, cx);
         let networks_open = self.networks_drawn(page, frame.width, window, cx);
         let layer = self.networks_shifted(layer, networks_open, frame.width);
         // the stack moving: the page it left drawn too, and taking no press;
@@ -2559,7 +2545,7 @@ impl Render for Root {
         root = match moving {
             None => root.child(layer),
             Some((left, left_over, placed)) => {
-                let (other, _) = self.layer(left, edges, window, palette, cx);
+                let other = self.layer(left, edges, window, palette, cx);
                 let other = other.child(div().absolute().inset_0().occlude());
                 let (over, under) = match left_over {
                     true => (other, layer),
@@ -2580,17 +2566,6 @@ impl Render for Root {
         };
         if let Some(open) = networks_open {
             root = root.child(self.networks(open, frame.width, edges, palette, window, cx));
-        }
-        let said = self.shared.toast.read(cx).get().clone();
-        let said = (!said.is_empty()).then_some(said);
-        let toasts = (motion::TOAST_IN, motion::TOAST_OUT);
-        if let Some(toast) = motion::follow(&mut self.drawn_toast, said, toasts, window, cx) {
-            root = root.child(Self::toast(
-                toast.what,
-                toast_bottom,
-                toast.progress,
-                palette,
-            ));
         }
         let room = viewport.height - edges.top;
         let sheet = motion::idiom().sheet;
@@ -2621,7 +2596,7 @@ impl Render for Root {
         let alert = self.alert.clone();
         if let Some(shown) = motion::follow(&mut self.drawn_alert, alert, alerts, window, cx) {
             let faded = (shown.progress, shown.leaving);
-            root = root.child(self.alert_card(shown.what, faded, palette, cx));
+            root = root.child(self.alert_card(shown.what, faded, edges, palette, cx));
         }
         let asked = self.consent.clone();
         if self.drawn_consent.is_none() {
@@ -2631,7 +2606,9 @@ impl Render for Root {
             let at = at(shown.at(), &self.consent_height, false);
             root = root.child(self.consent_sheet(shown.what, at, palette, cx));
         }
-        root.child(Self::swipe_shown(cx))
+        root.children(notice.map(|notice| notice.drawn))
+            .children(passing)
+            .child(Self::swipe_shown(cx))
     }
 }
 
@@ -2640,6 +2617,7 @@ mod tests {
     #[path = "https.rs"]
     mod https;
     mod network_drawer;
+    mod notice;
     use super::*;
     use ducktape_host::runtime::Roster;
     use ducktape_host::session::Screen;
@@ -2917,7 +2895,7 @@ mod tests {
 
     /// A sheet slides up and stays up asking for no frame; closed, it goes
     /// down as it was drawn and is dropped at the end, with no frame asked
-    /// for after; the alert and the toast fade in and out the same way.
+    /// for after; the alert, a failure and what was done come and go the same way.
     #[gpui_kit::test]
     fn the_overlays_come_and_go_and_then_stay_still(cx: &mut TestAppContext) {
         let (root, _, cx) = phone(cx);
@@ -2978,11 +2956,23 @@ mod tests {
         assert!(root.read_with(cx, |root, _| root.drawn_alert.is_none()));
         assert_eq!(frames(cx), 0);
 
-        root.update(cx, |root, cx| root.notice("Copied".into(), cx));
+        let shared = root.read_with(cx, |root, _| root.shared.clone());
+        shared
+            .toast
+            .update(cx, |toast, cx| toast.failed("No".into(), cx));
         cx.run_until_parked();
-        assert!(frames(cx) > 0, "a toast coming asked for no frame");
+        assert!(frames(cx) > 0, "a notice coming asked for no frame");
         run_out(cx);
-        assert_eq!(frames(cx), 0, "a toast up asked for a frame");
+        assert_eq!(frames(cx), 0, "a notice up asked for a frame");
+        shared.toast.update(cx, |toast, cx| toast.dismiss(cx));
+        cx.run_until_parked();
+        assert!(
+            cx.debug_bounds("notice").is_some(),
+            "the notice went at once"
+        );
+        run_out(cx);
+        assert!(cx.debug_bounds("notice").is_none());
+        assert_eq!(frames(cx), 0, "a frame asked for after the notice went");
     }
 
     /// The account this phone holds, seeded, with what Add a device found:
@@ -3104,7 +3094,9 @@ mod tests {
         );
         click("account/share-log", cx);
         assert_eq!(
-            shared.toast.read_with(cx, |toast, _| toast.get().clone()),
+            shared
+                .toast
+                .read_with(cx, |toast, _| toast.standing().clone()),
             "This build keeps no log to share.",
             "a press on Share the app's log said nothing in a build with no log"
         );
@@ -3243,7 +3235,9 @@ mod tests {
         );
         run_out(cx);
         assert_eq!(sheet_up(&root, cx), (None, false));
-        let notice = shared.toast.read_with(cx, |toast, _| toast.get().clone());
+        let notice = shared
+            .toast
+            .read_with(cx, |toast, _| toast.passing().clone());
         assert_eq!(notice, "Approved. The new device finishes on its own.");
         show_switch(&root, cx);
         shared
@@ -4343,7 +4337,9 @@ mod tests {
             said.starts_with("Nothing answered at 127.0.0.1:9."),
             "{said}"
         );
-        let notice = shared.toast.read_with(cx, |toast, _| toast.get().clone());
+        let notice = shared
+            .toast
+            .read_with(cx, |toast, _| toast.standing().clone());
         assert_eq!(notice, "", "the failure was also said over the sheet");
         run_out(cx);
         assert_eq!(sheet(cx), Some(Sheet::Switch));
@@ -4993,7 +4989,7 @@ mod tests {
         cx.run_until_parked();
         assert!(root.read_with(cx, |root, _| root.switching.is_some()));
         shared.session.update(cx, |_, cx| {
-            cx.emit(SessionEvent::Toast(
+            cx.emit(SessionEvent::Failed(
                 "Could not save verification setting: disk full".into(),
             ))
         });

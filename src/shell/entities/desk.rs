@@ -290,6 +290,7 @@ impl Desk {
         self.moved(
             |layout, _| {
                 let opened = std::mem::replace(layout, kept);
+                layout.over = opened.over;
                 if let Some(desk) = opened.desk {
                     layout.measure(desk);
                 }
@@ -311,6 +312,10 @@ impl Desk {
             },
             cx,
         );
+    }
+
+    pub(crate) fn stand_over(&mut self, over: f32, cx: &mut Context<Self>) {
+        self.layout.edit(|layout| layout.over = over, cx);
     }
 
     pub(crate) fn seed(&mut self, program: &'static str, cx: &mut Context<Self>) {

@@ -6,8 +6,8 @@ use super::*;
 use gpui_kit::{
     AbsoluteLength, Animation, AnimationExt as _, AnyElement, App, Bounds, DefiniteLength,
     ElementId, Fill, GlobalElementId, Hsla, InspectorElementId, IntoElement, LayoutId, Length,
-    PaintMotion, PaintPose, Pixels, PlayedExt as _, Point, Refineable as _, Rgba, ScaledPixels,
-    StyleRefinement, Styled, Window, canvas, div, ease_in_out, point, px,
+    MotionRound, PaintMotion, PaintPose, Pixels, PlayedExt as _, Point, Refineable as _, Rgba,
+    ScaledPixels, StyleRefinement, Styled, Window, canvas, div, ease_in_out, point, px,
 };
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
@@ -572,10 +572,13 @@ impl Painted {
             None => easing(&self.timing.curve),
         };
         let millis = |millis: u32| Duration::from_millis(u64::from(millis));
+        let lasts = millis(self.timing.duration_ms.max(1));
         PaintMotion {
-            period: millis(self.timing.duration_ms.max(1)),
+            round: match steps {
+                Some(steps) => MotionRound::Even(lasts, steps),
+                None => MotionRound::Smooth(lasts),
+            },
             delay: millis(self.timing.delay_ms),
-            steps,
             essential: false,
             within,
             pose: Rc::new(move |t| {

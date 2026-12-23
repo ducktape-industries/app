@@ -37,6 +37,16 @@ impl Frame {
             h,
         }
     }
+
+    /// The frame as drawn while `over` of the desk's top is stood over: its foot is where it was.
+    pub(crate) fn below(self, over: f32) -> Self {
+        let y = self.y.max(over);
+        Self {
+            y,
+            h: (self.y + self.h - y).max(0.),
+            ..self
+        }
+    }
 }
 
 pub(crate) const EMPTY: &str = "";
@@ -157,12 +167,15 @@ impl Pane {
     }
 }
 
+/// `over` is how much of the desk's top a notice stands over: the panes are drawn under it and
+/// their frames keep still.
 #[derive(Clone, Default, Debug, PartialEq)]
 pub(crate) struct Layout {
     pub(crate) panes: Vec<Pane>,
     pub(crate) focused: usize,
     top: u64,
     pub(crate) desk: Option<(f32, f32)>,
+    pub(crate) over: f32,
     pub(crate) initialized: bool,
     pub(crate) held: Option<Held>,
     pub(crate) filled: bool,
@@ -268,6 +281,7 @@ impl Layout {
     pub(crate) fn clear(&mut self) {
         *self = Self {
             desk: self.desk,
+            over: self.over,
             ..Self::default()
         };
     }
@@ -285,6 +299,7 @@ impl Layout {
             panes,
             top,
             desk,
+            over: 0.,
             initialized: true,
             held: None,
         }
@@ -691,7 +706,7 @@ impl Layout {
 
     pub(crate) fn under(&self, at: (f32, f32)) -> Option<usize> {
         let (w, h) = self.desk();
-        if !(0. ..w).contains(&at.0) || !(0. ..h).contains(&at.1) {
+        if !(0. ..w).contains(&at.0) || !(self.over..h).contains(&at.1) {
             return None;
         }
         if self.filled {

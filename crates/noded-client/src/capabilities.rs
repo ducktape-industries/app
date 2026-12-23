@@ -3,9 +3,10 @@
 //! node that names nothing, one from before the route among them, the contract alone.
 
 use crate::wire::{Layer, route};
-use crate::{Client, answered};
+use crate::{Client, Error, Result, answered};
 
 pub const FLUSHED: &str = "flushed";
+pub const TX_FIND: &str = "tx_find";
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Capabilities(Vec<String>);
@@ -36,17 +37,36 @@ impl Capabilities {
 
 impl Client {
     pub async fn capabilities(&self) -> Capabilities {
+        self.asked_capabilities().await.unwrap_or_else(|error| {
+            tracing::debug!(target: "ducktape::app", %error, "capabilities not answered");
+            Capabilities::default()
+        })
+    }
+
+    async fn asked_capabilities(&self) -> Result<Capabilities> {
         let asked = answered::<Vec<String>>(self.reads.get(&self.url(route::CAPABILITIES))).await;
         let capabilities = match asked {
             Ok(names) => Capabilities(names),
-            Err(error) if error.refused_by_the_node() => Capabilities::default(),
-            Err(error) => {
-                tracing::debug!(target: "ducktape::app", %error, "capabilities not answered");
-                return Capabilities::default();
-            }
+            Err(Error::Refused(_) | Error::Failed { status: 404, .. }) => Capabilities::default(),
+            Err(error) => return Err(error),
         };
         self.heard_capabilities(capabilities.clone());
-        capabilities
+        Ok(capabilities)
+    }
+
+    pub(crate) async fn serves(&self, name: &str) -> Result<bool> {
+        let capabilities = match self.heard_already() {
+            Some(capabilities) => capabilities,
+            None => self.asked_capabilities().await?,
+        };
+        Ok(capabilities.serves(name))
+    }
+
+    fn heard_already(&self) -> Option<Capabilities> {
+        self.served
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
     }
 
     pub fn heard_capabilities(&self, capabilities: Capabilities) {
@@ -57,12 +77,7 @@ impl Client {
     }
 
     pub async fn known_capabilities(&self) -> Capabilities {
-        let known = self
-            .served
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .clone();
-        match known {
+        match self.heard_already() {
             Some(capabilities) => capabilities,
             None => self.capabilities().await,
         }
@@ -122,7 +137,6 @@ mod tests {
     async fn a_node_that_names_no_flushing_is_served_the_contract_alone() {
         for (status, body) in [
             ("404 Not Found", Vec::new()),
-            ("200 OK", b"<!doctype html><html></html>".to_vec()),
             ("200 OK", abi::encode(&Vec::<String>::new())),
         ] {
             let (client, served) = node_answering(status, body).await;
@@ -139,6 +153,17 @@ mod tests {
                     .is_some_and(|kept| *kept == capabilities),
                 "what the node answered is kept"
             );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_page_in_the_nodes_place_says_nothing_of_what_the_node_serves() {
+        for status in ["200 OK", "403 Forbidden", "404 Not Found"] {
+            let page = b"<!doctype html><html></html>".to_vec();
+            let (client, served) = node_answering(status, page).await;
+            assert_eq!(client.known_capabilities().await, Capabilities::default());
+            served.await.unwrap();
+            assert!(client.served.lock().unwrap().is_none(), "{status}");
         }
     }
 

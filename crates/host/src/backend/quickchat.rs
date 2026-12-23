@@ -8,6 +8,7 @@ use noded_client::landing::{Landed, Landing, land};
 use noded_client::wire::Layer;
 
 pub use harness::AskableAgent;
+pub use quickchat::PROGRAM;
 
 /// What became of one ask.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -114,7 +115,10 @@ pub async fn ask(client: &RpcClient, seat: &NetworkSeat, op: quickchat::Op) -> A
     };
     let receipt = match landed {
         Landed::Carried { located, .. } => located.tx.receipt,
-        Landed::Refused { refusal, .. } => return Asked::Refused(refusal.sentence),
+        Landed::Refused { refusal, .. } => return Asked::Refused(said(refusal)),
+        Landed::Unknown { .. } => {
+            return Asked::Unknown("The network's answer to the ask went missing.".into());
+        }
         Landed::Unsigned(unsigned) => return Asked::Refused(unsigned.0),
     };
     let Some(receipt) = receipt else {
@@ -131,7 +135,15 @@ pub async fn ask(client: &RpcClient, seat: &NetworkSeat, op: quickchat::Op) -> A
         {
             posted(client, seat, &message_id, refusal.sentence).await
         }
-        (abi::Outcome::Rejected(refusal), _) => Asked::Refused(refusal.sentence),
+        (abi::Outcome::Rejected(refusal), _) => Asked::Refused(said(refusal)),
+    }
+}
+
+fn said(refusal: abi::Refusal) -> String {
+    let missing = refusal.reason == abi::reason::UNKNOWN_PROGRAM;
+    match missing & program::is_id(&refusal.sentence) {
+        true => format!("This network runs no program called {}.", refusal.sentence),
+        false => refusal.sentence,
     }
 }
 
@@ -162,6 +174,19 @@ async fn posted(client: &RpcClient, seat: &NetworkSeat, message_id: &str, said: 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refusal_that_is_only_a_missing_programs_name_is_said_in_full() {
+        let missing = abi::Refusal::new(abi::reason::UNKNOWN_PROGRAM, PROGRAM);
+        let words = format!("This network runs no program called {PROGRAM}.");
+        assert_eq!(said(missing), words);
+        let words =
+            format!("{PROGRAM} is on the roster at code 0a but does not run: trap: no fuel");
+        let stopped = abi::Refusal::new(abi::reason::UNKNOWN_PROGRAM, words.clone());
+        assert_eq!(said(stopped), words);
+        let other = abi::Refusal::new("unauthorized", "Not your agent.");
+        assert_eq!(said(other), "Not your agent.");
+    }
 
     #[test]
     fn typed_text_asks_with_its_blocks_and_nothing_typed_opens() {

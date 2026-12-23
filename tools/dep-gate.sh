@@ -2,7 +2,7 @@
 # The dependency-direction gate (wasm-mobile SPEC §3.4): the host core names
 # no shell, OS, or runtime crate other than wasmtime; the phone shell names
 # no desktop; no wasmtime on iOS; at most one gpui-pre fork rev; one programs rev; bans and
-# licenses. Every row prints PASS or FAIL with what it found; a row whose
+# licenses; no program's own crate outside tests. Every row prints PASS or FAIL with what it found; a row whose
 # command errors (a file it cannot read, a tool that fails) prints FAIL, never
 # an empty, passing result, and a FAIL fails the script. Rows whose subject
 # does not exist yet (the phone crate, the views lock) say SKIP.
@@ -14,6 +14,7 @@ set -uo pipefail
 root=$(git rev-parse --show-toplevel) || { printf 'FAIL  git rev-parse --show-toplevel failed: not run inside the repository\n'; exit 1; }
 cd "$root"
 
+targets=(x86_64-unknown-linux-gnu aarch64-apple-darwin aarch64-apple-ios aarch64-linux-android wasm32-unknown-unknown)
 status=0
 pass() { printf 'PASS  %s\n' "$1"; }
 fail() { printf 'FAIL  %s\n' "$1"; status=1; }
@@ -61,7 +62,7 @@ tree() {
 # and the web shell; `light`: core's light client, for the web shell).
 host_banned=(ducktape-app ducktape-phone ducktape-host-jsc ducktape-updater updater tray-icon keyring commonware-cryptography keystore keyscheme mldsa ducktape-home cef ducktape-gpui-ios gpui-pre-mobile jni ndk objc2-web-kit)
 host_direct_banned=(gpui-pre-linux gpui-pre-macos zbus)
-for target in x86_64-unknown-linux-gnu aarch64-apple-darwin aarch64-apple-ios aarch64-linux-android wasm32-unknown-unknown; do
+for target in "${targets[@]}"; do
     all=$(tree ducktape-host "$target") || { fail "cargo tree -p ducktape-host --target $target failed"; continue; }
     near=$(tree ducktape-host "$target" "--depth 1") || { fail "cargo tree -p ducktape-host --target $target --depth 1 failed"; continue; }
     found=$(names_in "$all" "${host_banned[@]}")
@@ -186,6 +187,30 @@ if command -v cargo-deny >/dev/null; then
 else
     skip "cargo-deny is not installed (row 7)"
 fi
+
+# Row 8: the app speaks to a program through its contract crate alone. A program's own crate is one
+# whose folder holds its program/ and describe/ crates, as founding in the programs repository finds
+# it; only tests may link one, so the tree read here leaves dev-dependencies out.
+program_crates() {
+    local packages home
+    packages=$(cargo metadata --locked --all-features --format-version 1 --filter-platform "$1" 2>/dev/null) || return 1
+    printf '%s' "$packages" | grep -oE '"manifest_path":"[^"]*"' | sed -E 's/^"manifest_path":"(.*)\/Cargo\.toml"$/\1/' | sort -u |
+        while IFS= read -r home; do
+            [ -f "$home/program/Cargo.toml" ] && [ -f "$home/describe/Cargo.toml" ] || continue
+            sed -nE 's/^name = "(.*)"$/\1/p' "$home/Cargo.toml" | head -1
+        done
+}
+for target in "${targets[@]}"; do
+    programs=$(program_crates "$target") || { fail "cargo metadata --filter-platform $target failed, so its program crates are unknown"; continue; }
+    [ -n "$programs" ] || { fail "no program's own crate is found on $target, though tests link some: the folders that tell one have moved"; continue; }
+    linked=$(cargo tree --locked --workspace --all-features -e no-dev --target "$target" --prefix none 2>/dev/null | awk '{print $1}' | sort -u) || { fail "cargo tree --workspace --target $target failed"; continue; }
+    found=$(names_in "$linked" $programs)
+    if [ -z "$found" ]; then
+        pass "no crate on $target links a program's own crate outside its tests"
+    else
+        fail "a crate on $target links a program's own crate outside its tests, not its contract crate: $found"
+    fi
+done
 
 if ! drawn=$(hits git grep -n -E '\.render_frame\(' -- '*.rs' ':!vendor/' | hits grep -vE '^[^:]+:[0-9]+:[[:space:]]*//'); then
     fail "the Rust sources could not be read for render_frame calls (git grep or grep failed)"

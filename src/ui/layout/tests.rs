@@ -52,6 +52,14 @@ fn split_opens_on_top_with_unique_instances_and_any_count() {
 }
 
 #[test]
+fn a_notice_takes_a_frames_top_and_leaves_its_foot() {
+    let frame = part(12., 12., 776., 576.).unwrap();
+    assert_eq!(Some(frame.below(60.)), part(12., 60., 776., 528.));
+    let lower = part(12., 100., 776., 300.).unwrap();
+    assert_eq!(lower.below(60.), lower);
+}
+
+#[test]
 fn focus_raises_and_closing_focuses_the_window_left_on_top() {
     let mut layout = Layout::default();
     for program in ["chat", "files", "calendar"] {
@@ -77,6 +85,10 @@ fn focus_raises_and_closing_focuses_the_window_left_on_top() {
     assert_eq!(layout.under((-50., 50.)), None, "off the desk");
     assert_eq!(layout.under((50., 50.)), Some(0), "on the desk");
     layout.panes[0].frame.as_mut().unwrap().x = INSET;
+    layout.over = 60.;
+    assert_eq!(layout.under((50., 50.)), None, "on the notice over it");
+    assert_eq!(layout.under((50., 70.)), Some(0), "below the notice");
+    layout.over = 0.;
     assert!(!layout.focus(0), "already focused and on top");
     assert!(layout.close(0).is_some());
     assert_eq!(layout.focused, 1);

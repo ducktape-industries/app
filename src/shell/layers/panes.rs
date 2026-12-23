@@ -16,7 +16,7 @@
 
 use super::super::entities::{
     Derived, Desk, Entities, HelpDrawn, Notifications, Observed, Overlays, PaneDrawn, Panes, Prefs,
-    Seats, Slice, StripDrawn, WindowEntities, Windows,
+    Seats, Slice, Stands, StripDrawn, WindowEntities, Windows,
 };
 use super::super::{
     PaneMessage, WindowKey, WindowKind, WindowRoot, chord_label, layout, pane_drag, pane_hold,
@@ -38,10 +38,13 @@ pub(in crate::shell) fn view_body(
     layout: &layout::Layout,
     index: usize,
 ) -> Option<(f32, f32)> {
-    let desk = layout.desk;
+    let desk = (layout.desk).map(|(width, height)| (width, height - layout.over));
     match layout.panes[index].frame.filter(|_| on_desk) {
         Some(_) if layout.fills(index) => desk.map(|(width, height)| (width, height - FILL_STRIP)),
-        Some(frame) => Some((frame.w - 2. * BORDER, frame.h - 2. * BORDER - TITLE)),
+        Some(frame) => {
+            let height = frame.below(layout.over).h - 2. * BORDER - TITLE;
+            Some((frame.w - 2. * BORDER, height.max(0.)))
+        }
         None => desk.map(|(width, height)| (width, height - TITLE)),
     }
 }
@@ -93,6 +96,11 @@ pub(in crate::shell) fn strip_name(
 
 struct Drawn(layout::Layout);
 
+struct Measured {
+    desk: (f32, f32),
+    over: f32,
+}
+
 pub(in crate::shell) struct PaneLayer {
     pub(in crate::shell) app: Entities,
     pub(in crate::shell) key: WindowKey,
@@ -103,6 +111,7 @@ pub(in crate::shell) struct PaneLayer {
     panes: Entity<Panes>,
     help: Entity<Derived<HelpDrawn>>,
     dark: Entity<Derived<bool>>,
+    stands: Stands,
     pub(in crate::shell) window: WeakEntity<WindowRoot>,
     empty_desk: Entity<EmptyPane>,
     stage: Option<super::super::spin::FigureStage>,
@@ -135,6 +144,7 @@ impl PaneLayer {
             panes,
             help,
             dark,
+            stands,
             ..
         } = own;
         let seats = app.seats.clone();
@@ -166,6 +176,7 @@ impl PaneLayer {
             panes,
             help,
             dark,
+            stands,
             window: desk_window,
             empty_desk,
             stage,
@@ -214,6 +225,7 @@ impl PaneLayer {
                 .clone();
             let (app, key, kind, desk) = (self.app.clone(), self.key, self.kind, self.desk.clone());
             let (help, dark) = (self.help.clone(), self.dark.clone());
+            let stands = self.stands.clone();
             let (layer, desk_window) = (cx.weak_entity(), self.window.clone());
             let (program, instance) = (pane.program, pane.instance);
             let slices = self.panes.update(cx, |panes, cx| panes.of(instance, cx));
@@ -269,6 +281,7 @@ impl PaneLayer {
                 };
                 PaneView {
                     drawn: Observed::new(&slices.pane, cx),
+                    stands,
                     strip,
                     key,
                     kind,
@@ -339,21 +352,26 @@ impl PaneLayer {
         }
     }
 
-    fn measured(&self, bounds: Bounds<Pixels>, cx: &App) -> Option<(f32, f32)> {
+    fn measured(&self, bounds: Bounds<Pixels>, cx: &App) -> Option<Measured> {
         let desk = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+        let over = self.stands.tall();
         let layout = self.desk.read(cx).get();
-        let console = self.kind == WindowKind::Console;
-        (layout.desk != Some(desk) || (console && !layout.initialized)).then_some(desk)
+        let moved = (layout.desk, layout.over) != (Some(desk), over);
+        let unseeded = self.kind == WindowKind::Console && !layout.initialized;
+        (moved || unseeded).then_some(Measured { desk, over })
     }
 
     fn shown(
         desk: &Entity<Desk>,
         windows: &Entity<Windows>,
         console: Option<WindowKey>,
-        size: (f32, f32),
+        size: Measured,
         cx: &mut App,
     ) {
-        desk.update(cx, |desk, cx| desk.resize(size, cx));
+        desk.update(cx, |desk, cx| {
+            desk.stand_over(size.over, cx);
+            desk.resize(size.desk, cx);
+        });
         let Some(console) = console.filter(|_| !desk.read(cx).get().initialized) else {
             return;
         };
@@ -392,14 +410,18 @@ impl Render for PaneLayer {
         )
         .absolute()
         .size_full();
+        let tall = px(self.stands.tall());
+        let page = || div().absolute().left_0().right_0().bottom_0().top(tall);
         if layout.panes.is_empty() {
             return div()
                 .relative()
                 .size_full()
                 .child(canvas)
                 .child(
-                    AnyView::from(self.empty_desk.clone())
-                        .cached(StyleRefinement::default().size_full()),
+                    page().child(
+                        AnyView::from(self.empty_desk.clone())
+                            .cached(StyleRefinement::default().size_full()),
+                    ),
                 )
                 .children(self.stage.as_ref().map(|stage| stage.figure()))
                 .into_any_element();
@@ -417,12 +439,10 @@ impl Render for PaneLayer {
                 ))
             });
         div()
-            .id("panes")
             .relative()
             .size_full()
-            .overflow_hidden()
             .child(canvas)
-            .children(views)
+            .child(page().id("panes").overflow_hidden().children(views))
             .into_any_element()
     }
 }
@@ -496,6 +516,7 @@ pub(in crate::shell) struct PaneView {
     key: WindowKey,
     kind: WindowKind,
     drawn: Observed<Derived<PaneDrawn>>,
+    stands: Stands,
     strip: Entity<Strip>,
     layer: WeakEntity<PaneLayer>,
     own: FocusHandle,
@@ -584,6 +605,8 @@ impl PaneView {
                 .children(contents)
                 .into_any_element(),
             Some(frame) => {
+                let over = self.stands.tall();
+                let frame = frame.below(over);
                 let grab = layout::GRAB;
                 let inner = body
                     .occlude()
@@ -611,7 +634,7 @@ impl PaneView {
                 div()
                     .absolute()
                     .left(px(frame.x - grab))
-                    .top(px(frame.y - grab))
+                    .top(px(frame.y - over - grab))
                     .w(px(frame.w + 2. * grab))
                     .h(px(frame.h + 2. * grab))
                     .child(inner)

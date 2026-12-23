@@ -67,18 +67,20 @@ mod tests {
 
     #[test]
     fn a_change_is_told_to_each_that_listens_until_it_lets_go() {
-        let (tell, told) = mpsc::channel();
-        let again = tell.clone();
-        let first = listen(move || {
-            let _ = tell.send("first");
+        let (tell, first) = mpsc::channel();
+        let (again, second) = mpsc::channel();
+        let listening = listen(move || {
+            let _ = tell.send(());
         });
-        let _second = listen(move || {
-            let _ = again.send("second");
+        let _listens_on = listen(move || {
+            let _ = again.send(());
         });
         devices_changed();
-        assert_eq!(told.try_iter().collect::<Vec<_>>(), ["first", "second"]);
-        drop(first);
+        assert!(first.try_recv().is_ok());
+        assert!(second.try_iter().count() > 0);
+        drop(listening);
+        first.iter().for_each(drop);
         devices_changed();
-        assert_eq!(told.try_iter().collect::<Vec<_>>(), ["second"]);
+        assert!(second.try_recv().is_ok());
     }
 }

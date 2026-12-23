@@ -76,8 +76,8 @@ view instance, and the view revision where available. `input_dispatch` records
 only the input kind and handler route, never typed characters or field text.
 `request` and `reply` link host method requests by `request_id`.
 `carried` adds the submitted `frame_id` and whether the block that carried it
-applied or refused it; `submission_in_doubt` is a guest's write, sent with no
-outcome known. Heads and
+applied or refused it; `submission_in_doubt` is a write whose outcome the
+network could not tell. Heads and
 program-change replies carry their confirmed block `height` when decoded.
 A `program.query` or `program.watch` request names its `program` and `ask`, the
 index of its variant in that program's `Query` enum, and a `program.changes`
@@ -440,7 +440,7 @@ tracking are [docs/ax.md](docs/ax.md) and [docs/perf/](docs/perf/README.md).
 | `crates/host/src/render.rs`, `render/` | the wire tree presenter, its text fields the kit's engine holds (IME, caret, clipboard, undo) |
 | `src/os.rs`, `src/backend/` | the desktop's `OsServices` impl (its directories, the freedesktop / macOS banners, invites with the node this machine runs) and what only the desktop runs: the device key, passkeys, recovery keys, `ducktape-app send` (`src/backend/send.rs`) and the JSON it converts (`src/backend/convert.rs`) |
 | `src/gateway/` | the app gateway: the socket outside sessions reach, the grants and the one right they give (`grants.rs`), the one route table the server dispatches by and tells a session (`routes.rs`), the routes, and the asks handed to the shell, whose router (`src/shell/entities/gateway.rs`) runs app verbs through Spotlight's one list (`src/shell/entities/actions.rs`), whose screen actions are the ones open views offer, kept and run by the host's one index of them (`crates/host/src/runtime/kernel/acts.rs`) |
-| `src/shell.rs`, `shell/` | the native chrome: the app's state as entities (`shell/entities/`, each written by its own methods) and each window's root with its layers (`shell/layers/`: launcher, menu bar, panes, dialogs, footer) |
+| `src/shell.rs`, `shell/` | the native chrome: the app's state as entities (`shell/entities/`, each written by its own methods) and each window's root with its layers (`shell/layers/`: launcher, menu bar, panes, dialogs, notices) |
 | `src/ui/layout.rs`, `src/shell/entities/{desk,windows}.rs` | panes floating on the desk, popped out into their own windows and back |
 
 The shared client exposes `blob_ranges_stream(&[(BlobId, offset, length)])` for

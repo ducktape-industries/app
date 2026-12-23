@@ -38,7 +38,7 @@ use std::time::Duration;
 use wire::{
     Ask, BlockAsk, Blocks, Change, FactsAsk, FactsPage, Finalized, Frame, Head, Layer, Located,
     Network, Page, PartPut, Preconfirm, Pushed, Query, Receipt, Status, Submit, Submitted, Tip,
-    TxAsk, TxPage, TxRange, Watch, route,
+    TxAsk, TxFind, TxFound, TxPage, TxRange, TxRef, Watch, route,
 };
 
 /// What signs a frame or a consent: one key of one scheme, wherever it is
@@ -127,7 +127,6 @@ const READ_CONNECT: Duration = Duration::from_secs(10);
 /// byte, so a slow blob that keeps coming never trips it.
 const READ_IDLE: Duration = Duration::from_secs(30);
 
-/// [`Error::Failed`]'s sentence when what answered is not a node: its body is someone else's page.
 pub const NOT_A_NODE: &str = "this address does not answer as a ducktape node";
 
 #[derive(Debug)]
@@ -136,6 +135,8 @@ pub enum Error {
     Refused(Refusal),
     /// the node failed or answered a status this client does not read
     Failed { status: u16, sentence: String },
+    /// what answered at the node's address is not the node: its body is someone else's page
+    NotANode { status: u16 },
     /// no connection was made: nothing reached the node
     Unreachable(String),
     /// the transport failed after the request may have gone out: whether
@@ -155,6 +156,7 @@ impl std::fmt::Display for Error {
                 write!(f, "{}: {}", refusal.reason, refusal.sentence)
             }
             Error::Failed { status, sentence } => write!(f, "node answered {status}: {sentence}"),
+            Error::NotANode { status } => write!(f, "node answered {status}: {NOT_A_NODE}"),
             Error::Unreachable(sentence)
             | Error::Transport(sentence)
             | Error::Offline(sentence) => {
@@ -166,11 +168,7 @@ impl std::fmt::Display for Error {
 
 impl Error {
     pub fn refused_by_the_node(&self) -> bool {
-        match self {
-            Error::Refused(_) | Error::Decode(_) => true,
-            Error::Failed { status, .. } => (400..500).contains(status),
-            Error::Unreachable(_) | Error::Transport(_) | Error::Offline(_) => false,
-        }
+        matches!(self, Error::Refused(_))
     }
 }
 
@@ -519,6 +517,22 @@ impl Client {
         self.read_post(route::TX, ask).await
     }
 
+    pub async fn tx_find(&self, ask: &TxFind) -> Result<TxFound> {
+        if self.serves(capabilities::TX_FIND).await? {
+            return self.read_post(route::TX_FIND, ask).await;
+        }
+        let located = self
+            .tx(&TxAsk {
+                tx: TxRef::Hash(ask.hash),
+                most: ask.most,
+            })
+            .await?;
+        Ok(TxFound {
+            located,
+            covers: None,
+        })
+    }
+
     pub async fn block_facts(&self, ask: &FactsAsk) -> Result<FactsPage> {
         self.read_post(route::BLOCK_FACTS, ask).await
     }
@@ -592,8 +606,13 @@ impl Client {
         }))
     }
 
-    pub async fn answering(&self, block_time_ms: Option<u64>) -> Result<u64> {
-        let mut tries = std::pin::pin!(self.tries_until_answered(block_time_ms));
+    pub async fn answering(
+        &self,
+        block_time_ms: Option<u64>,
+        the_last_stream_opened: bool,
+    ) -> Result<u64> {
+        let mut tries =
+            std::pin::pin!(self.tries_until_answered(block_time_ms, the_last_stream_opened));
         let mut missed = None;
         while let Some(tried) = tries.next().await {
             match tried {
@@ -610,8 +629,13 @@ impl Client {
     pub fn tries_until_answered(
         &self,
         block_time_ms: Option<u64>,
+        the_last_stream_opened: bool,
     ) -> impl Stream<Item = Result<u64>> + '_ {
-        futures::stream::unfold(Some(None), move |pace: Option<Option<u64>>| async move {
+        let first = match the_last_stream_opened {
+            true => None,
+            false => block_time_ms,
+        };
+        futures::stream::unfold(Some(first), move |pace: Option<Option<u64>>| async move {
             if let Some(ms) = pace? {
                 rt::time::sleep(Duration::from_millis(ms)).await;
             }
@@ -967,18 +991,14 @@ fn set_up(status: u16, body: Vec<u8>) -> Result<Vec<u8>> {
 }
 
 pub(crate) fn refusal(status: u16, plain: bool, body: &[u8]) -> Error {
-    match status {
-        400 => match abi::decode(body) {
-            Ok(refusal) => Error::Refused(refusal),
-            Err(refusal) => Error::Decode(refusal),
-        },
-        status => Error::Failed {
+    let as_a_node_says_it = plain || body.is_empty();
+    match (status, abi::decode(body)) {
+        (400, Ok(refusal)) => Error::Refused(refusal),
+        _ if as_a_node_says_it => Error::Failed {
             status,
-            sentence: match plain || body.is_empty() {
-                true => String::from_utf8_lossy(body).into_owned(),
-                false => NOT_A_NODE.into(),
-            },
+            sentence: String::from_utf8_lossy(body).into_owned(),
         },
+        _ => Error::NotANode { status },
     }
 }
 
@@ -1067,6 +1087,25 @@ mod tests {
             matches!(&answered, Ok(body) if body == &[7]),
             "{answered:?}"
         );
+    }
+
+    #[test]
+    fn only_a_decoded_refusal_is_the_nodes_and_any_other_page_is_a_lost_connection() {
+        let refused = abi::encode(&Refusal::new(abi::reason::UNAUTHORIZED, "no"));
+        assert!(refusal(400, false, &refused).refused_by_the_node());
+        let page = b"<html>Sign in to the hotel's network</html>";
+        for (status, plain, body) in [
+            (400, false, &page[..]),
+            (403, false, &page[..]),
+            (403, true, b"forbidden"),
+            (404, false, &page[..]),
+            (502, false, &page[..]),
+        ] {
+            let answered = refusal(status, plain, body);
+            assert!(!answered.refused_by_the_node(), "{answered}");
+        }
+        let undecoded = Error::Decode(Refusal::new(abi::reason::PROTOCOL, "cut short"));
+        assert!(!undecoded.refused_by_the_node());
     }
 
     #[tokio::test]

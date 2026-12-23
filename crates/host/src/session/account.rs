@@ -14,7 +14,7 @@
 //! show, and go with them.
 //!
 //! What other entities do for it follows through events: a notice
-//! (`AccountEvent::Toast`, `Toast`), Help opened greeted for a new
+//! (`AccountEvent::Done`, `Toast`), Help opened greeted for a new
 //! account or a network's founder (`Welcome`, `Windows`), "Add a device…" closing once approved
 //! (`Approved`, `Windows`).
 
@@ -120,7 +120,7 @@ pub struct Visit {
 /// `Windows` opens Help and closes "Add a device…".
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AccountEvent {
-    Toast(String),
+    Done(String),
     /// A new account, or a founder once the team started: Help opens on
     /// the desk, in front, greeting it.
     Welcome,
@@ -512,7 +512,7 @@ impl Account {
     fn put_away(&mut self, cx: &mut Context<Self>) {
         self.edit(|state| state.presumed_signed_in = false, cx);
         self.show(self.entry_screen(), cx);
-        cx.emit(AccountEvent::Toast("Locked".into()));
+        cx.emit(AccountEvent::Done("Locked".into()));
     }
 
     /// Reading opens the desk, unless the key is seated already and the
@@ -843,7 +843,7 @@ impl Account {
         match added {
             Ok(()) => {
                 self.leave_phrase(cx);
-                cx.emit(AccountEvent::Toast(
+                cx.emit(AccountEvent::Done(
                     "Recovery key added. Keep the paper somewhere safe.".into(),
                 ));
             }
@@ -969,7 +969,7 @@ impl Account {
                 if self.screen(cx) == Screen::Recover {
                     self.show(Screen::Desk, cx);
                 }
-                cx.emit(AccountEvent::Toast(
+                cx.emit(AccountEvent::Done(
                     "Recovery key moved. The same words work as before.".into(),
                 ));
             }
@@ -1115,7 +1115,7 @@ impl Account {
     pub fn passkey_cancel(&mut self, cx: &mut Context<Self>) {
         let _timed = timed();
         self.end_passkey(cx);
-        cx.emit(AccountEvent::Toast("Passkey step cancelled".into()));
+        cx.emit(AccountEvent::Done("Passkey step cancelled".into()));
     }
 
     pub fn passkey_failed(&mut self, error: String, cx: &mut Context<Self>) {
@@ -1355,7 +1355,7 @@ impl Account {
         match done {
             Ok(()) => {
                 cx.emit(AccountEvent::Approved);
-                cx.emit(AccountEvent::Toast(
+                cx.emit(AccountEvent::Done(
                     "Approved. The new device finishes on its own.".into(),
                 ));
             }

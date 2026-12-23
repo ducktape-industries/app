@@ -56,16 +56,7 @@ pub(in crate::runtime::kernel) fn spawn_bulk(
                 target: abi::bulk::PROGRAM.to_owned(),
                 body: abi::encode(&bulk),
             };
-            let guest = node.on.get().and_then(|network| network.guest());
-            if let Some(guest) = guest {
-                let (sent, ran) = guest_sent(&node.client, &guest, &call.target, call.body).await?;
-                return Ok(methods::encode(&outbox::bulked(sent, ran)?));
-            }
-            let asks = node.on.get().map(|network| network.outbox.asks());
-            match asks {
-                Some(asks) => outbox::hold_bulk(asks, node, program, call).await,
-                None => Err(outbox::unowned()),
-            }
+            outbox::hold_bulk(node, program, call).await
         })
     };
     let stage = "host_call.op.bulk";

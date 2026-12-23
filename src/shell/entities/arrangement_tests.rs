@@ -353,6 +353,177 @@ fn a_quit_keeps_the_network_open_and_its_last_window_closing_keeps_the_one_left(
     );
 }
 
+fn launched_again(app: &Entities, cx: &mut TestAppContext) -> WindowKey {
+    app.windows.update(cx, |windows, cx| {
+        windows.launched(crate::shell::Launch::default(), cx)
+    });
+    cx.run_until_parked();
+    app.windows
+        .read_with(cx, |windows, _| windows.console())
+        .expect("a later launch opened the console")
+}
+
+#[gpui_kit::test]
+fn a_later_launch_opens_the_console_as_it_closed(cx: &mut TestAppContext) {
+    let (app, console) = launched("reopened#2d2d2d2d", cx);
+    seeded(&app, console, cx);
+    let desk = desk_of(&app, console, cx);
+    desk.update(cx, |desk, cx| {
+        desk.split("files", cx);
+        let instance = desk.get().panes[1].instance;
+        desk.set_showing(instance, "home/tech".into(), cx);
+        desk.focus(0, cx);
+    });
+    let kept_at = place(&app, console, size(px(1040.), px(700.)), cx);
+    let kept = shape(&app, console, cx);
+    assert_eq!(kept.0.len(), 2, "two panes on the desk");
+    let mut console = console;
+    for time in ["first", "second"] {
+        close(&app, console, cx);
+        assert!(keys(&app, cx).is_empty(), "every window closed");
+        console = launched_again(&app, cx);
+        assert_eq!(keys(&app, cx), [console], "the {time} time");
+        assert_eq!(bounds_of(&app, console, cx), kept_at, "the {time} time");
+        assert_eq!(shape(&app, console, cx), kept, "the {time} time");
+        assert_eq!(
+            routed(&app, console, cx),
+            [None, Some("home/tech".to_owned())],
+            "the {time} time"
+        );
+    }
+}
+
+#[gpui_kit::test]
+fn a_console_opened_again_leaves_its_open_pop_out_alone(cx: &mut TestAppContext) {
+    let (app, console) = launched("popped-stays#2e2e2e2e", cx);
+    seeded(&app, console, cx);
+    desk_of(&app, console, cx).update(cx, |desk, cx| desk.split("files", cx));
+    let popped = app
+        .windows
+        .update(cx, |windows, cx| {
+            windows.pop_out(console, 1, None, None, cx)
+        })
+        .expect("a window of its own");
+    cx.run_until_parked();
+    let kept = (shape(&app, console, cx), shape(&app, popped, cx));
+    close(&app, console, cx);
+    assert_eq!(keys(&app, cx), [popped]);
+    let console = launched_again(&app, cx);
+    assert_eq!(keys(&app, cx).len(), 2, "the pop-out opened twice");
+    assert_eq!((shape(&app, console, cx), shape(&app, popped, cx)), kept);
+}
+
+fn show(app: &Entities, screen: Screen, cx: &mut TestAppContext) {
+    app.screen.update(cx, |shown, cx| {
+        shown.set(screen, cx);
+    });
+    cx.run_until_parked();
+}
+
+fn closed_and_locked_then_unlocked(
+    chain: &str,
+    close_and_lock: impl FnOnce(&Entities, WindowKey, &mut TestAppContext),
+    cx: &mut TestAppContext,
+) {
+    let (app, console) = launched(chain, cx);
+    seeded(&app, console, cx);
+    desk_of(&app, console, cx).update(cx, |desk, cx| desk.split("files", cx));
+    let kept_at = place(&app, console, size(px(1040.), px(700.)), cx);
+    let kept = shape(&app, console, cx);
+    assert_eq!(kept.0.len(), 2, "two panes on the desk");
+    close_and_lock(&app, console, cx);
+    let console = launched_again(&app, cx);
+    let locked = shape(&app, console, cx).0;
+    assert!(locked.is_empty(), "a locked console shows {locked:?}");
+    show(&app, Screen::Desk, cx);
+    assert_eq!(keys(&app, cx), [console]);
+    assert_eq!(shape(&app, console, cx), kept);
+    assert_eq!(bounds_of(&app, console, cx).size, kept_at.size);
+}
+
+#[gpui_kit::test]
+fn a_console_closed_and_then_locked_comes_back_whole_once_unlocked(cx: &mut TestAppContext) {
+    closed_and_locked_then_unlocked(
+        "closed-then-locked#2f2f2f2f",
+        |app, console, cx| {
+            close(app, console, cx);
+            show(app, Screen::Unlock { awaiting: false }, cx);
+        },
+        cx,
+    );
+}
+
+#[gpui_kit::test]
+fn a_console_locked_and_then_closed_comes_back_whole_once_unlocked(cx: &mut TestAppContext) {
+    closed_and_locked_then_unlocked(
+        "locked-then-closed#32323232",
+        |app, console, cx| {
+            show(app, Screen::Unlock { awaiting: false }, cx);
+            close(app, console, cx);
+        },
+        cx,
+    );
+}
+
+#[gpui_kit::test]
+fn a_pop_out_closed_after_its_console_comes_back_with_it(cx: &mut TestAppContext) {
+    let (app, console) = launched("popped-last#30303030", cx);
+    seeded(&app, console, cx);
+    desk_of(&app, console, cx).update(cx, |desk, cx| desk.split("files", cx));
+    let popped = app
+        .windows
+        .update(cx, |windows, cx| {
+            windows.pop_out(console, 1, None, None, cx)
+        })
+        .expect("a window of its own");
+    cx.run_until_parked();
+    let kept_at = place(&app, popped, size(px(700.), px(560.)), cx);
+    let kept = (shape(&app, console, cx), shape(&app, popped, cx));
+    close(&app, console, cx);
+    close(&app, popped, cx);
+    assert!(keys(&app, cx).is_empty(), "every window closed");
+    let console = launched_again(&app, cx);
+    let opened = keys(&app, cx);
+    assert_eq!(opened.len(), 2, "the pop-out came back: {opened:?}");
+    let popped = *opened.iter().find(|key| **key != console).unwrap();
+    assert_eq!((shape(&app, console, cx), shape(&app, popped, cx)), kept);
+    assert_eq!(bounds_of(&app, popped, cx).size, kept_at.size);
+}
+
+#[gpui_kit::test]
+fn a_console_opened_again_opens_no_second_artifact_window_or_float(cx: &mut TestAppContext) {
+    use crate::ui::layout::ARTIFACT;
+    let (app, console) = launched("apart-stays#31313131", cx);
+    seeded(&app, console, cx);
+    let desk = desk_of(&app, console, cx);
+    let floats = desk.update(cx, |desk, cx| {
+        desk.split(ARTIFACT, cx);
+        desk.split("files", cx);
+        desk.get().panes[2].instance
+    });
+    app.windows.update(cx, |windows, cx| {
+        let body = size(px(320.), px(200.));
+        windows.float(floats, body, body, false, cx);
+    });
+    cx.run_until_parked();
+    app.windows
+        .update(cx, |windows, cx| {
+            windows.pop_out(console, 1, None, None, cx)
+        })
+        .expect("the artifact in a window of its own");
+    cx.run_until_parked();
+    let kept = shape(&app, console, cx);
+    assert_eq!(kept.0.len(), 1, "chat alone is left on the desk");
+    close(&app, console, cx);
+    let apart = keys(&app, cx);
+    assert_eq!(apart.len(), 2, "the artifact and the float stay open");
+    let console = launched_again(&app, cx);
+    let opened = keys(&app, cx);
+    assert_eq!(opened.len(), 3, "one opened twice: {opened:?}");
+    assert!(apart.iter().all(|key| opened.contains(key)));
+    assert_eq!(shape(&app, console, cx), kept);
+}
+
 #[gpui_kit::test]
 fn a_network_left_by_disconnecting_is_open_no_more(cx: &mut TestAppContext) {
     const LEFT: &str = "left#1e1e1e1e";
@@ -396,7 +567,7 @@ fn a_network_an_old_copy_holds_is_handed_to_it_and_one_freed_opens_here(cx: &mut
     app.windows
         .update(cx, |windows, cx| windows.posted(banner, cx));
     cx.run_until_parked();
-    let toast = app.toast.read_with(cx, |toast, _| toast.get().clone());
+    let toast = app.toast.read_with(cx, |toast, _| toast.standing().clone());
     assert!(toast.contains("held by an old window"), "{toast:?}");
 
     let open = Open {

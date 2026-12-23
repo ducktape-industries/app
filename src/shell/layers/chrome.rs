@@ -27,7 +27,7 @@
 use super::super::entities::{
     Account, Bar, ChromeDrawn, ChromeFrame, Derived, DotSlot, Entities, HeadDrawn, MenuStates, Net,
     NetworksDrawn, Notifications, Observed, Overlay, Overlays, Popover, Prefs, Session,
-    SidebarSlot, Slice, WindowEntities, Windows,
+    SidebarSlot, Slice, Stands, WindowEntities, Windows,
 };
 use super::super::ink::{Ink, mono, sans};
 use super::super::{
@@ -131,6 +131,7 @@ pub(in crate::shell) struct Chrome {
     account: Entity<Account>,
     notifications: Entity<Notifications>,
     overlays: Entity<Overlays>,
+    stands: Stands,
     prefs: Entity<Slice<Prefs>>,
     dot: Entity<DotSlot>,
     pub(in crate::shell) menu: FocusHandle,
@@ -199,6 +200,7 @@ impl Chrome {
             account,
             notifications,
             overlays: own.overlays.clone(),
+            stands: own.stands.clone(),
             prefs,
             dot: own.dot.clone(),
             windows: app.windows,
@@ -350,10 +352,11 @@ impl Chrome {
 
     fn inset(&self, window: &Window, cx: &App) -> Inset {
         if self.in_a_view(cx) {
+            let title = super::TITLE + self.stands.tall();
             return Inset {
-                top: super::TITLE,
+                top: title,
                 left: 0.,
-                menus: super::TITLE,
+                menus: title,
                 alone: false,
             };
         }

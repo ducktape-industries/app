@@ -139,7 +139,7 @@ pub(super) async fn read(
     filter: &Filter,
     bounds: bool,
     until: Option<std::time::Instant>,
-    seen: &mut Seen,
+    seen: &RefCell<Seen>,
     cx: &mut AsyncApp,
 ) -> Vec<AxNode> {
     let reached: Vec<super::Reached> = cx
@@ -163,12 +163,12 @@ pub(super) fn current(
     window: &Window,
     a11y: &WindowA11y,
     bounds: bool,
-    seen: &mut Seen,
+    seen: &RefCell<Seen>,
 ) -> Vec<AxNode> {
     let Some(tree) = a11y.tree() else {
         return Vec::new();
     };
-    seen.saw(name, &tree);
+    seen.borrow_mut().saw(name, &tree);
     snapshot(name, Some(&tree), window, bounds)
 }
 

@@ -293,12 +293,14 @@ fn followers_of_one_programs_changes_share_one_socket() {
 /// behind Cloudflare looks from outside: while up it answers its status
 /// (a 20 ms block time, so a feed reads it again every 10 ms) and takes
 /// the socket, which sends each height the test gives it until the test
-/// cuts it; while down, both get a proxy's 502. One that `refuses`
-/// answers the socket 404, as a node does a route it has not.
+/// cuts it; while down, both get a proxy's 502.
+type Page = (&'static str, Vec<u8>);
+
 struct Flaky {
     node: Node,
     up: std::sync::Arc<std::sync::atomic::AtomicBool>,
-    refuses: std::sync::Arc<std::sync::atomic::AtomicBool>,
+    instead: std::sync::Arc<std::sync::Mutex<Option<Page>>>,
+    answered_instead: tokio::sync::mpsc::UnboundedReceiver<()>,
     blocks: tokio::sync::mpsc::UnboundedSender<u64>,
     cut: std::sync::Arc<tokio::sync::Notify>,
     /// One item per status read it answered 502.
@@ -317,24 +319,23 @@ fn flaky_changes_node() -> Flaky {
         seat: Some(crate::backend::test_seat("test-network")),
         on: crate::runtime::roster::On::none(),
     };
-    let (up, refuses) = (
-        Arc::new(AtomicBool::new(true)),
-        Arc::new(AtomicBool::new(false)),
-    );
+    let up = Arc::new(AtomicBool::new(true));
+    let instead = Arc::new(std::sync::Mutex::new(None::<Page>));
+    let (say_instead, answered_instead) = tokio::sync::mpsc::unbounded_channel();
     let (blocks, heights) = tokio::sync::mpsc::unbounded_channel::<u64>();
     let heights = Arc::new(tokio::sync::Mutex::new(heights));
     let cut = Arc::new(tokio::sync::Notify::new());
     let (read_away, away_reads) = tokio::sync::mpsc::unbounded_channel();
     let opened = Arc::new(AtomicUsize::new(0));
-    let (is_up, refusing, cutting, taken) =
-        (up.clone(), refuses.clone(), cut.clone(), opened.clone());
+    let (is_up, page, cutting, taken) = (up.clone(), instead.clone(), cut.clone(), opened.clone());
     handle().spawn(async move {
         use futures::SinkExt as _;
         let listener = tokio::net::TcpListener::from_std(listener).unwrap();
         while let Ok((mut stream, _)) = listener.accept().await {
-            let (is_up, refusing, cutting, taken, heights, read_away) = (
+            let (is_up, page, say_instead, cutting, taken, heights, read_away) = (
                 is_up.clone(),
-                refusing.clone(),
+                page.clone(),
+                say_instead.clone(),
                 cutting.clone(),
                 taken.clone(),
                 heights.clone(),
@@ -356,9 +357,14 @@ fn flaky_changes_node() -> Flaky {
                     };
                     return answer(&mut stream, "200 OK", &abi::encode(&status)).await;
                 }
-                let refused = refusing.load(SeqCst) || line.contains(noded::route::WATCH);
-                if refused {
+                if line.contains(noded::route::WATCH) {
                     return answer(&mut stream, "404 Not Found", b"").await;
+                }
+                let page = page.lock().unwrap().clone();
+                if let Some((status, body)) = page {
+                    answer(&mut stream, status, &body).await;
+                    let _ = say_instead.send(());
+                    return;
                 }
                 let Ok(mut socket) = tokio_tungstenite::accept_async(stream).await else {
                     return;
@@ -386,7 +392,8 @@ fn flaky_changes_node() -> Flaky {
     Flaky {
         node,
         up,
-        refuses,
+        instead,
+        answered_instead,
         blocks,
         cut,
         away_reads,
@@ -423,8 +430,8 @@ async fn answer(stream: &mut tokio::net::TcpStream, status: &str, body: &[u8]) {
         "HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         body.len()
     );
-    let _ = stream.write_all(answer.as_bytes()).await;
-    let _ = stream.write_all(body).await;
+    let whole = [answer.as_bytes(), body].concat();
+    let _ = stream.write_all(&whole).await;
 }
 
 /// The node goes away mid-feed, as duckpond's did for a few seconds at a
@@ -481,13 +488,42 @@ fn a_feed_whose_node_goes_away_opens_again_once_it_answers() {
     assert_eq!(flaky.opened.load(SeqCst), 2);
 }
 
-/// A node that refuses the socket (a 4xx, not a proxy's 5xx) ends the
-/// feed with why, as it always did: there is nothing to wait for.
+fn refused_as_a_node_does() -> Page {
+    let refusal = abi::Refusal::new(abi::reason::UNAUTHORIZED, "this key reads nothing here");
+    ("400 Bad Request", abi::encode(&refusal))
+}
+
+#[test]
+fn a_page_in_the_nodes_place_ends_no_feed_and_it_opens_again_on_the_node() {
+    let mut flaky = flaky_changes_node();
+    let sign_in = b"<html>Sign in to the hotel's network</html>".to_vec();
+    *flaky.instead.lock().unwrap() = Some(("403 Forbidden", sign_in));
+    let mut view = view();
+    follow_changes(&mut view, 1, flaky.node.clone(), "chat".into());
+    handle().block_on(async {
+        for _ in 0..4 {
+            let answered = flaky.answered_instead.recv().await;
+            answered.expect("the fake node is alive");
+        }
+    });
+    let mut meanwhile = Vec::new();
+    view.replies.drain_into(&mut meanwhile);
+    assert_eq!(meanwhile, [], "nothing while another page answers");
+    *flaky.instead.lock().unwrap() = None;
+    assert_eq!(
+        drained(&view, 1),
+        [change_item(None)],
+        "re-read once the node answers"
+    );
+    flaky.blocks.send(7).unwrap();
+    assert_eq!(drained(&view, 1), [change_item(Some(7))]);
+}
+
 #[test]
 fn a_node_that_refuses_the_socket_ends_the_feed_with_why() {
     use std::sync::atomic::Ordering::SeqCst;
     let flaky = flaky_changes_node();
-    flaky.refuses.store(true, SeqCst);
+    *flaky.instead.lock().unwrap() = Some(refused_as_a_node_does());
     let mut view = view();
     follow_changes(&mut view, 1, flaky.node.clone(), "chat".into());
     let ended = drained(&view, 1);
@@ -1914,9 +1950,7 @@ fn a_programs_writes_are_heard_and_end_when_the_node_refuses() {
         assert_eq!(handle().block_on(heard.next()), Some(()));
     }
     let flaky = flaky_changes_node();
-    flaky
-        .refuses
-        .store(true, std::sync::atomic::Ordering::SeqCst);
+    *flaky.instead.lock().unwrap() = Some(refused_as_a_node_does());
     let mut refused = writes(&flaky.node.client, "programs");
     assert_eq!(handle().block_on(refused.next()), None);
 }

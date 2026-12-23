@@ -3,8 +3,9 @@
 //! wasm module in its `ducktape.describe` section; it is read out once per
 //! code id (`::describe::section`, written so since this module
 //! shadows the crate's name) and run by the view runner
-//! (`ViewRunner::describe`: a fresh, import-free, fuel- and memory-bounded
-//! instance), its answers kept per (code id, op hash).
+//! (`Describer`: a fresh, import-free, fuel- and memory-bounded
+//! instance for each op), its answers kept per (code id, op hash). Both are
+//! kept while a network lists the code ([`keep_listed`]).
 //! The section is anyone's bytes: every failure is `None`, and the view
 //! shows the op's bytes instead.
 use std::collections::HashMap;
@@ -16,10 +17,11 @@ use tokio::sync::OnceCell;
 use super::node::{Answered, Node};
 use super::*;
 use crate::backend::blobs::{self, Fetch};
+use crate::contract::Describer;
 
 type Description = Option<methods::Description>;
 
-type Module = Option<([u8; 32], Arc<[u8]>, Option<(std::path::PathBuf, u64)>)>;
+type Module = Option<Arc<dyn Describer>>;
 type Compiled = Arc<OnceCell<Module>>;
 
 fn modules() -> &'static Mutex<HashMap<abi::BlobId, Compiled>> {
@@ -32,6 +34,22 @@ type Answers = HashMap<(abi::BlobId, [u8; 32]), Description>;
 fn answers() -> &'static Mutex<Answers> {
     static ANSWERS: OnceLock<Mutex<Answers>> = OnceLock::new();
     ANSWERS.get_or_init(Mutex::default)
+}
+
+/// Lets go of every module and answer whose code no network lists any more; the roster asks as a listing moves.
+pub(in crate::runtime) fn keep_listed() {
+    let listed: std::collections::HashSet<abi::BlobId> = crate::runtime::roster::networks()
+        .iter()
+        .flat_map(|network| network.roster.codes())
+        .collect();
+    modules()
+        .lock()
+        .expect("describe modules")
+        .retain(|code, _| listed.contains(code));
+    answers()
+        .lock()
+        .expect("describe answers")
+        .retain(|(code, _), _| listed.contains(code));
 }
 
 pub(super) fn describe(node: Node, ask: Vec<u8>) -> Answered {
@@ -53,14 +71,10 @@ pub(super) async fn described(
     if let Some(kept) = answers().lock().expect("describe answers").get(&key) {
         return Ok(kept.clone());
     }
-    let Some((hash, module, file)) = module(node, code).await? else {
+    let Some(module) = module(node, code).await? else {
         return Ok(None);
     };
-    let module = crate::contract::Code {
-        bytes: &module,
-        file: file.as_ref().map(|(path, at)| (path.as_path(), *at)),
-    };
-    let described = crate::contract::runner().describe(hash, module, op).await;
+    let described = module.describe(op).await;
     answers()
         .lock()
         .expect("describe answers")
@@ -84,16 +98,17 @@ async fn module(node: &Node, code: abi::BlobId) -> Result<Module, wire::Error> {
                 }
                 Err(_) => return Err(None),
             };
-            Ok(rt::task::blocking(move || {
+            let read = rt::task::blocking(move || {
                 let section = blob.part(|code| ::describe::section(code, ::describe::SECTION))?;
-                let code = section.code();
-                let hash: [u8; 32] = sha2::Sha256::digest(code.bytes).into();
-                let file = code.file.map(|(path, at)| (path.to_owned(), at));
-                Some((hash, Arc::from(code.bytes), file))
-            })
-            .await
-            .ok()
-            .flatten())
+                let hash: [u8; 32] = sha2::Sha256::digest(section.code().bytes).into();
+                Some((hash, section))
+            });
+            let Some((hash, section)) = read.await.ok().flatten() else {
+                return Ok(None);
+            };
+            Ok(crate::contract::runner()
+                .describer(hash, section.code())
+                .await)
         })
         .await;
     match kept {
@@ -132,10 +147,18 @@ pub(super) mod tests {
         });
         let module = wat.map(|wat| {
             let bytes = wat::parse_str(wat).unwrap();
-            let hash: [u8; 32] = sha2::Sha256::digest(&bytes).into();
-            (hash, Arc::from(bytes), None)
+            prepared(&bytes)
         });
-        modules().lock().unwrap().insert(code, kept(module));
+        modules()
+            .lock()
+            .unwrap()
+            .insert(code, kept(module.flatten()));
+    }
+
+    fn prepared(bytes: &[u8]) -> Module {
+        let hash: [u8; 32] = sha2::Sha256::digest(bytes).into();
+        let code = crate::contract::Code::of(bytes);
+        futures::executor::block_on(crate::contract::runner().describer(hash, code))
     }
 
     fn kept(module: Module) -> Compiled {
@@ -215,10 +238,10 @@ pub(super) mod tests {
         )]);
         let asks = futures::future::join_all((0..8).map(|_| module(&node.node, code))).await;
         let _ = std::fs::remove_file(&cached);
-        let (_, first, _) = asks[0].clone().unwrap().expect("the section is read");
+        let first = asks[0].clone().unwrap().expect("the section is read");
         assert!(
             asks.iter()
-                .all(|ask| matches!(ask, Ok(Some((_, module, _))) if Arc::ptr_eq(module, &first))),
+                .all(|ask| matches!(ask, Ok(Some(module)) if Arc::ptr_eq(module, &first))),
             "each ask read a section of its own"
         );
         assert_eq!(
@@ -231,19 +254,8 @@ pub(super) mod tests {
     #[tokio::test]
     async fn describe_reads_the_requests_own_roster() {
         let program = "describe-apart";
-        let code = abi::BlobId::Sha256([0xd5; 32]);
-        let module = wat::parse_str(HI).unwrap();
-        let hash: [u8; 32] = sha2::Sha256::digest(&module).into();
-        modules()
-            .lock()
-            .unwrap()
-            .insert(code, kept(Some((hash, Arc::from(module), None))));
         let (listing, other) = (Network::new(), Network::new());
-        listing.roster.lock().push(crate::backend::views::Program {
-            name: program.into(),
-            code,
-            bare: false,
-        });
+        list_program(&listing, program, 0xd5, false, Some(HI));
         let read = described(&node(&listing), program, vec![5]).await.unwrap();
         assert_eq!(read.map(|read| read.title).as_deref(), Some("hi"));
         assert_eq!(
@@ -251,6 +263,28 @@ pub(super) mod tests {
             Ok(None),
             "another network's roster lists no such program"
         );
+    }
+
+    #[test]
+    fn a_module_and_its_answers_are_kept_while_a_network_lists_the_code() {
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        let network = Network::new();
+        let program = "describe-relisted";
+        list_program(&network, program, 0xd6, false, Some(HI));
+        let code = abi::BlobId::Sha256([0xd6; 32]);
+        let read = runtime.block_on(described(&node(&network), program, vec![7]));
+        assert!(read.unwrap().is_some());
+        let holds = || {
+            let module = modules().lock().unwrap().contains_key(&code);
+            let answer = answers().lock().unwrap().keys().any(|(of, _)| *of == code);
+            (module, answer)
+        };
+        keep_listed();
+        assert_eq!(holds(), (true, true), "let go while it is listed");
+        crate::runtime::roster::relist(&network.roster, Vec::new());
+        assert_eq!(holds(), (false, false), "kept though no network lists it");
     }
 
     #[test]

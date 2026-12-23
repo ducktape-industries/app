@@ -171,9 +171,9 @@ fn open_in(port: u16, file: Result<PathBuf, String>) -> Option<(Calls, Opened)> 
         .name("ax-door".into())
         .spawn(move || {
             accept(listener, &token, &closing, left, |request| {
-                let (reply, answer) = std::sync::mpsc::channel();
+                let (reply, answer) = oneshot::channel();
                 sender.unbounded_send((request, reply)).ok()?;
-                answer.recv().ok()
+                Some(answer)
             })
         })
         .ok()?;
@@ -201,24 +201,27 @@ fn open_in(port: u16, file: Result<PathBuf, String>) -> Option<(Calls, Opened)> 
 /// read and answered on a thread of its own, so a caller that stalls or
 /// trickles holds up no other. At the first connection after the door
 /// closed the listener goes and `left` drops; the connections already taken
-/// finish on their own threads.
+/// finish on their own threads. A listener that fails closes the door, since
+/// nothing tells when it would take a connection again.
 fn accept(
     listener: TcpListener,
     token: &str,
     closed: &AtomicBool,
     left: std::sync::mpsc::Sender<()>,
-    answer: impl Fn(Request) -> Option<Reply> + Sync,
+    answer: impl Fn(Request) -> Option<oneshot::Receiver<Reply>> + Sync,
 ) {
     std::thread::scope(|scope| {
         for stream in listener.incoming() {
             if closed.load(Ordering::SeqCst) {
                 break;
             }
-            let Ok(stream) = stream else {
-                // out of descriptors, say: the caller waits in the backlog
-                // rather than the thread spinning
-                std::thread::sleep(Duration::from_millis(10));
-                continue;
+            let stream = match stream {
+                Ok(stream) => stream,
+                Err(error) if error.kind() == std::io::ErrorKind::ConnectionAborted => continue,
+                Err(error) => {
+                    tracing::warn!(target: "ducktape::app", reason = "ax_door_failed", %error, "the test door closed: turn Debug mode off and on to open it again");
+                    break;
+                }
             };
             let answer = &answer;
             scope.spawn(move || serve(stream, token, answer));
@@ -229,7 +232,11 @@ fn accept(
 }
 
 /// One connection to the door: its request read, routed and answered.
-fn serve(mut stream: TcpStream, token: &str, answer: &impl Fn(Request) -> Option<Reply>) {
+fn serve(
+    mut stream: TcpStream,
+    token: &str,
+    answer: &impl Fn(Request) -> Option<oneshot::Receiver<Reply>>,
+) {
     let holds_the_token = |_: &str, _: &str, bearer: Option<&str>| {
         crate::http1::same(bearer.unwrap_or_default(), token)
     };
@@ -240,6 +247,7 @@ fn serve(mut stream: TcpStream, token: &str, answer: &impl Fn(Request) -> Option
         }
         Ok(request) => match route(&request.method, &request.target, &request.body) {
             Ok(request) => answer(request)
+                .and_then(|owed| answered(&stream, owed))
                 .unwrap_or_else(|| Reply::new(503, json!({ "error": "the app is closing" }))),
             Err(reply) => reply,
         },
@@ -247,7 +255,30 @@ fn serve(mut stream: TcpStream, token: &str, answer: &impl Fn(Request) -> Option
     let revision = reply.revision.map_or(String::new(), |revision| {
         format!("X-Ax-Revision: {revision}\r\n")
     });
-    let _ = crate::http1::write_reply(&mut stream, reply.status, &revision, &reply.body);
+    let working = match &reply.working[..] {
+        [] => String::new(),
+        working => format!("{WORKING}: {}\r\n", working.join(", ")),
+    };
+    let headers = revision + &working;
+    let _ = crate::http1::write_reply(&mut stream, reply.status, &headers, &reply.body);
+    let _ = stream.shutdown(std::net::Shutdown::Both);
+}
+
+/// The answer owed to the caller on `stream`; none when the door closed or the caller left first, and then its call
+/// ends with it. A thread of its own hears the caller leave, until `serve` shuts the stream.
+fn answered(stream: &TcpStream, owed: oneshot::Receiver<Reply>) -> Option<Reply> {
+    let heard = stream.try_clone().ok()?;
+    let (here, left) = oneshot::channel::<()>();
+    let hearing = move || {
+        let _ = std::io::copy(&mut &heard, &mut std::io::sink());
+        drop(here);
+    };
+    let thread = std::thread::Builder::new().name("ax-door-caller".into());
+    thread.spawn(hearing).ok()?;
+    match futures::executor::block_on(futures::future::select(owed, left)) {
+        futures::future::Either::Left((answered, _)) => answered.ok(),
+        futures::future::Either::Right(_) => None,
+    }
 }
 
 fn route(method: &str, target: &str, body: &[u8]) -> Result<Request, Reply> {
@@ -359,8 +390,14 @@ fn parse<T: serde::de::DeserializeOwned>(body: &[u8]) -> Result<T, Reply> {
         .map_err(|error| Reply::new(400, json!({ "error": error.to_string() })))
 }
 
-/// One call to the door: its status and body.
-fn call(door: &DoorFile, method: &str, target: &str, body: &str) -> std::io::Result<(u16, String)> {
+struct Answered {
+    status: u16,
+    working: Option<String>,
+    body: String,
+}
+
+/// One call to the door.
+fn call(door: &DoorFile, method: &str, target: &str, body: &str) -> std::io::Result<Answered> {
     let mut stream = TcpStream::connect((Ipv4Addr::LOCALHOST, door.port))?;
     write!(
         stream,
@@ -375,9 +412,19 @@ fn call(door: &DoorFile, method: &str, target: &str, body: &str) -> std::io::Res
         .nth(1)
         .and_then(|status| status.parse().ok())
         .unwrap_or(0);
-    let body = response.split_once("\r\n\r\n").map_or("", |(_, body)| body);
-    Ok((status, body.to_owned()))
+    let (head, body) = response.split_once("\r\n\r\n").unwrap_or_default();
+    let mut headers = head.lines().filter_map(|line| line.split_once(": "));
+    let working = headers.find_map(|(name, value)| (name == WORKING).then(|| value.to_owned()));
+    Ok(Answered {
+        status,
+        working,
+        body: body.to_owned(),
+    })
 }
+
+/// The seats the door did not wait for: a call into each has used a whole slice of fuel, so what the reply says of it
+/// is as it was last drawn.
+const WORKING: &str = "X-Ax-Working";
 
 const USAGE: &str = "usage: ducktape-app ax tree [--window W] [--view V] [--compact] [--bounds]
        ducktape-app ax actions [--window W] [--view V]
@@ -428,9 +475,12 @@ pub fn cli(args: &[String]) -> i32 {
         }
     };
     match call(&door, method, &target, &body) {
-        Ok((status, body)) => {
-            println!("{body}");
-            i32::from(status != 200)
+        Ok(answered) => {
+            println!("{}", answered.body);
+            if let Some(working) = answered.working {
+                eprintln!("ax: still working, so as last drawn: {working}");
+            }
+            i32::from(answered.status != 200)
         }
         Err(error) => {
             eprintln!("ax: {shut} (127.0.0.1:{}: {error})", door.port);
@@ -734,7 +784,9 @@ mod tests {
                 left,
                 move |request| {
                     heard.send(request).ok()?;
-                    Some(Reply::ok(json!({})))
+                    let (reply, owed) = oneshot::channel();
+                    reply.send(Reply::ok(json!({}))).ok()?;
+                    Some(owed)
                 },
             )
         });
@@ -850,6 +902,52 @@ mod tests {
         let mut answer = String::new();
         waiting.read_to_string(&mut answer).unwrap();
         assert_eq!(answer.split_whitespace().nth(1), Some("503"));
+    }
+
+    /// A caller that leaves ends its call: what would answer it hears so.
+    #[test]
+    fn a_caller_that_leaves_ends_its_call() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ax-door.json");
+        let (mut calls, _opened) = open_in(0, Ok(path.clone())).unwrap();
+        let door: DoorFile =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let mut leaving = TcpStream::connect((Ipv4Addr::LOCALHOST, door.port)).unwrap();
+        leaving
+            .write_all(&request_with(&door.token, "GET", "/tree", ""))
+            .unwrap();
+        let (_, mut reply) = futures::executor::block_on(calls.next()).unwrap();
+        assert!(!reply.is_canceled());
+        drop(leaving);
+        futures::executor::block_on(reply.cancellation());
+    }
+
+    /// A reply names the seats the door did not wait for, and the client reads them.
+    #[test]
+    fn a_reply_names_the_seats_still_working() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("ax-door.json");
+        let (mut calls, _opened) = open_in(0, Ok(path.clone())).unwrap();
+        let door: DoorFile =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        let asked = |working: &[&str]| {
+            let working = working.iter().map(ToString::to_string).collect();
+            std::thread::scope(|scope| {
+                let answered = scope.spawn(|| call(&door, "GET", "/tree", "").unwrap());
+                let (_, reply) = futures::executor::block_on(calls.next()).unwrap();
+                let sent = reply.send(Reply::ok(json!([])).revised(1, working));
+                sent.expect("the caller waits");
+                answered.join().unwrap()
+            })
+        };
+        let mut asked = asked;
+        let behind = asked(&["console/chat", "console2/forge"]);
+        assert_eq!((behind.status, behind.body.as_str()), (200, "[]"));
+        assert_eq!(
+            behind.working.as_deref(),
+            Some("console/chat, console2/forge")
+        );
+        assert_eq!(asked(&[]).working, None);
     }
 
     /// The door never makes its own directory: a runtime directory the

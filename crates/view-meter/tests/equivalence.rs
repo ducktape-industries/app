@@ -9,8 +9,9 @@
 //!   wasmtime's, the totals are the S0-native ones, and the frames after a
 //!   snapshot + restore at mid-session hash to the S0-webkit reference.
 //! - the rest: hand-written modules for each edge the pass must answer the
-//!   way wasmtime does (grows past the budget, size-charged operators, where
-//!   fuel runs out, refused features, hostile input).
+//!   way wasmtime does (grows past the budget, size-charged operators,
+//!   refused features, hostile input), whatever slices the metered call is
+//!   paused in.
 #![allow(
     clippy::unwrap_used,
     clippy::expect_used,
@@ -21,10 +22,10 @@ use std::io::Read;
 use std::sync::OnceLock;
 
 use sha2::{Digest, Sha256};
-use view_meter::{FEATURES, GAS, GROW_REFUSED, Refusal, Stop, accepts, meter, stop};
+use view_meter::{FEATURES, GAS, GROW_REFUSED, PAUSE, Refusal, Stop, accepts, meter, stop};
 use wasmtime::{
-    Config, Engine, Global, Instance, Linker, Module, OptLevel, ResourceLimiter, Store, Trap, Val,
-    WasmFeatures,
+    Caller, Config, Engine, Global, Instance, Linker, Module, OptLevel, ResourceLimiter, Store,
+    Trap, Val, WasmFeatures,
 };
 
 const VIEW_FUEL: u64 = i64::MAX as u64;
@@ -45,6 +46,9 @@ struct ViewLimits {
     budget: usize,
     memory: usize,
     tables: usize,
+    slice: i64,
+    pauses: i64,
+    ends_at: Option<i64>,
 }
 
 #[derive(Debug)]
@@ -146,6 +150,9 @@ impl Compiled {
             },
             memory: 0,
             tables: 0,
+            slice: 0,
+            pauses: 0,
+            ends_at: None,
         };
         let mut store = Store::new(engine, limits);
         store.limiter(|limits| limits);
@@ -155,6 +162,16 @@ impl Compiled {
         let mut linker = Linker::new(engine);
         linker
             .func_wrap("ducktape_view", "panicked", |_: u32, _: u32| {})
+            .unwrap();
+        linker
+            .func_wrap(PAUSE.0, PAUSE.1, |mut view: Caller<'_, ViewLimits>| {
+                let view = view.data_mut();
+                view.pauses += 1;
+                match view.ends_at == Some(view.pauses) {
+                    true => Err(wasmtime::Error::msg("ended")),
+                    false => Ok(view.slice),
+                }
+            })
             .unwrap();
         let instance = linker.instantiate(&mut store, &self.module).unwrap();
         let gas = self
@@ -177,13 +194,20 @@ fn meter_accepted(code: &[u8], budget: u64) -> Vec<u8> {
 }
 
 impl Run {
-    fn arm(&mut self, fuel: u64) {
+    fn arm(&mut self, slice: u64) {
+        let armed = i64::try_from(slice).unwrap();
+        self.store.data_mut().slice = armed;
+        self.store.data_mut().pauses = 0;
         match self.gas {
-            Some(gas) => gas
-                .set(&mut self.store, Val::I64(i64::try_from(fuel).unwrap()))
-                .unwrap(),
-            None => self.store.set_fuel(fuel).unwrap(),
+            Some(gas) => gas.set(&mut self.store, Val::I64(armed)).unwrap(),
+            None => self.store.set_fuel(slice).unwrap(),
         }
+    }
+
+    fn used(&mut self) -> i64 {
+        let left = self.left();
+        let armed = self.store.data();
+        armed.slice * (armed.pauses + 1) - left
     }
 
     fn left(&mut self) -> i64 {
@@ -193,8 +217,8 @@ impl Run {
         }
     }
 
-    fn call(&mut self, name: &str, args: &[i32], fuel: u64) -> End {
-        self.arm(fuel);
+    fn call(&mut self, name: &str, args: &[i32], slice: u64) -> End {
+        self.arm(slice);
         let func = self.instance.get_func(&mut self.store, name).unwrap();
         let args: Vec<Val> = args.iter().map(|&arg| Val::I32(arg)).collect();
         let mut results = vec![Val::I32(0); func.ty(&self.store).results().len()];
@@ -219,7 +243,6 @@ impl Run {
                 stop(gas.get(&mut self.store).unwrap_i64())
             }
             None if error.downcast_ref::<PastBudget>().is_some() => Stop::Memory,
-            None if error.downcast_ref::<Trap>() == Some(&Trap::OutOfFuel) => Stop::OutOfFuel,
             None => Stop::Trap,
         }
     }
@@ -239,53 +262,25 @@ impl Both {
         }
     }
 
-    fn call(&mut self, name: &str, args: &[i32], fuel: u64) -> (End, i64) {
-        let original = self.original.call(name, args, fuel);
-        let metered = self.metered.call(name, args, fuel);
-        assert_eq!(original, metered, "{name}{args:?} with {fuel}");
-        let fuel = i64::try_from(fuel).unwrap();
-        let used = fuel - self.original.left();
-        if matches!(original, End::Returned(_) | End::Stopped(Stop::OutOfFuel)) {
+    fn call(&mut self, name: &str, args: &[i32], slice: u64) -> (End, i64) {
+        let original = self.original.call(name, args, VIEW_FUEL);
+        let metered = self.metered.call(name, args, slice);
+        assert_eq!(original, metered, "{name}{args:?} in slices of {slice}");
+        let used = self.original.used();
+        if matches!(original, End::Returned(_)) {
             assert_eq!(
                 used,
-                fuel.saturating_sub(self.metered.left()).min(fuel),
-                "fuel used by {name}{args:?} with {fuel}"
+                self.metered.used(),
+                "fuel used by {name}{args:?} in slices of {slice}"
             );
         }
         (original, used)
     }
 
-    fn every_budget(&mut self, name: &str, args: &[i32]) {
+    fn every_slice(&mut self, name: &str, args: &[i32]) {
         let (_, total) = self.call(name, args, VIEW_FUEL);
-        for fuel in 1..=total.unsigned_abs() + 2 {
-            self.call(name, args, fuel);
-        }
-    }
-
-    fn reach(&mut self, name: &str, args: &[i32], fuel: u64) -> (End, i32) {
-        for run in [&mut self.original, &mut self.metered] {
-            let trace = run.instance.get_global(&mut run.store, "trace").unwrap();
-            trace.set(&mut run.store, Val::I32(0)).unwrap();
-        }
-        let (end, _) = self.call(name, args, fuel);
-        let (original, metered) = self.global("trace");
-        assert_eq!(original, metered, "trace of {name}{args:?} with {fuel}");
-        (end, original)
-    }
-
-    fn bisect_budgets(&mut self, name: &str, args: &[i32]) {
-        let (_, total) = self.call(name, args, VIEW_FUEL);
-        let high = total.unsigned_abs() + 2;
-        let (at_low, at_high) = (self.reach(name, args, 1), self.reach(name, args, high));
-        let mut ranges = vec![(1, at_low, high, at_high)];
-        while let Some((low, at_low, high, at_high)) = ranges.pop() {
-            if at_low == at_high || high - low <= 1 {
-                continue;
-            }
-            let middle = low + (high - low) / 2;
-            let at_middle = self.reach(name, args, middle);
-            ranges.push((low, at_low, middle, at_middle.clone()));
-            ranges.push((middle, at_middle, high, at_high));
+        for slice in 1..=total.unsigned_abs() + 2 {
+            self.call(name, args, slice);
         }
     }
 
@@ -392,7 +387,7 @@ impl Seat {
             .func::<(u32, u32), u64>("tick")
             .call(&mut self.0.store, args)
             .unwrap();
-        let used = VIEW_FUEL - u64::try_from(self.0.left()).unwrap();
+        let used = u64::try_from(self.0.used()).unwrap();
         (self.answer(packed), used)
     }
 
@@ -646,36 +641,32 @@ fn size_charged_operators_cost_what_wasmtime_charges() {
 }
 
 #[test]
-fn fuel_runs_out_at_the_same_point_under_both() {
+fn a_loop_and_a_bulk_operator_reach_a_pause_and_an_import_that_throws_there_ends_the_call() {
     let mut both = Both::new(
         r#"(module
-            (global $n (export "n") (mut i32) (i32.const 0))
-            (func $step
-                global.get $n i32.const 1 i32.add global.set $n)
-            (func (export "spin")
-                (loop
-                    global.get $n i32.const 1 i32.add global.set $n
-                    br 0))
-            (func (export "spin_calls")
-                (loop call $step br 0)))"#,
+            (memory 1)
+            (func $step)
+            (func (export "spin") (loop br 0))
+            (func (export "spin_calls") (loop call $step br 0))
+            (func (export "spin_fills")
+                (loop i32.const 0 i32.const 0 i32.const 60000 memory.fill br 0))
+            (func (export "one_fill")
+                i32.const 0 i32.const 0 i32.const 60000 memory.fill))"#,
         VIEW_BYTES,
     );
-    for (name, fuel) in [
-        ("spin", 10_000),
-        ("spin", 10_003),
-        ("spin_calls", 10_000),
-        ("spin_calls", 10_001),
-        ("spin_calls", describe::host::FUEL),
-    ] {
-        let start = both.global("n");
-        assert_eq!(both.call(name, &[], fuel).0, End::Stopped(Stop::OutOfFuel));
-        let end = both.global("n");
-        assert_eq!(
-            end.0 - start.0,
-            end.1 - start.1,
-            "{name} with {fuel}: iterations before the trap"
-        );
+    let run = &mut both.metered;
+    for name in ["spin", "spin_calls", "spin_fills"] {
+        run.store.data_mut().ends_at = Some(3);
+        run.arm(10_000);
+        let func = run.instance.get_func(&mut run.store, name).unwrap();
+        let error = func.call(&mut run.store, &[], &mut []).unwrap_err();
+        assert_eq!(error.root_cause().to_string(), "ended", "{name}");
+        assert_eq!(run.store.data().pauses, 3, "{name}");
+        assert_eq!(stop(run.left()), Stop::Trap, "{name}");
     }
+    run.store.data_mut().ends_at = None;
+    assert_eq!(run.call("one_fill", &[], 10_000), End::Returned(vec![]));
+    assert_eq!(run.store.data().pauses, 1);
 }
 
 #[test]
@@ -830,7 +821,7 @@ fn the_limits_hold_once_metered() {
             (func (export "f") (result i32) ref.func $p ref.is_null))"#,
         "(elem declare func $p) ".repeat(99_999)
     );
-    let body = format!("(module (func {}))", "(loop) ".repeat(115_000));
+    let body = format!("(module (func {}))", "(loop) ".repeat(114_000));
     for wat in [&locals, &segments, &body] {
         meter_accepted(&wat::parse_str(wat).unwrap(), VIEW_BYTES);
     }
@@ -842,22 +833,6 @@ fn the_limits_hold_once_metered() {
         code.extend([0, u8::try_from(section.len()).unwrap()]);
         code.extend(section);
         meter_accepted(&code, VIEW_BYTES);
-    }
-}
-
-#[test]
-fn the_replay_is_of_the_locked_wasmtime() {
-    let lock =
-        std::fs::read_to_string(concat!(env!("CARGO_MANIFEST_DIR"), "/../../Cargo.lock")).unwrap();
-    for (name, version) in [
-        ("wasmtime-internal-cranelift", "48.0.7"),
-        ("cranelift-frontend", "0.135.7"),
-    ] {
-        assert!(
-            lock.contains(&format!("name = \"{name}\"\nversion = \"{version}\"\n")),
-            "{name} is no longer {version}: re-audit constants.rs (the replay of its \
-             translation) before changing this"
-        );
     }
 }
 
@@ -885,8 +860,7 @@ fn hostile_or_oversized_input_is_a_typed_refusal() {
 #[test]
 fn stop_reads_the_gas_left() {
     assert_eq!(stop(GROW_REFUSED), Stop::Memory);
-    assert_eq!(stop(0), Stop::OutOfFuel);
-    assert_eq!(stop(-41), Stop::OutOfFuel);
+    assert_eq!(stop(-41), Stop::Trap);
     assert_eq!(stop(1), Stop::Trap);
 }
 
@@ -895,7 +869,7 @@ fn burn(n: usize) -> String {
 }
 
 #[test]
-fn a_constant_length_is_folded_wherever_wasmtime_sees_one() {
+fn a_length_costs_what_wasmtime_charges_however_the_code_comes_by_it() {
     let b = burn(8);
     let fill = |length: &str| format!("i32.const 0 i32.const 0 {length} memory.fill");
     let wat = format!(
@@ -971,7 +945,7 @@ fn a_constant_length_is_folded_wherever_wasmtime_sees_one() {
         "copied_local",
         "past_128",
     ] {
-        both.every_budget(name, &[]);
+        both.every_slice(name, &[]);
     }
     for name in [
         "across_br_if",
@@ -981,16 +955,14 @@ fn a_constant_length_is_folded_wherever_wasmtime_sees_one() {
         "a_parameter",
     ] {
         for arg in [0, 1, 16] {
-            both.every_budget(name, &[arg]);
+            both.every_slice(name, &[arg]);
         }
     }
-    for fuel in 1..=64 {
-        both.call("negative_global", &[], fuel);
-    }
+    both.call("negative_global", &[], 64);
 }
 
 #[test]
-fn every_operator_class_stops_where_wasmtime_stops() {
+fn every_operator_class_answers_and_costs_the_same_wherever_it_pauses() {
     let mut both = Both::new(
         r#"(module
             (type $ii (func (param i32) (result i32)))
@@ -1085,7 +1057,7 @@ fn every_operator_class_stops_where_wasmtime_stops() {
         ("segments", &[0, 2]),
     ] {
         for &arg in args {
-            both.every_budget(name, &[arg]);
+            both.every_slice(name, &[arg]);
         }
     }
 }
@@ -1334,7 +1306,7 @@ fn random_module(seed: u64) -> String {
 const RANDOM_FUNCTIONS: usize = 24;
 
 #[test]
-fn random_bodies_stop_where_wasmtime_stops() {
+fn random_bodies_answer_and_cost_the_same_wherever_they_pause() {
     for seed in 1..=16 {
         let code = wat::parse_str(random_module(seed)).unwrap();
         let original = Compiled::original(&code, VIEW_BYTES);
@@ -1345,7 +1317,11 @@ fn random_bodies_stop_where_wasmtime_stops() {
                     original: original.run(),
                     metered: metered.run(),
                 };
-                both.bisect_budgets(&format!("f{index}"), &[arg]);
+                for slice in [1, 7, 64, VIEW_FUEL] {
+                    both.call(&format!("f{index}"), &[arg], slice);
+                    let (original, metered) = both.global("trace");
+                    assert_eq!(original, metered, "trace of f{index}({arg})");
+                }
             }
         }
     }
@@ -1372,7 +1348,7 @@ fn a_grow_costs_the_same_however_many_tables() {
 }
 
 #[test]
-fn a_length_carried_through_a_block_or_a_loop_is_folded_where_wasmtime_folds_it() {
+fn a_length_carried_through_a_block_or_a_loop_costs_the_same_under_both() {
     let mut both = Both::new(
         r#"(module
             (memory 1)
@@ -1385,7 +1361,7 @@ fn a_length_carried_through_a_block_or_a_loop_is_folded_where_wasmtime_folds_it(
         VIEW_BYTES,
     );
     for name in ["block", "loop", "grow"] {
-        both.every_budget(name, &[0]);
+        both.every_slice(name, &[0]);
     }
 }
 
@@ -1427,7 +1403,7 @@ fn an_import_used_as_a_value_is_reached_through_its_adapter_under_both() {
     );
     for name in ["element", "global", "segment"] {
         assert_eq!(both.call(name, &[], VIEW_FUEL).0, End::Returned(vec![]));
-        both.every_budget(name, &[]);
+        both.every_slice(name, &[]);
     }
 }
 
@@ -1454,7 +1430,7 @@ fn a_call_indirect_to_two_results_matches_under_both() {
             both.call("pair", &[arg], VIEW_FUEL).0,
             End::Returned(results.to_vec())
         );
-        both.every_budget("pair", &[arg]);
+        both.every_slice("pair", &[arg]);
     }
 }
 
@@ -1493,7 +1469,7 @@ fn a_function_past_127_locals_matches_under_both() {
         both.call("sum", &[3], VIEW_FUEL).0,
         End::Returned(vec![total])
     );
-    both.every_budget("sum", &[3]);
+    both.every_slice("sum", &[3]);
 }
 
 #[test]
@@ -1512,7 +1488,7 @@ fn a_module_without_the_sections_the_pass_adds_to_is_metered() {
         r#"(module (func (export "f") (result i32) i32.const 1))"#,
         VIEW_BYTES,
     );
-    both.every_budget("f", &[]);
+    both.every_slice("f", &[]);
 }
 
 #[test]

@@ -15938,7 +15938,9 @@ dependencies = [
  "async-channel",
  "describe",
  "ducktape-rt",
+ "tempfile",
  "view-wire",
+ "wat",
 ]
 
 [[package]]

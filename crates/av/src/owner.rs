@@ -233,22 +233,19 @@ mod tests {
     use std::sync::mpsc;
     use std::time::Duration;
 
-    struct Seen(Mutex<(Status, String)>);
+    type News = (Status, String);
+
+    struct Seen(mpsc::Sender<News>);
 
     impl Sink for Seen {
         fn told(&self, status: &Status, device: &str) {
-            *self.0.lock().unwrap() = (status.clone(), device.into());
+            let _ = self.0.send((status.clone(), device.into()));
         }
     }
 
-    impl Seen {
-        fn new() -> Arc<Self> {
-            Arc::new(Self(Mutex::new(Default::default())))
-        }
-
-        fn told(&self) -> (Status, String) {
-            self.0.lock().unwrap().clone()
-        }
+    fn seen() -> (Arc<Seen>, mpsc::Receiver<News>) {
+        let (tell, told) = mpsc::channel();
+        (Arc::new(Seen(tell)), told)
     }
 
     static EVENTS: Mutex<Option<mpsc::Sender<String>>> = Mutex::new(None);
@@ -289,21 +286,23 @@ mod tests {
                 .recv_timeout(Duration::from_secs(30))
                 .expect("an event")
         };
-        let live = |name: &str| (Status::Live, name.to_string());
-        let (first, second, other) = (Seen::new(), Seen::new(), Seen::new());
+        let live = |name: &str| Some((Status::Live, name.to_string()));
+        let last = |told: &mpsc::Receiver<News>| told.try_iter().last();
+        let ((first, told_first), (second, told_second)) = (seen(), seen());
+        let (other, told_other) = seen();
         let a = Some("a".to_string());
         let first_lease = OWNER.lease(a.clone(), first.clone());
         assert_eq!(next(), "open a");
         let second_lease = OWNER.lease(a.clone(), second.clone());
         assert_eq!(
-            second.told(),
+            last(&told_second),
             live("a"),
             "a lease joining an open device is told it"
         );
         let other_lease = OWNER.lease(Some("b".into()), other.clone());
         assert_eq!(next(), "open b", "another device opens beside the first");
-        assert_eq!(other.told(), live("b"));
-        assert_eq!(first.told(), live("a"));
+        assert_eq!(last(&told_other), live("b"));
+        assert_eq!(last(&told_first), live("a"));
         assert_eq!(OWNER.sinks(&a).len(), 2);
         drop(other_lease);
         assert_eq!(next(), "close b");
@@ -316,12 +315,13 @@ mod tests {
         assert_eq!(next(), "close a");
         assert_eq!(OWNER.leased("a") + OWNER.leased("b"), 0);
 
-        let missing = Seen::new();
-        let missing_lease = OWNER.lease(Some("missing".into()), missing.clone());
+        let (missing, told_missing) = seen();
+        let missing_lease = OWNER.lease(Some("missing".into()), missing);
         assert_eq!(next(), "missing");
+        let ended = told_missing.recv().map(|(status, _)| status);
+        assert_eq!(ended, Ok(Status::NoDevice));
         let again = OWNER.lease(Some("b".into()), other.clone());
         assert_eq!(next(), "open b");
-        assert_eq!(missing.told().0, Status::NoDevice);
         drop(again);
         assert_eq!(next(), "close b");
         assert_eq!(OWNER.leased("missing"), 1);

@@ -249,17 +249,33 @@ impl DerefMut for Stateful<Img> {
     }
 }
 
+/// How far a picture of several frames is.
+#[derive(Clone, Copy)]
+enum Playing {
+    /// The window plays it, and its first frame was shown at this time on [`App::motion_clock`].
+    Since(Duration),
+    /// It stands so long after its first frame, under Reduce Motion or in a window behind another.
+    Held(Duration),
+}
+
+impl Playing {
+    fn reached(self, clock: Duration) -> Duration {
+        match self {
+            Self::Since(first) => clock.saturating_sub(first),
+            Self::Held(at) => at,
+        }
+    }
+}
+
 /// The image state between frames
 struct ImgState {
-    frame_index: usize,
-    last_frame_time: Option<Instant>,
+    playing: Option<Playing>,
     started_loading: Option<(Instant, Task<()>)>,
-    next_frame: Option<(Instant, Task<()>)>,
 }
 
 /// The image layout state between frames
 pub struct ImgLayoutState {
-    frame_index: usize,
+    playing: Option<Playing>,
     replacement: Option<AnyElement>,
 }
 
@@ -283,21 +299,17 @@ impl Element for Img {
         cx: &mut App,
     ) -> (LayoutId, Self::RequestLayoutState) {
         let mut layout_state = ImgLayoutState {
-            frame_index: 0,
+            playing: None,
             replacement: None,
         };
 
         window.with_optional_element_state(global_id, |state, window| {
             let mut state = state.map(|state| {
                 state.unwrap_or(ImgState {
-                    frame_index: 0,
-                    last_frame_time: None,
+                    playing: None,
                     started_loading: None,
-                    next_frame: None,
                 })
             });
-
-            let mut frame_index = state.as_ref().map(|state| state.frame_index).unwrap_or(0);
 
             let layout_id = self.interactivity.request_layout(
                 global_id,
@@ -315,53 +327,22 @@ impl Element for Img {
                         cx,
                     ) {
                         Some(Ok(data)) => {
-                            let frame_count = data.frame_count();
-                            let max_frame_index = frame_count.saturating_sub(1);
-
+                            let clock = window.draw_clock();
+                            let mut reached = Duration::ZERO;
                             if let Some(state) = &mut state {
-                                state.frame_index = state.frame_index.min(max_frame_index);
-                                let animating = frame_count > 1
-                                    && !cx.reduce_motion()
-                                    && window.is_window_active();
-                                if animating {
-                                    let current_time = cx.background_executor().now();
-                                    if let Some(last_frame_time) = state.last_frame_time {
-                                        let elapsed = current_time - last_frame_time;
-                                        let frame_duration =
-                                            Duration::from(data.delay(state.frame_index));
-
-                                        if elapsed >= frame_duration {
-                                            state.frame_index =
-                                                (state.frame_index + 1) % frame_count;
-                                            state.last_frame_time =
-                                                Some(current_time - (elapsed - frame_duration));
-                                        }
-                                    } else {
-                                        state.last_frame_time = Some(current_time);
-                                    }
-                                    let due = state.last_frame_time.unwrap_or(current_time)
-                                        + Duration::from(data.delay(state.frame_index));
-                                    if state.next_frame.as_ref().is_none_or(|(at, _)| *at != due) {
-                                        let current_view = window.current_view();
-                                        let wait = due.saturating_duration_since(current_time);
-                                        let task = window.spawn(cx, async move |cx| {
-                                            cx.background_executor().timer(wait).await;
-                                            cx.update(move |_, cx| {
-                                                cx.notify(current_view);
-                                            })
-                                            .ok();
-                                        });
-                                        state.next_frame = Some((due, task));
-                                    }
-                                } else {
-                                    state.last_frame_time = None;
-                                    state.next_frame = None;
+                                if let Some(playing) = state.playing {
+                                    reached = playing.reached(clock);
                                 }
+                                let plays = !cx.reduce_motion() && window.is_window_active();
+                                state.playing = data.moves().then(|| match plays {
+                                    true => Playing::Since(clock.saturating_sub(reached)),
+                                    false => Playing::Held(reached),
+                                });
                                 state.started_loading = None;
-                                frame_index = state.frame_index;
+                                layout_state.playing = state.playing;
                             }
 
-                            let image_size = data.render_size(frame_index);
+                            let image_size = data.render_size(data.frame_at(reached));
 
                             if style.aspect_ratio.is_none() {
                                 style.aspect_ratio = Some(image_size.width / image_size.height);
@@ -437,8 +418,6 @@ impl Element for Img {
                 },
             );
 
-            layout_state.frame_index = frame_index;
-
             ((layout_id, layout_state), state)
         })
     }
@@ -498,21 +477,33 @@ impl Element for Img {
                     if data.frame_count() == 0 {
                         return;
                     }
-                    let new_bounds = self
-                        .style
-                        .object_fit
-                        .get_bounds(bounds, data.size(layout_state.frame_index));
+                    let playing = layout_state.playing;
+                    let reached = playing.map(|playing| playing.reached(window.draw_clock()));
+                    let shown = data.frame_at(reached.unwrap_or_default());
+                    let new_bounds =
+                        (self.style.object_fit).get_bounds(bounds, data.size(shown));
                     let corner_radii = style.corner_radii.to_pixels(window.rem_size());
-                    window
-                        .paint_image(
+                    let grayscale = self.style.grayscale;
+                    let painted = match playing {
+                        Some(Playing::Since(first)) => window.paint_moving_image(
                             bounds,
                             new_bounds,
                             corner_radii,
                             data,
-                            layout_state.frame_index,
-                            self.style.grayscale,
-                        )
-                        .log_err();
+                            first,
+                            grayscale,
+                            cx,
+                        ),
+                        _ => window.paint_image(
+                            bounds,
+                            new_bounds,
+                            corner_radii,
+                            data,
+                            shown,
+                            grayscale,
+                        ),
+                    };
+                    painted.log_err();
                 } else if let Some(replacement) = &mut layout_state.replacement {
                     replacement.paint(window, cx);
                 }
@@ -830,15 +821,15 @@ mod tests {
         Arc::new(RenderImage::new(SmallVec::from_elem(frame, 1)))
     }
 
-    /// Overwrites the cached `frame_index` of the sibling `img` during paint.
-    fn seed_frame_index(frame_index: usize) -> impl IntoElement {
+    /// Has the sibling `img` stand far past its first frame, during paint.
+    fn seed_reached() -> impl IntoElement {
         canvas(
             |_, _, _| (),
             move |_, _, window, _| {
                 window.with_global_id(TEST_IMG_ID.into(), |id, window| {
                     window.with_element_state::<ImgState, _>(id, |state, _| {
                         let mut state = state.expect("img state should be initialized");
-                        state.frame_index = frame_index;
+                        state.playing = Some(Playing::Held(Duration::from_secs(9)));
                         ((), state)
                     });
                 });
@@ -973,16 +964,16 @@ mod tests {
     }
 
     #[gpui::test]
-    fn stale_frame_index_is_clamped_when_image_changes(cx: &mut TestAppContext) {
+    fn a_picture_with_fewer_frames_takes_the_place_of_one_far_along(cx: &mut TestAppContext) {
         let window = cx.add_empty_window();
 
-        // Assert that a cached frame_index from a previous multi-frame image
-        // does not cause an out-of-bounds panic when the image is replaced
-        // with one that has fewer frames.
+        // Assert that how far a previous multi-frame image was does not cause
+        // an out-of-bounds panic when the image is replaced with one that has
+        // fewer frames.
         window.draw(point(px(0.), px(0.)), size(px(100.), px(100.)), |_, _| {
             div()
                 .child(img(ImageSource::Render(test_image(5))).id(TEST_IMG_ID))
-                .child(seed_frame_index(4))
+                .child(seed_reached())
                 .into_any_element()
         });
         window.draw(point(px(0.), px(0.)), size(px(100.), px(100.)), |_, _| {

@@ -5,7 +5,8 @@
 //! compiled module by the code's sha256 while anything holds it, and runs
 //! each instance's calls on the thread that begins them (`new`: each answer
 //! lands on the seat's [`Landing`] before `begin_*` returns) or on a thread
-//! of the instance's own (`with_view_threads`). A call runs until it returns or traps;
+//! of the instance's own (`with_view_threads`). A call runs until it returns or traps,
+//! or until it has gone on for a whole slice of fuel after a stop ([`until_stopped`]);
 //! `ViewLimits` bounds memory and tables at the `memory.view_bytes`
 //! setting `prepare` was given; a grow past it traps as [`Fault::Memory`].
 //!
@@ -19,16 +20,17 @@
 //! the bytes cross through (`wire::abi`), entered by the seat's [`Entries`].
 
 use crate::contract::{
-    Code, CodeSource, Entries, Failure, Fault, FrameBytes, Landed, Landing, Prepared, RunnerConfig,
-    SeatId, ViewInstance, ViewRunner,
+    Code, CodeDir, CodeSource, Describer, Entries, Failure, Fault, FrameBytes, Landed, Landing,
+    Prepared, RunnerConfig, SeatId, ViewInstance, ViewRunner,
 };
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::ffi::OsString;
-use std::io::{Read, Seek, Write};
+use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
-use std::time::SystemTime;
+use std::task::{Context, Poll, Waker};
 use view_wire as wire;
 use wasmtime::{Caller, Config, Engine, Linker, Memory, Module, OptLevel, Store, TypedFunc};
 
@@ -41,8 +43,7 @@ pub struct WasmtimeRunner {
     /// (`Prepared::hold`, a running instance): code nothing holds is freed,
     /// and mapped again (from its file) when it is prepared again.
     code: Mutex<HashMap<[u8; 32], Compiled>>,
-    /// Describe modules by the sha256 of their bytes; `None` for bytes that
-    /// do not compile.
+    /// Describe modules by the sha256 of their bytes, as long as their describers are held.
     described: Arc<Described>,
     calls: Calls,
 }
@@ -56,14 +57,13 @@ enum Calls {
     OnViewThreads,
 }
 
-type Described = Mutex<HashMap<[u8; 32], Option<Arc<Module>>>>;
+type Described = Mutex<HashMap<[u8; 32], Weak<Module>>>;
 
 struct Compiler {
     engine: Engine,
-    dir: Option<PathBuf>,
+    dir: Option<CodeDir>,
     settings: u64,
     apart: Option<(PathBuf, [OsString; 3])>,
-    ledger: Mutex<Ledger>,
 }
 
 /// The argument that runs this binary as a compile child
@@ -72,69 +72,11 @@ struct Compiler {
 /// `offset` on, as the parent checked them (their hex sha256).
 pub const COMPILE_APART: &str = "--compile-view";
 
-/// What the cache dir keeps ([`Ledger`]).
-const CACHE_BYTES: u64 = 512 << 20;
+const CODE_FILE: &str = ".cwasm";
 
 /// Compiled code, as long as something holds it, and the `view_bytes` it
 /// was last prepared for.
 type Compiled = (Weak<Module>, usize);
-
-/// The cache dir's code files in the order they were last used, each with its bytes.
-struct Ledger {
-    limit: u64,
-    bytes: u64,
-    turns: u64,
-    by_use: BTreeMap<u64, (PathBuf, u64)>,
-    turn_of: HashMap<PathBuf, u64>,
-}
-
-impl Ledger {
-    fn new(limit: u64) -> Self {
-        Self {
-            limit,
-            bytes: 0,
-            turns: 0,
-            by_use: BTreeMap::new(),
-            turn_of: HashMap::new(),
-        }
-    }
-
-    fn used(&mut self, file: &Path) {
-        let Some(turn) = self.turn_of.get(file).copied() else {
-            return;
-        };
-        if let Some(entry) = self.by_use.remove(&turn) {
-            self.turns += 1;
-            self.turn_of.insert(file.to_owned(), self.turns);
-            self.by_use.insert(self.turns, entry);
-        }
-    }
-
-    fn kept(&mut self, file: PathBuf, bytes: u64) -> Vec<PathBuf> {
-        let before = self.turn_of.remove(&file);
-        if let Some((_, was)) = before.and_then(|turn| self.by_use.remove(&turn)) {
-            self.bytes -= was;
-        }
-        self.turns += 1;
-        self.turn_of.insert(file.clone(), self.turns);
-        self.by_use.insert(self.turns, (file, bytes));
-        self.bytes += bytes;
-        let mut gone = Vec::new();
-        while self.bytes > self.limit {
-            let newest_alone = self.by_use.len() <= 1;
-            if newest_alone {
-                break;
-            }
-            let Some((_, (file, bytes))) = self.by_use.pop_first() else {
-                break;
-            };
-            self.turn_of.remove(&file);
-            self.bytes -= bytes;
-            gone.push(file);
-        }
-        gone
-    }
-}
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     mutex
@@ -169,7 +111,7 @@ fn settings(engine: &Engine) -> u64 {
 /// other settings compiled is never looked for.
 fn code_file(dir: &Path, hash: &[u8; 32], settings: u64) -> PathBuf {
     let hash = noded_client::hex::hex_encode(hash);
-    dir.join(format!("{hash}-{settings:016x}.cwasm"))
+    dir.join(format!("{hash}-{settings:016x}{CODE_FILE}"))
 }
 
 fn mapped(engine: &Engine, file: &Path) -> Option<Module> {
@@ -206,10 +148,6 @@ fn mapped_else_read(
             }
         },
     };
-    let _ = std::fs::File::options()
-        .write(true)
-        .open(file)
-        .and_then(|file| file.set_modified(SystemTime::now()));
     Some(module)
 }
 
@@ -219,27 +157,9 @@ fn read_into_memory(engine: &Engine, file: &Path) -> wasmtime::Result<Module> {
     unsafe { Module::deserialize(engine, &compiled) }
 }
 
-/// `compiled` written to `file` whole or not at all: a sibling of its own,
-/// locked while it is written, synced, renamed into place. A reader never maps
-/// half a file, and a crash never leaves one for the next launch to run. A write that fails (no
-/// room, a dir not writable) is logged: the code compiles again next time.
 fn keep(file: &Path, compiled: &[u8]) {
-    static WRITES: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    let n = WRITES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let partial = file.with_extension(format!("{}-{n}.partial", std::process::id()));
-    let written = file
-        .parent()
-        .map_or(Ok(()), std::fs::create_dir_all)
-        .and_then(|()| std::fs::File::create(&partial))
-        .and_then(|mut kept| {
-            let _ = kept.lock();
-            kept.write_all(compiled)?;
-            kept.sync_all()
-        })
-        .and_then(|()| std::fs::rename(&partial, file));
-    if let Err(error) = written {
+    if let Err(error) = CodeDir::write(file, compiled) {
         tracing::warn!(reason = "view_code_unkept", file = %file.display(), %error);
-        let _ = std::fs::remove_file(&partial);
     }
 }
 
@@ -271,20 +191,12 @@ impl WasmtimeRunner {
             (Some(dir), Some(exe)) => Some((exe, [COMPILE_APART.into(), traps, dir.into()])),
             _ => None,
         };
-        let mut ledger = Ledger::new(CACHE_BYTES);
-        if let Some(dir) = &config.cache_dir {
-            let gone = scanned(dir, &mut ledger);
-            let _ = std::thread::Builder::new()
-                .name("view-cache-upkeep".into())
-                .spawn(move || removed(gone));
-        }
         Self {
             compiler: Arc::new(Compiler {
                 settings: settings(&engine),
                 engine,
-                dir: config.cache_dir,
+                dir: config.cache_dir.map(|dir| CodeDir::open(dir, CODE_FILE)),
                 apart,
-                ledger: Mutex::new(ledger),
             }),
             code: Mutex::default(),
             described: Arc::default(),
@@ -296,16 +208,8 @@ impl WasmtimeRunner {
 impl Compiler {
     fn used(&self, hash: &[u8; 32]) {
         if let Some(dir) = &self.dir {
-            lock(&self.ledger).used(&code_file(dir, hash, self.settings));
+            dir.used(&code_file(dir.path(), hash, self.settings));
         }
-    }
-
-    fn kept(&self, file: &Path) {
-        let Ok(meta) = std::fs::metadata(file) else {
-            return;
-        };
-        let gone = lock(&self.ledger).kept(file.to_owned(), meta.len());
-        removed(gone);
     }
 
     /// Compiles `code` (`hash`) into its file in a child of this binary,
@@ -361,14 +265,14 @@ impl Compiler {
                 CodeSource::Cold,
             ));
         };
-        let file = code_file(dir, &hash, self.settings);
+        let file = code_file(dir.path(), &hash, self.settings);
         if let Some(module) = mapped(&self.engine, &file) {
-            lock(&self.ledger).used(&file);
+            dir.used(&file);
             return Ok((module, CodeSource::Disk));
         }
         if let Some(source) = self.compile_apart(hash, code) {
             if let Some(module) = mapped(&self.engine, &file) {
-                self.kept(&file);
+                dir.kept(&file);
                 return Ok((module, source));
             }
             // the child compiled it and it is still not there (no room, or
@@ -379,7 +283,7 @@ impl Compiler {
             );
         }
         let compiled = compile_to(&self.engine, code.bytes, &file).map_err(failed)?;
-        self.kept(&file);
+        dir.kept(&file);
         let module = match mapped(&self.engine, &file) {
             Some(module) => module,
             // SAFETY: what this engine compiled just now
@@ -445,10 +349,14 @@ impl Running {
             .map_err(|error| Fault::Trap(first_line(&error)))?;
         let exports = Exports::bind(&mut store, &instance, entries)
             .map_err(|error| Fault::Trap(error.to_string()))?;
+        store
+            .fuel_async_yield_interval(Some(view_runner::SLICE))
+            .map_err(|error| Fault::Runner(error.to_string()))?;
         Ok(Self {
             store,
             exports,
             land: land.clone(),
+            stopping: Arc::default(),
             _code_held_while_running: module,
         })
     }
@@ -516,7 +424,7 @@ impl ViewRunner for WasmtimeRunner {
         if let Some(module) = kept {
             return Some(module);
         }
-        let file = code_file(dir, &hash, self.compiler.settings);
+        let file = code_file(dir.path(), &hash, self.compiler.settings);
         let module = mapped(&self.compiler.engine, &file)?;
         let mut kept = lock(&self.code);
         kept.retain(|_, (module, _)| module.strong_count() > 0);
@@ -542,37 +450,38 @@ impl ViewRunner for WasmtimeRunner {
         });
     }
 
-    fn describe(
+    fn describer(
         &self,
         hash: [u8; 32],
         module: Code<'_>,
-        op: Vec<u8>,
-    ) -> rt::Fut<'static, Option<view_wire::methods::Description>> {
-        let kept = lock(&self.described).get(&hash).cloned();
-        let module = kept.is_none().then(|| {
-            let file = module.file.map(|(path, at)| (path.to_owned(), at));
-            (Arc::<[u8]>::from(module.bytes), file)
-        });
+    ) -> rt::Fut<'static, Option<Arc<dyn Describer>>> {
+        let bytes = Arc::<[u8]>::from(module.bytes);
+        let file = module.file.map(|(path, at)| (path.to_owned(), at));
         let (compiler, described) = (self.compiler.clone(), self.described.clone());
         Box::pin(async move {
             rt::task::blocking(move || {
-                let compiled = match kept {
-                    Some(compiled) => compiled,
+                let held = lock(&described).get(&hash).and_then(Weak::upgrade);
+                let module = match held {
+                    Some(module) => module,
                     None => {
-                        let compiled = module.and_then(|(bytes, file)| {
-                            let code = Code {
-                                bytes: &bytes,
-                                file: file.as_ref().map(|(path, at)| (path.as_path(), *at)),
-                            };
-                            view_meter::accepts(code.bytes).ok()?;
-                            let (compiled, _) = compiler.compiled(hash, code).ok()?;
-                            let bare = compiled.imports().len() == 0;
-                            bare.then(|| Arc::new(compiled))
-                        });
-                        lock(&described).entry(hash).or_insert(compiled).clone()
+                        let code = Code {
+                            bytes: &bytes,
+                            file: file.as_ref().map(|(path, at)| (path.as_path(), *at)),
+                        };
+                        view_meter::accepts(code.bytes).ok()?;
+                        let (compiled, _) = compiler.compiled(hash, code).ok()?;
+                        let bare = compiled.imports().len() == 0;
+                        if !bare {
+                            return None;
+                        }
+                        let module = Arc::new(compiled);
+                        let mut described = lock(&described);
+                        described.retain(|_, held| held.strong_count() > 0);
+                        described.insert(hash, Arc::downgrade(&module));
+                        module
                     }
                 };
-                ::describe::host::run(&compiler.engine, &*compiled?, &op)
+                Some(Arc::new(DescribeModule { compiler, module }) as Arc<dyn Describer>)
             })
             .await
             .ok()
@@ -619,7 +528,7 @@ impl ViewRunner for WasmtimeRunner {
             .chain(
                 lock(&self.described)
                     .iter()
-                    .filter_map(|(hash, module)| Some((*hash, module.clone()?, true))),
+                    .filter_map(|(hash, module)| Some((*hash, module.upgrade()?, true))),
             )
             .collect();
         held.into_iter()
@@ -637,12 +546,28 @@ impl ViewRunner for WasmtimeRunner {
     }
 }
 
+struct DescribeModule {
+    compiler: Arc<Compiler>,
+    module: Arc<Module>,
+}
+
+impl Describer for DescribeModule {
+    fn describe(&self, op: Vec<u8>) -> rt::Fut<'static, Option<view_wire::methods::Description>> {
+        let (compiler, module) = (self.compiler.clone(), self.module.clone());
+        Box::pin(async move {
+            let run = move || ::describe::host::run(&compiler.engine, &module, &op);
+            rt::task::blocking(run).await.ok().flatten()
+        })
+    }
+}
+
 /// One view's instance: where its calls run, what the last one left, and
 /// the landing its answers go to.
 pub struct WasmtimeInstance {
     hash: [u8; 32],
     meter: Arc<Mutex<Meter>>,
     land: Landing,
+    stopping: Arc<AtomicBool>,
     runs: Runs,
 }
 
@@ -652,6 +577,8 @@ enum Runs {
     Here(Box<Running>),
     /// On the instance's own thread, which takes each call off this channel.
     OnItsThread(std::sync::mpsc::Sender<Call>),
+    /// Nowhere: a call was ended, and the store went with it.
+    Ended,
 }
 
 /// One call into a view.
@@ -694,20 +621,57 @@ struct Running {
     store: Store<HostState>,
     exports: Exports,
     land: Landing,
+    stopping: Arc<AtomicBool>,
     _code_held_while_running: Arc<Module>,
+}
+
+/// Every call's answer once one was ended.
+fn ended() -> Landed {
+    Landed::Fault(Fault::Runner("the view was stopped".into()))
+}
+
+/// Runs `call`, which yields each time it has used [`view_runner::SLICE`] of fuel, until it answers; `None` at the second yield once `stopping`, and dropping it unwinds the view's stack.
+fn until_stopped<T>(
+    call: impl Future<Output = T>,
+    stopping: &AtomicBool,
+    land: &Landing,
+) -> Option<T> {
+    let mut call = std::pin::pin!(call);
+    let mut context = Context::from_waker(Waker::noop());
+    let mut a_slice_to_finish = false;
+    loop {
+        if let Poll::Ready(answered) = call.as_mut().poll(&mut context) {
+            return Some(answered);
+        }
+        land.past_a_slice();
+        if a_slice_to_finish {
+            return None;
+        }
+        a_slice_to_finish = stopping.load(Ordering::Acquire);
+    }
 }
 
 impl WasmtimeInstance {
     fn begin(&mut self, call: Call) {
-        match &mut self.runs {
-            Runs::Here(running) => running.answer(call, &self.meter),
-            Runs::OnItsThread(calls) => {
-                if calls.send(call).is_err() {
-                    let ended = Fault::Runner("the view's thread has ended".into());
-                    self.land.send(Landed::Fault(ended));
-                }
-            }
+        self.stopping.store(false, Ordering::Release);
+        let taken = match &mut self.runs {
+            Runs::Here(running) => match running.answer(call, &self.meter) {
+                Some(landed) => return self.land.send(landed),
+                None => false,
+            },
+            Runs::OnItsThread(calls) => calls.send(call).is_ok(),
+            Runs::Ended => false,
+        };
+        if !taken {
+            self.runs = Runs::Ended;
+            self.land.send(ended());
         }
+    }
+}
+
+impl Drop for WasmtimeInstance {
+    fn drop(&mut self) {
+        self.stop();
     }
 }
 
@@ -731,18 +695,20 @@ impl Calls {
             meter.took(&running);
             Some((running, Arc::new(Mutex::new(meter))))
         };
-        let seated = move |land: &Landing, meter, runs| {
+        let seated = move |land: &Landing, meter, stopping, runs| {
             land.send(Landed::Seated(Box::new(WasmtimeInstance {
                 hash,
                 meter,
                 land: land.clone(),
+                stopping,
                 runs,
             })));
         };
         match self {
             Self::InPlace => {
                 if let Some((running, meter)) = build(&land) {
-                    seated(&land, meter, Runs::Here(Box::new(running)));
+                    let stopping = running.stopping.clone();
+                    seated(&land, meter, stopping, Runs::Here(Box::new(running)));
                 }
             }
             Self::OnViewThreads => {
@@ -754,7 +720,9 @@ impl Calls {
                             return;
                         };
                         let (calls, called) = std::sync::mpsc::channel();
-                        seated(&destination, meter.clone(), Runs::OnItsThread(calls));
+                        let stopping = running.stopping.clone();
+                        let runs = Runs::OnItsThread(calls);
+                        seated(&destination, meter.clone(), stopping, runs);
                         running.answer_each(called, &meter);
                     });
                 if let Err(error) = spawned {
@@ -768,39 +736,27 @@ impl Calls {
 
 impl Running {
     fn answer_each(mut self, called: std::sync::mpsc::Receiver<Call>, meter: &Mutex<Meter>) {
-        for call in called {
+        while let Ok(call) = called.recv() {
             let answer = std::panic::AssertUnwindSafe(|| self.answer(call, meter));
-            if std::panic::catch_unwind(answer).is_err() {
-                lock(meter).ended();
-                let panicked = Fault::Runner("the view's thread panicked".into());
-                self.land.send(Landed::Fault(panicked));
-                return;
-            }
+            let last = match std::panic::catch_unwind(answer) {
+                Ok(Some(landed)) => {
+                    self.land.send(landed);
+                    continue;
+                }
+                Ok(None) => ended(),
+                Err(_) => Landed::Fault(Fault::Runner("the view's thread panicked".into())),
+            };
+            lock(meter).ended();
+            drop(called);
+            return self.land.send(last);
         }
     }
 
-    fn answer(&mut self, call: Call, meter: &Mutex<Meter>) {
+    /// The call's answer; `None` when it was ended, and the view is not entered again.
+    fn answer(&mut self, call: Call, meter: &Mutex<Meter>) -> Option<Landed> {
         arm(&mut self.store);
-        let store = &mut self.store;
-        let answered = match call {
-            Call::Init => self.exports.init(store).map(|()| Landed::Inited),
-            Call::Tick(events) => self
-                .exports
-                .tick(store, &events)
-                .map(|frame| Landed::Frame(FrameBytes::of(frame))),
-            Call::Snapshot => self.exports.snapshot(store).map(|state| match state {
-                Ok(state) => Landed::Snapshot(state),
-                Err(refusal) => Landed::SnapshotRefused(refusal),
-            }),
-            Call::Restore(state) => {
-                self.exports
-                    .restore(store, &state)
-                    .map(|restored| match restored {
-                        Ok(()) => Landed::Restored,
-                        Err(refusal) => Landed::RestoreRefused(refusal),
-                    })
-            }
-        };
+        let entered = self.exports.enter(&mut self.store, call);
+        let answered = until_stopped(entered, &self.stopping, &self.land)?;
         let mut measured = lock(meter);
         let landed = match answered {
             Ok(landed) => landed,
@@ -810,8 +766,7 @@ impl Running {
             }
         };
         measured.took(self);
-        drop(measured);
-        self.land.send(landed);
+        Some(landed)
     }
 
     fn fault(&mut self, error: &wasmtime::Error) -> Fault {
@@ -891,7 +846,9 @@ impl ViewInstance for WasmtimeInstance {
         crate::memory::resident(meter.memory_at as *const u8, meter.memory_bytes)
     }
 
-    fn stop(self: Box<Self>) {}
+    fn stop(&mut self) {
+        self.stopping.store(true, Ordering::Release);
+    }
 
     #[cfg(test)]
     fn memory_for_test(&self) -> &[u8] {
@@ -1105,10 +1062,32 @@ impl Exports {
         })
     }
 
+    async fn enter(&self, store: &mut Store<HostState>, call: Call) -> wasmtime::Result<Landed> {
+        Ok(match call {
+            Call::Init => {
+                self.init.call_async(store, ()).await?;
+                Landed::Inited
+            }
+            Call::Tick(events) => Landed::Frame(FrameBytes::of(self.tick(store, &events).await?)),
+            Call::Snapshot => match self.snapshot(store).await? {
+                Ok(state) => Landed::Snapshot(state),
+                Err(refusal) => Landed::SnapshotRefused(refusal),
+            },
+            Call::Restore(state) => match self.restore(store, &state).await? {
+                Ok(()) => Landed::Restored,
+                Err(refusal) => Landed::RestoreRefused(refusal),
+            },
+        })
+    }
+
     /// `bytes` in a buffer the view allocated and owns from the next call on.
-    fn give(&self, store: &mut Store<HostState>, bytes: &[u8]) -> wasmtime::Result<(u32, u32)> {
+    async fn give(
+        &self,
+        store: &mut Store<HostState>,
+        bytes: &[u8],
+    ) -> wasmtime::Result<(u32, u32)> {
         let len = u32::try_from(bytes.len())?;
-        let ptr = self.alloc.call(&mut *store, len)?;
+        let ptr = self.alloc.call_async(&mut *store, len).await?;
         self.memory.write(&mut *store, ptr as usize, bytes)?;
         Ok((ptr, len))
     }
@@ -1134,30 +1113,30 @@ impl Exports {
             .ok_or_else(|| wasmtime::Error::msg("the view's answer is not a result"))
     }
 
-    fn init(&self, store: &mut Store<HostState>) -> wasmtime::Result<()> {
-        self.init.call(store, ())
-    }
-
-    fn tick(&self, store: &mut Store<HostState>, events: &[u8]) -> wasmtime::Result<Vec<u8>> {
-        let (ptr, len) = self.give(store, events)?;
-        let packed = self.tick.call(&mut *store, (ptr, len))?;
+    async fn tick(&self, store: &mut Store<HostState>, events: &[u8]) -> wasmtime::Result<Vec<u8>> {
+        let (ptr, len) = self.give(store, events).await?;
+        let packed = self.tick.call_async(&mut *store, (ptr, len)).await?;
         self.answer(store, packed)
     }
 
     /// The view's state, or its own word that it cannot hand it over now.
-    fn snapshot(&self, store: &mut Store<HostState>) -> wasmtime::Result<Result<Vec<u8>, String>> {
-        let packed = exported(&self.snapshot, "snapshot")?.call(&mut *store, ())?;
+    async fn snapshot(
+        &self,
+        store: &mut Store<HostState>,
+    ) -> wasmtime::Result<Result<Vec<u8>, String>> {
+        let snapshot = exported(&self.snapshot, "snapshot")?;
+        let packed = snapshot.call_async(&mut *store, ()).await?;
         self.result(store, packed)
     }
 
-    fn restore(
+    async fn restore(
         &self,
         store: &mut Store<HostState>,
         state: &[u8],
     ) -> wasmtime::Result<Result<(), String>> {
         let restore = exported(&self.restore, "restore")?;
-        let (ptr, len) = self.give(store, state)?;
-        let packed = restore.call(&mut *store, (ptr, len))?;
+        let (ptr, len) = self.give(store, state).await?;
+        let packed = restore.call_async(&mut *store, (ptr, len)).await?;
         Ok(self.result(store, packed)?.map(|_| ()))
     }
 }
@@ -1285,40 +1264,6 @@ fn compile_into(
     Ok(CodeSource::Cold)
 }
 
-/// Its writer holds it locked ([`keep`]), and a process's locks end with it.
-fn being_written(path: &Path) -> bool {
-    std::fs::File::open(path)
-        .is_ok_and(|file| matches!(file.try_lock(), Err(std::fs::TryLockError::WouldBlock)))
-}
-
-fn scanned(dir: &Path, ledger: &mut Ledger) -> Vec<PathBuf> {
-    let (mut code, mut gone) = (Vec::new(), Vec::new());
-    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-        let (path, Ok(meta)) = (entry.path(), entry.metadata()) else {
-            continue;
-        };
-        if meta.is_file() && path.extension().is_some_and(|ext| ext == "cwasm") {
-            code.push((meta.modified().ok(), meta.len(), path));
-        } else if !being_written(&path) {
-            gone.push(path);
-        }
-    }
-    code.sort_by_key(|(used, ..)| *used);
-    for (_, bytes, path) in code {
-        gone.extend(ledger.kept(path, bytes));
-    }
-    gone
-}
-
-fn removed(paths: Vec<PathBuf>) {
-    for path in paths {
-        let _ = match path.is_dir() {
-            true => std::fs::remove_dir_all(&path),
-            false => std::fs::remove_file(&path),
-        };
-    }
-}
-
 /// Why a call failed: the trap itself, not the wrapper and backtrace
 /// wasmtime prints around it.
 fn first_line(error: &wasmtime::Error) -> String {
@@ -1334,7 +1279,6 @@ fn first_line(error: &wasmtime::Error) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::Duration;
 
     mod seating;
 
@@ -1414,7 +1358,8 @@ mod tests {
         };
         let first = prepare(&module(1));
         let bytes = std::fs::metadata(&first).expect("kept").len();
-        lock(&runner.compiler.ledger).limit = bytes * 5 / 2;
+        let kept = runner.compiler.dir.as_ref().expect("a code dir");
+        kept.limit_for_test(bytes * 5 / 2);
         let second = prepare(&module(2));
         prepare(&module(1));
         let third = prepare(&module(3));
@@ -1490,7 +1435,7 @@ mod tests {
     fn warned(run: impl FnOnce()) -> String {
         #[derive(Clone, Default)]
         struct Lines(Arc<Mutex<Vec<u8>>>);
-        impl Write for Lines {
+        impl std::io::Write for Lines {
             fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
                 lock(&self.0).extend_from_slice(bytes);
                 Ok(bytes.len())
@@ -1564,44 +1509,6 @@ mod tests {
         std::fs::write(&not_a_dir, b"a file").expect("write");
         let said = warned(|| keep(&not_a_dir.join("code.cwasm"), b"compiled"));
         assert!(said.contains("view_code_unkept"), "{said}");
-    }
-
-    /// The upkeep: code mapped least recently goes first until the rest
-    /// fits; a write nobody holds any more and what an older build kept go,
-    /// a write in hand stays.
-    #[test]
-    fn upkeep_drops_the_least_used_code_and_stale_leftovers() {
-        let dir = tempfile::tempdir().expect("tempdir");
-        let hours_ago = |hours: u64| SystemTime::now() - Duration::from_secs(hours * 3600);
-        let file = |path: &Path, bytes: usize, at: SystemTime| {
-            std::fs::write(path, vec![0; bytes]).expect("write");
-            std::fs::File::options()
-                .write(true)
-                .open(path)
-                .and_then(|file| file.set_modified(at))
-                .expect("touch");
-        };
-        let at = |name: &str| dir.path().join(name);
-        file(&at("old.cwasm"), 10, hours_ago(9));
-        file(&at("new.cwasm"), 10, hours_ago(1));
-        let (left, live) = (at("new.1-0.partial"), at("now.1-0.partial"));
-        file(&left, 1, SystemTime::now());
-        file(&live, 1, hours_ago(9));
-        let writer = std::fs::File::open(&live).expect("the write in hand");
-        writer.lock().expect("held");
-        // wasmtime's own cache, as an older build kept it
-        let modules = at("modules").join("wasmtime-46.0.3");
-        std::fs::create_dir_all(&modules).expect("dirs");
-        file(&modules.join("code"), 1, hours_ago(9));
-        std::fs::File::open(at("modules"))
-            .and_then(|dir| dir.set_modified(hours_ago(9)))
-            .expect("touch");
-        removed(scanned(dir.path(), &mut Ledger::new(15)));
-        assert!(!at("old.cwasm").exists());
-        assert!(at("new.cwasm").exists());
-        assert!(!left.exists());
-        assert!(live.exists());
-        assert!(!at("modules").exists());
     }
 
     /// A grow past the module's own maximum is refused and counts nothing:
@@ -1743,16 +1650,15 @@ mod tests {
             ([1; 32], "", true),
             ([2; 32], "(func $again return_call $again)", false),
         ] {
-            // an empty answer decodes to no description either way
+            let taken =
+                futures::executor::block_on(runner.describer(hash, Code::of(&module(more))));
+            assert_eq!(taken.is_some(), compiled, "{more}");
+            assert_eq!(runner.code_memory().len(), usize::from(compiled), "{more}");
+            drop(taken);
             assert!(
-                futures::executor::block_on(runner.describe(
-                    hash,
-                    Code::of(&module(more)),
-                    b"op".to_vec()
-                ))
-                .is_none()
+                runner.code_memory().is_empty(),
+                "{more}: kept though nothing holds it"
             );
-            assert_eq!(lock(&runner.described)[&hash].is_some(), compiled, "{more}");
         }
     }
 

@@ -96,6 +96,7 @@ pub(crate) trait Devices {
 
 struct Slot<L> {
     opened: Option<(Opening, L)>,
+    changed: bool,
     waits: bool,
     denied: bool,
 }
@@ -104,6 +105,7 @@ impl<L> Default for Slot<L> {
     fn default() -> Self {
         Self {
             opened: None,
+            changed: false,
             waits: false,
             denied: false,
         }
@@ -111,6 +113,11 @@ impl<L> Default for Slot<L> {
 }
 
 impl<L> Slot<L> {
+    fn opens(&mut self, opening: Opening, lease: L) {
+        self.opened = Some((opening, lease));
+        self.changed = false;
+    }
+
     fn asks_again(&mut self) {
         self.waits = false;
         self.denied = false;
@@ -133,11 +140,12 @@ impl<L> Slot<L> {
             .take()
             .is_some_and(|(opening, _)| opening.sounded.load(Ordering::Relaxed));
         self.denied = *status == Status::Denied;
-        self.waits = !sounded;
+        self.waits = !sounded && (self.denied || !self.changed);
     }
 
     fn devices_changed(&mut self) {
         self.waits = self.denied;
+        self.changed = true;
     }
 }
 
@@ -175,13 +183,7 @@ impl<L> Route<L> {
             Happened::DevicesChanged => {
                 self.microphone.devices_changed();
                 self.speaker.devices_changed();
-                let picked = self.choice.output.as_deref();
-                let picked_is_back =
-                    self.on_the_default && picked.is_some_and(|id| on.lists_speaker(id));
-                if picked_is_back {
-                    self.speaker.close();
-                    self.on_the_default = false;
-                }
+                self.returns_to_the_picked(on);
             }
             Happened::Microphone(number, status, name) if self.microphone.is(number) => {
                 if ended(&status) {
@@ -190,16 +192,21 @@ impl<L> Route<L> {
                 on.tell_microphone(status, name);
             }
             Happened::Speaker(number, status) if self.speaker.is(number) => {
-                match &status {
-                    Status::Starting => {}
-                    Status::Live => self.tell_routed(Ok(())),
-                    why => self.tell_routed(Err(why.clone())),
+                if status == Status::Live {
+                    self.tell_routed(Ok(()));
                 }
-                let mut told = status;
-                if ended(&told) {
-                    self.speaker.ended(&told);
-                    if self.falls_to_the_default(&told) {
+                let mut told = status.clone();
+                if ended(&status) {
+                    self.speaker.ended(&status);
+                    if self.falls_to_the_default(&status) {
                         told = Status::Starting;
+                    }
+                    if self.speaker.changed {
+                        self.returns_to_the_picked(on);
+                    }
+                    let is_asked_for_again = !self.speaker.waits && !self.on_the_default;
+                    if !is_asked_for_again {
+                        self.tell_routed(Err(status));
                     }
                 }
                 on.tell_speaker(Speaker {
@@ -220,6 +227,15 @@ impl<L> Route<L> {
             self.speaker.waits = false;
         }
         falls
+    }
+
+    fn returns_to_the_picked(&mut self, on: &impl Devices<Lease = L>) {
+        let picked = self.choice.output.as_deref();
+        let is_back = self.on_the_default && picked.is_some_and(|id| on.lists_speaker(id));
+        if is_back {
+            self.speaker.close();
+            self.on_the_default = false;
+        }
     }
 
     fn tell_routed(&mut self, routed: Result<(), Status>) {
@@ -243,7 +259,7 @@ impl<L> Route<L> {
             (true, false) if !self.microphone.waits => {
                 let opening = self.opening();
                 let lease = on.microphone(self.choice.input.clone(), opening.clone());
-                self.microphone.opened = Some((opening, lease));
+                self.microphone.opens(opening, lease);
             }
             (false, true) => {
                 self.microphone.close();
@@ -257,7 +273,7 @@ impl<L> Route<L> {
                 let device = self.choice.output.clone().filter(|_| !self.on_the_default);
                 let opening = self.opening();
                 let lease = on.speaker(device, opening.clone());
-                self.speaker.opened = Some((opening, lease));
+                self.speaker.opens(opening, lease);
             }
             (false, true) => {
                 self.speaker.close();
@@ -432,6 +448,77 @@ mod tests {
         );
         let news = live(&on);
         assert_eq!(told(&mut route, &on, news), ["speaker Live: "]);
+        assert!(told(&mut route, &on, Happened::DevicesChanged).is_empty());
+        let gone = |on: &Fake| {
+            let gone = Status::Gone("The speaker was disconnected.".into());
+            Happened::Speaker(last(&on.speakers, true), gone)
+        };
+        let news = gone(&on);
+        assert_eq!(
+            told(&mut route, &on, news),
+            ["speaker Starting: ", "opens speaker Some(\"headset\")"],
+            "it was back before its loss was heard"
+        );
+        let news = gone(&on);
+        assert_eq!(
+            told(&mut route, &on, news),
+            [
+                format!("speaker Starting: {INSTEAD}"),
+                "opens speaker None".into()
+            ],
+            "nothing came since"
+        );
+    }
+
+    #[test]
+    fn a_device_that_comes_while_an_opening_of_it_fails_is_asked_for_again_once() {
+        let headset = Some("headset".to_owned());
+        let on = Fake {
+            choice: Choice {
+                input: headset.clone(),
+                output: headset,
+            },
+            listed: vec!["headset"],
+            ..Default::default()
+        };
+        let mut route = Route::default();
+        route.settle(&on);
+        on.said();
+        let (tell, routed) = std::sync::mpsc::channel();
+        let news = Happened::Routed(Box::new(move |result| _ = tell.send(result)));
+        assert_eq!(
+            told(&mut route, &on, news),
+            ["opens speaker Some(\"headset\")"]
+        );
+        assert!(told(&mut route, &on, Happened::DevicesChanged).is_empty());
+        let not_there = |on: &Fake| {
+            let number = last(&on.microphones, false);
+            Happened::Microphone(number, Status::NoDevice, String::new())
+        };
+        let news = not_there(&on);
+        assert_eq!(
+            told(&mut route, &on, news),
+            ["microphone NoDevice", "opens microphone Some(\"headset\")"]
+        );
+        let news = not_there(&on);
+        assert_eq!(told(&mut route, &on, news), ["microphone NoDevice"]);
+        let not_there = |on: &Fake| Happened::Speaker(last(&on.speakers, false), Status::NoDevice);
+        let news = not_there(&on);
+        assert_eq!(
+            told(&mut route, &on, news),
+            ["speaker Starting: ", "opens speaker Some(\"headset\")"]
+        );
+        assert!(routed.try_recv().is_err(), "not answered while it opens");
+        let news = not_there(&on);
+        assert_eq!(
+            told(&mut route, &on, news),
+            [
+                format!("speaker Starting: {INSTEAD}"),
+                "opens speaker None".into()
+            ],
+            "with no change since, the system's own is taken"
+        );
+        assert_eq!(routed.try_recv(), Ok(Err(Status::NoDevice)));
     }
 
     #[test]
@@ -440,6 +527,7 @@ mod tests {
         let mut route = Route::default();
         route.settle(&on);
         on.said();
+        assert!(told(&mut route, &on, Happened::DevicesChanged).is_empty());
         let number = last(&on.microphones, false);
         let refused = Happened::Microphone(number, Status::Denied, String::new());
         assert_eq!(told(&mut route, &on, refused), ["microphone Denied"]);

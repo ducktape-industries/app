@@ -4,6 +4,13 @@
 use std::path::Path;
 use std::sync::Arc;
 
+#[cfg(feature = "test-support")]
+pub mod cases;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod code_dir;
+
+pub const SLICE: u64 = 250_000_000;
+
 pub trait ViewRunner: Send + Sync + 'static {
     fn prepare<'a>(
         &'a self,
@@ -12,12 +19,11 @@ pub trait ViewRunner: Send + Sync + 'static {
         view_bytes: usize,
     ) -> rt::Fut<'a, Result<Prepared, Failure>>;
     fn instantiate(&self, hash: [u8; 32], seat: SeatId, entries: Entries, land: Landing);
-    fn describe(
+    fn describer(
         &self,
         hash: [u8; 32],
         module: Code<'_>,
-        op: Vec<u8>,
-    ) -> rt::Fut<'static, Option<describe::Description>>;
+    ) -> rt::Fut<'static, Option<Arc<dyn Describer>>>;
     fn module(
         &self,
         hash: [u8; 32],
@@ -85,7 +91,7 @@ pub trait ViewInstance: Send {
     fn memory_resident(&self) -> Option<u64> {
         None
     }
-    fn stop(self: Box<Self>);
+    fn stop(&mut self);
     #[cfg(feature = "test-support")]
     fn memory_for_test(&self) -> &[u8] {
         unimplemented!("only the wasmtime instance lends its memory to a test")
@@ -136,10 +142,16 @@ impl Entries {
     }
 }
 
-#[derive(Clone, Debug)]
+pub trait Watch: Send + Sync {
+    fn past_a_slice(&self);
+    fn landed(&self);
+}
+
+#[derive(Clone)]
 pub struct Landing {
     sender: async_channel::Sender<Landed>,
     reads_frames: bool,
+    watch: Option<Arc<dyn Watch>>,
 }
 
 impl Landing {
@@ -156,11 +168,28 @@ impl Landing {
         let landing = Self {
             sender,
             reads_frames,
+            watch: None,
         };
         (landing, receiver)
     }
 
+    pub fn watched(self, watch: Arc<dyn Watch>) -> Self {
+        Self {
+            watch: Some(watch),
+            ..self
+        }
+    }
+
+    pub fn past_a_slice(&self) {
+        if let Some(watch) = &self.watch {
+            watch.past_a_slice();
+        }
+    }
+
     pub fn send(&self, landed: Landed) {
+        if let Some(watch) = &self.watch {
+            watch.landed();
+        }
         let landed = match landed {
             Landed::Frame(frame) if self.reads_frames => Landed::Frame(frame.read()),
             landed => landed,
@@ -234,6 +263,10 @@ impl std::fmt::Display for Fault {
             Self::Memory => f.write_str("the view is past the device's view memory setting"),
         }
     }
+}
+
+pub trait Describer: Send + Sync {
+    fn describe(&self, op: Vec<u8>) -> rt::Fut<'static, Option<describe::Description>>;
 }
 
 pub trait KeptModule: Send + Sync {

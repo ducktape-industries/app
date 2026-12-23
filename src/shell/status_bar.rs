@@ -1,6 +1,6 @@
 //! `pulse`, the node's status dot: a still green disc while the node answers, a calm grey breath
 //! while it reconnects, a quick red one while it is away; the bar's (`layers::StatusDot`), the
-//! node menu's and the disconnected footer's (`layers::ToastView`).
+//! node menu's and the disconnected row's (`layers::Notices`).
 
 pub(super) fn pulse(
     link: &ducktape_host::session::Link,
@@ -30,9 +30,8 @@ pub(super) fn pulse(
             let breath = move |at: Bounds<Pixels>, window: &Window| {
                 let within = at.scale(window.scale_factor());
                 PaintMotion {
-                    period: std::time::Duration::from_millis(period),
+                    round: MotionRound::Smooth(std::time::Duration::from_millis(period)),
                     delay: std::time::Duration::ZERO,
-                    steps: None,
                     essential: false,
                     within,
                     pose: std::rc::Rc::new(move |round| {

@@ -19,7 +19,7 @@ use gpui_kit::component::RoleOverride;
 use gpui_kit::component::input::{Input, InputState};
 use gpui_kit::{
     AnyElement, Context, Div, Entity, FontWeight, InteractiveElement as _, IntoElement,
-    ListAlignment, ListOffset, ListSizingBehavior, ListState, PaintMotion, PaintPose,
+    ListAlignment, ListOffset, ListSizingBehavior, ListState, MotionRound, PaintMotion, PaintPose,
     ParentElement as _, Pixels, PlayedExt as _, Role, SharedString, Stateful,
     StatefulInteractiveElement as _, Styled as _, Subscription, div, list, px, relative, svg,
 };
@@ -338,9 +338,8 @@ fn ring(id: String, palette: Palette) -> AnyElement {
                 let scale = window.scale_factor();
                 let within = at.scale(scale);
                 PaintMotion {
-                    period: RING_LAP,
+                    round: MotionRound::Smooth(RING_LAP),
                     delay: Duration::ZERO,
-                    steps: None,
                     essential: false,
                     within,
                     pose: Rc::new(move |lap| {

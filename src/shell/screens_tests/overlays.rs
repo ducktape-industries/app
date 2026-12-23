@@ -951,3 +951,75 @@ fn under_touch_the_card_is_the_phones_confirm_sheet(cx: &mut TestAppContext) {
     assert!(consent::front().is_none(), "Cancel answered it");
     assert!(!approved(&mut told), "and refused it");
 }
+
+#[gpui_kit::test]
+fn an_agent_is_asked_from_spotlight_only_while_a_network_runs_quickchat(cx: &mut TestAppContext) {
+    const QUICKCHAT: &str = ducktape_host::backend::quickchat::PROGRAM;
+    let mut seed = seeds::desk();
+    seed.roster = Default::default();
+    seed.session.chain = "asks".into();
+    let (view, mut native) = open(seed, cx);
+    let app = entities(&view, &mut native);
+    super::activate(&mut native);
+    let run = |programs: &[&str], native: &mut VisualTestContext| {
+        let roster = crate::runtime::Roster::listing(programs);
+        app.rail
+            .update(native, |rail, cx| rail.read_off(roster, cx));
+        native.run_until_parked();
+        native.update(draw);
+    };
+    let press = |keys: &str, native: &mut VisualTestContext| {
+        native.simulate_keystrokes(keys);
+        native.run_until_parked();
+        native.update(draw);
+    };
+    let chip = "Agent: Choose agent";
+    run(&["files"], &mut native);
+    press("secondary-e", &mut native);
+    assert_eq!(open_now(&view, &mut native), None);
+    show(&view, &mut native, Some(Overlay::Spotlight));
+    assert!(!shows(&mut native, "Ask"), "no network answers an ask");
+    press("tab", &mut native);
+    assert!(!shows(&mut native, chip), "Tab offered an ask");
+    show(&view, &mut native, None);
+
+    run(&["files", QUICKCHAT], &mut native);
+    press("secondary-e", &mut native);
+    assert_eq!(open_now(&view, &mut native), Some(Overlay::Spotlight));
+    assert!(shows(&mut native, "Ask"));
+    assert!(shows(&mut native, chip));
+    press("tab", &mut native);
+    assert!(!shows(&mut native, chip), "Tab goes back to Search");
+    press("tab", &mut native);
+    assert!(shows(&mut native, chip));
+
+    native.simulate_input("plan");
+    press("down", &mut native);
+    let spotlight = app
+        .windows
+        .read_with(&native, |windows, _| windows.spotlight().clone());
+    let now = |native: &VisualTestContext| {
+        spotlight.read_with(native, |spotlight, _| spotlight.get().clone())
+    };
+    assert_eq!(now(&native).menu, Some(0), "the agent menu is open");
+    press("escape", &mut native);
+    assert_eq!(now(&native).menu, None, "Escape closes the agent menu");
+    assert_eq!(open_now(&view, &mut native), Some(Overlay::Spotlight));
+    press("down", &mut native);
+    assert_eq!(now(&native).menu, Some(0));
+    assert_eq!(now(&native).searched.text, "", "an ask is no search");
+    run(&["files"], &mut native);
+    assert!(!shows(&mut native, "Ask"));
+    assert!(
+        !shows(&mut native, chip),
+        "Search is back once quickchat left"
+    );
+    assert_eq!(now(&native).query, "plan");
+    assert_eq!(
+        now(&native).searched.text,
+        "plan",
+        "what was typed is searched"
+    );
+    press("escape", &mut native);
+    assert_eq!(open_now(&view, &mut native), None, "one Escape closes it");
+}

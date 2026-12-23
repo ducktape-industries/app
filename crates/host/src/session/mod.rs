@@ -58,7 +58,7 @@ pub use slice::{Derived, Observed, Reads, Slice, on_runtime, read_once, spawn_on
 pub use teardown::{
     After, Phase, Row as TeardownRow, Step as TeardownStep, Teardown, TeardownState,
 };
-pub use toast::Toast;
+pub use toast::{SHOWN_FOR, Toast};
 pub use trails::Trails;
 pub use wakes::Wakes;
 #[cfg(test)]

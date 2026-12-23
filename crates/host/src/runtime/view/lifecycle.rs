@@ -1,5 +1,11 @@
 use super::*;
 
+/// Where a replacement's state comes from: in hand (or none), or asked of the drawn view.
+enum Handover {
+    Has(Option<Vec<u8>>),
+    Asked(async_channel::Receiver<Landed>),
+}
+
 /// The host's facts a drawn view holds for its replacement (`View::ambient`).
 pub struct Ambient {
     pub theme: Option<(bool, design::Look)>,
@@ -326,12 +332,16 @@ impl View {
     /// and its first tree verified ([`Self::prepared`]), each step begun
     /// once the one before landed. The seat's lock is held only to ask and
     /// to read an answer, never across a wait; the seat does not turn the
-    /// drawn view meanwhile (`Mounted::owned`).
+    /// drawn view meanwhile (`Mounted::owned`). A drawn view that died, or
+    /// that never answers its snapshot, hands over the state last kept of
+    /// it. Everything the new instance runs is dropped where the seat moves
+    /// past `generation`, so one that never returns holds up no newer code.
     pub async fn replacement(
         program: &'static str,
         code: &ViewCode,
         alive: &Arc<()>,
         mounted: &Arc<Mutex<Mounted>>,
+        generation: u64,
         shown: &str,
         timing: &mut LoadTiming,
     ) -> Result<Self, Failure> {
@@ -344,27 +354,30 @@ impl View {
             (asked, old.ambient(), connection, instance)
         };
         let state = match asked {
-            None => None,
-            Some(landing) => {
+            Handover::Has(state) => state,
+            Handover::Asked(landing) => {
                 let taken = Instant::now();
                 let landed = next(&landing).await;
                 let mut locked = lock(mounted);
                 let old = drawn(&mut locked, alive)?;
-                // the drawn view's page died under the snapshot: no fault of
-                // the view's; the seat's turn the swap's end wakes takes it
-                // up (`View::parked`), and the replacement waits
-                if let Landed::Fault(Fault::Runner(death)) = &landed {
-                    let refused = Failure::Refused(format!(
-                        "the view's instance died before it handed its state over ({death}); its replacement waits"
-                    ));
-                    old.parked = Some(landed);
-                    return Err(refused);
+                match landed {
+                    death @ Landed::Fault(Fault::Runner(_)) => {
+                        old.parked = Some(death);
+                        old.last_kept()
+                    }
+                    landed => old.handed_over(landed, instance, &code.hash, taken, timing),
                 }
-                old.handed_over(landed, instance, &code.hash, taken, timing)
             }
         };
-        let fresh = Self::seated_from(program, instance, code, shown, &connection, timing).await?;
-        Self::prepared(fresh, (state, ambient), shown, timing).await
+        let moved_on = |seat: &Mounted| seat.generation != generation;
+        let fresh = async {
+            let fresh =
+                Self::seated_from(program, instance, code, shown, &connection, timing).await?;
+            Self::prepared(fresh, (state, ambient), shown, timing).await
+        };
+        crate::runtime::seat::unless(mounted, moved_on, fresh)
+            .await
+            .unwrap_or_else(|| Err(Failure::Refused("the seat moved on".into())))
     }
 
     pub async fn revived(mounted: &Arc<Mutex<Mounted>>, alive: &Arc<()>) -> Result<Self, Failure> {
@@ -373,11 +386,18 @@ impl View {
             let mut locked = lock(mounted);
             let dead = drawn(&mut locked, alive)?;
             shown = shown_as(dead.program, &dead.running.code_hash());
-            let state = dead.kept.as_ref().and_then(|kept| kept.snapshot.clone());
-            (dead.sibling(&shown), state, dead.ambient())
+            (dead.sibling(&shown), dead.last_kept(), dead.ambient())
         };
         let fresh = sibling.await.map_err(Failure::Refused)?;
         Self::prepared(fresh, (state, ambient), &shown, &mut LoadTiming::default()).await
+    }
+
+    fn last_kept(&self) -> Option<Vec<u8>> {
+        self.kept.as_ref()?.snapshot.clone()
+    }
+
+    pub fn stop(&mut self) {
+        self.running.stop();
     }
 
     pub fn died_in_its_tick(&mut self, death: Landed) {
@@ -473,21 +493,25 @@ impl View {
         self.sync_keys();
     }
 
-    fn handover(&mut self, to: &[u8; 32]) -> Option<async_channel::Receiver<Landed>> {
+    fn handover(&mut self, to: &[u8; 32]) -> Handover {
+        if self.parked.is_some() {
+            return Handover::Has(self.last_kept());
+        }
         if self.ticks == 0 {
-            return None;
+            return Handover::Has(None);
         }
         if let Some(fault) = self.fault.clone() {
             state_dropped(self.program, Some(to), "view_stopped", &fault);
-            return None;
+            return Handover::Has(None);
         }
-        self.running.begin_snapshot();
-        Some(self.landing())
+        let landing = self.begin_state();
+        self.stop();
+        Handover::Asked(landing)
     }
 
     /// The handover [`Self::handover`] asked for, landed (`taken` when it
     /// was asked): the snapshot, or none when it traps (`to` starts clean).
-    /// A death is not one of these: [`Self::replacement`] parks it.
+    /// A death is not one of these: [`Self::replacement`] goes on from the state last kept.
     fn handed_over(
         &mut self,
         landed: Landed,
@@ -619,6 +643,8 @@ impl View {
             running,
             runner,
             landing: _,
+            #[cfg(feature = "door")]
+                call: _,
             tick_call: _,
             ticking: _,
             kept: _,
@@ -772,10 +798,13 @@ impl View {
         self.installed_generation.unwrap_or_default()
     }
 
-    pub fn heard_input_since_its_tick(&self) -> bool {
-        self.pending
-            .iter()
-            .any(|event| !matches!(event, wire::Event::Response { .. }))
+    pub fn has_input_to_answer(&self) -> bool {
+        let answers_no_more = self.fault.is_some() || self.parked.is_some();
+        !answers_no_more
+            && self
+                .pending
+                .iter()
+                .any(|event| !matches!(event, wire::Event::Response { .. }))
     }
 
     /// The view's state, or why it does not hand it over now. A trap ends
@@ -971,6 +1000,12 @@ impl View {
         ))
     }
 
+    pub fn placed_in(&mut self, instance: u64) {
+        self.instance = instance;
+        #[cfg(feature = "door")]
+        self.call.placed_in(instance);
+    }
+
     /// An instance of the prepared `code` seated by `runner`, its exports
     /// bound, nothing run yet: a fresh view is `init`ed, a replacement
     /// `restore`d. Its answers land on a channel of its own.
@@ -987,6 +1022,10 @@ impl View {
             Some(_) => Landing::channel(),
             None => Landing::reading_frames(),
         };
+        #[cfg(feature = "door")]
+        let call = crate::runtime::seat::past_a_slice::Call::of(instance);
+        #[cfg(feature = "door")]
+        let land = land.watched(call.clone());
         let entries = notifier.unwrap_or(crate::contract::Entries::View);
         runner.instantiate(code, SeatId(program, instance), entries, land);
         let running = match landing.recv().await {
@@ -1004,6 +1043,8 @@ impl View {
             held: Default::default(),
             program,
             instance,
+            #[cfg(feature = "door")]
+            call,
             listing,
             code: None,
             undeclared_logged: Vec::new(),

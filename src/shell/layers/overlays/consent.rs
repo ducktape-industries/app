@@ -108,7 +108,7 @@ impl OverlayLayer {
         let title = words.title;
         let focus = self.card.clone();
         let inset = self.inset(window, cx);
-        let (top, tall) = dialog_fit(f32::from(window.viewport_size().height), inset, TALL, 84.);
+        let (top, tall) = dialog_fit(self.room(window).1, inset, TALL, 84.);
         scrim(
             format!("consent-{ask}"),
             Role::Dialog,
@@ -184,7 +184,7 @@ impl OverlayLayer {
                     .bg(color(palette.border_strong)),
             );
         let inset = self.inset(window, cx);
-        let room = f32::from(window.viewport_size().height) - inset.top;
+        let room = self.room(window).1 - inset.top;
         let panel = div()
             .id(SharedString::from(format!("consent-{ask}")))
             .control(Role::Dialog, title)

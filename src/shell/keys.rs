@@ -8,7 +8,10 @@
 //! whether its network is past the launcher (`on_desk`, in every window: ⌘K
 //! works there even with something open), whether the desk's keys reach it
 //! (`desk`: the console on the desk, nothing open over it), and whether something is open over it
-//! (`overlay`). A view's text field takes its claimed keys, and a focused
+//! (`overlay`). A bound key runs its action and reaches no key listener, so what wants Tab, which
+//! the kit's window root binds, or Escape answers an action in its own part of the window: a menu
+//! says `menu`, and Spotlight says `asks` while Tab switches it between Search and Ask.
+//! A view's text field takes its claimed keys, and a focused
 //! view node the keys it consumes, at the keystroke interceptor, before any binding. An empty window's ↑↓ and Enter are its field's
 //! (`layers::EmptyPane` takes them), and Tab there moves focus. A desk window is a
 //! pane; an OS window's root is a `WindowRoot`.
@@ -114,6 +117,7 @@ gpui_kit::actions!(
         CloseOverlay,
         MenuTab,
         MenuTabBack,
+        SwitchMode,
         TextLarger,
         TextSmaller,
         TextReset,
@@ -167,6 +171,8 @@ pub(super) const CONTEXT: &str = "Ducktape";
 
 pub(super) const MENU: &str = "menu";
 
+pub(super) const ASKS: &str = "asks";
+
 pub(crate) fn bind(cx: &mut gpui_kit::App) {
     const DESK: Option<&str> = Some("Ducktape && desk");
     let mut bindings = vec![
@@ -187,6 +193,7 @@ pub(crate) fn bind(cx: &mut gpui_kit::App) {
         KeyBinding::new("escape", CloseOverlay, Some("Ducktape && overlay")),
         KeyBinding::new("tab", MenuTab, Some(MENU)),
         KeyBinding::new("shift-tab", MenuTabBack, Some(MENU)),
+        KeyBinding::new("tab", SwitchMode, Some(ASKS)),
         KeyBinding::new(secondary("="), TextLarger, None),
         KeyBinding::new(secondary("+"), TextLarger, None),
         KeyBinding::new(secondary("-"), TextSmaller, None),
@@ -335,6 +342,8 @@ impl WindowRoot {
         cx: &mut Context<Self>,
     ) -> gpui_kit::Stateful<gpui_kit::Div> {
         use gpui_kit::InteractiveElement as _;
+        use gpui_kit::prelude::FluentBuilder as _;
+        let asks = self.drawn.read(cx).get().asks;
         root.key_context(self.key_context(cx))
             .on_action(|_: &gpui_kit::base::input::Copy, window, cx| {
                 crate::render::pointer::copy(window, cx)
@@ -392,10 +401,12 @@ impl WindowRoot {
                 let windows = this.app.windows.clone();
                 cx.defer(move |cx| windows.update(cx, |windows, cx| windows.toggle_spotlight(cx)));
             }))
-            .on_action(cx.listener(|this, _: &AskSpotlight, _, cx| {
-                let windows = this.app.windows.clone();
-                cx.defer(move |cx| windows.update(cx, |windows, cx| windows.ask_spotlight(cx)));
-            }))
+            .when(asks, |root| {
+                root.on_action(cx.listener(|this, _: &AskSpotlight, _, cx| {
+                    let windows = this.app.windows.clone();
+                    cx.defer(move |cx| windows.update(cx, |windows, cx| windows.ask_spotlight(cx)));
+                }))
+            })
             .on_action(cx.listener(|this, _: &OpenSettings, _, cx| {
                 let windows = this.app.windows.clone();
                 cx.defer(move |cx| {

@@ -25,7 +25,7 @@ pub(super) fn lent() -> Option<Lent> {
 /// The host's band, over every window's rank and every priority a view
 /// asks for: each window draws at its rank (`PaneLayer`), and a view's
 /// draws inside its window's; the host's layers over the desk (its dialogs,
-/// the bar's menus, the footer) defer at `HOST_BAND + n`, so no window and
+/// the bar's menus, what was done) defer at `HOST_BAND + n`, so no window and
 /// no view draw paints or takes a click above them.
 pub const HOST_BAND: usize = usize::MAX / 2;
 

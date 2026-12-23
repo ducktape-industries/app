@@ -28,6 +28,7 @@ pub(super) fn help_view(
     look: design::Look,
     dark: bool,
     layout: crate::backend::Layout,
+    asks: bool,
     on_top: bool,
     t: ducktape_host::locale::Tongue,
 ) -> gpui_kit::AnyElement {
@@ -97,18 +98,7 @@ pub(super) fn help_view(
                 "{n}은(는) 빈 창을 엽니다. 프로그램 이름 일부를 입력하고 ↑↓로 고른 뒤 ↵로 여세요."
             ),
         ),
-        t.says(
-            format!(
-                "{k} searches programs, networks and actions from anywhere. Tab there, or {}, \
-                 switches it to Ask: what you type goes to an agent as a new quickchat.",
-                chord_label("E")
-            ),
-            format!(
-                "{k}은(는) 어디서든 프로그램, 네트워크, 동작을 찾습니다. 거기서 Tab이나 {}를 누르면 \
-                 묻기로 바뀌어, 입력한 내용이 새 퀵챗으로 에이전트에게 갑니다.",
-                chord_label("E")
-            ),
-        ),
+        spotlight_words(&k, asks, t),
     ];
     let open: Vec<String> = click.into_iter().chain(open).collect();
     let windows = [
@@ -347,6 +337,27 @@ pub(super) fn help_view(
         .into_any_element()
 }
 
+fn spotlight_words(search: &str, asks: bool, t: ducktape_host::locale::Tongue) -> String {
+    let finds = t.says(
+        format!("{search} searches programs, networks and actions from anywhere."),
+        format!("{search}은(는) 어디서든 프로그램, 네트워크, 동작을 찾습니다."),
+    );
+    if !asks {
+        return finds;
+    }
+    let ask = chord_label("E");
+    let sends = t.says(
+        format!(
+            "Tab there, or {ask}, switches it to Ask: what you type goes to an agent as a new \
+             quickchat."
+        ),
+        format!(
+            "거기서 Tab이나 {ask}를 누르면 묻기로 바뀌어, 입력한 내용이 새 퀵챗으로 에이전트에게 갑니다."
+        ),
+    );
+    format!("{finds} {sends}")
+}
+
 fn snap_label() -> String {
     match super::keys::mac_labels() {
         true => "⌘⇧←→↑↓".to_owned(),
@@ -462,7 +473,7 @@ fn chrome_words_ko(layout: crate::backend::Layout) -> ChromeWords {
 
 #[cfg(test)]
 mod tests {
-    use super::chrome_words;
+    use super::{chrome_words, spotlight_words};
     use crate::backend::Layout;
     use ducktape_host::locale::Tongue;
 
@@ -481,6 +492,14 @@ mod tests {
         assert!(!sidebar.line.contains("to switch networks;"));
         assert!(menu_bar.line.contains("Manage networks…"));
         assert!(sidebar.line.contains("Manage networks…"));
+    }
+
+    #[test]
+    fn search_is_told_with_ask_only_where_an_agent_can_be_asked() {
+        let told = |asks| spotlight_words("K", asks, Tongue::English);
+        assert!(told(true).contains("switches it to Ask"));
+        assert!(!told(false).contains("Ask"));
+        assert!(told(false).contains("searches programs"));
     }
 
     #[test]

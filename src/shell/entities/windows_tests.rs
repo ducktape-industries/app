@@ -215,7 +215,7 @@ fn a_link_opens_the_seat_and_a_bad_one_toasts(cx: &mut TestAppContext) {
         session.seed(state, cx);
     });
     listed(&app, &["link-test-here", "link-test-away"], cx);
-    let toast = |cx: &TestAppContext| app.toast.read_with(cx, |toast, _| toast.get().clone());
+    let toast = |cx: &TestAppContext| app.toast.read_with(cx, |toast, _| toast.standing().clone());
     let open = |link: &str, cx: &mut TestAppContext| {
         app.windows.update(cx, |windows, cx| {
             windows.open_link(&windows.home().clone(), link, None, cx)
@@ -574,10 +574,10 @@ fn a_views_link_pane_opens_beside_it_behind_or_in_front(cx: &mut TestAppContext)
     );
 }
 
-/// The same link notice while it is up is not shown again, so a view
-/// repeating a bad link cannot keep the notice up past its time.
+/// A link that opens nothing says so until the reader has read it, and the same link again while
+/// that is up draws nothing.
 #[gpui_kit::test]
-fn a_repeated_link_notice_does_not_restart_the_toast(cx: &mut TestAppContext) {
+fn a_bad_links_notice_stays_and_the_same_one_again_is_no_news(cx: &mut TestAppContext) {
     let (app, _) = console(cx);
     app.session.update(cx, |session, cx| {
         let mut state = SessionState::booted(&ducktape_host::session::KnownState::load());
@@ -585,7 +585,8 @@ fn a_repeated_link_notice_does_not_restart_the_toast(cx: &mut TestAppContext) {
         session.seed(state, cx);
     });
     listed(&app, &["notice-test"], cx);
-    let toast = |cx: &TestAppContext| app.toast.read_with(cx, |toast, _| toast.get().clone());
+    let (seen, _seen) = notifies(&app.toast, cx);
+    let toast = |cx: &TestAppContext| app.toast.read_with(cx, |toast, _| toast.standing().clone());
     let open = |cx: &mut TestAppContext| {
         app.windows.update(cx, |windows, cx| {
             windows.open_link(
@@ -597,18 +598,15 @@ fn a_repeated_link_notice_does_not_restart_the_toast(cx: &mut TestAppContext) {
         })
     };
     open(cx);
-    assert!(toast(cx).contains("notice-test-nowhere"), "{:?}", toast(cx));
+    let said = toast(cx);
+    assert!(said.contains("notice-test-nowhere"), "{said:?}");
     cx.executor()
-        .advance_clock(std::time::Duration::from_millis(3000));
+        .advance_clock(ducktape_host::session::SHOWN_FOR * 10);
     cx.run_until_parked();
+    assert_eq!(toast(cx), said, "a failure went by itself");
     open(cx);
-    cx.executor()
-        .advance_clock(std::time::Duration::from_millis(700));
     cx.run_until_parked();
-    assert!(
-        toast(cx).is_empty(),
-        "the repeated notice restarted the toast"
-    );
+    assert_eq!((toast(cx), seen.get()), (said, 1));
 }
 
 /// A pick and a link both land in the console's desk at once, each of
@@ -655,7 +653,10 @@ fn spotlight_and_links_both_land_in_the_desk_and_leaving_clears_it(cx: &mut Test
         "a link opened a program of the network left"
     );
     assert!(programs(&app, key, cx).is_empty());
-    assert!(!app.toast.read_with(cx, |toast, _| toast.get().is_empty()));
+    assert!(
+        !app.toast
+            .read_with(cx, |toast, _| toast.standing().is_empty())
+    );
 }
 
 /// A badge set before its view opens stays until the view clears it.
@@ -673,37 +674,110 @@ fn opening_a_view_keeps_its_badge_until_the_view_clears_it(cx: &mut TestAppConte
     assert!(app.rail.read_with(cx, |rail, _| rail.badges().is_empty()));
 }
 
-/// A toast shows for 3.6 s on its own clock and takes itself down: one
+/// What was done is said for 3.6 s on its own clock and goes by itself: one
 /// notify up, one down, none between.
 #[gpui_kit::test]
-fn a_toast_dismisses_itself_after_3_6_s_with_two_notifies(cx: &mut TestAppContext) {
+fn what_was_done_is_said_for_3_6_s_with_two_notifies(cx: &mut TestAppContext) {
     let app = cx.update(entities);
     let (seen, _seen) = notifies(&app.toast, cx);
-    app.toast
-        .update(cx, |toast, cx| toast.show("Saved.".into(), cx));
-    assert_eq!(
-        app.toast.read_with(cx, |toast, _| toast.get().clone()),
-        "Saved."
-    );
+    let up = |cx: &TestAppContext| app.toast.read_with(cx, |toast, _| toast.passing().clone());
+    let say = |cx: &mut TestAppContext| {
+        app.toast
+            .update(cx, |toast, cx| toast.done("Saved.".into(), cx))
+    };
+    say(cx);
+    assert_eq!(up(cx), "Saved.");
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(3500));
     cx.run_until_parked();
-    assert_eq!(seen.get(), 1, "the toast moved before its time");
     assert_eq!(
-        app.toast.read_with(cx, |toast, _| toast.get().clone()),
-        "Saved."
+        (up(cx).as_str(), seen.get()),
+        ("Saved.", 1),
+        "it moved before its time"
     );
     cx.executor()
         .advance_clock(std::time::Duration::from_millis(200));
     cx.run_until_parked();
-    assert!(app.toast.read_with(cx, |toast, _| toast.get().is_empty()));
-    assert_eq!(seen.get(), 2);
-    // the same notice again notifies nothing on its way up
+    assert_eq!((up(cx).as_str(), seen.get()), ("", 2));
+    say(cx);
+    say(cx);
+    assert_eq!(seen.get(), 3, "the same notice again is no news");
+}
+
+/// What failed is said until the reader dismisses it, however long that is and whatever is done
+/// meanwhile; a node not reached is said until a node is reached for again.
+#[gpui_kit::test]
+fn a_failure_stays_until_it_is_dismissed_or_no_longer_so(cx: &mut TestAppContext) {
+    use ducktape_host::session::{SHOWN_FOR, SessionEvent};
+    let app = cx.update(entities);
+    let up = |cx: &TestAppContext| app.toast.read_with(cx, |toast, _| toast.standing().clone());
+    let say = |event: SessionEvent, cx: &mut TestAppContext| {
+        app.session.update(cx, |_, cx| cx.emit(event));
+        cx.run_until_parked();
+    };
+    let long_after = |cx: &mut TestAppContext| {
+        app.toast
+            .update(cx, |toast, cx| toast.done("Copied".into(), cx));
+        cx.executor().advance_clock(SHOWN_FOR * 10);
+        cx.run_until_parked();
+    };
+    say(SessionEvent::Failed("Not saved.".into()), cx);
+    long_after(cx);
+    assert_eq!(up(cx), "Not saved.");
+    say(SessionEvent::Reaching, cx);
+    assert_eq!(up(cx), "Not saved.", "reaching a node saved nothing");
+    app.toast.update(cx, |toast, cx| toast.dismiss(cx));
+    assert_eq!(up(cx), "");
+
+    let missed = "Nothing answered.";
     app.toast
-        .update(cx, |toast, cx| toast.show("Again.".into(), cx));
-    app.toast
-        .update(cx, |toast, cx| toast.show("Again.".into(), cx));
-    assert_eq!(seen.get(), 3);
+        .update(cx, |toast, cx| toast.unreached(missed.into(), cx));
+    long_after(cx);
+    assert_eq!(up(cx), "Nothing answered.");
+    say(SessionEvent::Reaching, cx);
+    assert_eq!(up(cx), "", "a node is being reached for");
+}
+
+fn close_console(app: &Entities, key: WindowKey, cx: &mut TestAppContext) {
+    let handle = (app.windows).read_with(cx, |windows, _| windows.handles()[&key]);
+    cx.update_window(handle, |_, window, _| window.remove_window())
+        .unwrap();
+    cx.run_until_parked();
+    assert_eq!(window_count(app, cx), 0, "the console never closed");
+}
+
+#[gpui_kit::test]
+fn the_app_outlives_its_last_window_until_quit(cx: &mut TestAppContext) {
+    let (app, key) = console(cx);
+    close_console(&app, key, cx);
+    assert!(!cx.quit_asked(), "closing the last window quit the app");
+    app.windows.update(cx, |windows, cx| {
+        windows.launched(crate::shell::Launch::default(), cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(window_count(&app, cx), 1, "a later launch opened no window");
+    app.windows.update(cx, |windows, cx| windows.quit(cx));
+    cx.run_until_parked();
+    assert!(cx.quit_asked(), "Quit left the app running");
+}
+
+#[gpui_kit::test]
+fn a_link_opened_with_every_window_closed_opens_its_program(cx: &mut TestAppContext) {
+    const PROGRAM: &str = "windowless-link";
+    let (app, key) = console(cx);
+    listed(&app, &[PROGRAM], cx);
+    close_console(&app, key, cx);
+    app.windows.update(cx, |windows, cx| {
+        let home = windows.home().clone();
+        windows.open_link(&home, &format!("duck://{PROGRAM}/room/9"), None, cx)
+    });
+    cx.run_until_parked();
+    let console = app.windows.read_with(cx, |windows, _| windows.console());
+    let console = console.expect("the link opened no window");
+    assert_eq!(
+        routed(&app, console, PROGRAM, cx).as_deref(),
+        Some("room/9")
+    );
 }
 
 /// A node answering (`SessionEvent::Connected`) brings the console back:
@@ -899,7 +973,7 @@ fn the_windows_follow_what_opens_over_a_desk(cx: &mut TestAppContext) {
         .account
         .read_with(cx, |account, _| account.get().approve.clone());
     assert_eq!(found, None, "Approve closed and kept what it found");
-    let toast = app.toast.read_with(cx, |toast, _| toast.get().clone());
+    let toast = app.toast.read_with(cx, |toast, _| toast.passing().clone());
     assert!(toast.starts_with("Approved."), "{toast:?}");
 }
 

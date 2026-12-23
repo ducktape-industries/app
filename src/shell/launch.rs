@@ -10,6 +10,7 @@ use super::*;
 use crate::profile::Start;
 use ducktape_host::contract::OsServices;
 use futures::StreamExt as _;
+use futures::channel::mpsc::{UnboundedReceiver, UnboundedSender};
 use gpui_kit::AsyncApp;
 use std::sync::Arc;
 
@@ -60,19 +61,35 @@ fn started(boot: Boot, os: Arc<dyn OsServices>, start: Start) {
     application.on_open_urls(move |urls| {
         let _ = url_sender.unbounded_send(urls);
     });
+    let (handed, launches) = futures::channel::mpsc::unbounded::<crate::profile::Launch>();
+    let started_again = handed.clone();
+    application.on_reopen(move |_| {
+        let _ = started_again.unbounded_send(crate::profile::Launch::default());
+    });
+    let later = Later {
+        urls,
+        handed,
+        launches,
+    };
     application.run(move |cx| {
         crate::perf::mark("gpui");
         gpui_kit::init(cx);
         initialize_rendering(cx);
         crate::perf::mark("fonts");
         match start {
-            Start::Now(profile, launch) => booted(boot, os, profile, launch, urls, cx),
+            Start::Now(profile, launch) => booted(boot, os, profile, launch, later, cx),
             Start::WhenFree(busy, launch) => super::busy::wait(busy, cx, move |profile, cx| {
                 crate::update::boot();
-                booted(boot, os, profile, launch, urls, cx)
+                booted(boot, os, profile, launch, later, cx)
             }),
         }
     });
+}
+
+struct Later {
+    urls: UnboundedReceiver<Vec<String>>,
+    handed: UnboundedSender<crate::profile::Launch>,
+    launches: UnboundedReceiver<crate::profile::Launch>,
 }
 
 fn booted(
@@ -80,9 +97,14 @@ fn booted(
     os: Arc<dyn OsServices>,
     profile: crate::profile::Profile,
     launch: crate::profile::Launch,
-    mut urls: futures::channel::mpsc::UnboundedReceiver<Vec<String>>,
+    later: Later,
     cx: &mut gpui_kit::App,
 ) {
+    let Later {
+        mut urls,
+        handed,
+        mut launches,
+    } = later;
     keys::bind(cx);
     keys::menus(false, cx);
     let posted = entities::posted();
@@ -133,13 +155,14 @@ fn booted(
         }
     })
     .detach();
-    let (handed, mut launches) = futures::channel::mpsc::unbounded::<crate::profile::Launch>();
     if let Some(error) = profile.unbound() {
         let said = ducktape_host::locale::Tongue::of(cx).says(
             format!("A second launch of Ducktape can't hand over to this one: {error}"),
             format!("두 번째로 실행한 Ducktape가 이쪽으로 넘겨주지 못합니다: {error}"),
         );
-        entities.toast.update(cx, |toast, cx| toast.show(said, cx));
+        entities
+            .toast
+            .update(cx, |toast, cx| toast.failed(said, cx));
     }
     let gateway = profile.serve(move |launch| handed.unbounded_send(launch).is_ok());
     let (gateway_asks, mut gateway_asked) =
@@ -153,7 +176,9 @@ fn booted(
             format!("Sessions outside the app can't reach it: {error}"),
             format!("앱 밖의 세션이 앱에 닿지 못합니다: {error}"),
         );
-        entities.toast.update(cx, |toast, cx| toast.show(said, cx));
+        entities
+            .toast
+            .update(cx, |toast, cx| toast.failed(said, cx));
     }
     let gateway_app = entities.clone();
     cx.spawn(async move |cx: &mut AsyncApp| {
@@ -260,6 +285,16 @@ fn booted(
                     .flat_map(|net| net.seats.read(cx).stopped(cx))
                     .collect()
             };
+            let working_nets = settle_nets.clone();
+            let working = move |cx: &gpui_kit::App| {
+                let Some(nets) = working_nets.upgrade() else {
+                    return Vec::new();
+                };
+                let nets = nets.read(cx).held();
+                nets.iter()
+                    .flat_map(|net| net.seats.read(cx).working(cx))
+                    .collect()
+            };
             let settle = move |cx: &mut gpui_kit::App| {
                 let nets = settle_nets
                     .upgrade()
@@ -281,6 +316,7 @@ fn booted(
                 views: &views,
                 reach: &crate::ax::reach,
                 stopped: &stopped,
+                working: &working,
             };
             crate::ax::serve(calls, door, cx).await;
         })

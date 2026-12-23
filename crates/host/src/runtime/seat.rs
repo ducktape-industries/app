@@ -132,6 +132,19 @@ impl Mounted {
         self.generation
     }
 
+    /// Whatever wanted the seat is gone (its pane closed, its network was let go): what runs for it hears it and ends, whatever the view does.
+    pub(super) fn leave(&mut self) {
+        if let Slot::Ready(view) = &mut self.slot {
+            view.stop();
+        }
+        self.instance = 0;
+        self.generation += 1;
+        self.swap = None;
+        self.to_start = None;
+        self.wake.send_replace(());
+    }
+
+    /// A seat that was left, stepped back to its listing and code for the next pane; whether it has any.
     fn step_back(&mut self) -> bool {
         if self.owned {
             return false;
@@ -145,11 +158,6 @@ impl Mounted {
             Slot::Faced(_) => {}
             _ => return false,
         }
-        self.instance = 0;
-        self.generation += 1;
-        self.swap = None;
-        self.to_start = None;
-        self.wake.send_replace(());
         true
     }
 
@@ -486,12 +494,18 @@ pub(super) fn let_go(network: &Network, program: &'static str, instance: u64) {
     let Some(seat) = lock(&network.seats).remove(&(program, instance)) else {
         return;
     };
-    put_back(network, program, &seat);
+    let put_back_already = lock(&seat).instance != instance;
+    if !put_back_already {
+        put_back(network, program, &seat);
+    }
 }
 
 fn put_back(network: &Network, program: &'static str, seat: &Arc<Mutex<Mounted>>) {
     let mut registry = lock(&network.seats);
-    let spare = !registry.contains_key(&(program, 0)) && lock(seat).step_back();
+    let mut left = lock(seat);
+    left.leave();
+    let spare = !registry.contains_key(&(program, 0)) && left.step_back();
+    drop(left);
     if spare {
         registry.insert((program, 0), seat.clone());
     }
@@ -535,7 +549,7 @@ pub(super) fn mounted(
     let mut locked = lock(&seat);
     locked.instance = instance;
     if let Slot::Ready(view) = &mut locked.slot {
-        view.instance = instance;
+        view.placed_in(instance);
     }
     let first = locked.generation == 0;
     let overridden = view_override(program).is_some();
@@ -1165,7 +1179,7 @@ fn install(
     } = &mut *locked;
     match loaded {
         Loaded::Fresh(mut view) => {
-            view.instance = *instance;
+            view.placed_in(*instance);
             view.installed_generation = Some(generation);
             view.report_display_truncation();
             *slot = Slot::Ready(view);
@@ -1212,9 +1226,33 @@ fn install(
                 timing: std::mem::take(timing),
             }));
             *retry = Some(Retry { code: None });
+            if let Slot::Ready(view) = slot {
+                view.stop();
+            }
         }
     }
     false
+}
+
+/// `step`, or `None` once `gone` is true of the seat: the step is dropped where it waits, and the instance it was making ends with it.
+pub(super) async fn unless<T>(
+    mounted: &Mutex<Mounted>,
+    gone: impl Fn(&Mounted) -> bool,
+    step: impl Future<Output = T>,
+) -> Option<T> {
+    use futures::future::{Either, select};
+    let mut woken = lock(mounted).wake.subscribe();
+    let went = async {
+        while !gone(&lock(mounted)) {
+            if woken.changed().await.is_err() {
+                return;
+            }
+        }
+    };
+    match select(std::pin::pin!(step), std::pin::pin!(went)).await {
+        Either::Left((done, _)) => Some(done),
+        Either::Right(_) => None,
+    }
 }
 
 pub(super) async fn swap_in(mounted: Arc<Mutex<Mounted>>, program: &'static str) {
@@ -1229,10 +1267,7 @@ pub(super) async fn swap_in(mounted: Arc<Mutex<Mounted>>, program: &'static str)
         let Slot::Ready(old) = &locked.slot else {
             return;
         };
-        let not_now = old.ticking()
-            || locked.owned
-            || old.parked.is_some()
-            || old.heard_input_since_its_tick();
+        let not_now = old.ticking() || locked.owned || old.has_input_to_answer();
         if not_now {
             locked.swap = Some(pending);
             return;
@@ -1249,7 +1284,16 @@ pub(super) async fn swap_in(mounted: Arc<Mutex<Mounted>>, program: &'static str)
         asked_of,
         mut timing,
     } = *pending;
-    let prepared = View::replacement(program, &code, &alive, &mounted, &shown, &mut timing).await;
+    let prepared = View::replacement(
+        program,
+        &code,
+        &alive,
+        &mounted,
+        generation,
+        &shown,
+        &mut timing,
+    )
+    .await;
     let waited = Instant::now();
     let mut locked = lock(&mounted);
     timing.lock_wait = waited.elapsed();
@@ -1288,7 +1332,7 @@ pub(super) async fn swap_in(mounted: Arc<Mutex<Mounted>>, program: &'static str)
         let swapped_in = prepared.and_then(|fresh| swapped(slot, Box::new(fresh), &alive));
         match swapped_in {
             Ok(mut fresh) => {
-                fresh.instance = *instance;
+                fresh.placed_in(*instance);
                 fresh.installed_generation = Some(generation);
                 fresh.report_display_truncation();
                 log_source(program, fresh.hash.as_ref(), "Swapped", generation, "");
@@ -1341,13 +1385,16 @@ pub(super) async fn start_in(mounted: Arc<Mutex<Mounted>>, program: &'static str
         mut timing,
         ..
     } = *pending;
-    let started = async {
+    let start = async {
         let on = asked_of.current();
         let fresh = View::seated_from(program, instance, &code, &shown, &on, &mut timing).await?;
         let left = super::left::take(&on, program, instance, &props);
         fresh.started_from(left, &shown, &mut timing).await
-    }
-    .await;
+    };
+    let moved_on = |seat: &Mounted| seat.generation != generation;
+    let Some(started) = unless(&mounted, moved_on, start).await else {
+        return;
+    };
     let (state, reason) = match &started {
         Ok(_) => ("Ready", String::new()),
         Err(failure) => ("Failed", failure.to_string()),
@@ -1433,6 +1480,9 @@ pub(super) async fn leave_in(
         .filter(|view| view.ticking())
         .map(|view| view.landing());
     if let Some(landing) = in_flight {
+        if let Some(view) = left_view(&mut lock(&mounted), &alive) {
+            view.stop();
+        }
         let landed = super::view::next(&landing).await;
         if let Some(view) = left_view(&mut lock(&mounted), &alive) {
             view.left_its_tick(landed);
@@ -1440,7 +1490,11 @@ pub(super) async fn leave_in(
     }
     let asked = left_view(&mut lock(&mounted), &alive)
         .filter(|view| view.fault.is_none())
-        .map(|view| view.begin_state());
+        .map(|view| {
+            let landing = view.begin_state();
+            view.stop();
+            landing
+        });
     if let Some(landing) = asked {
         let landed = super::view::next(&landing).await;
         let state =
@@ -1461,37 +1515,48 @@ fn left_view<'a>(locked: &'a mut Mounted, alive: &Arc<()>) -> Option<&'a mut Vie
 }
 
 pub(super) async fn take_up(mounted: Arc<Mutex<Mounted>>) {
-    let (alive, death, generation) = {
+    let (alive, death, generation, pane) = {
         let mut locked = lock(&mounted);
-        if locked.owned {
+        if locked.owned || locked.swap.is_some() {
             return;
         }
+        let pane = locked.instance;
         let Slot::Ready(view) = &mut locked.slot else {
             return;
         };
         if view.ticking() {
             return;
         }
-        let Some(Landed::Fault(Fault::Runner(death))) = view.parked.take() else {
+        let Some(Landed::Fault(Fault::Runner(death))) = &view.parked else {
             return;
         };
+        let death = death.clone();
         let alive = view.alive.clone();
         let generation = view.installed_generation;
         locked.owned = true;
-        (alive, death, generation)
+        (alive, death, generation, pane)
     };
-    let revived = View::revived(&mounted, &alive).await;
+    let overtaken = |seat: &Mounted| {
+        let same_view = matches!(&seat.slot, Slot::Ready(view) if Arc::ptr_eq(&view.alive, &alive));
+        !same_view || seat.swap.is_some() || seat.instance != pane
+    };
+    let revived = unless(&mounted, overtaken, View::revived(&mounted, &alive)).await;
     let mut locked = lock(&mounted);
     locked.owned = false;
+    let Some(revived) = revived else {
+        locked.wake.send_replace(());
+        return;
+    };
     let Mounted { slot, instance, .. } = &mut *locked;
     match revived.and_then(|fresh| swapped(slot, Box::new(fresh), &alive)) {
         Ok(mut fresh) => {
-            fresh.instance = *instance;
+            fresh.placed_in(*instance);
             fresh.installed_generation = generation;
             *slot = Slot::Ready(fresh);
         }
         Err(failure) => match slot {
             Slot::Ready(dead) if Arc::ptr_eq(&dead.alive, &alive) => {
+                dead.parked = None;
                 dead.fault = Some(format!("{death} (not taken up again: {failure})"));
             }
             _ => {}
@@ -1627,6 +1692,8 @@ mod entity;
 mod frames;
 #[cfg(feature = "ui")]
 mod notice;
+#[cfg(feature = "door")]
+pub(super) mod past_a_slice;
 #[cfg(feature = "ui")]
 mod report;
 #[cfg(feature = "ui")]

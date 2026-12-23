@@ -46,8 +46,13 @@ async fn seated(
     }
 }
 
-fn now(landing: &async_channel::Receiver<Landed>) -> Landed {
-    landing.try_recv().expect("a call lands before it returns")
+async fn next(landing: &async_channel::Receiver<Landed>) -> Landed {
+    landing.recv().await.expect("lands")
+}
+
+#[wasm_bindgen_test]
+async fn a_call_that_never_returns_ends_with_its_view() {
+    view_runner::cases::all(&WebRunner::new()).await;
 }
 
 #[wasm_bindgen_test]
@@ -69,9 +74,9 @@ async fn a_tick_hands_its_events_over_and_lands_the_frame() {
     );
     let (mut instance, landing) = seated(&runner, hash).await;
     instance.begin_init();
-    assert!(matches!(now(&landing), Landed::Inited));
+    assert!(matches!(next(&landing).await, Landed::Inited));
     instance.begin_tick(b"events".to_vec());
-    let frame = now(&landing);
+    let frame = next(&landing).await;
     assert!(
         matches!(&frame, Landed::Frame(landed) if landed.bytes == b"events"),
         "{frame:?}"
@@ -94,9 +99,12 @@ async fn a_module_carrying_its_notifier_runs_the_entries_its_seat_names() {
             panic!("not seated as {entries:?}");
         };
         instance.begin_init();
-        assert!(matches!(now(&landing), Landed::Inited), "{entries:?}");
+        assert!(
+            matches!(next(&landing).await, Landed::Inited),
+            "{entries:?}"
+        );
         instance.begin_tick(Vec::new());
-        let frame = now(&landing);
+        let frame = next(&landing).await;
         assert!(
             matches!(&frame, Landed::Frame(landed) if landed.bytes == ran),
             "{entries:?}: {frame:?}"
@@ -118,7 +126,7 @@ async fn a_grow_past_the_view_memory_setting_is_memory() {
         .expect("prepares");
     let (mut instance, landing) = seated(&runner, hash).await;
     instance.begin_init();
-    let landed = now(&landing);
+    let landed = next(&landing).await;
     assert!(matches!(landed, Landed::Fault(Fault::Memory)), "{landed:?}");
 }
 
@@ -136,14 +144,14 @@ async fn a_panic_hook_hands_its_first_line_over() {
         .expect("prepares");
     let (mut instance, landing) = seated(&runner, hash).await;
     instance.begin_init();
-    let landed = now(&landing);
+    let landed = next(&landing).await;
     assert!(
         matches!(&landed, Landed::Fault(fault @ Fault::Panicked(_)) if fault.to_string() == "boom"),
         "{landed:?}"
     );
     assert!(instance.debug_dump().contains("Stack:\nboom\n"));
     instance.begin_tick(Vec::new());
-    let landed = now(&landing);
+    let landed = next(&landing).await;
     assert!(
         matches!(&landed, Landed::Fault(Fault::Trap(_))),
         "a trap with no panic before it: {landed:?}"
@@ -175,13 +183,13 @@ async fn a_module_without_snapshot_and_restore_seats_and_traps_when_asked() {
         .expect("prepares");
     let (mut instance, landing) = seated(&runner, hash).await;
     instance.begin_snapshot();
-    let landed = now(&landing);
+    let landed = next(&landing).await;
     assert!(
         matches!(&landed, Landed::Fault(fault @ Fault::Trap(_)) if fault.to_string() == "the view exports no snapshot"),
         "{landed:?}"
     );
     instance.begin_restore(b"state".to_vec());
-    let landed = now(&landing);
+    let landed = next(&landing).await;
     assert!(
         matches!(&landed, Landed::Fault(fault @ Fault::Trap(_)) if fault.to_string() == "the view exports no restore"),
         "{landed:?}"
@@ -205,13 +213,13 @@ async fn snapshot_and_restore_answer_a_result() {
         .expect("prepares");
     let (mut instance, landing) = seated(&runner, hash).await;
     instance.begin_snapshot();
-    let landed = now(&landing);
+    let landed = next(&landing).await;
     assert!(
         matches!(&landed, Landed::Snapshot(state) if state == b"state"),
         "{landed:?}"
     );
     instance.begin_restore(b"state".to_vec());
-    let landed = now(&landing);
+    let landed = next(&landing).await;
     assert!(
         matches!(&landed, Landed::RestoreRefused(words) if words == "busy"),
         "{landed:?}"
@@ -237,7 +245,7 @@ async fn an_unknown_import_traps_when_called() {
         .expect("prepares");
     let (mut instance, landing) = seated(&runner, hash).await;
     instance.begin_init();
-    let landed = now(&landing);
+    let landed = next(&landing).await;
     assert!(
         matches!(&landed, Landed::Fault(Fault::Trap(words)) if words.contains("env::elsewhere")),
         "{landed:?}"
@@ -311,31 +319,16 @@ const IMPORTS: &str = r#"(module
 #[wasm_bindgen_test]
 async fn an_op_reads_as_its_describe_module_says_and_a_hostile_one_reads_as_nothing() {
     let runner = WebRunner::new();
-    let described = runner
-        .describe(
-            [11; 32],
-            Code::of(&wat::parse_str(HI).expect("parses")),
-            vec![1, 2],
-        )
-        .await;
+    let describer = |hash: [u8; 32], module: Vec<u8>| runner.describer(hash, Code::of(&module));
+    let says_hi = describer([11; 32], wat::parse_str(HI).expect("parses")).await;
+    let described = says_hi.expect("taken").describe(vec![1, 2]).await;
     assert_eq!(
         described.map(|described| described.title).as_deref(),
         Some("hi")
     );
-    for (hash, module) in [([12; 32], LOOPS), ([13; 32], IMPORTS)] {
-        let module = wat::parse_str(module).expect("parses");
-        assert!(
-            runner
-                .describe(hash, Code::of(&module), vec![1])
-                .await
-                .is_none(),
-            "{hash:?}"
-        );
-    }
-    assert!(
-        runner
-            .describe([14; 32], Code::of(b"not wasm"), vec![1])
-            .await
-            .is_none()
-    );
+    let loops = describer([12; 32], wat::parse_str(LOOPS).expect("parses")).await;
+    assert!(loops.expect("taken").describe(vec![1]).await.is_none());
+    let imports = describer([13; 32], wat::parse_str(IMPORTS).expect("parses")).await;
+    assert!(imports.is_none(), "it imports what no describe has");
+    assert!(describer([14; 32], b"not wasm".to_vec()).await.is_none());
 }

@@ -49,11 +49,6 @@ fn placed(size: (f32, f32), inset: Inset, by: (f32, f32)) -> (f32, f32, (f32, f3
     (top, tall, (by.0.clamp(-side, side), by.1.clamp(up, down)))
 }
 
-fn size_of(window: &Window) -> (f32, f32) {
-    let size = window.viewport_size();
-    (size.width.into(), size.height.into())
-}
-
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) struct Kept {
     app: crate::shell::entities::Entities,
@@ -174,7 +169,7 @@ impl OverlayLayer {
                             return;
                         };
                         let by = (start.0 + to.0 - from.0, start.1 + to.1 - from.1);
-                        let (.., by) = placed(size_of(window), this.inset(window, cx), by);
+                        let (.., by) = placed(this.room(window), this.inset(window, cx), by);
                         if by != this.settings_moved.by {
                             this.settings_moved.by = by;
                             cx.notify();
@@ -237,7 +232,7 @@ impl OverlayLayer {
         let shut = self.overlays.clone();
         let surface = ink.surface;
         let inset = self.inset(window, cx);
-        let (top, tall, by) = placed(size_of(window), inset, self.settings_moved.by);
+        let (top, tall, by) = placed(self.room(window), inset, self.settings_moved.by);
         let title = div()
             .h(px(STRIP))
             .flex_shrink_0()
@@ -258,7 +253,7 @@ impl OverlayLayer {
                     window.prevent_default();
                     let at = (event.position.x.into(), event.position.y.into());
                     let (.., by) = placed(
-                        size_of(window),
+                        this.room(window),
                         this.inset(window, cx),
                         this.settings_moved.by,
                     );

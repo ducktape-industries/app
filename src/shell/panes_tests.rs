@@ -404,8 +404,7 @@ pub(super) fn panes(native: &mut VisualTestContext, view: &Entity<WindowRoot>) -
 
 /// The desk's own keys (⌘N, ⌘1, ⌘W) act on its windows only while no
 /// overlay is open; an overlay keeps its keys, and ⌘W is then the app
-/// window's (checked through `command_w_pane`: on Linux that window
-/// minimizes, which the test platform can't).
+/// window's, as it is once the desk is empty.
 #[gpui_kit::test]
 fn desk_keys_act_on_windows_only_with_no_overlay_open(cx: &mut TestAppContext) {
     let (_, _, view, mut native) = console(cx);
@@ -452,6 +451,15 @@ fn desk_keys_act_on_windows_only_with_no_overlay_open(cx: &mut TestAppContext) {
         native.update(|_, cx| view.read(cx).command_w_pane(cx)),
         None,
         "with no window left, ⌘W is the app window's"
+    );
+    native.update(|window, cx| {
+        let stroke = gpui_kit::Keystroke::parse_with_os("secondary-w", crate::shell::keys::os());
+        window.dispatch_keystroke(stroke.unwrap(), cx);
+    });
+    native.run_until_parked();
+    assert!(
+        native.windows().is_empty(),
+        "⌘W on the empty desk closes the app's window"
     );
 }
 

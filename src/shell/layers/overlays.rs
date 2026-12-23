@@ -19,7 +19,8 @@
 
 use super::super::entities::{
     Account, Derived, DialogStates, Entities, Net, Notifications, Observed, Overlay, OverlayDrawn,
-    Overlays, Prefs, Session, Slice, SpotRow, Spotlight, SpotlightMode, Teardown, WindowEntities,
+    Overlays, Prefs, Session, Slice, SpotRow, Spotlight, SpotlightMode, Stands, Teardown,
+    WindowEntities,
 };
 use super::super::{WindowKey, theme};
 use super::fields::NativeInput;
@@ -47,6 +48,7 @@ pub(in crate::shell) struct OverlayLayer {
     key: WindowKey,
     drawn: Observed<Derived<OverlayDrawn>>,
     overlays: Entity<Overlays>,
+    stands: Stands,
     spotlight: Entity<Spotlight>,
     notifications: Entity<Notifications>,
     session: Entity<Session>,
@@ -172,6 +174,7 @@ impl OverlayLayer {
         Self {
             drawn: Observed::new(&own.overlay, cx),
             overlays: own.overlays.clone(),
+            stands: own.stands.clone(),
             spotlight,
             notifications,
             session,
@@ -229,6 +232,12 @@ impl OverlayLayer {
                 alone: false,
             },
         }
+    }
+
+    fn room(&self, window: &Window) -> (f32, f32) {
+        let size = window.viewport_size();
+        let high = f32::from(size.height) - self.stands.tall();
+        (size.width.into(), high)
     }
 
     pub(in crate::shell) fn alone(mut self) -> Self {

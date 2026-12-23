@@ -998,14 +998,14 @@ impl OsServices for PhoneOs {
 /// iOS, where no process of ours may JIT (`ducktape_host_jsc`); wasmtime
 /// elsewhere, its traps without signals on Android (which make every arm64
 /// guest trap a clean error on libc 0.2.189: SPEC C3, S0-android §A).
-/// Either keeps its code under the cache ([`code_cache`]). A runner iOS
+/// Either keeps its code in one folder under the cache. A runner iOS
 /// cannot make (not on the main thread, which the launch is) stops the
 /// phone with the reason logged.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn runner(dirs: &Dirs) -> Arc<dyn ViewRunner> {
     let config = RunnerConfig {
         signals_based_traps: !cfg!(target_os = "android"),
-        cache_dir: code_cache(&dirs.cache),
+        cache_dir: Some(dirs.cache.join("view-code")),
         compile_apart: None,
     };
     #[cfg(target_os = "ios")]
@@ -1024,26 +1024,6 @@ pub fn runner(dirs: &Dirs) -> Arc<dyn ViewRunner> {
             config,
         ))
     }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn code_cache(cache: &Path) -> Option<PathBuf> {
-    let dir = cache.join("view-code");
-    match cfg!(target_os = "ios") {
-        true => option_env!("DUCKTAPE_APP_BUILD")
-            .map(|build| retain_only_current_build_cache(&dir, build)),
-        false => Some(dir),
-    }
-}
-
-#[cfg(not(target_arch = "wasm32"))]
-fn retain_only_current_build_cache(dir: &Path, build: &str) -> PathBuf {
-    for old in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-        if old.file_name() != build {
-            let _gone = std::fs::remove_dir_all(old.path());
-        }
-    }
-    dir.join(build)
 }
 
 #[cfg(any(target_os = "android", test))]
@@ -1672,23 +1652,6 @@ mod tests {
                 .count(),
             1
         );
-    }
-
-    #[test]
-    fn each_app_build_keeps_its_code_apart() {
-        let cache = tempfile::tempdir().unwrap();
-        let dir = cache.path().join("view-code");
-        let old = retain_only_current_build_cache(&dir, "a1");
-        std::fs::create_dir_all(&old).unwrap();
-        std::fs::write(old.join("code.metered.wasm"), b"old pass").unwrap();
-        assert_eq!(
-            retain_only_current_build_cache(&dir, "a1"),
-            old,
-            "the same build reads its own"
-        );
-        let new = retain_only_current_build_cache(&dir, "b2");
-        assert_eq!(new, dir.join("b2"));
-        assert!(!old.exists(), "another build's code stays");
     }
 
     #[test]

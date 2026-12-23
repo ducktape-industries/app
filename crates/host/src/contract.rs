@@ -992,9 +992,11 @@ pub fn runner() -> &'static Arc<dyn ViewRunner> {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
+pub use view_runner::code_dir::CodeDir;
 pub use view_runner::{
-    Code, CodeSource, Entries, Failure, Fault, FrameBytes, KeptModule, Landed, Landing, Prepared,
-    SeatId, ViewInstance, ViewRunner,
+    Code, CodeSource, Describer, Entries, Failure, Fault, FrameBytes, KeptModule, Landed, Landing,
+    Prepared, SLICE, SeatId, ViewInstance, ViewRunner, Watch,
 };
 
 /// How a shell configures its runner.
@@ -1370,6 +1372,17 @@ pub mod testing {
 
     #[cfg(feature = "ui")]
     thread_local! {
+        static INSETS: std::cell::RefCell<WindowInsets> = std::cell::RefCell::default();
+    }
+
+    /// The safe area and the keyboard this test thread's windows have from now on.
+    #[cfg(feature = "ui")]
+    pub fn insets_for_test(insets: WindowInsets) {
+        INSETS.set(insets);
+    }
+
+    #[cfg(feature = "ui")]
+    thread_local! {
         static SOFT_KEYBOARD: std::cell::RefCell<Vec<SoftKeyboard>> = const { std::cell::RefCell::new(Vec::new()) };
     }
 
@@ -1634,7 +1647,7 @@ pub mod testing {
 
         #[cfg(feature = "ui")]
         fn insets(&self, _: &Window) -> WindowInsets {
-            WindowInsets::default()
+            INSETS.with_borrow(WindowInsets::clone)
         }
 
         #[cfg(feature = "ui")]

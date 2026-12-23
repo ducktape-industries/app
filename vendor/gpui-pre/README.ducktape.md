@@ -63,12 +63,16 @@ Published sources and the Apache-2.0 license retained.
   animated `img` (its frames and its loading delay) read `BackgroundExecutor::now`, the real clock
   in an app and the test scheduler's in a test, where the published ones read `Instant::now`. A
   test steps them a frame at a time with `advance_clock` and never waits on real time.
-- **A moving picture wakes its window when its next frame is due.** The published animated `img`
-  asked for a frame on every frame it drew (`Window::request_animation_frame`), so a GIF on screen
-  re-rendered its whole view at the display's refresh rate whatever its frames' delays: a 40 cs
-  frame drew some 48 times at 120 Hz. Now the element keeps one timer for the time its next frame
-  is due (`ImgState::next_frame`) and notifies its view then, so the window draws once per GIF
-  frame and is idle between them; an inactive window or Reduce Motion keeps no timer.
+- **A moving picture plays in the scene.** The published animated `img` asked for a frame on every
+  frame it drew (`Window::request_animation_frame`), so a GIF on screen re-rendered its whole view
+  at the display's refresh rate whatever its frames' delays. Now its frames are the steps of one
+  round (`RenderImage::round`, `MotionRound::Until`) that the scene plays as below
+  (`Window::paint_moving_image`, `PaintPose::tile`): no view renders, and the window sleeps while a
+  frame stands. A frame enters the sprite atlas as it first shows and stays until the picture is
+  dropped, as it always did, so a long one uploads nothing ahead and a second round nothing at all;
+  the scene holds the picture weakly, so it never puts a dropped one back. In an inactive window or
+  under Reduce Motion it stands at the frame it reached (`Playing::Held`) and goes on from there.
+  Tests: ducktape's host `render/tests/moving_pictures.rs`.
 - **A stepped animation wakes its view at its next step.** The published `AnimationElement` asked
   for a frame on every frame it drew, however its value moved, so a stepped or held animation
   re-rendered its whole view at the display's refresh rate. `Animation::with_steps(n)` declares
@@ -82,9 +86,9 @@ Published sources and the Apache-2.0 license retained.
   for as long as it stands: `AnimationElement`, which notifies its view on every frame, so a
   loading circle re-rendered and laid out the whole pane it stood in at the display's refresh
   rate. `Window::with_motion` (paint phase; `PlayedExt::played` for an element) records what its
-  closure paints as a `PaintMotion` of the frame's `Scene`: a period, a delay, a pose at each
+  closure paints as a `PaintMotion` of the frame's `Scene`: a round, a delay, a pose at each
   point of the round (`PaintPose`: a transformation, an opacity, one solid colour shown for
-  another wherever it is painted inside) and the box it stays within. At each display frame with nothing else to draw,
+  another wherever it is painted inside, another tile for a picture) and the box it stays within. At each display frame with nothing else to draw,
   `Scene::advance` moves those primitives where they lie and the window presents: no render, no
   layout, no paint, and no present when nothing moved (a stepped pose between two steps). A
   cached view's replayed paint keeps its motions, every motion shares the app's animation clock
@@ -92,9 +96,12 @@ Published sources and the Apache-2.0 license retained.
   what lies outside its clip plays nothing, the frame limits of an inactive or hot machine hold,
   and Reduce Motion draws the start of the round of every motion not marked `essential`. Layout
   and hit testing stay at rest, and a surface does not move. A motion that only moves from step to
-  step says so (`steps`): while everything a window plays is stepped, the window asks for no frame
+  step says so (`MotionRound::Even`, or `Until` where each lasts its own time): while everything a window plays is stepped, the window asks for no frame
   and keeps one timer for the next step (`Window::settle_motion`), so a blinking caret costs a
   present a step and no display link in between. `App::motion_clock` is the clock they share, for
-  a round that starts at a moment of its own. `Window::simulate_motion` is a display frame in a
+  a round that starts at a moment of its own; one that starts as it is laid out or painted takes
+  `Window::draw_clock`, the one time the whole draw is posed at. `Window::simulate_motion` is a display frame in a
   test, and `VisualTestContext::simulate_scheduled_frame` one the window asked for. Test:
   ducktape's host `a_caret_blinks_and_its_view_renders_nothing`.
+- **The test platform remembers being asked to quit.** The published one ignores `quit`, so a test
+  could not see an app end with its last window; `TestAppContext::quit_asked` says it was.

@@ -138,6 +138,10 @@ pub fn refused(error: noded_client::Error) -> view_wire::Error {
         Error::Failed { status, sentence } => {
             view_wire::Error::new(refusal::NODE_FAILED, format!("{status}: {sentence}"))
         }
+        Error::NotANode { status } => view_wire::Error::new(
+            refusal::NODE_FAILED,
+            format!("{status}: {}", noded_client::NOT_A_NODE),
+        ),
         Error::Unreachable(sentence) | Error::Offline(sentence) => {
             view_wire::Error::new(refusal::RPC_CLIENT, sentence)
         }

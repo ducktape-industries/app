@@ -31,7 +31,7 @@ that was built, which its `linux` job writes in `plan.json`; no node is asked fo
 | `developer-id.sh` | `inputs/macos/`: `ducktape-app-unsigned.app.tar.gz`, `entitlements.plist`, `helper-entitlements.plist` | `ducktape-app-aarch64-apple-darwin.dmg` (signed, notarized, stapled; it opens to the drag-to-Applications window `packaging/dmg/settings.py` lays out) and `ducktape-app-aarch64-apple-darwin.app.tar.gz` (the update archive) |
 | `release-manifest.sh` | `inputs/linux/plan.json` and `ducktape-app-x86_64-unknown-linux-gnu.tar.gz`, `inputs/macos-sign/ducktape-app-aarch64-apple-darwin.app.tar.gz` and `ducktape-app-aarch64-apple-darwin.dmg`, `SIGNER_ENV_CHANNEL` | `<channel>.json`, `record.json`, `publish.json` and `upload-order` |
 | `r2-mirror.sh` | `inputs/publish/<channel>.json` and `upload-order`, the same two archives and the DMG, `inputs/linux/plan.json`, `SIGNER_ENV_CHANNEL` | nothing; it uploads to R2 the archives and the DMG, the download page `index.html` (`download-page.py`: this channel file, and the other channel and both node releases as the mirror holds them, each linked by the urls it names and left out while one of them doesn't answer), and the channel file after them, so a failed upload is mirrored again by a rerun; the record `contract/<N>/desktop-<channel>.json` comes last, alone over a channel file of the same sequence |
-| `ducktape-mirror.sh` | core's release-ducktape outputs: `inputs/programs/` (`programs-<sha256>.tar.zst`, `programs.sha256`, `release.json`), `inputs/web/` (`web-<sha256>.tar.zst`, `web.sha256`, `app.commit`, `app.time`) and `inputs/<platform>/ducktape-<platform>`, `halo-<platform>` and `ducktape-found-<platform>`, each with its `.sha256`, for `linux-x86_64`, `linux-aarch64` and `macos-aarch64` | nothing; it uploads to R2 under `ducktape/`, or `ducktape/development/` for `SIGNER_ENV_CHANNEL` `development`, the programs pack by `programs_time` and the web pack and binaries together by core `time` and `app_time`. Stable takes a complete build; development also takes a programs pack alone. It writes the download page to `app/index.html` and the release record last. |
+| `ducktape-mirror.sh` | core's release-ducktape outputs: `inputs/programs/` (`programs-<sha256>.tar.zst`, `programs.sha256`, `release.json`), `inputs/web/` (`web-<sha256>.tar.zst`, `web.sha256`, `app.commit`, `app.time`) and `inputs/<platform>/ducktape-<platform>`, `halo-<platform>` and `ducktape-found-<platform>`, each with its `.sha256`, for `linux-x86_64`, `linux-aarch64` and `macos-aarch64` | nothing; it uploads to R2 under `ducktape/`, or `ducktape/development/` for `SIGNER_ENV_CHANNEL` `development`, the programs pack by `programs_time` and `anchors_time` together and the web pack and binaries by core `time` and `app_time` together. It writes the download page to `app/index.html` and the release record last. |
 | `testflight.sh` | `inputs/archive/Ducktape.xcarchive.tar.gz`, from the `archive` job, and `inputs/linux/plan.json` | `publish.json`, asking for the tag `testflight/<build>`, once it has uploaded to TestFlight and written the record `contract/<N>/phone.json` naming the build |
 | `announce.sh` | `inputs/notes/notes.json`, `inputs/publish/<channel>.json`, `SIGNER_ENV_CHANNEL`, `SIGNER_ENV_ROOM` | `publish.json` asking for posts (`announce.py`): one naming the release (the signed channel file's sequence and display) with each note, its deploy details in that post's thread, each id `release-stable-<sequence>`, so a rerun posts nothing twice, and none when every change said `none` |
 
@@ -62,15 +62,17 @@ that was built, which its `linux` job writes in `plan.json`; no node is asked fo
   `ducktape-found-<platform>` (the founding CLI, app `crates/found`), each with its `.sha256`, then
   the download page to `app/index.html` (`download-page.py`), then `release.json`: the core commit
   and its time (`commit`, `time`), the web and CLI source (`app`, `app_time`),
-  the pack source (`programs`, `programs_time`), under `binaries` each ducktape binary's url, sha256 and size, under `halo` each halo
+  the pack's sources (`programs`, `programs_time`, and `anchors`, `anchors_time`: the commit of the repository
+  whose file names the networks the pack recommends), under `binaries` each ducktape binary's url, sha256 and size, under `halo` each halo
   binary's, and under `found` each ducktape-found binary's. It reads that folder's `release.json`
   from the bucket itself, not through the CDN. A missing key means no release yet. A read error
   or missing date stops publication. A legacy record dates its pack by `time` if necessary;
   the first complete build at the same or newer core supplies its missing app version.
   Repeated commits do not advance. Different commits with the same date cannot be ordered.
-  Neither core nor app may go backwards: either one advancing replaces the whole binary set.
+  Neither core nor app may go backwards: either one advancing replaces the whole binary set, and so
+  for the pack with programs and anchors. A record that names no anchors yet takes the first pack that does.
   Stable never publishes only part of a build with conflicting advances and regressions.
-  Development can advance the pack independently and keeps any newer pack in the bucket.
+  Development can advance the pack or the binaries alone and keeps any newer one in the bucket.
 - **r2-mirror** runs only once `publish` passed, so only a release that is recorded and tagged
   reaches installed apps. It checks that the signed channel file names exactly the archives and the
   installer handed over (each by its sha256), then uploads to R2 by the names and in the order `upload-order` holds

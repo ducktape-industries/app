@@ -436,6 +436,11 @@ impl TestAppContext {
         self.test_platform.opened_url.borrow().clone()
     }
 
+    /// Whether the app asked the platform to quit during this test.
+    pub fn quit_asked(&self) -> bool {
+        self.test_platform.quit_asked.get()
+    }
+
     /// Returns the application identity configured during this test.
     pub fn app_identity(&self) -> Option<(SharedString, SharedString)> {
         self.test_platform.app_identity()

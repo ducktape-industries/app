@@ -1494,7 +1494,7 @@ mod tests {
     /// A node on loopback whose identity answers `OfKey` and `Get` and, where it `departures`,
     /// counts departures, else refuses that query as an identity from before it does. Where it
     /// serves `changes`, its socket of identity's changes replays each to one that opens late;
-    /// else that socket is refused, as a node refuses a route it has not.
+    /// else that socket is refused, as a node refuses a reader it does not let read.
     struct FakeNode {
         name: &'static str,
         departures: bool,
@@ -1581,9 +1581,14 @@ mod tests {
                     }
                     None => fake_answer(&mut stream, 404, Vec::new()).await,
                 },
-                ("GET", path) if path == changes && self.changes => {
-                    self.follow(stream, &head).await
-                }
+                ("GET", path) if path == changes => match self.changes {
+                    true => self.follow(stream, &head).await,
+                    false => {
+                        let refusal =
+                            abi::Refusal::new(abi::reason::UNAUTHORIZED, "identity is not read");
+                        fake_answer(&mut stream, 400, abi::encode(&refusal)).await
+                    }
+                },
                 _ => fake_answer(&mut stream, 404, Vec::new()).await,
             }
         }

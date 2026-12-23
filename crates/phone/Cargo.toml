@@ -18,8 +18,7 @@ edition.workspace = true
 version.workspace = true
 license.workspace = true
 publish = false
-# the desktop's own: `DUCKTAPE_APP_BUILD`, which names the build the iOS
-# runner's code cache is kept for (`os::code_cache`)
+# the desktop's own: `DUCKTAPE_APP_BUILD`, the build the phone says it is
 build = "../../build.rs"
 
 [lib]

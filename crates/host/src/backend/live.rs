@@ -386,13 +386,16 @@ pub(crate) fn session(_: &RpcClient, _: &NetworkSeat) -> Arc<dyn Session> {
     Arc::new(NoClient)
 }
 
+/// The node a session dials, asked at each dial; none while its network is on none.
+pub(crate) type Dialed = Box<dyn Fn() -> Option<RpcClient> + Send + Sync>;
+
 #[cfg(feature = "live-client")]
-pub(crate) fn carried(home: &RpcClient, seat: &NetworkSeat, chain: [u8; 32]) -> Arc<dyn Session> {
-    Arc::new(client::Client::carried(home.clone(), seat.clone(), chain))
+pub(crate) fn carried(home: Dialed, seat: &NetworkSeat, chain: [u8; 32]) -> Arc<dyn Session> {
+    Arc::new(client::Client::carried(home, seat.clone(), chain))
 }
 
 #[cfg(not(feature = "live-client"))]
-pub(crate) fn carried(_: &RpcClient, _: &NetworkSeat, _: [u8; 32]) -> Arc<dyn Session> {
+pub(crate) fn carried(_: Dialed, _: &NetworkSeat, _: [u8; 32]) -> Arc<dyn Session> {
     Arc::new(NoClient)
 }
 

@@ -23,7 +23,8 @@ impl Form {
 
 /// A network's console: its Net, its window while one is open, and what is kept for that window:
 /// its shape, where its desk goes, the size it was last asked to take, the chain its kept windows
-/// came up under, and the program last shown, which an untouched desk opens.
+/// came up under, and the program last shown, which an untouched desk opens. Where the desk goes
+/// and what came up end with the window, unless the network's windows stand without a console.
 pub(super) struct Console {
     pub(super) net: Net,
     pub(super) key: Option<WindowKey>,
@@ -129,6 +130,10 @@ impl Consoles {
         }
         if let Some(console) = self.all_mut().find(|console| console.key == Some(key)) {
             console.key = None;
+            if !stays {
+                console.taken_up = None;
+                console.desk_bounds = None;
+            }
         }
     }
 }

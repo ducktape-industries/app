@@ -1970,6 +1970,50 @@ pub struct AtlasTile {
     pub bounds: Bounds<DevicePixels>,
 }
 
+impl AtlasTile {
+    /// The part of it seen when the picture filling `image_bounds` shows only in `visible_bounds`.
+    pub(crate) fn seen_in(self, visible_bounds: Bounds<Pixels>, image_bounds: Bounds<Pixels>) -> Self {
+        if visible_bounds == image_bounds {
+            return self;
+        }
+        let x_offset_ratio =
+            (visible_bounds.origin.x - image_bounds.origin.x) / image_bounds.size.width;
+        let y_offset_ratio =
+            (visible_bounds.origin.y - image_bounds.origin.y) / image_bounds.size.height;
+        let width_ratio = visible_bounds.size.width / image_bounds.size.width;
+        let height_ratio = visible_bounds.size.height / image_bounds.size.height;
+
+        let tile_origin_x = self.bounds.origin.x.0;
+        let tile_origin_y = self.bounds.origin.y.0;
+        let tile_width = self.bounds.size.width.0;
+        let tile_height = self.bounds.size.height.0;
+
+        let sub_origin_x = tile_origin_x + (x_offset_ratio * tile_width as f32).round() as i32;
+        let sub_origin_y = tile_origin_y + (y_offset_ratio * tile_height as f32).round() as i32;
+        let sub_width = (width_ratio * tile_width as f32).round() as i32;
+        let sub_height = (height_ratio * tile_height as f32).round() as i32;
+
+        let max_x = tile_origin_x + tile_width;
+        let max_y = tile_origin_y + tile_height;
+
+        let clamped_origin_x = sub_origin_x.clamp(tile_origin_x, max_x);
+        let clamped_origin_y = sub_origin_y.clamp(tile_origin_y, max_y);
+        let clamped_width = sub_width.min(max_x - clamped_origin_x).max(0);
+        let clamped_height = sub_height.min(max_y - clamped_origin_y).max(0);
+
+        Self {
+            bounds: Bounds {
+                origin: crate::point(
+                    DevicePixels(clamped_origin_x),
+                    DevicePixels(clamped_origin_y),
+                ),
+                size: crate::size(DevicePixels(clamped_width), DevicePixels(clamped_height)),
+            },
+            ..self
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(C)]
 #[expect(missing_docs)]

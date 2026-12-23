@@ -1,7 +1,8 @@
-//! Whether a signed write landed: the step a writer takes on each head it hears ([`on_head`], [`looked`],
-//! [`after_send`]) until a block carries its frame or the node refuses it; [`Landing`] takes it, and [`land`] drives it.
+//! Whether a signed write landed: the step a writer takes on each head it hears ([`on_head`], [`looked`], [`after_send`]).
+//! A write is signed again only when no block carries the frame before it; one whose fate the node cannot tell
+//! ends [`Landed::Unknown`]. [`Landing`] takes the steps, and [`land`] drives it.
 
-use crate::wire::{Frame, Located, Receipt, Tip, TxAsk, TxRef, salt};
+use crate::wire::{Covers, Frame, Located, Receipt, Tip, TxFind, TxFound, salt};
 use crate::{Client, Error, Result, SignError, Signer};
 use abi::Refusal;
 
@@ -10,8 +11,13 @@ use abi::Refusal;
 pub enum Holding {
     /// Not signed: no head was heard to anchor it on.
     Unsigned,
-    /// Signed, a block may carry it up to `until`, and sent last on the head at `sent`.
-    Signed { until: u64, sent: u64 },
+    /// Signed: a block may carry it from `first` through `until`, and `sent` is the head it was last sent on.
+    Signed {
+        first: u64,
+        until: u64,
+        sent: u64,
+        may_be_held: bool,
+    },
 }
 
 /// What the writer does next.
@@ -29,6 +35,8 @@ pub enum Next {
     Carried(Box<Located>),
     /// The node refused the frame before any pool took it.
     Refused(Refusal),
+    /// The node no longer keeps every block that may have carried it.
+    Unknown,
 }
 
 pub fn on_head(holding: Holding, height: u64) -> Next {
@@ -41,25 +49,49 @@ pub fn on_head(holding: Holding, height: u64) -> Next {
     }
 }
 
-pub fn looked(holding: Holding, height: u64, found: Result<Option<Located>>) -> Next {
-    match (found, holding) {
-        (Ok(Some(located)), _) => Next::Carried(Box::new(located)),
-        (Err(_), _) => Next::Wait,
-        (Ok(None), Holding::Unsigned) => Next::Sign,
-        (Ok(None), Holding::Signed { until, .. }) => match height <= until {
-            true => Next::Send,
-            false => Next::Sign,
+pub fn looked(holding: Holding, height: u64, found: Result<TxFound>) -> Next {
+    let covers = match found {
+        Err(_) => return Next::Wait,
+        Ok(TxFound {
+            located: Some(located),
+            ..
+        }) => return Next::Carried(Box::new(located)),
+        Ok(TxFound { covers, .. }) => covers,
+    };
+    match holding {
+        Holding::Unsigned => Next::Sign,
+        Holding::Signed { until, .. } if height <= until => Next::Send,
+        Holding::Signed {
+            may_be_held: false, ..
+        } => Next::Sign,
+        Holding::Signed { first, until, .. } => match covers {
+            Some(Covers { from, .. }) if from > first => Next::Unknown,
+            Some(Covers { through, .. }) if through < until => Next::Wait,
+            Some(_) => Next::Sign,
+            None => Next::Unknown,
         },
     }
 }
 
-pub fn after_send(sent: &Result<Receipt>) -> Next {
+pub fn after_send(sent: &Result<Receipt>, an_earlier_send_may_be_held: bool) -> Next {
     match sent {
         Err(Error::Refused(refusal)) => match refusal.reason.as_str() {
             abi::reason::ANCHOR | abi::reason::DUPLICATE => Next::Wait,
+            _ if an_earlier_send_may_be_held => Next::Wait,
             _ => Next::Refused(refusal.clone()),
         },
         Ok(_) | Err(_) => Next::Wait,
+    }
+}
+
+pub fn a_node_may_hold_it_after(sent: &Result<Receipt>) -> bool {
+    match sent {
+        Err(Error::Refused(refusal)) => refusal.reason == abi::reason::DUPLICATE,
+        Err(Error::Unreachable(_) | Error::Offline(_)) => false,
+        Ok(_)
+        | Err(
+            Error::Transport(_) | Error::Decode(_) | Error::Failed { .. } | Error::NotANode { .. },
+        ) => true,
     }
 }
 
@@ -70,6 +102,8 @@ pub enum Landed {
     Carried { frame: Frame, located: Box<Located> },
     /// The node refused its frame outright.
     Refused { frame: Frame, refusal: Refusal },
+    /// Its frame may be with a node, and nothing here can tell whether a block carried it.
+    Unknown { frame: Frame },
     /// Its signer did not sign it.
     Unsigned(SignError),
 }
@@ -82,6 +116,7 @@ pub struct Landing {
     payload: Vec<u8>,
     frame: Option<Frame>,
     sent: u64,
+    may_be_held: bool,
 }
 
 impl Landing {
@@ -92,6 +127,7 @@ impl Landing {
             payload,
             frame: None,
             sent: 0,
+            may_be_held: false,
         }
     }
 
@@ -99,14 +135,21 @@ impl Landing {
         match &self.frame {
             None => Holding::Unsigned,
             Some(frame) => Holding::Signed {
+                first: frame.body.first_height(),
                 until: frame.body.until(),
                 sent: self.sent,
+                may_be_held: self.may_be_held,
             },
         }
     }
 
-    pub fn frame(&self) -> Option<&Frame> {
-        self.frame.as_ref()
+    pub fn unknown_if_a_node_may_hold_it(&self) -> Option<Landed> {
+        let frame = self.frame.clone().filter(|_| self.may_be_held)?;
+        Some(Landed::Unknown { frame })
+    }
+
+    fn let_go(&self, error: Error) -> Result<Landed> {
+        self.unknown_if_a_node_may_hold_it().ok_or(error)
     }
 
     pub async fn on_head(
@@ -119,10 +162,8 @@ impl Landing {
         loop {
             next = match next {
                 Next::Look => {
-                    let found = match &self.frame {
-                        Some(frame) => client.tx(&lookup(frame)).await,
-                        None => Ok(None),
-                    };
+                    let hash = self.frame.as_ref()?.body.id();
+                    let found = client.tx_find(&TxFind { hash, most: 0 }).await;
                     looked(self.holding(), tip.height, found)
                 }
                 Next::Sign => {
@@ -139,6 +180,7 @@ impl Landing {
                     match signed {
                         Ok(frame) => {
                             self.frame = Some(frame);
+                            self.may_be_held = false;
                             Next::Send
                         }
                         Err(refused) => return Some(Landed::Unsigned(refused)),
@@ -147,7 +189,10 @@ impl Landing {
                 Next::Send => {
                     let frame = self.frame.as_ref()?;
                     self.sent = tip.height;
-                    after_send(&client.preconfirm(frame.encode()).await)
+                    let sent = client.preconfirm(frame.encode()).await;
+                    let next = after_send(&sent, self.may_be_held);
+                    self.may_be_held |= a_node_may_hold_it_after(&sent);
+                    next
                 }
                 Next::Wait => return None,
                 Next::Carried(located) => {
@@ -158,15 +203,9 @@ impl Landing {
                     let frame = self.frame.clone()?;
                     return Some(Landed::Refused { frame, refusal });
                 }
+                Next::Unknown => return self.unknown_if_a_node_may_hold_it(),
             };
         }
-    }
-}
-
-fn lookup(frame: &Frame) -> TxAsk {
-    TxAsk {
-        tx: TxRef::Hash(frame.body.id()),
-        most: 0,
     }
 }
 
@@ -174,7 +213,7 @@ pub async fn land(client: &Client, signer: &dyn Signer, mut landing: Landing) ->
     use futures::StreamExt as _;
     let mut block_time = client.block_time();
     loop {
-        match client.heads_kept().await {
+        let opened = match client.heads_kept().await {
             Ok(mut heads) => {
                 while let Some(Ok(head)) = heads.next().await {
                     let tip = Tip {
@@ -185,11 +224,15 @@ pub async fn land(client: &Client, signer: &dyn Signer, mut landing: Landing) ->
                         return Ok(landed);
                     }
                 }
+                true
             }
-            Err(error) if error.refused_by_the_node() => return Err(error),
-            Err(_) => {}
-        }
-        block_time = Some(client.answering(block_time).await?);
+            Err(error) if error.refused_by_the_node() => return landing.let_go(error),
+            Err(_) => false,
+        };
+        block_time = match client.answering(block_time, opened).await {
+            Ok(answered) => Some(answered),
+            Err(error) => return landing.let_go(error),
+        };
     }
 }
 

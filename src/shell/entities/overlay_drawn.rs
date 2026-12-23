@@ -80,6 +80,7 @@ pub(crate) struct OverlayDrawn {
 pub(crate) struct OverlaySources {
     pub(crate) windows: WeakEntity<Windows>,
     pub(crate) held_nets: Entity<Slice<Vec<Net>>>,
+    pub(crate) asked_nets: Entity<super::nets::AskedNets>,
     pub(crate) spotlight: Entity<Spotlight>,
     pub(crate) overlays: Entity<Overlays>,
     pub(crate) desk: Entity<Desk>,
@@ -123,10 +124,13 @@ impl OverlaySources {
         }
         let shown = self.shown(open, prefs, reads);
         let (rows, ask) = match &shown {
-            DialogShown::Spotlight(spotlight) => match spotlight.mode {
-                Mode::Search => (self.spotlight_rows(spotlight, prefs, reads), None),
-                Mode::Ask => (None, self.ask(spotlight, prefs, reads)),
-            },
+            DialogShown::Spotlight(spotlight) => {
+                let rows = match spotlight.mode {
+                    Mode::Search => self.spotlight_rows(spotlight, prefs, reads),
+                    Mode::Ask => None,
+                };
+                (rows, self.ask(spotlight, prefs, reads))
+            }
             _ => (None, None),
         };
         OverlayDrawn {
@@ -239,14 +243,7 @@ impl OverlaySources {
         let windows = reads.read(&self.windows.upgrade()?);
         let home = reads.read(&windows.home().session).get();
         let known = networks_of(reads.read(&self.known).get(), home);
-        let mut held: Vec<(String, Net)> = Vec::new();
-        for net in reads.read(&self.held_nets).get().iter().cloned() {
-            let chain = reads.read(&net.session).get().chain.clone();
-            let unheld = held.iter().all(|(other, _)| *other != chain);
-            if unheld & !chain.is_empty() {
-                held.push((chain, net));
-            }
-        }
+        let mut held = reads.read(&self.asked_nets).get().clone();
         let mut in_order: Vec<(String, Net, Option<String>)> = Vec::new();
         for network in &known {
             let at = (network.chain())
@@ -273,7 +270,7 @@ impl OverlaySources {
             })
             .collect();
         let picked = (spotlight.ask_picked.as_ref()).map(|(chain, _)| chain.as_str());
-        Some(AskDrawn::of(networks, picked, &prefs.spotlight_recent))
+        AskDrawn::of(networks, picked, &prefs.spotlight_recent)
     }
 
     pub(crate) fn derive(self, cx: &mut App) -> Entity<Derived<OverlayDrawn>> {

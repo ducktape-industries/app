@@ -5,9 +5,9 @@
 //! meters.
 //!
 //! The limits are wasmparser's (`limits.rs`), the ones wasmtime validates
-//! with. Per module the pass adds one global, one export, at most one
-//! element segment, a function per imported function, per exported function
-//! and one more, and at most two types per type; per function, one
+//! with. Per module the pass adds one import, one global, one export, at most
+//! one element segment, a function per imported function, per exported
+//! function and one more, and at most two types per type and two more; per function, one
 //! parameter, one local, and code whose size is bounded here operator by
 //! operator ([`added`]). The bound is what is checked, not the pass's actual
 //! output: a view is refused before the pass would reach a limit, and
@@ -20,7 +20,7 @@ use wasmparser::{
     ValidPayload, Validator, ValidatorResources, WasmModuleResources,
 };
 
-use crate::{FEATURES, GAS, Refusal};
+use crate::{FEATURES, GAS, PAUSE, Refusal};
 
 const WASMPARSER_MAX_TYPES: usize = 1_000_000;
 const WASMPARSER_MAX_FUNCTIONS: usize = 1_000_000;
@@ -69,8 +69,7 @@ struct Counts {
 
 impl Counts {
     fn read(&mut self, payload: &Payload<'_>) -> Result<(), Refusal> {
-        let externref = "an externref table or global (its barriers are control flow the pass \
-                         does not replay)";
+        let externref = "an externref table or global (no runner has a value to put in one)";
         match payload {
             Payload::TypeSection(types) => {
                 for ty in types.clone().into_iter_err_on_gc_types() {
@@ -87,7 +86,11 @@ impl Counts {
             }
             Payload::ImportSection(imports) => {
                 for import in imports.clone().into_imports() {
-                    match import.map_err(refuse)?.ty {
+                    let import = import.map_err(refuse)?;
+                    if import.module == PAUSE.0 {
+                        return refused(format!("an import from {} (the pass's own)", PAUSE.0));
+                    }
+                    match import.ty {
                         TypeRef::Memory(_) | TypeRef::Table(_) => {
                             return refused("an imported memory or table");
                         }
@@ -143,9 +146,9 @@ impl Counts {
 
     fn fit(&self) -> Result<(), Refusal> {
         let limits = [
-            (3 * self.types + 1, WASMPARSER_MAX_TYPES, "types"),
+            (3 * self.types + 2, WASMPARSER_MAX_TYPES, "types"),
             (
-                2 * self.imported_functions + self.defined_functions + self.exported_functions + 1,
+                2 * self.imported_functions + self.defined_functions + self.exported_functions + 2,
                 WASMPARSER_MAX_FUNCTIONS,
                 "functions",
             ),
@@ -215,11 +218,10 @@ fn body_fits(
 }
 
 const LOCAL: u64 = 4;
-const GLOBAL: u64 = 4;
 const CALL: u64 = 5;
 const I64: u64 = 11;
 const CHARGE: u64 = LOCAL + I64 + 1 + LOCAL;
-const CHECK: u64 = LOCAL + 2 + 1 + 2 + LOCAL + 2 + 1 + GLOBAL + 1 + 1 + 1;
+const CHECK: u64 = LOCAL + 2 + 1 + 2 + LOCAL + CALL + 1 + LOCAL + 1;
 const CHARGE_LEN: u64 = 4 * LOCAL + 2 + CHECK;
 const ASK_BUDGET: u64 = LOCAL + 1 + I64 + 1 + CALL;
 const MAX_REINDEX_ADDED_BYTES: u64 = 3;
@@ -238,7 +240,7 @@ fn added(op: &Operator<'_>) -> u64 {
         }
         O::MemoryInit { .. } | O::TableInit { .. } => CHARGE + CHARGE_LEN + MAX_REINDEX_ADDED_BYTES,
         O::TableGrow { .. } => CHARGE + CHARGE_LEN + ASK_BUDGET,
-        O::MemoryGrow { .. } => CHARGE + CHECK + LOCAL + ASK_BUDGET,
+        O::MemoryGrow { .. } => LOCAL + ASK_BUDGET,
         O::Block { blockty } => CHARGE + typed(blockty),
         O::Loop { blockty } => CHARGE + CHECK + CHARGE + typed(blockty),
         O::If { blockty } => 3 * CHARGE + 1 + typed(blockty),

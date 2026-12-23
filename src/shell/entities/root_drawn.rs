@@ -1,5 +1,7 @@
 //! What one window's root lays out and keys by, derived at the top: the screen, whether a dialog
-//! holds the keys, the ink, the chrome's side and width, and whether the desk waits on the key.
+//! holds the keys, the ink, the chrome's side and width, whether the desk waits on the key, and
+//! whether a network the app holds takes an ask.
+use super::nets::AskedNets;
 use super::{Account, Overlay, Overlays, Prefs, Screen, Slice};
 use ducktape_host::session::{Derived, Reads};
 use gpui_kit::{App, AppContext as _, Entity};
@@ -14,6 +16,7 @@ pub(crate) struct RootDrawn {
     pub(crate) dark: bool,
     pub(crate) sidebar_width: Option<f32>,
     pub(crate) waits_on_key: bool,
+    pub(crate) asks: bool,
 }
 
 /// The entities a window's root is derived from.
@@ -23,6 +26,7 @@ pub(crate) struct RootSources {
     pub(crate) overlays: Entity<Overlays>,
     pub(crate) prefs: Entity<Slice<Prefs>>,
     pub(crate) account: Entity<Account>,
+    pub(crate) asked_nets: Entity<AskedNets>,
 }
 
 impl RootSources {
@@ -37,6 +41,7 @@ impl RootSources {
             dark: prefs.dark(),
             sidebar_width: prefs.sidebar_width,
             waits_on_key: reads.read(&self.account).get().desk_waits_on_key(),
+            asks: !reads.read(&self.asked_nets).get().is_empty(),
         }
     }
 

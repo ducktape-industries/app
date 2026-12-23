@@ -5,6 +5,7 @@ use super::super::fields;
 use super::{OverlayLayer, card_edge, dialog_fit, scrim};
 use crate::a11y::Control as _;
 use crate::shell::entities::{Overlay, Picked, Spot, SpotlightMode, actions};
+use crate::shell::keys;
 use gpui_kit::assets::IconName;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -31,7 +32,8 @@ impl OverlayLayer {
             cx,
         );
         let state = self.spotlight.read(cx).get().clone();
-        let asks = state.mode == SpotlightMode::Ask;
+        let ask = self.drawn.read(cx).get().ask.clone();
+        let (asks, offers_ask) = (state.mode == SpotlightMode::Ask, ask.is_some());
         let rows = self.rows(cx);
         let count = rows.len();
         let pick = self
@@ -246,16 +248,12 @@ impl OverlayLayer {
                 )
             })
             .child(div().flex_1().child(field))
-            .child(ask::mode_switch(
-                &ink,
-                state.mode,
-                &self.spotlight,
-                &input,
-                t,
-            ))
+            .children(
+                offers_ask.then(|| ask::mode_switch(&ink, state.mode, &self.spotlight, &input, t)),
+            )
             .child(keycap(&ink, "esc"));
         let header = crate::a11y::around_field(header, focused && !popped, ink.ring(false));
-        let ask = (self.drawn.read(cx).get().ask.clone()).filter(|_| asks);
+        let ask = ask.filter(|_| asks);
         let ask_keys = AskKeys {
             asks,
             menu: state.menu,
@@ -273,13 +271,10 @@ impl OverlayLayer {
             ),
         };
         let spotlight = self.spotlight.clone();
+        let (switched, unlisted) = (spotlight.clone(), spotlight.clone());
+        let lists_agents = state.menu.is_some();
         let scroll = self.spotlight_rows.clone();
-        let (top, tall) = dialog_fit(
-            f32::from(window.viewport_size().height),
-            self.inset(window, cx),
-            490.,
-            84.,
-        );
+        let (top, tall) = dialog_fit(self.room(window).1, self.inset(window, cx), 490., 84.);
         scrim(
             "spotlight",
             Role::Dialog,
@@ -308,7 +303,18 @@ impl OverlayLayer {
                         .h_auto()
                         .self_start(),
                 };
-                card.capture_key_down(move |event: &KeyDownEvent, _, cx| {
+                card.when(offers_ask, |card| {
+                    card.key_context(keys::ASKS)
+                        .on_action(move |_: &keys::SwitchMode, _, cx| {
+                            switched.update(cx, |spotlight, cx| spotlight.switch_mode(cx))
+                        })
+                })
+                .when(lists_agents, |card| {
+                    card.on_action(move |_: &keys::CloseOverlay, _, cx| {
+                        unlisted.update(cx, |spotlight, cx| spotlight.hide_menu(cx))
+                    })
+                })
+                .capture_key_down(move |event: &KeyDownEvent, _, cx| {
                     if ask_keys.took(event, &spotlight, cx) {
                         return;
                     }

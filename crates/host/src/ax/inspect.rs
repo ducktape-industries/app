@@ -40,6 +40,12 @@ pub enum Ask {
     },
 }
 
+impl Ask {
+    pub(super) fn acts(&self) -> bool {
+        matches!(self, Self::Press(_) | Self::Type(_) | Self::Scroll(_))
+    }
+}
+
 pub(super) async fn answer(ask: Ask, door: &Door<'_>, cx: &mut AsyncApp) -> Reply {
     match ask {
         Ask::Tree(scope) => {

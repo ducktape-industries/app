@@ -6,9 +6,8 @@
 //! and the next `prepare` meters it again in place.
 
 use crate::lock;
-use ducktape_host::contract::{CodeSource, Failure};
+use ducktape_host::contract::{CodeDir, CodeSource, Failure};
 use std::collections::HashMap;
-use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 
@@ -41,9 +40,9 @@ impl Code {
         lock(&self.bytes).clone()
     }
 
-    pub(crate) fn not_loaded(&self, cache: Option<&Path>) {
+    pub(crate) fn not_loaded(&self, cache: Option<&CodeDir>) {
         if let Some(cache) = cache {
-            let _gone = std::fs::remove_file(cache.join(&self.name));
+            let _gone = std::fs::remove_file(cache.path().join(&self.name));
         }
         self.unloaded.store(true, Ordering::Release);
     }
@@ -63,7 +62,7 @@ fn held_code_for_view_byte_budget(codes: &[Weak<Code>], view_bytes: u64) -> Opti
 impl Codes {
     pub(crate) fn prepare(
         &self,
-        cache: Option<&Path>,
+        cache: Option<&CodeDir>,
         hash: &[u8; 32],
         code: &[u8],
         view_bytes: u64,
@@ -74,6 +73,9 @@ impl Codes {
         if let Some(held) = held
             && !held.unloaded.load(Ordering::Acquire)
         {
+            if let Some(cache) = cache {
+                cache.used(&cache.path().join(&held.name));
+            }
             return Ok((held, CodeSource::Memory));
         }
         let (bytes, source) = crate::metered(cache, hash, code, view_bytes)?;
@@ -134,17 +136,18 @@ mod tests {
         let (hash, budget) = ([7; 32], 4 << 16);
         let file = dir.join(crate::file_name(&hash, budget));
         std::fs::write(&file, b"not wasm").unwrap();
+        let cache = CodeDir::open(dir.clone(), crate::METERED);
         let code = wat::parse_str(VIEW).unwrap();
         let codes = Codes::default();
 
-        let (failing, source) = codes.prepare(Some(&dir), &hash, &code, budget).unwrap();
+        let (failing, source) = codes.prepare(Some(&cache), &hash, &code, budget).unwrap();
         assert_eq!(source, CodeSource::Disk);
         assert_eq!(memory::bytes(&failing.name), b"not wasm".len() as u64);
-        let (other, source) = codes.prepare(Some(&dir), &hash, &code, budget).unwrap();
+        let (other, source) = codes.prepare(Some(&cache), &hash, &code, budget).unwrap();
         assert_eq!(source, CodeSource::Memory);
         assert!(Arc::ptr_eq(&failing, &other));
 
-        failing.not_loaded(Some(&dir));
+        failing.not_loaded(Some(&cache));
         drop(failing);
         assert!(!file.exists(), "the corrupt file was kept");
         let seated = codes.held(&hash).expect("the other seat lost its code");
@@ -154,7 +157,7 @@ mod tests {
             "the page is not served it"
         );
 
-        let (again, source) = codes.prepare(Some(&dir), &hash, &code, budget).unwrap();
+        let (again, source) = codes.prepare(Some(&cache), &hash, &code, budget).unwrap();
         assert_eq!(
             source,
             CodeSource::Cold,
@@ -169,7 +172,7 @@ mod tests {
             metered,
             "the good code is not kept"
         );
-        let (_, source) = codes.prepare(Some(&dir), &hash, &code, budget).unwrap();
+        let (_, source) = codes.prepare(Some(&cache), &hash, &code, budget).unwrap();
         assert_eq!(source, CodeSource::Memory);
 
         drop((seated, other, again));

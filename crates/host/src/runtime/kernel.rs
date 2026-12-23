@@ -80,7 +80,7 @@ fn hosted(floats: bool, fanned: bool, slotted: bool) -> Vec<String> {
         .collect()
 }
 
-mod describe;
+pub(super) mod describe;
 pub(super) mod live;
 mod node;
 mod perf;

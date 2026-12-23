@@ -18,9 +18,6 @@ fn main() {
             println!("cargo:rerun-if-changed={resolved}");
         }
     }
-    if let Some(top) = git_stdout(&["rev-parse", "--show-toplevel"]) {
-        println!("cargo:rerun-if-changed={top}/crates/view-meter/src");
-    }
 
     println!("cargo:rerun-if-env-changed=DUCKTAPE_CHANNEL");
     if let Ok(channel) = std::env::var("DUCKTAPE_CHANNEL") {

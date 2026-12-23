@@ -167,6 +167,10 @@ pub(super) async fn landed(
             }
         }
         Landed::Refused { refusal, .. } => Err(rejected(refusal)),
+        Landed::Unknown { .. } => Err(
+            "The network's answer went missing, so this may already be done. Look before you try it again."
+                .into(),
+        ),
         Landed::Unsigned(unsigned) => Err(unsigned.0),
     }
 }

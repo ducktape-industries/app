@@ -1,28 +1,33 @@
-//! The one-line notice up; empty when none. `show` puts one up and takes
-//! it down 3.6 s later (today's twelve 300 ms ticks); a new one restarts
-//! the count. It hears the session's and the account's notices
-//! (`SessionEvent::Toast`, `AccountEvent::Toast`) itself.
+//! The notices up, one of each kind; it hears the session's and the account's itself. What was done
+//! passes by itself after `SHOWN_FOR`. What failed stands until the reader dismisses it, another
+//! failure comes, or, for a node not reached, one is reached for again.
 use super::{Account, AccountEvent, Session, SessionEvent};
 use gpui_kit::{Context, Entity, Subscription, Task, WeakEntity};
 use std::time::Duration;
 
-/// How long a notice stays up.
+/// How long a notice of something done stays up.
 pub const SHOWN_FOR: Duration = Duration::from_millis(3600);
+
+/// What takes a failure's notice down when neither the reader nor another failure does first.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+enum GoesBy {
+    #[default]
+    Nothing,
+    TheNextReach,
+}
 
 #[derive(Default)]
 pub struct Toast {
-    text: String,
-    dismiss: Option<Task<()>>,
+    standing: String,
+    goes_by: GoesBy,
+    passing: String,
+    passed: Option<Task<()>>,
     followed: Vec<(WeakEntity<Session>, [Subscription; 2])>,
 }
 
 impl Toast {
     pub fn new() -> Self {
-        Self {
-            text: String::new(),
-            dismiss: None,
-            followed: Vec::new(),
-        }
+        Self::default()
     }
 
     pub fn follow(
@@ -34,44 +39,75 @@ impl Toast {
         self.followed
             .retain(|(session, _)| session.upgrade().is_some());
         let heard = [
-            cx.subscribe(session, |this, _, event: &SessionEvent, cx| {
-                if let SessionEvent::Toast(said) = event {
-                    this.show(said.clone(), cx);
-                }
+            cx.subscribe(session, |this, _, event: &SessionEvent, cx| match event {
+                SessionEvent::Reaching => this.reaching(cx),
+                SessionEvent::Failed(said) => this.failed(said.clone(), cx),
+                SessionEvent::LeftNetwork
+                | SessionEvent::Connected { .. }
+                | SessionEvent::NotReached(_) => {}
             }),
             cx.subscribe(account, |this, _, event: &AccountEvent, cx| {
-                if let AccountEvent::Toast(said) = event {
-                    this.show(said.clone(), cx);
+                if let AccountEvent::Done(said) = event {
+                    this.done(said.clone(), cx);
                 }
             }),
         ];
         self.followed.push((session.downgrade(), heard));
     }
 
-    /// The notice up; empty when none.
-    pub fn get(&self) -> &String {
-        &self.text
+    /// The failure up until it is dismissed; empty when none.
+    pub fn standing(&self) -> &String {
+        &self.standing
     }
 
-    /// `said` up, for `SHOWN_FOR`.
-    pub fn show(&mut self, said: String, cx: &mut Context<Self>) {
+    /// What was done, up for its time; empty when none.
+    pub fn passing(&self) -> &String {
+        &self.passing
+    }
+
+    /// `said`, of something done: up for `SHOWN_FOR`.
+    pub fn done(&mut self, said: String, cx: &mut Context<Self>) {
         let _timed = timed();
-        if self.text != said {
-            self.text = said;
-            cx.notify();
-        }
-        self.dismiss = Some(cx.spawn(async move |this, cx| {
+        self.pass(said, cx);
+        self.passed = Some(cx.spawn(async move |this, cx| {
             cx.background_executor().timer(SHOWN_FOR).await;
-            let _ = this.update(cx, |this, cx| this.dismiss(cx));
+            let _ = this.update(cx, |this, cx| this.pass(String::new(), cx));
         }));
     }
 
-    /// The notice down.
+    /// `said`, of something that failed: up until it is dismissed.
+    pub fn failed(&mut self, said: String, cx: &mut Context<Self>) {
+        self.stand(said, GoesBy::Nothing, cx);
+    }
+
+    /// `said`, of a node that was not reached: up until it is dismissed or a node is reached for.
+    pub fn unreached(&mut self, said: String, cx: &mut Context<Self>) {
+        self.stand(said, GoesBy::TheNextReach, cx);
+    }
+
+    /// The failure down.
     pub fn dismiss(&mut self, cx: &mut Context<Self>) {
+        self.stand(String::new(), GoesBy::Nothing, cx);
+    }
+
+    fn reaching(&mut self, cx: &mut Context<Self>) {
+        if self.goes_by == GoesBy::TheNextReach {
+            self.dismiss(cx);
+        }
+    }
+
+    fn stand(&mut self, said: String, goes_by: GoesBy, cx: &mut Context<Self>) {
         let _timed = timed();
-        self.dismiss = None;
-        if !self.text.is_empty() {
-            self.text.clear();
+        self.goes_by = goes_by;
+        if self.standing != said {
+            self.standing = said;
+            cx.notify();
+        }
+    }
+
+    fn pass(&mut self, said: String, cx: &mut Context<Self>) {
+        if self.passing != said {
+            self.passing = said;
             cx.notify();
         }
     }

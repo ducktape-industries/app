@@ -9,8 +9,8 @@
 //! `layers::LauncherLayer`) until sign-in, then the desk: the menu bar
 //! (`layers::Chrome`), the panes floating under it (`layers::PaneLayer`),
 //! the open dialog (⌘K, Settings, "Add a device…": `layers::OverlayLayer`),
-//! the node's breath (`layers::StatusDot`) and the footer
-//! (`layers::ToastView`). `launch::run` makes the entities and opens the
+//! the node's breath (`layers::StatusDot`) and what the window says
+//! (`layers::Notices`). `launch::run` makes the entities and opens the
 //! console; from there on, input calls an entity method, the method
 //! compares and notifies, and only the layers observing what moved draw.
 

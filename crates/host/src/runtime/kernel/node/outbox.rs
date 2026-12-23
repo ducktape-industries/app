@@ -1,42 +1,81 @@
-//! The writes this app holds for a network until a block carries each (`op.submit`, `op.held`): one queue a network,
-//! each write signed on the newest head heard and stepped on every head after (`noded_client::landing`).
+//! The writes this app holds for a network until each has its outcome (`op.submit`, `op.held`): one queue a network,
+//! each write signed on the newest head heard and stepped on every head after (`noded_client::landing`). A guest's
+//! write is a packet its home network sends, so the home's outbox holds it: until a home block carries it, then until
+//! the home's crosspond names its result.
 
 use super::*;
+use crate::runtime::roster::{Guest, Network};
 use noded_client::Signer as _;
 use noded_client::landing::{Landed, Landing};
+use std::sync::Arc;
 use tokio::sync::{mpsc, oneshot};
 
-/// One write the outbox holds until a block carries it or the node refuses it.
-struct Write {
+/// Whose view asks a write: its program, and the linked network it shows when it acts there as a guest.
+#[derive(Clone, Copy, PartialEq)]
+pub(super) struct Asker {
     program: &'static str,
+    visiting: Option<abi::NetworkId>,
+}
+
+impl Asker {
+    pub(super) fn on(node: &Node, program: &'static str) -> Self {
+        Self {
+            program,
+            visiting: node.guest().map(|guest| guest.to),
+        }
+    }
+}
+
+/// One write the outbox holds until its outcome is known.
+struct Write {
+    asker: Asker,
     key: Vec<u8>,
     call: methods::Call,
     signer: backend::Seated,
     landing: Landing,
     answer: Option<oneshot::Sender<Answer>>,
     bulk: bool,
+    packet: Option<Packet>,
 }
 
-/// An ended write whose `op.submit` had no one left to answer, kept until a view of its program and key hears it.
+/// The packet a guest's write is, followed at its home network's crosspond.
+struct Packet {
+    home: backend::NetworkSeat,
+    link: crosspond_contract::LinkId,
+    sent: Option<SentPacket>,
+}
+
+/// A packet a home block carried: the frame that sent it, and its number on the link.
+#[derive(Clone, Copy)]
+struct SentPacket {
+    frame: [u8; 32],
+    until: u64,
+    seq: u64,
+}
+
+/// How a write ended: what `op.submit` answers, and how many steps of a bulk ran.
+type End = Result<(methods::Submitted, usize), wire::Error>;
+
+/// An ended write whose `op.submit` had no one left to answer, kept until a view of its asker and key hears it.
 struct Ended {
     number: u64,
-    program: &'static str,
+    asker: Asker,
     key: Vec<u8>,
     end: methods::HeldEnd,
 }
 
-/// A view's `op.held`: its program, and the key seated for it (any key when none is).
+/// A view's `op.held`: what it asks writes as, and the key seated for it (any key when none is).
 struct Hearer {
-    program: &'static str,
+    asker: Asker,
     key: Option<Vec<u8>>,
     tell: mpsc::UnboundedSender<(u64, methods::HeldEnd)>,
 }
 
 impl Hearer {
-    fn hears(&self, program: &str, key: &[u8]) -> bool {
-        let of_its_program = self.program == program;
+    fn hears(&self, asker: Asker, key: &[u8]) -> bool {
+        let its_own = self.asker == asker;
         let under_its_key = self.key.as_deref().is_none_or(|own| own == key);
-        of_its_program && under_its_key
+        its_own && under_its_key
     }
 }
 
@@ -87,6 +126,13 @@ impl WriteQueue {
         sender
     }
 
+    /// Its network is reached through this node from now on.
+    pub(in crate::runtime) fn reach(&self, client: &RpcClient) {
+        if let Some(asks) = self.running() {
+            let _ = asks.0.send(Ask::Reach(client.clone()));
+        }
+    }
+
     fn running(&self) -> Option<Asks> {
         let asks = self
             .0
@@ -96,10 +142,18 @@ impl WriteQueue {
     }
 }
 
-pub(super) const UNOWNED: &str = "no network holds this node's writes";
+fn unowned() -> wire::Error {
+    wire::Error::new(
+        refusal::NOT_CONNECTED,
+        "no network holds this node's writes",
+    )
+}
 
-pub(super) fn unowned() -> wire::Error {
-    wire::Error::new(refusal::NOT_CONNECTED, UNOWNED)
+fn unreached() -> wire::Error {
+    wire::Error::new(
+        refusal::NOT_CONNECTED,
+        "the network that sends this write is connected to no node",
+    )
 }
 
 fn let_go() -> wire::Error {
@@ -109,61 +163,119 @@ fn let_go() -> wire::Error {
     )
 }
 
-pub(super) async fn hold(
-    asks: Asks,
-    node: Node,
-    program: &'static str,
-    call: methods::Call,
-) -> Answer {
-    hold_write(asks, node, program, call, false).await
+pub(super) fn seat_that_signs_its_writes(node: &Node) -> Option<backend::NetworkSeat> {
+    match node.guest() {
+        Some(guest) => Some(guest.home_seat),
+        None => node.seat.clone(),
+    }
 }
 
-pub(super) async fn hold_bulk(
-    asks: Asks,
-    node: Node,
-    program: &'static str,
-    call: methods::Call,
-) -> Answer {
-    hold_write(asks, node, program, call, true).await
+pub(super) fn network_that_sends_its_writes(node: &Node) -> Result<Arc<Network>, wire::Error> {
+    let network = match node.guest() {
+        Some(guest) => guest.home(),
+        None => node.on.get(),
+    };
+    network.ok_or_else(unowned)
 }
 
-async fn hold_write(
-    asks: Asks,
-    node: Node,
-    program: &'static str,
-    call: methods::Call,
-    bulk: bool,
-) -> Answer {
-    let signer = node.seat()?.seated_signer()?;
+pub(super) async fn hold(node: Node, program: &'static str, call: methods::Call) -> Answer {
+    hold_write(node, program, call, false).await
+}
+
+pub(super) async fn hold_bulk(node: Node, program: &'static str, call: methods::Call) -> Answer {
+    hold_write(node, program, call, true).await
+}
+
+async fn hold_write(node: Node, program: &'static str, call: methods::Call, bulk: bool) -> Answer {
+    let signer = seat_that_signs_its_writes(&node)
+        .ok_or_else(locked)?
+        .seated_signer()?;
+    let network = network_that_sends_its_writes(&node)?;
+    let (landing, packet) = match node.guest() {
+        Some(guest) => {
+            let (home, _) = network.reached_client().ok_or_else(unreached)?;
+            let (landing, packet) = packet_from_the_home_network(&node, &home, guest, &call)
+                .await
+                .map_err(unsent)?;
+            (landing, Some(packet))
+        }
+        None => (
+            Landing::new(node.network.as_bytes(), &call.target, call.body.clone()),
+            None,
+        ),
+    };
     let (answer, answered) = oneshot::channel();
     let write = Write {
-        program,
+        asker: Asker::on(&node, program),
         key: signer.public_key(),
-        landing: Landing::new(node.network.as_bytes(), &call.target, call.body.clone()),
+        landing,
         call,
         signer,
         answer: Some(answer),
         bulk,
+        packet,
     };
-    let held = asks.0.send(Ask::Hold(node.client.clone(), Box::new(write)));
+    let asks = network.outbox.asks();
+    let hold = |client: &RpcClient| {
+        let ask = Ask::Hold(client.clone(), Box::new(write));
+        asks.0.send(ask).map_err(|_| let_go())
+    };
+    let held = network.with_client(hold).ok_or_else(unreached);
     drop(asks);
-    if held.is_err() {
-        return Err(let_go());
-    }
+    drop(network);
+    held??;
     answered.await.unwrap_or_else(|_| Err(let_go()))
 }
 
-pub(super) fn reached(node: &Node) {
-    let running = node.on.get().and_then(|network| network.outbox.running());
-    if let Some(asks) = running {
-        let _ = asks.0.send(Ask::Reach(node.client.clone()));
+fn unsent(refusal: wire::Error) -> wire::Error {
+    match transport_failed(&refusal) {
+        true => wire::Error::new(refusal::RPC_CLIENT, refusal.message),
+        false => refusal,
     }
+}
+
+async fn packet_from_the_home_network(
+    node: &Node,
+    home: &RpcClient,
+    guest: Guest,
+    call: &methods::Call,
+) -> Result<(Landing, Packet), wire::Error> {
+    let roles = node.client.status().await.map_err(refused)?.roles;
+    let port = roles
+        .iter()
+        .find(|(_, program)| *program == &call.target)
+        .map(|(role, _)| role.to_owned())
+        .ok_or_else(|| {
+            let said = format!(
+                "{} fills no role, so a linked network's packet can't reach it",
+                call.target
+            );
+            wire::Error::new(abi::reason::UNAUTHORIZED, said)
+        })?;
+    let crosspond = home.bound(abi::role::CROSSPOND).await;
+    let send = crosspond_contract::Op::Send {
+        to: guest.link,
+        port,
+        op: call.body.clone(),
+        deadline: None,
+    };
+    let landing = Landing::new(
+        guest.home_seat.network().as_bytes(),
+        &crosspond.map_err(refused)?,
+        abi::encode(&send),
+    );
+    let packet = Packet {
+        home: guest.home_seat,
+        link: guest.link,
+        sent: None,
+    };
+    Ok((landing, packet))
 }
 
 pub(super) async fn hear(
     seat: Option<backend::NetworkSeat>,
     outbox: WeakAsks,
-    program: &'static str,
+    asker: Asker,
     mut items: Items,
 ) {
     let key = match &seat {
@@ -172,7 +284,7 @@ pub(super) async fn hear(
     };
     let (tell, mut told) = mpsc::unbounded_channel();
     let (now, answered) = oneshot::channel();
-    ask(&outbox, Ask::Hear(Hearer { program, key, tell }, now));
+    ask(&outbox, Ask::Hear(Hearer { asker, key, tell }, now));
     let Ok((first, numbers)) = answered.await else {
         items.last(let_go());
         return;
@@ -224,7 +336,7 @@ fn tip_of(head: &[u8]) -> Option<noded::Tip> {
 }
 
 impl Outbox {
-    fn slot(&self) -> Option<std::sync::Arc<Slot<Answer>>> {
+    fn slot(&self) -> Option<Arc<Slot<Answer>>> {
         self.heads.as_ref().map(|(_, slot)| slot.clone())
     }
 
@@ -238,7 +350,7 @@ impl Outbox {
                 None => Woke::Asked(asked.recv().await),
             };
             match woke {
-                Woke::Asked(None) => return,
+                Woke::Asked(None) => return self.let_go_of_all(let_go()),
                 Woke::Asked(Some(ask)) => self.take(ask),
                 Woke::Head(head) => self.heard(head).await,
             }
@@ -283,13 +395,13 @@ impl Outbox {
         let holding = self
             .writes
             .iter()
-            .filter(|write| hearer.hears(write.program, &write.key))
+            .filter(|write| hearer.hears(write.asker, &write.key))
             .map(|write| write.call.clone())
             .collect();
         let kept: Vec<&Ended> = self
             .ended
             .iter()
-            .filter(|ended| hearer.hears(ended.program, &ended.key))
+            .filter(|ended| hearer.hears(ended.asker, &ended.key))
             .collect();
         let numbers = kept.iter().map(|ended| ended.number).collect();
         let ended = kept.into_iter().map(|ended| ended.end.clone()).collect();
@@ -304,10 +416,7 @@ impl Outbox {
             Ok(head) => head,
             Err(ended) => {
                 self.heads = None;
-                while !self.writes.is_empty() {
-                    self.end(0, Err(ended.clone()));
-                }
-                return;
+                return self.let_go_of_all(ended);
             }
         };
         let (Some(tip), Some(client)) = (tip_of(&head), self.client.clone()) else {
@@ -315,6 +424,16 @@ impl Outbox {
         };
         self.pass(&client, tip).await;
         self.follow();
+    }
+
+    fn let_go_of_all(&mut self, why: wire::Error) {
+        while let Some(write) = self.writes.first() {
+            let end = match write.landing.unknown_if_a_node_may_hold_it() {
+                Some(unknown) => ended(unknown),
+                None => Err(why.clone()),
+            };
+            self.end(0, end);
+        }
     }
 
     async fn pass(&mut self, client: &RpcClient, tip: noded::Tip) {
@@ -327,8 +446,12 @@ impl Outbox {
         }
     }
 
-    fn end(&mut self, at: usize, answer: Result<(methods::Submitted, usize), wire::Error>) {
+    fn end(&mut self, at: usize, answer: End) {
         let mut write = self.writes.remove(at);
+        let answer = match write.packet {
+            Some(_) => answer.map(|(submitted, ran)| (as_the_guest_reads_it(submitted), ran)),
+            None => answer,
+        };
         let encoded = match write.bulk {
             true => answer
                 .clone()
@@ -350,14 +473,14 @@ impl Outbox {
             answer,
         };
         self.hearers
-            .retain(|hearer| match hearer.hears(write.program, &write.key) {
+            .retain(|hearer| match hearer.hears(write.asker, &write.key) {
                 true => hearer.tell.send((number, end.clone())).is_ok(),
                 false => !hearer.tell.is_closed(),
             });
         if !answered {
             self.ended.push(Ended {
                 number,
-                program: write.program,
+                asker: write.asker,
                 key: write.key,
                 end,
             });
@@ -365,17 +488,111 @@ impl Outbox {
     }
 }
 
-async fn step(
-    write: &mut Write,
-    client: &RpcClient,
-    tip: noded::Tip,
-) -> Option<Result<(methods::Submitted, usize), wire::Error>> {
+async fn step(write: &mut Write, client: &RpcClient, tip: noded::Tip) -> Option<End> {
+    let carried_at_home = write
+        .packet
+        .as_ref()
+        .and_then(|packet| Some((packet, packet.sent?)));
+    if let Some((packet, sent)) = carried_at_home {
+        return delivered(packet, sent, client).await;
+    }
     let landed = write.landing.on_head(client, &write.signer, tip).await?;
-    Some(match landed {
+    let end = ended(landed);
+    let Some(packet) = &mut write.packet else {
+        return Some(end);
+    };
+    let (frame, until, output) = match end {
+        Ok((
+            methods::Submitted::Applied {
+                frame,
+                until,
+                output,
+            },
+            _,
+        )) => (frame, until, output),
+        end => return Some(end),
+    };
+    match abi::decode::<u64>(&output) {
+        Ok(seq) => {
+            packet.sent = Some(SentPacket { frame, until, seq });
+            None
+        }
+        Err(_) => Some(Ok((methods::Submitted::InDoubt { frame, until }, 0))),
+    }
+}
+
+async fn delivered(packet: &Packet, sent: SentPacket, home: &RpcClient) -> Option<End> {
+    use crosspond_contract::{Query, Reply, Status};
+    let SentPacket { frame, until, seq } = sent;
+    let asked = Query::Status {
+        to: packet.link,
+        seq,
+    };
+    let confirmed = noded::Layer::Confirmed;
+    let answer = super::super::super::roster::crosspond(home, &packet.home, confirmed, &asked);
+    let status = match answer.await {
+        Ok(Reply::Status(status)) => status,
+        Ok(_) => None,
+        Err(unanswered) => {
+            tracing::debug!(target: "ducktape::app", unanswered, "a sent packet's status not answered");
+            return None;
+        }
+    };
+    let refused = |refusal: wire::Error| methods::Submitted::Refused {
+        frame,
+        until,
+        refusal,
+    };
+    let submitted = match status {
+        Some(Status::Pending) | None => return None,
+        Some(Status::Done(Ok(output))) => methods::Submitted::Applied {
+            frame,
+            until,
+            output,
+        },
+        Some(Status::Done(Err(refusal))) => {
+            refused(wire::Error::new(refusal.reason, refusal.sentence))
+        }
+        Some(Status::Refused { reason }) => refused(wire::Error::new(
+            reason,
+            "the linked network refused the packet",
+        )),
+        Some(Status::Closed) => methods::Submitted::InDoubt { frame, until },
+    };
+    Some(Ok((submitted, 0)))
+}
+
+/// A guest's `until`: no height of the network it is on says more than the answer does.
+const NO_HEIGHT_HERE: u64 = 0;
+
+fn as_the_guest_reads_it(submitted: methods::Submitted) -> methods::Submitted {
+    use methods::Submitted::{Applied, InDoubt, Refused};
+    let until = NO_HEIGHT_HERE;
+    match submitted {
+        Applied { frame, output, .. } => Applied {
+            frame,
+            until,
+            output,
+        },
+        Refused { frame, refusal, .. } => Refused {
+            frame,
+            until,
+            refusal,
+        },
+        InDoubt { frame, .. } => InDoubt { frame, until },
+    }
+}
+
+fn ended(landed: Landed) -> End {
+    match landed {
         Landed::Carried { frame, located } => Ok(carried(&frame, &located)),
         Landed::Refused { refusal, .. } => Err(wire::Error::new(refusal.reason, refusal.sentence)),
+        Landed::Unknown { frame } => {
+            let (frame, until) = (frame.body.id(), frame.body.until());
+            Ok((methods::Submitted::InDoubt { frame, until }, 0))
+        }
         Landed::Unsigned(refused) => Err(wire::Error::new(refusal::SESSION_LOCKED, refused.0)),
-    })
+    }
 }
 
 fn carried(frame: &noded::Frame, located: &noded::Located) -> (methods::Submitted, usize) {

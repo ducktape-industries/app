@@ -377,7 +377,10 @@ fn a_switch_that_does_not_land_keeps_the_network_in_hand(cx: &mut TestAppContext
         "a failed switch was said under the field"
     );
     assert!(
-        matches!(&heard.borrow()[..], [SessionEvent::NotReached(said)] if said.contains("127.0.0.1:2.")),
+        matches!(
+            &heard.borrow()[..],
+            [SessionEvent::Reaching, SessionEvent::NotReached(said)] if said.contains("127.0.0.1:2.")
+        ),
         "{:?}",
         heard.borrow()
     );
@@ -1077,16 +1080,20 @@ fn a_status_that_fails_while_heads_arrive_leaves_the_node_answering(cx: &mut Tes
 }
 
 #[gpui_kit::test]
-fn a_restart_a_refused_connection_and_a_proxys_502_read_reconnecting(cx: &mut TestAppContext) {
+fn a_restart_a_refused_connection_and_another_page_in_its_place_read_reconnecting(
+    cx: &mut TestAppContext,
+) {
     let (session, _, heads) = following(|_| Ok(testnet(7)), cx);
     heads.send(7);
     cx.run_until_parked();
     let away = [
         noded_client::Error::Transport("the heads socket closed".into()),
         noded_client::Error::Unreachable("connection refused".into()),
+        noded_client::Error::NotANode { status: 502 },
+        noded_client::Error::NotANode { status: 403 },
         noded_client::Error::Failed {
-            status: 502,
-            sentence: noded_client::NOT_A_NODE.into(),
+            status: 403,
+            sentence: "forbidden".into(),
         },
     ];
     for error in away {
@@ -1109,14 +1116,14 @@ fn a_node_that_refuses_this_app_or_a_device_offline_reads_disconnected(cx: &mut 
     let (session, _, heads) = following(|_| Ok(testnet(7)), cx);
     heads.send(7);
     cx.run_until_parked();
-    heads.fail(noded_client::Error::Failed {
-        status: 403,
-        sentence: "forbidden".into(),
-    });
+    heads.fail(noded_client::Error::Refused(abi::Refusal::new(
+        abi::reason::UNAUTHORIZED,
+        "this network reads for its members alone",
+    )));
     cx.run_until_parked();
     assert_eq!(
         state(&session, cx).link,
-        Link::Disconnected("node answered 403: forbidden".into())
+        Link::Disconnected("unauthorized: this network reads for its members alone".into())
     );
     heads.send(8);
     cx.run_until_parked();

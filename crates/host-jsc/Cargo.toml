@@ -1,8 +1,8 @@
 # ducktape-host-jsc — the iOS view runner (wasm-mobile SPEC §6): views run
-# in JavaScriptCore, in ONE hidden WKWebView's page, metered by the
-# `view-meter` pass at `prepare`, driven from Rust through objc2. iOS has no
-# JIT a process of ours may own, so this is how a view's wasm runs at speed
-# there. Everything that names WebKit is iOS-only; the answers' meaning
+# in JavaScriptCore, each in a worker of its own in ONE hidden WKWebView's
+# page, metered by the `view-meter` pass at `prepare`, driven from Rust
+# through objc2. iOS has no JIT a process of ours may own, so this is how a
+# view's wasm runs at speed there. Everything that names WebKit is iOS-only; the answers' meaning
 # (`answer.rs`), the page's bookkeeping (`calls.rs`) and the gate's session
 # driver (`gate.rs`) build and are tested on every target.
 
@@ -55,7 +55,7 @@ objc2-web-kit = { version = "0.3", default-features = false, features = [
 
 [dev-dependencies]
 # the module every runner's tests seat as a view and as a notifier
-view-runner = { path = "../view-runner" }
+view-runner = { path = "../view-runner", features = ["test-support"] }
 flate2 = "1"
 sha2.workspace = true
 async-channel = "2"

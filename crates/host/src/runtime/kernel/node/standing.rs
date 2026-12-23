@@ -238,8 +238,12 @@ impl Pushing<'_> {
         let mut block_time_ms = None;
         let mut away = false;
         loop {
+            let mut opened = false;
             let lost = match self.opened(&mut away, &mut block_time_ms).await {
-                Ok(lost) => lost,
+                Ok(lost) => {
+                    opened = true;
+                    lost
+                }
                 Err(error) if error.refused_by_the_node() => {
                     tracing::debug!(target: "ducktape::app", %error, program = self.program,
                         "changes stream not opened");
@@ -251,7 +255,7 @@ impl Pushing<'_> {
                 tracing::warn!(target: "ducktape::app", program = self.program, reason = lost,
                     "changes stream lost: it opens again once the node answers");
             }
-            match self.client.answering(block_time_ms).await {
+            match self.client.answering(block_time_ms, opened).await {
                 Ok(answered) => block_time_ms = Some(answered),
                 Err(error) => return self.end(refused(error)),
             }

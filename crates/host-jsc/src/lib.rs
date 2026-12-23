@@ -2,22 +2,22 @@
 //! JavaScriptCore. iOS lets no process of ours JIT, so a view's wasm runs in
 //! WebKit's content process, in ONE hidden 1x1 `WKWebView` whose page
 //! (`index.html` + `glue.js`, served by the app's own `dt://` scheme
-//! handler) holds every seated view as a `WebAssembly.Instance`, and runs
-//! every describe module too.
+//! handler) seats every view in a worker of its own (`seat.js`, the web
+//! runner's: `crates/host-web/src/seat.js`), and runs every describe module.
 //!
-//! - **Bounds.** JavaScriptCore has no fuel and enforces no view memory
-//!   setting, and a page stuck in a wasm loop cannot be stopped from
-//!   outside. So `prepare` takes the code through `view_meter::accepts` and
-//!   `view_meter::meter`, which compile the fuel count and the
-//!   `memory.view_bytes` setting into the module: the same numbers and the
-//!   same faults as wasmtime. A view's call runs until it returns; a
-//!   describe module's stops at `program.describe`'s fuel. The metered
-//!   bytes are kept under the runner's cache directory as
-//!   `<sha256>-<view_bytes>.metered.wasm` ([`metered`]), and served to the
-//!   page by that name.
+//! - **Bounds.** JavaScriptCore counts no fuel and enforces no view memory
+//!   setting. So `prepare` takes the code through `view_meter::accepts` and
+//!   `view_meter::meter`, which compile the count and the
+//!   `memory.view_bytes` setting into the module. A view's call runs until it
+//!   returns, or until it has gone on for a whole slice of fuel after its
+//!   view was stopped (`crates/view-runner/README.md`, Ending); a describe
+//!   module's stops at `program.describe`'s fuel. The metered bytes are kept
+//!   under the runner's cache directory ([`file_name`]: the code, the memory
+//!   setting and the pass's version), and served to the page by that name.
 //! - **Calls.** Every call is one `callAsyncJavaScript` round trip, its
 //!   bytes base64 both ways (SPEC §6.3), its completion on the main thread,
-//!   where it lands on the seat's `Landing`. What the page answers means
+//!   where it lands on the seat's `Landing`. A call past a slice of fuel says
+//!   so at once and its answer is asked for by a second round trip. What the page answers means
 //!   what the wasmtime runner's answers mean (`answer.rs`).
 //! - **Death.** `webViewWebContentProcessDidTerminate` begins a new page:
 //!   every call in flight lands `Fault::Runner`, so does every call on an
@@ -60,8 +60,7 @@ mod runner;
 #[cfg(target_os = "ios")]
 pub use runner::JscRunner;
 
-use ducktape_host::contract::{CodeSource, Failure};
-use std::path::Path;
+use ducktape_host::contract::{CodeDir, CodeSource, Failure};
 use std::sync::{Mutex, MutexGuard};
 
 #[cfg_attr(
@@ -90,7 +89,7 @@ const DESCRIBE_FUEL: u64 = 250_000_000;
     not(target_os = "ios"),
     allow(dead_code, reason = "the iOS runner's; tested everywhere")
 )]
-const VIEW_FUEL: i64 = i64::MAX;
+const METERED: &str = ".metered.wasm";
 
 #[cfg_attr(
     not(target_os = "ios"),
@@ -98,7 +97,7 @@ const VIEW_FUEL: i64 = i64::MAX;
 )]
 fn file_name(hash: &[u8; 32], view_bytes: u64) -> String {
     let hex: String = hash.iter().map(|byte| format!("{byte:02x}")).collect();
-    format!("{hex}-{view_bytes}.metered.wasm")
+    format!("{hex}-{view_bytes}-{}{METERED}", view_meter::VERSION)
 }
 
 #[cfg_attr(
@@ -106,26 +105,28 @@ fn file_name(hash: &[u8; 32], view_bytes: u64) -> String {
     allow(dead_code, reason = "the iOS runner's; tested everywhere")
 )]
 fn metered(
-    cache: Option<&Path>,
+    cache: Option<&CodeDir>,
     hash: &[u8; 32],
     code: &[u8],
     view_bytes: u64,
 ) -> Result<(Vec<u8>, CodeSource), Failure> {
-    let path = cache.map(|dir| dir.join(file_name(hash, view_bytes)));
+    let path = cache.map(|dir| dir.path().join(file_name(hash, view_bytes)));
     if let Some(bytes) = path.as_ref().and_then(|path| std::fs::read(path).ok()) {
+        if let (Some(cache), Some(path)) = (cache, &path) {
+            cache.used(path);
+        }
         return Ok((bytes, CodeSource::Disk));
     }
     let metered = view_meter::meter(code, view_bytes).map_err(|refusal| match refusal {
         view_meter::Refusal::Unsupported(what) => Failure::Unsupported(what),
         refusal @ view_meter::Refusal::Memory { .. } => Failure::Runner(refusal.to_string()),
     })?;
-    if let Some(path) = &path {
-        let kept = path.with_extension("partial");
-        let written = std::fs::create_dir_all(path.parent().unwrap_or(Path::new(".")))
-            .and_then(|()| std::fs::write(&kept, &metered))
-            .and_then(|()| std::fs::rename(&kept, path));
-        if let Err(error) = written {
-            tracing::warn!(target: "ducktape::jsc", reason = "view_code_not_kept", %error);
+    if let (Some(cache), Some(path)) = (cache, &path) {
+        match CodeDir::write(path, &metered) {
+            Ok(()) => cache.kept(path),
+            Err(error) => {
+                tracing::warn!(target: "ducktape::jsc", reason = "view_code_not_kept", %error);
+            }
         }
     }
     Ok((metered, CodeSource::Cold))
@@ -149,12 +150,13 @@ mod tests {
         let _gone = std::fs::remove_dir_all(&dir);
         let code = wat::parse_str(VIEW).unwrap();
         let hash = [3; 32];
-        let (cold, source) = metered(Some(&dir), &hash, &code, 4 << 16).unwrap();
+        let cache = CodeDir::open(dir.clone(), METERED);
+        let (cold, source) = metered(Some(&cache), &hash, &code, 4 << 16).unwrap();
         assert_eq!(source, CodeSource::Cold);
         assert_eq!(cold, view_meter::meter(&code, 4 << 16).unwrap());
-        let (disk, source) = metered(Some(&dir), &hash, &code, 4 << 16).unwrap();
+        let (disk, source) = metered(Some(&cache), &hash, &code, 4 << 16).unwrap();
         assert_eq!((disk, source), (cold, CodeSource::Disk));
-        let (_, source) = metered(Some(&dir), &hash, &code, 8 << 16).unwrap();
+        let (_, source) = metered(Some(&cache), &hash, &code, 8 << 16).unwrap();
         assert_eq!(source, CodeSource::Cold);
         assert!(dir.join(file_name(&hash, 4 << 16)).is_file());
         assert!(

@@ -781,7 +781,9 @@ fn a_locked_toast_still_shows(cx: &mut TestAppContext) {
         .update(cx, |account, cx| opened(account, 0xab, cx));
     entities.account.update(cx, |account, cx| account.lock(cx));
     cx.run_until_parked();
-    let toast = entities.toast.read_with(cx, |toast, _| toast.get().clone());
+    let toast = entities
+        .toast
+        .read_with(cx, |toast, _| toast.passing().clone());
     assert_eq!(toast, "Locked");
 }
 

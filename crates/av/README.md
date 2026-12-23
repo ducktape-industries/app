@@ -17,7 +17,8 @@ A capture keeps the microphone open and a voice the speaker; muting drops the ca
 What happens to a lost, refused or returned device is decided in `src/route.rs`, for every system and the browser alike, and only on events: a device change, a pick, a capture or a voice where there was none.
 
 - A stream that ended after it had sounded is opened again at once, one time.
-- A picked speaker that is gone leaves the voices going on on the system's own, and they move back once it is listed again. Each voice is told so from the first moment and for as long as it holds (`Played::Speaker`, whose `Speaker::problem` is the one wording of what is wrong with a call's speaker).
+- One that ended before it sounded waits for a device change. A change that came while it was still opening counts, and it is opened again at once: a headset plugged in is taken also when the first try came too early for it.
+- A picked speaker that is gone leaves the voices going on on the system's own, and they move back once it is listed again; one that was back before its loss was heard is asked for again itself. Each voice is told so from the first moment and for as long as it holds (`Played::Speaker`, whose `Speaker::problem` is the one wording of what is wrong with a call's speaker).
 - A microphone that is gone is told to each capture (`Captured::Status`) and no other is taken for it: which microphone hears a person is the person's choice. It opens again once it is listed.
 - A refused microphone waits for the person: a pick, or a new capture.
 

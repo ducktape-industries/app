@@ -38,7 +38,7 @@ beside it, under the same window:
 | `renders.pane.<n>` | the `PaneView` of pane `n` |
 | `renders.strip.<n>` | the `Strip` of pane `n`: its title bar and permission bar |
 | `renders.overlays` | `OverlayLayer`: the dialog open over the panes |
-| `renders.toast` | `ToastView`: the footer |
+| `renders.toast` | `Standing`: what stands over the page; `toast.measured` counts the root asking how tall it is, once for each change of its words or its width |
 | `renders.dot` | `StatusDot`: the node's dot over the bar's well |
 | `renders.empty` | `EmptyPane`: an empty window's finder |
 | `renders.help` | `HelpPane` |
@@ -62,8 +62,19 @@ so a seat's tree draws again only when its seat moves, and a strip only
 when what it shows does. A view's own cache is in
 [view-draw.md](view-draw.md).
 
+What failed, or the node disconnected, stands under the title bar (`Notices`)
+and the page begins under it, so nothing a person types in or presses is ever
+under one. Its height is the root's to lay out and is read by every layer under
+it in that frame (`Stands`). The windows on the desk keep their frames: a
+notice never enters the desk's layout, a window is drawn from under it to the
+foot it had (`Frame::below`), so a composer and its Send stay where they were
+and a person's arrangement comes through untouched. The panes and an open
+dialog are drawn again once as a notice comes, goes or changes height, and not
+while it stays. What was done passes over the page and draws none of them.
+
 `a_breathing_dot_renders_nothing`,
-`a_pane_wake_leaves_the_chrome_alone` and `a_toast_re_renders_its_layer_only`
+`a_pane_wake_leaves_the_chrome_alone` and
+`a_failure_up_leaves_the_bar_and_the_panes_still`
 (`src/shell/layers/root_tests.rs`), every test of
 `src/shell/layers/still_tests.rs` and
 `a_pane_wake_re_renders_its_tree_and_not_the_siblings`
@@ -86,7 +97,7 @@ render redraws the whole window on its every notify. What a closed menu
 or dialog would show is no slice at all, so its states moving draws
 nothing.
 
-`a_notice_draws_the_footer_and_no_other_cached_layer` and
+`a_notice_draws_no_cached_layer` and
 `a_pref_no_layer_draws_draws_nothing` (`src/shell/layers/chrome_tests.rs`)
 and `a_derived_slice_notifies_only_when_what_it_derives_moves` and
 `a_derived_slice_follows_exactly_what_its_last_derive_read`
@@ -100,7 +111,7 @@ value it moves, and a layer draws only for the entities it observes:
 - The node's height reaches the app on `Session`'s follow of the node's
   `/v1/heads` (`head_heard`, `crates/host/src/session/node.rs`), not on a
   timer: each head it hears is written to `Chain` (`Chain::set`).
-- A toast takes itself down on its own timer (`Toast::show`,
+- A notice of something done takes itself down on its own timer (`Toast::done`,
   `crates/host/src/session/toast.rs`).
 - An open node or bell menu draws again when the first of its shown ages is
   due to change (`Chrome::words_stand`), only while its window is the one in
@@ -121,9 +132,10 @@ frame moves that mark's primitives and presents, and no layer renders. A
 new mark that repeats is played the same way, never by a notify a frame:
 `clippy.toml` refuses gpui's own repeating animation and the kit's marks
 built on it.
-The text caret is played too, in two steps (`PaintMotion::steps`): between
-them the scene has nothing to move, so the window sleeps until the next one
-is due and takes no frame.
+The text caret is played too, in two steps (`MotionRound::Even`), and a
+moving picture, its frames the steps (`MotionRound::Until`): between them
+the scene has nothing to move, so the window sleeps until the next one is
+due and takes no frame.
 Only the Spin figure on a bare desk and the launcher draws its frames
 (`Spin::run`, `src/shell/spin.rs`, at `figure::FPS`), on the host's frame
 clock (`ducktape_host::frames`), kept only while an animation asks for it.
@@ -147,6 +159,8 @@ These tests hold it, all on counters: `a_breathing_dot_renders_nothing`,
 (`src/shell/layers/still_tests.rs`);
 `a_caret_blinks_and_its_view_renders_nothing`
 (`crates/host/src/render/tests/inputs.rs`);
+`a_moving_picture_plays_and_its_view_renders_nothing`
+(`crates/host/src/render/tests/moving_pictures.rs`);
 `a_moved_height_notifies_the_chain_and_not_the_session` and
 `heard_moves_without_a_notify` (`crates/host/src/session/node_tests.rs`);
 `a_still_desk_draws_no_frame` and

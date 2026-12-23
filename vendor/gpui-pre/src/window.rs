@@ -6,14 +6,14 @@ use crate::Inspector;
 use crate::profiler;
 use crate::{
     Action, AnyDrag, AnyElement, AnyImageCache, AnyTooltip, AnyView, App, AppContext, Arena, Asset,
-    AsyncWindowContext, AtlasTile, AvailableSpace, Background, BorderStyle, Bounds, BoxShadow,
+    AsyncWindowContext, AvailableSpace, Background, BorderStyle, Bounds, BoxShadow,
     Capslock, Context, Corners, CursorHideMode, CursorStyle, Decorations, DevicePixels,
     DispatchActionListener, DispatchNodeId, DispatchTree, DisplayId, Edges, Effect, Entity,
     EntityId, EventEmitter, FileDropEvent, FontId, Global, GlobalElementId, GlyphId, GpuSpecs,
     Hsla, InputHandler, InputPreference, IsZero, KeyBinding, KeyContext, KeyDownEvent, KeyEvent,
     Keystroke, KeystrokeEvent, LayoutId, LineLayoutIndex, Modifiers, ModifiersChangedEvent,
-    MonochromeSprite, MouseButton, MouseEvent, MouseMoveEvent, MouseUpEvent, PaintMotion, Path,
-    Pixels, PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow,
+    MonochromeSprite, MouseButton, MouseEvent, MouseMoveEvent, MouseUpEvent, PaintMotion, PaintPose,
+    Path, Pixels, PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow,
     Point, PolychromeSprite, Priority, PromptButton, PromptLevel, Quad, Render, RenderGlyphParams,
     RenderImage, RenderImageParams, RenderSvgParams, Replay, ResizeEdge, SMOOTH_SVG_SCALE_FACTOR,
     SUBPIXEL_VARIANTS_X, SUBPIXEL_VARIANTS_Y, ScaledPixels, Scene, SceneMotion, Shadow,
@@ -2920,6 +2920,12 @@ impl Window {
         self.rendered_frame.scene.quads.clone()
     }
 
+    /// Returns the pictures in the most recently rendered frame's scene, each with the tile it shows.
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn painted_images(&self) -> Vec<PolychromeSprite> {
+        self.rendered_frame.scene.polychrome_sprites.clone()
+    }
+
     /// Returns the underlines in the most recently rendered frame's scene.
     #[cfg(any(test, feature = "test-support"))]
     pub fn painted_underlines(&self) -> Vec<Underline> {
@@ -3646,6 +3652,13 @@ impl Window {
         self.invalidator.replace_views(views);
     }
 
+    /// The one time on [`App::motion_clock`] that this draw poses its motions at. A round that
+    /// starts as it is laid out or painted starts here: the app's clock has gone on since, and a
+    /// round starting later than the draw would be posed at its end.
+    pub(crate) fn draw_clock(&self) -> Duration {
+        self.next_frame.scene.clock()
+    }
+
     /// Moves what [`Self::with_motion`] painted in the last frame to where it stands now, with
     /// nothing rendered, laid out or painted again; false when nothing moved.
     #[cfg(any(test, feature = "test-support"))]
@@ -4320,7 +4333,7 @@ impl Window {
     /// the display's frames the primitives already in the scene are moved and presented, and no
     /// view renders. Every motion shares one clock. Layout and hit testing stay where the
     /// element rests, and Reduce Motion holds it at the start of its round unless it is
-    /// essential. A stepped motion has the window sleep between its steps. This method should
+    /// essential. A round in steps has the window sleep between them. This method should
     /// only be called during the paint phase of element drawing.
     pub fn with_motion<R>(
         &mut self,
@@ -5238,65 +5251,9 @@ impl Window {
             return Ok(());
         }
 
-        let params = RenderImageParams {
-            image_id: data.id,
-            frame_index,
-        };
-
-        let tile = self
-            .sprite_atlas
-            .get_or_insert_with(params.into(), &mut || {
-                Ok(Some((
-                    data.size(frame_index),
-                    Cow::Borrowed(
-                        data.as_bytes(frame_index)
-                            .expect("It's the caller's job to pass a valid frame index"),
-                    ),
-                )))
-            })?
-            .expect("Callback above only returns Some");
-
+        let tile = data.tile(frame_index, &*self.sprite_atlas)?;
         let visible_bounds_snapped = self.snap_bounds(visible_bounds);
-
-        let sub_tile = if visible_bounds == image_bounds {
-            tile
-        } else {
-            let x_offset_ratio =
-                (visible_bounds.origin.x - image_bounds.origin.x) / image_bounds.size.width;
-            let y_offset_ratio =
-                (visible_bounds.origin.y - image_bounds.origin.y) / image_bounds.size.height;
-            let width_ratio = visible_bounds.size.width / image_bounds.size.width;
-            let height_ratio = visible_bounds.size.height / image_bounds.size.height;
-
-            let tile_origin_x = tile.bounds.origin.x.0;
-            let tile_origin_y = tile.bounds.origin.y.0;
-            let tile_width = tile.bounds.size.width.0;
-            let tile_height = tile.bounds.size.height.0;
-
-            let sub_origin_x = tile_origin_x + (x_offset_ratio * tile_width as f32).round() as i32;
-            let sub_origin_y = tile_origin_y + (y_offset_ratio * tile_height as f32).round() as i32;
-            let sub_width = (width_ratio * tile_width as f32).round() as i32;
-            let sub_height = (height_ratio * tile_height as f32).round() as i32;
-
-            let max_x = tile_origin_x + tile_width;
-            let max_y = tile_origin_y + tile_height;
-
-            let clamped_origin_x = sub_origin_x.clamp(tile_origin_x, max_x);
-            let clamped_origin_y = sub_origin_y.clamp(tile_origin_y, max_y);
-            let clamped_width = sub_width.min(max_x - clamped_origin_x).max(0);
-            let clamped_height = sub_height.min(max_y - clamped_origin_y).max(0);
-
-            AtlasTile {
-                bounds: Bounds {
-                    origin: point(
-                        DevicePixels(clamped_origin_x),
-                        DevicePixels(clamped_origin_y),
-                    ),
-                    size: size(DevicePixels(clamped_width), DevicePixels(clamped_height)),
-                },
-                ..tile
-            }
-        };
+        let sub_tile = tile.seen_in(visible_bounds, image_bounds);
 
         let content_mask = self.snapped_content_mask();
         let corner_radii = corner_radii
@@ -5316,6 +5273,45 @@ impl Window {
             transformation: self.element_transformation(),
         });
         Ok(())
+    }
+
+    /// Paints a picture of several frames as [`Self::paint_image`] does one, and has the window
+    /// play them from then on as a stepped [`Self::with_motion`]: no view renders, and the window
+    /// sleeps while a frame stands. The first was shown at `since` on [`App::motion_clock`]. Each
+    /// frame enters the sprite atlas as it first shows, and the picture stands still once whoever
+    /// holds it lets it go. This method should only be called during the paint phase.
+    pub fn paint_moving_image(
+        &mut self,
+        bounds: Bounds<Pixels>,
+        image_bounds: Bounds<Pixels>,
+        corner_radii: Corners<Pixels>,
+        data: Arc<RenderImage>,
+        since: Duration,
+        grayscale: bool,
+        cx: &mut App,
+    ) -> Result<()> {
+        let seen = bounds.intersect(&image_bounds);
+        let shown = data.frame_at(self.draw_clock().saturating_sub(since));
+        let (atlas, held) = (self.sprite_atlas.clone(), Arc::downgrade(&data));
+        let frame = move |round: f32| {
+            let image = held.upgrade()?;
+            let at = (round * image.frame_count() as f32).round() as usize;
+            let tile = image.tile(at, &*atlas).log_err()?;
+            Some(tile.seen_in(seen, image_bounds))
+        };
+        let motion = PaintMotion {
+            round: data.round().clone(),
+            delay: since,
+            essential: false,
+            within: seen.scale(self.scale_factor()),
+            pose: Rc::new(move |round| PaintPose {
+                tile: frame(round),
+                ..PaintPose::about(Point::default(), [0.; 2], 1., 0.)
+            }),
+        };
+        self.with_motion(motion, cx, |window, _| {
+            window.paint_image(bounds, image_bounds, corner_radii, data, shown, grayscale)
+        })
     }
 
     /// Paint a surface into the scene for the next frame at the current z-index.

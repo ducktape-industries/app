@@ -16,6 +16,7 @@ use std::{
     ops::{Add, Range, Sub},
     rc::Rc,
     slice,
+    sync::Arc,
     time::Duration,
 };
 
@@ -69,6 +70,8 @@ pub struct PaintPose {
     pub opacity: f32,
     /// What it paints in the first of each pair is shown in the second.
     pub colors: SmallVec<[(Hsla, Hsla); 1]>,
+    /// What a picture it paints shows in place of the frame it was painted with.
+    pub tile: Option<AtlasTile>,
 }
 
 impl PaintPose {
@@ -83,6 +86,7 @@ impl PaintPose {
                 .translate(back),
             opacity: 1.,
             colors: SmallVec::new(),
+            tile: None,
         }
     }
 
@@ -108,17 +112,73 @@ impl PaintPose {
     }
 }
 
+/// How a [`PaintMotion`] goes through its round. A round in steps moves only from one step to the
+/// next: the pose is asked at the step's place among them (the third of four at 0.5), and the
+/// window sleeps while it stands.
+#[derive(Clone, Debug)]
+pub enum MotionRound {
+    /// Moving on every frame, this long.
+    Smooth(Duration),
+    /// This long, in so many equal steps.
+    Even(Duration, NonZeroU32),
+    /// In steps that each stand until their time from the round's start; the last ends it.
+    Until(Arc<[Duration]>),
+}
+
+struct Step {
+    at: u128,
+    of: u128,
+    until: u128,
+}
+
+impl MotionRound {
+    fn lasts(&self) -> u128 {
+        let lasts = match self {
+            Self::Smooth(lasts) | Self::Even(lasts, _) => *lasts,
+            Self::Until(ends) => ends.last().copied().unwrap_or_default(),
+        };
+        lasts.as_nanos().max(1)
+    }
+
+    fn step(&self, into: u128) -> Option<Step> {
+        match self {
+            Self::Smooth(_) => None,
+            Self::Even(_, steps) => {
+                let of = u128::from(steps.get());
+                let at = into * of / self.lasts();
+                Some(Step {
+                    at,
+                    of,
+                    until: (self.lasts() * (at + 1)).div_ceil(of),
+                })
+            }
+            Self::Until(ends) => {
+                let at = ends.partition_point(|end| end.as_nanos() <= into);
+                let until = ends.get(at).map(|end| end.as_nanos());
+                Some(Step {
+                    at: at as u128,
+                    of: ends.len().max(1) as u128,
+                    until: until.unwrap_or(self.lasts()),
+                })
+            }
+        }
+    }
+
+    /// Which step stands so long after a round began.
+    pub(crate) fn step_at(&self, since: Duration) -> usize {
+        let step = self.step(since.as_nanos() % self.lasts());
+        step.map_or(0, |step| step.at as usize)
+    }
+}
+
 /// A looping movement of what is painted under it ([`crate::Window::with_motion`]): the scene
 /// plays it on its own, so no view renders and nothing is laid out as it goes.
 #[derive(Clone)]
 pub struct PaintMotion {
-    /// How long one round takes.
-    pub period: Duration,
+    /// One round of it.
+    pub round: MotionRound,
     /// How far into the round the shared clock's start is held back.
     pub delay: Duration,
-    /// Into how many steps the round falls when it only moves from one to the next: `pose` is
-    /// asked at the start of each, and the window sleeps between them.
-    pub steps: Option<NonZeroU32>,
     /// Played under Reduce Motion too, as a caret is: it says something, and moves nothing.
     pub essential: bool,
     /// Where it stands, from 0 to 1 through the round.
@@ -128,37 +188,26 @@ pub struct PaintMotion {
 }
 
 impl PaintMotion {
-    fn period(&self) -> u128 {
-        self.period.as_nanos().max(1)
-    }
-
     fn into_round(&self, clock: Duration) -> u128 {
-        let period = self.period();
-        (clock.as_nanos() + period - self.delay.as_nanos() % period) % period
+        let lasts = self.round.lasts();
+        (clock.as_nanos() + lasts - self.delay.as_nanos() % lasts) % lasts
     }
 
-    fn at(&self, clock: Duration) -> PaintPose {
+    /// Where it stands at a time of [`crate::App::motion_clock`].
+    pub fn at(&self, clock: Duration) -> PaintPose {
         let into = self.into_round(clock);
-        let round = match self.steps {
-            None => into as f64 / self.period() as f64,
-            Some(steps) => {
-                let step = into * u128::from(steps.get()) / self.period();
-                step as f64 / f64::from(steps.get())
-            }
+        let round = match self.round.step(into) {
+            None => into as f64 / self.round.lasts() as f64,
+            Some(step) => step.at as f64 / step.of as f64,
         };
         (self.pose)(round as f32)
     }
 
     /// How long it stays where it stands at `clock`; no time at all when it moves on every frame.
     fn rests_for(&self, clock: Duration) -> Duration {
-        let Some(steps) = self.steps else {
-            return Duration::ZERO;
-        };
-        let steps = u128::from(steps.get());
         let into = self.into_round(clock);
-        let next = into * steps / self.period() + 1;
-        let due = (self.period() * next).div_ceil(steps);
-        Duration::from_nanos((due - into) as u64)
+        let step = self.round.step(into);
+        Duration::from_nanos(step.map_or(0, |step| step.until - into) as u64)
     }
 }
 
@@ -215,6 +264,10 @@ impl Scene {
 
     pub(crate) fn set_clock(&mut self, clock: Duration) {
         self.clock = clock;
+    }
+
+    pub(crate) fn clock(&self) -> Duration {
+        self.clock
     }
 
     /// How long until something it plays moves: no time at all while one moves on every frame,
@@ -597,6 +650,7 @@ impl Primitive {
             Primitive::PolychromeSprite(sprite) => Primitive::PolychromeSprite(PolychromeSprite {
                 transformation: over.compose(sprite.transformation),
                 opacity: sprite.opacity * pose.opacity,
+                tile: pose.tile.unwrap_or(sprite.tile),
                 content_mask,
                 ..sprite
             }),

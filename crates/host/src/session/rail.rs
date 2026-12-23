@@ -143,6 +143,10 @@ impl Rail {
         self.roster.lists(program)
     }
 
+    pub fn runs(&self, program: &str) -> bool {
+        self.roster.runs(program)
+    }
+
     pub fn mark_provider(&self) -> Option<&'static str> {
         let provider = self.roster.mark_provider()?;
         self.rows

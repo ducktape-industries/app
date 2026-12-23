@@ -404,7 +404,8 @@ fn start(
             if *stopped.borrow() {
                 continue;
             }
-            let Some(mut notifier) = load(program, &code, bare, &asked_of, runs).await else {
+            let loaded = load(program, &code, bare, &asked_of, runs);
+            let Some(Some(mut notifier)) = until_stopped(stopped.clone(), loaded).await else {
                 continue;
             };
             let (session, key) = match (&recipient, asked_of.on.get()) {
@@ -419,7 +420,7 @@ fn start(
             let spawned = rt::task::worker(&format!("notifier {program}"), async move {
                 #[cfg(any(test, feature = "test-support"))]
                 crate::backend::edit_prefs(|kept| *kept = prefs);
-                drive(notifier, stopped, session, key).await;
+                let _stopped = until_stopped(stopped, drive(notifier, session, key)).await;
             });
             if let Err(error) = spawned {
                 tracing::warn!(target: "ducktape::app", program, %error, "no thread to run the notifier on");
@@ -431,7 +432,7 @@ fn start(
     }
 }
 
-/// The notifier `code` carries ([`carried`]), started (`init`): none when
+/// The notifier `code` carries ([`carried`]), seated, nothing run in it: none when
 /// it carries none, or it does not load, which app.log says. One code
 /// loads at a time ([`loading`]): started for many recipients at once, it
 /// is fetched and compiled once, and the rest take it from the caches
@@ -447,14 +448,11 @@ async fn load(
     asked_of.client.as_ref()?;
     let gate = loading(code);
     let _loading = gate.lock().await;
-    let refused = |reason: String| {
-        tracing::warn!(target: "ducktape::app", program, reason = %reason, "notifier not started");
-    };
     let (blob, entries) = match carried(code, bare, asked_of).await {
         Ok(Some(found)) => found,
         Ok(None) => return None,
         Err(error) => {
-            refused(error.to_string());
+            refused(program, &error.to_string());
             return None;
         }
     };
@@ -462,7 +460,7 @@ async fn load(
     let capabilities = match listing(blob.code().bytes, entries, &shown) {
         Ok((listed, _)) => listed.capabilities,
         Err(reason) => {
-            refused(reason);
+            refused(program, &reason);
             return None;
         }
     };
@@ -471,9 +469,13 @@ async fn load(
     }
     let notifier = View::notifier(program, blob.code(), entries, asked_of).await;
     if let Err(reason) = &notifier {
-        refused(reason.clone());
+        refused(program, reason);
     }
     notifier.ok()
+}
+
+fn refused(program: &str, reason: &str) {
+    tracing::warn!(target: "ducktape::app", program, reason, "notifier not started");
 }
 
 /// Where `code` carries its notifier, with the entries it is seated by: in
@@ -578,7 +580,7 @@ impl View {
     /// front of it ([`UNATTENDED`]), or a socket on a host with no one at it,
     /// else checked and prepared as a view's
     /// is (its manifest, its wire), seated by the shell's runner on
-    /// `connection` by `entries` and `init`ed.
+    /// `connection` by `entries`; its own worker starts it ([`drive`]).
     pub(super) async fn notifier(
         program: &'static str,
         code: Code<'_>,
@@ -625,20 +627,36 @@ impl View {
         .await?;
         // nothing snapshots a notifier: no replay is kept for it
         notifier.kept = None;
-        notifier.inited(&shown).await?;
         Ok(notifier)
     }
 }
 
-/// Turns `notifier` until its stop: on its first turn, each answer, each
+/// `run`, or `None` at the notifier's stop, wherever `run` waits: dropping it drops the view, which ends a call that never returns.
+async fn until_stopped<T>(
+    mut stopped: tokio::sync::watch::Receiver<bool>,
+    run: impl Future<Output = T>,
+) -> Option<T> {
+    tokio::select! {
+        biased;
+        _ = stopped.wait_for(|stopped| *stopped) => None,
+        ran = run => Some(ran),
+    }
+}
+
+/// Starts `notifier` (`init`) and turns it: on its first turn, each answer, each
 /// session move, each clock item due, and again soon while it says busy.
 /// A trap ends it, as one ends a view.
 async fn drive(
     mut notifier: View,
-    mut stopped: tokio::sync::watch::Receiver<bool>,
     mut session: tokio::sync::watch::Receiver<Option<Vec<u8>>>,
     mut key: tokio::sync::watch::Receiver<Option<Vec<u8>>>,
 ) {
+    if let Err(reason) = notifier
+        .inited(&format!("{} notifier", notifier.program))
+        .await
+    {
+        return refused(notifier.program, &reason);
+    }
     let mut answered = notifier.replies.changes();
     let mut seated = session.borrow().clone();
     let name = match &notifier.recipient {
@@ -648,9 +666,6 @@ async fn drive(
     let gauge = crate::memory::track(crate::memory::Group::Notifier, name, notifier.hash);
     let mut fanned = (notifier.fanout.as_ref()).map(|seat| seat.fanout().subscribe());
     loop {
-        if *stopped.borrow_and_update() {
-            return;
-        }
         answered.borrow_and_update();
         let key_now = key.borrow_and_update().clone();
         let current = session.borrow_and_update().clone();
@@ -700,7 +715,6 @@ async fn drive(
             _ = answered.changed() => {}
             _ = session.changed() => {}
             _ = key_moved(&mut key) => {}
-            _ = stopped.changed() => {}
             _ = sleep_until(due) => {}
             _ = recipients_moved(&mut fanned) => {}
         }

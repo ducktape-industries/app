@@ -15,7 +15,7 @@ impl Root {
     pub(super) fn share_log(&mut self, cx: &mut Context<Self>) {
         let os = ducktape_host::contract::os();
         let (Some(log), true) = (crate::os::app_log(), os.files().is_some()) else {
-            self.notice("This build keeps no log to share.".to_owned(), cx);
+            self.refused("This build keeps no log to share.".to_owned(), cx);
             return;
         };
         let seconds = SystemTime::now()
@@ -44,7 +44,7 @@ impl Root {
             };
             if let Err(error) = answer {
                 let said = format!("The log was not shared: {error}");
-                cx.update(|cx| toast.update(cx, |toast, cx| toast.show(said, cx)));
+                cx.update(|cx| toast.update(cx, |toast, cx| toast.failed(said, cx)));
             }
         })
         .detach();

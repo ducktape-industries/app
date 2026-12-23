@@ -58,7 +58,7 @@ pub enum Link {
     /// It answers, or no node is in hand.
     #[default]
     Connected,
-    /// It went away as a restart, a refused connection or its proxy's 5xx does: reached for again.
+    /// It went away as a restart, a refused connection or another page in its place does: reached for again.
     Reconnecting,
     /// It refuses this app, this device is offline, or nothing reaches for it until Retry: why.
     Disconnected(String),
@@ -128,12 +128,14 @@ pub enum SessionEvent {
     /// The network in hand was left (disconnected, or another chain taken
     /// up): every desk's panes, the badges and the active program go.
     LeftNetwork,
-    /// Words said over the network in hand; no outcome of a reach.
-    Toast(String),
+    /// A node is reached for: what an earlier reach failed with is over.
+    Reaching,
     /// The node at `origin` answered: the console comes forward.
     Connected { origin: String },
     /// The node being reached was not, and why: nothing moved.
     NotReached(String),
+    /// Something else asked of the network in hand failed, and why.
+    Failed(String),
 }
 
 /// The node at `origin` serves `chain`, another chain than this session's network is bound to:
@@ -497,8 +499,10 @@ impl Session {
                             .ok()
                             .map(|status| status.block_time_ms);
                     }
+                    let mut opened = false;
                     let lost = match client.heads_kept().await {
                         Ok(mut heads) => {
+                            opened = true;
                             if block_time_ms.is_none() {
                                 block_time_ms = client
                                     .status()
@@ -521,7 +525,8 @@ impl Session {
                     if ends {
                         return;
                     }
-                    let mut tries = std::pin::pin!(client.tries_until_answered(block_time_ms));
+                    let mut tries =
+                        std::pin::pin!(client.tries_until_answered(block_time_ms, opened));
                     loop {
                         match tries.next().await {
                             Some(Ok(answered)) => {
@@ -565,7 +570,7 @@ impl Session {
         let kept = (self.known.clone())
             .update(cx, |known, cx| known.verify(&chain, &origin, verified, cx));
         if !kept {
-            cx.emit(SessionEvent::Toast(
+            cx.emit(SessionEvent::Failed(
                 "Could not save verification setting".into(),
             ));
             return;
@@ -795,6 +800,7 @@ impl Session {
             },
             cx,
         );
+        cx.emit(SessionEvent::Reaching);
         self.hear_reach(origin, cx);
     }
 

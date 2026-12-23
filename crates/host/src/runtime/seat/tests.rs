@@ -1520,6 +1520,7 @@ fn a_pane_left_before_its_code_came_leaves_its_seat_listed() {
         ..Default::default()
     }));
     let loading = locked.start();
+    locked.leave();
     assert!(locked.step_back());
     assert_eq!(landed(&locked), "faced Left");
     assert_eq!(locked.instance, 0);

@@ -4,11 +4,29 @@
 use super::open_networks::OpenNetworks;
 use super::{Common, Net, Slice, Teardown, Windows};
 use crate::backend::NodeStatus;
-use ducktape_host::session::{StatusSource, Visit};
+use ducktape_host::backend::quickchat;
+use ducktape_host::session::{Derived, Reads, StatusSource, Visit};
 use gpui_kit::{
     App, AppContext as _, Context, Entity, EntityId, EventEmitter, Subscription, WeakEntity,
 };
 use std::collections::BTreeMap;
+
+pub(crate) type AskedNets = Derived<Vec<(String, Net)>>;
+
+fn asked_nets(held: &[Net], reads: &Reads) -> Vec<(String, Net)> {
+    let mut asked: Vec<(String, Net)> = Vec::new();
+    for net in held {
+        if !reads.read(&net.rail).runs(quickchat::PROGRAM) {
+            continue;
+        }
+        let chain = reads.read(&net.session).get().chain.clone();
+        let unlisted = asked.iter().all(|(other, _)| *other != chain);
+        if unlisted & !chain.is_empty() {
+            asked.push((chain, net.clone()));
+        }
+    }
+    asked
+}
 
 /// What moved among the Nets held.
 pub(crate) enum NetsEvent {
@@ -39,6 +57,7 @@ pub(crate) struct Nets {
     open: OpenNetworks,
     copies: BTreeMap<String, Option<std::path::PathBuf>>,
     slice: Entity<Slice<Vec<Net>>>,
+    asked: Entity<AskedNets>,
     _known: Subscription,
 }
 
@@ -59,13 +78,18 @@ fn is_bound_to(net: &Net, chain: &str, cx: &App) -> bool {
 impl Nets {
     pub(crate) fn new(common: Common, launch: Net, cx: &mut Context<Self>) -> Self {
         let known = cx.observe(&common.known, |this, _, cx| this.known_moved(cx));
+        let slice = cx.new(|_| Slice::new(Vec::new()));
+        let held = slice.clone();
+        let asked =
+            cx.new(|cx| Derived::new(move |reads| asked_nets(reads.read(&held).get(), reads), cx));
         let mut this = Self {
             common,
             held: Vec::new(),
             windows: None,
             open: OpenNetworks::load(cx),
             copies: BTreeMap::new(),
-            slice: cx.new(|_| Slice::new(Vec::new())),
+            slice,
+            asked,
             _known: known,
         };
         this.hold_net(launch, None, None, cx);
@@ -94,6 +118,10 @@ impl Nets {
 
     pub(crate) fn slice(&self) -> Entity<Slice<Vec<Net>>> {
         self.slice.clone()
+    }
+
+    pub(crate) fn asked(&self) -> Entity<AskedNets> {
+        self.asked.clone()
     }
 
     pub(crate) fn of_chain(&self, chain: &str, cx: &App) -> Option<Net> {

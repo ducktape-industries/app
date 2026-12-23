@@ -1,10 +1,11 @@
 //! The root view of one OS window: thin, uncached, laying the window's
 //! layers out as siblings. On the desk: the chrome (`Chrome`, console
 //! only; the bar across the top, or the sidebar down the left),
-//! the panes (`PaneLayer`), the dialog open over them (`OverlayLayer`),
-//! the node's breath (`StatusDot`) and the footer (`ToastView`). Before the
-//! desk the console draws its launcher screen (`LauncherLayer`), the figure
-//! over the well that screen lays out, and the footer.
+//! the panes (`PaneLayer`), the dialog open over them (`OverlayLayer`) and
+//! the node's breath (`StatusDot`). Before the desk the console draws its
+//! launcher screen (`LauncherLayer`) and the figure over the well that
+//! screen lays out. What the window says (`Notices`) stands over the desk or
+//! the launcher, which begins under it.
 //! Every cached layer under it hits while nothing it observes moved (P6):
 //! a change of the dot draws the dot, this root and the thin uncached views
 //! under it (the chrome, the pane layer, the pane views), and no cached
@@ -16,11 +17,11 @@
 //! it (`panes.rs`, `pane_hold.rs`), and the switch timer.
 
 use super::super::entities::{
-    Account, Derived, Desk, Entities, Observed, Overlay, Overlays, Raised, RootDrawn,
+    Account, Derived, Desk, Entities, Observed, Overlay, Overlays, Raised, RootDrawn, Stands,
 };
 use super::super::{WindowKey, WindowKind, ink, layout, theme};
 use super::{
-    BAR, Chrome, LauncherLayer, NETWORK_RAIL, OverlayLayer, PaneLayer, StatusDot, ToastView,
+    BAR, Chrome, Column, LauncherLayer, NETWORK_RAIL, Notices, OverlayLayer, PaneLayer, StatusDot,
     sidebar_width_of,
 };
 use crate::a11y::Named as _;
@@ -53,7 +54,8 @@ pub(in crate::shell) struct WindowRoot {
     /// The launcher screens (the console only).
     launcher: Option<Entity<LauncherLayer>>,
     stage: Option<super::super::spin::FigureStage>,
-    toast: Entity<ToastView>,
+    notices: Notices,
+    stands: Stands,
     /// The node's breath over the bar's well (the console only).
     dot: Option<Entity<StatusDot>>,
     /// The handle the box a bar menu's card hangs from holds the keys by
@@ -116,7 +118,8 @@ impl WindowRoot {
         let launcher = console.then(|| cx.new(|cx| LauncherLayer::new(&app, key, window, cx)));
         let stage = (launcher.as_ref()).map(|launcher| launcher.read(cx).stage.clone());
         let dot = (console || view).then(|| cx.new(|cx| StatusDot::new(key, &own, cx)));
-        let toast = cx.new(|cx| ToastView::new(&app, key, &own, cx));
+        let notices = Notices::new(&app, key, &own, cx);
+        let stands = own.stands.clone();
         let panes = {
             let (app, root, this) = (app.clone(), focus.clone(), cx.weak_entity());
             cx.new(|cx| PaneLayer::new(app, key, kind, own, root, this, window, cx))
@@ -152,7 +155,8 @@ impl WindowRoot {
             overlay_layer,
             launcher,
             stage,
-            toast,
+            notices,
+            stands,
             dot,
             menu,
             switching: None,
@@ -218,15 +222,11 @@ impl WindowRoot {
         (self.desk_keys(cx) && !layout.panes.is_empty()).then_some(layout.focused)
     }
 
-    /// ⌘W closes a window, never the app. A pop-out closes as its pane's ×
-    /// does. The console closes too where the app outlives its last window
-    /// (macOS, or the Headless layout); elsewhere the last window closing
-    /// would quit — so it minimizes instead.
     pub(in crate::shell) fn close_by_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let outlives = cfg!(target_os = "macos") || self.app.windows.read(cx).headless();
-        match (self.kind, outlives) {
-            (WindowKind::Console, false) => window.minimize_window(),
-            _ => super::super::windows::remove(window.window_handle(), cx),
+        let is_the_browser_page_itself =
+            cfg!(target_arch = "wasm32") && self.kind == WindowKind::Console;
+        if !is_the_browser_page_itself {
+            super::super::windows::remove(window.window_handle(), cx);
         }
     }
 
@@ -293,10 +293,6 @@ impl Render for WindowRoot {
             window.on_next_frame(move |_, _| drop(switching));
         }
         let layer = || StyleRefinement::default().absolute().inset_0();
-        // the footer, over an open menu or dialog; all three in the host's
-        // band, over anything a view defers
-        let toast = deferred(AnyView::from(self.toast.clone()).cached(layer()))
-            .with_priority(HOST_BAND + 3);
         let launcher = self.kind == WindowKind::Console && !self.on_desk(cx);
         // what opens over the window (Settings, ⌘K, a dialog): on the
         // launcher's screens too, where the menu's Settings… and an update
@@ -307,31 +303,62 @@ impl Render for WindowRoot {
         if popout {
             self.settings_layer(drawn.settings, window, cx);
         }
-        let overlays = self.overlay_layer.clone().map(|layer_view| {
-            deferred(AnyView::from(layer_view).cached(layer())).with_priority(HOST_BAND)
-        });
         let ink = ink::Ink::of(ducktape_host::theme::chosen(cx), drawn.dark);
-        let content = match (launcher, &self.launcher) {
-            _ if matches!(self.kind, WindowKind::Dialog(_)) => div()
+        let wide = sidebar_width_of(drawn.sidebar_width, window);
+        let desk = self.kind == WindowKind::Console && !launcher;
+        let left = match (desk, drawn.layout) {
+            (false, _) | (_, crate::backend::Layout::Headless) => 0.,
+            (_, crate::backend::Layout::MenuBar) => NETWORK_RAIL,
+            (_, crate::backend::Layout::Sidebar) => NETWORK_RAIL + wide,
+        };
+        let column = Column {
+            wide: (window.viewport_size().width - px(left)).max(px(0.)),
+            lights: theme::traffic_lights(window).filter(|_| !desk),
+        };
+        let (stands, tall) = self.notices.standing(column, window, cx).unzip();
+        let tall = tall.unwrap_or(0.);
+        self.stands.set(tall);
+        let over = match self.kind {
+            WindowKind::Dialog(_) => layer(),
+            _ => layer().top(px(tall)),
+        };
+        let overlays = self.overlay_layer.clone().map(|layer_view| {
+            deferred(AnyView::from(layer_view).cached(over)).with_priority(HOST_BAND)
+        });
+        let passes =
+            (self.notices.passing(cx)).map(|passes| deferred(passes).with_priority(HOST_BAND + 3));
+        let below = || div().absolute().left_0().right_0().bottom_0().top(px(tall));
+        let under = |page: gpui_kit::AnyElement| {
+            let stands =
+                stands.map(|stands| div().absolute().top_0().left_0().right_0().child(stands));
+            div()
+                .relative()
                 .size_full()
-                .children(
-                    (self.chrome.clone()).map(|chrome| div().absolute().inset_0().child(chrome)),
-                )
-                .children(overlays)
-                .child(toast)
-                .into_any_element(),
+                .child(page)
+                .children(stands)
+                .children(passes.map(|passes| below().child(passes)))
+        };
+        let content = match (launcher, &self.launcher) {
+            _ if matches!(self.kind, WindowKind::Dialog(_)) => {
+                let menu =
+                    (self.chrome.clone()).map(|chrome| div().absolute().inset_0().child(chrome));
+                let dialog = div().size_full().children(menu).children(overlays);
+                under(below().child(dialog).into_any_element()).into_any_element()
+            }
             (true, Some(launcher)) => div()
                 .size_full()
-                .child(AnyView::from(launcher.clone()).cached(layer()))
-                .children(self.stage.as_ref().map(|stage| stage.figure()))
+                .child(under(
+                    below()
+                        .child(AnyView::from(launcher.clone()).cached(layer()))
+                        .children(self.stage.as_ref().map(|stage| stage.figure()))
+                        .into_any_element(),
+                ))
                 .children(overlays)
-                .child(toast)
                 .into_any_element(),
             _ => {
                 // the chrome: thin, its parts cached views of their own, its menus
                 // hanging from them; across the top, or down the left beside the desk
                 let side = drawn.layout == crate::backend::Layout::Sidebar;
-                let wide = sidebar_width_of(drawn.sidebar_width, window);
                 let headless = drawn.layout == crate::backend::Layout::Headless;
                 let console_chrome = self.kind == WindowKind::Console;
                 let railed = console_chrome && drawn.layout == crate::backend::Layout::MenuBar;
@@ -349,11 +376,12 @@ impl Render for WindowRoot {
                         room.child(chrome)
                     });
                 let desk = match drawn.waits_on_key {
-                    true => key_opening(
+                    true => (below().child(key_opening(
                         &ink,
                         self.account.clone(),
                         ducktape_host::locale::Tongue::of(cx),
-                    ),
+                    )))
+                    .into_any_element(),
                     false => self.panes.clone().into_any_element(),
                 };
                 let console = div().id("console").size_full().flex();
@@ -370,14 +398,13 @@ impl Render for WindowRoot {
                     .child(crate::render::pointer::Layer)
                     .children(chrome)
                     // the panes: a layer of their own, measuring the desk they sit on
-                    .child(seat.child(desk))
+                    .child(seat.child(under(desk)))
                     .children(overlays)
                     .children(
                         (self.dot.clone())
                             .filter(|_| console_chrome || headless)
                             .map(|dot| deferred(dot).with_priority(HOST_BAND - 1)),
                     )
-                    .child(toast)
                     .into_any_element()
             }
         };

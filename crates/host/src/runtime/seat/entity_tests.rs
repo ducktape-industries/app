@@ -2,6 +2,8 @@
 //! `layers::PaneView` does: its tree, cached, or its standin, and neither while the pane is hidden.
 mod list_redraw;
 
+mod ending;
+
 use super::tests::wait_for_seat;
 use super::*;
 use gpui_kit::{
@@ -2152,6 +2154,27 @@ fn placed_by_seats(
     (seats, seat, native, pump)
 }
 
+#[cfg(feature = "door")]
+async fn door_settles(
+    seats: Entity<crate::session::Seats>,
+    until: Option<std::time::Instant>,
+    cx: &mut gpui_kit::AsyncApp,
+) {
+    let working_seats = seats.clone();
+    let settle = move |cx: &mut gpui_kit::App| seats.update(cx, |seats, cx| seats.settle(cx));
+    let door = crate::ax::Door {
+        windows: &|_| Vec::new(),
+        settle: &settle,
+        keep: &|_, _| None,
+        chords: &Vec::new,
+        views: &|_| Vec::new(),
+        reach: &|_| None,
+        stopped: &|_| Vec::new(),
+        working: &|cx| working_seats.read(cx).working(cx),
+    };
+    crate::ax::settled(&door, until, cx).await;
+}
+
 /// The AX door's reads park while a seat's tick is in flight (the session's
 /// `Seats::settle` says not every tick landed) and go on once the frame
 /// lands, on the polls `/wait` parks on; a read whose client's deadline
@@ -2173,18 +2196,7 @@ fn the_doors_settle_parks_a_read_until_the_frame_lands(cx: &mut TestAppContext) 
         let seats = seats.clone();
         native
             .spawn(async move |mut cx| {
-                let settle =
-                    move |cx: &mut gpui_kit::App| seats.update(cx, |seats, cx| seats.settle(cx));
-                let door = crate::ax::Door {
-                    windows: &|_| Vec::new(),
-                    settle: &settle,
-                    keep: &|_, _| None,
-                    chords: &Vec::new,
-                    views: &|_| Vec::new(),
-                    reach: &|_| None,
-                    stopped: &|_| Vec::new(),
-                };
-                crate::ax::settled(&door, until, &mut cx).await;
+                door_settles(seats, until, &mut cx).await;
                 done.set(done.get() + 1);
             })
             .detach();
@@ -2472,46 +2484,47 @@ fn a_swap_waits_for_a_tick_in_flight_on_the_drawn_view(cx: &mut TestAppContext) 
     assert!(locked.swap.is_none() && !locked.owned && locked.retry.is_none());
 }
 
-/// The page dies while the swap's snapshot is out (SPEC §6.5): only the
-/// swap fails (asked again at the next roster read); the drawn view keeps
-/// its seat with no fault of its own, and the seat's next turn takes the
-/// death up: the next tick goes to a new page, not the dead one.
+/// The page dies while the swap's snapshot is out (SPEC §6.5): the
+/// replacement goes on from the state last kept of the view, so newer code
+/// never waits on a view that cannot answer.
 #[gpui_kit::test]
-fn a_death_under_the_swaps_snapshot_fails_only_the_swap(cx: &mut TestAppContext) {
+fn a_death_under_the_swaps_snapshot_swaps_from_the_state_last_kept(cx: &mut TestAppContext) {
     let network = crate::runtime::Network::new();
     use super::first_frame_tests::frames_wat;
     const PROGRAM: &str = "deferred-swap-death";
     crate::contract::testing::revives_for_test(true);
-    let (seat, mut native, mounted, pump, runner, alive) = swappable(&network, cx, PROGRAM);
+    let (_seat, mut native, mounted, pump, runner, _) = swappable(&network, cx, PROGRAM);
     let new = crate::runtime::view::prepared_on_for_test(&runner, frames_wat(&[keyed("new")]));
+    match &mut mounted.lock().unwrap().slot {
+        Slot::Ready(view) => view.kept.as_mut().expect("kept").snapshot = Some(vec![0]),
+        _ => panic!("not seated"),
+    }
     pump.hold();
     park_swap(&network, &mounted, PROGRAM, &runner, new);
     native.run_until_parked();
     assert_eq!(pump.held_kinds(), ["Snapshot"]);
     assert_eq!(pump.die(), 1);
+    pump.hold();
+    let mut asked = Vec::new();
     native.run_until_parked();
+    while let Some(kind) = pump.held_kinds().first().cloned() {
+        asked.push(kind);
+        assert!(pump.release_next());
+        native.run_until_parked();
+    }
     draw_now(&mut native);
     crate::contract::testing::revives_for_test(false);
+    assert!(
+        asked.starts_with(&["Seated".into(), "Restored".into()]),
+        "{asked:?}"
+    );
     let locked = mounted.lock().unwrap();
     let Slot::Ready(view) = &locked.slot else {
         panic!("not seated");
     };
-    assert!(
-        !Arc::ptr_eq(&view.alive, &alive),
-        "the dead view was revived on a new instance"
-    );
-    assert_eq!(view.fault, None, "the death is no fault of the view's");
-    assert!(locked.retry.is_some(), "the swap is asked again");
-    assert!(locked.swap.is_none() && !locked.owned);
-    drop(locked);
-    assert!(!in_flight(&seat, &native));
-    let ticks = ticks_of(&seat, &native);
-    assert_eq!(
-        next_tick_kinds(&seat, &mounted, &pump, &mut native),
-        ["Frame"],
-        "the next tick went into the dead page"
-    );
-    assert_eq!(ticks_of(&seat, &native), ticks + 1);
+    assert_eq!(view.code_hash_for_test(), new);
+    assert_eq!(view.fault, None);
+    assert!(locked.swap.is_none() && !locked.owned && locked.retry.is_none());
 }
 
 /// One tick of the drawn view on `seat` (a tree event, a turn), its answer
@@ -2584,47 +2597,6 @@ fn a_death_under_the_swaps_restore_fails_only_the_swap(cx: &mut TestAppContext) 
         ["Frame"],
         "the drawn view's own page is alive"
     );
-}
-
-/// An idle view whose page died under a swap's snapshot is taken up by the
-/// turn the swap's end wakes: the next roster read's swap asks a live page for the
-/// snapshot, and goes through. Before, nothing ticked the idle view, and
-/// every block's swap asked the dead page again.
-#[gpui_kit::test]
-fn an_idle_view_whose_page_died_swaps_at_the_next_read(cx: &mut TestAppContext) {
-    let network = crate::runtime::Network::new();
-    use super::first_frame_tests::frames_wat;
-    const PROGRAM: &str = "deferred-idle-dead-swap";
-    crate::contract::testing::revives_for_test(true);
-    let (_seat, mut native, mounted, pump, runner, alive) = swappable(&network, cx, PROGRAM);
-    let new = crate::runtime::view::prepared_on_for_test(&runner, frames_wat(&[keyed("new")]));
-    pump.hold();
-    park_swap(&network, &mounted, PROGRAM, &runner, new);
-    native.run_until_parked();
-    assert_eq!(pump.held_kinds(), ["Snapshot"]);
-    assert_eq!(pump.die(), 1);
-    native.run_until_parked();
-    draw_now(&mut native);
-    // the next block's read
-    pump.hold();
-    park_swap(&network, &mounted, PROGRAM, &runner, new);
-    native.run_until_parked();
-    assert_eq!(pump.held_kinds(), ["Snapshot"], "asked of a live page");
-    pump.at_once();
-    pump.release_all();
-    native.run_until_parked();
-    draw_now(&mut native);
-    crate::contract::testing::revives_for_test(false);
-    let locked = mounted.lock().unwrap();
-    let Slot::Ready(fresh) = &locked.slot else {
-        panic!("not seated");
-    };
-    assert!(
-        !Arc::ptr_eq(&fresh.alive, &alive),
-        "the second read's swap went through"
-    );
-    assert_eq!(fresh.fault, None);
-    assert!(locked.swap.is_none() && !locked.owned);
 }
 
 /// The frames view of `five_trees`, its `snapshot` always refusing (the

@@ -1,5 +1,5 @@
 # view-runner: the contract between the host and what runs a view's code (wasmtime, JavaScriptCore, the page's WebAssembly).
-# It names no runtime and no window, so a runner depends on it and not on the host; `test-support` lends a test the instance's memory.
+# It names no runtime and no window, so a runner depends on it and not on the host; `test-support` lends a test the instance's memory and holds the cases every runner's tests run (`cases`).
 
 [package]
 name = "view-runner"
@@ -9,10 +9,14 @@ license.workspace = true
 publish = false
 
 [features]
-test-support = []
+test-support = ["dep:wat"]
 
 [dependencies]
 async-channel = "2"
 describe.workspace = true
 rt = { package = "ducktape-rt", path = "../rt" }
 view-wire.workspace = true
+wat = { version = "1", optional = true }
+
+[dev-dependencies]
+tempfile.workspace = true

@@ -179,6 +179,34 @@ fn a_badge_or_a_notice_draws_the_tools_alone(cx: &mut TestAppContext) {
     }
 }
 
+/// A failure stands until it is read, however long that is: a view waking under it neither
+/// measures nor draws its rows, and the page keeps the room it was given.
+#[gpui_kit::test]
+fn a_view_waking_under_a_standing_failure_leaves_it_alone(cx: &mut TestAppContext) {
+    let _on = crate::perf::on_for_test();
+    let (app, key, view, mut native) = desk(Layout::MenuBar, cx);
+    app.toast.update(&mut native, |toast, cx| {
+        toast.failed("Not saved".into(), cx)
+    });
+    settle(&mut native);
+    let woken = instance_of(&view, OTHER, &mut native);
+    let over =
+        |native: &mut VisualTestContext| native.update(|_, cx| view.read(cx).layout(cx).over);
+    let rows = || counts(key, &["renders.toast", "toast.measured"]);
+    let (still, tree) = (rows(), tree_renders(OTHER));
+    let stands = over(&mut native);
+    assert!(
+        still.iter().all(|laid| *laid > 0) && stands > 0.,
+        "nothing stood"
+    );
+    for _ in 0..3 {
+        wake(&app, woken, &mut native);
+    }
+    assert_eq!(tree_renders(OTHER), tree + 3, "the view drew each wake");
+    assert_eq!(rows(), still, "a wake laid the failure out again");
+    assert_eq!(over(&mut native), stands);
+}
+
 /// The updater's word draws Settings' Updates page, where its words show, and nothing with it
 /// shut.
 #[gpui_kit::test]

@@ -68,7 +68,7 @@ fn announce(shared: &Shared, cx: &mut App) {
         .update(cx, |notifications, cx| notifications.refresh(cx));
     shared
         .toast
-        .update(cx, |toast, cx| toast.show(format!("{READY} {TAKE_IT}"), cx));
+        .update(cx, |toast, cx| toast.done(format!("{READY} {TAKE_IT}"), cx));
     cx.refresh_windows();
 }
 

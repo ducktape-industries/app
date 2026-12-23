@@ -11,8 +11,7 @@ use gpui_kit::component::input::InputState;
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-/// The keys Spotlight takes before Search's own: Tab switches the mode, and in Ask the arrows
-/// walk the chip's menu and Escape closes it.
+/// The arrows Ask takes before Search's own rows: they open the chip's menu and walk it.
 #[derive(Clone, Copy)]
 pub(super) struct AskKeys {
     pub(super) asks: bool,
@@ -28,26 +27,16 @@ impl AskKeys {
         spotlight: &Entity<Spotlight>,
         cx: &mut App,
     ) -> bool {
-        let modifiers = &event.keystroke.modifiers;
-        let plain = !modifiers.shift & !modifiers.secondary(cx) & !modifiers.alt;
-        let key = event.keystroke.key.clone();
-        let took = match key.as_str() {
-            "tab" => plain,
-            "escape" => self.menu.is_some(),
-            "up" | "down" => self.asks,
-            _ => false,
+        let down = match event.keystroke.key.as_str() {
+            "up" if self.asks => false,
+            "down" if self.asks => true,
+            _ => return false,
         };
-        if !took {
-            return false;
-        }
         cx.stop_propagation();
-        let (menu, rows, start) = (self.menu, self.rows, self.start);
-        spotlight.update(cx, |spotlight, cx| match (key.as_str(), menu) {
-            ("tab", _) => spotlight.switch_mode(cx),
-            ("escape", _) => spotlight.hide_menu(cx),
-            ("down", None) => spotlight.show_menu(start, cx),
-            (_, Some(_)) => spotlight.move_menu(key == "down", rows, cx),
-            (_, None) => {}
+        spotlight.update(cx, |spotlight, cx| match (self.menu, down) {
+            (Some(_), _) => spotlight.move_menu(down, self.rows, cx),
+            (None, true) => spotlight.show_menu(self.start, cx),
+            (None, false) => {}
         });
         true
     }
@@ -149,7 +138,7 @@ impl OverlayLayer {
             }
             None => {
                 let network = ask.network();
-                let network = network.map(|network| (network.label.clone(), network.connected));
+                let network = Some((network.label.clone(), network.connected));
                 let sends = match ask.agent() {
                     Some(_) => t.says("Ask", "묻기"),
                     None => t.says("Choose agent", "에이전트 선택"),
@@ -273,12 +262,7 @@ fn standing(ink: &Ink, asking: &Asking, t: ducktape_host::locale::Tongue) -> Opt
 }
 
 fn no_agents(ask: &AskDrawn, t: ducktape_host::locale::Tongue) -> String {
-    let Some(network) = ask.network() else {
-        return t
-            .says("No network is connected.", "연결된 네트워크가 없습니다.")
-            .into();
-    };
-    match &network.agents {
+    match &ask.network().agents {
         None => t
             .says(
                 "Reading the agents that answer you\u{2026}",

@@ -1242,11 +1242,11 @@ mod tests {
 
     #[test]
     fn a_node_s_refusal_stops_and_a_node_not_reached_is_missed() {
-        let refused = noded_client::Error::Failed {
-            status: 404,
-            sentence: "no".into(),
-        };
+        let refusal = abi::Refusal::new(abi::reason::UNAUTHORIZED, "no");
+        let refused = noded_client::Error::Refused(refusal);
         assert!(matches!(unreached(refused), Failed::Stopped(_)));
+        let another_page = noded_client::Error::NotANode { status: 403 };
+        assert!(matches!(unreached(another_page), Failed::Missed(_)));
         let down = noded_client::Error::Failed {
             status: 503,
             sentence: "later".into(),

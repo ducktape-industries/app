@@ -50,15 +50,25 @@ pub(super) struct Connection {
     pub(super) on: On,
 }
 
-/// A linked network's user, acting here through its own network's node.
+/// A linked network's user, acting here through its home network, the one held under `home_seat`'s chain.
 #[derive(Clone)]
 pub struct Guest {
-    pub home: crate::backend::RpcClient,
     pub home_seat: crate::backend::NetworkSeat,
     pub to: abi::NetworkId,
     pub link: crosspond_contract::LinkId,
     pub peer: crosspond_contract::LinkId,
     pub account: u64,
+}
+
+impl Guest {
+    pub(super) fn home(&self) -> Option<Arc<Network>> {
+        of_chain(self.home_seat.chain())
+    }
+
+    fn home_client(&self) -> Option<crate::backend::RpcClient> {
+        let (client, _) = self.home()?.reached_client()?;
+        Some(client)
+    }
 }
 
 #[derive(Clone)]
@@ -136,6 +146,24 @@ pub struct Network {
     pub(super) outbox: super::kernel::WriteQueue,
 }
 
+impl Drop for Network {
+    fn drop(&mut self) {
+        let worked_on: Vec<_> = std::mem::take(&mut *lock(&self.seats))
+            .into_values()
+            .filter(|seat| Arc::strong_count(seat) > 1)
+            .collect();
+        if worked_on.is_empty() {
+            return;
+        }
+        // elsewhere: what drops the network last may hold one of its seats
+        drop(rt::task::spawn(async move {
+            for seat in worked_on {
+                lock(&seat).leave();
+            }
+        }));
+    }
+}
+
 impl Connection {
     fn none(rev: u64, on: On) -> Self {
         Self {
@@ -194,7 +222,11 @@ impl Network {
         connection.seat = Some(seat.clone());
         let guest = lock(&self.guest).clone();
         connection.live = Some(match &guest {
-            Some(guest) => crate::backend::live::carried(&guest.home, &guest.home_seat, guest.to),
+            Some(guest) => {
+                let through = guest.clone();
+                let home = Box::new(move || through.home_client());
+                crate::backend::live::carried(home, &guest.home_seat, guest.to)
+            }
             None => crate::backend::live::session(client, seat),
         });
         connection.components = Some(Arc::new(crate::backend::views::Components::new(
@@ -202,6 +234,7 @@ impl Network {
             chain,
             crate::backend::load_verification(chain, client.endpoint()),
         )));
+        self.outbox.reach(client);
         self.reached
             .send_modify(|reached| reached.rev = connection.rev);
         connection.clone()
@@ -221,6 +254,15 @@ impl Network {
     ) -> Option<(crate::backend::RpcClient, crate::backend::NetworkSeat)> {
         let connection = lock(&self.connection);
         Some((connection.client.clone()?, connection.seat.clone()?))
+    }
+
+    /// Its node, handed to `act` while no other can take its place.
+    pub(super) fn with_client<T>(
+        &self,
+        act: impl FnOnce(&crate::backend::RpcClient) -> T,
+    ) -> Option<T> {
+        let connection = lock(&self.connection);
+        connection.client.as_ref().map(act)
     }
 
     /// The seat of the network it is on now: its key, under its chain.
@@ -451,7 +493,6 @@ pub async fn visit(
         return Err(format!("{home_network} has no open link to that network"));
     };
     Ok(Guest {
-        home,
         home_seat,
         to,
         link,
@@ -466,7 +507,7 @@ async fn open_link(
     to: abi::NetworkId,
 ) -> Result<Option<(crosspond_contract::LinkId, crosspond_contract::LinkId)>, String> {
     use crosspond_contract::{Query, Reply};
-    let network = seat.network();
+    let (network, layer) = (seat.network(), noded_client::wire::Layer::Preconfirmed);
     let mut after = None;
     loop {
         let asked = Query::To {
@@ -474,13 +515,14 @@ async fn open_link(
             after,
             limit: None,
         };
-        let Reply::Linked { links, next } = crosspond(home, seat, &asked).await? else {
+        let Reply::Linked { links, next } = crosspond(home, seat, layer, &asked).await? else {
             return Err(format!(
                 "crosspond on {network} answered To with another reply"
             ));
         };
         for link in links {
-            let Reply::Link(Some(row)) = crosspond(home, seat, &Query::Link { link }).await? else {
+            let row = crosspond(home, seat, layer, &Query::Link { link }).await?;
+            let Reply::Link(Some(row)) = row else {
                 continue;
             };
             if let Some(peer) = confirmed_peer(&row) {
@@ -498,15 +540,16 @@ fn confirmed_peer(link: &crosspond_contract::Link) -> Option<crosspond_contract:
     link.peer.filter(|_| !link.closed)
 }
 
-async fn crosspond(
+pub(super) async fn crosspond(
     home: &crate::backend::RpcClient,
     seat: &crate::backend::NetworkSeat,
+    layer: noded_client::wire::Layer,
     query: &crosspond_contract::Query,
 ) -> Result<crosspond_contract::Reply, String> {
     let (network, signer) = (seat.network(), seat.query_signer());
     let answer = home
         .role_query(
-            noded_client::wire::Layer::Preconfirmed,
+            layer,
             &*signer,
             network.as_bytes(),
             abi::role::CROSSPOND,
@@ -694,6 +737,10 @@ impl Roster {
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
+    pub(super) fn codes(&self) -> Vec<abi::BlobId> {
+        self.lock().iter().map(|program| program.code).collect()
+    }
+
     fn bound(&self) -> std::sync::MutexGuard<'_, Bound> {
         self.bound
             .lock()
@@ -836,6 +883,10 @@ impl Roster {
         self.code(program).is_some()
     }
 
+    pub fn runs(&self, program: &str) -> bool {
+        self.lists(&self.current(program))
+    }
+
     pub(super) fn due(&self, height: u64) -> bool {
         match self.bound().due {
             Due::Unknown => true,
@@ -880,9 +931,14 @@ pub(super) fn relist(
     let moved = previous != *listed;
     drop(listed);
     if moved {
-        rail_moved();
+        listing_moved();
     }
     previous
+}
+
+fn listing_moved() {
+    rail_moved();
+    super::kernel::describe::keep_listed();
 }
 
 pub(super) fn rail_moved() {
@@ -1285,7 +1341,7 @@ pub(super) async fn read_roster(
         };
         roster.bound().read = true;
         if previous != programs {
-            rail_moved();
+            listing_moved();
         }
         let mut loads = Vec::new();
         for program in &names {
@@ -1726,6 +1782,15 @@ mod rail_tests {
         assert!(rows.iter().all(|row| row.program != sidebar));
         assert!(rows.iter().any(|row| row.program == other));
         assert!(roster.lists(sidebar), "still listed, so the slot seats it");
+    }
+
+    #[test]
+    fn a_program_runs_while_listed_under_the_name_it_goes_by_now() {
+        let roster = Roster::listing(&["owner/tea"]);
+        assert!(roster.runs("owner/tea"));
+        assert!(!roster.runs("tea"));
+        roster.renamed(vec![("tea".into(), "owner/tea".into())]);
+        assert!(roster.runs("tea"));
     }
 
     #[test]

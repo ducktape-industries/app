@@ -1076,7 +1076,7 @@ fn a_link_only_the_asking_network_lists_opens_there(cx: &mut TestAppContext) {
     pressed(&two, SeatsEvent::OpenLink(ASKER, two.instance, link), cx);
     let on_a = (showing(&two.app, LINKED, cx).iter()).any(|(_, on, _)| *on == two.a);
     assert!(on_a, "the link opened nothing");
-    let said = (two.app.toast).read_with(cx, |toast, _| toast.get().clone());
+    let said = (two.app.toast).read_with(cx, |toast, _| toast.standing().clone());
     assert_eq!(said, "", "the link was refused by the network in front");
 }
 
@@ -1166,7 +1166,6 @@ fn visiting(two: &Two, link: &str, cx: &mut TestAppContext) -> Net {
         let key = super::account_tests::key(0xcd);
         account.seat().answer_open(Ok(Some(key)));
         crate::runtime::Guest {
-            home: account.client(),
             home_seat: account.seat().clone(),
             to: Default::default(),
             link: 1,
@@ -1227,7 +1226,7 @@ fn a_visit_that_fails_ends_with_its_link(cx: &mut TestAppContext) {
     });
     cx.run_until_parked();
     let toast = two.app.toast.clone();
-    let said = toast.read_with(cx, |toast, _| toast.get().clone());
+    let said = toast.read_with(cx, |toast, _| toast.standing().clone());
     assert!(!said.is_empty(), "the visit failed without a word");
     assert_eq!(
         nets_held(&two.app, cx),
@@ -1237,7 +1236,7 @@ fn a_visit_that_fails_ends_with_its_link(cx: &mut TestAppContext) {
     toast.update(cx, |toast, cx| toast.dismiss(cx));
     unread_on_b(&two, cx);
     assert_eq!(
-        toast.read_with(cx, |toast, _| toast.get().clone()),
+        toast.read_with(cx, |toast, _| toast.standing().clone()),
         "",
         "an unread message took the visit's link up again"
     );

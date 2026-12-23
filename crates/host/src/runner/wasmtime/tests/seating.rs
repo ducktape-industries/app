@@ -57,9 +57,14 @@ fn the_thread_keeps_the_module_and_answers_on_the_same_landing() {
             panic!("no frame as {entries:?}");
         };
         assert_eq!(frame.bytes, expected);
-        instance.stop();
+        drop(instance);
         assert!(landing.recv_blocking().is_err());
     }
+}
+
+#[test]
+fn a_call_that_never_returns_ends_with_its_view() {
+    futures::executor::block_on(view_runner::cases::all(&threaded()));
 }
 
 #[test]

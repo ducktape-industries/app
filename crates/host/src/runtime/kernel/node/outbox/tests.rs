@@ -1,5 +1,5 @@
 use super::*;
-use crate::runtime::kernel::tests::{Mode, fake_node, read_request, respond};
+use crate::runtime::kernel::tests::{FakeNode, Mode, fake_node, read_request, respond};
 use commonware_cryptography::Signer as _;
 
 fn tip(height: u64) -> noded::Tip {
@@ -28,6 +28,22 @@ fn call(body: &[u8]) -> methods::Call {
     }
 }
 
+fn here(program: &'static str) -> Asker {
+    Asker {
+        program,
+        visiting: None,
+    }
+}
+
+const THERE: abi::NetworkId = [3; 32];
+
+fn there(program: &'static str) -> Asker {
+    Asker {
+        program,
+        visiting: Some(THERE),
+    }
+}
+
 fn write(
     seat: &backend::NetworkSeat,
     program: &'static str,
@@ -36,15 +52,45 @@ fn write(
     let signer = seat.seated_signer().expect("a key is seated");
     let (answer, answered) = oneshot::channel();
     let write = Write {
-        program,
+        asker: here(program),
         key: signer.public_key(),
         call: call(body),
         landing: Landing::new(seat.network().as_bytes(), "chat", body.to_vec()),
         signer,
         answer: Some(answer),
         bulk: false,
+        packet: None,
     };
     (write, answered)
+}
+
+const LINK: crosspond_contract::LinkId = 3;
+
+fn guest_write(
+    home: &backend::NetworkSeat,
+    client: &RpcClient,
+) -> (Write, oneshot::Receiver<Answer>) {
+    knows_its_crosspond(client);
+    let (write, answered) = write(home, "chat", &[1]);
+    let packet = Packet {
+        home: home.clone(),
+        link: LINK,
+        sent: None,
+    };
+    let write = Write {
+        asker: there("chat"),
+        packet: Some(packet),
+        ..write
+    };
+    (write, answered)
+}
+
+fn knows_its_crosspond(client: &RpcClient) {
+    client.heard(tip(7));
+    client.heard_roles(&abi::Roles::from_iter([(
+        abi::role::CROSSPOND,
+        "crosspond",
+    )]));
 }
 
 async fn pass(outbox: &mut Outbox, client: &RpcClient, height: u64) {
@@ -62,10 +108,12 @@ enum Answering {
     Refuses(abi::Refusal),
 }
 
-/// A node on a local socket that keeps every frame sent to it and finds each one a test carried.
+/// A node on a local socket that keeps every frame sent to it and finds the ones a test carried.
 #[derive(Clone)]
 struct Chain {
     answering: Answering,
+    covers: noded::Covers,
+    packet: std::sync::Arc<std::sync::Mutex<Option<crosspond_contract::Status>>>,
     sent: std::sync::Arc<std::sync::Mutex<Vec<noded::Frame>>>,
     carried: Carried,
 }
@@ -87,17 +135,31 @@ impl Chain {
 
     fn answer(&self, route: &str, body: &[u8]) -> (&'static str, Vec<u8>) {
         match route {
-            noded::route::TX => {
-                let ask: noded::TxAsk = abi::decode(body).unwrap();
-                let noded::TxRef::Hash(id) = ask.tx else {
-                    panic!("looked up by hash")
-                };
+            noded::route::TX_FIND => {
+                let ask: noded::TxFind = abi::decode(body).unwrap();
+                let id = ask.hash;
                 let carried = self.carried.lock().unwrap().clone();
                 let found = carried
                     .into_iter()
                     .find(|(carried, _)| *carried == id)
                     .map(|(_, outcome)| located(id, outcome));
+                let found = noded::TxFound {
+                    located: found,
+                    covers: Some(self.covers),
+                };
                 ("200 OK", abi::encode(&found))
+            }
+            noded::route::QUERY => {
+                let query: noded::Query = abi::decode(body).unwrap();
+                let noded::Ask::Signed(frame) = query.ask else {
+                    panic!("asked signed")
+                };
+                let frame: noded::Frame = abi::decode(&frame).unwrap();
+                let asked = crosspond_contract::Query::Status { to: LINK, seq: 9 };
+                assert_eq!(frame.body.payload, abi::encode(&asked));
+                let status = self.packet.lock().unwrap().clone();
+                let reply = abi::encode(&crosspond_contract::Reply::Status(status));
+                ("200 OK", abi::encode(&reply))
             }
             noded::route::SUBMIT => {
                 let submit: noded::Submit = abi::decode(body).unwrap();
@@ -112,16 +174,28 @@ impl Chain {
                     Answering::Refuses(refusal) => ("400 Bad Request", abi::encode(refusal)),
                 }
             }
+            noded::route::CAPABILITIES => ("200 OK", abi::encode(&vec!["tx_find".to_owned()])),
+            noded::route::STATUS | noded::route::HEADS => ("503 Service Unavailable", Vec::new()),
             other => panic!("{other}"),
         }
     }
 }
 
 fn chain(answering: Answering) -> (RpcClient, Chain) {
+    let every_block = noded::Covers {
+        from: 0,
+        through: u64::MAX,
+    };
+    chain_covering(answering, every_block)
+}
+
+fn chain_covering(answering: Answering, covers: noded::Covers) -> (RpcClient, Chain) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let client = RpcClient::new(format!("http://{}", listener.local_addr().unwrap()));
     let chain = Chain {
         answering,
+        covers,
+        packet: Default::default(),
         sent: Default::default(),
         carried: Default::default(),
     };
@@ -326,6 +400,249 @@ async fn the_heads_feed_ending_ends_every_held_write_with_its_refusal() {
 }
 
 #[tokio::test]
+async fn a_node_that_no_longer_covers_the_window_never_causes_a_second_signing() {
+    let network = network("forgotten");
+    seated(&network).await;
+    let newest_blocks = noded::Covers {
+        from: 5000 - 1024,
+        through: 5000,
+    };
+    let (client, chain) = chain_covering(Answering::Pools, newest_blocks);
+    let mut outbox = Outbox::default();
+    let (write, answered) = write(&network, "chat", &[1]);
+    outbox.writes.push(write);
+    pass(&mut outbox, &client, 7).await;
+    pass(&mut outbox, &client, 5000).await;
+    let sent = chain.sent();
+    assert_eq!(sent.len(), 1, "signed and sent once");
+    assert_eq!(
+        submitted(answered.await.unwrap()),
+        methods::Submitted::InDoubt {
+            frame: sent[0].body.id(),
+            until: 7 + 256,
+        }
+    );
+}
+
+#[tokio::test]
+async fn the_heads_feed_ending_leaves_a_write_already_sent_in_doubt() {
+    let network = network("cut");
+    seated(&network).await;
+    let (client, chain) = chain(Answering::Loses);
+    let mut outbox = Outbox::default();
+    let (write, answered) = write(&network, "chat", &[1]);
+    outbox.writes.push(write);
+    pass(&mut outbox, &client, 7).await;
+    let ended = wire::Error::new(refusal::NODE_FAILED, "the node refused its heads");
+    outbox.heard(Err(ended)).await;
+    assert_eq!(
+        submitted(answered.await.unwrap()),
+        methods::Submitted::InDoubt {
+            frame: chain.sent()[0].body.id(),
+            until: 7 + 256,
+        }
+    );
+}
+
+async fn guest_answer(status: crosspond_contract::Status) -> methods::Submitted {
+    let network = network("guest");
+    seated(&network).await;
+    let (client, chain) = chain(Answering::Pools);
+    let mut outbox = Outbox::default();
+    let (write, mut answered) = guest_write(&network, &client);
+    outbox.writes.push(write);
+    pass(&mut outbox, &client, 7).await;
+    chain.carry(&chain.sent()[0], applied(abi::encode(&9u64)));
+    pass(&mut outbox, &client, 8).await;
+    let behind_the_block_that_sent_it = None;
+    let sent_with_no_result = Some(crosspond_contract::Status::Pending);
+    for no_outcome in [behind_the_block_that_sent_it, sent_with_no_result] {
+        *chain.packet.lock().unwrap() = no_outcome;
+        pass(&mut outbox, &client, 9).await;
+        assert!(
+            answered.try_recv().is_err(),
+            "carried at home is no outcome there"
+        );
+    }
+    *chain.packet.lock().unwrap() = Some(status);
+    pass(&mut outbox, &client, 10).await;
+    assert_eq!(chain.sent().len(), 1, "sent once");
+    submitted(answered.await.unwrap())
+}
+
+#[tokio::test]
+async fn a_guests_write_ends_as_the_linked_networks_program_ended_it() {
+    use crosspond_contract::Status;
+    let applied = guest_answer(Status::Done(Ok(vec![5]))).await;
+    assert!(
+        matches!(&applied, methods::Submitted::Applied { output, until: 0, .. } if output == &[5]),
+        "{applied:?}"
+    );
+    let taken = abi::Refusal::new(abi::reason::ALREADY_EXISTS, "that name is taken");
+    let refused = guest_answer(Status::Done(Err(taken))).await;
+    assert!(
+        matches!(&refused, methods::Submitted::Refused { refusal, until: 0, .. }
+            if refusal.code == abi::reason::ALREADY_EXISTS),
+        "{refused:?}"
+    );
+    let closed = guest_answer(Status::Closed).await;
+    assert!(
+        matches!(closed, methods::Submitted::InDoubt { until: 0, .. }),
+        "{closed:?}"
+    );
+}
+
+fn visited_node() -> FakeNode {
+    let status = noded::Status {
+        network: "there".into(),
+        time: 1,
+        block_time_ms: 1000,
+        epoch_length: 3,
+        height: 9,
+        tip: [5; 32],
+        root: abi::Root([6; 32]),
+        epoch: 7,
+        identity: vec![8],
+        contract: noded::NODE_CONTRACT,
+        genesis: [9; 32],
+        roles: abi::Roles::from_iter([("talk", "chat")]),
+    };
+    fake_node(vec![(
+        noded::route::STATUS,
+        Mode::Answer(abi::encode(&status)),
+    )])
+}
+
+fn guest_of(home: &backend::NetworkSeat) -> Guest {
+    Guest {
+        home_seat: home.clone(),
+        to: THERE,
+        link: LINK,
+        peer: 4,
+        account: 21,
+    }
+}
+
+#[tokio::test]
+async fn a_guests_write_is_the_packet_its_home_network_sends() {
+    let home = network("packet");
+    seated(&home).await;
+    let visited = visited_node();
+    let (client, _chain) = chain(Answering::Pools);
+    knows_its_crosspond(&client);
+    let guest = guest_of(&home);
+    let (landing, packet) =
+        packet_from_the_home_network(&visited.node, &client, guest, &call(&[1]))
+            .await
+            .map_err(|refusal| refusal.message)
+            .unwrap();
+    let send = crosspond_contract::Op::Send {
+        to: LINK,
+        port: "talk".into(),
+        op: vec![1],
+        deadline: None,
+    };
+    let home_name = home.network().as_bytes();
+    assert_eq!(
+        landing,
+        Landing::new(home_name, "crosspond", abi::encode(&send))
+    );
+    assert_eq!(packet.link, LINK);
+    assert!(packet.sent.is_none());
+}
+
+#[tokio::test]
+async fn a_guests_write_to_a_program_that_fills_no_role_is_refused_and_nothing_is_sent() {
+    let home = network("unfilled");
+    seated(&home).await;
+    let visited = visited_node();
+    let (client, chain) = chain(Answering::Pools);
+    knows_its_crosspond(&client);
+    let to_pages = methods::Call {
+        target: "pages".into(),
+        body: vec![1],
+    };
+    let sent = packet_from_the_home_network(&visited.node, &client, guest_of(&home), &to_pages);
+    let refused = sent.await.err().expect("pages fills no role there");
+    assert_eq!(refused.code, abi::reason::UNAUTHORIZED);
+    assert!(chain.sent().is_empty());
+}
+
+fn asked_of(network: &Network) -> mpsc::UnboundedReceiver<Ask> {
+    let (sender, asked) = mpsc::unbounded_channel();
+    *network.outbox.0.lock().unwrap() = Some(Asks(sender));
+    asked
+}
+
+fn head(height: u64) -> Answer {
+    let tip = tip(height);
+    Ok(methods::encode(&methods::Head {
+        height,
+        time: 0,
+        id: tip.id,
+    }))
+}
+
+#[tokio::test]
+async fn a_guests_write_outlives_the_visited_network_and_ends_from_the_node_its_home_moved_to() {
+    let seat = network("moved");
+    seated(&seat).await;
+    let (gone, before) = chain(Answering::Pools);
+    let (moved_to, after) = chain(Answering::Pools);
+    knows_its_crosspond(&gone);
+    knows_its_crosspond(&moved_to);
+    let home = Network::new();
+    home.bind_for_test(seat.chain());
+    let mut asked = asked_of(&home);
+    let mut outbox = Outbox::default();
+    home.take(&gone, &seat);
+    outbox.take(asked.recv().await.unwrap());
+    let visited = visited_node();
+    let there = Network::new();
+    there.host_as_guest(guest_of(&seat));
+    let node = Node {
+        on: crate::runtime::roster::On::of(&there),
+        ..visited.node.clone()
+    };
+    let mut answered = tokio::spawn(hold(node, "chat", call(&[1])));
+    outbox.take(asked.recv().await.unwrap());
+    outbox.heard(head(7)).await;
+    let frame = before.sent()[0].clone();
+    before.carry(&frame, applied(abi::encode(&9u64)));
+    outbox.heard(head(8)).await;
+    outbox.heard(head(9)).await;
+    assert!(futures::poll!(&mut answered).is_pending());
+    drop(there);
+    home.take(&moved_to, &seat);
+    outbox.take(asked.recv().await.unwrap());
+    *after.packet.lock().unwrap() = Some(crosspond_contract::Status::Done(Ok(vec![5])));
+    outbox.heard(head(10)).await;
+    assert_eq!(
+        submitted(answered.await.unwrap()),
+        methods::Submitted::Applied {
+            frame: frame.body.id(),
+            until: 0,
+            output: vec![5],
+        }
+    );
+    assert!(after.sent().is_empty(), "sent once, through the first node");
+}
+
+#[tokio::test]
+async fn a_guests_write_is_refused_while_the_app_holds_no_home_network() {
+    let seat = network("homeless");
+    seated(&seat).await;
+    let there = Network::new();
+    there.host_as_guest(guest_of(&seat));
+    let node = Node {
+        on: crate::runtime::roster::On::of(&there),
+        ..visited_node().node.clone()
+    };
+    let refused = hold(node, "chat", call(&[1])).await.unwrap_err();
+    assert_eq!(refused.code, refusal::NOT_CONNECTED);
+}
+
+#[tokio::test]
 async fn a_redirected_send_goes_nowhere_else_and_waits_for_the_next_head() {
     let network = network("redirect");
     seated(&network).await;
@@ -353,10 +670,7 @@ async fn a_write_with_no_key_open_is_refused_locked() {
         seat: Some(network("locked")),
         on: crate::runtime::roster::On::none(),
     };
-    let queue = WriteQueue::default();
-    let refused = hold(queue.asks(), node, "chat", call(&[1]))
-        .await
-        .unwrap_err();
+    let refused = hold(node, "chat", call(&[1])).await.unwrap_err();
     assert_eq!(refused.code, refusal::SESSION_LOCKED);
     assert!(chain.sent().is_empty());
 }
@@ -378,14 +692,10 @@ async fn a_key_locked_before_its_write_is_signed_ends_it_locked() {
     assert!(chain.sent().is_empty());
 }
 
-fn hearing(outbox: &mut Outbox, key: Option<Vec<u8>>) -> (methods::Held, Vec<u64>) {
+fn hearing(outbox: &mut Outbox, asker: Asker, key: Option<Vec<u8>>) -> (methods::Held, Vec<u64>) {
     let (tell, _told) = mpsc::unbounded_channel();
     let (now, mut first) = oneshot::channel();
-    let hearer = Hearer {
-        program: "chat",
-        key,
-        tell,
-    };
+    let hearer = Hearer { asker, key, tell };
     outbox.hear(hearer, now);
     first.try_recv().unwrap()
 }
@@ -404,14 +714,14 @@ async fn a_view_hears_its_programs_held_writes_and_the_ends_its_asker_was_gone_f
     chain.carry(&chain.sent()[0], applied(Vec::new()));
     pass(&mut outbox, &client, 8).await;
     outbox.writes.push(write(&network, "chat", &[3]).0);
-    let (first, numbers) = hearing(&mut outbox, Some(key));
+    let (first, numbers) = hearing(&mut outbox, here("chat"), Some(key));
     let methods::Held::Now { holding, ended } = first else {
         panic!("the first item is Now")
     };
     assert_eq!(holding, [call(&[3])], "its own program's, in order");
     assert_eq!(ended.len(), 1);
     assert_eq!(ended[0].call, call(&[1]));
-    let (first, _) = hearing(&mut outbox, Some(vec![9; 32]));
+    let (first, _) = hearing(&mut outbox, here("chat"), Some(vec![9; 32]));
     let nothing = methods::Held::Now {
         holding: Vec::new(),
         ended: Vec::new(),
@@ -419,6 +729,24 @@ async fn a_view_hears_its_programs_held_writes_and_the_ends_its_asker_was_gone_f
     assert_eq!(first, nothing, "another key's view hears none of them");
     outbox.take(Ask::Heard(numbers));
     assert!(outbox.ended.is_empty(), "heard once, kept no more");
+}
+
+#[tokio::test]
+async fn a_guests_write_is_told_to_the_view_there_and_never_to_the_home_view_of_its_program() {
+    let home = network("both");
+    let key = seated(&home).await;
+    let (client, _chain) = chain(Answering::Pools);
+    let mut outbox = Outbox::default();
+    outbox.writes.push(write(&home, "chat", &[2]).0);
+    outbox.writes.push(guest_write(&home, &client).0);
+    for (asker, asked) in [(here("chat"), 2), (there("chat"), 1)] {
+        let (first, _) = hearing(&mut outbox, asker, Some(key.clone()));
+        let its_own = methods::Held::Now {
+            holding: vec![call(&[asked])],
+            ended: Vec::new(),
+        };
+        assert_eq!(first, its_own);
+    }
 }
 
 #[tokio::test]
@@ -430,7 +758,7 @@ async fn an_end_its_asker_took_is_told_to_hearers_and_not_kept() {
     let (tell, mut told) = mpsc::unbounded_channel();
     let (now, _first) = oneshot::channel();
     let hearer = Hearer {
-        program: "chat",
+        asker: here("chat"),
         key: Some(key),
         tell,
     };

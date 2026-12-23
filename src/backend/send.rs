@@ -209,7 +209,7 @@ impl fmt::Display for Failure {
             Failure::Unsent(error) => write!(f, "{}: {}", error.code, error.message),
             Failure::InDoubt { frame, until } => write!(
                 f,
-                "the node's answer to frame {} went missing; it may still land by block {until}",
+                "how frame {} ended is not known; a block may carry it, or have carried it, up to {until}",
                 hex_encode(frame)
             ),
         }
@@ -394,15 +394,10 @@ async fn submit(
             .await
             .map_err(Failure::Unconverted)?,
     };
-    let landing = ducktape_host::runtime::send_landed(
-        client.clone(),
-        seat,
-        None,
-        program.to_owned(),
-        payload,
-    )
-    .await
-    .map_err(Failure::Unsent)?;
+    let landing =
+        ducktape_host::runtime::send_landed(client.clone(), seat, program.to_owned(), payload)
+            .await
+            .map_err(Failure::Unsent)?;
     match landing {
         Landing::Landed {
             frame,

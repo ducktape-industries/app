@@ -73,7 +73,7 @@ pub(crate) use spotlight::{
     AgentRow, AskDrawn, Asking, Mode as SpotlightMode, Reached, SpotNetwork, Spotlight,
     SpotlightState, label as spotlight_label, listed,
 };
-pub(crate) use toast_drawn::{ToastDrawn, ToastSources};
+pub(crate) use toast_drawn::{Stands, ToastDrawn, ToastSources};
 pub(crate) use windows::{Posted, Raised, Windows, open_banner, posted};
 #[cfg(test)]
 mod account_tests;
@@ -157,6 +157,7 @@ pub(crate) struct WindowEntities {
     pub(crate) root: Entity<Derived<RootDrawn>>,
     pub(crate) dot_drawn: Entity<Derived<DotDrawn>>,
     pub(crate) toast: Entity<Derived<ToastDrawn>>,
+    pub(crate) stands: Stands,
     pub(crate) programs: Entity<Derived<ProgramsDrawn>>,
     pub(crate) help: Entity<Derived<HelpDrawn>>,
     pub(crate) dark: Entity<Derived<bool>>,

@@ -5,8 +5,8 @@ use commonware_codec::{Copying, DecodeExt as _};
 use commonware_cryptography::{Signer as _, Verifier as _, ed25519};
 use ducktape_host::session::KnownState;
 use noded_client::wire::{
-    FRAME_NAMESPACE, Frame, Head, Located, Preconfirm, Receipt, Submit, Submitted, Tip, Tx, TxAsk,
-    TxRef, route,
+    FRAME_NAMESPACE, Frame, Head, Located, Preconfirm, Receipt, Submit, Submitted, Tip, Tx, TxFind,
+    TxFound, route,
 };
 use std::io::{BufRead as _, Read as _, Write as _};
 use std::sync::mpsc;
@@ -74,6 +74,24 @@ fn located(height: u64, outcome: abi::Outcome) -> Option<Located> {
 }
 
 type Answer = Box<dyn Fn(&str, &[u8]) -> (&'static str, Vec<u8>) + Send + Sync>;
+
+fn names_tx_find() -> (&'static str, Vec<u8>) {
+    let named = vec![noded_client::capabilities::TX_FIND.to_owned()];
+    ("200 OK", abi::encode(&named))
+}
+
+fn found(located: Option<Located>) -> (&'static str, Vec<u8>) {
+    let found = TxFound {
+        located,
+        covers: None,
+    };
+    ("200 OK", abi::encode(&found))
+}
+
+fn unserved(path: &str) -> ! {
+    let _ = writeln!(std::io::stderr(), "the fake node serves no {path}");
+    std::process::abort()
+}
 
 fn fake_node(answer: Answer) -> (String, mpsc::Receiver<(String, Vec<u8>)>) {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
@@ -170,8 +188,9 @@ fn node_running(
             "200 OK",
             abi::encode(&Submitted::Preconfirmed(receipt(preconfirmed.clone()))),
         ),
-        route::TX => ("200 OK", abi::encode(&carried)),
-        other => panic!("{other}"),
+        route::CAPABILITIES => names_tx_find(),
+        route::TX_FIND => found(carried.clone()),
+        other => unserved(other),
     }))
 }
 
@@ -433,15 +452,11 @@ fn a_send_signs_one_frame_with_the_bound_key_and_reads_its_block() {
         key.public_key()
             .verify(FRAME_NAMESPACE, &frame.body.preimage(), &proof)
     );
-    let asked: Vec<TxAsk> = heard(&requests, route::TX)
+    let asked: Vec<TxFind> = heard(&requests, route::TX_FIND)
         .iter()
         .map(|body| abi::decode(body).unwrap())
         .collect();
-    assert!(
-        asked
-            .iter()
-            .all(|ask| ask.tx == TxRef::Hash(frame.body.id()))
-    );
+    assert!(asked.iter().all(|ask| ask.hash == frame.body.id()));
     assert_eq!(
         sent,
         Sent {
@@ -467,7 +482,7 @@ fn a_write_the_program_refuses_is_its_refusal_once_a_block_carries_it() {
     assert_eq!(sent.outcome, abi::Outcome::Rejected(refusal));
     assert_eq!(sent.exit_code(), 1);
     assert!(
-        !heard(&requests, route::TX).is_empty(),
+        !heard(&requests, route::TX_FIND).is_empty(),
         "the block is read, not the prediction"
     );
 }
@@ -526,8 +541,9 @@ fn node_running_identity(code: Vec<u8>) -> (String, mpsc::Receiver<(String, Vec<
             "200 OK",
             abi::encode(&Submitted::Preconfirmed(receipt(applied()))),
         ),
-        route::TX => ("200 OK", abi::encode(&located(9, applied()))),
-        other => panic!("{other}"),
+        route::CAPABILITIES => names_tx_find(),
+        route::TX_FIND => found(located(9, applied())),
+        other => unserved(other),
     }))
 }
 

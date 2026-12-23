@@ -331,16 +331,16 @@ fn run(
     let (apns, fcm, web) = credentials(config)?;
     let http: Arc<dyn push::Http> = Arc::new(push::Client::new()?);
     let home = data.join(&network.name);
-    contract::install_runner(Arc::new(ducktape_host::runner::WasmtimeRunner::new(
-        contract::RunnerConfig {
+    contract::install_runner(Arc::new(
+        ducktape_host::runner::WasmtimeRunner::with_view_threads(contract::RunnerConfig {
             signals_based_traps: true,
             cache_dir: Some(home.join("cache").join("view-code")),
             compile_apart: match cfg!(target_os = "linux") {
                 true => Some("/proc/self/exe".into()),
                 false => std::env::current_exe().ok(),
             },
-        },
-    )));
+        }),
+    ));
     let client = backend::rpc_client(network.node_url.clone());
     let status = rt::task::handle()
         .block_on(client.status())

@@ -25,9 +25,10 @@
 //!   `catalyst_fade_in`/`_out`, 200 ms on `accelerate_interpolator`; iOS's
 //!   cross-dissolve, UIKit's own. gpui scales no element, so iOS's alert
 //!   grows into place by its fade alone.
-//! - A toast ([`TOAST_IN`], [`TOAST_OUT`]): Expo's iOS `Toasts` comes and
-//!   goes with no motion; Android's is the system toast, whose
+//! - A notice that passes ([`TOAST_IN`], [`TOAST_OUT`]): Expo's iOS `Toasts`
+//!   comes and goes with no motion; Android's is the system toast, whose
 //!   `toast_enter`/`toast_exit` fade over 500 ms (`config_longAnimTime`).
+//!   One that stands moves the page under it, so it slides as a sheet does.
 //!
 //! Reduce Motion ([`reduced`], the OS's setting as gpui holds it,
 //! `App::reduce_motion`) does what iOS does: nothing slides; a slide is the
@@ -45,8 +46,8 @@
 
 #[cfg(feature = "ui")]
 use gpui_kit::{
-    App, Bounds, Hsla, IntoElement, PaintMotion, PaintPose, Pixels, PlayedExt as _, ScaledPixels,
-    Styled as _, Window, size, svg,
+    App, Bounds, Hsla, IntoElement, MotionRound, PaintMotion, PaintPose, Pixels, PlayedExt as _,
+    ScaledPixels, Styled as _, Window, size, svg,
 };
 use rt::time::Instant;
 use std::time::Duration;
@@ -611,9 +612,8 @@ fn turning(at: Bounds<ScaledPixels>) -> PaintMotion {
     let centre = at.center();
     let across = ScaledPixels(at.size.width.0.hypot(at.size.height.0));
     PaintMotion {
-        period: TURN,
+        round: MotionRound::Smooth(TURN),
         delay: Duration::ZERO,
-        steps: None,
         essential: false,
         within: Bounds::centered_at(centre, size(across, across)),
         pose: std::rc::Rc::new(move |round| PaintPose::about(centre, [0.; 2], 1., round)),

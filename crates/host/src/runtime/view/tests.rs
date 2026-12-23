@@ -462,6 +462,7 @@ fn a_ticked_view_survives_a_swap_with_its_state() {
         &deployment,
         &alive,
         &mounted,
+        0,
         "probe",
         &mut timing,
     ))
@@ -737,6 +738,7 @@ fn swap(mut old: View, code: [u8; 32]) -> (Result<View, Failure>, Arc<Mutex<Moun
         &deployment,
         &alive,
         &mounted,
+        0,
         "wat",
         &mut timing,
     ));

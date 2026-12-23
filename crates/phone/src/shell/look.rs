@@ -25,6 +25,11 @@ impl Role {
     pub fn size(self) -> f32 {
         self.size
     }
+
+    /// The height of one of its lines in points.
+    pub fn line(self) -> f32 {
+        self.line
+    }
 }
 
 /// body 15 / 21
@@ -37,7 +42,7 @@ pub const SECONDARY: Role = Role {
     size: 13.,
     line: 18.,
 };
-/// small 14 / 19: a toast's words
+/// small 14 / 19: a notice's words
 pub const SMALL: Role = Role {
     size: 14.,
     line: 19.,

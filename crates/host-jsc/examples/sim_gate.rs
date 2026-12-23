@@ -1,15 +1,15 @@
 //! The simulator gate (wasm-mobile SPEC §13.3 (b)): an iOS app that runs
 //! the recorded chat and forge sessions through [`JscRunner`], the views'
 //! real code metered by `prepare` and run in the page, and holds every
-//! number to the wasmtime reference (`gate.rs`'s test pins them): the fuel
-//! over the session, every recorded frame, the frame hash after a restore.
+//! answer to the wasmtime reference (`gate.rs`'s test pins them): every
+//! recorded frame, the frame hash after a restore; then every runner's
+//! cases (`view_runner::cases`), a call that never returns among them.
 //! Then a death with a tick in flight: on the main thread, so no answer can
 //! land meanwhile, it begins the tick, prints `KILL_ME pid <n>` for the
 //! outside (`kill -9` of the WebContent process, `crates/host-jsc/
 //! sim-gate.sh`) and waits until that process is gone. The tick in flight
 //! and one begun after must each land the runner's fault once, and the
-//! view revived as the host does must give wasmtime's revive's frames and
-//! fuel. Every result is a `GATE` line on the console; the last is `GATE
+//! view revived as the host does must give wasmtime's revive's frames. Every result is a `GATE` line on the console; the last is `GATE
 //! PASS` or `GATE FAIL`.
 //!
 //! Built for the simulator only (`--features gate --target
@@ -126,10 +126,8 @@ mod app {
                         percentile(&ran.ticks, 50),
                         percentile(&ran.ticks, 95),
                     ));
-                    if ran.fuel != session.fuel
-                        || ran.frames.0 != ran.frames.1
-                        || ran.restored != session.restored
-                    {
+                    let same = (ran.frames.0, ran.restored.as_str());
+                    if same != (ran.frames.1, session.restored) {
                         failures.push(format!("{} differs from wasmtime", session.view));
                     }
                 }
@@ -144,6 +142,8 @@ mod app {
             Ok(()) => line("entries: a view's module seats as its view and as its notifier".into()),
             Err(why) => failures.push(format!("entries: {why}")),
         }
+        futures::executor::block_on(view_runner::cases::all(runner));
+        line("cases: a call that never returns ends with its view, and other views go on".into());
         let chat = &sessions[0];
         let kill = |instance: &mut dyn ViewInstance, events: Vec<u8>| -> Result<(), String> {
             let pid = runner.content_process().ok_or("no content process")?;
@@ -179,7 +179,7 @@ mod app {
                 {
                     failures.push("a call into the dead page was not answered once".into());
                 }
-                if (revived.after.0.as_str(), revived.after.1) != chat.revived {
+                if revived.after.0 != chat.revived.0 {
                     failures.push("the revive differs from wasmtime's".into());
                 }
             }

@@ -52,6 +52,11 @@ process's memory limit where the OS sets a lower one
 as a fault. A frame nested deeper than the wire's `MAX_DEPTH` does not
 decode.
 
-Fuel is counted and never limits a call: the runner turns fuel on and fills
-the count before each call (`crates/host/src/runner/wasmtime.rs`), and
-nothing interrupts a view by time. A view's call runs until it returns.
+Fuel is counted and never limits a call, and nothing interrupts a view by
+time: a view's call runs until it returns. The one thing that ends a call is
+the host no longer wanting the view, because its pane closed or newer code
+waits for it: the call may then go on for one more slice of fuel
+(`view_runner::SLICE`), and is ended if it has not returned by then
+([crates/view-runner/README.md](../../crates/view-runner/README.md), Ending).
+Each runner counts fuel in its own way, so `fuel.tick` compares ticks on one
+runner, never one runner with another.

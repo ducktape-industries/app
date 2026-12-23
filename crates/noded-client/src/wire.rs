@@ -44,6 +44,7 @@ pub mod route {
     pub const PROVE: &str = "/v1/prove";
     pub const BLOCK: &str = "/v1/block";
     pub const TX: &str = "/v1/tx";
+    pub const TX_FIND: &str = "/v1/tx/find";
     pub const BLOCK_FACTS: &str = "/v1/blocks/facts";
     pub const TXS: &str = "/v1/txs";
     pub const NETWORK: &str = "/v1/network";
@@ -326,6 +327,10 @@ impl Body {
             &self.client,
         );
         sha2::Sha256::digest(abi::encode(&submission)).into()
+    }
+
+    pub fn first_height(&self) -> u64 {
+        self.anchor.height + 1
     }
 
     /// The last height a block may carry this frame at: its anchor plus
@@ -704,6 +709,27 @@ pub struct Located {
     pub position: u32,
     pub time: u64,
     pub tx: Tx,
+}
+
+/// `wire::TxFind`: the transaction of this hash, its payload only when it is at most `most` bytes.
+#[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
+pub struct TxFind {
+    pub hash: [u8; 32],
+    pub most: u32,
+}
+
+/// `wire::TxFound`: where a transaction landed, or, with none, that no block of `covers` carries it.
+#[derive(Clone, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
+pub struct TxFound {
+    pub located: Option<Located>,
+    pub covers: Option<Covers>,
+}
+
+/// `wire::Covers`: the unbroken run of blocks a node read for its answer, both ends in it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, BorshSerialize, BorshDeserialize)]
+pub struct Covers {
+    pub from: u64,
+    pub through: u64,
 }
 
 /// `wire::FactsAsk`: a page of block facts, newest first, below `before` when it is given.

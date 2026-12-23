@@ -963,3 +963,24 @@ fn a_new_key_on_the_session_starts_the_notifier_again_under_it() {
     );
     notifiers.reconcile(&node.asked_of, &[]);
 }
+
+/// A stop drops what the notifier is in, wherever it waits: the view it runs goes with it, and the call that never returned.
+#[test]
+fn a_stop_ends_a_notifier_that_never_answers() {
+    let held = Arc::new(());
+    let running = held.clone();
+    let never = async move {
+        let _running = running;
+        std::future::pending::<()>().await;
+    };
+    let (stop, stopped) = tokio::sync::watch::channel(false);
+    let run = Running {
+        code: abi::BlobId::Sha256([0; 32]),
+        rev: 0,
+        stop,
+    };
+    let ended = handle().spawn(until_stopped(stopped, never));
+    drop(run);
+    assert_eq!(handle().block_on(ended).expect("ran"), None);
+    assert_eq!(Arc::strong_count(&held), 1);
+}

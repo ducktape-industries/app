@@ -26,5 +26,6 @@ describe = { workspace = true, features = ["host"] }
 
 [target.'cfg(target_family = "wasm")'.dev-dependencies]
 wasm-bindgen-test = "=0.3.78"
+view-runner = { path = "../view-runner", features = ["test-support"] }
 async-channel = "2"
 wat = "1"

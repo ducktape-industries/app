@@ -375,6 +375,17 @@ impl Seats {
         landing
     }
 
+    /// Every seat the door no longer waits for: what is drawn of it may be behind.
+    #[cfg(feature = "door")]
+    pub fn working(&self, cx: &App) -> Vec<crate::ax::Working> {
+        self.map
+            .values()
+            .map(|routed| routed.seat.read(cx))
+            .filter(|seat| seat.still_working())
+            .filter_map(|seat| Some((seat.window()?, seat.program())))
+            .collect()
+    }
+
     /// Every placed seat's view, for the inspector (`ax::inspect`): the
     /// window it is drawn in, its program and its tree.
     #[cfg(feature = "door")]

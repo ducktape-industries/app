@@ -1,25 +1,22 @@
-//! The meter pass: a view's wasm rewritten so it carries its own fuel and memory bounds,
-//! counted as wasmtime counts them. How and why: this crate's README.md.
+//! The meter pass: a view's wasm rewritten so it counts its own fuel, pauses each time a slice of it is used and bounds its memory.
+//! How and why: this crate's README.md.
 use std::collections::BTreeSet;
 use std::convert::Infallible;
 
 use wasm_encoder::reencode::{Reencode, utils};
 use wasm_encoder::{
-    BlockType, CodeSection, ConstExpr, ElementSection, Elements, ExportKind, ExportSection,
-    FuncType, Function, FunctionSection, GlobalSection, GlobalType, InstructionSink, MemoryType,
-    Module, NameSection, SectionId, TableType, TypeSection, ValType,
+    BlockType, CodeSection, ConstExpr, ElementSection, Elements, EntityType, ExportKind,
+    ExportSection, FuncType, Function, FunctionSection, GlobalSection, GlobalType, ImportSection,
+    InstructionSink, MemoryType, Module, NameSection, SectionId, TableType, TypeSection, ValType,
 };
 use wasmparser::{
     CodeSectionReader, CustomSectionReader, ElementSectionReader, ExportSectionReader,
-    ExternalKind, FunctionBody, FunctionSectionReader, GlobalSectionReader, KnownCustom, Name,
-    NameSectionReader, Operator, Parser, Payload, TypeRef, TypeSectionReader, Validator,
-    WasmFeatures,
+    ExternalKind, FunctionBody, FunctionSectionReader, GlobalSectionReader, ImportSectionReader,
+    KnownCustom, Name, NameSectionReader, Operator, Parser, Payload, TypeRef, TypeSectionReader,
+    Validator, WasmFeatures,
 };
 
 mod accepts;
-mod constants;
-
-use constants::Constants;
 
 /// The one wasm feature set every view runner accepts: what Rust's
 /// `wasm32-unknown-unknown` emits (MVP, mutable globals, sign extension,
@@ -37,17 +34,24 @@ pub const FEATURES: WasmFeatures = WasmFeatures::WASM1
     .union(WasmFeatures::BULK_MEMORY)
     .union(WasmFeatures::REFERENCE_TYPES);
 
-/// The export the pass adds: the fuel left, a mutable `i64` global the host
-/// sets before every call and reads after it. Below 0 after a call that ran
-/// past its budget and returned (not an out-of-fuel stop).
+/// The export the pass adds: the fuel left of the slice the call is in, a
+/// mutable `i64` global the host sets before every call and reads after it.
+/// Below 0 after a call that used its slice up and returned before a check.
 pub const GAS: &str = "gas_left";
 
+/// The import the pass adds, `() -> i64` from this module: a call that finds
+/// its slice used up at a check calls it and goes on with the fuel it
+/// answers. An import that throws ends the call there.
+pub const PAUSE: (&str, &str) = ("ducktape_meter", "pause");
+
 /// [`GAS`] after a trap that a `memory.grow` or `table.grow` past the budget
-/// raised. No fuel trap leaves it: a check traps when the fuel consumed is
-/// between 0 and `i64::MAX`, and leaves [`GAS`] at minus that.
+/// raised. Nothing else leaves it.
 pub const GROW_REFUSED: i64 = i64::MIN;
 
-pub(crate) const SMALL_BULK_OP_FOLDING_LIMIT: i64 = 128;
+/// What this pass makes of the same code and budget: another number for
+/// every change to it, so code kept by an older pass is not looked for.
+pub const VERSION: u32 = 2;
+
 pub(crate) const PAGE: u64 = 1 << 16;
 pub(crate) const MEMORY_PAGES: u64 = 1 << 16;
 
@@ -60,8 +64,9 @@ const ELEMENT_BYTES: u64 = 8;
 pub enum Refusal {
     /// The bytes are not wasm the runners accept: invalid, or using a
     /// feature outside [`FEATURES`], or a shape the pass does not take (an
-    /// imported memory or table, an export already named [`GAS`], a start
-    /// function, which would run before the host could set [`GAS`], or a
+    /// imported memory or table, an export already named [`GAS`], an import
+    /// from [`PAUSE`]'s module, a start function, which would run before the
+    /// host could set [`GAS`], or a
     /// module whose metered form would not be valid wasm). The text names
     /// what was refused.
     Unsupported(String),
@@ -92,26 +97,22 @@ impl std::error::Error for Refusal {}
 /// trap (see [`stop`]).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Stop {
-    /// The fuel ran out (wasmtime's `Trap::OutOfFuel`).
-    OutOfFuel,
     /// A `memory.grow` or `table.grow` went past the budget (wasmtime's
     /// `ViewLimits` error).
     Memory,
-    /// The view's own trap: a panic, an out-of-bounds access, a bad call.
+    /// The view's own trap (a panic, an out-of-bounds access, a bad call),
+    /// or what [`PAUSE`] threw.
     Trap,
 }
 
 /// Classifies a trap of a metered call by [`GAS`] read after it.
 ///
-/// [`GAS`] is written only by the exports' wrappers and by the pass's own
-/// traps, so a view's own trap leaves it at what the host armed: positive.
+/// [`GAS`] is written only by the exports' wrappers and by a refused grow,
+/// so any other trap leaves it at what the host armed.
 pub fn stop(gas_left: i64) -> Stop {
-    if gas_left == GROW_REFUSED {
-        Stop::Memory
-    } else if gas_left <= 0 {
-        Stop::OutOfFuel
-    } else {
-        Stop::Trap
+    match gas_left == GROW_REFUSED {
+        true => Stop::Memory,
+        false => Stop::Trap,
     }
 }
 
@@ -122,14 +123,14 @@ pub fn accepts(code: &[u8]) -> Result<(), Refusal> {
     accepts::check(code)
 }
 
-/// The metered module for `code`: fuel counted into [`GAS`], every grow
+/// The metered module for `code`: fuel counted into [`GAS`], [`PAUSE`] called
+/// at a check that finds the slice used up, every grow
 /// checked against `view_bytes` (linear memory plus [`ELEMENT_BYTES`] per
 /// table element), the maxima lowered to it. Refuses what [`accepts`]
 /// refuses. Deterministic.
 pub fn meter(code: &[u8], view_bytes: u64) -> Result<Vec<u8>, Refusal> {
     accepts::check(code)?;
-    let constants = constants::find(code)?;
-    let mut pass = Pass::read(code, &constants, view_bytes)?;
+    let mut pass = Pass::read(code, view_bytes)?;
     let mut metered = Module::new();
     pass.parse_core_module(&mut metered, Parser::new(0), code)
         .map_err(unsupported)?;
@@ -164,7 +165,7 @@ struct Pass {
 }
 
 impl Pass {
-    fn read(code: &[u8], constants: &Constants, view_bytes: u64) -> Result<Self, Refusal> {
+    fn read(code: &[u8], view_bytes: u64) -> Result<Self, Refusal> {
         let mut pass = Self {
             view_bytes,
             ..Self::default()
@@ -212,7 +213,7 @@ impl Pass {
                     }
                 }
                 Payload::CodeSectionEntry(body) => {
-                    let body = pass.meter_body(&body, constants)?;
+                    let body = pass.meter_body(&body)?;
                     pass.code.function(&body);
                 }
                 _ => {}
@@ -241,7 +242,7 @@ impl Pass {
     }
 
     fn blocks(&self) -> Vec<BlockType> {
-        let mut added = 2 * self.types.len() as u32;
+        let mut added = self.pause_type();
         self.types
             .iter()
             .map(|ty| match ty.results() {
@@ -274,22 +275,30 @@ impl Pass {
         }
     }
 
+    fn pause(&self) -> u32 {
+        self.imported()
+    }
+
+    fn pause_type(&self) -> u32 {
+        2 * self.types.len() as u32 + 1
+    }
+
+    fn moved(&self, function: u32) -> u32 {
+        function + u32::from(function >= self.imported())
+    }
+
     fn helper(&self) -> u32 {
-        self.imported() + self.functions.len() as u32
+        self.pause() + 1 + self.functions.len() as u32
     }
 
     fn value(&self, function: u32) -> u32 {
         match function < self.imported() {
             true => self.helper() + 1 + function,
-            false => function,
+            false => self.moved(function),
         }
     }
 
-    fn meter_body(
-        &mut self,
-        body: &FunctionBody<'_>,
-        constants: &Constants,
-    ) -> Result<Function, Refusal> {
+    fn meter_body(&mut self, body: &FunctionBody<'_>) -> Result<Function, Refusal> {
         let ty = self.functions[self.code.len() as usize];
         let params = self.params(ty);
         let mut locals = Vec::new();
@@ -304,7 +313,7 @@ impl Pass {
             function: Function::new(locals),
             fuel: params,
             scratch: params + 1 + declared,
-            gas: self.globals,
+            pause: self.pause(),
             grow: self.helper(),
             pending: 1,
         };
@@ -316,7 +325,7 @@ impl Pass {
         let mut depth = 0u32;
         let mut operators = body.get_operators_reader().map_err(unsupported)?;
         while !operators.eof() {
-            let (op, offset) = operators.read_with_offset().map_err(unsupported)?;
+            let op = operators.read().map_err(unsupported)?;
             match op {
                 Operator::MemoryCopy { .. }
                 | Operator::MemoryFill { .. }
@@ -326,37 +335,14 @@ impl Pass {
                 | Operator::TableInit { .. }
                 | Operator::TableGrow { .. } => {
                     out.pending += 1;
-                    let grow = matches!(op, Operator::TableGrow { .. });
-                    let at = u32::try_from(offset).ok();
-                    match at.and_then(|at| constants.get(&at)) {
-                        Some(&cost) => {
-                            out.pending = out.pending.saturating_add(cost);
-                            if cost > SMALL_BULK_OP_FOLDING_LIMIT {
-                                out.charge();
-                                out.check();
-                            }
-                            if grow {
-                                let scratch = out.scratch;
-                                out.sink().local_tee(scratch);
-                            }
-                        }
-                        None => {
-                            out.charge();
-                            out.charge_dynamic_bulk_length();
-                        }
-                    }
-                    if grow {
+                    out.charge();
+                    out.charge_length();
+                    if matches!(op, Operator::TableGrow { .. }) {
                         out.ask_budget(ELEMENT_BYTES);
                     }
                 }
                 Operator::MemoryGrow { .. } => {
                     out.pending += 1;
-                    let at = u32::try_from(offset).ok();
-                    let folded = at.and_then(|at| constants.get(&at)).is_some();
-                    if !folded {
-                        out.charge();
-                        out.check();
-                    }
                     let scratch = out.scratch;
                     out.sink().local_tee(scratch);
                     out.ask_budget(PAGE);
@@ -394,10 +380,8 @@ impl Pass {
                     if function_index < self.imported() {
                         out.sink().call(function_index);
                     } else {
-                        out.sink()
-                            .local_get(fuel)
-                            .call(function_index)
-                            .local_set(fuel);
+                        let function = self.moved(function_index);
+                        out.sink().local_get(fuel).call(function).local_set(fuel);
                     }
                     continue;
                 }
@@ -502,7 +486,7 @@ impl Pass {
         body.global_get(self.globals)
             .i64_const(-1)
             .i64_mul()
-            .call(function)
+            .call(self.moved(function))
             .i64_const(-1)
             .i64_mul()
             .global_set(self.globals)
@@ -521,9 +505,16 @@ impl Pass {
                 .func_type(&FuncType::new(wide(ty.params()), wide(ty.results())));
         }
         types.ty().function([ValType::I64], []);
+        types.ty().function([], [ValType::I64]);
         for ty in self.types.iter().filter(|ty| ty.results().len() > 1) {
             types.ty().function([], ty.results().iter().copied());
         }
+    }
+
+    fn write_imports(&mut self, imports: &mut ImportSection) {
+        self.written.push(SectionId::Import);
+        let (module, name) = PAUSE;
+        imports.import(module, name, EntityType::Function(self.pause_type()));
     }
 
     fn write_functions(&mut self, functions: &mut FunctionSection) {
@@ -579,7 +570,10 @@ impl Pass {
         let mut out = NameSection::new();
         for subsection in names {
             match subsection? {
-                Name::Function(map) => out.functions(&utils::name_map(map, Ok::<u32, Error>)?),
+                Name::Function(map) => {
+                    let moved = |function| Ok::<u32, Error>(self.moved(function));
+                    out.functions(&utils::name_map(map, moved)?)
+                }
                 Name::Local(_) | Name::Label(_) => {}
                 other => utils::parse_custom_name_subsection(self, &mut out, other)?,
             }
@@ -646,6 +640,16 @@ impl Reencode for Pass {
         _: TypeSectionReader<'_>,
     ) -> Result<(), Error> {
         self.write_types(types);
+        Ok(())
+    }
+
+    fn parse_import_section(
+        &mut self,
+        imports: &mut ImportSection,
+        section: ImportSectionReader<'_>,
+    ) -> Result<(), Error> {
+        utils::parse_import_section(self, imports, section)?;
+        self.write_imports(imports);
         Ok(())
     }
 
@@ -735,6 +739,7 @@ impl Reencode for Pass {
         let next = before.map_or(WASM_SECTION_ORDER.len(), place);
         let added = [
             SectionId::Type,
+            SectionId::Import,
             SectionId::Function,
             SectionId::Global,
             SectionId::Export,
@@ -750,6 +755,11 @@ impl Reencode for Pass {
                     let mut types = TypeSection::new();
                     self.write_types(&mut types);
                     module.section(&types);
+                }
+                SectionId::Import => {
+                    let mut imports = ImportSection::new();
+                    self.write_imports(&mut imports);
+                    module.section(&imports);
                 }
                 SectionId::Function => {
                     let mut functions = FunctionSection::new();
@@ -788,7 +798,7 @@ struct Body {
     function: Function,
     fuel: u32,
     scratch: u32,
-    gas: u32,
+    pause: u32,
     grow: u32,
     pending: i64,
 }
@@ -811,21 +821,20 @@ impl Body {
     }
 
     fn check(&mut self) {
-        let (fuel, gas) = (self.fuel, self.gas);
+        let (fuel, pause) = (self.fuel, self.pause);
         self.sink()
             .local_get(fuel)
             .i64_const(0)
             .i64_ge_s()
             .if_(BlockType::Empty)
             .local_get(fuel)
-            .i64_const(-1)
-            .i64_mul()
-            .global_set(gas)
-            .unreachable()
+            .call(pause)
+            .i64_sub()
+            .local_set(fuel)
             .end();
     }
 
-    fn charge_dynamic_bulk_length(&mut self) {
+    fn charge_length(&mut self) {
         let (fuel, scratch) = (self.fuel, self.scratch);
         self.sink()
             .local_tee(scratch)

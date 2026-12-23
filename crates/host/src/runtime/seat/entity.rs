@@ -1078,13 +1078,25 @@ impl Seat {
         self.in_flight.is_some() || lock(&self.mounted).owned
     }
 
-    pub fn landing(&mut self) -> Option<futures::channel::oneshot::Receiver<()>> {
+    /// The end of the wait for this seat: what it does has landed, or its call has used a whole slice of fuel; none
+    /// when there is nothing to wait for.
+    #[cfg(feature = "door")]
+    pub fn landing(&mut self) -> Option<crate::ax::Landing> {
         if !self.in_flight() {
             return None;
         }
-        let (tell, told) = futures::channel::oneshot::channel();
+        let past_a_slice = super::past_a_slice::told(self.instance)?;
+        let (tell, landed) = futures::channel::oneshot::channel();
         self.landings.push(tell);
-        Some(told)
+        Some(Box::pin(async move {
+            futures::future::select(landed, past_a_slice).await;
+        }))
+    }
+
+    /// Whether this seat's call has used a whole slice of fuel and goes on.
+    #[cfg(feature = "door")]
+    pub fn still_working(&self) -> bool {
+        self.in_flight() && super::past_a_slice::is_past(self.instance)
     }
 
     fn tell_landed(&mut self) {
@@ -1192,8 +1204,9 @@ impl Seat {
         }
         // a page that died outside a tick (a kept snapshot's, a swap's) is
         // taken up again before anything else begins a call: in a task the
-        // seat does not own, which wakes the seat when done
-        if view.parked.is_some() {
+        // seat does not own, which wakes the seat when done. A replacement
+        // that waits goes first: it carries on from the same kept state
+        if view.parked.is_some() && swap.is_none() {
             drop(locked);
             cx.spawn(async move |_, cx| {
                 // backgrounded before the task ran: the turn in front again
@@ -1205,7 +1218,7 @@ impl Seat {
             .detach();
             return;
         }
-        let swap_now = swap.is_some() && !view.heard_input_since_its_tick();
+        let swap_now = swap.is_some() && !view.has_input_to_answer();
         if swap_now {
             drop(locked);
             cx.spawn(async move |_, cx| {
@@ -1221,7 +1234,7 @@ impl Seat {
         let Some((width, height)) = self.body else {
             return;
         };
-        view.instance = self.instance;
+        view.placed_in(self.instance);
         // the press or key the host last received for this tree is the
         // view's activation for the requests this redraw answers
         if let Some(tree) = &self.tree
@@ -1273,7 +1286,12 @@ impl Seat {
                     view.finish_redraw(props)
                 }
                 // the frame lands later: the turn's second half waits for it
-                None => return self.wait(view, ticks, shown, None, cx),
+                None => {
+                    if swap.is_some() {
+                        view.stop();
+                    }
+                    return self.wait(view, ticks, shown, None, cx);
+                }
             },
         };
         self.finish(locked, ticks, shown, again, cx);
@@ -1294,7 +1312,7 @@ impl Seat {
             let locked = lock(&self.mounted);
             match &locked.slot {
                 Slot::Ready(view) if !locked.owned => {
-                    let swap_ready = locked.swap.is_some() && !view.heard_input_since_its_tick();
+                    let swap_ready = locked.swap.is_some() && !view.has_input_to_answer();
                     (
                         swap_ready && !view.ticking(),
                         locked.swap.is_none() && view.keep_due(),

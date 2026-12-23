@@ -8,6 +8,7 @@ use gpui_kit::accesskit::{
 use gpui_kit::{AnyWindowHandle, App, AsyncApp, Window, WindowId};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::io::{Read as _, Write as _};
 use std::net::{Ipv4Addr, TcpListener, TcpStream};
@@ -25,6 +26,8 @@ pub mod inspect;
 mod measure;
 pub mod natives;
 pub mod shown;
+#[cfg(test)]
+mod tests;
 mod tree;
 
 use actions::{current, drag_by_id, perform, press_keys, read, shortcuts, type_text};
@@ -215,6 +218,24 @@ pub enum Request {
     Inspect(inspect::Ask),
 }
 
+impl Request {
+    /// Whether it does something in the app: two that do never run at once.
+    fn acts(&self) -> bool {
+        match self {
+            Self::Act(_) | Self::Key(_) | Self::Drag(_) | Self::Motion(_) => true,
+            Self::Audit { walk, .. } => *walk,
+            Self::Inspect(ask) => ask.acts(),
+            Self::Tree { .. }
+            | Self::Actions(_)
+            | Self::Wait(_)
+            | Self::Keys(_)
+            | Self::Perf { .. }
+            | Self::PerfReset
+            | Self::PerfFrames => false,
+        }
+    }
+}
+
 #[derive(Debug, Deserialize, PartialEq)]
 pub struct Motion {
     reduce: bool,
@@ -225,6 +246,7 @@ pub struct Reply {
     status: u16,
     body: String,
     revision: Option<u64>,
+    working: Vec<String>,
 }
 
 impl Reply {
@@ -233,6 +255,7 @@ impl Reply {
             status,
             body: body.to_string(),
             revision: None,
+            working: Vec::new(),
         }
     }
 
@@ -240,9 +263,10 @@ impl Reply {
         Self::new(200, body)
     }
 
-    fn revised(self, revision: u64) -> Self {
+    fn revised(self, revision: u64, working: Vec<String>) -> Self {
         Self {
             revision: Some(revision),
+            working,
             ..self
         }
     }
@@ -267,7 +291,7 @@ impl Seen {
 }
 
 /// A request and where its answer goes.
-pub type Call = (Request, std::sync::mpsc::Sender<Reply>);
+pub type Call = (Request, oneshot::Sender<Reply>);
 
 /// One window the door serves: its door name (`console`, `console2`, …,
 /// kept for the window's life: `Windows::served`), the shell's key for it,
@@ -277,9 +301,16 @@ pub type Served = (String, crate::runtime::WindowKey, AnyWindowHandle);
 /// What a walk puts back once it ends (`Door::keep`).
 pub type Restore = Box<dyn FnOnce(&mut App)>;
 
+/// What a call puts back once it ends, answered or not.
+type Kept = std::cell::Cell<Option<Restore>>;
+
 pub type Stopped = (AnyWindowHandle, &'static str, String);
 
-pub type Landing = oneshot::Receiver<()>;
+/// The end of the wait for one seat: what it does has landed, or its call has used a whole slice of fuel.
+pub type Landing = futures::future::LocalBoxFuture<'static, ()>;
+
+/// A seat the door no longer waits for: its window and its program.
+pub type Working = (AnyWindowHandle, &'static str);
 
 type Reached = (String, AnyWindowHandle, Rc<WindowA11y>);
 
@@ -299,6 +330,22 @@ pub struct Door<'a> {
     pub views: &'a dyn Fn(&App) -> Vec<inspect::Seated>,
     pub reach: &'a dyn Fn(AnyWindowHandle) -> Option<Rc<WindowA11y>>,
     pub stopped: &'a dyn Fn(&App) -> Vec<Stopped>,
+    pub working: &'a dyn Fn(&App) -> Vec<Working>,
+}
+
+impl Door<'_> {
+    /// The seats still working, as the tree names their scope: `<window>/<program>`.
+    fn still_working(&self, cx: &App) -> Vec<String> {
+        let served = (self.windows)(cx);
+        let name = |of: AnyWindowHandle| {
+            let served = served.iter().find(|(_, _, handle)| *handle == of);
+            served.map(|(name, _, _)| name)
+        };
+        let working = (self.working)(cx).into_iter();
+        working
+            .filter_map(|(window, program)| Some(format!("{}/{program}", name(window)?)))
+            .collect()
+    }
 }
 
 thread_local! {
@@ -358,25 +405,57 @@ async fn queued_work_runs(cx: &mut AsyncApp) {
 }
 
 /// Answers the door's calls on the app's thread until the door closes;
-/// `follow` starts and stops recording what is drawn.
+/// `follow` starts and stops recording what is drawn. Each call is answered
+/// on its own and ends when its caller leaves; one that acts waits for the
+/// one acting before it.
 pub async fn serve(
-    mut calls: futures::channel::mpsc::UnboundedReceiver<Call>,
+    calls: futures::channel::mpsc::UnboundedReceiver<Call>,
     door: Door<'_>,
     cx: &mut AsyncApp,
 ) {
-    let mut seen = Seen::default();
-    let mut measurement = Measurement::default();
-    while let Some((request, reply)) = calls.next().await {
-        let answer = answer(request, &door, &mut seen, &mut measurement, cx).await;
-        let _ = reply.send(answer.revised(seen.revision));
-    }
+    let door = &door;
+    let seen = &RefCell::new(Seen::default());
+    let measurement = &RefCell::new(Measurement::default());
+    let acting = &futures::lock::Mutex::new(());
+    let cx = &*cx;
+    calls
+        .for_each_concurrent(None, |(request, mut reply)| {
+            let mut cx = cx.clone();
+            let kept = Kept::default();
+            async move {
+                let answered = async {
+                    let _acting = match request.acts() {
+                        true => Some(acting.lock().await),
+                        false => None,
+                    };
+                    answer(request, door, seen, measurement, &kept, &mut cx).await
+                };
+                let answered = {
+                    futures::pin_mut!(answered);
+                    match futures::future::select(answered, reply.cancellation()).await {
+                        futures::future::Either::Left((answered, _)) => Some(answered),
+                        futures::future::Either::Right(_) => None,
+                    }
+                };
+                if let Some(kept) = kept.take() {
+                    cx.update(|cx| kept(cx));
+                }
+                let Some(answered) = answered else {
+                    return;
+                };
+                let working = cx.update(|cx| door.still_working(cx));
+                let _ = reply.send(answered.revised(seen.borrow().revision, working));
+            }
+        })
+        .await;
 }
 
 async fn answer(
     request: Request,
     door: &Door<'_>,
-    seen: &mut Seen,
-    measurement: &mut Measurement,
+    seen: &RefCell<Seen>,
+    measurement: &RefCell<Measurement>,
+    kept: &Kept,
     cx: &mut AsyncApp,
 ) -> Reply {
     let all = Filter::default();
@@ -433,12 +512,11 @@ async fn answer(
                     json!({ "error": "the accessibility action was not queued" }),
                 );
             }
-            let settling = deadline(act.deadline_ms.unwrap_or(2000));
             if act.action == "type" {
-                read(door, &all, false, settling, seen, cx).await;
+                read(door, &all, false, until, seen, cx).await;
                 let _ = handle.update(cx, |_, window, cx| type_text(window, cx, &value));
             }
-            let after = read(door, &all, false, settling, seen, cx).await;
+            let after = read(door, &all, false, until, seen, cx).await;
             Reply::ok(json!(delta(&before, &after)))
         }
         Request::Key(key) => {
@@ -461,8 +539,7 @@ async fn answer(
             if !key.delta {
                 return Reply::ok(json!({}));
             }
-            let settling = deadline(key.deadline_ms.unwrap_or(2000));
-            let after = read(door, &all, false, settling, seen, cx).await;
+            let after = read(door, &all, false, until, seen, cx).await;
             Reply::ok(json!(delta(&before, &after)))
         }
         Request::Drag(drag) => {
@@ -500,8 +577,7 @@ async fn answer(
             if sent.status != 200 {
                 return sent;
             }
-            let settling = deadline(drag.deadline_ms.unwrap_or(2000));
-            read(door, &all, false, settling, seen, cx).await;
+            read(door, &all, false, until, seen, cx).await;
             sent
         }
         Request::Keys(filter) => {
@@ -534,48 +610,40 @@ async fn answer(
             let modal = modal_active(a11y.tree().as_ref());
             let shown: [Reached; 1] = [(name.clone(), handle, a11y.clone())];
             let opened = handle.update(cx, |_, window, cx| {
-                let kept = walk.then(|| (door.keep)(window, cx)).flatten();
-                let observer = audit::Observer::open(
+                kept.set(walk.then(|| (door.keep)(window, cx)).flatten());
+                audit::Observer::open(
                     window,
                     cx,
                     walk,
                     modal,
                     |scope| filter.keeps(scope),
                     |window, _| current(&name, window, &a11y, true, seen),
-                );
-                (kept, observer)
+                )
             });
-            let Ok((kept, mut observer)) = opened else {
+            let Ok(mut observer) = opened else {
                 return gone();
             };
-            let reply = async {
-                loop {
-                    match handle.update(cx, |_, window, cx| observer.press(window, cx)) {
-                        Ok(true) => {}
-                        Ok(false) => break,
-                        Err(_) => return gone(),
-                    }
-                    presented(&shown, door, None, cx).await;
-                    let _ = handle.update(cx, |_, window, cx| observer.read(window, cx));
+            loop {
+                match handle.update(cx, |_, window, cx| observer.press(window, cx)) {
+                    Ok(true) => {}
+                    Ok(false) => break,
+                    Err(_) => return gone(),
                 }
-                settled(door, None, cx).await;
-                handle
-                    .update(cx, |_, window, cx| {
-                        let mut reading = observer.finish(window, cx);
-                        reading.chords = (door.chords)();
-                        reading.refused =
-                            audit::refused_in(&name, handle, (door.stopped)(cx), |scope| {
-                                filter.keeps(scope)
-                            });
-                        Reply::ok(json!(audit::audit(&reading, launcher)))
-                    })
-                    .unwrap_or_else(|_| gone())
+                presented(&shown, door, None, cx).await;
+                let _ = handle.update(cx, |_, window, cx| observer.read(window, cx));
             }
-            .await;
-            if let Some(kept) = kept {
-                cx.update(|cx| kept(cx));
-            }
-            reply
+            settled(door, None, cx).await;
+            handle
+                .update(cx, |_, window, cx| {
+                    let mut reading = observer.finish(window, cx);
+                    reading.chords = (door.chords)();
+                    reading.refused =
+                        audit::refused_in(&name, handle, (door.stopped)(cx), |scope| {
+                            filter.keeps(scope)
+                        });
+                    Reply::ok(json!(audit::audit(&reading, launcher)))
+                })
+                .unwrap_or_else(|_| gone())
         }
         Request::Wait(wait) => {
             let deadline = deadline(wait.deadline_ms);
@@ -593,7 +661,8 @@ async fn answer(
             for (name, key, handle) in served {
                 let id = handle.window_id();
                 let read = handle.update(cx, |_, window, _| {
-                    (window.is_a11y_active(), gpui_perf(window, id, measurement))
+                    let gpui = gpui_perf(window, id, &measurement.borrow());
+                    (window.is_a11y_active(), gpui)
                 });
                 let Ok((a11y, gpui)) = read else {
                     continue;
@@ -607,14 +676,14 @@ async fn answer(
             }
             perf_reply(by_instance, &windows)
         }
-        Request::PerfReset => perf_reset(door, measurement, cx),
+        Request::PerfReset => perf_reset(door, &mut measurement.borrow_mut(), cx),
         Request::PerfFrames => {
             let names: Vec<(WindowId, String)> = cx
                 .update(|cx| (door.windows)(cx))
                 .into_iter()
                 .map(|(name, _, handle)| (handle.window_id(), name))
                 .collect();
-            perf_frames(&names, measurement)
+            perf_frames(&names, &mut measurement.borrow_mut())
         }
         Request::Inspect(ask) => inspect::answer(ask, door, cx).await,
         Request::Motion(Motion { reduce }) => {
