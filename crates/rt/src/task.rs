@@ -1,4 +1,4 @@
-//! Where a task runs where targets differ: the I/O loop (`spawn`), a thread that may hold a CPU (`worker`), an OS call (`blocking`).
+//! Where a task runs where targets differ: the I/O loop (`spawn`), a thread that may hold a CPU (`worker`), an OS call (`blocking`, `blocking_on`).
 //! Natively the `views-kernel` thread's tokio runtime, a named thread blocking on it, and tokio's blocking pool;
 //! in a browser each is a task on the page's one thread.
 
@@ -105,6 +105,14 @@ pub fn blocking<T: MaybeSend + 'static>(
 ) -> impl Future<Output = Result<T, Lost>> {
     let ran = handle().spawn_blocking(job);
     async move { ran.await.map_err(|_| Lost) }
+}
+
+/// An OS call's answer awaited where the call was made: natively all of `job` on the blocking pool.
+#[cfg(not(target_family = "wasm"))]
+pub fn blocking_on<T: MaybeSend + 'static, F: Future<Output = T> + 'static>(
+    job: impl FnOnce() -> F + MaybeSend + 'static,
+) -> impl Future<Output = Result<T, Lost>> {
+    blocking(move || futures::executor::block_on(job()))
 }
 
 #[cfg(not(target_family = "wasm"))]
@@ -229,6 +237,14 @@ pub fn blocking<T: MaybeSend + 'static>(
 ) -> impl Future<Output = Result<T, Lost>> {
     let ran = job();
     async move { Ok(ran) }
+}
+
+#[cfg(target_family = "wasm")]
+pub fn blocking_on<T: MaybeSend + 'static, F: Future<Output = T> + 'static>(
+    job: impl FnOnce() -> F + MaybeSend + 'static,
+) -> impl Future<Output = Result<T, Lost>> {
+    let ran = job();
+    async move { Ok(ran.await) }
 }
 
 #[cfg(target_family = "wasm")]

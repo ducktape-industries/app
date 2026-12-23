@@ -2,8 +2,6 @@
 //! The browser's own services keep its files in IndexedDB and its device key in WebCrypto, so the page signs in and posts.
 
 pub mod document;
-#[cfg(any(test, target_family = "wasm"))]
-mod held;
 #[cfg(target_family = "wasm")]
 mod icons;
 #[cfg(target_family = "wasm")]

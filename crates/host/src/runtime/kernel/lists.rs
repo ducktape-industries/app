@@ -372,7 +372,7 @@ impl<K: Kind> Drop for Asking<K> {
 }
 
 pub(super) fn follow_asks<K: Kind>(view: &mut View, id: u64, payload: &[u8]) {
-    let here = view.instance == crate::runtime::notifier::INSTANCE && view.recipient.is_none();
+    let here = view.instance == crate::runtime::notifier::INSTANCE;
     if !here {
         view.refuse(
             id,

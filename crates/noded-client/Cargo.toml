@@ -7,7 +7,8 @@
 # the app's ONE programs rev (`[workspace.dependencies]`), so a programs bump
 # is one chain: programs -> app (pin + this crate) -> mobile (pin).
 #
-# It links no core crate but `abi` (no keystore, keyscheme, ducktape-home):
+# Of core it links what a client and a node both say (`abi`, `node-wire`, `live-wire`) and no more
+# (no keystore, keyscheme, ducktape-home):
 # a signer is whatever implements `Signer`. `mldsa` adds the impl for core's
 # pure ML-DSA-65 key, the account key every shell moves its device to; it
 # builds wherever this crate does, Android too, and is off by default so the
@@ -30,6 +31,8 @@ mldsa = ["dep:mldsa"]
 
 [dependencies]
 abi.workspace = true
+live-wire.workspace = true
+node-wire.workspace = true
 mldsa = { workspace = true, optional = true }
 identity.workspace = true
 borsh.workspace = true
@@ -40,7 +43,6 @@ rt = { package = "ducktape-rt", path = "../rt", features = ["tls"] }
 url = "2"
 sha2.workspace = true
 base64.workspace = true
-serde.workspace = true
 serde_json.workspace = true
 rand.workspace = true
 tracing.workspace = true

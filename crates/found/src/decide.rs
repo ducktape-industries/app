@@ -3,9 +3,9 @@
 
 use std::fmt;
 
-use abi::founding::{Input, InputKind, Named, Reply};
 use ducktape_founding::{Consent, Next, Press, named, next};
 use noded_client::wire::Waiting;
+use noded_client::wire::setup::{Input, InputKind, Named, Reply};
 use serde::{Deserialize, Serialize};
 
 pub const OLDER_NODE: &str = "This node asks for a model account the way older versions did. Update the node, then start again.";
@@ -300,7 +300,7 @@ mod tests {
     #[test]
     fn a_founding_begins_once_both_names_are_given() {
         let start = Waiting::Details {
-            level: abi::founding::LEVEL,
+            level: noded_client::wire::setup::LEVEL,
             node: vec![1; 32],
         };
         let naming = |network: Option<&str>, user: Option<&str>| Given {
@@ -387,7 +387,7 @@ mod tests {
     #[test]
     fn only_a_recoverable_stop_at_the_state_named_can_open_the_desk() {
         let start = Waiting::Details {
-            level: abi::founding::LEVEL,
+            level: noded_client::wire::setup::LEVEL,
             node: vec![1; 32],
         };
         let stopped = Waiting::Stopped {

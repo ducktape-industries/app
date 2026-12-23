@@ -1,6 +1,6 @@
 //! Founding navigation. A setup answer is the node's state, not an app-side copy of its progress.
 
-use abi::founding::{InputKind, Progress, Step};
+use noded_client::wire::setup::{InputKind, Progress, Step};
 use noded_client::wire::{Setup, Waiting, Watching};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

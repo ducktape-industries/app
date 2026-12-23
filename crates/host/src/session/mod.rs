@@ -24,11 +24,14 @@ mod screen;
 mod seats;
 mod slice;
 mod teardown;
+pub(crate) mod telling;
 mod toast;
 mod trails;
 mod wakes;
 
-pub use account::{Account, AccountEvent, AccountState, AskableAgents, Secret, Standing, Visit};
+pub use account::{
+    Account, AccountEvent, AccountState, AskableAgents, KeysKept, Secret, Standing, Visit,
+};
 pub use chain::Chain;
 pub use founding::{
     Attached, Choice, Course, Founded, Founding, FoundingState, Heard, Input, InputKind, NodeAt,
@@ -37,7 +40,8 @@ pub use founding::{
 pub use halo::{Halo, HaloState, Hosted, Ruled, Run as HaloRun, Slot, Switch};
 pub use known::{Known, KnownState};
 pub use local_nodes::{
-    LocalNodes, LocalNodesShown, NodeRun, Why as StopWhy, removed as node_removed,
+    LocalNodes, LocalNodesShown, NodeRun, Why as StopWhy, forgotten as node_forgotten,
+    removed as node_removed,
 };
 pub use networks::{
     KnownNetwork, NetworkAction, SWITCHER_TAIL, Surface, chain_of_node, known_networks,
@@ -55,9 +59,7 @@ pub use rail::{Opening, Rail};
 pub use screen::{AccountStep, Screen};
 pub use seats::{Place, Seats, SeatsEvent};
 pub use slice::{Derived, Observed, Reads, Slice, on_runtime, read_once, spawn_on_runtime};
-pub use teardown::{
-    After, Phase, Row as TeardownRow, Step as TeardownStep, Teardown, TeardownState,
-};
+pub use teardown::{GivenUp, Phase, Teardown, TeardownEvent, TeardownState};
 pub use toast::{SHOWN_FOR, Toast};
 pub use trails::Trails;
 pub use wakes::Wakes;
@@ -174,13 +176,14 @@ impl Net {
             };
             cx.new(|cx| Session::new(chain, account, screen, network, roster, nodes, cx))
         };
-        let founding = {
-            let (screen, session, account) = (screen.clone(), session.clone(), account.clone());
-            cx.new(|cx| Founding::new(screen, session, account, common.reach.clone(), cx))
-        };
         let teardown = {
             let (chain, account, session) = (chain.clone(), account.clone(), session.clone());
             cx.new(|cx| Teardown::new(chain, account, &session, cx))
+        };
+        let founding = {
+            let (screen, session, account) = (screen.clone(), session.clone(), account.clone());
+            let (teardown, reach) = (teardown.clone(), common.reach.clone());
+            cx.new(|cx| Founding::new(screen, session, account, teardown, reach, cx))
         };
         let halo = {
             let (session, account) = (session.clone(), account.clone());
@@ -194,6 +197,7 @@ impl Net {
         common
             .toast
             .update(cx, |toast, cx| toast.follow(&session, &account, cx));
+        telling::follow_account(&account, common.center.clone(), common.toast.clone(), cx);
         let trails = cx.new(|_| Trails::default());
         let seats = {
             let network = network.clone();

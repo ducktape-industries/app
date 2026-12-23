@@ -788,6 +788,94 @@ fn a_locked_toast_still_shows(cx: &mut TestAppContext) {
 }
 
 #[gpui_kit::test]
+fn an_account_made_where_its_key_may_go_is_led_to_a_passkey_or_a_recovery_key(
+    cx: &mut TestAppContext,
+) {
+    use ducktape_host::contract::testing::keeps_keys_for_test;
+    use ducktape_host::session::KeysKept;
+    layout_picked();
+    for (answer, kept) in [(None, KeysKept::Asking), (Some(false), KeysKept::MayGo)] {
+        keeps_keys_for_test(answer);
+        let (account, screen) = unlock(cx);
+        account.update(cx, |account, cx| {
+            account.seed_network(UNREACHABLE_NODE, "testkit", "testkit");
+            account.open_device_key(cx);
+            opened(account, 0xab, cx);
+        });
+        resolved(&account, None, cx);
+        assert_eq!(state(&account, cx).keys_kept, kept);
+        account.update(cx, |account, cx| {
+            account.account_created(Ok((9, "ada".into())), cx)
+        });
+        assert_eq!(shown(&screen, cx), "Phrase", "left with one key");
+        account.update(cx, Account::phrase_cancel);
+        assert_eq!(shown(&screen, cx), "Desk", "held to it");
+    }
+    keeps_keys_for_test(Some(true));
+}
+
+#[gpui_kit::test]
+fn a_key_this_device_moves_keeps_the_recovery_words_and_only_another_key_signs_in(
+    cx: &mut TestAppContext,
+) {
+    layout_picked();
+    let (account, screen) = desk(cx);
+    account.update(cx, |account, cx| {
+        account.seat().seat_device_keys(vec![AB.into(), CD.into()]);
+        account.recovery_key_make(cx);
+        account.phrase_written_down(cx);
+    });
+    let seated = |head: u8, cx: &mut TestAppContext| {
+        account.update(cx, |account, cx| {
+            futures::executor::block_on(account.seat().seat_key(key(head)));
+            account.seat_moved(cx);
+        });
+    };
+    seated(0xcd, cx);
+    assert_eq!(
+        shown(&screen, cx),
+        "Phrase/quiz",
+        "the words left the screen as they were written down"
+    );
+    let moved = state(&account, cx);
+    assert_eq!(moved.signer_key(), CD);
+    assert_eq!(moved.account, Some(Some((7, "ada".into()))));
+    seated(0xef, cx);
+    assert_eq!(shown(&screen, cx), "Unlock/awaiting");
+    assert_eq!(state(&account, cx).account, None, "another key's account");
+}
+
+#[gpui_kit::test]
+fn an_account_whose_keys_are_not_counted_yet_is_told_nothing_of_them(cx: &mut TestAppContext) {
+    use ducktape_host::contract::testing::keeps_keys_for_test;
+    use ducktape_host::session::AccountEvent;
+    let told = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    for keeps_keys in [false, true] {
+        keeps_keys_for_test(Some(keeps_keys));
+        let (account, _) = unlock(cx);
+        let hears = told.clone();
+        cx.update(|cx| {
+            cx.subscribe(&account, move |_, event: &AccountEvent, _| {
+                if let AccountEvent::OnlyKeyMayGo(may_go) = event {
+                    hears.borrow_mut().push((keeps_keys, *may_go));
+                }
+            })
+            .detach()
+        });
+        account.update(cx, |account, cx| {
+            account.seed_network(UNREACHABLE_NODE, "testkit", "testkit");
+            account.open_device_key(cx);
+        });
+    }
+    assert_eq!(
+        *told.borrow(),
+        [(true, false)],
+        "a notice standing was withdrawn"
+    );
+    keeps_keys_for_test(Some(true));
+}
+
+#[gpui_kit::test]
 fn a_new_account_opens_on_help(cx: &mut TestAppContext) {
     let (entities, key) = desktop(cx);
     let account = &entities.account;

@@ -2,7 +2,7 @@
 //! the named leader's signed keyframes and ticks, asks for a keyframe again once the mirror is lost,
 //! and sends each input on the view's input track, signed by the seated key under a kept seq.
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use abi::session::{
@@ -21,6 +21,7 @@ use super::live::{ready, stamp_room};
 use super::node::{Follow, Items, Node, connected, spawn_reply, spawn_subscription};
 use super::*;
 use crate::backend::live::{Ask, Data, Heard, Mode, Object, Outbox, Pushed, Session, Start, Track};
+use crate::disk;
 
 #[cfg(test)]
 mod tests;
@@ -578,24 +579,11 @@ async fn kept(
 ) -> Result<u64, wire::Error> {
     let (tell, told) = oneshot::channel();
     let name = path.to_string_lossy().into_owned();
-    in_order(&name, move || {
-        let read = || -> std::io::Result<BTreeMap<String, u64>> {
-            match std::fs::read(&path) {
-                Ok(bytes) => decoded(&bytes),
-                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(highest(&carried)),
-                Err(error) => Err(error),
-            }
+    in_turn(&name, move || async move {
+        let answered = match store {
+            None => stored(&path, &carried, &room).await,
+            Some(next) => store_seq(&path, &carried, room, next).await,
         };
-        let answered = read().and_then(|mut seqs| match store {
-            None => Ok(seqs.get(&room).copied().unwrap_or(0)),
-            Some(next) => {
-                seqs.insert(room, next);
-                if let Some(dir) = path.parent() {
-                    std::fs::create_dir_all(dir)?;
-                }
-                noded_client::fs::atomic_write(&path, &abi::encode(&seqs), true).map(|()| next)
-            }
-        });
         let _ = tell.send(answered);
     });
     told.await
@@ -603,19 +591,43 @@ async fn kept(
         .map_err(host_fault)
 }
 
+async fn stored(path: &Path, carried: &[PathBuf], room: &str) -> std::io::Result<u64> {
+    let seqs = match disk::latest(path).await? {
+        Some(bytes) => decoded(&bytes)?,
+        None => highest(carried).await,
+    };
+    Ok(seqs.get(room).copied().unwrap_or(0))
+}
+
+async fn store_seq(
+    path: &Path,
+    carried: &[PathBuf],
+    room: String,
+    next: u64,
+) -> std::io::Result<u64> {
+    let first = highest(carried).await;
+    let landing = disk::change_private(path, move |kept| {
+        let mut seqs = kept.map_or_else(|| Ok(first.clone()), decoded)?;
+        let seq = seqs.entry(room.clone()).or_insert(next);
+        *seq = (*seq).max(next);
+        Ok(Some(abi::encode(&seqs)))
+    });
+    landing.await.map(|_| next)
+}
+
 fn decoded(bytes: &[u8]) -> std::io::Result<BTreeMap<String, u64>> {
     abi::decode(bytes).map_err(|fault| std::io::Error::other(fault.sentence))
 }
 
-fn highest(carried: &[PathBuf]) -> BTreeMap<String, u64> {
+async fn highest(carried: &[PathBuf]) -> BTreeMap<String, u64> {
     let mut seqs = BTreeMap::new();
-    let kept = carried
-        .iter()
-        .filter_map(|path| std::fs::read(path).ok())
-        .filter_map(|bytes| decoded(&bytes).ok());
-    for (room, seq) in kept.flatten() {
-        let held = seqs.entry(room).or_insert(seq);
-        *held = (*held).max(seq);
+    for path in carried {
+        let kept = disk::latest(path).await.ok().flatten();
+        let kept = kept.and_then(|bytes| decoded(&bytes).ok());
+        for (room, seq) in kept.into_iter().flatten() {
+            let held = seqs.entry(room).or_insert(seq);
+            *held = (*held).max(seq);
+        }
     }
     seqs
 }

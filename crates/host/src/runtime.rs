@@ -49,9 +49,7 @@ pub use kernel::live::{HostLive, HostPublication, HostSubscription, TrackHeard};
 pub use kernel::{
     Answered, Sent, artifact, civil, day, local_offset, send_landed, set_debug, set_in_front,
 };
-pub use kernel::{Heights, Writes, heights, writes};
-// a host with no screen runs each program's notifier for its accounts (`crates/pushd`)
-pub use notifier::{Carried, Fanout, Recipient, Said, notify_fanned, notify_unfanned};
+pub use kernel::{Writes, writes};
 // the web view cleans a page's title as a window's (render/web.rs), the
 // av pieces a device's name (render/av.rs)
 pub use kernel::act;
@@ -560,7 +558,7 @@ pub fn allows(capability: Capability) -> &'static str {
         }
         Capability::Text => "measures how big its text draws in the app's faces",
         Capability::Recipient => {
-            "on a server that carries many people's notices, tells each their own, reading only as each"
+            "asks to tell several accounts their notices, which this app never answers"
         }
         Capability::Session => {
             "reads its rooms' live sessions and sends them what you do there, through the node"

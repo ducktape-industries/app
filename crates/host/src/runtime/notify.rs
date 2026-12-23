@@ -25,11 +25,6 @@
 //! whichever program. Those rows are no view's: `notify.seen` never reads them, and a view's
 //! `notify.seen_all` reads only what that view posted itself.
 //!
-//! A notice the push server carried here marked to open on this device is
-//! worded by its program's notifier here before it is raised
-//! (`notify.opening`, `notify.opened`); with none here, it is raised as it
-//! came.
-//!
 //! A notice with an `until` is never raised past it, and its banner is
 //! taken down at it by a timer of the host's ([`withdraw_at`]). A call
 //! ([`NoticeKind::Call`]) is the OS's call banner (Answer opens its row as
@@ -55,24 +50,21 @@
 //! ([`center::Center::withdraw_host`]) and leave "installed"'s. A click on
 //! the row opens Settings › Updates, as the banner's does.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::OnceLock;
 
 use super::kernel::{Reads, in_order, spawn_reads, spawn_reply};
-use super::notifier::Recipient;
 use super::wire::Error;
 use super::wire::methods::{self, Capability, Delivery, Notification, refusal};
 use super::{Intent, View};
 
-#[cfg(all(feature = "sockets", not(feature = "browser")))]
-pub mod attend;
 mod center;
 mod chain_log;
-#[cfg(all(feature = "sockets", not(feature = "browser")))]
-mod opening;
 mod settings;
 #[cfg(test)]
 mod tests;
 
+#[cfg(feature = "ui")]
+pub(crate) use center::ONLY_KEY;
 pub use center::{
     CenterHandle, EntriesRev, Entry, HOST, Notice, NoticeAnswer, NoticeKind, UnreadItem, center,
     wall,
@@ -94,8 +86,6 @@ pub fn restore_pause() -> u64 {
 
 fn paused(until: u64) {
     center().lock().paused_until = until;
-    #[cfg(all(feature = "sockets", not(feature = "browser")))]
-    attend::paused(until);
 }
 
 /// A notice with words, and links that are `duck://` links or nothing.
@@ -124,25 +114,12 @@ pub(super) fn answer(
     payload: &[u8],
 ) -> bool {
     match (capability, operation) {
-        (Capability::Notify, "post") => {
-            let center = view.center().clone();
-            post(view, &center, id, payload, Posted::Plain)
-        }
-        (Capability::Notify, "about") => {
-            let center = view.center().clone();
-            post(view, &center, id, payload, Posted::About)
-        }
-        (Capability::Notify, "sealed") => {
-            let center = view.center().clone();
-            post(view, &center, id, payload, Posted::Sealed)
-        }
+        (Capability::Notify, "post") => post(view, center(), id, payload, Posted::Plain),
+        (Capability::Notify, "about") => post(view, center(), id, payload, Posted::About),
+        (Capability::Notify, "sealed") => post(view, center(), id, payload, Posted::About),
         (Capability::Notify, "seen") => seen(view, id, payload),
         (Capability::Notify, "change") => change(view, id, payload),
         (Capability::Notify, "seen_all") => seen_all(view, id, payload),
-        #[cfg(all(feature = "sockets", not(feature = "browser")))]
-        (Capability::Notify, "opening") => opening::opening(view, id),
-        #[cfg(all(feature = "sockets", not(feature = "browser")))]
-        (Capability::Notify, "opened") => opening::opened(view, id, payload),
         _ => return false,
     }
     true
@@ -156,7 +133,6 @@ pub(super) fn stale(view: &View) -> bool {
 
 struct Posting {
     stale: bool,
-    recipient: Option<Arc<Recipient>>,
     chain: String,
 }
 
@@ -164,7 +140,6 @@ impl Posting {
     fn of(view: &View) -> Self {
         Self {
             stale: view.connection.stale(),
-            recipient: view.recipient.clone(),
             chain: view.connection.chain.clone(),
         }
     }
@@ -181,15 +156,13 @@ pub(super) const STALE: &str = "view belongs to an older connection of its netwo
 enum Posted {
     /// `notify.post`.
     Plain,
-    /// `notify.about`.
+    /// `notify.about`, or `notify.sealed`, filed the same way.
     About,
-    /// `notify.sealed`: `notify.about` of a notice whose words open on the device.
-    Sealed,
 }
 
-/// `notify.post` into `center` (the view's, [`View::center`]), in its
+/// `notify.post` into `center`, in its
 /// chain's log: judged by the settings as last read ([`Settings::kept`]),
-/// not a prefs read per post, or by its recipient's; the log is written at
+/// not a prefs read per post; the log is written at
 /// the end of the redraw ([`center::Center::flush`]). Refused for a view of
 /// an older connection.
 fn post(view: &mut View, center: &CenterHandle, id: u64, payload: &[u8], posted: Posted) {
@@ -197,17 +170,14 @@ fn post(view: &mut View, center: &CenterHandle, id: u64, payload: &[u8], posted:
         Posted::Plain => {
             methods::decode::<Notification>(payload).map(|post| (post, center::About::default()))
         }
-        Posted::About | Posted::Sealed => {
-            methods::decode::<methods::NoticeAbout>(payload).map(|about| {
-                let item = center::About {
-                    item: about.item,
-                    title: about.title,
-                    opens_on_device: matches!(posted, Posted::Sealed),
-                    ..center::About::default()
-                };
-                (about.notice, item)
-            })
-        }
+        Posted::About => methods::decode::<methods::NoticeAbout>(payload).map(|about| {
+            let item = center::About {
+                item: about.item,
+                title: about.title,
+                ..center::About::default()
+            };
+            (about.notice, item)
+        }),
     };
     let post = decoded.and_then(|(post, about)| {
         checked(post)
@@ -222,7 +192,7 @@ fn post(view: &mut View, center: &CenterHandle, id: u64, payload: &[u8], posted:
         }
     };
     let posting = Posting::of(view);
-    let settings = settings_of(view);
+    let settings = Settings::kept();
     let parts = (view.program, view.listing.name.as_str());
     let Some((posted, raised)) = deliver(&posting, center, &settings, parts, post, about) else {
         return view.refuse(id, refusal::STALE_CONNECTION, STALE);
@@ -256,27 +226,22 @@ fn deliver(
             .flatten();
         (posted, banner, entry)
     };
-    let routed_by_the_push_server =
-        posting.recipient.is_none() && carried_by_the_push_server(&posting.chain);
-    let raised = banner.filter(|_| !routed_by_the_push_server).map(|notice| {
+    let raised = banner.map(|notice| {
         if notice.until != 0 {
             withdraw_at(
                 center.clone(),
-                posting.recipient.clone(),
                 program.to_owned(),
                 (notice.chain.clone(), notice.tag.clone()),
                 notice.until,
             );
         }
         let (tell, told) = tokio::sync::oneshot::channel();
-        let recipient = posting.recipient.clone();
-        in_order(&queue_of(program, recipient.as_deref()), move || {
-            let banners = banners_of(recipient.as_deref());
+        in_order(&queue_of(program), move || {
             let click = entry.map(|row| Click::Row {
                 chain: notice.chain.clone(),
                 row,
             });
-            let _ = tell.send(banners.post(&notice, click));
+            let _ = tell.send(banners().post(&notice, click));
         });
         told
     });
@@ -294,13 +259,6 @@ async fn delivered(posted: Delivery, raised: Raised) -> Delivery {
     }
 }
 
-fn settings_of(view: &View) -> Settings {
-    view.recipient
-        .as_ref()
-        .and_then(|recipient| recipient.settings.clone())
-        .unwrap_or_else(Settings::kept)
-}
-
 /// `notify.seen`: the view's rows under the tag read, and its standing
 /// banner under it down, queued behind the banners it already raised.
 /// Refused for a view of an older connection.
@@ -312,8 +270,7 @@ fn seen(view: &mut View, id: u64, payload: &[u8]) {
             return;
         }
     };
-    let center = view.center().clone();
-    let Some(read) = taken_down(&Posting::of(view), &center, view.program, &tag) else {
+    let Some(read) = taken_down(&Posting::of(view), view.program, &tag) else {
         return view.refuse(id, refusal::STALE_CONNECTION, STALE);
     };
     if read {
@@ -322,47 +279,40 @@ fn seen(view: &mut View, id: u64, payload: &[u8]) {
     view.reply(id, Ok(methods::encode(&())));
 }
 
-fn taken_down(posting: &Posting, center: &CenterHandle, program: &str, tag: &str) -> Option<bool> {
+fn taken_down(posting: &Posting, program: &str, tag: &str) -> Option<bool> {
     let read = {
-        let mut center = center.lock();
+        let mut center = center().lock();
         (!posting.too_late()).then(|| center.read_tag(&posting.chain, program, tag))?
     };
-    take_down(posting, program, tag, read);
+    take_down(posting, program, tag);
     Some(read)
 }
 
-fn take_down(posting: &Posting, program: &str, tag: &str, read: bool) {
+fn take_down(posting: &Posting, program: &str, tag: &str) {
     if tag.is_empty() {
         return;
     }
     let tag = format!("{program}/{tag}");
     let chain = posting.chain.clone();
-    let recipient = posting.recipient.clone();
-    if recipient.is_none() && read {
-        told_seen(&chain, &tag);
-    }
-    in_order(&queue_of(program, recipient.as_deref()), move || {
-        banners_of(recipient.as_deref()).withdraw(&chain, &tag)
-    });
+    in_order(&queue_of(program), move || banners().withdraw(&chain, &tag));
 }
 
 pub(super) fn conversation_read(view: &View, conversation: &str) {
     if let Some(program) = chain_log::program_of(conversation) {
-        take_down(&Posting::of(view), &program, conversation, true);
+        take_down(&Posting::of(view), &program, conversation);
     }
 }
 
-/// `slot.close` of `program`'s `item`: its notices read and their banners down on every device.
+/// `slot.close` of `program`'s `item`: its notices read and their banners down.
 pub(super) fn item_closed(view: &mut View, program: &str, item: &str) {
     let posting = Posting::of(view);
-    let center = view.center().clone();
     let taken = {
-        let mut center = center.lock();
+        let mut center = center().lock();
         (!posting.too_late()).then(|| center.read_all_of(&posting.chain, program, item))
     };
     let taken = taken.unwrap_or_default();
     for (program, tag) in &taken {
-        take_down(&posting, program, tag, true);
+        take_down(&posting, program, tag);
     }
     if !taken.is_empty() {
         view.intents.push(Intent::Notified);
@@ -375,16 +325,15 @@ fn seen_all(view: &mut View, id: u64, payload: &[u8]) {
         return view.refuse(id, refusal::MALFORMED_REQUEST, error);
     }
     let posting = Posting::of(view);
-    let center = view.center().clone();
     let tags = {
-        let mut center = center.lock();
+        let mut center = center().lock();
         (!posting.too_late()).then(|| center.read_posted(&posting.chain, view.program))
     };
     let Some(tags) = tags else {
         return view.refuse(id, refusal::STALE_CONNECTION, STALE);
     };
     for tag in &tags {
-        take_down(&posting, view.program, tag, true);
+        take_down(&posting, view.program, tag);
     }
     if !tags.is_empty() {
         view.intents.push(Intent::Notified);
@@ -398,7 +347,7 @@ fn withdrawn(posting: &Posting, center: &CenterHandle, tag: &str) -> Option<bool
         (!posting.too_late()).then(|| center.read_change(&posting.chain, tag))?
     };
     for program in &programs {
-        take_down(posting, program, tag, read);
+        take_down(posting, program, tag);
     }
     Some(read)
 }
@@ -434,8 +383,8 @@ fn change(view: &mut View, id: u64, payload: &[u8]) {
         return view.refuse(id, refusal::NO_SESSION, NO_READER);
     };
     let posting = Posting::of(view);
-    let center = view.center().clone();
-    let settings = settings_of(view);
+    let center = center().clone();
+    let settings = Settings::kept();
     let name = view.listing.name.clone();
     let redraw = redraw_of(view);
     let stage = "host_call.notify.change";
@@ -463,7 +412,6 @@ fn change(view: &mut View, id: u64, payload: &[u8]) {
                         thread: named.thread,
                         attributed: true,
                         read: !fresh || reacted,
-                        ..center::About::default()
                     };
                     let parts = (named.program.as_str(), name.as_str());
                     let delivering = deliver(&posting, &center, &settings, parts, notice, about);
@@ -545,27 +493,19 @@ async fn named(reads: &Reads, chain: &str, source: &attribution::Source) -> Resu
 }
 
 fn reader_of(view: &View) -> Option<(u64, String)> {
-    let session = match &view.recipient {
-        Some(recipient) => recipient.session.borrow().clone(),
-        None => super::roster::of_chain(&view.connection.chain)?
-            .props
-            .borrow()
-            .clone(),
-    }?;
+    let network = super::roster::of_chain(&view.connection.chain)?;
+    let session = network.props.borrow().clone()?;
     let session = methods::decode::<methods::Session>(&session).ok()?;
     Some((session.account?, session.chain_id))
 }
 
 fn redraw_of(view: &View) -> impl Fn() + rt::MaybeSend + 'static {
     let program = view.program;
-    let said = (view.recipient.as_ref()).map(|recipient| recipient.said.clone());
     let network = super::roster::of_chain(&view.connection.chain);
-    move || match (&said, &network) {
-        (Some(said), _) => {
-            let _ = said.unbounded_send((program, Intent::Notified));
+    move || {
+        if let Some(network) = &network {
+            network.said(program, Intent::Notified);
         }
-        (None, Some(network)) => network.said(program, Intent::Notified),
-        (None, None) => {}
     }
 }
 
@@ -577,14 +517,12 @@ pub fn declined(chain: &str, tag: &str) {
 }
 
 /// The banner raised under `tag` on `chain` taken down at `until` (Unix
-/// seconds), from where it went (`recipient`'s channel, or the OS's),
-/// queued behind `program`'s other banners, unless a later one stands there
+/// seconds), queued behind `program`'s other banners, unless a later one stands there
 /// by then or it was taken down already ([`Center::ring_over`]), asked of
 /// `center`, the one posted into. A banner with no tag has nothing to take
 /// it down by: it stays.
 pub(super) fn withdraw_at(
     center: CenterHandle,
-    recipient: Option<Arc<Recipient>>,
     program: impl Into<String>,
     (chain, tag): (String, String),
     until: u64,
@@ -602,8 +540,8 @@ pub(super) fn withdraw_at(
         }
         let over = || center.lock().ring_over(&chain, &tag, until);
         if !tag.is_empty() && over() {
-            in_order(&queue_of(&program, recipient.as_deref()), move || {
-                banners_of(recipient.as_deref()).withdraw(&chain, &tag)
+            in_order(&queue_of(&program), move || {
+                banners().withdraw(&chain, &tag)
             });
         }
     })
@@ -613,8 +551,8 @@ pub(super) fn withdraw_at(
 /// the ring its OS gives it): `assets/sounds/quack.wav`, which `quack.py`
 /// beside it makes. Each app carries it where its OS finds a notice's
 /// sound (the Mac and iPhone apps' resources, Android's `res/raw`, a file
-/// the Linux app keeps for its notification daemon), and pushd's alerts to
-/// an iPhone name it.
+/// the Linux app keeps for its notification daemon), and the alerts pushed
+/// to an iPhone name it.
 pub const SOUND: &str = "quack.wav";
 
 /// What a click on a banner opens.
@@ -635,6 +573,8 @@ pub enum Opened {
     Link { chain: Option<String>, link: String },
     /// Settings › Updates.
     Updates,
+    /// The making of a recovery key for this device's account on `chain`.
+    RecoveryKey { chain: String },
 }
 
 /// What opens what a banner click names: the shell's `Boot::open`, which
@@ -675,7 +615,6 @@ pub fn opened(click: Click) -> Option<Opened> {
     match click {
         Click::Row { chain, row } => {
             let entry = center().lock().open(&chain, row)?;
-            row_opened(&chain, &entry);
             row_opens(chain, entry)
         }
         Click::Updates => Some(Opened::Updates),
@@ -684,9 +623,14 @@ pub fn opened(click: Click) -> Option<Opened> {
 }
 
 /// What a row of `chain`'s log opens: the host's update notice Settings ›
-/// Updates, its other rows nothing; a view's row its link (or its view's
-/// seat) in that chain's window.
+/// Updates, its notice of an only key the making of another, its other
+/// rows nothing; a view's row its link (or its view's seat) in that
+/// chain's window.
 pub fn row_opens(chain: String, entry: Entry) -> Option<Opened> {
+    if let Some(chain) = entry.opens_recovery_key() {
+        let chain = chain.to_owned();
+        return Some(Opened::RecoveryKey { chain });
+    }
     match (entry.opens_updates(), entry.host()) {
         (true, _) => Some(Opened::Updates),
         (false, true) => None,
@@ -701,99 +645,11 @@ pub fn row_opens(chain: String, entry: Entry) -> Option<Opened> {
     }
 }
 
-/// Where a read of the person at this device goes beyond it: to the push
-/// server, through what carries this device's word there (a desk's
-/// connection, [`attend`]; a phone's registrar).
-static SEEN: OnceLock<fn(&str, &str)> = OnceLock::new();
-
-/// `seen` installed: each `notify.seen` of a view of the person at this
-/// device reaches it with its chain and tag (`<program>/<tag>`). The first
-/// one stays.
-pub fn on_seen(seen: fn(&str, &str)) {
-    let _ = SEEN.set(seen);
-}
-
-/// The session in hand as this device signs for the push server: its chain,
-/// the account and the seated key (hex) there.
-pub(crate) struct Signing {
-    pub(crate) chain: String,
-    pub(crate) account: u64,
-    pub(crate) key: String,
-}
-
-/// `props` (the session every view gets) as a [`Signing`]: none until it
-/// is connected with an account and a key.
-pub(crate) fn signing(props: &[u8]) -> Option<Signing> {
-    let session = methods::decode::<methods::Session>(props).ok()?;
-    let account = session.account?;
-    let ready = session.connected && !session.signer.is_empty();
-    ready.then_some(Signing {
-        chain: session.chain_id,
-        account,
-        key: session.signer,
-    })
-}
-
-/// Unix milliseconds now, as the push server's messages carry them.
+/// Unix milliseconds now.
 pub(crate) fn now_ms() -> u64 {
     rt::time::SystemTime::now()
         .duration_since(rt::time::UNIX_EPOCH)
         .map_or(0, |since| since.as_millis() as u64)
-}
-
-/// A [`Seen`](crate::push::Seen) of `tag` on `chain`, signed by the key
-/// seated for that chain's network: what a phone posts to the push
-/// server; none with no session there or its key locked.
-pub async fn signed_seen(chain: &str, tag: &str) -> Option<crate::push::Seen> {
-    let network = super::roster::of_chain(chain)?;
-    let seat = network.seat()?;
-    let props = network.props.borrow().clone()?;
-    let signing = signing(&props).filter(|signing| signing.chain == chain)?;
-    let key = noded_client::hex::hex_decode(&signing.key).ok()?;
-    let scheme = seat.seats().seated_scheme_of(&key).ok()?;
-    let mut seen = crate::push::Seen {
-        chain: signing.chain,
-        account: signing.account,
-        key: signing.key,
-        scheme: crate::push::KeyScheme::of(scheme)?,
-        tag: tag.to_owned(),
-        at: now_ms(),
-        sig: String::new(),
-    };
-    let preimage = seen.preimage();
-    let signature = (seat.seats())
-        .seated_sign(&key, crate::push::SEEN_NAMESPACE, &preimage)
-        .await;
-    seen.sig = noded_client::hex::hex_encode(&signature.ok()?);
-    Some(seen)
-}
-
-fn told_seen(chain: &str, tag: &str) {
-    if let Some(tell) = SEEN.get() {
-        tell(chain, tag);
-    }
-}
-
-/// A row of `chain`'s centre opened at this device (its bell, its banner):
-/// what it was about is seen, and the push server takes it down on the
-/// account's other devices.
-pub fn row_opened(chain: &str, entry: &Entry) {
-    if entry.tag.is_empty() || entry.host() {
-        return;
-    }
-    told_seen(chain, &format!("{}/{}", entry.program, entry.tag));
-}
-
-/// Whether the push server routes `chain`'s notices for this device, so
-/// its own run of the notifiers raises no banner.
-fn carried_by_the_push_server(chain: &str) -> bool {
-    #[cfg(all(feature = "sockets", not(feature = "browser")))]
-    return attend::carries(chain);
-    #[cfg(not(all(feature = "sockets", not(feature = "browser"))))]
-    {
-        let _ = chain;
-        false
-    }
 }
 
 /// The shell's banners (`OsServices::banners`).
@@ -802,32 +658,10 @@ fn banners() -> &'static dyn crate::contract::Banners {
 }
 
 /// The queue a program's banners run through in order, so a later banner
-/// under a tag never lands before the one it replaces: named by the program
-/// and the store its notifier keeps, so one per account on a host with no
-/// screen, where a post is a call to a push service and one account's slow
-/// call must hold up no other's, and one for the person at this device,
-/// whichever network runs the program.
-pub(super) fn queue_of(program: &str, recipient: Option<&Recipient>) -> String {
-    format!("{program}@{}", super::store::store_of(recipient).display())
-}
-
-/// Where a notice of `recipient`'s goes: its banners, or the shell's for
-/// the person at this device.
-fn banners_of(recipient: Option<&Recipient>) -> &dyn crate::contract::Banners {
-    match recipient {
-        Some(recipient) => &*recipient.banners,
-        None => banners(),
-    }
-}
-
-impl View {
-    /// The centre this view's notices go into: its recipient's, or the
-    /// app's ([`center`]).
-    pub(super) fn center(&self) -> &CenterHandle {
-        self.recipient
-            .as_ref()
-            .map_or(center(), |recipient| &recipient.center)
-    }
+/// under a tag never lands before the one it replaces, whichever network
+/// runs the program.
+fn queue_of(program: &str) -> String {
+    format!("{program}@banners")
 }
 
 /// A banner request's identifier, new across processes and not only within

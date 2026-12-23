@@ -67,6 +67,8 @@ pub fn step(screen: Screen) -> Option<Step> {
     }
 }
 
+const KEY_MAY_GO: &str = "This browser may clear this account's key along with its other data. With a passkey you can always sign in again; without one, write down a recovery key next.";
+
 const PASSKEY_WAITING: &str = "Your browser asks for your passkey twice. If it is on another device, choose that device when it asks.";
 
 pub(super) fn host_of(origin: &str) -> &str {
@@ -141,7 +143,7 @@ impl Join {
                         .shared
                         .account
                         .update(cx, |account, cx| account.clear_error(cx)),
-                    InputEvent::PressEnter { .. } => this.create(cx),
+                    InputEvent::PressEnter { .. } => this.create_entered(cx),
                     InputEvent::Focus => keyboard(window, Some(Keyboard::default())),
                     InputEvent::Blur => keyboard(window, None),
                 },
@@ -283,6 +285,13 @@ impl Join {
         self.shared
             .account
             .update(cx, |account, cx| account.create_submit(name, cx));
+    }
+
+    fn create_entered(&mut self, cx: &mut Context<Self>) {
+        let name = self.name.read(cx).value().to_string();
+        self.shared
+            .account
+            .update(cx, |account, cx| account.create_entered(name, cx));
     }
 
     fn passkey_create(&mut self, cx: &mut Context<Self>) {
@@ -629,6 +638,7 @@ impl Join {
     fn name_step(&self, window: &Window, cx: &mut Context<Self>) -> Div {
         let palette = look::palette(cx);
         let session = self.shared.session.read(cx).get();
+        let passkey_first = self.shared.account.read(cx).passkey_first();
         let account = self.shared.account.read(cx).get();
         let busy = account.busy;
         let passkey_waiting = account.passkey_waiting;
@@ -638,14 +648,19 @@ impl Join {
         let focused = self.name.read(cx).focus_handle(cx).is_focused(window);
         let header = header(session, palette, cx);
         let joining = format!("Already have an account on {}?", session.network);
+        let (plain, with_passkey) = match passkey_first {
+            true => (Kind::Small, Kind::Primary),
+            false => (Kind::Primary, Kind::Small),
+        };
         let mut create = button(
             "join/create",
-            match creating {
-                true => "Creating…",
-                false => "Create account",
+            match (creating, passkey_first) {
+                (true, _) => "Creating…",
+                (false, true) => "Create without a passkey",
+                (false, false) => "Create account",
             }
             .to_owned(),
-            Kind::Primary,
+            plain,
             None,
             creating,
             palette,
@@ -656,7 +671,7 @@ impl Join {
         let mut passkey_create = button(
             "join/passkey-create",
             "Create with a passkey".to_owned(),
-            Kind::Small,
+            with_passkey,
             Some("icons/key-round.svg"),
             passkey_waiting,
             palette,
@@ -665,6 +680,13 @@ impl Join {
             passkey_create =
                 passkey_create.on_click(cx.listener(|this, _, _, cx| this.passkey_create(cx)));
         }
+        let create = create.w_full();
+        let passkey_create = passkeys.then(|| passkey_create.w_full());
+        let ways = match passkey_first {
+            true => [passkey_create, Some(create)],
+            false => [Some(create), passkey_create],
+        };
+        let ways = ways.into_iter().flatten();
         let waiting = passkey_waiting.then(|| {
             div()
                 .flex()
@@ -717,8 +739,13 @@ impl Join {
                 .child(TextInput::element(&self.name_keys)),
             )
             .children(problem.map(|problem| notice("join/problem", problem, palette)))
-            .child(create.w_full())
-            .children(passkeys.then(|| passkey_create.w_full()))
+            .children(passkey_first.then(|| {
+                look::text(look::SECONDARY, FontWeight::NORMAL, palette.muted())
+                    .id("join/key-may-go")
+                    .control(Role::Note, KEY_MAY_GO)
+                    .child(KEY_MAY_GO)
+            }))
+            .children(ways)
             .children(waiting);
         let use_a_passkey = passkeys.then(|| {
             account::row(

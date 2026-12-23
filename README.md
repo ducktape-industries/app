@@ -115,7 +115,7 @@ channel file per channel (`stable.json` is `main` at each `stable` dispatch, the
 under the release signature (`index.html` there links each channel's
 newest archives, and the newest `ducktape` node binaries, released and
 development, by the urls their `release.json` names). An installed app keeps itself up to date from the url
-its channel names; Settings › Updates picks the channel. The node the app installs to found a network on this computer is the `ducktape` release its build names: each release workflow builds with its channel in `DUCKTAPE_CHANNEL`, `build.rs` stamps the node release `ops/node-release.sh` names for it, and a build without one (a local `cargo build`) offers no node on this computer. Each release's `setup-wire` job, and main's gates against stable, fail when the app sends a setup ask that node does not read (`ops/setup-wire-check.sh`).
+its channel names; Settings › Updates picks the channel. The node the app installs to found a network on this computer is the `ducktape` release its build names: each release workflow builds with its channel in `DUCKTAPE_CHANNEL`, `build.rs` stamps the node release `ops/node-release.sh` names for it, and a build without one (a local `cargo build`) offers no node on this computer.
 Its "Update automatically" switch (on unless turned off) stops that: off,
 the app still checks and says what is newer, but downloads and installs
 nothing until you press Update now there. A release that does not answer its
@@ -299,7 +299,7 @@ newest Linux archive of each channel.
   `contract::Secrets`; the desktop's Secret Service or keychain item, or a
   file only this user reads with `DUCKTAPE_DEVICE_KEY_STORE=file`; the
   iPhone's Keychain item, this device only; on Android a file sealed by the
-  Keystore key that seals the device key; none in pushd, which refuses
+  Keystore key that seals the device key; a host with none refuses
   `no_secret_store`). A view
   reaches only the capabilities its manifest declares. A view instance
   belongs to the key it was seated with: when the seated key moves to
@@ -312,7 +312,11 @@ newest Linux archive of each channel.
   active wallet under the one directory of `<ducktape home>/remotes/` its
   chain is marked in (`noded_client::keyring`). A write is a frame
   anchored at the tip `/v1/status` reports and salted with a random number,
-  so the node runs it once and only while that block is recent.
+  so the node runs it once and only while that block is recent. Opening a
+  key is a sign-in and goes through Unlock. An open key this device moves to
+  another of its own (`crates/host/src/backend/upgrade.rs`) is none: the
+  screen, the call in flight and the recovery words shown stay
+  (`crates/host/src/session/account.rs`).
 
 ## Sending a transaction from the terminal
 
@@ -424,11 +428,11 @@ tracking are [docs/ax.md](docs/ax.md) and [docs/perf/](docs/perf/README.md).
 
 | Path | What |
 |---|---|
-| `crates/noded-client` | the node's `/v1` wire and the signed frame, mirrored from the kernel branch, and the flows onto an account; shared with the phone; its transport (`crates/noded-client/src/net/`) is reqwest and tokio-tungstenite in a process, where each answer is asked for in brotli and decoded as it streams (a browser decodes its own), its sockets on the TLS `crates/rt/src/tls.rs` decides, the page's fetch and WebSocket in a browser, tested there against `crates/noded-client/tests/web_node.py` (`crates/noded-client/src/net/web/tests.rs`); natively a base may also have a way, a stream the shell opens to the node in this process through `crates/reach` (`crates/noded-client/src/ways.rs`: the first to answer `/v1/status` carries the base, the address only where its answer names the node key the held access info does, and the two race again once a request over the way fails, the address takes no connection, or a socket opens, ends or is dropped; `Client::at` asks an address itself, whoever answers there, as founding does) |
+| `crates/noded-client` | a client of the node's `/v1`, whose messages and signed frame are core's `node-wire` and `abi` crates themselves, and the flows onto an account; shared with the phone; its transport (`crates/noded-client/src/net/`) is reqwest and tokio-tungstenite in a process, where each answer is asked for in brotli and decoded as it streams (a browser decodes its own), its sockets on the TLS `crates/rt/src/tls.rs` decides, the page's fetch and WebSocket in a browser, tested there against `crates/noded-client/tests/web_node.py` (`crates/noded-client/src/net/web/tests.rs`); natively a base may also have a way, a stream the shell opens to the node in this process through `crates/reach` (`crates/noded-client/src/ways.rs`: the first to answer `/v1/status` carries the base, the address only where its answer names the node key the held access info does, and the two race again once a request over the way fails, the address takes no connection, or a socket opens, ends or is dropped; `Client::at` asks an address itself, whoever answers there, as founding does) |
 | `crates/reach` | Unix only, behind host feature `reach` (the desktop on macOS and Linux, the iPhone): this device as a halo endpoint, one per node it tends, introduced to the node by a coordinator its signed access info names (`node_seal::reach`), with no relay; each node's link is a way the client opens in this process, with no socket file, and `Reaching` says which step failed when none opens |
 | `crates/rt` | the runtime where targets differ, the one place a runtime target cfg lives: `Fut`, `BoxStream`, `MaybeSend`, time (`sleep`, `timeout`, `Instant`), where a task runs (`task`: `spawn` on the I/O loop as a `Task`, `worker`, `blocking`; natively the `views-kernel` runtime, `handle`) and the process's own facts (`process`: the local offset, pages, resident memory); with `tls`, natively, the TLS every client socket speaks (`crates/rt/src/tls.rs`: rustls on ring with the webpki roots, whatever providers rustls was built with); tested natively and in headless Chrome (`crates/rt/src/task/tests.rs`) |
 | `crates/host` | the blind host core the desktop shell and the phone shell share; `crates/host/src/contract.rs` is the one interface a shell implements (directories, the reader key, banners, OS facts, invite minting) |
-| `crates/founding` | The desktop and terminal share the setup transitions. Found names the network and its founder (`Said::Name`) and nothing else: the node's pack asks everything after that, the team's model account included, through its generic questions (text, a choice, a page to open whose loopback return the app catches, a secret), so the app holds no provider's facts. WatchAt names the app’s founding level before the pack loads. On request, make the founder key only when the node asks, then sign only for that network and key. The node's pack builds the network and team and waits for chief's greeting. |
+| `crates/founding` | The desktop and terminal share the setup transitions. Found names the network and its founder (`Said::Name`) and nothing else: the node's pack asks everything after that, the team's model account included, through its generic questions (text, a choice, a page to open whose loopback return the app catches, a secret), so the app holds no provider's facts. WatchAt names the level of the setup channel this app reads (`node_wire::setup::LEVEL`), never the pack's: a pack can move without the app. On request, make the founder key only when the node asks, then sign only for that network and key. The node's pack builds the network and team and waits for chief's greeting. |
 | `crates/found` | `ducktape-found` answers the node in a terminal or one answer per run. Begin with `--found <network> --user <your-name>`; then answer each question at the `--at` it printed with `--answer`, `--answer-env <VARIABLE>` for a secret such as an API key, or `--choose`. A page to open is printed, and in a terminal its loopback return is caught on this computer or its code pasted. The founder's key stays in the workspace's wallet. A recoverable stop offers `--restart`, or `--at` with `--open-desk` to leave the greeting behind. |
 | `crates/view-runner` | the contract between the host and what runs a view's code (`ViewRunner`, `ViewInstance`, `Landing`, `Fault`), with no runtime or window in it, so a runner depends on it and not on the host; its README holds the rules every runner keeps, and `ducktape_host::contract` re-exports it |
 | `crates/host-web` | the browser's view runner: that contract over the page's own `WebAssembly` through js-sys, each view metered by `crates/view-meter`, tested in headless Chrome (`crates/host-web/src/page/tests.rs`) |
@@ -519,7 +523,8 @@ it. A job whose output ships asks for `pods`, which names no label, so such a sl
 never takes it. Every Linux job
 that builds, here and in the release workflows, runs cargo as the rust toolchain's
 `target-used cargo` and ends with `target-used sweep`, so its cache line keeps
-only the units its build used.
+only the units its build used. The `wasm` job of `gates.toml` also runs the web page's own tests, in a
+headless Chrome (`ops/web/test.sh`).
 
 In a host layout test a seat can receive a `ListRequest` as soon as its
 window opens. A test view with no more rows to show answers `unchanged`.
@@ -573,7 +578,7 @@ lifecycle/cancellation path; no new role, scheduler or node roll is involved.
 
 The optional `chain.traffic` method in the existing Chain capability posts a
 Borsh request to the configured node's `/v1/traffic`. `noded-client::wire::traffic`
-mirrors that endpoint's ABI; the host validates and carries its typed page to
+is core's `node-wire` itself; the host validates and carries its typed page to
 view-wire through the ordinary asynchronous node-task lifecycle. `host.methods`
 advertises the method. A missing endpoint is `unknown_request`; other node
 refusals, transport failures and malformed replies remain errors, not zeroes.

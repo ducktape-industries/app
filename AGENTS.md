@@ -43,7 +43,7 @@ blob is successfully held. no local."
   so a format, lint or dependency-gate failure shows before the change asks to merge; a push to `main` runs
   `release-development.toml` alone, the development release of that commit.
   The workflows invoke Cargo fmt, clippy and tests directly, including their named feature and platform checks,
-  as jobs that run at once (`lint.toml`'s `gates`; `gates.toml`'s `unit`, `host-features`, `wasm`, `setup-wire`) on
+  as jobs that run at once (`lint.toml`'s `gates`; `gates.toml`'s `unit`, `host-features`, `wasm`) on
   any slot labelled `check` (README.md). No change
   waits on a Mac: Mac-only code (macOS and iOS) is built on `main` by the stable release's macOS build
   (`ops/release-macos.sh`) and the TestFlight archive (`ops/testflight-archive.sh`). Android's Rust is checked by no job: its C dependencies need the NDK, which no runner holds.

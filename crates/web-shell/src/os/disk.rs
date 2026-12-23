@@ -1,129 +1,336 @@
-//! The browser's kept files: a mirror of IndexedDB's `disk` store, read whole before the host starts, and written through
-//! on each write, each in a transaction of its own, which IndexedDB runs in the order they were made.
+//! The browser's kept files: IndexedDB's `disk` store, a row a file, which every tab of the page writes. A change reads its
+//! row and writes it in one transaction, which IndexedDB runs one at a time across tabs. What a tab reads at once is its
+//! mirror: the rows as they last landed, in this tab or told by another, under its own changes still on their way.
 
 use crate::idb;
 use js_sys::{Array, Uint8Array};
+use noded_client::fs::{Answer, Bytes, Change, Disk, beside, made};
+use std::cell::RefCell;
 use std::collections::HashMap;
+use std::io::{Error, ErrorKind, Result};
 use std::path::{Path, PathBuf};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use tokio::sync::oneshot;
+use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast as _, JsValue};
-use web_sys::IdbTransactionMode;
+use wasm_bindgen_futures::spawn_local;
+use web_sys::{BroadcastChannel, IdbObjectStore, IdbTransactionMode, MessageEvent};
+
+const CHANNEL: &str = "ducktape-disk";
+const NOT_BYTES: &str = "what this browser keeps under this name is not a file's bytes";
+
+pub struct WebDisk {
+    mirror: Arc<Mutex<Mirror>>,
+    tab: u64,
+}
 
 #[derive(Default)]
-pub struct WebDisk(Mutex<HashMap<PathBuf, Vec<u8>>>);
+struct Mirror {
+    landed: HashMap<PathBuf, Row>,
+    going: Vec<(u64, Step)>,
+    steps: u64,
+}
+
+/// A file's bytes, or none where its row is not bytes.
+type Row = Option<Vec<u8>>;
+
+/// What each path a step moves holds after it.
+type Rows = Vec<(PathBuf, Bytes)>;
+
+#[derive(Clone)]
+enum Step {
+    Change(PathBuf, Change),
+    Append(PathBuf, Vec<u8>),
+    Rename(PathBuf, PathBuf),
+}
+
+struct Heard {
+    channel: BroadcastChannel,
+    _told: Closure<dyn Fn(MessageEvent)>,
+}
+
+thread_local! {
+    static HEARD: RefCell<HashMap<u64, Heard>> = RefCell::new(HashMap::new());
+}
+
+impl Drop for WebDisk {
+    fn drop(&mut self) {
+        let heard = HEARD.with_borrow_mut(|heard| heard.remove(&self.tab));
+        if let Some(heard) = heard {
+            heard.channel.close();
+        }
+    }
+}
 
 impl WebDisk {
-    pub async fn load() -> Result<Self, JsValue> {
-        let store = idb::store(idb::DISK, IdbTransactionMode::Readonly)?;
+    pub async fn load() -> std::result::Result<Self, JsValue> {
+        let disk = Self {
+            mirror: Arc::default(),
+            tab: rand::random(),
+        };
+        disk.hear()?;
+        let store = idb::store(idb::DISK, IdbTransactionMode::Readonly).await?;
         let paths = idb::answered(store.get_all_keys()?);
         let files = idb::answered(store.get_all()?);
         let paths: Array = paths.await?.unchecked_into();
         let files: Array = files.await?.unchecked_into();
-        let mut kept = HashMap::new();
-        for (path, bytes) in paths.iter().zip(files.iter()) {
-            let path = path
-                .as_string()
-                .ok_or_else(|| JsValue::from_str("a kept file's path is not a string"))?;
-            let bytes: Uint8Array = bytes.dyn_into()?;
-            kept.insert(PathBuf::from(path), bytes.to_vec());
-        }
-        Ok(Self(Mutex::new(kept)))
+        let rows = paths.iter().zip(files.iter());
+        let rows = rows.filter_map(|(path, file)| Some((path.as_string()?.into(), row_of(file))));
+        locked(&disk.mirror).landed.extend(rows);
+        Ok(disk)
     }
 
-    fn files(&self) -> MutexGuard<'_, HashMap<PathBuf, Vec<u8>>> {
-        self.0
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    fn hear(&self) -> std::result::Result<(), JsValue> {
+        let channel = BroadcastChannel::new(CHANNEL)?;
+        let mirror = self.mirror.clone();
+        let told = Closure::<dyn Fn(MessageEvent)>::new(move |event: MessageEvent| {
+            let paths: Array = event.data().unchecked_into();
+            for path in paths.iter().filter_map(|path| path.as_string()) {
+                spawn_local(reread(mirror.clone(), path));
+            }
+        });
+        channel.set_onmessage(Some(told.as_ref().unchecked_ref()));
+        let heard = Heard {
+            channel,
+            _told: told,
+        };
+        HEARD.with_borrow_mut(|all| all.insert(self.tab, heard));
+        Ok(())
+    }
+
+    fn begin(&self, step: Step) -> Answer<bool> {
+        let (tell, told) = oneshot::channel();
+        let (mirror, tab) = (self.mirror.clone(), self.tab);
+        let nth = {
+            let mut mirror = locked(&mirror);
+            mirror.steps += 1;
+            let nth = mirror.steps;
+            mirror.going.push((nth, step.clone()));
+            nth
+        };
+        spawn_local(async move {
+            let landed = land(&step).await;
+            let moved = {
+                let mut mirror = locked(&mirror);
+                mirror.going.retain(|(going, _)| *going != nth);
+                landed.map(|rows| {
+                    let paths: Vec<PathBuf> = rows.iter().map(|(path, _)| path.clone()).collect();
+                    for (path, bytes) in rows {
+                        mirror.put(path, bytes);
+                    }
+                    paths
+                })
+            };
+            if let Ok(paths) = &moved {
+                tell_others(tab, paths);
+            }
+            let _ = tell.send(moved.map(|paths| !paths.is_empty()));
+        });
+        ended(told)
     }
 }
 
-fn key_of(path: &Path) -> std::io::Result<JsValue> {
-    path.to_str().map(JsValue::from_str).ok_or_else(|| {
-        std::io::Error::new(
-            std::io::ErrorKind::InvalidInput,
-            "a kept file's path is not UTF-8",
-        )
+impl Mirror {
+    fn put(&mut self, path: PathBuf, bytes: Bytes) {
+        match bytes {
+            Some(bytes) => self.landed.insert(path, Some(bytes)),
+            None => self.landed.remove(&path),
+        };
+    }
+
+    fn read(&self, path: &Path) -> Result<Bytes> {
+        let landed = |path: &Path| match self.landed.get(path) {
+            Some(Some(bytes)) => Ok(Some(bytes.clone())),
+            Some(None) => Err(Error::other(NOT_BYTES)),
+            None => Ok(None),
+        };
+        let mut over: HashMap<PathBuf, Bytes> = HashMap::new();
+        for (_, step) in &self.going {
+            let kept = |path: &Path| over.get(path).cloned().map_or_else(|| landed(path), Ok);
+            let rows = match step {
+                Step::Change(path, change) => {
+                    kept(path).and_then(|kept| changed(path, change, kept))
+                }
+                Step::Append(path, more) => {
+                    kept(path).map(|kept| vec![(path.clone(), Some(appended(kept, more)))])
+                }
+                Step::Rename(from, to) => kept(from).map(|moved| match moved {
+                    Some(moved) => vec![(from.clone(), None), (to.clone(), Some(moved))],
+                    None => Vec::new(),
+                }),
+            };
+            over.extend(rows.into_iter().flatten());
+        }
+        over.remove(path).map_or_else(|| landed(path), Ok)
+    }
+}
+
+impl Disk for WebDisk {
+    fn read(&self, path: &Path) -> Result<Bytes> {
+        locked(&self.mirror).read(path)
+    }
+
+    fn latest(&self, path: &Path) -> Answer<Bytes> {
+        let (tell, told) = oneshot::channel();
+        let path = path.to_owned();
+        spawn_local(async move {
+            let _ = tell.send(kept_now(&path).await);
+        });
+        ended(told)
+    }
+
+    fn change(&self, path: &Path, _private: bool, change: Change) -> Answer<bool> {
+        self.begin(Step::Change(path.to_owned(), change))
+    }
+
+    fn append(&self, path: &Path, bytes: Vec<u8>) -> Answer<bool> {
+        self.begin(Step::Append(path.to_owned(), bytes))
+    }
+
+    fn rename(&self, from: &Path, to: &Path) -> Answer<bool> {
+        self.begin(Step::Rename(from.to_owned(), to.to_owned()))
+    }
+
+    fn hold(&self, path: &Path) -> Answer<Box<dyn Send>> {
+        Box::pin(super::turns::taken(format!("disk:{}", path.display())))
+    }
+}
+
+fn locked(mirror: &Mutex<Mirror>) -> MutexGuard<'_, Mirror> {
+    mirror.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn ended<T: 'static>(told: oneshot::Receiver<Result<T>>) -> Answer<T> {
+    Box::pin(async move {
+        let told = told.await;
+        told.unwrap_or_else(|_| Err(Error::other("the page ended before its file was kept")))
     })
 }
 
-fn refused(error: JsValue) -> std::io::Error {
-    std::io::Error::other(super::said(&error))
+fn tell_others(tab: u64, paths: &[PathBuf]) {
+    let paths: Array = (paths.iter().filter_map(|path| path.to_str()))
+        .map(JsValue::from_str)
+        .collect();
+    HEARD.with_borrow(|heard| {
+        if let Some(heard) = heard.get(&tab)
+            && let Err(error) = heard.channel.post_message(&paths)
+        {
+            web_sys::console::error_2(&"other tabs were not told of a kept file".into(), &error);
+        }
+    });
 }
 
-impl noded_client::fs::Disk for WebDisk {
-    fn read(&self, path: &Path) -> std::io::Result<Option<Vec<u8>>> {
-        Ok(self.files().get(path).cloned())
+async fn reread(mirror: Arc<Mutex<Mirror>>, path: String) {
+    match idb::get(idb::DISK, &path).await {
+        Ok(Some(row)) => {
+            locked(&mirror).landed.insert(path.into(), row_of(row));
+        }
+        Ok(None) => {
+            locked(&mirror).landed.remove(Path::new(&path));
+        }
+        Err(error) => {
+            web_sys::console::error_2(&"a file another tab kept was not read".into(), &error);
+        }
     }
+}
 
-    fn hold(&self, _path: &Path) -> std::io::Result<Option<Box<dyn Send>>> {
-        Ok(None)
-    }
+fn row_of(row: JsValue) -> Row {
+    let bytes = row.dyn_into::<Uint8Array>().ok();
+    bytes.map(|bytes| bytes.to_vec())
+}
 
-    fn write(&self, path: &Path, bytes: &[u8], _private: bool) -> std::io::Result<()> {
-        let key = key_of(path)?;
-        idb::written_through(idb::DISK)
-            .and_then(|store| store.put_with_key(&Uint8Array::from(bytes), &key))
-            .map_err(refused)?;
-        self.files().insert(path.to_owned(), bytes.to_vec());
-        Ok(())
+fn changed(path: &Path, change: &Change, kept: Bytes) -> Result<Rows> {
+    let made = made(change, kept.as_deref())?;
+    let mut rows = Rows::new();
+    if made.next != kept {
+        rows.push((path.to_owned(), made.next));
     }
+    if made.unread.is_some() {
+        rows.push((beside(path, "bad"), kept));
+    }
+    Ok(rows)
+}
 
-    fn append(&self, path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-        let mut whole = self.read(path)?.unwrap_or_default();
-        whole.extend_from_slice(bytes);
-        self.write(path, &whole, false)
-    }
+fn appended(kept: Bytes, more: &[u8]) -> Vec<u8> {
+    let mut whole = kept.unwrap_or_default();
+    whole.extend_from_slice(more);
+    whole
+}
 
-    fn remove(&self, path: &Path) -> std::io::Result<()> {
-        let key = key_of(path)?;
-        idb::written_through(idb::DISK)
-            .and_then(|store| store.delete(&key))
-            .map_err(refused)?;
-        self.files().remove(path);
-        Ok(())
-    }
+fn name_of(path: &Path) -> Result<&str> {
+    let unnamed = || Error::new(ErrorKind::InvalidInput, "a kept file's path is not UTF-8");
+    path.to_str().ok_or_else(unnamed)
+}
 
-    fn rename(&self, from: &Path, to: &Path) -> std::io::Result<()> {
-        let (from_key, to_key) = (key_of(from)?, key_of(to)?);
-        let mut files = self.files();
-        let moved = files
-            .get(from)
-            .cloned()
-            .ok_or_else(|| std::io::Error::from(std::io::ErrorKind::NotFound))?;
-        let store = idb::written_through(idb::DISK).map_err(refused)?;
-        store.delete(&from_key).map_err(refused)?;
-        store
-            .put_with_key(&Uint8Array::from(moved.as_slice()), &to_key)
-            .map_err(refused)?;
-        files.remove(from);
-        files.insert(to.to_owned(), moved);
-        Ok(())
+fn refused(error: JsValue) -> Error {
+    let kind = match super::is_full(&error) {
+        true => ErrorKind::QuotaExceeded,
+        false => ErrorKind::Other,
+    };
+    Error::new(kind, super::said(&error))
+}
+
+async fn kept_now(path: &Path) -> Result<Bytes> {
+    let found = idb::get(idb::DISK, name_of(path)?).await.map_err(refused)?;
+    bytes_of(found)
+}
+
+fn bytes_of(found: Option<JsValue>) -> Result<Bytes> {
+    match found.map(row_of) {
+        Some(Some(bytes)) => Ok(Some(bytes)),
+        Some(None) => Err(Error::other(NOT_BYTES)),
+        None => Ok(None),
     }
+}
+
+/// `step` made in one transaction: the rows it moved, once they have landed.
+async fn land(step: &Step) -> Result<Rows> {
+    let store = idb::store(idb::DISK, IdbTransactionMode::Readwrite);
+    let store = store.await.map_err(refused)?;
+    let landed = idb::landed(&store);
+    let rows = match rows(&store, step).await {
+        Ok(rows) => rows,
+        Err(error) => {
+            let _ = store.transaction().abort();
+            return Err(error);
+        }
+    };
+    for (path, bytes) in &rows {
+        let name = JsValue::from_str(name_of(path)?);
+        let asked = match bytes {
+            Some(bytes) => store.put_with_key(&Uint8Array::from(bytes.as_slice()), &name),
+            None => store.delete(&name),
+        };
+        asked.map_err(refused)?;
+    }
+    landed.await.map_err(refused)?;
+    Ok(rows)
+}
+
+async fn rows(store: &IdbObjectStore, step: &Step) -> Result<Rows> {
+    Ok(match step {
+        Step::Change(path, change) => {
+            let kept = kept_in(store, path).await?;
+            changed(path, change, kept)?
+        }
+        Step::Append(path, more) => {
+            let kept = kept_in(store, path).await?;
+            vec![(path.clone(), Some(appended(kept, more)))]
+        }
+        Step::Rename(from, to) => {
+            let moved = kept_in(store, from).await?;
+            let moved = moved.ok_or_else(|| Error::from(ErrorKind::NotFound))?;
+            vec![(from.clone(), None), (to.clone(), Some(moved))]
+        }
+    })
+}
+
+async fn kept_in(store: &IdbObjectStore, path: &Path) -> Result<Bytes> {
+    let asked = store.get(&JsValue::from_str(name_of(path)?));
+    let found = idb::answered(asked.map_err(refused)?).await;
+    let found = found.map_err(refused)?;
+    bytes_of((!found.is_undefined()).then_some(found))
 }
 
 #[cfg(test)]
-mod tests {
-    use super::WebDisk;
-    use noded_client::fs::Disk as _;
-    use std::path::Path;
-    use wasm_bindgen_test::wasm_bindgen_test;
-
-    #[wasm_bindgen_test]
-    async fn writes_land_in_order_and_a_fresh_load_reads_them_back() {
-        crate::idb::open().await.expect("IndexedDB opens");
-        let disk = WebDisk::load().await.expect("the store loads");
-        let (first, moved, renamed) = (
-            Path::new("/web/config/first"),
-            Path::new("/web/config/moved"),
-            Path::new("/web/data/renamed"),
-        );
-        disk.write(first, b"one", false).expect("written");
-        disk.write(moved, b"carried", true).expect("written");
-        disk.write(first, b"two", false).expect("written again");
-        disk.rename(moved, renamed).expect("renamed");
-        let reloaded = WebDisk::load().await.expect("the store loads again");
-        assert_eq!(reloaded.read(first).unwrap(), Some(b"two".to_vec()));
-        assert_eq!(reloaded.read(moved).unwrap(), None);
-        assert_eq!(reloaded.read(renamed).unwrap(), Some(b"carried".to_vec()));
-    }
-}
+mod tests;

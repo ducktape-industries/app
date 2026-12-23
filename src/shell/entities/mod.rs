@@ -43,8 +43,7 @@ pub(crate) use ducktape_host::session::AccountStep;
 pub(crate) use ducktape_host::session::{
     Account, AccountEvent, Chain, Common, Derived, Founding, Known, Net, NodeAt, Notifications,
     Observed, Phase, Prefs, Progress, Rail, Reads, Screen, Seats, Session, SessionEvent,
-    SessionState, Shared, Slice, Teardown, TeardownRow, TeardownState, TeardownStep, Toast,
-    permission, spawn_on_runtime,
+    SessionState, Shared, Slice, Teardown, TeardownState, Toast, permission, spawn_on_runtime,
 };
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) use ducktape_host::session::{AccountState, KnownState, Secret};

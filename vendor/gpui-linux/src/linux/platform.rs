@@ -1282,16 +1282,26 @@ pub(super) const PIPE_READ_TIMEOUT: Duration = Duration::from_secs(4);
 /// into 1 ms polls and `wait` runs between them: the writer may be this process, answering only
 /// while a loop on this thread turns (see `set_clipboard_wait`).
 pub(super) fn read_fd_with_timeout(
+    fd: filedescriptor::FileDescriptor,
+    timeout: Duration,
+    wait: Option<fn()>,
+) -> Result<Vec<u8>> {
+    read_fd(fd, timeout, wait, Instant::now)
+}
+
+#[cfg(any(feature = "wayland", feature = "x11"))]
+fn read_fd(
     mut fd: filedescriptor::FileDescriptor,
     timeout: Duration,
     wait: Option<fn()>,
+    now: fn() -> Instant,
 ) -> Result<Vec<u8>> {
     fd.set_non_blocking(true)?;
     let mut buffer = Vec::new();
     let mut chunk = [0u8; 8192];
-    let mut deadline = Instant::now() + timeout;
+    let mut deadline = now() + timeout;
     loop {
-        let left = deadline.saturating_duration_since(Instant::now());
+        let left = deadline.saturating_duration_since(now());
         if left.is_zero() {
             anyhow::bail!("timed out waiting for data on pipe after {timeout:?}");
         }
@@ -1323,7 +1333,7 @@ pub(super) fn read_fd_with_timeout(
             Ok(0) => return Ok(buffer),
             Ok(len) => {
                 buffer.extend_from_slice(&chunk[..len]);
-                deadline = Instant::now() + timeout;
+                deadline = now() + timeout;
             }
             Err(err)
                 if err.kind() == std::io::ErrorKind::WouldBlock
@@ -1862,24 +1872,33 @@ mod tests {
 
     #[cfg(any(feature = "wayland", feature = "x11"))]
     mod read_fd_with_timeout {
-        use super::super::{PIPE_READ_TIMEOUT, read_fd_with_timeout};
+        use super::super::{PIPE_READ_TIMEOUT, read_fd, read_fd_with_timeout};
+        use std::cell::{Cell, RefCell};
         use std::io::Write as _;
         use std::time::{Duration, Instant};
 
+        thread_local! {
+            static NOW: Cell<Instant> = Cell::new(Instant::now());
+            static WRITER: RefCell<Option<filedescriptor::FileDescriptor>> =
+                const { RefCell::new(None) };
+        }
+
+        /// A clock only the test moves, so a slow machine cannot run a read out of time.
+        fn held_clock() -> Instant {
+            NOW.get()
+        }
+
         #[test]
         fn wait_runs_between_polls_until_the_writer_answers() {
-            static WRITER: std::sync::Mutex<Option<filedescriptor::FileDescriptor>> =
-                std::sync::Mutex::new(None);
             fn answer() {
-                if let Some(mut write) = WRITER.lock().unwrap().take() {
+                if let Some(mut write) = WRITER.take() {
                     write.write_all(b"from the loop").unwrap();
                 }
             }
             let pipe = filedescriptor::Pipe::new().unwrap();
-            *WRITER.lock().unwrap() = Some(pipe.write);
+            WRITER.set(Some(pipe.write));
 
-            let bytes =
-                read_fd_with_timeout(pipe.read, Duration::from_millis(200), Some(answer)).unwrap();
+            let bytes = read_fd(pipe.read, PIPE_READ_TIMEOUT, Some(answer), held_clock).unwrap();
             assert_eq!(bytes, b"from the loop");
         }
 
@@ -1935,25 +1954,30 @@ mod tests {
 
         #[test]
         fn slow_writer_resets_deadline_between_chunks() {
-            let pipe = filedescriptor::Pipe::new().unwrap();
-            let chunks = 12;
-            let gap = Duration::from_millis(40);
-            let timeout = Duration::from_millis(400);
-
-            let writer = std::thread::spawn({
-                let mut write = pipe.write;
-                move || {
-                    for _ in 0..chunks {
-                        std::thread::sleep(gap);
-                        write.write_all(&[b'x'; 1000]).unwrap();
-                    }
+            const CHUNKS: usize = 12;
+            const GAP: Duration = Duration::from_millis(40);
+            const TIMEOUT: Duration = Duration::from_millis(100);
+            thread_local! {
+                static WRITTEN: Cell<usize> = const { Cell::new(0) };
+            }
+            fn next_chunk() {
+                let Some(mut write) = WRITER.take() else {
+                    return;
+                };
+                NOW.set(NOW.get() + GAP);
+                write.write_all(&[b'x'; 1000]).unwrap();
+                WRITTEN.set(WRITTEN.get() + 1);
+                if WRITTEN.get() < CHUNKS {
+                    WRITER.set(Some(write));
                 }
-            });
-            // The total transfer (~480ms) exceeds the timeout; this only
-            // passes because the timeout is re-armed per chunk.
-            let bytes = read_fd_with_timeout(pipe.read, timeout, None).unwrap();
-            writer.join().unwrap();
-            assert_eq!(bytes, vec![b'x'; 1000 * chunks]);
+            }
+            let pipe = filedescriptor::Pipe::new().unwrap();
+            WRITER.set(Some(pipe.write));
+
+            // The whole transfer takes longer than the timeout; this only passes because the
+            // timeout is re-armed per chunk.
+            let bytes = read_fd(pipe.read, TIMEOUT, Some(next_chunk), held_clock).unwrap();
+            assert_eq!(bytes, vec![b'x'; 1000 * CHUNKS]);
         }
 
         #[test]
@@ -1967,7 +1991,7 @@ mod tests {
                 let payload = payload.clone();
                 move || write.write_all(&payload).unwrap()
             });
-            let bytes = read_fd_with_timeout(pipe.read, PIPE_READ_TIMEOUT, None).unwrap();
+            let bytes = read_fd(pipe.read, PIPE_READ_TIMEOUT, None, held_clock).unwrap();
             writer.join().unwrap();
             assert_eq!(bytes, payload);
         }

@@ -8,7 +8,6 @@ pub mod opening;
 mod setup;
 
 use abi::Refusal;
-use noded_client::wire::{Frame, salt};
 use noded_client::{Client, Signer};
 use serde_json::Value;
 
@@ -24,45 +23,15 @@ pub struct Node<'a> {
     pub host: &'a dyn Host,
 }
 
-/// What the app does for a step: a program asked and sent ops in its own JSON, by the interface
-/// its code publishes.
+/// The reason a send is refused with once its op may have run and nothing tells whether it did.
+pub const IN_DOUBT: &str = "in_doubt";
+
+/// What the app does for a step: a program asked and sent ops in its own JSON, by the interface its
+/// code publishes. Each answer is what a block holds, never what the node asked predicts.
 pub trait Host: Send + Sync {
     fn ask<'a>(&'a self, program: &'a str, query: Value) -> rt::Fut<'a, Result<Value, Refusal>>;
     fn encode<'a>(&'a self, program: &'a str, op: Value) -> rt::Fut<'a, Result<Vec<u8>, Refusal>>;
     fn send<'a>(&'a self, program: &'a str, op: Value) -> rt::Fut<'a, Result<Vec<u8>, Refusal>>;
-}
-
-pub async fn submit(node: &Node<'_>, target: &str, payload: Vec<u8>) -> Result<Vec<u8>, Refusal> {
-    let unsent = |sentence: String| Refusal::new(abi::reason::INVALID_INPUT, sentence);
-    let frame = framed(node, target, payload).await.map_err(unsent)?;
-    let receipt = node
-        .client
-        .preconfirm(frame.encode())
-        .await
-        .map_err(|error| unsent(error.to_string()))?;
-    match receipt.outcome {
-        abi::Outcome::Applied { output } => Ok(output),
-        abi::Outcome::Rejected(refusal) => Err(refusal),
-    }
-}
-
-async fn framed(node: &Node<'_>, target: &str, payload: Vec<u8>) -> Result<Frame, String> {
-    let status = node
-        .client
-        .status()
-        .await
-        .map_err(|error| error.to_string())?;
-    let network = node.network.as_bytes();
-    Frame::sign(
-        node.signer,
-        network,
-        status.anchor(),
-        Some(salt()),
-        target,
-        payload,
-    )
-    .await
-    .map_err(|refused| refused.to_string())
 }
 
 pub(crate) fn hex(bytes: &[u8]) -> String {

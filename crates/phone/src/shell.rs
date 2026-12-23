@@ -101,7 +101,7 @@ struct Phone {
     waiting: Vec<String>,
     /// The OS's notices waiting for their chain's log ([`os_notice`]).
     notices: Vec<crate::os::OsNotice>,
-    /// This phone's push tokens kept registered with the push server, for
+    /// This phone's push tokens kept enrolled with each network's push program, for
     /// as long as the app runs; it knows which listed node serves a chain.
     registrar: Entity<crate::push::Registrar>,
 }
@@ -209,13 +209,13 @@ pub fn started(
     (shared, inbound)
 }
 
-/// A program's notice the OS showed, as the push server carried it: into
+/// A program's notice the OS showed, as its network's push carried it: into
 /// the Notifications tab once its chain is the one in hand (another
 /// chain's log is not open, and taking a chain up opens its log over
 /// whatever the centre held), waiting here until then. One that came while
 /// the app was in front on its chain goes: this phone runs its program's
 /// notifier then, and that run decides whether it is a notice here (it
-/// says nothing of what is on screen, which the push server cannot see).
+/// says nothing of what is on screen, which a push cannot know).
 /// The OS's list is handed over again at every return to the front: one
 /// already waiting waits once.
 fn os_notice(notice: crate::os::OsNotice, cx: &mut App) {
@@ -231,7 +231,7 @@ fn os_notice(notice: crate::os::OsNotice, cx: &mut App) {
 }
 
 /// The OS's copies of each of `entries` out of its list, as its row is read
-/// or cleared here: a notice the push server carried stands there under its
+/// or cleared here: a notice a push carried stands there under its
 /// banner tag (`<program>/<tag>`), and the next read of the list
 /// ([`os_notice`]) would log it again. The OS's list then says what the tab
 /// says. A row with no tag has no name there to take it down by.
@@ -416,7 +416,7 @@ fn log_os_notices(cx: &mut App) {
 fn banner_opened(opened: Banner, _activation: Option<String>) {
     match opened {
         Banner::Link { link, .. } => crate::os::link(link),
-        Banner::Updates => {}
+        Banner::Updates | Banner::RecoveryKey { .. } => {}
     }
 }
 
@@ -705,6 +705,12 @@ struct Frame {
     page: Option<Page>,
 }
 
+/// What opens once a switch to its network lands.
+enum Lands {
+    Link(String),
+    RecoveryKey,
+}
+
 /// The window's root: the join, or the stack over the host's entities, the
 /// seats of the programs open, and the sheet over them.
 pub struct Root {
@@ -731,9 +737,9 @@ pub struct Root {
     /// whose view may move the keys, and the seats whose web pages show.
     placed: (BTreeMap<u64, Place>, Option<u64>, Vec<u64>),
     links_waiting_for_the_views: Vec<(String, bool)>,
-    /// A link of another listed network's, its chain and the node the
+    /// What opens on another listed network, its chain and the node the
     /// switch reaches, until that switch lands or ends another way.
-    switching: Option<(ducklink::ChainId, String, String)>,
+    switching: Option<(ducklink::ChainId, Lands, String)>,
     /// The appearance last put on the theme (`sync_appearance`).
     appearance: Appearance,
     /// Debug mode's numbers, read while the Open tab is on screen.
@@ -827,7 +833,10 @@ impl Root {
                     AccountEvent::Approved if root.sheet == Some(Sheet::AddDevice) => {
                         root.close_sheet(cx)
                     }
-                    AccountEvent::Approved | AccountEvent::Done(_) | AccountEvent::Welcome => {}
+                    AccountEvent::Approved
+                    | AccountEvent::Done(_)
+                    | AccountEvent::Welcome
+                    | AccountEvent::OnlyKeyMayGo(_) => {}
                 },
             ),
             cx.subscribe(
@@ -1082,14 +1091,17 @@ impl Root {
     /// took over): the link is let go, unsaid.
     fn switched(&mut self, origin: &str, cx: &mut Context<Self>) {
         self.close_switch(cx);
-        let Some((chain, link, node)) = self.switching.take() else {
+        let Some((chain, lands, node)) = self.switching.take() else {
             return;
         };
         if node != origin {
             return;
         }
         match self.shared.session.read(cx).get().chain == chain.to_string() {
-            true => self.take_link(link, cx),
+            true => match lands {
+                Lands::Link(link) => self.take_link(link, cx),
+                Lands::RecoveryKey => self.want_a_recovery_key(cx),
+            },
             false => self.said_elsewhere(&chain.label, cx),
         }
     }
@@ -1730,9 +1742,28 @@ impl Root {
         let chain = self.shared.session.read(cx).get().chain.clone();
         match notify::row_opens(chain, entry) {
             Some(Banner::Updates) => _ = ducktape_host::contract::os().take_update(),
+            Some(Banner::RecoveryKey { chain }) => self.make_recovery_key(&chain, cx),
             Some(Banner::Link { link, .. }) => self.take_link(link, cx),
             None => {}
         }
+    }
+
+    /// The making of a recovery key for this device's account on `chain`,
+    /// its network switched to first where another is in hand.
+    fn make_recovery_key(&mut self, chain: &str, cx: &mut Context<Self>) {
+        if self.shared.session.read(cx).get().chain == chain {
+            return self.want_a_recovery_key(cx);
+        }
+        let there = chain.parse::<ducklink::ChainId>().ok();
+        let switches = there.is_some_and(|it| self.switch_for(it, Lands::RecoveryKey, cx));
+        if !switches {
+            self.refused(format!("{chain} is not a network this device keeps."), cx);
+        }
+    }
+
+    fn want_a_recovery_key(&mut self, cx: &mut Context<Self>) {
+        let wanted = ducktape_host::session::Account::recovery_key_wanted;
+        self.shared.account.update(cx, wanted);
     }
 
     /// "Mark all read" in the Notifications tab: every row read, and the
@@ -1812,18 +1843,33 @@ impl Root {
     }
 
     fn go_elsewhere(&mut self, chain: ducklink::ChainId, link: &str, cx: &mut Context<Self>) {
+        let label = chain.label.clone();
+        if !self.switch_for(chain, Lands::Link(link.to_owned()), cx) {
+            self.said_elsewhere(&label, cx);
+        }
+    }
+
+    /// Whether a switch to a listed node on `chain` is under way, `lands`
+    /// opening once it lands.
+    fn switch_for(
+        &mut self,
+        chain: ducklink::ChainId,
+        lands: Lands,
+        cx: &mut Context<Self>,
+    ) -> bool {
         let there = chain.to_string();
         let kept = &self.shared.known.read(cx).get().networks;
         let nodes = ducktape_host::session::nodes_of_chain(kept, &there);
         let registrar = cx.global::<Phone>().registrar.read(cx);
         let Some(node) = registrar.likeliest_to_answer(&there, nodes) else {
-            return self.said_elsewhere(&chain.label, cx);
+            return false;
         };
         self.switch_network(node.clone(), cx);
-        match self.shared.session.read(cx).get().reaching == node {
-            true => self.switching = Some((chain, link.to_owned(), node)),
-            false => self.said_elsewhere(&chain.label, cx),
+        let switches = self.shared.session.read(cx).get().reaching == node;
+        if switches {
+            self.switching = Some((chain, lands, node));
         }
+        switches
     }
 
     /// Another network's link, with no listed node on its chain: Expo's
@@ -3525,7 +3571,7 @@ mod tests {
             .read_with(cx, |it, _| it.center().clone());
         let post = |chain: &str| {
             let post = view_wire::methods::Notification {
-                title: "Kept".into(),
+                title: format!("Kept for {chain}"),
                 body: "said".into(),
                 ..Default::default()
             };
@@ -3533,12 +3579,8 @@ mod tests {
             let _ = center.post(chain, &settings, PROGRAM, "Test", post, 100);
             center.logged(chain).expect("the row logged")
         };
-        let in_garage = post(GARAGE);
-        post(ATTIC);
-        center.lock().mark_all_read(ATTIC);
-        center.lock().clear_read(ATTIC);
-        let in_attic = post(ATTIC);
-        assert_ne!(in_garage, in_attic, "the two chains' rows share an id");
+        let (in_garage, in_attic) = (post(GARAGE), post(ATTIC));
+        assert_ne!(in_garage, in_attic, "two notices share an id");
         let unread = |chain: &str| center.lock().unread(chain);
         assert_eq!((unread(GARAGE), unread(ATTIC)), (1, 1));
         shared.notifications.update(cx, |it, cx| _ = it.refresh(cx));
@@ -3778,7 +3820,7 @@ mod tests {
             rail.read_off(Roster::listing(&[PROGRAM]), cx)
         });
         let shown = |chain: &str, title: &str, at: i64, front: bool, cx: &mut VisualTestContext| {
-            // `Push::show`'s APNs body (crates/pushd)
+            // the APNs body of a pushed notice
             let payload = serde_json::json!({
                 "aps": { "alert": { "title": title, "body": "said" }, "thread-id": PROGRAM },
                 "kind": "notice", "chain": chain, "program": PROGRAM,
@@ -3871,7 +3913,7 @@ mod tests {
             session.seed(state, cx);
         });
         crate::os::WITHDRAWN.with(|withdrawn| withdrawn.borrow_mut().clear());
-        // the OS's list: what it shows, by the push server's tag
+        // the OS's list: what it shows, by its banner tag
         let list = [("room", 100), ("desk", 110), ("hall", 120)];
         let withdrawn = || crate::os::WITHDRAWN.with(|withdrawn| withdrawn.borrow().clone());
         let read_list = |cx: &mut VisualTestContext| {

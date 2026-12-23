@@ -49,8 +49,7 @@ pub struct Settings {
     pub views: BTreeMap<String, BTreeMap<String, Permission>>,
     /// The word on a program `views` holds none for: `None` logs its
     /// notices, rings its calls and asks the person (the permission bar); a
-    /// host with no one to ask answers for them (`crates/pushd`), and so
-    /// does a device whose OS asks for the whole app
+    /// device whose OS asks for the whole app answers for them
     /// (`OsFacts::os_asks_notices`): Allow.
     pub unasked: Option<Permission>,
 }
@@ -126,13 +125,13 @@ impl Settings {
     }
 }
 
-fn edit(change: impl FnOnce(&mut serde_json::Value)) {
+fn edit(change: impl Fn(&mut serde_json::Value) + Send + Sync + 'static) {
     edit_prefs(change);
     kept(|kept| *kept = None);
 }
 
 pub fn save_banners(on: bool) {
-    edit(|prefs| prefs[NOTIFY_PREF] = serde_json::json!(on));
+    edit(move |prefs| prefs[NOTIFY_PREF] = serde_json::json!(on));
 }
 
 pub(super) fn saved_pause() -> u64 {
@@ -142,19 +141,20 @@ pub(super) fn saved_pause() -> u64 {
 }
 
 pub(super) fn save_pause(until: u64) {
-    edit(|prefs| prefs[PAUSE_PREF] = serde_json::json!(until));
+    edit(move |prefs| prefs[PAUSE_PREF] = serde_json::json!(until));
 }
 
 pub fn save_in_front(show: bool) {
-    edit(|prefs| prefs[FRONT_PREF] = serde_json::json!(if show { "show" } else { "hide" }));
+    edit(move |prefs| prefs[FRONT_PREF] = serde_json::json!(if show { "show" } else { "hide" }));
 }
 
 /// The person answered a view of `chain`: its bar goes, and the word is
 /// kept for that network alone. A program blocked has no notifier running,
 /// and one let through again has its own started (`runtime::notifier`).
 pub fn set_permission(center: &mut Center, chain: &str, program: &str, permission: Permission) {
-    save_notices(chain, |words| {
-        words.insert(program.to_owned(), permission.word().to_owned());
+    let named = program.to_owned();
+    save_notices(chain, move |words| {
+        words.insert(named.clone(), permission.word().to_owned());
     });
     center.asking.remove(&asked(chain, program));
     crate::runtime::notifier::permission_moved(chain, program, permission);
@@ -167,7 +167,8 @@ pub(super) fn asked(chain: &str, program: &str) -> (String, String) {
 
 /// `chain` renamed programs: each new name takes its old one's word there.
 pub fn carry_permissions(chain: &str, renames: &[(String, String)]) {
-    save_notices(chain, |words| carried(words, renames));
+    let renames = renames.to_vec();
+    save_notices(chain, move |words| carried(words, &renames));
 }
 
 pub(super) fn carried(views: &mut BTreeMap<String, String>, renames: &[(String, String)]) {

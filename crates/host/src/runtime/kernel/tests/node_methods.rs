@@ -893,7 +893,7 @@ fn a_manifest_lists_the_hosts_its_sockets_reach() {
 
 #[tokio::test]
 async fn slow_blocks_read_the_existing_json_endpoint_and_preserve_observation_metadata() {
-    let block = noded_client::health::SlowBlock {
+    let block = noded_client::wire::health::Slow {
         height: 9,
         total_ms: 150,
         behind_ms: 10,
@@ -909,26 +909,32 @@ async fn slow_blocks_read_the_existing_json_endpoint_and_preserve_observation_me
         receipting_ms: 8,
         seating_ms: 9,
         snapshot_ms: 10,
-        slowest: Some(noded_client::health::SlowestTransaction {
+        slowest: Some(noded_client::wire::health::Slowest {
             ms: 25,
             program: "chat".into(),
             position: 2,
             tx: "abcdef".into(),
         }),
-        commit_step: Some(noded_client::health::SlowestCommitStep {
+        commit_step: Some(noded_client::wire::health::Step {
             step: "merkleize".into(),
             program: Some("chat".into()),
             ms: 35,
         }),
+        ..Default::default()
     };
     let expected: methods::SlowBlock =
         serde_json::from_value(serde_json::to_value(&block).unwrap()).unwrap();
-    let body = serde_json::to_vec(&serde_json::json!({
-        "now_ms": 2000, "block_time_ms": 100,
-        "build": {"started_ms": 1000, "started_at": 3},
-        "tip": {"height": 12}, "remembered": {"from": 4}, "slow": [block],
-    }))
-    .unwrap();
+    let mut health = noded_client::wire::health::Health {
+        now_ms: 2000,
+        block_time_ms: 100,
+        slow: vec![block],
+        ..Default::default()
+    };
+    health.build.started_ms = 1000;
+    health.build.started_at = 3;
+    health.tip.height = 12;
+    health.remembered.from = Some(4);
+    let body = serde_json::to_vec(&health).unwrap();
     let (node, server) = node_server(
         "GET /v1/health?since=4 HTTP/1.1",
         vec![

@@ -463,7 +463,7 @@ pub(in crate::shell) fn press(name: &str, native: &mut VisualTestContext) {
     let shown = drawn(native);
     let button = shown
         .iter()
-        .find(|(role, shown, _)| role == "Button" && shown == name);
+        .find(|(role, shown, _)| ["Button", "CheckBox"].contains(&role.as_str()) && shown == name);
     let Some((_, _, [left, top, right, bottom])) = button else {
         panic!("no {name} button in {shown:?}");
     };

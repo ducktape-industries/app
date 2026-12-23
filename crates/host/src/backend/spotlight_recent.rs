@@ -61,8 +61,12 @@ pub fn load_spotlight_recent() -> SpotlightRecent {
     recent_of(&read_prefs().unwrap_or_default())
 }
 
-pub fn save_spotlight_recent(recent: &SpotlightRecent) -> bool {
-    edit_prefs(|prefs| prefs["spotlight_ran"] = json_of(recent))
+pub fn note_spotlight(chain: Option<&str>, key: &str) -> crate::disk::Landing {
+    let (chain, key) = (chain.map(str::to_owned), key.to_owned());
+    edit_prefs(move |prefs| {
+        let ran = recent_of(prefs).noted(chain.as_deref(), &key);
+        prefs["spotlight_ran"] = json_of(&ran);
+    })
 }
 
 fn recent_of(prefs: &serde_json::Value) -> SpotlightRecent {
@@ -204,16 +208,20 @@ mod tests {
                 (Some("spotlight-a"), "settings")
             ]
         );
-        assert!(edit_prefs(|prefs| {
-            prefs["spotlight_recent"] = before.clone();
-            if let Some(prefs) = prefs.as_object_mut() {
-                prefs.remove("spotlight_ran");
-            }
-        }));
+        let old = before.clone();
+        assert!(
+            edit_prefs(move |prefs| {
+                prefs["spotlight_recent"] = old.clone();
+                if let Some(prefs) = prefs.as_object_mut() {
+                    prefs.remove("spotlight_ran");
+                }
+            })
+            .stands()
+        );
         let loaded = load_spotlight_recent();
         assert_eq!(loaded, seeded);
         let ran = loaded.noted(None, "help");
-        assert!(save_spotlight_recent(&ran));
+        assert!(note_spotlight(None, "help").stands());
         let prefs = read_prefs().expect("prefs.json");
         assert_eq!(
             prefs["spotlight_recent"], before,

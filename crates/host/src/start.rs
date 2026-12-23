@@ -4,8 +4,12 @@
 //! back.
 
 use crate::contract::{self, Boot, Inbound, Signal};
+use crate::disk::Unkept;
+use crate::runtime::notify::CenterHandle;
 use crate::session::{Session, Shared};
+use futures::channel::mpsc::UnboundedReceiver;
 use gpui_kit::{App, AsyncApp, WeakEntity};
+use tokio::sync::watch;
 
 /// What a shell draws from after `start`: the entities, the signals the
 /// host does not consume itself (`Back`, `InsetsChanged`, `MemoryWarning`),
@@ -20,7 +24,17 @@ pub struct Host {
     /// request let go of it): the shell shows `consent::front()` and
     /// answers it with `consent::answer`, or refuses every ask
     /// (`consent::refuse_all`) when it has nowhere to show one.
-    pub consent: futures::channel::mpsc::UnboundedReceiver<()>,
+    pub consent: UnboundedReceiver<()>,
+}
+
+/// What a process has one of, and any thread moves. [`start`] follows the
+/// process's; a test starts on its own, or whatever another test moves
+/// would wake this one's tasks from that test's thread.
+struct Process {
+    consent: UnboundedReceiver<()>,
+    roster: UnboundedReceiver<()>,
+    center: CenterHandle,
+    unkept: watch::Receiver<Unkept>,
 }
 
 /// Installs the shell's services, its view runner and its banner opener,
@@ -33,27 +47,30 @@ pub struct Host {
 /// starts every view a load prepares on this thread
 /// (`runtime::serve_starts`), where every view is seated.
 pub fn start(boot: Boot, cx: &mut App) -> (Host, Inbound) {
-    let consent = crate::runtime::consent::changes_channel();
-    let changes = crate::runtime::changes_channel();
-    started(boot, consent, changes, cx)
+    let process = Process {
+        consent: crate::runtime::consent::changes_channel(),
+        roster: crate::runtime::changes_channel(),
+        center: crate::runtime::notify::center().clone(),
+        unkept: crate::disk::unkept(),
+    };
+    started(boot, process, cx)
 }
 
-/// [`start`] on the process's consent and roster wakes (`consent`,
-/// `changes`), which a test owns one each of.
-fn started(
-    boot: Boot,
-    consent: futures::channel::mpsc::UnboundedReceiver<()>,
-    changes: futures::channel::mpsc::UnboundedReceiver<()>,
-    cx: &mut App,
-) -> (Host, Inbound) {
+fn started(boot: Boot, process: Process, cx: &mut App) -> (Host, Inbound) {
+    let Process {
+        consent,
+        roster,
+        center,
+        unkept,
+    } = process;
     contract::install(boot.os);
     contract::install_runner(boot.runner);
     crate::runtime::notify::on_open(boot.open);
-    let center = crate::runtime::notify::center().clone();
     // the device's own rows, whichever network comes
     center.lock().open_device();
     crate::perf::mark("boot");
-    let shared = Shared::new(crate::runtime::Network::new(), center, changes, cx);
+    let shared = Shared::new(crate::runtime::Network::new(), center.clone(), roster, cx);
+    crate::session::telling::follow_unkept(unkept, center, shared.toast.clone(), cx);
     if shared.prefs.read(cx).get().debug {
         crate::perf::switch(true);
     }
@@ -131,27 +148,54 @@ mod tests {
         OPENED.lock().unwrap().push(match opened {
             Opened::Link { .. } => "link",
             Opened::Updates => "updates",
+            Opened::RecoveryKey { .. } => "recovery key",
         });
+    }
+
+    fn started_on_its_own(cx: &mut gpui_kit::TestAppContext) -> (Host, Inbound) {
+        let boot = Boot {
+            os: contract::os().clone(),
+            runner: contract::runner().clone(),
+            open: opened,
+        };
+        let wakes = || futures::channel::mpsc::unbounded().1;
+        let process = Process {
+            consent: wakes(),
+            roster: wakes(),
+            center: CenterHandle::default(),
+            unkept: watch::channel(Unkept::new()).1,
+        };
+        cx.update(|cx| {
+            gpui_kit::init(cx);
+            started(boot, process, cx)
+        })
+    }
+
+    #[gpui_kit::test]
+    fn a_start_on_its_own_hears_nothing_another_thread_moves_in_the_process(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let (host, _inbound) = started_on_its_own(cx);
+        cx.run_until_parked();
+        let another_test = std::thread::spawn(|| {
+            let what = std::path::Path::new("another-test");
+            crate::runtime::notify::center().lock().hold("another-test");
+            crate::disk::refused(what, crate::disk::Why::Full);
+            crate::disk::kept(what);
+        });
+        assert!(another_test.join().is_ok(), "it woke a task of this test");
+        cx.run_until_parked();
+        let standing = (host.shared.toast).read_with(cx, |toast, _| toast.standing().clone());
+        assert_eq!(standing, "");
     }
 
     /// What `start` installs and spawns: a banner click opens through the
     /// boot's opener, the lifecycle reaches the seats
     /// (`Backgrounded`), and
     /// the signals the host does not consume go on to the shell, in order.
-    /// (On wakes of the test's own: the process's consent and roster wakes
-    /// are two other tests'.)
     #[gpui_kit::test]
     fn start_opens_a_banner_click_and_hands_on_the_rest(cx: &mut gpui_kit::TestAppContext) {
-        let boot = Boot {
-            os: contract::os().clone(),
-            runner: contract::runner().clone(),
-            open: opened,
-        };
-        let (host, inbound) = cx.update(|cx| {
-            gpui_kit::init(cx);
-            let wakes = || futures::channel::mpsc::unbounded().1;
-            started(boot, wakes(), wakes(), cx)
-        });
+        let (host, inbound) = started_on_its_own(cx);
         let backgrounded = |cx: &mut gpui_kit::TestAppContext| {
             cx.update(|cx| {
                 cx.try_global::<crate::runtime::Backgrounded>()

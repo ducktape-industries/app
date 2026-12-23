@@ -1,5 +1,6 @@
-//! Ending a network as stateless steps: a plan read without changing anything, then each step
-//! the app calls in order, answering how each thing it touched ended.
+//! Ending a network on this computer: a plan read without changing anything, then a walk through its
+//! steps in the one order that lets the others go on. Nothing is stopped or deleted until the network
+//! let this computer's node go, unless the person deletes it here anyway, which no answer can refuse.
 
 mod chain;
 #[cfg(test)]
@@ -8,13 +9,15 @@ mod ending_tests;
 mod fake;
 #[cfg(test)]
 mod tests;
+mod walk;
+#[cfg(test)]
+mod walk_tests;
 
 use std::path::PathBuf;
 
-pub use chain::{
-    Delivery, Reached, ask_peer, close_link, close_when_delivered, delivery, remove_model,
-};
+pub use chain::{Delivery, Epochs, Reached, close_link, close_when_delivered};
 pub use ducktape_founding::{Host, Node};
+pub use walk::{Held, Next, Reach, Row, State, Step, Walk, run, unfounded};
 
 /// A chain told apart from another of its name by its genesis block, which a founding that stopped
 /// before one has none of, and otherwise by the time it was founded.
@@ -32,8 +35,55 @@ pub enum Ended {
     Done,
     /// It was not there to begin with.
     Gone,
+    /// The person went on without knowing whether it ended.
+    Unknown,
+    /// The person went on without it, so it was not done.
+    Skipped,
     /// It is still there, for this reason.
-    Refused(String),
+    Refused(Why),
+}
+
+/// Why a reading failed or a step was refused, as far as the person can act on it. What the node, the
+/// network or the OS said of it is the log's: only this reaches a screen, and it holds none of that.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Why {
+    /// The app is connected to this other network, so this one was not asked.
+    ConnectedTo(String),
+    /// The node is a member beside others now, so it has to leave first.
+    LeavesFirst,
+    /// The epoch the node sits in is still open.
+    StillCounted,
+    /// The vote to close the link is counted, and waits for the other validators.
+    OthersDecide,
+    /// This computer does not let the app delete it.
+    NotAllowed,
+    /// The op was sent, and nothing tells whether it ran: trying again reads what the network holds.
+    InDoubt,
+    /// None of these; the log has what was said.
+    Logged,
+}
+
+impl From<String> for Why {
+    fn from(said: String) -> Why {
+        tracing::warn!(target: "ducktape::teardown", "{said}");
+        Why::Logged
+    }
+}
+
+impl From<abi::Refusal> for Why {
+    fn from(refusal: abi::Refusal) -> Why {
+        let logged = Why::from(refusal.sentence);
+        match refusal.reason == ducktape_founding::IN_DOUBT {
+            true => Why::InDoubt,
+            false => logged,
+        }
+    }
+}
+
+impl From<&str> for Why {
+    fn from(said: &str) -> Why {
+        Why::from(said.to_owned())
+    }
 }
 
 /// The node workspace this computer keeps for one chain, the one its descriptor names.
@@ -41,6 +91,43 @@ pub enum Ended {
 pub struct Workspace {
     pub path: PathBuf,
     pub bytes: u64,
+}
+
+/// Which node workspace this computer keeps for a chain, as the workspaces' descriptors tell it.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Found {
+    /// None.
+    #[default]
+    Nowhere,
+    /// The one whose descriptor names it.
+    Here(PathBuf),
+    /// None that reads names it, and these do not read, each for its reason.
+    Unsaid(Vec<(PathBuf, String)>),
+}
+
+impl Found {
+    pub fn here(&self) -> Option<PathBuf> {
+        match self {
+            Found::Here(path) => Some(path.clone()),
+            Found::Nowhere | Found::Unsaid(_) => None,
+        }
+    }
+}
+
+/// A node workspace whose descriptor does not read, so it may hold this network or another.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Unsaid {
+    pub workspace: Workspace,
+    pub why: Why,
+}
+
+/// What this computer could not tell while the plan was read; none of it keeps the rest from going.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Untold {
+    /// The workspaces that may be this network's, each going only where the person says so.
+    pub workspaces: Vec<Unsaid>,
+    /// Why each place that could not be looked up stays.
+    pub places: Vec<Why>,
 }
 
 /// One thing on this computer the plan deletes.
@@ -64,15 +151,17 @@ pub struct Place {
 }
 
 /// What this computer does for the steps: the node workspace whose descriptor names a chain, found by
-/// its descriptor alone, that workspace sized, the network's places found, the node in a workspace taken out of the validators and off the
-/// service manager, and a place deleted.
+/// its descriptor alone, that workspace sized and the key its node signs with, the network's places,
+/// each found or why not, the node in a workspace taken out of the network and off the service
+/// manager, and a place deleted.
 pub trait Computer: Send + Sync {
-    fn workspace(&self, chain: &Chain) -> rt::Fut<'static, Result<Option<PathBuf>, String>>;
+    fn workspace(&self, chain: &Chain) -> rt::Fut<'static, Result<Found, String>>;
     fn size(&self, workspace: PathBuf) -> rt::Fut<'static, u64>;
-    fn places(&self, chain: &Chain) -> rt::Fut<'static, Result<Vec<Place>, String>>;
+    fn node_key(&self, workspace: PathBuf) -> rt::Fut<'static, Result<Vec<u8>, String>>;
+    fn places(&self, chain: &Chain) -> rt::Fut<'static, Vec<Result<Place, String>>>;
     fn leave(&self, workspace: PathBuf) -> rt::Fut<'static, Result<(), String>>;
     fn stop_node(&self, workspace: PathBuf) -> rt::Fut<'static, Result<(), String>>;
-    fn remove(&self, what: What) -> rt::Fut<'static, Result<Ended, String>>;
+    fn remove(&self, what: What) -> rt::Fut<'static, Result<Ended, Why>>;
 }
 
 /// A model account, by the provider and name the model program keys it by.
@@ -90,36 +179,78 @@ pub struct Link {
     pub confirmed: bool,
 }
 
-/// What the network's chain holds of this computer's.
+/// What the network counts this computer's node as.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Seat {
+    /// Nothing: it is no member, and the epoch holds none of it.
+    None,
+    /// Its one validator, so the network ends with it.
+    Alone,
+    /// A member beside others, a validator or a resident, so it leaves before it stops.
+    Member,
+    /// No member any more, in an epoch that still counts it until it closes.
+    Leaving,
+}
+
+/// What the network's chain holds of this computer's. The links and the models are each read alone,
+/// so one that does not read hides neither the other nor the seat.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Standing {
     pub reached: Reached,
-    pub validators: usize,
-    pub validating: bool,
-    pub links: Vec<Link>,
-    pub models: Vec<Model>,
+    pub node_key: Vec<u8>,
+    pub seat: Seat,
+    /// The links ending the network closes; none are read where the network goes on.
+    pub links: Result<Vec<Link>, Why>,
+    pub models: Result<Vec<Model>, Why>,
 }
 
 impl Standing {
     pub fn ends_network(&self) -> bool {
-        let alone = self.validators == 1;
-        self.validating && alone
+        self.seat == Seat::Alone
     }
 
     pub fn leaves(&self) -> bool {
-        let others = self.validators > 1;
-        self.validating && others
+        self.seat == Seat::Member
+    }
+
+    fn hands_over(&self) -> bool {
+        matches!(self.seat, Seat::Member | Seat::Leaving)
+    }
+
+    /// Whether the network may no longer hear this node, or tell it another block.
+    fn cut_off(&self) -> bool {
+        matches!(self.seat, Seat::None | Seat::Leaving)
+    }
+
+    fn unread(&self) -> bool {
+        self.links.is_err() || self.models.is_err()
     }
 }
 
 /// The chain's part of a plan.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum OnChain {
-    /// No node of this computer runs the network: only this computer's files go.
+    /// No node kept here names the network: only this computer's files go. One that names none may
+    /// still be its own, and is in [`Untold`].
     Elsewhere,
-    /// The node did not answer, so what the chain holds is not known.
-    Unreadable(String),
+    /// The node kept here for it holds no chain yet, so nothing waits on it.
+    Unstarted,
+    /// The node's seat did not read, so whether the network waits on it is not known.
+    Unreadable(Why),
     Read(Standing),
+}
+
+/// What losing the keys this computer keeps does to the account they act as.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum AccountKeys {
+    /// No account goes on needing them: they act as none, or the network ends with them.
+    Unneeded,
+    /// The account has another key.
+    Others,
+    /// The account has no other key, so nobody can use it again.
+    Only,
+    /// The account did not read, for this reason.
+    Unread(Why),
 }
 
 /// What ending a network here does, which names the action that does it.
@@ -127,75 +258,147 @@ pub enum OnChain {
 pub enum Ending {
     /// A node of this computer runs it: the node stops and goes, and a sole validator ends it.
     Node,
-    /// A node of this computer is one of its several validators: it leaves, and the rest go on.
-    Validator,
-    /// No node of this computer runs it: only this computer's key folder and device key go.
+    /// A node of this computer is a member beside others: it leaves, and the rest go on.
+    Member,
+    /// No node kept here names it: only this computer's key folder and device key go.
     Keys,
 }
 
 /// Everything ending a network here touches, read before anything changes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Plan {
-    pub ends: Chain,
     pub chain: OnChain,
+    pub account: AccountKeys,
     pub node: Option<Workspace>,
     pub places: Vec<Place>,
+    pub untold: Untold,
 }
 
 impl Plan {
+    fn unfounded(workspace: Option<PathBuf>) -> Plan {
+        Plan {
+            chain: OnChain::Unstarted,
+            account: AccountKeys::Unneeded,
+            node: workspace.map(|path| Workspace { path, bytes: 0 }),
+            places: Vec::new(),
+            untold: Untold::default(),
+        }
+    }
+
     pub fn ending(&self) -> Ending {
         match &self.chain {
             OnChain::Elsewhere => Ending::Keys,
-            OnChain::Read(standing) if standing.leaves() => Ending::Validator,
-            OnChain::Read(_) | OnChain::Unreadable(_) => Ending::Node,
+            OnChain::Read(standing) if standing.hands_over() => Ending::Member,
+            OnChain::Read(_) | OnChain::Unreadable(_) | OnChain::Unstarted => Ending::Node,
+        }
+    }
+
+    /// Whether a part of the chain did not read, so a step on it stays undone.
+    pub fn unread(&self) -> bool {
+        match &self.chain {
+            OnChain::Unreadable(_) => true,
+            OnChain::Read(standing) => standing.unread(),
+            OnChain::Elsewhere | OnChain::Unstarted => false,
         }
     }
 }
 
-/// What the person confirmed: the plan, and with it, where the chain could not be read, that its
-/// steps stay undone once the keys that could do them are gone.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Consent {
-    Plan,
-    PlanWithChainUndone,
-}
+/// The network as the plan reads it: the node asked and the keys this computer keeps for it, in hex,
+/// or why none can be asked.
+pub type Asked<'a> = Result<(&'a Reach<'a>, &'a [String]), String>;
 
+/// The plan of ending `chain` here. `kept` is the workspace a founding keeps for it, which no
+/// descriptor names before its genesis.
 pub async fn plan(
     computer: &dyn Computer,
-    node: Option<&Node<'_>>,
-    me: u64,
-    chain: Chain,
-) -> Result<Plan, String> {
-    let workspace = match computer.workspace(&chain).await? {
-        Some(path) => Some(Workspace {
-            bytes: computer.size(path.clone()).await,
-            path,
-        }),
+    asked: Asked<'_>,
+    chain: &Chain,
+    kept: Option<PathBuf>,
+) -> Result<Plan, Why> {
+    let mut untold = Untold::default();
+    let (path, unasked) = match (computer.workspace(chain).await?, kept) {
+        (Found::Here(path), _) => (Some(path), None),
+        (Found::Nowhere, None) => (None, None),
+        (Found::Nowhere, Some(kept)) => (Some(kept), Some(OnChain::Unstarted)),
+        (Found::Unsaid(unsaid), Some(kept)) => {
+            let damaged = unsaid.into_iter().find(|(path, _)| *path == kept);
+            let unread = damaged.map(|(_, why)| OnChain::Unreadable(why.into()));
+            (Some(kept), Some(unread.unwrap_or(OnChain::Unstarted)))
+        }
+        (Found::Unsaid(unsaid), None) => {
+            for (path, why) in unsaid {
+                let workspace = sized(computer, path).await;
+                let why = why.into();
+                untold.workspaces.push(Unsaid { workspace, why });
+            }
+            (None, None)
+        }
+    };
+    let node = match path {
+        Some(path) => Some(sized(computer, path).await),
         None => None,
     };
-    let places = computer.places(&chain).await?;
-    let on_chain = match (&workspace, node) {
-        (None, _) => OnChain::Elsewhere,
-        (Some(_), None) => {
-            OnChain::Unreadable("The node on this computer does not answer.".to_owned())
+    let mut places = Vec::new();
+    for place in computer.places(chain).await {
+        match place {
+            Ok(place) => places.push(place),
+            Err(why) => untold.places.push(why.into()),
         }
-        (Some(_), Some(node)) => {
-            let read = match chain::reach(node).await {
-                Ok(reached) => chain::standing(node, reached, me).await,
-                Err(error) => Err(error),
-            };
-            match read {
-                Ok(standing) => OnChain::Read(standing),
-                Err(error) => OnChain::Unreadable(error),
-            }
-        }
+    }
+    let on_chain = match (&node, unasked) {
+        (_, Some(unasked)) => unasked,
+        (None, None) => OnChain::Elsewhere,
+        (Some(workspace), None) => match read(computer, &asked, chain, workspace).await {
+            Ok(standing) => OnChain::Read(standing),
+            Err(why) => OnChain::Unreadable(why),
+        },
+    };
+    let keys = |place: &Place| matches!(place.what, What::Keys(_) | What::DeviceKey(_));
+    let loses_keys = places.iter().any(keys);
+    let goes_on = match &on_chain {
+        OnChain::Unstarted => false,
+        OnChain::Read(standing) => !standing.ends_network(),
+        OnChain::Elsewhere | OnChain::Unreadable(_) => true,
+    };
+    let account = match loses_keys && goes_on {
+        true => account(asked, chain).await,
+        false => AccountKeys::Unneeded,
     };
     Ok(Plan {
-        ends: chain,
         chain: on_chain,
-        node: workspace,
+        account,
+        node,
         places,
+        untold,
     })
+}
+
+async fn sized(computer: &dyn Computer, path: PathBuf) -> Workspace {
+    Workspace {
+        bytes: computer.size(path.clone()).await,
+        path,
+    }
+}
+
+async fn read(
+    computer: &dyn Computer,
+    asked: &Asked<'_>,
+    chain: &Chain,
+    workspace: &Workspace,
+) -> Result<Standing, Why> {
+    let (reach, _) = asked.as_ref().map_err(Clone::clone)?;
+    let node_key = computer.node_key(workspace.path.clone()).await?;
+    let reached = chain::reach(&reach.node, chain).await?;
+    chain::standing(reach, reached, node_key).await
+}
+
+async fn account(asked: Asked<'_>, chain: &Chain) -> AccountKeys {
+    let read = async {
+        let (reach, kept) = asked?;
+        let reached = chain::reach(&reach.node, chain).await?;
+        chain::account_keys(&reach.node, &reached, kept).await
+    };
+    read.await.unwrap_or_else(AccountKeys::Unread)
 }
 
 pub async fn ending_as_this_computer_tells(
@@ -203,64 +406,8 @@ pub async fn ending_as_this_computer_tells(
     chain: &Chain,
 ) -> Result<Ending, String> {
     let ending = match computer.workspace(chain).await? {
-        Some(_) => Ending::Node,
-        None => Ending::Keys,
+        Found::Here(_) => Ending::Node,
+        Found::Nowhere | Found::Unsaid(_) => Ending::Keys,
     };
     Ok(ending)
-}
-
-pub async fn leave(computer: &dyn Computer, plan: &Plan) -> Ended {
-    let leaves = match &plan.chain {
-        OnChain::Read(standing) => standing.leaves(),
-        _ => false,
-    };
-    let leaving = plan.node.as_ref().filter(|_| leaves);
-    let Some(workspace) = leaving else {
-        return Ended::Gone;
-    };
-    match computer.leave(workspace.path.clone()).await {
-        Ok(()) => Ended::Done,
-        Err(error) => Ended::Refused(error),
-    }
-}
-
-pub async fn stop_node(computer: &dyn Computer, plan: &Plan) -> Ended {
-    let Some(workspace) = &plan.node else {
-        return Ended::Gone;
-    };
-    match computer.stop_node(workspace.path.clone()).await {
-        Ok(()) => Ended::Done,
-        Err(error) => Ended::Refused(error),
-    }
-}
-
-pub fn deleted_in_order(plan: &Plan) -> Vec<What> {
-    let workspace = plan
-        .node
-        .iter()
-        .map(|workspace| What::Workspace(workspace.path.clone()));
-    let places = plan.places.iter().map(|place| place.what.clone());
-    workspace.chain(places).collect()
-}
-
-pub async fn remove_local(
-    computer: &dyn Computer,
-    plan: &Plan,
-    consent: Consent,
-) -> Result<Vec<(What, Ended)>, String> {
-    let unread = matches!(plan.chain, OnChain::Unreadable(_));
-    let undone_confirmed = consent == Consent::PlanWithChainUndone;
-    let unconfirmed = unread && !undone_confirmed;
-    if unconfirmed {
-        return Err("The chain was not read: confirm that its steps stay undone first.".to_owned());
-    }
-    let mut ended = Vec::new();
-    for what in deleted_in_order(plan) {
-        let outcome = match computer.remove(what.clone()).await {
-            Ok(outcome) => outcome,
-            Err(error) => Ended::Refused(error),
-        };
-        ended.push((what, outcome));
-    }
-    Ok(ended)
 }

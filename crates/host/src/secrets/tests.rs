@@ -1,4 +1,5 @@
 use super::*;
+use futures::executor::block_on;
 
 fn owner<'a>(chain: &'a str, signer: &'a str, program: &'a str) -> Owner<'a> {
     Owner {
@@ -29,9 +30,12 @@ fn a_secret_is_named_by_its_network_key_program_and_key_alone() {
 #[test]
 fn a_device_with_no_key_store_keeps_no_secret() {
     let named = "view-secret:dev_2301:aa01:telegram:dc_2f2";
-    assert!(matches!(read_in(None, named), Err(KeyRefusal::NoStore(_))));
     assert!(matches!(
-        keep_in(None, named, Some(b"k")),
+        block_on(read_in(None, named)),
+        Err(KeyRefusal::NoStore(_))
+    ));
+    assert!(matches!(
+        block_on(keep_in(None, named, Some(b"k".to_vec()))),
         Err(KeyRefusal::NoStore(_))
     ));
 }
@@ -39,10 +43,10 @@ fn a_device_with_no_key_store_keeps_no_secret() {
 #[test]
 fn a_secret_is_kept_read_back_and_removed_through_the_shells_store() {
     let named = owner("dev#01", "aa01", "telegram").named("top-kept");
-    keep(&named, Some(b"auth key")).unwrap();
-    assert_eq!(read(&named).unwrap(), Some(b"auth key".to_vec()));
-    keep(&named, None).unwrap();
-    assert_eq!(read(&named).unwrap(), None);
+    block_on(keep(&named, Some(b"auth key".to_vec()))).unwrap();
+    assert_eq!(block_on(read(&named)).unwrap(), Some(b"auth key".to_vec()));
+    block_on(keep(&named, None)).unwrap();
+    assert_eq!(block_on(read(&named)).unwrap(), None);
     assert!(!crate::contract::testing::secrets_kept().contains_key(&named));
 }
 
@@ -54,16 +58,16 @@ fn a_secret_kept_under_a_programs_former_id_moves_to_the_id_it_runs_under_now() 
         was,
         [owner("dev#01", "aa01", "carried").named("seal/device")]
     );
-    keep(&was[0], Some(b"device")).unwrap();
+    block_on(keep(&was[0], Some(b"device".to_vec()))).unwrap();
     let named = now.named("seal/device");
-    carry(&named, &was).unwrap();
-    assert_eq!(read(&named).unwrap(), Some(b"device".to_vec()));
-    assert_eq!(read(&was[0]).unwrap(), None);
-    keep(&was[0], Some(b"stale")).unwrap();
-    carry(&named, &was).unwrap();
-    assert_eq!(read(&named).unwrap(), Some(b"device".to_vec()));
-    keep(&was[0], None).unwrap();
-    keep(&named, None).unwrap();
+    block_on(carry(&named, &was)).unwrap();
+    assert_eq!(block_on(read(&named)).unwrap(), Some(b"device".to_vec()));
+    assert_eq!(block_on(read(&was[0])).unwrap(), None);
+    block_on(keep(&was[0], Some(b"stale".to_vec()))).unwrap();
+    block_on(carry(&named, &was)).unwrap();
+    assert_eq!(block_on(read(&named)).unwrap(), Some(b"device".to_vec()));
+    block_on(keep(&was[0], None)).unwrap();
+    block_on(keep(&named, None)).unwrap();
 }
 
 #[test]
@@ -80,9 +84,47 @@ fn a_secret_kept_under_this_devices_earlier_signing_key_moves_to_the_key_it_sign
         ]
     );
     let named = now.named("seal/device");
-    keep(&was[1], Some(b"device")).unwrap();
-    carry(&named, &was).unwrap();
-    assert_eq!(read(&named).unwrap(), Some(b"device".to_vec()));
-    assert_eq!(read(&was[1]).unwrap(), None);
-    keep(&named, None).unwrap();
+    block_on(keep(&was[1], Some(b"device".to_vec()))).unwrap();
+    block_on(carry(&named, &was)).unwrap();
+    assert_eq!(block_on(read(&named)).unwrap(), Some(b"device".to_vec()));
+    assert_eq!(block_on(read(&was[1])).unwrap(), None);
+    block_on(keep(&named, None)).unwrap();
+}
+
+/// A store in which another instance carries `name` and sets it anew right after this one first reads it.
+#[derive(Default)]
+struct SetByAnother {
+    name: String,
+    kept: std::sync::Mutex<std::collections::BTreeMap<String, Vec<u8>>>,
+}
+
+impl Secrets for SetByAnother {
+    fn get(&self, name: &str) -> rt::Fut<'static, Result<Option<Vec<u8>>, KeyRefusal>> {
+        let mut kept = self.kept.lock().unwrap();
+        let read = kept.get(name).cloned();
+        if name == self.name {
+            kept.insert(name.to_owned(), b"newer".to_vec());
+        }
+        Box::pin(std::future::ready(Ok(read)))
+    }
+
+    fn set(&self, name: &str, value: Option<Vec<u8>>) -> rt::Fut<'static, Result<(), KeyRefusal>> {
+        let mut kept = self.kept.lock().unwrap();
+        match value {
+            Some(value) => kept.insert(name.to_owned(), value),
+            None => kept.remove(name),
+        };
+        Box::pin(std::future::ready(Ok(())))
+    }
+}
+
+#[test]
+fn a_secret_another_instance_set_meanwhile_is_never_carried_over() {
+    let store = SetByAnother {
+        name: "now".into(),
+        ..SetByAnother::default()
+    };
+    block_on(store.set("was", Some(b"older".to_vec()))).unwrap();
+    block_on(carry_in(Some(&store), "now", &["was".to_owned()])).unwrap();
+    assert_eq!(store.kept.lock().unwrap()["now"], b"newer");
 }

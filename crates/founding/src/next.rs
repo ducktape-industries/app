@@ -1,8 +1,9 @@
 //! What the app does for what a founding waits on: the names it begins with, nothing while the node
 //! works, a question for the person, the founder's one press for its key, or a frame signed for it.
 
-use abi::founding::{Input, Named};
 use noded_client::Signer;
+use noded_client::wire::setup::LEVEL;
+use noded_client::wire::setup::{Input, Named};
 use noded_client::wire::{Body, FRAME_NAMESPACE, Setup, Signed, Waiting, Watching};
 
 use crate::setup::Said;
@@ -58,7 +59,7 @@ pub fn next<'a>(waiting: &'a Waiting, consent: Option<&Consent>) -> Next<'a> {
         Waiting::Sign { body } => signable(body, consent),
         Waiting::Done => Next::Done,
         Waiting::Failed(why) => Next::Failed(why),
-        Waiting::Details { level, .. } => begin(*level),
+        Waiting::Details { .. } => Next::Begin,
         Waiting::Stopped { why, .. } => Next::Stopped(why),
     }
 }
@@ -85,13 +86,6 @@ impl<'a> Next<'a> {
     }
 }
 
-fn begin(level: u32) -> Next<'static> {
-    if level != abi::founding::LEVEL {
-        return Next::Refuse("Update the app or node: their founding levels differ.".into());
-    }
-    Next::Begin
-}
-
 pub fn named(network: &str, name: &str) -> Result<Named, &'static str> {
     let (network, name) = (network.trim(), name.trim());
     if network.is_empty() {
@@ -101,7 +95,7 @@ pub fn named(network: &str, name: &str) -> Result<Named, &'static str> {
         return Err("Enter your name first.");
     }
     Ok(Named {
-        level: abi::founding::NAMED_LEVEL,
+        level: LEVEL,
         network: network.to_owned(),
         name: name.to_owned(),
     })
@@ -164,21 +158,19 @@ pub fn over(consent: Option<&Consent>) -> Result<&Consent, &'static str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use abi::founding::InputKind;
     use noded_client::wire::Tip;
+    use noded_client::wire::setup::InputKind;
 
     #[test]
-    fn a_founding_at_this_level_begins_and_a_stop_is_retried_or_left_for_the_desk() {
-        let waiting = Waiting::Details {
-            level: abi::founding::LEVEL,
-            node: vec![7; 32],
-        };
-        assert_eq!(next(&waiting, None), Next::Begin);
-        let older = Waiting::Details {
-            level: abi::founding::LEVEL - 1,
-            node: vec![7; 32],
-        };
-        assert!(matches!(next(&older, None), Next::Refuse(_)));
+    fn a_founding_begins_whatever_level_its_node_names_and_a_stop_is_retried_or_left_for_the_desk()
+    {
+        for level in [LEVEL, LEVEL + 1] {
+            let waiting = Waiting::Details {
+                level,
+                node: vec![7; 32],
+            };
+            assert_eq!(next(&waiting, None), Next::Begin);
+        }
         let stopped = Waiting::Stopped {
             why: "no account".into(),
             node: vec![7; 32],
@@ -225,7 +217,7 @@ mod tests {
 
     #[test]
     fn each_waiting_names_what_the_app_does() {
-        let input = abi::founding::Input {
+        let input = noded_client::wire::setup::Input {
             title: "Name your network".to_owned(),
             caption: String::new(),
             kind: InputKind::Text {
@@ -308,9 +300,9 @@ mod tests {
     }
 
     #[test]
-    fn a_founding_is_named_by_both_names_trimmed_at_the_named_level() {
+    fn a_founding_is_named_by_both_names_trimmed_at_the_channels_level() {
         let named = named("  pond ", " Ada ").unwrap();
-        assert_eq!(named.level, abi::founding::NAMED_LEVEL);
+        assert_eq!(named.level, LEVEL);
         assert_eq!(
             (named.network.as_str(), named.name.as_str()),
             ("pond", "Ada")

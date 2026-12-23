@@ -108,8 +108,6 @@ fn booted(
     keys::bind(cx);
     keys::menus(false, cx);
     let posted = entities::posted();
-    #[cfg(not(target_arch = "wasm32"))]
-    ducktape_host::runtime::notify::attend::start();
     let (moving, mut moved) = futures::channel::mpsc::unbounded::<crate::migrate::Moved>();
     let moves = crate::migrate::start(move |one| {
         let _ = moving.unbounded_send(one);

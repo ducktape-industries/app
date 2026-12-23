@@ -1,6 +1,7 @@
 //! The notices up, one of each kind; it hears the session's and the account's itself. What was done
 //! passes by itself after `SHOWN_FOR`. What failed stands until the reader dismisses it, another
-//! failure comes, or, for a node not reached, one is reached for again.
+//! failure comes, or it is no longer so: a node not reached, once one is reached for again; a thing
+//! still failing, once whoever said so says it is mended.
 use super::{Account, AccountEvent, Session, SessionEvent};
 use gpui_kit::{Context, Entity, Subscription, Task, WeakEntity};
 use std::time::Duration;
@@ -14,6 +15,7 @@ enum GoesBy {
     #[default]
     Nothing,
     TheNextReach,
+    Mending(&'static str),
 }
 
 #[derive(Default)]
@@ -60,7 +62,7 @@ impl Toast {
         &self.standing
     }
 
-    /// What was done, up for its time; empty when none.
+    /// What was done, or news that stands elsewhere, up for its time; empty when none.
     pub fn passing(&self) -> &String {
         &self.passing
     }
@@ -83,6 +85,18 @@ impl Toast {
     /// `said`, of a node that was not reached: up until it is dismissed or a node is reached for.
     pub fn unreached(&mut self, said: String, cx: &mut Context<Self>) {
         self.stand(said, GoesBy::TheNextReach, cx);
+    }
+
+    /// `said`, of `what`, failing still: up until it is dismissed or `what` is `mended`.
+    pub fn failing(&mut self, what: &'static str, said: String, cx: &mut Context<Self>) {
+        self.stand(said, GoesBy::Mending(what), cx);
+    }
+
+    /// `what` no longer fails: its notice down, if it is the one up.
+    pub fn mended(&mut self, what: &'static str, cx: &mut Context<Self>) {
+        if self.goes_by == GoesBy::Mending(what) {
+            self.dismiss(cx);
+        }
     }
 
     /// The failure down.

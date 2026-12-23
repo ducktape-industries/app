@@ -1,10 +1,11 @@
 //! The founding screens, drawn from the founding's stage: where the node runs, its install, the
 //! founding the node shows with what it waits on, and the network opening.
 
-use super::super::super::entities::{Founding, NodeAt};
+use super::super::super::entities::{Founding, NodeAt, Phase};
 use super::super::super::ink::{self, *};
 use super::super::super::theme;
 use super::super::fields::{NativeInput, TextField};
+use super::super::teardown::Sheet;
 use super::{Back, Footer, LauncherLayer, LauncherScreen, part_list, walk};
 use ducktape_host::locale::Tongue;
 use ducktape_host::session::{
@@ -106,7 +107,35 @@ impl LauncherLayer {
         (!error.is_empty()).then(|| alert("founding-error", error.clone(), ink))
     }
 
+    fn giving_up(&self, window: &mut Window, cx: &Context<Self>) -> AnyElement {
+        let t = Tongue::of(cx);
+        let ink = self.ink(cx);
+        let state = self.teardown.read(cx).get();
+        let sheet = Sheet::of(state, self.teardown.entity(), &ink, t);
+        self.frame(
+            LauncherScreen {
+                id: "giving-up",
+                caption: t.says("A node of your own.", "나만의 노드.").into(),
+                now: None,
+                footer: Footer {
+                    actions: sheet.verbs,
+                    ..Footer::default()
+                },
+                label: t.says("Removing", "제거").into(),
+                headline: sheet.title,
+                lead: Some(sheet.lead),
+                body: sheet.body,
+            },
+            window,
+            cx,
+        )
+    }
+
     pub(super) fn founding_screen(&self, window: &mut Window, cx: &Context<Self>) -> AnyElement {
+        let removing = self.teardown.read(cx).get().phase() != Phase::Closed;
+        if removing {
+            return self.giving_up(window, cx);
+        }
         let stage = self.founding.read(cx).get().stage.clone();
         match stage {
             Stage::Closed | Stage::Where => self.place(window, cx),
@@ -854,5 +883,46 @@ mod tests {
         press("Next", &mut native);
         let refused = founding.read_with(&native, |founding, _| founding.get().error.clone());
         assert_eq!(refused, "Write an answer first.");
+    }
+
+    #[gpui_kit::test]
+    fn a_founding_given_up_shows_what_goes_and_deletes_it_only_once_confirmed(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        use crate::shell::entities::Screen;
+        use crate::shell::layers::tests::{Seed, drawn, named, open_console, press};
+        use ducktape_host::contract::testing::computer_for_test;
+        use ducktape_teardown::{AccountKeys, Chain, OnChain, Plan, Untold, Walk, What, Workspace};
+        let computer = computer_for_test(None, Vec::new());
+        let seed = Seed {
+            screen: Screen::Founding,
+            ..Seed::boot()
+        };
+        let (app, _, _, mut native) = open_console(seed, cx);
+        let node = Workspace {
+            path: "/nodes/a".into(),
+            bytes: 1,
+        };
+        let given_up = Chain {
+            name: "pond".to_owned(),
+            founded: 7,
+            genesis: None,
+        };
+        let walk = Walk::new(Plan {
+            chain: OnChain::Unstarted,
+            account: AccountKeys::Unneeded,
+            node: Some(node),
+            places: Vec::new(),
+            untold: Untold::default(),
+        });
+        (app.net.teardown).update(&mut native, |teardown, cx| {
+            teardown.seed(given_up, walk, cx)
+        });
+        let shown = drawn(&mut native);
+        assert!(named(&shown, "End pond"), "{shown:?}");
+        assert!(named(&shown, "Delete the node's workspace"), "{shown:?}");
+        assert!(computer.removed().is_empty(), "deleted before the confirm");
+        press("End network", &mut native);
+        assert_eq!(computer.removed(), vec![What::Workspace("/nodes/a".into())]);
     }
 }

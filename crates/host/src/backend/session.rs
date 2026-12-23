@@ -5,7 +5,7 @@
 use futures::future::Either;
 use noded_client::SignError;
 use noded_client::hex::hex_encode;
-use noded_client::wire::{Frame, Tip, salt};
+use noded_client::wire::{Frame, Tip, salt, sign};
 use std::collections::{BTreeMap, BTreeSet};
 use std::future::Future;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -138,10 +138,6 @@ impl KeySeats {
                 _ => None,
             })
             .ok_or_else(locked_seat)
-    }
-
-    pub fn seated_scheme_of(&self, key: &[u8]) -> Result<abi::Scheme, Error> {
-        Ok(self.seated_holding(key)?.scheme())
     }
 
     /// `message` signed by the open key whose public half is `key`, whichever network seated it.
@@ -419,7 +415,7 @@ impl NetworkSeat {
     ) -> Result<Frame, Error> {
         let key = self.open().ok_or_else(locked_seat)?;
         let anchor = anchor(client).await?;
-        let frame = Frame::sign(
+        let frame = sign(
             &*key,
             self.network.as_bytes(),
             anchor,
@@ -440,7 +436,7 @@ impl NetworkSeat {
         let key = self.open().ok_or_else(locked_seat)?;
         let anchor = anchor(client).await?;
         let target = client.bound(role).await.map_err(refused)?;
-        let frame = Frame::sign(
+        let frame = sign(
             &*key,
             self.network.as_bytes(),
             anchor,

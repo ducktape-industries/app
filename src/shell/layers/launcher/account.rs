@@ -11,6 +11,8 @@ use gpui_kit::*;
 
 const LINK_WAITING: &str = "On a device already signed in, open the account menu, choose \"Add a device…\" and type the code. Approve there only if it shows the same four-and-four. The code lasts five minutes.";
 const LINK_WAITING_KO: &str = "이미 로그인된 기기에서 계정 메뉴를 열고 \"기기 추가…\"를 고른 뒤 코드를 입력하세요. 같은 네 자리·네 자리가 보일 때만 그 기기에서 승인하세요. 코드는 5분 동안 쓸 수 있습니다.";
+const KEY_MAY_GO: &str = "This browser may clear this account's key along with its other data. With a passkey you can always sign in again; without one, write down a recovery key next.";
+const KEY_MAY_GO_KO: &str = "이 브라우저가 저장한 데이터를 지우면 이 계정의 키도 함께 사라질 수 있습니다. 패스키로 만들면 언제든 다시 로그인할 수 있고, 패스키 없이 만들면 다음 화면에서 복구 키를 적어 두세요.";
 
 impl LauncherLayer {
     pub(super) fn account_step(&self, window: &mut Window, cx: &App) -> AnyElement {
@@ -37,13 +39,17 @@ impl LauncherLayer {
             cx,
         );
         let focused = self.fields.name.focused(window, cx);
+        let passkey_first = self.account.read(cx).passkey_first();
         let below = match account.error.is_empty() {
             true => ink::note(
                 "account-name-note",
-                t.says(
-                    "The account number is given when it's created.",
-                    "계정 번호는 만들 때 정해집니다.",
-                ),
+                match passkey_first {
+                    true => t.says(KEY_MAY_GO, KEY_MAY_GO_KO),
+                    false => t.says(
+                        "The account number is given when it's created.",
+                        "계정 번호는 만들 때 정해집니다.",
+                    ),
+                },
                 ink.muted,
             )
             .into_any_element(),
@@ -77,13 +83,18 @@ impl LauncherLayer {
                 &ink,
             ))
             .children(step_rows(&creating, &ink));
+        let (plain, with_passkey) = match passkey_first {
+            true => (Kind::Secondary, Kind::Primary),
+            false => (Kind::Primary, Kind::Secondary),
+        };
         let create = ink::button(
             "create-account",
-            match busy {
-                true => t.says("Creating", "만드는 중"),
-                false => t.says("Create account", "계정 만들기"),
+            match (busy, passkey_first) {
+                (true, _) => t.says("Creating", "만드는 중"),
+                (false, true) => t.says("Create without a passkey", "패스키 없이 만들기"),
+                (false, false) => t.says("Create account", "계정 만들기"),
             },
-            Kind::Primary,
+            plain,
             self.with_field(&self.fields.name, Account::create_submit),
             Press::busy(busy),
             &ink,
@@ -91,7 +102,7 @@ impl LauncherLayer {
         let passkey = ink::button(
             "passkey-create",
             t.says("Create with a passkey", "패스키로 만들기"),
-            Kind::Secondary,
+            with_passkey,
             self.with_field(&self.fields.name, Account::passkey_create),
             busy,
             &ink,
@@ -172,7 +183,10 @@ impl LauncherLayer {
                 now,
                 footer: Footer {
                     links: vec![later],
-                    actions: vec![passkey, create],
+                    actions: match passkey_first {
+                        true => vec![create, passkey],
+                        false => vec![passkey, create],
+                    },
                     ..Footer::default()
                 },
                 label: t.says("Account", "계정").into(),

@@ -2,7 +2,7 @@
 # Builds the web page from this tree into $1 (default target/web/page), and $1.sha256 listing every file it holds: the
 # shell with the `web` profile for wasm32, wasm-bindgen's page glue (the lock's version, installed when missing), wasm-opt
 # -Oz, the page (its index printed by the crate's ducktape-web-page, the design tokens and its words filled in), its service worker, manifest and icon, the artifact origin's loader and worker (artifact/), and a brotli
-# and a gzip copy beside each file. It compiles on a build node; core's release packs it for the node to serve.
+# and a gzip copy beside each file. commit.txt names the commit it was built from and contract.txt the node contract it speaks. It compiles on a build node; `ops/web/pack.sh` packs it for a network to serve.
 set -eu
 PATH="${CARGO_HOME:-$HOME/.cargo}/bin:$PATH"
 export PATH
@@ -35,6 +35,9 @@ cp crates/web-shell/www/sw.js crates/web-shell/www/manifest.json assets/icon.svg
 mkdir "$out/artifact"
 cp crates/web-shell/www/artifact/index.html crates/web-shell/www/artifact/sw.js "$out/artifact/"
 grep -q "$wasm" "$out/$script"
+git rev-parse HEAD > "$out/commit.txt"
+cargo run --locked --quiet -p noded-client --example node-contract > "$out/contract.txt"
+grep -qx '[0-9][0-9]*' "$out/contract.txt"
 find "$out" -type f ! -name '*.br' ! -name '*.gz' | while read -r file; do
   brotli --best --keep "$file"
   gzip --best --keep "$file"

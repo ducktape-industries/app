@@ -813,7 +813,7 @@ pub(crate) fn hide_edit_menu() {
     }
 }
 
-/// The shade's notices under `tag` (the push server's) taken down, through
+/// The shade's notices under `tag` (a banner's tag) taken down, through
 /// the Activity (`MainActivity.withdrawNotice`, `Ring.withdraw`).
 pub fn withdraw_notice(tag: &str) {
     let withdrawn = gpui_mobile::android::jni::with_env(|env| {

@@ -198,20 +198,25 @@ pub struct PhoneSecrets;
 
 #[cfg(any(target_os = "ios", target_os = "android"))]
 impl ducktape_host::contract::Secrets for PhoneSecrets {
-    fn get(&self, name: &str) -> Result<Option<Vec<u8>>, ducktape_host::contract::KeyRefusal> {
-        store::secret_get(name).map_err(ducktape_host::contract::KeyRefusal::Denied)
+    fn get(
+        &self,
+        name: &str,
+    ) -> rt::Fut<'static, Result<Option<Vec<u8>>, ducktape_host::contract::KeyRefusal>> {
+        let kept = store::secret_get(name).map_err(ducktape_host::contract::KeyRefusal::Denied);
+        Box::pin(std::future::ready(kept))
     }
 
     fn set(
         &self,
         name: &str,
-        value: Option<&[u8]>,
-    ) -> Result<(), ducktape_host::contract::KeyRefusal> {
-        let done = match value {
+        value: Option<Vec<u8>>,
+    ) -> rt::Fut<'static, Result<(), ducktape_host::contract::KeyRefusal>> {
+        let done = match &value {
             Some(value) => store::secret_set(name, value),
             None => store::secret_remove(name),
         };
-        done.map_err(ducktape_host::contract::KeyRefusal::Denied)
+        let done = done.map_err(ducktape_host::contract::KeyRefusal::Denied);
+        Box::pin(std::future::ready(done))
     }
 }
 

@@ -27,7 +27,9 @@ Published sources and the Apache-2.0 license retained.
   Wayland read (`read_fd_with_timeout`, its wait cut into 1 ms polls within the same per-chunk
   timeout) call while they wait: an owner in this process whose events a main-thread loop handles
   (CEF's, through glib: app `crates/web/src/glib.rs`) answers only while that loop turns. Nothing
-  changes unless it is set. `wait_runs_between_polls_until_the_writer_answers` pins it.
+  changes unless it is set. `wait_runs_between_polls_until_the_writer_answers` pins it. The pipe
+  read takes its clock as an argument (`read_fd`), and a test whose outcome real time could decide
+  holds that clock itself: a loaded machine once ran this one out of its 200 ms.
 
 - **A finger's scroll has its phases (Wayland).** The first frame of a finger-source scroll is
   `TouchPhase::Started`, the frame that carries `wl_pointer.axis_stop` is `Ended`, the rest

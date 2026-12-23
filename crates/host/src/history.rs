@@ -220,7 +220,6 @@ impl History {
     }
 
     pub fn leave(&mut self) -> Vec<u64> {
-        self.places.clear();
         std::mem::take(&mut self.visits)
             .into_iter()
             .map(|visit| visit.seat)

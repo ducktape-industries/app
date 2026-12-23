@@ -71,17 +71,15 @@ pub use prefs::{
     Appearance, Layout, device_view_bytes, edit_prefs, load_appearance, load_debug,
     load_launcher_shortcut, load_layout, load_login_asked, load_look, load_motion,
     load_open_groups, load_sidebar_width, load_text_size, load_view_bytes, memory_bounds,
-    read_prefs, save_appearance, save_debug, save_launcher_shortcut, save_layout, save_login_asked,
-    save_look, save_motion, save_open_groups, save_sidebar_width, save_text_size, save_view_bytes,
+    read_prefs, save_appearance, save_debug, save_group_open, save_launcher_shortcut, save_layout,
+    save_login_asked, save_look, save_motion, save_sidebar_width, save_text_size, save_view_bytes,
     seat_views_in, view_bytes,
 };
 pub use prefs::{load_language, load_openh264, save_language, save_openh264};
 pub use session::{KeySeat, KeySeats, NetworkSeat, Opened, Seated, anchor, signed_query};
 #[cfg(any(test, feature = "test-support"))]
 pub use session::{test_seat, test_seats};
-pub use spotlight_recent::{
-    RecentRow, SpotlightRecent, load_spotlight_recent, save_spotlight_recent,
-};
+pub use spotlight_recent::{RecentRow, SpotlightRecent, load_spotlight_recent, note_spotlight};
 
 use std::path::Path;
 
@@ -179,26 +177,25 @@ pub fn connect_error(host: &str, message: String) -> String {
 /// Reads a device file through `parse`. A missing file is `Ok(None)`. A file
 /// that will not parse is not trusted and not deleted: it is renamed to
 /// `<name>.bad` (one kept, a newer one replaces it), warned about once with
-/// its path and the error, and answers `Ok(None)` like a missing one. Any
-/// other read error (permission, IO) stays an `Err`.
+/// its path and the error, and answers `Ok(None)` like a missing one, or what
+/// another instance kept in its place meanwhile. Any other read error
+/// (permission, IO) stays an `Err`.
 pub fn read_or_set_aside<T, E: std::fmt::Display>(
     path: &Path,
-    parse: impl FnOnce(&[u8]) -> Result<T, E>,
+    parse: impl Fn(&[u8]) -> Result<T, E> + Copy + Send + Sync + 'static,
 ) -> std::io::Result<Option<T>> {
     let disk = crate::contract::os().disk();
     let Some(bytes) = disk.read(path)? else {
         return Ok(None);
     };
-    match parse(&bytes) {
-        Ok(parsed) => Ok(Some(parsed)),
-        Err(error) => {
-            let mut bad = path.as_os_str().to_owned();
-            bad.push(".bad");
-            disk.rename(path, Path::new(&bad))?;
-            tracing::warn!(target: "ducktape::app", path = %path.display(), %error, "unreadable file set aside as .bad, starting empty");
-            Ok(None)
-        }
+    if let Ok(parsed) = parse(&bytes) {
+        return Ok(Some(parsed));
     }
+    if let Some(Err(refused)) = crate::disk::set_aside(path, parse).ended() {
+        return Err(refused);
+    }
+    let now = disk.read(path)?;
+    Ok(now.and_then(|bytes| parse(&bytes).ok()))
 }
 
 /// Takes `path` away from this process's reads, for a test of a file the

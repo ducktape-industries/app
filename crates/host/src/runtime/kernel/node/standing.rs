@@ -402,6 +402,7 @@ impl Pushing<'_> {
                 self.deliver(None, [(id, Watched::Ended(said(refusal)))]);
             }
             Pushed::Answer { id, outcome, .. } => self.deliver(None, [(id, Watched::of(outcome))]),
+            Pushed::Seed { .. } | Pushed::Seeded { .. } => {}
             Pushed::Block {
                 height,
                 writes,

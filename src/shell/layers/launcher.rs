@@ -23,7 +23,7 @@
 
 use super::super::entities::{
     Account, Entities, Founding, Known, Observed, Overlay, Overlays, Prefs, Progress, Screen,
-    Session, Slice, Windows,
+    Session, Slice, Teardown, Windows,
 };
 use super::super::figure::Figure;
 use super::super::ink::{self, *};
@@ -358,6 +358,7 @@ pub(in crate::shell) struct LauncherLayer {
     session: Observed<Session>,
     account: Observed<Account>,
     founding: Observed<Founding>,
+    teardown: Observed<Teardown>,
     windows: Entity<Windows>,
     prefs: Observed<Slice<Prefs>>,
     known: Observed<Known>,
@@ -481,7 +482,7 @@ impl LauncherLayer {
                 "",
                 false,
                 typed,
-                enter(|fields| &fields.name, Account::create_submit),
+                enter(|fields| &fields.name, Account::create_entered),
                 window,
                 cx,
             ),
@@ -527,6 +528,7 @@ impl LauncherLayer {
             session: Observed::new(&session, cx),
             account: Observed::new(&account, cx),
             founding: Observed::new(&founding, cx),
+            teardown: Observed::new(&entities.net.teardown, cx),
             windows: entities.windows.clone(),
             prefs: Observed::new(&prefs, cx),
             known: Observed::new(&entities.known, cx),

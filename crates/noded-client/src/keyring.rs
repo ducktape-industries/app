@@ -3,12 +3,14 @@
 //! directories from when it was one are claimed once, by the chain founded when theirs was.
 
 use std::path::Path;
+use std::sync::Arc;
+
+use futures::FutureExt as _;
 
 use crate::fs::Disk;
 
 const FOUNDED: &str = "network-founded";
 const GENESIS: &str = "network-genesis";
-const LOCK: &str = "keyrings.lock";
 const KEY_FROM_BEFORE_MARKS: &str = "keys/default.key";
 const SALT_BYTES: usize = 4;
 
@@ -22,9 +24,6 @@ pub fn bind(
     founded: u64,
     genesis: &[u8; 32],
 ) -> Result<String, String> {
-    let _held = disk
-        .hold(&remotes.join(LOCK))
-        .map_err(|error| format!("{}: {error}", remotes.display()))?;
     let dir = match bound(disk, remotes, network, founded, Some(genesis))? {
         Some(dir) => dir,
         None => own_dir(network, genesis)?,
@@ -39,10 +38,24 @@ pub fn bind(
         None => {}
     }
     let mark = remotes.join(&dir).join(GENESIS);
-    let named = crate::hex::hex_encode(genesis);
-    disk.write(&mark, named.as_bytes(), false)
-        .map_err(|error| format!("{}: {error}", mark.display()))?;
-    Ok(dir)
+    claim(disk, &mark, crate::hex::hex_encode(genesis))?;
+    match owner(disk, remotes, &dir)?.is_some_and(|owner| owner != *genesis) {
+        true => bind(disk, remotes, network, founded, genesis),
+        false => Ok(dir),
+    }
+}
+
+/// `name` in `mark`, unless another claim stands there as this one lands.
+fn claim(disk: &dyn Disk, mark: &Path, name: String) -> Result<(), String> {
+    let first = move |kept: Option<&[u8]>| {
+        Ok(Some(
+            kept.map_or_else(|| name.clone().into_bytes(), <[u8]>::to_vec),
+        ))
+    };
+    match disk.change(mark, false, Arc::new(first)).now_or_never() {
+        Some(Err(error)) => Err(format!("{}: {error}", mark.display())),
+        _ => Ok(()),
+    }
 }
 
 /// The key directory a network has on this device, none bound: `genesis` is `None` for a founding
@@ -85,9 +98,8 @@ pub fn founding(
     }
     let dir = dir_name(network)?;
     let mark = remotes.join(&dir).join(FOUNDED);
-    disk.write(&mark, founded.to_string().as_bytes(), false)
-        .map_err(|error| format!("{}: {error}", mark.display()))?;
-    Ok(dir)
+    claim(disk, &mark, founded.to_string())?;
+    Ok(founded_dir(disk, remotes, network, founded)?.unwrap_or(dir))
 }
 
 /// What a store that keeps keys by network, not by directory, names the network of `dir`:
@@ -182,7 +194,7 @@ fn dir_name(network: &str) -> Result<String, String> {
 #[cfg(all(test, not(target_family = "wasm")))]
 mod tests {
     use super::*;
-    use crate::fs::Native;
+    use crate::fs::{Answer, Bytes, Change, Native};
 
     const A: [u8; 32] = [1; 32];
     const B: [u8; 32] = [2; 32];
@@ -216,6 +228,48 @@ mod tests {
         assert_eq!(bind_at(&remotes, 200, &[4; 32]), "home#04040404");
         assert_eq!(bind_at(&remotes, 100, &A), "home");
         assert_eq!(bind_at(&remotes, 200, &[3; 32]), "home+200");
+    }
+
+    /// A disk on which another instance claims `home` for [`A`] just before this one's claim lands.
+    struct Claimed<'a>(&'a tempfile::TempDir);
+
+    impl Disk for Claimed<'_> {
+        fn read(&self, path: &Path) -> std::io::Result<Bytes> {
+            Native.read(path)
+        }
+
+        fn latest(&self, path: &Path) -> Answer<Bytes> {
+            Native.latest(path)
+        }
+
+        fn change(&self, path: &Path, private: bool, change: Change) -> Answer<bool> {
+            let mark = self.0.path().join("home").join(GENESIS);
+            if path == mark {
+                std::fs::write(mark, crate::hex::hex_encode(&A)).unwrap();
+            }
+            Native.change(path, private, change)
+        }
+
+        fn append(&self, path: &Path, bytes: Vec<u8>) -> Answer<bool> {
+            Native.append(path, bytes)
+        }
+
+        fn rename(&self, from: &Path, to: &Path) -> Answer<bool> {
+            Native.rename(from, to)
+        }
+
+        fn hold(&self, path: &Path) -> Answer<Box<dyn Send>> {
+            Native.hold(path)
+        }
+    }
+
+    #[test]
+    fn a_directory_another_instance_claims_first_stays_its_own() {
+        let remotes = tempfile::tempdir().unwrap();
+        earlier(&remotes, "home", 100);
+        let second = bind(&Claimed(&remotes), remotes.path(), "home", 100, &B).unwrap();
+        assert_eq!(second, "home#02020202");
+        assert_eq!(bind_at(&remotes, 100, &A), "home");
     }
 
     #[test]

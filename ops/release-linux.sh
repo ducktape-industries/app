@@ -13,12 +13,11 @@ if [[ "$sequence" -gt $(($(date +%s) + 600)) ]]; then
 fi
 version=$(awk '/^\[workspace.package\]/{ package=1; next } /^\[/{ package=0 } package && /^version *=/{ gsub(/"/, "", $3); print $3; exit }' Cargo.toml)
 [[ -n "$version" ]] || { echo "workspace package version missing" >&2; exit 1; }
-contract=$(sed -n 's/^pub const NODE_CONTRACT: u32 = \([0-9]*\);$/\1/p' crates/noded-client/src/wire.rs)
-[[ "$contract" =~ ^[0-9]+$ ]] || { echo "wire.rs names no one NODE_CONTRACT" >&2; exit 1; }
 source "$repo/ops/neutral-paths.sh"
 export CEF_PATH="${CARGO_TARGET_DIR:-$repo/target}/cef"
 "$repo/ops/cef-linux.sh" "$CEF_PATH"
 target-used cargo build --locked --profile dist -p ducktape-app --features web
+contract=$(target-used cargo run --locked --quiet --profile dist -p noded-client --example node-contract)
 dist="${CARGO_TARGET_DIR:-$repo/target}/dist"
 neutral_paths_check "$dist/ducktape-app"
 files=(ducktape-app libcef.so libvk_swiftshader.so libvulkan.so.1 vk_swiftshader_icd.json

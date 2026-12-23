@@ -1,7 +1,7 @@
 use crate::backend::{self, Layer, RpcClient};
 use futures::StreamExt as _;
 use noded_client::Signer;
-use noded_client::wire::{ANCHOR_WINDOW, Frame, salt};
+use noded_client::wire::{ANCHOR_WINDOW, salt, sign};
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -233,7 +233,7 @@ pub(super) async fn send(
         .heads_kept()
         .await
         .map_err(|error| error.to_string())?;
-    let frame = Frame::sign(
+    let frame = sign(
         &*signer,
         network.as_bytes(),
         status.anchor(),

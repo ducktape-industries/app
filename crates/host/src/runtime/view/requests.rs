@@ -204,7 +204,7 @@ impl View {
             self.answer(request, props);
         }
         self.carried = Default::default();
-        self.center().lock().flush();
+        crate::runtime::notify::center().lock().flush();
         for id in std::mem::take(&mut self.frame.cancels) {
             self.replies.trace_cancel(id);
             self.clipboard.cancel(id);
@@ -215,9 +215,6 @@ impl View {
             self.record_holds.retain(|(hold, _)| *hold != id);
             self.tasks.retain(|(task, _)| *task != id);
             self.clocks.retain(|clock| clock.id != id);
-            if let Some(seat) = &mut self.fanout {
-                seat.lists.retain(|list| *list != id);
-            }
         }
         self.fault.is_none() && (self.frame.busy || !self.pending.is_empty())
     }

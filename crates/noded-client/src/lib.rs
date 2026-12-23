@@ -6,10 +6,11 @@
 //! device to one chain ([`keyring`]). The desktop app and the phone both
 //! link it.
 //!
-//! It links no core crate. What signs is a [`Signer`]: the desktop's
-//! device key (commonware's ed25519 key, feature `commonware`) or the
-//! phone's, which never leaves the phone's key store. The sentences the
-//! flows answer are product copy both apps show.
+//! Of core it links the crates that say what a client and a node both
+//! speak (`abi`, `node-wire`, `live-wire`) and no more. What signs is a
+//! [`Signer`]: the desktop's device key (commonware's ed25519 key, feature
+//! `commonware`) or the phone's, which never leaves the phone's key store.
+//! The sentences the flows answer are product copy both apps show.
 
 pub mod capabilities;
 pub mod endpoint;
@@ -377,7 +378,7 @@ impl Client {
     }
 
     pub async fn live_port(&self) -> Result<Option<u16>> {
-        self.fetch(route::LIVE_PORT).await
+        self.fetch(live_wire::PORT_ROUTE).await
     }
 
     pub async fn preconfirm(&self, frame: Vec<u8>) -> Result<Receipt> {
@@ -403,7 +404,7 @@ impl Client {
         payload: Vec<u8>,
     ) -> std::result::Result<Vec<u8>, Asked> {
         let anchor = self.anchor().await.map_err(Asked::Node)?;
-        let frame = Frame::query(signer, network, anchor, target, payload.clone())
+        let frame = wire::sign_query(signer, network, anchor, target, payload.clone())
             .await
             .map_err(Asked::Unsigned)?;
         match self.signed_query(layer, frame).await {
@@ -412,7 +413,7 @@ impl Client {
                 if fresh == anchor {
                     return Err(Asked::Node(Error::Refused(refusal)));
                 }
-                let frame = Frame::query(signer, network, fresh, target, payload)
+                let frame = wire::sign_query(signer, network, fresh, target, payload)
                     .await
                     .map_err(Asked::Unsigned)?;
                 self.signed_query(layer, frame).await.map_err(Asked::Node)
@@ -429,7 +430,7 @@ impl Client {
         payload: Vec<u8>,
     ) -> std::result::Result<Vec<u8>, Asked> {
         let anchor = self.anchor().await.map_err(Asked::Node)?;
-        Frame::query(signer, network, anchor, target, payload)
+        wire::sign_query(signer, network, anchor, target, payload)
             .await
             .map(|frame| frame.encode())
             .map_err(Asked::Unsigned)
@@ -585,7 +586,11 @@ impl Client {
         futures::channel::mpsc::UnboundedSender<Vec<u8>>,
         rt::BoxStream<'static, Result<Vec<u8>>>,
     )> {
-        let url = format!("{}{}", self.base.replacen("http", "ws", 1), route::LIVE);
+        let url = format!(
+            "{}{}",
+            self.base.replacen("http", "ws", 1),
+            live_wire::ROUTE
+        );
         self.http.duplex(&url).await
     }
 
@@ -781,7 +786,7 @@ impl Client {
             None => self.status().await.ok()?.network,
         };
         let signer = readers(&network);
-        let frame = Frame::read(signer.as_ref(), network.as_bytes(), anchor)
+        let frame = wire::sign_read(signer.as_ref(), network.as_bytes(), anchor)
             .await
             .ok()?;
         let pass = hex::hex_encode(&frame.encode());

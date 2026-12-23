@@ -265,6 +265,13 @@ impl Stack {
             }
             first
         });
+        self.forget_the_seats_let_go();
+    }
+
+    fn forget_the_seats_let_go(&mut self) {
+        let open = &self.open;
+        self.history
+            .retain(|seat| open.iter().any(|opened| opened.instance == seat));
     }
 
     /// Back: the visit before this one, in the seat on top or the one under it (a seat left is
@@ -307,9 +314,7 @@ impl Stack {
     /// `program` closed from Open: its seat goes, and it stays on Home.
     pub fn close(&mut self, program: &str) {
         self.open.retain(|opened| opened.program != program);
-        let open = &self.open;
-        self.history
-            .retain(|seat| open.iter().any(|opened| opened.instance == seat));
+        self.forget_the_seats_let_go();
         self.showing.remove(program);
     }
 
@@ -319,6 +324,7 @@ impl Stack {
         let history = &self.history;
         self.open
             .retain(|opened| !opened.seated || history.holds(opened.instance));
+        self.forget_the_seats_let_go();
         let open = &self.open;
         self.showing
             .retain(|program, _| open.iter().any(|opened| opened.program == *program));
@@ -518,6 +524,20 @@ mod tests {
         stack.replace(pages, Vec::new());
         assert_eq!(stack.back(now), Popped::Screen);
         assert_eq!(stack.top(), None);
+    }
+
+    #[test]
+    fn a_program_left_for_home_and_opened_again_goes_back_to_its_root_before_home() {
+        let now = Instant::now();
+        let mut stack = Stack::default();
+        let chat = stack.push_as("chat", Arrival::Link);
+        stack.visit(chat, b"general/9".to_vec());
+        stack.pick(Tab::Home, now);
+        assert_eq!(stack.push("chat"), chat);
+        assert_eq!(stack.back(now), Popped::Place("chat", chat, Vec::new()));
+        assert_eq!(stack.top_seat(), Some(("chat", chat)));
+        assert_eq!(stack.back(now), Popped::Screen);
+        assert_eq!((stack.tab(), stack.top()), (Tab::Home, None));
     }
 
     #[test]

@@ -44,9 +44,14 @@ fn held_at(records: &[NetworkRecord], url: &str) -> Option<HeldAccess> {
 /// word, its access info when its sequence is higher and its invite when it brings one. True when
 /// it changed what is held.
 pub fn note_access(url: &str, fresh: Pass) -> bool {
-    let mut changed = false;
-    edit_networks(|records| changed = noted(records, url, fresh));
-    changed
+    let news = noted(&mut networks(), url, fresh.clone());
+    if news {
+        let url = url.to_owned();
+        edit_networks(move |records| {
+            noted(records, &url, fresh.clone());
+        });
+    }
+    news
 }
 
 fn noted(records: &mut [NetworkRecord], url: &str, fresh: Pass) -> bool {
@@ -101,9 +106,10 @@ fn reached_only(node: &[u8; 32]) -> String {
 
 /// This device's proof for the node at `url`, kept beside its access info.
 pub fn note_proof(url: &str, proof: Vec<u8>) {
-    edit_networks(|records| {
-        if let Some(held) = held_at(records, url) {
-            keep_access(records, url, Some(entry(&held.pass, Some(&proof))));
+    let url = url.to_owned();
+    edit_networks(move |records| {
+        if let Some(held) = held_at(records, &url) {
+            keep_access(records, &url, Some(entry(&held.pass, Some(&proof))));
         }
     });
 }
@@ -130,22 +136,28 @@ pub fn device_invite(url: &str) -> Option<(Vec<u8>, String)> {
 
 /// The invite the node at `url` was opened with is spent: only its access info stays.
 pub fn spend_invite(url: &str) {
-    edit_networks(|records| {
-        if let Some(held) = held_at(records, url) {
+    let url = url.to_owned();
+    edit_networks(move |records| {
+        if let Some(held) = held_at(records, &url) {
             let pass = Pass {
                 invite: None,
                 ..held.pass
             };
-            keep_access(records, url, Some(entry(&pass, held.proof.as_deref())));
+            keep_access(records, &url, Some(entry(&pass, held.proof.as_deref())));
         }
     });
 }
 
 /// Drops the access info held for the node at `url` where it is not `node`'s. True when it did.
 pub fn drop_another(url: &str, node: &[u8]) -> bool {
-    let mut dropped = false;
-    edit_networks(|records| dropped = another_dropped(records, url, node));
-    dropped
+    let another = another_dropped(&mut networks(), url, node);
+    if another {
+        let (url, node) = (url.to_owned(), node.to_owned());
+        edit_networks(move |records| {
+            another_dropped(records, &url, &node);
+        });
+    }
+    another
 }
 
 fn another_dropped(records: &mut [NetworkRecord], url: &str, node: &[u8]) -> bool {

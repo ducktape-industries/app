@@ -5,18 +5,36 @@ pub struct Words {
     pub loading: &'static str,
     pub stopped: &'static str,
     pub reload: &'static str,
+    pub kept: &'static str,
+    pub unread: &'static str,
+    pub again: &'static str,
+    pub held: &'static str,
+    pub outdated: &'static str,
+    pub full: &'static str,
 }
 
 pub const ENGLISH: Words = Words {
-    loading: "Loading ducktape",
+    loading: "Loading Ducktape",
     stopped: "The page stopped:",
     reload: "Reload to start again.",
+    kept: "What you keep here is still here, your key included.",
+    unread: "This browser could not read it just now, so Ducktape did not open.",
+    again: "Reload",
+    held: "Ducktape is updating. Close its other tabs to go on.",
+    outdated: "A newer Ducktape is open in another tab. Reload this one to go on.",
+    full: "This browser has no storage left for Ducktape.",
 };
 
 pub const KOREAN: Words = Words {
-    loading: "ducktape를 불러오는 중",
+    loading: "Ducktape를 불러오는 중",
     stopped: "페이지가 멈추었습니다:",
     reload: "새로 고침하면 다시 시작합니다.",
+    kept: "저장된 내용과 키는 그대로 있습니다.",
+    unread: "이 브라우저가 지금 그 내용을 읽지 못해 Ducktape를 열지 않았습니다.",
+    again: "새로 고침",
+    held: "Ducktape를 업데이트하고 있습니다. 열려 있는 다른 Ducktape 탭을 닫으면 이어집니다.",
+    outdated: "다른 탭에 더 새로운 Ducktape가 열려 있습니다. 이 탭을 새로 고치면 이어집니다.",
+    full: "이 브라우저에 Ducktape가 쓸 저장 공간이 남아 있지 않습니다.",
 };
 
 const TOKENS: &str = "/* tokens */";
@@ -43,6 +61,10 @@ pub fn index(template: &str) -> String {
 fn tokens() -> String {
     let sizes = [
         ("mono", design::type_scale::MONO),
+        ("body", design::type_scale::BODY),
+        ("title", design::type_scale::touch::BIG_TITLE),
+        ("text", design::type_scale::touch::BODY),
+        ("note", design::type_scale::touch::SECONDARY),
         ("inset", design::spacing::LG),
         ("ring", design::spacing::XL),
         ("ring-width", design::focus_mark::CONTROL_RING),
@@ -60,6 +82,7 @@ fn tokens() -> String {
 fn colours(palette: &design::Palette) -> String {
     [
         ("background", palette.background),
+        ("foreground", palette.foreground),
         ("muted", palette.muted),
         ("border", palette.border),
         ("danger", palette.danger),

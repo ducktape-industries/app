@@ -1,35 +1,17 @@
-//! Ending a network here as one screen walks it: the plan read first, the person's confirm, then
-//! each step in order, the links waiting on the chain's new heights until their request lands.
+//! Ending a network here as one screen draws it: the plan read first, the person's confirm, then
+//! whatever step `ducktape_teardown`'s walk answers, until it is over or a step is refused. The order
+//! is the walk's alone; this entity only runs what it says and tells who opened it how it ended.
 
-use ducktape_teardown::{
-    self as teardown, Consent, Ended, Ending, Link, Model, OnChain, Plan, What,
-};
-use gpui_kit::{Context, Entity, Subscription, Task};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use ducktape_teardown::{self as teardown, Ended, Ending, Next, OnChain, State, Step, Walk, Why};
+use gpui_kit::{Context, Entity, EventEmitter, Subscription, Task};
+use noded_client::Signer;
 
 use super::{Account, Chain, Session, spawn_on_runtime};
-use crate::backend::founding::Seat;
-
-/// One step the screen shows, and how it ended once it ran.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Row {
-    pub step: Step,
-    pub ended: Option<Ended>,
-}
-
-/// What one row does.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Step {
-    /// A link closed once its holder took the request, posted under this message id.
-    Link(Link, Option<String>),
-    /// A model account this account added on this node removed.
-    Model(Model),
-    /// This node taken out of the validators that keep the network running.
-    Leave,
-    /// This node stopped and taken off the service manager.
-    Stop,
-    /// One place on this computer deleted.
-    Place(What),
-}
+use crate::backend::NetworkPlace;
+use crate::backend::founding::{Seat, held_founder_key};
 
 /// Where the walk stands.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -41,11 +23,15 @@ pub enum Phase {
     Reading,
     /// The plan is shown and waits for the person's confirm.
     Confirming,
-    /// A step runs.
+    /// A step the network answers runs; closing leaves it, and the plan is read anew after.
+    Asking,
+    /// A step on this computer runs to its end.
     Running,
     /// The links wait for their requests to land; the steps after them wait for the links.
     Waiting,
-    /// Every step ran; a refused one says why.
+    /// The node left, and runs on until the epoch that counts on it closes.
+    HandingOver,
+    /// Every step ended, or one was refused and the rest did not run.
     Ended,
 }
 
@@ -60,129 +46,71 @@ pub struct Here {
 /// What the teardown screen draws.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TeardownState {
-    pub phase: Phase,
-    pub plan: Option<Result<Plan, String>>,
-    pub rows: Vec<Row>,
-    pub undone_confirmed: bool,
+    /// The network being ended.
+    pub ends: Option<teardown::Chain>,
+    /// No answer while the plan is read.
+    pub walk: Option<Result<Walk, Why>>,
     pub here: Option<Here>,
 }
 
-/// How the steps after the links ended, each `None` where it did not run.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct After {
-    pub models: Vec<(Model, Ended)>,
-    pub leave: Option<Ended>,
-    pub stop: Option<Ended>,
-    pub places: Vec<(What, Ended)>,
+/// How a teardown that was opened came to its end.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TeardownEvent {
+    /// Every step ended.
+    Over,
+    /// The person closed it with steps left.
+    Left,
 }
 
 impl TeardownState {
-    pub fn planned(&mut self, plan: Result<Plan, String>) {
-        self.rows = plan.as_ref().map(rows_of).unwrap_or_default();
-        self.plan = Some(plan);
-        self.phase = Phase::Confirming;
+    pub fn walk(&self) -> Option<&Walk> {
+        self.walk.as_ref()?.as_ref().ok()
     }
 
-    pub fn asked(&mut self, asked: Vec<(u64, Result<String, String>)>) {
-        for (link, posted) in asked {
-            let Some(row) = self.link_row(link) else {
-                continue;
-            };
-            match posted {
-                Ok(id) => {
-                    if let Step::Link(_, message) = &mut row.step {
-                        *message = Some(id);
-                    }
-                }
-                Err(why) => row.ended = Some(Ended::Refused(why)),
-            }
-        }
-        self.phase = Phase::Waiting;
-    }
-
-    pub fn link_ended(&mut self, link: u64, ended: Ended) {
-        if let Some(row) = self.link_row(link) {
-            row.ended = Some(ended);
-        }
-    }
-
-    pub fn waiting(&self) -> Vec<(u64, String)> {
-        let open = self.rows.iter().filter(|row| row.ended.is_none());
-        let links = open.filter_map(|row| match &row.step {
-            Step::Link(link, Some(id)) => Some((link.id, id.clone())),
-            _ => None,
-        });
-        links.collect()
-    }
-
-    pub fn links_settled(&self) -> bool {
-        let link = |row: &&Row| matches!(row.step, Step::Link(..));
-        self.rows.iter().filter(link).all(|row| row.ended.is_some())
-    }
-
-    pub fn stops_at_a_link(&mut self) -> bool {
-        let refused = |row: &Row| {
-            let link = matches!(row.step, Step::Link(..));
-            let refused = matches!(row.ended, Some(Ended::Refused(_)));
-            link && refused
+    pub fn phase(&self) -> Phase {
+        let walk = match (&self.ends, &self.walk) {
+            (None, _) => return Phase::Closed,
+            (Some(_), None) => return Phase::Reading,
+            (Some(_), Some(Err(_))) => return Phase::Confirming,
+            (Some(_), Some(Ok(walk))) => walk,
         };
-        let stops = self.rows.iter().any(refused);
-        if stops {
-            self.phase = Phase::Ended;
+        let running = walk.rows.iter().find(|row| row.state == State::Running);
+        match (walk.next(), running.map(|row| &row.step)) {
+            (Next::Confirm, _) => Phase::Confirming,
+            (Next::Wait, Some(Step::HandOver)) => Phase::HandingOver,
+            (Next::Wait, Some(step)) if step.on_the_network() => Phase::Asking,
+            (Next::Wait, None) => Phase::Waiting,
+            (Next::Run(_) | Next::Wait, _) => Phase::Running,
+            (Next::Refused | Next::Over, _) => Phase::Ended,
         }
-        stops
-    }
-
-    pub fn took(&mut self, after: After) {
-        for row in &mut self.rows {
-            row.ended = match &row.step {
-                Step::Link(..) => row.ended.take(),
-                Step::Model(model) => ended_of(&after.models, model),
-                Step::Leave => after.leave.clone(),
-                Step::Stop => after.stop.clone(),
-                Step::Place(what) => ended_of(&after.places, what),
-            };
-        }
-        self.phase = Phase::Ended;
     }
 
     pub fn all_gone(&self) -> bool {
-        let ended = self.phase == Phase::Ended;
-        let gone = |row: &Row| matches!(row.ended, Some(Ended::Done | Ended::Gone));
-        ended && self.rows.iter().all(gone)
-    }
-
-    pub fn needs_undone_confirmed(&self) -> bool {
-        let unread =
-            matches!(&self.plan, Some(Ok(plan)) if matches!(plan.chain, OnChain::Unreadable(_)));
-        unread && !self.undone_confirmed
+        self.walk().is_some_and(|walk| walk.next() == Next::Over)
     }
 
     pub fn ending(&self) -> Ending {
-        match &self.plan {
-            Some(Ok(plan)) => plan.ending(),
-            _ => self.here.as_ref().map_or(Ending::Node, Here::ending),
+        match self.walk() {
+            Some(walk) => walk.plan.ending(),
+            None => self.here.as_ref().map_or(Ending::Node, Here::ending),
         }
     }
 
-    pub fn offered_for(&self, chain: &teardown::Chain) -> Option<Ending> {
-        let here = self.here.as_ref().filter(|here| here.chain == *chain)?;
-        let answered = here.answered.is_some();
-        answered.then(|| here.ending())
+    /// What ending `chain` here does. A node kept here for it is always offered, whether or not the
+    /// app reaches the network.
+    pub fn offered_for(&self, chain: &teardown::Chain, node_here: bool) -> Option<Ending> {
+        let place = NetworkPlace::from(chain);
+        let here = self.here.as_ref();
+        let here = here.filter(|here| NetworkPlace::from(&here.chain).is(&place));
+        let answered = here.filter(|here| here.answered.is_some());
+        let told = answered.map(Here::ending);
+        told.or(node_here.then_some(Ending::Node))
     }
 
-    fn restarted(&mut self, phase: Phase) {
-        let here = self.here.take();
-        *self = TeardownState {
-            phase,
-            here,
-            ..TeardownState::default()
-        };
-    }
-
-    fn link_row(&mut self, link: u64) -> Option<&mut Row> {
-        let is_link = |row: &&mut Row| matches!(&row.step, Step::Link(at, _) if at.id == link);
-        self.rows.iter_mut().find(is_link)
+    fn walked(&mut self, edit: impl FnOnce(&mut Walk)) {
+        if let Some(Ok(walk)) = &mut self.walk {
+            edit(walk);
+        }
     }
 }
 
@@ -195,45 +123,38 @@ impl Here {
     }
 }
 
-fn ended_of<T: PartialEq>(ended: &[(T, Ended)], wanted: &T) -> Option<Ended> {
-    let found = ended.iter().find(|(what, _)| what == wanted);
-    found.map(|(_, ended)| ended.clone())
+impl From<&teardown::Chain> for NetworkPlace {
+    fn from(chain: &teardown::Chain) -> Self {
+        NetworkPlace {
+            network: chain.name.clone(),
+            founded: chain.founded,
+            genesis: chain.genesis,
+        }
+    }
 }
 
-pub fn rows_of(plan: &Plan) -> Vec<Row> {
-    let mut steps = Vec::new();
-    if let OnChain::Read(standing) = &plan.chain {
-        if standing.ends_network() {
-            let links = standing.links.iter().cloned();
-            steps.extend(links.map(|link| Step::Link(link, None)));
-        }
-        steps.extend(standing.models.iter().cloned().map(Step::Model));
-        if standing.leaves() {
-            steps.push(Step::Leave);
-        }
-    }
-    if plan.node.is_some() {
-        steps.push(Step::Stop);
-    }
-    steps.extend(
-        teardown::deleted_in_order(plan)
-            .into_iter()
-            .map(Step::Place),
-    );
-    let rows = steps.into_iter().map(|step| Row { step, ended: None });
-    rows.collect()
+/// A founding given up, with what it keeps of its node and its founder's key.
+#[derive(Clone)]
+pub struct GivenUp {
+    pub workspace: Option<PathBuf>,
+    pub endpoint: String,
+    pub keyring: Option<String>,
+    pub signer: Option<Arc<dyn Signer>>,
 }
 
 /// Ending a network here: the plan, the confirm and each step, as [`TeardownState`] says.
 pub struct Teardown {
     state: TeardownState,
-    asked: Option<teardown::Chain>,
+    founding: Option<GivenUp>,
+    seat: Result<Arc<Seat>, String>,
     account: Entity<Account>,
     call: Option<Task<()>>,
     offering: Option<Task<()>>,
     _chain: Subscription,
     _session: Subscription,
 }
+
+impl EventEmitter<TeardownEvent> for Teardown {}
 
 impl Teardown {
     pub fn new(
@@ -248,7 +169,8 @@ impl Teardown {
         });
         Self {
             state: TeardownState::default(),
-            asked: None,
+            founding: None,
+            seat: Err(String::new()),
             account,
             call: None,
             offering: None,
@@ -259,6 +181,17 @@ impl Teardown {
 
     pub fn get(&self) -> &TeardownState {
         &self.state
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn seed(&mut self, ends: teardown::Chain, walk: Walk, cx: &mut Context<Self>) {
+        self.edit(
+            |state| {
+                state.ends = Some(ends);
+                state.walk = Some(Ok(walk));
+            },
+            cx,
+        );
     }
 
     fn in_hand_moved(&mut self, session: &Entity<Session>, cx: &mut Context<Self>) {
@@ -304,412 +237,243 @@ impl Teardown {
     }
 
     pub fn open(&mut self, chain: teardown::Chain, cx: &mut Context<Self>) {
+        self.founding = None;
+        self.read(chain, cx);
+    }
+
+    pub fn give_up(&mut self, chain: teardown::Chain, founding: GivenUp, cx: &mut Context<Self>) {
+        self.founding = Some(founding);
+        self.read(chain, cx);
+    }
+
+    fn read(&mut self, chain: teardown::Chain, cx: &mut Context<Self>) {
         let Some(computer) = crate::contract::os().computer() else {
             return;
         };
-        self.asked = Some(chain.clone());
-        self.edit(|state| state.restarted(Phase::Reading), cx);
-        let (client, network, me) = self.reached(cx);
+        let ends = chain.clone();
+        self.edit(
+            |state| {
+                state.ends = Some(ends);
+                state.walk = None;
+            },
+            cx,
+        );
+        let founding = self.founding.clone();
+        let kept = founding.as_ref().and_then(|kept| kept.workspace.clone());
+        let account = self.account.read(cx);
+        let (client, network) = (account.client(), account.seat().clone());
         let job = async move {
-            let seat = me.and_then(|_| Seat::new(client, &network).ok());
-            let node = seat.as_ref().map(Seat::node);
-            teardown::plan(computer, node.as_ref(), me.unwrap_or_default(), chain).await
+            let seat = match founding {
+                Some(founding) => founder_seat(founding, &chain).await,
+                None => Seat::new(client, &network),
+            };
+            let reach = seat.as_ref().map(|seat| (seat.reach(), seat.keys()));
+            let asked = match &reach {
+                Ok((reach, keys)) => Ok((reach, *keys)),
+                Err(why) => Err((*why).clone()),
+            };
+            let plan = teardown::plan(computer, asked, &chain, kept).await;
+            drop(reach);
+            (seat.map(Arc::new), plan)
         };
-        self.call = Some(spawn_on_runtime(cx, job, |this, plan, cx| {
+        self.call = Some(spawn_on_runtime(cx, job, |this, (seat, plan), cx| {
             this.call = None;
-            this.edit(|state| state.planned(plan), cx);
+            this.seat = seat;
+            this.edit(|state| state.walk = Some(plan.map(Walk::new)), cx);
         }));
     }
 
     pub fn again(&mut self, cx: &mut Context<Self>) {
-        let Some(chain) = self.asked.clone() else {
-            return;
-        };
-        self.open(chain, cx);
+        let only_here = self.state.walk().is_some_and(Walk::only_here);
+        match (only_here, self.state.ends.clone()) {
+            (true, _) => {
+                self.edit(|state| state.walked(Walk::retry), cx);
+                self.advance(cx);
+            }
+            (false, Some(chain)) => self.read(chain, cx),
+            (false, None) => {}
+        }
     }
 
     pub fn confirm_undone(&mut self, confirmed: bool, cx: &mut Context<Self>) {
-        self.edit(|state| state.undone_confirmed = confirmed, cx);
+        self.edit(
+            |state| state.walked(|walk| walk.confirm_undone(confirmed)),
+            cx,
+        );
+    }
+
+    pub fn take(&mut self, workspace: &Path, taken: bool, cx: &mut Context<Self>) {
+        self.edit(|state| state.walked(|walk| walk.take(workspace, taken)), cx);
     }
 
     pub fn close(&mut self, cx: &mut Context<Self>) {
         self.call = None;
-        self.edit(|state| state.restarted(Phase::Closed), cx);
+        self.founding = None;
+        self.seat = Err(String::new());
+        let left = self.state.ends.is_some() && !self.state.all_gone();
+        self.edit(
+            |state| {
+                state.ends = None;
+                state.walk = None;
+            },
+            cx,
+        );
+        if left {
+            cx.emit(TeardownEvent::Left);
+        }
     }
 
     pub fn end(&mut self, cx: &mut Context<Self>) {
-        let confirming = self.state.phase == Phase::Confirming;
-        let unconfirmed = self.state.needs_undone_confirmed();
-        let held_back = !confirming || unconfirmed;
-        if held_back {
+        if self.state.phase() != Phase::Confirming {
             return;
         }
-        self.edit(|state| state.phase = Phase::Running, cx);
-        let links: Vec<Link> = (self.state.rows.iter())
-            .filter_map(|row| match &row.step {
-                Step::Link(link, _) => Some(link.clone()),
-                _ => None,
-            })
-            .collect();
-        if links.is_empty() {
-            return self.after_links(cx);
-        }
-        let (client, network, me) = self.reached(cx);
-        let me = me.unwrap_or_default();
-        let job = async move {
-            let seat = Seat::new(client, &network)?;
-            let node = seat.node();
-            let mut asked = Vec::new();
-            for link in links {
-                let posted = teardown::ask_peer(&node, me, &link).await;
-                asked.push((link.id, posted));
-            }
-            Ok::<_, String>(asked)
+        self.edit(|state| state.walked(Walk::confirm), cx);
+        self.advance(cx);
+    }
+
+    fn advance(&mut self, cx: &mut Context<Self>) {
+        let Some(computer) = crate::contract::os().computer() else {
+            return;
         };
-        self.call = Some(spawn_on_runtime(cx, job, |this, asked, cx| {
+        let mut started = None;
+        self.edit(
+            |state| {
+                state.walked(|walk| {
+                    let Next::Run(at) = walk.next() else {
+                        return;
+                    };
+                    let step = walk.started(at);
+                    started = step.map(|step| (at, step, walk.clone()));
+                });
+            },
+            cx,
+        );
+        let Some((at, step, walk)) = started else {
+            if self.state.all_gone() {
+                cx.emit(TeardownEvent::Over);
+            }
+            return;
+        };
+        if matches!(step, Step::Place(_)) {
+            self.let_go_of_the_key(cx);
+        }
+        let seat = self.seat.clone();
+        let job = async move {
+            let reach = seat.as_ref().map(|seat| seat.reach());
+            let reach = reach.as_ref().map_err(|why| (*why).clone());
+            teardown::run(&step, &walk, computer, reach).await
+        };
+        self.call = Some(spawn_on_runtime(cx, job, move |this, ended, cx| {
             this.call = None;
-            match asked {
-                Ok(asked) => this.edit(|state| state.asked(asked), cx),
-                Err(why) => {
-                    let refused = this.state.waiting_links().into_iter();
-                    let all = refused.map(|link| (link, Err(why.clone()))).collect();
-                    this.edit(|state| state.asked(all), cx)
-                }
-            };
-            this.settle(cx);
+            this.edit(|state| state.walked(|walk| walk.took(at, ended)), cx);
+            this.advance(cx);
         }));
+    }
+
+    fn let_go_of_the_key(&mut self, cx: &Context<Self>) {
+        self.seat = Err("The key is being deleted.".to_owned());
+        let in_hand = self.state.here.as_ref().map(|here| &here.chain);
+        let in_hand = in_hand.map(NetworkPlace::from);
+        let ends = self.state.ends.as_ref().map(NetworkPlace::from);
+        let ends_it = in_hand.is_some_and(|here| ends.is_some_and(|ends| ends.is(&here)));
+        if ends_it {
+            self.account.read(cx).seat().drop_key();
+        }
     }
 
     pub fn close_without_knowing(&mut self, link: u64, cx: &mut Context<Self>) {
-        let waiting = self.state.phase == Phase::Waiting;
-        if !waiting {
+        if self.state.phase() != Phase::Waiting {
             return;
         }
-        let Some(reached) = self.reached_programs() else {
+        let (Some(reached), Ok(seat)) = (self.reached(), self.seat.clone()) else {
             return;
         };
-        let (client, network, me) = self.reached(cx);
-        let me = me.unwrap_or_default();
-        let job = async move {
-            let seat = Seat::new(client, &network)?;
-            Ok::<_, String>(teardown::close_link(&seat.node(), &reached, me, link).await)
-        };
-        self.call = Some(spawn_on_runtime(cx, job, move |this, closed, cx| {
+        let job = async move { teardown::close_link(&seat.node(), &reached, link).await };
+        self.call = Some(spawn_on_runtime(cx, job, move |this, ended, cx| {
             this.call = None;
-            let ended = closed.unwrap_or_else(Ended::Refused);
-            this.edit(|state| state.link_ended(link, ended), cx);
-            this.settle(cx);
+            this.edit(
+                |state| state.walked(|walk| walk.link_ended(link, ended)),
+                cx,
+            );
+            this.advance(cx);
         }));
     }
 
+    pub fn go_on_without_knowing(&mut self, cx: &mut Context<Self>) {
+        let walk = self.state.walk();
+        let passable = walk.is_some_and(|walk| walk.rows.iter().any(|row| walk.passable(row)));
+        if !passable {
+            return;
+        }
+        self.call = None;
+        self.edit(|state| state.walked(Walk::pass_unknown), cx);
+        self.advance(cx);
+    }
+
+    /// Deletes it on this computer now, whatever a step waits for or was refused for.
+    pub fn delete_here(&mut self, cx: &mut Context<Self>) {
+        if !self.state.walk().is_some_and(Walk::insistable) {
+            return;
+        }
+        self.call = None;
+        self.edit(|state| state.walked(Walk::insist), cx);
+        self.advance(cx);
+    }
+
     fn height_moved(&mut self, cx: &mut Context<Self>) {
-        let waiting = self.state.phase == Phase::Waiting;
+        let waiting = self.state.phase() == Phase::Waiting;
         let idle = self.call.is_none();
         let rereads = waiting && idle;
         if !rereads {
             return;
         }
-        let Some(reached) = self.reached_programs() else {
+        let (Some(reached), Ok(seat)) = (self.reached(), self.seat.clone()) else {
             return;
         };
-        let links = self.state.waiting();
-        let (client, network, me) = self.reached(cx);
-        let me = me.unwrap_or_default();
+        let links = self.state.walk().map(Walk::asked).unwrap_or_default();
         let job = async move {
-            let seat = Seat::new(client, &network)?;
             let node = seat.node();
-            let mut closed = Vec::new();
+            let mut closed: Vec<(u64, Ended)> = Vec::new();
             for (link, id) in links {
-                let landed = teardown::close_when_delivered(&node, &reached, me, link, &id).await;
+                let landed = teardown::close_when_delivered(&node, &reached, link, &id).await;
                 if let Ok(Some(ended)) = landed {
                     closed.push((link, ended));
                 }
             }
-            Ok::<_, String>(closed)
+            closed
         };
         self.call = Some(spawn_on_runtime(cx, job, |this, closed, cx| {
             this.call = None;
-            for (link, ended) in closed.unwrap_or_default() {
-                this.edit(|state| state.link_ended(link, ended), cx);
+            for (link, ended) in closed {
+                this.edit(
+                    |state| state.walked(|walk| walk.link_ended(link, ended)),
+                    cx,
+                );
             }
-            this.settle(cx);
+            this.advance(cx);
         }));
     }
 
-    fn settle(&mut self, cx: &mut Context<Self>) {
-        let waiting = self.state.phase == Phase::Waiting;
-        let settled = self.state.links_settled();
-        let goes_on = waiting && settled;
-        if !goes_on {
-            return;
-        }
-        let mut stopped = false;
-        self.edit(|state| stopped = state.stops_at_a_link(), cx);
-        if !stopped {
-            self.after_links(cx);
-        }
-    }
-
-    fn after_links(&mut self, cx: &mut Context<Self>) {
-        let Some(computer) = crate::contract::os().computer() else {
-            return;
-        };
-        let Some(Ok(plan)) = self.state.plan.clone() else {
-            return;
-        };
-        let consent = match self.state.undone_confirmed {
-            true => Consent::PlanWithChainUndone,
-            false => Consent::Plan,
-        };
-        self.edit(|state| state.phase = Phase::Running, cx);
-        let (client, network, _) = self.reached(cx);
-        let job = async move { after(computer, client, network, plan, consent).await };
-        self.call = Some(spawn_on_runtime(cx, job, |this, after, cx| {
-            this.call = None;
-            this.edit(|state| state.took(after), cx);
-        }));
-    }
-
-    fn reached(
-        &self,
-        cx: &Context<Self>,
-    ) -> (
-        noded_client::Client,
-        crate::backend::NetworkSeat,
-        Option<u64>,
-    ) {
-        let account = self.account.read(cx);
-        let me = match account.get().account {
-            Some(Some((number, _))) => Some(number),
-            _ => None,
-        };
-        (account.client(), account.seat().clone(), me)
-    }
-
-    fn reached_programs(&self) -> Option<teardown::Reached> {
-        match &self.state.plan {
-            Some(Ok(Plan {
-                chain: OnChain::Read(standing),
-                ..
-            })) => Some(standing.reached.clone()),
+    fn reached(&self) -> Option<teardown::Reached> {
+        match &self.state.walk()?.plan.chain {
+            OnChain::Read(standing) => Some(standing.reached.clone()),
             _ => None,
         }
     }
 }
 
-impl TeardownState {
-    fn waiting_links(&self) -> Vec<u64> {
-        let links = self.rows.iter().filter_map(|row| match &row.step {
-            Step::Link(link, None) => Some(link.id),
-            _ => None,
-        });
-        links.collect()
-    }
-}
-
-async fn after(
-    computer: &'static dyn teardown::Computer,
-    client: noded_client::Client,
-    network: crate::backend::NetworkSeat,
-    plan: Plan,
-    consent: Consent,
-) -> After {
-    let mut after = After::default();
-    let models = match &plan.chain {
-        OnChain::Read(standing) => standing.models.clone(),
-        _ => Vec::new(),
+async fn founder_seat(founding: GivenUp, chain: &teardown::Chain) -> Result<Seat, String> {
+    let signer = match founding.signer {
+        Some(signer) => signer,
+        None => {
+            let held = held_founder_key(founding.keyring, &chain.name, chain.founded).await?;
+            held.1
+        }
     };
-    if !models.is_empty() {
-        let seat = Seat::new(client, &network);
-        for model in models {
-            let ended = match &seat {
-                Ok(seat) => teardown::remove_model(&seat.node(), &model).await,
-                Err(why) => Ended::Refused(why.clone()),
-            };
-            after.models.push((model, ended));
-        }
-    }
-    let left = teardown::leave(computer, &plan).await;
-    let refused = matches!(left, Ended::Refused(_));
-    after.leave = Some(left);
-    if refused {
-        return after;
-    }
-    network.drop_key();
-    after.stop = Some(teardown::stop_node(computer, &plan).await);
-    match teardown::remove_local(computer, &plan, consent).await {
-        Ok(places) => after.places = places,
-        Err(why) => {
-            let unremoved = teardown::deleted_in_order(&plan).into_iter();
-            after.places = unremoved
-                .map(|what| (what, Ended::Refused(why.clone())))
-                .collect();
-        }
-    }
-    after
+    let client = crate::backend::rpc_client(&founding.endpoint);
+    Ok(Seat::founder(client, &chain.name, signer))
 }
 
 #[cfg(test)]
-mod tests {
-    use std::path::PathBuf;
-
-    use ducktape_teardown::{
-        Ended, Ending, Link, Model, OnChain, Plan, Reached, Standing, What, Workspace,
-    };
-
-    use super::{After, Here, Phase, Step, TeardownState, rows_of};
-
-    fn ending(validators: usize) -> Plan {
-        let standing = Standing {
-            reached: Reached {
-                valset: "valset".to_owned(),
-                crosspond: Some("crosspond".to_owned()),
-                node_key: vec![1],
-            },
-            validators,
-            validating: true,
-            links: vec![Link {
-                id: 4,
-                name: "pond-house".to_owned(),
-                confirmed: true,
-            }],
-            models: vec![Model {
-                provider: "anthropic".to_owned(),
-                name: "claude-1".to_owned(),
-            }],
-        };
-        Plan {
-            ends: ducktape_teardown::Chain {
-                name: "ending".to_owned(),
-                founded: 1,
-                genesis: None,
-            },
-            chain: OnChain::Read(standing),
-            node: Some(Workspace {
-                path: PathBuf::from("/home/p/.ducktape/nodes/1a2b3c4d"),
-                bytes: 1,
-            }),
-            places: Vec::new(),
-        }
-    }
-
-    #[test]
-    fn the_one_validator_closes_its_links_and_one_beside_others_leaves_instead() {
-        let alone: Vec<Step> = rows_of(&ending(1))
-            .into_iter()
-            .map(|row| row.step)
-            .collect();
-        assert!(matches!(alone[0], Step::Link(_, None)));
-        assert!(!alone.contains(&Step::Leave));
-        let beside: Vec<Step> = rows_of(&ending(3))
-            .into_iter()
-            .map(|row| row.step)
-            .collect();
-        assert!(!beside.iter().any(|step| matches!(step, Step::Link(..))));
-        let leave = beside.iter().position(|step| *step == Step::Leave);
-        let stop = beside.iter().position(|step| *step == Step::Stop);
-        assert!(leave < stop, "{beside:?}");
-    }
-
-    #[test]
-    fn the_steps_after_a_link_wait_until_its_request_lands_or_it_is_closed() {
-        let mut state = TeardownState::default();
-        state.planned(Ok(ending(1)));
-        assert_eq!(state.phase, Phase::Confirming);
-        state.asked(vec![(4, Ok("teardown-5-4".to_owned()))]);
-        assert_eq!(state.phase, Phase::Waiting);
-        assert_eq!(state.waiting(), vec![(4, "teardown-5-4".to_owned())]);
-        assert!(!state.links_settled());
-        state.link_ended(4, Ended::Done);
-        assert!(state.links_settled());
-        assert!(state.waiting().is_empty());
-    }
-
-    #[test]
-    fn a_refused_leave_stops_the_walk_and_nothing_after_it_ran() {
-        let mut state = TeardownState::default();
-        state.planned(Ok(ending(3)));
-        let model = Model {
-            provider: "anthropic".to_owned(),
-            name: "claude-1".to_owned(),
-        };
-        state.took(After {
-            models: vec![(model, Ended::Done)],
-            leave: Some(Ended::Refused("the last validator cannot leave".to_owned())),
-            stop: None,
-            places: Vec::new(),
-        });
-        assert_eq!(state.phase, Phase::Ended);
-        let stop = state.rows.iter().find(|row| row.step == Step::Stop);
-        assert_eq!(stop.and_then(|row| row.ended.clone()), None);
-        let workspace = What::Workspace(PathBuf::from("/home/p/.ducktape/local"));
-        let place = state
-            .rows
-            .iter()
-            .find(|row| row.step == Step::Place(workspace.clone()));
-        assert_eq!(place.and_then(|row| row.ended.clone()), None);
-        assert!(!state.all_gone());
-    }
-
-    #[test]
-    fn a_refused_link_stops_the_walk_before_anything_after_it() {
-        let mut state = TeardownState::default();
-        state.planned(Ok(ending(1)));
-        state.asked(vec![(4, Err("the pond room is gone".to_owned()))]);
-        assert!(state.links_settled());
-        assert!(state.stops_at_a_link());
-        assert_eq!(state.phase, Phase::Ended);
-        let after_the_link = state.rows.iter().skip(1);
-        assert!(after_the_link.into_iter().all(|row| row.ended.is_none()));
-        assert!(!state.all_gone());
-    }
-
-    #[test]
-    fn the_sheet_names_the_plans_ending_and_before_it_what_this_computer_told() {
-        let chain = ducktape_teardown::Chain {
-            name: "ending".to_owned(),
-            founded: 1,
-            genesis: None,
-        };
-        let mut state = TeardownState {
-            here: Some(Here {
-                chain: chain.clone(),
-                answered: None,
-            }),
-            ..TeardownState::default()
-        };
-        assert_eq!(
-            state.offered_for(&chain),
-            None,
-            "offered before it was read"
-        );
-        state.here = Some(Here {
-            chain: chain.clone(),
-            answered: Some(Ok(Ending::Keys)),
-        });
-        assert_eq!(state.offered_for(&chain), Some(Ending::Keys));
-        let other = ducktape_teardown::Chain {
-            name: "ending".to_owned(),
-            founded: 2,
-            genesis: None,
-        };
-        assert_eq!(state.offered_for(&other), None, "offered on another chain");
-        assert_eq!(state.ending(), Ending::Keys);
-        state.planned(Ok(ending(3)));
-        assert_eq!(state.ending(), Ending::Validator, "the plan tells it apart");
-        state.restarted(Phase::Closed);
-        assert!(state.plan.is_none());
-        assert_eq!(state.offered_for(&chain), Some(Ending::Keys));
-    }
-
-    #[test]
-    fn an_unread_chain_waits_for_its_steps_to_be_confirmed_undone() {
-        let mut state = TeardownState::default();
-        let mut plan = ending(1);
-        plan.chain = OnChain::Unreadable("no answer".to_owned());
-        state.planned(Ok(plan));
-        assert!(state.needs_undone_confirmed());
-        state.undone_confirmed = true;
-        assert!(!state.needs_undone_confirmed());
-    }
-}
+#[path = "teardown_tests.rs"]
+mod tests;

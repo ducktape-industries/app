@@ -2,7 +2,7 @@
 //! A write is signed again only when no block carries the frame before it; one whose fate the node cannot tell
 //! ends [`Landed::Unknown`]. [`Landing`] takes the steps, and [`land`] drives it.
 
-use crate::wire::{Covers, Frame, Located, Receipt, Tip, TxFind, TxFound, salt};
+use crate::wire::{self, Covers, Frame, Located, Receipt, Tip, TxFind, TxFound, salt};
 use crate::{Client, Error, Result, SignError, Signer};
 use abi::Refusal;
 
@@ -135,7 +135,7 @@ impl Landing {
         match &self.frame {
             None => Holding::Unsigned,
             Some(frame) => Holding::Signed {
-                first: frame.body.first_height(),
+                first: frame.body.anchor.height + 1,
                 until: frame.body.until(),
                 sent: self.sent,
                 may_be_held: self.may_be_held,
@@ -168,7 +168,7 @@ impl Landing {
                 }
                 Next::Sign => {
                     let payload = self.payload.clone();
-                    let signed = Frame::sign(
+                    let signed = wire::sign(
                         signer,
                         &self.network,
                         tip,

@@ -254,11 +254,10 @@ fn counted_changes_node(
     }
 }
 
-/// Two subscriptions to one program's changes on one node, as two
-/// accounts' notifiers of it on a host with no screen (or a program's pane
-/// and its notifier in the app): ONE socket to the node, and each hears
-/// every block it publishes. The node sends each block once both took the
-/// one before, as a block's time apart lets a view that keeps up.
+/// Two subscriptions to one program's changes on one node, as a program's
+/// pane and its notifier: ONE socket to the node, and each hears every
+/// block it publishes. The node sends each block once both took the one
+/// before, as a block's time apart lets a view that keeps up.
 #[test]
 fn followers_of_one_programs_changes_share_one_socket() {
     let paced = std::sync::Arc::new(tokio::sync::Semaphore::new(0));
@@ -441,7 +440,7 @@ async fn answer(stream: &mut tokio::net::TcpStream, status: &str, body: &[u8]) {
 /// nothing meanwhile (no refusal, no re-read), and once the node is back
 /// the socket opens again: the follower re-reads once, then hears its
 /// blocks. Before, the one reopen at the drop met the 502 and ended the
-/// feed for good: pushd, which reconnects nothing, went deaf.
+/// feed for good, and a host that reconnects nothing went deaf.
 #[test]
 fn a_feed_whose_node_goes_away_opens_again_once_it_answers() {
     use std::sync::atomic::Ordering::SeqCst;
@@ -1835,10 +1834,10 @@ fn a_request_is_stale_once_its_network_moved_on() {
     assert_eq!(refused(&mut view, 3).0, refusal::STALE_CONNECTION);
 }
 
-/// A `program.query` goes out signed by its recipient's reader where it
-/// has one, else by the key seated for its network.
+/// A `program.query` goes out signed by the key seated for its network, else by the device's
+/// reader.
 #[test]
-fn a_query_is_signed_by_its_recipients_reader_else_its_networks_seated_key() {
+fn a_query_is_signed_by_its_networks_seated_key_else_the_devices_reader() {
     use commonware_cryptography::Signer as _;
     let seated = commonware_cryptography::ed25519::PrivateKey::from_seed(61);
     let seated_key = noded_client::Signer::public_key(&seated).to_vec();
@@ -1864,7 +1863,7 @@ fn a_query_is_signed_by_its_recipients_reader_else_its_networks_seated_key() {
         target: "chat".into(),
         body: Vec::new(),
     });
-    let mut node = Node {
+    let node = Node {
         client: RpcClient::new(format!("http://{address}")),
         network: "other-network".into(),
         seat: Some(crate::backend::test_seat("other-network")),
@@ -1874,9 +1873,9 @@ fn a_query_is_signed_by_its_recipients_reader_else_its_networks_seated_key() {
     node.client.heard_capabilities(Default::default());
     handle().block_on(query(node.clone(), ask.clone())).unwrap();
     assert_eq!(signed.recv().unwrap(), seated_key, "its network's own");
+    let unseated = Node { seat: None, ..node };
+    handle().block_on(query(unseated, ask)).unwrap();
     let reader = crate::contract::os().reader();
-    node.on = node.on.clone().reading_as(Some(reader.clone()));
-    handle().block_on(query(node, ask)).unwrap();
     let reader = noded_client::Signer::public_key(&*reader).to_vec();
     assert_eq!(signed.recv().unwrap(), reader);
     assert_ne!(reader, seated_key);
@@ -2098,7 +2097,7 @@ async fn serve_watch(
                 (false, noded::Pushed::Block { height, root, writes, .. }) => {
                     abi::encode(&noded::Change { height, root, writes })
                 }
-                (false, noded::Pushed::Answer { .. } | noded::Pushed::Flushed { .. }) => continue,
+                (false, _) => continue,
             },
             () = cut.notified() => return,
         };

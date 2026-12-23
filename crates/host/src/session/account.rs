@@ -16,7 +16,8 @@
 //! What other entities do for it follows through events: a notice
 //! (`AccountEvent::Done`, `Toast`), Help opened greeted for a new
 //! account or a network's founder (`Welcome`, `Windows`), "Add a device…" closing once approved
-//! (`Approved`, `Windows`).
+//! (`Approved`, `Windows`), an account whose one key this device may clear
+//! (`OnlyKeyMayGo`, `telling`).
 
 use super::{AccountStep, Known, Prefs, Screen, Slice, spawn_on_runtime};
 use crate::backend;
@@ -51,6 +52,18 @@ pub struct AccountState {
     pub guest_signs_with_home_key: bool,
     pub askable: Option<AskableAgents>,
     pub recovery_to_move: bool,
+    pub keys_kept: KeysKept,
+}
+
+/// Whether this device keeps its keys until the person removes them ([`contract::OsServices::keeps_keys`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum KeysKept {
+    #[default]
+    Kept,
+    /// Asked, and not answered yet.
+    Asking,
+    /// It may clear them: an account needs another way in than this device's key.
+    MayGo,
 }
 
 /// The agents harness says `reader` may ask on `network`, as Spotlight's Ask offers them, or
@@ -126,6 +139,8 @@ pub enum AccountEvent {
     Welcome,
     /// Another device approved: its dialog closes.
     Approved,
+    /// Whether the account's one key is on a device that may clear it.
+    OnlyKeyMayGo(bool),
 }
 
 #[derive(PartialEq)]
@@ -156,6 +171,9 @@ pub struct Account {
     unanswered: Option<Unanswered>,
     guest: Option<Visit>,
     holds_key: bool,
+    /// A key of this device and whether its account has it alone, once its keys are counted.
+    one_key: Option<(String, bool)>,
+    recovery_key_due: bool,
 }
 
 impl EventEmitter<AccountEvent> for Account {}
@@ -193,6 +211,8 @@ impl Account {
             unanswered: None,
             guest: None,
             holds_key: false,
+            one_key: None,
+            recovery_key_due: false,
         }
     }
 
@@ -357,6 +377,10 @@ impl Account {
         if key == self.state.key {
             return;
         }
+        if self.moves_to(&key) {
+            self.edit(|state| state.key = key, cx);
+            return self.resolve(cx);
+        }
         let shown = self.state.signer_key().to_owned();
         self.edit(
             |state| {
@@ -382,6 +406,16 @@ impl Account {
         }
     }
 
+    fn moves_to(&self, key: &backend::KeySeat) -> bool {
+        let (backend::KeySeat::Open(shown), backend::KeySeat::Open(seated)) =
+            (&self.state.key, key)
+        else {
+            return false;
+        };
+        let device = self.seat.device_keys();
+        [shown, seated].iter().all(|key| device.contains(key))
+    }
+
     /// Everything that belonged to the network being left: its seated key
     /// (the seat is one for the whole app), the account it resolved to, and
     /// any sign-in half done. Dropping the tasks cancels them; an account
@@ -404,6 +438,8 @@ impl Account {
         self.seat.unseat(cx.entity_id().as_u64());
         self.seat = self.keys.of("", "");
         self.keyring.clear();
+        self.one_key = None;
+        self.recovery_key_due = false;
         self.approve_code.clear();
         self.approve_found = None;
         let welcome = self.state.welcome;
@@ -443,6 +479,7 @@ impl Account {
         if self.guest.is_some() || self.keyring.is_empty() {
             return;
         }
+        self.ask_keys_kept(cx);
         let Some(work) = self.seat.open_key(self.client(), &self.keyring, unlock) else {
             return;
         };
@@ -452,6 +489,36 @@ impl Account {
         })
         .detach();
         self.seat_moved(cx);
+    }
+
+    fn ask_keys_kept(&mut self, cx: &mut Context<Self>) {
+        use futures::FutureExt as _;
+        let mut asked = contract::os().keeps_keys();
+        if let Some(kept) = (&mut asked).now_or_never() {
+            return self.keys_kept(kept, cx);
+        }
+        self.edit(|state| state.keys_kept = KeysKept::Asking, cx);
+        spawn_on_runtime(cx, asked, |this, kept, cx| this.keys_kept(kept, cx)).detach();
+    }
+
+    fn keys_kept(&mut self, kept: bool, cx: &mut Context<Self>) {
+        let kept = match kept {
+            true => KeysKept::Kept,
+            false => KeysKept::MayGo,
+        };
+        self.edit(|state| state.keys_kept = kept, cx);
+        self.tell_an_only_key(cx);
+    }
+
+    fn tell_an_only_key(&mut self, cx: &mut Context<Self>) {
+        let seated = self.state.signer_key();
+        let counted = self.one_key.as_ref().filter(|(key, _)| key == seated);
+        let may_go = match (self.state.keys_kept, counted.map(|(_, one)| *one)) {
+            (KeysKept::Kept, _) | (_, Some(false)) => false,
+            (KeysKept::MayGo, Some(true)) => true,
+            (KeysKept::Asking, _) | (KeysKept::MayGo, None) => return,
+        };
+        cx.emit(AccountEvent::OnlyKeyMayGo(may_go));
     }
 
     /// Unlock: this device's OS-kept key reopened (after a Lock). A
@@ -726,6 +793,10 @@ impl Account {
             self.read_askable(reader, cx);
             self.move_key(reader, cx);
         }
+        let due = std::mem::take(&mut self.recovery_key_due);
+        if due {
+            self.recovery_key_wanted(cx);
+        }
     }
 
     fn move_key(&mut self, account: u64, cx: &mut Context<Self>) {
@@ -741,16 +812,34 @@ impl Account {
         let work = async move {
             backend::upgrade::move_key(&client, &seat, &keyring, account, opened_keys).await
         };
-        self.key_move = Some(spawn_on_runtime(
-            cx,
-            work,
-            move |this, moved, cx| match moved {
+        self.key_move = Some(spawn_on_runtime(cx, work, move |this, moved, cx| {
+            this.count_keys(account, cx);
+            match moved {
                 Ok(()) => this.read_recovery_words(account, cx),
                 Err(error) => {
                     tracing::info!(target: "ducktape::app", %error, "this device stays on its classical key")
                 }
-            },
-        ));
+            }
+        }));
+    }
+
+    fn count_keys(&mut self, account: u64, cx: &mut Context<Self>) {
+        if self.state.keys_kept == KeysKept::Kept {
+            return;
+        }
+        let (client, seat) = (self.client(), self.seat.clone());
+        let key = self.state.signer_key().to_owned();
+        let work = async move { backend::identity::keys_held(&client, &seat, account).await };
+        spawn_on_runtime(cx, work, |this, held, cx| match held {
+            Ok(held) => {
+                this.one_key = Some((key, held == 1));
+                this.tell_an_only_key(cx);
+            }
+            Err(error) => {
+                tracing::info!(target: "ducktape::app", %error, "the account's keys were not read")
+            }
+        })
+        .detach();
     }
 
     #[cfg(feature = "recovery")]
@@ -842,6 +931,8 @@ impl Account {
         self.edit(|state| state.busy = false, cx);
         match added {
             Ok(()) => {
+                self.one_key = Some((self.state.signer_key().to_owned(), false));
+                self.tell_an_only_key(cx);
                 self.leave_phrase(cx);
                 cx.emit(AccountEvent::Done(
                     "Recovery key added. Keep the paper somewhere safe.".into(),
@@ -911,6 +1002,19 @@ impl Account {
             normalize_bip39_case_and_whitespace(&phrase),
         ))
     }
+
+    /// The making of a recovery key, where a notice leads to it: once this device's account here is known.
+    #[cfg(feature = "recovery")]
+    pub fn recovery_key_wanted(&mut self, cx: &mut Context<Self>) {
+        match self.state.account {
+            Some(Some(_)) => self.recovery_key_make(cx),
+            Some(None) => {}
+            None => self.recovery_key_due = true,
+        }
+    }
+
+    #[cfg(not(feature = "recovery"))]
+    pub fn recovery_key_wanted(&mut self, _cx: &mut Context<Self>) {}
 
     #[cfg(feature = "recovery")]
     pub fn recovery_key_make(&mut self, cx: &mut Context<Self>) {
@@ -1183,6 +1287,20 @@ impl Account {
         self.clear_error(cx);
     }
 
+    /// Whether a new account is first offered a passkey: one that only this
+    /// device's key opens may be lost with it.
+    pub fn passkey_first(&self) -> bool {
+        self.state.keys_kept != KeysKept::Kept && contract::os().passkeys().is_some()
+    }
+
+    /// Enter on a new account's name.
+    pub fn create_entered(&mut self, name: String, cx: &mut Context<Self>) {
+        match self.passkey_first() {
+            true => self.passkey_create(name, cx),
+            false => self.create_submit(name, cx),
+        }
+    }
+
     /// A plain account named `name`, signed by the seated key.
     pub fn create_submit(&mut self, name: String, cx: &mut Context<Self>) {
         let _timed = timed();
@@ -1221,6 +1339,7 @@ impl Account {
                 self.edit(|state| state.account = Some(Some(account)), cx);
                 if matches!(self.screen(cx), Screen::Account { .. }) {
                     self.arrived(cx);
+                    self.make_another_way_in(cx);
                 }
             }
             Err(error) => {
@@ -1229,6 +1348,16 @@ impl Account {
             }
         }
     }
+
+    #[cfg(feature = "recovery")]
+    fn make_another_way_in(&mut self, cx: &mut Context<Self>) {
+        if self.state.keys_kept != KeysKept::Kept {
+            self.recovery_key_make(cx);
+        }
+    }
+
+    #[cfg(not(feature = "recovery"))]
+    fn make_another_way_in(&mut self, _cx: &mut Context<Self>) {}
 
     pub fn arrived(&mut self, cx: &mut Context<Self>) {
         self.show(Screen::Desk, cx);

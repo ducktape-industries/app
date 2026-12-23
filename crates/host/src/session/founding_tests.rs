@@ -1,11 +1,11 @@
 use super::{
     Attached, Course, Founded, Founder, Founding, FoundingState, Heard as Drawn, Link, Progress,
-    Record, Screen, SessionState, Stage, courses, install_steps, reach, removed_here, unreached,
+    Record, Screen, SessionState, Stage, courses, install_steps, reach, unreached,
 };
-use abi::founding::{Choice, Input, InputKind};
 use ducktape_founding::{Consent, FOUNDED_ALREADY, Heard};
-use ducktape_teardown::{Chain, Ended, Place, What};
+use ducktape_teardown::{Found, What};
 use gpui_kit::{AppContext as _, Entity, TestAppContext};
+use noded_client::wire::setup::{Choice, Input, InputKind};
 use noded_client::wire::{Setup, Waiting};
 
 #[test]
@@ -60,12 +60,12 @@ fn the_node_owns_the_entire_progress_answer(cx: &mut TestAppContext) {
     let setup = Setup {
         founding: 7,
         seen: 3,
-        progress: vec![abi::founding::Step {
+        progress: vec![noded_client::wire::setup::Step {
             title: "The network".to_owned(),
             caption: "Waiting for program code".to_owned(),
             progress: Progress::Running,
             about: "Your node creates the network".to_owned(),
-            parts: vec![abi::founding::Part {
+            parts: vec![noded_client::wire::setup::Part {
                 title: "Waiting for program code".to_owned(),
                 progress: Progress::Running,
             }],
@@ -120,10 +120,11 @@ struct Attaching {
 
 fn device(cx: &mut TestAppContext) -> Entity<Founding> {
     let session = cx.update(super::super::tests::session);
-    let (_, account, screen) = session.read_with(cx, |session, _| session.parts());
+    let (chain, account, screen) = session.read_with(cx, |session, _| session.parts());
+    let teardown = cx.new(|cx| super::Teardown::new(chain, account.clone(), &session, cx));
     cx.new(|cx| {
-        let mut founding =
-            Founding::new(screen, session, account, super::super::tests::still(), cx);
+        let reach = super::super::tests::still();
+        let mut founding = Founding::new(screen, session, account, teardown, reach, cx);
         founding.write_record = |_| Box::pin(std::future::pending());
         founding
     })
@@ -336,7 +337,7 @@ fn every_founding_state_has_a_way_on_or_out() {
         },
         Waiting::Sign { body: vec![1] },
         Waiting::Details {
-            level: abi::founding::LEVEL,
+            level: noded_client::wire::setup::LEVEL,
             node: vec![2; 32],
         },
         Waiting::Stopped {
@@ -381,13 +382,18 @@ fn every_founding_state_has_a_way_on_or_out() {
             missing: false,
         }));
     }
+    let nodes = [
+        Found::Nowhere,
+        Found::Here("/nodes/a".into()),
+        Found::Unsaid(Vec::new()),
+    ];
     for stage in stages {
         for busy in [false, true] {
-            for node in [None, Some(std::path::PathBuf::from("/nodes/a"))] {
+            for node in &nodes {
                 let state = FoundingState {
                     stage: stage.clone(),
                     busy,
-                    node,
+                    node: node.clone(),
                     ..FoundingState::default()
                 };
                 way_on_or_out(&state, &courses(&state));
@@ -399,7 +405,8 @@ fn every_founding_state_has_a_way_on_or_out() {
 fn way_on_or_out(state: &FoundingState, open: &[Course]) {
     let leaves = open.contains(&Course::Back) || open.contains(&Course::Remove);
     assert!(leaves, "{state:?} has no way on or out");
-    assert_eq!(open.contains(&Course::Remove), state.node.is_some());
+    let may_be_here = state.node != Found::Nowhere;
+    assert_eq!(open.contains(&Course::Remove), may_be_here, "{state:?}");
     let (failed, stopped) = match &state.stage {
         Stage::Attached(attached) => {
             let waiting = attached.heard.as_ref().map(|heard| &heard.waiting);
@@ -640,7 +647,7 @@ fn choosing_a_computer_does_not_install_or_attach_before_both_names(cx: &mut Tes
         this.confirm("pond".into(), " ".into(), cx);
         assert_eq!(this.state.error, "Enter your name first.");
         assert!(this.call.is_none());
-        assert!(this.state.node.is_none());
+        assert_eq!(this.state.node, Found::Nowhere);
         this.elsewhere(
             at.node.clone(),
             node_seal::SetupCode::mint().to_string(),
@@ -723,82 +730,76 @@ fn a_founding_read_back_on_open_goes_on_without_writing_it_again(cx: &mut TestAp
     assert_eq!(after, (false, Some(kept), true));
 }
 
-#[derive(Default)]
-struct Held {
-    places: Vec<What>,
-    stopped: std::sync::Mutex<Vec<std::path::PathBuf>>,
-    removed: std::sync::Mutex<Vec<What>>,
-}
-
-impl ducktape_teardown::Computer for Held {
-    fn workspace(&self, _: &Chain) -> rt::Fut<'static, Result<Option<std::path::PathBuf>, String>> {
-        Box::pin(std::future::ready(Ok(None)))
-    }
-
-    fn size(&self, _: std::path::PathBuf) -> rt::Fut<'static, u64> {
-        Box::pin(std::future::ready(0))
-    }
-
-    fn places(&self, _: &Chain) -> rt::Fut<'static, Result<Vec<Place>, String>> {
-        let places = self.places.iter().cloned().map(|what| Place {
-            what,
-            present: true,
-            bytes: 0,
+fn giving_up(at: &Attaching, cx: &mut TestAppContext) -> Entity<super::Teardown> {
+    at.founding.update(cx, |founding, cx| {
+        founding.record = Some(Record {
+            consent: Some((at.network.clone(), 7)),
+            ..record(&at.node)
         });
-        Box::pin(std::future::ready(Ok(places.collect())))
-    }
-
-    fn leave(&self, _: std::path::PathBuf) -> rt::Fut<'static, Result<(), String>> {
-        Box::pin(std::future::ready(Ok(())))
-    }
-
-    fn stop_node(&self, workspace: std::path::PathBuf) -> rt::Fut<'static, Result<(), String>> {
-        self.stopped.lock().unwrap().push(workspace);
-        Box::pin(std::future::ready(Ok(())))
-    }
-
-    fn remove(&self, what: What) -> rt::Fut<'static, Result<Ended, String>> {
-        self.removed.lock().unwrap().push(what);
-        Box::pin(std::future::ready(Ok(Ended::Done)))
-    }
+        founding.state.node = Found::Here("/nodes/a".into());
+        let signer = std::sync::Arc::new(crate::contract::testing::FakeKey([5; 32]));
+        founding.founder = Some(Founder {
+            consent: Consent {
+                network: at.network.clone(),
+                founded: 7,
+                key: vec![5; 32],
+            },
+            signer,
+        });
+        founding.take(Course::Remove, cx);
+        founding.teardown.clone()
+    })
 }
 
-#[test]
-fn removing_a_founded_node_ends_it_as_teardown_does_with_its_keys() {
-    let computer = Held {
-        places: vec![
-            What::Keys("/keys/pond".into()),
-            What::DeviceKey("pond".into()),
-        ],
-        ..Held::default()
-    };
-    let chain = Chain {
-        name: "pond".to_owned(),
-        founded: 7,
-        genesis: None,
-    };
-    let removing = removed_here(&computer, Some("/nodes/a".into()), Some(chain));
-    assert_eq!(rt::task::handle().block_on(removing), Ok(()));
-    let stopped = vec![std::path::PathBuf::from("/nodes/a")];
-    assert_eq!(*computer.stopped.lock().unwrap(), stopped);
-    let removed = vec![
-        What::Workspace("/nodes/a".into()),
-        What::Keys("/keys/pond".into()),
-        What::DeviceKey("pond".into()),
-    ];
-    assert_eq!(*computer.removed.lock().unwrap(), removed);
+#[gpui_kit::test]
+fn a_node_with_a_founder_key_is_removed_only_once_the_person_confirmed_it(cx: &mut TestAppContext) {
+    let keys = What::Keys("/keys/pond".into());
+    let computer = crate::contract::testing::computer_for_test(None, vec![keys.clone()]);
+    let at = Attaching::new(cx);
+    let teardown = giving_up(&at, cx);
+    cx.run_until_parked();
+    let phase = teardown.read_with(cx, |teardown, _| teardown.get().phase());
+    assert_eq!(phase, super::super::Phase::Confirming);
+    assert!(computer.removed().is_empty(), "deleted before the confirm");
+    teardown.update(cx, |teardown, cx| teardown.end(cx));
+    cx.run_until_parked();
+    let removed = vec![What::Workspace("/nodes/a".into()), keys];
+    assert_eq!(computer.removed(), removed);
+    at.founding.read_with(cx, |founding, _| {
+        assert!(founding.record.is_none());
+        assert!(founding.founder.is_none());
+        assert_eq!(founding.get().node, Found::Nowhere);
+    });
 }
 
-#[test]
-fn removing_a_node_before_found_takes_its_service_and_workspace_only() {
-    let computer = Held {
-        places: vec![What::Keys("/keys/pond".into())],
-        ..Held::default()
-    };
-    let removing = removed_here(&computer, Some("/nodes/a".into()), None);
-    assert_eq!(rt::task::handle().block_on(removing), Ok(()));
-    let removed = vec![What::Workspace("/nodes/a".into())];
-    assert_eq!(*computer.removed.lock().unwrap(), removed);
+#[gpui_kit::test]
+fn a_founding_whose_removal_is_cancelled_goes_on(cx: &mut TestAppContext) {
+    let computer = crate::contract::testing::computer_for_test(None, Vec::new());
+    let at = Attaching::new(cx);
+    let teardown = giving_up(&at, cx);
+    cx.run_until_parked();
+    teardown.update(cx, |teardown, cx| teardown.close(cx));
+    cx.run_until_parked();
+    assert!(computer.removed().is_empty());
+    at.founding.read_with(cx, |founding, _| {
+        assert!(founding.record.is_some());
+        assert!(!founding.get().busy);
+        assert_eq!(founding.get().node, Found::Here("/nodes/a".into()));
+    });
+}
+
+#[gpui_kit::test]
+fn a_node_that_says_no_network_fails_no_founding_and_can_be_removed_from_it(
+    cx: &mut TestAppContext,
+) {
+    let at = Attaching::new(cx);
+    let unsaid = Found::Unsaid(vec![("/nodes/b".into(), "it does not decode".to_owned())]);
+    at.founding.update(cx, |founding, cx| {
+        founding.found_workspace(Ok(unsaid), cx);
+        assert_eq!(founding.get().error, "");
+        let open = courses(founding.get());
+        assert_eq!(open, [Course::Back, Course::Forget, Course::Remove]);
+    });
 }
 
 #[test]

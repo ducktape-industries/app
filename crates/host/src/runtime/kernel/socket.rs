@@ -1,7 +1,7 @@
 //! `socket.open` and `socket.send`: a WebSocket from this device to a host the view's
 //! manifest lists, opened once the person said yes to its hosts.
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use futures::{Sink, SinkExt as _, Stream, StreamExt as _};
 #[cfg(not(feature = "browser"))]
@@ -141,17 +141,15 @@ fn approvals(chain: &str, program: &str) -> PathBuf {
     crate::runtime::store::path(&sockets, chain, program)
 }
 
-fn approved(path: &Path) -> Vec<String> {
-    crate::backend::read_or_set_aside(path, methods::decode::<Vec<String>>)
-        .ok()
-        .flatten()
-        .unwrap_or_default()
+async fn approved(path: PathBuf) -> Vec<String> {
+    let kept = crate::disk::latest_or_set_aside(&path, methods::decode::<Vec<String>>);
+    kept.await.ok().flatten().unwrap_or_default()
 }
 
-fn approve(path: &Path, hosts: &[String]) -> std::io::Result<()> {
-    crate::contract::os()
-        .disk()
-        .write(path, &methods::encode(&hosts.to_vec()), false)
+async fn approve(path: PathBuf, hosts: Vec<String>) -> std::io::Result<()> {
+    let hosts = methods::encode(&hosts);
+    let landing = crate::disk::change(&path, move |_| Ok(Some(hosts.clone())));
+    landing.await.map(drop)
 }
 
 struct Asking {
@@ -174,7 +172,7 @@ impl Asking {
             instance,
         } = self;
         let read = kept.clone();
-        let allowed = rt::task::blocking(move || approved(&read))
+        let allowed = rt::task::blocking_on(move || approved(read))
             .await
             .unwrap_or_default();
         if !asks(&allowed, &hosts) {
@@ -197,7 +195,7 @@ impl Asking {
         if told.answer().await != Some(true) {
             return Err(refused("the person did not allow the connection"));
         }
-        rt::task::blocking(move || approve(&kept, &hosts))
+        rt::task::blocking_on(move || approve(kept, hosts))
             .await
             .map_err(host_fault)?
             .map_err(host_fault)
@@ -401,6 +399,7 @@ mod tests {
     use tokio_tungstenite::tungstenite::protocol::frame::coding::CloseCode;
 
     use super::*;
+    use futures::executor::block_on;
 
     struct Heard(tokio::sync::mpsc::UnboundedSender<Answer>);
 
@@ -452,15 +451,15 @@ mod tests {
     fn the_hosts_allowed_are_kept_on_the_device() {
         let folder = tempfile::tempdir().unwrap();
         let kept = crate::runtime::store::path(folder.path(), "duckpond#1", "telegram");
-        assert!(approved(&kept).is_empty());
+        assert!(block_on(approved(kept.clone())).is_empty());
         let hosts = vec![
             "venus.web.telegram.org".to_owned(),
             "flora.web.telegram.org".to_owned(),
         ];
-        approve(&kept, &hosts).unwrap();
-        assert_eq!(approved(&kept), hosts);
+        block_on(approve(kept.clone(), hosts.clone())).unwrap();
+        assert_eq!(block_on(approved(kept.clone())), hosts);
         let other = crate::runtime::store::path(folder.path(), "duckpond#1", "chat");
-        assert!(approved(&other).is_empty());
+        assert!(block_on(approved(other.clone())).is_empty());
     }
 
     #[test]
@@ -492,11 +491,11 @@ mod tests {
         assert!(asks(&[], &hosts(&["venus.web.telegram.org"])));
         let folder = tempfile::tempdir().unwrap();
         let kept = crate::runtime::store::path(folder.path(), "duckpond#1", "telegram");
-        approve(&kept, &allowed).unwrap();
+        block_on(approve(kept.clone(), allowed.clone())).unwrap();
         let changed = hosts(&["venus.web.telegram.org"]);
-        approve(&kept, &changed).unwrap();
+        block_on(approve(kept.clone(), changed.clone())).unwrap();
         assert_eq!(
-            approved(&kept),
+            block_on(approved(kept.clone())),
             changed,
             "a yes to the new list replaces the old"
         );

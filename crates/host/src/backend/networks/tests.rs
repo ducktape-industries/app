@@ -283,3 +283,54 @@ fn a_row_names_its_network_and_host() {
     let row = node("http://127.0.0.1:36817", "testkit", None);
     assert_eq!(row.label(), "testkit · 127.0.0.1:36817");
 }
+
+#[test]
+fn a_change_made_again_over_its_own_work_leaves_the_records_as_they_are() {
+    const FAR: [u8; 32] = [3; 32];
+    let mut records = records_of(vec![
+        node("http://a", "home", Some(A)),
+        node("http://b", "beta", Some(B)),
+    ]);
+    let more = records_of(vec![
+        node("http://far", "far", Some(FAR)),
+        node("http://a", "home", Some(A)),
+    ]);
+    let mut twice = |what: &str, change: &dyn Fn(&mut Vec<NetworkRecord>)| {
+        change(&mut records);
+        let once = records.clone();
+        change(&mut records);
+        assert_eq!(records, once, "{what}");
+    };
+    twice("another profile's networks", &|records| {
+        add(records, more.clone())
+    });
+    let reached = |url: &'static str, network: &'static str, genesis| {
+        move |records: &mut Vec<NetworkRecord>| {
+            note(records, node(url, network, Some(genesis)), Some(true))
+        }
+    };
+    twice("a node met", &reached("http://b2", "beta", B));
+    twice("a node known", &reached("http://a", "home", A));
+    twice("a node of another", &reached("http://a", "far", FAR));
+}
+
+#[test]
+fn a_node_reached_stands_first_though_another_shared_its_place() {
+    let mut records = vec![NetworkRecord {
+        network: "home".into(),
+        genesis: Some(A),
+        nodes: vec![NodeRecord {
+            url: "http://unreached".into(),
+            ..NodeRecord::default()
+        }],
+        ..NetworkRecord::default()
+    }];
+    add(
+        &mut records,
+        records_of(vec![node("http://b", "beta", Some(B))]),
+    );
+    for (url, network, genesis) in [("http://unreached", "home", A), ("http://b", "beta", B)] {
+        note(&mut records, node(url, network, Some(genesis)), None);
+        assert_eq!(recent_of(&records)[0].url, url);
+    }
+}

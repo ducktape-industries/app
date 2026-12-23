@@ -3,17 +3,20 @@
 
 use std::path::{Path, PathBuf};
 
-use ducktape_teardown::{Chain, Computer, Ended, Place, What};
+use ducktape_teardown::{Chain, Computer, Ended, Found, Place, What, Why};
 
 pub(crate) struct ThisComputer;
 
 pub(crate) static THIS_COMPUTER: ThisComputer = ThisComputer;
 
 impl Computer for ThisComputer {
-    fn workspace(&self, chain: &Chain) -> rt::Fut<'static, Result<Option<PathBuf>, String>> {
+    fn workspace(&self, chain: &Chain) -> rt::Fut<'static, Result<Found, String>> {
         let chain = chain.clone();
         Box::pin(async move {
-            let reading = move || workspace_of(super::local_node::workspaces()?, &chain);
+            let reading = move || {
+                let kept = super::local_node::workspaces();
+                kept.map(|kept| workspace_of(kept, &chain))
+            };
             rt::task::blocking(reading)
                 .await
                 .map_err(|_| "reading the node workspaces did not finish".to_owned())?
@@ -27,7 +30,15 @@ impl Computer for ThisComputer {
         })
     }
 
-    fn places(&self, chain: &Chain) -> rt::Fut<'static, Result<Vec<Place>, String>> {
+    fn node_key(&self, workspace: PathBuf) -> rt::Fut<'static, Result<Vec<u8>, String>> {
+        Box::pin(async move {
+            rt::task::blocking(move || super::invite::public_key_in(&workspace))
+                .await
+                .map_err(|_| "reading the node's key did not finish".to_owned())?
+        })
+    }
+
+    fn places(&self, chain: &Chain) -> rt::Fut<'static, Vec<Result<Place, String>>> {
         let chain = chain.clone();
         Box::pin(async move {
             let os = ducktape_host::contract::os();
@@ -38,26 +49,33 @@ impl Computer for ThisComputer {
                 &chain.name,
                 chain.founded,
                 chain.genesis.as_ref(),
-            )?;
-            let halo = super::halos::folder_of(&chain.name, chain.founded)?;
-            rt::task::blocking(move || {
+            );
+            let halo = super::halos::folder_of(&chain.name, chain.founded);
+            let looked = rt::task::blocking(move || {
                 let mut places = Vec::new();
-                if let Some(keys) = keys {
-                    places.push(place(What::Keys(remotes.join(&keys))));
-                    places.push(Place {
-                        what: What::DeviceKey(keys),
-                        present: true,
-                        bytes: 0,
-                    });
+                match keys {
+                    Ok(Some(keys)) => {
+                        places.push(Ok(place(What::Keys(remotes.join(&keys)))));
+                        places.push(Ok(Place {
+                            what: What::DeviceKey(keys),
+                            present: true,
+                            bytes: 0,
+                        }));
+                    }
+                    Ok(None) => {}
+                    Err(why) => places.push(Err(why)),
                 }
-                let halo = place(What::Halo(halo));
-                if halo.present {
-                    places.push(halo);
+                match halo.map(|halo| place(What::Halo(halo))) {
+                    Ok(halo) if halo.present => places.push(Ok(halo)),
+                    Ok(_) => {}
+                    Err(why) => places.push(Err(why)),
                 }
                 places
-            })
-            .await
-            .map_err(|_| "reading this network's folders did not finish".to_owned())
+            });
+            let unread = "reading this network's folders did not finish";
+            looked
+                .await
+                .unwrap_or_else(|_| vec![Err(unread.to_owned())])
         })
     }
 
@@ -69,33 +87,37 @@ impl Computer for ThisComputer {
         Box::pin(async move { super::local_node::taken_off(workspace).await })
     }
 
-    fn remove(&self, what: What) -> rt::Fut<'static, Result<Ended, String>> {
+    fn remove(&self, what: What) -> rt::Fut<'static, Result<Ended, Why>> {
         Box::pin(async move {
-            rt::task::blocking(move || removed(what))
+            let workspace = match &what {
+                What::Workspace(path) => Some(path.clone()),
+                What::Keys(_) | What::DeviceKey(_) | What::Halo(_) => None,
+            };
+            let ended = rt::task::blocking(move || removed(what))
                 .await
-                .map_err(|_| "deleting did not finish".to_owned())?
+                .map_err(|_| "deleting did not finish".to_owned())??;
+            if let Some(workspace) = workspace {
+                ducktape_host::session::node_forgotten(workspace);
+            }
+            Ok(ended)
         })
     }
 }
 
-fn workspace_of(workspaces: Vec<PathBuf>, chain: &Chain) -> Result<Option<PathBuf>, String> {
-    let mut unread = None;
+fn workspace_of(workspaces: Vec<PathBuf>, chain: &Chain) -> Found {
+    let mut unsaid = Vec::new();
     for path in workspaces {
-        let names_it = match super::local_node::network_in(&path) {
-            Ok(held) => held
-                .is_some_and(|(name, founded)| (name == chain.name) & (founded == chain.founded)),
-            Err(error) => {
-                unread.get_or_insert(error);
-                false
+        match super::local_node::network_in(&path) {
+            Ok(Some((name, founded))) if (&name, founded) == (&chain.name, chain.founded) => {
+                return Found::Here(path);
             }
-        };
-        if names_it {
-            return Ok(Some(path));
+            Ok(_) => {}
+            Err(why) => unsaid.push((path, why)),
         }
     }
-    match unread {
-        Some(error) => Err(error),
-        None => Ok(None),
+    match unsaid.is_empty() {
+        true => Found::Nowhere,
+        false => Found::Unsaid(unsaid),
     }
 }
 
@@ -124,10 +146,10 @@ fn bytes_in(path: &Path) -> Option<u64> {
     Some(inner.sum())
 }
 
-fn removed(what: What) -> Result<Ended, String> {
+fn removed(what: What) -> Result<Ended, Why> {
     let path = match what {
         What::DeviceKey(keyring) => {
-            return super::device_key::forget(&keyring).map(|held| match held {
+            return Ok(match super::device_key::forget(&keyring)? {
                 true => Ended::Done,
                 false => Ended::Gone,
             });
@@ -141,7 +163,13 @@ fn removed(what: What) -> Result<Ended, String> {
     match std::fs::remove_dir_all(&path) {
         Ok(()) => Ok(Ended::Done),
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Ended::Gone),
-        Err(error) => Err(format!("{}: {error}", path.display())),
+        Err(error) => {
+            let why = Why::from(format!("{}: {error}", path.display()));
+            Err(match error.kind() {
+                std::io::ErrorKind::PermissionDenied => Why::NotAllowed,
+                _ => why,
+            })
+        }
     }
 }
 
@@ -176,17 +204,17 @@ mod tests {
                 founded,
                 genesis: None,
             };
-            workspace_of(workspaces.clone(), &chain).unwrap()
+            workspace_of(workspaces.clone(), &chain)
         };
-        assert_eq!(found("ending", 1), Some(local));
-        assert_eq!(found("ending", 2), Some(first.clone()));
-        assert_eq!(found("other", 2), Some(second));
-        assert_eq!(found("other", 1), None);
+        assert_eq!(found("ending", 1), Found::Here(local));
+        assert_eq!(found("ending", 2), Found::Here(first.clone()));
+        assert_eq!(found("other", 2), Found::Here(second));
+        assert_eq!(found("other", 1), Found::Nowhere);
         assert!(bytes_in(&first).unwrap() > 0);
     }
 
     #[test]
-    fn a_descriptor_that_does_not_decode_names_no_chain_and_is_refused_only_where_none_does() {
+    fn a_descriptor_that_does_not_decode_names_no_chain_and_is_told_only_where_none_does() {
         let dir = tempfile::tempdir().unwrap();
         let broken = dir.path().join("nodes").join("1a2b3c4d");
         std::fs::create_dir_all(&broken).unwrap();
@@ -198,13 +226,15 @@ mod tests {
             founded: 1,
             genesis: None,
         };
-        let found = workspace_of(vec![broken.clone(), after.clone()], &chain).unwrap();
-        assert_eq!(found, Some(after));
-        let refused = workspace_of(vec![broken.clone()], &chain).unwrap_err();
-        assert!(
-            refused.contains(&broken.join(DESCRIPTOR).display().to_string()),
-            "{refused}"
-        );
+        let found = workspace_of(vec![broken.clone(), after.clone()], &chain);
+        assert_eq!(found, Found::Here(after));
+        let Found::Unsaid(unsaid) = workspace_of(vec![broken.clone()], &chain) else {
+            panic!("the workspace that does not read was not told");
+        };
+        let (path, why) = &unsaid[0];
+        assert_eq!(*path, broken);
+        let descriptor = broken.join(DESCRIPTOR).display().to_string();
+        assert!(why.contains(&descriptor), "{why}");
     }
 
     #[test]

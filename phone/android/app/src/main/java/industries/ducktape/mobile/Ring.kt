@@ -29,7 +29,7 @@ import org.json.JSONObject
 
 /**
  * The ring (huddle call SPEC §5): a call's high-priority data message becomes a call notification that rings until
- * it is answered, declined, withdrawn or past its `until`. The payload is the carrier's (pushd): `tag` names the call,
+ * it is answered, declined, withdrawn or past its `until`. The payload is the push's: `tag` names the call,
  * `title` is who calls, `link` is what Answer opens (an `ACTION_VIEW` intent to [MainActivity], the link path any
  * `duck://` link takes), `until` is Unix seconds. Decline is this phone's alone (SPEC D11): nothing is sent.
  * Any other notice (`kind: notice`, the same payload and its `id`) is an ordinary notification under its id ([notice]),
@@ -231,7 +231,7 @@ object Ring {
      * Firebase's token for this device to Rust, when the build has the owner's Firebase app.
      * firebase-messaging 26 deprecates `token` and `onNewToken` for `register()` and `onRegistered`, which take a
      * manifest opt-in (`firebase_messaging_installation_id_enabled`) and change when a token is handed over: a move
-     * for when the device registry (pushd M2) reads the tokens, not a rename.
+     * for when the device registry reads the tokens, not a rename.
      */
     @Suppress("DEPRECATION")
     fun token(context: Context) {

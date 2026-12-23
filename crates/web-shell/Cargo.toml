@@ -1,5 +1,5 @@
 # ducktape-web-shell: ducktape in a browser, the host on gpui's web platform with the page's own view runner
-# (ducktape-host-web), built by `ops/web/build.sh` into the page `ops/web/Containerfile` serves.
+# (ducktape-host-web), built by `ops/web/build.sh` into the page a node serves under /app.
 # Everything that names the page is wasm32 only; natively the crate is the page path's reading and its test.
 
 [package]
@@ -40,7 +40,8 @@ rand.workspace = true
 wasm-bindgen = "0.2"
 wasm-bindgen-futures = "0.4"
 js-sys = "0.3"
-web-sys = { version = "0.3", features = ["Blob", "BlobPropertyBag", "BroadcastChannel", "console", "CssStyleDeclaration", "Crypto", "CryptoKey", "DataTransfer", "DataTransferItemList", "CryptoKeyPair", "Document", "DomException", "DomStringList", "Element", "Event", "EventTarget", "File", "FileList", "HtmlAnchorElement", "HtmlElement", "HtmlIFrameElement", "HtmlInputElement", "IdbDatabase", "IdbFactory", "IdbObjectStore", "IdbOpenDbRequest", "IdbRequest", "IdbTransaction", "IdbTransactionMode", "Location", "MediaQueryList", "MessageChannel", "MessageEvent", "MessagePort", "Navigator", "Node", "Notification", "NotificationOptions", "NotificationPermission", "PushManager", "PushSubscription", "PushSubscriptionOptionsInit", "ReadableStream", "ReadableStreamDefaultReader", "RequestCache", "RequestInit", "Response", "ServiceWorkerContainer", "ServiceWorkerRegistration", "SubtleCrypto", "Url", "UrlSearchParams", "VisibilityState", "Window"] }
+tokio = { version = "1", features = ["sync"] }
+web-sys = { version = "0.3", features = ["Blob", "BlobPropertyBag", "BroadcastChannel", "console", "CssStyleDeclaration", "Crypto", "CryptoKey", "DataTransfer", "DataTransferItemList", "CryptoKeyPair", "Document", "DomException", "DomStringList", "Element", "Event", "EventTarget", "File", "FileList", "HtmlAnchorElement", "HtmlElement", "HtmlIFrameElement", "HtmlInputElement", "IdbDatabase", "IdbFactory", "IdbObjectStore", "IdbOpenDbRequest", "IdbRequest", "IdbTransaction", "IdbTransactionMode", "Location", "MediaQueryList", "MessageChannel", "MessageEvent", "MessagePort", "Navigator", "StorageManager", "Node", "Notification", "NotificationOptions", "NotificationPermission", "PushManager", "PushSubscription", "PushSubscriptionOptionsInit", "ReadableStream", "ReadableStreamDefaultReader", "RequestCache", "RequestInit", "Response", "ServiceWorkerContainer", "ServiceWorkerRegistration", "SubtleCrypto", "Url", "UrlSearchParams", "VisibilityState", "Window"] }
 console_error_panic_hook = "0.1"
 
 [target.'cfg(target_family = "wasm")'.dev-dependencies]

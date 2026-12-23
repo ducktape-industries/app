@@ -1,5 +1,6 @@
 use super::*;
 use crate::runtime::kernel::Answer;
+use futures::executor::block_on;
 
 fn scratch() -> PathBuf {
     std::env::temp_dir().join(format!("ducktape-store-{}", rand::random::<u64>()))
@@ -10,7 +11,23 @@ fn set(key: &str, value: Option<&[u8]>) -> Request {
 }
 
 fn answered(path: &Path, request: &Request) -> Answer {
-    run(path, request).map(|(answer, _)| answer)
+    block_on(run(path, request)).map(|(answer, _)| answer)
+}
+
+fn step(file: &File, request: &Request) -> Answer {
+    block_on(super::step(file, request)).map(|(answer, _)| answer)
+}
+
+fn load(path: &Path) -> Kept {
+    block_on(super::load(path)).unwrap().unwrap_or_default()
+}
+
+fn carry(file: &File) {
+    block_on(super::carry(file)).unwrap();
+}
+
+fn moved(file: &File) {
+    block_on(super::moved(file)).unwrap();
 }
 
 fn put(path: &Path, key: &str, value: Option<&[u8]>) -> Answer {
@@ -177,17 +194,13 @@ fn accounts_keep_apart_and_a_key_names_no_path() {
     );
     let nothing = methods::encode(&None::<Vec<u8>>);
     assert_eq!(
-        step(&alice, &Request::Get("rooms/collapsed".into()))
-            .unwrap()
-            .0,
+        step(&alice, &Request::Get("rooms/collapsed".into())).unwrap(),
         nothing,
         "a key too long for a file name carries nothing and refuses nothing"
     );
     put(&alice.path, "rooms/collapsed", Some(b"work")).unwrap();
     assert_eq!(
-        step(&alice, &Request::Get("rooms/collapsed".into()))
-            .unwrap()
-            .0,
+        step(&alice, &Request::Get("rooms/collapsed".into())).unwrap(),
         methods::encode(&Some(b"work".to_vec())),
         "an account whose key is too long for a file name reads back what it put"
     );
@@ -206,8 +219,8 @@ fn an_accounts_first_open_carries_its_keys_files_the_earlier_key_leading() {
     put(classical, "open/b", Some(b"kept")).unwrap();
     put(moved, "open/a", Some(b"refilled")).unwrap();
     put(moved, "open/c", Some(b"new")).unwrap();
-    carry(&account).unwrap();
-    let carried: Vec<(String, Vec<u8>)> = load(&account.path).unwrap().into_iter().collect();
+    carry(&account);
+    let carried: Vec<(String, Vec<u8>)> = load(&account.path).into_iter().collect();
     assert_eq!(
         carried,
         [
@@ -220,7 +233,7 @@ fn an_accounts_first_open_carries_its_keys_files_the_earlier_key_leading() {
     assert_eq!(read(moved, "open/a").as_deref(), Some(&b"refilled"[..]));
     put(classical, "open/d", Some(b"late")).unwrap();
     put(&account.path, "open/b", None).unwrap();
-    carry(&account).unwrap();
+    carry(&account);
     assert_eq!(read(&account.path, "open/d"), None, "carried once");
     assert_eq!(read(&account.path, "open/b"), None, "a drop stays dropped");
     let _ = std::fs::remove_dir_all(config);
@@ -241,10 +254,10 @@ fn a_key_with_no_file_of_its_own_carries_its_entries_of_the_device_file() {
     for (key, value) in kept {
         put(&account.device, key, Some(value)).unwrap();
     }
-    carry(&account).unwrap();
+    carry(&account);
     assert_eq!(listed(&account.path, ""), ["notified/aa01", "reads/aa01"]);
     assert_eq!(
-        load(&account.device).unwrap().len(),
+        load(&account.device).len(),
         kept.len(),
         "the device file stays whole"
     );
@@ -283,13 +296,15 @@ fn keys_are_dropped_and_kept_across_a_reopen() {
     put(&file, "a", Some(b"1")).unwrap();
     put(&file, "b", Some(b"2")).unwrap();
     put(&file, "a", None).unwrap();
-    let reopened = load(&file).unwrap();
+    let reopened = load(&file);
     assert_eq!(reopened, Kept::from([("b".to_owned(), b"2".to_vec())]));
     assert_eq!(read(&file, "a"), None);
-    assert_eq!(
-        std::fs::read_dir(file.parent().unwrap()).unwrap().count(),
-        1
-    );
+    let beside: Vec<_> = std::fs::read_dir(file.parent().unwrap())
+        .unwrap()
+        .map(|entry| entry.unwrap().path())
+        .filter(|entry| *entry != file)
+        .collect();
+    assert_eq!(beside, [disk::beside(&file, "lock")]);
     let _ = std::fs::remove_dir_all(config);
 }
 
@@ -403,7 +418,7 @@ fn a_set_is_told_to_the_programs_other_instances() {
         panic!("{heard:?}");
     };
     assert_eq!(methods::decode::<String>(key).unwrap(), "reads");
-    assert_eq!(load(&kept.path).unwrap()["reads"], b"3", "told once kept");
+    assert_eq!(load(&kept.path)["reads"], b"3", "told once kept");
     let mut own = Vec::new();
     pane.replies.drain_into(&mut own);
     assert!(
@@ -479,7 +494,7 @@ fn the_quit_drain_waits_for_a_queued_set() {
     release.send(()).unwrap();
     futures::executor::block_on(drained);
     assert_eq!(
-        load(&file.path).unwrap(),
+        load(&file.path),
         Kept::from([("last".to_owned(), b"word".to_vec())])
     );
     let _ = std::fs::remove_dir_all(config);
@@ -521,20 +536,20 @@ fn a_renamed_programs_files_move_to_its_new_id_once() {
     put(&old.device, "reads/abcd", Some(b"1")).unwrap();
     put(&old.path, "draft", Some(b"2")).unwrap();
     let mut new = located(&config, "dev#01", seat, "owner/renamed");
-    moved(&new).unwrap();
+    moved(&new);
     assert_eq!(
         read(&new.path, "draft"),
         None,
         "nothing moves without a rename"
     );
     new.was = vec![old.clone()];
-    moved(&new).unwrap();
+    moved(&new);
     assert_eq!(read(&new.device, "reads/abcd"), Some(b"1".to_vec()));
     assert_eq!(read(&new.path, "draft"), Some(b"2".to_vec()));
     assert!(!old.device.exists(), "the old device file is gone");
     assert!(!old.path.exists(), "the old account's file is gone");
     put(&old.path, "draft", Some(b"stale")).unwrap();
-    moved(&new).unwrap();
+    moved(&new);
     assert_eq!(
         read(&new.path, "draft"),
         Some(b"2".to_vec()),
@@ -552,7 +567,7 @@ fn a_program_renamed_twice_takes_its_newest_old_ids_files() {
     put(&newer.device, "draft", Some(b"newer")).unwrap();
     let mut now = device(&config, "dev#01", "owner/third");
     now.was = vec![newer.clone(), oldest.clone()];
-    moved(&now).unwrap();
+    moved(&now);
     assert_eq!(read(&now.device, "draft"), Some(b"newer".to_vec()));
     assert!(!newer.device.exists(), "the newest old file moved");
     assert!(oldest.device.exists(), "an older one is left where it was");

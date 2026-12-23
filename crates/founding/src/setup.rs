@@ -1,8 +1,9 @@
 //! The setup channel a node answers under its setup code while it founds a network: the founding's
 //! state, watched, and what the founder says to what it waits on.
 
-use abi::founding::{Named, Reply};
 use node_seal::SetupCode;
+use noded_client::wire::setup::LEVEL;
+use noded_client::wire::setup::{Named, Reply};
 use noded_client::wire::{Setup, SetupAnswer, SetupAsk, Signed, Watching};
 use noded_client::{Client, Error};
 
@@ -41,7 +42,7 @@ pub fn code(text: &str) -> Result<SetupCode, String> {
 
 pub async fn watch(client: &Client, code: &SetupCode, watching: Watching) -> Result<Heard, String> {
     let ask = SetupAsk::WatchAt {
-        level: abi::founding::LEVEL,
+        level: LEVEL,
         watching,
     };
     set_up(client, code, &ask).await

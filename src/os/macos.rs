@@ -154,37 +154,10 @@ fn listen(centre: &UNUserNotificationCenter) {
     });
 }
 
-/// The screen's lock and unlock, as the desk's focus hears them
-/// (`attend::locked`): a locked Mac is in front of no one.
-fn watch_the_lock() {
-    use objc2_foundation::{NSDistributedNotificationCenter, NSNotification};
-    for (name, locked) in [
-        ("com.apple.screenIsLocked", true),
-        ("com.apple.screenIsUnlocked", false),
-    ] {
-        let heard = block2::RcBlock::new(move |_: std::ptr::NonNull<NSNotification>| {
-            ducktape_host::runtime::notify::attend::locked(locked);
-        });
-        // SAFETY: the centre copies the block and keeps the observer; the
-        // observer token is kept for the life of the process (leaked).
-        let observer = unsafe {
-            NSDistributedNotificationCenter::defaultCenter()
-                .addObserverForName_object_queue_usingBlock(
-                    Some(&NSString::from_str(name)),
-                    None,
-                    None,
-                    &heard,
-                )
-        };
-        std::mem::forget(observer);
-    }
-}
-
 /// The delegate and the call category in place at the host's start: the
 /// centre takes categories in on its own time, so a call's first banner
 /// raised right after them could show no Answer and Decline.
 pub(super) fn start() {
-    watch_the_lock();
     if bundled() {
         // SAFETY: as in `post`.
         unsafe { listen(&UNUserNotificationCenter::currentNotificationCenter()) };

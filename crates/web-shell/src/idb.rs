@@ -1,12 +1,13 @@
-//! The page's IndexedDB databases, opened once before the host starts: the page's (kept files, device keys) and the
-//! secrets' (sealed secrets, the key sealing them), each at its own schema, and each request awaited as a promise.
+//! The page's IndexedDB databases: the page's (kept files, device keys) and the secrets' (sealed secrets, the key sealing
+//! them), each at its own schema. A write has landed when its transaction completes; a database the browser closed is opened
+//! again, and one a newer Ducktape upgrades from another tab is let go of.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast as _, JsValue};
 use wasm_bindgen_futures::JsFuture;
-use web_sys::{IdbDatabase, IdbObjectStore, IdbRequest, IdbTransactionMode};
+use web_sys::{DomException, IdbDatabase, IdbObjectStore, IdbRequest, IdbTransactionMode};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub struct Database {
@@ -48,9 +49,7 @@ const STORES: [Store; 4] = [DISK, KEYS, SEALED, SEALING];
 
 thread_local! {
     static OPENED: RefCell<HashMap<&'static str, IdbDatabase>> = RefCell::new(HashMap::new());
-    static UNWRITTEN: Closure<dyn Fn(web_sys::Event)> = Closure::new(|event: web_sys::Event| {
-        web_sys::console::error_2(&"a kept file was not written to IndexedDB".into(), &event);
-    });
+    static LET_GO: Cell<bool> = const { Cell::new(false) };
 }
 
 pub async fn open() -> Result<(), JsValue> {
@@ -60,9 +59,13 @@ pub async fn open() -> Result<(), JsValue> {
     Ok(())
 }
 
-async fn opened(database: Database) -> Result<(), JsValue> {
-    if OPENED.with_borrow(|opened| opened.contains_key(database.name)) {
-        return Ok(());
+async fn opened(database: Database) -> Result<IdbDatabase, JsValue> {
+    if LET_GO.get() {
+        return Err(crate::page::words().outdated.into());
+    }
+    let held = || OPENED.with_borrow(|opened| opened.get(database.name).cloned());
+    if let Some(opened) = held() {
+        return Ok(opened);
     }
     let factory = crate::node::page()
         .indexed_db()?
@@ -75,9 +78,42 @@ async fn opened(database: Database) -> Result<(), JsValue> {
         }
     });
     opening.set_onupgradeneeded(Some(upgrade.unchecked_ref()));
-    let opened: IdbDatabase = answered(opening.into()).await?.unchecked_into();
-    OPENED.with_borrow_mut(|all| all.entry(database.name).or_insert(opened).clone());
-    Ok(())
+    let blocked = Closure::once_into_js(crate::page::say_another_tab_holds_the_files);
+    opening.set_onblocked(Some(blocked.unchecked_ref()));
+    let opened: IdbDatabase = match answered(opening.into()).await {
+        Ok(opened) => opened.unchecked_into(),
+        Err(error) if name_of(&error) == "VersionError" => {
+            return Err(crate::page::words().outdated.into());
+        }
+        Err(error) => return Err(error),
+    };
+    if let Some(opened_meanwhile) = held() {
+        opened.close();
+        return Ok(opened_meanwhile);
+    }
+    follow(database, &opened);
+    OPENED.with_borrow_mut(|all| all.insert(database.name, opened.clone()));
+    Ok(opened)
+}
+
+fn follow(database: Database, opened: &IdbDatabase) {
+    let closing = opened.clone();
+    let upgraded = Closure::<dyn Fn()>::new(move || {
+        closing.close();
+        OPENED.with_borrow_mut(|all| all.remove(database.name));
+        LET_GO.set(true);
+        ducktape_host::disk::refused(
+            std::path::Path::new(database.name),
+            ducktape_host::disk::Why::Said(crate::page::words().outdated.to_owned()),
+        );
+    });
+    let closed = Closure::<dyn Fn()>::new(move || {
+        OPENED.with_borrow_mut(|all| all.remove(database.name));
+    });
+    opened.set_onversionchange(Some(upgraded.as_ref().unchecked_ref()));
+    opened.set_onclose(Some(closed.as_ref().unchecked_ref()));
+    upgraded.forget();
+    closed.forget();
 }
 
 fn made_stores(database: Database, opened: &IdbDatabase) {
@@ -94,6 +130,13 @@ fn made_stores(database: Database, opened: &IdbDatabase) {
     }
 }
 
+pub fn name_of(error: &JsValue) -> String {
+    error
+        .dyn_ref::<DomException>()
+        .map(DomException::name)
+        .unwrap_or_default()
+}
+
 pub fn answered(request: IdbRequest) -> impl Future<Output = Result<JsValue, JsValue>> {
     let settled = JsFuture::from(js_sys::Promise::new(&mut |resolve, reject| {
         request.set_onsuccess(Some(&resolve));
@@ -107,21 +150,92 @@ pub fn answered(request: IdbRequest) -> impl Future<Output = Result<JsValue, JsV
     }
 }
 
-pub fn store(store: Store, mode: IdbTransactionMode) -> Result<IdbObjectStore, JsValue> {
-    let database = OPENED
-        .with_borrow(|opened| opened.get(store.database.name).cloned())
-        .ok_or_else(|| JsValue::from_str("IndexedDB is not open"))?;
+pub async fn store(store: Store, mode: IdbTransactionMode) -> Result<IdbObjectStore, JsValue> {
+    let database = opened(store.database).await?;
     database
         .transaction_with_str_and_mode(store.name, mode)?
         .object_store(store.name)
 }
 
-pub fn written_through(name: Store) -> Result<IdbObjectStore, JsValue> {
-    let store = store(name, IdbTransactionMode::Readwrite)?;
-    UNWRITTEN.with(|unwritten| {
-        store
-            .transaction()
-            .set_onerror(Some(unwritten.as_ref().unchecked_ref()))
-    });
-    Ok(store)
+/// The end of the transaction `store` is in: nothing written in it is kept until it completes, and an abort (a full disk
+/// aborts as it commits) keeps none of it.
+pub fn landed(store: &IdbObjectStore) -> impl Future<Output = Result<(), JsValue>> + use<> {
+    let transaction = store.transaction();
+    let ended = JsFuture::from(js_sys::Promise::new(&mut |resolve, reject| {
+        transaction.set_oncomplete(Some(&resolve));
+        transaction.set_onabort(Some(&reject));
+    }));
+    async move {
+        match ended.await {
+            Ok(_) => Ok(()),
+            Err(event) => Err(transaction.error().map_or(event, JsValue::from)),
+        }
+    }
+}
+
+/// `value` kept under `name`, or what is there removed with none, once it has landed.
+pub async fn put(at: Store, name: &str, value: Option<&JsValue>) -> Result<(), JsValue> {
+    let store = store(at, IdbTransactionMode::Readwrite).await?;
+    let landed = landed(&store);
+    let name = JsValue::from_str(name);
+    match value {
+        Some(value) => store.put_with_key(value, &name)?,
+        None => store.delete(&name)?,
+    };
+    landed.await
+}
+
+pub async fn get(at: Store, name: &str) -> Result<Option<JsValue>, JsValue> {
+    let store = store(at, IdbTransactionMode::Readonly).await?;
+    let found = answered(store.get(&JsValue::from_str(name))?).await?;
+    Ok((!found.is_undefined()).then_some(found))
+}
+
+/// `value` kept under `name` unless something is there already, and what is there then.
+pub async fn first(at: Store, name: &str, value: &JsValue) -> Result<Option<JsValue>, JsValue> {
+    if get(at, name).await?.is_none() {
+        let store = store(at, IdbTransactionMode::Readwrite).await?;
+        let landed = landed(&store);
+        store.add_with_key(value, &JsValue::from_str(name))?;
+        if let Err(refused) = landed.await
+            && name_of(&refused) != "ConstraintError"
+        {
+            return Err(refused);
+        }
+    }
+    get(at, name).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wasm_bindgen_test::wasm_bindgen_test;
+
+    #[wasm_bindgen_test]
+    async fn a_newer_ducktape_in_another_tab_takes_the_files_and_this_one_says_to_reload() {
+        open().await.expect("this tab opens its files");
+        let factory = crate::node::page().indexed_db().unwrap().unwrap();
+        let newer = factory.open_with_u32(PAGE.name, PAGE.schema + 1).unwrap();
+        let newer = answered(newer.into()).await.expect("not held up by us");
+        let refused = put(DISK, "/web/config/outdated", None).await;
+        let outdated = crate::page::words().outdated;
+        assert_eq!(refused, Err(outdated.into()));
+        let unkept = ducktape_host::disk::unkept();
+        let said = unkept
+            .borrow()
+            .get(std::path::Path::new(PAGE.name))
+            .cloned();
+        let outdated_said = ducktape_host::disk::Why::Said(outdated.to_owned());
+        assert_eq!(said, Some(outdated_said), "the person is not told");
+        LET_GO.set(false);
+        let reopened = opened(PAGE).await.map(drop);
+        assert_eq!(reopened, Err(outdated.into()), "opened behind the newer");
+        assert!(crate::page::kept_files().await.is_err(), "started empty");
+
+        newer.unchecked_into::<IdbDatabase>().close();
+        let deleted = factory.delete_database(PAGE.name).unwrap();
+        answered(deleted.into()).await.expect("deleted");
+        ducktape_host::disk::kept(std::path::Path::new(PAGE.name));
+        open().await.expect("this build's files open again");
+    }
 }

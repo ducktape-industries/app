@@ -94,6 +94,19 @@ fn a_stacked_window_leaves_its_last_visit_by_its_seats_root_and_then_the_seat() 
 }
 
 #[test]
+fn a_seat_brought_back_after_every_seat_was_left_stands_where_it_stood() {
+    let mut window = History::stacked();
+    linked(&mut window, 1, b"room/17");
+    window.visit(1, b"room/19".to_vec());
+    assert_eq!(window.leave(), [1, 1]);
+    assert_eq!(window.current(), None);
+    window.arrive(1, Arrival::Front);
+    assert_eq!(window.ahead(), Ahead::SeatRoot(1));
+    assert_eq!(window.back(), Return::Restore(1, Vec::new()));
+    assert_eq!(window.back(), Return::Root);
+}
+
+#[test]
 fn a_seat_that_closed_leaves_no_visit_and_no_place() {
     let mut window = History::default();
     standing(&mut window, 1, b"one");

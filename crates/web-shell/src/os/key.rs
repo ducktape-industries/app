@@ -9,7 +9,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use wasm_bindgen::{JsCast as _, JsValue};
 use wasm_bindgen_futures::JsFuture;
-use web_sys::{CryptoKey, CryptoKeyPair, IdbTransactionMode, SubtleCrypto};
+use web_sys::{CryptoKey, CryptoKeyPair, SubtleCrypto};
 
 const ALGORITHM: &str = "Ed25519";
 
@@ -69,9 +69,8 @@ async fn seated(
 }
 
 async fn kept(keyring: &str) -> Result<Option<CryptoKeyPair>, JsValue> {
-    let store = idb::store(idb::KEYS, IdbTransactionMode::Readonly)?;
-    let found = idb::answered(store.get(&JsValue::from_str(keyring))?).await?;
-    Ok((!found.is_undefined()).then(|| found.unchecked_into()))
+    let found = idb::get(idb::KEYS, keyring).await?;
+    Ok(found.map(|pair| pair.unchecked_into()))
 }
 
 async fn made(keyring: &str) -> Result<CryptoKeyPair, KeyRefusal> {
@@ -80,14 +79,9 @@ async fn made(keyring: &str) -> Result<CryptoKeyPair, KeyRefusal> {
         .and_then(|subtle| subtle.generate_key_with_str(ALGORITHM, false, &usages))
         .map_err(no_ed25519)?;
     let pair = JsFuture::from(making).await.map_err(no_ed25519)?;
-    let store = idb::store(idb::KEYS, IdbTransactionMode::Readwrite).map_err(store_refused)?;
-    let adding = store
-        .add_with_key(&pair, &JsValue::from_str(keyring))
-        .map_err(store_refused)?;
-    let _kept_unless_another_tab_kept_one_first = idb::answered(adding).await;
-    kept(keyring).await.map_err(store_refused)?.ok_or_else(|| {
-        KeyRefusal::Broken("This browser's key store did not keep the key it was given.".into())
-    })
+    kept_first(keyring, &pair)
+        .await
+        .map(|kept| kept.unchecked_into())
 }
 
 async fn public_half(pair: &CryptoKeyPair) -> Result<[u8; 32], JsValue> {
@@ -176,7 +170,7 @@ pub async fn open_moved(
         format!("{keyring}#mldsa65-seal"),
         format!("{keyring}#mldsa65"),
     );
-    let held = kept_value(&seed_name)
+    let held = idb::get(idb::KEYS, &seed_name)
         .await
         .map_err(store_refused)?
         .is_some();
@@ -184,7 +178,10 @@ pub async fn open_moved(
     if absent {
         return Ok(None);
     }
-    let seal: CryptoKey = match kept_value(&seal_name).await.map_err(store_refused)? {
+    let seal: CryptoKey = match idb::get(idb::KEYS, &seal_name)
+        .await
+        .map_err(store_refused)?
+    {
         Some(seal) => seal.unchecked_into(),
         None => {
             let making = subtle()
@@ -196,7 +193,10 @@ pub async fn open_moved(
             kept_first(&seal_name, &seal).await?.unchecked_into()
         }
     };
-    let sealed = match kept_value(&seed_name).await.map_err(store_refused)? {
+    let sealed = match idb::get(idb::KEYS, &seed_name)
+        .await
+        .map_err(store_refused)?
+    {
         Some(sealed) => Uint8Array::new(&sealed).to_vec(),
         None => {
             let mut seed = zeroize::Zeroizing::new([0u8; 32]);
@@ -224,24 +224,11 @@ pub async fn open_moved(
     })))
 }
 
-async fn kept_value(name: &str) -> Result<Option<JsValue>, JsValue> {
-    let store = idb::store(idb::KEYS, IdbTransactionMode::Readonly)?;
-    let found = idb::answered(store.get(&JsValue::from_str(name))?).await?;
-    Ok((!found.is_undefined()).then_some(found))
-}
-
 async fn kept_first(name: &str, value: &JsValue) -> Result<JsValue, KeyRefusal> {
-    let store = idb::store(idb::KEYS, IdbTransactionMode::Readwrite).map_err(store_refused)?;
-    let adding = store
-        .add_with_key(value, &JsValue::from_str(name))
-        .map_err(store_refused)?;
-    let _kept_unless_another_tab_kept_one_first = idb::answered(adding).await;
-    kept_value(name)
-        .await
-        .map_err(store_refused)?
-        .ok_or_else(|| {
-            KeyRefusal::Broken("This browser's key store did not keep the key it was given.".into())
-        })
+    let kept = idb::first(idb::KEYS, name, value).await;
+    kept.map_err(store_refused)?.ok_or_else(|| {
+        KeyRefusal::Broken("This browser's key store did not keep the key it was given.".into())
+    })
 }
 
 fn seal_params(iv: Option<&[u8]>) -> Result<Object, JsValue> {

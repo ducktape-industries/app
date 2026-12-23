@@ -5,8 +5,7 @@
 use crate::wire::{Layer, route};
 use crate::{Client, Error, Result, answered};
 
-pub const FLUSHED: &str = "flushed";
-pub const TX_FIND: &str = "tx_find";
+pub use crate::wire::capabilities::{FLUSHED, TX_FIND};
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Capabilities(Vec<String>);

@@ -13,7 +13,7 @@
 3 crates/host-jsc/sim-gate.sh The simulator gate asks simctl, which tells nothing, whether the app is up, and gives up on a simulator that never says.
 2 crates/host/src/ax.rs The accessibility door's caller says in its request how long it waits (`deadline_ms`).
 1 crates/host/src/backend/join.rs Connection: the relay holds a join code five minutes, and says so on its page.
-9 crates/host/src/backend/live/client.rs Connection: the live session's handshakes, keep-alive and idle limits, the node's own word when to dial again (`GoAway`), and the close a quitting app sends first.
+7 crates/host/src/backend/live/client.rs Connection: the live session's keep-alive and idle limits, how long a UDP path may stay silent before the websocket stands, and the close a quitting app sends first.
 1 crates/host/src/backend/live/media.rs Connection: a call's picture goes back up a rung once the line has stayed clean for a while, which nothing tells.
 1 crates/host/src/motion.rs Screen: whether a motion has ended.
 2 crates/host/src/perf.rs Memory is sampled, and what was counted is written out, while the performance counters are switched on.
@@ -24,7 +24,6 @@
 1 crates/host/src/runtime/kernel/voice_room.rs Connection: sound of a lent room leaves in packets of 20 ms at the pace it is spoken.
 2 crates/host/src/runtime/notifier.rs A notifier's own clock, asked for through `clock.ticks`.
 1 crates/host/src/runtime/notify.rs A ringing call's banner comes down at the time its notice names (`until`).
-1 crates/host/src/runtime/notify/attend.rs Notifications are paused until the time the person chose.
 1 crates/host/src/runtime/seat/entity.rs A view's own clock, asked for through `clock.ticks`.
 1 crates/host/src/runtime/view/requests.rs A press lets a view act for five seconds, the web's own rule (transient activation): a grant that never ran out would let a view open a link or read the clipboard on a press long past.
 1 crates/host/src/session/toast.rs Screen: a notice of something done comes down after its time; what failed has none.
@@ -34,10 +33,6 @@
 2 crates/noded-client/src/net/web.rs Connection: how long a request may take to connect and may stay silent.
 1 crates/phone/src/shell/join.rs Screen: the time a join code has left counts down while the code shows.
 1 crates/phone/src/shell/sheet.rs Screen: how fast a finger or a pointer was moving when it let go, which the throw goes on with.
-3 crates/pushd/src/attend.rs Connection: a device's hello, the ping that finds a dead one, and notifications paused until the time the person chose.
-10 crates/pushd/src/push.rs Connection: the push services' request, connect and keep-alive limits and the time their token runs out, and a notice that stands until the time it names.
-5 crates/pushd/src/registry.rs Connection: how long a caller may take over its request, how far its signed time may be from this clock, and the wait when the process is out of descriptors, which nothing tells the end of.
-1 crates/pushd/src/web_push.rs Connection: a push service takes a signed token until the time written in it.
 5 crates/rt/src/time.rs The clocks themselves, native and in a browser; each use stands under its own file.
 2 crates/voice-call/src/native.rs Connection: WebRTC's own timers, and the consent it takes a silent peer to have withdrawn after (RFC 7675).
 1 ops/release-linux.sh A release is numbered by the time it was made, and one numbered ahead of the clock would hide every release after it.

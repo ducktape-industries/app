@@ -205,13 +205,12 @@ impl Slice<Prefs> {
     pub fn toggle_group(&mut self, group: &str, cx: &mut Context<Self>) {
         let _timed = timed();
         let mut open = self.get().open_groups.clone();
-        match open.iter().position(|it| it == group) {
-            Some(at) => {
-                open.remove(at);
-            }
-            None => open.push(group.to_owned()),
+        let opens = !open.iter().any(|it| it == group);
+        open.retain(|it| it != group);
+        if opens {
+            open.push(group.to_owned());
         }
-        backend::save_open_groups(&open);
+        backend::save_group_open(group, opens);
         self.edit(|prefs| prefs.open_groups = open, cx);
     }
 
@@ -224,7 +223,7 @@ impl Slice<Prefs> {
     pub fn note_spotlight(&mut self, chain: Option<&str>, key: &str, cx: &mut Context<Self>) {
         let _timed = timed();
         let recent = self.get().spotlight_recent.noted(chain, key);
-        backend::save_spotlight_recent(&recent);
+        backend::note_spotlight(chain, key);
         self.edit(|prefs| prefs.spotlight_recent = recent, cx);
     }
 

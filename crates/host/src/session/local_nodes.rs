@@ -72,6 +72,8 @@ pub enum Event {
     Restart,
     /// Its network is being removed from this computer.
     Remove,
+    /// Its workspace was deleted, whether or not the node ended.
+    Gone,
     /// The release's node is fetched and waits for no node to run before it is placed.
     Replace,
     /// The release's node was placed, or will not be, so a node waiting on it starts.
@@ -109,6 +111,7 @@ pub fn step(run: Option<&NodeRun>, event: Event, placing: bool) -> Next {
         Event::Stop => asked_to_stop(run),
         Event::Restart => asked_to_restart(run, placing),
         Event::Remove => asked_to_remove(run),
+        Event::Gone => (None, Vec::new()),
         Event::Replace => release_fetched(run),
         Event::Placed => release_placed(run),
     }
@@ -355,10 +358,15 @@ fn placing_waits_on(run: &NodeRun) -> bool {
 
 const REMOVING: &str = "its network is being removed from this computer";
 
-/// A removal asked from outside the app's entities: its workspace and who hears it is done.
-struct Removal {
-    workspace: PathBuf,
-    done: oneshot::Sender<Result<(), String>>,
+/// What is asked of a workspace's node from outside the app's entities.
+enum Removal {
+    /// It ends, and who asked hears that it did.
+    End {
+        workspace: PathBuf,
+        done: oneshot::Sender<Result<(), String>>,
+    },
+    /// Its workspace was deleted.
+    Gone(PathBuf),
 }
 
 static REMOVALS: OnceLock<mpsc::UnboundedSender<Removal>> = OnceLock::new();
@@ -368,12 +376,19 @@ pub async fn removed(workspace: PathBuf) -> Result<(), String> {
         return Err("this app keeps no nodes".to_owned());
     };
     let (done, hearing) = oneshot::channel();
-    let removal = Removal { workspace, done };
+    let removal = Removal::End { workspace, done };
     let sent = removals.unbounded_send(removal);
     sent.map_err(|_| "the app's nodes are gone".to_owned())?;
     hearing
         .await
         .map_err(|_| "the app's nodes are gone".to_owned())?
+}
+
+/// Tells the app that `workspace` was deleted, so it starts no node there again.
+pub fn forgotten(workspace: PathBuf) {
+    if let Some(removals) = REMOVALS.get() {
+        let _ = removals.unbounded_send(Removal::Gone(workspace));
+    }
 }
 
 struct NodesOfThisApp(Entity<LocalNodes>);
@@ -457,6 +472,19 @@ impl LocalNodes {
 
     pub fn runs(&self) -> &BTreeMap<PathBuf, NodeRun> {
         &self.runs
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn seed(
+        &mut self,
+        workspace: PathBuf,
+        network: (String, u64),
+        run: NodeRun,
+        cx: &mut Context<Self>,
+    ) {
+        self.networks.insert(workspace.clone(), network);
+        self.runs.insert(workspace, run);
+        cx.notify();
     }
 
     pub fn asks_login(&self, prefs: &Prefs) -> bool {
@@ -589,12 +617,16 @@ impl LocalNodes {
     }
 
     fn remove(&mut self, removal: Removal, cx: &mut Context<Self>) {
-        let Removal { workspace, done } = removal;
-        self.removing
-            .entry(workspace.clone())
-            .or_default()
-            .push(done);
-        self.heard(workspace, Event::Remove, cx);
+        match removal {
+            Removal::End { workspace, done } => {
+                self.removing
+                    .entry(workspace.clone())
+                    .or_default()
+                    .push(done);
+                self.heard(workspace, Event::Remove, cx);
+            }
+            Removal::Gone(workspace) => self.heard(workspace, Event::Gone, cx),
+        }
     }
 
     fn found(&mut self, launched: Launched, cx: &mut Context<Self>) {
@@ -987,6 +1019,19 @@ mod tests {
             let removed = step(stopping.as_ref(), Event::StopAnswered(Ok(())));
             assert_eq!(removed, (None, vec![Command::Removed(Ok(()))]));
         }
+    }
+
+    #[test]
+    fn a_node_whose_workspace_was_deleted_is_kept_no_more_and_never_started_again() {
+        let unstopped = NodeRun::Running {
+            address: started().address,
+            refused: Some("still running".to_owned()),
+        };
+        for run in [Some(unstopped), Some(stopping(Why::Remove)), None] {
+            assert_eq!(step(run.as_ref(), Event::Gone), (None, vec![]));
+        }
+        let crashed = step(None, Event::Ended(Ok(NodeEnd::Crashed)));
+        assert_eq!(crashed, (None, vec![]));
     }
 
     #[test]

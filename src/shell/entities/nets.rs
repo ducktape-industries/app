@@ -4,7 +4,7 @@
 use super::open_networks::OpenNetworks;
 use super::{Common, Net, Slice, Teardown, Windows};
 use crate::backend::NodeStatus;
-use ducktape_host::backend::quickchat;
+use ducktape_host::backend::{NetworkPlace, quickchat};
 use ducktape_host::session::{Derived, Reads, StatusSource, Visit};
 use gpui_kit::{
     App, AppContext as _, Context, Entity, EntityId, EventEmitter, Subscription, WeakEntity,
@@ -401,8 +401,21 @@ impl Nets {
         let Some(net) = self.held_of(id) else {
             return;
         };
-        let url = net.session.read(cx).get().connected_rpc.clone();
+        let Some(ended) = teardown.read(cx).get().ends.clone() else {
+            return;
+        };
         teardown.update(cx, |teardown, cx| teardown.close(cx));
+        let state = net.session.read(cx).get();
+        let in_hand = NetworkPlace {
+            network: state.network.clone(),
+            founded: state.founded,
+            genesis: state.genesis,
+        };
+        let ended = NetworkPlace::from(&ended);
+        if !ended.is(&in_hand) {
+            return self.forget_network(&ended, cx);
+        }
+        let url = state.connected_rpc.clone();
         net.session
             .update(cx, |session, cx| session.forget(&url, cx));
         let in_front = self.shown(cx).first() == Some(&net);
@@ -410,6 +423,17 @@ impl Nets {
             net.session.update(cx, |session, cx| session.disconnect(cx));
         }
         cx.emit(NetsEvent::TornDown(net));
+    }
+
+    fn forget_network(&self, ended: &NetworkPlace, cx: &mut Context<Self>) {
+        let known = self.common.known.clone();
+        let networks = ducktape_host::session::known_networks(&known.read(cx).get().networks);
+        let of_it = networks.iter().filter(|network| network.place().is(ended));
+        let nodes = of_it.flat_map(|network| &network.nodes);
+        let urls: Vec<String> = nodes.map(|node| node.url.clone()).collect();
+        for url in urls {
+            known.update(cx, |known, cx| known.forget(&url, cx));
+        }
     }
 
     #[cfg(test)]

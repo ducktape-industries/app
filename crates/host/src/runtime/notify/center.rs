@@ -38,7 +38,6 @@ pub struct Notice {
     pub end_link: String,
     pub attention: bool,
     pub answers: Vec<NoticeAnswer>,
-    pub opens_on_device: bool,
     /// The chain id (`<network>#<salt>`) whose log it went into: two
     /// networks' programs may raise one tag, and each stands.
     pub chain: String,
@@ -105,15 +104,13 @@ pub struct Entry {
     pub attributed: bool,
 }
 
-/// The item a notice is about and that item's title (`notify.about`), and whether its words open
-/// on the device (`notify.sealed`); empty for a `notify.post`. A notice filed from an attribution
-/// change (`notify.change`) is `attributed`, names a reply's `thread`, and is `read` when the
-/// person already heard of the change.
+/// The item a notice is about and that item's title (`notify.about`); empty for a `notify.post`.
+/// A notice filed from an attribution change (`notify.change`) is `attributed`, names a reply's
+/// `thread`, and is `read` when the person already heard of the change.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct About {
     pub item: String,
     pub title: String,
-    pub opens_on_device: bool,
     pub thread: Option<u64>,
     pub attributed: bool,
     pub read: bool,
@@ -139,7 +136,10 @@ pub(super) fn ringing_until(post: &Notification) -> u64 {
 /// banners' tags: no view's.
 pub const HOST: &str = "ducktape";
 
-const DEVICE_ROW_ID_BIT: u64 = 1 << 63;
+/// The first part of the tag of the host's notice that an account has one key, its chain after it.
+pub(crate) const ONLY_KEY: &str = "only-key/";
+
+pub(super) const DEVICE_ROW_ID_BIT: u64 = 1 << 63;
 
 pub(super) const CARRIED_KEPT: usize = 128;
 
@@ -184,6 +184,12 @@ impl Entry {
     pub fn opens_updates(&self) -> bool {
         self.host() & self.tag.starts_with("update")
     }
+
+    /// The chain whose account the host's notice says has one key, which opens the making of a recovery key there.
+    pub fn opens_recovery_key(&self) -> Option<&str> {
+        let tag = self.host().then_some(self.tag.as_str())?;
+        tag.strip_prefix(ONLY_KEY)
+    }
 }
 
 fn named(network: &str) -> &str {
@@ -224,6 +230,7 @@ pub struct Center {
     chains: HashMap<String, Log>,
     device: Vec<Entry>,
     device_log: Option<PathBuf>,
+    device_kept: Arc<Mutex<Vec<Entry>>>,
     /// The window in front, the chain it shows, the view focused in it and the item that view shows.
     pub front: Option<(WindowKey, String, &'static str, Option<String>)>,
     /// Views that posted before the person said anything about them.
@@ -238,7 +245,7 @@ pub struct Center {
 }
 
 /// A notification centre, shared by whoever holds a clone: the app's one
-/// ([`center`]), or a push recipient's or a test's own.
+/// ([`center`]), or a test's own.
 #[derive(Clone, Default)]
 pub struct CenterHandle(Arc<Mutex<Center>>);
 
@@ -340,7 +347,7 @@ impl Center {
     /// `notify.seen` of its tag, or a decline on its banner
     /// ([`Center::declined`]); without a tag or an `until` it is a plain
     /// notice. A notice past its `until` is logged only, and so is this
-    /// device's run of one the push server carried here: the OS showed that
+    /// device's run of one a push carried here: the OS showed that
     /// one already ([`Center::carried`]).
     pub fn post(
         &mut self,
@@ -393,7 +400,6 @@ impl Center {
             end_link: post.end_link.clone(),
             attention: post.attention,
             answers: post.answers.clone(),
-            opens_on_device: about.opens_on_device,
             chain: chain.to_owned(),
         };
         let shown = self.log_of(chain).log(program, view, post, about, wall);
@@ -467,10 +473,9 @@ impl Center {
         }
     }
 
-    /// A notice its program's notifier posted for this person on a host
-    /// with no screen (the push server, `crates/pushd`), which reached this
-    /// device as one of the OS's own notices: `notice` as that host's centre
-    /// let it through (its tag `<program>/<tag>`, as [`Center::post`] words
+    /// A notice its network's push carried to this
+    /// device, one of the OS's own notices: `notice` as the OS
+    /// showed it (its tag `<program>/<tag>`, as [`Center::post`] words
     /// a banner, its chain the log it goes into), shown at `at` (Unix
     /// seconds); `opened` when the person opened it there. Logged as a post
     /// is, at `at`, unless the log has it already: the row it folds into is
@@ -523,15 +528,7 @@ impl Center {
                 let folded = row
                     .filter(|_| !tag.is_empty())
                     .and_then(|id| log.rows.remove(id));
-                let (id, count) = match folded {
-                    Some(folded) => (folded.id, folded.count + 1),
-                    None => {
-                        log.next += 1;
-                        (log.next, 1)
-                    }
-                };
-                let entry = Entry {
-                    id,
+                let mut entry = Entry {
                     program: program.to_owned(),
                     view: program.to_owned(),
                     title: title.clone(),
@@ -539,7 +536,7 @@ impl Center {
                     tag: tag.to_owned(),
                     link: notice.link.clone(),
                     at,
-                    count,
+                    count: folded.map_or(1, |folded| folded.count + 1),
                     pending_message: message,
                     read: opened,
                     attention: notice.attention,
@@ -551,6 +548,7 @@ impl Center {
                     },
                     ..Entry::default()
                 };
+                entry.id = log.rows.id_of(&entry);
                 log.carry(entry.clone());
                 log.rows.add(entry);
             }
@@ -588,6 +586,10 @@ impl Center {
             ..Entry::default()
         });
         self.device_moved();
+    }
+
+    pub(crate) fn host_row_stands(&self, tag: &str) -> bool {
+        self.device.iter().any(|entry| entry.tag == tag)
     }
 
     /// The host's row under `tag` taken out: what it said holds no more.
@@ -893,55 +895,6 @@ impl Center {
             .sum()
     }
 
-    /// A notice the push server routed to this desk (`attend`): logged as
-    /// [`Center::carried`] logs one, then judged as [`Center::post`] judges
-    /// a banner (the person's word, the banners switch, the view in front).
-    /// `None`: no banner; else the row a click on it opens, if logged.
-    pub fn arrived(
-        &mut self,
-        settings: &Settings,
-        notice: &Notice,
-        at: i64,
-    ) -> Option<Option<u64>> {
-        self.carried(settings, notice, at, false);
-        let program = notice.program.as_str();
-        let chain = notice.chain.as_str();
-        let call = notice.kind == NoticeKind::Call;
-        let permission = settings.word(chain, program);
-        let allowed = match permission {
-            Some(Permission::Allow) => true,
-            Some(Permission::Block | Permission::Silent) => false,
-            None => {
-                self.ask(chain, program);
-                call
-            }
-        };
-        let in_front = self.in_front(chain, program);
-        let held_back_in_front = in_front && !settings.in_front;
-        let paused = !call && self.paused_until > u64::try_from(at).unwrap_or(0);
-        let shown = allowed && settings.banners && !paused && !held_back_in_front;
-        if !shown {
-            return None;
-        }
-        let log = self.log_of(chain);
-        if call {
-            log.calls.insert(program.to_owned(), notice.tag.clone());
-        }
-        log.raised(notice);
-        let tag = notice
-            .tag
-            .strip_prefix(&format!("{program}/"))
-            .unwrap_or("");
-        let says = |entry: &Entry| worded_as(entry, notice, chain);
-        let row = match message_of(&notice.link) {
-            Some(_) => log.rows.message(program, tag, &notice.link),
-            None => log
-                .rows
-                .last(|entry| entry.posted_by(program) && entry.tag == tag && says(entry)),
-        };
-        Some(row)
-    }
-
     /// A window came to the front or left it, or its panes moved
     /// (`WindowRoot`'s activation and `Desk` observers): whether it is in
     /// front, the chain it shows and the view focused in it.
@@ -996,6 +949,7 @@ impl Center {
             Some(device) => (device, Some(path)),
             None => (Vec::new(), None),
         };
+        *lock(&self.device_kept) = self.device.clone();
         self.touch();
     }
 
@@ -1011,28 +965,67 @@ impl Center {
             return;
         };
         let name = save.path().to_string_lossy().into_owned();
-        self.in_order(&name, move || save.land());
+        self.in_turn(&name, move || save.land());
     }
 
     fn save_device(&self, path: PathBuf, entries: Vec<Entry>) {
         let name = path.to_string_lossy().into_owned();
-        self.in_order(&name, move || {
-            if let Ok(bytes) = serde_json::to_vec(&entries) {
-                let _ = crate::contract::os().disk().write(&path, &bytes, false);
-            }
+        let device_kept = self.device_kept.clone();
+        self.in_turn(&name, move || async move {
+            let before = std::mem::replace(&mut *lock(&device_kept), entries.clone());
+            let landing = crate::disk::change(&path, move |bytes| {
+                let mut kept: Vec<Entry> = match bytes {
+                    Some(bytes) => {
+                        serde_json::from_slice(bytes).map_err(crate::disk::unreadable)?
+                    }
+                    None => Vec::new(),
+                };
+                merge_device(&mut kept, &before, &entries);
+                Ok(Some(serde_json::to_vec(&kept)?))
+            });
+            let _ = landing.await;
         });
     }
 
-    fn in_order(&self, name: &str, write: impl FnOnce() + Send + 'static) {
+    fn in_turn<F: Future<Output = ()> + 'static>(
+        &self,
+        name: &str,
+        write: impl FnOnce() -> F + Send + 'static,
+    ) {
         #[cfg(test)]
         let saves = self.saves.clone();
-        crate::runtime::kernel::in_order(name, move || {
+        crate::runtime::kernel::in_turn(name, move || async move {
             let _timed = crate::perf::time(crate::perf::Key::Shell, "io.notify_save");
-            write();
+            write().await;
             #[cfg(test)]
             saves.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         });
     }
+}
+
+/// What this instance changed in the device's rows since `before`, made in the rows `kept` now holds, each found by the
+/// tag it stands under.
+fn merge_device(kept: &mut Vec<Entry>, before: &[Entry], now: &[Entry]) {
+    let stands = |entry: &Entry| now.iter().any(|row| row.tag == entry.tag);
+    let withdrawn: Vec<&str> = (before.iter())
+        .filter(|row| !stands(row))
+        .map(|row| row.tag.as_str())
+        .collect();
+    kept.retain(|row| !withdrawn.contains(&row.tag.as_str()));
+    for row in now.iter().filter(|row| !before.contains(row)) {
+        let mut row = row.clone();
+        kept.retain(|other| other.tag != row.tag);
+        let taken = kept.iter().any(|other| other.id == row.id);
+        if taken {
+            row.id = kept.iter().map(|other| other.id).max().unwrap_or(row.id) + 1;
+        }
+        kept.push(row);
+    }
+    kept.sort_by_key(|row| row.at);
+}
+
+fn lock(kept: &Mutex<Vec<Entry>>) -> MutexGuard<'_, Vec<Entry>> {
+    kept.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
 }
 
 fn marked_seen(entry: &mut Entry, seen: bool) -> bool {

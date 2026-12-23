@@ -34,8 +34,8 @@
 //! `ARCHITECTURE.md` at the repository root holds the boundary contracts
 //! this crate keeps with views, shells, runners and nodes.
 //!
-//! Without the `ui` feature (default on) the crate is what a host with no
-//! screen runs (`crates/pushd`): [`runtime`] without its seats' entities or
+//! Without the `ui` feature (default on) the crate is what a view runner's
+//! crate builds against: [`runtime`] without its seats' entities or
 //! the clipboard, [`backend`], [`contract`] and [`perf`]; nothing that
 //! draws, and no gpui-kit in its graph.
 
@@ -51,6 +51,7 @@ pub mod backend;
 pub mod browser;
 pub mod code;
 pub mod contract;
+pub mod disk;
 pub mod files;
 #[cfg(feature = "ui")]
 pub mod fonts;
@@ -65,7 +66,6 @@ pub mod locale;
 pub mod memory;
 pub mod motion;
 pub mod perf;
-pub mod push;
 #[cfg(feature = "ui")]
 pub mod render;
 pub mod runner;

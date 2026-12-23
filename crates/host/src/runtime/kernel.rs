@@ -6,6 +6,8 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, OnceLock};
 
+use futures::future::LocalBoxFuture;
+
 use super::{Intent, Topic, View, wire};
 use crate::backend::{self, RpcClient, refused};
 use wire::methods::{self, Capability, Method as _, refusal};
@@ -25,10 +27,16 @@ pub(super) type Answer = Result<Vec<u8>, wire::Error>;
 // The kinds this host answers (`host.methods`): every method but those its
 // build or its platform has none of, the ones `answer` hands back as
 // unknown (`return false`) where they are.
-const NOT_HOSTED_YET: [&str; 1] = [methods::NotifyNeeds::KIND];
+const NOT_HOSTED: [&str; 5] = [
+    methods::NotifyNeeds::KIND,
+    "notify.opening",
+    "notify.opened",
+    "recipient.list",
+    "recipient.call",
+];
 
 fn unhosted(kind: &str) -> bool {
-    NOT_HOSTED_YET.contains(&kind) || methods::RETIRED.contains(&kind)
+    NOT_HOSTED.contains(&kind) || methods::RETIRED.contains(&kind)
 }
 
 fn seated_account(props: &Option<Vec<u8>>) -> Option<u64> {
@@ -40,9 +48,8 @@ fn seated_account(props: &Option<Vec<u8>>) -> Option<u64> {
 
 const CATCHES: bool = cfg!(feature = "catch");
 
-fn hosted(floats: bool, fanned: bool, slotted: bool) -> Vec<String> {
+fn hosted(floats: bool, slotted: bool) -> Vec<String> {
     let floating = ["host.float", "host.unfloat", "host.placement"];
-    let recipients = ["recipient.list", "recipient.call"];
     let captures = [
         "camera.devices",
         "microphone.devices",
@@ -61,11 +68,10 @@ fn hosted(floats: bool, fanned: bool, slotted: bool) -> Vec<String> {
         "voice.farewell",
     ];
     let rooms = ["voice.lend", "voice.join"];
-    let device_shared = ["store.turn", "notify.opening", "notify.opened"];
+    let device_shared = ["store.turn"];
     methods::ALL
         .iter()
         .filter(|kind| floats || !floating.contains(kind))
-        .filter(|kind| fanned || !recipients.contains(kind))
         .filter(|kind| cfg!(feature = "av") || !captures.contains(kind))
         .filter(|kind| cfg!(feature = "sockets") || !sockets.contains(kind))
         .filter(|kind| cfg!(feature = "call") || !voices.contains(kind))
@@ -97,8 +103,7 @@ mod voice_items;
 mod voice_room;
 #[cfg(feature = "call")]
 mod voice_seal;
-pub use node::{Answered, Sent, artifact, send_landed};
-pub use node::{Heights, Writes, heights, writes};
+pub use node::{Answered, Sent, Writes, artifact, send_landed, writes};
 pub(super) use node::{Reads, WriteQueue, spawn_reads};
 pub mod act;
 pub mod acts;
@@ -170,17 +175,28 @@ pub(super) use rt::task::handle;
 /// (under its path). One task per name on [`handle`] runs them; [`drain`]
 /// waits on every one of them as the app quits.
 pub(super) fn in_order(name: &str, job: impl FnOnce() + Send + 'static) {
+    in_turn(name, move || {
+        job();
+        std::future::ready(())
+    });
+}
+
+/// [`in_order`] for a job that waits on the device: the next one starts once it has ended.
+pub(super) fn in_turn<F: Future<Output = ()> + 'static>(
+    name: &str,
+    job: impl FnOnce() -> F + Send + 'static,
+) {
     let mut queues = queues();
     let queue = queues.entry(name.to_owned()).or_insert_with(|| {
         let (queue, mut jobs) = tokio::sync::mpsc::unbounded_channel::<Job>();
         drop(rt::task::spawn(async move {
             while let Some(job) = jobs.recv().await {
-                let _ = rt::task::blocking(job).await;
+                let _ = rt::task::blocking_on(job).await;
             }
         }));
         queue
     });
-    let _ = queue.send(Box::new(job));
+    let _ = queue.send(Box::new(move || Box::pin(job())));
 }
 
 /// Done once every job queued so far under every [`in_order`] name has
@@ -195,6 +211,7 @@ pub(super) fn drain() -> impl Future<Output = ()> {
             let (tell, told) = tokio::sync::oneshot::channel::<()>();
             let _ = queue.send(Box::new(move || {
                 let _ = tell.send(());
+                Box::pin(std::future::ready(()))
             }));
             told
         })
@@ -206,7 +223,7 @@ pub(super) fn drain() -> impl Future<Output = ()> {
     }
 }
 
-type Job = Box<dyn FnOnce() + Send>;
+type Job = Box<dyn FnOnce() -> LocalBoxFuture<'static, ()> + Send>;
 type Queues = HashMap<String, tokio::sync::mpsc::UnboundedSender<Job>>;
 
 /// [`in_order`]'s queues by name.
@@ -238,10 +255,7 @@ pub(super) fn answer(
         return true;
     }
     match (capability, operation) {
-        // a notifier that runs for one account (every pane's view, the app's own) knows neither
-        (Capability::Recipient, "list" | "call") if view.fanout.is_none() => return false,
-        (Capability::Recipient, "list") => super::notifier::list_recipients(view, id, payload),
-        (Capability::Recipient, "call") => super::notifier::call_for_recipient(view, id, payload),
+        (Capability::Recipient, _) => return false,
         (Capability::Host, "visible") => {
             if !payload.is_empty() {
                 view.refuse(
@@ -306,7 +320,7 @@ pub(super) fn answer(
         (Capability::Host, "methods") => {
             let hosted = methods::Hosted {
                 level: wire::WIRE_LEVEL,
-                kinds: hosted(view.floats, view.fanout.is_some(), slot::seated(view)),
+                kinds: hosted(view.floats, slot::seated(view)),
             };
             view.reply(id, Ok(methods::HostMethods::encode_reply(&hosted)));
         }

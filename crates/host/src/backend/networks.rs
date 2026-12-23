@@ -156,25 +156,24 @@ pub fn without_networks(prefs: &mut Value) {
 }
 
 /// Changes the records and keeps them, less every one with no node left or with the chain id of one
-/// before it. False when nothing landed.
-pub(crate) fn edit_networks(change: impl FnOnce(&mut Vec<NetworkRecord>)) -> bool {
-    let mut moved = false;
-    let kept = edit_prefs(|prefs| {
-        let before = networks_in(prefs);
-        let mut records = before.clone();
+/// before it. False when the device refused it.
+pub(crate) fn edit_networks(
+    change: impl Fn(&mut Vec<NetworkRecord>) + Send + Sync + 'static,
+) -> bool {
+    let before = networks();
+    let kept = edit_prefs(move |prefs| {
+        let mut records = networks_in(prefs);
         change(&mut records);
         records.retain(|record| !record.nodes.is_empty());
         let mut chains = BTreeSet::new();
         records.retain(|record| record.chain().is_none_or(|chain| chains.insert(chain)));
-        moved = records != before;
         former::remove(prefs);
         prefs[KEPT] = serde_json::json!(records);
     });
-    let told = kept & moved;
-    if told {
+    if networks() != before {
         moves::moved();
     }
-    kept
+    kept.stands()
 }
 
 /// The key folder this device keeps for a network, bound to its genesis on first ask. Every network
@@ -240,13 +239,12 @@ pub fn recent_of(records: &[NetworkRecord]) -> Vec<RecentEndpoint> {
 /// `more`'s nodes after the ones this device already knows, each URL once, with what `more` keeps
 /// for a network this device knows none of.
 pub fn add_networks(more: Vec<NetworkRecord>) -> bool {
-    edit_networks(|records| add(records, more))
+    edit_networks(move |records| add(records, more.clone()))
 }
 
 fn add(records: &mut Vec<NetworkRecord>, more: Vec<NetworkRecord>) {
-    let shift = more
-        .iter()
-        .flat_map(|record| &record.nodes)
+    let shift = (more.iter().flat_map(|record| &record.nodes))
+        .filter(|node| records.iter().all(|known| !known.holds(&node.url)))
         .map(|node| node.reached)
         .max();
     for node in records.iter_mut().flat_map(|record| &mut record.nodes) {
@@ -287,13 +285,15 @@ pub(super) fn add_unreached(url: &str, network: &str) {
 /// A node answered as one of the network `entry` names: it stands first among the nodes, in the
 /// record of that chain. `verify` is the person's choice for it, when this attempt made one.
 pub fn note_endpoint(entry: RecentEndpoint, verify: Option<bool>) -> bool {
-    edit_networks(|records| note(records, entry, verify))
+    edit_networks(move |records| note(records, entry.clone(), verify))
 }
 
 fn note(records: &mut Vec<NetworkRecord>, entry: RecentEndpoint, verify: Option<bool>) {
-    let last = (records.iter().flat_map(|record| &record.nodes))
+    let others = (records.iter().flat_map(|record| &record.nodes))
+        .filter(|node| node.url != entry.url)
         .map(|node| node.reached)
-        .max();
+        .max()
+        .unwrap_or_default();
     let from = records.iter().position(|record| record.holds(&entry.url));
     let of_its_chain = (entry.genesis.is_some())
         .then(|| {
@@ -319,7 +319,7 @@ fn note(records: &mut Vec<NetworkRecord>, entry: RecentEndpoint, verify: Option<
             url: entry.url.clone(),
             ..NodeRecord::default()
         });
-    node.reached = last.map_or(1, |last| last + 1);
+    node.reached = node.reached.max(others + 1);
     let stayed = from == Some(to);
     node.verify = verify.unwrap_or(node.verify & stayed);
     let record = &mut records[to];
@@ -332,8 +332,9 @@ fn note(records: &mut Vec<NetworkRecord>, entry: RecentEndpoint, verify: Option<
 }
 
 pub fn note_signed_in(url: &str, signed_in: bool) {
-    edit_networks(|records| {
-        for record in records.iter_mut().filter(|record| record.holds(url)) {
+    let url = url.to_owned();
+    edit_networks(move |records| {
+        for record in records.iter_mut().filter(|record| record.holds(&url)) {
             record.signed_in = signed_in;
         }
     });
@@ -341,8 +342,9 @@ pub fn note_signed_in(url: &str, signed_in: bool) {
 
 /// The network's picture, as its nodes last named it.
 pub(crate) fn note_picture(genesis: &[u8; 32], picture: Option<[u8; 32]>) {
-    edit_networks(|records| {
-        let known = (records.iter_mut()).find(|record| record.genesis == Some(*genesis));
+    let genesis = *genesis;
+    edit_networks(move |records| {
+        let known = (records.iter_mut()).find(|record| record.genesis == Some(genesis));
         if let Some(record) = known {
             record.picture = picture;
         }
@@ -351,7 +353,8 @@ pub(crate) fn note_picture(genesis: &[u8; 32], picture: Option<[u8; 32]>) {
 
 /// Drops the node at `url`, and its network with everything kept for it when it was the last.
 pub fn forget_endpoint(url: &str) {
-    edit_networks(|records| {
+    let url = url.to_owned();
+    edit_networks(move |records| {
         for record in records {
             record.nodes.retain(|node| node.url != url);
         }
@@ -361,8 +364,9 @@ pub fn forget_endpoint(url: &str) {
 /// The network `node` is of moves to stand before the network at place `before` on the rail, as it
 /// stands now; at the end when `before` is past the last.
 pub fn move_network(node: &str, before: usize) {
-    edit_networks(|records| {
-        let Some(from) = records.iter().position(|record| record.holds(node)) else {
+    let node = node.to_owned();
+    edit_networks(move |records| {
+        let Some(from) = records.iter().position(|record| record.holds(&node)) else {
             return;
         };
         let record = records.remove(from);
@@ -386,31 +390,27 @@ pub(crate) fn verified_in(records: &[NetworkRecord], chain: &str, url: &str) -> 
 }
 
 pub fn save_verification(chain: &str, url: &str, verified: bool) -> bool {
-    on_chain(chain, |record| {
-        let node = record.node_mut(url);
-        let known = node.is_some();
-        if let Some(node) = node {
+    let known = networks()
+        .iter()
+        .any(|record| record.is_chain(chain) & record.holds(url));
+    let url = url.to_owned();
+    let kept = on_chain(chain, move |record| {
+        if let Some(node) = record.node_mut(&url) {
             node.verify = verified;
         }
-        known
-    })
+    });
+    known & kept
 }
 
 pub fn save_halo_on(chain: &str, on: bool) -> bool {
-    on_chain(chain, |record| {
-        record.halo_off = !on;
-        true
-    })
+    on_chain(chain, move |record| record.halo_off = !on)
 }
 
 pub(crate) fn save_notices(
     chain: &str,
-    change: impl FnOnce(&mut BTreeMap<String, String>),
+    change: impl Fn(&mut BTreeMap<String, String>) + Send + Sync + 'static,
 ) -> bool {
-    on_chain(chain, |record| {
-        change(&mut record.notices);
-        true
-    })
+    on_chain(chain, move |record| change(&mut record.notices))
 }
 
 pub(crate) fn load_opened(chain: &str) -> BTreeSet<String> {
@@ -421,20 +421,21 @@ pub(crate) fn load_opened(chain: &str) -> BTreeSet<String> {
 }
 
 pub(crate) fn save_opened(chain: &str, programs: impl IntoIterator<Item = String>) -> bool {
-    on_chain(chain, |record| {
-        record.opened.extend(programs);
-        true
+    let programs: Vec<String> = programs.into_iter().collect();
+    on_chain(chain, move |record| {
+        record.opened.extend(programs.iter().cloned())
     })
 }
 
-fn on_chain(chain: &str, change: impl FnOnce(&mut NetworkRecord) -> bool) -> bool {
-    let mut known = false;
-    let kept = edit_networks(|records| {
-        if let Some(record) = records.iter_mut().find(|record| record.is_chain(chain)) {
-            known = change(record);
+fn on_chain(chain: &str, change: impl Fn(&mut NetworkRecord) + Send + Sync + 'static) -> bool {
+    let known = networks().iter().any(|record| record.is_chain(chain));
+    let chain = chain.to_owned();
+    let kept = edit_networks(move |records| {
+        if let Some(record) = records.iter_mut().find(|record| record.is_chain(&chain)) {
+            change(record);
         }
     });
-    kept & known
+    known & kept
 }
 
 #[cfg(feature = "reach")]

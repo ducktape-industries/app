@@ -463,6 +463,6 @@ mod tests {
         use ducktape_host::contract::OsServices as _;
         crate::idb::open().await.expect("IndexedDB opens");
         let disk = super::super::disk::WebDisk::load().await.expect("a mirror");
-        assert!(super::super::WebOs::new(disk, None).files().is_some());
+        assert!(super::super::WebOs::new(disk).files().is_some());
     }
 }

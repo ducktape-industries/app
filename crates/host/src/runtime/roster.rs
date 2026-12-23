@@ -72,29 +72,16 @@ impl Guest {
 }
 
 #[derive(Clone)]
-pub(super) struct On(
-    std::sync::Weak<Network>,
-    Option<Arc<dyn noded_client::Signer>>,
-);
+pub(super) struct On(std::sync::Weak<Network>);
 
 impl On {
     pub(super) fn of(network: &Arc<Network>) -> Self {
-        Self(Arc::downgrade(network), None)
+        Self(Arc::downgrade(network))
     }
 
     /// Asked of a node for no network: no roster, no seats.
     pub(super) fn none() -> Self {
-        Self(std::sync::Weak::new(), None)
-    }
-
-    /// The same network, its queries signed by `reader` where one is given: a recipient's
-    /// reader key, which reads as that account.
-    pub(super) fn reading_as(self, reader: Option<Arc<dyn noded_client::Signer>>) -> Self {
-        Self(self.0, reader.or(self.1))
-    }
-
-    pub(super) fn reader(&self) -> Option<Arc<dyn noded_client::Signer>> {
-        self.1.clone()
+        Self(std::sync::Weak::new())
     }
 
     pub(super) fn get(&self) -> Option<Arc<Network>> {
@@ -142,7 +129,6 @@ pub struct Network {
     pub(super) reached: tokio::sync::watch::Sender<Reached>,
     pub(super) said: Mutex<Option<super::notifier::Said>>,
     pub(super) notifiers: super::notifier::Notifiers,
-    pub(super) carried: Mutex<Vec<Arc<super::notifier::Notifiers>>>,
     pub(super) outbox: super::kernel::WriteQueue,
 }
 
@@ -197,7 +183,6 @@ impl Network {
             reached: Default::default(),
             said: Mutex::new(None),
             notifiers: Default::default(),
-            carried: Mutex::default(),
             outbox: Default::default(),
         });
         lock(&network.connection).on = On::of(&network);
@@ -298,7 +283,7 @@ impl Network {
         }
         self.recall_opened(chain);
         super::notify::center().lock().hold(chain);
-        self.stop_notifiers();
+        self.notifiers.stop_all();
         let snapshot = self.take(client, seat);
         spawn_roster_read(self.clone(), snapshot, || {});
         Ok(())
@@ -316,7 +301,7 @@ impl Network {
             self.reached
                 .send_modify(|reached| reached.rev = connection.rev);
             drop(connection);
-            self.stop_notifiers();
+            self.notifiers.stop_all();
         }
     }
 
@@ -1146,7 +1131,7 @@ fn spawn_roster_read(
         let read = std::panic::AssertUnwindSafe(async {
             let read = read_roster(asked_of.clone(), &network.roster, &network.seats).await;
             if let Some(programs) = read {
-                network.reconcile_notifiers(&asked_of, &programs);
+                network.notifiers.reconcile(&asked_of, &programs);
             }
         });
         let _ = read.catch_unwind().await;
@@ -1302,11 +1287,6 @@ pub(super) async fn read_roster(
         }
         bound.due = due;
         drop(bound);
-        if crate::contract::os().limits().preload == crate::contract::Preload::Headless {
-            relist(roster, programs.clone());
-            roster.bound().read = true;
-            return Some(programs);
-        }
         let mut registry = lock(registry);
         let names: Vec<&'static str> = programs.iter().map(|p| intern(&p.name)).collect();
         for renamed in registry

@@ -321,8 +321,8 @@ async fn at_the_address(address: &reqwest::Client, status: &str, node: &[u8]) ->
     let Ok(body) = answered.await else {
         return AtTheAddress::Nothing;
     };
-    match crate::wire::node_answering(&body) {
-        Some(answering) if answering == node => AtTheAddress::TheNode,
+    match crate::wire::StatusHead::of(&body) {
+        Some(head) if head.identity == node => AtTheAddress::TheNode,
         _ => AtTheAddress::AnythingElse,
     }
 }

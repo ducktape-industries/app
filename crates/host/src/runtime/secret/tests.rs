@@ -1,4 +1,5 @@
 use super::*;
+use futures::executor::block_on;
 
 fn seated(signer: &str) -> Option<Vec<u8>> {
     Some(super::super::roster::props(
@@ -26,7 +27,7 @@ fn name(chain: &str, signer: &str, program: &str, key: &str) -> String {
 fn answers(view: &mut View, enough: usize) -> Vec<(u64, Answer)> {
     let mut changed = view.replies.changes();
     let mut heard = Vec::new();
-    futures::executor::block_on(async {
+    block_on(async {
         while heard.len() < enough {
             changed.borrow_and_update();
             view.replies.drain_into(&mut heard);
@@ -94,15 +95,15 @@ fn a_view_reads_its_secret_on_after_the_device_moved_its_signing_key() {
     seat.seat_device_keys(vec!["aa01".into(), "bb02".into()]);
     view.connection.seat = Some(seat);
     let kept = name("dev#01", "aa01", view.program, "seal/device");
-    crate::secrets::keep(&kept, Some(b"device")).unwrap();
+    block_on(crate::secrets::keep(&kept, Some(b"device".to_vec()))).unwrap();
     let (named, was) = name_of(&view, &seated("bb02"), "seal/device").unwrap();
     assert_eq!(named, name("dev#01", "bb02", view.program, "seal/device"));
     let request = Request::Get("seal/device".into());
-    let read = super::kept(&named, &was, &request).unwrap();
+    let read = block_on(super::kept(&named, &was, request)).unwrap();
     assert_eq!(read, methods::encode(&Some(b"device".to_vec())));
     let (_, stranger) = name_of(&view, &seated("cc03"), "seal/device").unwrap();
     assert_eq!(stranger, Vec::<String>::new());
-    crate::secrets::keep(&named, None).unwrap();
+    block_on(crate::secrets::keep(&named, None)).unwrap();
 }
 
 #[test]

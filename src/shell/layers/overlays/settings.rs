@@ -75,7 +75,7 @@ impl Kept {
 
     pub(crate) fn restore(self, cx: &mut gpui_kit::App) {
         if let Some(prefs) = self.prefs {
-            crate::backend::edit_prefs(|now| *now = prefs);
+            crate::backend::edit_prefs(move |now| *now = prefs.clone());
         }
         self.app.prefs.update(cx, |prefs, cx| prefs.reload(cx));
         self.app.notifications.update(cx, |notifications, cx| {

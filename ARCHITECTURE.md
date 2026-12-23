@@ -104,11 +104,35 @@ programs and then moves the pin here.
   genesis (`crates/host/src/backend/passkey.rs`), as no one can rewrite it
   later.
 - **Host and node.** `crates/noded-client` speaks the node's `/v1` wire.
-  `NODE_CONTRACT` in `crates/noded-client/src/wire.rs` names the contract
+  Every message is core's `node-wire` crate, which the node links too, and none
+  is written here but the three of `/v1/tx/find`, which stand in `wire.rs`'s
+  `ahead` module until the core pin has them: that pin stops the build until
+  the module and these words go. Its `NODE_CONTRACT` names the contract
   this build was made against and gates nothing: the messages every client
   reads keep their layout, and a new shape is a new route or a capability
   the node advertises. So one release serves every network, and no release
   job asks a node before it publishes (`ops/signer/signer-tools-test.py`).
+- **This computer and the network it leaves.** `crates/teardown` is the one
+  way a node, its workspace or its keys go, whether a person ends a network
+  or gives up a founding. A network counts this computer's node in its
+  quorum until the epoch it sits in closes, so nothing is stopped or
+  deleted before valset holds the node as no member and that epoch closed,
+  and a step refused or in doubt stops everything after it; trying again
+  reads the plan from the network anew, so what did run is not sent twice.
+  Only a member is surely heard, so what the network must take (a link
+  closed, a model account removed) goes before the leave, and a step on the
+  network ends by what a block holds, never by what this node predicts.
+  Only `Walk::next` (`crates/teardown/src/walk.rs`) says which step may run;
+  a shell runs what it answers and adds no order of its own. What did not
+  read is said before the person confirms, never taken for an answer: a node
+  folder that does not say its network may be this one's, so it goes only
+  where the person ticks it, told what that may cost. What the node, the
+  network or the OS said of a failure is the log's: `Why` is all of it a
+  screen can tell, in the screen's own words. The order guards the others
+  and never locks the person in: wherever a step waits, was refused or is in
+  doubt, `Walk::insist` asks the network nothing more and goes on to the
+  places here, so only this computer can keep a file. `walk_tests.rs` holds
+  a walk at every step in every such state, and a new step joins it there.
 - **How a write ends.** A write ends applied, refused or in doubt, and
   `crates/noded-client/src/landing.rs` decides which. It is signed again only
   when the node's answer covers every block that could have carried the frame
@@ -159,6 +183,7 @@ flowchart LR
     Founding --> Session
     Founding --> Account
     Founding --> Screen
+    Founding --> Teardown
     Teardown --> Session
     Teardown --> Account
     Teardown --> Chain
@@ -225,7 +250,9 @@ what the node answered, so it is asked once).
 A notice (`Toast`, `crates/host/src/session/toast.rs`) is only words, and
 nothing is decided on one. Whoever raises it says which kind it is: what
 failed stands until the reader dismisses it, a node not reached also until
-one is reached for again (`Reaching`), and what was done passes. What stands
+one is reached for again (`Reaching`), a thing still failing also until whoever
+said so says it is mended (`Toast::failing`, `Toast::mended`), and what was
+done passes. What stands
 takes room of its own, since the host cannot see which of a view's parts a
 person types in or presses, and any it covered could be one; what passes takes
 no room and no press.

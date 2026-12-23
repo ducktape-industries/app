@@ -28,6 +28,12 @@ enum Answer {
     /// Never asks for one: answers UDP with its certificate, then never
     /// speaks on QUIC.
     Mute,
+    /// Tells the first session's hello that it is going away, and welcomes
+    /// every one after.
+    LeaveFirst,
+    /// Welcomes the first session and tells it so once another process has
+    /// taken over the address, and welcomes every one after.
+    LeaveLate,
 }
 
 /// The node's own certificate, as halo makes it: self-signed by its key.
@@ -93,6 +99,7 @@ async fn node_serving(
     let server = quinn::ServerConfig::with_crypto(Arc::new(crypto));
     let (ended, ends) = mpsc::unbounded_channel();
     let (tls, tls_done) = watch::channel(false);
+    let restarts = watch::Sender::new(());
     let port = if paths == Paths::Ws {
         let silent = tokio::net::UdpSocket::bind("127.0.0.1:0").await.unwrap();
         let port = silent.local_addr().unwrap().port();
@@ -104,8 +111,9 @@ async fn node_serving(
     } else {
         let endpoint = quinn::Endpoint::server(server, "127.0.0.1:0".parse().unwrap()).unwrap();
         let port = endpoint.local_addr().unwrap().port();
-        let node_key = node_key.clone();
+        let (node_key, restarts) = (node_key.clone(), restarts.clone());
         tokio::spawn(async move {
+            let mut leaves = matches!(answer, Answer::LeaveFirst | Answer::LeaveLate);
             while let Some(incoming) = endpoint.accept().await {
                 let connection = incoming.await.unwrap();
                 tls.send_replace(true);
@@ -113,7 +121,16 @@ async fn node_serving(
                 tokio::spawn(async move {
                     let _ = ended.send(closing.closed().await);
                 });
-                tokio::spawn(relay(connection, node_key.clone(), answer));
+                let answer = match (answer, std::mem::take(&mut leaves)) {
+                    (Answer::LeaveFirst | Answer::LeaveLate, false) => Answer::Welcome,
+                    (answer, _) => answer,
+                };
+                tokio::spawn(relay(
+                    connection,
+                    node_key.clone(),
+                    answer,
+                    restarts.clone(),
+                ));
             }
         });
         port
@@ -139,9 +156,21 @@ async fn node_serving(
             let status = abi::encode(&status);
             let node_key = node_key.clone();
             let mut tls_done = tls_done.clone();
+            let mut restarted = restarts.subscribe();
             tokio::spawn(async move {
                 let mut asked = vec![0; 4096];
                 let read = stream.peek(&mut asked).await.unwrap();
+                if asked[..read].starts_with(b"GET /v1/heads ") {
+                    let Ok(mut heads) = tokio_tungstenite::accept_async(stream).await else {
+                        return;
+                    };
+                    let left = async { while let Some(Ok(_)) = heads.next().await {} };
+                    tokio::select! {
+                        _ = restarted.changed() => {}
+                        () = left => {}
+                    }
+                    return;
+                }
                 let upgrade = format!("GET {} ", live_wire::ROUTE);
                 if paths != Paths::Quic && asked[..read].starts_with(upgrade.as_bytes()) {
                     // a client that drops the socket mid-upgrade (QUIC was
@@ -156,7 +185,7 @@ async fn node_serving(
                 }
                 let read = stream.read(&mut asked).await.unwrap();
                 let line = String::from_utf8_lossy(&asked[..read]);
-                // the status, the port and the websocket, and nothing else
+                // the status, the port and the two websockets, and nothing else
                 let body = if line.starts_with("GET /v1/status ") {
                     Some(status)
                 } else if line.starts_with(&format!("GET {} ", live_wire::PORT_ROUTE)) {
@@ -195,7 +224,12 @@ async fn write_control(send: &mut quinn::SendStream, control: Control) {
 /// The node's side of one session: a proof that does not verify against
 /// its own key `node` in the preimage is refused `bad_proof`, as core's
 /// relay refuses it.
-async fn relay(connection: quinn::Connection, node: Vec<u8>, answer: Answer) {
+async fn relay(
+    connection: quinn::Connection,
+    node: Vec<u8>,
+    answer: Answer,
+    restarts: watch::Sender<()>,
+) {
     if matches!(answer, Answer::Mute) {
         connection.closed().await;
         return;
@@ -204,6 +238,13 @@ async fn relay(connection: quinn::Connection, node: Vec<u8>, answer: Answer) {
     let Control::Hello(hello) = read(&mut recv).await else {
         panic!("a session opens with a hello")
     };
+    if matches!(answer, Answer::LeaveFirst) {
+        write_control(&mut send, Control::GoAway { in_ms: 1000 }).await;
+        send.finish().unwrap();
+        connection.closed().await;
+        restarts.send_replace(());
+        return;
+    }
     let nonce = [3; 32];
     write_control(&mut send, Control::Challenge(Challenge { nonce })).await;
     let Control::Proof(proof) = read(&mut recv).await else {
@@ -222,6 +263,14 @@ async fn relay(connection: quinn::Connection, node: Vec<u8>, answer: Answer) {
         datagrams: true,
     };
     write_control(&mut send, Control::Welcome(welcome)).await;
+    if matches!(answer, Answer::LeaveLate) {
+        read(&mut recv).await;
+        restarts.send_replace(());
+        write_control(&mut send, Control::GoAway { in_ms: 1000 }).await;
+        send.finish().unwrap();
+        connection.closed().await;
+        return;
+    }
     // groups and datagrams of the publication, back under the subscription
     let streams = connection.clone();
     tokio::spawn(async move {
@@ -582,7 +631,7 @@ async fn a_refused_proof_is_the_nodes_word() {
         .unwrap();
     assert_eq!(refused.code, Code::BadProof.as_str());
     assert!(
-        lock(&client.0.not_before).is_none(),
+        lock(&client.0.leaving).is_none(),
         "the app invents no wait: the refusal was the answer"
     );
 }
@@ -622,6 +671,7 @@ async fn a_node_whose_udp_is_silent_opens_over_the_websocket_while_quic_still_wa
     let conn = dial_with_deadlines(
         &rpc,
         Arc::downgrade(&Client::new(rpc.clone(), seated().await).0),
+        None,
         never,
         never,
     )
@@ -646,6 +696,7 @@ async fn a_node_serving_both_paths_opens_over_quic() {
     let conn = dial(
         &rpc,
         Arc::downgrade(&Client::new(rpc.clone(), seated().await).0),
+        None,
     )
     .await
     .unwrap();
@@ -663,6 +714,7 @@ async fn a_quic_refusal_after_the_websocket_welcome_keeps_the_websocket() {
     let conn = dial(
         &rpc,
         Arc::downgrade(&Client::new(rpc.clone(), seated().await).0),
+        None,
     )
     .await
     .unwrap();
@@ -688,6 +740,7 @@ async fn a_quic_handshake_that_stalls_after_tls_is_waited_for_until_quic_is_late
     let mut dialing = std::pin::pin!(dial_with_deadlines(
         &rpc,
         Arc::downgrade(&held.0),
+        None,
         never,
         quic_waited_on
     ));
@@ -754,6 +807,117 @@ async fn a_message_that_does_not_decode_ends_the_session_as_a_wire_mismatch() {
     }
 }
 
+/// A process followed over a listener's first connection, and the node's end
+/// of its heads socket.
+async fn followed(
+    rpc: &RpcClient,
+    listener: &tokio::net::TcpListener,
+) -> (
+    Process,
+    tokio_tungstenite::WebSocketStream<tokio::net::TcpStream>,
+) {
+    let process = Process::follow(rpc);
+    let (heads, _) = listener.accept().await.unwrap();
+    let heads = tokio_tungstenite::accept_async(heads).await.unwrap();
+    process.opened().await.unwrap();
+    (process, heads)
+}
+
+/// A node that said it is going away is asked for no session until its
+/// process is gone and it answers, whichever request is there to see it: one
+/// that gives up on the way leaves the wait to the next.
+#[tokio::test]
+async fn a_request_that_gives_up_after_a_goaway_leaves_the_wait_to_the_next() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let rpc = RpcClient::new(format!("http://{}", listener.local_addr().unwrap()));
+    let client = Client::new(rpc.clone(), seated().await);
+    let (process, heads) = followed(&rpc, &listener).await;
+    *lock(&client.0.leaving) = Some(process);
+    let open = || {
+        client.open(Ask::Watch {
+            namespace: "loopback#1/echo/lobby".into(),
+        })
+    };
+
+    assert!(open().now_or_never().is_none());
+    {
+        let mut next = std::pin::pin!(open());
+        assert!(
+            next.as_mut().now_or_never().is_none(),
+            "the process still serves its heads: it is not gone yet"
+        );
+        drop(heads);
+        let asked = async {
+            let (mut asked, _) = listener.accept().await.unwrap();
+            let mut line = vec![0; 4096];
+            let read = asked.read(&mut line).await.unwrap();
+            String::from_utf8_lossy(&line[..read]).into_owned()
+        };
+        tokio::select! {
+            _ = &mut next => panic!("the dial ended before the node answered"),
+            line = asked => assert!(line.starts_with("GET /v1/status "), "{line}"),
+        }
+    }
+    assert!(
+        lock(&client.0.leaving).is_some(),
+        "the node has not answered: the next request still waits for it"
+    );
+}
+
+#[tokio::test]
+async fn a_process_no_one_holds_is_followed_no_more() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let rpc = RpcClient::new(format!("http://{}", listener.local_addr().unwrap()));
+    let (process, mut heads) = followed(&rpc, &listener).await;
+    let (conn, _) = ws_conn();
+    *lock(&conn.process) = Some(process);
+    conn.close(Close::Quit);
+    while let Some(Ok(_)) = heads.next().await {}
+}
+
+/// A `GoAway` read once another process already answers at the address waits
+/// on the one that said it, which is gone, and not on that one, which stays.
+#[tokio::test]
+#[ignore = "needs UDP, which the pods sandbox refuses: integration.toml runs it"]
+async fn a_goaway_read_late_does_not_wait_on_the_process_that_took_over() {
+    let node_key = ed25519::PrivateKey::from_seed(46);
+    let identity = node_key.public_key().as_ref().to_vec();
+    let client = Client::new(
+        node(&node_key, identity, Answer::LeaveLate).await,
+        seated().await,
+    );
+    let open = || {
+        client.open(Ask::Watch {
+            namespace: "loopback#1/echo/lobby".into(),
+        })
+    };
+    let mut told = open().await.unwrap();
+    assert!(
+        told.heard.recv().await.is_none(),
+        "the session ends with the word"
+    );
+    open().await.unwrap();
+}
+
+/// A node going away before it welcomed the session says so there too, and
+/// the request goes on once the node answers again.
+#[tokio::test]
+#[ignore = "needs UDP, which the pods sandbox refuses: integration.toml runs it"]
+async fn a_handshake_told_to_go_away_opens_on_the_node_that_answers_next() {
+    let node_key = ed25519::PrivateKey::from_seed(45);
+    let identity = node_key.public_key().as_ref().to_vec();
+    let client = Client::new(
+        node(&node_key, identity, Answer::LeaveFirst).await,
+        seated().await,
+    );
+    client
+        .open(Ask::Watch {
+            namespace: "loopback#1/echo/lobby".into(),
+        })
+        .await
+        .unwrap();
+}
+
 /// An app that quits closes its QUIC session itself: the node hears the
 /// app close it, not its idle limit 30 s on, so a quit publisher's tracks
 /// end for everyone at once.
@@ -776,7 +940,7 @@ async fn a_quitting_app_closes_its_session_and_the_node_hears_it_at_once() {
     assert_eq!(published.heard.recv().await, Some(Heard::Published));
     client.quit().await;
     assert!(
-        lock(&client.0.not_before).is_none(),
+        lock(&client.0.leaving).is_none(),
         "a quit is no failure: the next dial does not wait"
     );
     drop((published, client));
@@ -788,8 +952,8 @@ async fn a_quitting_app_closes_its_session_and_the_node_hears_it_at_once() {
 }
 
 /// A session the node closes is lost: its requests end (their channels
-/// close), and the app invents no wait before the next dial: the node's
-/// `GoAway` is the one wait, and it names it.
+/// close), and the app invents no wait before the next dial: only a node's
+/// `GoAway` holds it, until the node is gone and answers again.
 #[tokio::test]
 #[ignore = "needs UDP, which the pods sandbox refuses: integration.toml runs it"]
 async fn a_lost_session_ends_its_requests_and_the_next_dial_waits_on_nothing() {
@@ -815,7 +979,7 @@ async fn a_lost_session_ends_its_requests_and_the_next_dial_waits_on_nothing() {
         "the request's channel closes"
     );
     let _ = ended.recv().await;
-    assert!(lock(&client.0.not_before).is_none());
+    assert!(lock(&client.0.leaving).is_none());
 }
 
 /// A client on a test node with a stream track `doc` published, its
@@ -1155,6 +1319,7 @@ fn ws_conn() -> (Conn, Request) {
         closed: watch::Sender::new(false),
         aliased: Notify::new(),
         tasks: Mutex::new(Vec::new()),
+        process: Mutex::new(None),
         client: Weak::new(),
     };
     let (request, ends) = request(|| {});
@@ -1479,6 +1644,7 @@ async fn the_websocket_is_kept_alive_and_a_silent_one_ends() {
         closed: watch::Sender::new(false),
         aliased: Notify::new(),
         tasks: Mutex::new(Vec::new()),
+        process: Mutex::new(None),
         client: Weak::new(),
     });
     run_ws(app, queue, controls, conn.clone());
@@ -1512,6 +1678,7 @@ async fn a_closed_websocket_session_sends_its_close_frame_at_once() {
         closed: watch::Sender::new(false),
         aliased: Notify::new(),
         tasks: Mutex::new(Vec::new()),
+        process: Mutex::new(None),
         client: Weak::new(),
     });
     run_ws(app, queue, controls, conn.clone());

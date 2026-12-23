@@ -47,19 +47,10 @@ image = "rust-1.96.1"
 steps = ["ops/testflight-archive.sh \"$OUT\""]
 
 [[jobs]]
-id = "setup-wire"
-runs-on = ["pods"]
-image = "rust-1.96.1"
-steps = ["git config --global --add safe.directory '*'", "bash -o pipefail -c 'ops/setup-wire-check.sh | tee \"$OUT/setup-wire.txt\"'", "target-used sweep"]
-
-[jobs.env]
-DUCKTAPE_CHANNEL = "stable"
-
-[[jobs]]
 id = "publish"
 runs-on = ["sign:dev.ducktape.app"]
 runners = [63]
-needs = ["linux", "macos-sign", "setup-wire"]
+needs = ["linux", "macos-sign"]
 steps = ["release-manifest"]
 
 [jobs.env]

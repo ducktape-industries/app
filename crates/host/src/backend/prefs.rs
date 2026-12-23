@@ -3,8 +3,10 @@
 //! the networks this device knows (`networks`) and the notification prefs
 //! (`runtime::notify`) go through [`read_prefs`] and [`edit_prefs`] too.
 
-fn prefs_path() -> Option<std::path::PathBuf> {
-    Some(super::dirs().config.join("prefs.json"))
+use crate::disk::{self, Landing};
+
+fn prefs_path() -> std::path::PathBuf {
+    super::dirs().config.join("prefs.json")
 }
 
 /// What `prefs.json` holds. A missing file reads as `{}`; an unreadable one
@@ -13,16 +15,14 @@ pub fn read_prefs() -> std::io::Result<serde_json::Value> {
     let _timed = crate::perf::time(crate::perf::Key::Shell, "io.read_prefs");
     #[cfg(any(test, feature = "test-support"))]
     READS.with(|reads| reads.set(reads.get() + 1));
-    prefs_path().map_or_else(|| Ok(serde_json::json!({})), |path| read_prefs_at(&path))
+    read_prefs_at(&prefs_path())
 }
 
-/// Reads, changes and writes back `prefs.json` as its one writer at a time,
-/// every thread of this app and another copy of it alike: `change` edits
-/// nothing else through here. Written only where `change` moved something.
-/// False when nothing landed, as when the file could not be read.
-pub fn edit_prefs(change: impl FnOnce(&mut serde_json::Value)) -> bool {
+/// Changes `prefs.json` as the device keeps it when the change lands, whichever instance of the app wrote it last;
+/// written only where `change` moved something.
+pub fn edit_prefs(change: impl Fn(&mut serde_json::Value) + Send + Sync + 'static) -> Landing {
     let _timed = crate::perf::time(crate::perf::Key::Shell, "io.write_prefs");
-    prefs_path().is_some_and(|path| edit_prefs_at(&path, change))
+    edit_prefs_at(&prefs_path(), change)
 }
 
 fn read_prefs_at(path: &std::path::Path) -> std::io::Result<serde_json::Value> {
@@ -33,25 +33,21 @@ fn read_prefs_at(path: &std::path::Path) -> std::io::Result<serde_json::Value> {
         })
 }
 
-fn edit_prefs_at(path: &std::path::Path, change: impl FnOnce(&mut serde_json::Value)) -> bool {
-    let mut lock = path.as_os_str().to_owned();
-    lock.push(".lock");
-    let Ok(_held) = crate::contract::os().disk().hold(lock.as_ref()) else {
-        return false;
-    };
-    let Ok(mut prefs) = read_prefs_at(path) else {
-        return false;
-    };
-    let before = prefs.clone();
-    change(&mut prefs);
-    if prefs == before {
-        return true;
-    }
-    serde_json::to_vec_pretty(&prefs).ok().is_some_and(|bytes| {
-        crate::contract::os()
-            .disk()
-            .write(path, &bytes, false)
-            .is_ok()
+fn edit_prefs_at(
+    path: &std::path::Path,
+    change: impl Fn(&mut serde_json::Value) + Send + Sync + 'static,
+) -> Landing {
+    disk::change(path, move |bytes| {
+        let mut prefs = match bytes {
+            Some(bytes) => serde_json::from_slice(bytes).map_err(disk::unreadable)?,
+            None => serde_json::json!({}),
+        };
+        let before = prefs.clone();
+        change(&mut prefs);
+        if prefs == before {
+            return Ok(bytes.map(<[u8]>::to_vec));
+        }
+        Ok(Some(serde_json::to_vec_pretty(&prefs)?))
     })
 }
 
@@ -82,8 +78,8 @@ pub fn load_appearance() -> Appearance {
     }
 }
 
-pub fn save_appearance(mode: Appearance) -> bool {
-    edit_prefs(|prefs| match mode {
+pub fn save_appearance(mode: Appearance) -> Landing {
+    edit_prefs(move |prefs| match mode {
         Appearance::System => {
             if let Some(prefs) = prefs.as_object_mut() {
                 prefs.remove("appearance");
@@ -100,8 +96,9 @@ pub fn load_language() -> Option<String> {
         .map(str::to_owned)
 }
 
-pub fn save_language(language: Option<&str>) -> bool {
-    edit_prefs(|prefs| match language {
+pub fn save_language(language: Option<&str>) -> Landing {
+    let language = language.map(str::to_owned);
+    edit_prefs(move |prefs| match &language {
         Some(tag) => prefs["language"] = serde_json::json!(tag),
         None => {
             if let Some(prefs) = prefs.as_object_mut() {
@@ -121,8 +118,8 @@ pub fn load_look() -> design::Look {
     design::Look::from_pairs(pairs)
 }
 
-pub fn save_look(look: design::Look) -> bool {
-    edit_prefs(|prefs| {
+pub fn save_look(look: design::Look) -> Landing {
+    edit_prefs(move |prefs| {
         let is_original = look == design::Look::default();
         match (is_original, prefs.as_object_mut()) {
             (true, Some(prefs)) => {
@@ -163,13 +160,13 @@ pub fn load_layout() -> Option<Layout> {
     }
 }
 
-pub fn save_layout(layout: Layout) -> bool {
+pub fn save_layout(layout: Layout) -> Landing {
     let word = match layout {
         Layout::MenuBar => "menu_bar",
         Layout::Sidebar => "sidebar",
         Layout::Headless => "headless",
     };
-    edit_prefs(|prefs| prefs["layout"] = serde_json::json!(word))
+    edit_prefs(move |prefs| prefs["layout"] = serde_json::json!(word))
 }
 
 pub fn load_launcher_shortcut() -> Option<String> {
@@ -178,8 +175,9 @@ pub fn load_launcher_shortcut() -> Option<String> {
         .map(str::to_owned)
 }
 
-pub fn save_launcher_shortcut(chosen: Option<&str>) -> bool {
-    edit_prefs(|prefs| match chosen {
+pub fn save_launcher_shortcut(chosen: Option<&str>) -> Landing {
+    let chosen = chosen.map(str::to_owned);
+    edit_prefs(move |prefs| match &chosen {
         None => {
             if let Some(prefs) = prefs.as_object_mut() {
                 prefs.remove("launcher_shortcut");
@@ -195,8 +193,8 @@ pub fn load_sidebar_width() -> Option<f32> {
         .map(|width| width as f32)
 }
 
-pub fn save_sidebar_width(width: f32) -> bool {
-    edit_prefs(|prefs| prefs["sidebar_width"] = serde_json::json!(width))
+pub fn save_sidebar_width(width: f32) -> Landing {
+    edit_prefs(move |prefs| prefs["sidebar_width"] = serde_json::json!(width))
 }
 
 pub fn load_open_groups() -> Vec<String> {
@@ -208,8 +206,20 @@ pub fn load_open_groups() -> Vec<String> {
         .collect()
 }
 
-pub fn save_open_groups(groups: &[String]) -> bool {
-    edit_prefs(|prefs| prefs["open_groups"] = serde_json::json!(groups))
+pub fn save_group_open(group: &str, open: bool) -> Landing {
+    listed_in("open_groups", group, open)
+}
+
+fn listed_in(list: &'static str, name: &str, listed: bool) -> Landing {
+    let name = name.to_owned();
+    edit_prefs(move |prefs| {
+        let mut names = prefs[list].as_array().cloned().unwrap_or_default();
+        names.retain(|it| it != name.as_str());
+        if listed {
+            names.push(name.as_str().into());
+        }
+        prefs[list] = names.into();
+    })
 }
 
 pub fn load_login_asked() -> bool {
@@ -217,8 +227,8 @@ pub fn load_login_asked() -> bool {
     prefs["login_asked"].as_bool().unwrap_or(false)
 }
 
-pub fn save_login_asked(asked: bool) -> bool {
-    edit_prefs(|prefs| prefs["login_asked"] = serde_json::json!(asked))
+pub fn save_login_asked(asked: bool) -> Landing {
+    edit_prefs(move |prefs| prefs["login_asked"] = serde_json::json!(asked))
 }
 
 /// Whether the launcher's drawings move; on unless turned off.
@@ -228,8 +238,8 @@ pub fn load_motion() -> bool {
         .unwrap_or(true)
 }
 
-pub fn save_motion(on: bool) -> bool {
-    edit_prefs(|prefs| prefs["motion"] = serde_json::json!(on))
+pub fn save_motion(on: bool) -> Landing {
+    edit_prefs(move |prefs| prefs["motion"] = serde_json::json!(on))
 }
 
 /// Whether debug mode is on (the phone's App settings: the perf counters
@@ -240,8 +250,8 @@ pub fn load_debug() -> bool {
         .unwrap_or(false)
 }
 
-pub fn save_debug(on: bool) -> bool {
-    edit_prefs(|prefs| prefs["debug"] = serde_json::json!(on))
+pub fn save_debug(on: bool) -> Landing {
+    edit_prefs(move |prefs| prefs["debug"] = serde_json::json!(on))
 }
 
 pub fn load_openh264() -> bool {
@@ -250,16 +260,16 @@ pub fn load_openh264() -> bool {
         .unwrap_or(true)
 }
 
-pub fn save_openh264(on: bool) -> bool {
-    edit_prefs(|prefs| prefs["openh264"] = serde_json::json!(on))
+pub fn save_openh264(on: bool) -> Landing {
+    edit_prefs(move |prefs| prefs["openh264"] = serde_json::json!(on))
 }
 
 pub fn load_text_size() -> Option<u64> {
     read_prefs().unwrap_or_default()["text_size"].as_u64()
 }
 
-pub fn save_text_size(points: Option<u64>) -> bool {
-    edit_prefs(|prefs| match points {
+pub fn save_text_size(points: Option<u64>) -> Landing {
+    edit_prefs(move |prefs| match points {
         None => {
             if let Some(prefs) = prefs.as_object_mut() {
                 prefs.remove("text_size");
@@ -307,8 +317,8 @@ pub fn load_view_bytes() -> Option<u64> {
     read_prefs().unwrap_or_default()["memory"]["view_bytes"].as_u64()
 }
 
-pub fn save_view_bytes(bytes: Option<u64>) -> bool {
-    edit_prefs(|prefs| match bytes {
+pub fn save_view_bytes(bytes: Option<u64>) -> Landing {
+    edit_prefs(move |prefs| match bytes {
         None => {
             let memory = prefs
                 .get_mut("memory")
@@ -343,9 +353,12 @@ mod tests {
     #[test]
     fn memory_bounds_read_each_key_and_keep_the_default_for_a_missing_one() {
         let defaults = load_memory_bounds();
-        assert!(edit_prefs(|prefs| {
-            prefs["memory"] = serde_json::json!({"picture_bytes": 1024, "view_bytes": 2048})
-        }));
+        assert!(
+            edit_prefs(|prefs| {
+                prefs["memory"] = serde_json::json!({"picture_bytes": 1024, "view_bytes": 2048})
+            })
+            .stands()
+        );
         assert_eq!(
             load_memory_bounds(),
             MemoryBounds {
@@ -382,26 +395,30 @@ mod tests {
     #[test]
     fn the_view_memory_reads_back_as_saved_and_the_device_default_is_no_key() {
         assert_eq!(load_view_bytes(), None);
-        assert!(edit_prefs(|prefs| {
-            prefs["memory"] = serde_json::json!({"picture_bytes": 1024})
-        }));
-        assert!(save_view_bytes(Some(512 << 20)));
+        assert!(
+            edit_prefs(|prefs| { prefs["memory"] = serde_json::json!({"picture_bytes": 1024}) })
+                .stands()
+        );
+        assert!(save_view_bytes(Some(512 << 20)).stands());
         assert_eq!(load_view_bytes(), Some(512 << 20));
-        assert!(save_view_bytes(None));
+        assert!(save_view_bytes(None).stands());
         assert_eq!(load_view_bytes(), None);
         let prefs = read_prefs().expect("the prefs read");
         assert_eq!(prefs["memory"], serde_json::json!({"picture_bytes": 1024}));
-        assert!(save_view_bytes(None), "no key to take is no change");
+        assert!(
+            save_view_bytes(None).stands(),
+            "no key to take is no change"
+        );
     }
 
     #[test]
     fn the_appearance_reads_back_as_saved_and_system_is_no_key() {
         assert_eq!(load_appearance(), Appearance::System);
         for mode in [Appearance::Dark, Appearance::Light] {
-            assert!(save_appearance(mode));
+            assert!(save_appearance(mode).stands());
             assert_eq!(load_appearance(), mode);
         }
-        assert!(save_appearance(Appearance::System));
+        assert!(save_appearance(Appearance::System).stands());
         assert_eq!(load_appearance(), Appearance::System);
         assert!(read_prefs().unwrap().get("appearance").is_none());
     }
@@ -414,9 +431,9 @@ mod tests {
             accent: design::look::Accent::Blue,
             ..design::Look::default()
         };
-        assert!(save_look(paper));
+        assert!(save_look(paper).stands());
         assert_eq!(load_look(), paper);
-        assert!(save_look(design::Look::default()));
+        assert!(save_look(design::Look::default()).stands());
         assert_eq!(load_look(), design::Look::default());
         assert!(read_prefs().unwrap().get("look").is_none());
     }
@@ -424,18 +441,18 @@ mod tests {
     #[test]
     fn debug_mode_is_off_until_turned_on_and_reads_back_as_saved() {
         assert!(!load_debug());
-        assert!(save_debug(true));
+        assert!(save_debug(true).stands());
         assert!(load_debug());
-        assert!(save_debug(false));
+        assert!(save_debug(false).stands());
         assert!(!load_debug());
     }
 
     #[test]
     fn the_text_size_reads_back_as_saved_and_the_default_is_no_key() {
         assert_eq!(load_text_size(), None);
-        assert!(save_text_size(Some(21)));
+        assert!(save_text_size(Some(21)).stands());
         assert_eq!(load_text_size(), Some(21));
-        assert!(save_text_size(None));
+        assert!(save_text_size(None).stands());
         assert_eq!(load_text_size(), None);
         assert!(read_prefs().unwrap().get("text_size").is_none());
     }
@@ -443,10 +460,10 @@ mod tests {
     #[test]
     fn the_layout_is_none_until_chosen_and_reads_back_as_saved() {
         assert_eq!(load_layout(), None);
-        assert!(save_layout(Layout::Sidebar));
+        assert!(save_layout(Layout::Sidebar).stands());
         assert_eq!(load_layout(), Some(Layout::Sidebar));
         assert_eq!(read_prefs().unwrap()["layout"], "sidebar");
-        assert!(save_layout(Layout::MenuBar));
+        assert!(save_layout(Layout::MenuBar).stands());
         assert_eq!(load_layout(), Some(Layout::MenuBar));
         assert_eq!(read_prefs().unwrap()["layout"], "menu_bar");
     }
@@ -454,11 +471,11 @@ mod tests {
     #[test]
     fn the_launcher_shortcut_is_none_until_chosen_and_reads_back_as_chosen() {
         assert_eq!(load_launcher_shortcut(), None);
-        assert!(save_launcher_shortcut(Some("Ctrl+Alt+K")));
+        assert!(save_launcher_shortcut(Some("Ctrl+Alt+K")).stands());
         assert_eq!(load_launcher_shortcut().as_deref(), Some("Ctrl+Alt+K"));
-        assert!(save_launcher_shortcut(Some("")));
+        assert!(save_launcher_shortcut(Some("")).stands());
         assert_eq!(load_launcher_shortcut().as_deref(), Some(""));
-        assert!(save_launcher_shortcut(None));
+        assert!(save_launcher_shortcut(None).stands());
         assert!(read_prefs().unwrap().get("launcher_shortcut").is_none());
         assert_eq!(load_launcher_shortcut(), None);
     }
@@ -475,7 +492,8 @@ mod tests {
         );
         assert!(!path.exists());
         let prefs = serde_json::json!({"appearance": "dark", "motion": false});
-        assert!(edit_prefs_at(&path, |now| *now = prefs.clone()));
+        let whole = prefs.clone();
+        assert!(edit_prefs_at(&path, move |now| *now = whole.clone()).stands());
         assert_eq!(read_prefs_at(&path).unwrap(), prefs);
     }
 
@@ -491,9 +509,42 @@ mod tests {
         }
         assert!(read_prefs_at(&path).is_err());
         let saved = edit_prefs_at(&path, |prefs| prefs["motion"] = serde_json::json!(false));
+        assert!(!saved.stands());
+        assert!(disk::unkept().borrow().contains_key(&path), "not said");
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o644)).unwrap();
-        assert!(!saved);
-        assert_eq!(std::fs::read(&path).unwrap(), kept);
+        assert!(edit_prefs_at(&path, |prefs| prefs["debug"] = serde_json::json!(true)).stands());
+        assert_eq!(
+            read_prefs_at(&path).unwrap(),
+            serde_json::json!({"appearance": "dark", "endpoints": [], "motion": false, "debug": true}),
+            "the refused save lands with the next, over the keys kept"
+        );
+    }
+
+    #[test]
+    fn a_save_keeps_what_another_instance_wrote_since_this_one_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("prefs.json");
+        assert!(edit_prefs_at(&path, |prefs| prefs["motion"] = false.into()).stands());
+        assert_eq!(
+            read_prefs_at(&path).unwrap(),
+            serde_json::json!({"motion": false})
+        );
+        std::fs::write(&path, br#"{"motion": false, "endpoints": ["theirs"]}"#).unwrap();
+        assert!(edit_prefs_at(&path, |prefs| prefs["debug"] = true.into()).stands());
+        assert_eq!(
+            read_prefs_at(&path).unwrap(),
+            serde_json::json!({"motion": false, "endpoints": ["theirs"], "debug": true})
+        );
+    }
+
+    #[test]
+    fn a_name_listed_twice_stands_once_and_one_taken_out_leaves_the_rest() {
+        assert!(save_group_open("work", true).stands());
+        assert!(save_group_open("play", true).stands());
+        assert!(save_group_open("work", true).stands());
+        assert_eq!(load_open_groups(), ["play", "work"]);
+        assert!(save_group_open("play", false).stands());
+        assert_eq!(load_open_groups(), ["work"]);
     }
 
     #[test]
@@ -505,9 +556,10 @@ mod tests {
                 let path = &path;
                 scope.spawn(move || {
                     for at in 0..200 {
-                        assert!(edit_prefs_at(path, |prefs| {
+                        let saved = edit_prefs_at(path, move |prefs| {
                             prefs[format!("{writer}-{at}")] = true.into();
-                        }));
+                        });
+                        assert!(saved.stands());
                     }
                 });
             }

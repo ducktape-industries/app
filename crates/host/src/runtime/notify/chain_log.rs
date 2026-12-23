@@ -1,17 +1,19 @@
 //! One chain's notification log: its rows in the order they came, found by id and by the
-//! conversation each links to, the reader's places there, and the copies the push server carried,
-//! kept on disk as a journal (`<chain>.jsonl`) that takes each change as a record of its own.
+//! conversation each links to, the reader's places there, and the copies pushes carried here,
+//! kept on disk as a journal (`<chain>.jsonl`) that takes each change as a record of its own, from
+//! every instance of the app that has the chain open: what a record names, it names as any other would.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 
 use conversations::ReadPosition;
 use view_wire::methods::{Notification, PartRead, ReadPart, ReadStart, SlotItem};
 
+use crate::disk;
+
 use super::center::{
-    About, CARRIED_KEPT, Entry, Filing, Notice, UnreadItem, WEEK, notifications_dir, ringing_until,
+    About, CARRIED_KEPT, DEVICE_ROW_ID_BIT, Entry, Filing, Notice, UnreadItem, WEEK,
+    notifications_dir, ringing_until,
 };
 
 pub(super) const READ_KEPT_FOR: i64 = WEEK;
@@ -25,9 +27,11 @@ enum Record {
         arrival: u64,
         entry: Entry,
     },
-    /// A row taken out.
+    /// A row taken out, `last` seen at that second with that count; none from an older build.
     Unrow {
         id: u64,
+        #[serde(default)]
+        last: Option<Seen>,
     },
     /// Where the reader has read a conversation to.
     Place {
@@ -38,7 +42,7 @@ enum Record {
         conversation: String,
         after: u64,
     },
-    /// A copy the push server carried here, waiting for this device's own run of it.
+    /// A copy a push carried here, waiting for this device's own run of it.
     Carried {
         key: u64,
         entry: Entry,
@@ -47,6 +51,49 @@ enum Record {
     Uncarried {
         key: u64,
     },
+}
+
+/// The second of a row's latest notice, and how many are folded into it.
+type Seen = (i64, u32);
+
+fn seen(entry: &Entry) -> Seen {
+    (entry.at, entry.count)
+}
+
+/// A name out of `parts` that every instance of the app makes alike; the `nth` thing they name.
+fn named(parts: &[&str], nth: u64) -> u64 {
+    use sha2::Digest as _;
+    let mut hash = sha2::Sha256::new();
+    for part in parts {
+        hash.update((part.len() as u64).to_le_bytes());
+        hash.update(part);
+    }
+    hash.update(nth.to_le_bytes());
+    let digest = hash.finalize();
+    let first = digest.iter().take(size_of::<u64>());
+    first.fold(0u64, |name, byte| (name << 8) | u64::from(*byte)) & !DEVICE_ROW_ID_BIT
+}
+
+/// One row out of two records of it. Where both count the same notices they are one, marked read, answered or over by
+/// either; else the later one's words stand.
+fn joined(kept: (u64, Entry), more: (u64, Entry)) -> (u64, Entry) {
+    let same = kept.1.count == more.1.count;
+    let rank = |entry: &Entry| match same {
+        true => (!entry.pending_message, entry.at, entry.count),
+        false => (true, entry.at, entry.count),
+    };
+    let ((arrival, mut entry), other) = match rank(&more.1) < rank(&kept.1) {
+        true => (kept, more.1),
+        false => (more, kept.1),
+    };
+    if same {
+        entry.waiting &= other.waiting || !other.attention;
+        if other.read {
+            entry.read = true;
+            entry.ring_until = entry.ring_until.min(other.ring_until);
+        }
+    }
+    (arrival, entry)
 }
 
 /// A chain's rows: in the order they came (their second, then their turn), by id, and by the
@@ -59,6 +106,7 @@ pub(super) struct Rows {
     by_item: HashMap<(String, String), BTreeSet<u64>>,
     arrivals: u64,
     changed: BTreeSet<u64>,
+    removed: BTreeMap<u64, Seen>,
     unread: Unread,
 }
 
@@ -328,16 +376,57 @@ impl Rows {
         changed
     }
 
+    /// The id of a row for `entry`, a notice not logged yet: its notice's own, which every instance that logs it gives.
+    pub(super) fn id_of(&self, entry: &Entry) -> u64 {
+        let filed = match entry.filing() {
+            Filing::Posted => "posted",
+            Filing::Pending | Filing::Attributed => "attributed",
+        };
+        let mut parts = vec![filed, &entry.program, &entry.tag];
+        if message_key(entry).is_some() {
+            parts.push(&entry.link);
+        } else if entry.tag.is_empty() {
+            parts.extend([entry.link.as_str(), &entry.title, &entry.body]);
+        }
+        let mut ids = (0..).map(|nth| named(&parts, nth));
+        ids.find(|id| !self.key_of.contains_key(id)).unwrap_or(0)
+    }
+
     pub(super) fn add(&mut self, entry: Entry) {
         self.arrivals += 1;
         self.changed.insert(entry.id);
+        let folded_into = |was: &Seen| seen(&entry) > *was && entry.count > was.1;
+        if self.removed.get(&entry.id).is_some_and(folded_into) {
+            self.removed.remove(&entry.id);
+        }
         self.place(self.arrivals, entry);
     }
 
     pub(super) fn remove(&mut self, id: u64) -> Option<Entry> {
         let entry = self.take(id)?;
-        self.changed.insert(id);
+        self.removed.insert(id, seen(&entry));
         Some(entry)
+    }
+
+    fn join(&mut self, arrival: u64, entry: Entry) {
+        let stood = self.key_of.get(&entry.id).map(|key| key.1);
+        let (arrival, entry) = match (stood, self.take(entry.id)) {
+            (Some(stood), Some(kept)) => joined((stood, kept), (arrival, entry)),
+            _ => (arrival, entry),
+        };
+        self.place(arrival, entry);
+    }
+
+    /// The row another record took out, unless a later notice than it saw is in it by now.
+    fn drop_seen(&mut self, id: u64, last: Option<Seen>) {
+        let row = self.get(id).map(seen);
+        let later = row.zip(last).is_some_and(|(row, last)| {
+            let (another, after) = (row.1 != last.1, row.0 > last.0);
+            another & after
+        });
+        if !later {
+            self.take(id);
+        }
     }
 
     pub(super) fn retain(&mut self, keep: impl Fn(&Entry) -> bool) {
@@ -361,7 +450,10 @@ impl Rows {
         if let Some(key) = message_key(&entry) {
             self.by_message.insert(key, entry.id);
         }
-        let key = (entry.at, arrival);
+        let mut key = (entry.at, arrival);
+        while self.by_arrival.contains_key(&key) {
+            key.1 += 1;
+        }
         self.key_of.insert(entry.id, key);
         self.by_arrival.insert(key, entry);
     }
@@ -416,68 +508,96 @@ impl Rows {
         read
     }
 
-    fn record(&self, id: u64) -> Record {
-        let key = self.key_of.get(&id);
-        let entry = key.and_then(|key| Some((key.1, self.by_arrival.get(key)?.clone())));
-        match entry {
-            Some((arrival, entry)) => Record::Row { arrival, entry },
-            None => Record::Unrow { id },
-        }
+    fn record(&self, id: u64) -> Option<Record> {
+        let key = self.key_of.get(&id)?;
+        Some(Record::Row {
+            arrival: key.1,
+            entry: self.by_arrival.get(key)?.clone(),
+        })
+    }
+
+    fn changes(&mut self) -> Vec<Record> {
+        let removed = std::mem::take(&mut self.removed);
+        let gone = removed.into_iter().map(|(id, last)| Record::Unrow {
+            id,
+            last: Some(last),
+        });
+        let changed = std::mem::take(&mut self.changed);
+        let standing = changed.into_iter().filter_map(|id| self.record(id));
+        gone.chain(standing).collect()
     }
 }
 
-/// The copies the push server carried here, oldest first, at most [`CARRIED_KEPT`] of them.
+/// The copies pushes carried here, each by its own name, oldest first, at most [`CARRIED_KEPT`] of them.
 #[derive(Default)]
 struct Carried {
-    copies: BTreeMap<u64, Entry>,
-    last: u64,
+    copies: Vec<(u64, Entry)>,
     changed: BTreeSet<u64>,
 }
 
 impl Carried {
     fn push(&mut self, copy: Entry) {
-        self.last += 1;
-        self.copies.insert(self.last, copy);
-        self.changed.insert(self.last);
-        let over = self.copies.len() > CARRIED_KEPT;
-        let oldest = over.then(|| self.copies.pop_first()).flatten();
-        if let Some((oldest, _)) = oldest {
+        let parts = [
+            &copy.program,
+            &copy.tag,
+            &copy.link,
+            &copy.title,
+            &copy.body,
+        ];
+        let parts = parts.map(String::as_str);
+        let mut keys = (0..).map(|nth| named(&parts, nth));
+        let key = keys.find(|key| self.of(*key).is_none()).unwrap_or(0);
+        self.copies.push((key, copy));
+        self.changed.insert(key);
+        if self.copies.len() > CARRIED_KEPT {
+            let (oldest, _) = self.copies.remove(0);
             self.changed.insert(oldest);
         }
     }
 
+    fn of(&self, key: u64) -> Option<&Entry> {
+        let copy = self.copies.iter().find(|(name, _)| *name == key);
+        copy.map(|(_, copy)| copy)
+    }
+
+    fn put(&mut self, key: u64, copy: Entry) {
+        match self.copies.iter_mut().find(|(name, _)| *name == key) {
+            Some((_, kept)) => *kept = copy,
+            None => self.copies.push((key, copy)),
+        }
+    }
+
+    fn drop_copy(&mut self, key: u64) {
+        self.copies.retain(|(name, _)| *name != key);
+    }
+
     fn take(&mut self, is_twin: impl Fn(&Entry) -> bool) -> bool {
-        let twin = self.copies.iter().find(|(_, copy)| is_twin(copy));
-        let Some(twin) = twin.map(|(key, _)| *key) else {
+        let twin = self.copies.iter().position(|(_, copy)| is_twin(copy));
+        let Some(twin) = twin else {
             return false;
         };
-        self.copies.remove(&twin);
-        self.changed.insert(twin);
+        let (key, _) = self.copies.remove(twin);
+        self.changed.insert(key);
         true
     }
 }
 
 /// A chain's journal on disk: how many records it holds, whether its next write must be whole,
-/// the old files it takes over once written whole, and whether a write of it failed.
+/// and the old files it takes over once written whole.
 struct Journal {
     path: PathBuf,
     records: usize,
     whole_next: bool,
     moved_from: Vec<PathBuf>,
-    behind: Arc<AtomicBool>,
 }
 
-/// One write of a chain's journal, for the blocking pool: its changes appended, or all of it.
+/// One write of a chain's journal: this instance's records after what the file holds, whichever instance
+/// wrote it, or `whole`, both as one record for each thing they leave standing.
 pub(super) struct Save {
     path: PathBuf,
-    write: Write,
+    records: Vec<u8>,
+    whole: bool,
     moved_from: Vec<PathBuf>,
-    behind: Arc<AtomicBool>,
-}
-
-enum Write {
-    Whole(Vec<u8>),
-    Append(Vec<u8>),
 }
 
 impl Save {
@@ -485,35 +605,36 @@ impl Save {
         &self.path
     }
 
-    pub(super) fn land(self) {
-        let disk = crate::contract::os().disk();
-        let written = match &self.write {
-            Write::Whole(bytes) => disk.write(&self.path, bytes, false),
-            Write::Append(bytes) => disk.append(&self.path, bytes),
+    pub(super) async fn land(self) {
+        let landing = match self.whole {
+            true => whole_after(&self.path, self.records),
+            false => disk::append(&self.path, self.records),
         };
-        match written {
-            Ok(()) => {
-                for moved in &self.moved_from {
-                    if let Err(error) = disk.remove(moved) {
-                        tracing::warn!(target: "ducktape::app", path = %moved.display(), %error, "old notification file not removed");
-                    }
-                }
-            }
-            Err(error) => {
-                tracing::warn!(target: "ducktape::app", path = %self.path.display(), %error, "notification log not written, writing it whole next");
-                self.behind.store(true, Ordering::Relaxed);
+        if landing.await.is_err() {
+            return;
+        }
+        for moved in &self.moved_from {
+            if let Err(error) = disk::change(moved, |_| Ok(None)).await {
+                tracing::warn!(target: "ducktape::app", path = %moved.display(), %error, "old notification file not removed");
             }
         }
     }
 }
 
-/// One chain's log: its rows, the reader's places, the copies the push server carried here, the
+fn whole_after(path: &Path, records: Vec<u8>) -> disk::Landing {
+    let named = path.to_owned();
+    disk::change(path, move |kept| {
+        let every = [kept.unwrap_or_default(), b"\n", &records].concat();
+        Ok(Some(encoded(&Log::replayed(&every, &named).every_record())))
+    })
+}
+
+/// One chain's log: its rows, the reader's places, the copies pushes carried here, the
 /// banners standing under each tag, and its journal.
 #[derive(Default)]
 pub(crate) struct Log {
     journal: Option<Journal>,
     pub(super) rows: Rows,
-    pub(super) next: u64,
     carried: Carried,
     pub(super) places: BTreeMap<String, ReadPosition>,
     places_changed: BTreeSet<String>,
@@ -544,7 +665,7 @@ impl Log {
             tracing::warn!(target: "ducktape::app", path = %path.display(), %error, "notification log unreadable, not saving over it");
             Log::default()
         });
-        for copy in log.carried.copies.values() {
+        for (_, copy) in &log.carried.copies {
             let pending = log.rows.get(copy.id).is_some_and(|row| {
                 row.filing() == Filing::Posted
                     && row.link == copy.link
@@ -555,7 +676,6 @@ impl Log {
                 log.rows.refile(copy.id, |row| row.pending_message = true);
             }
         }
-        log.next = log.rows.iter().map(|entry| entry.id).max().unwrap_or(0);
         log.rows.changed.clear();
         log.carried.changed.clear();
         log
@@ -583,7 +703,6 @@ impl Log {
             records,
             whole_next: cut_short > 0 || !ends_on_a_record,
             moved_from: Vec::new(),
-            behind: Arc::default(),
         });
         log
     }
@@ -613,7 +732,6 @@ impl Log {
             records: 0,
             whole_next: true,
             moved_from,
-            behind: Arc::default(),
         });
         Ok(log)
     }
@@ -622,30 +740,23 @@ impl Log {
         match record {
             Record::Row { arrival, entry } => {
                 self.rows.arrivals = self.rows.arrivals.max(arrival);
-                self.rows.place(arrival, entry);
+                self.rows.join(arrival, entry);
             }
-            Record::Unrow { id } => {
-                self.rows.take(id);
-            }
+            Record::Unrow { id, last } => self.rows.drop_seen(id, last),
             Record::Place {
                 conversation,
                 position,
             } => {
-                self.places.insert(conversation, position);
+                self.places.entry(conversation).or_default().join(&position);
             }
             Record::Display {
                 conversation,
                 after,
             } => {
-                self.starts.insert(conversation, after);
+                self.starts.entry(conversation).or_insert(after);
             }
-            Record::Carried { key, entry } => {
-                self.carried.last = self.carried.last.max(key);
-                self.carried.copies.insert(key, entry);
-            }
-            Record::Uncarried { key } => {
-                self.carried.copies.remove(&key);
-            }
+            Record::Carried { key, entry } => self.carried.put(key, entry),
+            Record::Uncarried { key } => self.carried.drop_copy(key),
         }
     }
 
@@ -660,19 +771,20 @@ impl Log {
         let live =
             self.rows.len() + self.places.len() + self.starts.len() + self.carried.copies.len();
         let journal = self.journal.as_ref()?;
-        let behind = journal.behind.swap(false, Ordering::Relaxed);
-        let nothing_to_write = changes.is_empty() && !journal.whole_next && !behind;
+        let nothing_to_write = changes.is_empty() && !journal.whole_next;
         if nothing_to_write {
             return None;
         }
         let outgrown = journal.records + changes.len() > 2 * live;
-        let whole = journal.records == 0 || journal.whole_next || behind || outgrown;
-        let (write, records) = match whole {
-            true => (Write::Whole(encoded(&self.every_record())), live),
-            false => (
-                Write::Append(encoded(&changes)),
-                journal.records + changes.len(),
-            ),
+        let whole = journal.whole_next || outgrown;
+        let taking_over = !journal.moved_from.is_empty();
+        let unkept = match taking_over {
+            true => encoded(&self.every_record()),
+            false => encoded(&changes),
+        };
+        let records = match whole {
+            true => live,
+            false => journal.records + changes.len(),
         };
         let journal = self.journal.as_mut()?;
         journal.records = records;
@@ -683,15 +795,14 @@ impl Log {
         };
         Some(Save {
             path: journal.path.clone(),
-            write,
+            records: unkept,
+            whole,
             moved_from,
-            behind: journal.behind.clone(),
         })
     }
 
     fn changes(&mut self) -> Vec<Record> {
-        let rows = std::mem::take(&mut self.rows.changed);
-        let mut records: Vec<Record> = rows.into_iter().map(|id| self.rows.record(id)).collect();
+        let mut records = self.rows.changes();
         for conversation in std::mem::take(&mut self.places_changed) {
             if let Some(position) = self.places.get(&conversation).cloned() {
                 records.push(Record::Place {
@@ -709,7 +820,7 @@ impl Log {
             }
         }
         for key in std::mem::take(&mut self.carried.changed) {
-            records.push(match self.carried.copies.get(&key) {
+            records.push(match self.carried.of(key) {
                 Some(entry) => Record::Carried {
                     key,
                     entry: entry.clone(),
@@ -729,8 +840,8 @@ impl Log {
             conversation: conversation.clone(),
             position: position.clone(),
         });
-        let carried = (self.carried.copies.iter()).map(|(&key, entry)| Record::Carried {
-            key,
+        let carried = (self.carried.copies.iter()).map(|(key, entry)| Record::Carried {
+            key: *key,
             entry: entry.clone(),
         });
         let starts = self
@@ -894,7 +1005,7 @@ impl Log {
                 under_tag && entry.filing() == filing
             }),
         };
-        let entry = match folded.and_then(|id| self.rows.remove(id)) {
+        let mut entry = match folded.and_then(|id| self.rows.remove(id)) {
             Some(mut entry) => {
                 entry.count += 1;
                 entry.read = about.read;
@@ -913,31 +1024,29 @@ impl Log {
                 entry.item_title = about.title;
                 entry
             }
-            None => {
-                self.next += 1;
-                Entry {
-                    id: self.next,
-                    program: program.to_owned(),
-                    view: view.to_owned(),
-                    title: post.title,
-                    body: post.body,
-                    tag: post.tag,
-                    link: post.link,
-                    at: wall,
-                    count: 1,
-                    read: about.read,
-                    thread: about.thread,
-                    pending_message: false,
-                    attributed: about.attributed,
-                    attention: post.attention,
-                    answers: post.answers,
-                    waiting: post.attention,
-                    ring_until,
-                    item: about.item,
-                    item_title: about.title,
-                }
-            }
+            None => Entry {
+                id: 0,
+                program: program.to_owned(),
+                view: view.to_owned(),
+                title: post.title,
+                body: post.body,
+                tag: post.tag,
+                link: post.link,
+                at: wall,
+                count: 1,
+                read: about.read,
+                thread: about.thread,
+                pending_message: false,
+                attributed: about.attributed,
+                attention: post.attention,
+                answers: post.answers,
+                waiting: post.attention,
+                ring_until,
+                item: about.item,
+                item_title: about.title,
+            },
         };
+        entry.id = self.rows.id_of(&entry);
         self.logged = Some(entry.id);
         self.rows.add(entry);
         false
@@ -955,7 +1064,7 @@ fn encoded(records: &[Record]) -> Vec<u8> {
     bytes
 }
 
-fn old_file<T: serde::de::DeserializeOwned>(path: &Path) -> std::io::Result<Option<T>> {
+fn old_file<T: serde::de::DeserializeOwned + 'static>(path: &Path) -> std::io::Result<Option<T>> {
     crate::backend::read_or_set_aside(path, |bytes| serde_json::from_slice(bytes))
 }
 

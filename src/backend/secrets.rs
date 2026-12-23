@@ -11,31 +11,39 @@ const SERVICE: &str = "dev.ducktape.app";
 pub(crate) struct DesktopSecrets;
 
 impl Secrets for DesktopSecrets {
-    fn get(&self, name: &str) -> Result<Option<Vec<u8>>, KeyRefusal> {
-        if super::device_key::file_only() {
-            return read(&folder()?, name);
-        }
-        match entry(name)?.get_secret() {
-            Ok(value) => Ok(Some(value)),
-            Err(keyring::Error::NoEntry) => Ok(None),
-            Err(error) => Err(refused(error)),
-        }
+    fn get(&self, name: &str) -> rt::Fut<'static, Result<Option<Vec<u8>>, KeyRefusal>> {
+        Box::pin(std::future::ready(kept(name)))
     }
 
-    fn set(&self, name: &str, value: Option<&[u8]>) -> Result<(), KeyRefusal> {
-        if super::device_key::file_only() {
-            return write(&folder()?, name, value);
-        }
-        let entry = entry(name)?;
-        let done = match value {
-            Some(value) => entry.set_secret(value),
-            None => match entry.delete_credential() {
-                Err(keyring::Error::NoEntry) => Ok(()),
-                removed => removed,
-            },
-        };
-        done.map_err(refused)
+    fn set(&self, name: &str, value: Option<Vec<u8>>) -> rt::Fut<'static, Result<(), KeyRefusal>> {
+        Box::pin(std::future::ready(keep(name, value.as_deref())))
     }
+}
+
+fn kept(name: &str) -> Result<Option<Vec<u8>>, KeyRefusal> {
+    if super::device_key::file_only() {
+        return read(&folder()?, name);
+    }
+    match entry(name)?.get_secret() {
+        Ok(value) => Ok(Some(value)),
+        Err(keyring::Error::NoEntry) => Ok(None),
+        Err(error) => Err(refused(error)),
+    }
+}
+
+fn keep(name: &str, value: Option<&[u8]>) -> Result<(), KeyRefusal> {
+    if super::device_key::file_only() {
+        return write(&folder()?, name, value);
+    }
+    let entry = entry(name)?;
+    let done = match value {
+        Some(value) => entry.set_secret(value),
+        None => match entry.delete_credential() {
+            Err(keyring::Error::NoEntry) => Ok(()),
+            removed => removed,
+        },
+    };
+    done.map_err(refused)
 }
 
 fn entry(name: &str) -> Result<keyring::Entry, KeyRefusal> {

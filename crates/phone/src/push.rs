@@ -9,7 +9,7 @@ use ducktape_host::session::{Shared, on_runtime};
 use gpui_kit::{App, AppContext as _, Context, Entity, Subscription, Task};
 use noded_client::hex::{hex_decode, hex_encode};
 use noded_client::identity;
-use noded_client::wire::{Frame, Layer, Status, salt};
+use noded_client::wire::{Layer, Status, salt, sign};
 use noded_client::{Asked, Client, Signer};
 use push::devices::{Contact, Enrollment, Registration};
 use push::{Address, Token};
@@ -239,6 +239,7 @@ pub struct Registrar {
     missed: BTreeSet<String>,
     inputs: Option<Inputs>,
     busy: Option<Task<()>>,
+    saved: Record,
     _observing: Vec<Subscription>,
 }
 
@@ -262,6 +263,7 @@ impl Registrar {
             ];
             Self {
                 shared,
+                saved: record(&loaded.tokens, &loaded.kept),
                 tokens: loaded.tokens,
                 kept: loaded.kept,
                 settled: BTreeMap::new(),
@@ -456,20 +458,28 @@ impl Registrar {
         }
     }
 
-    fn save(&self) {
-        let enrolled: serde_json::Map<String, serde_json::Value> = self
-            .kept
-            .iter()
-            .map(|(chain, kept)| (chain.clone(), json_of(kept)))
-            .collect();
-        let kept = serde_json::json!({
-            "tokens": self.tokens,
-            "enrolled": enrolled,
+    fn save(&mut self) {
+        let now = record(&self.tokens, &self.kept);
+        let before = std::mem::replace(&mut self.saved, now.clone());
+        ducktape_host::backend::edit_prefs(move |prefs| {
+            for (field, now) in &now {
+                let mut kept = prefs[PREF][field].as_object().cloned().unwrap_or_default();
+                ducktape_host::disk::carry_changes(&mut kept, &before[field], now);
+                prefs[PREF][field] = kept.into();
+            }
         });
-        if !ducktape_host::backend::edit_prefs(|prefs| prefs[PREF] = kept) {
-            tracing::warn!(target: "ducktape::phone", "push enrollments not kept");
-        }
     }
+}
+
+type Record = BTreeMap<&'static str, serde_json::Map<String, serde_json::Value>>;
+
+fn record(tokens: &BTreeMap<String, String>, kept: &BTreeMap<String, Kept>) -> Record {
+    let tokens = (tokens.iter()).map(|(kind, token)| (kind.clone(), token.as_str().into()));
+    let enrolled = (kept.iter()).map(|(chain, kept)| (chain.clone(), json_of(kept)));
+    BTreeMap::from([
+        ("tokens", tokens.collect()),
+        ("enrolled", enrolled.collect()),
+    ])
 }
 
 struct Loaded {
@@ -632,7 +642,7 @@ async fn submit(
     program: &str,
     op: Vec<u8>,
 ) -> Settled<()> {
-    let frame = Frame::sign(
+    let frame = sign(
         signer,
         status.network.as_bytes(),
         status.anchor(),
@@ -660,23 +670,23 @@ async fn received(client: &Client, status: &Status, want: &Want, through: u64) -
 }
 
 #[cfg(any(target_os = "ios", target_os = "android"))]
-fn read_item(name: &str) -> Result<Option<Vec<u8>>, KeyRefusal> {
+async fn read_item(name: &str) -> Result<Option<Vec<u8>>, KeyRefusal> {
     crate::key::wake_item(name).map_err(KeyRefusal::Denied)
 }
 
 #[cfg(any(target_os = "ios", target_os = "android"))]
-fn write_item(name: &str, bytes: &[u8]) -> Result<(), KeyRefusal> {
+async fn write_item(name: &str, bytes: &[u8]) -> Result<(), KeyRefusal> {
     crate::key::keep_wake_item(name, bytes).map_err(KeyRefusal::Denied)
 }
 
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
-fn read_item(name: &str) -> Result<Option<Vec<u8>>, KeyRefusal> {
-    ducktape_host::secrets::read(name)
+async fn read_item(name: &str) -> Result<Option<Vec<u8>>, KeyRefusal> {
+    ducktape_host::secrets::read(name).await
 }
 
 #[cfg(not(any(target_os = "ios", target_os = "android")))]
-fn write_item(name: &str, bytes: &[u8]) -> Result<(), KeyRefusal> {
-    ducktape_host::secrets::keep(name, Some(bytes))
+async fn write_item(name: &str, bytes: &[u8]) -> Result<(), KeyRefusal> {
+    ducktape_host::secrets::keep(name, Some(bytes.to_vec())).await
 }
 
 #[cfg(target_os = "android")]
@@ -685,11 +695,11 @@ struct Items;
 #[cfg(target_os = "android")]
 impl wake::Items for Items {
     fn get(&self, name: &str) -> Result<Option<Vec<u8>>, String> {
-        read_item(name).map_err(|refused| refused.sentence())
+        crate::key::wake_item(name)
     }
 
     fn set(&self, name: &str, value: &[u8]) -> Result<(), String> {
-        write_item(name, value).map_err(|refused| refused.sentence())
+        crate::key::keep_wake_item(name, value)
     }
 }
 
@@ -731,19 +741,26 @@ fn stored<T, E: std::fmt::Display>(done: Result<Result<T, KeyRefusal>, E>) -> Se
     }
 }
 
-async fn wakes() -> Settled<Vec<wake::Record>> {
-    let kept = stored(rt::task::blocking(|| read_item(wake::RECORDS)).await)?;
-    Ok(wake::records(kept.as_deref()).unwrap_or_default())
-}
-
-async fn keep_wakes(records: Vec<wake::Record>) -> Settled<()> {
-    let bytes = wake::bytes(&records).map_err(|error| Failed::Stopped(error.to_string()))?;
-    stored(rt::task::blocking(move || write_item(wake::RECORDS, &bytes)).await)
+async fn change_wakes<T>(
+    change: impl FnOnce(Vec<wake::Record>) -> (Option<Vec<wake::Record>>, T),
+) -> Settled<T> {
+    let os = ducktape_host::contract::os();
+    let turn = os.disk().hold(&os.dirs().config.join("push-wakes.turn"));
+    let missed = |error: std::io::Error| Failed::Missed(error.to_string());
+    let _turn = turn.await.map_err(missed)?;
+    let kept = stored(rt::task::blocking_on(|| read_item(wake::RECORDS)).await)?;
+    let (next, answer) = change(wake::records(kept.as_deref()).unwrap_or_default());
+    if let Some(next) = next {
+        let bytes = wake::bytes(&next).map_err(|error| Failed::Stopped(error.to_string()))?;
+        let keeping = move || async move { write_item(wake::RECORDS, &bytes).await };
+        stored(rt::task::blocking_on(keeping).await)?;
+    }
+    Ok(answer)
 }
 
 async fn shown_through(chain: &str) -> Settled<u64> {
     let item = wake::shown_item(chain);
-    let kept = stored(rt::task::blocking(move || read_item(&item)).await)?;
+    let kept = stored(rt::task::blocking_on(move || async move { read_item(&item).await }).await)?;
     Ok(wake::through(kept.as_deref()))
 }
 
@@ -754,28 +771,29 @@ async fn recorded(
     key: &[u8],
     generation: u64,
 ) -> Settled<wake::Record> {
-    let records = wakes().await?;
-    let same = records.iter().find(|record| {
-        record.chain == want.chain && record.network == network && record.key == key
-    });
-    let (locator, reader) = same.map_or_else(
-        || (rand::random(), rand::random()),
-        |record| (record.locator, record.reader),
-    );
-    let record = wake::Record {
-        url: url.to_owned(),
-        network: network.to_owned(),
-        chain: want.chain.clone(),
-        account: want.account,
-        key: key.to_vec(),
-        generation,
-        locator,
-        reader,
-    };
-    if !records.contains(&record) {
-        keep_wakes(wake::kept(records, record.clone())).await?;
-    }
-    Ok(record)
+    change_wakes(|records| {
+        let same = records.iter().find(|record| {
+            record.chain == want.chain && record.network == network && record.key == key
+        });
+        let (locator, reader) = same.map_or_else(
+            || (rand::random(), rand::random()),
+            |record| (record.locator, record.reader),
+        );
+        let record = wake::Record {
+            url: url.to_owned(),
+            network: network.to_owned(),
+            chain: want.chain.clone(),
+            account: want.account,
+            key: key.to_vec(),
+            generation,
+            locator,
+            reader,
+        };
+        let news = !records.contains(&record);
+        let next = news.then(|| wake::kept(records, record.clone()));
+        (next, record)
+    })
+    .await
 }
 
 async fn reads(client: &Client, network: &str, want: &Want, seed: &[u8; 32]) -> Settled<()> {
@@ -817,7 +835,7 @@ async fn settle(want: &Want, url: &str, kept: Option<&Kept>) -> Settled<Option<K
             let op = abi::encode(&push::Op::Unregister);
             submit(&client, &*signer, &status, &program, op).await?;
         }
-        keep_wakes(wake::without(wakes().await?, &want.chain)).await?;
+        change_wakes(|records| (Some(wake::without(records, &want.chain)), ())).await?;
         return Ok(None);
     };
     let route = match asked(&client, &*reader, network, push::Query::Route).await? {

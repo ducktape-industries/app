@@ -226,9 +226,10 @@ fn say(program: &str, word: &str) {
         },
         None,
     );
-    crate::backend::save_notices("fake-network#00000000", |words| {
+    let (program, word) = (program.to_owned(), word.to_owned());
+    crate::backend::save_notices("fake-network#00000000", move |words| {
         words.clear();
-        words.insert(program.to_owned(), word.to_owned());
+        words.insert(program.clone(), word.clone());
     });
 }
 
@@ -341,7 +342,9 @@ fn code_carrying_both_forms_runs_the_notifier_in_its_view() {
 /// replaces it, and the program leaving the roster stops it.
 #[test]
 fn one_notifier_runs_per_program_until_its_code_moves() {
+    let _serial = serial();
     let program = "notifier-tests-one";
+    allow(program);
     let first = blob_carrying(&notifier_posting("One", "notify,", &mention()));
     let next = blob_carrying(&notifier_posting("One v2", "notify,", &mention()));
     let entry = |blob: &[u8]| ::programs::Entry {
@@ -354,37 +357,29 @@ fn one_notifier_runs_per_program_until_its_code_moves() {
         Vec::new(),
         vec![first.clone(), next.clone()],
     );
-    let store = tempfile::tempdir().unwrap();
-    let raised = Arc::new(Raised::default());
-    let recipient = Arc::new(recipient(2, store.path().to_owned(), raised.clone()));
-    let rows = || {
-        recipient
-            .center
-            .lock()
-            .entries("fake-network#00000000")
-            .cloned()
-            .collect::<Vec<_>>()
+    let tag = format!("{program}/#general");
+    let wait_for_raised = |count: usize| {
+        crate::contract::testing::wait_for_banners(|asked| {
+            asked.iter().filter(|banner| banner.tag == tag).count() == count
+        });
     };
-    let notifiers = Notifiers {
-        recipient: Some(recipient.clone()),
-        ..Notifiers::default()
-    };
+    let notifiers = Notifiers::default();
     notifiers.reconcile(&node.asked_of, &[listed(program, &first)]);
-    raised.wait_for(1);
+    wait_for_raised(1);
     let first_run = lock(&notifiers.running)[program].stop.clone();
     // the reads that follow, one a block, find it running
     for _ in 0..2 {
         notifiers.reconcile(&node.asked_of, &[listed(program, &first)]);
         assert!(first_run.same_channel(&lock(&notifiers.running)[program].stop));
     }
-    assert_eq!(rows()[0].count, 1, "one notifier, one post");
+    assert_eq!(rows(program)[0].count, 1, "one notifier, one post");
     assert_eq!(notifiers.running(), [program]);
 
     // a new deployment: the new code's notifier posts under the same tag
     notifiers.reconcile(&node.asked_of, &[listed(program, &next)]);
-    raised.wait_for(2);
-    assert_eq!(rows()[0].view, "One v2");
-    assert_eq!(rows()[0].count, 2);
+    wait_for_raised(2);
+    assert_eq!(rows(program)[0].view, "One v2");
+    assert_eq!(rows(program)[0].count, 2);
     assert!(*first_run.borrow(), "the old notifier stopped");
     assert!(!first_run.same_channel(&lock(&notifiers.running)[program].stop));
     assert_eq!(notifiers.running(), [program]);
@@ -451,17 +446,8 @@ fn a_view_only_entry_wants_its_notifier_as_a_program_does() {
     assert_eq!(wanted["notifier-tests-program"], (listed[0].code, false));
 }
 
-/// A notifier that opens a socket runs wherever a person is at the host, a
-/// desktop's followed networks included, and never on one with no one at it.
 #[test]
-fn a_socket_notifier_runs_only_where_someone_is_at_the_host() {
-    let sockets = [Capability::Notify, Capability::Socket];
-    assert!(!opens_a_socket_on_a_host_with_no_one_at_it(&sockets, false));
-    assert!(opens_a_socket_on_a_host_with_no_one_at_it(&sockets, true));
-    assert!(!opens_a_socket_on_a_host_with_no_one_at_it(
-        &[Capability::Notify],
-        true
-    ));
+fn a_notifier_that_opens_a_socket_starts() {
     let network = crate::runtime::Network::new();
     let connection = lock(&network.connection).clone();
     let bytes = notifier_posting("Sockets", "notify,socket,", &mention());
@@ -548,231 +534,6 @@ fn a_notifier_whose_own_manifest_cannot_be_read_is_not_started() {
         .err()
         .expect("an unreadable manifest started");
     assert!(refused.contains("manifest cannot be read"), "{refused}");
-}
-
-/// Banners a test reads back: each notice raised, as a channel sends it.
-#[derive(Default)]
-struct Raised {
-    notices: Mutex<Vec<notify::Notice>>,
-    posted: std::sync::Condvar,
-}
-
-impl Raised {
-    fn wait_for(&self, count: usize) {
-        drop(
-            self.posted
-                .wait_while(self.notices.lock().unwrap(), |notices| {
-                    notices.len() < count
-                })
-                .unwrap(),
-        );
-    }
-}
-
-impl crate::contract::Banners for Raised {
-    fn post(&self, notice: &notify::Notice, _: Option<notify::Click>) -> bool {
-        self.notices.lock().unwrap().push(notice.clone());
-        self.posted.notify_all();
-        true
-    }
-
-    fn withdraw(&self, _: &str, _: &str) {}
-}
-
-/// An account a host with no screen carries notices for, its store under
-/// `store` and its notices raised on `raised`: what pushd hands
-/// `notify_for`.
-fn recipient(account: u64, store: PathBuf, raised: Arc<Raised>) -> Recipient {
-    let session = super::super::props(true, "fake-network#00000000", "ab", Some(account), "");
-    Recipient {
-        session: tokio::sync::watch::channel(Some(session)).0,
-        store,
-        center: notify::CenterHandle::default(),
-        settings: Some(Settings {
-            banners: true,
-            in_front: false,
-            views: Default::default(),
-            unasked: Some(Permission::Allow),
-        }),
-        banners: raised,
-        said: futures::channel::mpsc::unbounded().0,
-        reader: None,
-    }
-}
-
-/// A host with no screen runs a program's notifier once per account it
-/// carries notices for: each one's notice goes into its own account's
-/// centre and out its channel, with the program's words, tag and link,
-/// never into the app's centre; and each keeps its store under its own
-/// account's, so two accounts on one network and program never share a
-/// file (chat keeps what it announced there).
-#[test]
-fn each_recipient_has_its_own_notices_and_store() {
-    let program = "notifier-tests-recipients";
-    let post = Notification {
-        link: "duck://fake-network-00000000/chat/general/7".into(),
-        ..mention()
-    };
-    let posting = wire::Request {
-        id: 1,
-        kind: "notify.post".into(),
-        payload: wire::methods::encode(&post),
-    };
-    let keeping = wire::Request {
-        id: 2,
-        kind: "store.set".into(),
-        payload: wire::methods::encode(&("notified".to_owned(), Some(b"7".to_vec()))),
-    };
-    let blob = blob_carrying(&notifier_asking(
-        "Each",
-        "notify,store,",
-        vec![posting, keeping],
-    ));
-    let node = FakeNode::new(Vec::new(), Vec::new(), vec![blob.clone()]);
-    let stores = tempfile::tempdir().unwrap();
-    let accounts = [2u64, 3];
-    let mut sets: Vec<_> = accounts
-        .iter()
-        .map(|account| {
-            let raised = Arc::new(Raised::default());
-            let store = stores.path().join(account.to_string());
-            let (said, heard) = futures::channel::mpsc::unbounded();
-            let notifiers = Notifiers {
-                recipient: Some(Arc::new(Recipient {
-                    said,
-                    ..recipient(*account, store.clone(), raised.clone())
-                })),
-                ..Notifiers::default()
-            };
-            notifiers.reconcile(&node.asked_of, &[listed(program, &blob)]);
-            (raised, store, notifiers, heard)
-        })
-        .collect();
-    for (raised, store, _, heard) in &mut sets {
-        use futures::StreamExt as _;
-        let (posted, intent) = futures::executor::block_on(heard.next()).unwrap();
-        assert_eq!(posted, program);
-        assert!(matches!(intent, Intent::Notified));
-        raised.wait_for(1);
-        let file = store
-            .join("fake-network_2300000000")
-            .join("accounts")
-            .join(store.file_name().unwrap())
-            .join(format!("{program}.borsh"));
-        let (tell, told) = std::sync::mpsc::channel();
-        kernel::in_order(&file.to_string_lossy(), move || tell.send(()).unwrap());
-        told.recv().unwrap();
-        assert!(file.exists(), "the notifier kept its store");
-        let raised = raised.notices.lock().unwrap();
-        assert_eq!(raised.len(), 1, "{raised:?}");
-        assert_eq!(
-            (
-                &raised[0].program[..],
-                &raised[0].tag[..],
-                &raised[0].link[..]
-            ),
-            (program, &format!("{program}/#general")[..], &post.link[..])
-        );
-    }
-    assert!(rows(program).is_empty(), "the app's centre heard of it");
-    let kept = std::fs::read_dir(stores.path()).unwrap().count();
-    assert_eq!(kept, 2, "one store per account");
-}
-
-/// A notifier that declares `recipient` runs once for every account a
-/// fanned set holds and tells each in its own name: each account's notice
-/// goes into its centre and out its channel, its store is its own, and a
-/// set of one account leaves that notifier out.
-#[test]
-fn one_fanned_notifier_tells_each_account_in_its_own_name() {
-    let program = "notifier-tests-fanned";
-    let post = Notification {
-        link: "duck://fake-network-00000000/chat/general/7".into(),
-        ..mention()
-    };
-    let addressed = |id: u64, account: u64, kind: &str, payload: Vec<u8>| wire::Request {
-        id,
-        kind: "recipient.call".into(),
-        payload: wire::methods::encode(&wire::methods::Addressed {
-            account,
-            kind: kind.into(),
-            payload,
-        }),
-    };
-    let keep = || wire::methods::encode(&("notified".to_owned(), Some(b"7".to_vec())));
-    let accounts = [2u64, 3];
-    let requests = accounts
-        .iter()
-        .enumerate()
-        .flat_map(|(at, account)| {
-            let at = at as u64 * 2;
-            [
-                addressed(at + 1, *account, "store.set", keep()),
-                addressed(
-                    at + 2,
-                    *account,
-                    "notify.post",
-                    wire::methods::encode(&post),
-                ),
-            ]
-        })
-        .collect();
-    let blob = blob_carrying(&notifier_asking(
-        "Fanned",
-        "recipient,notify,store,",
-        requests,
-    ));
-    let node = FakeNode::new(Vec::new(), Vec::new(), vec![blob.clone()]);
-    let stores = tempfile::tempdir().unwrap();
-    let mut heard = Vec::new();
-    let mut each = std::collections::BTreeMap::new();
-    for account in accounts {
-        let raised = Arc::new(Raised::default());
-        let store = stores.path().join(account.to_string());
-        let (said, hears) = futures::channel::mpsc::unbounded();
-        let recipient = Arc::new(Recipient {
-            said,
-            ..recipient(account, store.clone(), raised.clone())
-        });
-        each.insert(account, recipient);
-        heard.push((raised, store, hears));
-    }
-    let fanout = Arc::new(tokio::sync::watch::channel(each).0);
-    let shared = stores.path().join("shared");
-    let fanned = Notifiers {
-        recipient: Some(Arc::new(recipient(1, shared, Arc::new(Raised::default())))),
-        fanout: Some(fanout),
-        runs: Runs::Fanned,
-        ..Notifiers::default()
-    };
-    fanned.reconcile(&node.asked_of, &[listed(program, &blob)]);
-    for (raised, store, hears) in &mut heard {
-        use futures::StreamExt as _;
-        let (posted, intent) = futures::executor::block_on(hears.next()).unwrap();
-        assert_eq!(posted, program);
-        assert!(matches!(intent, Intent::Notified));
-        raised.wait_for(1);
-        let file = store
-            .join("fake-network_2300000000")
-            .join("accounts")
-            .join(store.file_name().unwrap())
-            .join(format!("{program}.borsh"));
-        let (tell, told) = std::sync::mpsc::channel();
-        kernel::in_order(&file.to_string_lossy(), move || tell.send(()).unwrap());
-        told.recv().unwrap();
-        assert!(file.exists(), "each account keeps its own store");
-        assert_eq!(raised.notices.lock().unwrap().len(), 1);
-    }
-    assert_eq!(fanned.running(), vec![program]);
-}
-
-#[test]
-fn a_host_carrying_many_accounts_runs_each_notifier_as_its_manifest_asks() {
-    let fanned = [Capability::Notify, Capability::Recipient];
-    let own = [Capability::Notify];
-    assert!(Runs::Every.takes(&fanned) && Runs::Every.takes(&own));
-    assert!(Runs::Fanned.takes(&fanned) && !Runs::Fanned.takes(&own));
-    assert!(!Runs::Unfanned.takes(&fanned) && Runs::Unfanned.takes(&own));
 }
 
 /// The tests that post into the app's centre, one at a time: the fake
@@ -902,7 +663,9 @@ static ALLOCATOR: largest::Largest = largest::Largest;
 #[test]
 fn a_new_key_on_the_session_starts_the_notifier_again_under_it() {
     use futures::StreamExt as _;
+    let _serial = serial();
     let program = "notifier-tests-rekey";
+    allow(program);
     let posting = wire::Request {
         id: 1,
         kind: "notify.post".into(),
@@ -913,24 +676,13 @@ fn a_new_key_on_the_session_starts_the_notifier_again_under_it() {
         kind: "store.set".into(),
         payload: wire::methods::encode(&("notified".to_owned(), Some(b"7".to_vec()))),
     };
-    let blob = blob_carrying(&notifier_asking(
-        "Rekey",
-        "notify,store,",
-        vec![posting, keeping],
-    ));
-    let node = FakeNode::new(Vec::new(), Vec::new(), vec![blob.clone()]);
-    let store = tempfile::tempdir().unwrap();
-    let (said, mut heard) = futures::channel::mpsc::unbounded();
-    let recipient = Arc::new(Recipient {
-        said,
-        ..recipient(2, store.path().to_owned(), Arc::new(Raised::default()))
-    });
-    let notifiers = Notifiers {
-        recipient: Some(recipient.clone()),
-        ..Notifiers::default()
-    };
-    notifiers.reconcile(&node.asked_of, &[listed(program, &blob)]);
-    let network = store.path().join("fake-network_2300000000");
+    let code = notifier_asking("Rekey", "notify,store,", vec![posting, keeping]);
+    let node = FakeNode::new(Vec::new(), Vec::new(), Vec::new());
+    let session = |key: &str| super::super::props(true, "fake-network#00000000", key, Some(2), "");
+    node.network.set_props(session("ab"));
+    let mut heard = node.network.intents();
+    let store = crate::backend::dirs().config.join("store");
+    let network = store.join("fake-network_2300000000");
     let kept = || {
         let file = network
             .join("accounts")
@@ -941,27 +693,33 @@ fn a_new_key_on_the_session_starts_the_notifier_again_under_it() {
         told.recv().unwrap();
         file.exists()
     };
-    assert!(futures::executor::block_on(heard.next()).is_some());
-    assert!(kept());
-    recipient.session.send_replace(Some(super::super::props(
-        true,
-        "fake-network#00000000",
-        "cd",
-        Some(2),
-        "",
-    )));
-    let (posted, intent) = futures::executor::block_on(heard.next()).unwrap();
-    assert_eq!(posted, program);
+    let moved = async {
+        assert!(heard.next().await.is_some());
+        assert!(kept());
+        node.network.set_props(session("cd"));
+        let (posted, intent) = heard.next().await.unwrap();
+        assert_eq!(posted, program);
+        assert!(
+            matches!(intent, Intent::Notified),
+            "a fresh instance's first turn"
+        );
+        assert!(kept(), "the fresh instance keeps its account's store");
+    };
+    let (props, key) = (node.network.props.subscribe(), node.network.key.subscribe());
+    handle().block_on(async {
+        let notifier = View::notifier(program, Code::of(&code), Entries::View, &node.asked_of)
+            .await
+            .unwrap();
+        tokio::select! {
+            () = drive(notifier, props, key) => panic!("the notifier ended"),
+            () = moved => {}
+        }
+    });
+    let under_the_new_key = network.join("cd").join(format!("{program}.borsh"));
     assert!(
-        matches!(intent, Intent::Notified),
-        "a fresh instance's first turn"
-    );
-    assert!(kept(), "the fresh instance keeps its account's store");
-    assert!(
-        !network.join("cd").exists(),
+        !under_the_new_key.exists(),
         "nothing is kept under the new key"
     );
-    notifiers.reconcile(&node.asked_of, &[]);
 }
 
 /// A stop drops what the notifier is in, wherever it waits: the view it runs goes with it, and the call that never returned.

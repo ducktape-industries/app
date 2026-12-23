@@ -49,13 +49,11 @@ impl Node {
         self.on.roster()
     }
 
-    /// What signs its queries: a recipient's reader key, else the key seated
-    /// for its network or the device's reader.
+    /// What signs its queries: the key seated for its network, else the device's reader.
     pub(super) fn signer(&self) -> std::sync::Arc<dyn noded_client::Signer> {
-        match (self.on.reader(), &self.seat) {
-            (Some(reader), _) => reader,
-            (None, Some(seat)) => seat.query_signer(),
-            (None, None) => crate::contract::os().reader(),
+        match &self.seat {
+            Some(seat) => seat.query_signer(),
+            None => crate::contract::os().reader(),
         }
     }
 
@@ -475,14 +473,7 @@ pub(super) fn connected(view: &mut View, id: u64) -> Option<Node> {
         );
         return None;
     }
-    let reader = view
-        .recipient
-        .as_ref()
-        .and_then(|recipient| recipient.reader.clone());
-    let node = node_on(&view.connection).map(|node| Node {
-        on: node.on.clone().reading_as(reader),
-        ..node
-    });
+    let node = node_on(&view.connection);
     if node.is_none() {
         view.refuse(id, refusal::NOT_CONNECTED, "not connected to a node");
     }
@@ -857,42 +848,6 @@ impl Drop for Writes {
     fn drop(&mut self) {
         self.follower.abort();
     }
-}
-
-/// Each new head's height, from the one heads feed the kernel keeps per node.
-pub struct Heights {
-    heard: tokio::sync::watch::Receiver<u64>,
-    follower: rt::task::Task,
-}
-
-impl Heights {
-    pub async fn next(&mut self) -> Option<u64> {
-        self.heard.changed().await.ok()?;
-        Some(*self.heard.borrow_and_update())
-    }
-}
-
-impl Drop for Heights {
-    fn drop(&mut self) {
-        self.follower.abort();
-    }
-}
-
-pub fn heights(client: &RpcClient) -> Heights {
-    let (tell, heard) = tokio::sync::watch::channel(0);
-    let (feed, slot) = heads_feed(client);
-    let follower = rt::task::spawn(async move {
-        let _feed = feed;
-        while let Ok(head) = slot.take().await {
-            match methods::decode::<methods::Head>(&head) {
-                Ok(head) => {
-                    tell.send_replace(head.height);
-                }
-                Err(_) => return,
-            }
-        }
-    });
-    Heights { heard, follower }
 }
 
 pub fn writes(client: &RpcClient, program: &str) -> Writes {

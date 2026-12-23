@@ -28,7 +28,7 @@ fn keep(view: &mut View, place: &methods::ReadPlace) -> Option<bool> {
         return None;
     }
     let chain = view.connection.chain.clone();
-    let moved_here = view.center().lock().shown(&chain, place);
+    let moved_here = super::super::notify::center().lock().shown(&chain, place);
     if moved_here {
         super::super::notify::conversation_read(view, &place.conversation);
         view.intents.push(Intent::Notified);
@@ -45,7 +45,7 @@ pub(super) fn follow(view: &mut View, id: u64, payload: &[u8]) {
     if super::super::notify::stale(view) {
         return view.refuse(id, refusal::STALE_CONNECTION, super::super::notify::STALE);
     }
-    let center = view.center().clone();
+    let center = super::super::notify::center().clone();
     let chain = view.connection.chain.clone();
     let mut heard = slot::watch(&mut moved(), &chain).subscribe();
     spawn_host_subscription(view, id, move |mut items| async move {
@@ -75,7 +75,7 @@ pub(super) fn count(view: &mut View, id: u64, payload: &[u8]) {
     if super::super::notify::stale(view) {
         return view.refuse(id, refusal::STALE_CONNECTION, super::super::notify::STALE);
     }
-    let center = view.center().clone();
+    let center = super::super::notify::center().clone();
     let chain = view.connection.chain.clone();
     let mut heard = center.lock().heard();
     spawn_host_subscription(view, id, move |mut items| async move {
@@ -105,7 +105,7 @@ pub(super) fn parts(view: &mut View, id: u64, payload: &[u8]) {
     if super::super::notify::stale(view) {
         return view.refuse(id, refusal::STALE_CONNECTION, super::super::notify::STALE);
     }
-    let center = view.center().clone();
+    let center = super::super::notify::center().clone();
     let chain = view.connection.chain.clone();
     let mut heard = center.lock().heard();
     spawn_host_subscription(view, id, move |mut items| async move {
@@ -135,7 +135,7 @@ pub(super) fn start(view: &mut View, id: u64, payload: &[u8]) {
     if super::super::notify::stale(view) {
         return view.refuse(id, refusal::STALE_CONNECTION, super::super::notify::STALE);
     }
-    view.center()
+    super::super::notify::center()
         .lock()
         .start_display(&view.connection.chain, starts);
     view.reply(id, Ok(methods::StartReadDisplay::encode_reply(&())));
@@ -149,8 +149,7 @@ pub(super) fn oldest(view: &mut View, id: u64, payload: &[u8]) {
     if super::super::notify::stale(view) {
         return view.refuse(id, refusal::STALE_CONNECTION, super::super::notify::STALE);
     }
-    let link = view
-        .center()
+    let link = super::super::notify::center()
         .lock()
         .oldest_unread(&view.connection.chain, &item);
     view.reply(id, Ok(methods::SlotOldestUnread::encode_reply(&link)));

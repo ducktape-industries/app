@@ -1,8 +1,10 @@
 //! A keeper's file: what one launch keeps for each network the next reads back, a record equal to
 //! the one kept is not written again, a flush writes the newest at once, and a file that does not
 //! read is set aside.
-use super::Keeper;
+use super::{Keeper, Unwritten, lock};
 use gpui_kit::TestAppContext;
+use std::path::Path;
+use std::sync::Arc;
 
 fn words(said: &[&str]) -> Vec<String> {
     said.iter().map(|word| (*word).to_owned()).collect()
@@ -47,6 +49,38 @@ fn what_one_launch_keeps_for_each_network_the_next_reads_back(cx: &mut TestAppCo
     cx.run_until_parked();
     let read = Keeper::<Vec<String>>::at(path.clone());
     assert_eq!(read.of("two#02020202"), Some(&words(&["flushed"])));
+}
+
+fn asked(unwritten: &Arc<Unwritten>, path: &Path, record: &str) -> std::thread::JoinHandle<()> {
+    let one = ("one".to_owned(), Some(record.into()));
+    lock(&unwritten.waiting).records.extend([one]);
+    let (unwritten, path) = (unwritten.clone(), path.to_owned());
+    std::thread::spawn(move || drop(unwritten.ask(&path)))
+}
+
+#[test]
+fn a_record_changed_while_an_older_one_is_written_lands_after_it() {
+    let dir = tempfile::tempdir().expect("a folder");
+    let path = dir.path().join("kept.json");
+    let writes = crate::disk::beside(&path, "lock");
+    let held = crate::contract::os().disk().hold(&writes);
+    let held = futures::executor::block_on(held).expect("held");
+    let unwritten = Arc::<Unwritten>::default();
+    let older = asked(&unwritten, &path, "older");
+    while !lock(&unwritten.waiting).records.is_empty() {
+        std::thread::yield_now();
+    }
+    assert!(
+        unwritten.turn.try_lock().is_err(),
+        "the next write may be asked before this one is"
+    );
+    let newest = asked(&unwritten, &path, "newest");
+    drop(held);
+    older.join().expect("written");
+    newest.join().expect("written");
+    let kept: crate::disk::Records =
+        serde_json::from_slice(&std::fs::read(&path).expect("read")).expect("records");
+    assert_eq!(kept["one"], "newest", "the older record landed over it");
 }
 
 #[test]

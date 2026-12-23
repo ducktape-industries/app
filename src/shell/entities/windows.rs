@@ -440,7 +440,7 @@ impl Windows {
                         .update(cx, |overlays, cx| overlays.close(Overlay::Approve, cx));
                 }
             }
-            AccountEvent::Done(_) => {}
+            AccountEvent::Done(_) | AccountEvent::OnlyKeyMayGo(_) => {}
         }
     }
 
@@ -1456,8 +1456,6 @@ impl Windows {
             self.front_console(&net, cx);
         }
         self.set_front(key, cx);
-        #[cfg(not(target_arch = "wasm32"))]
-        ducktape_host::runtime::notify::attend::front(self.front.is_some());
     }
 
     /// Tells the notification centre whether window `key` is in front and
@@ -3037,19 +3035,32 @@ impl Windows {
     }
 
     /// A notification centre row picked: its link opened, else its view's
-    /// seat brought forward; one of the host's update notices (`update…`),
-    /// Settings › Updates or, in a page, the newer page.
+    /// seat brought forward; one of the host's own, what that opens (its
+    /// update notice, Settings › Updates or, in a page, the newer page).
     pub(crate) fn open_notice(&mut self, on: &Net, entry: &Entry, cx: &mut Context<Self>) {
-        let update = entry.host().then(|| entry.opens_updates());
-        match update {
-            Some(true) => self.open_opened(crate::runtime::notify::Opened::Updates, cx),
-            Some(false) => {}
-            None if !entry.link.is_empty() => self.open_link(on, &entry.link, None, cx),
-            None if on.rail.read(cx).lists(&entry.program) => {
-                self.open_seat(crate::runtime::intern(&entry.program), None, None, on, cx)
-            }
-            None => {}
+        if entry.host() {
+            let opened = crate::runtime::notify::row_opens(String::new(), entry.clone());
+            return opened.into_iter().for_each(|it| self.open_opened(it, cx));
         }
+        match on.rail.read(cx).lists(&entry.program) {
+            _ if !entry.link.is_empty() => self.open_link(on, &entry.link, None, cx),
+            true => self.open_seat(crate::runtime::intern(&entry.program), None, None, on, cx),
+            false => {}
+        }
+    }
+
+    fn make_recovery_key(&mut self, chain: &str, cx: &mut Context<Self>) {
+        let home = self.home().clone();
+        let net = match home.session.read(cx).get().chain == chain {
+            true => Some(home),
+            false => self.net_of_chain(chain, cx),
+        };
+        let Some(net) = net else {
+            return self.refused(format!("{chain} is not a network this device keeps."), cx);
+        };
+        self.front_console(&net, cx);
+        let wanted = ducktape_host::session::Account::recovery_key_wanted;
+        net.account.update(cx, wanted);
     }
 
     fn seat_opens(
@@ -3403,6 +3414,7 @@ impl Windows {
         use crate::runtime::notify::Opened;
         match opened {
             Opened::Link { chain, link } => self.open_in(chain, &link, cx),
+            Opened::RecoveryKey { chain } => self.make_recovery_key(&chain, cx),
             Opened::Updates => {
                 if !ducktape_host::contract::os().take_update() {
                     self.open_settings(Some(SettingsPage::Updates), cx)

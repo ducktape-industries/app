@@ -7,8 +7,9 @@ use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
 
 use super::View;
-use super::kernel::{in_order, spawn_host_subscription, spawn_reply};
+use super::kernel::{in_turn, spawn_host_subscription, spawn_reply};
 use super::wire::{self, methods, methods::Capability};
+use crate::disk::{self, beside};
 
 type Kept = BTreeMap<String, Vec<u8>>;
 
@@ -125,34 +126,38 @@ fn applied(mut kept: Kept, request: &Request) -> (Vec<u8>, Option<Kept>) {
     }
 }
 
-fn step(file: &File, request: &Request) -> Result<(Vec<u8>, bool), wire::Error> {
-    let _held = hold(&beside(&file.path, "lock"))?;
-    moved(file)?;
-    carry(file)?;
-    run(&file.path, request)
-}
-
-fn run(path: &Path, request: &Request) -> Result<(Vec<u8>, bool), wire::Error> {
-    let (answer, changed) = applied(load(path)?, request);
-    let wrote = changed.is_some();
-    if let Some(kept) = changed {
-        write(path, &methods::encode(&kept))?;
+async fn step(file: &File, request: &Request) -> Result<(Vec<u8>, bool), wire::Error> {
+    if load(&file.path).await?.is_none() {
+        moved(file).await?;
+        carry(file).await?;
     }
-    Ok((answer, wrote))
+    run(&file.path, request).await
 }
 
-fn beside(path: &Path, suffix: &str) -> PathBuf {
-    let mut named = path.as_os_str().to_owned();
-    named.push(".");
-    named.push(suffix);
-    PathBuf::from(named)
+async fn run(path: &Path, request: &Request) -> Result<(Vec<u8>, bool), wire::Error> {
+    if !matches!(request, Request::Set(..)) {
+        let kept = load(path).await?.unwrap_or_default();
+        return Ok((applied(kept, request).0, false));
+    }
+    let request = request.clone();
+    let landing = disk::change(path, move |bytes| {
+        let kept = match bytes {
+            Some(bytes) => methods::decode::<Kept>(bytes).map_err(disk::unreadable)?,
+            None => Kept::new(),
+        };
+        let changed = applied(kept, &request).1;
+        Ok(match changed {
+            Some(kept) => Some(methods::encode(&kept)),
+            None => bytes.map(<[u8]>::to_vec),
+        })
+    });
+    let wrote = landing.await.map_err(fault)?;
+    Ok((methods::encode(&()), wrote))
 }
 
-fn hold(path: &Path) -> Result<Option<Box<dyn Send>>, wire::Error> {
-    crate::contract::os()
-        .disk()
-        .hold(path)
-        .map_err(|error| refusal(methods::refusal::HOST_FAULT, error))
+async fn hold(path: PathBuf) -> Result<Box<dyn Send>, wire::Error> {
+    let held = crate::contract::os().disk().hold(&path);
+    held.await.map_err(fault)
 }
 
 fn turn(view: &mut View, id: u64, file: File, asked: String) {
@@ -160,18 +165,11 @@ fn turn(view: &mut View, id: u64, file: File, asked: String) {
     spawn_host_subscription(view, id, move |mut items| async move {
         let (tell, held) = tokio::sync::oneshot::channel();
         let name = path.to_string_lossy().into_owned();
-        in_order(&name, move || {
-            let _ = tell.send(hold(&path));
+        in_turn(&name, move || async move {
+            let _ = tell.send(hold(path).await);
         });
         let held = match held.await {
-            Ok(Ok(Some(held))) => held,
-            Ok(Ok(None)) => {
-                let alone = "this device's store holds no turn across its instances";
-                let _ = items
-                    .send(Err(refusal(methods::refusal::UNKNOWN_REQUEST, alone)))
-                    .await;
-                return;
-            }
+            Ok(Ok(held)) => held,
             Ok(Err(refused)) => {
                 let _ = items.send(Err(refused)).await;
                 return;
@@ -191,52 +189,48 @@ fn turn(view: &mut View, id: u64, file: File, asked: String) {
     });
 }
 
-fn carry(file: &File) -> Result<(), wire::Error> {
-    if file.carried.is_empty() || file.path.exists() {
+async fn carry(file: &File) -> Result<(), wire::Error> {
+    if file.carried.is_empty() {
         return Ok(());
     }
-    let device = match file.device.exists() {
-        true => load(&file.device)?,
-        false => Kept::new(),
-    };
-    let mut kept = Kept::new();
+    let device = load(&file.device).await?.unwrap_or_default();
+    let mut carried = Kept::new();
     for (key, keyed) in &file.carried {
-        let own: Kept = match keyed.exists() {
-            true => load(keyed)?,
-            false => device
+        let own = load(keyed).await?.unwrap_or_else(|| {
+            device
                 .iter()
                 .filter(|(entry, _)| entry.split('/').any(|part| part == key))
                 .map(|(entry, value)| (entry.clone(), value.clone()))
-                .collect(),
-        };
+                .collect()
+        });
         for (entry, value) in own {
-            kept.entry(entry).or_insert(value);
+            carried.entry(entry).or_insert(value);
         }
     }
-    match kept.is_empty() {
-        true => Ok(()),
-        false => write(&file.path, &methods::encode(&kept)),
-    }
+    let carried = (!carried.is_empty()).then(|| methods::encode(&carried));
+    let first = disk::change(&file.path, move |kept| {
+        Ok(kept.map(<[u8]>::to_vec).or_else(|| carried.clone()))
+    });
+    first.await.map(drop).map_err(fault)
 }
 
-pub(super) const SHARED_ACROSS_INSTANCES: bool =
-    cfg!(all(feature = "sockets", not(feature = "browser")));
+pub(super) const SHARED_ACROSS_INSTANCES: bool = cfg!(feature = "sockets");
 
 fn turn_path(file: &File, name: &str) -> PathBuf {
     beside(&file.path, &format!("turn-{}", escaped(name)))
 }
 
-pub(super) fn turn_hold(file: &File, name: &str) -> Result<Option<Box<dyn Send>>, wire::Error> {
-    hold(&turn_path(file, name))
+pub(super) async fn turn_hold(file: &File, name: &str) -> Result<Box<dyn Send>, wire::Error> {
+    hold(turn_path(file, name)).await
 }
 
-pub(super) fn value(file: &File, key: &str) -> Result<Option<Vec<u8>>, wire::Error> {
-    let (answer, _) = step(file, &Request::Get(key.to_owned()))?;
+pub(super) async fn value(file: &File, key: &str) -> Result<Option<Vec<u8>>, wire::Error> {
+    let (answer, _) = step(file, &Request::Get(key.to_owned())).await?;
     methods::decode(&answer).map_err(malformed)
 }
 
-pub(super) fn put(file: &File, key: &str, value: Vec<u8>) -> Result<(), wire::Error> {
-    let (_, wrote) = step(file, &Request::Set(key.to_owned(), Some(value)))?;
+pub(super) async fn put(file: &File, key: &str, value: Vec<u8>) -> Result<(), wire::Error> {
+    let (_, wrote) = step(file, &Request::Set(key.to_owned(), Some(value))).await?;
     if wrote {
         told(file, key.to_owned(), 0);
     }
@@ -291,12 +285,18 @@ enum Seat<'a> {
     Account(u64, &'a [String]),
 }
 
-fn moved(file: &File) -> Result<(), wire::Error> {
+async fn moved(file: &File) -> Result<(), wire::Error> {
     for was in &file.was {
         for (from, to) in [(&was.device, &file.device), (&was.path, &file.path)] {
-            let due = from.exists() && !to.exists();
-            if due {
-                rename(from, to)?;
+            let taken = disk::latest(to).await.map_err(fault)?.is_some();
+            if taken {
+                continue;
+            }
+            match disk::rename(from, to).await {
+                Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                    return Err(fault(error));
+                }
+                _ => {}
             }
         }
     }
@@ -318,27 +318,18 @@ fn carried_from(root: &Path, renamed: &[String], program: &str) -> PathBuf {
         if !due {
             continue;
         }
-        if let Err(refused) = rename(&from, &to) {
+        if let Err(refused) = std::fs::rename(&from, &to) {
             tracing::warn!(
                 target: "ducktape::app",
                 reason = "carry_refused",
                 from = %from.display(),
                 to = %to.display(),
-                error = %refused.message,
+                error = %refused,
                 "a renamed program's folder stayed under its old id"
             );
         }
     }
     to
-}
-
-fn rename(from: &Path, to: &Path) -> Result<(), wire::Error> {
-    match crate::contract::os().disk().rename(from, to) {
-        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
-            Err(refusal(methods::refusal::HOST_FAULT, error))
-        }
-        _ => Ok(()),
-    }
 }
 
 pub(super) fn instance(view: &View) -> usize {
@@ -422,9 +413,9 @@ fn ask(view: &mut View, id: u64, file: File, request: Request) {
     });
     let writer = instance(view);
     let name = file.path.to_string_lossy().into_owned();
-    in_order(&name, move || {
+    in_turn(&name, move || async move {
         let _timed = crate::perf::time(crate::perf::Key::Shell, request.stage());
-        let answered = step(&file, &request);
+        let answered = step(&file, &request).await;
         if let (Ok((_, true)), Request::Set(key, _)) = (&answered, request) {
             told(&file, key, writer);
         }
@@ -454,7 +445,7 @@ pub(super) fn file_of(
             "not connected to a network",
         ));
     }
-    let store = store_of(view.recipient.as_deref());
+    let store = device_store();
     let session = props.as_deref().and_then(session_of).unwrap_or_default();
     let carried = carried_keys(view, &session.signer);
     let seat = match (session.signer.is_empty(), session.account) {
@@ -478,14 +469,9 @@ pub(super) fn file_of(
 }
 
 pub(super) fn carried_keys(view: &View, signer: &str) -> Vec<String> {
-    match view.recipient {
-        Some(_) => vec![signer.to_owned()],
-        None => {
-            let seat = view.connection.seat.as_ref();
-            let device = seat.map_or_else(Vec::new, crate::backend::NetworkSeat::device_keys);
-            account_keys(device, signer)
-        }
-    }
+    let seat = view.connection.seat.as_ref();
+    let device = seat.map_or_else(Vec::new, crate::backend::NetworkSeat::device_keys);
+    account_keys(device, signer)
 }
 
 fn account_keys(device: Vec<String>, signer: &str) -> Vec<String> {
@@ -496,7 +482,7 @@ fn account_keys(device: Vec<String>, signer: &str) -> Vec<String> {
 }
 
 pub(super) fn session_seqs(view: &View, signer: &str, account: u64) -> (PathBuf, Vec<PathBuf>) {
-    let network = store_of(None).join(escaped(&view.connection.chain));
+    let network = device_store().join(escaped(&view.connection.chain));
     let name = format!("{}.session-seq.borsh", escaped(view.program));
     let carried = carried_keys(view, signer)
         .iter()
@@ -517,11 +503,8 @@ pub(super) fn signer_of(props: &[u8]) -> Option<String> {
     session_of(props).map(|session| session.signer)
 }
 
-pub(super) fn store_of(recipient: Option<&super::notifier::Recipient>) -> PathBuf {
-    match recipient {
-        Some(recipient) => recipient.store.clone(),
-        None => crate::backend::dirs().config.join("store"),
-    }
+fn device_store() -> PathBuf {
+    crate::backend::dirs().config.join("store")
 }
 
 pub(super) fn path(store: &Path, chain: &str, program: &str) -> PathBuf {
@@ -532,7 +515,7 @@ pub(super) fn path(store: &Path, chain: &str, program: &str) -> PathBuf {
 
 pub(super) fn left_beside(chain: &str, program: &str, props: &Option<Vec<u8>>) -> Option<PathBuf> {
     let session = props.as_deref().and_then(session_of).unwrap_or_default();
-    let network = store_of(None).join(escaped(chain));
+    let network = device_store().join(escaped(chain));
     let folder = match (chain.is_empty(), session.signer.is_empty(), session.account) {
         (true, _, _) | (false, false, None) => return None,
         (false, true, _) => network,
@@ -574,6 +557,10 @@ fn refusal(reason: &'static str, error: impl std::fmt::Display) -> wire::Error {
     wire::Error::new(reason, error.to_string())
 }
 
+fn fault(error: impl std::fmt::Display) -> wire::Error {
+    refusal(methods::refusal::HOST_FAULT, error)
+}
+
 fn malformed(error: impl std::fmt::Display) -> wire::Error {
     refusal(methods::refusal::MALFORMED_REQUEST, error)
 }
@@ -585,17 +572,9 @@ fn key(key: &str) -> Result<(), wire::Error> {
     }
 }
 
-fn load(path: &Path) -> Result<Kept, wire::Error> {
-    crate::backend::read_or_set_aside(path, methods::decode::<Kept>)
-        .map(Option::unwrap_or_default)
-        .map_err(|error| refusal(methods::refusal::HOST_FAULT, error))
-}
-
-fn write(path: &Path, bytes: &[u8]) -> Result<(), wire::Error> {
-    crate::contract::os()
-        .disk()
-        .write(path, bytes, false)
-        .map_err(|error| refusal(methods::refusal::HOST_FAULT, error))
+async fn load(path: &Path) -> Result<Option<Kept>, wire::Error> {
+    let kept = disk::latest_or_set_aside(path, methods::decode::<Kept>);
+    kept.await.map_err(fault)
 }
 
 #[cfg(test)]

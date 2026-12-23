@@ -45,8 +45,9 @@ pub trait OsServices: Send + Sync + 'static {
     /// Where files go.
     fn dirs(&self) -> &Dirs;
     /// The device's kept files (prefs, kept records, a view's store, the
-    /// notification log, socket approvals, the keyring mark), each read and
-    /// written whole: `noded_client::fs::Native` on a desktop and a phone.
+    /// notification log, socket approvals, the keyring mark), which every
+    /// instance of the app here shares: `noded_client::fs::Native` on a
+    /// desktop and a phone. The host changes them through `crate::disk`.
     fn disk(&self) -> &dyn noded_client::fs::Disk;
     /// Every key this device keeps for `keyring`, read in one open. A store
     /// that asks the person before a key is read (Touch ID on a Mac) asks
@@ -71,6 +72,13 @@ pub trait OsServices: Send + Sync + 'static {
     /// person before a key is read asks again at the next read. Where no
     /// store asks: nothing.
     fn keys_locked(&self) {}
+    /// Whether this device keeps its keys until the person removes them:
+    /// asked before the first is made. A browser may clear them with the
+    /// rest of what a page keeps unless it promised not to, and asks the
+    /// person where it needs to; everywhere else they are kept.
+    fn keeps_keys(&self) -> rt::Fut<'static, bool> {
+        Box::pin(std::future::ready(true))
+    }
     /// Where that key is kept, in the store's own words (the Settings row
     /// "Key storage").
     fn key_storage(&self, keyring: &str, kind: KeyKind) -> Result<KeyStorage, KeyRefusal>;
@@ -90,7 +98,7 @@ pub trait OsServices: Send + Sync + 'static {
     /// on the desktop. Exists because gpui-mobile's `AndroidWindow`
     /// implements none of `PlatformWindow::{insets, show_soft_keyboard,
     /// hide_soft_keyboard}`; when it does, this and `soft_keyboard` go.
-    /// A host with no screen (no `ui`) has neither; one built beside a
+    /// A host built without `ui` has neither; one built beside a
     /// shell that has them (one workspace build) takes the desktop's.
     #[cfg(feature = "ui")]
     fn insets(&self, _window: &Window) -> WindowInsets {
@@ -688,10 +696,13 @@ impl KeyRefusal {
 /// each call may block on the OS (a prompt, a daemon) and is made off the
 /// window thread, one after another per name.
 pub trait Secrets: Send + Sync {
-    /// The secret kept under `name`, or `None` where none is.
-    fn get(&self, name: &str) -> Result<Option<Vec<u8>>, KeyRefusal>;
-    /// Keeps `value` under `name`, or removes what is kept there with `None`.
-    fn set(&self, name: &str, value: Option<&[u8]>) -> Result<(), KeyRefusal>;
+    /// The secret kept under `name`, whichever instance of the app kept it,
+    /// or `None` where none is. One that is there and does not open is a
+    /// refusal, never `None`.
+    fn get(&self, name: &str) -> rt::Fut<'static, Result<Option<Vec<u8>>, KeyRefusal>>;
+    /// Keeps `value` under `name`, or removes what is kept there with
+    /// `None`; answered once the device keeps it so.
+    fn set(&self, name: &str, value: Option<Vec<u8>>) -> rt::Fut<'static, Result<(), KeyRefusal>>;
 }
 
 /// OS banners. Both calls block on the OS: a view's run through
@@ -819,8 +830,8 @@ pub struct OsFacts {
     /// The OS asks the person once whether the app may show notices at all
     /// (a phone's own prompt, and its Settings switch after), and no
     /// permission bar asks per program: a program they said nothing of
-    /// here shows its banners, as the push server shows them for the same
-    /// person while the app is closed (`notify::Settings::unasked`). The
+    /// here shows its banners, as the OS shows its pushed notices while
+    /// the app is closed (`notify::Settings::unasked`). The
     /// desktop asks per program.
     pub os_asks_notices: bool,
     /// A view's node feeds (`program.changes`, `chain.heads`) run only while
@@ -862,11 +873,6 @@ pub enum Preload {
     Compile,
     /// Seat every roster program at connect, `in_front = false`.
     Seat,
-    /// No screen, and no one at the device (`crates/pushd`): no view is
-    /// seated or compiled, and no notifier runs for the device; only those
-    /// of the recipients the host registers do (`runtime::notify_fanned`,
-    /// `runtime::notify_unfanned`).
-    Headless,
 }
 
 /// `invite.create`'s ask: the node it is about (the mint reads its status
@@ -1267,21 +1273,27 @@ pub mod testing {
     }
 
     impl Secrets for TestSecrets {
-        fn get(&self, name: &str) -> Result<Option<Vec<u8>>, KeyRefusal> {
-            secret_refusal(name)?;
-            Ok(secrets_kept().get(name).cloned())
+        fn get(&self, name: &str) -> rt::Fut<'static, Result<Option<Vec<u8>>, KeyRefusal>> {
+            let kept = secret_refusal(name).map(|()| secrets_kept().get(name).cloned());
+            Box::pin(std::future::ready(kept))
         }
 
-        fn set(&self, name: &str, value: Option<&[u8]>) -> Result<(), KeyRefusal> {
-            secret_refusal(name)?;
-            let mut kept = SECRETS
-                .lock()
-                .unwrap_or_else(|poisoned| poisoned.into_inner());
-            match value {
-                Some(value) => kept.insert(name.to_owned(), value.to_vec()),
-                None => kept.remove(name),
-            };
-            Ok(())
+        fn set(
+            &self,
+            name: &str,
+            value: Option<Vec<u8>>,
+        ) -> rt::Fut<'static, Result<(), KeyRefusal>> {
+            let refused = secret_refusal(name);
+            if refused.is_ok() {
+                let mut kept = SECRETS
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner());
+                match value {
+                    Some(value) => kept.insert(name.to_owned(), value),
+                    None => kept.remove(name),
+                };
+            }
+            Box::pin(std::future::ready(refused))
         }
     }
 
@@ -1332,6 +1344,16 @@ pub mod testing {
         /// screen tests play, unless a test draws a pointer window's.
         static MOTION: std::cell::Cell<crate::motion::Idiom> =
             const { std::cell::Cell::new(crate::motion::IOS) };
+    }
+
+    thread_local! {
+        static KEEPS_KEYS: std::cell::Cell<Option<bool>> = const { std::cell::Cell::new(Some(true)) };
+    }
+
+    /// What `keeps_keys` answers on this test thread from now on; `None`:
+    /// nothing yet.
+    pub fn keeps_keys_for_test(keeps: Option<bool>) {
+        KEEPS_KEYS.set(keeps);
     }
 
     /// `OsFacts::motion` on this test thread from now on.
@@ -1476,9 +1498,12 @@ pub mod testing {
 
     /// A computer whose node workspace, for every chain, is the one a test names, holding the
     /// places it names and deleting each.
+    #[derive(Default)]
     pub struct TestComputer {
         node: Option<ducktape_teardown::Workspace>,
         places: Vec<ducktape_teardown::What>,
+        stop_refused: Option<String>,
+        silent: bool,
         removed: std::sync::Mutex<Vec<ducktape_teardown::What>>,
     }
 
@@ -1488,11 +1513,31 @@ pub mod testing {
         node: Option<ducktape_teardown::Workspace>,
         places: Vec<ducktape_teardown::What>,
     ) -> &'static TestComputer {
-        let computer: &'static TestComputer = Box::leak(Box::new(TestComputer {
+        serve(TestComputer {
             node,
             places,
-            removed: std::sync::Mutex::new(Vec::new()),
-        }));
+            ..TestComputer::default()
+        })
+    }
+
+    /// As [`computer_for_test`], with a node that refuses to stop for `why`.
+    pub fn computer_that_does_not_stop(why: &str) -> &'static TestComputer {
+        serve(TestComputer {
+            stop_refused: Some(why.to_owned()),
+            ..TestComputer::default()
+        })
+    }
+
+    /// As [`computer_for_test`], beside a network that never answers its node's leave.
+    pub fn computer_beside_a_silent_network() -> &'static TestComputer {
+        serve(TestComputer {
+            silent: true,
+            ..TestComputer::default()
+        })
+    }
+
+    fn serve(computer: TestComputer) -> &'static TestComputer {
+        let computer: &'static TestComputer = Box::leak(Box::new(computer));
         TEST_COMPUTER.set(Some(computer));
         computer
     }
@@ -1508,9 +1553,12 @@ pub mod testing {
         fn workspace(
             &self,
             _: &ducktape_teardown::Chain,
-        ) -> rt::Fut<'static, Result<Option<std::path::PathBuf>, String>> {
-            let path = self.node.as_ref().map(|node| node.path.clone());
-            Box::pin(std::future::ready(Ok(path)))
+        ) -> rt::Fut<'static, Result<ducktape_teardown::Found, String>> {
+            let found = match &self.node {
+                Some(node) => ducktape_teardown::Found::Here(node.path.clone()),
+                None => ducktape_teardown::Found::Nowhere,
+            };
+            Box::pin(std::future::ready(Ok(found)))
         }
 
         fn size(&self, _: std::path::PathBuf) -> rt::Fut<'static, u64> {
@@ -1518,34 +1566,40 @@ pub mod testing {
             Box::pin(std::future::ready(bytes))
         }
 
+        fn node_key(&self, _: std::path::PathBuf) -> rt::Fut<'static, Result<Vec<u8>, String>> {
+            Box::pin(std::future::ready(Ok(vec![1; 32])))
+        }
+
         fn places(
             &self,
             _: &ducktape_teardown::Chain,
-        ) -> rt::Fut<'static, Result<Vec<ducktape_teardown::Place>, String>> {
-            let places = self
-                .places
-                .iter()
-                .cloned()
-                .map(|what| ducktape_teardown::Place {
+        ) -> rt::Fut<'static, Vec<Result<ducktape_teardown::Place, String>>> {
+            let places = self.places.iter().cloned().map(|what| {
+                Ok(ducktape_teardown::Place {
                     what,
                     present: true,
                     bytes: 0,
-                });
-            Box::pin(std::future::ready(Ok(places.collect())))
+                })
+            });
+            Box::pin(std::future::ready(places.collect()))
         }
 
         fn leave(&self, _: std::path::PathBuf) -> rt::Fut<'static, Result<(), String>> {
-            Box::pin(std::future::ready(Ok(())))
+            match self.silent {
+                true => Box::pin(std::future::pending()),
+                false => Box::pin(std::future::ready(Ok(()))),
+            }
         }
 
         fn stop_node(&self, _: std::path::PathBuf) -> rt::Fut<'static, Result<(), String>> {
-            Box::pin(std::future::ready(Ok(())))
+            let refused = self.stop_refused.clone();
+            Box::pin(std::future::ready(refused.map_or(Ok(()), Err)))
         }
 
         fn remove(
             &self,
             what: ducktape_teardown::What,
-        ) -> rt::Fut<'static, Result<ducktape_teardown::Ended, String>> {
+        ) -> rt::Fut<'static, Result<ducktape_teardown::Ended, ducktape_teardown::Why>> {
             self.removed.lock().expect("the removed list").push(what);
             Box::pin(std::future::ready(Ok(ducktape_teardown::Ended::Done)))
         }
@@ -1624,6 +1678,13 @@ pub mod testing {
 
         fn keys_locked(&self) {
             KEYS_LOCKED.set(KEYS_LOCKED.get() + 1);
+        }
+
+        fn keeps_keys(&self) -> rt::Fut<'static, bool> {
+            match KEEPS_KEYS.get() {
+                Some(keeps) => Box::pin(std::future::ready(keeps)),
+                None => Box::pin(std::future::pending()),
+            }
         }
 
         fn key_storage(&self, _: &str, _: KeyKind) -> Result<KeyStorage, KeyRefusal> {

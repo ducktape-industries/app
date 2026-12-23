@@ -233,14 +233,13 @@ pub fn answer_for(link: &str, program: &str) -> Option<view_wire::methods::Answe
 }
 
 /// A program's notice the OS showed (`App.swift`'s `Ring`, `Ring.kt`), as
-/// the push server carried it: its payload is `Push::payload`'s in
-/// `crates/pushd` (`kind`, `chain`, `program`, `tag`, `title`, `body`,
-/// `link`, `until`; on Android every value a string, FCM's data), the
-/// banner its centre let through. This phone's own banner carries the same
+/// its network's push carried it: its payload is
+/// (`kind`, `chain`, `program`, `tag`, `title`, `body`,
+/// `link`, `until`; on Android every value a string, FCM's data). This phone's own banner carries the same
 /// ([`banner_payload`]), and `at`, its row's time.
 #[derive(Clone, Debug, PartialEq)]
 pub struct OsNotice {
-    /// The banner the push server's centre let through.
+    /// The notice the OS showed.
     pub notice: Notice,
     /// Unix seconds the OS showed it at.
     pub at: i64,
@@ -316,7 +315,7 @@ pub fn os_notice(payload: &str, at: i64, front: bool, opened: bool) -> bool {
     shows
 }
 
-/// Takes the OS's notices under `tag` (the push server's banner tag,
+/// Takes the OS's notices under `tag` (a banner's tag,
 /// `<program>/<tag>`; each notice is its own notification there) out of its
 /// list: their row was read or cleared here, or its program said it was
 /// seen. Nothing when none stands there. Any thread.
@@ -1369,7 +1368,7 @@ mod tests {
             height: 1,
             id: [0; 32],
         };
-        let frame = futures::executor::block_on(noded_client::wire::Frame::sign(
+        let frame = futures::executor::block_on(noded_client::wire::sign(
             &Key,
             b"testkit",
             anchor,

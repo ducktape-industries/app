@@ -227,8 +227,9 @@ async fn ran_in(
 }
 
 pub(super) async fn taken_off(workspace: PathBuf) -> Result<(), String> {
-    retired_halo(&home()?, &workspace).await?;
-    ducktape_host::session::node_removed(workspace).await
+    let halo = retired_halo(&home()?, &workspace).await;
+    let node = ducktape_host::session::node_removed(workspace).await;
+    halo.and(node)
 }
 
 pub(super) async fn left(workspace: PathBuf) -> Result<(), String> {
@@ -482,7 +483,7 @@ mod tests {
     }
 
     #[test]
-    fn each_release_builds_installs_and_checks_its_own_channels_node() {
+    fn each_release_installs_its_own_channels_node() {
         let releases = [
             (
                 "stable",
@@ -495,28 +496,13 @@ mod tests {
         ];
         for (channel, workflow) in releases {
             let jobs = jobs_of(workflow);
-            for id in ["linux", "macos", "setup-wire"] {
+            for id in ["linux", "macos"] {
                 assert_eq!(stamped(&jobs, id), Some(channel), "release-{channel} {id}");
             }
             let publish = job(&jobs, "publish");
             assert_eq!(publish["env"]["CHANNEL"].as_str(), Some(channel));
-            let needs = publish["needs"].as_array().unwrap();
-            assert!(needs.iter().any(|need| need.as_str() == Some("setup-wire")));
         }
-        for (channel, workflow) in releases {
-            let jobs = jobs_of(workflow);
-            let steps = job(&jobs, "setup-wire")["steps"].as_array().unwrap();
-            let kept = |step: &toml::Value| step.as_str().is_some_and(|step| step.contains(OUTPUT));
-            assert!(
-                steps.iter().any(kept),
-                "release-{channel} setup-wire keeps an output"
-            );
-        }
-        let gates = jobs_of(include_str!("../../.forge/workflows/gates.toml"));
-        assert_eq!(stamped(&gates, "setup-wire"), Some("stable"));
     }
-
-    const OUTPUT: &str = "| tee \"$OUT/";
 
     fn jobs_of(workflow: &str) -> Vec<toml::Value> {
         let workflow: toml::Table = workflow.parse().unwrap();

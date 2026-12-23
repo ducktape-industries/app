@@ -2,7 +2,7 @@
 //! reaching only the names of its own network, seated key and program.
 
 use super::View;
-use super::kernel::{Answer, in_order, spawn_reply};
+use super::kernel::{Answer, in_turn, spawn_reply};
 use super::wire::{self, methods, methods::Capability, methods::refusal};
 use crate::contract::KeyRefusal;
 use crate::secrets::Owner;
@@ -111,17 +111,21 @@ fn ask(view: &mut View, id: u64, name: String, was: Vec<String>, request: Reques
         })
     });
     let queue = name.clone();
-    in_order(&queue, move || {
-        let _ = tell.send(kept(&name, &was, &request));
+    in_turn(&queue, move || async move {
+        let _ = tell.send(kept(&name, &was, request).await);
     });
 }
 
-fn kept(name: &str, was: &[String], request: &Request) -> Answer {
-    crate::secrets::carry(name, was).map_err(refused)?;
+async fn kept(name: &str, was: &[String], request: Request) -> Answer {
+    crate::secrets::carry(name, was).await.map_err(refused)?;
     let answered = match request {
-        Request::Get(_) => crate::secrets::read(name).map(|value| methods::encode(&value)),
+        Request::Get(_) => {
+            let value = crate::secrets::read(name).await;
+            value.map(|value| methods::encode(&value))
+        }
         Request::Set(_, value) => {
-            crate::secrets::keep(name, value.as_deref()).map(|()| methods::encode(&()))
+            let kept = crate::secrets::keep(name, value).await;
+            kept.map(|()| methods::encode(&()))
         }
     };
     answered.map_err(refused)

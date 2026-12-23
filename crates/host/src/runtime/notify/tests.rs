@@ -821,7 +821,6 @@ fn a_declined_call_lets_its_program_ring_again() {
 fn an_until_past_the_clock_sets_no_timer() {
     let timer = super::withdraw_at(
         CenterHandle::default(),
-        None,
         "chat",
         (String::new(), "chat/call/1".into()),
         u64::MAX,
@@ -842,7 +841,6 @@ fn a_calls_banner_is_withdrawn_at_its_until() {
     let banner = banner.unwrap();
     let timer = super::withdraw_at(
         center.clone(),
-        None,
         "chat",
         (banner.chain.clone(), banner.tag.clone()),
         until,
@@ -947,38 +945,6 @@ fn a_carried_notice_raises_no_second_banner() {
     let (posted, banner) = center.post(CHAIN, &allow, "chat", "Chat", post("bob", "#room"), 170);
     assert_eq!(posted, Delivery::Banner);
     assert_eq!(banner.map(|banner| banner.title), Some("bob".to_owned()));
-}
-
-#[test]
-fn a_notice_routed_to_this_desk_is_logged_once_and_raised_by_the_persons_word() {
-    let allow = settings(Some(Permission::Allow));
-    let mut center = Center::default();
-    center.post(CHAIN, &allow, "chat", "Chat", post("ada", "#room"), 100);
-    let row = center.entries(CHAIN).next().map(|entry| entry.id);
-    assert_eq!(
-        center.arrived(&allow, &carried("ada", "#room", ""), 101),
-        Some(row),
-        "the routed notice opens the row this device's own run logged"
-    );
-    assert_eq!(center.entries(CHAIN).count(), 1, "logged twice");
-
-    let silent = settings(Some(Permission::Silent));
-    assert_eq!(
-        center.arrived(&silent, &carried("bob", "#b", ""), 102),
-        None
-    );
-    let unasked = settings(None);
-    assert_eq!(
-        center.arrived(&unasked, &carried("cy", "#c", ""), 103),
-        None
-    );
-    assert_eq!(center.entries(CHAIN).count(), 3);
-
-    let off = Settings {
-        banners: false,
-        ..settings(Some(Permission::Allow))
-    };
-    assert_eq!(center.arrived(&off, &carried("di", "#d", ""), 104), None);
 }
 
 #[test]
@@ -1735,6 +1701,106 @@ fn a_read_place_writes_only_its_conversations_rows() {
     assert_eq!(places, ["chat/room/r42"]);
     assert_eq!(records.len(), 2);
     assert_eq!(center.unread(DEV), 999);
+}
+
+fn an_instance(path: &Path) -> Center {
+    let mut center = Center::default();
+    center.open_log(DEV, Some(path.to_owned()));
+    center
+}
+
+fn logs(center: &mut Center, path: &Path, title: &str, tag: &str, at: i64) {
+    let silent = settings(Some(Permission::Silent));
+    center.post(DEV, &silent, "chat", "Chat", post(title, tag), at);
+    flushed(center, path);
+}
+
+#[test]
+fn two_instances_log_two_notices_as_two_rows_and_one_as_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("dev.jsonl");
+    let _off = crate::perf::off_for_test();
+    let (mut first, mut second) = (an_instance(&path), an_instance(&path));
+    logs(&mut first, &path, "both heard", "#room", 100);
+    logs(&mut second, &path, "both heard", "#room", 101);
+    logs(&mut first, &path, "both heard, no tag", "", 102);
+    logs(&mut second, &path, "both heard, no tag", "", 102);
+    logs(&mut first, &path, "the first alone", "", 103);
+    logs(&mut second, &path, "the second alone", "", 104);
+    logs(&mut second, &path, "the second alone", "", 105);
+    let row = |title: &str, at: i64| (title.to_owned(), 1, false, at);
+    assert_eq!(
+        rows_in(&an_instance(&path), DEV),
+        [
+            row("the second alone", 105),
+            row("the second alone", 104),
+            row("the first alone", 103),
+            row("both heard, no tag", 102),
+            row("both heard", 101),
+        ]
+    );
+}
+
+#[test]
+fn what_one_instance_reads_stays_read_and_what_it_clears_takes_nothing_newer() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("dev.jsonl");
+    let _off = crate::perf::off_for_test();
+    let (mut first, mut second) = (an_instance(&path), an_instance(&path));
+    logs(&mut first, &path, "ada", "#room", 100);
+    logs(&mut second, &path, "ada", "#room", 101);
+    first.mark_all_read(DEV);
+    flushed(&mut first, &path);
+    logs(&mut second, &path, "elsewhere", "#other", 102);
+    let read = |title: &str| {
+        let kept = rows_in(&an_instance(&path), DEV);
+        kept.into_iter()
+            .find(|row| row.0 == title)
+            .map(|row| (row.1, row.2))
+    };
+    assert_eq!(read("ada"), Some((1, true)), "read, then unread again");
+
+    logs(&mut second, &path, "bob", "#room", 200);
+    first.clear_read(DEV);
+    flushed(&mut first, &path);
+    assert_eq!(read("bob"), Some((2, false)), "cleared with an older one");
+    second.mark_all_read(DEV);
+    second.clear_read(DEV);
+    flushed(&mut second, &path);
+    assert_eq!(read("bob"), None);
+}
+
+#[test]
+fn a_notice_under_the_tag_of_one_dropped_in_the_same_save_lands_unread() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("dev.jsonl");
+    let _off = crate::perf::off_for_test();
+    let mut center = an_instance(&path);
+    logs(&mut center, &path, "old", "#room", 1);
+    center.mark_all_read(DEV);
+    flushed(&mut center, &path);
+    logs(&mut center, &path, "new", "#room", 2 + READ_KEPT_FOR);
+    let new = ("new".to_owned(), 1, false, 2 + READ_KEPT_FOR);
+    assert_eq!(rows_in(&an_instance(&path), DEV), [new]);
+}
+
+#[test]
+fn records_kept_twice_read_as_kept_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("dev.jsonl");
+    let _off = crate::perf::off_for_test();
+    let mut center = an_instance(&path);
+    logs(&mut center, &path, "ada", "#room", 1);
+    logs(&mut center, &path, "cy", "", 2);
+    center.mark_all_read(DEV);
+    center.clear_read(DEV);
+    flushed(&mut center, &path);
+    logs(&mut center, &path, "bob", "#room", 3);
+    let once = rows_in(&an_instance(&path), DEV);
+    assert_eq!(once, [("bob".to_owned(), 1, false, 3)]);
+    let kept = std::fs::read(&path).unwrap();
+    std::fs::write(&path, [&kept[..], &kept].concat()).unwrap();
+    assert_eq!(rows_in(&an_instance(&path), DEV), once);
 }
 
 #[test]

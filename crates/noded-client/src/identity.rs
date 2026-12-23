@@ -2,12 +2,13 @@
 //! read an account, ask which account a key holds, build the admission a
 //! consent signs, submit an op. [`join`](crate::join) builds on it.
 
+use futures::StreamExt as _;
 use identity::{Admission, Op, Query, Reply};
 
-use crate::wire::{Frame, Layer, salt};
+use crate::wire::{Layer, salt};
 use crate::{Asked, Client, Error, Signer};
 
-/// How long a consent stays good, in the node's milliseconds.
+/// How long a consent stays good, in the chain's milliseconds.
 pub const CONSENT_TTL_MS: u64 = 15 * 60 * 1000;
 
 /// `query` asked of identity, in a query frame `signer` signs.
@@ -162,19 +163,21 @@ pub async fn admission(
         generation: generation(client, network, &key, signer).await?,
         key,
         account,
-        expires_at: expires_at(),
+        expires_at: chain_time(client).await? + CONSENT_TTL_MS,
     })
 }
 
-/// A consent's deadline, against block time (unix ms). The node's status
-/// names only its genesis time, so this reads this device's clock; the TTL
-/// absorbs ordinary skew.
-pub fn expires_at() -> u64 {
-    let now = rt::time::SystemTime::now()
-        .duration_since(rt::time::UNIX_EPOCH)
-        .map(|since| since.as_millis() as u64)
-        .unwrap_or_default();
-    now + CONSENT_TTL_MS
+/// The chain's time (unix ms): the newest block's, by which identity judges a
+/// consent's end, so this device's clock has no say in it. A key on no account
+/// yet may read it too.
+async fn chain_time(client: &Client) -> Result<u64, String> {
+    let mut heads = (client.heads_kept().await).map_err(|error| error.to_string())?;
+    match heads.next().await {
+        Some(head) => head
+            .map(|head| head.time)
+            .map_err(|error| error.to_string()),
+        None => Err("the node closed the connection before it named a block".into()),
+    }
 }
 
 /// `op` in a frame `signer` signs, anchored at the node's tip, submitted.
@@ -193,7 +196,7 @@ pub async fn submit_signed(
         .bound(abi::role::IDENTITY)
         .await
         .map_err(|error| node_error(error.to_string()))?;
-    let frame = Frame::sign(
+    let frame = crate::wire::sign(
         signer,
         network.as_bytes(),
         anchor,
@@ -280,12 +283,35 @@ mod tests {
         kind: &'static str,
         body: Vec<u8>,
     ) -> Client {
+        node_at(0, status, kind, body).await
+    }
+
+    async fn node_at(
+        chain_time: u64,
+        status: &'static str,
+        kind: &'static str,
+        body: Vec<u8>,
+    ) -> Client {
+        use futures::SinkExt as _;
         use tokio::io::{AsyncBufReadExt as _, AsyncReadExt as _, AsyncWriteExt as _};
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async move {
             loop {
                 let (mut stream, _) = listener.accept().await.unwrap();
+                let mut asked = [0; 14];
+                let read = stream.peek(&mut asked).await.unwrap_or(0);
+                if &asked[..read] == b"GET /v1/heads " {
+                    let mut heads = tokio_tungstenite::accept_async(stream).await.unwrap();
+                    let head = crate::wire::Head {
+                        height: 1,
+                        id: [1; 32],
+                        time: chain_time,
+                    };
+                    let head = tokio_tungstenite::tungstenite::Message::Binary(abi::encode(&head));
+                    heads.send(head).await.unwrap();
+                    continue;
+                }
                 let mut reader = tokio::io::BufReader::new(&mut stream);
                 let (mut line, mut length) = (String::new(), 0);
                 while reader.read_line(&mut line).await.unwrap_or(0) > 2 {
@@ -484,10 +510,13 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn an_admission_is_the_literal_every_flow_signed() {
+    async fn an_admission_ends_by_the_chains_clock_on_a_device_twenty_minutes_slow() {
         let reply = abi::encode(&abi::encode(&Reply::Generation(3)));
-        let client = node_answering_with_status_and_content_type("200 OK", BYTES, reply).await;
-        let before = expires_at();
+        let device = rt::time::SystemTime::now()
+            .duration_since(rt::time::UNIX_EPOCH)
+            .unwrap();
+        let chain = device.as_millis() as u64 + 20 * 60 * 1000;
+        let client = node_at(chain, "200 OK", BYTES, reply).await;
         let built = admission(
             &client,
             "testkit",
@@ -498,7 +527,6 @@ mod tests {
         )
         .await
         .unwrap();
-        assert!((before..=expires_at()).contains(&built.expires_at));
         assert_eq!(
             built,
             Admission {
@@ -507,7 +535,7 @@ mod tests {
                 key: vec![7; 32],
                 generation: 3,
                 account: 12,
-                expires_at: built.expires_at,
+                expires_at: chain + CONSENT_TTL_MS,
             }
         );
     }

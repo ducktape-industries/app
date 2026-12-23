@@ -58,10 +58,8 @@ fn a_view_reaches_its_own_programs_member_alone() {
 
 #[test]
 fn an_ended_turn_frees_its_holder() {
-    let member = Mutex::new(Member {
-        holder: Some(7),
-        ..Member::default()
-    });
+    let member = Member::default();
+    member.seat.blocking_lock().holder = Some(7);
     let disk = Disk {
         file: store::scratch_file("chat"),
         chain: "dev#01".into(),
@@ -71,6 +69,6 @@ fn an_ended_turn_frees_its_holder() {
         account: 1,
         was: Vec::new(),
     };
-    left(&member, &disk);
-    assert_eq!(lock(&member).holder, None);
+    futures::executor::block_on(left(&member, &disk));
+    assert_eq!(member.seat.blocking_lock().holder, None);
 }

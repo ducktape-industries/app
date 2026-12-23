@@ -1,10 +1,12 @@
 //! This device's secrets: one store at the top of the host, kept through the shell's `contract::Secrets`, each
 //! named under its network, the key seated there and the program whose view keeps it, and carried (`carry`) to
-//! that name from the ones this device's other signing key and the program's former ids gave it.
+//! that name from the ones this device's other signing key and the program's former ids gave it, by one instance
+//! of the app at a time.
 
 use crate::contract::{KeyRefusal, Secrets};
 
 const NO_STORE: &str = "This device has no key store, so it keeps no secret.";
+const CARRYING: &str = "secrets.turn";
 
 /// Whose a secret is: the network, the key seated there and the program whose view keeps it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,37 +46,53 @@ impl Owner<'_> {
     }
 }
 
-pub fn carry(name: &str, was: &[String]) -> Result<(), KeyRefusal> {
-    if was.is_empty() || read(name)?.is_some() {
+pub async fn carry(name: &str, was: &[String]) -> Result<(), KeyRefusal> {
+    carry_in(crate::contract::os().secrets(), name, was).await
+}
+
+async fn carry_in(
+    store: Option<&dyn Secrets>,
+    name: &str,
+    was: &[String],
+) -> Result<(), KeyRefusal> {
+    if was.is_empty() || read_in(store, name).await?.is_some() {
+        return Ok(());
+    }
+    let os = crate::contract::os();
+    let turn = os.disk().hold(&os.dirs().config.join(CARRYING)).await;
+    let _turn = turn.map_err(|error| {
+        KeyRefusal::Denied(format!("This device could not move a secret: {error}"))
+    })?;
+    if read_in(store, name).await?.is_some() {
         return Ok(());
     }
     for former in was {
-        if let Some(value) = read(former)? {
-            keep(name, Some(&value))?;
-            return keep(former, None);
+        if let Some(value) = read_in(store, former).await? {
+            keep_in(store, name, Some(value)).await?;
+            return keep_in(store, former, None).await;
         }
     }
     Ok(())
 }
 
-pub fn read(name: &str) -> Result<Option<Vec<u8>>, KeyRefusal> {
-    read_in(crate::contract::os().secrets(), name)
+pub async fn read(name: &str) -> Result<Option<Vec<u8>>, KeyRefusal> {
+    read_in(crate::contract::os().secrets(), name).await
 }
 
-pub fn keep(name: &str, value: Option<&[u8]>) -> Result<(), KeyRefusal> {
-    keep_in(crate::contract::os().secrets(), name, value)
+pub async fn keep(name: &str, value: Option<Vec<u8>>) -> Result<(), KeyRefusal> {
+    keep_in(crate::contract::os().secrets(), name, value).await
 }
 
-fn read_in(store: Option<&dyn Secrets>, name: &str) -> Result<Option<Vec<u8>>, KeyRefusal> {
-    held(store)?.get(name)
+async fn read_in(store: Option<&dyn Secrets>, name: &str) -> Result<Option<Vec<u8>>, KeyRefusal> {
+    held(store)?.get(name).await
 }
 
-fn keep_in(
+async fn keep_in(
     store: Option<&dyn Secrets>,
     name: &str,
-    value: Option<&[u8]>,
+    value: Option<Vec<u8>>,
 ) -> Result<(), KeyRefusal> {
-    held(store)?.set(name, value)
+    held(store)?.set(name, value).await
 }
 
 fn held(store: Option<&dyn Secrets>) -> Result<&dyn Secrets, KeyRefusal> {

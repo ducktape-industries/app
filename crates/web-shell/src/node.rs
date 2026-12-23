@@ -76,13 +76,13 @@ mod tests {
             reached("https://pond.example", "pond", [2; 32], 1),
         ];
         let pond = ducklink::ChainId::of("pond", &[2; 32]).expect("a chain");
-        let link = format!("duck://{pond}/chat/room");
+        let link = format!("duck://{}/chat/room", pond.authority());
         assert_eq!(
             reached_before(&[link], &recent).as_deref(),
             Some("https://pond.example")
         );
         let elsewhere = ducklink::ChainId::of("pond", &[9; 32]).expect("a chain");
-        let unreached = format!("duck://{elsewhere}/chat/room");
+        let unreached = format!("duck://{}/chat/room", elsewhere.authority());
         assert_eq!(reached_before(&[unreached], &recent), None);
     }
 
@@ -119,7 +119,7 @@ mod tests {
             reached("https://garage.example", "garage", [2; 32], 1),
         ];
         let garage = ducklink::ChainId::of("garage", &[2; 32]).expect("a chain");
-        let artifact = format!("duck://{garage}/files/shared/chart.html");
+        let artifact = format!("duck://{}/files/shared/chart.html", garage.authority());
         assert_eq!(
             super::of_link(&artifact, &recent).as_deref(),
             Some("https://garage.example")

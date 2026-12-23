@@ -29,6 +29,12 @@ fn keys_of(workspaces: &[PathBuf]) -> Result<Vec<ed25519::PrivateKey>, String> {
         .collect())
 }
 
+pub(crate) fn public_key_in(workspace: &Path) -> Result<Vec<u8>, String> {
+    let key = node_key(workspace)?;
+    let absent = || format!("{} holds no node key.", workspace.display());
+    Ok(key.ok_or_else(absent)?.public_key().as_ref().to_vec())
+}
+
 fn node_key(workspace: &Path) -> Result<Option<ed25519::PrivateKey>, String> {
     let path = workspace.join(NODE_KEY);
     let text = match std::fs::read_to_string(&path) {

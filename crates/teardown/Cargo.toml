@@ -4,16 +4,16 @@ edition.workspace = true
 version.workspace = true
 license.workspace = true
 publish = false
-description = "Ending a ducktape network as stateless steps the app calls in order"
+description = "Ending a ducktape network on one computer: what it touches, and the one order that lets the others go on"
 
 [dependencies]
 abi.workspace = true
 chat.workspace = true
 conversations.workspace = true
 ducktape-founding = { path = "../founding" }
+futures.workspace = true
+model.workspace = true
 noded-client = { path = "../noded-client" }
 rt = { package = "ducktape-rt", path = "../rt" }
 serde_json.workspace = true
-
-[dev-dependencies]
-futures.workspace = true
+tracing.workspace = true

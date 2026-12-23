@@ -344,6 +344,41 @@ fn an_update_notices_row_reaches_the_bell_and_opens_updates(cx: &mut TestAppCont
     );
 }
 
+#[gpui_kit::test]
+fn an_only_keys_notice_opens_the_making_of_a_recovery_key(cx: &mut TestAppContext) {
+    use crate::runtime::notify::Entry;
+    use ducktape_host::session::{AccountEvent, Screen};
+    let (app, _) = console(cx);
+    let told = |may_go: bool, cx: &mut TestAppContext| {
+        (app.account).update(cx, |_, cx| cx.emit(AccountEvent::OnlyKeyMayGo(may_go)));
+        cx.run_until_parked();
+        let only_key = |entry: &Entry| entry.tag.starts_with("only-key/");
+        (app.notifications).read_with(cx, |notifications, _| notifications.rows_where(only_key))
+    };
+    let shows_words = |cx: &mut TestAppContext| {
+        (app.screen).read_with(cx, |screen, _| {
+            matches!(screen.get(), Screen::Phrase { quiz: None })
+        })
+    };
+    let rows = told(true, cx);
+    assert_eq!(rows.len(), 1);
+    app.windows.update(cx, |windows, cx| {
+        windows.open_notice(&windows.home().clone(), &rows[0], cx)
+    });
+    cx.run_until_parked();
+    assert!(!shows_words(cx), "before the account here is known");
+    (app.account).update(cx, |account, cx| {
+        account.resolved("", "", Some((7, "ada".into())), cx)
+    });
+    assert!(shows_words(cx));
+    (app.account).update(cx, |account, cx| account.phrase_cancel(cx));
+    app.windows.update(cx, |windows, cx| {
+        windows.open_notice(&windows.home().clone(), &rows[0], cx)
+    });
+    assert!(shows_words(cx), "opened once alone");
+    assert!(told(false, cx).is_empty());
+}
+
 /// Two windows of one program: a link from outside them (a notice,
 /// Spotlight, the OS) goes to the one `open_program` brings forward and
 /// to no other; with the program only in a pop-out, to the pop-out it

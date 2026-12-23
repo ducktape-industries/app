@@ -341,7 +341,7 @@ mod tests {
     #[test]
     fn host_methods_lists_the_slots_kinds_to_a_seated_view_alone() {
         let slot_kinds = |slotted| {
-            hosted(true, false, slotted)
+            hosted(true, slotted)
                 .into_iter()
                 .filter(|kind| kind.starts_with("slot."))
                 .collect::<Vec<_>>()

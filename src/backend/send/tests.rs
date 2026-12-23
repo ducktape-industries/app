@@ -3,10 +3,11 @@ use crate::backend::RecentEndpoint;
 use borsh_json::SECTION;
 use commonware_codec::{Copying, DecodeExt as _};
 use commonware_cryptography::{Signer as _, Verifier as _, ed25519};
+use ducktape_host::backend::founding::Seat;
 use ducktape_host::session::KnownState;
 use noded_client::wire::{
-    FRAME_NAMESPACE, Frame, Head, Located, Preconfirm, Receipt, Submit, Submitted, Tip, Tx, TxFind,
-    TxFound, route,
+    FRAME_NAMESPACE, Frame, Head, Layer, Located, Preconfirm, Receipt, Submit, Submitted, Tip, Tx,
+    TxFind, TxFound, route,
 };
 use std::io::{BufRead as _, Read as _, Write as _};
 use std::sync::mpsc;
@@ -517,7 +518,10 @@ pub(crate) fn identity_code() -> Vec<u8> {
     module
 }
 
-fn node_running_identity(code: Vec<u8>) -> (String, mpsc::Receiver<(String, Vec<u8>)>) {
+fn node_running_identity(
+    code: Vec<u8>,
+    carried: abi::Outcome,
+) -> (String, mpsc::Receiver<(String, Vec<u8>)>) {
     use sha2::Digest as _;
     let mut framed = format!("program {}\0", code.len()).into_bytes();
     framed.extend_from_slice(&code);
@@ -542,7 +546,7 @@ fn node_running_identity(code: Vec<u8>) -> (String, mpsc::Receiver<(String, Vec<
             abi::encode(&Submitted::Preconfirmed(receipt(applied()))),
         ),
         route::CAPABILITIES => names_tx_find(),
-        route::TX_FIND => found(located(9, applied())),
+        route::TX_FIND => found(located(9, carried.clone())),
         other => unserved(other),
     }))
 }
@@ -551,7 +555,7 @@ fn node_running_identity(code: Vec<u8>) -> (String, mpsc::Receiver<(String, Vec<
 fn a_json_op_is_encoded_through_the_programs_own_schema_and_sent_as_its_bytes() {
     let key = ed25519::PrivateKey::from_seed(43);
     bound_key(&key);
-    let (url, requests) = node_running_identity(identity_code());
+    let (url, requests) = node_running_identity(identity_code(), applied());
     crate::backend::note_endpoint(recent(&url, "test-network", 1), None);
     let op = r#"{"set_name": {"account": 12, "name": "chat"}}"#;
     let ask = Ask::parse(&args(&["test-network", "identity", op])).unwrap();
@@ -578,7 +582,7 @@ fn a_json_op_is_encoded_through_the_programs_own_schema_and_sent_as_its_bytes() 
 fn a_json_op_for_a_program_the_network_does_not_run_sends_nothing() {
     let key = ed25519::PrivateKey::from_seed(44);
     bound_key(&key);
-    let (url, requests) = node_running_identity(identity_code());
+    let (url, requests) = node_running_identity(identity_code(), applied());
     crate::backend::note_endpoint(recent(&url, "test-network", 1), None);
     let ask = Ask::parse(&args(&["test-network", "chat", r#"{"post": {}}"#])).unwrap();
     let failure = send(&ask).unwrap_err();
@@ -587,6 +591,34 @@ fn a_json_op_for_a_program_the_network_does_not_run_sends_nothing() {
         "{failure:?}"
     );
     assert!(heard(&requests, route::SUBMIT).is_empty());
+}
+
+#[test]
+fn a_seat_answers_what_a_block_holds_and_never_what_its_node_predicts() {
+    let refusal = abi::Refusal::new("unauthorized", "this key manages no such account");
+    let carried = abi::Outcome::Rejected(refusal.clone());
+    let (url, requests) = node_running_identity(identity_code(), carried);
+    let client = crate::backend::rpc_client(url);
+    let key = Arc::new(ed25519::PrivateKey::from_seed(45));
+    let seat = Seat::founder(client, "test-network", key);
+    let host = seat.node().host;
+    let runtime = rt::task::handle();
+    let name = serde_json::json!({"set_name": {"account": 12, "name": "chat"}});
+    let sent = runtime.block_on(host.send("identity", name));
+    assert_eq!(sent, Err(refusal), "the node predicted it applies");
+    let of_key = serde_json::json!({"of_key": {"key": "07".repeat(32)}});
+    let _ = runtime.block_on(host.ask("identity", of_key));
+    let read_at = |body: &Vec<u8>| {
+        let query: noded_client::wire::Query = abi::decode(body).unwrap();
+        let noded_client::wire::Ask::Signed(signed) = &query.ask else {
+            panic!("a seat signs what it asks");
+        };
+        let frame: Frame = abi::decode(signed).unwrap();
+        (frame.body.target == "identity").then_some(query.layer)
+    };
+    let asked = heard(&requests, route::QUERY);
+    let layers: Vec<Layer> = asked.iter().filter_map(read_at).collect();
+    assert_eq!(layers, [Layer::Confirmed]);
 }
 
 #[test]

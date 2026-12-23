@@ -2,24 +2,24 @@
 use super::*;
 
 fn health(heights: &[u64]) -> Health {
-    Health {
+    let mut health = Health {
         now_ms: 2000,
         block_time_ms: 50,
-        build: Build {
-            started_ms: 1000,
-            started_at: 3,
-        },
-        tip: Tip { height: 12 },
         slow: heights
             .iter()
-            .map(|height| SlowBlock {
+            .map(|height| Slow {
                 height: *height,
                 total_ms: 60,
-                ..Default::default()
+                ..Slow::default()
             })
             .collect(),
-        remembered: Remembered { from: Some(4) },
-    }
+        ..Health::default()
+    };
+    health.build.started_ms = 1000;
+    health.build.started_at = 3;
+    health.tip.height = 12;
+    health.remembered.from = Some(4);
+    health
 }
 
 #[test]
@@ -29,16 +29,19 @@ fn pages_are_newest_first_exclusive_and_bounded() {
         before: Some(11),
         limit: 2,
     };
-    let first = health(&[4, 12, 6, 10, 8, 10]).page(&ask);
+    let first = page(health(&[4, 12, 6, 10, 8, 10]), &ask);
     assert_eq!(
         first.blocks.iter().map(|b| b.height).collect::<Vec<_>>(),
         [10, 8]
     );
     assert_eq!(first.next_before, Some(8));
-    let next = health(&[4, 12, 6, 10, 8]).page(&SlowBlocksAsk {
-        before: first.next_before,
-        ..ask
-    });
+    let next = page(
+        health(&[4, 12, 6, 10, 8]),
+        &SlowBlocksAsk {
+            before: first.next_before,
+            ..ask
+        },
+    );
     assert_eq!(
         next.blocks.iter().map(|b| b.height).collect::<Vec<_>>(),
         [6, 4]
@@ -54,19 +57,25 @@ fn pages_are_newest_first_exclusive_and_bounded() {
 #[test]
 fn absent_or_zero_limit_never_invents_measurements_or_a_cursor() {
     for heights in [vec![], vec![4, 6]] {
-        let page = health(&heights).page(&SlowBlocksAsk {
-            since: 0,
-            before: None,
-            limit: 0,
-        });
+        let page = page(
+            health(&heights),
+            &SlowBlocksAsk {
+                since: 0,
+                before: None,
+                limit: 0,
+            },
+        );
         assert!(page.blocks.is_empty());
         assert_eq!(page.next_before, None);
     }
-    let page = health(&[4, 6]).page(&SlowBlocksAsk {
-        since: 7,
-        before: None,
-        limit: 10,
-    });
+    let page = page(
+        health(&[4, 6]),
+        &SlowBlocksAsk {
+            since: 7,
+            before: None,
+            limit: 10,
+        },
+    );
     assert!(page.blocks.is_empty());
     assert_eq!(page.oldest_remembered, Some(4));
 }

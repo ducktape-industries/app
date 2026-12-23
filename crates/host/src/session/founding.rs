@@ -4,20 +4,22 @@
 use std::sync::Arc;
 
 use super::{
-    Account, Identified, Link, Screen, Session, SessionState, Slice, on_runtime, spawn_on_runtime,
+    Account, GivenUp, Identified, Link, Screen, Session, SessionState, Slice, Teardown,
+    TeardownEvent, on_runtime, spawn_on_runtime,
 };
 use crate::backend::address_client;
 use crate::backend::founding::{founder_key, held_founder_key};
 use crate::contract::{Fetched, Started};
-pub use abi::founding::{Choice, Input, InputKind};
-use abi::founding::{Named, Reply};
 use ducktape_founding::opening::{Arrival, Lookup, Opening};
 use ducktape_founding::{self as founding, Consent, Next, Said};
+use ducktape_teardown::Found;
 use gpui_kit::{Context, Entity, EventEmitter, Subscription, Task};
 use node_seal::SetupCode;
 use noded_client::Signer;
 pub use noded_client::wire::Waiting;
 use noded_client::wire::Watching;
+pub use noded_client::wire::setup::{Choice, Input, InputKind};
+use noded_client::wire::setup::{Named, Reply};
 use serde::{Deserialize, Serialize};
 
 const RECORD: &str = "ducktape founding";
@@ -35,14 +37,20 @@ const INSTALL: [(&str, &str); 3] = [
 const DOWNLOAD_STEP: usize = 1;
 const RUN_STEP: usize = 2;
 
-pub use abi::founding::{Part, Progress, Step};
 pub use ducktape_founding::flow::{Attached, Course, Founded, Stage};
 pub use noded_client::wire::Setup as Heard;
+pub use noded_client::wire::setup::{Part, Progress, Step};
 
+/// The ways on and out. A node kept here that says no network may be this founding's, so its removal
+/// is offered too: that sheet names the folder and asks.
 pub fn courses(state: &FoundingState) -> Vec<Course> {
-    state
-        .stage
-        .courses(state.node.is_some(), !state.error.is_empty())
+    let here = matches!(state.node, Found::Here(_));
+    let mut courses = state.stage.courses(here, !state.error.is_empty());
+    let may_be_here = matches!(state.node, Found::Unsaid(_));
+    if may_be_here {
+        courses.push(Course::Remove);
+    }
+    courses
 }
 
 /// What the founding and models screens draw.
@@ -54,7 +62,7 @@ pub struct FoundingState {
     pub error: String,
     pub network: String,
     pub asking: bool,
-    pub node: Option<std::path::PathBuf>,
+    pub node: Found,
 }
 
 /// Where a new network's node runs.
@@ -111,8 +119,11 @@ pub struct Founding {
     fetching: Option<Task<()>>,
     catching: Option<(crate::browser::Catching, Task<()>)>,
     finding: Option<Task<()>>,
+    teardown: Entity<Teardown>,
+    giving_up: bool,
     _account: Subscription,
     _session: Subscription,
+    _teardown: Subscription,
 }
 
 impl EventEmitter<Identified> for Founding {}
@@ -122,11 +133,15 @@ impl Founding {
         screen: Entity<Slice<Screen>>,
         session: Entity<Session>,
         account: Entity<Account>,
+        teardown: Entity<Teardown>,
         reach: super::Reach,
         cx: &mut Context<Self>,
     ) -> Self {
         let observing = cx.observe(&account, |this, _, cx| this.arrival(cx));
         let hearing = cx.observe(&session, |this, _, cx| this.arrival(cx));
+        let ending = cx.subscribe(&teardown, |this, _, event, cx| {
+            this.teardown_said(*event, cx)
+        });
         Self {
             state: FoundingState::default(),
             screen,
@@ -146,8 +161,11 @@ impl Founding {
             fetching: None,
             catching: None,
             finding: None,
+            teardown,
+            giving_up: false,
             _account: observing,
             _session: hearing,
+            _teardown: ending,
         }
     }
 
@@ -276,20 +294,55 @@ impl Founding {
         self.fetching = None;
         self.catching = None;
         self.finding = None;
-        let workspace = self.state.node.clone();
-        let chain = self.record.as_ref().and_then(chain_of);
+        self.call = None;
         self.begin(cx);
+        let removes = course == Course::Remove;
+        let founded = self.record.as_ref().filter(|_| removes);
+        let founded = founded.and_then(|record| Some((chain_of(record)?, record.clone())));
+        if let Some((chain, record)) = founded {
+            return self.give_up(chain, record, cx);
+        }
+        let workspace = self.state.node.here();
         let write = self.write_record;
         let removing = async move {
-            if course == Course::Remove {
+            if removes {
                 let computer = crate::contract::os()
                     .computer()
                     .ok_or("This app cannot remove a local node.")?;
-                removed_here(computer, workspace, chain).await?;
+                let removed = ducktape_teardown::unfounded(computer, workspace).await;
+                removed.map_err(|_| "This computer could not delete the node's folder.")?;
             }
             write(None).await
         };
         self.call = Some(spawn_on_runtime(cx, removing, Self::removed));
+    }
+
+    fn give_up(&mut self, chain: ducktape_teardown::Chain, record: Record, cx: &mut Context<Self>) {
+        self.giving_up = true;
+        let founding = GivenUp {
+            workspace: self.state.node.here(),
+            endpoint: record.endpoint,
+            keyring: record.keyring,
+            signer: self.founder.as_ref().map(|founder| founder.signer.clone()),
+        };
+        self.teardown
+            .update(cx, |teardown, cx| teardown.give_up(chain, founding, cx));
+    }
+
+    fn teardown_said(&mut self, event: TeardownEvent, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.giving_up) {
+            return;
+        }
+        match event {
+            TeardownEvent::Over => {
+                self.forget(cx);
+                self.removed(Ok(()), cx);
+            }
+            TeardownEvent::Left => {
+                self.edit(|state| state.busy = false, cx);
+                self.try_again(cx);
+            }
+        }
     }
 
     fn removed(&mut self, removed: Result<(), String>, cx: &mut Context<Self>) {
@@ -307,11 +360,7 @@ impl Founding {
         self.begin_again(cx);
     }
 
-    fn found_workspace(
-        &mut self,
-        found: Result<Option<std::path::PathBuf>, String>,
-        cx: &mut Context<Self>,
-    ) {
+    fn found_workspace(&mut self, found: Result<Found, String>, cx: &mut Context<Self>) {
         self.finding = None;
         match found {
             Ok(node) => {
@@ -401,7 +450,7 @@ impl Founding {
         }
         self.stage(Stage::Installing(install_steps(0)), cx);
         self.begin(cx);
-        if let Some(workspace) = self.state.node.clone() {
+        if let Some(workspace) = self.state.node.here() {
             return self.chose(Ok(workspace), cx);
         }
         self.call = Some(spawn_on_runtime(
@@ -418,7 +467,7 @@ impl Founding {
             Err(error) => return self.fail(error, cx),
         };
         let chosen = workspace.clone();
-        self.edit(|state| state.node = Some(chosen), cx);
+        self.edit(|state| state.node = Found::Here(chosen), cx);
         self.installed_to(DOWNLOAD_STEP, cx);
         let (told, mut heard) = futures::channel::mpsc::unbounded();
         let fetching: Fetched = Arc::new(move |percent| {
@@ -500,7 +549,7 @@ impl Founding {
             return self.fail(founded, cx);
         };
         self.installed_to(INSTALL.len(), cx);
-        self.attach_at(installed.address, code, self.state.node.clone(), cx);
+        self.attach_at(installed.address, code, self.state.node.here(), cx);
     }
 
     pub fn attach(&mut self, endpoint: String, code: String, cx: &mut Context<Self>) {
@@ -547,7 +596,8 @@ impl Founding {
         self.code = Some(code);
         self.founder = None;
         self.finding = None;
-        self.edit(|state| state.node = record.workspace.clone(), cx);
+        let node = record.workspace.clone().map(Found::Here);
+        self.edit(|state| state.node = node.unwrap_or_default(), cx);
         let kept_already = self.record.as_ref() == Some(&record);
         let lookup = kept_already.then(|| record.chain_to_locate()).flatten();
         if let (Some(chain), Some(computer)) = (lookup, crate::contract::os().computer()) {
@@ -676,7 +726,7 @@ impl Founding {
             return self.attach_at(
                 attached.endpoint.clone(),
                 code.to_string(),
-                self.state.node.clone(),
+                self.state.node.here(),
                 cx,
             );
         }
@@ -1028,7 +1078,7 @@ impl Founding {
             Ok(consent) => consent.network.clone(),
             Err(why) => {
                 self.forget(cx);
-                self.edit(|state| state.node = None, cx);
+                self.edit(|state| state.node = Found::Nowhere, cx);
                 return self.fail(why, cx);
             }
         };
@@ -1177,7 +1227,7 @@ impl Founding {
                 self.opening = None;
                 self.founder = None;
                 self.forget(cx);
-                self.edit(|state| state.node = None, cx);
+                self.edit(|state| state.node = Found::Nowhere, cx);
                 self.stage(Stage::Closed, cx);
                 self.account.update(cx, |account, cx| account.arrived(cx));
             }
@@ -1213,37 +1263,12 @@ impl Record {
     }
 }
 
-async fn removed_here(
-    computer: &dyn ducktape_teardown::Computer,
-    workspace: Option<std::path::PathBuf>,
-    chain: Option<ducktape_teardown::Chain>,
-) -> Result<(), String> {
-    if let Some(workspace) = workspace {
-        computer.stop_node(workspace.clone()).await?;
-        let deleting = ducktape_teardown::What::Workspace(workspace);
-        gone(computer.remove(deleting).await?)?;
-    }
-    let places = match &chain {
-        Some(chain) => computer.places(chain).await?,
-        None => Vec::new(),
-    };
-    for place in places {
-        gone(computer.remove(place.what).await?)?;
-    }
-    Ok(())
-}
-
-fn gone(ended: ducktape_teardown::Ended) -> Result<(), String> {
-    match ended {
-        ducktape_teardown::Ended::Done | ducktape_teardown::Ended::Gone => Ok(()),
-        ducktape_teardown::Ended::Refused(why) => Err(why),
-    }
-}
-
 async fn kept() -> Result<Option<Record>, String> {
-    let read = rt::task::blocking(|| match crate::contract::os().secrets() {
-        Some(store) => store.get(RECORD),
-        None => Ok(None),
+    let read = rt::task::blocking_on(|| async {
+        match crate::contract::os().secrets() {
+            Some(store) => store.get(RECORD).await,
+            None => Ok(None),
+        }
     })
     .await;
     let read =
@@ -1260,9 +1285,11 @@ async fn keep(record: Option<Record>) -> Result<(), String> {
         Some(record) => Some(serde_json::to_vec(record).map_err(|error| error.to_string())?),
         None => None,
     };
-    let kept = rt::task::blocking(move || match crate::contract::os().secrets() {
-        Some(store) => store.set(RECORD, bytes.as_deref()),
-        None => Ok(()),
+    let kept = rt::task::blocking_on(move || async move {
+        match crate::contract::os().secrets() {
+            Some(store) => store.set(RECORD, bytes).await,
+            None => Ok(()),
+        }
     })
     .await;
     let kept = kept.map_err(|_| "keeping the founding on this device did not finish".to_owned())?;

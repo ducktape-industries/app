@@ -39,7 +39,7 @@ impl OverlayLayer {
             return Vec::new();
         };
         let t = Tongue::of(cx);
-        if states.teardown.phase != Phase::Closed {
+        if states.teardown.phase() != Phase::Closed {
             let sheet = teardown::sheet(&states.teardown, &self.teardown, ink, t);
             return vec![div().child(sheet)];
         }
@@ -240,7 +240,9 @@ impl OverlayLayer {
             founded: network.founded,
             genesis: network.genesis,
         };
-        let ending = states.teardown.offered_for(&chain)?;
+        let key = (network.name.clone(), network.founded);
+        let node_here = states.nodes.of_network.contains_key(&key);
+        let ending = states.teardown.offered_for(&chain, node_here)?;
         let offer = teardown::offered(ending, &network.name, t);
         let teardown = self.teardown.clone();
         let button = ink::button_named(

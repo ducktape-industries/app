@@ -7,12 +7,10 @@ use super::*;
 use futures::SinkExt as _;
 use futures::StreamExt as _;
 use live_wire::{
-    Alias, Control, DatagramHeader, End, Ending, GroupHeader, HANDSHAKE_WAIT, Hello, Proof,
-    RequestId, WsFrame,
+    Alias, Control, DatagramHeader, End, Ending, GroupHeader, Hello, Proof, RequestId, WsFrame,
 };
 #[cfg(not(feature = "browser"))]
 use live_wire::{IDLE, KEEP_ALIVE};
-use rt::time::Instant;
 use std::collections::{HashMap, HashSet};
 #[cfg(not(feature = "browser"))]
 use std::net::SocketAddr;
@@ -61,11 +59,102 @@ struct Inner {
     seat: NetworkSeat,
     carried_to: Option<[u8; 32]>,
     conn: tokio::sync::Mutex<Option<Arc<Conn>>>,
-    /// Until when the node asked not to be dialed (`GoAway`): the one
-    /// wait before a dial, the node's own. A refused dial is the request's
-    /// answer, and a lost session is dialed again by the next request.
-    not_before: Mutex<Option<Instant>>,
+    /// The process that said `GoAway`, kept until the node answers again: a
+    /// request that gives up while it waits leaves the wait to the next. A
+    /// refused dial is the request's answer, and a session lost any other
+    /// way is dialed again at once by the next request.
+    leaving: Mutex<Option<Process>>,
     released: watch::Sender<()>,
+}
+
+impl Inner {
+    /// A carried session's word may be the other network's node's, whose
+    /// process this one cannot see go.
+    fn followed(&self, rpc: &RpcClient) -> Option<Process> {
+        match self.carried_to {
+            Some(_) => None,
+            None => Some(Process::follow(rpc)),
+        }
+    }
+}
+
+/// The node's process, followed by a heads socket opened before a session's
+/// hello, so it ends with the process that reads the hello or before it. One
+/// opened after a `GoAway` could reach the process that took over, and never
+/// end. It closes with the last who holds it.
+#[derive(Clone)]
+struct Process(watch::Receiver<Follow>);
+
+enum Follow {
+    Opening,
+    Open,
+    Unopened(Error),
+    Ended,
+}
+
+impl Process {
+    fn follow(rpc: &RpcClient) -> Process {
+        let (follow, process) = watch::channel(Follow::Opening);
+        let rpc = rpc.clone();
+        rt::task::spawn(async move {
+            let opened = tokio::select! {
+                () = follow.closed() => return,
+                opened = rpc.heads_kept() => opened,
+            };
+            let mut heads = match opened {
+                Ok(heads) => heads,
+                Err(error) => {
+                    follow.send_replace(Follow::Unopened(super::super::refused(error)));
+                    return;
+                }
+            };
+            follow.send_replace(Follow::Open);
+            loop {
+                tokio::select! {
+                    () = follow.closed() => return,
+                    head = heads.next() => match head {
+                        Some(Ok(_)) => {}
+                        Some(Err(_)) | None => break,
+                    },
+                }
+            }
+            follow.send_replace(Follow::Ended);
+        });
+        Process(process)
+    }
+
+    /// Resolves once the socket is open, or was and has ended.
+    async fn opened(&self) -> Result<(), Error> {
+        let mut follow = self.0.clone();
+        let settled = follow
+            .wait_for(|follow| !matches!(follow, Follow::Opening))
+            .await;
+        match settled.as_deref() {
+            Ok(Follow::Unopened(refusal)) => Err(refusal.clone()),
+            Ok(Follow::Opening | Follow::Open | Follow::Ended) | Err(_) => Ok(()),
+        }
+    }
+
+    async fn gone(&self) {
+        let mut follow = self.0.clone();
+        let _ = follow
+            .wait_for(|follow| matches!(follow, Follow::Ended))
+            .await;
+    }
+}
+
+/// Why a dial opened no session.
+#[derive(Debug)]
+enum Undialed {
+    /// The node is going away and takes no session.
+    GoingAway,
+    Refused(Error),
+}
+
+impl From<Error> for Undialed {
+    fn from(refusal: Error) -> Undialed {
+        Undialed::Refused(refusal)
+    }
 }
 
 impl Client {
@@ -83,7 +172,7 @@ impl Client {
             seat,
             carried_to,
             conn: tokio::sync::Mutex::new(None),
-            not_before: Mutex::new(None),
+            leaving: Mutex::new(None),
             released: Default::default(),
         }))
     }
@@ -93,16 +182,32 @@ impl Client {
         if let Some(conn) = held.as_ref().filter(|conn| !conn.closed()) {
             return Ok(conn.clone());
         }
-        let not_before = lock(&self.0.not_before).take();
-        if let Some(until) = not_before {
-            rt::time::sleep_until(until).await;
-        }
         let Some(rpc) = (self.0.dialed)() else {
             return Err(unavailable("its network is connected to no node"));
         };
-        let conn = dial(&rpc, Arc::downgrade(&self.0)).await?;
-        *held = Some(conn.clone());
-        Ok(conn)
+        loop {
+            let leaving = lock(&self.0.leaving).clone();
+            if let Some(process) = leaving {
+                process.gone().await;
+                let the_last_stream_opened = true;
+                rpc.answering(rpc.block_time(), the_last_stream_opened)
+                    .await
+                    .map_err(super::super::refused)?;
+                *lock(&self.0.leaving) = None;
+            }
+            let process = self.0.followed(&rpc);
+            match dial(&rpc, Arc::downgrade(&self.0), process.clone()).await {
+                Ok(conn) => {
+                    *held = Some(conn.clone());
+                    return Ok(conn);
+                }
+                Err(Undialed::GoingAway) if process.is_some() => {
+                    *lock(&self.0.leaving) = process;
+                }
+                Err(Undialed::GoingAway) => return Err(unavailable("the node is going away")),
+                Err(Undialed::Refused(refusal)) => return Err(refusal),
+            }
+        }
     }
 }
 
@@ -233,6 +338,8 @@ struct Conn {
     /// and its socket are freed with the close.
     tasks: Mutex<Vec<Handle>>,
     client: Weak<Inner>,
+    /// The process that welcomed the session, let go with it.
+    process: Mutex<Option<Process>>,
 }
 
 #[cfg(not(feature = "browser"))]
@@ -647,6 +754,7 @@ impl Conn {
         }
         tracing::info!(target: "ducktape::app", event = "live_session", reason = why.as_str(), "a live session closed");
         *lock(&self.table) = Table::default();
+        *lock(&self.process) = None;
         self.aliased.notify_waiters();
         self.released();
         #[cfg(not(feature = "browser"))]
@@ -952,11 +1060,11 @@ impl Conn {
                     false => self.end(&mut table, request, code.as_str()),
                 }
             }
-            Control::GoAway { in_ms } => {
+            Control::GoAway { .. } => {
                 drop(table);
-                if let Some(client) = self.client.upgrade() {
-                    *lock(&client.not_before) =
-                        Some(Instant::now() + Duration::from_millis(u64::from(in_ms)));
+                let process = lock(&self.process).take();
+                if let (Some(client), Some(process)) = (self.client.upgrade(), process) {
+                    *lock(&client.leaving) = Some(process);
                 }
                 return Err(Close::GoAway);
             }
@@ -1087,18 +1195,23 @@ fn undecoded(kind: &str, bytes: &[u8], error: impl std::fmt::Display) -> String 
 /// QUIC, and QUIC silent waits on the websocket. Nothing is remembered
 /// between dials: a node whose UDP comes back is on QUIC at the next one.
 #[cfg(not(feature = "browser"))]
-async fn dial(rpc: &RpcClient, client: Weak<Inner>) -> Result<Arc<Conn>, Error> {
+async fn dial(
+    rpc: &RpcClient,
+    client: Weak<Inner>,
+    process: Option<Process>,
+) -> Result<Arc<Conn>, Undialed> {
     let quic_answer = || tokio::time::sleep(QUIC_ANSWER);
-    dial_with_deadlines(rpc, client, quic_answer, quic_answer).await
+    dial_with_deadlines(rpc, client, process, quic_answer, quic_answer).await
 }
 
 #[cfg(not(feature = "browser"))]
 async fn dial_with_deadlines<Silent, Late>(
     rpc: &RpcClient,
     client: Weak<Inner>,
+    process: Option<Process>,
     udp_is_silent: impl FnOnce() -> Silent,
     quic_is_late: impl FnOnce() -> Late,
-) -> Result<Arc<Conn>, Error>
+) -> Result<Arc<Conn>, Undialed>
 where
     Silent: Future<Output = ()>,
     Late: Future<Output = ()>,
@@ -1115,8 +1228,16 @@ where
         scheme,
         key,
     };
-    let node = &status.identity;
-    let over_ws = || over_ws(&endpoint, &hello, node, &client);
+    if let Some(process) = &process {
+        process.opened().await?;
+    }
+    let proving = Proving {
+        hello,
+        node: status.identity,
+        client,
+        process,
+    };
+    let over_ws = || over_ws(&endpoint, &proving);
     let Some(port) = port else {
         return over_ws().await.map(opened);
     };
@@ -1124,9 +1245,7 @@ where
     let mut quic = std::pin::pin!(over_quic(
         &endpoint,
         port,
-        &hello,
-        node,
-        &client,
+        &proving,
         &answered,
         udp_is_silent
     ));
@@ -1166,7 +1285,11 @@ where
 }
 
 #[cfg(feature = "browser")]
-async fn dial(rpc: &RpcClient, client: Weak<Inner>) -> Result<Arc<Conn>, Error> {
+async fn dial(
+    rpc: &RpcClient,
+    client: Weak<Inner>,
+    process: Option<Process>,
+) -> Result<Arc<Conn>, Undialed> {
     let status = rpc.status().await.map_err(super::super::refused)?;
     let seat = seat_of(&client)?;
     let key = seat.seated_key().await?;
@@ -1177,9 +1300,24 @@ async fn dial(rpc: &RpcClient, client: Weak<Inner>) -> Result<Arc<Conn>, Error> 
         scheme,
         key,
     };
-    over_ws(rpc, &hello, &status.identity, &client)
-        .await
-        .map(opened)
+    if let Some(process) = &process {
+        process.opened().await?;
+    }
+    let proving = Proving {
+        hello,
+        node: status.identity,
+        client,
+        process,
+    };
+    over_ws(rpc, &proving).await.map(opened)
+}
+
+/// What a dial proves and to whom, the same over either path.
+struct Proving {
+    hello: Hello,
+    node: Vec<u8>,
+    client: Weak<Inner>,
+    process: Option<Process>,
 }
 
 /// The seat of the network the client dials for: the key its handshake proves.
@@ -1219,9 +1357,9 @@ fn opened(session: Handshaken) -> Arc<Conn> {
 enum Quic {
     Session(Handshaken),
     /// The handshake over the node's answered UDP failed: the node refused
-    /// it, or the link closed or timed out. Final unless the websocket was
-    /// already welcomed ([`dial`]).
-    Refused(Error),
+    /// it, or the link closed. Final unless the websocket was already
+    /// welcomed ([`dial`]).
+    Refused(Undialed),
     /// No QUIC session: the UDP path did not answer, the certificate was
     /// not the node's, or no control stream opened.
     Silent(String),
@@ -1233,13 +1371,11 @@ enum Quic {
 async fn over_quic<Silent: Future<Output = ()>>(
     endpoint: &str,
     port: u16,
-    hello: &Hello,
-    node: &[u8],
-    client: &Weak<Inner>,
+    proving: &Proving,
     answered: &AtomicBool,
     udp_is_silent: impl FnOnce() -> Silent,
 ) -> Quic {
-    let (udp, connection) = match quic(endpoint, port, node, udp_is_silent).await {
+    let (udp, connection) = match quic(endpoint, port, &proving.node, udp_is_silent).await {
         Ok(dialed) => dialed,
         Err(error) => return Quic::Silent(error),
     };
@@ -1255,35 +1391,20 @@ async fn over_quic<Silent: Future<Output = ()>>(
         recv,
         queue,
     };
-    match handshaken(
-        link,
-        hello,
-        node,
-        Path::Quic(connection),
-        Some(udp),
-        control,
-        client,
-    )
-    .await
-    {
+    match handshaken(link, proving, Path::Quic(connection), Some(udp), control).await {
         Ok(session) => Quic::Session(session),
         Err(refusal) => Quic::Refused(refusal),
     }
 }
 
 #[cfg(not(feature = "browser"))]
-async fn over_ws(
-    endpoint: &str,
-    hello: &Hello,
-    node: &[u8],
-    client: &Weak<Inner>,
-) -> Result<Handshaken, Error> {
+async fn over_ws(endpoint: &str, proving: &Proving) -> Result<Handshaken, Undialed> {
     let url = format!("{}{}", endpoint.replacen("http", "ws", 1), live_wire::ROUTE);
     let tls = Some(tokio_tungstenite::Connector::Rustls(rt::tls::client()));
     let opening = tokio_tungstenite::connect_async_tls_with_config(url, None, false, tls);
-    let (socket, _) = tokio::time::timeout(HANDSHAKE_WAIT, opening)
+    let (socket, _) = tokio::time::timeout(IDLE, opening)
         .await
-        .map_err(|_| unavailable("the node's live socket did not open in time"))?
+        .map_err(|_| unavailable("the node's live socket stayed silent"))?
         .map_err(|error| unavailable(format!("the node serves no live socket: {error}")))?;
     bound_the_unsent_bytes(socket.get_ref());
     let (frames, queue) = ws_queue();
@@ -1293,7 +1414,7 @@ async fn over_ws(
         queue,
         controls,
     };
-    handshaken(link, hello, node, Path::Ws(frames), None, control, client).await
+    handshaken(link, proving, Path::Ws(frames), None, control).await
 }
 
 #[cfg(not(feature = "browser"))]
@@ -1307,15 +1428,9 @@ fn bound_the_unsent_bytes(stream: &tokio_tungstenite::MaybeTlsStream<tokio::net:
 }
 
 #[cfg(feature = "browser")]
-async fn over_ws(
-    rpc: &RpcClient,
-    hello: &Hello,
-    node: &[u8],
-    client: &Weak<Inner>,
-) -> Result<Handshaken, Error> {
-    let (sender, stream) = rt::time::timeout(HANDSHAKE_WAIT, rpc.live_socket())
+async fn over_ws(rpc: &RpcClient, proving: &Proving) -> Result<Handshaken, Undialed> {
+    let (sender, stream) = (rpc.live_socket())
         .await
-        .map_err(|_| unavailable("the node's live socket did not open in time"))?
         .map_err(|error| unavailable(format!("the node serves no live socket: {error}")))?;
     let (frames, queue) = ws_queue();
     let (control, controls) = mpsc::unbounded_channel();
@@ -1324,25 +1439,22 @@ async fn over_ws(
         queue,
         controls,
     };
-    handshaken(link, hello, node, Path::Ws(frames), (), control, client).await
+    handshaken(link, proving, Path::Ws(frames), (), control).await
 }
 
-/// The handshake over `link`, within [`HANDSHAKE_WAIT`], and the session it
-/// opened.
+/// The handshake over `link` and the session it opened. It has no deadline:
+/// the node's answer or the link's end is its end, and a node holds the
+/// handshake of a key with no account until a block gives it one.
 async fn handshaken(
     mut link: Link,
-    hello: &Hello,
-    node: &[u8],
+    proving: &Proving,
     path: Path,
     udp: Udp,
     control: mpsc::UnboundedSender<Control>,
-    client: &Weak<Inner>,
-) -> Result<Handshaken, Error> {
-    let seat = seat_of(client)?;
-    let handshake = handshake(&mut link, hello.clone(), node, &seat);
-    let datagrams = rt::time::timeout(HANDSHAKE_WAIT, handshake)
-        .await
-        .map_err(|_| unavailable("the node did not finish the live handshake in time"))??;
+) -> Result<Handshaken, Undialed> {
+    let seat = seat_of(&proving.client)?;
+    let hello = proving.hello.clone();
+    let datagrams = handshake(&mut link, hello, &proving.node, &seat).await?;
     let conn = Arc::new(Conn {
         path,
         udp,
@@ -1352,7 +1464,8 @@ async fn handshaken(
         closed: watch::Sender::new(false),
         aliased: Notify::new(),
         tasks: Mutex::new(Vec::new()),
-        client: client.clone(),
+        client: proving.client.clone(),
+        process: Mutex::new(proving.process.clone()),
     });
     Ok(Handshaken {
         conn,
@@ -1402,12 +1515,14 @@ async fn handshake(
     hello: Hello,
     node: &[u8],
     seat: &NetworkSeat,
-) -> Result<bool, Error> {
+) -> Result<bool, Undialed> {
     let (chain, key) = (hello.chain, hello.key.clone());
     link.send(&Control::Hello(hello)).await?;
     let heard = link.recv().await.map_err(Unread::refusal)?;
-    let Control::Challenge(challenge) = heard else {
-        return Err(unavailable("the node did not challenge the hello"));
+    let challenge = match heard {
+        Control::Challenge(challenge) => challenge,
+        Control::GoAway { .. } => return Err(Undialed::GoingAway),
+        _ => return Err(unavailable("the node did not challenge the hello").into()),
     };
     let preimage = live_wire::proof_preimage(&chain, node, &challenge.nonce, &key);
     let signature = (seat.seats())
@@ -1416,10 +1531,11 @@ async fn handshake(
     link.send(&Control::Proof(Proof { signature })).await?;
     match link.recv().await.map_err(Unread::refusal)? {
         Control::Welcome(welcome) => Ok(welcome.datagrams),
-        Control::Refused { code, .. } => Err(Error::new(
+        Control::GoAway { .. } => Err(Undialed::GoingAway),
+        Control::Refused { code, .. } => Err(Undialed::Refused(Error::new(
             code.as_str(),
             "the node refused this key a live session",
-        )),
+        ))),
         Control::Hello(_)
         | Control::Challenge(_)
         | Control::Proof(_)
@@ -1435,8 +1551,7 @@ async fn handshake(
         | Control::Watching { .. }
         | Control::Announce { .. }
         | Control::Ended { .. }
-        | Control::Waiting { .. }
-        | Control::GoAway { .. } => Err(unavailable("the node did not welcome the proof")),
+        | Control::Waiting { .. } => Err(unavailable("the node did not welcome the proof").into()),
     }
 }
 
@@ -1469,9 +1584,9 @@ impl Link {
             Link::Quic { recv, .. } => read_control(recv).await,
             #[cfg(not(feature = "browser"))]
             Link::Ws { socket, .. } => loop {
-                match socket.next().await {
-                    Some(Ok(Message::Binary(bytes))) => return control_frame(&bytes),
-                    Some(Ok(_)) => continue,
+                match tokio::time::timeout(IDLE, socket.next()).await {
+                    Ok(Some(Ok(Message::Binary(bytes)))) => return control_frame(&bytes),
+                    Ok(Some(Ok(_))) => continue,
                     _ => return Err(Unread::Closed("the live socket closed".into())),
                 }
             },

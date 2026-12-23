@@ -5,9 +5,11 @@ mod artifacts;
 mod banners;
 pub mod disk;
 mod files;
+mod keeping;
 mod key;
 mod passkeys;
 pub mod secrets;
+mod turns;
 
 pub use banners::{ask_on_first_gesture, hear, permission};
 use ducktape_host::contract::{
@@ -24,12 +26,11 @@ use wasm_bindgen::{JsCast as _, JsValue};
 pub struct WebOs {
     dirs: Dirs,
     disk: disk::WebDisk,
-    secrets: Option<secrets::WebSecrets>,
     reader: Arc<dyn noded_client::Signer>,
 }
 
 impl WebOs {
-    pub fn new(disk: disk::WebDisk, secrets: Option<secrets::WebSecrets>) -> Self {
+    pub fn new(disk: disk::WebDisk) -> Self {
         let root = PathBuf::from("/web");
         Self {
             dirs: Dirs {
@@ -41,7 +42,6 @@ impl WebOs {
                 views_override: None,
             },
             disk,
-            secrets,
             reader: Arc::new(reader_key()),
         }
     }
@@ -56,7 +56,15 @@ fn reader_key() -> commonware_cryptography::ed25519::PrivateKey {
         .expect("32 random bytes decode")
 }
 
-fn said(error: &JsValue) -> String {
+/// Whether the browser says it has no storage left.
+pub(crate) fn is_full(error: &JsValue) -> bool {
+    crate::idb::name_of(error) == "QuotaExceededError"
+}
+
+pub(crate) fn said(error: &JsValue) -> String {
+    if is_full(error) {
+        return crate::page::words().full.to_owned();
+    }
     js_sys::Reflect::get(error, &JsValue::from_str("message"))
         .ok()
         .and_then(|message| message.as_string())
@@ -116,15 +124,20 @@ impl OsServices for WebOs {
         })
     }
 
-    fn key_storage(&self, _keyring: &str, kind: KeyKind) -> Result<KeyStorage, KeyRefusal> {
+    fn keeps_keys(&self) -> rt::Fut<'static, bool> {
+        keeping::asked()
+    }
+
+    fn key_storage(&self, _keyring: &str, _kind: KeyKind) -> Result<KeyStorage, KeyRefusal> {
         Ok(KeyStorage {
-            sealed: kind == KeyKind::MlDsa65,
+            sealed: false,
             level: KeyLevel::Browser,
         })
     }
 
     fn secrets(&self) -> Option<&dyn Secrets> {
-        self.secrets.as_ref().map(|secrets| secrets as &dyn Secrets)
+        let sealing = crate::node::page().is_secure_context();
+        sealing.then_some(&secrets::WebSecrets as &dyn Secrets)
     }
 
     fn videos(&self) -> Option<&dyn Videos> {
@@ -269,10 +282,16 @@ mod tests {
     }
 
     #[wasm_bindgen_test]
+    fn a_browser_with_no_storage_left_is_said_in_the_shells_words() {
+        let full = web_sys::DomException::new_with_message_and_name("commit", "QuotaExceededError");
+        assert_eq!(said(&full.unwrap()), crate::page::words().full);
+    }
+
+    #[wasm_bindgen_test]
     async fn two_tabs_binding_one_name_to_two_chains_seat_two_keys() {
         crate::idb::open().await.expect("IndexedDB opens");
-        let first_tab = WebOs::new(disk::WebDisk::load().await.expect("a mirror"), None);
-        let second_tab = WebOs::new(disk::WebDisk::load().await.expect("a mirror"), None);
+        let first_tab = WebOs::new(disk::WebDisk::load().await.expect("a mirror"));
+        let second_tab = WebOs::new(disk::WebDisk::load().await.expect("a mirror"));
         let first = seated(&first_tab, [1; 32]).await;
         let second = seated(&second_tab, [2; 32]).await;
         assert_ne!(first, second, "one key crossed two chains");

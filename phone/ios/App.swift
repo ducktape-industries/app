@@ -102,7 +102,7 @@ final class Swipe: NSObject, UIGestureRecognizerDelegate {
 }
 
 /// The ring (huddle call SPEC §5): a call's VoIP push becomes CallKit's incoming call, reported before anything else
-/// (iOS ends an app that takes a VoIP push and reports no call). The payload is the carrier's (pushd): `tag` names the
+/// (iOS ends an app that takes a VoIP push and reports no call). The payload is the push's: `tag` names the
 /// call (CallKit's id is derived from it), `title` is who calls, `link` is what Answer opens through Rust's link path
 /// (`ducktape_phone_link`, as an OS link), `until` (Unix seconds) is when it stops ringing unanswered. Decline is this
 /// phone's alone (SPEC D11): nothing is sent. PushKit's token goes to Rust (`ducktape_phone_push_token`) for the device
@@ -131,12 +131,12 @@ final class Swipe: NSObject, UIGestureRecognizerDelegate {
 /// While the app is in front a notice is the OS's own banner all the same, once: this phone runs the notifiers of the
 /// chain in hand, and what they post Rust raises as a banner of this phone's own (`ducktape_phone_banner`, the push's
 /// payload under the notice's id); a push for that chain then shows nothing, and one for another chain shows (Rust
-/// answers which). The notifiers leave alone what the person is looking at, which the push server cannot see.
+/// answers which). The notifiers leave alone what the person is looking at, which a push cannot know.
 final class Ring: NSObject, PKPushRegistryDelegate, CXProviderDelegate, UNUserNotificationCenterDelegate {
   static let shared = Ring()
   /// The huddle program's ring, for a payload that carries no `until`: a call always carries one (SPEC §5).
   private static let ringSeconds: TimeInterval = 45
-  /// The category of a notice that needs the person (pushd's `ATTENTION_CATEGORY`), whose own answers its content
+  /// The category of a notice that needs the person, whose own answers its content
   /// extension (`AskContent`) sets as the notice's actions.
   static let attention = "attention"
   private var observer: NSObjectProtocol?
@@ -205,7 +205,7 @@ final class Ring: NSObject, PKPushRegistryDelegate, CXProviderDelegate, UNUserNo
     }
   }
 
-  /// Every notice under pushd's `tag` (each its own notification, the tag in its payload or its thread, a
+  /// Every notice under `tag` (each its own notification, the tag in its payload or its thread, a
   /// conversation's group) out of the OS's list,
   /// then `done`. Any thread.
   static func takeDown(_ tag: String, done: @escaping () -> Void = {}) {
@@ -347,7 +347,7 @@ final class Ring: NSObject, PKPushRegistryDelegate, CXProviderDelegate, UNUserNo
   }
 
   /// A background push: a withdrawn call's ring under `tag` stops, if it still rings; else every notice under
-  /// `tag` (each its own notification, pushd's `tag` in its payload) leaves the notification list. Whether the push
+  /// `tag` (each its own notification, the tag in its payload) leaves the notification list. Whether the push
   /// was taken.
   func remote(_ payload: [String: Any]) -> Bool {
     guard payload["kind"] as? String == "withdraw", let tag = payload["tag"] as? String else { return false }
@@ -500,7 +500,7 @@ public func ducktapePhoneCallVoice(_ active: UInt8) {
   DispatchQueue.main.async { Ring.shared.voice(active != 0) }
 }
 
-/// The OS's notice under the push server's `tag` out of its list (Rust: its row read or cleared, or its program saw
+/// The OS's notice under `tag` out of its list (Rust: its row read or cleared, or its program saw
 /// it): every notice under it (`Ring.takeDown`), this phone's own banners with them. Any thread.
 @_cdecl("ducktape_phone_withdraw_notice")
 public func ducktapePhoneWithdrawNotice(_ tag: UnsafePointer<CChar>) {

@@ -39,8 +39,8 @@
 //! the same on the new connection (`reconnected`): the list's tracks up
 //! ride on its `LiveFollow`, so the downs are said before it opens again.
 //! The wait before a dial is the client's alone (`backend::live::Client`
-//! holds off after a failure and on the node's `GoAway`): a request asks
-//! again at once and blocks in the dial.
+//! holds off on the node's `GoAway`, until the node is gone and answers
+//! again): a request asks again at once and blocks in the dial.
 //!
 //! Tick wake: nothing new. An item a live task writes is an answer in
 //! [`Replies`] like any other: `Replies::item` fires the seat's `changed`

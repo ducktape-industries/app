@@ -5,10 +5,10 @@ use std::io::{IsTerminal as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use abi::founding::{InputKind, Progress};
 use ducktape_founding::{self as founding, Consent, Heard, Said};
 use node_seal::SetupCode;
 use noded_client::Client;
+use noded_client::wire::setup::{InputKind, Progress};
 use noded_client::wire::{Setup, Watching};
 
 use ducktape_found::consent::{self, Kept};
@@ -390,7 +390,10 @@ async fn asked(waits: &Shown<'_>, at: At) -> Result<Then, String> {
     }
 }
 
-fn numbered(typed: &str, choices: &[abi::founding::Choice]) -> Result<Vec<String>, String> {
+fn numbered(
+    typed: &str,
+    choices: &[noded_client::wire::setup::Choice],
+) -> Result<Vec<String>, String> {
     typed
         .split(',')
         .map(|number| {

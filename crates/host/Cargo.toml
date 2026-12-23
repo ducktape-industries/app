@@ -25,9 +25,9 @@ default = ["wasmtime", "ui", "live-client", "sockets"]
 wasmtime = ["dep:wasmtime", "describe/host"]
 # The window half: gpui-kit and everything drawn with it (`render`, the
 # seats' entities, `session`, `a11y`, `fonts`, `theme`, `start`, the
-# clipboard, the AX door). Without it the crate is the runtime a host with
-# no screen runs (`crates/pushd`): the roster, the kernel contract, the
-# notifiers, the store and the notification centre, the backend.
+# clipboard, the AX door). Without it the crate is what a view runner's
+# crate (`crates/host-jsc`) builds against: the roster, the kernel contract,
+# the notifiers, the store and the notification centre, the backend.
 ui = [
     "dep:gpui-kit",
     "gpui-kit/component",

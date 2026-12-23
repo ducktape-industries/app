@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="color-scheme" content="light dark" />
-    <title>ducktape</title>
+    <title>Ducktape</title>
     <link rel="manifest" href="/app/manifest.json" />
     <link rel="icon" href="/app/icon.svg" type="image/svg+xml" />
     <style>
@@ -12,10 +12,14 @@
       /* tokens */
       body { overflow: hidden; width: 100vw; height: 100vh; background: var(--background); }
       body > canvas { position: fixed; inset: 0; display: block; width: 100%; height: 100%; }
-      #loading { position: fixed; inset: 0; display: flex; align-items: center; justify-content: center; }
+      #loading { position: fixed; inset: 0; display: flex; flex-direction: column; gap: var(--inset); align-items: center; justify-content: center; padding: var(--inset); text-align: center; color: var(--muted); font: var(--body) system-ui, sans-serif; }
       #loading::before { content: ""; width: var(--ring); height: var(--ring); border: var(--ring-width) solid var(--border); border-top-color: var(--muted); border-radius: var(--pill); animation: turning 1s linear infinite; }
       @media (prefers-reduced-motion: reduce) { #loading::before { animation: none; } }
       @keyframes turning { to { transform: rotate(1turn); } }
+      #unread { position: fixed; inset: 0; display: flex; flex-direction: column; gap: var(--inset); align-items: center; justify-content: center; padding: var(--ring); text-align: center; background: var(--background); color: var(--foreground); font: var(--text)/1.5 system-ui, sans-serif; }
+      #unread h1 { font-size: var(--title); font-weight: 600; }
+      #unread small { color: var(--muted); font-size: var(--note); }
+      #unread button { margin-top: var(--inset); padding: var(--inset) var(--ring); border: 0; background: var(--foreground); color: var(--background); font: inherit; cursor: pointer; }
       #stopped { position: fixed; left: 0; right: 0; bottom: 0; padding: var(--inset); max-height: 50vh; overflow: auto; white-space: pre-wrap; background: var(--danger-soft); color: var(--danger); font: var(--mono) ui-monospace, monospace; z-index: 1; }
     </style>
   </head>

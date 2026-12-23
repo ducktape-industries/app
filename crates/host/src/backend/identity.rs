@@ -56,6 +56,16 @@ pub async fn account_of_key(
     noded_client::identity::account_of_key(client, network, key, &*signer).await
 }
 
+pub async fn keys_held(
+    client: &RpcClient,
+    seat: &NetworkSeat,
+    account: u64,
+) -> Result<usize, String> {
+    let (network, signer) = (seat.network(), seat.query_signer());
+    let held = noded_client::identity::account_by_number(client, network, account, &*signer);
+    Ok(held.await?.keys().len())
+}
+
 pub async fn foreign(
     client: &RpcClient,
     seat: &NetworkSeat,

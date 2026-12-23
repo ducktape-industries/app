@@ -32,11 +32,9 @@ pub(super) fn located(
 pub(super) fn keep(path: PathBuf, state: Vec<u8>) {
     lock(writing()).insert(path.clone(), state.clone());
     let name = path.to_string_lossy().into_owned();
-    super::kernel::in_order(&name, move || {
-        let written = crate::contract::os().disk().write(&path, &state, false);
-        if let Err(error) = written {
-            tracing::warn!(target: "ducktape::app", path = %path.display(), %error, "a pane's view state was not kept");
-        }
+    super::kernel::in_turn(&name, move || async move {
+        let left = state.clone();
+        let _ = crate::disk::change(&path, move |_| Ok(Some(left.clone()))).await;
         let mut writing = lock(writing());
         let still_this_state = writing.get(&path) == Some(&state);
         if still_this_state {
@@ -58,10 +56,10 @@ pub(super) fn take(
     let path = located(connection, program, &waiting.unwrap_or_default(), props)?;
     let kept = lock(writing())
         .remove(&path)
-        .or_else(|| std::fs::read(&path).ok());
+        .or_else(|| crate::contract::os().disk().read(&path).ok().flatten());
     let name = path.to_string_lossy().into_owned();
-    super::kernel::in_order(&name, move || {
-        let _ = std::fs::remove_file(&path);
+    super::kernel::in_turn(&name, move || async move {
+        let _ = crate::disk::change(&path, |_| Ok(None)).await;
     });
     kept
 }

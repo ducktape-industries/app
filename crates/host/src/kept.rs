@@ -1,12 +1,14 @@
 //! A record per network, by chain id, kept in one JSON file under the config folder: read once as
-//! the shell starts (saying whether the file was there), and written whole off the window thread on
-//! every change, the newest waiting while one is written.
+//! the shell starts (saying whether the file was there), and each record this instance changes put into
+//! the file as it then stands, off the window thread, the newest waiting while one is written.
 use gpui_kit::App;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use crate::disk::{self, Landing, Records};
 
 #[cfg(test)]
 mod tests;
@@ -16,19 +18,24 @@ pub struct Keeper<R> {
     path: Option<PathBuf>,
     networks: BTreeMap<String, R>,
     found: bool,
-    last: Option<(u64, Vec<u8>)>,
-    queued: Arc<Mutex<Queued>>,
-    written: Arc<Mutex<u64>>,
+    unwritten: Arc<Unwritten>,
+}
+
+/// The records changed since the last write of the file, by chain id, none for one forgotten.
+#[derive(Default)]
+struct Unwritten {
+    waiting: Mutex<Waiting>,
+    /// Held while they are taken and asked of the device, so the newest are asked last.
+    turn: Mutex<()>,
 }
 
 #[derive(Default)]
-struct Queued {
-    seq: u64,
-    bytes: Option<Vec<u8>>,
+struct Waiting {
+    records: BTreeMap<String, Option<serde_json::Value>>,
     writing: bool,
 }
 
-impl<R: Serialize + DeserializeOwned + PartialEq> Keeper<R> {
+impl<R: Serialize + DeserializeOwned + PartialEq + 'static> Keeper<R> {
     pub fn load(file: &str) -> Self {
         Self::at(crate::backend::dirs().config.join(file))
     }
@@ -48,9 +55,7 @@ impl<R: Serialize + DeserializeOwned + PartialEq> Keeper<R> {
             path,
             networks,
             found,
-            last: None,
-            queued: Arc::default(),
-            written: Arc::default(),
+            unwritten: Arc::default(),
         }
     }
 
@@ -66,13 +71,18 @@ impl<R: Serialize + DeserializeOwned + PartialEq> Keeper<R> {
         if self.networks.get(chain) == Some(&record) {
             return;
         }
+        match serde_json::to_value(&record) {
+            Ok(value) => self.write(chain, Some(value), cx),
+            Err(error) => {
+                tracing::warn!(target: "ducktape::app", chain, %error, "a record was not kept")
+            }
+        }
         self.networks.insert(chain.to_owned(), record);
-        self.write_whole(cx);
     }
 
     pub fn forget(&mut self, chain: &str, cx: &App) {
         if self.networks.remove(chain).is_some() {
-            self.write_whole(cx);
+            self.write(chain, None, cx);
         }
     }
 
@@ -82,63 +92,59 @@ impl<R: Serialize + DeserializeOwned + PartialEq> Keeper<R> {
             .map(|(chain, record)| (chain.as_str(), record))
     }
 
-    fn write_whole(&mut self, cx: &App) {
+    fn write(&self, chain: &str, record: Option<serde_json::Value>, cx: &App) {
         let Some(path) = self.path.clone() else {
             return;
         };
-        let bytes = match serde_json::to_vec_pretty(&self.networks) {
-            Ok(bytes) => bytes,
-            Err(error) => {
-                tracing::warn!(target: "ducktape::app", path = %path.display(), %error, "a record was not kept");
-                return;
-            }
-        };
-        let mut queued = lock(&self.queued);
-        queued.seq += 1;
-        queued.bytes = Some(bytes.clone());
-        self.last = Some((queued.seq, bytes));
-        if std::mem::replace(&mut queued.writing, true) {
+        let mut waiting = lock(&self.unwritten.waiting);
+        waiting.records.insert(chain.to_owned(), record);
+        if std::mem::replace(&mut waiting.writing, true) {
             return;
         }
-        drop(queued);
-        let (queued, written) = (self.queued.clone(), self.written.clone());
+        drop(waiting);
+        let unwritten = self.unwritten.clone();
         cx.background_executor()
             .spawn(async move {
-                while let Some((seq, bytes)) = next(&queued) {
-                    write(&path, &written, seq, &bytes);
+                while let Some(landing) = unwritten.ask(&path) {
+                    let _ = landing.await;
                 }
             })
             .detach();
     }
 
     pub fn flush(&self) {
-        if let (Some(path), Some((seq, bytes))) = (&self.path, &self.last) {
-            write(path, &self.written, *seq, bytes);
+        let path = self.path.as_ref();
+        let _ = path.and_then(|path| self.unwritten.ask(path));
+    }
+}
+
+impl Unwritten {
+    fn ask(&self, path: &Path) -> Option<Landing> {
+        let _turn = lock(&self.turn);
+        let records = {
+            let mut waiting = lock(&self.waiting);
+            waiting.writing = !waiting.records.is_empty();
+            std::mem::take(&mut waiting.records)
+        };
+        if records.is_empty() {
+            return None;
         }
+        Some(disk::change(path, move |bytes| {
+            let mut kept = match bytes {
+                Some(bytes) => serde_json::from_slice(bytes).map_err(disk::unreadable)?,
+                None => Records::new(),
+            };
+            for (chain, record) in &records {
+                match record {
+                    Some(record) => kept.insert(chain.clone(), record.clone()),
+                    None => kept.remove(chain),
+                };
+            }
+            Ok(Some(serde_json::to_vec_pretty(&kept)?))
+        }))
     }
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
-fn next(queued: &Mutex<Queued>) -> Option<(u64, Vec<u8>)> {
-    let mut queued = lock(queued);
-    let seq = queued.seq;
-    let taken = queued.bytes.take().map(|bytes| (seq, bytes));
-    queued.writing = taken.is_some();
-    taken
-}
-
-fn write(path: &Path, written: &Mutex<u64>, seq: u64, bytes: &[u8]) {
-    let mut at = lock(written);
-    if seq <= *at {
-        return;
-    }
-    match crate::contract::os().disk().write(path, bytes, false) {
-        Ok(()) => *at = seq,
-        Err(error) => {
-            tracing::warn!(target: "ducktape::app", path = %path.display(), %error, "a record was not kept")
-        }
-    }
 }

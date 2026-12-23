@@ -77,6 +77,45 @@ fn show_stopped(said: &str) {
     }
 }
 
+/// The page in place of the app where what this browser keeps can't be read: that it is still there, what happened, and a
+/// button that reloads.
+fn show_unread(error: &JsValue) {
+    end_the_loading();
+    if let Err(undrawn) = draw_unread(&crate::os::said(error)) {
+        web_sys::console::error_2(&"the unread files' page is not drawn".into(), &undrawn);
+    }
+}
+
+fn draw_unread(why: &str) -> Result<(), JsValue> {
+    let document = crate::node::page()
+        .document()
+        .ok_or("the page has no document")?;
+    let words = words();
+    let page = document.create_element("div")?;
+    page.set_id("unread");
+    page.set_attribute("role", "alert")?;
+    for (tag, said) in [("h1", words.kept), ("p", words.unread), ("small", why)] {
+        let part = document.create_element(tag)?;
+        part.set_text_content(Some(said));
+        page.append_child(&part)?;
+    }
+    let button = document.create_element("button")?;
+    button.set_text_content(Some(words.again));
+    let reload = Closure::<dyn Fn()>::new(|| {
+        let _ = crate::node::page().location().reload();
+    });
+    button.add_event_listener_with_callback("click", reload.as_ref().unchecked_ref())?;
+    reload.forget();
+    page.append_child(&button)?;
+    let body = document.body().ok_or("the page has no body")?;
+    body.append_child(&page)?;
+    Ok(())
+}
+
+pub(crate) fn words() -> &'static crate::document::Words {
+    crate::document::words_for(&browser_languages())
+}
+
 fn browser_languages() -> Vec<String> {
     crate::node::page()
         .navigator()
@@ -86,12 +125,19 @@ fn browser_languages() -> Vec<String> {
         .collect()
 }
 
+fn loading() -> Option<web_sys::Element> {
+    crate::node::page().document()?.get_element_by_id("loading")
+}
+
 fn end_the_loading() {
-    let loading = crate::node::page()
-        .document()
-        .and_then(|document| document.get_element_by_id("loading"));
-    if let Some(loading) = loading {
+    if let Some(loading) = loading() {
         loading.remove();
+    }
+}
+
+pub(crate) fn say_another_tab_holds_the_files() {
+    if let Some(loading) = loading() {
+        loading.set_text_content(Some(words().held));
     }
 }
 
@@ -113,8 +159,10 @@ async fn boot() {
         Some(_) => Some(crate::node::origin()),
         None => crate::node::served().await,
     };
-    let disk = kept_files().await;
-    let secrets = kept_secrets().await;
+    let disk = match kept_files().await {
+        Ok(disk) => disk,
+        Err(error) => return show_unread(&error),
+    };
     let path = crate::node::page()
         .location()
         .pathname()
@@ -136,32 +184,13 @@ async fn boot() {
         ))),
         false => application.with_assets(crate::icons::PageIcons),
     };
-    let handle =
-        application.run_embedded(move |cx: &mut App| launch(node, path, disk, secrets, setup, cx));
+    let handle = application.run_embedded(move |cx: &mut App| launch(node, path, disk, setup, cx));
     APP.with(|app| *app.borrow_mut() = Some(handle));
 }
 
-async fn kept_files() -> crate::os::disk::WebDisk {
-    let loaded = match crate::idb::open().await {
-        Ok(()) => crate::os::disk::WebDisk::load().await,
-        Err(error) => Err(error),
-    };
-    loaded.unwrap_or_else(|error| {
-        web_sys::console::error_2(&"this browser's kept files did not load".into(), &error);
-        crate::os::disk::WebDisk::default()
-    })
-}
-
-async fn kept_secrets() -> Option<crate::os::secrets::WebSecrets> {
-    let loaded = crate::os::secrets::WebSecrets::load().await;
-    loaded
-        .inspect_err(|error| {
-            web_sys::console::error_2(
-                &"this browser's secrets did not load, so it keeps none".into(),
-                error,
-            );
-        })
-        .ok()
+pub(crate) async fn kept_files() -> Result<crate::os::disk::WebDisk, JsValue> {
+    crate::idb::open().await?;
+    crate::os::disk::WebDisk::load().await
 }
 
 fn follow_visibility(inbound: Inbound) {
@@ -188,7 +217,6 @@ fn launch(
     node: Option<String>,
     path: String,
     disk: crate::os::disk::WebDisk,
-    secrets: Option<crate::os::secrets::WebSecrets>,
     setup: Option<String>,
     cx: &mut App,
 ) {
@@ -205,7 +233,7 @@ fn launch(
         );
     }
     ducktape_host::theme::configure_native_theme(cx);
-    let os: Arc<dyn OsServices> = Arc::new(crate::os::WebOs::new(disk, secrets));
+    let os: Arc<dyn OsServices> = Arc::new(crate::os::WebOs::new(disk));
     ducktape_host::contract::install(os.clone());
     let links = opened_by(&path);
     let node =
@@ -323,6 +351,24 @@ mod tests {
             )
         );
         note.remove();
+    }
+
+    #[wasm_bindgen_test]
+    fn a_page_that_cannot_read_its_files_says_they_are_there_and_reloads_on_a_press() {
+        super::show_unread(&js_sys::Error::new("the store is broken").into());
+        let document = crate::node::page().document().expect("a document");
+        let page = document.get_element_by_id("unread").expect("drawn");
+        let part = |tag: &str| {
+            let part = page.query_selector(tag).expect("a selector");
+            part.and_then(|part| part.text_content())
+        };
+        let words = super::words();
+        assert_eq!(part("h1").as_deref(), Some(words.kept));
+        assert_eq!(part("p").as_deref(), Some(words.unread));
+        assert_eq!(part("small").as_deref(), Some("the store is broken"));
+        assert_eq!(part("button").as_deref(), Some(words.again));
+        assert!(document.get_element_by_id("stopped").is_none());
+        page.remove();
     }
 
     #[wasm_bindgen_test]

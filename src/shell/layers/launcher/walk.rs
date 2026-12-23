@@ -246,7 +246,7 @@ mod tests {
     #[test]
     fn a_resumed_question_is_details_until_the_answers_are_sent() {
         let waiting = Waiting::Details {
-            level: abi::founding::LEVEL,
+            level: noded_client::wire::setup::LEVEL,
             node: vec![3; 32],
         };
         let mut state = super::FoundingState {

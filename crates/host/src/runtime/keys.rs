@@ -10,7 +10,7 @@ use mls_keys::{Call, Kept, Names, Store, mls_member};
 use rand::RngCore as _;
 
 use super::View;
-use super::kernel::{in_order, spawn_host_subscription, spawn_reply};
+use super::kernel::{in_turn, spawn_host_subscription, spawn_reply};
 use super::store::{self, File, Whose};
 use super::wire::{self, methods, methods::Capability, methods::refusal};
 
@@ -50,23 +50,22 @@ impl Ask {
 
 #[derive(Default)]
 struct Member {
-    kept: Option<Kept>,
-    holder: Option<usize>,
+    seat: tokio::sync::Mutex<Seat>,
     turns: Arc<tokio::sync::Mutex<()>>,
 }
 
-type Members = HashMap<PathBuf, Arc<Mutex<Member>>>;
+#[derive(Default)]
+struct Seat {
+    kept: Option<Kept>,
+    holder: Option<usize>,
+}
+
+type Members = HashMap<PathBuf, Arc<Member>>;
 
 fn members() -> MutexGuard<'static, Members> {
     static MEMBERS: OnceLock<Mutex<Members>> = OnceLock::new();
     MEMBERS
         .get_or_init(Mutex::default)
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-}
-
-fn lock(member: &Mutex<Member>) -> MutexGuard<'_, Member> {
-    member
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner())
 }
@@ -83,7 +82,7 @@ struct Disk {
 }
 
 impl Disk {
-    fn member(&self) -> Arc<Mutex<Member>> {
+    fn member(&self) -> Arc<Member> {
         members()
             .entry(self.file.path().to_owned())
             .or_default()
@@ -118,20 +117,22 @@ impl Store for Disk {
         let owner = self.owner();
         let named = owner.named(name);
         let was = owner.named_before(name, &self.device, &self.was);
-        crate::secrets::carry(&named, &was).map_err(super::secret::refused)?;
-        let kept = crate::secrets::read(&named).map_err(super::secret::refused)?;
+        let carried = crate::secrets::carry(&named, &was).await;
+        carried.map_err(super::secret::refused)?;
+        let kept = crate::secrets::read(&named).await;
+        let kept = kept.map_err(super::secret::refused)?;
         if let Some(kept) = kept {
             return methods::decode::<[u8; 32]>(&kept)
                 .map_err(|_| fault("a kept device secret is not 32 bytes"));
         }
         let made = random32()?;
-        crate::secrets::keep(&named, Some(&methods::encode(&made)))
-            .map_err(super::secret::refused)?;
+        let keeping = crate::secrets::keep(&named, Some(methods::encode(&made)));
+        keeping.await.map_err(super::secret::refused)?;
         Ok(made)
     }
 
     async fn kept(&self, name: &str) -> Result<Option<Vec<u8>>, wire::Error> {
-        let value = store::value(&self.file, name)?;
+        let value = store::value(&self.file, name).await?;
         let decoded = value
             .map(|bytes| methods::decode::<Vec<u8>>(&bytes))
             .transpose();
@@ -139,7 +140,7 @@ impl Store for Disk {
     }
 
     async fn keep(&self, name: &str, value: Vec<u8>) -> Result<(), wire::Error> {
-        store::put(&self.file, name, methods::encode(&value))
+        store::put(&self.file, name, methods::encode(&value)).await
     }
 
     async fn shares_turns(&self) -> bool {
@@ -147,8 +148,7 @@ impl Store for Disk {
     }
 
     async fn turn(&self, name: &str) -> Result<Box<dyn Send>, wire::Error> {
-        let held = store::turn_hold(&self.file, name)?;
-        held.ok_or_else(|| fault("this device's store holds no turn across its instances"))
+        store::turn_hold(&self.file, name).await
     }
 
     fn log(&self, line: &str) {
@@ -227,48 +227,46 @@ fn call_on(view: &mut View, id: u64, disk: Disk, call: Vec<u8>) {
             .unwrap_or_else(|_| Err(fault("the member's job died")))
     });
     let member = disk.member();
-    in_order(&disk.queue(), move || {
-        let answered = called(&member, &disk, asker, &call);
+    in_turn(&disk.queue(), move || async move {
+        let answered = called(&member, &disk, asker, &call).await;
         let _ = tell.send(answered.map(|answer| methods::encode(&answer)));
     });
 }
 
-fn called(
-    member: &Mutex<Member>,
+async fn called(
+    member: &Member,
     disk: &Disk,
     asker: usize,
     call: &[u8],
 ) -> Result<Vec<u8>, wire::Error> {
     let call = mls_keys::read(call)?;
     prepared()?;
-    let mut member = lock(member);
-    admitted(member.holder, asker, &call)?;
-    let kept = opened(&mut member, disk)?;
-    futures::executor::block_on(mls_keys::answer(&kept.at(disk), call))
+    let mut seat = member.seat.lock().await;
+    admitted(seat.holder, asker, &call)?;
+    let kept = opened(&mut seat, disk).await?;
+    mls_keys::answer(&kept.at(disk), call).await
 }
 
-fn opened<'a>(member: &'a mut Member, disk: &Disk) -> Result<&'a Kept, wire::Error> {
-    let kept = match member.kept.take() {
+async fn opened<'a>(seat: &'a mut Seat, disk: &Disk) -> Result<&'a Kept, wire::Error> {
+    let kept = match seat.kept.take() {
         Some(kept) => kept,
         None => {
             let chain = mls_view::network(&disk.chain).into_bytes();
-            let open = Kept::open(disk, NAMES, chain, disk.account, mls_keys::group_id);
-            futures::executor::block_on(open)?
+            Kept::open(disk, NAMES, chain, disk.account, mls_keys::group_id).await?
         }
     };
-    Ok(member.kept.insert(kept))
+    Ok(seat.kept.insert(kept))
 }
 
 fn turn(view: &mut View, id: u64, disk: Disk) {
     let holder = store::instance(view);
     spawn_host_subscription(view, id, move |mut items| async move {
         let member = disk.member();
-        let turns = lock(&member).turns.clone();
-        let alone = turns.lock_owned().await;
+        let alone = member.turns.clone().lock_owned().await;
         let (tell, entered) = tokio::sync::oneshot::channel();
         let (entering, at) = (member.clone(), disk.clone());
-        in_order(&disk.queue(), move || {
-            let _ = tell.send(enter(&entering, &at, holder));
+        in_turn(&disk.queue(), move || async move {
+            let _ = tell.send(enter(&entering, &at, holder).await);
         });
         let device = match entered.await {
             Ok(Ok(device)) => device,
@@ -293,25 +291,28 @@ fn turn(view: &mut View, id: u64, disk: Disk) {
     });
 }
 
-fn enter(
-    member: &Mutex<Member>,
+async fn enter(
+    member: &Member,
     disk: &Disk,
     holder: usize,
 ) -> Result<Option<Box<dyn Send>>, wire::Error> {
     prepared()?;
-    let mut member = lock(member);
-    let device = futures::executor::block_on(opened(&mut member, disk)?.enter(disk))?;
-    member.holder = Some(holder);
+    let mut seat = member.seat.lock().await;
+    let device = opened(&mut seat, disk).await?.enter(disk).await?;
+    seat.holder = Some(holder);
     Ok(device)
 }
 
-fn left(member: &Mutex<Member>, disk: &Disk) {
-    let mut member = lock(member);
-    member.holder = None;
-    let Some(kept) = &member.kept else {
+async fn left(member: &Member, disk: &Disk) {
+    let mut seat = member.seat.lock().await;
+    seat.holder = None;
+    let Some(kept) = &seat.kept else {
         return;
     };
-    let saved = prepared().and_then(|()| futures::executor::block_on(kept.leave(disk)));
+    let saved = match prepared() {
+        Ok(()) => kept.leave(disk).await,
+        Err(refused) => Err(refused),
+    };
     if let Err(refused) = saved {
         tracing::warn!(
             target: "ducktape::app",
@@ -324,7 +325,7 @@ fn left(member: &Mutex<Member>, disk: &Disk) {
 }
 
 struct Held {
-    member: Arc<Mutex<Member>>,
+    member: Arc<Member>,
     disk: Disk,
     device: Option<Option<Box<dyn Send>>>,
     alone: Option<tokio::sync::OwnedMutexGuard<()>>,
@@ -334,8 +335,8 @@ impl Drop for Held {
     fn drop(&mut self) {
         let (member, disk) = (self.member.clone(), self.disk.clone());
         let (device, alone) = (self.device.take(), self.alone.take());
-        in_order(&self.disk.queue(), move || {
-            left(&member, &disk);
+        in_turn(&self.disk.queue(), move || async move {
+            left(&member, &disk).await;
             drop(device);
             drop(alone);
         });

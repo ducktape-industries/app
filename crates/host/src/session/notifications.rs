@@ -76,10 +76,19 @@ impl Notifications {
         }
     }
 
-    /// Read again each time the session connects or leaves its network: the
-    /// network binds its chain and the centre holds its log as it connects,
-    /// and no view has posted to say so.
+    /// Read again each time the centre moves, whoever moved it, and each
+    /// time the session connects or leaves its network: the network binds
+    /// its chain as it connects.
     pub fn follow(&self, session: &Entity<Session>, cx: &mut Context<Self>) {
+        let mut heard = self.center.lock().heard();
+        cx.spawn(async move |this, cx| {
+            while heard.changed().await.is_ok() {
+                if this.update(cx, |this, cx| this.refresh(cx)).is_err() {
+                    return;
+                }
+            }
+        })
+        .detach();
         cx.subscribe(session, |this, _, event: &SessionEvent, cx| {
             if let SessionEvent::Connected { .. } | SessionEvent::LeftNetwork = event {
                 this.refresh(cx);
@@ -151,14 +160,11 @@ impl Notifications {
         let _timed = timed();
         let chain = self.chain().to_owned();
         let entry = self.center.lock().open(&chain, id);
-        if let Some(entry) = &entry {
-            notify::row_opened(&chain, entry);
-        }
         self.refresh(cx);
         entry
     }
 
-    /// A notice the push server carried to this device, as the OS showed
+    /// A notice its network's push carried to this device, as the OS showed
     /// it at `at`, opened there or not ([`notify::Center::carried`]),
     /// judged by the person's word as last read.
     pub fn carried(

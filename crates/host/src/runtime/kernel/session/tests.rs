@@ -204,7 +204,7 @@ fn an_accounts_seqs_start_from_the_highest_its_keys_kept() {
     };
     std::fs::write(&classical, kept(&[("room", 7), ("hall", 2)])).unwrap();
     std::fs::write(&moved, kept(&[("room", 3), ("yard", 5)])).unwrap();
-    let seqs = highest(&[classical, moved, gone]);
+    let seqs = futures::executor::block_on(highest(&[classical, moved, gone]));
     let want: BTreeMap<String, u64> = [("hall", 2), ("room", 7), ("yard", 5)]
         .into_iter()
         .map(|(room, seq)| (room.to_owned(), seq))

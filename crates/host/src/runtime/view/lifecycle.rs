@@ -714,14 +714,11 @@ impl View {
             framed: _,
             frame_asks: _,
             heard_asks: _,
-            recipient,
-            fanout,
         } = self;
         let (program, instance, runner) = (*program, *instance, runner.clone());
         let (code_hash, connection) = (running.code_hash(), connection.clone());
         let (listing, code, hash) = (listing.clone(), code.clone(), *hash);
-        let (notifier, recipient) = (*notifier, recipient.clone());
-        let fanout = fanout.as_ref().map(|seat| seat.fanout());
+        let notifier = *notifier;
         async move {
             let seat = SeatId(program, instance);
             let mut sibling = Self::seated(
@@ -730,8 +727,6 @@ impl View {
             .await?;
             sibling.code = code;
             sibling.hash = hash;
-            sibling.recipient = recipient;
-            sibling.fanout = fanout.map(crate::runtime::notifier::FanoutSeat::new);
             Ok(sibling)
         }
     }
@@ -1122,8 +1117,6 @@ impl View {
             framed: Default::default(),
             frame_asks: Default::default(),
             heard_asks: Default::default(),
-            recipient: None,
-            fanout: None,
         })
     }
 

@@ -231,13 +231,6 @@ pub(super) struct View {
     pub(crate) framed: wire::methods::Framing,
     pub(crate) frame_asks: std::collections::BTreeMap<u64, u64>,
     pub(crate) heard_asks: std::collections::BTreeSet<u64>,
-    /// Whom a notifier runs for when not the person at this device
-    /// (`notifier::Recipient`): its centre, store and banners are the
-    /// recipient's. `None` for every pane's view.
-    pub(crate) recipient: Option<Arc<notifier::Recipient>>,
-    /// The accounts a notifier tells at once, in each one's name (`notifier::Fanout`). `None`
-    /// for every pane's view and every notifier that runs for one account.
-    pub(crate) fanout: Option<notifier::FanoutSeat>,
 }
 
 impl View {
