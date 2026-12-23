@@ -16,6 +16,7 @@ impl LauncherLayer {
         let session = self.session.read(cx).get();
         let known = self.known.read(cx).get();
         let reaching = known.named(&session.reaching);
+        let reaching = reaching.of(t);
         let ink = Ink::of(
             ducktape_host::theme::chosen(cx),
             self.prefs.read(cx).get().dark(),

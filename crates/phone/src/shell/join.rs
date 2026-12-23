@@ -395,9 +395,9 @@ impl Join {
         .map(|said| said.of(t).clone());
         let known = self.shared.known.read(cx).get().clone();
         let reaching = if session.connecting {
-            Some(host_of(&known.named(&session.reaching)).to_owned())
+            Some(host_of(known.named(&session.reaching).of(t)).to_owned())
         } else if unlocking && problem.is_none() {
-            Some(host_of(&known.named(&session.connected_rpc)).to_owned())
+            Some(host_of(known.named(&session.connected_rpc).of(t)).to_owned())
         } else {
             None
         };

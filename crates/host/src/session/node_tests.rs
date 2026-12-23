@@ -177,8 +177,13 @@ const UNADDRESSED: &str = "https://ab.ab.invalid";
 
 #[cfg(feature = "reach")]
 fn said(heard: &RefCell<Vec<SessionEvent>>) -> String {
+    not_reached(heard).of(Tongue::English).to_string()
+}
+
+#[cfg(feature = "reach")]
+fn not_reached(heard: &RefCell<Vec<SessionEvent>>) -> Phrase {
     match heard.borrow().last() {
-        Some(SessionEvent::NotReached(said)) => said.of(Tongue::English).to_string(),
+        Some(SessionEvent::NotReached(said)) => said.clone(),
         other => panic!("no failure was said: {other:?}"),
     }
 }
@@ -205,6 +210,11 @@ fn a_node_with_no_address_not_reached_is_said_as_its_reach_said_and_promised_onl
     let waiting = missed(true, &Reaching::Seeking, cx);
     assert!(waiting.contains(promise), "{waiting}");
     assert!(!waiting.contains("invalid"), "{waiting}");
+    let korean = not_reached(&heard).of(Tongue::Korean).to_string();
+    assert!(
+        korean.starts_with("이 노드에서 아직 응답이 없습니다."),
+        "{korean}"
+    );
     let passing = missed(false, &Reaching::Seeking, cx);
     assert!(!passing.contains(promise), "{passing}");
     let at = "meet.example:9100".to_owned();

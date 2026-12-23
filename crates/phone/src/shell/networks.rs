@@ -47,7 +47,7 @@ pub(super) fn header(shown: &home::Shown, on: Words, palette: Palette, cx: &Cont
     let heading = &shown.heading;
     let name = &heading.network;
     let caption = match heading.connecting {
-        true => home::connecting(noded_client::endpoint::host_of(&heading.reaching), t),
+        true => home::connecting(noded_client::endpoint::host_of(heading.reaching.of(t)), t),
         false => home::caption(heading, on, t),
     };
     let title = div()

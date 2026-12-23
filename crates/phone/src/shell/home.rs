@@ -170,7 +170,7 @@ pub(super) fn caption(session: &Heading, on: Words, t: Tongue) -> Words {
             ),
         }
     } else if session.connecting {
-        connecting(&session.reaching, t)
+        connecting(session.reaching.of(t), t)
     } else if !session.error.is_empty() {
         session.error.of(t).clone()
     } else {

@@ -185,7 +185,7 @@ pub fn user_error(message: String) -> Phrase {
 /// A sentence for a connection attempt that never reached a node at
 /// `host`: the common shapes are `noded_client::words::unreachable`'s, in
 /// this device's noun; any other is `noded_client::identity::node_error`'s.
-pub fn connect_error(host: &str, error: &noded_client::Error) -> Phrase {
+pub fn connect_error(host: &Phrase, error: &noded_client::Error) -> Phrase {
     let device = crate::contract::os().facts().device_noun.into();
     noded_client::words::unreachable(host, &error.to_string(), &device)
         .unwrap_or_else(|| noded_client::identity::node_error(error))

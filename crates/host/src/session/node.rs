@@ -1194,10 +1194,13 @@ impl Session {
     fn unreadable(&mut self, origin: String, sentence: String, cx: &mut Context<Self>) {
         self.disconnect(cx);
         let who = self.who(&origin, cx);
-        let unread = phrase(
-            format!("{who} answered in a way this app does not read: {sentence}"),
-            format!("{who}의 답을 이 앱이 읽지 못했습니다: {sentence}"),
-        );
+        let unread = Phrase::each(|tongue| {
+            let who = who.of(tongue);
+            tongue.says(
+                format!("{who} answered in a way this app does not read: {sentence}"),
+                format!("{who}의 답을 이 앱이 읽지 못했습니다: {sentence}"),
+            )
+        });
         self.connect_failed(unread, cx);
     }
 
@@ -1231,6 +1234,7 @@ impl Session {
             .is_some_and(|tried| tried.goes_on() && tried.way == Way::Shut)
             .then(|| crate::contract::os().facts().device_noun);
         Phrase::each(|tongue| {
+            let who = who.of(tongue);
             let goes_on = (device.as_ref().map(|device| device.of(tongue))).map(|device| {
                 tongue.says(
                     format!(" This {device} keeps trying while this screen is open."),
@@ -1251,7 +1255,7 @@ impl Session {
         })
     }
 
-    fn who(&self, origin: &str, cx: &gpui_kit::App) -> String {
+    fn who(&self, origin: &str, cx: &gpui_kit::App) -> Phrase {
         if !backend::has_address(origin) {
             return self.known.read(cx).get().named(origin);
         }
@@ -1259,12 +1263,14 @@ impl Session {
             .strip_prefix("https://")
             .or_else(|| origin.strip_prefix("http://"))
             .unwrap_or(origin);
-        (self.known.read(cx).get().node(origin))
-            .filter(|entry| !entry.network.is_empty())
-            .map_or_else(
-                || host.to_owned(),
-                |entry| format!("{} ({host})", entry.network),
-            )
+        Phrase::as_is(
+            (self.known.read(cx).get().node(origin))
+                .filter(|entry| !entry.network.is_empty())
+                .map_or_else(
+                    || host.to_owned(),
+                    |entry| format!("{} ({host})", entry.network),
+                ),
+        )
     }
 
     fn connect_failed(&mut self, error: Phrase, cx: &mut Context<Self>) {

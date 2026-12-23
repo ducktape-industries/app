@@ -208,6 +208,7 @@ impl Snapshot {
             false => Words::as_is(session.network.clone()),
         };
         let reaching = seen.known.named(&session.reaching);
+        let reaching = reaching.of(t);
         let trouble = match (session.connecting, session.connected, &session.link) {
             (true, _, _) => Some(t.says(
                 format!("Reaching {reaching}…"),

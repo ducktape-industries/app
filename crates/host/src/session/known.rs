@@ -3,10 +3,13 @@
 //! `Known`, whichever thread made it, and every list of networks reads it.
 
 use crate::backend;
+use crate::locale::{Both, Phrase};
 use crate::runtime::{Network, pictures::NetworkMark};
 use gpui_kit::Context;
 use std::collections::BTreeMap;
 use std::sync::{Arc, Weak};
+
+const UNNAMED: Both<&str> = Both::new("the node", "이 노드");
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct KnownState {
@@ -41,14 +44,14 @@ impl KnownState {
     }
 
     /// How a screen names the node at `url`: its address, or its network where it has none.
-    pub fn named(&self, url: &str) -> String {
+    pub fn named(&self, url: &str) -> Phrase {
         if backend::has_address(url) {
-            return url.to_owned();
+            return Phrase::as_is(url.to_owned());
         }
         (self.node(url))
             .map(|node| node.network)
             .filter(|network| !network.is_empty())
-            .unwrap_or_else(|| "the node".to_owned())
+            .map_or_else(|| UNNAMED.into(), Phrase::as_is)
     }
 
     fn of_chain(&self, chain: &str) -> Option<&backend::NetworkRecord> {

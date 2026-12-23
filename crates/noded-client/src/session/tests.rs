@@ -233,3 +233,24 @@ async fn a_node_that_does_not_say_what_it_serves_leaves_no_follow_on_a_socket_of
     assert_eq!(node.sessions.load(Ordering::SeqCst), 1);
     assert_eq!(node.others.load(Ordering::SeqCst), 0);
 }
+
+#[tokio::test]
+async fn a_lost_session_says_why_in_both_languages_and_a_nodes_own_words_stay_as_they_came() {
+    async fn read(ends: impl FnOnce(&Follows, &Loss)) -> Phrase {
+        let (follows, loss) = (Follows::default(), Loss::default());
+        let reading = follows.heads().unwrap();
+        let mut reading = Box::pin(heads(Arc::default(), reading, loss.clone()));
+        ends(&follows, &loss);
+        match reading.next().await {
+            Some(Err(Error::Transport(why))) => why,
+            other => panic!("{other:?}"),
+        }
+    }
+    let closed = read(|follows, loss| loss.told(follows, CLOSED.into())).await;
+    assert_eq!(closed, Phrase::from(CLOSED));
+    let stopped = |follows: &Follows, loss: &Loss| {
+        follows.lost("the node stopped");
+        loss.told(follows, CLOSED.into());
+    };
+    assert_eq!(read(stopped).await, own("the node stopped"));
+}

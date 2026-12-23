@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::future::poll_fn;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError, Weak};
 
+use ducktape_locale::{Both, Phrase, Tongue};
 use futures::future::{Either, select};
 use futures::{Stream, StreamExt as _};
 
@@ -23,12 +24,13 @@ pub(crate) struct Session {
 /// The session as it stands, with what its node named when it was opened.
 struct Open {
     follows: Follows,
+    loss: Loss,
     capabilities: Capabilities,
 }
 
 /// Where a node of this session tells what is asked of it.
 pub(crate) enum On<Held> {
-    Session(Held),
+    Session(Held, Loss),
     /// A node that names no follows on a session: a socket each.
     Socket(Capabilities),
 }
@@ -61,7 +63,7 @@ impl Session {
         let holds = |open: &Open| {
             let held = ask(&open.follows, &open.capabilities)?;
             client.heard_capabilities(open.capabilities.clone());
-            Some(On::Session(held))
+            Some(On::Session(held, open.loss.clone()))
         };
         if let Some(held) = self.open.lock().await.as_ref().and_then(holds) {
             return Ok(held);
@@ -80,20 +82,25 @@ impl Session {
         let node = client.http().duplex(&url).await?;
         let opened = Open {
             follows: Follows::default(),
+            loss: Loss::default(),
             capabilities,
         };
-        let held = holds(&opened).ok_or_else(|| Error::Transport(own(CLOSED)))?;
-        drop(rt::task::spawn(driven(node, opened.follows.clone())));
+        let held = holds(&opened).ok_or_else(|| Error::Transport(CLOSED.into()))?;
+        drop(rt::task::spawn(driven(
+            node,
+            opened.follows.clone(),
+            opened.loss.clone(),
+        )));
         *open = Some(opened);
         Ok(held)
     }
 }
 
-async fn driven((node, mut told): Duplex, follows: Follows) {
+async fn driven((node, mut told): Duplex, follows: Follows, loss: Loss) {
     let asking = async {
         while let Some(ask) = poll_fn(|cx| follows.poll_ask(cx)).await {
             if node.unbounded_send(ask).is_err() {
-                return follows.lost(CLOSED);
+                return loss.told(&follows, CLOSED.into());
             }
         }
     };
@@ -101,8 +108,8 @@ async fn driven((node, mut told): Duplex, follows: Follows) {
         loop {
             match told.next().await {
                 Some(Ok(told)) => follows.heard(&told),
-                Some(Err(error)) => return follows.lost(&error.to_string()),
-                None => return follows.lost(CLOSED),
+                Some(Err(error)) => return loss.told(&follows, why(error)),
+                None => return loss.told(&follows, CLOSED.into()),
             }
         }
     };
@@ -111,12 +118,35 @@ async fn driven((node, mut told): Duplex, follows: Follows) {
     }
 }
 
-const CLOSED: &str = "the node closed the session";
+const CLOSED: Both<&str> = Both::new("the node closed the session", "노드가 연결을 닫았습니다");
 
-pub(crate) fn ended(ended: Ended) -> Error {
-    match ended {
-        Ended::Refused { status, body } => refusal(status, true, &body),
-        Ended::Cut(why) | Ended::Lost(why) => Error::Transport(own(why)),
+fn why(error: Error) -> Phrase {
+    match error {
+        Error::Unreachable(why) | Error::Transport(why) | Error::Offline(why) => why,
+        error => error.said(),
+    }
+}
+
+/// Why this side says the session ended. `Follows` hands its readers one text, so what was said is kept here
+/// in both languages, and a reader told that text gets it; what the node said stays in the node's words.
+#[derive(Clone, Default)]
+pub(crate) struct Loss(Arc<OnceLock<Phrase>>);
+
+impl Loss {
+    fn told(&self, follows: &Follows, why: Phrase) {
+        follows.lost(self.0.get_or_init(|| why).of(Tongue::English));
+    }
+
+    pub(crate) fn ended(&self, ended: Ended) -> Error {
+        let said = |told: &str| {
+            let said = self.0.get()?;
+            (said.of(Tongue::English).as_str() == told).then(|| said.clone())
+        };
+        match ended {
+            Ended::Refused { status, body } => refusal(status, true, &body),
+            Ended::Cut(why) => Error::Transport(own(why)),
+            Ended::Lost(why) => Error::Transport(said(&why).unwrap_or_else(|| own(why))),
+        }
     }
 }
 
@@ -124,22 +154,36 @@ pub(crate) fn ended(ended: Ended) -> Error {
 pub(crate) fn pushes(
     session: Arc<Session>,
     following: Following,
+    loss: Loss,
 ) -> impl Stream<Item = Result<Pushed>> {
     futures::stream::unfold(
-        (session, following),
-        |(session, mut following)| async move {
+        (session, following, loss),
+        |(session, mut following, loss)| async move {
             let pushed = poll_fn(|cx| following.poll_next(cx)).await?;
-            Some((pushed.map_err(ended), (session, following)))
+            Some((
+                pushed.map_err(|ended| loss.ended(ended)),
+                (session, following, loss),
+            ))
         },
     )
 }
 
 /// The heads, holding the session as [`pushes`] does.
-pub(crate) fn heads(session: Arc<Session>, heads: Heads) -> impl Stream<Item = Result<Head>> {
-    futures::stream::unfold((session, heads), |(session, mut heads)| async move {
-        let head = poll_fn(|cx| heads.poll_next(cx)).await?;
-        Some((head.map_err(ended), (session, heads)))
-    })
+pub(crate) fn heads(
+    session: Arc<Session>,
+    heads: Heads,
+    loss: Loss,
+) -> impl Stream<Item = Result<Head>> {
+    futures::stream::unfold(
+        (session, heads, loss),
+        |(session, mut heads, loss)| async move {
+            let head = poll_fn(|cx| heads.poll_next(cx)).await?;
+            Some((
+                head.map_err(|ended| loss.ended(ended)),
+                (session, heads, loss),
+            ))
+        },
+    )
 }
 
 #[cfg(all(test, not(target_family = "wasm")))]

@@ -592,8 +592,8 @@ impl Client {
     /// The writes `follow` is told: on the one session the node's follows share, where it serves them, else
     /// on a `/v1/changes` socket.
     async fn writes(&self, follow: wire::Follow) -> Result<rt::BoxStream<'static, Result<Change>>> {
-        let following = match self.on_session(|_| follow.clone()).await? {
-            session::On::Session(following) => following,
+        let (following, loss) = match self.on_session(|_| follow.clone()).await? {
+            session::On::Session(following, loss) => (following, loss),
             session::On::Socket(_) => {
                 let keys = match follow.keys {
                     true => "?keys",
@@ -603,7 +603,7 @@ impl Client {
                 return self.follow::<Change>(path).await;
             }
         };
-        let pushed = session::pushes(self.session.clone(), following);
+        let pushed = session::pushes(self.session.clone(), following, loss);
         Ok(Box::pin(pushed.filter_map(|pushed| {
             std::future::ready(pushed.map(changed).transpose())
         })))
@@ -618,9 +618,9 @@ impl Client {
     ) -> Result<(Watching, rt::BoxStream<'static, Result<Pushed>>)> {
         let named = |serves: &capabilities::Capabilities| serves.follow(program, writes.clone());
         let follow = match self.on_session(named).await? {
-            session::On::Session(following) => {
+            session::On::Session(following, loss) => {
                 let watching = Watching(Way::Session(following.watching()));
-                let pushed = session::pushes(self.session.clone(), following);
+                let pushed = session::pushes(self.session.clone(), following, loss);
                 return Ok((watching, Box::pin(pushed)));
             }
             session::On::Socket(serves) => named(&serves),
@@ -650,8 +650,9 @@ impl Client {
                     follows.follow(pass.clone(), asks(serves))
                 };
                 let on = self.session.on(self, asked).await?;
-                if let session::On::Session(following) = &on {
-                    following.opened().await.map_err(session::ended)?;
+                if let session::On::Session(following, loss) = &on {
+                    let opened = following.opened().await;
+                    opened.map_err(|ended| loss.ended(ended))?;
                 }
                 Ok(on)
             }
@@ -690,8 +691,8 @@ impl Client {
 
     async fn heads_opened(&self) -> Result<rt::BoxStream<'static, Result<Head>>> {
         let on = self.session.on(self, |follows, _| follows.heads()).await?;
-        if let session::On::Session(heads) = on {
-            return Ok(Box::pin(session::heads(self.session.clone(), heads)));
+        if let session::On::Session(heads, loss) = on {
+            return Ok(Box::pin(session::heads(self.session.clone(), heads, loss)));
         }
         let socket = self.http.socket_kept(&ws(&self.url(route::HEADS))).await?;
         Ok(Box::pin(socket.map(|message| {

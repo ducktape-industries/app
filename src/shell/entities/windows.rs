@@ -460,13 +460,14 @@ impl Windows {
         }
         let origin = self.common.known.read(cx).get().named(&there.origin);
         let chain = &there.chain;
-        self.unreached(
-            phrase(
+        let elsewhere = Phrase::each(|tongue| {
+            let origin = origin.of(tongue);
+            tongue.says(
                 format!("{origin} is a node of {chain}, not of this network."),
                 format!("{origin}은(는) 이 네트워크가 아니라 {chain}의 노드입니다."),
-            ),
-            cx,
-        );
+            )
+        });
+        self.unreached(elsewhere, cx);
     }
 
     fn try_nothing(&mut self, cx: &mut Context<Self>) {

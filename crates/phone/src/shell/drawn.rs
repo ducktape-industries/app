@@ -18,7 +18,7 @@ pub(super) struct Heading {
     pub(super) connected: bool,
     pub(super) connecting: bool,
     pub(super) link: Link,
-    pub(super) reaching: String,
+    pub(super) reaching: Phrase,
     pub(super) error: Phrase,
 }
 

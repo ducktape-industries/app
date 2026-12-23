@@ -104,33 +104,45 @@ pub fn told(error: &(dyn std::error::Error + 'static)) -> Option<Phrase> {
 /// ([`crate::NOT_A_NODE`]), the connect step's own timeout; `None` for any
 /// other. `device` is what the person calls this device ("phone",
 /// "computer"): the network it is on is this device's.
-pub fn unreachable(host: &str, message: &str, device: &Phrase) -> Option<Phrase> {
+pub fn unreachable(host: &Phrase, message: &str, device: &Phrase) -> Option<Phrase> {
     if message.contains("error sending request") {
-        let (english, korean) = (device.of(Tongue::English), device.of(Tongue::Korean));
-        return Some(phrase(
-            format!(
-                "Nothing answered at {host}. Check the address, and that the node is up and \
-                 reachable from this {english}'s network."
-            ),
-            format!(
-                "{host}에서 아무 응답이 없습니다. 주소가 맞는지, 노드가 켜져 있고 이 {korean}의 네트워크에서 \
-                 닿을 수 있는지 확인하세요."
-            ),
-        ));
+        return Some(Phrase::each(|tongue| {
+            let (host, device) = (host.of(tongue), device.of(tongue));
+            tongue.says(
+                format!(
+                    "Nothing answered at {host}. Check the address, and that the node is up and \
+                     reachable from this {device}'s network."
+                ),
+                format!(
+                    "{host}에서 아무 응답이 없습니다. 주소가 맞는지, 노드가 켜져 있고 이 {device}의 \
+                     네트워크에서 닿을 수 있는지 확인하세요."
+                ),
+            )
+        }));
     }
     if message.contains(crate::NOT_A_NODE) {
-        return Some(phrase(
-            format!("Something answered at {host}, but not a ducktape node. Check the address."),
-            format!("{host}에서 응답이 왔지만 ducktape 노드가 아닙니다. 주소를 확인하세요."),
-        ));
+        return Some(Phrase::each(|tongue| {
+            let host = host.of(tongue);
+            tongue.says(
+                format!(
+                    "Something answered at {host}, but not a ducktape node. Check the address."
+                ),
+                format!("{host}에서 응답이 왔지만 ducktape 노드가 아닙니다. 주소를 확인하세요."),
+            )
+        }));
     }
     if message.contains("did not answer in time") {
-        return Some(phrase(
-            format!("{host} has not answered. Check that the node is running, then Connect again."),
-            format!(
-                "{host}이(가) 응답하지 않습니다. 노드가 켜져 있는지 확인한 뒤 다시 연결하세요."
-            ),
-        ));
+        return Some(Phrase::each(|tongue| {
+            let host = host.of(tongue);
+            tongue.says(
+                format!(
+                    "{host} has not answered. Check that the node is running, then Connect again."
+                ),
+                format!(
+                    "{host}이(가) 응답하지 않습니다. 노드가 켜져 있는지 확인한 뒤 다시 연결하세요."
+                ),
+            )
+        }));
     }
     None
 }
@@ -186,7 +198,7 @@ mod tests {
     #[test]
     fn a_transport_failure_names_the_node_not_the_raw_error() {
         let sentence = unreachable(
-            "127.0.0.1:33835",
+            &own("127.0.0.1:33835"),
             "error sending request for url (http://127.0.0.1:33835/v1/status)",
             &phrase("phone", "휴대폰"),
         );
@@ -200,7 +212,7 @@ mod tests {
             )
         );
         let other = unreachable(
-            "example.com",
+            &phrase("the node", "이 노드"),
             &format!("node answered 301: {}", crate::NOT_A_NODE),
             &phrase("computer", "컴퓨터"),
         );
@@ -208,7 +220,13 @@ mod tests {
             other
                 .as_ref()
                 .map(|other| other.of(Tongue::English).as_str()),
-            Some("Something answered at example.com, but not a ducktape node. Check the address.")
+            Some("Something answered at the node, but not a ducktape node. Check the address.")
+        );
+        assert_eq!(
+            other
+                .as_ref()
+                .map(|other| other.of(Tongue::Korean).as_str()),
+            Some("이 노드에서 응답이 왔지만 ducktape 노드가 아닙니다. 주소를 확인하세요.")
         );
     }
 }
