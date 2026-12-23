@@ -1,7 +1,8 @@
 #!/bin/sh
 # Runs the tests of the page and of what the browser keeps for it in headless Chrome: the lock's
 # wasm-bindgen test runner over Chrome for Testing's headless shell and its driver, each fetched once
-# under $CARGO_HOME's cache at the version and digest named here.
+# under $CARGO_HOME's cache at the version and digest named here. They build with no debug info, which
+# the runner reads whole and drops before the page loads.
 set -eu
 root=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$root"
@@ -47,4 +48,4 @@ cat > "$kept/webdriver.json" << J
 J
 for crate in web-shell web-store; do cp "$kept/webdriver.json" "crates/$crate/webdriver.json"; done
 trap 'rm -f crates/web-shell/webdriver.json crates/web-store/webdriver.json' EXIT
-${CARGO_TEST:-cargo} test --locked --target wasm32-unknown-unknown -p ducktape-web-shell -p ducktape-web-store --lib "$@"
+CARGO_PROFILE_TEST_DEBUG=0 ${CARGO_TEST:-cargo} test --locked --target wasm32-unknown-unknown -p ducktape-web-shell -p ducktape-web-store --lib "$@"
