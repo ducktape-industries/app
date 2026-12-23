@@ -471,8 +471,9 @@ front again. The next launch reopens the route it was at, and its view starts
 from that state, whether or not a node answers. The state waits until a view
 starts from it, however many times the app goes before that, and until that view
 draws it is still what the pane leaves (`View::from`, `Seat::holds`). Its copy on
-disk ends only once the view drew with the app in front (`Seat::drew_in_front`)
-or its pane closed, so an app that ends between the two opens with it again. A
+disk ends only once the view drew with the app in front (`Seat::drew_in_front`),
+or its pane closed after it drew or failed, so an app that ends between the two
+opens with it again. A pane closed before that leaves it waiting where it lies. A
 state is a pane's to take up: one made ahead for no pane (`Preload::Seat`) takes
 none, and starts again for the pane that claims it where a state waits
 (`Mounted::starts_again`). Whose state it is, is known before a node answers: the
@@ -481,6 +482,17 @@ account a node last named for this device's key is kept with the network
 name), and both the key to open and the account it holds stand on it until a node
 names one again. No view starts while that key is still opening
 (`On::session_past_the_keys_opening`), since until then it could be anyone's.
+
+What a pane left as it closed is there for the next pane at its place, and how
+long depends on the view (`LeftFor::of_a_closed_pane` in
+`crates/host/src/runtime/left.rs`). A view built at wire level 95 or later keeps
+what a person wrote in its own store and never in its state alone; the view
+SDK's README asks that of every view (`crates/sdk/view/README.md` in programs,
+"never only in its snapshot"). So its closed panes' states end with the run and
+the next start clears them, and a view that keeps unsent words in its state
+alone loses them at a restart. A view built before level 95 was never asked:
+what its closed pane left is kept sealed as well, until a pane starts from it.
+Without a key store it lies there as it was.
 
 ## Updates
 

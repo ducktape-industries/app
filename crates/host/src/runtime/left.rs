@@ -1,6 +1,6 @@
 //! A pane's view state past its instance: the snapshot its view handed over, kept beside its program's store for the
-//! next pane opened on the same route. What a pane that closed left lasts no longer than the app runs, and each start
-//! clears it; what stands open as the app goes is kept sealed until a pane starts from it (`former`).
+//! next pane opened on the same route. What a pane that closed left lasts as long as the app runs, or, where its view
+//! keeps what a person wrote nowhere else, until a pane starts from it, as what stands open as the app goes (`former`).
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
@@ -13,39 +13,60 @@ mod former;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]
-pub(crate) use tests::{a_key_every_test_shares, an_older_build_left};
+pub(crate) use tests::{a_key_every_test_shares, an_older_build_left, waits_sealed};
 
 pub(super) const THIS_RUN: &str = "run";
 const IN_TURN: &str = "left";
+const KEEPS_ITS_OWN_WORDS: u32 = 95;
 
 type States = Mutex<HashMap<PathBuf, State>>;
 
 /// Who a state is left for.
 pub(super) enum LeftFor {
     ThisRun(PathBuf),
+    UntilOpened(PathBuf),
     NextStart(PathBuf),
 }
 
 impl LeftFor {
+    pub(super) fn of_a_closed_pane(path: PathBuf, wire: &str) -> Self {
+        match super::view::level(wire) < KEEPS_ITS_OWN_WORDS {
+            true => Self::UntilOpened(path),
+            false => Self::ThisRun(path),
+        }
+    }
+
     pub(super) fn keep(self, state: Vec<u8>) {
         match self {
             Self::ThisRun(path) => keep(path, state),
+            Self::UntilOpened(path) => {
+                former::keep_past_this_run(path.clone(), state.clone());
+                keep_as(path, state, true);
+            }
             Self::NextStart(path) => former::keep(path, state),
         }
     }
 }
 
+struct Leave {
+    outlives_this_run: bool,
+}
+
 #[derive(Clone)]
 enum State {
-    Unwritten(Arc<()>, Arc<Vec<u8>>),
-    Written(Arc<()>),
+    Unwritten(Arc<Leave>, Arc<Vec<u8>>),
+    Written(Arc<Leave>),
 }
 
 impl State {
-    fn is_of(&self, leave: &Arc<()>) -> bool {
+    fn leave(&self) -> &Arc<Leave> {
         match self {
-            Self::Unwritten(its, _) | Self::Written(its) => Arc::ptr_eq(its, leave),
+            Self::Unwritten(its, _) | Self::Written(its) => its,
         }
+    }
+
+    fn is_of(&self, leave: &Arc<Leave>) -> bool {
+        Arc::ptr_eq(self.leave(), leave)
     }
 }
 
@@ -87,7 +108,11 @@ pub(super) fn located(
 }
 
 pub(super) fn keep(path: PathBuf, state: Vec<u8>) {
-    let (leave, state) = (Arc::new(()), Arc::new(state));
+    keep_as(path, state, false);
+}
+
+fn keep_as(path: PathBuf, state: Vec<u8>, outlives_this_run: bool) {
+    let (leave, state) = (Arc::new(Leave { outlives_this_run }), Arc::new(state));
     let mut states_now = lock(states());
     let unwritten = State::Unwritten(leave.clone(), state.clone());
     states_now.insert(path.clone(), unwritten);
@@ -105,7 +130,7 @@ pub(super) fn keep(path: PathBuf, state: Vec<u8>) {
 
 /// Who left a state.
 enum LeftBy {
-    ThisRun(Arc<()>),
+    ThisRun(Arc<Leave>),
     Former(former::Former),
 }
 
@@ -128,6 +153,9 @@ impl Left {
         let mut states_now = lock(states());
         if (states_now.get(&path)).is_some_and(|state| state.is_of(leave)) {
             states_now.remove(&path);
+            if leave.outlives_this_run {
+                former::forget(path.clone(), former::Former::Closed);
+            }
             super::kernel::in_turn(IN_TURN, move || async move {
                 let _ = crate::disk::change(&path, |_| Ok(None)).await;
             });
@@ -138,12 +166,30 @@ impl Left {
         matches!(self.by, LeftBy::Former(_))
     }
 
-    /// The instance started from this state drew with the app in front, or its pane closed.
+    /// The instance started from this state drew with the app in front, or its pane closed after it drew or failed.
     pub(super) fn ended(self) {
         if let LeftBy::Former(former) = self.by {
             former::forget(self.path, former);
         }
     }
+
+    /// Its pane closed before the instance drew: it waits again for as long as whoever left it had it wait.
+    pub(super) fn closed_undrawn(self) {
+        let Self { path, by, state } = self;
+        match by {
+            LeftBy::ThisRun(leave) if leave.outlives_this_run => {
+                LeftFor::UntilOpened(path).keep(state)
+            }
+            LeftBy::ThisRun(_) => LeftFor::ThisRun(path).keep(state),
+            LeftBy::Former(former::Former::Closed) if a_newer_one_took_its_place(&path) => {}
+            LeftBy::Former(former) => former::wait_again(path, former),
+        }
+    }
+}
+
+fn a_newer_one_took_its_place(path: &Path) -> bool {
+    let states_now = lock(states());
+    (states_now.get(path)).is_some_and(|state| state.leave().outlives_this_run)
 }
 
 fn opens_on(
@@ -199,7 +245,7 @@ pub(super) fn of_this_run(
     Some((path, state))
 }
 
-fn left_in_this_run(path: &Path) -> Option<(Arc<()>, Vec<u8>)> {
+fn left_in_this_run(path: &Path) -> Option<(Arc<Leave>, Vec<u8>)> {
     let state = lock(states()).get(path).cloned()?;
     Some(match state {
         State::Unwritten(leave, state) => (leave, Arc::unwrap_or_clone(state)),

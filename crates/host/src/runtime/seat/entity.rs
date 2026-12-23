@@ -71,6 +71,11 @@ enum Holds {
     },
 }
 
+enum Going {
+    Pane,
+    App,
+}
+
 /// Whether the app is in the background (`Backgrounded`).
 fn parked_where_it_revives(
     mounted: &Arc<Mutex<Mounted>>,
@@ -1044,7 +1049,7 @@ impl Seat {
         if backgrounded(cx) {
             return;
         }
-        if let Some(left) = self.left(LeftFor::ThisRun) {
+        if let Some(left) = self.left(Going::Pane) {
             cx.spawn(async move |_: &mut gpui_kit::AsyncApp| left.await)
                 .detach();
         }
@@ -1068,23 +1073,30 @@ impl Seat {
         }
     }
 
-    fn left(&mut self, to: fn(PathBuf) -> LeftFor) -> Option<impl Future<Output = ()> + use<>> {
+    fn left(&mut self, going: Going) -> Option<impl Future<Output = ()> + use<>> {
         let mut locked = lock(&self.mounted);
-        let path = match self.holds(&locked)? {
-            Holds::Drawn(path) => path,
-            Holds::Undrawn {
-                path,
-                state,
-                on_disk,
-            } => {
-                match to(path) {
-                    LeftFor::NextStart(_) if on_disk => {}
-                    to => to.keep(state),
-                }
+        let holds = self.holds(&locked)?;
+        let view = match &mut locked.slot {
+            Slot::Ready(view) => Some(view),
+            _ => None,
+        };
+        let to = match (holds, going) {
+            (Holds::Drawn(path), Going::App) => LeftFor::NextStart(path),
+            (Holds::Drawn(path), Going::Pane) => {
+                LeftFor::of_a_closed_pane(path, &view?.listing.wire)
+            }
+            (Holds::Undrawn { .. }, Going::Pane) => {
+                let view = view.filter(|view| view.fault.is_none())?;
+                view.from.take()?.closed_undrawn();
+                return None;
+            }
+            (Holds::Undrawn { on_disk: true, .. }, Going::App) => return None,
+            (Holds::Undrawn { path, state, .. }, Going::App) => {
+                LeftFor::NextStart(path).keep(state);
                 return None;
             }
         };
-        let leaving = locked.leave_state(to(path));
+        let leaving = locked.leave_state(to);
         drop(locked);
         self._landing = None;
         self.in_flight = None;
@@ -1122,7 +1134,7 @@ impl Seat {
 
     pub(crate) fn quit(&mut self, cx: &mut App) -> Vec<LocalBoxFuture<'static, ()>> {
         let mut left = self.frames.quit(cx);
-        left.extend((self.left(LeftFor::NextStart)).map(|left| left.boxed_local()));
+        left.extend((self.left(Going::App)).map(|left| left.boxed_local()));
         left
     }
 

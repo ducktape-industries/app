@@ -1,6 +1,6 @@
 //! View states past the run they were left in, each sealed under a key the device's key store keeps: what stood open as
-//! the app last went, and what builds that kept every state left on disk as it was, which a start seals. The next
-//! instance seated on one's place starts from it, whatever was left there since, and only that instance ends it.
+//! the app last went, and what a closed pane left: one of a build that kept each state as it was, which a start seals,
+//! or of a view that keeps a person's words nowhere else. The instance that starts from it ends it, or a newer one.
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, OnceLock};
@@ -27,14 +27,14 @@ type Key = [u8; 32];
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 pub(super) enum Former {
     StoodOpen,
-    AnOlderBuild,
+    Closed,
 }
 
 impl Former {
     fn kinds(self) -> &'static [&'static str] {
         match self {
             Self::StoodOpen => &[STOOD_OPEN],
-            Self::AnOlderBuild => &[AS_IT_WAS, SEALED],
+            Self::Closed => &[AS_IT_WAS, SEALED],
         }
     }
 
@@ -99,9 +99,44 @@ fn seal_one(key: &Key, copy: &Path) -> Result<(), String> {
 
 fn write_sealed(key: &Key, state: &[u8], to: &Path) -> Result<(), String> {
     let sealed = kept::seal(key, drawn()?, LABEL, state).ok_or("it does not seal")?;
+    write(&sealed, to)
+}
+
+fn write(bytes: &[u8], to: &Path) -> Result<(), String> {
     let folder = to.parent().unwrap_or(to);
-    let done = std::fs::create_dir_all(folder).and_then(|()| atomic_write(to, &sealed, true));
+    let done = std::fs::create_dir_all(folder).and_then(|()| atomic_write(to, bytes, true));
     done.map_err(|error| error.to_string())
+}
+
+/// This run opens the place with the state it holds itself.
+pub(super) fn keep_past_this_run(path: PathBuf, state: Vec<u8>) {
+    take_up(path.clone(), Former::Closed);
+    kernel::in_turn(IN_TURN, move || async move {
+        if let Err(why) = keep_closed(key_held().await, &path, &state) {
+            tracing::warn!(target: "ducktape::app", path = %path.display(), why, "what a closed pane left ends with this run");
+        }
+    });
+}
+
+pub(super) fn keep_closed(
+    key: Result<Key, KeyRefusal>,
+    path: &Path,
+    state: &[u8],
+) -> Result<(), String> {
+    let as_it_was = beside(path, AS_IT_WAS);
+    let sealed = key
+        .map_err(|refusal| for_the_log(&refusal))
+        .and_then(|key| write_sealed(&key, state, &beside(path, SEALED)));
+    match sealed {
+        Ok(()) => {
+            let _ = std::fs::remove_file(as_it_was);
+            Ok(())
+        }
+        Err(why) => {
+            tracing::warn!(target: "ducktape::app", path = %path.display(), why, "what a closed pane left is not sealed");
+            write(state, &as_it_was)
+        }
+    }
 }
 
 pub(super) fn keep(path: PathBuf, state: Vec<u8>) {
@@ -128,7 +163,7 @@ pub(super) fn beside(path: &Path, kind: &str) -> PathBuf {
 }
 
 pub(super) fn waits(path: &Path) -> bool {
-    let waiting = [Former::StoodOpen, Former::AnOlderBuild].into_iter();
+    let waiting = [Former::StoodOpen, Former::Closed].into_iter();
     waiting
         .filter(|former| !former.is_taken_up(path))
         .flat_map(Former::kinds)
@@ -142,14 +177,14 @@ pub(super) async fn read(path: &Path) -> Option<(Former, Vec<u8>)> {
     {
         return Some((Former::StoodOpen, stood_open));
     }
-    if Former::AnOlderBuild.is_taken_up(path) {
+    if Former::Closed.is_taken_up(path) {
         return None;
     }
     let older = match at(AS_IT_WAS) {
         Some(as_it_was) => as_it_was,
         None => opened_aside(at(SEALED)).await?,
     };
-    Some((Former::AnOlderBuild, older))
+    Some((Former::Closed, older))
 }
 
 async fn opened_aside(sealed: Option<Vec<u8>>) -> Option<Vec<u8>> {
@@ -171,6 +206,10 @@ async fn opened(sealed: &[u8]) -> Option<Vec<u8>> {
 
 pub(super) fn take_up(path: PathBuf, former: Former) {
     lock(taken_up()).insert((path, former));
+}
+
+pub(super) fn wait_again(path: PathBuf, former: Former) {
+    lock(taken_up()).remove(&(path, former));
 }
 
 pub(super) fn forget(path: PathBuf, former: Former) {
@@ -216,4 +255,9 @@ fn drawn<const N: usize>() -> Result<[u8; N], String> {
 #[cfg(test)]
 pub(super) fn sealed_copy(path: &Path) -> PathBuf {
     beside(path, SEALED)
+}
+
+#[cfg(test)]
+pub(super) fn a_run_begins_at(path: &Path) {
+    lock(taken_up()).retain(|(taken, _)| taken != path);
 }

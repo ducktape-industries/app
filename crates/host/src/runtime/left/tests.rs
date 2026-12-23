@@ -1,5 +1,5 @@
-//! How long a left state lasts: until an instance took it up, and never past the run that kept it. What an older build
-//! left is sealed by a start and given back at its place.
+//! How long a left state lasts: until an instance took it up, and past the run that kept it only sealed, of a view that
+//! keeps a person's words nowhere else. What an older build left is sealed by a start and given back at its place.
 use std::path::Path;
 
 use ducktape_locale::Phrase;
@@ -43,6 +43,166 @@ pub(crate) fn an_older_build_left(path: &Path, words: &[u8]) -> PathBuf {
     let copy = former::beside(path, "left");
     written(&copy, words);
     copy
+}
+
+pub(crate) fn waits_sealed(path: &Path) -> bool {
+    former::sealed_copy(path).exists()
+}
+
+fn the_app_starts_again(path: &Path) {
+    settled();
+    lock(states()).remove(path);
+    former::a_run_begins_at(path);
+    settle_former_runs();
+    settled();
+}
+
+fn a_pane_closed(path: &Path, wire: &str, words: &[u8]) {
+    LeftFor::of_a_closed_pane(path.to_owned(), wire).keep(words.to_vec());
+    settled();
+}
+
+#[test]
+fn a_view_from_before_level_95_opens_after_a_restart_with_what_its_closed_pane_left() {
+    for wire in ["94", ""] {
+        let connection = on_a_network();
+        let path = path_on(&connection);
+        a_pane_closed(&path, wire, WORDS);
+        let same_run = found_on(&connection).expect("a state of this run");
+        assert_eq!(same_run.state, WORDS);
+        the_app_starts_again(&path);
+        assert!(!path.exists(), "it still lies there as it was");
+        let sealed = std::fs::read(former::sealed_copy(&path)).expect("a sealed copy");
+        assert!(!sealed.windows(WORDS.len()).any(|at| at == WORDS));
+        let left = found_on(&connection).expect("the words only that state holds");
+        assert_eq!(left.state, WORDS);
+        left.taken_up();
+        left.ended();
+        settled();
+        assert!(!waits_sealed(&path));
+        assert!(found_on(&connection).is_none());
+    }
+}
+
+#[test]
+fn a_view_from_level_95_on_leaves_nothing_past_the_run() {
+    let connection = on_a_network();
+    let path = path_on(&connection);
+    a_pane_closed(&path, "95", WORDS);
+    assert!(found_on(&connection).is_some());
+    assert!(!waits_sealed(&path));
+    the_app_starts_again(&path);
+    assert!(!path.exists());
+    assert!(found_on(&connection).is_none());
+}
+
+#[test]
+fn what_an_older_views_pane_left_ends_with_the_pane_that_opens_it_in_the_same_run() {
+    let connection = on_a_network();
+    let path = path_on(&connection);
+    a_pane_closed(&path, "94", WORDS);
+    let left = found_on(&connection).expect("a state of this run");
+    left.taken_up();
+    left.ended();
+    the_app_starts_again(&path);
+    assert!(!waits_sealed(&path));
+    assert!(found_on(&connection).is_none());
+}
+
+#[test]
+fn a_place_an_older_views_pane_left_again_waits_with_the_newer_state() {
+    let connection = on_a_network();
+    let path = path_on(&connection);
+    an_older_build_left(&path, WORDS);
+    settle_former_runs();
+    a_pane_closed(&path, "94", b"the newer");
+    let same_run = found_on(&connection).expect("a state of this run");
+    assert_eq!(same_run.state, b"the newer");
+    the_app_starts_again(&path);
+    let left = found_on(&connection).expect("the newer state");
+    assert_eq!(left.state, b"the newer");
+}
+
+#[test]
+fn what_no_key_store_can_seal_as_a_pane_closes_waits_as_it_was() {
+    let connection = on_a_network();
+    let path = path_on(&connection);
+    let no_store = Err(KeyRefusal::NoStore(Phrase::as_is("no key store")));
+    former::keep_closed(no_store, &path, WORDS).expect("a copy as it was");
+    assert!(!waits_sealed(&path));
+    let left = found_on(&connection).expect("what the closed pane left");
+    assert_eq!(left.state, WORDS);
+}
+
+#[test]
+fn a_state_whose_pane_closed_before_it_drew_waits_as_long_as_whoever_left_it_had_it_wait() {
+    let left_by: [fn(&Path); 3] = [
+        |path| drop(an_older_build_left(path, WORDS)),
+        |path| LeftFor::NextStart(path.to_owned()).keep(WORDS.to_vec()),
+        |path| a_pane_closed(path, "94", WORDS),
+    ];
+    for leave in left_by {
+        let connection = on_a_network();
+        let path = path_on(&connection);
+        leave(&path);
+        settled();
+        for _ in 0..2 {
+            let left = found_on(&connection).expect("words no pane showed");
+            assert_eq!(left.state, WORDS);
+            left.taken_up();
+            left.closed_undrawn();
+            the_app_starts_again(&path);
+        }
+        let left = found_on(&connection).expect("words no pane showed");
+        assert_eq!(left.state, WORDS);
+    }
+}
+
+#[test]
+fn a_state_for_this_run_whose_pane_closed_before_it_drew_ends_with_the_run() {
+    let connection = on_a_network();
+    let path = path_on(&connection);
+    a_pane_closed(&path, "95", WORDS);
+    let left = found_on(&connection).expect("a state of this run");
+    left.taken_up();
+    left.closed_undrawn();
+    assert!(found_on(&connection).is_some());
+    the_app_starts_again(&path);
+    assert!(found_on(&connection).is_none());
+}
+
+#[test]
+fn what_stood_open_and_closed_before_it_drew_leaves_an_older_builds_copy_where_it_waits() {
+    let connection = on_a_network();
+    let path = path_on(&connection);
+    an_older_build_left(&path, WORDS);
+    LeftFor::NextStart(path.clone()).keep(b"as it stood".to_vec());
+    the_app_starts_again(&path);
+    let stood = found_on(&connection).expect("what stood open");
+    stood.taken_up();
+    stood.closed_undrawn();
+    the_app_starts_again(&path);
+    let stood = found_on(&connection).expect("what stood open");
+    assert_eq!(stood.state, b"as it stood");
+    stood.taken_up();
+    let older = found_on(&connection).expect("what the older build left");
+    assert_eq!(older.state, WORDS);
+}
+
+#[test]
+fn a_newer_state_left_while_an_older_one_was_not_drawn_yet_opens_one_pane_alone() {
+    let connection = on_a_network();
+    let path = path_on(&connection);
+    an_older_build_left(&path, WORDS);
+    let older = found_on(&connection).expect("what the older build left");
+    older.taken_up();
+    a_pane_closed(&path, "94", b"the newer");
+    older.closed_undrawn();
+    let newer = found_on(&connection).expect("the newer state");
+    assert_eq!(newer.state, b"the newer");
+    newer.taken_up();
+    settled();
+    assert!(found_on(&connection).is_none(), "it opens a second pane");
 }
 
 #[test]

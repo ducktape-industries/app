@@ -4062,6 +4062,91 @@ fn a_pane_that_walked_to_a_place_and_closed_there_leaves_the_older_copy_for_the_
 }
 
 #[gpui_kit::test]
+fn a_pane_closed_on_a_view_from_before_level_95_leaves_its_state_for_the_next_start(
+    cx: &mut TestAppContext,
+) {
+    let network = crate::runtime::Network::new();
+    const PROGRAM: &str = "closed-on-an-older-view";
+    lock(&network.connection).chain = "closed-on-an-older-view-net".into();
+    crate::runtime::left::a_key_every_test_shares();
+    crate::contract::testing::snapshot_to_disk_for_test(true);
+    let (seat, mut native, mounted, _, _, _) = swappable(&network, cx, PROGRAM);
+    let on = lock(&network.connection).clone();
+    let path = crate::runtime::left::located(&on, PROGRAM, "", &None).expect("kept on disk");
+    match &mut lock(&mounted).slot {
+        Slot::Ready(view) => view.listing.wire = "94".into(),
+        _ => panic!("not seated"),
+    }
+    let instance = seat.read_with(&native, |seat, _| seat.instance());
+    let _ = seat.update(&mut native, |seat, cx| seat.hide(cx));
+    crate::runtime::seat::let_go(&network, PROGRAM, instance);
+    native.run_until_parked();
+    crate::runtime::left::settled();
+    crate::contract::testing::snapshot_to_disk_for_test(false);
+    assert!(
+        crate::runtime::left::waits_sealed(&path),
+        "a restart loses what was written there"
+    );
+}
+
+#[gpui_kit::test]
+fn a_pane_closed_before_its_view_drew_leaves_the_older_copy_for_the_next_one(
+    cx: &mut TestAppContext,
+) {
+    let next = next_after_a_close_undrawn(cx, "closed-undrawn", None);
+    assert_eq!(next.expect("the older copy"), b"\x80the place");
+}
+
+#[gpui_kit::test]
+fn a_copy_that_ended_its_view_before_it_drew_ends_with_the_pane(cx: &mut TestAppContext) {
+    let trap = Some("a trap".to_owned());
+    let next = next_after_a_close_undrawn(cx, "ended-undrawn", trap);
+    assert!(next.is_none(), "every pane at that place would end so");
+}
+
+fn next_after_a_close_undrawn(
+    cx: &mut TestAppContext,
+    program: &'static str,
+    fault: Option<String>,
+) -> Option<Vec<u8>> {
+    let network = crate::runtime::Network::new();
+    lock(&network.connection).chain = format!("{program}-net");
+    crate::contract::testing::snapshot_to_disk_for_test(true);
+    let (seat, mut native, mounted, pump, runner, _) = swappable(&network, cx, program);
+    let hash = mark_its_code(&mounted, &runner);
+    let on = lock(&network.connection).clone();
+    let path = crate::runtime::left::located(&on, program, "", &None).expect("kept on disk");
+    let copy = crate::runtime::left::an_older_build_left(&path, b"\x80the place");
+    pump.hold();
+    park_a_start(&network, &mounted, program, &runner, hash);
+    native.update(|_, cx| seat.update(cx, |seat, cx| seat.turn(cx)));
+    native.run_until_parked();
+    let started = || matches!(&lock(&mounted).slot, Slot::Ready(view) if view.from.is_some());
+    while !started() {
+        assert!(pump.release_next(), "it never started from the copy");
+        native.run_until_parked();
+    }
+    if let Slot::Ready(view) = &mut lock(&mounted).slot {
+        view.fault = fault;
+    }
+    let instance = seat.read_with(&native, |seat, _| seat.instance());
+    let _ = seat.update(&mut native, |seat, cx| seat.hide(cx));
+    crate::runtime::seat::let_go(&network, program, instance);
+    pump.at_once();
+    pump.release_all();
+    native.run_until_parked();
+    crate::runtime::left::settled();
+    let next = futures::executor::block_on(crate::runtime::left::found(&on, program, 999, &None));
+    crate::contract::testing::snapshot_to_disk_for_test(false);
+    assert_eq!(
+        next.is_some(),
+        copy.exists(),
+        "it is held for this run alone"
+    );
+    next.map(|left| left.state)
+}
+
+#[gpui_kit::test]
 fn a_seat_whose_start_ends_after_its_pane_left_keeps_the_state_it_was_to_start_from(
     cx: &mut TestAppContext,
 ) {
