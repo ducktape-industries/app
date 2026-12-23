@@ -114,7 +114,10 @@ fn idle_after(work: impl FnOnce()) -> Wait {
     }
 }
 
-pub(crate) fn run(cx: &mut App) {
+pub(crate) fn run(cx: &mut App, begin: fn() -> bool) {
+    if !begin() {
+        return;
+    }
     // SAFETY: `poll` answers as glib's own does
     unsafe { g_main_context_set_poll_func(DEFAULT, Some(poll)) };
     gpui_linux::set_clipboard_wait(clipboard_turn);

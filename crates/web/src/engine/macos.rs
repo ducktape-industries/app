@@ -1,20 +1,45 @@
-//! macOS: Chromium's own pump, sources and a timer on the main run loop that work only while CEF's
-//! loop is on the stack. So once CEF is up its loop runs inside AppKit's for the rest of the
-//! process, serving AppKit, gpui and Chromium alike. README.md has the rest.
+//! macOS: Chromium's own pump, on the main run loop, works only while CEF's loop is on the stack and
+//! ends the process at the end of a pass whose beginning it did not see. So CEF is brought up and
+//! turned in one pass, which lasts as long as the process. README.md has the rest.
 
+use std::cell::Cell;
 use std::ffi::c_void;
 use std::ptr::null_mut;
 
 use gpui_kit::App;
 use objc2_core_foundation::{
-    CFRunLoop, CFRunLoopSource, CFRunLoopSourceContext, kCFRunLoopDefaultMode,
+    CFRunLoop, CFRunLoopMode, CFRunLoopSource, CFRunLoopSourceContext, kCFRunLoopDefaultMode,
 };
 
-/// From a source of its own, outside gpui: the main dispatch queue, which gpui runs on, serves
-/// nothing from inside one of its own blocks.
-/// In the default mode alone: a menu held open or a window dragged runs AppKit's loop in a mode of
-/// its own, and a loop entered from inside one would never let it end.
-pub(crate) fn run(_: &mut App) {
+/// What brings the engine up, and the loop that turns it if it came up.
+struct Engine {
+    begin: fn() -> bool,
+    turn: fn(),
+}
+
+thread_local! {
+    static ASKED: Cell<Option<Engine>> = const { Cell::new(None) };
+}
+
+pub(crate) fn run(_: &mut App, begin: fn() -> bool) {
+    let Some(main) = CFRunLoop::main() else {
+        return;
+    };
+    let turn = cef::run_message_loop;
+    begin_in_a_pass_of(&main, Engine { begin, turn });
+}
+
+fn begin_in_a_pass_of(run_loop: &CFRunLoop, engine: Engine) {
+    ASKED.set(Some(engine));
+    // SAFETY: a constant of CoreFoundation
+    perform_once(run_loop, unsafe { kCFRunLoopDefaultMode }, enter);
+}
+
+fn perform_once(
+    run_loop: &CFRunLoop,
+    mode: Option<&CFRunLoopMode>,
+    perform: unsafe extern "C-unwind" fn(*mut c_void),
+) {
     let mut context = CFRunLoopSourceContext {
         version: 0,
         info: null_mut(),
@@ -25,19 +50,26 @@ pub(crate) fn run(_: &mut App) {
         hash: None,
         schedule: None,
         cancel: None,
-        perform: Some(enter),
+        perform: Some(perform),
     };
     // SAFETY: a version 0 context, copied by the call, whose only callback takes no info
-    let source = unsafe { CFRunLoopSource::new(None, 0, &mut context) };
-    let (Some(source), Some(main)) = (source, CFRunLoop::main()) else {
+    let Some(source) = (unsafe { CFRunLoopSource::new(None, 0, &mut context) }) else {
         return;
     };
-    // SAFETY: a constant of CoreFoundation
-    main.add_source(Some(&source), unsafe { kCFRunLoopDefaultMode });
+    run_loop.add_source(Some(&source), mode);
     source.signal();
-    main.wake_up();
+    run_loop.wake_up();
 }
 
 unsafe extern "C-unwind" fn enter(_: *mut c_void) {
-    cef::run_message_loop();
+    let Some(engine) = ASKED.take() else {
+        return;
+    };
+    if (engine.begin)() {
+        (engine.turn)();
+    }
 }
+
+#[cfg(test)]
+#[path = "macos_tests.rs"]
+mod tests;

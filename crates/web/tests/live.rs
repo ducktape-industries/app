@@ -687,10 +687,6 @@ impl Run {
             })
             .detach()
         });
-        assert!(
-            !page.read_with(&self.cx, |page, _| page.unavailable()),
-            "the web view did not start"
-        );
     }
 
     fn open(&mut self, url: &str) -> (WindowHandle<Page>, Entity<Page>) {
@@ -742,6 +738,10 @@ impl Run {
 
     fn until(&mut self, page: &Entity<Page>, mut done: impl FnMut(&Self) -> bool) {
         loop {
+            assert!(
+                !page.read_with(&self.cx, |page, _| page.unavailable()),
+                "the web view did not start"
+            );
             self.look(page);
             let state = self.state(page);
             let told = format!(

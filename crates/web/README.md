@@ -8,7 +8,9 @@ takes back, forward, reload, stop, find, zoom and print. Nothing here knows of v
 
 - Subprocesses are the app's own binary: `child` is the first thing in `main`, before anything of
   the app starts.
-- CEF starts on the first page, not at app start. On Linux it runs in its setuid sandbox when
+- CEF starts on the first page, not at app start: the page asks for it, and `engine/` brings it up
+  on the loop that turns it. A page opened before then is blank until its browser is made, and one
+  CEF refuses to start for is told as a load that failed. On Linux it runs in its setuid sandbox when
   `chrome-sandbox` beside the binary is root's and setuid, and without one otherwise: releases
   ship no helper. Where an X display exists (`DISPLAY`, XWayland on a Wayland desktop) Chromium
   runs on X11 Ozone, whose clipboard is the desktop's: a windowless browser on Wayland Ozone
@@ -25,9 +27,15 @@ takes back, forward, reload, stop, find, zoom and print. Nothing here knows of v
     foreground task runs `do_message_loop_work`, which turns that context until it is idle; a
     thread then waits on the context's descriptors, until the time its next source is due, and
     wakes the task. Every ask made from another thread shows on one of those descriptors.
-  - macOS (`engine/macos.rs`): Chromium's pump is sources and a timer on the main run loop, which
-    work while CEF's loop is on the stack. `run_message_loop` runs inside AppKit's from the first
-    page to the end of the process, and serves the app's own events and gpui's queue too.
+  - macOS (`engine/macos.rs`): Chromium's pump is sources, a timer and observers on the main run
+    loop. The first two work while CEF's loop is on the stack. The observers count that loop's
+    passes from the moment CEF starts, and the end of a pass they did not see begin ends the
+    process, the app with it. A view opens its page inside a pass that is over right after, so CEF
+    never starts in the page's own call: a source of the run loop's own starts it and calls
+    `run_message_loop`, and that pass lasts to the end of the process, serving the app's own events
+    and gpui's queue too. The source is of the default mode alone: a held menu or a dragged window
+    runs the loop in a mode of its own, which a loop entered inside it would never let end. Nor is
+    it a block of the main queue, which serves gpui nothing from inside one of its own blocks.
     `tests/live.rs` runs its pages there: inside AppKit's loop, woken through gpui's queue and
     ended as gpui's quit ends the app.
 - A page's callbacks run on gpui's thread, CEF's UI thread, in that work: they leave what they

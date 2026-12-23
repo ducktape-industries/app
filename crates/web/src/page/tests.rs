@@ -1,4 +1,4 @@
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 
 use gpui_kit::{
@@ -125,7 +125,7 @@ fn a_page_gets_the_keys_on_press_and_cannot_move_them_after_blur() {
     ));
     let window = cx.add_window({
         let shared = shared.clone();
-        move |window, cx| super::Page::drawing(shared, None, window, cx)
+        move |window, cx| super::Page::drawing(shared, window, cx)
     });
     let mut visual = VisualTestContext::from_window(window.into(), &cx);
     visual.update(|window, _| window.activate_window());
@@ -152,4 +152,35 @@ fn a_page_gets_the_keys_on_press_and_cannot_move_them_after_blur() {
     assert!(!shared.has_keys.get());
     assert_eq!(shared.take_focus.get(), None);
     assert!(visual.update(|window, _| other.is_focused(window)));
+}
+
+#[test]
+fn a_page_opened_before_the_engine_begins_waits_and_is_told_when_it_refuses() {
+    let mut cx = TestAppContext::single();
+    let root = std::path::Path::new("profiles");
+    let first = cx.update(|cx| crate::first_asked(root, cx));
+    let again = cx.update(|cx| crate::first_asked(root, cx));
+    assert!(first);
+    assert!(!again, "one engine, however many pages ask for it");
+    let window = cx.add_window(|window, cx| {
+        let shared = super::Shared::new(Default::default(), "about:blank", false, 1.);
+        super::Page::drawing(Rc::new(shared), window, cx)
+    });
+    let page = window.root(&mut cx).expect("the page in its window");
+    let told = Rc::new(RefCell::new(Vec::new()));
+    cx.update(|cx| {
+        let told = told.clone();
+        cx.subscribe(&page, move |_, state: &crate::PageState, _| {
+            told.borrow_mut().push(state.failed())
+        })
+        .detach();
+    });
+    cx.run_until_parked();
+    assert!(!page.read_with(&cx, |page, _| page.unavailable()));
+    assert!(told.borrow().is_empty());
+
+    assert!(!crate::began(Err("The engine did not start.".into())));
+    cx.run_until_parked();
+    assert!(page.read_with(&cx, |page, _| page.unavailable()));
+    assert_eq!(*told.borrow(), [true]);
 }

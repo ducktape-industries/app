@@ -499,8 +499,6 @@ pub struct Page {
     /// The composition CEF holds, in UTF-16 units of the marked text.
     marked: Option<Range<usize>>,
     key_down_awaiting_text: Cell<Option<(i32, u32)>>,
-    /// Why no page can show here (no sandbox helper, CEF did not start).
-    unavailable: Option<SharedString>,
     /// The context menu on screen.
     menu: Option<crate::menu::Open>,
     told: PageState,
@@ -537,25 +535,20 @@ impl Page {
     /// first page starts CEF with.
     pub fn new(url: &str, profile: PathBuf, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let root = profile.parent().unwrap_or(&profile).to_path_buf();
-        let unavailable = crate::start(&root, cx).err();
+        crate::start(&root, cx);
         let shared = Rc::new(Shared::new(
             profile,
             url,
             !window.is_visible(),
             window.scale_factor(),
         ));
-        let mut page = Self::drawing(shared, unavailable, window, cx);
+        let mut page = Self::drawing(shared, window, cx);
         page.load(url, cx);
         page
     }
 
-    fn drawing(
-        shared: Rc<Shared>,
-        unavailable: Option<SharedString>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
-        if unavailable.is_none() {
+    fn drawing(shared: Rc<Shared>, window: &mut Window, cx: &mut Context<Self>) -> Self {
+        if crate::refused().is_none() {
             crate::register(cx.weak_entity(), shared.clone());
         }
         let focus = cx.focus_handle().tab_stop(true);
@@ -598,7 +591,6 @@ impl Page {
             origin: Rc::default(),
             marked: None,
             key_down_awaiting_text: Cell::new(None),
-            unavailable,
             menu: None,
             told: PageState::default(),
             hidden_by_owner: false,
@@ -845,7 +837,7 @@ impl Page {
     }
 
     pub fn unavailable(&self) -> bool {
-        self.unavailable.is_some()
+        crate::refused().is_some()
     }
 
     pub fn set_hidden(&mut self, hidden: bool, cx: &mut Context<Self>) {
@@ -881,7 +873,7 @@ impl Page {
         let hidden = self.hidden_by_owner;
         let shared = opened.shared.clone();
         let page = cx.new(|cx| {
-            let mut page = Page::drawing(shared, None, window, cx);
+            let mut page = Page::drawing(shared, window, cx);
             page.set_hidden(hidden, cx);
             page.new_windows_out = true;
             page
@@ -1309,13 +1301,13 @@ fn modifier_key_event(_: &ModifiersChangedEvent) -> Option<cef::KeyEvent> {
 
 impl Render for Page {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        if let Some(reason) = &self.unavailable {
+        if let Some(reason) = crate::refused() {
             return div()
                 .size_full()
                 .flex()
                 .items_center()
                 .justify_center()
-                .child(reason.clone())
+                .child(reason)
                 .into_any_element();
         }
         // the newest frames in; the ones they replace out of the atlas

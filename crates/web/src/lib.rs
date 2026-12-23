@@ -216,6 +216,8 @@ pub fn shutdown() {
 enum Status {
     #[default]
     Idle,
+    /// Asked for by the first page, with the folder its profiles live under.
+    Asked(PathBuf),
     Running,
     /// Why no page can show: said by every page.
     Refused(SharedString),
@@ -256,37 +258,62 @@ thread_local! {
     static TOLD: RefCell<Option<mpsc::Sender<()>>> = const { RefCell::new(None) };
 }
 
-/// CEF up, once, for a page whose profiles live under `root`: `Ok` while
-/// it runs, else why there is no web view.
 #[cfg(feature = "cef")]
-fn start(root: &Path, cx: &mut App) -> Result<(), SharedString> {
-    let status = ENGINE.with_borrow(|engine| match &engine.status {
-        Status::Idle => None,
-        Status::Running => Some(Ok(())),
-        Status::Refused(reason) => Some(Err(reason.clone())),
-        #[cfg(target_os = "linux")]
-        Status::Down => Some(Err("The web view has shut down.".into())),
-    });
-    if let Some(status) = status {
-        return status;
+fn start(root: &Path, cx: &mut App) {
+    if first_asked(root, cx) {
+        engine::run(cx, begin);
     }
-    // CEF may tell something while it initializes
-    let (sender, inbox) = mpsc::channel(1);
-    TOLD.set(Some(sender));
-    let outcome = initialize(root);
-    ENGINE.with_borrow_mut(|engine| {
-        engine.status = match &outcome {
-            Ok(()) => Status::Running,
-            Err(reason) => Status::Refused(reason.clone()),
+}
+
+#[cfg(feature = "cef")]
+fn first_asked(root: &Path, cx: &mut App) -> bool {
+    let first = ENGINE.with_borrow_mut(|engine| {
+        let idle = matches!(engine.status, Status::Idle);
+        if idle {
+            engine.status = Status::Asked(root.to_owned());
         }
+        idle
     });
-    if outcome.is_ok() {
+    if first {
+        let (sender, inbox) = mpsc::channel(1);
+        TOLD.set(Some(sender));
         keys::bind(cx);
         cx.spawn(async move |cx: &mut AsyncApp| settle(inbox, cx).await)
             .detach();
-        engine::run(cx);
     }
-    outcome
+    first
+}
+
+#[cfg(feature = "cef")]
+fn begin() -> bool {
+    let root = ENGINE.with_borrow(|engine| match &engine.status {
+        Status::Asked(root) => Some(root.clone()),
+        _ => None,
+    });
+    root.is_some_and(|root| began(initialize(&root)))
+}
+
+#[cfg(feature = "cef")]
+fn began(outcome: Result<(), SharedString>) -> bool {
+    let runs = outcome.is_ok();
+    ENGINE.with_borrow_mut(|engine| {
+        engine.status = match outcome {
+            Ok(()) => Status::Running,
+            Err(reason) => Status::Refused(reason),
+        }
+    });
+    tell();
+    runs
+}
+
+#[cfg(feature = "cef")]
+pub(crate) fn refused() -> Option<SharedString> {
+    ENGINE.with_borrow(|engine| match &engine.status {
+        Status::Refused(reason) => Some(reason.clone()),
+        #[cfg(target_os = "linux")]
+        Status::Down => Some("The web view has shut down.".into()),
+        _ => None,
+    })
 }
 
 #[cfg(feature = "cef")]
@@ -356,8 +383,12 @@ fn running() -> bool {
 #[cfg(feature = "cef")]
 async fn settle(mut told: mpsc::Receiver<()>, cx: &mut AsyncApp) {
     while told.next().await.is_some() {
-        if !running() {
+        if refused().is_some() {
+            refuse_pages(cx);
             return;
+        }
+        if !running() {
+            continue;
         }
         close_held_browsers();
         let (ready, pages) = ENGINE.with_borrow_mut(|engine| {
@@ -370,6 +401,16 @@ async fn settle(mut told: mpsc::Receiver<()>, cx: &mut AsyncApp) {
             }
             let _ = page.update(cx, |page, cx| page.settled(cx));
         }
+    }
+}
+
+#[cfg(feature = "cef")]
+fn refuse_pages(cx: &mut AsyncApp) {
+    let pages = ENGINE.with_borrow_mut(|engine| std::mem::take(&mut engine.pages));
+    for (page, shared) in pages {
+        shared.state.borrow_mut().loaded = Some(Loaded::Failed);
+        shared.dirty.set(true);
+        let _ = page.update(cx, |page, cx| page.settled(cx));
     }
 }
 
