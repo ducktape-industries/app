@@ -528,12 +528,14 @@ A unit test the pods sandbox cannot run (it allows no UDP and no unix
 socket) is `#[ignore]`d with that reason, and
 `.forge/workflows/integration.toml` runs those with `-- --ignored` on the
 compute slots labelled `udp`, whose sandbox gives a run loopback UDP and Unix
-sockets of its own, on an `integration` dispatch only. A job of `lint.toml` or
-`gates.toml` leaves only pass or fail, so it asks for a slot labelled `check`. A
-network that hosts this repository rules that label on the terms of the compute
-slots that take its checks (halo `terms`), or they wait in compute's queue; a slot
-kept `reserved` because its machine may build nothing that ships takes them through
-it. A job whose output ships asks for `pods`, which names no label, so such a slot
+sockets of its own, on an `integration` dispatch only. `lint.toml`'s job leaves only
+pass or fail, so it asks for a slot labelled `check`. So do `gates.toml`'s, but they
+ask for `merge` in its place: every change behind a landing waits for its slowest
+job, and compute hands a run to the machine holding the fewest, however fast that
+machine is. A network that hosts this repository rules `check` on the terms of the
+compute slots that take its checks (halo `terms`) and `merge` on the slots of its
+fastest machines alone, or they wait in compute's queue; a slot kept `reserved`
+because its machine may build nothing that ships takes both. A job whose output ships asks for `pods`, which names no label, so such a slot
 never takes it. Every Linux job
 that builds, here and in the release workflows, runs cargo as the rust toolchain's
 `target-used cargo` and ends with `target-used sweep`, so its cache line keeps

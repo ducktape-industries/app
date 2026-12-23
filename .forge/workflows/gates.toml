@@ -6,7 +6,8 @@ name = "gates"
 # commit a change lands on main; a push to main or to a change runs nothing.
 # With lint.toml (the live-node grep, the dependency-direction gate, format and lint, which also run on a
 # change's heads), the one CI of this repository: the unit tests, the host features and the wasm crates with the
-# web page's tests in a headless Chrome (ops/web/test.sh), in jobs that run at once on any slot labelled `check`. No change waits on a Mac: Mac-only code (macOS and iOS) is built on main
+# web page's tests in a headless Chrome (ops/web/test.sh), in jobs that run at once on slots labelled `merge`,
+# which only the network's fastest machines carry, since every change behind a landing waits for its slowest job. No change waits on a Mac: Mac-only code (macOS and iOS) is built on main
 # by the stable release's macOS build and the TestFlight archive. The unit job runs every library's and binary's unit tests;
 # a test against an in-process fake on loopback is a unit test (orthory, dm-15-17/1105). Its second step
 # replays the view-wire scenarios in a process of their own from the first step's binaries: it names the
@@ -19,7 +20,7 @@ name = "gates"
 # `target-used sweep`, so its cache line keeps only the units its build used.
 [[jobs]]
 id = "unit"
-runs-on = ["check"]
+runs-on = ["merge"]
 image = "rust-1.96.1"
 steps = [
     "target-used cargo test --locked --workspace --lib --bins --no-fail-fast",
@@ -29,7 +30,7 @@ steps = [
 
 [[jobs]]
 id = "host-features"
-runs-on = ["check"]
+runs-on = ["merge"]
 image = "rust-1.96.1"
 steps = [
     "target-used cargo clippy --locked -p ducktape-host --lib --features web -- -D warnings",
@@ -41,7 +42,7 @@ steps = [
 
 [[jobs]]
 id = "wasm"
-runs-on = ["check"]
+runs-on = ["merge"]
 image = "rust-1.96.1"
 steps = [
     "target-used cargo clippy --locked --target wasm32-unknown-unknown -p ducktape-rt -p noded-client -p view-runner -p ducktape-host-web -p ducktape-push -p ducktape-wake-web -- -D warnings",

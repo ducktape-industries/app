@@ -352,19 +352,20 @@ opt-level = "z"
 lto = "fat"
 codegen-units = 1
 
+# No check, test or local run reads debug info, and writing it is a good part of every test build's time and
+# size; the page's test runner reads a module whole to drop it. Whoever opens a debugger, or wants lines in
+# a backtrace, asks for it on that build: CARGO_PROFILE_DEV_DEBUG=2.
+[profile.dev]
+debug = false
+
 # dev/test builds compile wasm views through cranelift (program-owned view
 # fixtures); unoptimized cranelift is 10-30x slower, so the code generator
 # itself is always built optimized. build-time only.
 [profile.dev.build-override]
 opt-level = 2
 
-[profile.dev.package.ducktape-app]
-debug = 0
-opt-level = 0
-
 # Keep native UI unit test code compact on the default test worker stack.
 [profile.test.package.ducktape-app]
-debug = 0
 opt-level = 1
 
 # sha256 over a whole app binary (the self-update's install, and every
