@@ -73,7 +73,7 @@ pub(crate) use spotlight::{
     SpotlightState, listed,
 };
 pub(crate) use toast_drawn::{Stands, ToastDrawn, ToastSources};
-pub(crate) use windows::{Posted, Raised, Windows, open_banner, posted};
+pub(crate) use windows::{OpenedUp, Posted, Raised, Windows, open_banner, posted};
 #[cfg(test)]
 mod account_tests;
 #[cfg(test)]

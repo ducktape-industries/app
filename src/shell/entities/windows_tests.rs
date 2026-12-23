@@ -1132,6 +1132,151 @@ fn a_start_at_login_tells_the_updater_it_came_up(cx: &mut TestAppContext) {
     assert_eq!(crate::update::came_up_here(), before + 1);
 }
 
+/// The app as the OS starts it at login, its desk up and its node answering.
+fn at_login(cx: &mut TestAppContext) -> Entities {
+    let app = cx.update(|cx| {
+        gpui_kit::init(cx);
+        let app = entities(cx);
+        Windows::forget_closed(&app.windows, cx);
+        app
+    });
+    let launch = crate::shell::Launch {
+        args: vec![crate::shell::AT_LOGIN.into()],
+        ..Default::default()
+    };
+    cx.update(|cx| crate::shell::boot::console(&app, None, launch, cx));
+    app.session.update(cx, |session, cx| {
+        let state = SessionState {
+            connected: true,
+            chain: "login#3a3a3a3a".into(),
+            ..SessionState::default()
+        };
+        session.seed(state, cx);
+        cx.emit(super::SessionEvent::Connected {
+            origin: String::new(),
+        });
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        window_count(&app, cx),
+        0,
+        "a node answered and a window opened"
+    );
+    app
+}
+
+#[gpui_kit::test]
+fn a_seat_that_locks_before_the_app_is_opened_brings_up_no_window(cx: &mut TestAppContext) {
+    let app = at_login(cx);
+    for screen in [
+        super::Screen::Unlock { awaiting: false },
+        super::Screen::Desk,
+        super::Screen::Unlock { awaiting: false },
+    ] {
+        app.screen.update(cx, |shown, cx| _ = shown.set(screen, cx));
+        cx.run_until_parked();
+        assert_eq!(window_count(&app, cx), 0);
+    }
+    app.windows.update(cx, |windows, cx| {
+        windows.launched(crate::shell::Launch::default(), cx)
+    });
+    cx.run_until_parked();
+    assert_eq!(
+        window_count(&app, cx),
+        1,
+        "opening the app shows its key step"
+    );
+}
+
+#[gpui_kit::test]
+fn settings_opened_from_the_tray_after_a_start_at_login_open_alone(cx: &mut TestAppContext) {
+    let app = at_login(cx);
+    app.windows
+        .update(cx, |windows, cx| windows.open_settings(None, cx));
+    app.session.update(cx, |_, cx| {
+        cx.emit(super::SessionEvent::Connected {
+            origin: String::new(),
+        })
+    });
+    cx.run_until_parked();
+    let (console, open) = app.windows.read_with(cx, |windows, _| {
+        (windows.console(), windows.handles().len())
+    });
+    assert_eq!((console, open), (None, 1));
+}
+
+fn pressed_after_login(
+    pressed: &str,
+    press: impl FnOnce(&mut Windows, &mut gpui_kit::Context<Windows>),
+    cx: &mut TestAppContext,
+) {
+    cx.executor().allow_parking();
+    let app = at_login(cx);
+    app.windows.update(cx, press);
+    cx.run_until_parked();
+    let console = app.windows.read_with(cx, |windows, _| windows.console());
+    assert!(console.is_some(), "{pressed} showed no window");
+}
+
+#[gpui_kit::test]
+fn a_network_picked_after_a_start_at_login_shows_the_app_reaching_it(cx: &mut TestAppContext) {
+    use crate::backend::{NetworkRecord, NodeRecord};
+    const PICKED: &str = "http://127.0.0.1:8";
+    cx.executor().allow_parking();
+    let app = at_login(cx);
+    let known = super::KnownState {
+        networks: vec![NetworkRecord {
+            network: "picked".into(),
+            genesis: Some([8; 32]),
+            nodes: vec![NodeRecord {
+                url: PICKED.into(),
+                ..NodeRecord::default()
+            }],
+            ..NetworkRecord::default()
+        }],
+        ..super::KnownState::default()
+    };
+    app.session.update(cx, |session, cx| {
+        let still_connecting = SessionState {
+            connecting: true,
+            ..session.get().clone()
+        };
+        session.seed(still_connecting, cx)
+    });
+    (app.known).update(cx, |it, cx| it.seed(known, cx));
+    cx.run_until_parked();
+    app.windows
+        .update(cx, |windows, cx| windows.switch(PICKED.into(), cx));
+    cx.run_until_parked();
+    assert_eq!(window_count(&app, cx), 1);
+}
+
+#[gpui_kit::test]
+fn a_press_after_a_start_at_login_shows_the_window_it_needs(
+    cx_a: &mut TestAppContext,
+    cx_b: &mut TestAppContext,
+    cx_c: &mut TestAppContext,
+    cx_d: &mut TestAppContext,
+) {
+    pressed_after_login("Open", |windows, cx| windows.raise_console(cx), cx_a);
+    pressed_after_login(
+        "Account with no key open",
+        |windows, cx| windows.show_account(cx),
+        cx_b,
+    );
+    pressed_after_login(
+        "a network never reached before",
+        |windows, cx| windows.switch("http://127.0.0.1:9".into(), cx),
+        cx_c,
+    );
+    let link = "duck://login-3a3a3a3a/chat/room/9".to_owned();
+    pressed_after_login(
+        "a link",
+        |windows, cx| windows.hold_links(vec![link], cx),
+        cx_d,
+    );
+}
+
 // ---------- Keep on Top ----------
 
 /// What the test platform was told to keep above (window, on), since the

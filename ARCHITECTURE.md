@@ -315,6 +315,18 @@ and only Quit (the status item, the menu bar, Ctrl+Q in a window) ends it. A
 later launch, or the Dock icon, hands itself to the copy running, which opens
 the console with the panes and place it closed with.
 
+A window opens because a person asked for one. Started by the OS at login, the
+app has not been asked: `Windows::waits_to_be_opened` says so, and only `Windows`
+sets it. While it holds, nothing a start does by itself opens a window: not a
+node that answers, not a seat that locks (`Windows::console_comes_up`), and not
+a network open at the last quit (`Nets` reopens none and changes nothing in
+open.json). The first press that opens the app ends it, wherever it is made: a
+later launch, the status item, a link, a notice or, in separate windows, any
+window asked for. Every window of the last run comes back then, with the network
+pressed in front, and a locked seat shows its key step. Spotlight, or Settings
+where the layout has a console, opens alone and leaves the rest waiting. The
+status item says meanwhile whether the network in front is reached.
+
 The reader's languages are one global, `ducktape_host::locale::Languages`,
 which only `locale::choose` sets: the language chosen in Settings, else the
 OS's. The app's own words are typed in `crates/locale`. A label, a notice or a

@@ -2,7 +2,7 @@
 //! device keeps, and each a window asks for, let go once none shows it and none is kept. Which one is
 //! in front and which ones show are `Windows`' to say, read there as it moves and never kept here.
 use super::open_networks::OpenNetworks;
-use super::{Common, Net, Slice, Teardown, Windows};
+use super::{Common, Net, OpenedUp, Slice, Teardown, Windows};
 use crate::backend::NodeStatus;
 use ducktape_host::backend::{NetworkPlace, quickchat};
 use ducktape_host::session::{Derived, Reads, StatusSource, Visit};
@@ -53,7 +53,7 @@ struct Held {
 pub(crate) struct Nets {
     common: Common,
     held: Vec<Held>,
-    windows: Option<(WeakEntity<Windows>, Subscription)>,
+    windows: Option<(WeakEntity<Windows>, [Subscription; 2])>,
     open: OpenNetworks,
     copies: BTreeMap<String, Option<std::path::PathBuf>>,
     slice: Entity<Slice<Vec<Net>>>,
@@ -97,11 +97,23 @@ impl Nets {
     }
 
     pub(super) fn follow(&mut self, windows: &Entity<Windows>, cx: &mut Context<Self>) {
-        let heard = cx.observe(windows, |this, _, cx| {
-            this.drop_unheld(cx);
-            this.keep_open(cx);
-        });
+        let heard = [
+            cx.observe(windows, |this, _, cx| {
+                this.drop_unheld(cx);
+                this.keep_open(cx);
+            }),
+            cx.subscribe(windows, |this, _, _: &OpenedUp, cx| {
+                for net in this.held() {
+                    this.reopen_moved(net.session.entity_id(), cx);
+                }
+            }),
+        ];
         self.windows = Some((windows.downgrade(), heard));
+    }
+
+    fn app_waits_to_be_opened(&self, cx: &App) -> bool {
+        let windows = (self.windows.as_ref()).and_then(|(windows, _)| windows.upgrade());
+        windows.is_some_and(|windows| windows.read(cx).waits_to_be_opened())
     }
 
     fn shown(&self, cx: &App) -> Vec<Net> {
@@ -371,6 +383,9 @@ impl Nets {
     }
 
     fn reopen_moved(&mut self, id: EntityId, cx: &mut Context<Self>) {
+        if self.app_waits_to_be_opened(cx) {
+            return;
+        }
         let Some(net) = self.held_of(id) else {
             return;
         };
@@ -392,6 +407,9 @@ impl Nets {
             return;
         };
         self.tell_the_center(&front, cx);
+        if self.app_waits_to_be_opened(cx) {
+            return;
+        }
         for net in shown {
             let guest = net.account.read(cx).is_guest();
             let Some(chain) = chain_bound_to(&net, cx).filter(|_| !guest) else {

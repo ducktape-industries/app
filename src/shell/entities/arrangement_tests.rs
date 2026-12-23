@@ -939,6 +939,236 @@ fn a_network_kept_open_behind_comes_back_behind_the_one_in_front(cx: &mut TestAp
     );
 }
 
+const LOGIN: &str = "at-login#33333333";
+const LOGIN_BEHIND: &str = "at-login-behind#34343434";
+const LOGIN_NODE: &str = "http://127.0.0.1:26";
+const LOGIN_BEHIND_NODE: &str = "http://127.0.0.1:27";
+
+fn connects(net: &super::Net, chain: &str, node: &str, cx: &mut TestAppContext) {
+    let state = SessionState {
+        connected: true,
+        link: ducktape_host::session::Link::Connected,
+        chain: chain.into(),
+        connected_rpc: node.into(),
+        ..SessionState::default()
+    };
+    net.session.update(cx, |session, cx| {
+        session.seed(state, cx);
+        cx.emit(SessionEvent::Connected {
+            origin: node.into(),
+        });
+    });
+    (net.screen).update(cx, |screen, cx| _ = screen.set(Screen::Desk, cx));
+    cx.run_until_parked();
+}
+
+/// The OS starts the app at login with `LOGIN` open in front and `LOGIN_BEHIND` behind it, and both
+/// nodes answer. The network behind is handed back.
+fn started_at_login(
+    layout: crate::backend::Layout,
+    cx: &mut TestAppContext,
+) -> (Entities, super::Net) {
+    kept_open(
+        &[(LOGIN, LOGIN_NODE, 4), (LOGIN_BEHIND, LOGIN_BEHIND_NODE, 2)],
+        cx,
+    );
+    cx.executor().allow_parking();
+    let app = cx.update(|cx| {
+        gpui_kit::init(cx);
+        let app = Entities::for_test(Default::default(), Default::default(), cx);
+        Windows::forget_closed(&app.windows, cx);
+        app
+    });
+    app.prefs
+        .update(cx, |prefs, cx| prefs.set_layout(layout, cx));
+    let launch = crate::shell::Launch {
+        args: vec![crate::shell::AT_LOGIN.into()],
+        ..Default::default()
+    };
+    cx.update(|cx| crate::shell::boot::console(&app, None, launch, cx));
+    cx.run_until_parked();
+    connects(&app.net, LOGIN, LOGIN_NODE, cx);
+    let behind = app.nets.update(cx, |nets, cx| {
+        nets.kept(LOGIN_BEHIND.into(), LOGIN_BEHIND_NODE.into(), cx)
+    });
+    connects(&behind, LOGIN_BEHIND, LOGIN_BEHIND_NODE, cx);
+    let opened = keys(&app, cx);
+    assert!(
+        opened.is_empty(),
+        "a node answered and {opened:?} opened by itself"
+    );
+    assert_eq!(
+        open_now(&app, cx),
+        [LOGIN, LOGIN_BEHIND],
+        "a network whose windows wait to be opened was closed"
+    );
+    (app, behind)
+}
+
+fn home(app: &Entities, cx: &TestAppContext) -> super::Net {
+    app.windows
+        .read_with(cx, |windows, _| windows.home().clone())
+}
+
+#[gpui_kit::test]
+fn opened_after_a_start_at_login_the_app_has_every_window_it_quit_with(
+    cx_a: &mut TestAppContext,
+    cx_b: &mut TestAppContext,
+) {
+    let (before, console) = launched(LOGIN, cx_a);
+    on_node(&before, LOGIN, LOGIN_NODE, cx_a);
+    seeded(&before, console, cx_a);
+    desk_of(&before, console, cx_a).update(cx_a, |desk, cx| desk.split("files", cx));
+    let popped = before
+        .windows
+        .update(cx_a, |windows, cx| {
+            windows.pop_out(console, 1, None, None, cx)
+        })
+        .expect("a window of its own");
+    cx_a.run_until_parked();
+    let kept_at = place(&before, console, size(px(1040.), px(700.)), cx_a);
+    place(&before, popped, size(px(600.), px(500.)), cx_a);
+    let kept = (shape(&before, console, cx_a), shape(&before, popped, cx_a));
+    before.windows.update(cx_a, |windows, cx| windows.quit(cx));
+    close(&before, popped, cx_a);
+    close(&before, console, cx_a);
+
+    let (after, behind) = started_at_login(crate::backend::Layout::MenuBar, cx_b);
+    let console = launched_again(&after, cx_b);
+    let opened = keys(&after, cx_b);
+    let nets: Vec<super::Net> = after.windows.read_with(cx_b, |windows, _| {
+        windows
+            .by_window()
+            .values()
+            .map(|own| own.net.clone())
+            .collect()
+    });
+    let its_own = nets.iter().filter(|net| **net == after.net).count();
+    let behinds = nets.iter().filter(|net| **net == behind).count();
+    assert_eq!((its_own, behinds), (2, 1), "{opened:?}");
+    assert!(home(&after, cx_b) == after.net, "the one in front stays so");
+    assert_eq!(bounds_of(&after, console, cx_b).size, kept_at.size);
+    let popped = window_of(&after, "files", cx_b);
+    assert_eq!(
+        (shape(&after, console, cx_b), shape(&after, popped, cx_b)),
+        kept
+    );
+}
+
+fn pressed_after_login(
+    pressed: &str,
+    press: impl FnOnce(&mut Windows, &mut gpui_kit::Context<Windows>),
+    cx: &mut TestAppContext,
+) {
+    let (app, behind) = started_at_login(crate::backend::Layout::MenuBar, cx);
+    app.windows.update(cx, press);
+    cx.run_until_parked();
+    let opened = keys(&app, cx);
+    assert_eq!(
+        opened.len(),
+        2,
+        "{pressed}: the other network came back too"
+    );
+    let in_front = home(&app, cx) == behind;
+    assert!(in_front, "{pressed}: the other network took the front");
+}
+
+#[gpui_kit::test]
+fn a_network_pressed_after_a_start_at_login_opens_in_front_of_the_others(
+    cx_a: &mut TestAppContext,
+    cx_b: &mut TestAppContext,
+) {
+    let opened = crate::runtime::notify::Opened::Link {
+        chain: Some(LOGIN_BEHIND.into()),
+        link: "duck://at-login-behind-34343434/room/1".into(),
+        opens_in: None,
+    };
+    pressed_after_login(
+        "its notice",
+        |windows, cx| windows.posted(super::windows::Posted::Banner(opened, None), cx),
+        cx_a,
+    );
+    pressed_after_login(
+        "its row in the tray",
+        |windows, cx| windows.switch(LOGIN_BEHIND_NODE.into(), cx),
+        cx_b,
+    );
+}
+
+#[gpui_kit::test]
+fn window_mode_windows_wait_for_the_app_to_be_opened_after_a_start_at_login(
+    cx_a: &mut TestAppContext,
+    cx_b: &mut TestAppContext,
+    cx_c: &mut TestAppContext,
+) {
+    let headless = crate::backend::Layout::Headless;
+    let before = started(LOGIN, headless, true, cx_a);
+    pick(&before, "files", cx_a);
+    pick(&before, "calendar", cx_a);
+    before.windows.update(cx_a, |windows, cx| windows.quit(cx));
+    for key in keys(&before, cx_a) {
+        close(&before, key, cx_a);
+    }
+
+    let (after, _) = started_at_login(headless, cx_b);
+    after.windows.update(cx_b, |windows, cx| {
+        windows.launched(crate::shell::Launch::default(), cx)
+    });
+    cx_b.run_until_parked();
+    assert_eq!(keys(&after, cx_b).len(), 2, "its windows, and no Spotlight");
+    window_of(&after, "files", cx_b);
+    window_of(&after, "calendar", cx_b);
+    assert!(home(&after, cx_b) == after.net, "the one in front stays so");
+
+    let (after, _) = started_at_login(headless, cx_c);
+    pick(&after, "files", cx_c);
+    assert_eq!(keys(&after, cx_c).len(), 2, "one picked opened twice");
+}
+
+fn asked_for_over_a_locked_seat(
+    asked: &str,
+    ask: impl FnOnce(&mut Windows, &mut gpui_kit::Context<Windows>),
+    cx: &mut TestAppContext,
+) {
+    let (app, _) = started_at_login(crate::backend::Layout::Headless, cx);
+    let roster = crate::runtime::Roster::listing(&["files"]);
+    app.rail.update(cx, |rail, cx| rail.read_off(roster, cx));
+    let locked = Screen::Unlock { awaiting: false };
+    (app.screen).update(cx, |screen, cx| _ = screen.set(locked, cx));
+    cx.run_until_parked();
+    assert!(keys(&app, cx).is_empty(), "the seat locked and it opened");
+    app.windows.update(cx, ask);
+    cx.run_until_parked();
+    let console = (app.windows).read_with(cx, |windows, _| windows.console());
+    assert!(console.is_some(), "{asked} opened without the key step");
+    assert_eq!(keys(&app, cx).len(), 2, "{asked} did not open beside it");
+}
+
+#[gpui_kit::test]
+fn a_window_asked_for_over_a_locked_seat_after_a_start_at_login_opens_with_the_key_step(
+    cx_a: &mut TestAppContext,
+    cx_b: &mut TestAppContext,
+    cx_c: &mut TestAppContext,
+) {
+    asked_for_over_a_locked_seat(
+        "Settings",
+        |windows, cx| windows.open_settings(None, cx),
+        cx_a,
+    );
+    asked_for_over_a_locked_seat(
+        "a program",
+        |windows, cx| windows.select_view("files", &windows.home().clone(), cx),
+        cx_b,
+    );
+    asked_for_over_a_locked_seat(
+        "a link's own window",
+        |windows, cx| {
+            windows.open_link_window(&windows.home().clone(), "duck://files/room/9", None, cx)
+        },
+        cx_c,
+    );
+}
+
 const KNOWN: &str = "known-elsewhere";
 const KNOWN_NODE: &str = "http://127.0.0.1:26";
 

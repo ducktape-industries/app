@@ -78,6 +78,11 @@ pub(crate) struct Raised(pub(crate) WindowKey);
 
 impl EventEmitter<Raised> for Windows {}
 
+/// A person opened the app the OS had started at login, so what it kept closed may open.
+pub(crate) struct OpenedUp;
+
+impl EventEmitter<OpenedUp> for Windows {}
+
 pub(crate) struct Windows {
     common: Common,
     consoles: Consoles,
@@ -137,6 +142,8 @@ pub(crate) struct Windows {
     hidden: BTreeSet<WindowKey>,
     compositor_sizes: bool,
     settings: Entity<Overlays>,
+    /// The OS started the app at login and nobody has opened it since: no window opens by itself.
+    waits_to_be_opened: bool,
 }
 
 /// A window a view floated its pane into: the program, whose next float
@@ -321,6 +328,7 @@ impl Windows {
             hidden: BTreeSet::new(),
             compositor_sizes: windows::compositor_sizes(cx),
             settings: cx.new(|_| Overlays::of_the_app()),
+            waits_to_be_opened: false,
         };
         let held = nets.read(cx).held();
         for net in held {
@@ -449,7 +457,7 @@ impl Windows {
         }
         match self.headless_desk(home, cx) {
             true => self.settle_console(home, cx),
-            false => self.raise_console(cx),
+            false => self.console_comes_up(cx),
         }
     }
 
@@ -528,7 +536,7 @@ impl Windows {
         self.swap_console(&net, cx);
         let locked_in_front = home && form == Form::Launcher;
         if locked_in_front {
-            self.raise_console(cx);
+            self.console_comes_up(cx);
         }
         self.open_held(cx);
         self.settle_console(&net, cx);
@@ -768,9 +776,9 @@ impl Windows {
 
     fn console_behind(&mut self, net: &Net, cx: &mut Context<Self>) {
         let in_front = self.home().clone();
-        let in_front_has_a_window = self.console().is_some();
+        let stays_in_front = self.console().is_some() || self.headless_desk(&in_front, cx);
         self.front_console(net, cx);
-        if in_front_has_a_window {
+        if stays_in_front {
             self.front_console(&in_front, cx);
         }
     }
@@ -787,7 +795,10 @@ impl Windows {
             self.fronted(net, cx);
         }
         match self.headless_desk(net, cx) {
-            true => self.settle_console(net, cx),
+            true => {
+                self.opened_up(cx);
+                self.settle_console(net, cx)
+            }
             false => self.raise_console(cx),
         }
         let console_placed = Form::of(net, cx) == Form::Desk && self.take_up(cx);
@@ -1885,9 +1896,7 @@ impl Windows {
             let home = visits_from.map_or_else(String::new, |(_, network)| network);
             return self.refused(sign_in_first(&home), cx);
         };
-        if signs != *self.home() {
-            self.front_console(&signs, cx);
-        }
+        self.bring_console_of(&signs, cx);
         (signs.account).update(cx, |account, cx| account.sign_in(cx));
     }
 
@@ -2120,7 +2129,49 @@ impl Windows {
         }
     }
 
+    /// The console where no person asked for it: not while the app waits to be opened.
+    fn console_comes_up(&mut self, cx: &mut Context<Self>) {
+        if !self.waits_to_be_opened {
+            self.raise_console(cx);
+        }
+    }
+
+    pub(crate) fn waits_to_be_opened(&self) -> bool {
+        self.waits_to_be_opened
+    }
+
+    /// A person opened the app: what a start brings back by itself comes back now. A front network
+    /// that is not at its desk is its caller's to show.
+    fn opened_up(&mut self, cx: &mut Context<Self>) {
+        if !std::mem::take(&mut self.waits_to_be_opened) {
+            return;
+        }
+        self.launch_front = None;
+        cx.emit(OpenedUp);
+        let home = self.home().clone();
+        if self.headless_desk(&home, cx) {
+            self.take_up(cx);
+        }
+    }
+
+    /// What opening the app shows: its console, or, where each program has a window of its own, the
+    /// windows it had.
+    fn open_up(&mut self, cx: &mut Context<Self>) {
+        match self.headless_desk(self.home(), cx) {
+            true => self.opened_up(cx),
+            false => self.raise_console(cx),
+        }
+    }
+
+    /// A person asked for a window of its own: where every program has one, that opens the app.
+    fn own_window_asked(&mut self, cx: &mut Context<Self>) {
+        if self.headless() & self.waits_to_be_opened {
+            self.open_up(cx);
+        }
+    }
+
     fn open_console(&mut self, cx: &mut Context<Self>) {
+        self.opened_up(cx);
         let home = self.home().clone();
         let at_its_desk = Form::of(&home, cx) == Form::Desk;
         if at_its_desk {
@@ -2691,6 +2742,7 @@ impl Windows {
         at: Option<Bounds<Pixels>>,
         cx: &mut Context<Self>,
     ) {
+        self.own_window_asked(cx);
         let held = self
             .by_window
             .iter()
@@ -2898,6 +2950,7 @@ impl Windows {
             .filter(|node| !copied(node));
         let front = front.filter(|_| connect.is_some());
         self.launch_front = front.clone().filter(|_| !named);
+        self.waits_to_be_opened = launch.at_login();
         let home = self.home().clone();
         (self.nets).update(cx, |nets, cx| nets.start(&home, connect, front, cx));
         self.starting = launch.activation;
@@ -2942,6 +2995,10 @@ impl Windows {
             link,
             opens: Opens::Desk(None),
         }));
+        let nothing_asked = self.held.is_empty() & self.held_addresses.is_empty();
+        if self.waits_to_be_opened & !nothing_asked {
+            self.open_up(cx);
+        }
         self.open_held(cx);
     }
 
@@ -2972,13 +3029,16 @@ impl Windows {
 
     #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn launched(&mut self, launch: crate::shell::Launch, cx: &mut Context<Self>) {
+        let open_before = self.by_window.len();
         self.come_forward(None, launch.activation, cx);
+        let brought_windows_back = self.by_window.len() > open_before;
         let linked = launch
             .args
             .iter()
             .any(|arg| a_link(arg) | (arg == "--node"));
         let opens_nothing = !linked && launch.notice.is_none();
-        let shows_spotlight = self.headless_desk(self.home(), cx) && opens_nothing;
+        let shows_spotlight =
+            self.headless_desk(self.home(), cx) && opens_nothing && !brought_windows_back;
         if shows_spotlight {
             self.show_spotlight(cx);
         }
@@ -3017,10 +3077,7 @@ impl Windows {
         }
         let in_the_console = beside.is_none();
         if in_the_console {
-            if self.headless_desk(self.home(), cx) {
-                return;
-            }
-            self.raise_console(cx);
+            self.open_up(cx);
         }
         if let Some(handle) = beside
             .or_else(|| self.console())
@@ -3444,6 +3501,7 @@ impl Windows {
         route: Option<String>,
         cx: &mut Context<Self>,
     ) {
+        self.own_window_asked(cx);
         let popped: BTreeMap<u64, WindowKey> = self
             .by_window
             .iter()
@@ -3670,8 +3728,9 @@ impl Windows {
     fn switch_by(&mut self, node: String, source: StatusSource, cx: &mut Context<Self>) {
         self.try_nothing(cx);
         let Some(chain) = self.chain_of_node(&node, cx) else {
-            return (self.home().session)
-                .update(cx, |session, cx| session.identify(node, source, cx));
+            let home = self.home().clone();
+            self.bring_console_of(&home, cx);
+            return (home.session).update(cx, |session, cx| session.identify(node, source, cx));
         };
         self.reach(chain, node, source, None, cx);
     }
@@ -3714,12 +3773,13 @@ impl Windows {
 
     /// `net` in front, whoever asked: a network with a console of its own, or one a launch is still
     /// bringing back, has that one brought forward, and any other is shown where `opens_in` names.
-    /// A browser's tab is its one window.
+    /// An app that waits to be opened brings them all back. A browser's tab is its one window.
     fn switch_console_to(&mut self, net: &Net, opens_in: OpensIn, cx: &mut Context<Self>) {
         let opens_in = match cfg!(target_arch = "wasm32") {
             true => OpensIn::ThisWindow,
             false => opens_in,
         };
+        let comes_back = self.waits_to_be_opened | self.nets.read(cx).reopens(net, cx);
         match opens_in {
             OpensIn::NewWindow => self.front_console(net, cx),
             OpensIn::ThisWindow if net == self.home() => {}
@@ -3737,9 +3797,7 @@ impl Windows {
                     self.remove(key, cx);
                 }
             }
-            OpensIn::ThisWindow if self.nets.read(cx).reopens(net, cx) => {
-                self.front_console(net, cx)
-            }
+            OpensIn::ThisWindow if comes_back => self.front_console(net, cx),
             OpensIn::ThisWindow => self.move_console(net.clone(), cx),
         }
     }
@@ -3754,6 +3812,7 @@ impl Windows {
     ) -> Net {
         let home = self.home().clone();
         let unbound = home.network.chain().is_none() & !self.shows(&home);
+        self.bring_console_of(&home, cx);
         let net = match unbound {
             true => home,
             false => {
@@ -4206,7 +4265,8 @@ impl Windows {
         let unknown_or_taken_up = chain.is_empty() || taken_up == Some(&chain);
         let live = (self.console_own()).is_some_and(|own| own.kind != WindowKind::Console);
         let no_console_to_fill = self.console().is_none() && !self.headless();
-        let nothing_to_take_up = unknown_or_taken_up || live || no_console_to_fill;
+        let stays_closed = no_console_to_fill || self.waits_to_be_opened;
+        let nothing_to_take_up = unknown_or_taken_up || live || stays_closed;
         if nothing_to_take_up {
             return false;
         }
