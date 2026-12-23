@@ -551,8 +551,9 @@ The stable channel (see [Install](#install)) is built on forge by
 stable: nothing promotes it, and TestFlight uploads its phone archive, `phone/README.md`): Linux in a pods check (`ops/release-linux.sh`, whose CEF
 `ops/cef-linux.sh` fetches into the build cache once per version, resuming a
 cut download, so cef-dll-sys's build script fetches nothing), macOS as a
-compute run on the Mac release slot (`mac-release`, which only the mac-ci VM's
-reserved slot carries, confined by Seatbelt and called by forge alone;
+compute run on the Mac release slot (`mac-release`, a reserved slot forge alone
+calls, confined by Seatbelt; the development channel's Mac builds want
+`mac-development` instead, so no stable waits behind one;
 `ops/release-macos.sh`, keyless, which also keeps the app
 binary's dSYM as the check's `ducktape-app.dSYM.tar.gz`: put it beside the app
 and `sample`, `heap` and `malloc_history` name the frames), then the signer's

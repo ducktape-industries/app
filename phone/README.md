@@ -162,7 +162,7 @@ distribution certificates); notarization alone works with less.
 - On a Mac with Xcode, XcodeGen and the Rust targets: `make -C phone ios-archive BUILD=1` gives
   `phone/ios/build/Ducktape.xcarchive`; Xcode's Organizer (or `xcodebuild -exportArchive`) signs and uploads it.
 
-App Store Connect takes builds only from a current Xcode: the mac-ci VM behind the Mac release slot keeps Xcode at a current major version. The archive fetches XcodeGen itself (`ops/xcodegen-macos.sh`, pinned by sha256).
+App Store Connect takes builds only from a current Xcode: the machine behind the Mac release slot keeps Xcode at a current major version. The archive fetches XcodeGen itself (`ops/xcodegen-macos.sh`, pinned by sha256).
 
 ## Native image galleries
 

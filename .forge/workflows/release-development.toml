@@ -1,4 +1,4 @@
-# The development release: each push to main (each change that lands) builds that commit, Linux in a pod and macOS as a compute run on the Mac release slot (mac-release), the signer Developer ID signs the Mac app and publishes the release record as tag release/development/<sequence>, then mirrors it to R2 as app/development.json.
+# The development release: each push to main (each change that lands) builds that commit, Linux in a pod and macOS as a compute run wanting mac-development, a label the stable builds never want, so no stable waits behind it; the signer Developer ID signs the Mac app and publishes the release record as tag release/development/<sequence>, then mirrors it to R2 as app/development.json.
 # A new push replaces the entire previous development run, including started builds; like release-stable.toml's, no job asks a node which contract it runs, and ops/signer/README.md has the signer's half.
 name = "release-development"
 
@@ -18,7 +18,7 @@ DUCKTAPE_CHANNEL = "development"
 
 [[jobs]]
 id = "macos"
-runs-on = ["mac-release"]
+runs-on = ["mac-development"]
 image = "rust-1.96.1"
 steps = ["ops/release-macos.sh \"$OUT\""]
 
